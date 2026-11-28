@@ -1,14 +1,16 @@
 /* 观影记录与统计中心（对标 WWPlayer 多周期统计仪表 + Trakt 最近观看时间流）：
    · 左栏：周期切换（近 30 天 / 本年度 / 全部）+ 核心 KPI + 53 周热力图 + 24 小时观影活跃时段柱图
    · 右栏：Trakt 风格最近观看记录流（海报 + 剧名与集号/完播进度 + 相对时间 + 星级徽标） */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Clock as IcoClock, Film as IcoFilm, Sparkles as IcoSparkles, Star as IcoStar } from "lucide-react";
 import { imgUrl } from "../../../lib/images";
 import {
   buildHeat,
   computePeriodStats,
+  fmtAvgDaily,
   fmtDay,
-  fmtHours,
+  fmtDurationBrief,
+  HEAT_WEEKS,
   heatLevel,
   type HistoryHeatDay,
   type ReportResp,
@@ -47,7 +49,6 @@ export function WatchOverviewCard({
   onOpenReport: () => void;
 }) {
   const [period, setPeriod] = useState<WatchPeriodKey>("year");
-  const heatScrollRef = useRef<HTMLDivElement | null>(null);
   const heat = useMemo(() => buildHeat(heatDays), [heatDays]);
 
   const stats = useMemo(
@@ -67,17 +68,10 @@ export function WatchOverviewCard({
     return copy.slice(0, 6);
   }, [historyItems]);
 
-  useEffect(() => {
-    const el = heatScrollRef.current;
-    if (!el) return;
-    const id = requestAnimationFrame(() => {
-      el.scrollLeft = el.scrollWidth;
-    });
-    return () => cancelAnimationFrame(id);
-  }, [heat]);
-
   const maxHour = Math.max(...stats.hourBins, 1);
   const hasHourData = stats.hourBins.some((v) => v > 0);
+  const dur = fmtDurationBrief(stats.totalMs);
+  const nightPct = Math.round(stats.nightRatio * 100);
 
   return (
     <section className="dhub-card dhub-card-wide dhub-watch-hub">
@@ -113,54 +107,124 @@ export function WatchOverviewCard({
       </div>
 
       <div className="dhub-watch-split">
-        {/* 左栏：KPI 指标 + 53 周热力图 + 24 小时时段分布 */}
+        {/* 左栏：6 项关键 KPI + 53 周热力图卡 + 24 小时时段分布卡 */}
         <div className="dhub-watch-left">
-          <div className="dhub-kpis dhub-kpis-4">
+          <div className="dhub-kpis dhub-kpis-3">
             <div className="dhub-kpi">
-              <b>{fmtHours(stats.totalMs)}</b>
-              <span>观看小时</span>
+              <div className="dhub-kpi-top">
+                <span className="dhub-kpi-label">观看时长</span>
+              </div>
+              <div className="dhub-kpi-val">
+                <b>{dur.value}</b>
+                <small>{dur.unit}</small>
+              </div>
+              <span className="dhub-kpi-sub">{fmtAvgDaily(stats.avgDailyMs)}</span>
             </div>
             <div className="dhub-kpi">
-              <b>{stats.titles}</b>
-              <span>剧集 {stats.shows} / 电影 {stats.movies}</span>
+              <div className="dhub-kpi-top">
+                <span className="dhub-kpi-label">累计作品</span>
+              </div>
+              <div className="dhub-kpi-val">
+                <b>{stats.titles}</b>
+                <small>部</small>
+              </div>
+              <span className="dhub-kpi-sub">剧集 {stats.shows} / 电影 {stats.movies}</span>
             </div>
             <div className="dhub-kpi">
-              <b>{stats.activeDays}</b>
-              <span>活跃天（连看 {stats.maxStreak} 天）</span>
+              <div className="dhub-kpi-top">
+                <span className="dhub-kpi-label">{stats.episodeTotal > 0 ? "观看集数" : "播放次数"}</span>
+              </div>
+              <div className="dhub-kpi-val">
+                <b>{stats.episodeTotal > 0 ? stats.episodeTotal : stats.playCount}</b>
+                <small>{stats.episodeTotal > 0 ? "集" : "次"}</small>
+              </div>
+              <span className="dhub-kpi-sub">共 {stats.playCount} 次播放</span>
             </div>
             <div className="dhub-kpi">
-              <b>{stats.finishedRate}%</b>
-              <span>看完率（{stats.finished} 部）</span>
+              <div className="dhub-kpi-top">
+                <span className="dhub-kpi-label">活跃天数</span>
+              </div>
+              <div className="dhub-kpi-val">
+                <b>{stats.activeDays}</b>
+                <small>天</small>
+              </div>
+              <span className="dhub-kpi-sub">最长连看 {stats.maxStreak} 天</span>
+            </div>
+            <div className="dhub-kpi">
+              <div className="dhub-kpi-top">
+                <span className="dhub-kpi-label">完播率</span>
+              </div>
+              <div className="dhub-kpi-val">
+                <b>{stats.finishedRate}</b>
+                <small>%</small>
+              </div>
+              <span className="dhub-kpi-sub">已看完 {stats.finished} 部</span>
+            </div>
+            <div className="dhub-kpi">
+              <div className="dhub-kpi-top">
+                <span className="dhub-kpi-label">个人均分</span>
+              </div>
+              <div className="dhub-kpi-val">
+                <b>{stats.ratedCount > 0 ? stats.avgRating.toFixed(1) : "—"}</b>
+                {stats.ratedCount > 0 && <small>分</small>}
+              </div>
+              <span className="dhub-kpi-sub">
+                {stats.ratedCount > 0 ? `已评 ${stats.ratedCount} 部` : "暂无评分"}
+              </span>
             </div>
           </div>
 
-          <div className="dhub-heat-wrap" ref={heatScrollRef}>
-            <div className="dhub-heat-months">
-              {heat.months.map((m) => (
-                <span key={`${m.left}-${m.text}`} style={{ left: `${m.left}px` }}>
-                  {m.text}
-                </span>
-              ))}
-            </div>
-            <div className="dhub-heat-grid">
-              {heat.weeks.map((wk, wi) => (
-                <div key={wi} className="dhub-heat-col">
-                  {wk.map((cell, di) => (
-                    <span
-                      key={di}
-                      className={`dhub-heat-cell lv${cell.future ? 0 : heatLevel(cell.count)}${cell.future ? " future" : ""}`}
-                      title={cell.future ? "" : `${fmtDay(cell.date)}：观看 ${cell.count} 部`}
-                    />
-                  ))}
+          <div className="dhub-heat-box">
+            <div className="dhub-heat-hd">
+              <span className="dhub-heat-title">近一年观影热力</span>
+              <div className="dhub-heat-meta">
+                <span>{heat.activeDays} 天活跃</span>
+                <div className="dhub-heat-legend" aria-hidden="true">
+                  <span>少</span>
+                  <i className="dhub-heat-cell lv0" />
+                  <i className="dhub-heat-cell lv1" />
+                  <i className="dhub-heat-cell lv2" />
+                  <i className="dhub-heat-cell lv3" />
+                  <i className="dhub-heat-cell lv4" />
+                  <span>多</span>
                 </div>
-              ))}
+              </div>
+            </div>
+            <div className="dhub-heat-wrap">
+              <div className="dhub-heat-months">
+                {heat.months.map((m) => (
+                  <span key={`${m.weekIdx}-${m.text}`} style={{ left: `${(m.weekIdx / HEAT_WEEKS) * 100}%` }}>
+                    {m.text}
+                  </span>
+                ))}
+              </div>
+              <div className="dhub-heat-grid">
+                {heat.weeks.map((wk, wi) => (
+                  <div key={wi} className="dhub-heat-col">
+                    {wk.map((cell, di) => (
+                      <span
+                        key={di}
+                        className={`dhub-heat-cell lv${cell.future ? 0 : heatLevel(cell.count)}${cell.future ? " future" : ""}`}
+                        title={cell.future ? "" : `${fmtDay(cell.date)}：观看 ${cell.count} 部`}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
           <div className="dhub-hours-box">
             <div className="dhub-hours-hd">
               <span>24 小时活跃时段</span>
-              <span>{hasHourData ? "按真实播放时段聚合" : "暂无时段样本"}</span>
+              {hasHourData && stats.peakHour !== null ? (
+                <div className="dhub-hours-badges">
+                  <span>峰值 {String(stats.peakHour).padStart(2, "0")}:00</span>
+                  <span>深夜 {nightPct}%</span>
+                </div>
+              ) : (
+                <span>暂无样本</span>
+              )}
             </div>
             <div className="dhub-hours-bars" aria-hidden="true">
               {stats.hourBins.map((val, h) => {

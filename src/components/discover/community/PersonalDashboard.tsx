@@ -1,39 +1,22 @@
 /* 社区页强绑定的个人数据面板：
    · 仅在社区账号已登录时展示（与社区身份强绑定）；
-   · 合并账号身份卡（改昵称 / 设备管理弹窗 / 退出）+ 观影概览热力图 + 追番评分分布 + Trakt/BGM 连接；
+   · 合并账号身份卡（改昵称 / 设备管理弹窗 / 退出）+ 观影记录与活跃时段；
    · 支持收起为紧凑身份条，给下方社区信息流留出更多空间。 */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronUp as IcoChevron, LogOut as IcoLogout, Monitor as IcoMonitor, ShieldCheck as IcoShield, X as IcoX } from "lucide-react";
 import {
   changeNick,
   communityTagOf,
   fetchMe,
-  fetchMinePosts,
   type CommunityMe,
-  type CommunityPost,
   type CommunitySession,
 } from "../../../lib/community";
-import {
-  fetchTraktStatus,
-  fetchTraktUserStats,
-  type TraktStatus,
-  type TraktUserStats,
-} from "../../../lib/trakt";
-import {
-  computeRatingBins,
-  type HistoryHeatDay,
-  type ReportResp,
-} from "../../../lib/watchStats";
-import type { BgmAccountState } from "../../../types";
-import type { BgmCollectStats } from "../BgmAccountCard";
+import type { HistoryHeatDay, ReportResp } from "../../../lib/watchStats";
 import { DeviceManager } from "../../community/DeviceManager";
 import type { HistoryItem } from "../../history/WatchHistoryView";
 import { WatchReport } from "../../history/WatchReport";
-import { TraktConnectModal } from "../tracking/TraktConnectModal";
 import { WatchOverviewCard } from "./WatchOverviewCard";
-import { RatingsAndBgmCard } from "./RatingsAndBgmCard";
-import { PlatformConnectCard } from "./PlatformConnectCard";
 
 type HistoryResp = {
   items?: HistoryItem[];
@@ -65,26 +48,16 @@ export function PersonalDashboard({
   const [nickErr, setNickErr] = useState("");
   const [devOpen, setDevOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const [traktConnectOpen, setTraktConnectOpen] = useState(false);
 
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [heatDays, setHeatDays] = useState<HistoryHeatDay[]>([]);
   const [rawReport, setRawReport] = useState<ReportResp | null>(null);
-  const [bgmAcct, setBgmAcct] = useState<BgmAccountState>({ bound: false });
-  const [bgmStats, setBgmStats] = useState<BgmCollectStats>({ total: 0, byType: {} });
-  const [traktStatus, setTraktStatus] = useState<TraktStatus | null>(null);
-  const [traktStats, setTraktStats] = useState<TraktUserStats | null>(null);
-  const [mineTalkPosts, setMineTalkPosts] = useState<CommunityPost[]>([]);
 
   const loadPersonal = useCallback(async () => {
-    const [m, hist, rep, bgmA, bgmS, trSt, mineP] = await Promise.all([
+    const [m, hist, rep] = await Promise.all([
       fetchMe().catch(() => null),
       invoke<HistoryResp>("get_watch_history").catch(() => null),
       invoke<ReportResp>("get_watch_report").catch(() => null),
-      invoke<BgmAccountState>("bgm_account_status").catch((): BgmAccountState => ({ bound: false })),
-      invoke<BgmCollectStats>("bgm_collect_stats").catch((): BgmCollectStats => ({ total: 0, byType: {} })),
-      fetchTraktStatus().catch(() => null),
-      fetchMinePosts("talk", 0).catch(() => null),
     ]);
     if (m) setMe(m);
     if (hist) {
@@ -92,19 +65,6 @@ export function PersonalDashboard({
       setHeatDays(Array.isArray(hist.heat) ? hist.heat : []);
     }
     if (rep) setRawReport(rep);
-    if (mineP?.items) setMineTalkPosts(mineP.items);
-    setBgmAcct(bgmA);
-    setBgmStats(bgmS);
-    if (trSt) {
-      setTraktStatus(trSt);
-      if (trSt.connected) {
-        fetchTraktUserStats(false)
-          .then((ts) => setTraktStats(ts))
-          .catch(() => {});
-      } else {
-        setTraktStats(null);
-      }
-    }
   }, []);
 
   useEffect(() => {
@@ -122,21 +82,6 @@ export function PersonalDashboard({
       return next;
     });
   };
-
-  const localRatingBins = useMemo(() => {
-    const bins = computeRatingBins(historyItems);
-    const ratedTitles = new Set(
-      historyItems.filter((it) => (it.myRating ?? 0) >= 1).map((it) => it.title),
-    );
-    // 合并本人在社区发布的影评打分（同作品不重复计）
-    for (const p of mineTalkPosts) {
-      if (p.deleted || !p.score || p.score < 1 || p.score > 5) continue;
-      if (p.workTitle && ratedTitles.has(p.workTitle)) continue;
-      if (p.workTitle) ratedTitles.add(p.workTitle);
-      bins[Math.round(p.score) - 1]++;
-    }
-    return bins;
-  }, [historyItems, mineTalkPosts]);
 
   const shownNick = me ? communityTagOf(me) : communityTagOf(session);
   const isAdminBadge = session.badge === "admin" || me?.badge === "admin";
@@ -251,25 +196,6 @@ export function PersonalDashboard({
             heatDays={heatDays}
             onOpenReport={() => setReportOpen(true)}
           />
-          <RatingsAndBgmCard
-            bgmBound={bgmAcct.bound}
-            bgmStats={bgmStats}
-            localRatingBins={localRatingBins}
-            traktStats={traktStats}
-          />
-          <PlatformConnectCard
-            traktStatus={traktStatus}
-            traktStats={traktStats}
-            bgmAcct={bgmAcct}
-            bgmStats={bgmStats}
-            onOpenTraktConnect={() => setTraktConnectOpen(true)}
-            onTraktChanged={(next) => {
-              setTraktStatus(next);
-              if (!next.connected) setTraktStats(null);
-            }}
-            onBgmChanged={(next) => setBgmAcct(next)}
-            onAfterSync={() => loadPersonal()}
-          />
         </div>
       )}
 
@@ -290,20 +216,6 @@ export function PersonalDashboard({
       )}
 
       {reportOpen && <WatchReport items={historyItems} onClose={() => setReportOpen(false)} />}
-
-      {traktConnectOpen && (
-        <TraktConnectModal
-          status={traktStatus}
-          onStatusChanged={setTraktStatus}
-          onConnected={(next) => {
-            setTraktStatus(next);
-            fetchTraktUserStats(true)
-              .then((ts) => setTraktStats(ts))
-              .catch(() => {});
-          }}
-          onClose={() => setTraktConnectOpen(false)}
-        />
-      )}
     </div>
   );
 }

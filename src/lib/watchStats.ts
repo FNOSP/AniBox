@@ -44,13 +44,13 @@ export function buildHeat(days: HistoryHeatDay[]) {
     }
     weeks.push(col);
   }
-  const months: { left: number; text: string }[] = [];
+  const months: { left: number; weekIdx: number; text: string }[] = [];
   let lastMonth = -1;
   let skip = 0;
   weeks.forEach((wk, wi) => {
     const m = wk[0].date.getMonth();
     if (m !== lastMonth) {
-      if (skip % 2 === 0) months.push({ left: wi * (HEAT_CELL + HEAT_GAP), text: `${m + 1}月` });
+      if (skip % 2 === 0) months.push({ left: wi * (HEAT_CELL + HEAT_GAP), weekIdx: wi, text: `${m + 1}月` });
       lastMonth = m;
       skip++;
     }
@@ -141,6 +141,23 @@ function avgSessionMs(events: ReportEvent[]): number {
 export function fmtHours(ms: number): string {
   const h = Math.round(ms / 3600000);
   return h >= 10000 ? (ms / 3600000 / 10000).toFixed(1) + " 万" : String(h);
+}
+
+/** 紧凑时长展示：小于 1 小时显示分钟，否则显示小时 */
+export function fmtDurationBrief(ms: number): { value: string; unit: string } {
+  if (ms <= 0) return { value: "0", unit: "小时" };
+  const mins = Math.round(ms / 60000);
+  if (mins < 60) return { value: String(Math.max(1, mins)), unit: "分钟" };
+  return { value: fmtHours(ms), unit: "小时" };
+}
+
+/** 格式化日均分钟数 */
+export function fmtAvgDaily(ms: number): string {
+  if (ms <= 0) return "日均 0 分钟";
+  const mins = Math.round(ms / 60000);
+  if (mins < 60) return `日均 ${Math.max(1, mins)} 分钟`;
+  const hrs = (ms / 3600000).toFixed(1);
+  return `日均 ${hrs} 小时`;
 }
 
 function itemFacts(items: StatsMediaFactInput[]): ReportItem[] {
@@ -288,6 +305,13 @@ export type WatchPeriodStats = {
   finishedRate: number;
   activeDays: number;
   maxStreak: number;
+  avgDailyMs: number;
+  playCount: number;
+  episodeTotal: number;
+  peakHour: number | null;
+  nightRatio: number;
+  ratedCount: number;
+  avgRating: number;
   hourBins: number[];
   favorite: { title: string; ms: number; type: string } | null;
 };
@@ -312,16 +336,21 @@ export function computePeriodStats(
   const fallback = avgSessionMs(events);
   const hourBins = new Array<number>(24).fill(0);
   const dayKeys: string[] = [];
-  const byTitle = new Map<string, { title: string; ms: number; type: string; finished: boolean }>();
+  const byTitle = new Map<string, { title: string; ms: number; type: string; finished: boolean; episodes: number; rating: number }>();
   const itemByTitle = new Map(items.map((it) => [it.title || it.guid, it]));
   let totalMs = 0;
+  let nightMs = 0;
+  let playCount = 0;
 
   for (const e of events) {
     if (!inPeriodTs(e.ts)) continue;
     const ms = typeof e.ms === "number" && e.ms > 0 ? e.ms : fallback;
     totalMs += ms;
+    playCount++;
     const d = new Date(e.ts);
-    hourBins[d.getHours()] += ms;
+    const h = d.getHours();
+    hourBins[h] += ms;
+    if (h < 5) nightMs += ms;
     dayKeys.push(dayKey(e.ts));
     const key = e.title || e.guid || "未知作品";
     const meta = itemByTitle.get(key);
@@ -336,6 +365,8 @@ export function computePeriodStats(
         ms,
         type: tp,
         finished: !!e.finished || !!meta?.finished || (e.progress ?? meta?.progress ?? 0) >= 0.92,
+        episodes: meta?.episodeCount ?? 0,
+        rating: meta?.myRating ?? 0,
       });
     }
   }
@@ -354,13 +385,18 @@ export function computePeriodStats(
       const prog = Math.min(1, Math.max(0, it.progress ?? 0));
       const estMs = dur > 0 ? Math.round(dur * (prog > 0 ? prog : 0.25)) : Math.round((it.episodeCount || 1) * fallback);
       if (it.playedAt && it.playedAt >= MIN_VALID_TS) {
-        hourBins[new Date(it.playedAt).getHours()] += estMs;
+        const h = new Date(it.playedAt).getHours();
+        hourBins[h] += estMs;
+        if (h < 5) nightMs += estMs;
       }
+      playCount += Math.max(1, it.episodeCount ?? 1);
       byTitle.set(it.title || it.guid, {
         title: it.title || it.guid,
         ms: estMs,
         type: it.type || "",
         finished: !!it.finished || prog >= 0.92,
+        episodes: it.episodeCount ?? 0,
+        rating: it.myRating ?? 0,
       });
     }
     if (totalMs === 0) {
@@ -371,17 +407,39 @@ export function computePeriodStats(
   let movies = 0;
   let shows = 0;
   let finished = 0;
+  let episodeTotal = 0;
+  let ratedCount = 0;
+  let ratingSum = 0;
   let favorite: { title: string; ms: number; type: string } | null = null;
   for (const v of byTitle.values()) {
     if (v.type === "Movie") movies++;
     else shows++;
     if (v.finished) finished++;
+    episodeTotal += v.episodes;
+    if (v.rating >= 1 && v.rating <= 5) {
+      ratedCount++;
+      ratingSum += v.rating;
+    }
     if (!favorite || v.ms > favorite.ms) {
       favorite = { title: v.title, ms: v.ms, type: v.type };
     }
   }
   const titles = byTitle.size;
   const finishedRate = titles > 0 ? Math.round((finished / titles) * 100) : 0;
+  const activeDays = new Set(dayKeys).size;
+  const avgDailyMs = activeDays > 0 ? Math.round(totalMs / activeDays) : 0;
+
+  let peakHour: number | null = null;
+  let peakVal = 0;
+  for (let h = 0; h < 24; h++) {
+    if (hourBins[h] > peakVal) {
+      peakVal = hourBins[h];
+      peakHour = h;
+    }
+  }
+  const hourTotal = hourBins.reduce((s, n) => s + n, 0);
+  const nightRatio = hourTotal > 0 ? nightMs / hourTotal : 0;
+  const avgRating = ratedCount > 0 ? Math.round((ratingSum / ratedCount) * 10) / 10 : 0;
 
   return {
     period,
@@ -391,8 +449,15 @@ export function computePeriodStats(
     titles,
     finished,
     finishedRate,
-    activeDays: new Set(dayKeys).size,
+    activeDays,
     maxStreak: maxStreakOf(dayKeys),
+    avgDailyMs,
+    playCount,
+    episodeTotal,
+    peakHour,
+    nightRatio,
+    ratedCount,
+    avgRating,
     hourBins,
     favorite,
   };

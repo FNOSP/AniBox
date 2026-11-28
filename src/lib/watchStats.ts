@@ -275,3 +275,125 @@ export function computeRatingBins(items: StatsMediaFactInput[]): number[] {
   }
   return bins;
 }
+
+export type WatchPeriodKey = "30d" | "year" | "all";
+
+export type WatchPeriodStats = {
+  period: WatchPeriodKey;
+  totalMs: number;
+  movies: number;
+  shows: number;
+  titles: number;
+  finished: number;
+  finishedRate: number;
+  activeDays: number;
+  maxStreak: number;
+  hourBins: number[];
+  favorite: { title: string; ms: number; type: string } | null;
+};
+
+/** 对标 WWPlayer personalStatistics 多周期统计（近 30 天 / 本年度 / 全部记录）。 */
+export function computePeriodStats(
+  events: ReportEvent[],
+  days: ReportDay[],
+  items: (StatsMediaFactInput & { playedAt?: number; episodeCount?: number })[],
+  period: WatchPeriodKey,
+): WatchPeriodStats {
+  const now = Date.now();
+  const curYear = new Date().getFullYear();
+  const cutoff30d = now - 30 * 86_400_000;
+  const inPeriodTs = (ts: number) => {
+    if (!ts || ts < MIN_VALID_TS) return false;
+    if (period === "30d") return ts >= cutoff30d;
+    if (period === "year") return new Date(ts).getFullYear() === curYear;
+    return true;
+  };
+
+  const fallback = avgSessionMs(events);
+  const hourBins = new Array<number>(24).fill(0);
+  const dayKeys: string[] = [];
+  const byTitle = new Map<string, { title: string; ms: number; type: string; finished: boolean }>();
+  const itemByTitle = new Map(items.map((it) => [it.title || it.guid, it]));
+  let totalMs = 0;
+
+  for (const e of events) {
+    if (!inPeriodTs(e.ts)) continue;
+    const ms = typeof e.ms === "number" && e.ms > 0 ? e.ms : fallback;
+    totalMs += ms;
+    const d = new Date(e.ts);
+    hourBins[d.getHours()] += ms;
+    dayKeys.push(dayKey(e.ts));
+    const key = e.title || e.guid || "未知作品";
+    const meta = itemByTitle.get(key);
+    const tp = e.type || meta?.type || "";
+    const cur = byTitle.get(key);
+    if (cur) {
+      cur.ms += ms;
+      cur.finished = cur.finished || !!e.finished || (e.progress ?? 0) >= 0.92;
+    } else {
+      byTitle.set(key, {
+        title: key,
+        ms,
+        type: tp,
+        finished: !!e.finished || !!meta?.finished || (e.progress ?? meta?.progress ?? 0) >= 0.92,
+      });
+    }
+  }
+
+  // 若事件台账为空（仅飞牛历史或日级台账），按作品 playedAt 兜底聚合，避免新环境空白
+  if (totalMs === 0) {
+    for (const b of days) {
+      const dt = new Date(b.y, b.m0, b.d, 12, 0, 0).getTime();
+      if (!inPeriodTs(dt)) continue;
+      dayKeys.push(`${b.y}-${b.m0}-${b.d}`);
+      totalMs += Math.round(b.count * fallback);
+    }
+    for (const it of items) {
+      if (period !== "all" && it.playedAt && !inPeriodTs(it.playedAt)) continue;
+      const dur = it.durationMs ?? 0;
+      const prog = Math.min(1, Math.max(0, it.progress ?? 0));
+      const estMs = dur > 0 ? Math.round(dur * (prog > 0 ? prog : 0.25)) : Math.round((it.episodeCount || 1) * fallback);
+      if (it.playedAt && it.playedAt >= MIN_VALID_TS) {
+        hourBins[new Date(it.playedAt).getHours()] += estMs;
+      }
+      byTitle.set(it.title || it.guid, {
+        title: it.title || it.guid,
+        ms: estMs,
+        type: it.type || "",
+        finished: !!it.finished || prog >= 0.92,
+      });
+    }
+    if (totalMs === 0) {
+      for (const v of byTitle.values()) totalMs += v.ms;
+    }
+  }
+
+  let movies = 0;
+  let shows = 0;
+  let finished = 0;
+  let favorite: { title: string; ms: number; type: string } | null = null;
+  for (const v of byTitle.values()) {
+    if (v.type === "Movie") movies++;
+    else shows++;
+    if (v.finished) finished++;
+    if (!favorite || v.ms > favorite.ms) {
+      favorite = { title: v.title, ms: v.ms, type: v.type };
+    }
+  }
+  const titles = byTitle.size;
+  const finishedRate = titles > 0 ? Math.round((finished / titles) * 100) : 0;
+
+  return {
+    period,
+    totalMs,
+    movies,
+    shows,
+    titles,
+    finished,
+    finishedRate,
+    activeDays: new Set(dayKeys).size,
+    maxStreak: maxStreakOf(dayKeys),
+    hourBins,
+    favorite,
+  };
+}

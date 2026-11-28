@@ -1,5 +1,6 @@
-/* 追番状态环形图（Bangumi）与 1–5 星评分分布柱状图卡片（本机评分 + Trakt 评分统计）。 */
-import { useState } from "react";
+/* 追番状态环形图（Bangumi）与 1–5 星评分分布柱状图卡片（本机/社区评分 + Trakt 评分统计智能联动）。 */
+import { useEffect, useState } from "react";
+import { Star as IcoStar } from "lucide-react";
 import { BGAC_TYPES, type BgmCollectStats } from "../BgmAccountCard";
 import type { TraktUserStats } from "../../../lib/trakt";
 
@@ -14,14 +15,23 @@ export function RatingsAndBgmCard({
   localRatingBins: number[];
   traktStats: TraktUserStats | null;
 }) {
+  const localSum = localRatingBins.reduce((s, n) => s + n, 0);
+  const traktSum = traktStats ? traktStats.ratingDist.reduce((s, n) => s + n, 0) : 0;
   const [source, setSource] = useState<"local" | "trakt">("local");
+
+  // 若本机尚无评分而 Trakt 已有评分，自动切至有数据的一侧，避免默认展示一排 0
+  useEffect(() => {
+    if (localSum === 0 && traktSum > 0) {
+      setSource("trakt");
+    }
+  }, [localSum, traktSum]);
 
   const bgmTotal = Math.max(0, Number(bgmStats.total ?? 0));
   let acc = 0;
-  const rOut = 32;
-  const rIn = 22;
-  const cx = 38;
-  const cy = 38;
+  const rOut = 34;
+  const rIn = 23;
+  const cx = 40;
+  const cy = 40;
   const pt = (r: number, deg: number) => {
     const rad = (deg * Math.PI) / 180;
     return [cx + r * Math.sin(rad), cy - r * Math.cos(rad)] as const;
@@ -49,6 +59,10 @@ export function RatingsAndBgmCard({
   const bins = source === "trakt" && traktStats ? traktStats.ratingDist : localRatingBins;
   const maxBin = Math.max(...bins, 1);
   const ratingSum = bins.reduce((s, n) => s + n, 0);
+  const avgScore =
+    ratingSum > 0
+      ? (bins.reduce((s, n, idx) => s + n * (idx + 1), 0) / ratingSum).toFixed(1)
+      : "";
 
   return (
     <section className="dhub-card">
@@ -59,7 +73,7 @@ export function RatingsAndBgmCard({
             <span className="dhub-muted">{bgmBound ? `${bgmTotal} 部` : "未连接"}</span>
           </div>
           <div className="dhub-donut-box">
-            <svg viewBox="0 0 76 76" className="dhub-donut-svg" aria-hidden="true">
+            <svg viewBox="0 0 80 80" className="dhub-donut-svg" aria-hidden="true">
               <circle cx={cx} cy={cy} r={(rOut + rIn) / 2} fill="none" stroke="var(--line)" strokeWidth={rOut - rIn} />
               {bgmTotal > 0 &&
                 segs.map(
@@ -68,6 +82,9 @@ export function RatingsAndBgmCard({
                       <path key={s.k} d={sectorPath(s.a0, s.a1)} fill={s.color} />
                     ),
                 )}
+              <text x={cx} y={cy + 1} textAnchor="middle" dominantBaseline="central" className="dhub-donut-num">
+                {bgmTotal}
+              </text>
             </svg>
             <div className="dhub-legend">
               {segs.map((s) => (
@@ -83,7 +100,14 @@ export function RatingsAndBgmCard({
 
         <div className="dhub-subcol">
           <div className="dhub-card-hd">
-            <h4>评分分布</h4>
+            <div className="dhub-watch-titlegrp">
+              <h4>评分分布</h4>
+              {avgScore && (
+                <span className="dhub-avg-badge">
+                  <IcoStar size={11} /> 均分 {avgScore}
+                </span>
+              )}
+            </div>
             {traktStats && (
               <div className="dhub-mini-sw">
                 <button
@@ -91,7 +115,7 @@ export function RatingsAndBgmCard({
                   className={source === "local" ? "on" : ""}
                   onClick={() => setSource("local")}
                 >
-                  本机
+                  我的
                 </button>
                 <button
                   type="button"
@@ -103,20 +127,28 @@ export function RatingsAndBgmCard({
               </div>
             )}
           </div>
-          <div className="dhub-bars">
-            {bins.map((n, i) => {
-              const pct = ratingSum > 0 ? Math.max(6, Math.round((n / maxBin) * 100)) : 4;
-              return (
-                <div key={i} className="dhub-bar-row">
-                  <span className="dhub-bar-star">{i + 1}★</span>
-                  <div className="dhub-bar-track">
-                    <span style={{ width: `${pct}%`, opacity: n > 0 ? 1 : 0.2 }} />
+
+          {ratingSum === 0 ? (
+            <div className="dhub-rating-empty">
+              在作品详情页或社区动态中打分后，这里将汇总你的星级偏好
+            </div>
+          ) : (
+            <div className="dhub-bars">
+              {[4, 3, 2, 1, 0].map((idx) => {
+                const n = bins[idx] ?? 0;
+                const pct = Math.max(6, Math.round((n / maxBin) * 100));
+                return (
+                  <div key={idx} className="dhub-bar-row">
+                    <span className="dhub-bar-star">{idx + 1}★</span>
+                    <div className="dhub-bar-track">
+                      <span style={{ width: n > 0 ? `${pct}%` : "0%", opacity: n > 0 ? 1 : 0 }} />
+                    </div>
+                    <b className="dhub-bar-cnt">{n}</b>
                   </div>
-                  <b className="dhub-bar-cnt">{n}</b>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </section>

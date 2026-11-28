@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CalendarDays as IcoCal, ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm } from "lucide-react";
 import { bgmImg } from "../../../lib/images";
+import { readPersist, writePersist } from "../../../lib/discoverCache";
 import { libHasTitle, normTitle, resolveLibItem, type LibIndex } from "../../../hooks/useLibIndex";
 import type { BgmCalendarDay, BgmCalendarItem, MediaItem } from "../../../types";
 import { SeasonArchive } from "../SeasonArchive";
@@ -21,14 +22,25 @@ export function PolarisBgmShelf({
   onOpenLib: (item: MediaItem) => void;
 }) {
   const todayId = localWeekdayId();
-  const [days, setDays] = useState<BgmCalendarDay[]>([]);
+  const [days, setDays] = useState<BgmCalendarDay[]>(
+    () => readPersist<BgmCalendarDay[]>("bgm.calendar").data ?? [],
+  );
   const [wd, setWd] = useState<number>(todayId);
   const [busy, setBusy] = useState(false);
-  const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number }>>({});
+  const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number }>>(
+    () => readPersist<Record<string, { ep: number; at: number }>>(`bgm.air.${todayId}`).data ?? {},
+  );
   const [arcOpen, setArcOpen] = useState(false);
   const shelfRef = useRef<HTMLDivElement | null>(null);
 
   const loadCal = (force = false) => {
+    if (!force) {
+      const snap = readPersist<BgmCalendarDay[]>("bgm.calendar");
+      if (snap.fresh && snap.data && snap.data.length > 0) {
+        if (days.length === 0) setDays(snap.data);
+        return;
+      }
+    }
     setBusy(true);
     invoke<{ days?: BgmCalendarDay[] }>("bgm_calendar", {
       force,
@@ -36,22 +48,32 @@ export function PolarisBgmShelf({
       day: localDay(),
     })
       .then((d) => {
-        if (Array.isArray(d?.days)) setDays(d.days);
+        if (Array.isArray(d?.days) && d.days.length > 0) {
+          writePersist("bgm.calendar", d.days);
+          setDays(d.days);
+        }
       })
       .catch(() => {})
       .finally(() => setBusy(false));
   };
 
   useEffect(() => {
-    if (!active || days.length > 0) return;
+    if (!active) return;
     loadCal(false);
-  }, [active, days.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
   const dayItems = useMemo(() => days.find((g) => g.id === wd)?.items ?? [], [days, wd]);
 
-  // AniList 当日精确放送时间
+  // AniList 当日精确放送时间（3 天持久化，切星期优先读快照）
   useEffect(() => {
     if (!active || !dayItems.length) return;
+    const airKey = `bgm.air.${wd}`;
+    const snap = readPersist<Record<string, { ep: number; at: number }>>(airKey);
+    if (snap.fresh && snap.data) {
+      setAirMap(snap.data);
+      return;
+    }
     let alive = true;
     const d = new Date();
     d.setDate(d.getDate() + (wd - todayId));
@@ -85,6 +107,7 @@ export function PolarisBgmShelf({
           }
           if (hit) next[String(it.id)] = hit;
         }
+        writePersist(airKey, next);
         setAirMap(next);
       })
       .catch(() => {});

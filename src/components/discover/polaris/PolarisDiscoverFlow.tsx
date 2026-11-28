@@ -11,6 +11,7 @@ import {
   fetchPolarisShelf,
   type PolarisShelfDef,
 } from "../../../lib/polarisDiscover";
+import { invalidatePersistPrefix, readPersist, writePersist } from "../../../lib/discoverCache";
 import { fetchTraktDiscover, fetchTraktStatus, toggleTraktWatch } from "../../../lib/trakt";
 import { libHasTitle, resolveLibItem, useLibIndex } from "../../../hooks/useLibIndex";
 import { useRefresh } from "../../../hooks/useRefresh";
@@ -59,11 +60,24 @@ export function PolarisDiscoverFlow({
     readPref(BRAND_KEY, POLARIS_BRAND_TABS.map((t) => t.key), POLARIS_BRAND_TABS[0].key),
   );
 
-  const [marqueeItems, setMarqueeItems] = useState<TmdbDiscoverItem[]>([]);
-  const [shelves, setShelves] = useState<Record<string, TmdbDiscoverItem[]>>({});
+  const [marqueeItems, setMarqueeItems] = useState<TmdbDiscoverItem[]>(
+    () => readPersist<TmdbDiscoverItem[]>("disc.marquee").data ?? [],
+  );
+  const [shelves, setShelves] = useState<Record<string, TmdbDiscoverItem[]>>(() => {
+    const init: Record<string, TmdbDiscoverItem[]> = {};
+    for (const def of [...POLARIS_RANK_TABS, ...POLARIS_AMBIENT_TABS, ...POLARIS_BRAND_TABS]) {
+      const snap = readPersist<TmdbDiscoverItem[]>(`disc.shelf.${def.key}`);
+      if (snap.data && snap.data.length > 0) init[def.key] = snap.data;
+    }
+    return init;
+  });
   const [loadingMap, setLoadingMap] = useState<Record<string, boolean>>({});
-  const [traktShows, setTraktShows] = useState<TmdbDiscoverItem[]>([]);
-  const [traktMovies, setTraktMovies] = useState<TmdbDiscoverItem[]>([]);
+  const [traktShows, setTraktShows] = useState<TmdbDiscoverItem[]>(
+    () => readPersist<TmdbDiscoverItem[]>("disc.trakt.tv").data ?? [],
+  );
+  const [traktMovies, setTraktMovies] = useState<TmdbDiscoverItem[]>(
+    () => readPersist<TmdbDiscoverItem[]>("disc.trakt.movie").data ?? [],
+  );
   const [traktBusy, setTraktBusy] = useState(false);
   const [traktConnected, setTraktConnected] = useState(false);
   const [followedIds, setFollowedIds] = useState<Set<number>>(() => new Set());
@@ -73,10 +87,19 @@ export function PolarisDiscoverFlow({
   const lastTickRef = useRef(refreshTick);
 
   const loadShelf = useCallback(async (def: PolarisShelfDef, force = false) => {
+    const cacheKey = `disc.shelf.${def.key}`;
+    if (!force) {
+      const snap = readPersist<TmdbDiscoverItem[]>(cacheKey);
+      if (snap.fresh && snap.data && snap.data.length > 0) {
+        setShelves((p) => (p[def.key] ? p : { ...p, [def.key]: snap.data! }));
+        return;
+      }
+    }
     setLoadingMap((p) => ({ ...p, [def.key]: true }));
     try {
       const res = await fetchPolarisShelf(def, force);
-      if (Array.isArray(res?.items)) {
+      if (Array.isArray(res?.items) && res.items.length > 0) {
+        writePersist(cacheKey, res.items);
         setShelves((p) => ({ ...p, [def.key]: res.items! }));
       }
     } catch {
@@ -92,25 +115,63 @@ export function PolarisDiscoverFlow({
       const ambDef = POLARIS_AMBIENT_TABS.find((t) => t.key === ambKey) ?? POLARIS_AMBIENT_TABS[0];
       const brandDef = POLARIS_BRAND_TABS.find((t) => t.key === brandKey) ?? POLARIS_BRAND_TABS[0];
 
-      setTraktBusy(true);
-      await Promise.all([
-        fetchPolarisShelf(POLARIS_MARQUEE_SHELF, force)
-          .then((r) => Array.isArray(r?.items) && setMarqueeItems(r.items))
-          .catch(() => {}),
+      const mqSnap = readPersist<TmdbDiscoverItem[]>("disc.marquee");
+      const tvSnap = readPersist<TmdbDiscoverItem[]>("disc.trakt.tv");
+      const mvSnap = readPersist<TmdbDiscoverItem[]>("disc.trakt.movie");
+
+      const tasks: Promise<unknown>[] = [
         loadShelf(rankDef, force),
         loadShelf(ambDef, force),
         loadShelf(brandDef, force),
-        fetchTraktDiscover({ mediaType: "tv", mode: "trending", page: 1, force })
-          .then((r) => Array.isArray(r?.items) && setTraktShows(r.items))
-          .catch(() => {}),
-        fetchTraktDiscover({ mediaType: "movie", mode: "trending", page: 1, force })
-          .then((r) => Array.isArray(r?.items) && setTraktMovies(r.items))
-          .catch(() => {}),
         fetchTraktStatus()
           .then((st) => setTraktConnected(!!st?.connected))
           .catch(() => {}),
-      ]);
-      setTraktBusy(false);
+      ];
+
+      if (force || !mqSnap.fresh || !mqSnap.data?.length) {
+        tasks.push(
+          fetchPolarisShelf(POLARIS_MARQUEE_SHELF, force)
+            .then((r) => {
+              if (Array.isArray(r?.items) && r.items.length > 0) {
+                writePersist("disc.marquee", r.items);
+                setMarqueeItems(r.items);
+              }
+            })
+            .catch(() => {}),
+        );
+      }
+
+      const needTraktFetch = force || !tvSnap.fresh || !tvSnap.data?.length || !mvSnap.fresh || !mvSnap.data?.length;
+      if (needTraktFetch) {
+        setTraktBusy(true);
+        if (force || !tvSnap.fresh || !tvSnap.data?.length) {
+          tasks.push(
+            fetchTraktDiscover({ mediaType: "tv", mode: "trending", page: 1, force })
+              .then((r) => {
+                if (Array.isArray(r?.items) && r.items.length > 0) {
+                  writePersist("disc.trakt.tv", r.items);
+                  setTraktShows(r.items);
+                }
+              })
+              .catch(() => {}),
+          );
+        }
+        if (force || !mvSnap.fresh || !mvSnap.data?.length) {
+          tasks.push(
+            fetchTraktDiscover({ mediaType: "movie", mode: "trending", page: 1, force })
+              .then((r) => {
+                if (Array.isArray(r?.items) && r.items.length > 0) {
+                  writePersist("disc.trakt.movie", r.items);
+                  setTraktMovies(r.items);
+                }
+              })
+              .catch(() => {}),
+          );
+        }
+      }
+
+      await Promise.all(tasks);
+      if (needTraktFetch) setTraktBusy(false);
     },
     [rankKey, ambKey, brandKey, loadShelf],
   );
@@ -177,6 +238,8 @@ export function PolarisDiscoverFlow({
     const next = !followedIds.has(it.tmdbId);
     try {
       await toggleTraktWatch("tv", it.tmdbId, next);
+      invalidatePersistPrefix("track.");
+      window.dispatchEvent(new Event("anibox-trakt-calendar-changed"));
       setFollowedIds((prev) => {
         const s = new Set(prev);
         if (next) s.add(it.tmdbId);

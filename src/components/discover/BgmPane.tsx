@@ -6,6 +6,7 @@ import { BgmAccountCard } from "./BgmAccountCard";
 import { BgmCalRow } from "./BgmCalRow";
 import { SeasonArchive } from "./SeasonArchive";
 import { Dsk, WEEKDAYS, localDay, localWeekdayId } from "./shared";
+import { readPersist, writePersist } from "../../lib/discoverCache";
 import { libHasTitle, normTitle, resolveLibItem, useLibIndex } from "../../hooks/useLibIndex";
 import { useRefresh } from "../../hooks/useRefresh";
 import { BgmCalendarDay, BgmCalendarItem, MediaItem } from "../../types";
@@ -13,12 +14,13 @@ import { BgmCalendarDay, BgmCalendarItem, MediaItem } from "../../types";
 
 export function BgmPane({ active, onOpen, onOpenLib }: { active: boolean; onOpen: (it: BgmCalendarItem) => void; onOpenLib: (item: MediaItem) => void }) {
   const todayId = localWeekdayId();
-  const [days, setDays] = useState<BgmCalendarDay[]>([]);
+  const [days, setDays] = useState<BgmCalendarDay[]>(
+    () => readPersist<BgmCalendarDay[]>("bgm.calendar").data ?? [],
+  );
   const [wd, setWd] = useState<number>(todayId); // 默认今天（设计稿的"今天"带点，也默认展开）
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [nonce, setNonce] = useState(0);
-  const [probe, setProbe] = useState(0); // [lc-123-rev5] 10 分钟后台探测
   const [collect, setCollect] = useState<{ id: string; kind: number; name: string }[]>([]); // [lc-1581] 追番表（含名字）
   // [lc-1582] 精确放送时刻（AniList 官方 API）：条目 id → { ep, at }（一次拿"选中那天"整张表，按标题匹配）
   const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number }>>({});
@@ -55,30 +57,39 @@ export function BgmPane({ active, onOpen, onOpenLib }: { active: boolean; onOpen
 
   useEffect(() => {
     if (!active) return;
-    let alive = true;
-    const force = forceRef.current; // 手动 ⟳：跳过本地 TTL 检查（但条件头照带）
-    const noEtag = hardRef.current; // 失败重试：连条件头都不带（强制全量）
+    const force = forceRef.current;
+    const noEtag = hardRef.current;
     forceRef.current = false;
     hardRef.current = false;
+
+    if (!force && !noEtag) {
+      const snap = readPersist<BgmCalendarDay[]>("bgm.calendar");
+      if (snap.fresh && snap.data && snap.data.length > 0) {
+        if (!daysRef.current.length) setDays(snap.data);
+        return;
+      }
+    }
+
+    let alive = true;
     setBusy(true);
     setErr("");
     invoke<{ days?: BgmCalendarDay[]; changed?: boolean }>("bgm_calendar", {
       force,
       noEtag,
-      day: localDay(), // 跨天分桶键：本地零点一过就换键 ⇒ 必然重取
+      day: localDay(),
     })
       .then((d) => {
         if (!alive) return;
-        // changed=false（命中缓存 / 304 / 内容未变）且已有数据 → **一个 state 都不碰**（零 re-render）
         if (d?.changed === false && daysRef.current.length) return;
-        setDays(Array.isArray(d?.days) ? d.days : []);
+        const nextDays = Array.isArray(d?.days) ? d.days : [];
+        if (nextDays.length > 0) writePersist("bgm.calendar", nextDays);
+        setDays(nextDays);
       })
       .catch((e) => {
         if (alive) setErr(String(e));
       })
       .finally(() => {
         if (alive) setBusy(false);
-        // [lc-1640] 顶栏 ⟳ 触发的取数结束 → 撤掉顶栏 spinning（成功/304/失败都收尾）。
         if (refreshingRef.current) {
           refreshingRef.current = false;
           reportBusy("bgm", false);
@@ -87,7 +98,7 @@ export function BgmPane({ active, onOpen, onOpenLib }: { active: boolean; onOpen
     return () => {
       alive = false;
     };
-  }, [active, nonce, probe, reportBusy]);
+  }, [active, nonce, reportBusy]);
 
   /* [lc-1640] 顶栏 ⟳ 消费：等价于点本栏的 ⟳（force 跳过本地 TTL、仍带条件头）。
      仅在本栏激活时响应（tick 在 lib/history/detail 页也会自增，本栏常驻挂载，靠 active 挡掉）。 */
@@ -117,15 +128,7 @@ export function BgmPane({ active, onOpen, onOpenLib }: { active: boolean; onOpen
     return () => {
       alive = false;
     };
-  }, [active, nonce, probe]);
-
-  // 后台探测：每 10 分钟一次；命令层只在 TTL（3h）过期时才真发请求，而且带 ETag —— 未变就 304，
-  // changed=false ⇒ 上面一个 state 都不碰（不 re-render、不重置滚动）。
-  useEffect(() => {
-    if (!active) return;
-    const t = window.setInterval(() => setProbe((n) => n + 1), 10 * 60 * 1000);
-    return () => window.clearInterval(t);
-  }, [active]);
+  }, [active, nonce]);
 
   // 按 **weekday.id** 取组（不是数组下标）；找不到就当这天空（不拿别的天凑）
   const day = days.find((g) => g.id === wd) ?? null;

@@ -35,6 +35,7 @@ import { DState, Dsk, UP_MAX_PAGE } from "./shared";
 import { IptvPane } from "./IptvPane";
 import { DuanjuPane } from "./DuanjuPane";
 import { tmdbImg } from "../../lib/images";
+import { readPersist, writePersist } from "../../lib/discoverCache";
 import { fetchTraktDiscover } from "../../lib/trakt";
 import { useRefresh } from "../../hooks/useRefresh";
 import { TmdbDiscoverItem } from "../../types";
@@ -298,7 +299,6 @@ export function SourcePane({
 
   const [now, setNow] = useState(() => Date.now()); // 「更新于」每分钟刷新一次
   const [nonce, setNonce] = useState(0); // 失败重试触发器（force + noEtag：强制全量）
-  const [probe, setProbe] = useState(0); // [lc-123-rev5] 10 分钟后台探测（force=false：命令层先读缓存判 TTL）
 
   // 失败重试与"到期探测"走**不同**的 force 语义：重试 = force + noEtag（强制全量，别拿坏缓存反复撞）
   const retryRef = useRef(false);
@@ -329,14 +329,33 @@ export function SourcePane({
     return () => window.clearInterval(t);
   }, []);
 
-  // 取数：当季/热门各 1 页；即将播出先取第 1 页（后续页由「加载更多」追）
+  // 取数：当季/热门各 1 页；即将播出先取第 1 页（3 天本地持久化快照，未满 3 天零请求直出）
   useEffect(() => {
     if (!active || src !== "tmdb") return;
     const key = `${mediaType}|${subTab}`;
+    const cacheKey = `classic.tmdb.${mediaType}.${subTab}`;
     const switched = keyRef.current !== key;
     keyRef.current = key;
+    const hard = retryRef.current;
+    retryRef.current = false;
+    const soft = softForceRef.current;
+    softForceRef.current = false;
+
+    if (!hard && !soft) {
+      const snap = readPersist<{ items: TmdbDiscoverItem[]; total: number; totalPages: number }>(cacheKey);
+      if (snap.fresh && snap.data && snap.data.items.length > 0) {
+        appliedKeyRef.current = key;
+        setItems(snap.data.items);
+        setTotal(snap.data.total);
+        setTotalPages(snap.data.totalPages);
+        setPage(1);
+        setErr("");
+        setMoreErr("");
+        return;
+      }
+    }
+
     if (switched) {
-      // 切标签：清空对应状态 + 回骨架（骨架形状贴内容，避免加载完跳动）
       setItems([]);
       setPage(1);
       setTotal(0);
@@ -345,33 +364,30 @@ export function SourcePane({
     }
     let alive = true;
     setBusy(true);
-    setErr(""); // 每次取数（含重试/探测）都先清掉上一次的错误
-    const hard = retryRef.current; // 失败重试：绕过本地缓存且**不带 ETag**（强制全量）
-    retryRef.current = false;
-    const soft = softForceRef.current; // [lc-1640] 顶栏 ⟳：跳过本地 TTL、仍带 If-None-Match
-    softForceRef.current = false;
+    setErr("");
     invoke<DiscoverResp>("tmdb_discover", {
-      // 常规（进页面/10 分钟探测）：force=false ⇒ 命令层「先读磁盘缓存 → 未过期直接返回（零网络）
-      // → 过期才带 ETag 探测（304 就只顺延时间戳）」
       arg: { mode: subTab, mediaType, season: "current", page: 1, force: hard || soft, noEtag: hard },
     })
       .then((d) => {
         if (!alive) return;
-        // changed=false（缓存命中 / 304 / 200 但内容未变）且这份数据已经渲染过 → **一个 state 都不碰**
-        // （零 re-render、滚动位置不动）。只有 内容变了 / 首次 / 换了 key 才落 state。
         if (d?.changed === false && appliedKeyRef.current === key && itemsRef.current.length) return;
+        const nextItems = Array.isArray(d?.items) ? d.items : [];
+        const nextTotal = typeof d?.total === "number" ? d.total : 0;
+        const nextPages = typeof d?.totalPages === "number" ? d.totalPages : 0;
         appliedKeyRef.current = key;
-        setItems(Array.isArray(d?.items) ? d.items : []);
-        setTotal(typeof d?.total === "number" ? d.total : 0);
-        setTotalPages(typeof d?.totalPages === "number" ? d.totalPages : 0);
+        setItems(nextItems);
+        setTotal(nextTotal);
+        setTotalPages(nextPages);
         setPage(1);
+        if (nextItems.length > 0) {
+          writePersist(cacheKey, { items: nextItems, total: nextTotal, totalPages: nextPages });
+        }
       })
       .catch((e) => {
         if (alive) setErr(String(e));
       })
       .finally(() => {
         if (alive) setBusy(false);
-        // [lc-1640] 顶栏 ⟳ 触发的取数结束 → 撤掉顶栏 spinning（无论成功/304/失败）。
         if (refreshingRef.current) {
           refreshingRef.current = false;
           reportBusy("tmdb", false);
@@ -380,27 +396,41 @@ export function SourcePane({
     return () => {
       alive = false;
     };
-  }, [active, src, mediaType, subTab, nonce, probe, reportBusy]);
+  }, [active, src, mediaType, subTab, nonce, reportBusy]);
 
-  // Trakt 公开发现取数（仅在选中 Trakt 源且面板激活时触发）
+  // Trakt 公开发现取数（3 天本地持久化，未满 3 天零请求直出）
   const traktKeyRef = useRef("");
   useEffect(() => {
     if (!active || src !== "trakt") return;
     const key = `${mediaType}|${traktMode}`;
+    const cacheKey = `classic.trakt.${mediaType}.${traktMode}`;
+    const force = tForceRef.current;
+    tForceRef.current = false;
+
+    if (!force) {
+      const snap = readPersist<TmdbDiscoverItem[]>(cacheKey);
+      if (snap.fresh && snap.data && snap.data.length > 0) {
+        traktKeyRef.current = key;
+        setTItems(snap.data);
+        setTErr("");
+        return;
+      }
+    }
+
     if (traktKeyRef.current !== key) {
       traktKeyRef.current = key;
       setTItems([]);
     }
     let alive = true;
-    const force = tForceRef.current;
-    tForceRef.current = false;
     setTBusy(true);
     setTErr("");
     fetchTraktDiscover({ mediaType, mode: traktMode, page: 1, force })
       .then((d) => {
         if (!alive) return;
         if (d?.changed === false && tItems.length > 0 && traktKeyRef.current === key) return;
-        setTItems(Array.isArray(d?.items) ? d.items : []);
+        const nextItems = Array.isArray(d?.items) ? d.items : [];
+        setTItems(nextItems);
+        if (nextItems.length > 0) writePersist(cacheKey, nextItems);
       })
       .catch((e) => {
         if (alive) setTErr(String(e));
@@ -416,15 +446,6 @@ export function SourcePane({
       alive = false;
     };
   }, [active, src, mediaType, traktMode, tNonce, reportBusy]);
-
-  // [lc-123-rev5] 后台探测：每 10 分钟一次 —— **304 极便宜**（未变只传几十字节），
-  // 且命令层只在 TTL 过期时才真发请求；未变时 changed=false ⇒ 上面那个分支一个 state 都不碰。
-  // 只探**当前活动标签**：即将播出是"加载更多"累加出来的列表（用户翻过页就不该被后台缩回去）。
-  useEffect(() => {
-    if (!active || subTab === "upcoming") return;
-    const t = window.setInterval(() => setProbe((n) => n + 1), 10 * 60 * 1000);
-    return () => window.clearInterval(t);
-  }, [active, subTab]);
 
   const upLastPage = Math.min(totalPages > 0 ? totalPages : UP_MAX_PAGE, UP_MAX_PAGE);
   const moreAvail =

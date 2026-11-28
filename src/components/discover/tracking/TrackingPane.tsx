@@ -48,10 +48,11 @@ function fmtTime12(iso: string): string {
 }
 
 function epLabelCN(season: number, episode: number): string {
-  if (!season && !episode) return "";
   if (season > 0 && episode > 0) return `第${season}季 第${episode}集`;
+  if (season === 0 && episode > 0) return `番外 第${episode}集`;
   if (episode > 0) return `第${episode}集`;
-  return `第${season}季`;
+  if (season > 0) return `第${season}季`;
+  return "";
 }
 
 export function TrackingPane({
@@ -73,7 +74,7 @@ export function TrackingPane({
   const [traktItems, setTraktItems] = useState<TraktCalendarItem[]>([]);
   const [bgmDays, setBgmDays] = useState<BgmCalendarDay[]>([]);
   const [bgmWatching, setBgmWatching] = useState<{ id: string; kind: number; name: string }[]>([]);
-  const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number }>>({});
+  const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number; titles: string[] }>>({});
   const [watchlist, setWatchlist] = useState<TraktWatchlistItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
@@ -185,14 +186,17 @@ export function TrackingPane({
             "anilist_day_schedule",
             { start, end: start + 86400 },
           );
-          const idx = new Map<string, { ep: number; at: number }>();
+          const idx = new Map<string, { ep: number; at: number; titles: string[] }>();
           for (const s of res?.items ?? []) {
-            for (const t of s.titles ?? []) {
+            const titles = s.titles ?? [];
+            for (const t of titles) {
               const n = normTitle(t);
-              if (n.length >= 2 && !idx.has(n)) idx.set(n, { ep: s.episode, at: s.airingAt });
+              if (n.length >= 2 && !idx.has(n)) {
+                idx.set(n, { ep: s.episode, at: s.airingAt, titles });
+              }
             }
           }
-          const out: Record<string, { ep: number; at: number }> = {};
+          const out: Record<string, { ep: number; at: number; titles: string[] }> = {};
           for (const it of items) {
             const keys = [normTitle(it.name_cn || it.name), normTitle(it.name)].filter((k) => k.length >= 2);
             let hit = keys.map((k) => idx.get(k)).find(Boolean);
@@ -214,7 +218,7 @@ export function TrackingPane({
       }),
     ).then((parts) => {
       if (!alive) return;
-      const merged: Record<string, { ep: number; at: number }> = {};
+      const merged: Record<string, { ep: number; at: number; titles: string[] }> = {};
       for (const p of parts) Object.assign(merged, p);
       setAirMap(merged);
     });
@@ -236,14 +240,32 @@ export function TrackingPane({
     const traktByShowDay = new Map<string, WeekCalendarEntry>();
 
     if (sourceFilter !== "bgm" && status?.connected) {
-      for (const c of traktItems) {
+      const inRange = traktItems.filter((c) => {
         const dt = new Date(c.firstAired);
         const dayYmd = Number.isNaN(dt.getTime()) ? c.firstAired.slice(0, 10) : toYmd(dt);
-        if (dayYmd < minYmd || dayYmd > maxYmd) continue;
-        const norm = normTitle(c.title);
-        if (norm) traktTitlesThisWeek.add(norm);
+        return dayYmd >= minYmd && dayYmd <= maxYmd;
+      });
+      // 本周已有正片（season > 0）的剧集：剔除同剧附加的 S00 迷你短片/番外，避免同一部番一周出现多次
+      const showsWithRegular = new Set<string>();
+      for (const c of inRange) {
+        for (const raw of [c.title, c.originalTitle, c.rawTitle]) {
+          const n = normTitle(raw);
+          if (n) traktTitlesThisWeek.add(n);
+        }
+        if (c.season > 0) {
+          showsWithRegular.add(c.tmdbId > 0 ? `id:${c.tmdbId}` : `t:${normTitle(c.title)}`);
+        }
+      }
 
-        // 同一部剧同一天有多条（如正片+番外/双集连播）：合并为一张卡片，优先保留正片（season > 0）
+      for (const c of inRange) {
+        const norm = normTitle(c.title);
+        const showKey = c.tmdbId > 0 ? `id:${c.tmdbId}` : `t:${norm}`;
+        if (c.season === 0 && showsWithRegular.has(showKey)) continue;
+
+        const dt = new Date(c.firstAired);
+        const dayYmd = Number.isNaN(dt.getTime()) ? c.firstAired.slice(0, 10) : toYmd(dt);
+
+        // 同一部剧同一天有多条（如双集连播）：合并为一张卡片
         const key = `${dayYmd}|${c.tmdbId || norm}`;
         const existing = traktByShowDay.get(key);
         const epText = epLabelCN(c.season, c.episode);
@@ -294,16 +316,15 @@ export function TrackingPane({
               (!!it.name && libHasTitle(subNames, it.name));
             if (!isFollowing) continue;
 
-            // 跨源去重：如果 Trakt 本周日历已有这部剧（含季后缀/标点差异），不再重复生成 BGM 卡片
+            const air = airMap[String(it.id)];
+            // 跨源去重：用中译名、日文原名及 AniList 三语别名一起比对 Trakt 本周标题，消除不同译名撞车
+            const bgmCandidates = [title, it.name, ...(air?.titles ?? [])].filter(Boolean);
             if (
               traktTitlesThisWeek.size > 0 &&
-              (libHasTitle(traktTitlesThisWeek, title) ||
-                (!!it.name && libHasTitle(traktTitlesThisWeek, it.name)))
+              bgmCandidates.some((cand) => libHasTitle(traktTitlesThisWeek, cand))
             ) {
               continue;
             }
-
-            const air = airMap[String(it.id)];
             const airDateObj = air ? new Date(air.at * 1000) : null;
             const realDayYmd =
               airDateObj && !Number.isNaN(airDateObj.getTime())

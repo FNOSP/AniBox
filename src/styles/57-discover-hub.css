@@ -1691,6 +1691,11 @@
   gap: 6px;
 }
 
+.dhub-stream-list.full {
+  flex: 1;
+  justify-content: space-between;
+}
+
 .dhub-stream-row {
   display: flex;
   align-items: center;

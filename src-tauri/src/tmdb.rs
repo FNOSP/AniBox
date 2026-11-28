@@ -2491,6 +2491,170 @@ pub(crate) async fn mini_meta(media_type: &str, tmdb_id: i64) -> Option<Value> {
     Some(out)
 }
 
+/// 解析剧集单条排期（`next_episode_to_air` / `last_episode_to_air`）。
+fn parse_ep_air(v: Option<&Value>) -> Option<Value> {
+    let obj = v?;
+    if obj.is_null() {
+        return None;
+    }
+    let air_date = obj.get("air_date").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    if air_date.len() < 10 {
+        return None;
+    }
+    Some(json!({
+        "airDate": &air_date[..10],
+        "season": obj.get("season_number").and_then(|x| x.as_i64()).unwrap_or(0),
+        "episode": obj.get("episode_number").and_then(|x| x.as_i64()).unwrap_or(0),
+        "episodeTitle": obj.get("name").and_then(|x| x.as_str()).unwrap_or(""),
+    }))
+}
+
+/// 获取 TMDB 剧集/电影的最新排期摘要（含 next_episode_to_air / last_episode_to_air），走 3 小时短缓存。
+pub(crate) async fn fetch_schedule_summary(media_type: &str, tmdb_id: i64) -> Option<Value> {
+    if tmdb_id <= 0 {
+        return None;
+    }
+    let mt = if media_type == "movie" { "movie" } else { "tv" };
+    let key = format!("json:tmdb:sched:v1:{mt}:{tmdb_id}");
+    if let Some(v) = disk_cache::json_get(&key, 3 * 3600) {
+        return Some(v);
+    }
+    let path = format!("/3/{mt}/{tmdb_id}?language={LANG}");
+    let d = get_json(&path).await.ok()?;
+    let s = |k: &str| d.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let is_movie = mt == "movie";
+    let title = if is_movie {
+        let t = s("title");
+        if t.is_empty() { s("original_title") } else { t }
+    } else {
+        let t = s("name");
+        if t.is_empty() { s("original_name") } else { t }
+    };
+    let original = if is_movie { s("original_title") } else { s("original_name") };
+    let release_date = if is_movie { s("release_date") } else { s("first_air_date") };
+    let next_ep = if is_movie { None } else { parse_ep_air(d.get("next_episode_to_air")) };
+    let last_ep = if is_movie { None } else { parse_ep_air(d.get("last_episode_to_air")) };
+    let out = json!({
+        "tmdbId": tmdb_id,
+        "mediaType": mt,
+        "title": title,
+        "originalTitle": original,
+        "poster": s("poster_path"),
+        "backdropPath": s("backdrop_path"),
+        "releaseDate": release_date,
+        "numberOfSeasons": d.get("number_of_seasons").and_then(|v| v.as_i64()).unwrap_or(0),
+        "nextEp": next_ep,
+        "lastEp": last_ep,
+    });
+    disk_cache::json_put(&key, &out);
+    Some(out)
+}
+
+/// 获取指定剧集某季内的分集播出日期列表（走 3 小时缓存）。
+async fn fetch_season_air_dates(tmdb_id: i64, season: i64) -> Vec<Value> {
+    if tmdb_id <= 0 || season <= 0 {
+        return Vec::new();
+    }
+    let key = format!("json:tmdb:sair:v1:{tmdb_id}:{season}");
+    if let Some(v) = disk_cache::json_get(&key, 3 * 3600) {
+        return v.as_array().cloned().unwrap_or_default();
+    }
+    let path = format!("/3/tv/{tmdb_id}/season/{season}?language={LANG}");
+    let Ok(d) = get_json(&path).await else {
+        return Vec::new();
+    };
+    let eps: Vec<Value> = d
+        .get("episodes")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|e| {
+                    let ad = e.get("air_date").and_then(|x| x.as_str()).unwrap_or("").trim();
+                    if ad.len() < 10 {
+                        return None;
+                    }
+                    Some(json!({
+                        "airDate": &ad[..10],
+                        "season": e.get("season_number").and_then(|x| x.as_i64()).unwrap_or(season),
+                        "episode": e.get("episode_number").and_then(|x| x.as_i64()).unwrap_or(0),
+                        "episodeTitle": e.get("name").and_then(|x| x.as_str()).unwrap_or(""),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let val = Value::Array(eps.clone());
+    disk_cache::json_put(&key, &val);
+    eps
+}
+
+/// 查找订阅条目在 `[start_ymd, end_ymd]` 日历窗口内有更新数据的集数/上映项。
+pub(crate) async fn schedule_entries_in_range(
+    media_type: &str,
+    tmdb_id: i64,
+    start_ymd: &str,
+    end_ymd: &str,
+) -> Option<Value> {
+    let mut summary = fetch_schedule_summary(media_type, tmdb_id).await?;
+    let mut hits: Vec<Value> = Vec::new();
+    let mut seen: std::collections::HashSet<(i64, i64, String)> = std::collections::HashSet::new();
+
+    if media_type == "movie" {
+        let rd = summary.get("releaseDate").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if rd.len() >= 10 {
+            let d10 = &rd[..10];
+            if d10 >= start_ymd && d10 <= end_ymd {
+                hits.push(json!({
+                    "airDate": d10,
+                    "season": 0,
+                    "episode": 0,
+                    "episodeTitle": "电影上映",
+                }));
+            }
+        }
+    } else {
+        for key in ["nextEp", "lastEp"] {
+            if let Some(ep) = summary.get(key).filter(|v| !v.is_null()) {
+                let ad = ep.get("airDate").and_then(|v| v.as_str()).unwrap_or("");
+                let s_no = ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0);
+                let e_no = ep.get("episode").and_then(|v| v.as_i64()).unwrap_or(0);
+                if ad >= start_ymd && ad <= end_ymd && seen.insert((s_no, e_no, ad.to_string())) {
+                    hits.push(ep.clone());
+                }
+            }
+        }
+        // 拉取最近/下一季全集排期，补齐整季在周内的集数（例如连播或已播历史周）
+        let mut seasons_to_check: Vec<i64> = Vec::new();
+        for key in ["nextEp", "lastEp"] {
+            if let Some(s_no) = summary.pointer(&format!("/{key}/season")).and_then(|v| v.as_i64()).filter(|&n| n > 0) {
+                if !seasons_to_check.contains(&s_no) {
+                    seasons_to_check.push(s_no);
+                }
+            }
+        }
+        if seasons_to_check.is_empty() {
+            let n = summary.get("numberOfSeasons").and_then(|v| v.as_i64()).unwrap_or(0);
+            if n > 0 {
+                seasons_to_check.push(n);
+            }
+        }
+        for s_no in seasons_to_check {
+            for ep in fetch_season_air_dates(tmdb_id, s_no).await {
+                let ad = ep.get("airDate").and_then(|v| v.as_str()).unwrap_or("");
+                let e_no = ep.get("episode").and_then(|v| v.as_i64()).unwrap_or(0);
+                if ad >= start_ymd && ad <= end_ymd && seen.insert((s_no, e_no, ad.to_string())) {
+                    hits.push(ep);
+                }
+            }
+        }
+    }
+
+    if let Some(obj) = summary.as_object_mut() {
+        obj.insert("weekEpisodes".into(), Value::Array(hits));
+    }
+    Some(summary)
+}
+
 /// Polaris 发现流通用榜单引擎（对标 Polaris 静态榜单配置表，但全部走本项目签名镜像 + disk_cache 缓存）：
 ///   arg.key                 : 缓存标识（如 "trend_tv_day" / "region_kr_hot" / "net_213"）
 ///   arg.kind                : "trending_day" | "trending_week" | "discover"

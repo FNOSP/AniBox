@@ -7,10 +7,12 @@
 //!   6. `trakt_sync_history`：飞牛媒体库已识别作品同步到 Trakt
 //!   7. `trakt_scrobble` & `trakt_scrobble_guid`：92% 完成阈值 + 完成门闩 + 失败降级 /sync/history
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::trakt::{access_token, load_session, trakt_authed_req};
 use crate::{disk_cache, fnapi, history, tmdb, AppState};
@@ -57,12 +59,21 @@ fn slug_or_default(app: &AppHandle) -> String {
     }
 }
 
+fn is_trakt_connected(app: &AppHandle) -> bool {
+    let s = load_session(app);
+    !access_token(&s).is_empty() || !s.refresh_token_enc.is_empty()
+}
+
 fn date_days_offset(days_offset: i64) -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let z = (secs / 86_400) + days_offset + 719_468;
+    days_since_epoch_to_ymd((secs / 86_400) + days_offset)
+}
+
+fn days_since_epoch_to_ymd(days: i64) -> String {
+    let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
@@ -73,6 +84,82 @@ fn date_days_offset(days_offset: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     let y_real = if m <= 2 { y + 1 } else { y };
     format!("{y_real:04}-{m:02}-{d:02}")
+}
+
+fn ymd_to_days_since_epoch(ymd: &str) -> Option<i64> {
+    let mut it = ymd.split('-');
+    let y: i64 = it.next()?.parse().ok()?;
+    let m: i64 = it.next()?.parse().ok()?;
+    let d: i64 = it.next()?.parse().ok()?;
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = y_adj - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+fn add_days_ymd(ymd: &str, delta: i64) -> String {
+    ymd_to_days_since_epoch(ymd)
+        .map(|base| days_since_epoch_to_ymd(base + delta))
+        .unwrap_or_else(|| ymd.to_string())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CalendarSub {
+    tmdb_id: i64,
+    media_type: String,
+    added_at: i64,
+}
+
+fn subs_file_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join("trakt_calendar_subs.json"))
+}
+
+fn load_calendar_subs(app: &AppHandle) -> Vec<CalendarSub> {
+    let Some(path) = subs_file_path(app) else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<CalendarSub>>(&raw).unwrap_or_default()
+}
+
+fn save_calendar_subs(app: &AppHandle, subs: &[CalendarSub]) {
+    let Some(path) = subs_file_path(app) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(subs) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+/// 并发批量拉取 TMDB 排期摘要（含 nextEp / lastEp / releaseDate）。
+async fn fetch_schedule_batch(items: &[(String, i64)]) -> HashMap<(String, i64), Value> {
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(ENRICH_CONCURRENCY));
+    let mut futs = Vec::with_capacity(items.len());
+    for (mt, id) in items {
+        let sem = sem.clone();
+        let mt = mt.clone();
+        let id = *id;
+        futs.push(async move {
+            let _permit = sem.acquire().await.ok();
+            let v = tmdb::fetch_schedule_summary(&mt, id).await;
+            ((mt, id), v)
+        });
+    }
+    futures_util::future::join_all(futs)
+        .await
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|val| (k, val)))
+        .collect()
 }
 
 async fn enrich_tmdb_batch(items: &[(String, i64)]) -> HashMap<(String, i64), Value> {
@@ -131,6 +218,47 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
         if let Some(cached) = disk_cache::json_get(&cache_key, TRACKING_TTL_SECS) {
             return Ok(cached);
         }
+    }
+
+    let local_subs = load_calendar_subs(&app);
+    // 未连接 Trakt 时返回本地追剧日历订阅列表（带 TMDB 排期），保证追剧状态与日历照常可用
+    if !is_trakt_connected(&app) {
+        let reqs: Vec<(String, i64)> = local_subs
+            .iter()
+            .filter(|s| s.tmdb_id > 0)
+            .map(|s| (s.media_type.clone(), s.tmdb_id))
+            .collect();
+        let sched_map = fetch_schedule_batch(&reqs).await;
+        let watchlist: Vec<Value> = local_subs
+            .iter()
+            .filter_map(|s| {
+                let sc = sched_map.get(&(s.media_type.clone(), s.tmdb_id))?;
+                let rd = sc.get("releaseDate").and_then(|v| v.as_str()).unwrap_or("");
+                let year = if rd.len() >= 4 { &rd[..4] } else { "" };
+                Some(json!({
+                    "traktId": 0,
+                    "tmdbId": s.tmdb_id,
+                    "mediaType": s.media_type,
+                    "title": sc.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                    "poster": sc.get("poster").and_then(|v| v.as_str()).unwrap_or(""),
+                    "backdropPath": sc.get("backdropPath").and_then(|v| v.as_str()).unwrap_or(""),
+                    "year": year,
+                    "listedAt": "",
+                    "nextAirDate": sc.pointer("/nextEp/airDate").and_then(|v| v.as_str()).unwrap_or(""),
+                    "lastAirDate": sc.pointer("/lastEp/airDate").and_then(|v| v.as_str()).unwrap_or(""),
+                    "releaseDate": rd,
+                }))
+            })
+            .collect();
+        let out = json!({
+            "upNext": [],
+            "playback": [],
+            "calendar": [],
+            "watchlist": watchlist,
+            "fetchedAt": now_ms(),
+        });
+        disk_cache::json_put(&cache_key, &out);
+        return Ok(out);
     }
 
     let cal_start = date_days_offset(-2);
@@ -390,19 +518,42 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
         .map(|x| build_calendar_entry(&x, &meta_map))
         .collect();
 
-    // 组装 watchlist
+    // 组装 watchlist（Trakt Watchlist ∪ 本地手动订阅，并附带 TMDB 最新排期供日历跳转）
+    let mut wl_reqs: Vec<(String, i64)> = Vec::new();
+    let mut wl_seen: HashSet<(String, i64)> = HashSet::new();
+    for (arr, mt, key) in [(&wl_m, "movie", "movie"), (&wl_s, "tv", "show")] {
+        for x in arr {
+            let tid = x.get(key).and_then(|o| o.pointer("/ids/tmdb")).and_then(|v| v.as_i64()).unwrap_or(0);
+            if tid > 0 && wl_seen.insert((mt.to_string(), tid)) {
+                wl_reqs.push((mt.to_string(), tid));
+            }
+        }
+    }
+    for sub in &local_subs {
+        if sub.tmdb_id > 0 && wl_seen.insert((sub.media_type.clone(), sub.tmdb_id)) {
+            wl_reqs.push((sub.media_type.clone(), sub.tmdb_id));
+        }
+    }
+    wl_reqs.truncate(48);
+    let sched_map = fetch_schedule_batch(&wl_reqs).await;
+
     let mut watchlist = Vec::new();
+    let mut added_keys: HashSet<(String, i64)> = HashSet::new();
     for (arr, mt, key) in [(&wl_m, "movie", "movie"), (&wl_s, "tv", "show")] {
         for x in arr {
             let obj = x.get(key).unwrap_or(&Value::Null);
             let tmdb_id = obj.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
             let meta = meta_map.get(&(mt.to_string(), tmdb_id));
+            let sc = sched_map.get(&(mt.to_string(), tmdb_id));
             let raw_title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let year_fallback = obj
                 .get("year")
                 .and_then(|v| v.as_i64())
                 .map(|y| y.to_string())
                 .unwrap_or_default();
+            if tmdb_id > 0 {
+                added_keys.insert((mt.to_string(), tmdb_id));
+            }
             watchlist.push(json!({
                 "traktId": obj.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0),
                 "tmdbId": tmdb_id,
@@ -412,6 +563,31 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
                 "backdropPath": meta_str(meta, "backdropPath", ""),
                 "year": meta_str(meta, "year", &year_fallback),
                 "listedAt": x.get("listed_at").and_then(|v| v.as_str()).unwrap_or(""),
+                "nextAirDate": sc.and_then(|v| v.pointer("/nextEp/airDate")).and_then(|v| v.as_str()).unwrap_or(""),
+                "lastAirDate": sc.and_then(|v| v.pointer("/lastEp/airDate")).and_then(|v| v.as_str()).unwrap_or(""),
+                "releaseDate": sc.and_then(|v| v.get("releaseDate")).and_then(|v| v.as_str()).unwrap_or(""),
+            }));
+        }
+    }
+    for sub in &local_subs {
+        if sub.tmdb_id <= 0 || added_keys.contains(&(sub.media_type.clone(), sub.tmdb_id)) {
+            continue;
+        }
+        if let Some(sc) = sched_map.get(&(sub.media_type.clone(), sub.tmdb_id)) {
+            let rd = sc.get("releaseDate").and_then(|v| v.as_str()).unwrap_or("");
+            let year = if rd.len() >= 4 { &rd[..4] } else { "" };
+            watchlist.push(json!({
+                "traktId": 0,
+                "tmdbId": sub.tmdb_id,
+                "mediaType": sub.media_type,
+                "title": sc.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                "poster": sc.get("poster").and_then(|v| v.as_str()).unwrap_or(""),
+                "backdropPath": sc.get("backdropPath").and_then(|v| v.as_str()).unwrap_or(""),
+                "year": year,
+                "listedAt": "",
+                "nextAirDate": sc.pointer("/nextEp/airDate").and_then(|v| v.as_str()).unwrap_or(""),
+                "lastAirDate": sc.pointer("/lastEp/airDate").and_then(|v| v.as_str()).unwrap_or(""),
+                "releaseDate": rd,
             }));
         }
     }
@@ -455,7 +631,7 @@ fn build_calendar_entry(x: &Value, meta_map: &HashMap<(String, i64), Value>) -> 
     })
 }
 
-/// 按指定起始日与天数拉取 Trakt 追剧日历（支撑 Trakt Web 式周历切周与迷你月历选周）。
+/// 按指定起始日与天数拉取追剧周日历（Trakt 我的日历 ∪ 本地订阅/Watchlist 的 TMDB 真实排期补齐）。
 #[tauri::command]
 pub async fn trakt_calendar_week(
     app: AppHandle,
@@ -468,9 +644,10 @@ pub async fn trakt_calendar_week(
         return Err("start_date 须为 YYYY-MM-DD".into());
     }
     let days = days.unwrap_or(7).clamp(1, 31);
+    let end = add_days_ymd(&start, days - 1);
     let force = force.unwrap_or(false);
     let slug = slug_or_default(&app);
-    let cache_key = format!("json:trakt:cal:v2:{slug}:{start}:{days}");
+    let cache_key = format!("json:trakt:cal:v3:{slug}:{start}:{days}");
 
     if !force {
         if let Some(cached) = disk_cache::json_get(&cache_key, TRACKING_TTL_SECS) {
@@ -478,29 +655,105 @@ pub async fn trakt_calendar_week(
         }
     }
 
-    let path = format!("/calendars/my/shows/{start}/{days}");
-    let (code, val) = trakt_authed_req(&app, reqwest::Method::GET, &path, None).await?;
-    if code >= 400 {
-        return Err(format!("获取 Trakt 周日历失败（HTTP {code}）"));
-    }
-    let arr = val.as_array().cloned().unwrap_or_default();
+    let mut items: Vec<Value> = Vec::new();
+    let mut covered_shows: HashSet<i64> = HashSet::new();
+    let mut candidate_subs: Vec<(String, i64)> = load_calendar_subs(&app)
+        .into_iter()
+        .filter(|s| s.tmdb_id > 0)
+        .map(|s| (s.media_type, s.tmdb_id))
+        .collect();
 
-    let mut need_meta: Vec<(String, i64)> = Vec::new();
-    for x in &arr {
-        if let Some(id) = x.pointer("/show/ids/tmdb").and_then(|v| v.as_i64()).filter(|&n| n > 0) {
-            let key = ("tv".to_string(), id);
-            if !need_meta.contains(&key) {
-                need_meta.push(key);
+    if is_trakt_connected(&app) {
+        let cal_path = format!("/calendars/my/shows/{start}/{days}");
+        let (cal_res, wl_res) = tokio::join!(
+            trakt_authed_req(&app, reqwest::Method::GET, &cal_path, None),
+            trakt_authed_req(&app, reqwest::Method::GET, "/sync/watchlist/shows/added/asc?limit=40", None),
+        );
+        let (code, val) = cal_res?;
+        if code >= 400 {
+            return Err(format!("获取 Trakt 周日历失败（HTTP {code}）"));
+        }
+        let arr = val.as_array().cloned().unwrap_or_default();
+
+        let mut need_meta: Vec<(String, i64)> = Vec::new();
+        for x in &arr {
+            if let Some(id) = x.pointer("/show/ids/tmdb").and_then(|v| v.as_i64()).filter(|&n| n > 0) {
+                covered_shows.insert(id);
+                let key = ("tv".to_string(), id);
+                if !need_meta.contains(&key) {
+                    need_meta.push(key);
+                }
+            }
+        }
+        need_meta.truncate(60);
+        let meta_map = enrich_tmdb_batch(&need_meta).await;
+
+        for x in arr {
+            items.push(build_calendar_entry(&x, &meta_map));
+        }
+
+        if let Ok((wl_code, wl_val)) = wl_res {
+            if wl_code < 400 {
+                for x in wl_val.as_array().cloned().unwrap_or_default() {
+                    if let Some(tid) = x.pointer("/show/ids/tmdb").and_then(|v| v.as_i64()).filter(|&n| n > 0) {
+                        let pair = ("tv".to_string(), tid);
+                        if !candidate_subs.contains(&pair) {
+                            candidate_subs.push(pair);
+                        }
+                    }
+                }
             }
         }
     }
-    need_meta.truncate(60);
-    let meta_map = enrich_tmdb_batch(&need_meta).await;
 
-    let items: Vec<Value> = arr
+    // 对 Trakt 日历未下发的订阅/Watchlist 条目，用 TMDB 真实排期（nextEp / lastEp / 当季集数 air_date）补齐本周日历
+    let fallback_targets: Vec<(String, i64)> = candidate_subs
         .into_iter()
-        .map(|x| build_calendar_entry(&x, &meta_map))
+        .filter(|(_, tid)| !covered_shows.contains(tid))
+        .take(36)
         .collect();
+    if !fallback_targets.is_empty() {
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(ENRICH_CONCURRENCY));
+        let mut futs = Vec::with_capacity(fallback_targets.len());
+        for (mt, tid) in fallback_targets {
+            let sem = sem.clone();
+            let s = start.clone();
+            let e = end.clone();
+            futs.push(async move {
+                let _permit = sem.acquire().await.ok();
+                (mt.clone(), tid, tmdb::schedule_entries_in_range(&mt, tid, &s, &e).await)
+            });
+        }
+        for (mt, tid, sched_opt) in futures_util::future::join_all(futs).await {
+            let Some(sched) = sched_opt else { continue };
+            let title = sched.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let orig = sched.get("originalTitle").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let poster = sched.get("poster").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let backdrop = sched.get("backdropPath").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if let Some(eps) = sched.get("weekEpisodes").and_then(|v| v.as_array()) {
+                for ep in eps {
+                    let air_date = ep.get("airDate").and_then(|v| v.as_str()).unwrap_or("");
+                    if air_date.is_empty() {
+                        continue;
+                    }
+                    items.push(json!({
+                        "traktId": 0,
+                        "tmdbId": tid,
+                        "mediaType": mt,
+                        "title": title,
+                        "originalTitle": orig,
+                        "rawTitle": orig,
+                        "poster": poster,
+                        "backdropPath": backdrop,
+                        "firstAired": air_date,
+                        "season": ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0),
+                        "episode": ep.get("episode").and_then(|v| v.as_i64()).unwrap_or(0),
+                        "episodeTitle": ep.get("episodeTitle").and_then(|v| v.as_str()).unwrap_or(""),
+                    }));
+                }
+            }
+        }
+    }
 
     let out = json!({
         "startDate": start,
@@ -511,9 +764,7 @@ pub async fn trakt_calendar_week(
     Ok(out)
 }
 
-/// 追剧开关（WWPlayer §2.2 互斥对）：
-///   follow=true  → 加入 watchlist + 从 users/hidden/calendar 移除
-///   follow=false → 加入 users/hidden/calendar + 从 watchlist 移除
+/// 追剧开关（本地日历订阅 ∪ Trakt watchlist/hidden，确保添加后有更新立刻入历）：
 #[tauri::command]
 pub async fn trakt_toggle_watch(
     app: AppHandle,
@@ -524,27 +775,66 @@ pub async fn trakt_toggle_watch(
     if tmdb_id <= 0 {
         return Err("缺少有效 tmdb_id".into());
     }
-    let key = if media_type == "movie" { "movies" } else { "shows" };
-    let payload = json!({ key: [{ "ids": { "tmdb": tmdb_id } }] });
+    let mt = if media_type == "movie" { "movie" } else { "tv" };
+
+    // 1) 同步维护本地日历订阅表（无论是否绑定 Trakt 均可即时生效）
+    let mut subs = load_calendar_subs(&app);
+    subs.retain(|s| !(s.tmdb_id == tmdb_id && s.media_type == mt));
     if follow {
-        let (c1, _) = trakt_authed_req(&app, reqwest::Method::POST, "/sync/watchlist", Some(&payload)).await?;
-        let _ = trakt_authed_req(&app, reqwest::Method::POST, "/users/hidden/calendar/remove", Some(&payload)).await;
-        if c1 == 420 {
-            return Err("Trakt 待看清单已达非会员上限".into());
-        }
-        if c1 >= 400 {
-            return Err(format!("加入追剧失败（HTTP {c1}）"));
-        }
-    } else {
-        let _ = trakt_authed_req(&app, reqwest::Method::POST, "/sync/watchlist/remove", Some(&payload)).await;
-        if key == "shows" {
-            let _ = trakt_authed_req(&app, reqwest::Method::POST, "/users/hidden/calendar", Some(&payload)).await;
+        subs.insert(
+            0,
+            CalendarSub {
+                tmdb_id,
+                media_type: mt.to_string(),
+                added_at: now_ms(),
+            },
+        );
+    }
+    save_calendar_subs(&app, &subs);
+
+    // 2) 已连接 Trakt 时同步写入/移出 Trakt Watchlist 与隐藏列表
+    let mut trakt_synced = false;
+    if is_trakt_connected(&app) {
+        let key = if mt == "movie" { "movies" } else { "shows" };
+        let payload = json!({ key: [{ "ids": { "tmdb": tmdb_id } }] });
+        if follow {
+            let (c1, _) = trakt_authed_req(&app, reqwest::Method::POST, "/sync/watchlist", Some(&payload)).await?;
+            let _ = trakt_authed_req(&app, reqwest::Method::POST, "/users/hidden/calendar/remove", Some(&payload)).await;
+            if c1 == 420 {
+                return Err("Trakt 待看清单已达非会员上限".into());
+            }
+            if c1 >= 400 {
+                return Err(format!("加入追剧失败（HTTP {c1}）"));
+            }
+            trakt_synced = true;
+        } else {
+            let _ = trakt_authed_req(&app, reqwest::Method::POST, "/sync/watchlist/remove", Some(&payload)).await;
+            if key == "shows" {
+                let _ = trakt_authed_req(&app, reqwest::Method::POST, "/users/hidden/calendar", Some(&payload)).await;
+            }
+            trakt_synced = true;
         }
     }
-    let slug = slug_or_default(&app);
-    let cache_key = format!("json:trakt:tracking:v2:{slug}");
-    disk_cache::json_put(&cache_key, &Value::Null);
-    Ok(json!({ "ok": true, "following": follow }))
+
+    // 3) 立即失效周日历与追踪总览缓存
+    disk_cache::invalidate_prefix("json:trakt:tracking:");
+    disk_cache::invalidate_prefix("json:trakt:cal:");
+
+    // 4) 查询 TMDB 排期摘要返回真实更新日期给前端提示
+    let sched = if follow {
+        tmdb::fetch_schedule_summary(mt, tmdb_id).await
+    } else {
+        None
+    };
+
+    Ok(json!({
+        "ok": true,
+        "following": follow,
+        "traktSynced": trakt_synced,
+        "nextAirDate": sched.as_ref().and_then(|v| v.pointer("/nextEp/airDate")).and_then(|v| v.as_str()).unwrap_or(""),
+        "lastAirDate": sched.as_ref().and_then(|v| v.pointer("/lastEp/airDate")).and_then(|v| v.as_str()).unwrap_or(""),
+        "releaseDate": sched.as_ref().and_then(|v| v.get("releaseDate")).and_then(|v| v.as_str()).unwrap_or(""),
+    }))
 }
 
 /// 「不再继续」联动 Trakt（WWPlayer §2.8）：

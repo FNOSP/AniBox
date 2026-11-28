@@ -85,3 +85,6 @@
 /* [lc-2402] 社区 v2（账号 + 设备管理；前缀 cv2-，页面级引入为 CommunityPage.tsx，
    这里兜底保证弹层/portal 场景也有样式） */
 @import "./56-community.css";
+
+/* [discover-hub] 发现页重构：分页胶囊 + 追剧页签 + 社区强绑定个人数据面板 */
+@import "./57-discover-hub.css";

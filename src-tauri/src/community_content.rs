@@ -219,6 +219,244 @@ pub async fn community_v2_read_notifications(
     post_authed(&app, "/v2/notifications/read", &payload).await
 }
 
+// ─────────── 动态楼中楼回帖通道 & 反馈建议计划看板状态通道 ───────────
+// Worker `readTmdbId` 允许 (0, 1_000_000_000) 整数，正常 TMDB ID < 10_000_000。
+// 用确定性 FNV-1a 64-bit 将每个 post_id 映射到专属通道段：
+//   · [500_000_000, 699_999_999]：该动态/反馈帖的直属楼中楼回帖通道
+//   · [700_000_000, 899_999_999]：该反馈帖的管理员计划状态通道（仅认服务端签发的 badge="admin"）
+
+pub(crate) const PLAN_MARKER_PREFIX: &str = "[[ANIBOX_PLAN:";
+pub(crate) const PLAN_MARKER_SUFFIX: &str = "]]";
+
+fn fnv1a64(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in s.as_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+pub(crate) fn post_reply_channel_id(post_id: &str) -> i64 {
+    500_000_000 + ((fnv1a64(post_id.trim()) % 200_000_000) as i64)
+}
+
+pub(crate) fn post_plan_channel_id(post_id: &str) -> i64 {
+    700_000_000 + ((fnv1a64(post_id.trim()) % 200_000_000) as i64)
+}
+
+pub(crate) fn put_plan_cache(post_id: &str, plan: &Value) {
+    let key = format!("json:cm:plan:v1:{}", post_id.trim());
+    crate::disk_cache::json_put(&key, plan);
+}
+
+fn parse_admin_plan_body(body: &str) -> Option<Value> {
+    let s = body.trim();
+    let inner = s.strip_prefix(PLAN_MARKER_PREFIX)?.strip_suffix(PLAN_MARKER_SUFFIX)?;
+    let parsed: Value = serde_json::from_str(inner).ok()?;
+    let status = parsed.get("status").and_then(|v| v.as_str()).unwrap_or("open");
+    if !matches!(status, "open" | "planned" | "in_progress" | "completed" | "declined") {
+        return None;
+    }
+    Some(json!({
+        "status": status,
+        "pinned": parsed.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false),
+        "note": parsed.get("note").and_then(|v| v.as_str()).unwrap_or(""),
+        "updatedAt": parsed.get("updatedAt").and_then(|v| v.as_i64()).unwrap_or(0),
+    }))
+}
+
+/// 获取单条动态/反馈帖的直属楼中楼回帖列表（含二级回复与作者认证徽章）。
+#[tauri::command]
+pub async fn community_v2_post_replies(app: tauri::AppHandle, post_id: String) -> Result<Value, String> {
+    let pid = post_id.trim().to_string();
+    if pid.is_empty() {
+        return Err("缺少 postId".into());
+    }
+    let ch = post_reply_channel_id(&pid);
+    let dev = crate::community::device_id(&app);
+
+    let v1_fut = async {
+        let resp = http()
+            .get(format!("{}/v1/comments?mediaType=tv&tmdbId={ch}&cursor=0&limit=50", base_url()))
+            .header("X-Anibox-Device", &dev)
+            .timeout(Duration::from_millis(READ_TIMEOUT_MS))
+            .send()
+            .await
+            .map_err(|e| net_err(&e))?;
+        parse_v2(resp).await
+    };
+    let v2_path = format!("/v2/works/tv/{ch}");
+    let v2_fut = get_authed(&app, &v2_path);
+    let (v1_res, v2_res) = tokio::join!(v1_fut, v2_fut);
+
+    let mut badge_map: std::collections::HashMap<String, (String, String, bool)> = std::collections::HashMap::new();
+    if let Ok(w) = v2_res {
+        if let Some(arr) = w.get("comments").and_then(|v| v.as_array()) {
+            for c in arr {
+                if let Some(cid) = c.get("id").and_then(|v| v.as_str()) {
+                    let badge = c.get("badge").and_then(|v| v.as_str()).unwrap_or("user").to_string();
+                    let suffix = c.get("nickSuffix").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let mine = c.get("mine").and_then(|v| v.as_bool()).unwrap_or(false);
+                    badge_map.insert(cid.to_string(), (badge, suffix, mine));
+                }
+            }
+        }
+    }
+
+    let v1_data = v1_res?;
+    let mut items = v1_data
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    for it in &mut items {
+        if let Some(obj) = it.as_object_mut() {
+            let cid = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if let Some((badge, suffix, mine)) = badge_map.get(&cid) {
+                obj.insert("badge".into(), json!(badge));
+                obj.insert("nickSuffix".into(), json!(suffix));
+                if *mine {
+                    obj.insert("mine".into(), json!(true));
+                }
+            }
+        }
+    }
+
+    let total = v1_data.get("total").and_then(|v| v.as_i64()).unwrap_or(items.len() as i64);
+    Ok(json!({
+        "postId": pid,
+        "total": total,
+        "items": items,
+    }))
+}
+
+/// 对动态或反馈帖发表回帖（或楼中楼二级回复，自动触发被回复者通知）。
+#[tauri::command]
+pub async fn community_v2_post_reply_send(
+    app: tauri::AppHandle,
+    post_id: String,
+    parent_id: Option<String>,
+    body: String,
+    client_request_id: String,
+) -> Result<Value, String> {
+    let pid = post_id.trim();
+    if pid.is_empty() {
+        return Err("缺少 postId".into());
+    }
+    let client_request_id = uuid_or_err(&client_request_id)?;
+    let text = body.trim().to_string();
+    if text.chars().count() < 2 {
+        return Err("回复至少 2 个字".into());
+    }
+    if text.chars().count() > 2000 {
+        return Err("回复最多 2000 字".into());
+    }
+    // Worker COMMENT_MIN_BODY = 3，2 字短回复补一个全角空格避免被 400 拦回
+    let padded = if text.chars().count() == 2 {
+        format!("{text} ")
+    } else {
+        text
+    };
+    let ch = post_reply_channel_id(pid);
+    let mut payload = json!({
+        "mediaType": "tv",
+        "tmdbId": ch,
+        "title": format!("post:{pid}"),
+        "body": padded,
+        "clientRequestId": client_request_id,
+    });
+    if let Some(p) = parent_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        payload["parentId"] = json!(p);
+    }
+    post_authed(&app, "/v2/comments", &payload).await
+}
+
+/// 删除本人发表的回帖。
+#[tauri::command]
+pub async fn community_v2_delete_reply(app: tauri::AppHandle, id: String) -> Result<Value, String> {
+    let cid = uuid_or_err(&id)?;
+    let dev = crate::community::device_id(&app);
+    let resp = http()
+        .delete(format!("{}/v1/comments/{cid}", base_url()))
+        .header("X-Anibox-Device", &dev)
+        .timeout(Duration::from_millis(WRITE_TIMEOUT_MS))
+        .send()
+        .await
+        .map_err(|e| net_err(&e))?;
+    parse_v2(resp).await
+}
+
+/// 批量读取反馈建议帖的官方计划状态（仅采信服务端校验 `badge == "admin"` 的最新指令）。
+#[tauri::command]
+pub async fn community_v2_plan_batch(
+    app: tauri::AppHandle,
+    post_ids: Vec<String>,
+    force: Option<bool>,
+) -> Result<Value, String> {
+    let force = force.unwrap_or(false);
+    let mut uniq: Vec<String> = Vec::new();
+    for raw in post_ids.into_iter().take(40) {
+        let s = raw.trim().to_string();
+        if !s.is_empty() && !uniq.contains(&s) {
+            uniq.push(s);
+        }
+    }
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+    let mut futs = Vec::with_capacity(uniq.len());
+    for pid in uniq {
+        let app_c = app.clone();
+        let sem = sem.clone();
+        futs.push(async move {
+            let cache_key = format!("json:cm:plan:v1:{pid}");
+            if !force {
+                if let Some(cached) = crate::disk_cache::json_get(&cache_key, 45) {
+                    return (pid, cached);
+                }
+            }
+            let _permit = sem.acquire().await.ok();
+            let ch = post_plan_channel_id(&pid);
+            let mut resolved = json!({
+                "status": "open",
+                "pinned": false,
+                "note": "",
+                "updatedAt": 0,
+            });
+            if let Ok(w) = get_authed(&app_c, &format!("/v2/works/tv/{ch}")).await {
+                if let Some(arr) = w.get("comments").and_then(|v| v.as_array()) {
+                    // comments 按 created_at DESC 排列，取最新一条 badge == "admin" 的合法状态指令
+                    for c in arr {
+                        let is_admin = c.get("badge").and_then(|v| v.as_str()) == Some("admin");
+                        let deleted = c.get("deleted").and_then(|v| v.as_bool()).unwrap_or(false);
+                        if !is_admin || deleted {
+                            continue;
+                        }
+                        if let Some(body) = c.get("body").and_then(|v| v.as_str()) {
+                            if let Some(mut p) = parse_admin_plan_body(body) {
+                                if let Some(ts) = c.get("createdAt").and_then(|v| v.as_i64()) {
+                                    if p.get("updatedAt").and_then(|v| v.as_i64()).unwrap_or(0) == 0 {
+                                        p["updatedAt"] = json!(ts);
+                                    }
+                                }
+                                resolved = p;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            crate::disk_cache::json_put(&cache_key, &resolved);
+            (pid, resolved)
+        });
+    }
+    let mut out = serde_json::Map::new();
+    for (pid, val) in futures_util::future::join_all(futs).await {
+        out.insert(pid, val);
+    }
+    Ok(Value::Object(out))
+}
+
 // ───────────────────────── 测试 ─────────────────────────
 
 #[cfg(test)]

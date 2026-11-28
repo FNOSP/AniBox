@@ -258,6 +258,64 @@ pub async fn community_admin_stats(app: tauri::AppHandle) -> Result<Value, Strin
     get_authed(&app, "/v2/admin/stats").await
 }
 
+/// 管理员实时设定反馈建议的计划版状态、订选置顶与官方进度备注。
+#[tauri::command]
+pub async fn community_admin_set_plan(
+    app: tauri::AppHandle,
+    post_id: String,
+    status: String,
+    pinned: bool,
+    note: Option<String>,
+) -> Result<Value, String> {
+    let pid = post_id.trim().to_string();
+    if pid.is_empty() {
+        return Err("缺少 postId".into());
+    }
+    let st = status.trim().to_string();
+    if !matches!(st.as_str(), "open" | "planned" | "in_progress" | "completed" | "declined") {
+        return Err("计划状态不合法".into());
+    }
+    let me = get_authed(&app, "/v2/account/me").await?;
+    if me.get("role").and_then(|v| v.as_str()) != Some("admin") {
+        return Err("需要管理员权限".into());
+    }
+
+    let clean_note = note.unwrap_or_default().trim().chars().take(240).collect::<String>();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let plan_obj = json!({
+        "status": st,
+        "pinned": pinned,
+        "note": clean_note,
+        "updatedAt": now,
+    });
+    let marker = format!(
+        "{}{}{}",
+        crate::community_content::PLAN_MARKER_PREFIX,
+        plan_obj,
+        crate::community_content::PLAN_MARKER_SUFFIX
+    );
+    let ch = crate::community_content::post_plan_channel_id(&pid);
+    let b: [u8; 16] = rand::random();
+    let req_id = format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-4{:01x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6] & 0x0f, b[7],
+        (b[8] & 0x3f) | 0x80, b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    );
+    let payload = json!({
+        "mediaType": "tv",
+        "tmdbId": ch,
+        "title": format!("plan:{pid}"),
+        "body": marker,
+        "clientRequestId": req_id,
+    });
+    post_authed(&app, "/v2/comments", &payload).await?;
+    crate::community_content::put_plan_cache(&pid, &plan_obj);
+    Ok(plan_obj)
+}
+
 // ───────────────────────── 测试 ─────────────────────────
 
 #[cfg(test)]

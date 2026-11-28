@@ -4999,6 +4999,11 @@ pub fn run() {
             community_content::community_v2_notifications,
             community_content::community_v2_read_notifications,
             community_content::community_v2_me,
+            community_content::community_v2_post_replies,
+            community_content::community_v2_post_reply_send,
+            community_content::community_v2_delete_reply,
+            community_content::community_v2_plan_batch,
+            tmdb::tmdb_mini_batch,
             // [lc-2446] 社区 v2 P4：举报 + 管理
             community_admin::community_v2_report,
             community_admin::community_admin_reports,
@@ -5015,6 +5020,7 @@ pub fn run() {
             community_admin::community_admin_ban_device,
             community_admin::community_admin_audit,
             community_admin::community_admin_stats,
+            community_admin::community_admin_set_plan,
             // [lc-2442] v2 反馈（随社区账号；附图）
             feedback::feedback_submit_v2,
             feedback::feedback_mine_v2,

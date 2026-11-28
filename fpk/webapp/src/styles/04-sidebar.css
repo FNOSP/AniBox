@@ -1,0 +1,183 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [lc-1427] 侧边栏：**覆盖式浮层**（用户要求"不要挤首页，改成展开覆盖到上层"）
+
+   原来是 `.main-row` flex 里的一个布局项（224px）—— 展开时把内容区挤窄，
+   首页轮播/海报因此被压出横向变形。现在改成 `position: absolute` 浮层：
+   内容区**永远占满**，侧栏展开时盖在上面，带毛玻璃能看见底下的内容。
+   动画保留并加强（用户要求"动画不要少"）：
+     · 展开/收起 = 位移 + 缩放 + 淡入，带轻微过冲（"抽出来"的手感）
+     · 背景 = **动态模糊**（backdrop-filter），不是实心色（用户要求）
+   ══════════════════════════════════════════════════════════════════════════════ */
+.sidebar {
+  position: absolute;      /* 脱离文档流：不再挤占内容区宽度 */
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 45;             /* 内容之上、顶栏(50)之下 —— 顶栏的汉堡键仍可点 */
+  width: 224px;
+  /* 背景 = 半透明 + 动态模糊（用户要求"背景色做动态模糊不要实心色"）。
+     半透明度刻意压低，模糊才看得出来；底色仍走主题变量，深浅主题都自然。 */
+  /* 动态模糊玻璃：半透明底色 + backdrop-filter。透明度取 0.82，
+     既保留毛玻璃质感，又不会让背后内容清楚透出来。 */
+  background: rgba(245, 245, 247, 0.82);
+  backdrop-filter: blur(22px) saturate(1.35);
+  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  border-right: 1px solid var(--line);
+  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.14);
+  padding: var(--sp-7) var(--sp-3) var(--sp-3);
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  /* [lc-1429] 动画换一套更优雅的（用户："侧栏动画换一个，这个不够优雅"）。
+     上一版的问题：`scale(0.97)` 让侧栏内容**轻微变形**（文字被缩放会糊一瞬），
+     过冲缓动 `var(--ease-spring)` 在覆盖式侧栏上又显得"弹"。
+     这一版：
+       · **只做位移**（不再缩放）→ 文字始终清晰，是"滑出"而不是"弹出来"；
+       · 缓动 `var(--ease-enter)` —— 起步快、收尾长
+         （Material 的 emphasized-decelerate 手感），停下时**平稳落位**、无回弹；
+       · 时长 --dur-page（230ms）：224px 的位移用这点时间才显得从容；
+       · 收起后用 `visibility: hidden`（延迟到动画结束）撤出可访问性树。 */
+  transition:
+    transform var(--dur-page) var(--ease-enter),
+    box-shadow var(--dur-page) var(--ease-enter),
+    visibility 0s linear 0ms;
+  will-change: transform;
+}
+/* 收起态：整体左移出屏 + 淡出 + 轻微缩小（不是"挤没"，是"抽走"） */
+/* 深色主题：同样半透明 + 模糊，透明度略高于浅色主题以保证可读 */
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
+  background: rgba(28, 28, 30, 0.82);
+}
+/* [ui-opacity] 侧栏玻璃跟随「界面透明度」：比外壳略实 4%（--ui-sidebar-alpha），
+   模糊与描边不变。用 `rgb(R G B / alpha)`（WebView2 109 起即支持）而不是 color-mix()：
+   color-mix 需要 WebView2 ≥ 111，在 109/110 上会落到上面固定 alpha 的兜底值（调了没反应）。 */
+.sidebar {
+  background: rgb(245 245 247 / var(--ui-sidebar-alpha, 89%));
+}
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
+  background: rgb(28 28 30 / var(--ui-sidebar-alpha, 89%));
+}
+/* 收起态：平滑滑出屏（不缩放、不淡出 —— 淡出会让"滑走"失去实体感） */
+.sidebar.collapsed {
+  transform: translateX(-100%);
+  pointer-events: none;
+  box-shadow: none;
+  /* 动画期间保持可见，结束后才撤出渲染/可访问性树 */
+  visibility: hidden;
+  transition:
+    transform var(--dur-page) var(--ease-enter),
+    box-shadow var(--dur-page) var(--ease-enter),
+    visibility 0s linear 285ms;
+}
+/* 无毛玻璃支持时（极旧 WebView）：退回接近实心的主题底色，至少保证可读 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .sidebar {
+    background: #f5f5f7;
+  }
+  [data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
+    background: #1c1c1e;
+  }
+}
+/* [lc-2120] 性能模式（html.perf）下的兜底 —— 这是「dev 正常、打包版侧栏几乎全透」的真因。
+   .perf 会 `backdrop-filter: none !important` 关掉所有模糊，但侧栏底色仍只有 89%
+   不透明度：**没有模糊时，89% 的半透明就是真的在透桌面**，观感变成"侧栏只有六成不透明"。
+   @supports 那条兜底挡不住这种情形 —— 它检测的是浏览器**支不支持** backdrop-filter，
+   而这里是被我们自己关掉的，仍算"支持"。
+   ⇒ 进入性能模式时把侧栏补成实底（与 .set-card 等浮层同一档 --panel）。
+   与 `.perf .close-ask-box` 是同一类修复（见 21-settings.css）。 */
+.perf .sidebar {
+  background: var(--panel);
+}
+@media (prefers-reduced-motion: reduce) {
+  /* 少动效：不做位移动画，直接切换（visibility 仍即时生效） */
+  .sidebar,
+  .sidebar.collapsed {
+    transition: none;
+  }
+  .sidebar.collapsed {
+    transform: none;
+    visibility: hidden;
+  }
+  .sidebar-scrim {
+    animation: none;
+  }
+}
+.side-avatar {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: #fff;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  object-fit: contain;
+  overflow: hidden;
+}
+.side-usermeta {
+  min-width: 0;
+}
+.side-user-name {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-user-server {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-head {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  padding: var(--sp-3) var(--sp-3) var(--sp-2);
+  letter-spacing: 2px;
+}
+.side-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  color: var(--text);
+  font-size: var(--fs-ctl);
+  transition: background var(--dur-tap), color var(--dur-tap);
+}
+.side-item:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+.side-item.active {
+  /* [lc-2111] 苹果侧栏语义：选中只靠**中性底色加深**表达，不加彩色描边/发光。
+     原来这里是蓝紫→陶土的彩色内描边，在深色侧栏上像一条荧光边。 */
+  background: var(--sel-bg);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.side-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  min-width: 18px;
+}
+.side-ico svg {
+  display: block;
+  opacity: 0.9;
+}
+.side-item:hover .side-ico svg,
+.side-item.active .side-ico svg {
+  opacity: 1;
+}
+

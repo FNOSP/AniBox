@@ -1,0 +1,449 @@
+// player/PlaybackManager.ts —— 播放编排（计划书 §6.1：决策/队列/上报，学 jellyfin
+// playbackmanager 语义）。
+//
+// 起播链路：
+//   ① play/info（itemGuid → 真实集 guid + media_guid + ts 续播点 + 流 guid 群）
+//   ② qualities（FileStream/VideoStream/Audio/字幕全量 + 档位表）
+//   ③ §6.2 四态决策 → 直链（webapp/stream/direct）或 HLS（转码会话 / IPTV）
+//   ④ ProgressReporter 起表（10s 自动 + 事件即时 + 停止显式）
+//
+// §6.2 四态决策：
+//   ① mp4 + H.264/AAC → 原生直连（video.src）
+//   ② 转码需求（浏览器解不动 / 烧录字幕）→ 飞牛转码 m3u8（hls.js）
+//   ③④ 直链特殊容器（mkv/HEVC）+ 用户开「原盘直连」→ WasmEngine（失败自动回退 ②）
+//   直播 IPTV → hls.js
+
+import { HlsEngine } from "./engine/HlsEngine";
+import { WasmEngine, probeWasmDecoder, hasSharedArrayBuffer } from "./engine/WasmEngine";
+import { canNativePlay, hasWebCodecsHevc, isHlsUrl, type MediaEngine, type MediaEngineEvents, type TrackDesc } from "./engine/MediaEngine";
+import { fetchPlayInfo, fetchQualities } from "../api/detailData";
+import { switchQuality, normalizeTiers, type QualityTier } from "./quality";
+import { ProgressReporter } from "./progress";
+import type { PlayTarget } from "../types";
+
+export type PlayBadge =
+  | { state: "native"; reason: "" }
+  | { state: "transcode"; reason: string }
+  | { state: "wasm"; reason: string }
+  | { state: "direct-proxy"; reason: "" };
+
+export interface PlaybackSnapshot {
+  badge: PlayBadge;
+  tiers: QualityTier[];
+  currentHeight: number;
+  audioTracks: TrackDesc[];
+  subtitleTracks: TrackDesc[];
+  positionSec: number;
+  durationSec: number;
+}
+
+export interface PlaybackManagerEvents {
+  onSnapshot?(s: PlaybackSnapshot): void;
+  onEngineReady?(engine: MediaEngine): void;
+  onError?(e: Error): void;
+}
+
+export class PlaybackManager {
+  private engine: MediaEngine | null = null;
+  private reporter: ProgressReporter;
+  private ev: PlaybackManagerEvents = {};
+  private target: PlayTarget | null = null;
+  private playInfo: any = null;
+  private qualities: any = null;
+  private tiers: QualityTier[] = [];
+  private currentHeight = 0;
+  private currentLink = ""; // 当前正在播的地址（direct URL 或 m3u8）
+  private isTranscode = false;
+  private badge: PlayBadge = { state: "native", reason: "" };
+  private audioTracks: TrackDesc[] = [];
+  private subtitleTracks: TrackDesc[] = [];
+  private destroyed = false;
+  private localKey: string;
+  /** 「原盘直连（软解）」三态：smart/force/off，默认 smart（§7）。 */
+  directMode: "smart" | "force" | "off" = "smart";
+
+  constructor(localKey: string, events: PlaybackManagerEvents = {}) {
+    this.localKey = localKey;
+    this.ev = events;
+    this.reporter = new ProgressReporter(localKey);
+  }
+
+  /** 起播。engineHost = 引擎挂载容器；events = 转给引擎的事件。 */
+  async start(target: PlayTarget, engineHost: HTMLElement, events: MediaEngineEvents): Promise<void> {
+    this.target = target;
+    // ① play/info
+    const info = await fetchPlayInfo(target.guid);
+    this.playInfo = info;
+    const item = info?.item ?? {};
+    const itemGuid = String(item.guid ?? target.guid);
+    const resumeSec = Number(info?.ts ?? item.ts ?? 0) || 0;
+
+    // 直播（无 media_guid/duration）：直接 HLS
+    const liveUrl = (info as any)?.live_url ?? (info as any)?.liveUrl;
+    if (liveUrl) {
+      await this.startHls(liveUrl, engineHost, events, itemGuid, 0, "直播");
+      return;
+    }
+
+    // ② qualities（mediainfo 全量）
+    let qs: any = null;
+    try {
+      qs = await fetchQualities(itemGuid);
+      this.qualities = qs;
+      this.tiers = normalizeTiers(qs?.qualities ?? []);
+      this.audioTracks = toTrackDescs(qs?.mediainfo?.audio_streams);
+      this.subtitleTracks = toSubtitleDescs(qs?.mediainfo?.subtitle_streams);
+    } catch (e) {
+      console.warn("[playback] qualities 获取失败（继续按转码走）:", e);
+    }
+
+    const fileGuid = String(qs?.fileGuid ?? "");
+    const videoGuid = String(qs?.videoGuid ?? "");
+    const audioGuid = String(qs?.audioGuid ?? "");
+    const codecName = String(qs?.codecName ?? "");
+    const container = String((qs?.mediainfo?.file_stream as any)?.file_name ?? "").split(".").pop() ?? "";
+    const vCodec = codecName || String((qs?.mediainfo?.video_stream as any)?.codec_name ?? "");
+    const aCodec = String((qs?.mediainfo?.audio_streams as any)?.[0]?.codec_name ?? "aac");
+
+    // ③ 四态决策
+    const decision = this.decide(container, vCodec, aCodec, this.subtitleTracks.length);
+    this.badge = decision.badge;
+
+    if (decision.mode === "native") {
+      // ① 原生直连：video.src = webapp/stream/direct（Range 透传）
+      const url = directUrl(itemGuid);
+      await this.startEngine(new HlsEngine(events), engineHost);
+      await (this.engine as HlsEngine).openDirect(url, { startSec: resumeSec });
+      this.currentLink = url;
+      this.isTranscode = false;
+      this.currentHeight = 0;
+    } else if (decision.mode === "wasm") {
+      // ③④ libmedia 直连软解（§7 兜底车道；失败自动回退转码）
+      try {
+        const probe = await probeWasmDecoder();
+        if (!probe || !hasSharedArrayBuffer()) {
+          throw new Error(`wasm 环境不可用（decoder=${probe} sab=${hasSharedArrayBuffer()}）`);
+        }
+        await this.startEngine(new WasmEngine(events), engineHost);
+        await (this.engine as WasmEngine).openDirect(directUrl(itemGuid), { startSec: resumeSec });
+        this.currentLink = directUrl(itemGuid);
+        this.isTranscode = false;
+        this.currentHeight = 0;
+        this.emitSnapshot();
+        return;
+      } catch (e) {
+        console.warn("[playback] wasm 直连失败 → 回退转码:", e);
+        this.badge = { state: "transcode", reason: "直连软解不可用，已回退转码" };
+      }
+    }
+
+    // ② 转码会话（默认路径）
+    try {
+      const r = await requestTranscodeSession({
+        itemGuid,
+        mediaGuid: String(item.media_guid ?? this.playInfo?.media_guid ?? ""),
+        fileGuid,
+        videoGuid,
+        audioGuid,
+        subtitleGuid: String(item.subtitle_guid ?? ""),
+        codecName,
+        resolution: this.tiers[0]?.resolution ?? "1080p",
+        bitrate: Math.round(this.tiers[0]?.bitrate ?? 0),
+        startSeconds: Math.floor(resumeSec),
+        oldPlayLink: "", // 首建
+      });
+      await this.startHls(r.playLink, engineHost, events, itemGuid, resumeSec, this.badge.reason || "转码");
+      this.currentHeight = 0; // 首建按档位表最高档（服务端默认）
+    } catch (e: any) {
+      this.ev.onError?.(new Error(`转码会话创建失败: ${e?.message ?? e}`));
+      throw e;
+    }
+  }
+
+  /** IPTV / 直播 HLS（不经飞牛会话）。 */
+  async startLive(url: string, engineHost: HTMLElement, events: MediaEngineEvents, localKey: string): Promise<void> {
+    this.target = { guid: localKey, title: "直播" };
+    this.localKey = localKey;
+    await this.startHls(url, engineHost, events, localKey, 0, "直播");
+  }
+
+  private async startHls(
+    url: string,
+    engineHost: HTMLElement,
+    events: MediaEngineEvents,
+    itemGuid: string,
+    resumeSec: number,
+    reason: string,
+  ): Promise<void> {
+    this.badge = this.badge.state === "native" && reason !== "直播" ? { state: "transcode", reason } : this.badge;
+    if (!this.engine) {
+      await this.startEngine(new HlsEngine(events), engineHost);
+    }
+    await (this.engine as HlsEngine).openHls(url, { startSec: resumeSec });
+    this.currentLink = url;
+    this.isTranscode = true;
+    this.startReporting(itemGuid, resumeSec);
+    this.emitSnapshot();
+    this.ev.onEngineReady?.(this.engine!);
+  }
+
+  private async startEngine(engine: MediaEngine, engineHost: HTMLElement): Promise<void> {
+    this.engine?.destroy();
+    this.engine = engine;
+    await engine.mount(engineHost);
+  }
+
+  private startReporting(itemGuid: string, resumeSec: number): void {
+    const item = this.playInfo?.item ?? {};
+    this.reporter.start(
+      {
+        itemGuid,
+        mediaGuid: item.media_guid,
+        videoGuid: item.video_guid,
+        audioGuid: item.audio_guid,
+        subtitleGuid: item.subtitle_guid,
+        playLink: this.isTranscode ? this.currentLink : undefined,
+        durationSec: this.engine?.duration ?? 0,
+      },
+      resumeSec,
+      this.engine?.duration ?? 0,
+    );
+    this.reporter.current = {
+      get position() {
+        return 0; // 由 PlayerPage 每次引擎回调时更新（见 setCurrent）
+      },
+      get duration() {
+        return 0;
+      },
+    };
+  }
+
+  /** PlayerPage 在引擎 timeupdate 时同步位置（ProgressReporter 读这里）。 */
+  setCurrent(positionSec: number, durationSec: number): void {
+    this.reporter.current = { position: positionSec, duration: durationSec };
+  }
+
+  /** 切清晰度（三分支）。 */
+  async switchTo(height: number): Promise<void> {
+    if (!this.target || !this.qualities) return;
+    const itemGuid = String(this.playInfo?.item?.guid ?? this.target.guid);
+    const r = await switchQuality({
+      itemGuid,
+      height,
+      tiers: this.tiers,
+      mediaGuid: String(this.qualities?.mediaGuid ?? ""),
+      fileGuid: String(this.qualities?.fileGuid ?? ""),
+      videoGuid: String(this.qualities?.videoGuid ?? ""),
+      audioGuid: String(this.qualities?.audioGuid ?? ""),
+      subtitleGuid: String(this.playInfo?.item?.subtitle_guid ?? ""),
+      codecName: String(this.qualities?.codecName ?? ""),
+      currentTranscodeLink: this.isTranscode ? this.currentLink : "",
+      isDirect: !this.isTranscode,
+      startSeconds: this.engine?.position ?? 0,
+    });
+    if (!r.needReload) {
+      // ① 已在直链 + 目标原画：只更新状态
+      this.currentHeight = r.mode === "direct" ? 0 : height;
+      this.emitSnapshot();
+      return;
+    }
+    // ②③ 需要重开
+    this.reporter.immediate(this.engine?.position ?? 0, this.engine?.duration ?? 0);
+    if (r.mode === "direct") {
+      const url = directUrl(itemGuid);
+      await (this.engine as HlsEngine).openDirect(url, { startSec: this.engine?.position ?? 0 });
+      this.currentLink = url;
+      this.isTranscode = false;
+      this.currentHeight = 0;
+      this.badge = { state: "native", reason: "" };
+    } else {
+      await (this.engine as HlsEngine).openHls(r.playLink!, { startSec: this.engine?.position ?? 0 });
+      this.currentLink = r.playLink!;
+      this.isTranscode = true;
+      this.currentHeight = height;
+    }
+    this.emitSnapshot();
+  }
+
+  snapshot(): PlaybackSnapshot {
+    return {
+      badge: this.badge,
+      tiers: this.tiers,
+      currentHeight: this.currentHeight,
+      audioTracks: this.audioTracks,
+      subtitleTracks: this.subtitleTracks,
+      positionSec: this.engine?.position ?? 0,
+      durationSec: this.engine?.duration ?? 0,
+    };
+  }
+
+  private emitSnapshot(): void {
+    this.ev.onSnapshot?.(this.snapshot());
+  }
+
+  /** §6.2 四态决策。 */
+  private decide(container: string, vCodec: string, aCodec: string, subCount: number): {
+    mode: "native" | "transcode" | "wasm";
+    badge: PlayBadge;
+  } {
+    // ① 原生直连
+    if (canNativePlay(container, vCodec, aCodec)) {
+      // 烧录字幕需求：内嵌 ASS 且浏览器解不动 → 转码兜底开关由用户设置（第一版默认 JASSUB 外挂渲染，不烧录）
+      return { mode: "native", badge: { state: "native", reason: "" } };
+    }
+    // ③④ 直连特殊容器 + 用户开「原盘直连」
+    const wantDirect = this.directMode === "force" || (this.directMode === "smart" && this.canSmartDirect());
+    if (wantDirect && !isIOS()) {
+      const webcodecs = hasWebCodecsHevc();
+      const small = Number(this.qualities?.height ?? 0) <= 1080;
+      if (webcodecs || small) {
+        return {
+          mode: "wasm",
+          badge: { state: "wasm", reason: webcodecs ? "WebCodecs 硬解" : "软解 ≤1080p" },
+        };
+      }
+    }
+    // ② 转码（默认）
+    const reasons: string[] = [];
+    if (!canNativePlay(container, vCodec, aCodec)) reasons.push("容器/编码浏览器解不动");
+    if (subCount > 0) reasons.push("内嵌字幕");
+    return { mode: "transcode", badge: { state: "transcode", reason: reasons.join("、") || "转码" } };
+  }
+
+  /** smart 模式的直连意愿：mkv/HEVC 且非 4K（§6.2 决策树）。 */
+  private canSmartDirect(): boolean {
+    const h = Number(this.qualities?.height ?? 0);
+    return h > 0 && h <= 1080;
+  }
+
+  async seekAndReport(sec: number): Promise<void> {
+    this.engine?.seek(sec);
+    // 转码流不支持流内 seek（§6.3 已验证）：转码会话一律带新位置重开
+    if (this.isTranscode && this.engine) {
+      const itemGuid = String(this.playInfo?.item?.guid ?? this.target?.guid ?? "");
+      const tier = this.tiers.find((t) => t.height === this.currentHeight) ?? this.tiers[0];
+      if (tier && this.qualities) {
+        try {
+          const r = await requestTranscodeSession({
+            itemGuid,
+            mediaGuid: String(this.qualities.mediaGuid ?? ""),
+            fileGuid: String(this.qualities.fileGuid ?? ""),
+            videoGuid: String(this.qualities.videoGuid ?? ""),
+            audioGuid: String(this.qualities.audioGuid ?? ""),
+            subtitleGuid: String(this.playInfo?.item?.subtitle_guid ?? ""),
+            codecName: String(this.qualities.codecName ?? ""),
+            resolution: tier.resolution,
+            bitrate: tier.bitrate,
+            startSeconds: Math.floor(sec),
+            oldPlayLink: this.currentLink,
+          });
+          await (this.engine as HlsEngine).openHls(r.playLink, { startSec: sec });
+          this.currentLink = r.playLink;
+        } catch (e) {
+          console.warn("[playback] 转码 seek 重开会话失败（尝试原地恢复）:", e);
+          this.engine.seek(sec);
+        }
+      } else {
+        this.engine.seek(sec);
+      }
+    }
+    this.reporter.immediate(sec, this.engine?.duration ?? 0);
+  }
+
+  async pause(): Promise<void> {
+    this.engine?.pause();
+    this.reporter.immediate(this.engine?.position ?? 0, this.engine?.duration ?? 0);
+  }
+
+  async resume(): Promise<void> {
+    this.engine?.play();
+    this.reporter.immediate(this.engine?.position ?? 0, this.engine?.duration ?? 0);
+  }
+
+  async setRate(rate: number): Promise<void> {
+    this.engine?.setRate(rate);
+    this.reporter.setSpeed(rate);
+  }
+
+  /** 显式停止（页面卸载/切集/返回）。 */
+  async stop(): Promise<void> {
+    await this.reporter.stop(this.engine?.position ?? 0, this.engine?.duration ?? 0);
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    void this.reporter.stop(this.engine?.position ?? 0, this.engine?.duration ?? 0);
+    this.reporter.destroy();
+    this.engine?.destroy();
+    this.engine = null;
+  }
+
+  get engineRef(): MediaEngine | null {
+    return this.engine;
+  }
+
+  get progressRef(): ProgressReporter {
+    return this.reporter;
+  }
+}
+
+function requestTranscodeSession(body: {
+  itemGuid: string;
+  mediaGuid: string;
+  fileGuid: string;
+  videoGuid: string;
+  audioGuid: string;
+  subtitleGuid: string;
+  codecName: string;
+  resolution: string;
+  bitrate: number;
+  startSeconds: number;
+  oldPlayLink?: string;
+}): Promise<{ playLink: string; inPlace: boolean }> {
+  return import("../api/detailData").then((m) =>
+    m.requestTranscode({
+      itemGuid: body.itemGuid,
+      mediaGuid: body.mediaGuid,
+      fileGuid: body.fileGuid,
+      videoGuid: body.videoGuid,
+      audioGuid: body.audioGuid,
+      subtitleGuid: body.subtitleGuid,
+      videoEncoder: body.codecName && ["hevc", "h265", "av1", "vp8", "vp9"].includes(body.codecName.toLowerCase())
+        ? "hevc"
+        : "h264",
+      resolution: body.resolution,
+      bitrate: body.bitrate,
+      startSeconds: body.startSeconds,
+      oldPlayLink: body.oldPlayLink,
+    }),
+  );
+}
+
+function directUrl(guid: string): string {
+  return `/app/fntvplus/api/bridge/webapp/stream/direct/${encodeURIComponent(guid)}`;
+}
+
+function toTrackDescs(list: any): TrackDesc[] {
+  return (Array.isArray(list) ? list : []).map((a: any) => ({
+    guid: String(a?.guid ?? ""),
+    title: String(a?.title ?? a?.language ?? "音轨"),
+    language: String(a?.language ?? ""),
+    codec: String(a?.codec_name ?? ""),
+    isDefault: Number(a?.is_default) === 1,
+  }));
+}
+
+function toSubtitleDescs(list: any): TrackDesc[] {
+  return (Array.isArray(list) ? list : []).map((s: any) => ({
+    guid: String(s?.guid ?? ""),
+    title: String(s?.title ?? s?.language ?? "字幕"),
+    language: String(s?.language ?? ""),
+    codec: String(s?.codec_name ?? ""),
+    isDefault: Number(s?.is_default) === 1,
+  }));
+}
+
+function isIOS(): boolean {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}

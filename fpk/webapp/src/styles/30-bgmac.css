@@ -1,0 +1,683 @@
+/* ══════════════ [lc-1516] 发现页右栏：Bangumi 追番同步卡 ══════════════
+   版式按用户设计稿：左侧标题组 + 大按钮，右侧观看统计；Bangumi 品牌绿固定色
+   （不跟随主题 accent）。grid 双列：左 main / 右 stats。 */
+.bgmac {
+  position: relative;
+  /* [lc-2202] 顶边补 4px 与左栏胶囊对齐：右栏栏头首行是标题（行高 22），左栏首行是源徽标（26），
+     卡片原本比左栏「标签 / 搜索胶囊」高 4px（实测 card.top 122 vs tabs.top 126）→ 折叠胶囊上下沿齐平。
+     [lc-2208] 底边距 10 → 12：卡片底 169 + 12 = 181 = 左栏第三行（排序/视图胶囊）顶边
+     → 下方星期胶囊与左栏「第二个胶囊行」齐平。
+     [lc-2209] 左右内缩 16 → 24（`--sp-5`）：右栏栏头、列表（.dscroll）和整个左栏都是 24，
+     只有卡片自己是 16 → 这一列比左栏宽 16px、两侧留白不对称。统一 24 后两栏内容左右留白一致。
+     [lc-2211] 左侧 24 由 `.bgm-pane .bgmac { margin-left: var(--sp-3) }`（19-discover.css）压到 12，
+     使两栏中缝 = 12 + 12 = 24，与页面左右外边距一致。 */
+  margin: 4px var(--sp-5) var(--sp-3) var(--sp-5);
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--glass-btn-bg);
+  /* [lc-1520] 上排「bangumi面板 | 同步状态」两块。
+     [lc-1522] 上排两列一人一半；[lc-1527] 右列微放宽（1fr 1.12fr）给"饼+图例"横排让位。
+     [lc-1583] 底部那条「今日状态条」曾移出卡片独立成容器；[lc-2199] 该块已移除，
+     汇总句并入右栏栏头（19-discover.css 的 .dsum）。 */
+  /* [lc-1584] 外层改 flex 列：折叠动画发生在「内容块 ↔ 横栏」之间 */
+  display: flex;
+  flex-direction: column;
+  /* [lc-2201] 折叠/展开两态都占满整栏（宽度交给 stretch）；
+     折叠态外形换成胶囊，容器自身的 padding / 圆角 / 底色需要过渡，否则折叠瞬间是硬跳。 */
+  transition: padding var(--dur-page) var(--ease), border-radius var(--dur-move) var(--ease),
+    background-color var(--dur-move) ease, border-color var(--dur-move) ease;
+}
+
+/* ── [lc-1584] 右上角折叠按钮 + 折叠态横栏（带展开/折叠动画）──
+   用户要求：这张卡右上角放一个可折叠按钮，折叠后收成**一条横栏**（BGM 登录态 + 总追番），
+   且折叠/展开要有**优雅动画**。
+   实现：两态都渲染、CSS 切形态 ——
+     · 内容块 `grid-template-rows: 1fr → 0fr`（比 max-height 干净：内容多高都精确收放，
+       没有"先慢后快"的时序错觉）
+     · 横栏 max-height + 透明度 + 位移（单行，够用）
+     · 箭头靠 CSS 旋转 180°（不换图标，动画连续） */
+.bgmac-fold {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--glass-bg);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-move), color var(--dur-move);
+}
+.bgmac-fold:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+.bgmac-fold svg {
+  transition: transform var(--dur-page) var(--ease);
+}
+.bgmac.fold .bgmac-fold svg {
+  transform: rotate(180deg);
+}
+
+/* 内容块（main 面板 + stats 同步状态环）：折叠时整行收到 0 高（子项 overflow:hidden 跟着裁切） */
+.bgmac-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.12fr;
+  grid-template-areas: "main stats";
+  grid-template-rows: 1fr;
+  gap: 10px 14px;
+  align-items: start;
+  transition: grid-template-rows var(--dur-page) var(--ease), opacity var(--dur-page) ease;
+}
+.bgmac-grid > * {
+  min-height: 0;
+  overflow: hidden;
+}
+.bgmac.fold .bgmac-grid {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+/* 折叠态横栏：登录态 + 总追番 */
+.bgmac-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  /* 纵向留白给涟漪扩散环：横栏为了折叠动画必须 overflow:hidden（裁剪边界=padding box），
+     没有这段 padding 的话扩散到圆点外的环会被切掉。 */
+  padding: var(--sp-2) 0;
+  max-height: 0;
+  opacity: 0;
+  transform: translateY(-4px);
+  overflow: hidden;
+  pointer-events: none;
+  transition: max-height var(--dur-page) var(--ease), opacity var(--dur-move) ease,
+    transform var(--dur-page) var(--ease);
+}
+.bgmac.fold {
+  /* [lc-2201] 折叠态 = 与左栏胶囊（.dlib-tabs / .dlib-search）同款：整栏宽 + 全圆角玻璃胶囊。
+     底色/描边换用 glass-bg / glass-border（左栏胶囊同一套 token），而不是卡片态的灰底。
+     高度 43px 与左栏胶囊一致：上下内边距 4 + 横条 33（含其自身 8px 涟漪留白）+ 边框 2。
+     左右内边距：左 16 与展开态内容左边对齐；右 50 = 按钮 26 + 内缩 12 + 与文字间隔 12。 */
+  padding: var(--sp-1) 50px var(--sp-1) var(--sp-4);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  border-color: var(--glass-border);
+}
+.bgmac.fold .bgmac-bar {
+  max-height: 90px;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  /* [lc-2198] 折叠态上下留白对称（原先 margin-top:2px 会把横条压偏 1px，按钮再怎么居中都不够齐） */
+  margin-top: 0;
+  cursor: pointer;
+}
+/* [lc-2198] 折叠态折叠按钮：垂直居中到横条中心（原来写死 top:10px，横条 ~35px 高时按钮偏上约 8px），
+   右侧内缩 12 落在 .bgmac.fold 预留的 50px 按钮区里（26 + 间隔 12 + 内缩 12）。
+   图标旋转在 svg 上，与这里的位移互不干扰。
+   [lc-2201] 胶囊底换成白色后，按钮自己的白底会看不见 —— 改用左栏胶囊里「选中 chip」同一档
+   灰度（--sel-bg）+ 圆形，读起来就是胶囊内的一个圆形控件。 */
+.bgmac.fold .bgmac-fold {
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  border-color: transparent;
+  border-radius: var(--r-full);
+  background: var(--sel-bg);
+}
+.bgmac.fold .bgmac-fold:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+/* 登录态：**只显示状态、不显示具体账号 id**（用户要求）—— `Bangumi ● 已登录`（绿）/ `Bangumi ● 未登录`（红）；
+   圆点在**状态字前面**，带「内圈 → 外圈」的涟漪波动（雷达式脉冲，两圈错开）。 */
+.bgmac-bar-user {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2); /* 品牌字 ↔ 状态组：留白别太挤 */
+  flex-shrink: 0;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.bgmac-bar-brand {
+  font-style: normal;
+  color: var(--text-strong);
+}
+.bgmac-bar-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2); /* 圆点 ↔ 状态字：同上 */
+}
+.bgmac-bar-user.on .bgmac-bar-state {
+  color: var(--good);
+}
+.bgmac-bar-user.off .bgmac-bar-state {
+  color: var(--danger);
+}
+/* 圆点 + 两圈错开的涟漪（内圈往外扩散、渐隐） */
+.bgmac-dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
+}
+.bgmac-dot::before,
+.bgmac-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  animation: bgmacRipple 2s var(--ease) infinite;
+}
+.bgmac-dot::after {
+  animation-delay: 240ms;
+}
+@keyframes bgmacRipple {
+  0% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  70% {
+    opacity: 0.25;
+  }
+  100% {
+    transform: scale(3);
+    opacity: 0;
+  }
+}
+.bgmac-bar-stat {
+  min-width: 0;
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+}
+
+/* 系统「减少动态效果」：折叠动画与涟漪全关（与仓库其它节一致） */
+@media (prefers-reduced-motion: reduce) {
+  .bgmac-grid,
+  .bgmac-bar,
+  .bgmac-fold svg {
+    transition: none;
+  }
+  .bgmac-dot::before,
+  .bgmac-dot::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+/* ── 左列 ── */
+.bgmac-main {
+  grid-area: main;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  /* [lc-1533] 内容撑满整格（用户截图反馈：面板下半留白一大块）：
+     文字组贴顶（与右侧「同步状态」标题同一水平线），按钮组沉底 ——
+     与用户设计稿的竖向结构一致（内容在上、按钮在下），下半不再空一块。 */
+  align-self: stretch;
+  justify-content: space-between;
+}
+.bgmac-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  min-width: 0;
+}
+.bgmac-kicker {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--good);
+  letter-spacing: 0.02em;
+}
+.bgmac-title {
+  font-size: var(--fs-title);
+  font-weight: 800;
+  color: var(--text-strong);
+  line-height: 1.25;
+}
+.bgmac-desc {
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  line-height: 1.55;
+}
+.bgmac-types {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  margin-top: 2px;
+}
+/* ── [lc-1534] 「正在追」封面条（填面板中部留白；点封面 → 该条目详情） ── */
+.bgmac-watch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.bgmac-watch-hd {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.bgmac-watch-hd b {
+  color: var(--text-2);
+  font-weight: 700;
+}
+.bgmac-watch-row {
+  display: flex;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.bgmac-wcover {
+  width: 46px;
+  height: 62px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--ph-bg);
+  color: var(--muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  transition: transform var(--dur-tap), box-shadow var(--dur-tap);
+}
+.bgmac-wcover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.bgmac-wcover:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.16);
+}
+[data-theme="dark"] .bgmac-wcover:not([data-theme="dark"] [data-theme="light"] *) {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+[data-theme="dark"] .bgmac-wcover:hover:not([data-theme="dark"] [data-theme="light"] *) {
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.55);
+}
+/* ── 大按钮（连接 / 立即同步）── */
+.bgmac-cta {
+  width: 100%;
+  height: 38px;
+  border: none;
+  border-radius: var(--r-lg);
+  background: var(--accent-grad);
+  color: #fff;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgb(var(--shadow-rgb) / 0.17);
+  transition: filter var(--dur-tap), transform var(--dur-tap), box-shadow var(--dur-tap);
+}
+.bgmac-cta:hover:not(:disabled) {
+  filter: brightness(1.08);
+  /* [lc-1590] 悬停上浮 + 影子加深（过渡里已有 transform/box-shadow） */
+  transform: translateY(-1px);
+  box-shadow: 0 7px 18px rgb(var(--shadow-rgb) / 0.22);
+}
+.bgmac-cta:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.bgmac-cta:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.bgmac-cta.sm {
+  width: auto;
+  padding: 0 var(--sp-4);
+}
+.bgmac-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+/* [lc-1519] 已连接态：同步改紧凑小按钮（巨按钮 CTA 只留给「连接」主流程） */
+.bgmac-act {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 var(--sp-4);
+  border: none;
+  border-radius: var(--r-lg);
+  background: var(--accent-grad);
+  color: #fff;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgb(var(--shadow-rgb) / 0.15);
+  transition: filter var(--dur-tap), transform var(--dur-tap);
+}
+.bgmac-act:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.bgmac-act:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.bgmac-act:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+/* 行内成功提示：小字不抢视觉（不再整卡宽灰条） */
+.bgmac-inline-note {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.bgmac-link {
+  flex: 0 0 auto;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs-cap);
+  cursor: pointer;
+  padding: var(--sp-1) var(--sp-0);
+}
+.bgmac-link:hover {
+  color: var(--err-text);
+}
+/* ── 绑定表单 ── */
+.bgmac-bind {
+  display: flex;
+  gap: var(--sp-2);
+}
+.bgmac-bind input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  padding: 0 var(--sp-4);
+  font-size: var(--fs-ctl);
+  outline: none;
+}
+.bgmac-bind input:focus {
+  border-color: var(--accent);
+}
+/* ── 右上徽章 ── */
+/* [lc-1521] 用户标签：跟在「追番同步」标题后，浅灰胶囊包裹 */
+.bgmac-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 20px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-full);
+  background: var(--ph-bg);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  max-width: 150px;
+  vertical-align: middle;
+  flex: 0 0 auto;
+}
+.bgmac-badge svg {
+  color: var(--good);
+  flex: 0 0 auto;
+}
+.bgmac-badge-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 108px;
+}
+/* 标题与徽章同一行 */
+.bgmac-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.bgmac-title-row .bgmac-title {
+  flex: 0 0 auto;
+}
+/* ── 右列：观看统计 ── */
+.bgmac-stats {
+  grid-area: stats;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-1) 0 var(--sp-4);
+  border-left: 1px solid var(--line);
+  min-width: 0;
+}
+/* 块标题（同步状态 / 当季追番状态） */
+.bgmac-block-t {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--text-2);
+  letter-spacing: 0.03em;
+}
+/* [lc-1528] 同步状态图（用户设计稿移植：环形图 + 引线联动图例行） */
+.bgmac-stats-body {
+  width: 100%;
+  min-width: 0;
+}
+.bgmac-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.bgmac-chart-title {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  fill: var(--text-2);
+  letter-spacing: 0.5px;
+}
+.bgmac-chart-num {
+  font-size: var(--fs-title);
+  font-weight: 700;
+  fill: var(--text-strong);
+}
+.bgmac-chart-sub {
+  font-size: var(--fs-cap);
+  fill: var(--muted);
+  letter-spacing: 1.5px;
+}
+.bgmac-sector {
+  cursor: pointer;
+  transition: opacity var(--dur-page) ease;
+}
+/* 图例行 */
+.bgmac-row-bg {
+  fill: transparent;
+  transition: fill var(--dur-page) ease;
+}
+.bgmac-chart-row {
+  cursor: pointer;
+}
+.bgmac-chart-row.hl .bgmac-row-bg {
+  fill: rgba(255, 255, 255, 0.78);
+}
+[data-theme="dark"] .bgmac-chart-row.hl .bgmac-row-bg:not([data-theme="dark"] [data-theme="light"] *) {
+  fill: rgba(255, 255, 255, 0.1);
+}
+.bgmac-chart-label {
+  font-size: var(--fs-cap);
+  fill: var(--text-2);
+  transition: fill var(--dur-move);
+}
+.bgmac-chart-row.hl .bgmac-chart-label {
+  fill: var(--text-strong);
+  font-weight: 600;
+}
+.bgmac-chart-value {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  fill: var(--text-strong);
+}
+/* 引线（悬停时出现，连高亮段与对应图例行） */
+.bgmac-leader {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+  pointer-events: none;
+}
+.bgmac-stats-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--muted);
+  font-size: var(--fs-cap);
+  text-align: center;
+  padding: var(--sp-2) var(--sp-1);
+  line-height: 1.4;
+}
+/* ── 提示 / 错误 ── */
+.bgmac-err,
+.bgmac-note,
+.bgmac-tip {
+  grid-area: main;
+  font-size: var(--fs-cap);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3);
+  word-break: break-all;
+}
+.bgmac-err {
+  color: var(--err-text);
+  background: var(--err-bg);
+  border: 1px solid var(--err-border);
+}
+.bgmac-note {
+  color: var(--text-2);
+  background: var(--hover);
+  border-radius: var(--r-md);
+}
+.bgmac-tip {
+  color: var(--muted);
+}
+/* ── [lc-1630] 记住账号开关 / 网络校验失败提示 ──
+   与卡片既有小控件同风格：复选框用主题色、提示条用暖色轻背景（深浅主题都读变量）。 */
+.bgmac-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  line-height: 1.5;
+  min-width: 0;
+}
+.bgmac-remember input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  /* ⚠ 全局 input 规则带 padding:10px 13px；不归零会把 14px 盒撑成 40px 大蓝块 */
+  box-sizing: border-box;
+  padding: 0;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xs);
+  background: var(--input-bg);
+  cursor: pointer;
+  position: relative;
+  transition: background var(--dur-tap), border-color var(--dur-tap), box-shadow var(--dur-tap);
+}
+.bgmac-remember:hover input[type="checkbox"]:not(:disabled) {
+  border-color: var(--accent);
+}
+.bgmac-remember input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.bgmac-remember input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 3px;
+  height: 7px;
+  border: solid #fff;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+}
+.bgmac-remember input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.bgmac-remember input[type="checkbox"]:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.bgmac-remember:has(input:disabled) {
+  opacity: 0.7;
+  cursor: default;
+}
+
+/* 校验失败轻提示：不抢占绑定态，只提示"网络问题，稍后重试" */
+.bgmac-warn {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-cap);
+  color: var(--warn);
+  background: rgba(233, 162, 60, 0.12);
+  border: 1px solid rgba(233, 162, 60, 0.28);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3);
+}
+[data-theme="dark"] .bgmac-warn:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--gold);
+  background: rgba(233, 162, 60, 0.16);
+  border-color: rgba(233, 162, 60, 0.34);
+}
+.bgmac-warn-t {
+  min-width: 0;
+}
+.bgmac-retry {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 var(--sp-3);
+  border: 1px solid rgba(233, 162, 60, 0.5);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--dur-tap), border-color var(--dur-tap);
+}
+.bgmac-retry:hover:not(:disabled) {
+  background: rgba(233, 162, 60, 0.18);
+}
+.bgmac-retry:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 深色主题：小标题品牌绿提亮（徽章已统一浅灰胶囊，不在此列） */
+[data-theme="dark"] .bgmac-kicker:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--good);
+}
+

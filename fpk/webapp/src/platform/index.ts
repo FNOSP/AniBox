@@ -1,0 +1,625 @@
+// platform/index.ts —— [fpk-webapp] Tauri invoke 的网页端实现（计划书 §4.1）。
+//
+// 与 Tauri 同签名：invoke<T>(cmd, args)。桌面组件拷贝后唯一改动是把
+// `import { invoke } from "@tauri-apps/api/core"` 换成 `import { invoke } from "@/platform"`。
+//
+// 路由规则：
+//   1. webapp 命令族（媒体库/详情/搜索/收藏/观看状态/进度/元数据编辑）→
+//      POST /app/fntvplus/api/bridge/webapp/invoke {cmd, args}（Go 侧服务端签名 + Cookie 转发，
+//      见 fpk/src/go/internal/bridge/webapp_invoke.go）；
+//   2. bridge 已有通道（trakt/tmdb/bangumi/douban/danmaku/bili/skip/person/...）→
+//      各自的 HTTP 端点（映射表照 shim/electron.js）；
+//   3. 设置类 → /app/fntvplus/api/settings（服务端持久化，localStorage 镜像兜底）；
+//   4. 本地状态（我的评分 / 观看进度本地台账）→ localStorage；
+//   5. 桌面壳专属（mpv/窗口/更新器/云盘/JavHub/社区 v2）→ 明确的 no-op 或报错，绝不静默假完成。
+//
+// 【对照清单】命令语义与 Rust 侧逐条对齐，见 webapp_invoke.go 各 case 注释的 lib.rs 行号。
+
+import { emitLocal, onLocal } from "./events";
+
+/* ───────────────────────── 基础 fetch 工具 ───────────────────────── */
+
+async function apiGet(path: string): Promise<any> {
+  const r = await fetch(path, { credentials: "include" });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+async function apiPost(path: string, body: unknown): Promise<any> {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+    credentials: "include",
+  });
+  if (!r.ok) {
+    let detail = "";
+    try {
+      const j = await r.json();
+      detail = j && (j.error || j.message) ? String(j.error || j.message) : "";
+    } catch {
+      /* 非 JSON 错误体 */
+    }
+    throw new Error(detail || `HTTP ${r.status}`);
+  }
+  return r.json();
+}
+
+/* ───────────────────────── webapp 命令族 ───────────────────────── */
+
+// 走 Go webappInvoke 统一入口的命令。值是「入参变换器」：
+//   undefined = args 原样转发；函数 = 换算成 Go 侧期望的形状。
+// Tauri 命令的参数是 camelCase（Tauri 自动转 snake_case 给 Rust）；Go 侧 args.str("guid")
+// 等读取的是 Rust 形参名的 snake_case 形态，这里统一做一次转换。
+const WEBAPP_CMDS: Record<string, (args: any) => any> = {
+  get_media_libs: () => undefined,
+  get_items: (a) => ({ body: buildItemListBody("lib", a) }),
+  get_items_global: (a) => ({ body: buildItemListBody("global", a) }),
+  get_carousel_items: () => ({ body: buildItemListBody("carousel", {}) }),
+  get_item_detail: (a) => ({ guid: a?.guid }),
+  get_seasons: (a) => ({ guid: a?.guid }),
+  get_episodes: (a) => ({ guid: a?.guid }),
+  search_items: (a) => ({ query: a?.query, category: a?.category, page: a?.page }),
+  get_continue_watching: () => undefined,
+  get_media_versions: (a) => ({ guid: a?.guid }),
+  get_stream_list: (a) => ({ guid: a?.guid }),
+  play_info: (a) => ({ guid: a?.guid ?? a?.itemGuid, mediaGuid: a?.mediaGuid }),
+  get_favorites: (a) => ({ body: a?.body }),
+  favorite_get: (a) => ({ guid: a?.guid }),
+  favorite_toggle: (a) => ({ payload: a?.payload ?? a }),
+  set_item_watched: (a) => ({ guid: a?.guid ?? a?.itemGuid, watched: a?.watched ?? 1 }),
+  report_watch_progress: (a) => ({ payload: a?.payload ?? a }),
+  get_edit_detail: (a) => ({ guid: a?.guid ?? a?.itemGuid }),
+  save_edit_detail: (a) => ({ payload: a?.payload ?? a }),
+  refresh_item: (a) => ({ payload: a?.payload ?? a }),
+  scrap_search: (a) => ({ payload: a?.payload ?? a }),
+  scrap_rescrap: (a) => ({ payload: a?.payload ?? a }),
+  scrap_unscrap: (a) => ({ payload: a?.payload ?? a }),
+  probe_session: () => undefined,
+  mdb_tags_get: () => undefined,
+};
+
+// item/list 请求体构造（照 Rust get_items lib.rs:736 / get_items_global :1513 /
+// get_carousel_items :1850 的口径：白名单类型集 + 过滤维度透传 + 排序收敛 + 分页）。
+const BROWSE_TYPES = ["Movie", "TV", "Directory", "Video", "LiveChannel"];
+const SORT_COLS = ["create_time", "release_date", "sort_title", "vote_average"];
+const FILTER_KEYS = [
+  "type", "genres", "resolution", "color_range", "audio_type", "locate",
+  "decade", "recognition_status", "watched",
+];
+
+function buildItemListBody(
+  mode: "lib" | "global" | "carousel",
+  a: any,
+): any {
+  if (mode === "carousel") {
+    return {
+      tags: { type: ["Movie", "TV"] },
+      sort_type: "DESC",
+      sort_column: "create_time",
+      exclude_grouped_video: 1,
+      page: 1,
+      page_size: 24,
+    };
+  }
+  if (mode === "global") {
+    const tags: Record<string, unknown> = { type: a?.typeFilter ?? [] };
+    mergeFilters(tags, a?.filters);
+    return {
+      tags,
+      sort_type: a?.sortType ?? "DESC",
+      sort_column: a?.sortColumn ?? "create_time",
+      exclude_grouped_video: 1,
+      page: a?.page ?? 1,
+      page_size: a?.pageSize ?? 60,
+    };
+  }
+  // lib：库根浏览只传 ancestor_guid；钻取只传 parent_guid（Rust 口径，实测 parent_guid
+  // 传库 guid 服务端返回 0 条）
+  const pageSize = Math.max(1, Math.min(200, Number(a?.pageSize) > 0 ? Number(a?.pageSize) : 60));
+  if (a?.parentGuid != null) {
+    return {
+      parent_guid: a.parentGuid,
+      exclude_grouped_video: 0,
+      sort_type: "ASC",
+      sort_column: "sort_title",
+      page_size: pageSize,
+      page: a?.page ?? 1,
+      tags: { type: BROWSE_TYPES },
+    };
+  }
+  const tags: Record<string, unknown> = { type: BROWSE_TYPES };
+  mergeFilters(tags, a?.filters);
+  const sortColumn = SORT_COLS.includes(a?.sortColumn) ? a.sortColumn : "create_time";
+  return {
+    ancestor_guid: a?.ancestorGuid ?? a?.parentGuid ?? null,
+    exclude_grouped_video: 1,
+    sort_type: a?.sortType === "ASC" ? "ASC" : "DESC",
+    sort_column: sortColumn,
+    page_size: pageSize,
+    page: a?.page ?? 1,
+    tags,
+  };
+}
+
+function mergeFilters(tags: Record<string, unknown>, filters: any): void {
+  if (!filters || typeof filters !== "object") return;
+  for (const k of FILTER_KEYS) {
+    if (filters[k] != null) tags[k] = filters[k];
+  }
+}
+
+/* ───────────────────────── 设置（服务端 + localStorage 镜像） ───────────────────────── */
+
+const LS_SETTINGS_KEY = "fntv:webapp-settings";
+
+// settings:set-<后缀> → 服务端 config 键名（照 shim/electron.js SETTINGS_KEY_MAP）
+const SETTINGS_KEY_MAP: Record<string, string> = {
+  "bangumi-token": "bangumiToken",
+  "bangumi-sync-enabled": "bangumiSyncEnabled",
+  "bangumi-sync-threshold": "bangumiSyncThreshold",
+  "tmdb-key": "tmdbApiKey",
+  "tmdb-direct": "tmdbDirect",
+  "custom-proxy": "customProxy",
+  "wheel-hscroll": "wheelHScroll",
+  "hide-play": "hideOriginalPlayButton",
+  "carousel-logo": "carouselLogoEnabled",
+  "detail-boxless": "detailBoxless",
+  "nas-proxy": "nasProxyEnabled",
+  "download-proxy": "downloadProxyEnabled",
+  "system-page-url": "systemPageUrl",
+  "smart-skip-enabled": "smartSkipEnabled",
+  "dandanplay-credentials": "dandanplayCredentials",
+  "dandanplay-enabled": "dandanplayEnabled",
+  "exit-mode": "exitMode",
+  "custom-version": "customVersion",
+  "debug-enabled": "debugEnabled",
+  "debug-components": "debugComponents",
+  "danmu-api": "danmuApi",
+  "hot-source": "hotSource",
+};
+
+function settingKey(suffix: string): string {
+  return SETTINGS_KEY_MAP[suffix] || suffix.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+}
+
+function loadLocalSettings(): Record<string, unknown> {
+  try {
+    return JSON.parse(localStorage.getItem(LS_SETTINGS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalSettings(s: Record<string, unknown>): void {
+  try {
+    localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(s));
+  } catch {
+    /* 隐私模式忽略 */
+  }
+}
+
+async function getSettings(): Promise<any> {
+  return apiGet("/app/fntvplus/api/settings").catch(() => loadLocalSettings());
+}
+
+/* ───────────────────────── 我的评分 / 本机观看台账（localStorage） ───────────────────────── */
+
+const LS_RATINGS_KEY = "fntv:webapp-ratings";
+
+function loadRatings(): Record<string, { score: number; review: string; updatedAt?: number }> {
+  try {
+    return JSON.parse(localStorage.getItem(LS_RATINGS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+/* ───────────────────────── bridge 已有通道映射（照 shim/electron.js） ───────────────────────── */
+
+const BRIDGE_GET: Record<string, string> = {
+  "trakt:get-status": "/app/fntvplus/api/bridge/trakt/status",
+  "trakt:get-credentials": "/app/fntvplus/api/bridge/trakt/credentials",
+  "bangumi:probe": "/app/fntvplus/api/bridge/bangumi/probe",
+  "bangumi:sync-status": "/app/fntvplus/api/bridge/bangumi/sync-status",
+  "bili:cookie-status": "/app/fntvplus/api/bridge/bili/status",
+  "dandanplay:status": "/app/fntvplus/api/bridge/dandanplay/status",
+  "settings:test-danmu-api-diag": "/app/fntvplus/api/bridge/danmu/diag",
+};
+
+const BRIDGE_POST: Record<string, string> = {
+  "trakt:save-credentials": "/app/fntvplus/api/bridge/trakt/credentials",
+  "trakt:device-start": "/app/fntvplus/api/bridge/trakt/device/start",
+  "trakt:device-cancel": "/app/fntvplus/api/bridge/trakt/device/cancel",
+  "trakt:disconnect": "/app/fntvplus/api/bridge/trakt/disconnect",
+  "trakt:clear-credentials": "/app/fntvplus/api/bridge/trakt/credentials/clear",
+  "trakt:scrobble": "/app/fntvplus/api/bridge/trakt/scrobble",
+  "trakt:sync-watched": "/app/fntvplus/api/bridge/trakt/sync-watched",
+  "tmdb:logo": "/app/fntvplus/api/bridge/tmdb/logo",
+  "tmdb:show": "/app/fntvplus/api/bridge/tmdb/show",
+  "tmdb:season-episodes": "/app/fntvplus/api/bridge/tmdb/season-episodes",
+  "tmdb:discover": "/app/fntvplus/api/bridge/tmdb/discover",
+  "tmdb:update-ip": "/app/fntvplus/api/bridge/tmdb/update-ip",
+  "fanart:logos": "/app/fntvplus/api/bridge/fanart/logos",
+  "tvmaze:show": "/app/fntvplus/api/bridge/tvmaze/show",
+  "omdb:rating": "/app/fntvplus/api/bridge/omdb/rating",
+  "jav:lookup": "/app/fntvplus/api/bridge/jav/lookup",
+  "douban:discover": "/app/fntvplus/api/bridge/douban/discover",
+  "douban:enrich": "/app/fntvplus/api/bridge/douban/enrich",
+  "douban:status": "/app/fntvplus/api/bridge/douban/status",
+  "bangumi:sync-progress": "/app/fntvplus/api/bridge/bangumi/sync-progress",
+  "douban:sync-progress": "/app/fntvplus/api/bridge/douban/sync-progress",
+  "douban:sync-watched": "/app/fntvplus/api/bridge/douban/sync-watched",
+  "danmaku:prepare": "/app/fntvplus/api/bridge/danmaku/prepare",
+  "danmaku:candidates": "/app/fntvplus/api/bridge/danmaku/candidates",
+  "danmaku:pick": "/app/fntvplus/api/bridge/danmaku/pick",
+  "danmaku:clear": "/app/fntvplus/api/bridge/danmaku/clear",
+  "bili:qr-poll": "/app/fntvplus/api/bridge/bili/qr-poll",
+  "bili:manual-cookie": "/app/fntvplus/api/bridge/bili/manual",
+  "bili:clear": "/app/fntvplus/api/bridge/bili/clear",
+  "skip:external": "/app/fntvplus/api/bridge/skip/external",
+  "person:tmdb-brief": "/app/fntvplus/api/bridge/person/brief",
+  "person:tmdb-credits": "/app/fntvplus/api/bridge/person/credits",
+  "dandanplay:test": "/app/fntvplus/api/bridge/dandanplay/test",
+  "settings:test-custom-proxy": "/app/fntvplus/api/bridge/proxy/test",
+  "settings:diag-danmu-api": "/app/fntvplus/api/bridge/danmu/diag",
+  "settings:test-danmu-api": "/app/fntvplus/api/bridge/danmu/test",
+};
+
+/* ───────────────────────── invoke 主入口 ───────────────────────── */
+
+export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[]): Promise<T> {
+  /* 0) 桌面设置主通道（lib.rs get_settings/set_settings 白名单子集 + config 全量） */
+  if (cmd === "get_settings") return (await getSettings()) as T;
+  if (cmd === "set_settings") {
+    // { arg: patch } —— 服务端 settings API 是全量键值合并（POST 任意键值对）
+    const patch = args?.arg ?? args ?? {};
+    const r = await apiPost("/app/fntvplus/api/settings", patch);
+    const s = loadLocalSettings();
+    saveLocalSettings(Object.assign(s, patch));
+    return r as T;
+  }
+  if (cmd === "save_config") {
+    const patch = args?.arg ?? args?.cfg ?? args ?? {};
+    const r = await apiPost("/app/fntvplus/api/settings", patch);
+    return r as T;
+  }
+
+  /* 1) webapp 媒体库命令族 */
+  if (Object.prototype.hasOwnProperty.call(WEBAPP_CMDS, cmd)) {
+    const xform = WEBAPP_CMDS[cmd];
+    const payload: any = { cmd };
+    const mapped = xform ? xform(args ?? {}) : args;
+    if (mapped !== undefined) payload.args = mapped;
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/invoke", payload);
+    if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    return r as T;
+  }
+
+  /* 2) 设置类 */
+  if (cmd === "settings:get") return (await getSettings()) as T;
+  if (cmd === "get-config" || cmd === "get-play-button-config") {
+    return (await getSettings().catch(() => ({}))) as T;
+  }
+  if (typeof cmd === "string" && cmd.startsWith("settings:set-")) {
+    const suffix = cmd.replace("settings:set-", "");
+    // 调用形态兼容：桌面 Tauri 是 invoke(cmd, value) 单值；fpk shim 插件是 invoke(channel, ...args) 变长
+    const argv = rest.length > 0 ? [args, ...rest] : Array.isArray(args) ? args : [args];
+    if (cmd === "settings:set-custom-proxy") {
+      return apiPost("/app/fntvplus/api/settings", {
+        customProxyEnabled: !!argv[0],
+        customProxy: typeof argv[1] === "string" ? argv[1].trim() : "",
+      }) as Promise<T>;
+    }
+    if (cmd === "settings:set-tmdb-direct") {
+      const a = argv[0] ?? {};
+      return apiPost("/app/fntvplus/api/settings", {
+        tmdbDirectConnect: !!a.enabled,
+        tmdbDirectIp: a.ip || null,
+      }) as Promise<T>;
+    }
+    if (cmd === "settings:set-dandanplay-credentials") {
+      const a = argv[0] ?? {};
+      return apiPost("/app/fntvplus/api/settings", {
+        dandanplayAppId: String(a.appId ?? "").trim(),
+        dandanplayAppSecret: String(a.appSecret ?? "").trim(),
+      }) as Promise<T>;
+    }
+    if (cmd === "settings:set-bili-danmaku-style") {
+      const a = argv[0] ?? {};
+      return apiPost("/app/fntvplus/api/settings", {
+        biliDanmakuBlockTypes: Array.isArray(a.blockTypes) ? a.blockTypes : [],
+        biliDanmakuBlacklist: typeof a.blacklist === "string" ? a.blacklist : "",
+      }) as Promise<T>;
+    }
+    if (cmd === "settings:set-danmu-api") {
+      const a = argv[0] ?? {};
+      const base = String(a.base ?? "").trim().replace(/\/+$/, "");
+      return apiPost("/app/fntvplus/api/settings", {
+        danmuApiEnabled: !!a.enabled,
+        danmuApiBase: base,
+      }).then((v: any) => {
+        if (a.enabled && base && !/^https?:\/\/.+/i.test(base)) {
+          return { ok: false, error: "地址格式应为 http://IP:端口（如 http://192.168.1.10:9321）" };
+        }
+        return v;
+      }) as Promise<T>;
+    }
+    const key = settingKey(suffix);
+    const value = argv[0];
+    const p = apiPost("/app/fntvplus/api/settings", { [key]: value });
+    p.then(() => {
+      const s = loadLocalSettings();
+      s[key] = value;
+      saveLocalSettings(s);
+    }).catch(() => {});
+    return p as Promise<T>;
+  }
+  if (typeof cmd === "string" && cmd.startsWith("settings:get-")) {
+    if (cmd === "settings:get-custom-proxy") {
+      return apiGet("/app/fntvplus/api/settings").then((s: any) => {
+        const raw = s ? s.customProxy : undefined;
+        const u = typeof raw === "string" ? raw.trim() : "";
+        return {
+          enabled: !!(s && s.customProxyEnabled) && !!u,
+          proxyUrl: u,
+          dirty: raw != null && typeof raw !== "string",
+        };
+      }) as Promise<T>;
+    }
+    if (cmd === "settings:get-bili-danmaku-blocktypes-file") {
+      return apiGet("/app/fntvplus/api/settings").then((s: any) => ({
+        blockTypes: Array.isArray(s && s.biliDanmakuBlockTypes) ? s.biliDanmakuBlockTypes : [],
+      })) as Promise<T>;
+    }
+    const key = settingKey(cmd.replace("settings:get-", ""));
+    return apiGet("/app/fntvplus/api/settings")
+      .then((s: any) => (s && s[key] !== undefined ? s[key] : loadLocalSettings()[key]))
+      .catch(() => loadLocalSettings()[key]) as Promise<T>;
+  }
+
+  /* 3) 我的评分（localStorage；桌面落 ratings.json，网页端第一版本地等价） */
+  if (cmd === "get_my_rating") {
+    const r = loadRatings()[String(args?.key ?? "")];
+    return (r ?? null) as T;
+  }
+  if (cmd === "set_my_rating") {
+    const store = loadRatings();
+    const key = String(args?.key ?? "");
+    const score = Math.max(0, Math.min(5, Number(args?.score) || 0));
+    const review = String(args?.review ?? "");
+    if (score === 0 && !review) delete store[key];
+    else store[key] = { score, review, updatedAt: Date.now() };
+    saveRatings(store);
+    emitLocal("my-rating-updated", { key });
+    return { ok: true } as T;
+  }
+
+  /* 4) bridge 已有通道 */
+  if (BRIDGE_GET[cmd]) return (await apiGet(BRIDGE_GET[cmd])) as T;
+  if (BRIDGE_POST[cmd]) {
+    const body = buildBridgePostBody(cmd, args);
+    return (await apiPost(BRIDGE_POST[cmd], body)) as T;
+  }
+
+  /* 5) 其它带特殊形状的通道 */
+  if (cmd === "tmdb:image" || cmd === "tmdb:img") {
+    const a0 = Array.isArray(args) ? args[0] : args;
+    return fetch("/app/fntvplus/api/bridge/tmdb/img?url=" + encodeURIComponent(String(a0 ?? "")))
+      .then((r) => r.json())
+      .catch(() => ({ ok: false })) as Promise<T>;
+  }
+  if (cmd === "jav:image") {
+    const a0 = Array.isArray(args) ? args[0] : args;
+    return fetch("/app/fntvplus/api/bridge/jav/image?url=" + encodeURIComponent(String(a0?.url ?? "")))
+      .then((r) => r.json())
+      .catch(() => ({ ok: false })) as Promise<T>;
+  }
+  if (cmd === "douban:image") {
+    const a0 = Array.isArray(args) ? args[0] : args;
+    return fetch("/app/fntvplus/api/bridge/douban/image?url=" + encodeURIComponent(String(a0 ?? "")))
+      .then((r) => r.json())
+      .catch(() => ({ ok: false })) as Promise<T>;
+  }
+  if (cmd === "bangumi:calendar") {
+    return fetch("/app/fntvplus/api/bridge/bangumi/calendar")
+      .then((r) => r.json())
+      .catch(() => ({ ok: false, error: "网络错误：无法连接后端" })) as Promise<T>;
+  }
+  if (cmd === "bili:qr-generate") return apiPost("/app/fntvplus/api/bridge/bili/qr-generate", {}) as Promise<T>;
+  if (cmd === "bili:qr-lib") {
+    return fetch("/app/fntvplus/api/bridge/bili/qr-lib").then((r) => r.text()) as Promise<T>;
+  }
+  if (cmd === "trakt:device-token-poll") {
+    return apiPost("/app/fntvplus/api/bridge/trakt/device/token", { device_code: args?.deviceCode ?? args?.[0] }) as Promise<T>;
+  }
+  if (cmd === "trakt:token-save") {
+    return apiPost("/app/fntvplus/api/bridge/trakt/token", {
+      access_token: args?.accessToken, refresh_token: args?.refreshToken, expires_in: args?.expiresIn,
+    }) as Promise<T>;
+  }
+  if (cmd === "trakt:set-scrobble-enabled") {
+    return apiPost("/app/fntvplus/api/settings", { traktScrobbleEnabled: Array.isArray(args) ? args[0] : args }) as Promise<T>;
+  }
+  if (cmd === "trakt:get-scrobble-enabled") {
+    return apiGet("/app/fntvplus/api/settings").then((s: any) => !!s.traktScrobbleEnabled) as Promise<T>;
+  }
+  if (cmd === "danmaku:prepare-web") {
+    // 网页端弹幕数据链：先直连 play/info 解析元数据，再 bridge danmaku/prepare（对齐 shim）
+    const a0 = Array.isArray(args) ? args[0] : args;
+    const guid = String(a0?.guid ?? "");
+    if (!guid) return { ok: false, error: "缺少 guid" } as T;
+    const info = await invoke<any>("play_info", { guid }).catch(() => null);
+    const item = info && info.data && info.data.item;
+    if (!item) return { ok: false, error: "获取播放信息失败" } as T;
+    const type = String((info.data.type || item.type || "")).toLowerCase();
+    const isMovie = type === "movie";
+    const title = String(item.tv_title || item.title || "").trim();
+    if (!title) return { ok: false, error: "无法解析标题（tv_title 为空）" } as T;
+    const r = await apiPost("/app/fntvplus/api/bridge/danmaku/prepare", {
+      title,
+      ep: isMovie ? 0 : Number(item.episode_number) || 0,
+      season: isMovie ? 0 : Number(item.season_number) || 0,
+      isMovie,
+      biliSearch: true,
+    });
+    return Object.assign({ maxScreen: 0 }, r) as T;
+  }
+  if (cmd === "skip:fetch-and-fill" || cmd === "skip-manual:effective" ||
+      cmd === "skip-manual:set" || cmd === "skip-manual:clear" || cmd === "skip-manual:get-config") {
+    const { skipChannels } = await import("./skip");
+    return skipChannels(cmd, Array.isArray(args) ? args : [args, ...rest]) as Promise<T>;
+  }
+  if (cmd === "media:season-guid") {
+    // 直连 item/list 查「季」guid（照 shim/electron.js 同名通道）
+    const parentGuid = String(Array.isArray(args) ? args[0] : args ?? "");
+    if (!parentGuid) return { ok: false, error: "empty parentGuid" } as T;
+    try {
+      const r = await invoke<any>("get_items", {
+        parentGuid,
+        page: 1,
+        pageSize: 200,
+      });
+      const list = (r && r.data && Array.isArray(r.data.list)) ? r.data.list : [];
+      const season = list.find((c: any) => String(c?.type ?? "").toLowerCase() === "season" && !!c.guid)
+        || list.find((c: any) => {
+          const t = String(c?.type ?? "").toLowerCase();
+          return !!t && t !== "episode" && t !== "movie" && !!c.guid;
+        });
+      return { ok: true, guid: season?.guid ?? "" } as T;
+    } catch (e: any) {
+      return { ok: false, error: String(e?.message ?? e) } as T;
+    }
+  }
+
+  /* 6) 杂项 / 会话 */
+  if (cmd === "get-version") return { version: "webapp" } as T;
+  if (cmd === "version-info") {
+    apiGet("/app/fntvplus/api/status").then((st: any) => {
+      const v = st?.version ?? "";
+      const disp = /^\d+\.\d+(\.\d+)*$/.test(v) ? v + "-web" : v;
+      emitLocal("version-info", { version: disp });
+    }).catch(() => {});
+    return undefined as T;
+  }
+  if (cmd === "settings:list-changelogs") return [] as T;
+  if (cmd === "settings:read-changelog") return { content: "" } as T;
+  if (cmd === "settings:check-update") return { ok: false, message: "网页端更新走飞牛应用中心" } as T;
+  if (cmd === "library-index:read") {
+    try {
+      const v = localStorage.getItem("fntv:webapp-library-index");
+      return (v ? { ok: true, items: JSON.parse(v) } : { ok: false }) as T;
+    } catch {
+      return { ok: false } as T;
+    }
+  }
+  if (cmd === "library-index:write") {
+    try {
+      localStorage.setItem("fntv:webapp-library-index", JSON.stringify((Array.isArray(args) ? args[0] : args) ?? []));
+      return { ok: true } as T;
+    } catch {
+      return { ok: false } as T;
+    }
+  }
+  if (cmd === "log-message" || cmd === "dev_log") return undefined as T;
+  if (cmd === "settings:open-external" || cmd === "app:open-external") {
+    try {
+      window.open(String(Array.isArray(args) ? args[0] : args ?? ""), "_blank", "noopener");
+    } catch {
+      /* ignore */
+    }
+    return undefined as T;
+  }
+  if (cmd === "app:qr-image") {
+    return fetch("/app/fntvplus/qrcode.png")
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("http " + r.status))))
+      .then((blob) => new Promise<any>((resolve) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve({ ok: true, dataUri: fr.result });
+        fr.onerror = () => resolve({ ok: false });
+        fr.readAsDataURL(blob);
+      }))
+      .catch(() => ({ ok: false })) as Promise<T>;
+  }
+
+  /* 7) 桌面壳专属：网页端明确不支持（计划书 §5.4 裁剪项），绝不静默假完成 */
+  const NOT_SUPPORTED = [
+    "set_acrylic_tint", "play-movie", "external-play", "pause", "media:control",
+    "mpv_input", "detect_mpv_local", "validate_mpv_local_path", "detect_potplayer",
+    "validate_potplayer_path", "shader_settings_get", "shader_settings_set",
+    "shader_switch_toggle", "open_path", "set_autostart", "resolve_close",
+    "settings:pick-login-bg", "settings:pick-mpv-path", "settings:pick-pot-path",
+    "settings:verify-unlock-code", "settings:check-patch", "settings:apply-patch",
+    "settings:apply-test-patch", "settings:rollback-patch", "settings:list-test-patches",
+    "gamepad_status", "gamepad_detect", "update_check", "update_download",
+    "update_install", "patch_check", "patch_apply", "patch_rollback",
+  ];
+  if (NOT_SUPPORTED.includes(cmd)) {
+    return undefined as T;
+  }
+
+  // 未识别命令：明确报错（不静默 no-op，避免「点了没反应」式假完成）
+  throw new Error(`[webapp] 未实现的命令: ${cmd}`);
+}
+
+function saveRatings(store: Record<string, { score: number; review: string; updatedAt?: number }>): void {
+  try {
+    localStorage.setItem(LS_RATINGS_KEY, JSON.stringify(store));
+  } catch {
+    /* ignore */
+  }
+}
+
+function buildBridgePostBody(cmd: string, args: any): any {
+  // 形态归一：Tauri 单值 / shim 变长数组 → 取首参
+  const a0 = Array.isArray(args) ? args[0] : args;
+  switch (cmd) {
+    case "trakt:save-credentials":
+      return { client_id: args?.[0], client_secret: args?.[1] };
+    case "trakt:scrobble": {
+      const sc = a0 && typeof a0 === "object" ? a0 : { action: args?.[0], guid: args?.[1], progress: args?.[2] };
+      return { action: sc.action, guid: sc.guid, progress: sc.progress, cookie: document.cookie };
+    }
+    case "trakt:sync-watched":
+      return { cookie: document.cookie };
+    case "tmdb:update-ip":
+      return { force: true };
+    case "tmdb:discover":
+    case "douban:discover":
+      return { force: !!a0 };
+    case "person:tmdb-brief":
+    case "person:tmdb-credits": {
+      const a = a0;
+      const body = a && typeof a === "object"
+        ? Object.assign({}, a, { cookie: document.cookie })
+        : { guid: a, cookie: document.cookie };
+      return body;
+    }
+    case "bangumi:sync-progress":
+      return { guid: args?.[0], percentage: args?.[1], item: args?.[2] ?? null };
+    case "douban:sync-progress":
+      return { guid: args?.[0], percentage: args?.[1], item: args?.[2] ?? null, duration: args?.[3] ?? 0 };
+    case "douban:sync-watched":
+      return { guid: args?.[0], item: args?.[1] ?? null };
+    case "douban:enrich":
+      return { item: a0, cookie: document.cookie };
+    case "dandanplay:test":
+      return { keyword: (a0 && typeof a0 === "object" ? a0.keyword : a0) ?? "" };
+    case "settings:diag-danmu-api":
+      return a0 ?? {};
+    case "settings:test-danmu-api":
+      return { base: typeof a0 === "object" ? a0?.base : a0 };
+    case "settings:test-custom-proxy":
+      return { proxyUrl: args?.[1] };
+    case "bili:qr-poll":
+      return { key: typeof a0 === "object" ? a0?.key : a0 };
+    case "bili:manual-cookie":
+      return { raw: typeof a0 === "object" ? a0?.raw : a0 };
+    default:
+      // 对象参数直接透传
+      return a0 ?? {};
+  }
+}
+
+// 本地事件别名（组件里的 listen 从 events.ts 走）
+export { emitLocal, onLocal } from "./events";

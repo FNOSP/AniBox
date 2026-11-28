@@ -1,0 +1,95 @@
+/* [lc-1537] App.css 保序拆分（级联顺序与拆分前完全一致）。 */
+@import "./01-tokens.css";
+@import "./02-titlebar.css";
+@import "./03-shell.css";
+@import "./04-sidebar.css";
+@import "./05-skeleton.css";
+@import "./06-content.css";
+@import "./07-poster-card.css";
+@import "./08-home-row.css";
+@import "./09-detail-hero.css";
+@import "./10-login.css";
+@import "./11-controls.css";
+@import "./12-carousel.css";
+@import "./13-home-layout.css";
+@import "./14-sidebar-foot.css";
+@import "./15-tmdb-extra.css";
+@import "./16-detail-kazumi.css";
+@import "./17-comments.css";
+@import "./18-nav-capsule.css";
+@import "./19-discover.css";
+@import "./20-bgm-detail.css";
+@import "./21-settings.css";
+@import "./22-detail-v2.css";
+@import "./23-scroll-arrows.css";
+@import "./24-review-comment.css";
+@import "./25-episode-rail.css";
+@import "./26-detail-info.css";
+@import "./27-intro-modal.css";
+@import "./28-webrs.css";
+@import "./29-transitions.css";
+@import "./30-bgmac.css";
+@import "./31-rating-widget.css";
+/* [lc-1599] 应用内反馈（工单制）面板 */
+@import "./33-feedback.css";
+/* [lc-1600] 游客模式（登录页入口 + 查看详情引导弹窗） */
+@import "./34-guest.css";
+/* [lc-1607] 免责声明（首次启动同意闸门 + 设置内只读查看） */
+@import "./35-disclaimer.css";
+/* [lc-1610] 顶栏品牌字标：内嵌「方正少儿简体」+ 多色渐变 */
+@import "./36-logo.css";
+/* [lc-1615] 观影记录页（飞牛 play/list ∪ 本机播放历史） */
+@import "./37-history.css";
+
+/* [lc-1652] 电影详情页「沉浸式」版式（用户样板） */
+@import "./40-movie-hero.css";
+/* [lc-1655] 电影详情页「剧照」全屏轮播 */
+@import "./41-still-lightbox.css";
+/* [lc-1658] 关联标签页：BGM 无关联时的 TMDB 推荐卡片行 */
+@import "./42-related-tmdb.css";
+/* [lc-1700] 演员页（TMDB / Bangumi 人物） */
+@import "./43-person.css";
+/* [lc-1710] 启动更新提示弹窗 */
+@import "./44-update.css";
+/* [lc-1725] 顶栏全局聚合搜索（胶囊入口 + 分类 Tab + 结果覆盖层） */
+@import "./45-search.css";
+/* [lc-1779] 115 网盘面板（扫码登录 + 文件浏览 + 直链/转码播放） */
+@import "./46-cloud115.css";
+/* [lc-1796] 库/分类根层筛选条（飞鲸式：类型/年份 chips + 排序） */
+@import "./47-libfilters.css";
+@import "./48-javhub.css";
+/* [lc-1909] 软件内播放（内嵌播放页） */
+/* [lc-2064] 版本更新说明弹窗（每版本只弹一次） */
+@import "./49-changelog.css";
+
+/* [lc-2247] 电影详情页「杂志风」版式（设置项 movieDetailStyle = editorial 时启用） */
+@import "./50-movie-editorial.css";
+
+/* [lc-2321] 播放控件统一样式（必须最后导入：它统一覆盖各页面的播放按钮） */
+@import "./51-play-controls.css";
+
+/* [lc-2332] 公共评论（作品级，自建服务） */
+@import "./52-community.css";
+
+/* [lc-2354] 画廊页（瀑布流 + 大图预览） */
+@import "./53-gallery.css";
+
+/* [lc-2372] 首页轮播「放映厅」样式（Polaris 还原；carouselStyle = spotlight 时生效） */
+@import "./54-polaris-hero.css";
+
+/* [lc-2396] 详情页「影院」版式（Polaris 还原；detailStyle = polaris 时生效，剧集/电影共用）
+   ⚠ 必须放在 51-play-controls.css 之后 —— 那条统一覆盖播放按钮，本文件要能覆写它
+     （所有选择器都以 .pdt 为根，作用域严格限制在影院版式内）。 */
+@import "./55-polaris-detail.css";
+
+/* [lc-2402] 社区 v2（账号 + 设备管理；前缀 cv2-，页面级引入为 CommunityPage.tsx，
+   这里兜底保证弹层/portal 场景也有样式） */
+@import "./56-community.css";
+
+/* [discover-hub] 发现页重构：分页胶囊 + 追剧页签 + 社区强绑定个人数据面板 */
+@import "./57-discover-hub.css";
+/* [polaris-discover] Polaris 风格发现流 */
+@import "./58-polaris-discover.css";
+/* [polaris-tracking] Polaris 风格追剧页面 */
+@import "./59-polaris-tracking.css";
+@import "./60-player.css";

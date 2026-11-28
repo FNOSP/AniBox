@@ -1,0 +1,51 @@
+/* ═══════════════ [lc-1619] 品牌字体 Baloo 2 内嵌（OFL 1.1，可商用）═══════════════
+   之前走 Google Fonts（fonts.googleapis.com）—— 国内常不可达、离线也不行、还对第三方发请求。
+   改为内嵌 latin 子集 woff2（~15KB，够 logo 的 "AniBox" 用）：离线/国内都稳、不发外部请求。 */
+@font-face {
+  font-family: "Baloo 2";
+  src: url("../assets/fonts/Baloo2-800.woff2") format("woff2");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ═══════════════ [lc-1614] 顶栏品牌字标 AniBox（纯 CSS / SVG 版）═══════════════
+   用户给的设计：内联 SVG 文字 + 动漫感多色相渐变 + 轻微浮动；字体走 web 字体
+   （Baloo 2 wght 800 —— index.html 里 link Google Fonts，加载不到就回落 system-ui）。
+   替换掉 lc-1610~1612 的内嵌「方正少儿简体」（商业字体内嵌有授权风险，已整体删除）。 */
+
+.tb-brand-logo {
+  /* 顶栏里就位：按高度缩放、宽度自适应（SVG viewBox 800x240，文字 150 号） */
+  height: 24px;
+  width: auto;
+  display: block;
+  overflow: visible; /* 字形略微出框也不裁 */
+  opacity: 1;
+  /* 纯装饰：不吃鼠标事件，避免挡住顶栏拖拽 */
+  pointer-events: none;
+}
+
+/* 浮动：与设计稿同款（7s ease-in-out 往返）。
+   用百分比位移 + transform-box: fill-box —— 幅度按字形盒算，任意缩放下都成比例
+   （设计稿里 5/240 也是这个量级，直接写 -5px 在小尺寸下会看不见）。 */
+.tb-brand-logo .mark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: logoFloat 7s ease-in-out infinite;
+}
+@keyframes logoFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4%);
+  }
+}
+
+/* 少动效：停掉浮动（渐变与字形仍静态可见） */
+@media (prefers-reduced-motion: reduce) {
+  .tb-brand-logo .mark {
+    animation: none;
+  }
+}

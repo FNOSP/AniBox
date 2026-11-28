@@ -1,0 +1,70 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [lc-1423] 简介区：简介截断 + 「展开」按钮 + 弹窗看全文
+   [lc-1568] 简介移入「详情」页后改**高度自适应**（用户：「位置动态调整，不要留死空白」）。
+   [lc-2127] 用户要求「简介默认完全展示，去掉收起」⇒ **截断 / 渐隐 / 「展开」按钮 / 简介弹窗
+   全部移除**（见 22-detail-v2.css 的 .dv2-isum .dfold 与 OverviewTab.tsx）。
+   本文件现在只保留 `.sum-modal*` 三件套 —— 它们仍被「版本选择器」（DetailView）与
+   在线资源面板（WebrsPanel 的设置/验证码弹窗）复用，不能删。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 简介弹窗（复用 .ddet-mask 遮罩；这块只定义卡片与正文） ── */
+.sum-modal {
+  width: min(720px, 92vw);
+  max-height: min(78vh, 700px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.sum-modal-h {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: var(--sp-4) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.sum-modal-h h3 {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 800;
+  color: var(--text-strong);
+}
+/* 关闭按钮复用 .ddet-close 的外观，但这里它在 flex 行里、不再绝对定位 */
+.sum-modal-x {
+  position: static;
+  margin-left: auto;
+}
+.sum-modal-b {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+}
+.sum-modal-b .dfold {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  line-height: 1.9;
+  color: var(--text-2);
+  text-indent: 2em;      /* 与容器内保持一致的中文排版 */
+  white-space: pre-wrap; /* 保留原文换行（上游简介常带段落空行） */
+}
+
+/* [lc-1427] 侧栏的"点空白收起"遮罩：**完全透明**（见 JSX 注释：用户要的是覆盖上层，
+   不是模态弹窗，加暗化会让首页变暗）。层级：内容 < 遮罩(44) < 侧栏(45) < 顶栏(50)。 */
+.sidebar-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 44;
+  background: transparent;
+  cursor: default;
+  /* [lc-1429] 遮罩本身透明，但给一个极轻的淡入做层次（比侧栏快，先到后停） */
+  animation: scrimIn var(--dur-page) ease both;
+}
+@keyframes scrimIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+

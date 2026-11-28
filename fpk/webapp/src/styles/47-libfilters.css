@@ -1,0 +1,233 @@
+/* ══════════════════════ [lc-1797] 库筛选面板（复刻飞牛影视原生 Semi 样式）══════════════════════
+   原生口径（/v/list/all 实测 DOM）：圆角 12 卡片 + 玻璃底 + 内部滚动（max-height）；
+   每行 = 84px 次要色标签列 + 文字 chips（无边框无底色，选中=强调色+500 字重）。
+
+   [lc-2261] 库根页（全部/分类）的返回键与详情页对齐：.content 默认 padding-top
+   sp-8(64px)，详情页是 sp-7(48px) —— 这 16px 差就是「媒体库返回键下沉」的来源。
+   [lc-2262] 同一套 `.page-head` 返回键的页面全部对齐：观影记录（hist-full）、
+   多云盘资源库（cloud-page）、JavHub（jvh-page）均加 lib-root。 */
+
+.content.lib-root {
+  padding-top: var(--sp-7);
+}
+
+.libf {
+  margin-top: 8px;
+  border-radius: var(--r-md);
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  padding: var(--sp-4) var(--sp-2) var(--sp-4) var(--sp-5);
+  position: relative;
+}
+
+.libf-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: 380px;
+  overflow-y: auto;
+  padding-right: 12px;
+}
+
+.libf-row {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.libf-k {
+  flex: none;
+  width: 84px;
+  padding-top: 4px;
+  font-size: var(--fs-ctl);
+  line-height: 1.4;
+  opacity: 0.55;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.libf-row > .libf-chip,
+.libf-row > .libf-sort {
+  margin-top: 1px;
+}
+
+.libf-chip {
+  border: 0;
+  background: none;
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+  line-height: 20px;
+  color: var(--ink);
+  opacity: 0.75;
+  cursor: pointer;
+  border-radius: var(--r-sm);
+}
+
+.libf-chip:hover {
+  opacity: 1;
+}
+
+.libf-chip.on {
+  color: var(--accent);
+  font-weight: 500;
+  opacity: 1;
+}
+
+.libf-sort {
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+}
+
+.libf-toggle {
+  position: absolute;
+  right: 12px;
+  bottom: 6px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  opacity: 0.55;
+  font-size: var(--fs-cap);
+  font-family: inherit;
+  cursor: pointer;
+  padding: var(--sp-0) var(--sp-2);
+}
+
+.libf-toggle:hover {
+  opacity: 0.9;
+}
+
+/* 收起后的独立小按钮（面板外） */
+button.libf-toggle[style],
+.libf + .libf-toggle {
+  position: static;
+  margin-top: 6px;
+}
+
+/* [lc-1805] 清除筛选（面板右下角） */
+.libf-clear {
+  position: absolute;
+  right: 52px;
+  bottom: 6px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--fs-cap);
+  font-family: inherit;
+  cursor: pointer;
+  padding: var(--sp-0) var(--sp-2);
+}
+
+/* [lc-1805b] 收起态的展开按钮（普通静态胶囊，不用 absolute——之前复用 libf-toggle 被
+   面板内 absolute 定位带到页面角落外，表现为「收起后按钮消失」） */
+.libf-open {
+  box-sizing: border-box;
+  height: 28px;
+  margin: 8px 0 0;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.libf-open:hover {
+  border-color: var(--accent);
+}
+
+/* [lc-1805c] 工具行：筛选切换 + 服务端排序 + 重置 */
+.libf-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: 8px;
+}
+
+.libf-bar .libf-open {
+  margin-top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.libf-open.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.libf-open.ghost {
+  opacity: 0.7;
+}
+
+.libf-bar .libf-sort {
+  height: 28px;
+}
+
+/* [lc-1805d] 工具行与网格间距 + 自定义排序下拉 */
+.libf-bar {
+  margin-bottom: 16px;
+}
+
+.libf-dd {
+  position: relative;
+}
+
+.libf-dd-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.libf-dd-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 41;
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+}
+
+.libf-dd-item {
+  border: 0;
+  background: none;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.libf-dd-item:hover {
+  background: var(--line);
+}
+
+.libf-dd-item.on {
+  color: var(--accent);
+  font-weight: 600;
+}

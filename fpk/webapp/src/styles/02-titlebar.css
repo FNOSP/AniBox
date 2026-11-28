@@ -1,0 +1,283 @@
+/* ─────────────── 标题栏 ─────────────── */
+
+.titlebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50; /* 盖过所有内容层，串层元素（残留徽标/胶囊）不再透上来 */
+  height: 40px;
+  min-height: 40px;
+  display: flex;
+  align-items: stretch;
+  /* [lc-123-rev3] 顶栏**全透明**（用户要求：不加底色，每个控件都透明）——
+     不设底色/描边/分隔线/渐变/模糊；可读性靠文字 text-shadow（见下方 .tb-* 规则），
+     不靠底色。整条仍是 data-tauri-drag-region 拖拽区（无边框窗口唯一能拖的地方）。 */
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  user-select: none;
+  /* [lc-1703] 二值色调：data-tone 由 TitleBar 的 JS 采样给出。
+     图标/文字只用**实心纯黑或实心纯白**（见下方 color: var(--tb-fg)），
+     不再使用 mix-blend-mode: difference（反相会出现彩色/半透明/灰）。 */
+  --tb-fg: #0b0d12;
+  --tb-hover-bg: rgba(11, 13, 18, 0.1);
+  --tb-hover-bg-strong: rgba(11, 13, 18, 0.16);
+}
+.titlebar[data-tone="light"] {
+  --tb-fg: #0b0d12;
+  --tb-hover-bg: rgba(11, 13, 18, 0.1);
+  --tb-hover-bg-strong: rgba(11, 13, 18, 0.16);
+}
+.titlebar[data-tone="dark"] {
+  --tb-fg: #ffffff;
+  --tb-hover-bg: rgba(255, 255, 255, 0.16);
+  --tb-hover-bg-strong: rgba(255, 255, 255, 0.24);
+}
+.tb-left {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-left: 10px;
+}
+/* [lc-1703] 品牌 logo 独立图层：定位与原来的 .tb-center 一致（窗口水平居中），
+   且**不参与色调切换** —— 渐变字标保持原样。
+   pointer-events:none：不吃鼠标事件，拖拽仍由下方 .titlebar 接管。 */
+.tb-brand-layer {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  height: 40px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  z-index: 51; /* 高于 .titlebar(50)：正常混合，盖在反色层之上 */
+  pointer-events: none;
+}
+/* [lc-123-rev] 顶栏中部的品牌小字：**弱化**（小字号 + 弱色 + 字距），
+   顶栏只留「页名（左）/ 品牌（中）/ 窗口按钮（右）」，主体感交给内容区的胶囊。 */
+.tb-brand {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+  opacity: 0.9;
+}
+.tb-right {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  /* [lc-1702] 关闭键已拆到独立图层（.tb-close-layer，46px），这里给它让出位置 */
+  padding-right: 46px;
+}
+/* [lc-123-rev3] 顶栏内部容器与文字控件一律透明底/无描边（只有 hover/active 才允许半透明底，
+   见 .tb-icon:hover / .tb-link:hover / .tb-btn:hover） */
+.tb-left,
+.tb-right,
+.tb-buttons,
+.tb-crumb,
+.tb-brand,
+.tb-page {
+  background: transparent;
+  border: 0;
+}
+.tb-page {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--tb-fg);
+  padding-left: 6px;
+}
+/* [lc-1661] 左上角页名（首页/发现）可点击回首页：按钮化后**观感与原来的纯文本一致**
+   （字号/字重/颜色仍由 .tb-crumb 给，这里只补按钮复位与交互反馈）。
+   · 全局 button 有 `padding: 8px 15px`（见 lc-1402），必须显式复位；
+   · 用 `padding: 3px 6px` + `margin-left: -4px` 抵消，让文字起点与原 span 对齐；
+   · 选择器写成 .tb-crumb.tb-crumb-btn（0,2,0），压过 18-nav-capsule.css 里后加载的 `.tb-crumb { padding-left: 2px }`；
+   · 只有 hover/active 才出现半透明底（延续顶栏"可读性不靠底色"的约定）。 */
+.tb-crumb.tb-crumb-btn {
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--tb-fg);
+  padding: var(--sp-1) var(--sp-2);
+  margin-left: -4px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  /* 兜底：若将来顶栏改回 CSS app-region 方案，按钮也不会被当成拖拽区 */
+  -webkit-app-region: no-drag;
+  transition: background-color var(--dur-tap) ease;
+}
+.tb-crumb.tb-crumb-btn:hover {
+  background: var(--tb-hover-bg);
+}
+.tb-crumb.tb-crumb-btn:active {
+  background: var(--tb-hover-bg-strong);
+}
+/* [lc-1402] padding 必须显式归零：全局 button 规则是 `padding: 8px 15px`，而本类与 .tb-btn/.ddet-close
+   都只声明了 width/height（box-sizing: border-box）→ 内容盒被左右各 15px 吃掉，34px 只剩 4px 宽。
+   装文字（旧版 ☰ / ⟳ / ◐）时溢出仍画得出来，所以看不出问题；换成 SVG 后会被 flex 压进这 4px 里
+   等比缩成 4×4 —— 表现就是**汉堡键变成一个点**（用户反馈的正是这个）。 */
+.tb-icon {
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--tb-fg);
+  font-size: var(--fs-body);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tb-icon:hover {
+  background: var(--tb-hover-bg);
+  color: var(--tb-fg);
+}
+.tb-icon:disabled {
+  /* [lc-1703] 不再降透明度：图标必须保持实心不透明（刷新中靠旋转提示） */
+  opacity: 1;
+  cursor: default;
+}
+/* [lc-1639] 旋转只作用在**图标**上（.tb-spin 包一层）：原来直接转按钮，
+   hover 背景方框会跟着一起转（用户报的「背景方框跟着旋转」）。
+   [fix] 原实现转的是字符 ⟳：字符的墨迹（ink）在行盒里并不居中（行高/基线/字体回退都会
+   让字形中心偏离盒中心），绕行盒中心转就会「偏心画圈」，表现为旋转时图标歪、晃。
+   现在改为：外层 .tb-spin 是**定宽定高的 inline-flex 盒**（尺寸 = 图标尺寸），里面放
+   对称 viewBox 的 SVG（display:block，无基线留白）。旋转原点显式锁到 50% 50%，
+   盒中心与图标几何中心重合 → 绕自身中心平稳旋转，结束后回到原位。 */
+.tb-spin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  line-height: 0; /* 去掉行盒基线留白，避免盒内产生垂直偏移 */
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+.tb-spin > svg {
+  display: block;
+  transform-origin: 50% 50%;
+}
+.tb-icon.spinning .tb-spin {
+  animation: tb-spin 0.9s linear infinite;
+}
+@keyframes tb-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+.tb-link {
+  border: none;
+  background: transparent;
+  color: var(--tb-fg);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.tb-link:hover {
+  background: var(--tb-hover-bg);
+  color: var(--tb-fg);
+}
+.tb-buttons {
+  display: flex;
+  height: 100%;
+}
+.tb-btn {
+  width: 46px;
+  height: 100%;
+  padding: 0; /* 同 .tb-icon：不复位 padding 会把最小化/最大化/关闭的 SVG 压扁 */
+  border: none;
+  background: transparent;
+  color: var(--tb-fg);
+  font-size: var(--fs-cap);
+  cursor: pointer;
+  /* [fix] 最小化/最大化改用 Lucide SVG：与关闭键一致地水平垂直居中（原文本字形靠 text-align 居中） */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tb-btn:hover {
+  background: var(--tb-hover-bg);
+  color: var(--tb-fg);
+}
+.tb-btn.tb-close:hover {
+  /* 关闭键 hover：保持"变红"的约定，但改成半透明（顶栏透明后不整块盖住底下的海报） */
+  background: rgba(229, 72, 77, 0.58);
+  color: #fff;
+}
+/* [lc-1703] 二值色调：所有图标/文字统一取 --tb-fg（实心纯黑 #0b0d12 或实心纯白 #fff），
+   不再使用 difference / 半透明图标；text-shadow 一律去掉。 */
+.titlebar .tb-crumb,
+.titlebar .tb-page,
+.titlebar .tb-icon,
+.titlebar .tb-link,
+.titlebar .tb-btn {
+  color: var(--tb-fg);
+  text-shadow: none;
+}
+/* hover：同色系半透明底（黑图标配浅灰、白图标配深灰），图标本身保持实心不变色。 */
+.titlebar .tb-icon:hover,
+.titlebar .tb-link:hover,
+.titlebar .tb-btn:hover,
+.titlebar .tb-crumb.tb-crumb-btn:hover {
+  background: var(--tb-hover-bg);
+  color: var(--tb-fg);
+}
+.titlebar .tb-crumb.tb-crumb-btn:active {
+  background: var(--tb-hover-bg-strong);
+}
+/* 焦点环：跟随当前图标色（纯黑/纯白），任何底色都留得住轮廓。 */
+.titlebar :focus-visible,
+.tb-close-layer :focus-visible {
+  outline: 2px solid var(--tb-fg);
+  outline-offset: -2px;
+}
+
+/* [lc-1703] 关闭键独立图层：可点击（z-index 52 > .titlebar 50），
+   data-tone 与顶栏同步；图标同色实心，hover 红色保留。 */
+.tb-close-layer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 46px;
+  height: 40px;
+  z-index: 52;
+  display: flex;
+  --tb-fg: #0b0d12;
+}
+.tb-close-layer[data-tone="light"] {
+  --tb-fg: #0b0d12;
+}
+.tb-close-layer[data-tone="dark"] {
+  --tb-fg: #ffffff;
+}
+.tb-close-layer .tb-close {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--tb-fg);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-shadow: none;
+}
+.tb-close-layer .tb-close:hover {
+  background: rgba(229, 72, 77, 0.9);
+  color: #fff;
+}
+

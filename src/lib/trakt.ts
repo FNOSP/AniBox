@@ -39,10 +39,12 @@ export type TraktDiscoverResp = {
 };
 
 export type TraktUpNextItem = {
+  traktId?: number;
   tmdbId: number;
   mediaType: "tv";
   title: string;
   poster: string;
+  backdropPath?: string;
   year: string;
   season: number;
   episode: number;
@@ -54,10 +56,12 @@ export type TraktUpNextItem = {
 
 export type TraktPlaybackItem = {
   id: number;
+  traktId?: number;
   tmdbId: number;
   mediaType: "tv" | "movie";
   title: string;
   poster: string;
+  backdropPath?: string;
   progress: number;
   pausedAt: string;
   season: number;
@@ -66,10 +70,12 @@ export type TraktPlaybackItem = {
 };
 
 export type TraktCalendarItem = {
+  traktId?: number;
   tmdbId: number;
   mediaType: "tv";
   title: string;
   poster: string;
+  backdropPath?: string;
   firstAired: string;
   season: number;
   episode: number;
@@ -77,12 +83,28 @@ export type TraktCalendarItem = {
 };
 
 export type TraktWatchlistItem = {
+  traktId?: number;
   tmdbId: number;
   mediaType: "tv" | "movie";
   title: string;
   poster: string;
+  backdropPath?: string;
   year: string;
   listedAt: string;
+};
+
+export type TraktWatchHistorySummary = {
+  entries: number;
+  totalMinutes: number;
+  movies: number;
+  episodes: number;
+  activeDays: number;
+  topTitles: {
+    title: string;
+    minutes: number;
+    plays: number;
+    type: string;
+  }[];
 };
 
 export type TraktTrackingOverview = {
@@ -135,6 +157,18 @@ export const fetchTraktDiscover = (args: {
 export const fetchTraktTracking = (force = false) =>
   invoke<TraktTrackingOverview>("trakt_tracking_overview", { force });
 
+export const toggleTraktWatch = (mediaType: "tv" | "movie", tmdbId: number, follow: boolean) =>
+  invoke<{ ok: boolean; following: boolean }>("trakt_toggle_watch", { mediaType, tmdbId, follow });
+
+export const dismissTraktContinue = (playbackIds: number[], showTmdbId?: number) =>
+  invoke<{ ok: boolean }>("trakt_dismiss_continue", {
+    playbackIds,
+    showTmdbId: showTmdbId || null,
+  });
+
+export const fetchTraktWatchHistory = (force = false) =>
+  invoke<TraktWatchHistorySummary>("trakt_watch_history", { force });
+
 export const fetchTraktUserStats = (force = false) =>
   invoke<TraktUserStats>("trakt_user_stats", { force });
 
@@ -148,3 +182,9 @@ export const scrobbleTrakt = (args: {
   season?: number;
   episode?: number;
 }) => invoke("trakt_scrobble", args);
+
+export const scrobbleTraktByGuid = (
+  itemGuid: string,
+  action: "start" | "pause" | "stop",
+  progress: number,
+) => invoke("trakt_scrobble_guid", { itemGuid, action, progress });

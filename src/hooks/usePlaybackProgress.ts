@@ -33,6 +33,7 @@
 import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { scrobbleTraktByGuid } from "../lib/trakt";
 
 /** 进度上报间隔：5s（写盘 + 飞牛回传节流；其余时机另有立即 flush）。
  *  [fix] 原为 10s —— 进程被强杀时最多丢 10s；缩短到 5s 缩小丢失窗口。 */
@@ -125,6 +126,21 @@ export function usePlaybackProgress(): void {
       s.playlistCount = 0;
     };
 
+    /** 串行 Trakt Scrobble 链（WWPlayer §2.3 口径：顺序到达，92% 完成门闩在后端执行） */
+    let scrobbleChain = Promise.resolve();
+    let traktStarted = false;
+    const queueTrakt = (action: "start" | "pause" | "stop", pos: number, dur: number) => {
+      if (!s.itemGuid || s.source === "webrs" || dur <= 0) return;
+      const pct = Math.min(100, Math.max(0, (pos / dur) * 100));
+      if (action === "start" && (traktStarted || pct < 1 || pct >= 92)) return;
+      if (action === "pause" && (pct < 1 || pct >= 92)) return;
+      if (action === "start") traktStarted = true;
+      const itemGuid = s.itemGuid;
+      scrobbleChain = scrobbleChain
+        .then(() => scrobbleTraktByGuid(itemGuid, action, pct))
+        .catch(() => {}) as Promise<void>;
+    };
+
     /** 回传当前位置/时长（force=false 时 10s 最多一次）。 */
     const report = (force = false) => {
       if (!s.guid) return;
@@ -134,6 +150,7 @@ export function usePlaybackProgress(): void {
       if (!force && now - s.lastReportAt < PROGRESS_REPORT_MS) return;
       s.lastReportAt = now;
       s.reportedOnce = true;
+      if (s.dur > 0 && !s.paused) queueTrakt("start", pos, s.dur);
       void invoke("report_watch_progress", {
         guid: s.guid,
         itemGuid: s.itemGuid || null,
@@ -150,6 +167,8 @@ export function usePlaybackProgress(): void {
       const guid = s.guid;
       const pos = Math.max(s.maxPos, s.pos);
       const dur = s.dur;
+      if (guid && pos > 3 && dur > 0) queueTrakt("stop", pos, dur);
+      traktStarted = false;
       report(true);
       resetSession();
       if (!guid || pos <= 3) return;
@@ -220,7 +239,13 @@ export function usePlaybackProgress(): void {
         if (!p || p.event !== "property-change") return;
         if (p.id === 3) {
           s.paused = p.data === true;
-          if (s.paused) report(true); // 暂停即 flush
+          if (s.paused) {
+            report(true); // 暂停即 flush
+            queueTrakt("pause", Math.max(s.maxPos, s.pos), s.dur);
+          } else if (s.dur > 0) {
+            traktStarted = false;
+            queueTrakt("start", Math.max(s.maxPos, s.pos), s.dur);
+          }
           return;
         }
         if (p.id === 9) {

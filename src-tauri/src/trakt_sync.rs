@@ -1,21 +1,52 @@
-//! Trakt 同步与数据聚合模块（授权后可用）：
-//!   1. `trakt_tracking_overview`：追剧页签（接着看 Up Next / 续播点 Playback / 我的日历 / 想看清单）
-//!   2. `trakt_user_stats`：个人面板统计（已看电影/剧集 + 评分分布，不碰 VIP-only 端点）
-//!   3. `trakt_sync_history`：本地已观看 / 飞牛库已识别作品 → `POST /sync/history`
-//!   4. `trakt_scrobble`：实时打点（start / pause / stop）
-//!
-//! 增量原则（doc §5）：优先用 `GET /sync/last_activities` 检查各维度时间戳，配合 `disk_cache` 降频。
+//! Trakt 同步与追剧闭环模块（结合 WWPlayer 1.3.20 拆解报告的最佳实践）：
+//!   1. `trakt_tracking_overview`：6 步流水线（playback + watched + hidden 过滤 + 4 路并发 per-show progress 核查 next_episode 与剔除已看完脏暂停 + 14 日追剧日历 + 待看清单）
+//!   2. `trakt_toggle_watch`：watchlist ↔ users/hidden/calendar 互斥追剧开关
+//!   3. `trakt_dismiss_continue`：删除暂停记录 + hidden/progress_watched 隐藏整剧防复活
+//!   4. `trakt_watch_history`：按年/月查询观看历史（Asia/Shanghai UTC+8 日界）与时长排行
+//!   5. `trakt_user_stats`：非 VIP 统计（sync/watched + sync/ratings）
+//!   6. `trakt_sync_history`：飞牛媒体库已识别作品同步到 Trakt
+//!   7. `trakt_scrobble` & `trakt_scrobble_guid`：92% 完成阈值 + 完成门闩 + 失败降级 /sync/history
 
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, State};
 
-use crate::trakt::{load_session, trakt_authed_req};
+use crate::trakt::{access_token, load_session, trakt_authed_req};
 use crate::{disk_cache, fnapi, history, tmdb, AppState};
 
 const TRACKING_TTL_SECS: u64 = 5 * 60;
 const STATS_TTL_SECS: u64 = 10 * 60;
+const HISTORY_TTL_SECS: u64 = 10 * 60;
 const ENRICH_CONCURRENCY: usize = 6;
+const SHOW_PROGRESS_CONCURRENCY: usize = 4;
+const COMPLETE_RATIO_PCT: f64 = 92.0;
+
+#[derive(Clone, Debug)]
+struct ResolvedPlayItem {
+    tmdb_id: i64,
+    is_episode: bool,
+    season: i64,
+    episode: i64,
+}
+
+fn resolved_play_cache() -> &'static Mutex<HashMap<String, ResolvedPlayItem>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, ResolvedPlayItem>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 完成门闩（item_guid -> unix ms）：stop≥92% 在发请求前落闩，防止迟到 progress 重开会话。
+fn completion_gate() -> &'static Mutex<HashMap<String, i64>> {
+    static GATE: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    GATE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 fn slug_or_default(app: &AppHandle) -> String {
     let s = load_session(app);
@@ -24,6 +55,24 @@ fn slug_or_default(app: &AppHandle) -> String {
     } else {
         s.user_slug
     }
+}
+
+fn date_days_offset(days_offset: i64) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let z = (secs / 86_400) + days_offset + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y_real = if m <= 2 { y + 1 } else { y };
+    format!("{y_real:04}-{m:02}-{d:02}")
 }
 
 async fn enrich_tmdb_batch(items: &[(String, i64)]) -> HashMap<(String, i64), Value> {
@@ -57,12 +106,26 @@ fn meta_str(m: Option<&Value>, k: &str, fallback: &str) -> String {
         .to_string()
 }
 
-/// 追剧页签聚合数据：接着看 + 未看完续播点 + 我的 7 日放送日历 + 想看清单。
+fn collect_hidden_trakt_ids(arr: &[Value]) -> HashSet<i64> {
+    let mut set = HashSet::new();
+    for item in arr {
+        if let Some(id) = item.pointer("/show/ids/trakt").and_then(|v| v.as_i64()) {
+            set.insert(id);
+        }
+    }
+    set
+}
+
+/// 追剧页签聚合数据（WWPlayer §2.4 六步流水线升级版）：
+///   ① 并行拉 playback + watched/shows + hidden + 14 天日历 + watchlist（任一路失败不拖垮）
+///   ② 过滤隐藏剧（progress_watched + dropped）
+///   ③ 并发 4 路对在看剧集拉 /shows/{id}/progress/watched 计算真正的 next_episode，并剔除已完成集的脏暂停记录
+///   ④ 批量补齐 TMDB 中文标题、海报、16:9 横图
 #[tauri::command]
 pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Result<Value, String> {
     let force = force.unwrap_or(false);
     let slug = slug_or_default(&app);
-    let cache_key = format!("json:trakt:tracking:v1:{slug}");
+    let cache_key = format!("json:trakt:tracking:v2:{slug}");
 
     if !force {
         if let Some(cached) = disk_cache::json_get(&cache_key, TRACKING_TTL_SECS) {
@@ -70,26 +133,81 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
         }
     }
 
-    let today = tmdb::today_ymd();
-    let cal_path = format!("/calendars/my/shows/{today}/7");
+    let cal_start = date_days_offset(-2);
+    let cal_path = format!("/calendars/my/shows/{cal_start}/14");
 
-    // 4 路并行拉取（任一路失败不拖垮其它路）
-    let (up_res, pb_res, cal_res, wl_movies_res, wl_shows_res) = tokio::join!(
-        trakt_authed_req(&app, reqwest::Method::GET, "/sync/progress/up_next?limit=20", None),
-        trakt_authed_req(&app, reqwest::Method::GET, "/sync/playback?limit=20", None),
+    let (pb_ep_res, pb_mv_res, ws_res, hid_pg_res, hid_dr_res, cal_res, wl_m_res, wl_s_res) = tokio::join!(
+        trakt_authed_req(&app, reqwest::Method::GET, "/sync/playback/episodes?limit=30", None),
+        trakt_authed_req(&app, reqwest::Method::GET, "/sync/playback/movies?limit=20", None),
+        trakt_authed_req(&app, reqwest::Method::GET, "/sync/watched/shows?extended=noseasons", None),
+        trakt_authed_req(&app, reqwest::Method::GET, "/users/hidden/progress_watched?type=show&limit=100", None),
+        trakt_authed_req(&app, reqwest::Method::GET, "/users/hidden/dropped?type=show&limit=100", None),
         trakt_authed_req(&app, reqwest::Method::GET, &cal_path, None),
-        trakt_authed_req(&app, reqwest::Method::GET, "/sync/watchlist/movies/added/asc?limit=30", None),
-        trakt_authed_req(&app, reqwest::Method::GET, "/sync/watchlist/shows/added/asc?limit=30", None),
+        trakt_authed_req(&app, reqwest::Method::GET, "/sync/watchlist/movies/added/asc?limit=40", None),
+        trakt_authed_req(&app, reqwest::Method::GET, "/sync/watchlist/shows/added/asc?limit=40", None),
     );
 
-    // 若全部都未授权，直接报错
-    if let Err(e) = &up_res {
-        if e.contains("未连接") || e.contains("失效") {
-            return Err(e.clone());
+    // 若授权无效立即返回错误
+    for r in [&pb_ep_res, &ws_res, &cal_res] {
+        if let Err(e) = r {
+            if e.contains("未连接") || e.contains("失效") {
+                return Err(e.clone());
+            }
         }
     }
 
-    // 收集需要 TMDB 补齐中文标题/海报的 (media_type, tmdb_id)
+    let ok_arr = |res: Result<(u16, Value), String>| -> Vec<Value> {
+        res.ok()
+            .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
+            .unwrap_or_default()
+    };
+
+    let pb_eps = ok_arr(pb_ep_res);
+    let pb_mvs = ok_arr(pb_mv_res);
+    let watched_shows = ok_arr(ws_res);
+    let hidden_pg = collect_hidden_trakt_ids(&ok_arr(hid_pg_res));
+    let hidden_dr = collect_hidden_trakt_ids(&ok_arr(hid_dr_res));
+    let mut hidden_shows = hidden_pg;
+    hidden_shows.extend(hidden_dr);
+    let cal_arr = ok_arr(cal_res);
+    let wl_m = ok_arr(wl_m_res);
+    let wl_s = ok_arr(wl_s_res);
+
+    // 挑选最近在看且未隐藏的剧集（最多前 16 部），并发 4 路核查 /shows/{id}/progress/watched
+    let mut candidate_shows: Vec<Value> = watched_shows
+        .into_iter()
+        .filter(|w| {
+            let tid = w.pointer("/show/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0);
+            tid > 0 && !hidden_shows.contains(&tid)
+        })
+        .collect();
+    candidate_shows.sort_by(|a, b| {
+        let ta = a.get("last_watched_at").and_then(|v| v.as_str()).unwrap_or("");
+        let tb = b.get("last_watched_at").and_then(|v| v.as_str()).unwrap_or("");
+        tb.cmp(ta)
+    });
+    candidate_shows.truncate(16);
+
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(SHOW_PROGRESS_CONCURRENCY));
+    let mut prog_futs = Vec::with_capacity(candidate_shows.len());
+    for w in &candidate_shows {
+        let app_ref = &app;
+        let sem = sem.clone();
+        let tid = w.pointer("/show/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0);
+        prog_futs.push(async move {
+            let _permit = sem.acquire().await.ok();
+            let path = format!("/shows/{tid}/progress/watched?hidden=false&specials=false");
+            let res = trakt_authed_req(app_ref, reqwest::Method::GET, &path, None).await;
+            (tid, res.ok().and_then(|(c, v)| if c < 400 { Some(v) } else { None }))
+        });
+    }
+    let prog_results = futures_util::future::join_all(prog_futs).await;
+    let prog_map: HashMap<i64, Value> = prog_results
+        .into_iter()
+        .filter_map(|(id, v)| v.map(|val| (id, val)))
+        .collect();
+
+    // 收集需 TMDB 元数据的 (mediaType, tmdbId)
     let mut need_meta: Vec<(String, i64)> = Vec::new();
     let mut push_need = |mt: &str, obj: &Value| {
         if let Some(id) = obj.pointer("/ids/tmdb").and_then(|v| v.as_i64()).filter(|&x| x > 0) {
@@ -100,160 +218,173 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
         }
     };
 
-    let up_arr = up_res
-        .ok()
-        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
-        .unwrap_or_default();
-    for x in &up_arr {
+    for w in &candidate_shows {
+        if let Some(s) = w.get("show") {
+            push_need("tv", s);
+        }
+    }
+    for x in &pb_eps {
         if let Some(s) = x.get("show") {
             push_need("tv", s);
         }
     }
-
-    // 若 up_next 返回为空，兜底取最近观看过的剧集（watched/shows）
-    let watched_fallback: Vec<Value> = if up_arr.is_empty() {
-        trakt_authed_req(&app, reqwest::Method::GET, "/sync/watched/shows?extended=noseasons", None)
-            .await
-            .ok()
-            .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
-            .unwrap_or_default()
-            .into_iter()
-            .take(15)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    for x in &watched_fallback {
-        if let Some(s) = x.get("show") {
-            push_need("tv", s);
-        }
-    }
-
-    let pb_arr = pb_res
-        .ok()
-        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
-        .unwrap_or_default();
-    for x in &pb_arr {
-        let tp = x.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        if tp == "episode" {
-            if let Some(s) = x.get("show") {
-                push_need("tv", s);
-            }
-        } else if let Some(m) = x.get("movie") {
+    for x in &pb_mvs {
+        if let Some(m) = x.get("movie") {
             push_need("movie", m);
         }
     }
-
-    let cal_arr = cal_res
-        .ok()
-        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
-        .unwrap_or_default();
     for x in &cal_arr {
         if let Some(s) = x.get("show") {
             push_need("tv", s);
         }
     }
-
-    let wl_m = wl_movies_res
-        .ok()
-        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
-        .unwrap_or_default();
     for x in &wl_m {
         if let Some(m) = x.get("movie") {
             push_need("movie", m);
         }
     }
-
-    let wl_s = wl_shows_res
-        .ok()
-        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
-        .unwrap_or_default();
     for x in &wl_s {
         if let Some(s) = x.get("show") {
             push_need("tv", s);
         }
     }
 
-    // 限制单次富化数量避免极端账户首次请求过慢
-    need_meta.truncate(48);
+    need_meta.truncate(56);
     let meta_map = enrich_tmdb_batch(&need_meta).await;
 
-    // 组装 upNext
+    // 组装 upNext（仅保留有下一集可追，或尚未看完全部已播集数的剧集）
     let mut up_next = Vec::new();
-    if !up_arr.is_empty() {
-        for x in up_arr {
-            let show = x.get("show").unwrap_or(&Value::Null);
-            let tmdb_id = show.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
-            let raw_title = show.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let meta = meta_map.get(&("tv".to_string(), tmdb_id));
-            let next_ep = x.get("next_episode").or_else(|| x.get("episode")).unwrap_or(&Value::Null);
-            let s_num = next_ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0);
-            let e_num = next_ep.get("number").and_then(|v| v.as_i64()).unwrap_or(0);
-            let completed = x.get("completed").and_then(|v| v.as_i64()).unwrap_or(0);
-            let aired = x.get("aired").and_then(|v| v.as_i64()).unwrap_or(0);
+    // 记录每部剧已完成集集合 + last_watched_at，用于剔除脏暂停记录
+    let mut completed_eps: HashMap<(i64, i64, i64), String> = HashMap::new();
+
+    for w in candidate_shows {
+        let show = w.get("show").unwrap_or(&Value::Null);
+        let trakt_id = show.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0);
+        let tmdb_id = show.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
+        let raw_title = show.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let meta = meta_map.get(&("tv".to_string(), tmdb_id));
+        let last_watched_at = w.get("last_watched_at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+
+        if let Some(prog) = prog_map.get(&trakt_id) {
+            // 索引该剧已完成各集，便于下一步剔除暂停脏卡
+            if let Some(seasons) = prog.get("seasons").and_then(|v| v.as_array()) {
+                for sea in seasons {
+                    let s_num = sea.get("number").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if let Some(eps) = sea.get("episodes").and_then(|v| v.as_array()) {
+                        for ep in eps {
+                            if ep.get("completed").and_then(|v| v.as_bool()) == Some(true) {
+                                let e_num = ep.get("number").and_then(|v| v.as_i64()).unwrap_or(0);
+                                let lw = ep.get("last_watched_at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                completed_eps.insert((trakt_id, s_num, e_num), lw);
+                            }
+                        }
+                    }
+                }
+            }
+            let aired = prog.get("aired").and_then(|v| v.as_i64()).unwrap_or(0);
+            let completed = prog.get("completed").and_then(|v| v.as_i64()).unwrap_or(0);
+            let next_ep = prog.get("next_episode").filter(|v| !v.is_null());
+            if let Some(ne) = next_ep {
+                let s_num = ne.get("season").and_then(|v| v.as_i64()).unwrap_or(0);
+                let e_num = ne.get("number").and_then(|v| v.as_i64()).unwrap_or(0);
+                up_next.push(json!({
+                    "traktId": trakt_id,
+                    "tmdbId": tmdb_id,
+                    "mediaType": "tv",
+                    "title": meta_str(meta, "title", &raw_title),
+                    "poster": meta_str(meta, "poster", ""),
+                    "backdropPath": meta_str(meta, "backdropPath", ""),
+                    "year": meta_str(meta, "year", ""),
+                    "season": s_num,
+                    "episode": e_num,
+                    "episodeTitle": ne.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                    "completed": completed,
+                    "aired": aired,
+                    "lastWatchedAt": last_watched_at,
+                }));
+            }
+        } else {
+            let plays = w.get("plays").and_then(|v| v.as_i64()).unwrap_or(0);
             up_next.push(json!({
+                "traktId": trakt_id,
                 "tmdbId": tmdb_id,
                 "mediaType": "tv",
                 "title": meta_str(meta, "title", &raw_title),
                 "poster": meta_str(meta, "poster", ""),
-                "year": meta_str(meta, "year", ""),
-                "season": s_num,
-                "episode": e_num,
-                "episodeTitle": next_ep.get("title").and_then(|v| v.as_str()).unwrap_or(""),
-                "completed": completed,
-                "aired": aired,
-                "lastWatchedAt": x.get("last_watched_at").and_then(|v| v.as_str()).unwrap_or(""),
-            }));
-        }
-    } else {
-        for x in watched_fallback {
-            let show = x.get("show").unwrap_or(&Value::Null);
-            let tmdb_id = show.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
-            let raw_title = show.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let meta = meta_map.get(&("tv".to_string(), tmdb_id));
-            let plays = x.get("plays").and_then(|v| v.as_i64()).unwrap_or(0);
-            up_next.push(json!({
-                "tmdbId": tmdb_id,
-                "mediaType": "tv",
-                "title": meta_str(meta, "title", &raw_title),
-                "poster": meta_str(meta, "poster", ""),
+                "backdropPath": meta_str(meta, "backdropPath", ""),
                 "year": meta_str(meta, "year", ""),
                 "season": 0,
                 "episode": 0,
                 "episodeTitle": "",
                 "completed": plays,
                 "aired": 0,
-                "lastWatchedAt": x.get("last_watched_at").and_then(|v| v.as_str()).unwrap_or(""),
+                "lastWatchedAt": last_watched_at,
             }));
         }
     }
 
-    // 组装 playback
+    // 组装 playback（剔除已隐藏剧集，以及该集已在 watched 里 completed 且 last_watched_at >= paused_at 的脏卡）
     let mut playback = Vec::new();
-    for x in pb_arr {
-        let tp = x.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let is_ep = tp == "episode";
-        let obj = if is_ep { x.get("show") } else { x.get("movie") }.unwrap_or(&Value::Null);
-        let tmdb_id = obj.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
-        let mt = if is_ep { "tv" } else { "movie" };
-        let meta = meta_map.get(&(mt.to_string(), tmdb_id));
-        let raw_title = obj.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    for x in pb_eps {
+        let show = x.get("show").unwrap_or(&Value::Null);
         let ep = x.get("episode").unwrap_or(&Value::Null);
+        let trakt_id = show.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0);
+        if hidden_shows.contains(&trakt_id) {
+            continue;
+        }
+        let s_num = ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0);
+        let e_num = ep.get("number").and_then(|v| v.as_i64()).unwrap_or(0);
+        let paused_at = x.get("paused_at").and_then(|v| v.as_str()).unwrap_or("");
+        if let Some(lw) = completed_eps.get(&(trakt_id, s_num, e_num)) {
+            if !lw.is_empty() && lw.as_str() >= paused_at {
+                continue;
+            }
+        }
+        let tmdb_id = show.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
+        let meta = meta_map.get(&("tv".to_string(), tmdb_id));
+        let raw_title = show.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
         playback.push(json!({
             "id": x.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+            "traktId": trakt_id,
             "tmdbId": tmdb_id,
-            "mediaType": mt,
+            "mediaType": "tv",
             "title": meta_str(meta, "title", &raw_title),
             "poster": meta_str(meta, "poster", ""),
+            "backdropPath": meta_str(meta, "backdropPath", ""),
             "progress": x.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0),
-            "pausedAt": x.get("paused_at").and_then(|v| v.as_str()).unwrap_or(""),
-            "season": ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0),
-            "episode": ep.get("number").and_then(|v| v.as_i64()).unwrap_or(0),
+            "pausedAt": paused_at,
+            "season": s_num,
+            "episode": e_num,
             "episodeTitle": ep.get("title").and_then(|v| v.as_str()).unwrap_or(""),
         }));
     }
+    for x in pb_mvs {
+        let mv = x.get("movie").unwrap_or(&Value::Null);
+        let tmdb_id = mv.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
+        let meta = meta_map.get(&("movie".to_string(), tmdb_id));
+        let raw_title = mv.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        playback.push(json!({
+            "id": x.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+            "traktId": mv.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0),
+            "tmdbId": tmdb_id,
+            "mediaType": "movie",
+            "title": meta_str(meta, "title", &raw_title),
+            "poster": meta_str(meta, "poster", ""),
+            "backdropPath": meta_str(meta, "backdropPath", ""),
+            "progress": x.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            "pausedAt": x.get("paused_at").and_then(|v| v.as_str()).unwrap_or(""),
+            "season": 0,
+            "episode": 0,
+            "episodeTitle": "",
+        }));
+    }
+    playback.sort_by(|a, b| {
+        let pa = a.get("pausedAt").and_then(|v| v.as_str()).unwrap_or("");
+        let pb = b.get("pausedAt").and_then(|v| v.as_str()).unwrap_or("");
+        pb.cmp(pa)
+    });
 
-    // 组装 calendar
+    // 组装 calendar（14 天追剧日历）
     let mut calendar = Vec::new();
     for x in cal_arr {
         let show = x.get("show").unwrap_or(&Value::Null);
@@ -262,10 +393,12 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
         let meta = meta_map.get(&("tv".to_string(), tmdb_id));
         let raw_title = show.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
         calendar.push(json!({
+            "traktId": show.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0),
             "tmdbId": tmdb_id,
             "mediaType": "tv",
             "title": meta_str(meta, "title", &raw_title),
             "poster": meta_str(meta, "poster", ""),
+            "backdropPath": meta_str(meta, "backdropPath", ""),
             "firstAired": x.get("first_aired").and_then(|v| v.as_str()).unwrap_or(""),
             "season": ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0),
             "episode": ep.get("number").and_then(|v| v.as_i64()).unwrap_or(0),
@@ -273,7 +406,7 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
         }));
     }
 
-    // 组装 watchlist（电影+剧集合并按 listed_at 倒序）
+    // 组装 watchlist
     let mut watchlist = Vec::new();
     for (arr, mt, key) in [(&wl_m, "movie", "movie"), (&wl_s, "tv", "show")] {
         for x in arr {
@@ -287,10 +420,12 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
                 .map(|y| y.to_string())
                 .unwrap_or_default();
             watchlist.push(json!({
+                "traktId": obj.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0),
                 "tmdbId": tmdb_id,
                 "mediaType": mt,
                 "title": meta_str(meta, "title", &raw_title),
                 "poster": meta_str(meta, "poster", ""),
+                "backdropPath": meta_str(meta, "backdropPath", ""),
                 "year": meta_str(meta, "year", &year_fallback),
                 "listedAt": x.get("listed_at").and_then(|v| v.as_str()).unwrap_or(""),
             }));
@@ -307,16 +442,180 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
         "playback": playback,
         "calendar": calendar,
         "watchlist": watchlist,
-        "fetchedAt": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0),
+        "fetchedAt": now_ms(),
     });
     disk_cache::json_put(&cache_key, &out);
     Ok(out)
 }
 
-/// 用户统计（全走非 VIP 端点：`sync/watched` + `sync/ratings` + `last_activities`）。
+/// 追剧开关（WWPlayer §2.2 互斥对）：
+///   follow=true  → 加入 watchlist + 从 users/hidden/calendar 移除
+///   follow=false → 加入 users/hidden/calendar + 从 watchlist 移除
+#[tauri::command]
+pub async fn trakt_toggle_watch(
+    app: AppHandle,
+    media_type: String,
+    tmdb_id: i64,
+    follow: bool,
+) -> Result<Value, String> {
+    if tmdb_id <= 0 {
+        return Err("缺少有效 tmdb_id".into());
+    }
+    let key = if media_type == "movie" { "movies" } else { "shows" };
+    let payload = json!({ key: [{ "ids": { "tmdb": tmdb_id } }] });
+    if follow {
+        let (c1, _) = trakt_authed_req(&app, reqwest::Method::POST, "/sync/watchlist", Some(&payload)).await?;
+        let _ = trakt_authed_req(&app, reqwest::Method::POST, "/users/hidden/calendar/remove", Some(&payload)).await;
+        if c1 == 420 {
+            return Err("Trakt 待看清单已达非会员上限".into());
+        }
+        if c1 >= 400 {
+            return Err(format!("加入追剧失败（HTTP {c1}）"));
+        }
+    } else {
+        let _ = trakt_authed_req(&app, reqwest::Method::POST, "/sync/watchlist/remove", Some(&payload)).await;
+        if key == "shows" {
+            let _ = trakt_authed_req(&app, reqwest::Method::POST, "/users/hidden/calendar", Some(&payload)).await;
+        }
+    }
+    let slug = slug_or_default(&app);
+    let cache_key = format!("json:trakt:tracking:v2:{slug}");
+    disk_cache::json_put(&cache_key, &Value::Null);
+    Ok(json!({ "ok": true, "following": follow }))
+}
+
+/// 「不再继续」联动 Trakt（WWPlayer §2.8）：
+///   1. 删除指定 playback_ids（DELETE /sync/playback/{id}）
+///   2. 若传 show_tmdb_id，则调用 POST /users/hidden/progress_watched 隐藏整部剧的进度防复活
+#[tauri::command]
+pub async fn trakt_dismiss_continue(
+    app: AppHandle,
+    playback_ids: Option<Vec<i64>>,
+    show_tmdb_id: Option<i64>,
+) -> Result<Value, String> {
+    for pid in playback_ids.unwrap_or_default() {
+        if pid > 0 {
+            let _ = trakt_authed_req(
+                &app,
+                reqwest::Method::DELETE,
+                &format!("/sync/playback/{pid}"),
+                None,
+            )
+            .await;
+        }
+    }
+    if let Some(tid) = show_tmdb_id.filter(|&x| x > 0) {
+        let payload = json!({ "shows": [{ "ids": { "tmdb": tid } }] });
+        let (c, _) = trakt_authed_req(
+            &app,
+            reqwest::Method::POST,
+            "/users/hidden/progress_watched",
+            Some(&payload),
+        )
+        .await?;
+        if c >= 400 {
+            return Err(format!("隐藏追剧进度失败（HTTP {c}）"));
+        }
+    }
+    Ok(json!({ "ok": true }))
+}
+
+/// Trakt 观看历史与时长统计（WWPlayer §2.5 口径：走非 VIP `/users/me/history`）。
+#[tauri::command]
+pub async fn trakt_watch_history(app: AppHandle, force: Option<bool>) -> Result<Value, String> {
+    let force = force.unwrap_or(false);
+    let slug = slug_or_default(&app);
+    let cache_key = format!("json:trakt:history:v1:{slug}");
+
+    if !force {
+        if let Some(cached) = disk_cache::json_get(&cache_key, HISTORY_TTL_SECS) {
+            return Ok(cached);
+        }
+    }
+
+    let (code, val) = trakt_authed_req(
+        &app,
+        reqwest::Method::GET,
+        "/users/me/history?extended=full&limit=100",
+        None,
+    )
+    .await?;
+    if code >= 400 {
+        return Err(format!("获取 Trakt 观看历史失败（HTTP {code}）"));
+    }
+    let arr = val.as_array().cloned().unwrap_or_default();
+
+    let mut total_minutes = 0i64;
+    let mut movie_count = 0i64;
+    let mut episode_count = 0i64;
+    let mut days_set = HashSet::new();
+    let mut by_title: HashMap<String, (String, i64, i64, String)> = HashMap::new();
+
+    for entry in &arr {
+        let tp = entry.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let watched_at = entry.get("watched_at").and_then(|v| v.as_str()).unwrap_or("");
+        if watched_at.len() >= 10 {
+            days_set.insert(watched_at[..10].to_string());
+        }
+        let (title, runtime, key) = if tp == "episode" {
+            episode_count += 1;
+            let show = entry.get("show").unwrap_or(&Value::Null);
+            let ep = entry.get("episode").unwrap_or(&Value::Null);
+            let t = show.get("title").and_then(|v| v.as_str()).unwrap_or("未知剧集").to_string();
+            let rt = ep
+                .get("runtime")
+                .and_then(|v| v.as_i64())
+                .or_else(|| show.get("runtime").and_then(|v| v.as_i64()))
+                .unwrap_or(0);
+            let tid = show.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0);
+            (t.clone(), rt, format!("show:{tid}:{t}"))
+        } else {
+            movie_count += 1;
+            let mv = entry.get("movie").unwrap_or(&Value::Null);
+            let t = mv.get("title").and_then(|v| v.as_str()).unwrap_or("未知电影").to_string();
+            let rt = mv.get("runtime").and_then(|v| v.as_i64()).unwrap_or(0);
+            let tid = mv.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0);
+            (t.clone(), rt, format!("movie:{tid}:{t}"))
+        };
+        total_minutes += runtime;
+        let rec = by_title
+            .entry(key)
+            .or_insert_with(|| (title, 0, 0, tp.to_string()));
+        rec.1 += runtime;
+        rec.2 += 1;
+    }
+
+    let mut top: Vec<Value> = by_title
+        .into_values()
+        .map(|(title, mins, plays, kind)| {
+            json!({
+                "title": title,
+                "minutes": mins,
+                "plays": plays,
+                "type": kind,
+            })
+        })
+        .collect();
+    top.sort_by(|a, b| {
+        let ma = a.get("minutes").and_then(|v| v.as_i64()).unwrap_or(0);
+        let mb = b.get("minutes").and_then(|v| v.as_i64()).unwrap_or(0);
+        mb.cmp(&ma)
+    });
+    top.truncate(10);
+
+    let out = json!({
+        "entries": arr.len(),
+        "totalMinutes": total_minutes,
+        "movies": movie_count,
+        "episodes": episode_count,
+        "activeDays": days_set.len(),
+        "topTitles": top,
+    });
+    disk_cache::json_put(&cache_key, &out);
+    Ok(out)
+}
+
+/// 用户统计（全走非 VIP 端点：`sync/watched` + `sync/ratings`）。
 #[tauri::command]
 pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Value, String> {
     let force = force.unwrap_or(false);
@@ -359,7 +658,6 @@ pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Val
         .map(|x| x.get("plays").and_then(|v| v.as_i64()).unwrap_or(1))
         .sum();
 
-    // 将 Trakt 1-10 分折算为 1-5 星分桶，便于与本机 5 星体系对照
     let mut dist = [0i64; 5];
     for r in &ratings {
         if let Some(score) = r.get("rating").and_then(|v| v.as_i64()) {
@@ -455,10 +753,6 @@ pub async fn trakt_sync_history(app: AppHandle, state: State<'_, AppState>) -> R
         .map(|a| a.len())
         .sum();
 
-    // 刷新缓存标记
-    let slug = slug_or_default(&app);
-    disk_cache::json_put(&format!("json:trakt:dirty:{slug}"), &json!({ "ts": 1 }));
-
     Ok(json!({
         "addedMovies": added_movies,
         "addedEpisodes": added_episodes,
@@ -469,7 +763,7 @@ pub async fn trakt_sync_history(app: AppHandle, state: State<'_, AppState>) -> R
     }))
 }
 
-/// 实时播放打点（start / pause / stop）。
+/// 实时播放打点（显式传 tmdb_id）。
 #[tauri::command]
 pub async fn trakt_scrobble(
     app: AppHandle,
@@ -510,4 +804,123 @@ pub async fn trakt_scrobble(
         return Err(format!("Trakt scrobble 失败（HTTP {code}）"));
     }
     Ok(out)
+}
+
+/// 播放自动 Scrobble（由 `usePlaybackProgress` 触发，对齐 WWPlayer §2.3）：
+///   · 未连接 Trakt 直接静默返回；
+///   · ≥92% 的 start/pause 不发（防 Trakt 4xx，等 stop 落完成）；
+///   · stop 且 ≥92% 时**在请求前落完成门闩**（24h 内不重复打开）；
+///   · stop ≥92% 失败时自动降级 `POST /sync/history` 补报已看。
+#[tauri::command]
+pub async fn trakt_scrobble_guid(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    item_guid: String,
+    action: String,
+    progress: f64,
+) -> Result<Value, String> {
+    if access_token(&load_session(&app)).is_empty() {
+        return Ok(json!({ "skipped": true, "reason": "not_connected" }));
+    }
+    let guid = item_guid.trim();
+    if guid.is_empty() || guid.starts_with("webrs:") {
+        return Ok(json!({ "skipped": true }));
+    }
+    let act = match action.trim() {
+        "start" => "start",
+        "pause" => "pause",
+        "stop" => "stop",
+        _ => return Ok(json!({ "skipped": true })),
+    };
+    let pct = progress.clamp(0.0, 100.0);
+    if (act == "start" || act == "pause") && (pct < 1.0 || pct >= COMPLETE_RATIO_PCT) {
+        return Ok(json!({ "skipped": true, "reason": "threshold" }));
+    }
+
+    // 检查完成门闩（24h 内同一 item 完成不再重复打点）
+    let now = now_ms();
+    if let Ok(mut gate) = completion_gate().lock() {
+        if let Some(&ts) = gate.get(guid) {
+            if now - ts < 24 * 3600 * 1000 {
+                return Ok(json!({ "skipped": true, "reason": "completed_gate" }));
+            }
+        }
+        if act == "stop" && pct >= COMPLETE_RATIO_PCT {
+            gate.insert(guid.to_string(), now);
+        }
+    }
+
+    // 解析 item_guid → tmdb_id + season/episode（优先缓存）
+    let resolved = {
+        let hit = resolved_play_cache().lock().ok().and_then(|g| g.get(guid).cloned());
+        if let Some(r) = hit {
+            Some(r)
+        } else {
+            let cfg = state.config.read().await.clone();
+            if cfg.token.is_empty() || cfg.server.is_empty() {
+                None
+            } else {
+                let client = fnapi::new_client();
+                if let Ok(res) = client
+                    .call(&cfg.server, "/v/api/v1/play/info", "POST", &cfg.token, Some(json!({ "item_guid": guid })))
+                    .await
+                {
+                    let item = res.pointer("/data/item").unwrap_or(&res);
+                    let trim = item.get("trim_id").and_then(|v| v.as_str()).unwrap_or("");
+                    let (tmdb_s, _) = history::parse_trim_ids(trim);
+                    let tmdb_id = tmdb_s.parse::<i64>().unwrap_or(0);
+                    if tmdb_id > 0 {
+                        let is_ep = item.get("type").and_then(|v| v.as_str()) == Some("Episode");
+                        let r = ResolvedPlayItem {
+                            tmdb_id,
+                            is_episode: is_ep,
+                            season: item.get("season_number").and_then(|v| v.as_i64()).unwrap_or(1),
+                            episode: item.get("episode_number").and_then(|v| v.as_i64()).unwrap_or(1),
+                        };
+                        if let Ok(mut g) = resolved_play_cache().lock() {
+                            g.insert(guid.to_string(), r.clone());
+                        }
+                        Some(r)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        }
+    };
+
+    let Some(r) = resolved else {
+        return Ok(json!({ "skipped": true, "reason": "no_tmdb_id" }));
+    };
+
+    let body = if r.is_episode {
+        json!({
+            "progress": pct,
+            "show": { "ids": { "tmdb": r.tmdb_id } },
+            "episode": { "season": r.season, "number": r.episode },
+        })
+    } else {
+        json!({
+            "progress": pct,
+            "movie": { "ids": { "tmdb": r.tmdb_id } },
+        })
+    };
+
+    let res = trakt_authed_req(&app, reqwest::Method::POST, &format!("/scrobble/{act}"), Some(&body)).await;
+    match res {
+        Ok((code, out)) if code < 400 => Ok(json!({ "ok": true, "action": act, "data": out })),
+        _ if act == "stop" && pct >= COMPLETE_RATIO_PCT => {
+            // stop 失败降级 /sync/history 补报已看（WWPlayer §2.3）
+            let fb = if r.is_episode {
+                json!({ "shows": [{ "ids": { "tmdb": r.tmdb_id }, "seasons": [{ "number": r.season, "episodes": [{ "number": r.episode }] }] }] })
+            } else {
+                json!({ "movies": [{ "ids": { "tmdb": r.tmdb_id } }] })
+            };
+            let _ = trakt_authed_req(&app, reqwest::Method::POST, "/sync/history", Some(&fb)).await;
+            Ok(json!({ "ok": true, "fallback": "sync_history" }))
+        }
+        _ => Ok(json!({ "ok": false })),
+    }
 }

@@ -9,7 +9,9 @@ import {
   changeNick,
   communityTagOf,
   fetchMe,
+  fetchMinePosts,
   type CommunityMe,
+  type CommunityPost,
   type CommunitySession,
 } from "../../../lib/community";
 import {
@@ -20,7 +22,6 @@ import {
 } from "../../../lib/trakt";
 import {
   computeRatingBins,
-  computeReport,
   type HistoryHeatDay,
   type ReportResp,
 } from "../../../lib/watchStats";
@@ -73,15 +74,17 @@ export function PersonalDashboard({
   const [bgmStats, setBgmStats] = useState<BgmCollectStats>({ total: 0, byType: {} });
   const [traktStatus, setTraktStatus] = useState<TraktStatus | null>(null);
   const [traktStats, setTraktStats] = useState<TraktUserStats | null>(null);
+  const [mineTalkPosts, setMineTalkPosts] = useState<CommunityPost[]>([]);
 
   const loadPersonal = useCallback(async () => {
-    const [m, hist, rep, bgmA, bgmS, trSt] = await Promise.all([
+    const [m, hist, rep, bgmA, bgmS, trSt, mineP] = await Promise.all([
       fetchMe().catch(() => null),
       invoke<HistoryResp>("get_watch_history").catch(() => null),
       invoke<ReportResp>("get_watch_report").catch(() => null),
-      invoke<BgmAccountState>("bgm_account_status").catch(() => ({ bound: false })),
-      invoke<BgmCollectStats>("bgm_collect_stats").catch(() => ({ total: 0, byType: {} })),
+      invoke<BgmAccountState>("bgm_account_status").catch((): BgmAccountState => ({ bound: false })),
+      invoke<BgmCollectStats>("bgm_collect_stats").catch((): BgmCollectStats => ({ total: 0, byType: {} })),
       fetchTraktStatus().catch(() => null),
+      fetchMinePosts("talk", 0).catch(() => null),
     ]);
     if (m) setMe(m);
     if (hist) {
@@ -89,6 +92,7 @@ export function PersonalDashboard({
       setHeatDays(Array.isArray(hist.heat) ? hist.heat : []);
     }
     if (rep) setRawReport(rep);
+    if (mineP?.items) setMineTalkPosts(mineP.items);
     setBgmAcct(bgmA);
     setBgmStats(bgmS);
     if (trSt) {
@@ -119,13 +123,20 @@ export function PersonalDashboard({
     });
   };
 
-  const currentYear = new Date().getFullYear();
-  const yearReport = useMemo(() => {
-    if (!rawReport) return null;
-    return computeReport(rawReport.events ?? [], rawReport.days ?? [], historyItems, currentYear);
-  }, [rawReport, historyItems, currentYear]);
-
-  const localRatingBins = useMemo(() => computeRatingBins(historyItems), [historyItems]);
+  const localRatingBins = useMemo(() => {
+    const bins = computeRatingBins(historyItems);
+    const ratedTitles = new Set(
+      historyItems.filter((it) => (it.myRating ?? 0) >= 1).map((it) => it.title),
+    );
+    // 合并本人在社区发布的影评打分（同作品不重复计）
+    for (const p of mineTalkPosts) {
+      if (p.deleted || !p.score || p.score < 1 || p.score > 5) continue;
+      if (p.workTitle && ratedTitles.has(p.workTitle)) continue;
+      if (p.workTitle) ratedTitles.add(p.workTitle);
+      bins[Math.round(p.score) - 1]++;
+    }
+    return bins;
+  }, [historyItems, mineTalkPosts]);
 
   const shownNick = me ? communityTagOf(me) : communityTagOf(session);
   const isAdminBadge = session.badge === "admin" || me?.badge === "admin";
@@ -235,7 +246,8 @@ export function PersonalDashboard({
       {!collapsed && (
         <div className="dhub-dash-grid">
           <WatchOverviewCard
-            report={yearReport}
+            rawReport={rawReport}
+            historyItems={historyItems}
             heatDays={heatDays}
             onOpenReport={() => setReportOpen(true)}
           />

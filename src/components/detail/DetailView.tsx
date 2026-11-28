@@ -1814,7 +1814,9 @@ export function DetailView({
   // [lc-2332] 「讨论」页（自建公共评论）只需要 TMDB 编号 —— 是唯一跨服务器稳定的作品标识。
   // 所以它不看 hasBgmId，只看有没有 tmdbId；没有就整页提示不可用而不是藏掉入口
   // （藏掉的话用户会以为「这软件没有讨论功能」）。
-  const hasTmdb = Number(tmdbAnchor.tmdbId) > 0;
+  const resolvedCommunityTmdbId =
+    Number((tmdb as { tmdbId?: unknown } | null)?.tmdbId || tmdbAnchor.tmdbId || base.tmdb_id || 0);
+  const hasTmdb = resolvedCommunityTmdbId > 0;
   const communityTabIds = hasTmdb ? ["community"] : [];
   const tabIds: string[] = hasBgmId
     ? ["overview", "reviews", "comments", "related", "more", "extra", ...communityTabIds]
@@ -2456,8 +2458,9 @@ export function DetailView({
       {activeTab === "community" && (
         <CommunityTab
           mediaType={isMovie ? "movie" : "tv"}
-          tmdbId={hasTmdb ? Number(tmdbAnchor.tmdbId) : null}
-          title={base.title || ""}
+          tmdbId={hasTmdb ? resolvedCommunityTmdbId : null}
+          title={title || base.title || ""}
+          itemGuid={base.guid}
           /* [lc-2333] BGM 吐槽只读：BGM 官方 API 没有发评论接口，发言统一走自建服务。
              没有 BGM 条目时传 null，CommunityTab 会整段不渲染。 */
           bgmComments={hasBgmId ? comments : null}
@@ -2579,8 +2582,9 @@ export function DetailView({
       {tab === "community" && (
         <CommunityTab
           mediaType={isMovie ? "movie" : "tv"}
-          tmdbId={hasTmdb ? Number(tmdbAnchor.tmdbId) : null}
-          title={base.title || ""}
+          tmdbId={hasTmdb ? resolvedCommunityTmdbId : null}
+          title={title || base.title || ""}
+          itemGuid={base.guid}
           /* [lc-2333] BGM 吐槽只读：BGM 官方 API 没有发评论接口，发言统一走自建服务。
              没有 BGM 条目时传 null，CommunityTab 会整段不渲染。 */
           bgmComments={hasBgmId ? comments : null}

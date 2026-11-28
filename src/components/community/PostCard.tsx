@@ -1,17 +1,31 @@
-/* [lc-2445] 帖子卡（信息流 / 我的发言共用）。
- * 图片走 fntvimg /__cm/ 代理（落 disk_cache）；fullKey 为 null = 云端 30 天已过期
- * → 显示「配图已过期」占位（正文还在，不装作没图也不给碎图）。 */
+/* 社区动态卡片（无图片纯净版，支持交流讨论与反馈建议双形态）：
+   · talk 动态：作者头像昵称 + 作品小海报锚点横卡 + 星级评价 + 标题正文 + 就地展开楼中楼回帖交流
+   · feedback 建议：分类胶囊 + 实时计划状态徽标 + 官方进度答复 + 管理员内嵌实时状态/计划版订选控制台 + 跟帖交流 */
 import { useState } from "react";
-import { Flag as IcoFlag, Star as IcoStar, Trash2 as IcoTrash } from "lucide-react";
 import {
-  adminDeleteImage,
+  Check as IcoCheck,
+  Film as IcoFilm,
+  Flag as IcoFlag,
+  MessageSquare as IcoMsg,
+  Pin as IcoPin,
+  ShieldCheck as IcoShield,
+  Star as IcoStar,
+  Trash2 as IcoTrash,
+} from "lucide-react";
+import {
+  PLAN_STATUS_META,
   adminDeletePost,
   adminRetractPost,
+  adminSetPostPlan,
   adminUnretractPost,
-  communityImageUrl,
   communityTagOf,
   type CommunityPost,
+  type PlanStatus,
+  type PostPlanMeta,
+  type TmdbMiniMeta,
 } from "../../lib/community";
+import { tmdbImg } from "../../lib/images";
+import { PostReplyThread, avatarColor } from "./PostReplyThread";
 import { ReportDialog } from "./ReportDialog";
 import "../../styles/56-community.css";
 
@@ -25,58 +39,66 @@ function fmtTime(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** 单张帖子图：优先缩略图；过期显示占位 */
-function PostImage({ img }: { img: NonNullable<CommunityPost["images"]>[number] }) {
-  const [failed, setFailed] = useState(false);
-  const src = communityImageUrl(img.thumbKey || img.fullKey || "");
-  if (!img.thumbKey && !img.fullKey) {
-    return (
-      <div className="cv2-pimg lost" role="img" aria-label="配图已过期">
-        配图已过期
-      </div>
-    );
+/** 拆解反馈标题里的 `[分类] 标题` 前缀 */
+export function splitFeedbackTitle(raw: string): { category: string; cleanTitle: string } {
+  const m = /^\[([^\]]{1,12})\]\s*(.*)$/.exec((raw || "").trim());
+  if (m) {
+    return { category: m[1], cleanTitle: m[2] || raw };
   }
-  return (
-    <>
-      {failed ? (
-        <div className="cv2-pimg lost">配图已过期</div>
-      ) : (
-        <img
-          className="cv2-pimg"
-          src={src}
-          alt=""
-          loading="lazy"
-          draggable={false}
-          onError={() => setFailed(true)}
-        />
-      )}
-    </>
-  );
+  return { category: "反馈建议", cleanTitle: raw };
 }
+
+const SCORE_TEXT: Record<number, string> = {
+  1: "很差",
+  2: "较差",
+  3: "还行",
+  4: "推荐",
+  5: "力荐",
+};
 
 export function PostCard({
   post,
+  workMeta,
+  plan,
+  defaultExpandReplies = false,
+  canWrite = true,
   onDelete,
   canReport = false,
   isAdmin = false,
   onChanged,
+  onPlanChanged,
 }: {
   post: CommunityPost;
+  workMeta?: TmdbMiniMeta | null;
+  plan?: PostPlanMeta;
+  defaultExpandReplies?: boolean;
+  canWrite?: boolean;
   onDelete?: (p: CommunityPost) => void;
-  /** 登录用户可举报（服务端同人去重） */
   canReport?: boolean;
-  /** role=admin：显示撤回/恢复/删除/删图（服务端 requireAdmin 二次校验） */
   isAdmin?: boolean;
-  /** admin 动作后同步最新 post 状态（撤回/删除） */
   onChanged?: (p: CommunityPost) => void;
+  onPlanChanged?: (postId: string, next: PostPlanMeta) => void;
 }) {
+  const [repliesOpen, setRepliesOpen] = useState(defaultExpandReplies);
+  const [replyCount, setReplyCount] = useState<number | null>(null);
   const [reporting, setReporting] = useState(false);
-  const [busyAdmin, setBusyAdmin] = useState("");
+  const [busyAdmin, setBusyAdmin] = useState(false);
   const [adminErr, setAdminErr] = useState("");
+
+  // 管理员反馈计划控制台草稿
+  const curPlan: PostPlanMeta = plan ?? {
+    status: "open",
+    pinned: false,
+    note: "",
+    updatedAt: 0,
+  };
+  const [noteDraft, setNoteDraft] = useState(curPlan.note);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [noteSaved, setNoteSaved] = useState(false);
 
   const adminAct = async (fn: () => Promise<CommunityPost>) => {
     if (!isAdmin || busyAdmin) return;
-    setBusyAdmin(post.id);
+    setBusyAdmin(true);
     setAdminErr("");
     try {
       const updated = await fn();
@@ -84,7 +106,7 @@ export function PostCard({
     } catch (e) {
       setAdminErr(String(e));
     } finally {
-      setBusyAdmin("");
+      setBusyAdmin(false);
     }
   };
 
@@ -104,106 +126,275 @@ export function PostCard({
       return { ...post, deleted: true, body: null };
     });
 
-  const actDeleteImage = async (imgId: string) => {
-    if (!isAdmin || busyAdmin) return;
-    setBusyAdmin(imgId);
+  const applyPlanPatch = async (nextStatus: PlanStatus, nextPinned: boolean, nextNote: string) => {
+    if (!isAdmin || planBusy) return;
+    setPlanBusy(true);
     setAdminErr("");
     try {
-      await adminDeleteImage(imgId, "违规图");
-      onChanged?.({ ...post, images: (post.images ?? []).map((x) => (x.id === imgId ? { ...x, fullKey: null, thumbKey: null } : x)) });
+      const saved = await adminSetPostPlan({
+        postId: post.id,
+        status: nextStatus,
+        pinned: nextPinned,
+        note: nextNote,
+      });
+      onPlanChanged?.(post.id, saved);
+      setNoteSaved(true);
+      window.setTimeout(() => setNoteSaved(false), 1800);
     } catch (e) {
       setAdminErr(String(e));
     } finally {
-      setBusyAdmin("");
+      setPlanBusy(false);
     }
   };
 
+  const isFeedback = post.board === "feedback";
+  const fbParsed = isFeedback ? splitFeedbackTitle(post.title) : null;
+  const statusInfo = PLAN_STATUS_META.find((s) => s.key === curPlan.status) ?? PLAN_STATUS_META[0];
+  const posterSrc = workMeta?.poster ? tmdbImg(workMeta.poster, "w185") : "";
+  const authorTag = communityTagOf({
+    nick: post.nick,
+    nickSuffix: post.nickSuffix,
+    badge: post.badge,
+  });
+
   return (
-    <article className={`cv2-post${post.deleted ? " deleted" : ""}`}>
-      <div className="cv2-post-head">
-        <span className="cv2-post-nick">{communityTagOf({ nick: post.nick, nickSuffix: post.nickSuffix, badge: post.badge })}</span>
-        {post.badge === "admin" && <span className="cv2-badge-admin">认证</span>}
-        <span className="cv2-post-time">{fmtTime(post.createdAt)}</span>
-        {post.deleted && <span className="cv2-post-flag">已删除</span>}
-        {post.retracted && !post.deleted && <span className="cv2-post-flag">已撤回</span>}
-        <span className="cv2-post-headend">
-          {canReport && !post.deleted && !post.retracted && !post.mine && (
-            <button type="button" className="cv2-post-report" onClick={() => setReporting(true)} title="举报">
-              <IcoFlag size={12} strokeWidth={2} />
-            </button>
-          )}
-          {isAdmin && !post.deleted && (
-            <button
-              type="button"
-              className="cmlink cv2-post-adminact"
-              onClick={() => void actRetract()}
-              disabled={busyAdmin === post.id}
-            >
-              {post.retracted ? "恢复" : "撤回"}
-            </button>
-          )}
-          {isAdmin && !post.deleted && (
-            <button
-              type="button"
-              className="cmlink cv2-post-adminact danger"
-              onClick={() => void actDelete()}
-              disabled={busyAdmin === post.id}
-            >
-              删除
-            </button>
-          )}
-          {post.mine && onDelete && !post.deleted && (
-            <button
-              type="button"
-              className="cv2-post-del"
-              onClick={() => onDelete(post)}
-              title="删除这条发言"
-            >
-              <IcoTrash size={12} strokeWidth={2} />
-            </button>
-          )}
+    <article className={`cv2-feed-card${post.deleted ? " deleted" : ""}${curPlan.pinned && isFeedback ? " is-pinned" : ""}`}>
+      {/* 作者与状态顶栏 */}
+      <div className="cv2-fcard-hd">
+        <span
+          className="cv2-fava"
+          style={{ background: avatarColor(post.nick || "U") }}
+          aria-hidden="true"
+        >
+          {(post.nick || "?").slice(0, 1).toUpperCase()}
         </span>
-      </div>
-      {post.board === "feedback" && (
-        <div className="cv2-post-work">
-          <span className="cv2-work-chip cv2-work-chip-fb">反馈建议</span>
+        <div className="cv2-fauthor">
+          <div className="cv2-fauthor-row">
+            <span className="cv2-post-nick">{authorTag}</span>
+            {post.badge === "admin" && (
+              <span className="cv2-badge-admin">
+                <IcoShield size={11} /> 认证
+              </span>
+            )}
+            {post.mine && <span className="cv2-post-flag me">我</span>}
+            {post.deleted && <span className="cv2-post-flag">已删除</span>}
+            {post.retracted && !post.deleted && <span className="cv2-post-flag">已撤回</span>}
+          </div>
+          <span className="cv2-post-time">{fmtTime(post.createdAt)}</span>
         </div>
-      )}
-      {post.workTitle && (
-        <div className="cv2-post-work">
-          <span className="cv2-work-chip">{post.mediaType === "movie" ? "电影" : "剧集"}</span>
-          <span className="cv2-work-name">{post.workTitle}</span>
-          {post.score ? (
-            <span className="cv2-work-score" title="我的评分">
-              <IcoStar size={12} strokeWidth={2} aria-hidden="true" />
-              {post.score}
+
+        <div className="cv2-fcard-badges">
+          {isFeedback && (
+            <>
+              {curPlan.pinned && (
+                <span className="cv2-plan-pinbadge" title="已订选至官方计划版">
+                  <IcoPin size={11} /> 计划版
+                </span>
+              )}
+              <span className={`cv2-plan-st st-${curPlan.status}`}>{statusInfo.label}</span>
+            </>
+          )}
+          {!isFeedback && post.score && post.score > 0 ? (
+            <span className="cv2-score-pill" title={`评分：${post.score} 星`}>
+              <span className="cv2-score-stars">
+                {Array.from({ length: post.score }, (_, idx) => (
+                  <IcoStar key={idx} size={12} />
+                ))}
+              </span>
+              <b>{SCORE_TEXT[post.score] || `${post.score}星`}</b>
             </span>
           ) : null}
         </div>
-      )}
-      {post.title && <h4 className="cv2-post-title">{post.title}</h4>}
-      {post.body && <p className="cv2-post-body">{post.body}</p>}
-      {(post.images?.length ?? 0) > 0 && (
-        <div className="cv2-post-imgs">
-          {(post.images ?? []).map((img) => (
-            <div key={img.id} className="cv2-pimg-cell">
-              <PostImage img={img} />
-              {isAdmin && img.fullKey && (
-                <button
-                  type="button"
-                  className="cv2-pimg-del"
-                  title="删除该图"
-                  onClick={() => void actDeleteImage(img.id)}
-                  disabled={busyAdmin === img.id}
-                >
-                  删图
-                </button>
-              )}
+      </div>
+
+      {/* 交流讨论：内嵌影视作品锚点小卡 */}
+      {!isFeedback && post.workTitle && (
+        <div className="cv2-work-anchor">
+          <div className="cv2-work-thumb">
+            {posterSrc ? (
+              <img src={posterSrc} alt="" loading="lazy" draggable={false} />
+            ) : (
+              <IcoFilm size={16} />
+            )}
+          </div>
+          <div className="cv2-work-meta">
+            <div className="cv2-work-trow">
+              <span className="cv2-work-chip">{post.mediaType === "movie" ? "电影" : "剧集"}</span>
+              <b className="cv2-work-name">{workMeta?.title || post.workTitle}</b>
+              {workMeta?.year && <span className="cv2-sr-year">{workMeta.year}</span>}
             </div>
-          ))}
+            {workMeta?.originalTitle && workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
+              <div className="cv2-work-orig">{workMeta.originalTitle}</div>
+            )}
+          </div>
         </div>
       )}
+
+      {/* 标题与正文 */}
+      {isFeedback && fbParsed ? (
+        <div className="cv2-fb-head">
+          <span className="cv2-work-chip cv2-work-chip-fb">{fbParsed.category}</span>
+          {fbParsed.cleanTitle && <h4 className="cv2-post-title">{fbParsed.cleanTitle}</h4>}
+        </div>
+      ) : (
+        post.title && <h4 className="cv2-post-title">{post.title}</h4>
+      )}
+
+      {post.body && <p className="cv2-post-body">{post.body}</p>}
+
+      {/* 反馈建议：官方采纳/进度备注展示条 */}
+      {isFeedback && curPlan.note && (
+        <div className="cv2-official-note">
+          <span className="cv2-official-tag">
+            <IcoShield size={12} /> 官方进展
+          </span>
+          <span>{curPlan.note}</span>
+        </div>
+      )}
+
+      {/* 反馈建议：管理员专属内嵌实时状态与计划版订选控制台 */}
+      {isFeedback && isAdmin && !post.deleted && (
+        <div className="cv2-admin-planbar" onClick={(e) => e.stopPropagation()}>
+          <div className="cv2-admin-plan-top">
+            <span className="cv2-admin-plan-lbl">状态实时设定</span>
+            <div className="cv2-admin-st-pills">
+              {PLAN_STATUS_META.map((st) => (
+                <button
+                  key={st.key}
+                  type="button"
+                  disabled={planBusy}
+                  className={`cv2-st-btn st-${st.key}${curPlan.status === st.key ? " on" : ""}`}
+                  onClick={() => {
+                    // 采纳或开发中默认顺手订选进计划版（若原本未订选且从 open 切入）
+                    const autoPin =
+                      curPlan.status === "open" && (st.key === "planned" || st.key === "in_progress")
+                        ? true
+                        : curPlan.pinned;
+                    void applyPlanPatch(st.key, autoPin, noteDraft);
+                  }}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={planBusy}
+              className={`cv2-pin-toggle${curPlan.pinned ? " on" : ""}`}
+              onClick={() => void applyPlanPatch(curPlan.status, !curPlan.pinned, noteDraft)}
+              title="订选后将置顶展示在上方「官方计划版」看板中"
+            >
+              <IcoPin size={12} />
+              {curPlan.pinned ? "已订选计划版" : "订选到计划版"}
+            </button>
+          </div>
+          <div className="cv2-admin-note-row">
+            <input
+              className="cv2-input cv2-admin-note-in"
+              value={noteDraft}
+              maxLength={200}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              placeholder="填写官方进度说明或目标版本（如：已排入 v4.6 开发计划）…"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void applyPlanPatch(curPlan.status, curPlan.pinned, noteDraft);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="dhub-btn-ghost"
+              disabled={planBusy}
+              onClick={() => void applyPlanPatch(curPlan.status, curPlan.pinned, noteDraft)}
+            >
+              {noteSaved ? (
+                <>
+                  <IcoCheck size={12} /> 已更新
+                </>
+              ) : (
+                "保存说明"
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 底部动作栏（展开回帖讨论 / 举报 / 删帖 / 管理） */}
+      {!post.deleted && (
+        <div className="cv2-fcard-ft" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className={`cv2-reply-toggle${repliesOpen ? " on" : ""}`}
+            onClick={() => setRepliesOpen((v) => !v)}
+          >
+            <IcoMsg size={13} />
+            <span>
+              {repliesOpen
+                ? "收起讨论"
+                : replyCount !== null && replyCount > 0
+                  ? `参与讨论 (${replyCount})`
+                  : "回帖交流"}
+            </span>
+          </button>
+
+          <div className="cv2-fcard-ops">
+            {canReport && !post.retracted && !post.mine && (
+              <button
+                type="button"
+                className="cv2-op-btn"
+                onClick={() => setReporting(true)}
+                title="举报内容"
+              >
+                <IcoFlag size={12} /> 举报
+              </button>
+            )}
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  className="cv2-op-btn"
+                  disabled={busyAdmin}
+                  onClick={() => void actRetract()}
+                >
+                  {post.retracted ? "恢复显示" : "撤回"}
+                </button>
+                <button
+                  type="button"
+                  className="cv2-op-btn danger"
+                  disabled={busyAdmin}
+                  onClick={() => void actDelete()}
+                >
+                  删除
+                </button>
+              </>
+            )}
+            {post.mine && onDelete && (
+              <button
+                type="button"
+                className="cv2-op-btn danger"
+                onClick={() => onDelete(post)}
+                title="删除这条动态"
+              >
+                <IcoTrash size={12} /> 删除
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {adminErr && <div className="set-warn cv2-warn">{adminErr}</div>}
+
+      {/* 内联展开楼中楼回帖区 */}
+      {repliesOpen && !post.deleted && (
+        <PostReplyThread
+          postId={post.id}
+          isAdmin={isAdmin}
+          canWrite={canWrite}
+          onCountChange={setReplyCount}
+        />
+      )}
+
       {reporting && (
         <ReportDialog kind="post" refId={post.id} onClose={() => setReporting(false)} />
       )}

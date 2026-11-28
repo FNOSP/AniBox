@@ -1,31 +1,50 @@
-/* [lc-2402→discover-hub] 社区 + 个人数据面板（强绑定）：
- *   · 游客态（guest）严禁打开社区：拦截并引导登录飞牛账号；
- *   · 未登录社区账号：仅渲染 AuthPanel（注册/登录），不可浏览信息流也不可看个人数据面板；
- *   · 已登录社区账号：顶部渲染 PersonalDashboard（观影概览/热力图/追番/评分/Trakt/账号管理），
- *     下方紧接社区内容区（交流讨论｜反馈建议｜我的发言｜通知｜管理台）。 */
-import { useCallback, useEffect, useState } from "react";
-import { Bell as IcoBell, Edit3 as IcoEdit, Lock as IcoLock, MessageSquare as IcoMsg, ShieldCheck as IcoShield } from "lucide-react";
+/* 社区与个人数据中心：
+   · 强绑定门禁：游客态拦截并引导登录飞牛账号；未登录社区账号仅展示 AuthPanel；
+   · 顶部：PersonalDashboard（WWPlayer/Trakt 风格观影记录与活跃时段 + 追番评分 + 平台连接）；
+   · 主区：
+     - 交流讨论（无图片纯净动态流：作品小海报锚点 + 星级评价 + 筛选搜索 + 直接展开回帖交流）
+     - 反馈建议（官方计划版三列看板 + 反馈池 + 管理员实时更新状态与订选 + 全员跟帖）
+     - 我的动态 / 互动通知 / 管理台 */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Bell as IcoBell,
+  Edit3 as IcoEdit,
+  Flame as IcoFlame,
+  Lightbulb as IcoIdea,
+  Lock as IcoLock,
+  MessageSquare as IcoMsg,
+  Search as IcoSearch,
+  ShieldCheck as IcoShield,
+  Sparkles as IcoNew,
+  Star as IcoStar,
+} from "lucide-react";
 import {
   communityTagOf,
   deletePost,
   fetchFeed,
   fetchMinePosts,
   fetchNotifications,
+  fetchPlanBatch,
   fetchSession,
+  fetchTmdbMiniBatch,
   logoutAccount,
   readNotifications,
   type CommunityNotification,
   type CommunityPost,
   type CommunitySession,
+  type PostPlanMeta,
+  type TmdbMiniMeta,
 } from "../../lib/community";
+import { PersonalDashboard } from "../discover/community/PersonalDashboard";
 import { AdminPanel } from "./AdminPanel";
 import { AuthPanel } from "./AuthPanel";
+import { FeedbackBoardView } from "./FeedbackBoardView";
 import { PostCard } from "./PostCard";
 import { PostComposer } from "./PostComposer";
 import { PostDetail } from "./PostDetail";
-import { PersonalDashboard } from "../discover/community/PersonalDashboard";
 
 type Tab = "talk" | "feedback" | "mine" | "notifications" | "admin";
+type TalkFilter = "all" | "tv" | "movie" | "high";
 type LoadState = "loading" | CommunitySession | null;
 
 function fmtRel(ms: number): string {
@@ -50,7 +69,13 @@ export function CommunityPage({
 }) {
   const [session, setSession] = useState<LoadState>("loading");
   const [tab, setTab] = useState<Tab>("talk");
+  const [talkSort, setTalkSort] = useState<"new" | "hot">("new");
+  const [talkFilter, setTalkFilter] = useState<TalkFilter>("all");
+  const [talkQuery, setTalkQuery] = useState("");
+
   const [posts, setPosts] = useState<CommunityPost[] | null>(null);
+  const [workMetaMap, setWorkMetaMap] = useState<Record<string, TmdbMiniMeta>>({});
+  const [minePlanMap, setMinePlanMap] = useState<Record<string, PostPlanMeta>>({});
   const [feedErr, setFeedErr] = useState("");
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -61,7 +86,6 @@ export function CommunityPage({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
-  // 游客态不请求任何社区会话与接口
   useEffect(() => {
     if (guest) {
       setSession(null);
@@ -85,30 +109,49 @@ export function CommunityPage({
     };
   }, [guest]);
 
+  const hydrateListMeta = useCallback(async (items: CommunityPost[]) => {
+    const talkPairs = items
+      .filter((p) => p.board === "talk" && p.tmdbId > 0 && !p.deleted)
+      .map((p) => ({ mediaType: p.mediaType, tmdbId: p.tmdbId }));
+    const fbIds = items.filter((p) => p.board === "feedback" && !p.deleted).map((p) => p.id);
+
+    if (talkPairs.length > 0) {
+      fetchTmdbMiniBatch(talkPairs)
+        .then((res) => setWorkMetaMap((prev) => ({ ...prev, ...res })))
+        .catch(() => {});
+    }
+    if (fbIds.length > 0) {
+      fetchPlanBatch(fbIds, false)
+        .then((res) => setMinePlanMap((prev) => ({ ...prev, ...res })))
+        .catch(() => {});
+    }
+  }, []);
+
   const loadList = useCallback(
     async (cursor: number) => {
       if (guest || !session || session === "loading") return;
-      if (tab === "admin" || tab === "notifications") return;
+      if (tab !== "talk" && tab !== "mine") return;
       setFeedErr("");
       if (cursor === 0) setPosts(null);
       try {
         const r =
-          tab === "talk" || tab === "feedback"
-            ? await fetchFeed("new", tab, cursor)
+          tab === "talk"
+            ? await fetchFeed(talkSort, "talk", cursor)
             : await fetchMinePosts(null, cursor);
         setPosts((prev) => (cursor === 0 || !prev ? r.items : [...prev, ...r.items]));
         setNextCursor(r.nextCursor);
+        void hydrateListMeta(r.items);
       } catch (e) {
         setFeedErr(String(e));
         if (cursor === 0) setPosts([]);
       }
     },
-    [guest, tab, session],
+    [guest, tab, talkSort, session, hydrateListMeta],
   );
 
   useEffect(() => {
     if (guest || !session || session === "loading") return;
-    if (tab === "admin") return;
+    if (tab === "admin" || tab === "feedback") return;
     if (tab === "notifications") {
       void fetchNotifications(0)
         .then((r) => {
@@ -185,6 +228,23 @@ export function CommunityPage({
     }
   };
 
+  const filteredTalkPosts = useMemo(() => {
+    if (!posts) return null;
+    if (tab !== "talk") return posts;
+    const q = talkQuery.trim().toLowerCase();
+    return posts.filter((p) => {
+      if (p.deleted) return false;
+      if (talkFilter === "tv" && p.mediaType !== "tv") return false;
+      if (talkFilter === "movie" && p.mediaType !== "movie") return false;
+      if (talkFilter === "high" && (p.score ?? 0) < 4) return false;
+      if (q) {
+        const hay = `${p.workTitle} ${p.title} ${p.body ?? ""} ${p.nick}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [posts, tab, talkFilter, talkQuery]);
+
   const wrapCls = embedded ? "dhub-scroll dhub-cm-wrap" : "content lib-root cv2-page";
 
   if (guest) {
@@ -243,7 +303,6 @@ export function CommunityPage({
   const banned = "banned" in session && (session as CommunitySession & { banned?: boolean }).banned;
   const sess = session as CommunitySession & { banned?: boolean };
   const isAdmin = sess.role === "admin" || sess.badge === "admin";
-  const isBoard = tab === "talk" || tab === "feedback";
 
   return (
     <main className={wrapCls}>
@@ -262,7 +321,6 @@ export function CommunityPage({
 
       {banned && <div className="set-warn cv2-warn">账号已被封禁，仅可浏览</div>}
 
-      {/* 强绑定个人数据面板（仅登录社区账号后渲染） */}
       <PersonalDashboard
         session={sess}
         onSessionUpdated={(patch) =>
@@ -276,56 +334,78 @@ export function CommunityPage({
         <PostDetail postId={detailId} onBack={() => setDetailId("")} />
       ) : (
         <div className="dhub-cm-feed">
-          <div className="cv2-tabs">
-            <button type="button" className={tab === "talk" ? "on" : ""} onClick={() => setTab("talk")}>
-              交流讨论
-            </button>
-            <button type="button" className={tab === "feedback" ? "on" : ""} onClick={() => setTab("feedback")}>
-              反馈建议
-            </button>
-            <button type="button" className={tab === "mine" ? "on" : ""} onClick={() => setTab("mine")}>
-              <IcoMsg size={13} strokeWidth={2} aria-hidden="true" /> 我的发言
-            </button>
-            <button type="button" className={tab === "notifications" ? "on" : ""} onClick={() => setTab("notifications")}>
-              <IcoBell size={13} strokeWidth={2} aria-hidden="true" /> 通知
-              {notifUnread > 0 && <span className="cv2-tab-badge">{notifUnread > 99 ? "99+" : notifUnread}</span>}
-            </button>
-            {isAdmin && (
-              <button type="button" className={tab === "admin" ? "on" : ""} onClick={() => setTab("admin")}>
-                管理台
-              </button>
-            )}
-          </div>
-
-          {isBoard && !composing && !banned && (
-            <button type="button" className="cv2-compose-open" onClick={() => setComposing(true)}>
-              <IcoEdit size={13} strokeWidth={2} aria-hidden="true" />
-              {tab === "talk" ? "分享一部作品…" : "提一条反馈建议…"}
-            </button>
-          )}
-          {isBoard && composing && (
-            <div className="cv2-card">
-              <PostComposer
-                board={tab === "feedback" ? "feedback" : "talk"}
-                onPosted={(p) => {
+          {/* 主分区标签栏 */}
+          <div className="cv2-nav-bar">
+            <div className="cv2-tabs">
+              <button
+                type="button"
+                className={tab === "talk" ? "on" : ""}
+                onClick={() => {
+                  setTab("talk");
                   setComposing(false);
-                  setPosts((prev) => [p, ...(prev ?? [])]);
-                  setTab(p.board);
                 }}
-                onCancel={() => setComposing(false)}
-              />
+              >
+                <IcoMsg size={13} strokeWidth={2} aria-hidden="true" /> 交流讨论
+              </button>
+              <button
+                type="button"
+                className={tab === "feedback" ? "on" : ""}
+                onClick={() => {
+                  setTab("feedback");
+                  setComposing(false);
+                }}
+              >
+                <IcoIdea size={13} strokeWidth={2} aria-hidden="true" /> 反馈建议
+              </button>
+              <button
+                type="button"
+                className={tab === "mine" ? "on" : ""}
+                onClick={() => {
+                  setTab("mine");
+                  setComposing(false);
+                }}
+              >
+                我的动态
+              </button>
+              <button
+                type="button"
+                className={tab === "notifications" ? "on" : ""}
+                onClick={() => {
+                  setTab("notifications");
+                  setComposing(false);
+                }}
+              >
+                <IcoBell size={13} strokeWidth={2} aria-hidden="true" /> 互动通知
+                {notifUnread > 0 && (
+                  <span className="cv2-tab-badge">{notifUnread > 99 ? "99+" : notifUnread}</span>
+                )}
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  className={tab === "admin" ? "on" : ""}
+                  onClick={() => {
+                    setTab("admin");
+                    setComposing(false);
+                  }}
+                >
+                  <IcoShield size={13} strokeWidth={2} aria-hidden="true" /> 管理台
+                </button>
+              )}
             </div>
-          )}
+          </div>
 
           {err && <div className="set-warn cv2-warn">{err}</div>}
 
-          {tab === "admin" ? (
+          {tab === "feedback" ? (
+            <FeedbackBoardView isAdmin={isAdmin} canWrite={!banned} />
+          ) : tab === "admin" ? (
             <AdminPanel />
           ) : tab === "notifications" ? (
             <div className="cv2-notif">
               {(notifs ?? []).length > 0 && notifUnread > 0 && (
                 <button type="button" className="cmlink cv2-notif-readall" onClick={() => void readAll()}>
-                  全部已读
+                  全部标为已读
                 </button>
               )}
               <div className="cv2-post-list">
@@ -338,43 +418,138 @@ export function CommunityPage({
                   >
                     <span className="cv2-notif-nick">{n.actorNick}</span>
                     <span className="cv2-notif-text">
-                      {n.kind === "reply" ? "回复了你的评论" : n.kind}
+                      {n.kind === "reply" ? "回复了你的发言" : n.kind}
                     </span>
                     <span className="cv2-notif-ex">{n.excerpt}</span>
                     <span className="cv2-post-time">{fmtRel(n.createdAt)}</span>
                   </button>
                 ))}
-                {(notifs ?? []).length === 0 && <div className="empty">没有通知</div>}
-              </div>
-            </div>
-          ) : (
-            <>
-              {feedErr && <div className="set-warn cv2-warn">{feedErr}</div>}
-              <div className="cv2-post-list">
-                {(posts ?? []).map((p) => (
-                  <div key={p.id} onClick={() => !p.deleted && setDetailId(p.id)} role="presentation">
-                    <PostCard
-                      post={p}
-                      onDelete={tab === "mine" ? (x) => void remove(x) : undefined}
-                      canReport={tab !== "mine" && !p.mine}
-                      isAdmin={isAdmin}
-                      onChanged={(updated) =>
-                        setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
-                      }
-                    />
-                  </div>
-                ))}
-                {posts === null && !feedErr && <div className="empty">加载中…</div>}
-                {posts !== null && posts.length === 0 && !feedErr && (
-                  <div className="empty">{tab === "mine" ? "还没有发言" : "还没有帖子，发第一笔"}</div>
-                )}
+                {(notifs ?? []).length === 0 && <div className="empty">暂无新的互动通知</div>}
               </div>
               {nextCursor !== null && (
                 <button type="button" className="cv2-more" onClick={() => void loadMore()} disabled={loadingMore}>
                   {loadingMore ? "加载中…" : "加载更多"}
                 </button>
               )}
-            </>
+            </div>
+          ) : (
+            /* 交流讨论 / 我的动态 */
+            <div className="cv2-talk-wrap">
+              {tab === "talk" && (
+                <div className="cv2-toolbar">
+                  <div className="cv2-filter-row">
+                    <button
+                      type="button"
+                      className={`cv2-fpill${talkSort === "new" && talkFilter === "all" ? " on" : ""}`}
+                      onClick={() => {
+                        setTalkSort("new");
+                        setTalkFilter("all");
+                      }}
+                    >
+                      <IcoNew size={12} /> 最新动态
+                    </button>
+                    <button
+                      type="button"
+                      className={`cv2-fpill${talkSort === "hot" ? " on" : ""}`}
+                      onClick={() => setTalkSort("hot")}
+                    >
+                      <IcoFlame size={12} /> 置顶热议
+                    </button>
+                    <button
+                      type="button"
+                      className={`cv2-fpill${talkFilter === "high" ? " on" : ""}`}
+                      onClick={() => setTalkFilter((f) => (f === "high" ? "all" : "high"))}
+                    >
+                      <IcoStar size={12} /> 高分推荐
+                    </button>
+                    <button
+                      type="button"
+                      className={`cv2-fpill${talkFilter === "tv" ? " on" : ""}`}
+                      onClick={() => setTalkFilter((f) => (f === "tv" ? "all" : "tv"))}
+                    >
+                      剧集
+                    </button>
+                    <button
+                      type="button"
+                      className={`cv2-fpill${talkFilter === "movie" ? " on" : ""}`}
+                      onClick={() => setTalkFilter((f) => (f === "movie" ? "all" : "movie"))}
+                    >
+                      电影
+                    </button>
+                  </div>
+
+                  <div className="cv2-toolbar-right">
+                    <div className="cv2-mini-search">
+                      <IcoSearch size={13} />
+                      <input
+                        value={talkQuery}
+                        onChange={(e) => setTalkQuery(e.target.value)}
+                        placeholder="检索作品或关键词…"
+                      />
+                    </div>
+                    {!banned && !composing && (
+                      <button
+                        type="button"
+                        className="pl-solid pl-h-sm"
+                        onClick={() => setComposing(true)}
+                      >
+                        <IcoEdit size={13} />
+                        发布动态
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {tab === "talk" && composing && !banned && (
+                <div className="cv2-card">
+                  <PostComposer
+                    board="talk"
+                    onPosted={(p) => {
+                      setComposing(false);
+                      setPosts((prev) => [p, ...(prev ?? [])]);
+                      void hydrateListMeta([p]);
+                    }}
+                    onCancel={() => setComposing(false)}
+                  />
+                </div>
+              )}
+
+              {feedErr && <div className="set-warn cv2-warn">{feedErr}</div>}
+
+              <div className="cv2-post-list">
+                {(filteredTalkPosts ?? []).map((p) => (
+                  <PostCard
+                    key={p.id}
+                    post={p}
+                    workMeta={p.board === "talk" ? workMetaMap[`${p.mediaType}:${p.tmdbId}`] : null}
+                    plan={p.board === "feedback" ? minePlanMap[p.id] : undefined}
+                    canWrite={!banned}
+                    onDelete={p.mine ? (x) => void remove(x) : undefined}
+                    canReport={tab !== "mine" && !p.mine}
+                    isAdmin={isAdmin}
+                    onChanged={(updated) =>
+                      setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
+                    }
+                    onPlanChanged={(postId, next) =>
+                      setMinePlanMap((prev) => ({ ...prev, [postId]: next }))
+                    }
+                  />
+                ))}
+                {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
+                {filteredTalkPosts !== null && filteredTalkPosts.length === 0 && !feedErr && (
+                  <div className="empty">
+                    {tab === "mine" ? "还没有发布过动态" : "当前筛选下暂无动态，来发布第一条影评吧"}
+                  </div>
+                )}
+              </div>
+
+              {nextCursor !== null && (
+                <button type="button" className="cv2-more" onClick={() => void loadMore()} disabled={loadingMore}>
+                  {loadingMore ? "加载中…" : "加载更多动态"}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}

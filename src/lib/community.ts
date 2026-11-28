@@ -406,3 +406,85 @@ export const adminAudit = (args: { actorId?: string; deviceCode?: string; action
   });
 
 export const adminStats = () => invoke<CommunityStats>("community_admin_stats");
+
+/* ── 动态楼中楼回帖 & 反馈建议计划版（Roadmap）──────────────────── */
+
+export type PlanStatus = "open" | "planned" | "in_progress" | "completed" | "declined";
+
+export const PLAN_STATUS_META: {
+  key: PlanStatus;
+  label: string;
+  short: string;
+}[] = [
+  { key: "open", label: "待评估", short: "待评估" },
+  { key: "planned", label: "已采纳", short: "计划中" },
+  { key: "in_progress", label: "开发中", short: "开发中" },
+  { key: "completed", label: "已上线", short: "已上线" },
+  { key: "declined", label: "暂不考虑", short: "暂缓" },
+];
+
+export type PostPlanMeta = {
+  status: PlanStatus;
+  pinned: boolean;
+  note: string;
+  updatedAt: number;
+};
+
+export type PostReplyNode = {
+  id: string;
+  parentId: string | null;
+  rootId: string | null;
+  nick: string;
+  nickSuffix?: string;
+  badge?: CommunityRole;
+  body: string | null;
+  deleted: boolean;
+  createdAt: number;
+  mine: boolean;
+  replies?: PostReplyNode[];
+};
+
+export type TmdbMiniMeta = {
+  tmdbId: number;
+  title: string;
+  originalTitle: string;
+  year: string;
+  poster: string;
+  backdropPath: string;
+  rating: number;
+};
+
+export const fetchPostReplies = (postId: string) =>
+  invoke<{ postId: string; total: number; items: PostReplyNode[] }>("community_v2_post_replies", {
+    postId,
+  });
+
+export const sendPostReply = (args: { postId: string; body: string; parentId?: string | null }) =>
+  invoke<{ comment: PostReplyNode; replayed: boolean }>("community_v2_post_reply_send", {
+    postId: args.postId,
+    parentId: args.parentId ?? null,
+    body: args.body,
+    clientRequestId: newRequestId(),
+  });
+
+export const deletePostReply = (id: string) =>
+  invoke<{ id: string; deleted: boolean }>("community_v2_delete_reply", { id });
+
+export const fetchPlanBatch = (postIds: string[], force = false) =>
+  invoke<Record<string, PostPlanMeta>>("community_v2_plan_batch", { postIds, force });
+
+export const adminSetPostPlan = (args: {
+  postId: string;
+  status: PlanStatus;
+  pinned: boolean;
+  note?: string;
+}) =>
+  invoke<PostPlanMeta>("community_admin_set_plan", {
+    postId: args.postId,
+    status: args.status,
+    pinned: args.pinned,
+    note: args.note ?? "",
+  });
+
+export const fetchTmdbMiniBatch = (items: { mediaType: "movie" | "tv"; tmdbId: number }[]) =>
+  invoke<Record<string, TmdbMiniMeta>>("tmdb_mini_batch", { items });

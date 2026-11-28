@@ -1,17 +1,31 @@
-/* [lc-2332] 公共评论（作品级）。
- *
- * 与「评论」「吐槽」两页的区别：那两页是 **Bangumi** 的数据（BgmReview / BgmComment），
- * 只读；这一页是我们的自建评论服务，可发可删。
- *
- * 安全：正文**必须用 React 的文本插值渲染**（`{c.body}`）。服务端原样存 HTML 不做转义
- * （存了就得考虑清洗，不存最安全），所以这里绝不能改成 dangerouslySetInnerHTML。
- */
+/* 作品详情页「评分与社区讨论」面板：
+   · 顶部双栏：左卡「我的评分与评价」（1–5 星交互评分 + 标题/正文 + 一键发布到社区交流板块 + 同步保存本机评分），
+     右卡「AniBox 社区综合评分」（均分 + 打分人数 + 1–5 星比例柱图）
+   · 中部：本作品社区评价动态（支持直接展开楼中楼回帖交流）与作品级历史讨论
+   · 底部：保留只读 Bangumi 吐槽区 */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { MessageSquare as IcoMsgL, Send as IcoSendL, Trash2 as IcoTrashL, UserRound as IcoUserL } from "lucide-react";
-import { communityTagOf, fetchSession, postComment, type CommunitySession } from "../../../lib/community";
-import { CommentsTab } from "./CommentsTab";
+import {
+  Check as IcoCheck,
+  MessageSquare as IcoMsgL,
+  Send as IcoSendL,
+  Star as IcoStar,
+  Trash2 as IcoTrashL,
+  UserRound as IcoUserL,
+} from "lucide-react";
+import {
+  communityTagOf,
+  createPost,
+  deletePost,
+  fetchSession,
+  fetchWorkAgg,
+  type CommunityPost,
+  type CommunitySession,
+  type CommunityWorkAgg,
+} from "../../../lib/community";
 import type { BgmComment } from "../../../types";
+import { PostCard } from "../../community/PostCard";
+import { CommentsTab } from "./CommentsTab";
 
 type Reply = {
   id: string;
@@ -28,20 +42,10 @@ type Reply = {
 type Page = { items: Reply[]; nextCursor: number | null; total: number };
 
 type Props = {
-  /** 'movie' | 'tv'；没有 tmdbId 时整页显示不可用 */
   mediaType: "movie" | "tv" | null;
   tmdbId: number | null;
   title: string;
-  /**
-   * [lc-2333] Bangumi 吐槽（只读）。
-   *
-   * 为什么是只读：**BGM 官方 API 没有发表评论的接口**（完整 spec 47 个路径里，
-   * 写操作只有收藏/目录/搜索，没有任何 POST .../comments）。网页端发吐槽走私有
-   * 接口 + CSRF + 会话 Cookie，不在开放 API 授权范围内，复刻会违反服务条款且
-   * 随时可能失效。所以 BGM 那一半只展示、不发言；发言统一走我们自建的服务。
-   *
-   * 为 null 表示这部作品没有 BGM 条目（或还没探测完），此时不显示该段。
-   */
+  itemGuid?: string;
   bgmComments?: BgmComment[] | null;
   bgmCommentsBusy?: boolean;
   bgmCommentsDone?: boolean;
@@ -51,7 +55,14 @@ type Props = {
   onBgmRetry?: () => void;
 };
 
-/** 确定性头像色：同一个昵称永远同一个颜色，不用存图片。 */
+const SCORE_HINTS: Record<number, string> = {
+  1: "1 星 很差",
+  2: "2 星 较差",
+  3: "3 星 还行",
+  4: "4 星 推荐",
+  5: "5 星 力荐",
+};
+
 function avatarHue(nick: string): number {
   let h = 0;
   for (let i = 0; i < nick.length; i++) h = (h * 31 + nick.charCodeAt(i)) % 360;
@@ -60,19 +71,14 @@ function avatarHue(nick: string): number {
 
 function fmtTime(ms: number): string {
   const d = new Date(ms);
-  const now = Date.now();
-  const diff = now - ms;
+  const diff = Date.now() - ms;
   if (diff < 60_000) return "刚刚";
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
   if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** UUID v4 生成（服务端用它做幂等键：重发同一条不会产生两条评论）。 */
 function newRequestId(): string {
   const b = new Uint8Array(16);
   crypto.getRandomValues(b);
@@ -80,19 +86,6 @@ function newRequestId(): string {
   b[8] = (b[8] & 0x3f) | 0x80;
   const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
-
-function Avatar({ nick }: { nick: string }) {
-  const hue = avatarHue(nick);
-  return (
-    <div
-      className="cmava"
-      style={{ background: `hsl(${hue} 42% 42%)` }}
-      aria-hidden
-    >
-      <IcoUserL size={16} strokeWidth={2} />
-    </div>
-  );
 }
 
 function CommentRow({
@@ -110,7 +103,9 @@ function CommentRow({
 }) {
   return (
     <div className={`cmitem${depth > 0 ? " cmreply" : ""}`}>
-      <Avatar nick={c.nick} />
+      <div className="cmava" style={{ background: `hsl(${avatarHue(c.nick)} 42% 42%)` }} aria-hidden>
+        <IcoUserL size={16} strokeWidth={2} />
+      </div>
       <div className="cmbody">
         <div className="cmhead">
           <span className="cmnick">{c.nick}</span>
@@ -151,6 +146,7 @@ export function CommunityTab({
   mediaType,
   tmdbId,
   title,
+  itemGuid,
   bgmComments,
   bgmCommentsBusy,
   bgmCommentsDone,
@@ -159,22 +155,70 @@ export function CommunityTab({
   onBgmMore,
   onBgmRetry,
 }: Props) {
+  const [cSession, setCSession] = useState<CommunitySession | null>(null);
+  const [workAgg, setWorkAgg] = useState<CommunityWorkAgg | null>(null);
+
+  // 我的评分与评价草稿
+  const [myScore, setMyScore] = useState<number>(0);
+  const [hoverScore, setHoverScore] = useState<number | null>(null);
+  const [postTitle, setPostTitle] = useState("");
+  const [reviewBody, setReviewBody] = useState("");
+  const [pubBusy, setPubBusy] = useState(false);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [pubNote, setPubNote] = useState("");
+  const [pubErr, setPubErr] = useState("");
+
+  // 兼容旧版作品短评列表
   const [page, setPage] = useState<Page>({ items: [], nextCursor: null, total: 0 });
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<Reply | null>(null);
-  const [nick, setNick] = useState("");
-  const [nickEditing, setNickEditing] = useState(false);
-  const [nickDraft, setNickDraft] = useState("");
-  /** 幂等键：用户点发送时生成，失败重试沿用同一条 → 服务端不会存两条 */
   const requestIdRef = useRef<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const enabled = !!mediaType && !!tmdbId;
+  const enabled = !!mediaType && !!tmdbId && tmdbId > 0;
 
-  const load = useCallback(
+  useEffect(() => {
+    let alive = true;
+    void fetchSession().then((s) => {
+      if (alive) setCSession(s);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // 读取本机已存评分（若有）
+  useEffect(() => {
+    const key = (itemGuid || "").trim();
+    if (!key) return;
+    let alive = true;
+    invoke<{ score?: number; review?: string }>("get_my_rating", { key })
+      .then((r) => {
+        if (!alive || !r) return;
+        if (typeof r.score === "number" && r.score > 0) setMyScore(r.score);
+        if (r.review && !reviewBody) setReviewBody(r.review);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemGuid]);
+
+  const loadWorkAgg = useCallback(async () => {
+    if (!enabled || !cSession || !mediaType || !tmdbId) return;
+    try {
+      const agg = await fetchWorkAgg(mediaType, tmdbId);
+      setWorkAgg(agg);
+    } catch {
+      /* 未登录或网络波动时不打断详情页 */
+    }
+  }, [enabled, cSession, mediaType, tmdbId]);
+
+  const loadLegacyComments = useCallback(
     async (cursor: number) => {
       if (!enabled) return;
       setLoading(true);
@@ -189,7 +233,7 @@ export function CommunityTab({
         setPage((prev) =>
           cursor === 0
             ? p
-            : { items: [...prev.items, ...p.items], nextCursor: p.nextCursor, total: p.total }
+            : { items: [...prev.items, ...p.items], nextCursor: p.nextCursor, total: p.total },
         );
       } catch (e) {
         setErr(String(e));
@@ -197,22 +241,104 @@ export function CommunityTab({
         setLoading(false);
       }
     },
-    [enabled, mediaType, tmdbId]
+    [enabled, mediaType, tmdbId],
   );
 
   useEffect(() => {
     if (!enabled) return;
     setPage({ items: [], nextCursor: null, total: 0 });
-    setDraft("");
-    setReplyTo(null);
-    setErr("");
-    void load(0);
-    invoke<{ nick: string }>("community_status")
-      .then((s) => setNick(s?.nick ?? ""))
-      .catch(() => {});
-  }, [enabled, load]);
+    setWorkAgg(null);
+    setPubNote("");
+    setPubErr("");
+    void loadLegacyComments(0);
+    void loadWorkAgg();
+  }, [enabled, loadLegacyComments, loadWorkAgg]);
 
-  const submit = async () => {
+  const saveLocalOnly = async () => {
+    const key = (itemGuid || `discover-${tmdbId}`).trim();
+    if (!key || localBusy) return;
+    setLocalBusy(true);
+    setPubErr("");
+    setPubNote("");
+    try {
+      await invoke("set_my_rating", {
+        key,
+        score: myScore,
+        review: reviewBody.trim(),
+      });
+      setPubNote("已保存到本机观影评价");
+    } catch (e) {
+      setPubErr(String(e));
+    } finally {
+      setLocalBusy(false);
+    }
+  };
+
+  const publishToCommunity = async () => {
+    if (!enabled || !mediaType || !tmdbId || pubBusy) return;
+    if (!cSession) {
+      setPubErr("请先在「发现 -> 社区」登录社区账号后再发布动态");
+      return;
+    }
+    const text =
+      reviewBody.trim() ||
+      (myScore > 0 ? `给《${title || "这部作品"}》打了 ${myScore} 星` : "");
+    if (text.length < 3) {
+      setPubErr("请填写至少 3 个字的评价，或先选择星级评分");
+      return;
+    }
+
+    setPubBusy(true);
+    setPubErr("");
+    setPubNote("");
+    try {
+      const key = (itemGuid || `discover-${tmdbId}`).trim();
+      if (key && (myScore > 0 || reviewBody.trim())) {
+        await invoke("set_my_rating", {
+          key,
+          score: myScore,
+          review: reviewBody.trim(),
+        }).catch(() => {});
+      }
+
+      const r = await createPost({
+        board: "talk",
+        mediaType,
+        tmdbId,
+        workTitle: title,
+        score: myScore > 0 ? myScore : null,
+        title: postTitle.trim(),
+        body: text,
+        imageIds: [],
+      });
+      setPostTitle("");
+      setReviewBody("");
+      setPubNote("已发布到社区「交流讨论」板块");
+      setWorkAgg((prev) =>
+        prev
+          ? { ...prev, posts: [r.post, ...prev.posts.filter((x) => x.id !== r.post.id)] }
+          : { score: null, posts: [r.post], comments: [] },
+      );
+      void loadWorkAgg();
+    } catch (e) {
+      setPubErr(String(e));
+    } finally {
+      setPubBusy(false);
+    }
+  };
+
+  const handleDeletePost = async (p: CommunityPost) => {
+    try {
+      await deletePost(p.id);
+      setWorkAgg((prev) =>
+        prev ? { ...prev, posts: prev.posts.filter((x) => x.id !== p.id) } : prev,
+      );
+    } catch (e) {
+      setPubErr(String(e));
+    }
+  };
+
+  const submitLegacyReply = async () => {
     const text = draft.trim();
     if (!text || busy || !enabled) return;
     if (text.length < 3) {
@@ -221,7 +347,6 @@ export function CommunityTab({
     }
     setBusy(true);
     setErr("");
-    // 幂等键只在真正发出去时生成；成功后清空，下次是新评论
     if (!requestIdRef.current) requestIdRef.current = newRequestId();
     try {
       await invoke("community_post", {
@@ -235,7 +360,7 @@ export function CommunityTab({
       requestIdRef.current = null;
       setDraft("");
       setReplyTo(null);
-      await load(0);
+      await loadLegacyComments(0);
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -243,12 +368,12 @@ export function CommunityTab({
     }
   };
 
-  const remove = async (c: Reply) => {
+  const removeLegacy = async (c: Reply) => {
     setBusy(true);
     setErr("");
     try {
       await invoke("community_delete", { id: c.id });
-      await load(0);
+      await loadLegacyComments(0);
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -256,64 +381,253 @@ export function CommunityTab({
     }
   };
 
-  const startReply = (c: Reply) => {
-    setReplyTo(c);
-    textRef.current?.focus();
-  };
-
-  const saveNick = async () => {
-    try {
-      const r = await invoke<{ nick: string }>("community_set_nick", { nick: nickDraft.trim() });
-      setNick(r?.nick ?? "");
-      setNickEditing(false);
-    } catch (e) {
-      setErr(String(e));
-    }
-  };
-
-  /** [lc-2445] 社区账号会话（登录后显示短评输入框；未登录保持 v1 只读浏览） */
-  const [cSession, setCSession] = useState<CommunitySession | null>(null);
-  const [cDraft, setCDraft] = useState("");
-  const [cBusy, setCBusy] = useState(false);
-  const [cErr, setCErr] = useState("");
-
-  useEffect(() => {
-    let alive = true;
-    void fetchSession().then((s) => {
-      if (alive) setCSession(s);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const sendComment = async () => {
-    const text = cDraft.trim();
-    if (!cSession || !mediaType || !tmdbId || text.length < 3 || cBusy) return;
-    setCBusy(true);
-    setCErr("");
-    try {
-      await postComment({ mediaType, tmdbId, workTitle: title, body: text });
-      setCDraft("");
-      await load(0); // 复用既有评论刷新（v1/v2 同表，重拉即可见）
-    } catch (e) {
-      setCErr(String(e));
-    } finally {
-      setCBusy(false);
-    }
-  };
-
   if (!enabled) {
-    return <div className="dpanel cmpanel"><div className="empty">这部作品缺少 TMDB 编号，无法关联评论</div></div>;
+    return (
+      <div className="dpanel cmpanel">
+        <div className="empty">这部作品缺少 TMDB 编号，暂无法关联社区评分与讨论</div>
+      </div>
+    );
   }
 
+  const shownStar = hoverScore ?? myScore;
+  const isAdmin = cSession?.role === "admin" || cSession?.badge === "admin";
+  const banned = !!(cSession && "banned" in cSession && (cSession as CommunitySession & { banned?: boolean }).banned);
+  const aggScore = workAgg?.score ?? null;
+  const maxDist = aggScore
+    ? Math.max(1, ...[1, 2, 3, 4, 5].map((k) => Number(aggScore.dist?.[String(k)] ?? 0)))
+    : 1;
   const hasBgm = bgmComments !== null && bgmComments !== undefined;
 
   return (
-    <div className="dpanel cmpanel">
-      {/* ── 段一：Bangumi 吐槽（只读）────────────────────────────────
-          BGM 官方 API 没有发评论接口（见 Props 注释），所以这一段只展示。
-          有 BGM 条目时才出现；没有就整段不渲染，用户看到的只是「本站讨论」。 */}
+    <div className="dpanel cmpanel cv2-work-panel">
+      {/* ── 顶部：我的评分与评价 + 社区评分概览 ── */}
+      <div className="cv2-work-topgrid">
+        <section className="cv2-rate-box">
+          <div className="cv2-rate-boxhd">
+            <h3>评分与评价</h3>
+            {cSession ? (
+              <span className="cv2-post-time">当前身份：{communityTagOf(cSession)}</span>
+            ) : (
+              <span className="cv2-post-time">登录社区账号后可一键同步至交流区</span>
+            )}
+          </div>
+
+          <div className="cv2-composer-ratebar">
+            <span className="cv2-rate-label">点亮星级</span>
+            <div className="cv2-composer-stars" onMouseLeave={() => setHoverScore(null)}>
+              {[1, 2, 3, 4, 5].map((i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className={`cv2-star${i <= shownStar ? " on" : ""}`}
+                  onMouseEnter={() => setHoverScore(i)}
+                  onClick={() => setMyScore(myScore === i ? 0 : i)}
+                  title={`${i} 星`}
+                >
+                  <IcoStar size={18} strokeWidth={2} aria-hidden="true" />
+                </button>
+              ))}
+              <span className="cv2-composer-starh">
+                {shownStar > 0 ? SCORE_HINTS[shownStar] : "点击星星打分"}
+              </span>
+            </div>
+          </div>
+
+          <input
+            className="cv2-input"
+            value={postTitle}
+            maxLength={80}
+            onChange={(e) => setPostTitle(e.target.value)}
+            placeholder="可选短评标题（一句话总结观感）"
+          />
+
+          <textarea
+            className="cv2-input cv2-ta"
+            rows={3}
+            value={reviewBody}
+            maxLength={5000}
+            onChange={(e) => setReviewBody(e.target.value)}
+            placeholder="写下你的看剧评价与槽点，一键发布到社区交流板块与大家互动…"
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                void publishToCommunity();
+              }
+            }}
+          />
+
+          <div className="cv2-rate-actions">
+            <button
+              type="button"
+              className="cv2-btn-ghost"
+              disabled={localBusy || (myScore === 0 && !reviewBody.trim())}
+              onClick={() => void saveLocalOnly()}
+            >
+              {localBusy ? "保存中…" : "仅存本机"}
+            </button>
+            <button
+              type="button"
+              className="pl-solid pl-h-sm"
+              disabled={pubBusy || banned}
+              onClick={() => void publishToCommunity()}
+            >
+              <IcoSendL size={13} strokeWidth={2} />
+              {pubBusy ? "发布中…" : "一键发布到社区"}
+            </button>
+          </div>
+
+          {pubNote && (
+            <div className="cv2-pub-ok">
+              <IcoCheck size={13} /> {pubNote}
+            </div>
+          )}
+          {pubErr && <div className="set-warn cv2-warn">{pubErr}</div>}
+        </section>
+
+        <section className="cv2-agg-box">
+          <h4>社区评分聚合</h4>
+          {aggScore && aggScore.count > 0 ? (
+            <div className="cv2-agg-body">
+              <div className="cv2-agg-big">
+                <b>{aggScore.avg.toFixed(1)}</b>
+                <span>{aggScore.count} 人评价</span>
+              </div>
+              <div className="dhub-bars">
+                {[5, 4, 3, 2, 1].map((star) => {
+                  const n = Number(aggScore.dist?.[String(star)] ?? 0);
+                  const pct = Math.round((n / maxDist) * 100);
+                  return (
+                    <div key={star} className="dhub-bar-row">
+                      <span className="dhub-bar-star">{star}★</span>
+                      <div className="dhub-bar-track">
+                        <span style={{ width: n > 0 ? `${Math.max(8, pct)}%` : "0%", opacity: n > 0 ? 1 : 0 }} />
+                      </div>
+                      <b className="dhub-bar-cnt">{n}</b>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="cv2-agg-empty">
+              {cSession
+                ? "暂未产生社区星级统计，发布第一条带分评价即可点亮"
+                : "登录社区账号后可查看并参与本站评分统计"}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* ── 中部：本作品社区交流动态（可直接回帖互动） ── */}
+      {cSession && (workAgg?.posts?.length ?? 0) > 0 && (
+        <section className="cmsec">
+          <h3 className="cmsec-t">
+            社区影评动态
+            <span className="cmsec-hint">点击「回帖交流」可直接与作者互动</span>
+          </h3>
+          <div className="cv2-post-list">
+            {(workAgg?.posts ?? []).map((p) => (
+              <PostCard
+                key={p.id}
+                post={p}
+                canWrite={!banned}
+                canReport={!p.mine}
+                isAdmin={!!isAdmin}
+                onDelete={p.mine ? (x) => void handleDeletePost(x) : undefined}
+                onChanged={() => void loadWorkAgg()}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ── 本站快捷留言区（兼容既有评论流） ── */}
+      <section className="cmsec">
+        <h3 className="cmsec-t">
+          快捷短评
+          <span className="cmsec-hint">针对本片的即时讨论</span>
+        </h3>
+
+        {page.total > 0 && (
+          <div className="cmcount">
+            <IcoMsgL size={13} strokeWidth={2} />
+            {page.total} 条短评
+          </div>
+        )}
+
+        {page.items.length > 0 && (
+          <div className="cmlist">
+            {page.items.map((c) => (
+              <CommentRow
+                key={c.id}
+                c={c}
+                onReply={(target) => {
+                  setReplyTo(target);
+                  textRef.current?.focus();
+                }}
+                onDelete={removeLegacy}
+                busy={busy}
+              />
+            ))}
+          </div>
+        )}
+        {loading && page.items.length === 0 && <div className="empty">加载中…</div>}
+        {!loading && !err && page.items.length === 0 && (
+          <div className="empty">还没有短评，来留下第一句观感吧</div>
+        )}
+
+        {page.nextCursor !== null && (
+          <button
+            type="button"
+            className="cmmore"
+            disabled={loading}
+            onClick={() => void loadLegacyComments(page.nextCursor ?? 0)}
+          >
+            {loading ? "加载中…" : "加载更多"}
+          </button>
+        )}
+
+        <div className="cmcompose">
+          {replyTo && (
+            <div className="cmreplyto">
+              回复 <b>{replyTo.nick}</b>
+              <button type="button" onClick={() => setReplyTo(null)}>
+                取消
+              </button>
+            </div>
+          )}
+          <textarea
+            ref={textRef}
+            className="cminput"
+            value={draft}
+            placeholder="发一条简短留言…（3–2000 字，Ctrl+Enter 发送）"
+            maxLength={2000}
+            rows={2}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                void submitLegacyReply();
+              }
+            }}
+          />
+          <div className="cmcomposerow">
+            <span className="cmcounter">{draft.trim().length} / 2000</span>
+            <button
+              type="button"
+              className="pl-solid pl-h-sm"
+              disabled={busy || draft.trim().length < 3}
+              onClick={() => void submitLegacyReply()}
+            >
+              <IcoSendL size={13} strokeWidth={2} />
+              {busy ? "发送中…" : "发送短评"}
+            </button>
+          </div>
+        </div>
+        {err && <div className="set-warn cmwarn">{err}</div>}
+      </section>
+
+      {/* ── Bangumi 吐槽（只读） ── */}
       {hasBgm && (
         <section className="cmsec">
           <h3 className="cmsec-t">
@@ -335,168 +649,6 @@ export function CommunityTab({
           )}
         </section>
       )}
-
-      {/* ── 段二：本站讨论（可发可回复可删）────────────────────────── */}
-      <section className="cmsec">
-        <h3 className="cmsec-t">
-          本站讨论
-          <span className="cmsec-hint">所有用 AniBox 的人都能看到</span>
-        </h3>
-        {/* [lc-2445] 短评输入（登录社区账号后出现；v2 账号体系，回复可通知对方） */}
-        {cSession && (
-          <div className="cmcompose cmv2compose">
-            <div className="cmreplyto">
-              以 <b>{communityTagOf(cSession)}</b> 发短评
-            </div>
-            <textarea
-              className="cminput"
-              value={cDraft}
-              maxLength={2000}
-              rows={2}
-              onChange={(e) => setCDraft(e.target.value)}
-              placeholder="写短评…（3–2000 字，Ctrl+Enter 发送）"
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                  e.preventDefault();
-                  void sendComment();
-                }
-              }}
-            />
-            <div className="cmcomposerow">
-              <span className="cmcounter">{cDraft.trim().length} / 2000</span>
-              <button
-                type="button"
-                className="pl-solid pl-h-sm"
-                disabled={cBusy || cDraft.trim().length < 3}
-                onClick={() => void sendComment()}
-              >
-                <IcoSendL size={13} strokeWidth={2} />
-                {cBusy ? "发送中…" : "发送"}
-              </button>
-            </div>
-            {cErr && <div className="set-warn cmwarn">{cErr}</div>}
-          </div>
-        )}
-      {/* 昵称行：改昵称只影响之后的评论（服务端每条存昵称快照），所以文案要说清 */}
-      <div className="cmnickrow">
-        <IcoUserL size={13} strokeWidth={2} />
-        <span className="cmnicklabel">昵称</span>
-        {nickEditing ? (
-          <>
-            <input
-              className="cmnickinput"
-              value={nickDraft}
-              maxLength={24}
-              placeholder="留空则自动生成"
-              onChange={(e) => setNickDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void saveNick();
-                if (e.key === "Escape") setNickEditing(false);
-              }}
-            />
-            <button type="button" className="cmlink" onClick={() => void saveNick()}>
-              保存
-            </button>
-            <button type="button" className="cmlink" onClick={() => setNickEditing(false)}>
-              取消
-            </button>
-          </>
-        ) : (
-          <>
-            <span className="cmnickvalue">{nick || "自动生成"}</span>
-            <button
-              type="button"
-              className="cmlink"
-              onClick={() => {
-                setNickDraft(nick);
-                setNickEditing(true);
-              }}
-            >
-              修改
-            </button>
-            <span className="cmnickhint">改名只影响之后的评论</span>
-          </>
-        )}
-      </div>
-
-      {page.total > 0 && (
-        <div className="cmcount">
-          <IcoMsgL size={13} strokeWidth={2} />
-          {page.total} 条评论
-        </div>
-      )}
-
-      {page.items.length > 0 && (
-        <div className="cmlist">
-          {page.items.map((c) => (
-            <CommentRow
-              key={c.id}
-              c={c}
-              onReply={startReply}
-              onDelete={remove}
-              busy={busy}
-            />
-          ))}
-        </div>
-      )}
-      {loading && page.items.length === 0 && <div className="empty">加载中…</div>}
-      {!loading && !err && page.items.length === 0 && (
-        <div className="empty">还没有评论，说两句？</div>
-      )}
-
-      {page.nextCursor !== null && (
-        <button
-          type="button"
-          className="cmmore"
-          disabled={loading}
-          onClick={() => void load(page.nextCursor ?? 0)}
-        >
-          {loading ? "加载中…" : "加载更多"}
-        </button>
-      )}
-
-      {/* 输入区 */}
-      <div className="cmcompose">
-        {replyTo && (
-          <div className="cmreplyto">
-            回复 <b>{replyTo.nick}</b>
-            <button type="button" onClick={() => setReplyTo(null)}>
-              取消
-            </button>
-          </div>
-        )}
-        <textarea
-          ref={textRef}
-          className="cminput"
-          value={draft}
-          placeholder="说点什么…（3–2000 字）"
-          maxLength={2000}
-          rows={3}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            // Ctrl/Cmd+Enter 发送：评论框是长文本，回车应该换行
-            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-              e.preventDefault();
-              void submit();
-            }
-          }}
-        />
-        <div className="cmcomposerow">
-          <span className="cmcounter">{draft.trim().length} / 2000</span>
-          <button
-            type="button"
-            className="pl-solid pl-h-sm"
-            disabled={busy || draft.trim().length < 3}
-            onClick={() => void submit()}
-          >
-            <IcoSendL size={13} strokeWidth={2} />
-            {busy ? "发送中…" : "发送"}
-          </button>
-        </div>
-      </div>
-
-      {err && <div className="set-warn cmwarn">{err}</div>}
-      </section>
     </div>
   );
 }

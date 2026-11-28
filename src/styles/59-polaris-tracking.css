@@ -619,6 +619,24 @@
   line-height: 1.4;
 }
 
+.tcal-jump-meta {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-cap);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tcal-jump-meta:hover {
+  text-decoration: underline;
+}
+
 /* ── 列表视图与日历条目 ──────────────────────────────────────── */
 .tcal-list-view {
   display: flex;

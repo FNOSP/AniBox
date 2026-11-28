@@ -622,15 +622,26 @@
   cursor: pointer;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  transition: color 140ms ease, transform 140ms ease;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--r-xs);
+  transition: color 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .cv2-star:hover {
-  transform: scale(1.12);
+  transform: scale(1.16);
+}
+.cv2-star:active {
+  transform: scale(0.9);
 }
 .cv2-star.on {
   color: #f5a524;
+  animation: cv2-star-pop 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes cv2-star-pop {
+  0% { transform: scale(0.84); }
+  55% { transform: scale(1.22); }
+  100% { transform: scale(1); }
 }
 .cv2-composer-starh {
   margin-left: var(--sp-2);
@@ -1966,7 +1977,8 @@
 @media (prefers-reduced-motion: reduce) {
   .cv2-thread,
   .cv2-rm-card,
-  .cv2-feed-card {
+  .cv2-feed-card,
+  .cv2-star.on {
     animation: none;
     transition: none;
   }

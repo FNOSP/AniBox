@@ -224,24 +224,68 @@ jobs:
           esac
           ( cd proxy && CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath -o ../third_party/proxy/proxy . )
           chmod +x third_party/proxy/proxy
+          if [ "$(uname -s)" = "Darwin" ]; then
+            codesign --force --sign - --identifier com.anibox.proxy third_party/proxy/proxy
+          fi
           ls -lh third_party/proxy/proxy
 
       - name: 构建 Tauri bundle
         run: npx tauri build --bundles ${{ matrix.bundles }}
 
-      # [GH#7] 未配置 Developer ID 凭据时，对 .app 做 ad-hoc 签名：完全无签名的 .app
-      # 过 Gatekeeper 会直接报「已损坏，无法打开」；ad-hoc 签名后报错降级为「无法验证
-      # 开发者」（可右键打开 / `xattr -cr` 绕过）。配置了正式凭据时跳过（tauri 已签名）。
-      - name: macOS ad-hoc 签名（无正式凭据时）
+      # [GH#7][lc-2427] 无正式 Developer ID 凭据时，兜底校验 .dmg 内的 .app 是否已完成完整 ad-hoc 签名：
+      # 注意 tauri build --bundles dmg 在打完 dmg 后会删掉 bundle/macos/*.app，旧版直接扫该目录
+      # 导致 0 次执行、产物仅保留裸 linker-signed（无 CodeResources / 无 entitlements / ident=anibox），
+      # 在 macOS 15+ 触发本地网络权限无法关联或「假开关」拦截。此处直接从 dmg 验签，缺漏即重签并重建 dmg。
+      - name: 校验并兜底修复 macOS ad-hoc 签名（无正式凭据时）
         if: runner.os == 'macOS' && steps.macsign.outputs.enabled != 'true'
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
-          for app in src-tauri/target/release/bundle/macos/*.app; do
-            codesign --force --deep --sign - "$app"
-            codesign --verify --deep "$app"
-            echo "ad-hoc 签名完成: $app"
+          for dmg in src-tauri/target/release/bundle/dmg/*.dmg; do
+            mnt="$(mktemp -d)"
+            hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
+            appdir="$(ls -d "$mnt"/*.app | head -1)"
+            ok=true
+            if [ ! -f "$appdir/Contents/_CodeSignature/CodeResources" ]; then
+              echo "缺失 _CodeSignature/CodeResources，需补签"
+              ok=false
+            fi
+            if ! codesign -dv --verbose=4 "$appdir" 2>&1 | grep -q "Identifier=com.anibox.app"; then
+              echo "签名 Identifier 非 com.anibox.app，需补签"
+              ok=false
+            fi
+            if ! codesign -d --entitlements :- "$appdir" 2>&1 | grep -q "com.apple.security.network.client"; then
+              echo "缺失 entitlements，需补签"
+              ok=false
+            fi
+            if ! codesign --verify --deep --strict --verbose=2 "$appdir" >/dev/null 2>&1; then
+              echo "codesign --verify --deep --strict 未通过，需补签"
+              ok=false
+            fi
+            if [ "$ok" = "true" ]; then
+              echo "dmg 内 .app ad-hoc 签名校验通过：$dmg"
+              hdiutil detach "$mnt" >/dev/null 2>&1 || true
+              rmdir "$mnt" 2>/dev/null || true
+              continue
+            fi
+
+            stage="$(mktemp -d)"
+            cp -R "$appdir" "$stage/"
+            hdiutil detach "$mnt" >/dev/null 2>&1 || true
+            rmdir "$mnt" 2>/dev/null || true
+
+            fixed_app="$(ls -d "$stage"/*.app | head -1)"
+            if [ -f "$fixed_app/Contents/Resources/third_party/proxy/proxy" ]; then
+              codesign --force --options runtime --sign - --identifier com.anibox.proxy "$fixed_app/Contents/Resources/third_party/proxy/proxy"
+            fi
+            codesign --force --options runtime --entitlements src-tauri/entitlements.plist --sign - --identifier com.anibox.app "$fixed_app"
+            codesign --verify --deep --strict --verbose=2 "$fixed_app"
+            ln -s /Applications "$stage/Applications"
+            volname="$(basename "$fixed_app" .app)"
+            hdiutil create -volname "$volname" -srcfolder "$stage" -ov -format UDZO "$dmg"
+            rm -rf "$stage"
+            echo "已重建完整 ad-hoc 签名 dmg: $dmg"
           done
 
       - name: 整理产物
@@ -284,39 +328,52 @@ jobs:
             exit 1
           fi
 
-      - name: 校验 macOS 签名与公证（仅输出校验信息，不含敏感数据）
-        if: runner.os == 'macOS' && steps.macsign.outputs.enabled == 'true'
+      - name: 校验 macOS 签名与公证（所有 macOS 构建硬门禁，不含敏感数据）
+        if: runner.os == 'macOS'
         shell: bash
         run: |
-          set -uo pipefail
-          app="$(ls -d src-tauri/target/release/bundle/macos/*.app 2>/dev/null | head -1)"
-          if [ -z "$app" ]; then
-            # Tauri 打完 dmg 可能清掉 .app，回退到从 dmg 里挂载取出
-            dmg="$(ls src-tauri/target/release/bundle/dmg/*.dmg 2>/dev/null | head -1)"
-            if [ -n "$dmg" ]; then
-              mnt="$(mktemp -d)"
-              if hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null 2>&1; then
-                app="$(ls -d "$mnt"/*.app 2>/dev/null | head -1)"
-                echo "从 dmg 挂载校验：$dmg"
-              fi
-            fi
+          set -euo pipefail
+          dmg="$(ls out/*.dmg 2>/dev/null | head -1 || true)"
+          if [ -z "$dmg" ]; then
+            echo "::error::未找到 out/*.dmg，无法校验 macOS 签名。"
+            exit 1
           fi
+          mnt="$(mktemp -d)"
+          trap 'hdiutil detach "$mnt" >/dev/null 2>&1 || true; rmdir "$mnt" 2>/dev/null || true' EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
+          app="$(ls -d "$mnt"/*.app 2>/dev/null | head -1 || true)"
           if [ -z "$app" ]; then
-            echo "::warning::未找到 .app，跳过签名校验。"
-            exit 0
+            echo "::error::dmg 内未找到 .app：$dmg"
+            exit 1
           fi
+          echo "从 dmg 挂载校验：$dmg"
 
+          test -f "$app/Contents/_CodeSignature/CodeResources" || {
+            echo "::error::缺失 Contents/_CodeSignature/CodeResources（未真正密封 Bundle）"
+            exit 1
+          }
+          plutil -p "$app/Contents/Info.plist" | grep -q "NSLocalNetworkUsageDescription" || {
+            echo "::error::Info.plist 缺失 NSLocalNetworkUsageDescription"
+            exit 1
+          }
           echo "== codesign -dv --verbose=4 =="
-          codesign -dv --verbose=4 "$app" 2>&1 || true
+          codesign -dv --verbose=4 "$app" 2>&1 | tee "$RUNNER_TEMP/codesign_dv.txt"
+          grep -q "Identifier=com.anibox.app" "$RUNNER_TEMP/codesign_dv.txt" || {
+            echo "::error::签名 Identifier 不是 com.anibox.app"
+            exit 1
+          }
+          echo "== codesign entitlements =="
+          codesign -d --entitlements :- "$app" 2>&1 | tee "$RUNNER_TEMP/entitlements.txt"
+          grep -q "com.apple.security.network.client" "$RUNNER_TEMP/entitlements.txt" || {
+            echo "::error::缺失 com.apple.security.network.client entitlement"
+            exit 1
+          }
           echo "== codesign --verify --deep --strict =="
-          codesign --verify --deep --strict --verbose=2 "$app" 2>&1 || true
-          echo "== spctl -a -vv =="
-          spctl -a -vv -t exec "$app" 2>&1 || true
-
-          # 释放临时挂载点
-          case "$app" in
-            /tmp/*|/var/folders/*) hdiutil detach "$(dirname "$app")" >/dev/null 2>&1 || true ;;
-          esac
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if [ "${{ steps.macsign.outputs.enabled }}" = "true" ]; then
+            echo "== spctl -a -vv =="
+            spctl -a -vv -t exec "$app" 2>&1 || true
+          fi
 
       - name: 清理临时 keychain
         if: always() && runner.os == 'macOS' && steps.macsign.outputs.enabled == 'true'

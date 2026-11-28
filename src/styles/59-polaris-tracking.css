@@ -345,6 +345,9 @@
 .tcal-side {
   position: sticky;
   top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
 }
 
 .tcal-side-card {
@@ -446,6 +449,13 @@
   gap: var(--sp-2);
 }
 
+.tcal-filter-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
 .tcal-side-label {
   font-size: var(--fs-cap);
   font-weight: 600;
@@ -489,7 +499,124 @@
 
 .tcal-full-btn {
   flex: 1;
+  width: 100%;
   justify-content: center;
+}
+
+/* ── 右侧栏平台同步卡片 ──────────────────────────────────────── */
+.tcal-sync-card {
+  gap: var(--sp-2);
+}
+
+.tcal-plat-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+
+.tcal-plat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.tcal-plat-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-ctl);
+  color: var(--text-strong);
+}
+
+.tcal-plat-user {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tcal-plat-stat {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.tcal-plat-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tcal-plat-mainbtn {
+  flex: 1;
+  justify-content: center;
+}
+
+.tcal-prog-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+.tcal-prog-bar {
+  height: 5px;
+  border-radius: var(--r-full);
+  background: var(--hover-strong);
+  overflow: hidden;
+}
+
+.tcal-prog-fill {
+  height: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent-solid);
+  transition: width 220ms ease-out;
+}
+
+.tcal-prog-fill.is-done {
+  background: #30d158;
+}
+
+.tcal-prog-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tcal-prog-msg {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tcal-prog-pct {
+  flex-shrink: 0;
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.tcal-plat-note {
+  font-size: var(--fs-cap);
+  color: var(--accent);
+  line-height: 1.4;
+}
+
+.tcal-plat-err {
+  font-size: var(--fs-cap);
+  color: #e5484d;
+  line-height: 1.4;
 }
 
 /* ── 列表视图与日历条目 ──────────────────────────────────────── */

@@ -1,17 +1,11 @@
 /* 社区「反馈建议 & 官方计划版（Roadmap）」视图：
-   · 上方看板：集中展示管理员采纳并「订选到计划版（pinned）」的事项（分三列：已采纳/计划中、正在开发、已上线）
-   · 下方列表：全量用户反馈建议池，支持按状态筛选、提交新建议、管理员内嵌实时更新状态/备注、全员跟帖讨论 */
+   · 上方双栏看板：左半边「官方计划版（优化建议）」+ 右半边「反馈 Bug」，支持自定义添加与就地编辑；
+   · 下方列表：全量用户反馈建议池，选择「优化建议 / 反馈Bug」创建后自动上对应订选榜。 */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  CheckCircle2 as IcoDone,
-  Clock as IcoPlanned,
-  Edit3 as IcoEdit,
-  Hammer as IcoWip,
-  Pin as IcoPin,
-  RefreshCw as IcoRefresh,
-} from "lucide-react";
+import { Bug as IcoBug, Edit3 as IcoEdit, Pin as IcoPin } from "lucide-react";
 import {
   PLAN_STATUS_META,
+  adminSetPostPlan,
   deletePost,
   fetchFeed,
   fetchPlanBatch,
@@ -21,12 +15,31 @@ import {
 } from "../../lib/community";
 import { PostCard, splitFeedbackTitle } from "./PostCard";
 import { PostComposer } from "./PostComposer";
+import { RoadmapBoard, type BoardColumnDef } from "./RoadmapBoard";
 
-const BOARD_COLS: { key: PlanStatus; title: string }[] = [
+const PLAN_COLS: BoardColumnDef[] = [
   { key: "planned", title: "已采纳 / 计划中" },
   { key: "in_progress", title: "正在开发" },
   { key: "completed", title: "已上线" },
 ];
+
+const BUG_COLS: BoardColumnDef[] = [
+  { key: "planned", title: "待处理 / 计划中" },
+  { key: "in_progress", title: "修复中" },
+  { key: "completed", title: "已修复" },
+];
+
+function isBugCategory(cat: string): boolean {
+  return cat === "反馈Bug" || cat === "问题反馈";
+}
+
+function isAutoPinCategory(cat: string): boolean {
+  return cat === "优化建议" || cat === "反馈Bug";
+}
+
+function emptyCols(): Record<PlanStatus, CommunityPost[]> {
+  return { open: [], planned: [], in_progress: [], completed: [], declined: [] };
+}
 
 export function FeedbackBoardView({
   isAdmin,
@@ -97,28 +110,44 @@ export function FeedbackBoardView({
     }
   };
 
-  // 官方计划版订选条目（pinned = true）
-  const pinnedRoadmap = useMemo(() => {
-    const out: Record<PlanStatus, CommunityPost[]> = {
-      open: [],
-      planned: [],
-      in_progress: [],
-      completed: [],
-      declined: [],
-    };
+  // 有效计划状态：有服务端人工记录以服务端为准；否则「优化建议 / 反馈Bug」新帖自动上对应订选榜
+  const effectivePlanMap = useMemo(() => {
+    const out: Record<string, PostPlanMeta> = {};
     for (const p of posts ?? []) {
-      if (p.deleted || p.retracted) continue;
-      const pl = planMap[p.id];
-      if (!pl || !pl.pinned) continue;
-      const colKey: PlanStatus =
-        pl.status === "in_progress" || pl.status === "completed" ? pl.status : "planned";
-      out[colKey].push(p);
+      const raw = planMap[p.id];
+      if (raw && raw.updatedAt > 0) {
+        out[p.id] = raw;
+        continue;
+      }
+      const { category } = splitFeedbackTitle(p.title);
+      if (isAutoPinCategory(category)) {
+        out[p.id] = { status: "planned", pinned: true, note: raw?.note ?? "", updatedAt: 0 };
+      } else if (raw) {
+        out[p.id] = raw;
+      }
     }
     return out;
   }, [posts, planMap]);
 
-  const hasPinnedAny =
-    pinnedRoadmap.planned.length + pinnedRoadmap.in_progress.length + pinnedRoadmap.completed.length > 0;
+  // 双栏订选看板分组（左：官方计划版 / 优化建议，右：反馈 Bug）
+  const { planCols, bugCols } = useMemo(() => {
+    const planOut = emptyCols();
+    const bugOut = emptyCols();
+    for (const p of posts ?? []) {
+      if (p.deleted || p.retracted) continue;
+      const pl = effectivePlanMap[p.id];
+      if (!pl || !pl.pinned) continue;
+      const colKey: PlanStatus =
+        pl.status === "in_progress" || pl.status === "completed" ? pl.status : "planned";
+      const { category } = splitFeedbackTitle(p.title);
+      if (isBugCategory(category)) {
+        bugOut[colKey].push(p);
+      } else {
+        planOut[colKey].push(p);
+      }
+    }
+    return { planCols: planOut, bugCols: bugOut };
+  }, [posts, effectivePlanMap]);
 
   const statusCounts = useMemo(() => {
     const c: Record<"all" | PlanStatus, number> = {
@@ -132,17 +161,17 @@ export function FeedbackBoardView({
     for (const p of posts ?? []) {
       if (p.deleted) continue;
       c.all++;
-      const st = planMap[p.id]?.status ?? "open";
+      const st = effectivePlanMap[p.id]?.status ?? "open";
       c[st] = (c[st] ?? 0) + 1;
     }
     return c;
-  }, [posts, planMap]);
+  }, [posts, effectivePlanMap]);
 
   const filteredPosts = useMemo(() => {
     const list = (posts ?? []).filter((p) => !p.deleted);
     if (statusFilter === "all") return list;
-    return list.filter((p) => (planMap[p.id]?.status ?? "open") === statusFilter);
-  }, [posts, planMap, statusFilter]);
+    return list.filter((p) => (effectivePlanMap[p.id]?.status ?? "open") === statusFilter);
+  }, [posts, effectivePlanMap, statusFilter]);
 
   const jumpToPost = (id: string) => {
     setStatusFilter("all");
@@ -155,83 +184,58 @@ export function FeedbackBoardView({
 
   return (
     <div className="cv2-fb-view">
-      {/* 顶部：官方计划版订选看板（Roadmap） */}
-      <section className="cv2-roadmap-box">
-        <div className="cv2-roadmap-hd">
-          <div className="cv2-roadmap-title">
-            <IcoPin size={15} />
-            <h3>官方计划版</h3>
-            <span className="dhub-muted">管理员采纳订选的开发计划与实时进度</span>
-          </div>
-          <button
-            type="button"
-            className="dhub-btn-ghost"
-            disabled={refreshing}
-            onClick={() => void loadFeedback(0, true)}
-          >
-            <IcoRefresh size={13} className={refreshing ? "hist-sync-spin" : ""} />
-            刷新状态
-          </button>
-        </div>
+      {/* 顶部双栏看板：左半边「官方计划版（优化建议）」 + 右半边「反馈 Bug」 */}
+      <div className="cv2-dual-roadmap">
+        <RoadmapBoard
+          title="官方计划版"
+          icon={<IcoPin size={15} />}
+          category="优化建议"
+          columns={PLAN_COLS}
+          itemsByCol={planCols}
+          planMap={effectivePlanMap}
+          isAdmin={isAdmin}
+          refreshing={refreshing}
+          emptyHint={
+            isAdmin
+              ? "暂无优化建议计划项，可点击右上角「添加」或下方提交优化建议自动上榜"
+              : "暂无优化建议计划项，提交「优化建议」后将自动展示在此"
+          }
+          onRefresh={() => void loadFeedback(0, true)}
+          onJumpToPost={jumpToPost}
+          onCustomCreated={(post, plan) => {
+            setPosts((prev) => [post, ...(prev ?? [])]);
+            setPlanMap((prev) => ({ ...prev, [post.id]: plan }));
+          }}
+          onPlanUpdated={(postId, next) =>
+            setPlanMap((prev) => ({ ...prev, [postId]: next }))
+          }
+        />
 
-        {!hasPinnedAny ? (
-          <div className="cv2-roadmap-empty">
-            {isAdmin
-              ? "当前暂无订选计划项：在下方任意反馈卡片点击「已采纳」或「订选到计划版」，即可实时呈现在此路线图看板中"
-              : "管理员正在收集与评估大家的建议，采纳后的开发计划将实时展示在这里"}
-          </div>
-        ) : (
-          <div className="cv2-roadmap-cols">
-            {BOARD_COLS.map((col) => {
-              const colItems = pinnedRoadmap[col.key];
-              return (
-                <div key={col.key} className={`cv2-rm-col col-${col.key}`}>
-                  <div className="cv2-rm-colhd">
-                    <span className="cv2-rm-colico">
-                      {col.key === "planned" ? (
-                        <IcoPlanned size={13} />
-                      ) : col.key === "in_progress" ? (
-                        <IcoWip size={13} />
-                      ) : (
-                        <IcoDone size={13} />
-                      )}
-                    </span>
-                    <b>{col.title}</b>
-                    <span className="cv2-rm-cnt">{colItems.length}</span>
-                  </div>
-                  <div className="cv2-rm-cards">
-                    {colItems.length === 0 ? (
-                      <div className="cv2-rm-colempty">暂无项目</div>
-                    ) : (
-                      colItems.map((item) => {
-                        const { category, cleanTitle } = splitFeedbackTitle(item.title);
-                        const pl = planMap[item.id];
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className="cv2-rm-card"
-                            onClick={() => jumpToPost(item.id)}
-                          >
-                            <div className="cv2-rm-cardtop">
-                              <span className="cv2-work-chip cv2-work-chip-fb">{category}</span>
-                              <span className="cv2-post-time">@{item.nick}</span>
-                            </div>
-                            <div className="cv2-rm-cardtitle">
-                              {cleanTitle || (item.body ?? "").slice(0, 42)}
-                            </div>
-                            {pl?.note && <div className="cv2-rm-cardnote">{pl.note}</div>}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+        <RoadmapBoard
+          title="反馈 Bug"
+          icon={<IcoBug size={15} />}
+          category="反馈Bug"
+          columns={BUG_COLS}
+          itemsByCol={bugCols}
+          planMap={effectivePlanMap}
+          isAdmin={isAdmin}
+          refreshing={refreshing}
+          emptyHint={
+            isAdmin
+              ? "暂无反馈 Bug 记录，可点击右上角「添加」或下方提交反馈 Bug 自动上榜"
+              : "暂无反馈 Bug 记录，提交「反馈Bug」后将自动展示在此"
+          }
+          onRefresh={() => void loadFeedback(0, true)}
+          onJumpToPost={jumpToPost}
+          onCustomCreated={(post, plan) => {
+            setPosts((prev) => [post, ...(prev ?? [])]);
+            setPlanMap((prev) => ({ ...prev, [post.id]: plan }));
+          }}
+          onPlanUpdated={(postId, next) =>
+            setPlanMap((prev) => ({ ...prev, [postId]: next }))
+          }
+        />
+      </div>
 
       {/* 工具条：状态筛选 + 发布新建议按钮 */}
       <div className="cv2-toolbar">
@@ -274,10 +278,21 @@ export function FeedbackBoardView({
             onPosted={(p) => {
               setComposing(false);
               setPosts((prev) => [p, ...(prev ?? [])]);
-              setPlanMap((prev) => ({
-                ...prev,
-                [p.id]: { status: "open", pinned: false, note: "", updatedAt: Date.now() },
-              }));
+              const autoPlan: PostPlanMeta = {
+                status: "planned",
+                pinned: true,
+                note: "",
+                updatedAt: Date.now(),
+              };
+              setPlanMap((prev) => ({ ...prev, [p.id]: autoPlan }));
+              if (isAdmin) {
+                void adminSetPostPlan({
+                  postId: p.id,
+                  status: "planned",
+                  pinned: true,
+                  note: "",
+                }).catch(() => {});
+              }
             }}
             onCancel={() => setComposing(false)}
           />
@@ -296,7 +311,7 @@ export function FeedbackBoardView({
           <div key={p.id} id={`fb-post-${p.id}`} className={focusPostId === p.id ? "cv2-focus-ring" : ""}>
             <PostCard
               post={p}
-              plan={planMap[p.id]}
+              plan={effectivePlanMap[p.id]}
               defaultExpandReplies={focusPostId === p.id}
               canWrite={canWrite}
               canReport={!p.mine}

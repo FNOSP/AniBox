@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bug as IcoBug, Edit3 as IcoEdit, Pin as IcoPin } from "lucide-react";
 import {
   PLAN_STATUS_META,
-  adminSetPostPlan,
   deletePost,
   fetchFeed,
   fetchPlanBatch,
@@ -278,21 +277,10 @@ export function FeedbackBoardView({
             onPosted={(p) => {
               setComposing(false);
               setPosts((prev) => [p, ...(prev ?? [])]);
-              const autoPlan: PostPlanMeta = {
-                status: "planned",
-                pinned: true,
-                note: "",
-                updatedAt: Date.now(),
-              };
-              setPlanMap((prev) => ({ ...prev, [p.id]: autoPlan }));
-              if (isAdmin) {
-                void adminSetPostPlan({
-                  postId: p.id,
-                  status: "planned",
-                  pinned: true,
-                  note: "",
-                }).catch(() => {});
-              }
+              setPlanMap((prev) => ({
+                ...prev,
+                [p.id]: { status: "planned", pinned: true, note: "", updatedAt: 0 },
+              }));
             }}
             onCancel={() => setComposing(false)}
           />

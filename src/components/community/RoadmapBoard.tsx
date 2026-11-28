@@ -75,7 +75,8 @@ export function RoadmapBoard({
       setAddErr("标题至少 2 个字");
       return;
     }
-    const cleanBody = addBody.trim().length >= 3 ? addBody.trim() : `${cleanTitle}${addNote.trim() ? `\n${addNote.trim()}` : "（计划版事项）"}`;
+    const cleanNote = addNote.trim();
+    const cleanBody = addBody.trim().length >= 3 ? addBody.trim() : `${cleanTitle}${cleanNote ? `\n${cleanNote}` : "（计划版事项）"}`;
     setAddBusy(true);
     setAddErr("");
     try {
@@ -89,13 +90,26 @@ export function RoadmapBoard({
         body: cleanBody,
         imageIds: [],
       });
-      const savedPlan = await adminSetPostPlan({
-        postId: res.post.id,
-        status: addStatus,
+      const initialPlan: PostPlanMeta = {
+        status: "planned",
         pinned: true,
-        note: addNote.trim(),
-      });
-      onCustomCreated(res.post, savedPlan);
+        note: "",
+        updatedAt: 0,
+      };
+      onCustomCreated(res.post, initialPlan);
+
+      // 若设定了非默认状态或备注，需避开服务端「两次发送间隔至少 3 秒」限流后再同步 plan 元数据
+      if (addStatus !== "planned" || cleanNote) {
+        await new Promise((r) => window.setTimeout(r, 3200));
+        const savedPlan = await adminSetPostPlan({
+          postId: res.post.id,
+          status: addStatus,
+          pinned: true,
+          note: cleanNote,
+        });
+        onPlanUpdated(res.post.id, savedPlan);
+      }
+
       setAddTitle("");
       setAddBody("");
       setAddNote("");

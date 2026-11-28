@@ -2685,15 +2685,6 @@ export function DetailView({
             ⋯
           </button>
         )}
-        {/* [lc-1783] 应用内下载字幕（此前只能进 mpv 的 uosc 菜单搜）：
-            弹窗扇出 迅雷/assrt/OpenSubtitles，下载后 mpv 在播时自动挂载。 */}
-        <button
-          className="dv2-meta-btn"
-          title="下载字幕（迅雷 / assrt / OpenSubtitles）"
-          onClick={() => setSubPickerOpen(true)}
-        >
-          字
-        </button>
       </div>
 
       {err && <div className="err">{err}</div>}

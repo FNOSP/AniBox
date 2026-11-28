@@ -2655,6 +2655,40 @@ pub(crate) async fn schedule_entries_in_range(
     Some(summary)
 }
 
+/// 批量获取轻量作品元数据（供社区动态卡片展示海报与年份，复用 30 天磁盘缓存）。
+#[tauri::command]
+pub async fn tmdb_mini_batch(items: Vec<Value>) -> Result<Value, String> {
+    let mut pairs: Vec<(String, i64)> = Vec::new();
+    for it in items.into_iter().take(40) {
+        let mt = it.get("mediaType").and_then(|v| v.as_str()).unwrap_or("tv");
+        let mt = if mt == "movie" { "movie" } else { "tv" }.to_string();
+        let tid = it.get("tmdbId").and_then(|v| v.as_i64()).unwrap_or(0);
+        if tid > 0 {
+            let pair = (mt, tid);
+            if !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
+        }
+    }
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+    let mut futs = Vec::with_capacity(pairs.len());
+    for (mt, tid) in pairs {
+        let sem = sem.clone();
+        futs.push(async move {
+            let _permit = sem.acquire().await.ok();
+            let v = mini_meta(&mt, tid).await;
+            (format!("{mt}:{tid}"), v)
+        });
+    }
+    let mut map = serde_json::Map::new();
+    for (k, v) in futures_util::future::join_all(futs).await {
+        if let Some(val) = v {
+            map.insert(k, val);
+        }
+    }
+    Ok(Value::Object(map))
+}
+
 /// Polaris 发现流通用榜单引擎（对标 Polaris 静态榜单配置表，但全部走本项目签名镜像 + disk_cache 缓存）：
 ///   arg.key                 : 缓存标识（如 "trend_tv_day" / "region_kr_hot" / "net_213"）
 ///   arg.kind                : "trending_day" | "trending_week" | "discover"

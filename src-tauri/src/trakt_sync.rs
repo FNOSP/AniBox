@@ -10,7 +10,7 @@
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
 use crate::trakt::{access_token, load_session, trakt_authed_req};
 use crate::{disk_cache, fnapi, history, tmdb, AppState};
@@ -740,36 +740,107 @@ pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Val
     Ok(out)
 }
 
-/// 将飞牛媒体库已识别作品同步到 Trakt（`POST /sync/history`）。
+fn emit_sync_progress(app: &AppHandle, payload: Value) {
+    let _ = app.emit("trakt:sync-progress", payload);
+}
+
+/// 将飞牛媒体库已识别作品同步到 Trakt（`POST /sync/history`），分阶段实时上报进度事件。
 #[tauri::command]
 pub async fn trakt_sync_history(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
     if cfg.token.is_empty() || cfg.server.is_empty() {
-        return Err("请先登录飞牛账号再同步媒体库".into());
+        let msg = "请先登录飞牛账号再同步媒体库";
+        emit_sync_progress(&app, json!({ "stage": "error", "message": msg, "percent": 0 }));
+        return Err(msg.into());
     }
-    let body = json!({
-        "tags": { "type": ["Movie", "TV"] },
-        "sort_type": "DESC",
-        "sort_column": "create_time",
-        "exclude_grouped_video": 1,
-        "page": 1,
-        "page_size": 200,
-    });
-    let client = fnapi::new_client();
-    let res = client
-        .call(&cfg.server, "/v/api/v1/item/list", "POST", &cfg.token, Some(body))
-        .await?;
-    let list = res
-        .pointer("/data/list")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
 
+    const PAGE_SIZE: usize = 200;
+    const MAX_PAGES: usize = 20;
+    const BATCH_SIZE: usize = 60;
+
+    emit_sync_progress(
+        &app,
+        json!({
+            "stage": "scanning",
+            "message": "正在扫描媒体库…",
+            "scanned": 0,
+            "total": 0,
+            "percent": 2,
+        }),
+    );
+
+    let client = fnapi::new_client();
+    let mut all_items: Vec<Value> = Vec::new();
+    let mut lib_total: usize = 0;
+
+    for page in 1..=MAX_PAGES {
+        let body = json!({
+            "tags": { "type": ["Movie", "TV"] },
+            "sort_type": "DESC",
+            "sort_column": "create_time",
+            "exclude_grouped_video": 1,
+            "page": page,
+            "page_size": PAGE_SIZE,
+        });
+        let res = match client
+            .call(&cfg.server, "/v/api/v1/item/list", "POST", &cfg.token, Some(body))
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                emit_sync_progress(&app, json!({ "stage": "error", "message": &e, "percent": 0 }));
+                return Err(e);
+            }
+        };
+        if lib_total == 0 {
+            lib_total = res
+                .pointer("/data/total")
+                .or_else(|| res.get("total"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+        }
+        let list = res
+            .pointer("/data/list")
+            .or_else(|| res.get("list"))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let page_len = list.len();
+        all_items.extend(list);
+
+        let scanned = all_items.len();
+        let scan_pct = if lib_total > 0 {
+            ((scanned * 15) / lib_total).clamp(3, 15)
+        } else {
+            (page * 3).min(15)
+        };
+        emit_sync_progress(
+            &app,
+            json!({
+                "stage": "scanning",
+                "message": if lib_total > 0 {
+                    format!("正在扫描媒体库 {scanned}/{lib_total}…")
+                } else {
+                    format!("正在扫描媒体库（已扫描 {scanned} 项）…")
+                },
+                "scanned": scanned,
+                "total": lib_total,
+                "percent": scan_pct,
+            }),
+        );
+
+        if page_len < PAGE_SIZE || (lib_total > 0 && scanned >= lib_total) {
+            break;
+        }
+    }
+
+    let mut seen_movies: HashSet<i64> = HashSet::new();
+    let mut seen_shows: HashSet<i64> = HashSet::new();
     let mut movies = Vec::new();
     let mut shows = Vec::new();
     let mut skipped = 0usize;
 
-    for it in list {
+    for it in all_items {
         let tp = it.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let trim = it
             .get("trim_id")
@@ -786,35 +857,134 @@ pub async fn trakt_sync_history(app: AppHandle, state: State<'_, AppState>) -> R
             continue;
         }
         if tp == "Movie" {
-            movies.push(json!({ "ids": { "tmdb": tmdb_id } }));
-        } else if tp == "TV" {
+            if seen_movies.insert(tmdb_id) {
+                movies.push(json!({ "ids": { "tmdb": tmdb_id } }));
+            }
+        } else if tp == "TV" && seen_shows.insert(tmdb_id) {
             shows.push(json!({ "ids": { "tmdb": tmdb_id } }));
         }
     }
 
-    if movies.is_empty() && shows.is_empty() {
+    let submit_total = movies.len() + shows.len();
+    if submit_total == 0 {
+        emit_sync_progress(
+            &app,
+            json!({
+                "stage": "done",
+                "message": "没有可同步的已识别作品",
+                "done": 0,
+                "total": 0,
+                "percent": 100,
+                "addedMovies": 0,
+                "addedEpisodes": 0,
+                "notFound": 0,
+                "skipped": skipped,
+                "submittedMovies": 0,
+                "submittedShows": 0,
+            }),
+        );
         return Ok(json!({
             "addedMovies": 0,
             "addedEpisodes": 0,
             "notFound": 0,
             "skipped": skipped,
+            "submittedMovies": 0,
+            "submittedShows": 0,
             "message": "没有可同步的已识别作品",
         }));
     }
 
-    let payload = json!({ "movies": movies, "shows": shows });
-    let (code, out) = trakt_authed_req(&app, reqwest::Method::POST, "/sync/history", Some(&payload)).await?;
-    if code >= 400 {
-        return Err(format!("同步到 Trakt 失败（HTTP {code}）"));
+    // 按批提交，向前端汇报真实上传进度
+    let mut batches: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
+    for chunk in movies.chunks(BATCH_SIZE) {
+        batches.push((chunk.to_vec(), Vec::new()));
+    }
+    for chunk in shows.chunks(BATCH_SIZE) {
+        batches.push((Vec::new(), chunk.to_vec()));
     }
 
-    let added_movies = out.pointer("/added/movies").and_then(|v| v.as_i64()).unwrap_or(0);
-    let added_episodes = out.pointer("/added/episodes").and_then(|v| v.as_i64()).unwrap_or(0);
-    let not_found: usize = ["movies", "shows", "seasons", "episodes"]
-        .iter()
-        .filter_map(|k| out.pointer(&format!("/not_found/{k}")).and_then(|v| v.as_array()))
-        .map(|a| a.len())
-        .sum();
+    let mut done_items = 0usize;
+    let mut added_movies = 0i64;
+    let mut added_episodes = 0i64;
+    let mut not_found = 0usize;
+
+    for (m_batch, s_batch) in batches {
+        let batch_len = m_batch.len() + s_batch.len();
+        let pct_before = 15 + ((done_items * 85) / submit_total);
+        emit_sync_progress(
+            &app,
+            json!({
+                "stage": "uploading",
+                "message": format!("正在同步到 Trakt {done_items}/{submit_total}…"),
+                "done": done_items,
+                "total": submit_total,
+                "percent": pct_before.min(99),
+                "addedMovies": added_movies,
+                "addedEpisodes": added_episodes,
+                "notFound": not_found,
+                "skipped": skipped,
+            }),
+        );
+
+        let payload = json!({ "movies": m_batch, "shows": s_batch });
+        let (code, out) =
+            match trakt_authed_req(&app, reqwest::Method::POST, "/sync/history", Some(&payload)).await {
+                Ok(r) => r,
+                Err(e) => {
+                    emit_sync_progress(&app, json!({ "stage": "error", "message": &e, "percent": pct_before }));
+                    return Err(e);
+                }
+            };
+        if code >= 400 {
+            let msg = format!("同步到 Trakt 失败（HTTP {code}）");
+            emit_sync_progress(&app, json!({ "stage": "error", "message": &msg, "percent": pct_before }));
+            return Err(msg);
+        }
+
+        added_movies += out.pointer("/added/movies").and_then(|v| v.as_i64()).unwrap_or(0);
+        added_episodes += out.pointer("/added/episodes").and_then(|v| v.as_i64()).unwrap_or(0);
+        let nf: usize = ["movies", "shows", "seasons", "episodes"]
+            .iter()
+            .filter_map(|k| out.pointer(&format!("/not_found/{k}")).and_then(|v| v.as_array()))
+            .map(|a| a.len())
+            .sum();
+        not_found += nf;
+        done_items += batch_len;
+
+        let pct_after = 15 + ((done_items * 85) / submit_total);
+        emit_sync_progress(
+            &app,
+            json!({
+                "stage": "uploading",
+                "message": format!("正在同步到 Trakt {done_items}/{submit_total}…"),
+                "done": done_items,
+                "total": submit_total,
+                "percent": pct_after.min(99),
+                "addedMovies": added_movies,
+                "addedEpisodes": added_episodes,
+                "notFound": not_found,
+                "skipped": skipped,
+            }),
+        );
+    }
+
+    let summary = format!("同步完成：新增电影 {added_movies} 部 / 剧集 {added_episodes} 集");
+    emit_sync_progress(
+        &app,
+        json!({
+            "stage": "done",
+            "message": summary,
+            "done": submit_total,
+            "total": submit_total,
+            "percent": 100,
+            "addedMovies": added_movies,
+            "addedEpisodes": added_episodes,
+            "notFound": not_found,
+            "skipped": skipped,
+            "submittedMovies": movies.len(),
+            "submittedShows": shows.len(),
+        }),
+    );
 
     Ok(json!({
         "addedMovies": added_movies,

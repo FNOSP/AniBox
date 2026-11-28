@@ -1,0 +1,353 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   Polaris 风格追剧页面样式（与 58-polaris-discover.css 共用 --pdisc-* 变量与 .pdisc-* 类）：
+     · .ptrack-hero     顶部环境光横幅（blur 背景 + 统计胶囊 + 操作）
+     · .ptrack-up-card  Polaris 16:9.2 追剧横滑卡片 + 底部进度条 + 不再继续按钮
+     · .ptrack-cal-card Polaris 深色图表卡容器 + 分段筛选 + 2 列追剧日历行
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+.ptrack-flow {
+  gap: var(--sp-5);
+}
+
+/* ── 顶部环境光横幅 ──────────────────────────────────────────── */
+.ptrack-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--pdisc-r);
+  background: #141418;
+  box-shadow: var(--shadow-card);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ptrack-hero-bg {
+  position: absolute;
+  inset: -24%;
+  z-index: 0;
+  background-size: cover;
+  background-position: center 25%;
+  filter: blur(54px) saturate(0.85) brightness(0.42);
+  pointer-events: none;
+}
+
+.ptrack-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(10, 10, 14, 0.78) 0%, rgba(10, 10, 14, 0.45) 60%, rgba(10, 10, 14, 0.6) 100%);
+}
+
+.ptrack-hero-body {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+  padding: 24px 28px;
+}
+
+.ptrack-hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ptrack-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.ptrack-hero-title {
+  margin: 0;
+  font-size: clamp(22px, 2vw, 30px);
+  font-weight: 800;
+  color: #fff;
+  letter-spacing: 0.3px;
+}
+
+.ptrack-hero-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.ptrack-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: var(--fs-cap);
+  backdrop-filter: blur(12px);
+}
+
+.ptrack-stat-pill b {
+  color: #fff;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ptrack-hero-note {
+  font-size: var(--fs-cap);
+  color: #64d2ff;
+  margin-top: 2px;
+}
+
+.ptrack-hero-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ptrk-light-wave .wave-bar {
+  background: rgba(255, 255, 255, 0.72);
+}
+.ptrk-light-wave:hover .wave-bar {
+  background: #fff;
+}
+
+/* ── Polaris 16:9.2 追剧横滑卡片 ─────────────────────────────── */
+.ptrack-up-card {
+  flex: 0 0 auto;
+  width: var(--pdisc-cw);
+  cursor: pointer;
+}
+
+.ptrack-skel {
+  height: var(--pdisc-ch);
+  border-radius: var(--pdisc-r);
+  background: var(--bg-2);
+}
+
+.ptrack-up-art {
+  position: relative;
+  aspect-ratio: 16 / 9.2;
+  border-radius: var(--pdisc-r);
+  overflow: hidden;
+  background: #1b1b21;
+  box-shadow: var(--shadow-card);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: grid;
+  place-items: center;
+}
+
+.ptrack-up-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.28s var(--pdisc-ease);
+}
+
+.ptrack-up-card:hover .ptrack-up-art img {
+  transform: scale(1.06);
+}
+
+.ptrack-up-art::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 60%;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.9) 0%,
+    rgba(0, 0, 0, 0.7) 38%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.ptrack-ep-tag {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 3;
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+  background: rgba(16, 16, 20, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+}
+
+.ptrack-dismiss {
+  position: absolute;
+  right: 10px;
+  bottom: 12px;
+  z-index: 4;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(18, 18, 22, 0.78);
+  color: rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 150ms ease, background 150ms ease, transform 150ms ease;
+}
+
+.ptrack-up-card:hover .ptrack-dismiss,
+.ptrack-wl-card:hover .ptrack-dismiss {
+  opacity: 1;
+}
+
+.ptrack-dismiss:hover {
+  background: rgba(220, 52, 52, 0.9);
+  transform: scale(1.08);
+}
+
+.ptrack-wl-card .ptrack-dismiss {
+  top: 8px;
+  bottom: auto;
+  right: 8px;
+}
+
+.ptrack-up-info {
+  position: absolute;
+  left: 14px;
+  right: 42px;
+  bottom: 12px;
+  z-index: 3;
+}
+
+.ptrack-up-title {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
+}
+
+.ptrack-up-sub {
+  margin-top: 2px;
+  font-size: var(--fs-cap);
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ptrack-prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 3;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.ptrack-prog span {
+  display: block;
+  height: 100%;
+  background: var(--accent-solid);
+}
+
+/* ── 14 日追剧日历（Polaris 深色图表卡容器） ──────────────────── */
+.ptrack-cal-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--pdisc-r);
+  background: #141418;
+  box-shadow: var(--shadow-card);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 18px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ptrk-cal-head .pdisc-title {
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.ptrk-cal-head .pdisc-seg {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.ptrk-cal-head .pdisc-seg-btn {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.ptrk-cal-head .pdisc-seg-btn.is-on {
+  color: #16161a;
+}
+
+.ptrk-cal-head .pdisc-seg-thumb {
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.ptrack-cal-cnt {
+  font-size: var(--fs-cap);
+  color: rgba(255, 255, 255, 0.56);
+  font-variant-numeric: tabular-nums;
+}
+
+.ptrack-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+}
+
+.ptrack-cal-grid.is-swap > * {
+  animation: pdiscSwap 0.36s var(--pdisc-ease) backwards;
+  animation-delay: calc(min(var(--i, 0), 8) * 28ms);
+}
+
+.ptrack-cr {
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  height: 60px;
+}
+
+.ptrack-cr-ep {
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+  background: rgba(255, 255, 255, 0.11);
+  color: #64d2ff;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+@media (max-width: 860px) {
+  .ptrack-cal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ptrack-up-art img,
+  .ptrack-cal-grid.is-swap > *,
+  .ptrack-dismiss {
+    animation: none !important;
+    transition: none !important;
+  }
+}

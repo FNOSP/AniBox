@@ -223,7 +223,7 @@ export function TrackingPane({
     };
   }, [active, sourceFilter, weekStart, bgmDays, bgmWatching]);
 
-  // 合并本周正在追的剧集（Trakt 我的日历 + Bangumi 正在追<kind=3>，绝不显示未追的公开全表）
+  // 合并本周正在追的剧集（Trakt 我的日历 + Bangumi 正在追<kind=3>，同周同剧自动跨源去重）
   const weekEntries = useMemo<WeekCalendarEntry[]>(() => {
     const start = new Date(weekStart);
     const end = new Date(weekStart);
@@ -232,7 +232,8 @@ export function TrackingPane({
     const maxYmd = toYmd(end);
 
     const out: WeekCalendarEntry[] = [];
-    const seenPerDay = new Set<string>();
+    const traktTitlesThisWeek = new Set<string>();
+    const traktByShowDay = new Map<string, WeekCalendarEntry>();
 
     if (sourceFilter !== "bgm" && status?.connected) {
       for (const c of traktItems) {
@@ -240,8 +241,20 @@ export function TrackingPane({
         const dayYmd = Number.isNaN(dt.getTime()) ? c.firstAired.slice(0, 10) : toYmd(dt);
         if (dayYmd < minYmd || dayYmd > maxYmd) continue;
         const norm = normTitle(c.title);
-        if (norm) seenPerDay.add(`${dayYmd}|${norm}`);
-        out.push({
+        if (norm) traktTitlesThisWeek.add(norm);
+
+        // 同一部剧同一天有多条（如正片+番外/双集连播）：合并为一张卡片，优先保留正片（season > 0）
+        const key = `${dayYmd}|${c.tmdbId || norm}`;
+        const existing = traktByShowDay.get(key);
+        const epText = epLabelCN(c.season, c.episode);
+        if (existing) {
+          if (c.season > 0 && epText && !existing.epLabel.includes(epText)) {
+            existing.epLabel = existing.epLabel ? `${existing.epLabel} / ${epText}` : epText;
+          }
+          continue;
+        }
+
+        const entry: WeekCalendarEntry = {
           key: `tr-${c.tmdbId}-${c.season}-${c.episode}-${dayYmd}`,
           source: "trakt",
           tmdbId: c.tmdbId,
@@ -251,16 +264,19 @@ export function TrackingPane({
           airIso: c.firstAired,
           dayYmd,
           timeLabel: fmtTime12(c.firstAired),
-          epLabel: epLabelCN(c.season, c.episode),
+          epLabel: epText,
           episodeTitle: c.episodeTitle,
           inLib: !!resolveLibItem(lib.byTitle, c.title),
-        });
+        };
+        traktByShowDay.set(key, entry);
+        out.push(entry);
       }
     }
 
     if (sourceFilter !== "trakt" && bgmWatching.length > 0) {
       const subIds = new Set(bgmWatching.map((e) => e.id));
       const subNames = new Set(bgmWatching.map((e) => normTitle(e.name)).filter(Boolean));
+      const seenBgmIds = new Set<number>();
       const nowMonday = mondayOf(new Date());
       if (toYmd(nowMonday) === minYmd || sourceFilter === "bgm") {
         for (const dayGroup of bgmDays) {
@@ -268,21 +284,37 @@ export function TrackingPane({
           if (offset < 0 || offset > 6) continue;
           const d = new Date(weekStart);
           d.setDate(d.getDate() + offset);
-          const dayYmd = toYmd(d);
+          const fallbackDayYmd = toYmd(d);
           for (const it of dayGroup.items ?? []) {
+            if (seenBgmIds.has(it.id)) continue;
             const title = it.name_cn || it.name;
             const isFollowing =
               subIds.has(String(it.id)) ||
               libHasTitle(subNames, title) ||
               (!!it.name && libHasTitle(subNames, it.name));
             if (!isFollowing) continue;
-            const norm = normTitle(title);
-            if (norm && seenPerDay.has(`${dayYmd}|${norm}`)) continue;
-            if (norm) seenPerDay.add(`${dayYmd}|${norm}`);
+
+            // 跨源去重：如果 Trakt 本周日历已有这部剧（含季后缀/标点差异），不再重复生成 BGM 卡片
+            if (
+              traktTitlesThisWeek.size > 0 &&
+              (libHasTitle(traktTitlesThisWeek, title) ||
+                (!!it.name && libHasTitle(traktTitlesThisWeek, it.name)))
+            ) {
+              continue;
+            }
+
             const air = airMap[String(it.id)];
-            const airIso = air ? new Date(air.at * 1000).toISOString() : `${dayYmd}T12:00:00`;
-            const timeLabel = air ? fmtTime12(airIso) : "";
+            const airDateObj = air ? new Date(air.at * 1000) : null;
+            const realDayYmd =
+              airDateObj && !Number.isNaN(airDateObj.getTime())
+                ? toYmd(airDateObj)
+                : fallbackDayYmd;
+            const dayYmd = realDayYmd >= minYmd && realDayYmd <= maxYmd ? realDayYmd : fallbackDayYmd;
+            const airIso = airDateObj ? airDateObj.toISOString() : `${dayYmd}T12:00:00`;
+            const timeLabel = airDateObj ? fmtTime12(airIso) : "";
             const epLabel = air && air.ep > 0 ? `第${air.ep}集` : "新番更新";
+
+            seenBgmIds.add(it.id);
             out.push({
               key: `bgm-${it.id}-${dayYmd}`,
               source: "bgm",

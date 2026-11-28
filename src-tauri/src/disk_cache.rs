@@ -509,6 +509,32 @@ pub fn json_put(key: &str, val: &Value) {
     put(key, "application/json", text.as_bytes());
 }
 
+/// 删除所有以 `prefix` 开头的缓存条目（同时清理内存副本与磁盘文件）。
+pub fn invalidate_prefix(prefix: &str) {
+    if prefix.is_empty() {
+        return;
+    }
+    with_store(|s| {
+        let keys: Vec<String> = s
+            .index
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect();
+        for k in keys {
+            if let Some(e) = s.index.remove(&k) {
+                let _ = std::fs::remove_file(&e.path);
+                let (_, meta) = entry_paths(&s.root, &k);
+                let _ = std::fs::remove_file(meta);
+                s.total = s.total.saturating_sub(e.size);
+            }
+            if let Some(m) = s.mem.remove(&k) {
+                s.mem_bytes = s.mem_bytes.saturating_sub(m.bytes.len() as u64);
+            }
+        }
+    });
+}
+
 /* ─────────── [lc-123-rev5] 条件请求（ETag / If-None-Match）支持 ───────────
    需求（用户）：「刷给我感觉不需要这么频繁，能不能搞个检测新增才刷新的逻辑」——
    所以"到期"不等于重拉全量：带上次存下的 ETag 发一个几字节的探测，上游 304 就**什么都不动**

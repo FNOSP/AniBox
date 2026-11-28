@@ -340,21 +340,35 @@ pub async fn bgm_collect_set(
     state: State<'_, crate::AppState>,
     subject_id: i64,
     kind: i64,
+    name: Option<String>,
+    cover: Option<String>,
 ) -> Result<Value, String> {
     let mut table = load_table(&app).await;
     let key = subject_id.to_string();
     if kind <= 0 {
         table.map.remove(&key);
     } else {
-        // [lc-1534] 保留已有的名字/封面（只更新状态与时间）
+        // [lc-1534] 保留已有的名字/封面（只更新状态与时间）；如传入新名字封面则优先补充
         let prev = table.map.get(&key).cloned().unwrap_or_default();
+        let next_name = name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(prev.name);
+        let next_cover = cover
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(prev.cover);
         table.map.insert(
             key,
             CollectEntry {
                 kind,
                 updated_at: now_secs(),
-                name: prev.name,
-                cover: prev.cover,
+                name: next_name,
+                cover: next_cover,
             },
         );
     }

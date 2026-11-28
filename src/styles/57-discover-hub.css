@@ -15,11 +15,58 @@
   padding-top: 90px;
 }
 
-.dhub-bar {
+.dhub-topbar {
+  position: relative;
   display: flex;
+  align-items: center;
   justify-content: center;
   padding: 0 var(--sp-5) var(--sp-2);
   flex-shrink: 0;
+}
+
+.dhub-bar {
+  display: flex;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dhub-mode-sw {
+  position: absolute;
+  right: var(--sp-5);
+  top: 0;
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  gap: 2px;
+}
+
+.dhub-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.dhub-mode-btn:hover {
+  color: var(--text-strong);
+}
+
+.dhub-mode-btn.on {
+  background: var(--bg-3);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-card);
 }
 
 .dhub-seg {
@@ -1081,5 +1128,241 @@
   .dhub-modal {
     animation: none;
     transition: none;
+  }
+}
+
+/* ── 追剧模式升级（16:9 接着看卡片 / 14 日日历分组 / 想看移除 / Trakt 历史排行） ── */
+.dhub-up-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: var(--sp-3);
+}
+
+.dhub-up-card {
+  cursor: pointer;
+}
+
+.dhub-up-art {
+  position: relative;
+  aspect-ratio: 16 / 9.2;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: #1a1a20;
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.dhub-up-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.22s ease;
+}
+
+.dhub-up-card:hover .dhub-up-art img {
+  transform: scale(1.06);
+}
+
+.dhub-up-art::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 58%;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.5) 55%, rgba(0, 0, 0, 0) 100%);
+}
+
+.dhub-up-ep {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 3;
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+  background: rgba(16, 16, 20, 0.78);
+  color: #fff;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+}
+
+.dhub-up-dismiss {
+  position: absolute;
+  right: 8px;
+  bottom: 12px;
+  z-index: 4;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(20, 20, 24, 0.72);
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease;
+}
+
+.dhub-up-card:hover .dhub-up-dismiss {
+  opacity: 1;
+}
+
+.dhub-up-dismiss:hover {
+  background: rgba(220, 50, 50, 0.85);
+  color: #fff;
+}
+
+.dhub-up-info {
+  position: absolute;
+  left: 12px;
+  right: 40px;
+  bottom: 11px;
+  z-index: 3;
+}
+
+.dhub-up-title {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dhub-up-sub {
+  margin-top: 2px;
+  font-size: var(--fs-cap);
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dhub-up-prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 3;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.dhub-up-prog span {
+  display: block;
+  height: 100%;
+  background: var(--accent-solid);
+}
+
+.dhub-cal-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.dhub-cal-grp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dhub-cal-grphd {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.dhub-pcard-wrap {
+  position: relative;
+}
+
+.dhub-wl-rm {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  z-index: 4;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(20, 20, 24, 0.72);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease;
+}
+
+.dhub-pcard-wrap:hover .dhub-wl-rm {
+  opacity: 1;
+}
+
+.dhub-wl-rm:hover {
+  background: rgba(220, 50, 50, 0.85);
+}
+
+.dhub-kpis-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dhub-trakt-toplist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dhub-trakt-toprow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 7px var(--sp-3);
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  font-size: var(--fs-ctl);
+}
+
+.dhub-trakt-toprk {
+  width: 22px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dhub-trakt-topt {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dhub-trakt-topm {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 820px) {
+  .dhub-mode-sw {
+    position: static;
+    margin-left: auto;
+  }
+  .dhub-topbar {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
   }
 }

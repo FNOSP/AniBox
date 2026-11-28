@@ -1633,15 +1633,86 @@
   gap: 8px;
 }
 
-/* ── 官方计划版（Roadmap 三列看板） ── */
+/* ── 双栏看板（左半边：官方计划版 / 右半边：反馈 Bug） ── */
+.cv2-dual-roadmap {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+  align-items: start;
+}
+
 .cv2-roadmap-box {
   background: var(--bg-2);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  padding: var(--sp-4);
+  padding: var(--sp-3);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
+  min-width: 0;
+}
+
+.cv2-roadmap-box.is-bug .cv2-roadmap-title svg {
+  color: #ef4444;
+}
+
+.cv2-roadmap-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cv2-rm-addbox,
+.cv2-rm-editcard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+
+.cv2-rm-addrow {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.cv2-rm-addacts,
+.cv2-rm-editacts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cv2-rm-editbtn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.cv2-rm-editbtn:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.cv2-rm-pinchk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
 }
 
 .cv2-roadmap-hd {
@@ -1872,6 +1943,12 @@
   padding: var(--sp-3);
   border-radius: var(--r-md);
   background: var(--bg-1);
+}
+
+@media (max-width: 1080px) {
+  .cv2-dual-roadmap {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 900px) {

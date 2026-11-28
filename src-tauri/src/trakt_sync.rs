@@ -385,26 +385,10 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
     });
 
     // 组装 calendar（14 天追剧日历）
-    let mut calendar = Vec::new();
-    for x in cal_arr {
-        let show = x.get("show").unwrap_or(&Value::Null);
-        let ep = x.get("episode").unwrap_or(&Value::Null);
-        let tmdb_id = show.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
-        let meta = meta_map.get(&("tv".to_string(), tmdb_id));
-        let raw_title = show.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        calendar.push(json!({
-            "traktId": show.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0),
-            "tmdbId": tmdb_id,
-            "mediaType": "tv",
-            "title": meta_str(meta, "title", &raw_title),
-            "poster": meta_str(meta, "poster", ""),
-            "backdropPath": meta_str(meta, "backdropPath", ""),
-            "firstAired": x.get("first_aired").and_then(|v| v.as_str()).unwrap_or(""),
-            "season": ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0),
-            "episode": ep.get("number").and_then(|v| v.as_i64()).unwrap_or(0),
-            "episodeTitle": ep.get("title").and_then(|v| v.as_str()).unwrap_or(""),
-        }));
-    }
+    let calendar: Vec<Value> = cal_arr
+        .into_iter()
+        .map(|x| build_calendar_entry(&x, &meta_map))
+        .collect();
 
     // 组装 watchlist
     let mut watchlist = Vec::new();
@@ -448,6 +432,29 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
     Ok(out)
 }
 
+/// 组装单条追剧日历项（附带 TMDB 中文名、原语标题及 Trakt 英文原名，供跨源标题去重）。
+fn build_calendar_entry(x: &Value, meta_map: &HashMap<(String, i64), Value>) -> Value {
+    let show = x.get("show").unwrap_or(&Value::Null);
+    let ep = x.get("episode").unwrap_or(&Value::Null);
+    let tmdb_id = show.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
+    let meta = meta_map.get(&("tv".to_string(), tmdb_id));
+    let raw_title = show.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    json!({
+        "traktId": show.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0),
+        "tmdbId": tmdb_id,
+        "mediaType": "tv",
+        "title": meta_str(meta, "title", &raw_title),
+        "originalTitle": meta_str(meta, "originalTitle", ""),
+        "rawTitle": raw_title,
+        "poster": meta_str(meta, "poster", ""),
+        "backdropPath": meta_str(meta, "backdropPath", ""),
+        "firstAired": x.get("first_aired").and_then(|v| v.as_str()).unwrap_or(""),
+        "season": ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0),
+        "episode": ep.get("number").and_then(|v| v.as_i64()).unwrap_or(0),
+        "episodeTitle": ep.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+    })
+}
+
 /// 按指定起始日与天数拉取 Trakt 追剧日历（支撑 Trakt Web 式周历切周与迷你月历选周）。
 #[tauri::command]
 pub async fn trakt_calendar_week(
@@ -463,7 +470,7 @@ pub async fn trakt_calendar_week(
     let days = days.unwrap_or(7).clamp(1, 31);
     let force = force.unwrap_or(false);
     let slug = slug_or_default(&app);
-    let cache_key = format!("json:trakt:cal:v1:{slug}:{start}:{days}");
+    let cache_key = format!("json:trakt:cal:v2:{slug}:{start}:{days}");
 
     if !force {
         if let Some(cached) = disk_cache::json_get(&cache_key, TRACKING_TTL_SECS) {
@@ -490,26 +497,10 @@ pub async fn trakt_calendar_week(
     need_meta.truncate(60);
     let meta_map = enrich_tmdb_batch(&need_meta).await;
 
-    let mut items = Vec::with_capacity(arr.len());
-    for x in arr {
-        let show = x.get("show").unwrap_or(&Value::Null);
-        let ep = x.get("episode").unwrap_or(&Value::Null);
-        let tmdb_id = show.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
-        let meta = meta_map.get(&("tv".to_string(), tmdb_id));
-        let raw_title = show.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        items.push(json!({
-            "traktId": show.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0),
-            "tmdbId": tmdb_id,
-            "mediaType": "tv",
-            "title": meta_str(meta, "title", &raw_title),
-            "poster": meta_str(meta, "poster", ""),
-            "backdropPath": meta_str(meta, "backdropPath", ""),
-            "firstAired": x.get("first_aired").and_then(|v| v.as_str()).unwrap_or(""),
-            "season": ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0),
-            "episode": ep.get("number").and_then(|v| v.as_i64()).unwrap_or(0),
-            "episodeTitle": ep.get("title").and_then(|v| v.as_str()).unwrap_or(""),
-        }));
-    }
+    let items: Vec<Value> = arr
+        .into_iter()
+        .map(|x| build_calendar_entry(&x, &meta_map))
+        .collect();
 
     let out = json!({
         "startDate": start,

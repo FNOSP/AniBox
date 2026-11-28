@@ -5127,6 +5127,7 @@ pub fn run() {
             trakt::trakt_disconnect,
             trakt::trakt_discover,
             trakt_sync::trakt_tracking_overview,
+            trakt_sync::trakt_calendar_week,
             trakt_sync::trakt_toggle_watch,
             trakt_sync::trakt_dismiss_continue,
             trakt_sync::trakt_watch_history,

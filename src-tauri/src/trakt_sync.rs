@@ -448,6 +448,78 @@ pub async fn trakt_tracking_overview(app: AppHandle, force: Option<bool>) -> Res
     Ok(out)
 }
 
+/// 按指定起始日与天数拉取 Trakt 追剧日历（支撑 Trakt Web 式周历切周与迷你月历选周）。
+#[tauri::command]
+pub async fn trakt_calendar_week(
+    app: AppHandle,
+    start_date: String,
+    days: Option<i64>,
+    force: Option<bool>,
+) -> Result<Value, String> {
+    let start = start_date.trim().to_string();
+    if start.len() != 10 {
+        return Err("start_date 须为 YYYY-MM-DD".into());
+    }
+    let days = days.unwrap_or(7).clamp(1, 31);
+    let force = force.unwrap_or(false);
+    let slug = slug_or_default(&app);
+    let cache_key = format!("json:trakt:cal:v1:{slug}:{start}:{days}");
+
+    if !force {
+        if let Some(cached) = disk_cache::json_get(&cache_key, TRACKING_TTL_SECS) {
+            return Ok(cached);
+        }
+    }
+
+    let path = format!("/calendars/my/shows/{start}/{days}");
+    let (code, val) = trakt_authed_req(&app, reqwest::Method::GET, &path, None).await?;
+    if code >= 400 {
+        return Err(format!("获取 Trakt 周日历失败（HTTP {code}）"));
+    }
+    let arr = val.as_array().cloned().unwrap_or_default();
+
+    let mut need_meta: Vec<(String, i64)> = Vec::new();
+    for x in &arr {
+        if let Some(id) = x.pointer("/show/ids/tmdb").and_then(|v| v.as_i64()).filter(|&n| n > 0) {
+            let key = ("tv".to_string(), id);
+            if !need_meta.contains(&key) {
+                need_meta.push(key);
+            }
+        }
+    }
+    need_meta.truncate(60);
+    let meta_map = enrich_tmdb_batch(&need_meta).await;
+
+    let mut items = Vec::with_capacity(arr.len());
+    for x in arr {
+        let show = x.get("show").unwrap_or(&Value::Null);
+        let ep = x.get("episode").unwrap_or(&Value::Null);
+        let tmdb_id = show.pointer("/ids/tmdb").and_then(|v| v.as_i64()).unwrap_or(0);
+        let meta = meta_map.get(&("tv".to_string(), tmdb_id));
+        let raw_title = show.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        items.push(json!({
+            "traktId": show.pointer("/ids/trakt").and_then(|v| v.as_i64()).unwrap_or(0),
+            "tmdbId": tmdb_id,
+            "mediaType": "tv",
+            "title": meta_str(meta, "title", &raw_title),
+            "poster": meta_str(meta, "poster", ""),
+            "backdropPath": meta_str(meta, "backdropPath", ""),
+            "firstAired": x.get("first_aired").and_then(|v| v.as_str()).unwrap_or(""),
+            "season": ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0),
+            "episode": ep.get("number").and_then(|v| v.as_i64()).unwrap_or(0),
+            "episodeTitle": ep.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+        }));
+    }
+
+    let out = json!({
+        "startDate": start,
+        "days": days,
+        "items": items,
+    });
+    disk_cache::json_put(&cache_key, &out);
+    Ok(out)
+}
+
 /// 追剧开关（WWPlayer §2.2 互斥对）：
 ///   follow=true  → 加入 watchlist + 从 users/hidden/calendar 移除
 ///   follow=false → 加入 users/hidden/calendar + 从 watchlist 移除

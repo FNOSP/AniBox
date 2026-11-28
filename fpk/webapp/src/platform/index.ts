@@ -447,7 +447,8 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   if (cmd === "danmaku:prepare-web") {
     // 网页端弹幕数据链：先直连 play/info 解析元数据，再 bridge danmaku/prepare（对齐 shim）
     const a0 = Array.isArray(args) ? args[0] : args;
-    const guid = String(a0?.guid ?? "");
+    // DanmakuService.load 调 invoke("danmaku:prepare-web", [guid]) 传字符串数组 → a0 是字符串本体
+    const guid = String(typeof a0 === "string" ? a0 : (a0?.guid ?? ""));
     if (!guid) return { ok: false, error: "缺少 guid" } as T;
     const info = await invoke<any>("play_info", { guid }).catch(() => null);
     const item = info && info.data && info.data.item;
@@ -490,6 +491,16 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     } catch (e: any) {
       return { ok: false, error: String(e?.message ?? e) } as T;
     }
+  }
+
+  /* 5.5) 播放命令：桌面 play_item = 解析 guid → 起 mpv 窗口（Rust 链）；
+     网页端改派本地事件，App 壳监听后导航到 PlayerPage（组件调用点零改动） */
+  if (cmd === "play_item" || cmd === "external-play") {
+    emitLocal("webapp-play", {
+      guid: String(args?.guid ?? ""),
+      mediaGuid: String(args?.mediaGuid ?? ""),
+    });
+    return undefined as T;
   }
 
   /* 6) 杂项 / 会话 */

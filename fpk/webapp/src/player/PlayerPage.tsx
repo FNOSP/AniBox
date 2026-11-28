@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../platform";
 import { PlaybackManager, type PlaybackSnapshot } from "./PlaybackManager";
 import { DanmakuLayer, DanmakuToggle } from "./danmaku/DanmakuLayer";
+import { DanmakuService } from "./danmaku/DanmakuService";
 import { attachJassub, type JassubHandle } from "./subtitles/JassubSubtitle";
 import { getEpisodesData } from "../api/detailData";
 import { emitLocal } from "../platform/events";
@@ -39,7 +40,15 @@ export function PlayerPage({
   const [rate, setRate] = useState(1);
   const [qualityMenu, setQualityMenu] = useState(false);
   const [rateMenu, setRateMenu] = useState(false);
-  const [dmOn, setDmOn] = useState(false);
+  // 弹幕总开关：初始读 localStorage（DanmakuService 持久化）；点击即写（层内只跟随本 prop）
+  const [dmOn, setDmOn] = useState(() => DanmakuService.loadEnabled());
+  const toggleDm = () => {
+    setDmOn((v) => {
+      const next = !v;
+      DanmakuService.saveEnabled(next);
+      return next;
+    });
+  };
   const [skip, setSkip] = useState<{ skipStart: number; skipEnd: number; source: string } | null>(null);
   const [nextEp, setNextEp] = useState<any | null>(null);
   const [error, setError] = useState("");
@@ -232,17 +241,26 @@ export function PlayerPage({
   return (
     <div className="player-page" onMouseMove={bumpControls} onClick={bumpControls}>
       <div className="player-stage-wrap">
-        <div className="player-stage" ref={stageRef}>
+        <div
+          className="player-stage"
+          ref={stageRef}
+          onClick={() => {
+            togglePlay();
+            bumpControls();
+          }}
+        >
           {/* 引擎 video 元素由 PlaybackManager 挂进这里 */}
           {dmOn && (
             <DanmakuLayer
               stageRef={stageRef}
+              enabled={dmOn}
+              onToggleEnabled={toggleDm}
               getTime={() => {
                 const e = mgrRef.current?.engineRef;
                 return { position: e?.position ?? 0, duration: e?.duration ?? 0, paused: e?.paused ?? true };
               }}
               guid={target.guid}
-              maxScreen={snap?.tiers.length ? 0 : 0}
+              maxScreen={0}
             />
           )}
         </div>
@@ -336,7 +354,7 @@ export function PlayerPage({
               </>
             )}
 
-            <DanmakuToggle active={dmOn} onToggle={() => setDmOn((v) => !v)} />
+            <DanmakuToggle active={dmOn} onToggle={toggleDm} />
 
             <label className="wp-vol">
               <span>🔊</span>

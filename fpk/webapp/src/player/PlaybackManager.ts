@@ -158,6 +158,8 @@ export class PlaybackManager {
       this.ev.onError?.(new Error(`转码会话创建失败: ${e?.message ?? e}`));
       throw e;
     }
+    // 起播自动播放（点「播放」语义即播；无手势场景由 HlsEngine.play 的 muted 回退兜底）
+    this.engine?.play();
   }
 
   /** IPTV / 直播 HLS（不经飞牛会话）。 */
@@ -317,9 +319,17 @@ export class PlaybackManager {
   }
 
   async seekAndReport(sec: number): Promise<void> {
+    // 本地 seek 优先：飞牛转码 playlist 是 VOD 型（分片全列出、顺序产出），hls.js
+    // 拉到未产出分片时 Go 侧 hls 端点带 410 退避重试兜底（webapp_stream.go
+    // serveHlsSegmentWithRetry），流内 seek 可用。桌面「转码 seek 必重开」的教训
+    // 来自 mpv（410 直接甩给播放器 = EOF 卡死）——网页端有退避层，行为不同。
     this.engine?.seek(sec);
-    // 转码流不支持流内 seek（§6.3 已验证）：转码会话一律带新位置重开
-    if (this.isTranscode && this.engine) {
+    this.reporter.immediate(sec, this.engine?.duration ?? 0);
+    // 兜底：1.5s 后进度没跳到位（分片链路异常）再带新位置重开会话
+    const before = this.engine?.position ?? 0;
+    await new Promise((r) => setTimeout(r, 1500));
+    const after = this.engine?.position ?? 0;
+    if (Math.abs(after - sec) > 5 && Math.abs(after - before) < 1 && this.engine && this.isTranscode) {
       const itemGuid = String(this.playInfo?.item?.guid ?? this.target?.guid ?? "");
       const tier = this.tiers.find((t) => t.height === this.currentHeight) ?? this.tiers[0];
       if (tier && this.qualities) {
@@ -340,14 +350,10 @@ export class PlaybackManager {
           await (this.engine as HlsEngine).openHls(r.playLink, { startSec: sec });
           this.currentLink = r.playLink;
         } catch (e) {
-          console.warn("[playback] 转码 seek 重开会话失败（尝试原地恢复）:", e);
-          this.engine.seek(sec);
+          console.warn("[playback] 转码 seek 重开会话失败:", e);
         }
-      } else {
-        this.engine.seek(sec);
       }
     }
-    this.reporter.immediate(sec, this.engine?.duration ?? 0);
   }
 
   async pause(): Promise<void> {

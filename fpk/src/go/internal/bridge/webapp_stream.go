@@ -19,7 +19,9 @@
 package bridge
 
 import (
+	"crypto/sha1"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -80,10 +82,13 @@ func (b *Bridge) fnCallSigned(creds streamCreds, method, path string, bodyJSON s
 	if err != nil {
 		return nil, err
 	}
+	// ⚠ GET（bodyJSON 为空）也必须带 Authx——签名数据 = md5("")，与桌面 fnapi
+	// authx(path, None) 同口径。实测缺 Authx 的 GET 返回 code=5000 invalid sign
+	// （stream/list 首次联调翻车点；POST 不受影响是因为当时恰好都有 body）。
+	if authx := genAuthx(path, bodyJSON); authx != "" {
+		req.Header.Set("Authx", authx)
+	}
 	if bodyJSON != "" {
-		if authx := genAuthx(path, bodyJSON); authx != "" {
-			req.Header.Set("Authx", authx)
-		}
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if creds.Token != "" {
@@ -160,12 +165,15 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 	first, _ := videoStreams[sourceIdx].(map[string]any)
 	mediaGUID := strAt(first, "media_guid")
 
-	// ② stream：拿 FileStream.guid（play/play 的 media_guid 真身）+ qualities 档位
+	// ② stream：拿 FileStream.guid（play/play 的 media_guid 真身）+ qualities 档位。
+	// ip 字段照桌面 fnapi.GetStream 的 StringToUUID(account)：SHA1 前 16 字节 UUID 化；
+	// 网页端无本地账号概念，用稳定占位 "webapp" 派生（同算法），缺 ip 实测 Invalid Params。
 	streamRaw, err := b.fnCallSigned(creds, http.MethodPost, "/v/api/v1/stream",
 		mustJSON(map[string]any{
 			"header":     map[string]any{"User-Agent": []string{"trim_player"}},
 			"level":      1,
 			"media_guid": mediaGUID,
+			"ip":         stringToUUID("webapp"),
 		}))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "stream 失败: "+err.Error())
@@ -496,6 +504,9 @@ func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstrea
 		req, _ := http.NewRequest(http.MethodGet, target, nil)
 		req.Header.Set("Authorization", creds.Token)
 		req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
+		if authx := genAuthx("/"+strings.TrimLeft(upstream, "/"), ""); authx != "" {
+			req.Header.Set("Authx", authx)
+		}
 		if creds.Host != "" {
 			req.Host = creds.Host
 		}
@@ -522,11 +533,11 @@ func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstrea
 	}
 
 	// 分片：410/404 退避重试（转码顺序产出，提前拉取是「还没产出」不是「不存在」）
-	serveHlsSegmentWithRetry(w, r, target, creds)
+	serveHlsSegmentWithRetry(w, r, target, creds, "/"+strings.TrimLeft(upstream, "/"))
 }
 
 // serveHlsSegmentWithRetry 照桌面 playvideo.go:646（lc-2319）。
-func serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request, target string, creds streamCreds) bool {
+func serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request, target string, creds streamCreds, signPath string) bool {
 	send := func() (*http.Response, error) {
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
 		if err != nil {
@@ -534,6 +545,9 @@ func serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request, target str
 		}
 		req.Header.Set("Authorization", creds.Token)
 		req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
+		if authx := genAuthx(signPath, ""); authx != "" {
+			req.Header.Set("Authx", authx)
+		}
 		if creds.Host != "" {
 			req.Host = creds.Host
 		}
@@ -650,6 +664,9 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 	}
 	req.Header.Set("Authorization", creds.Token)
 	req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
+	if authx := genAuthx("/v/api/v1/media/range/"+mediaGUID, ""); authx != "" {
+		req.Header.Set("Authx", authx)
+	}
 	if creds.Host != "" {
 		req.Host = creds.Host
 	}
@@ -752,4 +769,15 @@ func copyHeader(dst, src http.Header) {
 			dst.Add(k, v)
 		}
 	}
+}
+
+// stringToUUID 照桌面 proxy/pkg/utils StringToUUID：SHA1 前 16 字节 UUID 化。
+// fnOS /v/api/v1/stream 的 ip 字段要求 UUID 形态（缺省实测 Invalid Params）。
+func stringToUUID(s string) string {
+	if s == "" {
+		return "00000000-0000-0000-0000-000000000000"
+	}
+	sum := sha1.Sum([]byte(s))
+	hexStr := hex.EncodeToString(sum[:16])
+	return hexStr[:8] + "-" + hexStr[8:12] + "-" + hexStr[12:16] + "-" + hexStr[16:20] + "-" + hexStr[20:]
 }

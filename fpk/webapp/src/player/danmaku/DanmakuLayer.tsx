@@ -11,6 +11,10 @@ export interface DanmakuLayerProps {
   /** 引擎时间源：每帧回调 (position, duration, paused)。 */
   getTime: () => { position: number; duration: number; paused: boolean };
   guid: string;
+  /** 弹幕总开关（PlayerPage 的 dmOn；持久化由 DanmakuToggle 负责，本层只跟随）。 */
+  enabled: boolean;
+  /** 面板内总开关的切换回调（同步 PlayerPage dmOn + 持久化）。 */
+  onToggleEnabled?: () => void;
   /** 后端同屏上限（biliDanmakuMaxScreen）。 */
   maxScreen?: number;
 }
@@ -20,12 +24,11 @@ const TYPE_LABELS: Record<number, string> = {
   5: "顶部",
 };
 
-export function DanmakuLayer({ stageRef, getTime, guid, maxScreen = 0 }: DanmakuLayerProps) {
+export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled, maxScreen = 0 }: DanmakuLayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<DanmakuEngine | null>(null);
   const serviceRef = useRef<DanmakuService | null>(null);
   const rafRef = useRef(0);
-  const [enabled, setEnabled] = useState(DanmakuService.loadEnabled());
   const [style, setStyle] = useState<DanmakuStyle>(() => ({
     ...DEFAULT_DANMAKU_STYLE,
     ...DanmakuService.loadStyle(),
@@ -33,20 +36,26 @@ export function DanmakuLayer({ stageRef, getTime, guid, maxScreen = 0 }: Danmaku
   const [meta, setMeta] = useState<any>(null);
   const [count, setCount] = useState(0);
   const [error, setError] = useState("");
-  const [panelOpen, setPanelOpen] = useState(false);
+  // 面板随弹幕开关直接显示（danmakuWeb 原语义「点按钮即达样式面板」；可收起）
+  const [panelOpen, setPanelOpen] = useState(true);
   const [offset, setOffset] = useState(() => serviceRef.current?.getOffset() ?? 0);
 
   // 引擎/服务单例
   useEffect(() => {
     const svc = new DanmakuService();
     serviceRef.current = svc;
+    (window as any).__dmDebug = { svcCreated: true, at: Date.now() }; // 观测点（照 __fntvAutoK 惯例）
     svc.onLoaded = (items, m) => {
+      (window as any).__dmDebug = { loaded: true, len: items.length, at: Date.now() };
       setMeta(m);
       setCount(items.length);
       setError("");
       engineRef.current?.loadItems(items);
     };
-    svc.onError = (e) => setError(e);
+    svc.onError = (e) => {
+      (window as any).__dmDebug = { loaded: false, error: String(e), at: Date.now() };
+      setError(e);
+    };
     svc.onMaxScreen = (n) => engineRef.current?.setMaxScreen(n || maxScreen);
     const eng = new DanmakuEngine();
     eng.setMaxScreen(maxScreen);
@@ -97,6 +106,7 @@ export function DanmakuLayer({ stageRef, getTime, guid, maxScreen = 0 }: Danmaku
 
   // 拉弹幕
   useEffect(() => {
+    (window as any).__dmLoadEffect = { enabled, at: Date.now() };
     if (!guid || !enabled) return;
     void serviceRef.current?.load(guid);
   }, [guid, enabled]);
@@ -109,7 +119,6 @@ export function DanmakuLayer({ stageRef, getTime, guid, maxScreen = 0 }: Danmaku
 
   useEffect(() => {
     engineRef.current?.setEnabled(enabled);
-    DanmakuService.saveEnabled(enabled);
   }, [enabled]);
 
   const patchStyle = (patch: Partial<DanmakuStyle>) => setStyle((s) => ({ ...s, ...patch }));
@@ -133,11 +142,17 @@ export function DanmakuLayer({ stageRef, getTime, guid, maxScreen = 0 }: Danmaku
       {panelOpen && (
         <div className="dm-panel" onClick={(e) => e.stopPropagation()}>
           <div className="dm-row dm-switch-row">
+            <span>弹幕设置</span>
+            <button type="button" className="dm-btn" style={{ marginLeft: "auto" }} onClick={() => setPanelOpen(false)}>
+              收起
+            </button>
+          </div>
+          <div className="dm-row dm-switch-row">
             <span>弹幕</span>
             <button
               type="button"
               className={`dm-switch${enabled ? " on" : ""}`}
-              onClick={() => setEnabled((v) => !v)}
+              onClick={() => onToggleEnabled?.()}
               aria-label="弹幕开关"
             />
             <span className="dm-count">{count > 0 ? `${count} 条` : error || "未匹配"}</span>

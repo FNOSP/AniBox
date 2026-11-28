@@ -19,17 +19,20 @@ import {
   fetchTraktCalendarWeek,
   fetchTraktStatus,
   fetchTraktTracking,
-  syncTraktHistory,
+  fetchTraktUserStats,
   toggleTraktWatch,
   type TraktCalendarItem,
   type TraktStatus,
+  type TraktUserStats,
   type TraktWatchlistItem,
 } from "../../../lib/trakt";
 import { libHasTitle, normTitle, resolveLibItem, useLibIndex } from "../../../hooks/useLibIndex";
 import { useRefresh } from "../../../hooks/useRefresh";
-import type { BgmCalendarDay, BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../../types";
+import type { BgmAccountState, BgmCalendarDay, BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../../types";
+import type { BgmCollectStats } from "../BgmAccountCard";
 import { localDay } from "../shared";
 import { MiniMonthCalendar, mondayOf, type CalSourceFilter } from "./MiniMonthCalendar";
+import { PlatformSyncPanel } from "./PlatformSyncPanel";
 import { TraktConnectModal } from "./TraktConnectModal";
 import { TraktWeekCalendar, formatWeekHeader, type WeekCalendarEntry } from "./TraktWeekCalendar";
 
@@ -68,6 +71,9 @@ export function TrackingPane({
 }) {
   const lib = useLibIndex(active);
   const [status, setStatus] = useState<TraktStatus | null>(null);
+  const [traktStats, setTraktStats] = useState<TraktUserStats | null>(null);
+  const [bgmAcct, setBgmAcct] = useState<BgmAccountState>({ bound: false });
+  const [bgmStats, setBgmStats] = useState<BgmCollectStats>({ total: 0, byType: {} });
   const [weekStart, setWeekStart] = useState<Date>(() => mondayOf(new Date()));
   const [viewMode, setViewMode] = useState<"week" | "list">("week");
   const [sourceFilter, setSourceFilter] = useState<CalSourceFilter>("all");
@@ -77,8 +83,6 @@ export function TrackingPane({
   const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number; titles: string[] }>>({});
   const [watchlist, setWatchlist] = useState<TraktWatchlistItem[]>([]);
   const [busy, setBusy] = useState(false);
-  const [syncBusy, setSyncBusy] = useState(false);
-  const [syncNote, setSyncNote] = useState("");
   const [err, setErr] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
 
@@ -90,21 +94,28 @@ export function TrackingPane({
 
   const loadBase = useCallback(async (force = false) => {
     try {
-      const [st, bgmCal, bgmStats] = await Promise.all([
+      const [st, bgmCal, bgmA, bgmS] = await Promise.all([
         fetchTraktStatus().catch(() => null),
         invoke<{ days?: BgmCalendarDay[] }>("bgm_calendar", { force, noEtag: false, day: localDay() }).catch(() => ({ days: [] })),
-        invoke<{ list?: { id: string; kind: number; name: string }[] }>("bgm_collect_stats").catch(() => ({ list: [] })),
+        invoke<BgmAccountState>("bgm_account_status").catch((): BgmAccountState => ({ bound: false })),
+        invoke<BgmCollectStats>("bgm_collect_stats").catch((): BgmCollectStats => ({ total: 0, byType: {}, list: [] })),
       ]);
       setBgmDays(Array.isArray(bgmCal?.days) ? bgmCal.days : []);
-      setBgmWatching(Array.isArray(bgmStats?.list) ? bgmStats.list.filter((e) => e.kind === 3) : []);
+      setBgmAcct(bgmA);
+      setBgmStats(bgmS);
+      setBgmWatching(Array.isArray(bgmS?.list) ? bgmS.list.filter((e) => e.kind === 3) : []);
       if (st) {
         setStatus(st);
         if (st.connected) {
           fetchTraktTracking(force)
             .then((ov) => setWatchlist(ov.watchlist ?? []))
             .catch(() => {});
+          fetchTraktUserStats(force)
+            .then((ts) => setTraktStats(ts))
+            .catch(() => {});
         } else {
           setWatchlist([]);
+          setTraktStats(null);
         }
       }
     } catch {
@@ -400,20 +411,6 @@ export function TrackingPane({
     });
   };
 
-  const runHistorySync = async () => {
-    setSyncBusy(true);
-    setSyncNote("");
-    try {
-      const r = await syncTraktHistory();
-      setSyncNote(`已同步电影 ${r.addedMovies} 部 剧集 ${r.addedEpisodes} 集`);
-      await loadWeek(weekStartStr, true);
-    } catch (e) {
-      setSyncNote(String(e));
-    } finally {
-      setSyncBusy(false);
-    }
-  };
-
   const removeWatchlist = async (mediaType: "tv" | "movie", tmdbId: number) => {
     setWatchlist((prev) => prev.filter((w) => !(w.mediaType === mediaType && w.tmdbId === tmdbId)));
     try {
@@ -437,7 +434,6 @@ export function TrackingPane({
                   {monthLabel} <span>{year}</span>
                 </h2>
                 <span className="tcal-count">本周 {weekEntries.length} 个项目</span>
-                {syncNote && <span className="ptrack-hero-note">{syncNote}</span>}
               </div>
 
               <div className="tcal-head-r">
@@ -520,18 +516,42 @@ export function TrackingPane({
             )}
           </div>
 
-          <MiniMonthCalendar
-            weekStart={weekStart}
-            onPickDate={(d) => setWeekStart(mondayOf(d))}
-            onJumpToday={() => setWeekStart(mondayOf(new Date()))}
-            sourceFilter={sourceFilter}
-            onSourceChange={setSourceFilter}
-            traktConnected={!!status?.connected}
-            syncBusy={syncBusy}
-            refreshBusy={busy}
-            onSyncHistory={() => void runHistorySync()}
-            onRefresh={() => void loadWeek(weekStartStr, true)}
-          />
+          <aside className="tcal-side">
+            <MiniMonthCalendar
+              weekStart={weekStart}
+              onPickDate={(d) => setWeekStart(mondayOf(d))}
+              onJumpToday={() => setWeekStart(mondayOf(new Date()))}
+              sourceFilter={sourceFilter}
+              onSourceChange={setSourceFilter}
+              refreshBusy={busy}
+              onRefresh={() => void loadWeek(weekStartStr, true)}
+            />
+            <PlatformSyncPanel
+              traktStatus={status}
+              traktStats={traktStats}
+              bgmAcct={bgmAcct}
+              bgmStats={bgmStats}
+              onOpenTraktConnect={() => setConnectOpen(true)}
+              onTraktChanged={(next) => {
+                setStatus(next);
+                if (!next.connected) {
+                  setTraktStats(null);
+                  setTraktItems([]);
+                  setWatchlist([]);
+                } else {
+                  void loadBase(true);
+                  void loadWeek(weekStartStr, true);
+                }
+              }}
+              onBgmChanged={(next) => {
+                setBgmAcct(next);
+                void loadBase(true);
+              }}
+              onAfterSync={async () => {
+                await Promise.all([loadBase(true), loadWeek(weekStartStr, true)]);
+              }}
+            />
+          </aside>
         </div>
 
         {/* 想看清单 */}

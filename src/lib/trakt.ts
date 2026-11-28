@@ -135,6 +135,21 @@ export type TraktSyncHistoryResult = {
   message?: string;
 };
 
+export type TraktSyncProgress = {
+  stage: "scanning" | "uploading" | "done" | "error";
+  message: string;
+  scanned?: number;
+  done?: number;
+  total?: number;
+  percent: number;
+  addedMovies?: number;
+  addedEpisodes?: number;
+  notFound?: number;
+  skipped?: number;
+  submittedMovies?: number;
+  submittedShows?: number;
+};
+
 export const fetchTraktStatus = () => invoke<TraktStatus>("trakt_status");
 
 export const setTraktCredentials = (clientId: string, clientSecret?: string) =>

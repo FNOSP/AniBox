@@ -52,7 +52,12 @@
 >   sudo xattr -rd com.apple.quarantine /Applications/AniBox.app
 >   ```
 >   或在「系统设置 → 隐私与安全性」里对 AniBox 点「仍要打开」。
-> - **登录报「无法连接服务器」（macOS 15 Sequoia 及以上）**：系统把「访问局域网设备」纳入隐私管辖，须在 **系统设置 → 隐私与安全性 → 本地网络** 里允许 AniBox。升级系统后该授权可能失效，典型症状就是 Sonoma 下能正常登录、升级后突然连不上 NAS。
+> - **登录报「无法连接服务器」（macOS 15 Sequoia 及以上）**：系统把「访问局域网设备」纳入隐私管辖，须在 **系统设置 → 隐私与安全性 → 本地网络** 里允许 AniBox。若系统设置里开关**已是打开状态**却依然报无法连接（常见于升级系统或覆盖安装未公证版后，macOS 15 仍按旧签名缓存导致「假开关」）：
+>   1. 先把 **本地网络** 里的 `AniBox` 开关**关闭再重新打开**，然后按 `Cmd+Q` 完全退出并重启 AniBox；
+>   2. 若仍无效，请在「终端」执行以下命令重置本应用的本地网络授权记录，再重启并在系统弹窗中点「允许」：
+>      ```bash
+>      tccutil reset LocalNetwork com.anibox.app
+>      ```
 > - **播放依赖系统 mpv**：安装包不含 mpv，请先执行 `brew install mpv`（Homebrew：[brew.sh](https://brew.sh)），或已在「设置 → 播放器」手动指定 mpv 路径；未安装时点播放会提示「未找到 mpv」。
 
 ## <img src="https://api.iconify.design/mdi/image-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 界面截图

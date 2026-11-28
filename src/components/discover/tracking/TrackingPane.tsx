@@ -26,7 +26,7 @@ import {
   type TraktStatus,
   type TraktWatchlistItem,
 } from "../../../lib/trakt";
-import { resolveLibItem, useLibIndex } from "../../../hooks/useLibIndex";
+import { libHasTitle, normTitle, resolveLibItem, useLibIndex } from "../../../hooks/useLibIndex";
 import { useRefresh } from "../../../hooks/useRefresh";
 import type { BgmCalendarDay, BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../../types";
 import type { BgmWatchCover } from "../BgmAccountCard";
@@ -74,6 +74,7 @@ export function TrackingPane({
   const [sourceFilter, setSourceFilter] = useState<CalSourceFilter>("all");
   const [traktItems, setTraktItems] = useState<TraktCalendarItem[]>([]);
   const [bgmDays, setBgmDays] = useState<BgmCalendarDay[]>([]);
+  const [bgmWatching, setBgmWatching] = useState<{ id: string; kind: number; name: string }[]>([]);
   const [watchlist, setWatchlist] = useState<TraktWatchlistItem[]>([]);
   const [bgmWatch, setBgmWatch] = useState<BgmWatchCover[]>([]);
   const [busy, setBusy] = useState(false);
@@ -91,13 +92,15 @@ export function TrackingPane({
 
   const loadBase = useCallback(async (force = false) => {
     try {
-      const [st, bgmW, bgmCal] = await Promise.all([
+      const [st, bgmW, bgmCal, bgmStats] = await Promise.all([
         fetchTraktStatus().catch(() => null),
         invoke<{ items?: BgmWatchCover[] }>("bgm_watching_covers", { limit: 18 }).catch(() => ({ items: [] })),
         invoke<{ days?: BgmCalendarDay[] }>("bgm_calendar", { force, noEtag: false, day: localDay() }).catch(() => ({ days: [] })),
+        invoke<{ list?: { id: string; kind: number; name: string }[] }>("bgm_collect_stats").catch(() => ({ list: [] })),
       ]);
       setBgmWatch(Array.isArray(bgmW?.items) ? bgmW.items : []);
       setBgmDays(Array.isArray(bgmCal?.days) ? bgmCal.days : []);
+      setBgmWatching(Array.isArray(bgmStats?.list) ? bgmStats.list.filter((e) => e.kind === 3) : []);
       if (st) {
         setStatus(st);
         if (st.connected) {
@@ -156,7 +159,7 @@ export function TrackingPane({
     );
   }, [active, refreshTick, lastTick, weekStartStr, loadBase, loadWeek, reportBusy]);
 
-  // 合并本周 Trakt 日历与 Bangumi 新番（按本地 YYYY-MM-DD 归入 7 列）
+  // 合并本周正在追的剧集（Trakt 我的日历 + Bangumi 正在追<kind=3>，绝不显示未追的公开全表）
   const weekEntries = useMemo<WeekCalendarEntry[]>(() => {
     const start = new Date(weekStart);
     const end = new Date(weekStart);
@@ -165,11 +168,15 @@ export function TrackingPane({
     const maxYmd = toYmd(end);
 
     const out: WeekCalendarEntry[] = [];
+    const seenPerDay = new Set<string>();
+
     if (sourceFilter !== "bgm" && status?.connected) {
       for (const c of traktItems) {
         const dt = new Date(c.firstAired);
         const dayYmd = Number.isNaN(dt.getTime()) ? c.firstAired.slice(0, 10) : toYmd(dt);
         if (dayYmd < minYmd || dayYmd > maxYmd) continue;
+        const norm = normTitle(c.title);
+        if (norm) seenPerDay.add(`${dayYmd}|${norm}`);
         out.push({
           key: `tr-${c.tmdbId}-${c.season}-${c.episode}-${dayYmd}`,
           source: "trakt",
@@ -187,18 +194,27 @@ export function TrackingPane({
       }
     }
 
-    if (sourceFilter !== "trakt") {
-      // 把 BGM 周一(1)..周日(7) 映射到当前选中周对应日期（如果选中本周或切选 Bangumi）
+    if (sourceFilter !== "trakt" && bgmWatching.length > 0) {
+      const subIds = new Set(bgmWatching.map((e) => e.id));
+      const subNames = new Set(bgmWatching.map((e) => normTitle(e.name)).filter(Boolean));
       const nowMonday = mondayOf(new Date());
       if (toYmd(nowMonday) === minYmd || sourceFilter === "bgm") {
         for (const dayGroup of bgmDays) {
-          const offset = dayGroup.id - 1; // 1=周一..7=周日
+          const offset = dayGroup.id - 1;
           if (offset < 0 || offset > 6) continue;
           const d = new Date(weekStart);
           d.setDate(d.getDate() + offset);
           const dayYmd = toYmd(d);
           for (const it of dayGroup.items ?? []) {
             const title = it.name_cn || it.name;
+            const isFollowing =
+              subIds.has(String(it.id)) ||
+              libHasTitle(subNames, title) ||
+              (!!it.name && libHasTitle(subNames, it.name));
+            if (!isFollowing) continue;
+            const norm = normTitle(title);
+            if (norm && seenPerDay.has(`${dayYmd}|${norm}`)) continue;
+            if (norm) seenPerDay.add(`${dayYmd}|${norm}`);
             out.push({
               key: `bgm-${it.id}-${dayYmd}`,
               source: "bgm",
@@ -221,7 +237,7 @@ export function TrackingPane({
     }
 
     return out;
-  }, [weekStart, sourceFilter, status?.connected, traktItems, bgmDays, lib.byTitle]);
+  }, [weekStart, sourceFilter, status?.connected, traktItems, bgmDays, bgmWatching, lib.byTitle]);
 
   const openCalendarEntry = (entry: WeekCalendarEntry) => {
     const hit = resolveLibItem(lib.byTitle, entry.title);

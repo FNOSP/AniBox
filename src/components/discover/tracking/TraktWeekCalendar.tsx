@@ -98,7 +98,7 @@ export function TraktWeekCalendar({
             </div>
             <div className="ptrack-cal-grid">
               {d.items.map((it) => {
-                const img = it.source === "bgm" ? bgmImg(it.poster) : tmdbImg(it.poster, "w185");
+                const img = it.source === "bgm" ? bgmImg(it.poster, "large") : tmdbImg(it.poster, "w500");
                 return (
                   <div
                     key={it.key}
@@ -154,7 +154,7 @@ export function TraktWeekCalendar({
 
             <div className="tcal-col-cards">
               {d.items.map((it, idx) => {
-                const img = it.source === "bgm" ? bgmImg(it.poster) : tmdbImg(it.poster, "w342");
+                const img = it.source === "bgm" ? bgmImg(it.poster, "large") : tmdbImg(it.poster, "w500");
                 return (
                   <div key={it.key} className="tcal-card-slot">
                     {d.isToday && idx === nextIdx && (
@@ -185,7 +185,8 @@ export function TraktWeekCalendar({
                         {it.inLib && <span className="pdisc-lib-tag">已在库</span>}
                         {(it.timeLabel || it.source === "trakt") && (
                           <span className="tcal-time-pill">
-                            {it.timeLabel || "已更新"}
+                            <span>{it.timeLabel || "已更新"}</span>
+                            <i className="tcal-pill-dot" aria-hidden="true" />
                             <em className="tcal-new-tag">新</em>
                           </span>
                         )}

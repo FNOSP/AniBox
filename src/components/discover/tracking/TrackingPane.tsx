@@ -435,7 +435,7 @@ export function TrackingPane({
             </div>
             <div ref={wlShelfRef} className="pdisc-shelf is-swap">
               {watchlist.map((w, i) => {
-                const poster = tmdbImg(w.poster, "w342");
+                const poster = tmdbImg(w.poster, "w500");
                 const hit = resolveLibItem(lib.byTitle, w.title);
                 return (
                   <div

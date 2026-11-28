@@ -252,6 +252,11 @@
   opacity: 1;
 }
 
+.dhub-dot.warn {
+  background: #f59e0b;
+  opacity: 1;
+}
+
 .dhub-muted {
   font-size: var(--fs-cap);
   color: var(--muted);
@@ -990,6 +995,87 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.dhub-prog-box {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+
+.dhub-bgm-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+
+.dhub-bgm-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dhub-bgm-pills span {
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.dhub-bgm-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.dhub-bgm-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.dhub-setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dhub-setting-label {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dhub-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.dhub-hint-txt {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.dhub-modal-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: var(--sp-1);
 }
 
 /* ── 弹窗（Trakt 授权 / 设备管理） ──────────────────────── */

@@ -145,6 +145,11 @@ export function FeedbackBoardView({
         planOut[colKey].push(p);
       }
     }
+    const sortNewestFirst = (a: CommunityPost, b: CommunityPost) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
+    for (const k of ["planned", "in_progress", "completed"] as PlanStatus[]) {
+      planOut[k].sort(sortNewestFirst);
+      bugOut[k].sort(sortNewestFirst);
+    }
     return { planCols: planOut, bugCols: bugOut };
   }, [posts, effectivePlanMap]);
 

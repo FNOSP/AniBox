@@ -58,6 +58,14 @@ function epLabelCN(season: number, episode: number): string {
   return "";
 }
 
+// 详情页增删追剧日历后标记为脏，切回追剧页时绕过 5 分钟缓存立即刷新
+let traktCalDirty = false;
+if (typeof window !== "undefined") {
+  window.addEventListener("anibox-trakt-calendar-changed", () => {
+    traktCalDirty = true;
+  });
+}
+
 export function TrackingPane({
   active,
   onOpenDetail,
@@ -149,13 +157,26 @@ export function TrackingPane({
 
   useEffect(() => {
     if (!active) return;
-    void loadBase(false);
+    const force = traktCalDirty;
+    void loadBase(force);
   }, [active, loadBase]);
 
   useEffect(() => {
     if (!active || !status) return;
-    void loadWeek(weekStartStr, false);
+    const force = traktCalDirty;
+    traktCalDirty = false;
+    void loadWeek(weekStartStr, force);
   }, [active, status, weekStartStr, loadWeek]);
+
+  useEffect(() => {
+    const onChanged = () => {
+      if (!active) return;
+      traktCalDirty = false;
+      void Promise.all([loadBase(true), loadWeek(weekStartStr, true)]);
+    };
+    window.addEventListener("anibox-trakt-calendar-changed", onChanged);
+    return () => window.removeEventListener("anibox-trakt-calendar-changed", onChanged);
+  }, [active, weekStartStr, loadBase, loadWeek]);
 
   useEffect(() => {
     if (!active || refreshTick === lastTick) return;

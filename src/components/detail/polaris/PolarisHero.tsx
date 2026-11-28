@@ -14,10 +14,17 @@
  *   · `.pw-detail-btn-icon`       54~71 × 38~48 横向胶囊 + 白玻璃 —— main.css:6309
  */
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown as IcoChevronDownL } from "lucide-react";
+import { createPortal } from "react-dom";
+import {
+  CalendarCheck as IcoCalCheck,
+  CalendarPlus as IcoCalPlus,
+  ChevronDown as IcoChevronDownL,
+} from "lucide-react";
 import { PlayGlyph } from "../../common/PlayGlyph";
 import { STATUS_CN } from "../../../lib/region";
+import { TraktConnectModal } from "../../discover/tracking/TraktConnectModal";
 import { useFavorite } from "../useFavorite";
+import { useTraktWatch } from "../useTraktWatch";
 import { epLabel } from "./shared";
 import type { PolarisModel } from "./model";
 
@@ -49,6 +56,9 @@ export function PolarisHero({
   const { ref: overviewRef, overflow } = useOverflowCheck(m.overview);
   /* 收藏键：与 MovieHeroEditorial 共用同一 hook（同一套 favorite_get / favorite_toggle 与事件广播） */
   const { fav, favGuid, busy: favBusy, toggle: toggleFav } = useFavorite(m.favItem);
+  const tmdbId = Number(m.tmdbId || m.base.tmdb_id || 0);
+  const mediaType = m.isSeries ? "tv" : "movie";
+  const traktWatch = useTraktWatch(tmdbId, mediaType);
 
   /* 题材串：Polaris 是一个 .pw-detail-meta-item 纯文本。
      分隔符用「/」而不是中点 —— 项目规范禁止用「·」当分隔符（AGENTS.md UI 第 1 条）。 */
@@ -201,29 +211,42 @@ export function PolarisHero({
               </button>
             )}
 
-            {m.onOpenTmdb && Number(m.base.tmdb_id ?? 0) > 0 && (
+            {tmdbId > 0 && (
               <button
-                className="pdt-icon-btn"
-                onClick={() =>
-                  m.onOpenTmdb?.(
-                    Number(m.base.tmdb_id),
-                    m.title,
-                    m.year,
-                    m.isSeries ? "tv" : "movie",
-                  )
-                }
-                title="在 TMDB 里查看"
+                className={`pdt-icon-btn${traktWatch.following ? " is-watch" : ""}`}
+                onClick={() => void traktWatch.toggle()}
+                disabled={traktWatch.busy}
+                title={traktWatch.following ? "已加入追剧日历（点击移除）" : "添加到追剧日历"}
+                aria-label={traktWatch.following ? "已加入追剧日历" : "添加到追剧日历"}
+                aria-pressed={traktWatch.following}
               >
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M14 4h6v6" />
-                  <path d="M20 4 11 13" />
-                  <path d="M18 14v4.4A1.6 1.6 0 0 1 16.4 20H5.6A1.6 1.6 0 0 1 4 18.4V7.6A1.6 1.6 0 0 1 5.6 6H10" />
-                </svg>
+                {traktWatch.following ? (
+                  <IcoCalCheck size={18} strokeWidth={2.4} aria-hidden="true" />
+                ) : (
+                  <IcoCalPlus size={18} strokeWidth={2.4} aria-hidden="true" />
+                )}
               </button>
+            )}
+
+            {traktWatch.note && (
+              <span className="pdt-action-note" role="status" aria-live="polite">
+                {traktWatch.note}
+              </span>
             )}
           </div>
         </div>
       </div>
+
+      {traktWatch.connectOpen &&
+        createPortal(
+          <TraktConnectModal
+            status={traktWatch.status}
+            onStatusChanged={traktWatch.setStatus}
+            onConnected={traktWatch.onConnected}
+            onClose={() => traktWatch.setConnectOpen(false)}
+          />,
+          document.body,
+        )}
     </section>
   );
 }

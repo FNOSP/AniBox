@@ -2709,6 +2709,7 @@ export function DetailView({
         <PolarisDetail
           m={{
             base,
+            tmdbId: Number((tmdb as { tmdbId?: unknown } | null)?.tmdbId || tmdbAnchor.tmdbId || base.tmdb_id || 0) || undefined,
             title,
             originalTitle,
             isSeries,

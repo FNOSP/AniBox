@@ -1,11 +1,13 @@
-/* 平台连接卡：Trakt 账号状态/设备流连接/历史同步 + Bangumi 账号状态展示。 */
+/* 平台连接卡：Trakt 账号状态/设备流连接/历史同步 + Trakt 观看历史时长排行弹窗 + Bangumi 账号状态。 */
 import { useState } from "react";
-import { Link2 as IcoLink, LogOut as IcoLogout, RefreshCw as IcoRefresh } from "lucide-react";
+import { Clock as IcoClock, Link2 as IcoLink, LogOut as IcoLogout, RefreshCw as IcoRefresh, X as IcoX } from "lucide-react";
 import {
   disconnectTrakt,
+  fetchTraktWatchHistory,
   syncTraktHistory,
   type TraktStatus,
   type TraktUserStats,
+  type TraktWatchHistorySummary,
 } from "../../../lib/trakt";
 import type { BgmAccountState } from "../../../types";
 
@@ -24,6 +26,10 @@ export function PlatformConnectCard({
 }) {
   const [syncBusy, setSyncBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [histOpen, setHistOpen] = useState(false);
+  const [histBusy, setHistBusy] = useState(false);
+  const [histData, setHistData] = useState<TraktWatchHistorySummary | null>(null);
+  const [histErr, setHistErr] = useState("");
 
   const syncHistory = async () => {
     setSyncBusy(true);
@@ -45,6 +51,19 @@ export function PlatformConnectCard({
       onTraktChanged(next);
     } catch (e) {
       setNote(String(e));
+    }
+  };
+
+  const openTraktHistory = async () => {
+    setHistOpen(true);
+    setHistBusy(true);
+    setHistErr("");
+    try {
+      setHistData(await fetchTraktWatchHistory(false));
+    } catch (e) {
+      setHistErr(String(e));
+    } finally {
+      setHistBusy(false);
     }
   };
 
@@ -73,6 +92,15 @@ export function PlatformConnectCard({
           <div className="dhub-conn-acts">
             {traktStatus?.connected ? (
               <>
+                <button
+                  type="button"
+                  className="dhub-btn-ghost"
+                  onClick={() => void openTraktHistory()}
+                  title="查看 Trakt 观看历史与时长排行"
+                >
+                  <IcoClock size={13} />
+                  历史
+                </button>
                 <button
                   type="button"
                   className="dhub-btn-ghost"
@@ -119,6 +147,57 @@ export function PlatformConnectCard({
       </div>
 
       {note && <div className="dhub-track-note">{note}</div>}
+
+      {histOpen && (
+        <div className="dhub-modal-mask" onClick={(e) => e.target === e.currentTarget && setHistOpen(false)}>
+          <div className="dhub-modal dhub-modal-wide" role="dialog" aria-modal="true" aria-label="Trakt 观看历史">
+            <div className="dhub-modal-hd">
+              <h3>Trakt 观看历史统计</h3>
+              <button type="button" className="dhub-icon-btn" onClick={() => setHistOpen(false)} aria-label="关闭">
+                <IcoX size={16} />
+              </button>
+            </div>
+            <div className="dhub-modal-body">
+              {histBusy && !histData && <div className="empty">正在统计观看记录…</div>}
+              {histErr && <div className="set-warn cv2-warn">{histErr}</div>}
+              {histData && (
+                <>
+                  <div className="dhub-kpis dhub-kpis-4">
+                    <div className="dhub-kpi">
+                      <b>{(histData.totalMinutes / 60).toFixed(1)}</b>
+                      <span>估算小时</span>
+                    </div>
+                    <div className="dhub-kpi">
+                      <b>{histData.movies}</b>
+                      <span>电影次数</span>
+                    </div>
+                    <div className="dhub-kpi">
+                      <b>{histData.episodes}</b>
+                      <span>剧集集数</span>
+                    </div>
+                    <div className="dhub-kpi">
+                      <b>{histData.activeDays}</b>
+                      <span>活跃天数</span>
+                    </div>
+                  </div>
+                  <div className="dhub-trakt-toplist">
+                    {histData.topTitles.map((t, idx) => (
+                      <div key={`${t.title}-${idx}`} className="dhub-trakt-toprow">
+                        <span className="dhub-trakt-toprk">{idx + 1}</span>
+                        <span className="dhub-trakt-topt">{t.title}</span>
+                        <span className="dhub-trakt-topm">
+                          {t.plays} 次 {t.minutes > 0 ? `${Math.round(t.minutes / 60)} 小时` : ""}
+                        </span>
+                      </div>
+                    ))}
+                    {histData.topTitles.length === 0 && <div className="empty">暂无观看记录</div>}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

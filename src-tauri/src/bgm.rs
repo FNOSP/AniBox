@@ -1246,7 +1246,7 @@ pub async fn bgm_calendar(
     let force = force == Some(true);
     let no_etag = no_etag == Some(true);
     let day = day.unwrap_or_default();
-    let key = format!("json:bgm:calendar:v1|{day}");
+    let key = format!("json:bgm:calendar:v2|{day}");
     let day_check = day.clone();
     let cached = crate::disk_cache::json_cached_conditional(
         &key,
@@ -1298,7 +1298,7 @@ pub async fn bgm_calendar(
             if force || no_etag {
                 return Err(e);
             }
-            match crate::disk_cache::json_get_latest("json:bgm:calendar:v1|", |v| {
+            match crate::disk_cache::json_get_latest("json:bgm:calendar:v2|", |v| {
                 v.get("days")
                     .and_then(|d| d.as_array())
                     .map(|a| !a.is_empty())
@@ -1325,6 +1325,18 @@ pub async fn bgm_calendar(
 /// [lc-2219] 从 subject 详情里挑封面：与 `normalize_calendar` 同一套回退顺序（medium → common…）。
 fn pick_subject_cover(v: &Value) -> Option<String> {
     ["medium", "common", "large", "grid", "small"]
+        .iter()
+        .find_map(|k| {
+            v.pointer(&format!("/images/{k}"))
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+        })
+        .map(|s| s.to_string())
+}
+
+/// 高清封面回退顺序（large → common → medium…），取自上游真实字段而不猜路径。
+fn pick_subject_cover_large(v: &Value) -> Option<String> {
+    ["large", "common", "medium", "grid", "small"]
         .iter()
         .find_map(|k| {
             v.pointer(&format!("/images/{k}"))
@@ -1364,12 +1376,13 @@ async fn backfill_calendar_covers(days: &mut [Value]) {
             let _permit = sem.acquire().await.ok()?;
             let v = get_json(&format!("/v0/subjects/{id}")).await.ok()?;
             let cover = pick_subject_cover(&v)?;
-            Some((di, ii, cover))
+            let cover_large = pick_subject_cover_large(&v).unwrap_or_else(|| cover.clone());
+            Some((di, ii, cover, cover_large))
         });
     }
     let mut filled = 0usize;
     while let Some(res) = set.join_next().await {
-        let Ok(Some((di, ii, cover))) = res else {
+        let Ok(Some((di, ii, cover, cover_large))) = res else {
             continue;
         };
         if let Some(it) = days
@@ -1378,6 +1391,7 @@ async fn backfill_calendar_covers(days: &mut [Value]) {
             .and_then(|a| a.get_mut(ii))
         {
             it["cover"] = json!(cover);
+            it["coverLarge"] = json!(cover_large);
             filled += 1;
         }
     }
@@ -1416,6 +1430,15 @@ fn normalize_calendar(raw: &Value) -> Vec<Value> {
                                         })
                                         .unwrap_or("")
                                         .to_string();
+                                    let cover_large = ["large", "common", "medium", "grid", "small"]
+                                        .iter()
+                                        .find_map(|k| {
+                                            it.pointer(&format!("/images/{k}"))
+                                                .and_then(|v| v.as_str())
+                                                .filter(|s| !s.is_empty())
+                                        })
+                                        .unwrap_or("")
+                                        .to_string();
                                     Some(json!({
                                         "id": id,
                                         "type": it.get("type").and_then(|v| v.as_i64()).unwrap_or(2),
@@ -1427,6 +1450,7 @@ fn normalize_calendar(raw: &Value) -> Vec<Value> {
                                         "votes": it.pointer("/rating/total").and_then(|v| v.as_i64()).unwrap_or(0),
                                         "doing": it.pointer("/collection/doing").and_then(|v| v.as_i64()).unwrap_or(0),
                                         "cover": cover,
+                                        "coverLarge": cover_large,
                                     }))
                                 })
                                 .collect::<Vec<_>>()

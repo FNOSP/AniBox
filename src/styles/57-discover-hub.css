@@ -745,42 +745,79 @@
   gap: var(--sp-2);
 }
 
+.dhub-kpis-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .dhub-kpi {
-  padding: var(--sp-2) var(--sp-3);
+  padding: 10px 12px;
   border-radius: var(--r-md);
   background: var(--bg-1);
   border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dhub-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dhub-kpi-label {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.dhub-kpi-val {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
 }
 
 .dhub-kpi b {
   font-size: var(--fs-title);
   font-weight: 800;
+  line-height: 1.15;
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;
 }
 
-.dhub-kpi span {
-  font-size: var(--fs-cap);
-  color: var(--muted);
+.dhub-kpi small {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
 }
 
-/* 个人面板热力图 */
-.dhub-heat-wrap {
+.dhub-kpi span,
+.dhub-kpi-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 个人面板热力图卡 */
+.dhub-heat-box {
   --h-0: rgba(0, 0, 0, 0.06);
   --h-1: rgba(40, 167, 69, 0.28);
   --h-2: rgba(40, 167, 69, 0.52);
   --h-3: rgba(40, 167, 69, 0.76);
   --h-4: rgba(40, 167, 69, 1);
-  position: relative;
-  overflow-x: auto;
-  padding-top: 20px;
-  padding-bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
 }
 
-[data-theme="dark"] .dhub-heat-wrap {
+[data-theme="dark"] .dhub-heat-box {
   --h-0: rgba(255, 255, 255, 0.07);
   --h-1: rgba(48, 209, 88, 0.26);
   --h-2: rgba(48, 209, 88, 0.5);
@@ -788,12 +825,49 @@
   --h-4: rgba(48, 209, 88, 1);
 }
 
+.dhub-heat-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dhub-heat-title {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.dhub-heat-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dhub-heat-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.dhub-heat-legend .dhub-heat-cell {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.dhub-heat-wrap {
+  position: relative;
+  padding-top: 16px;
+}
+
 .dhub-heat-months {
   position: relative;
-  height: 18px;
-  margin-top: -18px;
+  height: 16px;
+  margin-top: -16px;
   margin-bottom: 4px;
-  font-size: var(--fs-cap);
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -804,20 +878,21 @@
 }
 
 .dhub-heat-grid {
-  display: flex;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(53, minmax(0, 1fr));
+  gap: 3px;
 }
 
 .dhub-heat-col {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  gap: 3px;
 }
 
 .dhub-heat-cell {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 2px;
   background: var(--h-0);
   box-shadow: inset 0 0 0 1px var(--line);
 }
@@ -1480,8 +1555,8 @@
 
 .dhub-watch-split {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr);
-  gap: var(--sp-4);
+  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr);
+  gap: var(--sp-3);
   align-items: stretch;
 }
 
@@ -1489,14 +1564,15 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: var(--sp-3);
 }
 
 .dhub-hours-box {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 12px;
   border-radius: var(--r-md);
   background: var(--bg-1);
   border: 1px solid var(--line);
@@ -1510,12 +1586,34 @@
   color: var(--muted);
 }
 
+.dhub-hours-hd > span:first-child {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.dhub-hours-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dhub-hours-badges span {
+  padding: 1px 7px;
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
 .dhub-hours-bars {
-  height: 44px;
+  height: 52px;
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   gap: 3px;
   align-items: end;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--line);
 }
 
 .dhub-hour-bar {
@@ -1706,6 +1804,12 @@
 @media (max-width: 980px) {
   .dhub-watch-split {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .dhub-kpis-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

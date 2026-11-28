@@ -25,7 +25,7 @@ pub(crate) const BUILTIN_CLIENT_ID: &str = "T6sdwAyHzJGBOZNMiyfrb_7sTy2bRCuXhQdl
 
 const SESSION_FILE: &str = "trakt-session.json";
 const HTTP_TIMEOUT_SECS: u64 = 12;
-const DISCOVER_TTL_SECS: u64 = 45 * 60;
+const DISCOVER_TTL_SECS: u64 = 3 * 24 * 3600;
 const ENRICH_CONCURRENCY: usize = 6;
 
 pub(crate) fn http() -> &'static reqwest::Client {

@@ -24,8 +24,8 @@ const REQ_TIMEOUT_SECS: u64 = 10;
 /// 每页 50（AniList 上限）× 最多 4 页 = 200 条/天（一天的放送表通常十几~一百多条）
 const PER_PAGE: usize = 50;
 const MAX_PAGES: usize = 4;
-/// 落盘 TTL：**按天**缓存（某一天的放送表定了就不变；第二天是另一个缓存键）—— 24h 足够
-const TTL_SECS: u64 = 24 * 3600;
+/// 落盘 TTL：本地持久化保存 **3 天**。
+const TTL_SECS: u64 = 3 * 24 * 3600;
 
 const QUERY: &str = r#"
 query ($a: Int, $b: Int, $p: Int) {

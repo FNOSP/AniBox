@@ -17,9 +17,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::trakt::{access_token, load_session, trakt_authed_req};
 use crate::{disk_cache, fnapi, history, tmdb, AppState};
 
-const TRACKING_TTL_SECS: u64 = 5 * 60;
-const STATS_TTL_SECS: u64 = 10 * 60;
-const HISTORY_TTL_SECS: u64 = 10 * 60;
+/// 追剧页日历、追踪概览与统计本地持久化 TTL：3 天刷新一次（手动刷新或增删追剧时主动清缓存更新）。
+const TRACKING_TTL_SECS: u64 = 3 * 24 * 3600;
+const STATS_TTL_SECS: u64 = 3 * 24 * 3600;
+const HISTORY_TTL_SECS: u64 = 3 * 24 * 3600;
 const ENRICH_CONCURRENCY: usize = 6;
 const SHOW_PROGRESS_CONCURRENCY: usize = 4;
 const COMPLETE_RATIO_PCT: f64 = 92.0;

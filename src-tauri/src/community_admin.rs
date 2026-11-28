@@ -10,8 +10,8 @@ use std::time::Duration;
 use crate::community::{base_url, http};
 use crate::community_auth::{authed, net_err, parse_v2};
 
-const READ_TIMEOUT_MS: u64 = 10_000;
-const WRITE_TIMEOUT_MS: u64 = 15_000;
+const READ_TIMEOUT_MS: u64 = 20_000;
+const WRITE_TIMEOUT_MS: u64 = 25_000;
 
 async fn get_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String> {
     let rb = authed(

@@ -15,19 +15,28 @@ use std::time::Duration;
 use crate::community::{base_url, http};
 use crate::community_auth::{authed, net_err, parse_v2};
 
-const READ_TIMEOUT_MS: u64 = 10_000;
-const WRITE_TIMEOUT_MS: u64 = 15_000;
+const READ_TIMEOUT_MS: u64 = 20_000;
+const WRITE_TIMEOUT_MS: u64 = 25_000;
 
-/// 统一 GET（带鉴权）。
+/// 统一 GET（带鉴权；遇到偶发超时/建连抖动自动重试一次）。
 async fn get_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String> {
-    let rb = authed(
-        app,
-        http()
-            .get(format!("{}{}", base_url(), path))
-            .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
-    )?;
-    let resp = rb.send().await.map_err(|e| net_err(&e))?;
-    parse_v2(resp).await
+    let url = format!("{}{}", base_url(), path);
+    for attempt in 0..2 {
+        let rb = authed(
+            app,
+            http()
+                .get(&url)
+                .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
+        )?;
+        match rb.send().await {
+            Ok(resp) => return parse_v2(resp).await,
+            Err(e) if attempt == 0 && (e.is_timeout() || e.is_connect()) => {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Err(e) => return Err(net_err(&e)),
+        }
+    }
+    unreachable!()
 }
 
 /// 统一 POST（带鉴权）。

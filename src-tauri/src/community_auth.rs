@@ -22,8 +22,8 @@ use tauri::{AppHandle, Manager};
 
 use crate::community::{base_url, device_id, http};
 
-const WRITE_TIMEOUT_MS: u64 = 15_000;
-const READ_TIMEOUT_MS: u64 = 10_000;
+const WRITE_TIMEOUT_MS: u64 = 25_000;
+const READ_TIMEOUT_MS: u64 = 20_000;
 const SESSION_FILE: &str = "community-session.json";
 
 // ───────────────────────── 本地会话 ─────────────────────────

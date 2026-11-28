@@ -2710,6 +2710,14 @@ export function DetailView({
           m={{
             base,
             tmdbId: Number((tmdb as { tmdbId?: unknown } | null)?.tmdbId || tmdbAnchor.tmdbId || base.tmdb_id || 0) || undefined,
+            bgmSubjectId: Number(ratingSubjectId ?? 0) || undefined,
+            bgmCover:
+              String(
+                ((bgmSub as Record<string, unknown> | null)?.images as Record<string, unknown> | undefined)
+                  ?.common ||
+                  (bgm as { cover?: unknown } | null)?.cover ||
+                  "",
+              ).trim() || undefined,
             title,
             originalTitle,
             isSeries,

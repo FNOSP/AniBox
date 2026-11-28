@@ -158,6 +158,18 @@ export function RatingWidget({ subjectId, date, score, scoreSource, total, rank,
     };
   }, [subjectId, autoWatching]);
 
+  useEffect(() => {
+    if (subjectId == null) return;
+    const onChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ subjectId?: number; kind?: number }>).detail;
+      if (detail?.subjectId === subjectId && typeof detail.kind === "number") {
+        setStatus(detail.kind);
+      }
+    };
+    window.addEventListener("anibox-bgm-collect-changed", onChanged);
+    return () => window.removeEventListener("anibox-bgm-collect-changed", onChanged);
+  }, [subjectId]);
+
   // [lc-1651] 无 BGM 条目（按钮原本永远停在「同步状态」）→ 改读本地收藏态
   useEffect(() => {
     if (!noSync || !favGuid) return;

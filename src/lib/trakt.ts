@@ -93,6 +93,9 @@ export type TraktWatchlistItem = {
   backdropPath?: string;
   year: string;
   listedAt: string;
+  nextAirDate?: string;
+  lastAirDate?: string;
+  releaseDate?: string;
 };
 
 export type TraktWatchHistorySummary = {
@@ -181,8 +184,17 @@ export const fetchTraktCalendarWeek = (startDate: string, days = 7, force = fals
     force,
   });
 
+export type TraktToggleWatchResult = {
+  ok: boolean;
+  following: boolean;
+  traktSynced?: boolean;
+  nextAirDate?: string;
+  lastAirDate?: string;
+  releaseDate?: string;
+};
+
 export const toggleTraktWatch = (mediaType: "tv" | "movie", tmdbId: number, follow: boolean) =>
-  invoke<{ ok: boolean; following: boolean }>("trakt_toggle_watch", { mediaType, tmdbId, follow });
+  invoke<TraktToggleWatchResult>("trakt_toggle_watch", { mediaType, tmdbId, follow });
 
 export const dismissTraktContinue = (playbackIds: number[], showTmdbId?: number) =>
   invoke<{ ok: boolean }>("trakt_dismiss_continue", {

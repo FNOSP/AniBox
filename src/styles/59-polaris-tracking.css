@@ -7,14 +7,13 @@
    ══════════════════════════════════════════════════════════════════════════════ */
 
 .tcal-page {
-  max-width: 1180px;
   gap: var(--sp-5);
 }
 
 .tcal-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 236px;
-  gap: var(--sp-4);
+  grid-template-columns: minmax(0, 1fr) 252px;
+  gap: var(--sp-5);
   align-items: start;
 }
 
@@ -159,8 +158,8 @@
 .tcal-col {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 6px 5px 12px;
+  gap: 10px;
+  padding: 8px 6px 14px;
   border-radius: var(--r-lg);
   min-width: 0;
 }
@@ -207,7 +206,7 @@
 .tcal-col-cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
 .tcal-card-slot {
@@ -250,7 +249,7 @@
 .tcal-poster {
   position: relative;
   aspect-ratio: 2 / 3;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   overflow: hidden;
   background: var(--ph-bg);
   border: 1px solid var(--line);
@@ -258,13 +257,6 @@
   display: grid;
   place-items: center;
   transition: transform 180ms var(--pdisc-ease), border-color 180ms ease;
-}
-
-.tcal-poster .pdisc-lib-tag {
-  left: 5px;
-  top: 5px;
-  padding: 1px 6px;
-  opacity: 0.92;
 }
 
 .tcal-card:hover .tcal-poster {

@@ -64,13 +64,10 @@ const TTL_PERSONS: u64 = 7 * 24 * 3600;
 /// 时间戳；回源失败时 disk_cache 会用旧缓存兜底（stale-if-error），不再整页报错。
 /// 缓存键仍按天分桶（跨零点换键）；换键后若没有今日缓存且网络全挂，`bgm_calendar` 会
 /// 回退到最近一份可用周表，不会因为零点后第一次打开就整页失败。
-const TTL_CALENDAR: u64 = 12 * 3600;
-/// [lc-1605] 往季番表（/v0/subjects?year&month）：缓存键含 year+month（不同季各自一份）。
-/// [lc-1625] **往季基本定型**，TTL 拉长到 30 天（用户要求「拉过的都本地缓存下次直接打开」）。
-/// 但**当季**仍在放送、评分/排名天天变 —— 对当前年+当前季用短 TTL（24h），否则评分会僵一个月。
-/// 判据：请求的 (year, month) 是否等于「本机当前年 + 当前季」（季 = 1/4/7/10 月）。
+/// 每日新番表（/calendar）：本地化持久保存 **3 天**刷新一次（手动点刷新除外）。
+const TTL_CALENDAR: u64 = 3 * 24 * 3600;
 const TTL_SEASON_PAST: u64 = 30 * 24 * 3600;
-const TTL_SEASON_CURRENT: u64 = 24 * 3600;
+const TTL_SEASON_CURRENT: u64 = 3 * 24 * 3600;
 
 fn is_leap_year(y: i64) -> bool {
     (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
@@ -1246,15 +1243,19 @@ pub async fn bgm_calendar(
     let force = force == Some(true);
     let no_etag = no_etag == Some(true);
     let day = day.unwrap_or_default();
-    let key = format!("json:bgm:calendar:v2|{day}");
-    let day_check = day.clone();
+    // 固定键（不再按每天日期切桶，严格按 TTL_CALENDAR = 3 天持久保存；星期高亮由前端实时计算）
+    let key = "json:bgm:calendar:v3";
     let cached = crate::disk_cache::json_cached_conditional(
-        &key,
+        key,
         TTL_CALENDAR,
         force,
         no_etag,
-        // 跨天保险：payload 记着自己属于哪一天；对不上就当本地没有（键撞车也不会用错天的表）
-        move |v| v.get("day").and_then(|d| d.as_str()) == Some(day_check.as_str()),
+        |v| {
+            v.get("days")
+                .and_then(|d| d.as_array())
+                .map(|a| !a.is_empty())
+                .unwrap_or(false)
+        },
         |etag| async move {
             match get_json_cond("/calendar", etag.as_deref()).await? {
                 crate::tmdb::MirrorGet::NotModified => Ok(crate::disk_cache::Cond::NotModified),
@@ -1298,7 +1299,7 @@ pub async fn bgm_calendar(
             if force || no_etag {
                 return Err(e);
             }
-            match crate::disk_cache::json_get_latest("json:bgm:calendar:v2|", |v| {
+            match crate::disk_cache::json_get_latest("json:bgm:calendar:v", |v| {
                 v.get("days")
                     .and_then(|d| d.as_array())
                     .map(|a| !a.is_empty())

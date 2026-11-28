@@ -91,11 +91,10 @@ const RATING_TTL_SECS: u64 = 24 * 3600;
 ///   · 当季 12 小时 / 即将播出 24 小时 —— 这类榜单一天最多变一两次，镜像侧还有自己的边缘缓存；
 ///   · 到期也**不无脑重拉**：带 ETag 条件请求，上游 304 就只顺延时间戳（见 disk_cache::json_cached_conditional）；
 ///   · 手动刷新 force 只跳过本地 TTL 检查，条件头照带（"检测新增"才叫刷新）。
-const DISCOVER_TTL_SEASON_SECS: u64 = 12 * 3600;
-const DISCOVER_TTL_UPCOMING_SECS: u64 = 24 * 3600;
-/// [lc-1600] 游客模式「最近热门」（/3/trending 周榜）的落盘 TTL：**45 分钟**。
-/// 热门榜变化快（新剧集随时冲榜），比当季/即将短得多；与 tmdb_search 依赖的镜像边缘缓存同一量级。
-const DISCOVER_TTL_TRENDING_SECS: u64 = 45 * 60;
+/// 发现页数据本地持久化落盘 TTL：统一 **3 天**（用户要求：本地化持久保存，3 天刷新一次，手动点刷新除外）。
+const DISCOVER_TTL_SEASON_SECS: u64 = 3 * 24 * 3600;
+const DISCOVER_TTL_UPCOMING_SECS: u64 = 3 * 24 * 3600;
+const DISCOVER_TTL_TRENDING_SECS: u64 = 3 * 24 * 3600;
 
 
 /// 用户自己的 key（可选）：env FNTV_TMDB_KEY → 主仓库 fn_config/config.json 的 tmdbApiKey。
@@ -1994,10 +1993,14 @@ pub async fn tmdb_discover(arg: Value) -> Result<Value, String> {
             }
         }
     };
-    // 缓存键：**稳定量**（媒体类型 + 模式 + 季度 + 页码 + 日期窗口）——
-    // 绝不用飞牛 guid 这类"重新刮削就变"的东西（那会让缓存永远命中不了）。
+    // 缓存键：固定稳定量（不拼每日变动的 today/gte，由 disk_cache 严格按 3 天 TTL 控制刷新周期）
+    let key_window = if mode == "season" {
+        format!("{gte}|{lte}")
+    } else {
+        String::new()
+    };
     let cache_key =
-        format!("json:tmdb:discover:v1|{media_type}|{mode}|{season_key}|{page}|{gte}|{lte}");
+        format!("json:tmdb:discover:v2|{media_type}|{mode}|{season_key}|{page}|{key_window}");
     let ttl = if mode == "upcoming" {
         DISCOVER_TTL_UPCOMING_SECS
     } else if mode == "trending" {
@@ -2516,7 +2519,7 @@ pub(crate) async fn fetch_schedule_summary(media_type: &str, tmdb_id: i64) -> Op
     }
     let mt = if media_type == "movie" { "movie" } else { "tv" };
     let key = format!("json:tmdb:sched:v1:{mt}:{tmdb_id}");
-    if let Some(v) = disk_cache::json_get(&key, 3 * 3600) {
+    if let Some(v) = disk_cache::json_get(&key, 3 * 24 * 3600) {
         return Some(v);
     }
     let path = format!("/3/{mt}/{tmdb_id}?language={LANG}");
@@ -2556,7 +2559,7 @@ async fn fetch_season_air_dates(tmdb_id: i64, season: i64) -> Vec<Value> {
         return Vec::new();
     }
     let key = format!("json:tmdb:sair:v1:{tmdb_id}:{season}");
-    if let Some(v) = disk_cache::json_get(&key, 3 * 3600) {
+    if let Some(v) = disk_cache::json_get(&key, 3 * 24 * 3600) {
         return v.as_array().cloned().unwrap_or_default();
     }
     let path = format!("/3/tv/{tmdb_id}/season/{season}?language={LANG}");
@@ -2751,7 +2754,8 @@ pub async fn tmdb_polaris_shelf(arg: Value) -> Result<Value, String> {
     } else {
         DISCOVER_TTL_SEASON_SECS
     };
-    let cache_key = format!("json:tmdb:polaris:v1|{key_id}|{mt}|{kind}|{page}|{anime_filter}|{today}");
+    // 固定键（不拼 today，避免跨零点强制失效；严格交由 3 天 TTL 控制自动刷新）
+    let cache_key = format!("json:tmdb:polaris:v2|{key_id}|{mt}|{kind}|{page}|{anime_filter}");
     let (payload, changed) = disk_cache::json_cached_conditional(
         &cache_key,
         ttl,

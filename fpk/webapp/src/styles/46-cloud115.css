@@ -1,0 +1,818 @@
+/* ══════════════════════ [lc-1779/1812] 多云盘面板（美化版） ══════════════════════
+   玻璃卡 · accent 渐变 · hover 上浮 · 分类着色图标 · 扫码扫描线。
+   全部用 tokens（--accent-grad/--shadow-card/--glass…），与首页/设置同一套语言。 */
+
+.c115 {
+  /* view-pane.active(flex column) 的直接子项：自撑满 + 自滚动 */
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto; /* 整面板水平居中 */
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-6) var(--sp-7);
+  animation: c115-fade-up var(--dur-page) ease-out;
+}
+
+@keyframes c115-fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ── 工具行：用户/退出（左）+ 播放档（右） ── */
+.c115-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.c115-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+/* 标题图标渐变底座（与侧栏网盘入口同一记忆点） */
+.c115-title-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-md);
+  background: var(--accent-grad);
+  color: #fff;
+  box-shadow: 0 4px 12px rgb(var(--shadow-rgb) / 0.21);
+}
+
+.c115-user {
+  font-size: var(--fs-ctl);
+  color: var(--ink-dim, var(--ink));
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+  background: var(--glass-btn-bg, rgba(120, 120, 128, 0.12));
+  border: 1px solid var(--line);
+}
+
+.c115-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  cursor: pointer;
+  transition: border-color var(--dur-tap) ease, transform var(--dur-tap) ease, background var(--dur-tap) ease;
+}
+
+.c115-mini:hover {
+  border-color: var(--accent);
+  background: var(--glass-btn-hover, rgba(0, 0, 0, 0.08));
+  transform: translateY(-1px);
+}
+
+.c115-mini.danger:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* ── 播放档分段：玻璃轨道 + 渐变选中块 ── */
+.c115-mode {
+  display: inline-flex;
+  gap: var(--sp-0);
+  padding: var(--sp-1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  background: var(--glass);
+  margin-left: auto;
+  margin-right: 2px;
+}
+
+.c115-seg {
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 var(--sp-4);
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-cap);
+  opacity: 0.65;
+  cursor: pointer;
+  transition: opacity var(--dur-tap) ease, background var(--dur-tap) ease;
+}
+
+.c115-seg:hover {
+  opacity: 0.95;
+}
+
+.c115-seg.on {
+  background: var(--sel-bg);
+  color: var(--text-strong);
+  opacity: 1;
+  font-weight: 600;
+  box-shadow: 0 3px 10px rgb(var(--shadow-rgb) / 0.21);
+}
+
+.c115-err {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid rgba(255, 92, 92, 0.4);
+  border-radius: var(--r-md);
+  background: rgba(255, 92, 92, 0.08);
+  font-size: var(--fs-ctl);
+  color: var(--danger);
+  word-break: break-all;
+  animation: c115-fade-up var(--dur-move) ease-out;
+}
+
+.c115-dim {
+  margin: 0;
+  font-size: var(--fs-cap);
+  opacity: 0.6;
+  text-align: center;
+  max-width: 440px;
+}
+
+/* ── 扫码登录卡：顶部渐变光带 + 白底二维码卡 + 扫描线 ── */
+.c115-login {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-6) var(--sp-5) var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 14px);
+  background: var(--glass);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  animation: c115-fade-up var(--dur-page) ease-out;
+}
+
+.c115-login::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: var(--accent-grad);
+  opacity: 0.85;
+}
+
+.c115-login::after {
+  content: "";
+  position: absolute;
+  top: -70px;
+  right: -70px;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(var(--accent-rgb) / 0.18), transparent);
+  pointer-events: none;
+}
+
+.c115-qrwrap {
+  position: relative;
+  padding: var(--sp-3);
+  border-radius: var(--r-lg);
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.c115-qr {
+  display: block;
+  width: 200px;
+  height: 200px;
+  border-radius: var(--r-sm);
+  background: #fff;
+}
+
+.c115-qrwrap::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 8px;
+  height: 3px;
+  border-radius: var(--r-xs);
+  background: var(--accent-grad);
+  box-shadow: 0 0 8px rgb(var(--shadow-rgb) / 0.18);
+  animation: c115-scan 2.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes c115-scan {
+  0% { top: 8px; opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { top: calc(100% - 11px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .c115-qrwrap::after { animation: none; opacity: 0; }
+  .c115, .c115-login { animation: none; }
+}
+
+.c115-qrmsg {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+}
+
+/* 扫码失败/异常（如二维码连续过期、轮询被上游拒绝）：与普通提示区分开 */
+.c115-qrmsg.err {
+  color: var(--danger);
+}
+
+/* ── 面包屑：当前项胶囊高亮 ── */
+.c115-crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-0);
+  font-size: var(--fs-ctl);
+  padding: var(--sp-1) 0;
+}
+
+.c115-crumb button {
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  cursor: pointer;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+  transition: background var(--dur-tap) ease;
+}
+
+.c115-crumb button:hover {
+  background: var(--glass-btn-hover, rgba(0, 0, 0, 0.08));
+}
+
+.c115-crumb:last-child button {
+  background: var(--glass-btn-bg, rgba(120, 120, 128, 0.12));
+  font-weight: 650;
+  cursor: default;
+}
+
+.c115-crumb:last-child button:hover {
+  background: var(--glass-btn-bg, rgba(120, 120, 128, 0.12));
+}
+
+.c115-sep {
+  opacity: 0.35;
+  margin: 0 1px;
+}
+
+/* ── 文件行：分类着色图标 + hover 按钮浮现 ── */
+.c115-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.c115-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--glass);
+  transition: border-color var(--dur-tap) ease, background var(--dur-tap) ease, transform var(--dur-tap) ease;
+}
+
+.c115-item.dir {
+  cursor: pointer;
+}
+
+.c115-item.dir:hover {
+  border-color: var(--accent);
+  background: var(--glass-btn-hover, rgba(0, 0, 0, 0.06));
+  transform: translateY(-1px);
+}
+
+.c115-item:not(.dir):hover {
+  border-color: var(--line-strong);
+  background: var(--glass-btn-hover, rgba(120, 120, 128, 0.08));
+}
+
+.c115-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-md);
+  background: var(--glass-btn-bg, rgba(0, 0, 0, 0.06));
+  color: var(--ink);
+  flex: none;
+}
+
+.c115-ico.dir {
+  background: rgba(255, 193, 69, 0.16);
+  color: var(--gold);
+}
+
+.c115-ico.video {
+  background: var(--accent-grad);
+  color: #fff;
+  box-shadow: 0 3px 9px rgb(var(--shadow-rgb) / 0.18);
+}
+
+.c115-ico.audio {
+  background: rgb(var(--accent-rgb) / 0.16);
+  color: var(--text-2);
+}
+
+.c115-ico.sub {
+  background: rgba(94, 200, 148, 0.16);
+  color: var(--good);
+}
+
+.c115-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-ctl);
+}
+
+.c115-size {
+  flex: none;
+  font-size: var(--fs-cap);
+  opacity: 0.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* [lc-2321] 外观交给 .pl-circle.pl-xs（玻璃底 + 主色三角）。
+   原来是 29px 实心蓝圆 + 12px 描边图标填充，和海报卡的 62px 蓝盘、
+   剧集行的 24px 黑圆并存 —— 三处同一个动作三种样子。
+   这里只保留「未悬停时淡出、悬停变实」这条状态差。 */
+.c115-play {
+  flex: none;
+  opacity: 0.45;
+  transform: scale(0.92);
+}
+
+.c115-item:hover .c115-play {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.c115-play.ghost {
+  border-radius: 50%;
+  background: var(--glass-btn-bg, rgba(0, 0, 0, 0.08));
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.c115-play.ghost:hover {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.c115-more {
+  align-self: center;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 var(--sp-5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  cursor: pointer;
+  transition: border-color var(--dur-tap) ease, transform var(--dur-tap) ease;
+}
+
+.c115-more:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+/* ── 空状态 ── */
+.c115-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-7) 0 var(--sp-6);
+}
+
+.c115-empty svg {
+  opacity: 0.32;
+}
+
+.c115-empty p {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  opacity: 0.6;
+}
+
+/* ── 加载态（spinner） ── */
+.c115-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  justify-content: center;
+  padding: var(--sp-4) 0;
+  font-size: var(--fs-ctl);
+  opacity: 0.7;
+}
+
+.c115-loading::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  animation: c115-spin 0.8s linear infinite;
+}
+
+@keyframes c115-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ══════════════════════ [lc-1783] 应用内下载字幕弹窗 ══════════════════════ */
+
+.sp-modal {
+  max-width: 640px;
+}
+
+.sp-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: 8px;
+}
+
+.sp-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--glass);
+}
+
+.sp-badge {
+  flex: none;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+}
+
+.sp-xunlei {
+  background: rgba(56, 152, 255, 0.18);
+  color: var(--accent);
+}
+
+.sp-assrt {
+  background: rgba(255, 176, 66, 0.16);
+  color: var(--gold);
+}
+
+.sp-osub {
+  background: rgba(94, 200, 148, 0.16);
+  color: var(--good);
+}
+
+/* [lc-2230] 光鸭匿名字幕源（按番号匹配） */
+.sp-guangya {
+  background: rgba(178, 132, 255, 0.18);
+  color: #b284ff;
+}
+
+.sp-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-ctl);
+}
+
+.sp-hint {
+  flex: none;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-cap);
+  opacity: 0.55;
+}
+
+/* [lc-1793] 字幕源行右侧统一凭证按钮（未配置=浅字提示，已配置=强调） */
+.sub-cred-btn {
+  flex: none;
+  box-sizing: border-box;
+  height: 30px;
+  margin-left: auto;
+  padding: 0 var(--sp-4);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fs-cap);
+  opacity: 0.55;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sub-cred-btn:hover {
+  opacity: 0.85;
+}
+
+.sub-cred-btn.on {
+  border-style: solid;
+  opacity: 1;
+  font-weight: 600;
+}
+
+/* ══════════════════════ [lc-1810/1812] 多云盘厂商 tab 行（美化） ══════════════════════ */
+
+.c115-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.c115-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  box-sizing: border-box;
+  height: 33px;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  opacity: 0.62;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity var(--dur-tap) ease, transform var(--dur-tap) ease, border-color var(--dur-tap) ease, background var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+
+.c115-tab:hover {
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
+.c115-tab.on {
+  border-color: var(--line-strong);
+  background: var(--sel-bg);
+  color: var(--text-strong);
+  opacity: 1;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgb(var(--shadow-rgb) / 0.21);
+}
+
+.c115-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  opacity: 0.45;
+  flex: none;
+}
+
+.c115-dot.ok {
+  background: var(--good-bg);
+  border-color: rgb(var(--good-rgb, var(--accent-rgb)) / 0.2);
+  opacity: 1;
+  box-shadow: 0 0 6px rgba(74, 222, 128, 0.7);
+}
+
+/* ══════════════════════ [lc-1811] WebDAV 账号管理 + 行内改名 ══════════════════════ */
+
+.c115-wdlist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: min(480px, 100%);
+}
+
+.c115-wdrow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.c115-wdpick {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  box-sizing: border-box;
+  padding: var(--sp-3) var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+.c115-wdpick:hover {
+  opacity: 0.85;
+}
+
+.c115-wdname {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+}
+
+.c115-wdurl {
+  font-size: var(--fs-cap);
+  opacity: 0.55;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.c115-mini.danger {
+  color: var(--danger);
+}
+
+.c115-wdform {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: min(480px, 100%);
+}
+
+.c115-wdform input {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: var(--fs-ctl);
+  outline: none;
+}
+
+.c115-wdform input:focus {
+  border-color: var(--accent, var(--ink));
+}
+
+.c115-wdform-btns {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.c115-rename {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--accent, var(--ink));
+  border-radius: var(--r-sm);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: var(--fs-cap);
+  outline: none;
+}
+
+.c115-play.ghost {
+  color: var(--ink);
+  opacity: 0.5;
+}
+
+.c115-play.ghost:hover {
+  opacity: 1;
+}
+
+/* ══════════════════════ [lc-1812] WebDAV 表单/账号行精修 ══════════════════════ */
+
+.c115-wdpick {
+  border-radius: var(--r-md);
+  transition: border-color var(--dur-tap) ease, background var(--dur-tap) ease, transform var(--dur-tap) ease;
+}
+
+.c115-wdpick:hover {
+  border-color: var(--accent);
+  background: var(--glass-btn-hover, rgba(0, 0, 0, 0.08));
+  transform: translateY(-1px);
+  opacity: 1;
+}
+
+.c115-wdform {
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--glass);
+}
+
+.c115-wdform input {
+  border-radius: var(--r-md);
+  transition: border-color var(--dur-tap) ease, box-shadow var(--dur-tap) ease;
+}
+
+.c115-wdform input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.22);
+}
+
+.c115-wdform .c115-wdform-btns .c115-mini:first-child {
+  background: var(--accent-grad);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+
+.c115-wdform .c115-wdform-btns .c115-mini:first-child:hover {
+  box-shadow: 0 4px 14px rgb(var(--shadow-rgb) / 0.21);
+}
+
+/* [lc-1892] 媒体库视图：海报卡片 */
+.c115-libposter {
+  width: 42px;
+  height: 60px;
+  object-fit: cover;
+  border-radius: var(--r-sm);
+  flex-shrink: 0;
+  background: var(--hover);
+}
+
+/* ═══════════ [lc-1984] 云盘页动效统一（对齐 JavHub 手感） ═══════════ */
+.c115-view { animation: c115-view-in var(--dur-page) ease-out both; }
+@keyframes c115-view-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+.cloud-page .c115-grid .c115-item { animation: c115-item-in var(--dur-page) ease-out both; }
+.cloud-page .c115-grid .c115-item:nth-child(2) { animation-delay: 40ms; }
+.cloud-page .c115-grid .c115-item:nth-child(3) { animation-delay: 60ms; }
+.cloud-page .c115-grid .c115-item:nth-child(4) { animation-delay: 100ms; }
+.cloud-page .c115-grid .c115-item:nth-child(5) { animation-delay: 120ms; }
+.cloud-page .c115-grid .c115-item:nth-child(n + 6) { animation-delay: 160ms; }
+@keyframes c115-item-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+}
+
+.cloud-page .c115-login { animation: c115-view-in var(--dur-page) ease-out both; }
+
+/* 按压反馈：tab/mini 已含 transform 过渡，seg 补齐 */
+.cloud-page .c115-seg { transition: opacity var(--dur-tap) ease, background var(--dur-tap) ease, transform var(--dur-tap) ease; }
+.cloud-page .c115-tab:active,
+.cloud-page .c115-mini:active,
+.cloud-page .c115-seg:active { transform: scale(0.96); }
+.cloud-page .c115-crumb button { transition: background var(--dur-tap) ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .c115-view,
+  .cloud-page .c115-grid .c115-item,
+  .cloud-page .c115-login { animation: none; }
+  .cloud-page .c115-tab:active,
+  .cloud-page .c115-mini:active,
+  .cloud-page .c115-seg:active { transform: none; }
+}
+
+/* ═══════════ [lc-1985] 头部/导航/登录卡对齐应用标准 ═══════════ */
+/* 登录卡：去掉渐变顶条与角落光斑，回归标准卡片 */
+.cloud-page .c115-login { border: 1px solid var(--line); background: var(--glass); box-shadow: var(--shadow-card); padding-top: 28px; }
+.cloud-page .c115-login::before,
+.cloud-page .c115-login::after { display: none; }
+/* 导航胶囊已换 libf-open（应用标准），补按压反馈 */
+.cloud-page .libf-open { transition: transform var(--dur-tap) ease, background var(--dur-tap) ease, border-color var(--dur-tap) ease, color var(--dur-tap) ease; }
+.cloud-page .libf-open:active { transform: scale(0.96); }
+/* 旧 tab 样式在本页不再使用 */
+.cloud-page .c115-title-ico { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cloud-page .libf-open { transition: none; }
+  .cloud-page .libf-open:active { transform: none; }
+}
+
+/* [lc-1986] 容器换标准 .content 骨架（对齐 JavHub），废弃 .c115 自带 980 限宽+独立滚动 */
+.cloud-page .c115-login { width: 100%; max-width: 640px; margin: 0 auto; }
+
+/* [lc-1987] WebDAV 空态排版：主文案 + 短说明两行，长句不再硬换行 */
+.cloud-page .c115-login-title { margin: 0; font-size: var(--fs-body); font-weight: 600; color: var(--text-strong); }
+.cloud-page .c115-login .hint { margin: 0; }
+.cloud-page .c115-login .c115-dim { margin: 0; }

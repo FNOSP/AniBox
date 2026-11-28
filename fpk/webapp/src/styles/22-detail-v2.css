@@ -1,0 +1,1758 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [lc-1401] 详情页新版式（**用户定稿设计稿**）：
+     左列：竖版封面 + 标题信息 → 标签框（Bangumi tags）→ 简介框 → 四标签页 → 该页内容
+     右列：集数据（每集小标题 + 简介）的**整条竖向列表**
+   两栏各自独立滚动（左列内容长、右列选集也长，谁都不该把对方顶走）。
+   ⚠ 本版式是「详情页」不是播放页：用户稿里右栏是一条竖直列表、左栏是主内容 ——
+     所以两栏都允许滚，但**各自滚各自的**（右栏 sticky + 自身 max-height 溢出滚动）。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+.dv2 {
+  display: grid;
+  /* [lc-1415] 右栏上限 360→420px：封面放大到 152px 后，文字列需要更多横向空间
+     （用户反馈"右边剧集封面太小了…你看整体布局怎么调整一下"，这是三处调整之一）。 */
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); /* 左主内容 + 右选集列 */
+  gap: var(--sp-5);
+  align-items: start;
+  /* [lc-2123] 去掉 padding-bottom:40px —— lc-2119 把滚动视口下移到 .dv2-body、
+     main 设为 overflow:hidden 后，这 40px 完全落在滚动视口**外面**，纯白占高度。
+     底部气口统一由滚动内容自己给（.dv2-body / .dv2e-list 各自的 padding-bottom）。 */
+}
+.dv2-left {
+  min-width: 0; /* 关键：grid 子项默认 min-width:auto，长文本会把列撑破 */
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.dv2-right {
+  min-width: 0;
+  position: sticky; /* 右栏跟随：左列很长时选集始终在视野内 */
+  /* [fix-ep-bottom] top 必须写 0（不是 54）：sticky 偏移量是相对**滚动容器内容盒**量的，
+     而 main.detail-full 已有 padding-top:54px（悬浮标题栏 40 + 14），内容盒顶边本就在视口 y=54。
+     旧写法 top:54 把 54 又叠在 padding 之上 → 右栏实际从 y=108 起（比左列低 54px），
+     再配 max-height:100vh-70 → 右栏底边落到 100vh+38，选集最后一排被视口底边切掉（用户报障：
+     161–164 集只露一半）。改 top:0 后右栏从 y=54 起、底边 100vh-16，最后一排完整可见。 */
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  /* [lc-1419] gap 归零：头部与列表是**同一张卡片的两块**，留缝就又把它们切开了 */
+  gap: 0;
+  max-height: calc(100vh - 70px);
+}
+
+/* ── 左列：封面（含播放入口）+ 右侧信息框 ──
+   [lc-1408] 用户定稿：海报右侧那一块（原 年份/季数/集数/类型/评分/播放按钮）**内容全部不要**，
+   改放标签与简介；播放入口挪到海报上（电影没有右栏选集，不能没有播放入口）。
+   [lc-1567] 标签/简介已移入「详情」页（OverviewTab），右侧信息框只留播放提示；
+   .dv2-itags / .dv2-isum 的样式改由「详情」页复用。 */
+/* [lc-1570] align-items: stretch → flex-start：评分组件加入后信息列可能高于海报，
+   stretch 会再把海报纵向拉长变形（lc-1423 同款坑）—— 两列各自自然高度，谁高容器跟谁。 */
+.dv2-top {
+  display: flex;
+  /* [lc-1571] 海报 ↔ 评分组件的间距 16→28（用户：这一块往右移一些） */
+  gap: var(--sp-5);
+  align-items: flex-start;
+  padding: var(--sp-4);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+.dv2-poster {
+  position: relative;   /* 播放入口的定位基座 */
+  width: 132px;
+  min-width: 132px;
+  aspect-ratio: 2 / 3;  /* 竖版封面 */
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+.dv2-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* 海报上的播放入口：底角一条半透明胶囊（不挡海报主体，也不用占右侧信息框） */
+.dv2-play {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  height: 32px;
+  padding: 0 var(--sp-3);
+  border: none;
+  border-radius: var(--r-full);
+  background: rgba(10, 14, 24, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, transform var(--dur-tap) ease;
+}
+.dv2-play:hover {
+  background: rgba(10, 14, 24, 0.78);
+}
+.dv2-play:active {
+  transform: scale(0.97);
+}
+.dv2-play:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.dv2-play-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 右侧信息框：[lc-1567] 标签/简介移入「详情」页；[lc-1570] 现挂「评分组件」+ 播放提示。
+   overflow:hidden 已移除 —— 评分组件的收藏下拉要从这里伸出来（原用途是旧的固定高简介）。 */
+.dv2-topinfo {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+}
+.dv2-itags {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  align-content: flex-start;
+}
+/* [lc-1568] 简介区高度**自适应**（用户：「位置动态调整，不要留死空白」）。
+   [lc-2127] 用户再要求「简介默认完全展示，去掉收起」⇒ **取消 4 行截断**：
+   `-webkit-line-clamp` / `overflow:hidden` / `.clip` 渐隐遮罩全部移除，正文按内容自然铺开
+   （标签页内容区 .dv2-body 本身就是滚动视口，变高只是多滚一点）。
+   原固定高度 118px 是给顶部信息框防"海报被纵向拉长"的（lc-1423）—— 简介移入「详情」页后
+   该约束已不存在，固定高度只会留死空白。 */
+.dv2-isum .dfold {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  line-height: 1.8;
+  color: var(--text-2);
+  text-indent: 2em;
+}
+.dv2-topinfo .play-note {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+/* ── 左列：标签页条（**不再通栏**：它是左列里的一个块，在简介框下方） ── */
+.dv2-seg {
+  position: static;      /* 覆盖基类 sticky：新版式里它不是吸顶条，而是左列内的分段控件 */
+  margin: 0;             /* 覆盖基类 -26px 通栏负边距 */
+  justify-content: flex-start;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--sp-1);
+  gap: var(--sp-0);
+  backdrop-filter: none;
+  overflow-x: auto;      /* 四个中文标签在窄窗口下允许横滑，绝不换行挤成两排 */
+}
+.dv2-seg .dseg-btn {
+  padding: var(--sp-3) var(--sp-4) var(--sp-3);
+  font-size: var(--fs-ctl);
+  border-radius: var(--r-md);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.dv2-seg .dseg-btn.active {
+  background: var(--hover-strong);
+}
+.dv2-seg .dseg-btn::after {
+  left: 8px;
+  right: 8px;
+  height: 2px;
+}
+.dv2-body {
+  padding: 0;            /* 覆盖基类 18px 0 40px：新版式里左列用 gap 控节奏 */
+}
+.dv2-body > * {
+  animation: dPanel var(--dur-page) var(--ease) both;
+}
+
+/* ══════════════ [lc-2119] 标签页内容**自己滚**，不再整屏滚 ══════════════
+   改前：整个 `main.detail-full`（.content）是唯一滚动容器 ⇒ 在「角色」「评论」这些
+   长页里往下滚时，封面、评分、标签条会一起被卷出视口，标题条也离开视野；而右栏
+   选集列表早就是自己滚的 —— 左右两栏的滚动语义不一致，观感很怪。
+   改后：把滚动视口下移到 `.dv2-body`（标签页内容区块），上方 dv2-top / 标签条保持
+   固定，右栏仍自己滚。两栏真正「各自滚各自的」，与文件头的版式声明一致。
+
+   高度链（必须一环比一环成立，否则内容会把容器撑高、滚不动）：
+     .content(detail-full)  height:100% + min-height:0
+       → .dv2              flex:1 + min-height:0（grid 行内可收缩）
+         → .dv2-left       min-height:0
+           → .dv2-body     flex:1 + min-height:0 + overflow-y:auto  ← 滚动视口
+
+   ⚠ 电影模式（.dv2-movie）不适用：它上方的头图是满幅首屏，整页滚动才是对的。
+   ⚠ 窄窗（≤900px）不适用：右栏已变成静态堆叠（.dv2-right position:static），
+     此时整页滚动是唯一合理的形态。 */
+.dv2:not(.dv2-movie) {
+  /* grid 行内让左列能收缩到容器高度以内 */
+  min-height: 0;
+}
+@media (min-width: 901px) {
+  .detail-full:not(.mv-detail) {
+    overflow: hidden;   /* 交给 .dv2-body 滚 */
+  }
+  .detail-full:not(.mv-detail) .dv2 {
+    flex: 1 1 auto;
+    min-height: 0;
+    /* 单行轨道取「可用高度」：默认行高按内容计算，左列会被内容撑高、高度链断掉。
+       ⚠ .dv2 有 align-items:start，grid 项不会自动拉伸 ⇒ 左列还必须 align-self:stretch。 */
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .detail-full:not(.mv-detail) .dv2-left {
+    min-height: 0;
+    align-self: stretch;   /* 抵消 .dv2 的 align-items:start */
+    height: 100%;
+    overflow: hidden;      /* 滚动权交给 .dv2-body */
+  }
+  /* 左列里除 .dv2-body 以外的块（封面信息卡、标签条）都是**固定高度**：
+     默认 flex-shrink:1 会在内容多时把它们压扁（标签条被压成一条缝是典型症状）。 */
+  .detail-full:not(.mv-detail) .dv2-left > *:not(.dv2-body) {
+    flex: 0 0 auto;
+  }
+  /* [lc-2122] 右栏对齐左列的高度链：lc-2119 把滚动视口从 main 下移到 .dv2-body、
+     并把 main 设为 overflow:hidden，右栏却仍是 `position:sticky + max-height:calc(100vh-70px)`。
+     两个后果：
+       ① main 已是 overflow:hidden，sticky 的最近滚动祖先变成 .dv2-body（右栏不是它的后代）
+          ⇒ sticky 失去意义，右栏被拉伸到 grid 行高（= 容器高）却仍按 100vh-70px 取 max-height，
+          与左列可视高度不一致 → 底部那排选集被视口/容器切掉（用户截图第 6 集只露一半）；
+       ② 100vh-70px 是「假设顶部 chrome 70px」的魔数，而现在的滚动语义已经不再依赖视口。
+     改为与左列完全对称：右栏撑满 grid 行高、由内部 .dv2e-list 自己滚。 */
+  .detail-full:not(.mv-detail) .dv2-right {
+    position: static;      /* 不再需要 sticky：两栏现在同高，各自内部滚 */
+    align-self: stretch;
+    height: 100%;
+    min-height: 0;
+    max-height: none;      /* 撤掉 100vh-70px 魔数 */
+    overflow: hidden;      /* 滚动权交给 .dv2e-list */
+  }
+  /* 头部（.dv2e-hd）固定不收缩，列表吃满剩余高度并自己滚 */
+  .detail-full:not(.mv-detail) .dv2-right > .dv2e-hd {
+    flex: 0 0 auto;
+  }
+  .detail-full:not(.mv-detail) .dv2-right > .dv2e-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .detail-full:not(.mv-detail) .dv2-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    /* 滚动条不压内容；负 margin 抵消内边距，视觉上仍与上方标签条左右对齐 */
+    padding-right: var(--sp-2);
+    margin-right: calc(-1 * var(--sp-2));
+    scrollbar-gutter: stable;
+    /* [lc-2119] 底部气口必须写在这里（滚动内容的内部），不能靠 .dv2 的 padding-bottom。
+       [lc-2123] 32→16：连同 .detail-full 自身的 16px 底边距，滚到底共 32px，
+       原来 48px 是"明明还能再看到内容"的一截空白（用户反馈）。 */
+    padding-bottom: var(--sp-4);
+  }
+  /* 滚动条做细，与右栏选集列表同一套观感 */
+  .detail-full:not(.mv-detail) .dv2-body::-webkit-scrollbar {
+    width: 8px;
+  }
+  .detail-full:not(.mv-detail) .dv2-body::-webkit-scrollbar-thumb {
+    background: var(--hover-strong);
+    border-radius: var(--r-full);
+  }
+  .detail-full:not(.mv-detail) .dv2-body::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* ── 关联条目：**横向分栏**（用户定稿版式）────────────────────────────────
+   一列 = 一个 relation（续集 / 书籍 / 游戏 / 原声集 / 片头曲 / 片尾曲 / 衍生 …），
+   列内竖向排卡片（封面 + 标题），列间一条竖分隔线；整条横向可翻页（复用 ScrollRow 箭头）。
+   数值来源：用户设计稿 —— 封面与列宽对齐（列宽 108px 级）、标题小字多行、列头在上、竖线在列间。 */
+/* ⚠ .dpanel 是 column flex 容器：直接子项默认 flex-shrink:1，会被压扁到内容之外。
+   分栏行必须是自然高度（列高由内容决定），所以这条要显式挡住收缩。 */
+.dpanel > .srow {
+  flex: 0 0 auto;
+}
+.drel-cols {
+  /* 覆盖 .hscroll 的通用规则：列间用 0 间距（分隔线自己就是间隔），
+     左右 padding 由 .hscroll 基类提供（26px），这里不再加。 */
+  gap: 0;
+  padding-bottom: 6px;
+}
+.drel-col {
+  flex: 0 0 auto;
+  width: 132px;                 /* 列宽固定：分栏要整齐，不能按内容宽度抖动 */
+  padding: 0 var(--sp-4);
+  border-right: 1px solid var(--line);   /* 列间竖分隔线 */
+  min-width: 0;
+}
+.drel-col:last-child {
+  border-right: none;           /* 末列不画线（右边没有下一列了） */
+}
+.drel-col-h {
+  margin: 0 0 10px;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drel-col-n {
+  margin-left: 6px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--muted);
+}
+/* 列内卡片：**竖向堆叠**（不是网格）—— 与设计稿一致，一列里能连排多张 */
+.drel-card {
+  min-width: 0;
+  margin-bottom: 14px;
+  cursor: default;
+}
+.drel-card:last-child {
+  margin-bottom: 4px;
+}
+.drel-cv {
+  aspect-ratio: 2 / 3;          /* 竖版封面 */
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--ph-bg);
+  border: 1px solid var(--line);
+  transition: border-color var(--dur-tap) ease;
+}
+.drel-card:hover .drel-cv {
+  border-color: rgb(var(--accent-rgb) / 0.45);
+}
+.drel-cv img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.drel-nm {
+  margin-top: 6px;
+  font-size: var(--fs-cap);
+  line-height: 1.45;
+  color: var(--text-2);
+  /* 设计稿里长标题是多行展示（不截断成一行），这里给到 4 行 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+/* ── 右列：集数据（竖向列表） ── */
+/* [lc-1419] 头部重排（用户："这个和下面容器有割裂，优化一下"）：
+   割裂的成因是**头部与列表各自带边框** —— 交界处压出两层线，看着像两个容器。
+   现在按"一个卡片两块区域"处理：外框由头部画（左右上三边），列表只画左右下三边，
+   两块背景同为 --bg-2 → 接缝消失。头部同时重排为：左侧标题+元信息+季切换，右侧播放入口。 */
+/* [选季/更新时间重做] 头部改为**两层**，彻底去掉旧的 nowrap + overflow-x：
+   旧版把「更新至」和后面的季胶囊排在同一行，宽度不够时直接裁到右边界外，
+   头部里的横向滚动条又几乎不可见 → 用户表现为"更新至被遮挡、后面几季点不了"。
+   第一层（.dv2e-hd-top）内部再分两行：上行 .dv2e-hd-pills 只放胶囊/按钮
+   （播放 / 状态 / 集数样式 / 视图切换），下行 .dv2e-hd-meta 只放纯文本
+   （已入库集数 / 更新至日期）；两行各自 flex-wrap。
+   第二层（.dv2e-seasons）是独立的选季轨道：横向滚动 + 两端箭头，窄窗换下拉。 */
+.dv2e-hd {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-bottom: none;
+}
+.dv2e-hd-top {
+  --dv2e-ctl-h: 30px;   /* 控件行所有控件共用高度：播放胶囊 / 状态胶囊 / 集数样式 / 视图切换 */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);             /* 控件行 ↔ 文本行 */
+  min-width: 0;
+}
+/* 上面一行：只放胶囊 / 按钮类控件。
+   [lc-2128] 原来 `flex-wrap: nowrap` + `space-between`，右栏可用宽度只有 300-420px，
+   放不下时会把溢出量全挤到右侧 ⇒ 末个控件被推出容器边界（「右边直接贴边/被裁」）。
+   [lc-2129] 用户要求**一行放得下**：把这一行的控件横向收紧（见下面 --dvr-* 变量）。
+   [lc-2130] 用户要求「每个控件之间距离相等，中间别留大空」⇒ 去掉所有子项上的 auto margin。
+   [lc-2131] 用户进一步明确：**「每个控件之间的距离都平均分配，距离外边框的距离也是」**
+   ⇒ 用 `justify-content: space-evenly`：把剩余空间**等分进 N+1 个间隙**
+   （首控件到左边、控件两两之间、末控件到右边全部相等）。这必须与 `gap` 二选一 ——
+   `gap` 是固定值，space-evenly 是按剩余空间算的动态值，两者同时存在会破坏等距。
+   所以本行 `gap: 0`，间距完全由 space-evenly 决定。
+   ⚠ 换行时（右栏 < 390px 的极窄兜底）space-evenly 会把每行也等分，行为仍合理。 */
+.dv2e-hd-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  /* 剩余空间等分到「首前后 / 各控件之间 / 末后」全部间隙 —— 用户要的「平均分配」 */
+  justify-content: space-evenly;
+  min-width: 0;
+  /* [lc-2132] **负边距吃掉头部的左右内边距**：space-evenly 只在内容盒内分配，
+     而 .dv2e-hd 还有左右各 --sp-4(16px) 的 padding —— 从卡片边框算起，边缘间隙是
+     16+9=25px，中间才 9px，正是用户看到的「左右两边太宽」。
+     抵消后分布跨过那层内边距（首/末控件可贴近卡片边框），从边框起算的
+     四段间隙全部相等。 */
+  margin-left: calc(-1 * var(--sp-4));
+  margin-right: calc(-1 * var(--sp-4));
+  /* [lc-2129] 控件行内部的横向尺寸变量（只作用于本行，不动全局按钮 token） */
+  --dvr-gap: 0px;         /* [lc-2131] 间距交给 space-evenly，不用固定 gap */
+  --dvr-play-pad: 9px;    /* 播放胶囊左右内边距（原 --btn-px-md=12） */
+  --dvr-state-pad: 7px;   /* 状态胶囊左右内边距（原 --sp-3=12） */
+  --dvr-seg-pad-x: 5px;   /* 分段按钮左右内边距（原 --btn-px-sm=8） */
+  --dvr-view-btn-w: 26px; /* 视图按钮宽度（原 28） */
+  --dvr-pill-gap: 5px;    /* 播放胶囊内：图标 ↔ 文字 ↔ 进度 */
+  --dvr-tools-gap: 4px;   /* 两个分段控件之间 */
+  gap: var(--dvr-gap);
+}
+/* 头部里的「已入库」标签：不参与收缩、不换行，字号/字重与右侧元信息同档 */
+.dv2e-hd-h {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+/* 下面一行：「已入库 + 集数 + 更新至」纯文本信息簇（基线对齐）；
+   放不下时簇内整项换行，「更新至 YYYY-MM-DD」自身不拆开。 */
+.dv2e-hd-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: var(--fs-ctl);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.dv2e-meta-n {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.dv2e-meta-d {
+  flex: 0 0 auto;
+  max-width: 100%;
+  white-space: nowrap;
+  font-size: var(--fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+/* 季/集与缺集信息：与「更新至」同档的纯文本，不抢控件行重量；
+   窄窗允许换行（集号列表可能较长），不撑破右栏。 */
+.dv2e-meta-season {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+/* 状态胶囊：与播放按钮/分段控件同高（--dv2e-ctl-h = 30px），inline-flex 居中 */
+.dv2e-state {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  /* [lc-2130] **不加 auto margin**：上一版挂 margin-right:auto 做右靠，结果剩余空间全被
+     吃在「连载中 ↔ 集数控件」之间，中间出现一个大空档（用户截图）。
+     现在四个控件一律由父级 gap 等距排列，行尾余量自然留在最右（右靠交给
+     .dv2e-hd-pills 的 justify-content，见下）。 */
+  height: var(--dv2e-ctl-h, 30px);
+  /* [lc-2129] 左右 12→9px（本行内收身） */
+  padding: 0 var(--dvr-state-pad, var(--sp-3));
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  border-radius: var(--r-full);
+  border: 1px solid;
+}
+/* 连载中 = 蓝色系（在动）；已完结 = 中性灰（静止）—— 颜色即语义 */
+.dv2e-state.airing {
+  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.45);
+  background: rgb(var(--accent-rgb) / 0.1);
+}
+.dv2e-state.done {
+  color: var(--muted);
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+/* 顶部播放入口：主色胶囊，带进度小字（有记录时） */
+/* [lc-1422] 播放入口改为**与主题一致的安静样式**（用户反馈蓝色渐变"太突兀"）。
+   原来用 --accent-grad 主色渐变 + 悬停阴影 —— 在一屏都是中性色的右栏里，它跳得太显眼。
+   现在对齐项目里既有的"安静胶囊"语言（.season-tab / .dmore-btn / .dtag 同一套）：
+     · 底 = var(--hover)（与卡片同色系，只在同色里加深一档）
+     · 描边 = var(--line-strong)
+     · 字色 = var(--text)（正常文字色，不是反白）
+     · 悬停只**微调底色与描边**（不再位移/投影）—— 深浅主题下都自然。
+   播放图标用 --accent 着色，作为唯一的"可点"暗示，不抢眼但认得出来。 */
+.dv2e-play-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dvr-pill-gap, var(--sp-2));
+  height: var(--dv2e-ctl-h);
+  /* [lc-2129] 左右 12→10px：为「整行一行放得下」收身 */
+  padding: 0 var(--dvr-play-pad, var(--btn-px-md));
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  background: var(--hover);
+  color: var(--text);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  line-height: 1;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, border-color var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+.dv2e-play-btn svg {
+  color: var(--accent);
+}
+.dv2e-play-btn:hover {
+  background: var(--hover-strong);
+  border-color: rgb(var(--accent-rgb) / 0.45);
+  color: var(--text-strong);
+}
+.dv2e-play-btn:active {
+  background: var(--hover-strong);
+}
+.dv2e-play-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dv2e-play-pct {
+  font-style: normal;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--muted);
+}
+/* ── 集数显示样式 + 视图切换（网格 / 列表） ──
+   属于控件行，靠 margin-left:auto 靠右；窄到放不下时由 .dv2e-hd-pills 换行（lc-2128）。
+   [lc-2122] 分段控件内边距四向对称：容器 30px 高 − 上下各 3px − 边框 2px = 22px 按钮高。 */
+.dv2e-tools {
+  /* [lc-2133] `display: contents` —— **拆掉这层包装盒**：原来 inline-flex + 内部 4px gap
+     让「集数样式」和「视图切换」被父级 space-evenly 当成**一个整体**参与分配，
+     于是它们之间只有 4px，而其它间隙是 ~16px（用户：「后面两个按钮之间的间距不对」）。
+     改为 contents 后两个子控件各自成为 .dv2e-hd-pills 的直接 flex 项，
+     与其余控件一起被 space-evenly 平均分配；
+     ⚠ 副作用：本元素不再生成盒子，原在这里的 gap / margin 全部失效（本就该失效）。 */
+  display: contents;
+}
+/* 分段控件内高变量：容器高 - 上下内边距(3px×2) - 上下边框(1px×2) = 22px。
+   [lc-2126] 内边距**四个方向统一 3px**：原来左右是 var(--sp-0)=2px、上下因按钮居中
+   额外多出 1px 剩余空间（实测 2px vs 3px），选中态底色左右贴边、上下有空气，
+   用户看起来就是「左边留空、右边贴边」（尤其分段控件首/末按钮的选中胶囊）。
+   统一 3px 后四个方向到边框都是 4px（含 1px 边框），光学对称。 */
+.dv2e-tools,
+.dv2e-hd-pills {
+  --dv2e-seg-inner-h: calc(var(--dv2e-ctl-h) - 3px * 2 - 2px);
+  --dv2e-seg-pad: 3px;
+}
+.ep-mode {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: var(--dv2e-ctl-h);
+  padding: var(--dv2e-seg-pad, 3px);
+  /* [lc-2126] 段间距与内边距取同值（原来 var(--sp-0)=2px，比内边距还小，
+     选中胶囊之间的缝隙比到边框的距离更窄，看着不匀） */
+  gap: var(--dv2e-seg-pad, 3px);
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--hover);
+  box-sizing: border-box;
+}
+.ep-mode-btn {
+  height: var(--dv2e-seg-inner-h, 24px);
+  /* [lc-2129] 左右 8→6px（本行内收身） */
+  padding: 0 var(--dvr-seg-pad-x, var(--btn-px-sm));
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  /* [lc-2129] 中文/数字混排收紧字距，为一行放得下省宽 */
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, color var(--dur-tap) ease, box-shadow var(--dur-tap) ease;
+}
+.ep-mode-btn:hover {
+  color: var(--text-strong);
+  background: var(--hover-strong);
+}
+/* 选中态：accent 淡底 + 内描边，深浅主题下都清晰（不依赖面板底色） */
+.ep-mode-btn.active {
+  color: var(--text-strong);
+  background: rgb(var(--accent-rgb) / 0.16);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.5);
+}
+/* 网格 / 列表视图切换：与集数样式同一套「安静胶囊」语言，图标按钮
+   （[lc-2126] 内边距与 .ep-mode 同源，四向 3px 对称） */
+.dv2e-view {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--dv2e-seg-pad, 3px);
+  height: var(--dv2e-ctl-h);
+  padding: var(--dv2e-seg-pad, 3px);
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--hover);
+  box-sizing: border-box;
+}
+.dv2e-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* [lc-2129] 28→26px（本行内收身） */
+  width: var(--dvr-view-btn-w, 28px);
+  /* [lc-2122] 同 .ep-mode-btn：不写死 24px，按容器内高自适应，选中底色不再被裁 */
+  height: var(--dv2e-seg-inner-h, 24px);
+  padding: 0;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, color var(--dur-tap) ease, box-shadow var(--dur-tap) ease;
+}
+.dv2e-view-btn:hover {
+  color: var(--text-strong);
+  background: var(--hover-strong);
+}
+.dv2e-view-btn.active {
+  color: var(--text-strong);
+  background: rgb(var(--accent-rgb) / 0.16);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.5);
+}
+/* 键盘焦点：与 hover 区分开，避免只在深色下靠颜色变化 */
+.ep-mode-btn:focus-visible,
+.dv2e-view-btn:focus-visible,
+.dv2e-play-btn:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: 1px;
+}
+
+/* ── 选季轨道：横向滚动 + 两端箭头；所有季都能滚到并点击 ──
+   [重做原因] 旧版季胶囊直接塞在 nowrap 的头部里，第 3 季以后被裁到容器外，
+   头部横向滚动条几乎不可见 → 用户"后面几季点不了"。 */
+.dv2e-seasons {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.dv2e-seasons .season-tabs {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--sp-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--sp-0) var(--sp-0) var(--sp-1);
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hover-strong) transparent;
+}
+.dv2e-seasons .season-tabs::-webkit-scrollbar {
+  height: 5px;
+}
+.dv2e-seasons .season-tabs::-webkit-scrollbar-track {
+  background: transparent;
+}
+.dv2e-seasons .season-tabs::-webkit-scrollbar-thumb {
+  background: var(--hover-strong);
+  border-radius: var(--r-full);
+}
+.dv2e-seasons .season-tab {
+  flex: 0 0 auto;
+  max-width: 210px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.season-tab .season-no {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.season-tab .season-name {
+  color: var(--muted);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.season-tab.active .season-name {
+  color: var(--text-2);
+}
+/* 窄窗下拉：默认隐藏，≤720px 时替代轨道（季再多也能完整选择）。 */
+.season-select {
+  display: none;
+}
+/* [lc-1421] 头部标题的类名从 `h3` 元素选择器改为 `.dv2e-hd-h` 显式类
+   （一排布局下它需要 flex:0 0 auto / nowrap，元素选择器不好写这些）。
+   这条保留作为兼容兜底。 */
+.dv2e-hd h3 {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.dv2e-hd .muted {
+  margin-left: auto;
+  font-size: var(--fs-cap);
+}
+.dv2e-list {
+  min-height: 0;         /* 关键：让它能在右栏 max-height 内滚动，而不是把右栏撑高 */
+  /* [fix-ep-bottom] 去掉脆弱的 max-height:calc(100vh-160px) 魔数（它假设头部高 90px，
+     头部一变高——版本行/多季轨道/meta 换行——列表底边就会溢出视口把最后一排切掉）。
+     改为让列表填充右栏（.dv2-right 已被 max-height:calc(100vh-70px) 封顶）：
+     flex:0 1 auto = 内容高则收缩、内容短则不拉伸；配合 min-height:0 即可精确贴合可用高度。 */
+  flex: 0 1 auto;
+  max-height: none;
+  overflow-y: auto;
+  /* [lc-2123] 列表视图也要底部气口（原来只有网格视图有）：滚到底最后一集不贴死容器底边框。
+     与网格视图同一档 16px（原网格 max(24px, safe-area) 偏大，用户反馈底部留白过多）。 */
+  padding-bottom: var(--sp-4);
+  /* [lc-1419] 只画左右下三边（上边由头部承担）—— 两块拼成一张卡片，交界处不再有双线 */
+  border: 1px solid var(--line);
+  border-top: none;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--bg-2);
+  box-sizing: border-box;
+}
+/* [lc-2150] 切在线源时头部（.dv2e-hd）整块不渲染，本块变成右栏最上方元素 ——
+   把此前由头部承担的顶边与上圆角补回来，否则卡片顶部是"敞口"的，
+   与下方选区卡片对不齐。同时清掉 .webrs 为"贴着头部"写的分隔线/上边距。 */
+.dv2e-list.dv2e-list-solo {
+  border-top: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.dv2e-list.dv2e-list-solo .webrs {
+  margin-top: 0;
+  border-top: none;
+}
+.dv2e-list::-webkit-scrollbar {
+  width: 8px;
+}
+.dv2e-list::-webkit-scrollbar-thumb {
+  background: var(--hover-strong);
+  border-radius: var(--r-full);
+}
+/* ── 网格视图（用户截图样式）──
+   每行按可用宽度自适应列数（右栏窄时 4-5 列，窗口拉宽自动变多）；
+   方块 1:1、集号居中；当前集 accent 渐变反白；已看弱化 + 左上勾标；
+   有进度时底部 3px 细条。 */
+.dv2e-list-grid {
+  /* [fix-ep-bottom] 底部留出安全内边距：滚到底时最后一排不再贴着滚动容器的下边框/视口底边。
+     [lc-2123] 24→16px 与列表视图统一，底部留白不再偏大（用户反馈）。 */
+  padding: 12px 12px max(var(--sp-4), env(safe-area-inset-bottom, 0px));
+}
+.dv2e-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: var(--sp-2);
+}
+.dv2e-cell {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  color: var(--text-strong);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  overflow: hidden;
+  transition: background var(--dur-tap) ease, border-color var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+.dv2e-cell:hover {
+  background: var(--hover-strong);
+  border-color: var(--line-strong);
+}
+.dv2e-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dv2e-cell.playing {
+  background: var(--sel-bg);
+  border-color: var(--line-strong);
+  color: var(--text-strong);
+  box-shadow: 0 4px 14px rgb(var(--shadow-rgb) / 0.21);
+}
+.dv2e-cell.seen:not(.playing) {
+  background: var(--hover);
+  color: var(--muted);
+}
+.dv2e-cell-no {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.15;
+  text-align: center;
+}
+/* 长标签（第N集 / S01E02）缩小字号：64px 方块里也不溢出 */
+.dv2e-grid[data-label="ep"] .dv2e-cell-no,
+.dv2e-grid[data-label="sxe"] .dv2e-cell-no {
+  font-size: var(--fs-cap);
+  letter-spacing: -0.2px;
+}
+/* [lc-1832] 左上角勾标从纯展示改成「已看」开关按钮：已看(.on)常显（点击取消），
+   未看时隐身、方块悬停/键盘聚焦才浮现半透明勾（与右上 ⋯ 同一交互语言）。 */
+.dv2e-cell-mark {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity var(--dur-tap) ease, background var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+.dv2e-cell-mark:not(.on) {
+  opacity: 0;
+}
+.dv2e-cell:hover .dv2e-cell-mark:not(.on),
+.dv2e-cell:focus-within .dv2e-cell-mark:not(.on) {
+  opacity: 0.7;
+}
+.dv2e-cell-mark:hover {
+  background: var(--hover-strong);
+  color: var(--accent);
+  opacity: 1;
+}
+.dv2e-cell.playing .dv2e-cell-mark {
+  color: #fff;
+}
+.dv2e-cell.playing .dv2e-cell-mark:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+.dv2e-cell-prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--hover-strong);
+}
+.dv2e-cell-prog i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.dv2e-cell.playing .dv2e-cell-prog {
+  background: rgba(255, 255, 255, 0.3);
+}
+.dv2e-cell.playing .dv2e-cell-prog i {
+  background: #fff;
+}
+/* 每集元数据入口：悬停/键盘聚焦时出现（与列表行的 ⋯ 一致） */
+.dv2e-cell-meta {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-tap) ease, background var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+.dv2e-cell:hover .dv2e-cell-meta,
+.dv2e-cell:focus-within .dv2e-cell-meta {
+  opacity: 1;
+}
+.dv2e-cell-meta:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+.dv2e-cell.playing .dv2e-cell-meta {
+  color: rgba(255, 255, 255, 0.8);
+}
+.dv2e-cell.playing .dv2e-cell-meta:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+.dv2e-cell-sk {
+  background: var(--skel-base);
+  border-color: transparent;
+  cursor: default;
+}
+.dv2e-cell-sk:hover {
+  background: var(--skel-base);
+  border-color: transparent;
+}
+.dv2e-row {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  transition: background var(--dur-tap);
+}
+.dv2e-row:last-child {
+  border-bottom: none;
+}
+.dv2e-row:hover {
+  background: var(--hover);
+}
+.dv2e-row.playing {
+  background: var(--hover-strong);
+}
+.dv2e-row.playing .dv2e-no {
+  background: var(--accent-grad);
+  color: #fff;
+  border-color: transparent;
+}
+.dv2e-no {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--text-2);
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+.dv2e-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.dv2e-t {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  /* [lc-1415] nowrap：标题与「1080」徽标同一行，标题自己省略。
+     原来是 wrap，一挤就把徽标甩到第二行（用户截图里的排版乱象）。 */
+  flex-wrap: nowrap;
+}
+.dv2e-name {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+  /* [lc-1415] 单行截断（原是多行 + break-word）：多行标题会把「1080」徽标与简介
+     一起往下挤。flex/min-width 让它能在窄列里被压缩而不是撑破。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 集号样式只作用于这个独立片段，标题正文保持原样 */
+.dv2e-epno {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-xs);
+  background: var(--hover);
+  color: var(--text-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dv2e-dur {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.dv2e-seen {
+  font-size: var(--fs-cap);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-full);
+  color: var(--muted);
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+.dv2e-seen.now {
+  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.4);
+}
+.dv2e-desc {
+  margin: 5px 0 0;
+  font-size: var(--fs-cap);
+  line-height: 1.65;
+  color: var(--text-2);
+  /* [lc-1415] 简介 3 行（原 4 行）：封面放大后每行更高，3 行才能一屏看下 4-5 集 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.dv2e-prog {
+  margin-top: 7px;
+}
+
+/* ── 窄窗口：右栏掉到下方（并排会两边都挤得没法看） ── */
+@media (max-width: 900px) {
+  .dv2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dv2-right {
+    position: static;
+    top: auto;
+    max-height: none;
+  }
+  .dv2e-list {
+    max-height: 420px;
+  }
+}
+
+/* ── 更窄（≤720px）：选季轨道换成原生下拉，避免箭头+胶囊在窄条里互相挤压 ── */
+@media (max-width: 720px) {
+  .dv2e-seasons .season-tabs {
+    display: none;
+  }
+  .dv2e-seasons .season-select {
+    display: block;
+    width: 100%;
+    height: 30px;
+    padding: 0 var(--sp-3);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--bg-2);
+    color: var(--text);
+    font-family: inherit;
+    font-size: var(--fs-ctl);
+    cursor: pointer;
+  }
+  /* 窄窗：控件行内部自然换行；两行间距略收紧 */
+  .dv2e-hd-top {
+    gap: var(--sp-2);
+  }
+  .dv2e-hd-pills {
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+  }
+  .dv2e-hd-meta {
+    gap: 6px 8px;
+  }
+  .dv2e-tools {
+    margin-left: auto;
+  }
+}
+
+/* 少动效偏好：新类不引入额外动画，这里只压掉 hover 位移 */
+@media (prefers-reduced-motion: reduce) {
+  .drel-card:hover {
+    transform: none;
+  }
+}
+
+/* [lc-1401] 新版式没有通栏头图了，返回按钮单独一行（原来挂在 .dhero-top 的绝对定位里） */
+.dv2-rail {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: 4px;
+}
+
+/* [lc-1403] 返回键后面的标题（用户要求把标题挪到顶栏行；原名放括号里）。
+   注意：顶栏（.titlebar，z-index 50）是**绝对定位浮层**，详情页内容从 54px 处开始 —— 这行
+   在内容区顶部，不会被顶栏盖住；但两侧要留出窗口按钮的宽度，避免长标题压到最小化/关闭。 */
+.dv2-rail {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: 14px;
+  padding-right: 150px; /* 右侧窗口按钮区（3×46px）不落字 */
+  min-width: 0;
+}
+.dv2-rail-title {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--fs-title);
+  font-weight: 800;
+  color: var(--text-strong);
+  line-height: 1.3;
+  /* 单行省略：标题很长时不换行把版面顶下去 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dv2-rail-orig {
+  font-size: var(--fs-ctl);
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 2px;
+}
+/* [lc-1727] 多季剧集标题后的当前季标识（切季即时变化） */
+.dv2-rail-season {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--accent);
+  margin-left: 2px;
+}
+
+/* [lc-1403] 右栏选集：改回「剧照 + 第N集.标题 + 简介 + 时长」（对齐飞牛原版版式，用户截图为准）。
+   剧照 16:9（飞牛侧 poster 就是横向截图），左侧固定宽度，右侧文字可换行。 */
+.dv2e-thumb {
+  position: relative;
+  /* [lc-1415] 用户反馈"右边剧集封面太小了"→ 116px 放大到 152px。
+     右栏宽 280~360px，原尺寸下封面只占约 1/3，文字列被挤成窄条（截图中简介断得很难看）；
+     放大后封面:文字 ≈ 4:5，与飞牛原版选集的比例相当。 */
+  width: 152px;
+  min-width: 152px;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--ph-bg);
+  flex: 0 0 auto;
+}
+.dv2e-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.dv2e-thumb .poster-empty {
+  font-size: var(--fs-title);
+}
+/* 剧照左下角操作区：播放按钮 + 「已看」徽标同一行、垂直居中。
+   徽标从右上角移到这里，紧跟在播放按钮右侧（间距 8px）。 */
+.dv2e-actions {
+  position: absolute;
+  left: 7px;
+  bottom: 7px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  z-index: 1;
+}
+/* 操作区内的「已看」徽标取消右上角绝对定位，参与 flex 排布；
+   颜色/圆角/字号/内边距仍沿用 .ep-mark 原样式。 */
+.dv2e-actions .ep-mark {
+  position: static;
+  top: auto;
+  right: auto;
+}
+/* 剧照上的播放角标：[lc-2321] 外观交给 .pl-circle.pl-xs（玻璃底 + 主色三角）。
+   这里只保留「默认略淡、悬停/播放中变实」这条状态差 —— 与首页海报卡同一套语义。
+   原来是黑底圆 + 字符 ▶，播放中换成实心蓝（`--accent-grad`）；字符在不同字体下
+   角度不一，是「一行里三个播放符号长得都不太一样」的来源。 */
+/* [lc-2322] 选集角标是「压在剧照上」的圆钮，所以吃 .pl-circle 的默认无底 +
+   hover 浮底规则。它的显形由**行悬停**驱动（整行都是播放入口，鼠标进行即算
+   hover），这时圆钮的 :hover 还没触发 —— 不补这条的话会出现「行亮了但按钮
+   还是个孤零零的白三角」。用组选择器把行悬停与自身悬停合并成同一态。 */
+.dv2e-play {
+  opacity: 0.82;
+  flex: 0 0 auto;
+  transition: opacity var(--dur-tap) ease, background var(--dur-tap) ease,
+    box-shadow var(--dur-tap) ease, transform var(--dur-tap) ease;
+}
+.dv2e-row:hover .dv2e-play,
+.dv2e-row.playing .dv2e-play {
+  opacity: 1;
+}
+/* 行悬停 = 该按钮的「应显形」状态：与 .pl-circle:hover 同一套值（刻意重复，
+   因为 :hover 不能跨元素继承；两边必须一起改）。 */
+.dv2e-row:hover .dv2e-play {
+  background: rgba(255, 255, 255, 0.72);
+  color: #10141c;
+  filter: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+}
+.dv2e-row.playing .dv2e-play {
+  /* 播放中：底转实心主色。近黑三角压主色只有 2.3:1 会糊 → 该状态把三角转白
+     （白压 #0a6bd0 是 5.2:1，合格）。这是浅玻璃底唯一需要反色的状态。 */
+  background: var(--accent-solid);
+  color: #fff;
+}
+/* 选集行改为横向「图 + 文字」布局后，序号徽标不再需要 */
+.dv2e-list .dv2e-no {
+  display: none;
+}
+.dv2e-row {
+  gap: var(--sp-3);
+  align-items: flex-start;
+}
+.dv2e-dur {
+  margin-top: 5px;
+  display: block;
+}
+
+/* ══════════════════ [lc-1629] 飞牛「每集/条目自定义元数据」操作入口 + 弹层 ══════════════════
+   只加必要的小入口与弹层，**不改动**既有选集/头部版面：
+     · .dv2e-meta-btn = 每集剧照右上角的「⋯」（悬停/常显，压在海报上）
+     · .dv2-meta-btn  = 条目标题行尾的「⋯」（无飞牛条目时不渲染）
+   弹层外壳沿用详情页既有语言（.ddet-mask 同款遮罩 + --bg-3 卡片）。 */
+
+.dv2e-meta-btn {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-body);
+  line-height: 1;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  opacity: 0.8;
+  transition: opacity var(--dur-tap) ease, background var(--dur-tap) ease;
+  z-index: 2;
+}
+.dv2e-row:hover .dv2e-meta-btn {
+  opacity: 1;
+}
+.dv2e-meta-btn:hover {
+  background: rgba(0, 0, 0, 0.72);
+}
+/* [lc-1832] 列表行手动「已看」勾：⋯ 左侧的同款玻璃按钮；已看(.on)常显 accent 高亮，
+   未看时随行悬停出现（与网格方块勾标同一语义）。 */
+.dv2e-watched-btn {
+  position: absolute;
+  right: 34px;
+  top: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-tap) ease, background var(--dur-tap) ease, color var(--dur-tap) ease;
+  z-index: 2;
+}
+.dv2e-row:hover .dv2e-watched-btn,
+.dv2e-watched-btn:focus-visible {
+  opacity: 0.8;
+}
+.dv2e-watched-btn.on {
+  opacity: 0.95;
+  color: var(--accent);
+}
+.dv2e-watched-btn:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.72);
+}
+.dv2e-watched-btn.on:hover {
+  color: #fff;
+}
+
+.dv2-meta-btn {
+  flex: 0 0 auto;
+  margin-left: 4px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+.dv2-meta-btn:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+.meta-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(6, 9, 15, 0.62);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-8) var(--sp-5) var(--sp-5);
+  animation: pageIn var(--dur-move) ease;
+}
+.meta-modal {
+  position: relative;
+  width: min(560px, 94vw);
+  max-height: min(84vh, 760px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-3);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.meta-h {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+.meta-h h3 {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text-strong);
+  flex: 0 0 auto;
+}
+.meta-sub {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meta-x {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.meta-x:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+.meta-b {
+  padding: var(--sp-1) var(--sp-4) var(--sp-3);
+  overflow-y: auto;
+}
+.meta-sec {
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+.meta-sec:last-child {
+  border-bottom: none;
+}
+.meta-sec h4 {
+  margin: 0 0 8px;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-2);
+  letter-spacing: 0.4px;
+}
+.meta-f {
+  display: block;
+  margin-bottom: 8px;
+}
+.meta-f > span {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.meta-f input,
+.meta-f textarea,
+.meta-row input,
+.meta-row select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2, var(--hover));
+  color: var(--text-strong);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+}
+.meta-f textarea {
+  resize: vertical;
+  line-height: 1.6;
+}
+.meta-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.meta-row select {
+  flex: 0 0 auto;
+  width: auto;
+}
+.meta-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.meta-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  cursor: pointer;
+}
+.meta-btn:hover:not(:disabled) {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+.meta-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.meta-btn.primary {
+  margin-top: 4px;
+  background: var(--accent-grad);
+  border-color: transparent;
+  color: #fff;
+}
+.meta-btn.danger {
+  color: var(--danger);
+  border-color: rgba(229, 120, 122, 0.4);
+}
+.meta-btn.sm {
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-cap);
+}
+.meta-hits {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.meta-hits li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+}
+.meta-hits li + li {
+  margin-top: 6px;
+}
+.meta-hit-t {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.meta-hit-name {
+  display: block;
+  font-size: var(--fs-ctl);
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meta-hit-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.meta-dim {
+  margin: 8px 0 0;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.meta-err {
+  margin: 0;
+  font-size: var(--fs-cap);
+  color: var(--danger);
+}
+.meta-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  background: var(--hover);
+}
+.meta-foot.err {
+  color: var(--danger);
+}
+
+
+/* ───────────────── [lc-1720] 手动获取元数据弹窗（MetadataPickerModal） ─────────────────
+   复用 .meta-mask/.meta-modal/.meta-* 的玻璃与主题变量；这里只补结果网格与底栏。
+   所有颜色都走既有 token，自动适配暗色/亮色、85% 透明度与性能模式。 */
+.mp-modal {
+  width: min(820px, 94vw);
+}
+.mp-search {
+  margin-top: 6px;
+}
+.mp-notice {
+  color: var(--accent);
+}
+.mp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--sp-3);
+  margin-top: 8px;
+}
+.mp-card {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-2);
+  text-align: left;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--bg-2, var(--hover));
+  color: inherit;
+  cursor: pointer;
+  transition: border-color var(--dur-tap) ease, background var(--dur-tap) ease, transform var(--dur-tap) ease;
+}
+.mp-card:hover {
+  background: var(--hover-strong);
+}
+.mp-card.is-on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.mp-poster {
+  position: relative;
+  flex: 0 0 auto;
+  width: 62px;
+  height: 90px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--hover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mp-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.mp-noimg {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.mp-pick {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-grad);
+  color: #fff;
+  box-shadow: var(--shadow-card);
+}
+.mp-body {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+}
+.mp-title {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mp-orig {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.mp-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--text-2);
+}
+.mp-overview {
+  margin: 4px 0 0;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+.mp-foot-left,
+.mp-foot-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+/* ══════════ [版本] 同一剧集多版本（多文件）盒子 ══════════
+   照抄 FlyNarwhal `_MediaSourceBoxes`：仅在 video_streams.length > 1 时渲染。
+   标签 = 分辨率大写 + 色域（DolbyVision → 杜比视界）。 */
+.dv2e-versions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0 var(--sp-1);
+}
+.dv2e-versions-h {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  margin-right: 2px;
+}
+.dv2e-version {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 30px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, border-color var(--dur-tap) ease, color var(--dur-tap) ease;
+  /* [版本文案] 文件名兜底标签可能很长：限宽 + 省略号，完整名称见 title。 */
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dv2e-version:hover {
+  border-color: var(--accent);
+  color: var(--text-1);
+}
+.dv2e-version.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text-1);
+}
+.dv2e-version:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 集选择弹层里的版本盒子：纵向排列，带分辨率/位深/编码副标题。 */
+.version-picker-boxes {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+}
+.version-picker-boxes .dv2e-version {
+  height: auto;
+  min-height: 44px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--sp-0);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+}
+.dv2e-version-label {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  /* [版本文案] 长文件名标签限宽省略，完整名称见按钮 title。 */
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dv2e-version-sub {
+  font-size: var(--fs-cap);
+  font-weight: 400;
+  color: var(--muted);
+}

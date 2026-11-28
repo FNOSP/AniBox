@@ -1,0 +1,372 @@
+/* ═══════════════════ [lc-1725] 顶栏全局聚合搜索 ═══════════════════
+   信息架构对齐 FlyNarwhal：顶栏胶囊入口 + 分类 Tab + 结果下拉/覆盖层。
+   · 入口按钮在 .titlebar 内，颜色走 --tb-fg（随顶栏自适应反色），并 no-drag；
+   · 覆盖层通过 portal 挂到 body，z-index 200（高于设置面板 90 / 反馈 70 / 灯箱 80）；
+   · 面板用主题 token，浅色/深色自动适配；性能模式（html.perf）降级为实底。 */
+
+/* ── 顶栏入口 ── */
+.tb-search {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-2);
+  height: 26px;
+  padding: 0 var(--sp-3);
+  margin-right: 8px;
+  align-self: center;
+  border-radius: var(--r-full);
+  border: 1px solid color-mix(in srgb, var(--tb-fg) 20%, transparent);
+  background: color-mix(in srgb, var(--tb-fg) 6%, transparent);
+  color: var(--tb-fg);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background var(--dur-tap) ease, border-color var(--dur-tap) ease;
+}
+.tb-search:hover {
+  background: var(--tb-hover-bg);
+  border-color: color-mix(in srgb, var(--tb-fg) 32%, transparent);
+  color: var(--tb-fg);
+}
+.tb-search:active {
+  transform: none;
+}
+.tb-search-kbd {
+  font-family: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  opacity: 0.62;
+  padding: var(--sp-0) var(--sp-1);
+  border-radius: var(--r-xs);
+  border: 1px solid color-mix(in srgb, var(--tb-fg) 22%, transparent);
+}
+.tb-search-label {
+  letter-spacing: 0.02em;
+}
+
+/* ── 覆盖层 ── */
+.search-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: var(--sp-7) var(--sp-4) var(--sp-4);
+  background: rgba(6, 8, 14, 0.32);
+  animation: search-fade var(--dur-tap) ease-out;
+}
+@keyframes search-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.search-panel {
+  width: min(720px, 100%);
+  max-height: min(72vh, 640px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--bg-3) 88%, transparent);
+  box-shadow: var(--shadow-card), 0 24px 60px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(24px) saturate(1.2);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  color: var(--text);
+  animation: search-pop var(--dur-move) var(--ease);
+}
+[data-theme="dark"] .search-panel:not([data-theme="dark"] [data-theme="light"] *) {
+  background: color-mix(in srgb, var(--bg-3) 92%, transparent);
+}
+@keyframes search-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+/* 性能模式：去掉磨砂后必须实底，避免透出桌面 */
+.perf .search-panel {
+  background: var(--panel) !important;
+}
+
+/* ── 输入行 ── */
+.search-bar {
+  display: flex;
+  align-items: center;
+  flex: none; /* 固定高度行：面板高度受限时不参与收缩 */
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.search-bar-ico {
+  flex: none;
+  color: var(--muted);
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-strong);
+  font-size: var(--fs-body);
+  font-family: inherit;
+  line-height: 1.4;
+}
+.search-input::placeholder {
+  color: var(--muted);
+}
+.search-clear {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.search-clear:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.search-clear:active {
+  transform: none;
+}
+.search-esc {
+  flex: none;
+  font-family: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--muted);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line);
+}
+
+/* ── 分类 Tab ──
+   [lc-fix] 关键修复：本行是面板（flex column，max-height 受限）的 flex item。
+   旧版只写 `overflow-x:auto` 而没设 flex-shrink / 显式 min-height：
+   一旦面板高度被 max-height 压紧，`overflow-x:auto` 会把纵向自动最小尺寸算成 0，
+   于是这一行被压缩成十几像素高、文字与「全部」胶囊被上下裁切。
+   现在：flex:none + 显式 min-height + align-items:center，行高恒等于内容高度。 */
+.search-tabs {
+  display: flex;
+  align-items: center;
+  flex: none; /* 禁止在面板高度受限时被压扁 */
+  gap: var(--sp-1);
+  min-height: 42px; /* 显式下限，覆盖 overflow 导致的自动最小尺寸 0 */
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto; /* 空间不足时横向滚动，而不是压缩裁切 */
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.search-tabs::-webkit-scrollbar {
+  display: none;
+}
+.search-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px; /* 胶囊高度稳定，文字垂直居中，不被压扁 */
+  padding: var(--sp-2) var(--sp-3);
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap; /* 标签不换行 */
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+.search-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.search-tab:active {
+  transform: none;
+}
+.search-tab.on {
+  background: var(--sel-bg);
+  color: var(--text-strong);
+  }
+
+/* ── 结果区 ── */
+.search-body {
+  /* [lc-fix] flex-basis 用 auto + min-height:0：面板被 max-height 压紧时，
+     由结果区承担收缩并内部滚动，而不是把上方 Tab 行压扁。 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-2);
+}
+.search-body::-webkit-scrollbar {
+  width: 8px;
+}
+.search-body::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: var(--r-full);
+}
+
+.search-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  min-height: 160px;
+  padding: var(--sp-5) var(--sp-4);
+  color: var(--muted);
+  font-size: var(--fs-ctl);
+  text-align: center;
+}
+.search-state.err {
+  flex-direction: column;
+  color: var(--err-text);
+}
+.search-err-text {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.search-retry {
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--hover);
+  color: var(--text);
+  font-size: var(--fs-cap);
+  cursor: pointer;
+}
+.search-retry:hover {
+  background: var(--hover-strong);
+}
+
+.search-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  animation: search-spin 0.7s linear infinite;
+}
+@keyframes search-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.search-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, border-color var(--dur-tap) ease;
+}
+.search-row:hover,
+.search-row.on {
+  background: var(--hover-strong);
+  border-color: var(--line);
+}
+.search-row:active {
+  transform: none;
+}
+.search-row.disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+.search-row.disabled:hover {
+  background: var(--hover);
+  border-color: transparent;
+}
+
+.search-thumb {
+  flex: none;
+  width: 42px;
+  height: 60px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ph-bg);
+  color: var(--muted);
+}
+.search-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.search-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.search-title {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-meta {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-badge {
+  flex: none;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--muted);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--ph-bg);
+}
+
+/* 性能模式 / 减少动效：去掉入场动画（.perf * 已全局压时长，这里补系统偏好） */
+@media (prefers-reduced-motion: reduce) {
+  .search-overlay,
+  .search-panel {
+    animation: none;
+  }
+}

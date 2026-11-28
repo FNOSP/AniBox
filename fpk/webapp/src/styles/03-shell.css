@@ -1,0 +1,147 @@
+/* ─────────────── 侧栏 ─────────────── */
+
+/* 视图栈：首页常驻挂载，切页只切换 active（防图片重请求与状态丢失） */
+.view-stack {
+  position: relative; /* [lc-123-rev2] 浮层胶囊（.navbar，absolute）的定位上下文 = 内容区 */
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.view-pane {
+  display: none; /* 非 active pane 隐藏（display:flex 只在 .active 上出现，无需 important） */
+  visibility: hidden;
+  pointer-events: none;
+  flex: 1;
+  min-height: 0;
+}
+.view-pane.active {
+  display: flex;
+  flex-direction: column;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* [lc-123-rev6] 首页 ↔ 发现 的页面切换动画：进入/离开**各一套**（去发现往左、回首页往右）。
+   动画类只在切换那一小段里由 JS 挂上（animationend 或兜底定时器摘掉），不长期挂 transition。
+   退场侧 .leaving：position:absolute 叠在进入侧之上 —— 不改列布局、**不加 overflow 裁剪**
+   （hero 满幅照旧），且 pointer-events:none：动画期间照样能点，不锁交互。
+
+   [lc-2145] 修「切换有延迟」。真正的原因不是时长，而是**渐显太慢**：
+   实测（tests/analyze_page_switch_latency_2145.cjs）进入侧 opacity 用 ease-out 跑满
+   285ms —— 到 50% 要 98ms、到 80% 要 177ms。点击后前 0.1 秒新页几乎看不清，
+   旧页又在同时淡出，观感就是"点了没反应"。onNav 本身纯同步（无 await/invoke/循环），
+   所以延迟全部来自这段渐显，与渲染阻塞无关。
+
+   修法沿用轮播文案那套「先显形、再落位」：opacity 在 25% 处就到 1（约 71ms），
+   位移继续跑完全程 285ms。内容 70ms 内完全可读，剩下 214ms 只做落位 ——
+   既消掉延迟感，也不牺牲位移的从容。
+   另补 will-change：首页有几十个 backdrop-filter 徽标（评分/集数角标/已看标记），
+   整页 opacity 变化会让它们逐帧重采样背景。给动画中的 pane 提合成层后，
+   backdrop-filter 的采样基准变成 pane 自身，不再随页面帧帧重算。 */
+.view-pane.leaving {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  visibility: visible;
+  pointer-events: none;
+}
+.view-pane.anim-to-discover,
+.view-pane.anim-to-home {
+  will-change: opacity, transform;
+}
+.view-pane.anim-to-discover {
+  animation: paneInFromRight var(--dur-page) ease-out both;
+}
+.view-pane.leaving.anim-to-discover {
+  animation: paneOutLeft var(--dur-page) ease-out both;
+}
+.view-pane.anim-to-home {
+  animation: paneInFromLeft var(--dur-page) ease-out both;
+}
+.view-pane.leaving.anim-to-home {
+  animation: paneOutRight var(--dur-page) ease-out both;
+}
+@keyframes paneOutLeft {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+}
+/* 进入：opacity 在 25% 处已到 1（内容先清晰），位移继续走完全程（落位） */
+@keyframes paneInFromRight {
+  from {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+  25% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes paneOutRight {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+}
+@keyframes paneInFromLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+  25% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* [lc-123-rev7] 深浅切换的**从按钮往外扩散**（用户两轮纠偏后的最终形态：
+   v6「实色圆吞屏」否 → v7「旧印象从全屏缩回按钮」也否（观感像倒放，用户要「从按钮处往外扩散」）。
+   最终结构：主题**立即切换**（DOM 已是新主题）→ 遮罩铺**新主题的底色**（CSS 变量按层次，
+   不放截图 —— WebView2 无页面截图通道；也不用纯 #fff/#000），clip-path: circle()
+   **从按钮处的 0 长到 150%**：圆内是新主题底色、圆外是旧界面，圆边向外推进 = 新主题从按钮荡开盖满屏。
+   --tx/--ty = 主题按钮中心（JS getBoundingClientRect 写入）；z-index 80 > 顶栏 50；
+   pointer-events:none 不挡点击；animationend 后由 JS 从 DOM 移除。 */
+.theme-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  /* 新主题底色（按真实层次）：--bg-0（app-shell 渐变起点）+ --bg-1（主表面）。
+     变量在挂载后读取 —— 此时主题已切换，读到的就是新主题的值。 */
+  background: linear-gradient(160deg, var(--bg-0), var(--bg-1) 55%);
+  clip-path: circle(0px at var(--tx) var(--ty));
+  animation: themeVeilGrow var(--dur-page) ease-in-out forwards;
+}
+@keyframes themeVeilGrow {
+  from {
+    clip-path: circle(0px at var(--tx) var(--ty));
+  }
+  to {
+    clip-path: circle(150% at var(--tx) var(--ty));
+  }
+}
+
+.main-row {
+  position: relative;   /* [lc-1427] 侧栏改成 absolute 浮层后，这里是它的定位祖先 */
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}

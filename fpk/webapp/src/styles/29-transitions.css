@@ -1,0 +1,52 @@
+/* ══════════════ [lc-1513] 页面转场动画（进入淡入右滑 / 返回淡出左滑）══════════════
+   view-pane / webrs 二级视图 / 详情页标签页共用。时长刻意短（~0.2s）——
+   转场是反馈不是表演。prefers-reduced-motion 时全关（用户系统设置）。 */
+@keyframes viewIn {
+  from { opacity: 0; transform: translateX(14px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes viewOut {
+  from { opacity: 1; transform: none; }
+  to   { opacity: 0; transform: translateX(-14px); }
+}
+.view-in {
+  animation: viewIn var(--dur-page) var(--ease-enter) both;
+}
+.view-out {
+  animation: viewOut var(--dur-move) var(--ease-exit) both;
+}
+/* [lc-1649] 退场的 view-pane 必须**脱离文档流**。
+   详情/库/记录页退场的那 ~200ms 里，目标页（home/discover）同时也已经是 .active，
+   两个 `flex: 1` 的兄弟在 .view-stack（flex-direction: column）里会被**上下对半劈开** ——
+   用户看到的就是「返回时画面裂成上下两半」。与首页↔发现的 .leaving 用同一套做法：
+   absolute 叠在进入侧之上，不改列布局。 */
+.view-pane.view-out {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  visibility: visible;
+  pointer-events: none;
+}
+/* [lc-1649] 同一个道理，但覆盖「切走的第一帧」：useDelayedUnmount 的 closing 是在 effect 里
+   才置真的，首帧退场 pane 还带着 view-in —— 仅靠 .view-out 仍会闪一帧上下劈开。
+   所以由 App 按 `view !== 本页` 直接挂 pane-exit，从切走那一刻就脱离文档流。 */
+.view-pane.pane-exit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  visibility: visible;
+  pointer-events: none;
+}
+.webrs-sub.view-in {
+  animation-duration: var(--dur-move);
+}
+@media (prefers-reduced-motion: reduce) {
+  .view-in,
+  .view-out,
+  .webrs-sub.view-in {
+    animation: none;
+  }
+}
+

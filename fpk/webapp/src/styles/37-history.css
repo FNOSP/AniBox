@@ -1,0 +1,1541 @@
+/* ═══════════════ [lc-1615] 观影记录页 ═══════════════
+   样式照抄原项目（Electron 版 watchHistory.ts 的 .wh-* 面板）：大标题+accent 方点、
+   筛选胶囊、观影活跃度统计卡（4 数字 + 左侧 accent 竖条）、GitHub 风热力图
+   （0/1/2-3/4-5/6+ 四档绿色）、「已看完 / 在观看」双栏海报墙（2:3 封面 + 底部渐隐 +
+   名称/副行 + 进度条 + 角标）、骨架屏 shimmer。
+   配色/材质全部落到本仓库 tokens（01-tokens.css，深浅主题通用）；
+   热力图绿色档位沿用原项目的 GitHub 绿（深浅各一套）。 */
+
+/* ── 页头：大标题（accent 方点）+ 计数 + 立即同步 ── */
+/* 选择器带 .page-head：压过 06-content.css 的 `.page-head h3`（(0,1,1) > 单类 (0,1,0)） */
+.page-head .hist-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--fs-page);
+}
+.page-head .hist-title::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: var(--r-xs);
+  background: var(--accent-grad);
+  flex-shrink: 0;
+}
+.hist-sync {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--hover);
+  color: var(--text-strong);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--dur-tap), border-color var(--dur-tap);
+}
+.hist-sync:hover {
+  background: var(--hover-strong);
+  border-color: rgb(var(--accent-rgb) / 0.45);
+}
+.hist-sync:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.hist-sync-spin {
+  animation: histSpin 0.9s linear infinite;
+}
+@keyframes histSpin {
+  to { transform: rotate(360deg); }
+}
+.hist-retry {
+  margin-left: 10px;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-cap);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* ── 筛选胶囊（原项目右上角「全部/电影/剧集/动漫」同款；计数随数据刷新） ── */
+.hist-pills {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+}
+.hist-pill {
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-lg);
+  border: 1px solid transparent;
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-tap), color var(--dur-tap), border-color var(--dur-tap);
+}
+/* [lc-1770] 数据源开关（在线源/个人视频）：off 态整体弱化表示"这类数据被隐藏" */
+.hist-toggle.off { opacity: .45; filter: saturate(.4); }
+.hist-pill:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+.hist-pill.active {
+  background: var(--sel-bg);
+  border-color: var(--line-strong);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+/* ── [lc-1620] 展示方式切换（照抄发现页 .dlib-switch / .dlib-vbtn：玻璃胶囊内三个圆形图标钮） ──
+   放在筛选胶囊同一行右侧（margin-left:auto 顶到行尾；窄屏随 .hist-pills 的 wrap 换行）。 */
+.hist-views {
+  margin-left: auto;
+  display: inline-flex;
+  gap: var(--sp-0);
+  padding: var(--sp-1);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.hist-vbtn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--dur-move), color var(--dur-move);
+}
+.hist-vbtn:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+.hist-vbtn.on {
+  background: var(--accent-grad);
+  color: #fff;
+  box-shadow: 0 3px 10px rgb(var(--shadow-rgb) / 0.18);
+  animation: histPop var(--dur-page) var(--ease-spring);
+}
+
+/* ── 飞牛不可用提示条 ── */
+.hist-warn {
+  margin: 0 0 14px;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  line-height: 1.6;
+}
+
+/* ── 顶部两栏：左=统计卡 / 右=热力图卡（原项目 wh-chart-split 版式，各半等高） ── */
+.hist-chart-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-4);
+  align-items: stretch;
+  margin-bottom: 8px;
+}
+@media (max-width: 980px) {
+  .hist-chart-split {
+    grid-template-columns: 1fr;
+  }
+}
+.hist-stats,
+.hist-heat {
+  min-width: 0;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--sp-5) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.hist-stats-title {
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+  color: var(--text-strong);
+  letter-spacing: 0.3px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.hist-stats-title::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.hist-stats-sub {
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  line-height: 1.7;
+  word-break: break-word;
+}
+
+/* 统计数字：4 等分，左侧 accent 竖条 + 大数字 + 单位 + 短标签（照抄原项目 .wh-stat-row） */
+.hist-stat-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px 10px;
+  margin-top: auto;
+}
+.hist-stat-row > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--sp-2);
+  position: relative;
+  padding-left: 12px;
+  min-width: 0;
+}
+.hist-stat-row > div::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 3px;
+  border-radius: var(--r-xs);
+  background: var(--accent);
+  opacity: 0.5;
+}
+.hist-stat-row .n {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-0);
+  line-height: 1;
+}
+.hist-stat-row b {
+  font-size: var(--fs-page);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3px;
+  color: var(--text-strong);
+}
+.hist-stat-row i {
+  font-size: var(--fs-cap);
+  font-style: normal;
+  font-weight: 600;
+  color: var(--muted);
+}
+.hist-stat-row span {
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* ── 热力图（GitHub 贡献图式） ──
+   [lc-2146] 保留绿色量级：热力图是**数据可视化**，档位表达"看得多/少"，
+   属于 AGENTS.md 允许保留的数据可视化色。但把原项目那套 GitHub 绿（浅色
+   #9be9a8/#40c463/#30a14e/#216e39 与深色 #0e4429/#006d32/#26a641/#39d353，
+   共 8 个孤立值）收进全站 good 色相的单色阶 —— 现在与 --good 同源，
+   深浅主题都只由透明度推档，不再另起色相。 */
+.hist-heat {
+  position: relative;
+  --hist-hm-0: rgba(120, 120, 128, 0.12);
+  --hist-hm-1: rgba(52, 199, 89, 0.24);
+  --hist-hm-2: rgba(52, 199, 89, 0.46);
+  --hist-hm-3: rgba(52, 199, 89, 0.7);
+  --hist-hm-4: rgba(36, 138, 78, 0.95);
+  --hist-hcell-border: var(--line);
+}
+[data-theme="dark"] .hist-heat:not([data-theme="dark"] [data-theme="light"] *) {
+  --hist-hm-0: rgba(255, 255, 255, 0.07);
+  --hist-hm-1: rgba(48, 209, 88, 0.26);
+  --hist-hm-2: rgba(48, 209, 88, 0.5);
+  --hist-hm-3: rgba(48, 209, 88, 0.74);
+  --hist-hm-4: rgba(48, 209, 88, 1);
+  --hist-hcell-border: var(--line);
+}
+.hist-heat-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+.hist-heat-title {
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.hist-heat-range {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.hist-heat-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  flex: none;
+  margin-top: 4px;
+}
+.hist-heat-legend .hist-hcell {
+  pointer-events: none;
+}
+.hist-heat-body {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: flex-start;
+  min-height: 132px;
+  position: relative;
+}
+.hist-heat-days {
+  display: grid;
+  grid-template-rows: repeat(7, 12px);
+  gap: var(--sp-1);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  flex: none;
+  margin-top: 22px;
+}
+.hist-heat-days span {
+  line-height: 12px;
+  height: 12px;
+  visibility: hidden;
+}
+.hist-heat-days span.show {
+  visibility: visible;
+}
+.hist-heat-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex: 1;
+  padding-bottom: 6px;
+  display: flex;
+}
+.hist-heat-inner {
+  display: flex;
+  flex-direction: column;
+  margin: 0 auto;
+  min-width: max-content;
+}
+.hist-heat-months {
+  position: relative;
+  height: 16px;
+  margin-bottom: 6px;
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.hist-heat-months span {
+  position: absolute;
+  top: 0;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  padding-right: 8px;
+}
+.hist-heat-cols {
+  display: flex;
+  gap: var(--sp-1);
+}
+.hist-heat-week {
+  display: grid;
+  grid-template-rows: repeat(7, 12px);
+  gap: var(--sp-1);
+}
+.hist-hcell {
+  width: 12px;
+  height: 12px;
+  border-radius: var(--r-xs);
+  background: var(--hist-hm-0);
+  box-shadow: inset 0 0 0 1px var(--hist-hcell-border);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform var(--dur-tap) ease, box-shadow var(--dur-tap) ease;
+}
+.hist-hcell.l1 { background: var(--hist-hm-1); }
+.hist-hcell.l2 { background: var(--hist-hm-2); }
+.hist-hcell.l3 { background: var(--hist-hm-3); }
+.hist-hcell.l4 { background: var(--hist-hm-4); }
+.hist-hcell.future {
+  opacity: 0.5;
+  cursor: default;
+}
+.hist-hcell:hover {
+  transform: scale(1.28);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+  z-index: 5;
+}
+.hist-hcell.future:hover {
+  transform: none;
+  box-shadow: inset 0 0 0 1px var(--hist-hcell-border);
+}
+.hist-heat-tip {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  background: var(--toast-bg);
+  border: 1px solid var(--line);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  font-size: var(--fs-cap);
+  color: var(--text-strong);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 20;
+  box-shadow: var(--shadow-card);
+  opacity: 0;
+  transition: opacity var(--dur-tap);
+}
+.hist-heat-tip.show {
+  opacity: 1;
+}
+
+/* ── 影视清单：[lc-1620] 三种展示方式（海报网格 / 紧凑列表 / 时间线） ──
+   （原「已看完 / 在观看」双栏大卡已移除：一屏放太少，用户要求「一横展示多几个」。） */
+.hist-section {
+  margin-top: 22px;
+}
+.hist-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.hist-section-title {
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.hist-section-hint {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+/* 视图容器：换 key 重挂载时条目依次入场，容器本身不需要样式 */
+.hist-content {
+  min-width: 0;
+}
+.hist-col-empty {
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: var(--fs-ctl);
+  text-align: center;
+  background: var(--hover);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-lg);
+}
+
+/* ① 海报网格（默认）：一屏尽量多放（minmax 取 118~132 区间下限附近，横排更多） */
+.hist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 16px 12px;
+  align-content: start;
+}
+
+/* ② 紧凑列表：一行一条（小封面 + 标题/进度 + 最近时间 + 评分），一屏能扫很多条 */
+.hist-lv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.hist-lrow {
+  position: relative;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-2);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform var(--dur-move) ease, box-shadow var(--dur-move) ease, border-color var(--dur-move) ease;
+  animation: histRowIn var(--dur-page) var(--ease) both;
+}
+/* 悬停时左侧亮起一条主色竖条（与发现页 .dlib-lrow::before 同款） */
+.hist-lrow::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--accent);
+  transform: scaleY(0);
+  transition: transform var(--dur-page) var(--ease);
+}
+.hist-lrow:hover {
+  transform: translateX(4px);
+  box-shadow: var(--shadow-card);
+  border-color: var(--line-strong);
+}
+.hist-lrow:hover::before {
+  transform: scaleY(1);
+}
+.hist-lposter {
+  position: relative;
+  width: 46px;
+  height: 69px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--ph-bg);
+  background-size: cover;
+  background-position: center;
+}
+.hist-linfo {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.hist-lhead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.hist-ltitle {
+  min-width: 0;
+  flex: 0 1 auto;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hist-lrow:hover .hist-ltitle {
+  color: var(--accent);
+}
+.hist-lbadge {
+  flex: none;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  color: var(--text-2);
+}
+/* [lc-2146] WebRS 来源徽标：原为自造蓝（#3b9bff / #7fd0ff），与 --accent 撞语义
+   又不完全一致；统一走 accent 淡底 */
+.hist-lbadge.webrs {
+  background: rgb(var(--accent-rgb) / 0.14);
+  color: var(--accent);
+}
+.hist-lsub {
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hist-lright {
+  flex-shrink: 0;
+  min-width: 66px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-1);
+}
+.hist-lright .hist-stars {
+  margin-bottom: 0;
+}
+.hist-lnone {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.hist-ltime {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ③ 时间线：按最近观看时间分组（今天/昨天/本周/更早），组内纵向列表 */
+.hist-tl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+.hist-grp {
+  display: flex;
+  flex-direction: column;
+  animation: histEnter var(--dur-page) var(--ease) both;
+}
+.hist-ghd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-bottom: 11px;
+  padding-bottom: 9px;
+  border-bottom: 1px dashed var(--line);
+}
+.hist-gpill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-full);
+  background: var(--accent-grad);
+  color: #fff;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgb(var(--shadow-rgb) / 0.15);
+}
+.hist-gpill > svg {
+  flex-shrink: 0;
+}
+.hist-gcnt {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.hist-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+/* ── [lc-1620] 入场动画（keyframes 名 hist 前缀，避免与既有动画撞名） ── */
+@keyframes histEnter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes histGridIn {
+  from { opacity: 0; transform: scale(0.92) translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes histRowIn {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes histPop {
+  0% { transform: scale(0.78); }
+  50% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+/* ── 海报卡（照抄原项目 .wh-card：2:3 + 渐隐 + 名称/副行 + 进度条 + 角标） ── */
+.hist-card {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--ph-bg);
+  border: 1px solid var(--line);
+  transition: transform var(--dur-page) var(--ease), box-shadow var(--dur-page), border-color var(--dur-page);
+  animation: histGridIn var(--dur-page) var(--ease) both;
+}
+.hist-card:hover {
+  transform: translateY(-4px);
+  border-color: rgb(var(--accent-rgb) / 0.55);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.45);
+}
+.hist-art {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+}
+.hist-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.85) 6%, rgba(0, 0, 0, 0) 50%);
+}
+.hist-meta {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+}
+.hist-name {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.25;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hist-sub {
+  font-size: var(--fs-cap);
+  color: rgba(255, 255, 255, 0.75);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hist-pbar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 4px;
+  border-radius: var(--r-xs);
+  background: rgba(255, 255, 255, 0.22);
+}
+.hist-pfill {
+  height: 100%;
+  border-radius: var(--r-xs);
+  background: var(--accent);
+}
+.hist-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+/* [lc-2146] 同上：压在海报上的 WebRS 徽标 */
+.hist-badge.webrs {
+  background: rgb(var(--accent-rgb) / 0.3);
+  border-color: rgb(var(--accent-rgb) / 0.6);
+  color: var(--accent);
+}
+
+/* ── 骨架屏（照抄原项目 .wh-skel shimmer） ── */
+.hist-skel-stats {
+  height: 148px;
+  border-radius: var(--r-lg);
+  background: var(--ph-bg);
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 20px;
+}
+.hist-skel {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--ph-bg);
+}
+.hist-skel-stats::after,
+.hist-skel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, var(--skel-shine) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: histShimmer 1.2s infinite;
+}
+@keyframes histShimmer {
+  100% { transform: translateX(100%); }
+}
+
+/* ── 空态 ── */
+.hist-empty {
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  color: var(--muted);
+  background: var(--hover);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-lg);
+  margin-top: 6px;
+}
+.hist-empty-t {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.hist-empty-s {
+  font-size: var(--fs-ctl);
+}
+
+/* ── 页面内轻提示（在线源条目点击等） ── */
+.hist-toast {
+  position: fixed;
+  bottom: 30px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  max-width: 72vw;
+  background: var(--toast-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--sp-3) var(--sp-5);
+  font-size: var(--fs-ctl);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+  animation: histToastIn var(--dur-page) ease both;
+}
+@keyframes histToastIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(12px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+/* ── 卡片星星（[lc-1616] 我的评分；照抄原项目 .wh-card .stars） ── */
+.hist-stars {
+  display: inline-flex;
+  gap: var(--sp-0);
+  margin-bottom: 5px;
+}
+.hist-stars svg {
+  width: var(--hist-star, 13px);
+  height: var(--hist-star, 13px);
+  /* [lc-2146] 原 #ffd60a，与详情页评分星的 #f0a63c / #f5c518 各写一个金；统一到 --gold */
+  fill: var(--gold);
+}
+.hist-stars svg.off {
+  fill: rgba(255, 255, 255, 0.3);
+}
+
+/* ═══════════ [lc-1616] 作品详情浮层（照抄原项目 .wh-detail：左海报 6fr / 右内容 4fr） ═══════════ */
+.hist-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: histOverlayIn var(--dur-tap) ease both;
+}
+@keyframes histOverlayIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.hist-detail {
+  width: 1000px;
+  max-width: 94vw;
+  height: 82vh;
+  max-height: 82vh;
+  display: grid;
+  grid-template-columns: 6fr 4fr;
+  overflow: hidden;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: 0 40px 100px rgba(0, 0, 0, 0.55);
+}
+@media (max-width: 760px) {
+  .hist-detail {
+    grid-template-columns: 1fr;
+    grid-template-rows: 40% 60%;
+    height: 88vh;
+  }
+}
+.hist-detail-hero {
+  position: relative;
+  overflow: hidden;
+  background: var(--ph-bg);
+}
+.hist-detail-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+}
+.hist-detail-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(16, 16, 21, 0.9) 0%, rgba(0, 0, 0, 0) 55%);
+  pointer-events: none;
+}
+[data-theme="light"] .hist-detail-scrim:not([data-theme="light"] [data-theme="dark"] *) {
+  background: transparent; /* 浅色模式去掉海报底部辉光（对齐原项目 lc-1013） */
+}
+.hist-detail-body {
+  position: relative;
+  padding: var(--sp-5) var(--sp-6);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.hist-detail-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: var(--fs-body);
+  cursor: pointer;
+  transition: background var(--dur-tap), color var(--dur-tap);
+}
+.hist-detail-close:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+.hist-detail-name {
+  font-size: var(--fs-page);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-strong);
+  padding-right: 34px;
+}
+.hist-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+}
+.hist-detail-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: 12px;
+}
+.hist-detail-chip {
+  font-size: var(--fs-cap);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-lg);
+  background: var(--hover);
+  color: var(--text-2);
+}
+
+/* 三栏评分：TMDB / Bangumi / 我的（互不覆盖） */
+.hist-ratings {
+  display: flex;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.hist-rating {
+  flex: 1 1 120px;
+  min-width: 110px;
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.hist-rating.mine {
+  border-color: rgb(var(--accent-rgb) / 0.4);
+}
+.hist-rating-label {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  letter-spacing: 0.5px;
+}
+.hist-rating-score {
+  font-size: var(--fs-page);
+  font-weight: 700;
+  line-height: 1.2;
+  /* [lc-2146] 原 #ffcc00，第三种金；统一到 --gold */
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.hist-rating-score.mine-score {
+  color: var(--accent);
+}
+.hist-rating-count {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.hist-detail-overview {
+  margin-top: 14px;
+  font-size: var(--fs-ctl);
+  line-height: 1.7;
+  color: var(--text-2);
+}
+.hist-detail-divider {
+  height: 1px;
+  background: var(--line);
+  margin: 18px 0;
+}
+.hist-detail-label {
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.hist-rate {
+  display: flex;
+  gap: var(--sp-2);
+}
+.hist-rate-star {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+}
+.hist-rate-star svg {
+  width: 32px;
+  height: 32px;
+  fill: rgba(255, 255, 255, 0.22);
+  transition: transform var(--dur-tap) ease, fill var(--dur-tap) ease;
+}
+.hist-rate-star.on svg {
+  fill: url(#hist-gold);
+}
+.hist-rate-star:hover svg {
+  transform: scale(1.16);
+}
+.hist-review {
+  width: 100%;
+  margin-top: 12px;
+  min-height: 78px;
+  resize: vertical;
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--text-strong);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+  outline: none;
+}
+.hist-review:focus {
+  border-color: var(--accent);
+}
+.hist-sync-bgm {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: 10px;
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+.hist-detail-actions {
+  display: flex;
+  gap: var(--sp-3);
+  margin-top: 14px;
+}
+.hist-btn {
+  border: none;
+  padding: var(--sp-3) var(--sp-5);
+  border-radius: var(--r-lg);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: filter var(--dur-tap), background var(--dur-tap);
+}
+.hist-btn.primary {
+  background: var(--accent);
+  color: #fff;
+}
+.hist-btn.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.hist-btn.ghost {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+.hist-btn.ghost:hover {
+  background: var(--hover-strong);
+}
+.hist-sessions {
+  display: flex;
+  flex-direction: column;
+}
+.hist-sess {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.hist-sess .pos {
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+
+/* ═══════════════ [lc-1631] 年度观影报告 ═══════════════
+   照原项目 watchReport.ts 的观感（深色遮罩 + 浅色舞台 + 渐变强调色 + 5 页翻页），
+   配色落到本仓库 tokens；结构与原项目一致：遮罩 / 舞台 / 翻页控制行 / 导出按钮。 */
+
+/* 入口按钮（页头，紧挨「立即同步」左侧） */
+.hist-report-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-left: auto;
+  margin-right: 10px;
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-full);
+  border: none;
+  background: var(--accent-grad);
+  color: #fff;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform var(--dur-tap) ease, filter var(--dur-tap) ease;
+}
+.hist-report-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+/* 「立即同步」本有 margin-left:auto，加了报告按钮后由报告按钮占位 → 同步钮靠右即可 */
+.hist-report-btn + .hist-sync {
+  margin-left: 0;
+}
+
+/* 遮罩（刻意不挂 backdrop-filter：透明窗 + 软件渲染下全屏 blur 是合成器卡死高发源） */
+.wr-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: var(--sp-4);
+  background: rgba(12, 14, 22, 0.86);
+  animation: wrFade var(--dur-move) ease;
+}
+@keyframes wrFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 舞台（浅色卡片，5 页共用一块画布） */
+.wr-stage {
+  width: min(760px, 92vw);
+  height: min(520px, 80vh);
+  border-radius: var(--r-lg);
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(165deg, rgba(251, 251, 253, 0.97), rgba(240, 240, 242, 0.99));
+  color: rgba(29, 29, 31, 0.9);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+.wr-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(60, 60, 67, 0.72);
+  font-size: var(--fs-body);
+}
+
+/* 单页容器 */
+.wr-pg {
+  position: absolute;
+  inset: 0;
+  animation: wrPageIn var(--dur-page) ease;
+}
+@keyframes wrPageIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.wr-pg-pad {
+  padding: var(--sp-7) var(--sp-7) var(--sp-6);
+}
+.wr-pg-cover {
+  background: linear-gradient(165deg, rgb(var(--accent-rgb) / 0.1), rgb(var(--accent-rgb) / 0.06));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-4);
+}
+.wr-kicker {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: var(--fs-cap);
+  font-weight: 800;
+  letter-spacing: 4px;
+  color: rgba(60, 60, 67, 0.6);
+}
+.wr-grad {
+  background: var(--accent-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.wr-h1 {
+  font-size: var(--fs-page);
+  font-weight: 900;
+  color: rgba(29, 29, 31, 0.92);
+  margin: 14px 0 6px;
+}
+.wr-sub {
+  font-size: var(--fs-cap);
+  color: rgba(60, 60, 67, 0.72);
+  margin-bottom: 8px;
+}
+.wr-accent {
+  color: var(--accent);
+}
+.wr-muted-blk {
+  color: rgba(60, 60, 67, 0.72);
+  line-height: 1.9;
+  margin-top: 10px;
+}
+
+/* 封面页 */
+.wr-cover-lead {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: rgba(60, 60, 67, 0.72);
+}
+.wr-cover-big {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.wr-num {
+  font-size: var(--fs-hero);
+  font-weight: 900;
+  background: var(--accent-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.wr-unit {
+  font-size: var(--fs-title);
+  font-weight: 800;
+  color: rgba(29, 29, 31, 0.92);
+}
+.wr-cover-row,
+.wr-sum-row {
+  display: flex;
+  gap: var(--sp-6);
+  margin-top: 6px;
+}
+.wr-cover-row > div,
+.wr-sum-row > div {
+  text-align: center;
+}
+.wr-cover-row b,
+.wr-sum-row b {
+  display: block;
+  font-size: var(--fs-page);
+  font-weight: 900;
+  color: rgba(29, 29, 31, 0.92);
+}
+.wr-sum-row b {
+  font-size: var(--fs-hero);
+}
+.wr-cover-row span,
+.wr-sum-row span {
+  font-size: var(--fs-cap);
+  color: rgba(60, 60, 67, 0.72);
+}
+.wr-sum-h {
+  font-size: var(--fs-page);
+  font-weight: 900;
+  color: rgba(29, 29, 31, 0.92);
+}
+.wr-note {
+  font-size: var(--fs-cap);
+  color: var(--accent);
+  background: rgb(var(--accent-rgb) / 0.1);
+  border: 1px solid rgb(var(--accent-rgb) / 0.28);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+  margin-top: 10px;
+  max-width: 600px;
+  line-height: 1.6;
+  text-align: center;
+}
+.wr-foot {
+  position: absolute;
+  bottom: 20px;
+  font-size: var(--fs-cap);
+  color: rgba(60, 60, 67, 0.6);
+}
+
+/* 月度条形 */
+.wr-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  height: 220px;
+  margin-top: 26px;
+}
+.wr-bcol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 1;
+}
+.wr-bpeak {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: transparent;
+}
+.wr-bpeak.on {
+  color: var(--accent);
+}
+.wr-bar {
+  width: 60%;
+  border-radius: var(--r-sm);
+  background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.55), rgb(var(--accent-rgb) / 0.25));
+  transition: height var(--dur-page) ease;
+}
+.wr-bar.hot {
+  background: var(--accent-grad);
+}
+.wr-blab {
+  font-size: var(--fs-cap);
+  color: rgba(60, 60, 67, 0.72);
+}
+
+/* 时刻分布 */
+.wr-hbars {
+  display: flex;
+  align-items: flex-end;
+  height: 140px;
+  margin-top: 18px;
+}
+.wr-hcol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 1;
+}
+.wr-hbar {
+  width: 70%;
+  border-radius: var(--r-xs) 4px 0 0;
+  background: rgb(var(--accent-rgb) / 0.35);
+  transition: height var(--dur-page) ease;
+}
+.wr-hbar.night {
+  background: var(--accent-grad);
+}
+.wr-hlab {
+  font-size: var(--fs-cap);
+  color: rgba(60, 60, 67, 0.72);
+  /* [lc-2116] 原来是固定 height:12px —— 字号统一抬到 12px 后正好等于字高，
+     会裁掉下行。改成 min-height + 行高，随字号自然撑开。 */
+  min-height: 16px;
+  line-height: 1.35;
+}
+
+/* TOP5 */
+.wr-tops {
+  margin-top: 18px;
+}
+.wr-top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 12px 0;
+}
+.wr-medal {
+  font-size: var(--fs-subtitle);
+  width: 26px;
+}
+.wr-topbody {
+  flex: 1;
+  min-width: 0;
+}
+.wr-tophead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-3);
+}
+.wr-topname {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: rgba(29, 29, 31, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wr-topmeta {
+  font-size: var(--fs-cap);
+  color: rgba(60, 60, 67, 0.72);
+  flex-shrink: 0;
+}
+.wr-topbar {
+  margin-top: 5px;
+  height: 7px;
+  border-radius: var(--r-full);
+  background: rgb(var(--accent-rgb) / 0.14);
+}
+.wr-topfill {
+  height: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent-grad);
+}
+
+/* 翻页控制行 */
+.wr-ctrl {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.wr-year {
+  margin-right: 6px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  border: none;
+  background: rgba(48, 52, 74, 0.92);
+  color: #fff;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  outline: none;
+  cursor: pointer;
+}
+.wr-year option {
+  color: rgba(29, 29, 31, 0.92);
+}
+.wr-nav {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  cursor: pointer;
+  background: rgba(48, 52, 74, 0.92);
+  color: #fff;
+  font-size: var(--fs-body);
+  font-weight: 700;
+}
+.wr-dots {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.wr-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  display: block;
+  background: rgba(255, 255, 255, 0.35);
+  transition: all var(--dur-move);
+}
+.wr-dots i.on {
+  width: 22px;
+  background: #fff;
+}
+.wr-close {
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-md);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  cursor: pointer;
+  background: rgba(48, 52, 74, 0.92);
+  color: #fff;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+}
+.wr-export {
+  margin-top: 2px;
+  padding: var(--sp-2) var(--sp-4);
+  border: none;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: #fff;
+  background: var(--accent-grad);
+}
+
+/* ── 少动效兜底（与 29-transitions.css 同口径） ── */
+@media (prefers-reduced-motion: reduce) {
+  .hist-card,
+  .hist-lrow,
+  .hist-hcell,
+  .hist-heat-tip,
+  .hist-rate-star svg {
+    transition: none;
+  }
+  .hist-card:hover,
+  .hist-lrow:hover {
+    transform: none;
+  }
+  .hist-lrow:hover::before {
+    transform: none;
+  }
+  .hist-hcell:hover {
+    transform: none;
+  }
+  .hist-card,
+  .hist-lrow,
+  .hist-grp,
+  .hist-vbtn.on,
+  .hist-sync-spin,
+  .hist-skel-stats::after,
+  .hist-skel::after,
+  .hist-toast,
+  .hist-overlay,
+  .wr-overlay,
+  .wr-pg {
+    animation: none;
+  }
+  .hist-report-btn:hover {
+    transform: none;
+  }
+  .wr-bar,
+  .wr-hbar,
+  .wr-dots i {
+    transition: none;
+  }
+}

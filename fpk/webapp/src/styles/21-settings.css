@@ -1,0 +1,1308 @@
+/* ═══════════════ [lc-128] 多地区分级/在线观看 · 剧照原图 · 设置面板 ═══════════════
+   全部沿用既有变量（--text-2/--muted/--line/--bg-2/--accent…）与既有组件族的命名，
+   不引入新配色/字体；弹层外壳复用的是 Bangumi 详情弹层那套 .ddet-mask/.ddet。 */
+
+/* ── 分级 / 在线观看：每行一个地区（地区名 + 该地区的数据） ── */
+.tmdb-regions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  flex: 1;
+}
+.tmdb-rrow {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: baseline;
+  min-width: 0;
+}
+.tmdb-rk {
+  flex: 0 0 auto;
+  min-width: 62px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.tmdb-rrow .tmdb-inline {
+  font-size: var(--fs-ctl);
+  line-height: 1.7;
+}
+.tmdb-dim {
+  color: var(--muted);
+}
+.tmdb-empty {
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+  padding: var(--sp-1) 0;
+}
+
+/* ── 剧照原图查看：点任意剧照 → original 尺寸（同一套落盘缓存） ── */
+.dvstill-row img {
+  cursor: zoom-in;
+}
+.zoom-mask {
+  z-index: 60;
+}
+.zoom-img {
+  max-width: min(1500px, 94vw);
+  max-height: 90vh;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  object-fit: contain;
+  cursor: zoom-out;
+}
+
+/* ── 段落标题右侧的来源标注（TMDB / Bangumi / 飞牛） ── */
+.dsec-t .dsec-src {
+  margin-left: 8px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.2px;
+}
+
+/* ── 设置面板（标签分类）：外壳复用 .ddet-*，内部 .set-*
+   结构：header → .set-layout（左侧标签栏 .set-tabs + 右侧内容区 .ddet-body.set-body）
+   内容区独立滚动，标签栏在窄窗由 CSS 翻成顶部横向滚动条。 */
+.set-card {
+  /* 比单栏面板宽一些：左侧标签固定列 + 内容列；仍受 94vw 约束，窄窗不溢出 */
+  width: min(780px, 94vw);
+}
+
+/* 关闭动画：遮罩淡出 + 卡片微缩下沉（与 GuestLoginPrompt 同一套 keyframes） */
+.ddet-mask.set-mask-closing {
+  animation: gstMaskOut var(--dur-tap) ease forwards;
+}
+.ddet-mask.set-mask-closing .set-card {
+  animation: gstModalOut var(--dur-tap) var(--ease-exit) forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ddet-mask.set-mask-closing,
+  .ddet-mask.set-mask-closing .set-card {
+    animation: none;
+  }
+}
+.set-layout {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+.set-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  flex: 0 0 auto;
+  width: 146px;
+  padding: var(--sp-3) var(--sp-3);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.set-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+  padding: var(--sp-2) var(--sp-3);
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-move) ease, color var(--dur-move) ease;
+}
+.set-tab:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+.set-tab.on {
+  /* [lc-2111] 苹果侧栏页签：文字用 **label 色**（不是 tint 蓝），选中感由
+     中性底 + 左缘蓝色指示条（下方 ::before）共同表达。
+     蓝字压在灰底上深色主题只有 3.46:1，达不到 AA —— 苹果同样不给页签文字染色。 */
+  color: var(--text-strong);
+  background: var(--sel-bg);
+  font-weight: 600;
+}
+.set-tab:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: 1px;
+}
+/* 选中指示条：竖向布局是左缘竖条，横向布局在 @media 里改为底边横条。
+   用 transform 缩放做过渡（不是改宽度），避免逐帧重排。 */
+.set-tab::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: var(--r-xs);
+  background: var(--accent);
+  transform: scaleY(0);
+  transform-origin: center;
+  transition: transform var(--dur-page) var(--ease-enter);
+}
+.set-tab.on::before {
+  transform: scaleY(1);
+}
+/* [lc-2218] 标签图标：静息 80% 不透明，选中与 hover 时满不透明 */
+.set-tab-ico {
+  flex-shrink: 0;
+  opacity: 0.8;
+  transition: opacity var(--dur-move) ease;
+}
+.set-tab:hover .set-tab-ico,
+.set-tab.on .set-tab-ico {
+  opacity: 1;
+}
+.set-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+}
+/* 标签页内容：切换标签时 key 变化触发重挂载 → 入场动画重播。
+   淡入 + 轻微上移 6px，时长 0.22s，与项目 .view-in 同一条缓动。 */
+.set-tabpane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  animation: setPaneIn var(--dur-move) var(--ease-enter) both;
+}
+@keyframes setPaneIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-ctl);
+}
+.set-row:last-of-type {
+  border-bottom: none;
+}
+/* [lc-2218] 分组末行不画分割线：让「分组」读起来是一块，而不是一长串平铺的条目 */
+.set-row:has(+ .set-sec) {
+  border-bottom: none;
+}
+/* [lc-2218] 标签页内的分组小标题（12px muted，靠留白与字重分层，不额外加底色） */
+.set-sec {
+  padding: var(--sp-5) 0 var(--sp-1);
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+}
+.set-sec:first-child {
+  padding-top: var(--sp-1);
+}
+.set-k {
+  /* [lc-2218] 标题提到 text-strong + 600：原来 text-2 与下方说明（muted）几乎同色，层次读不出来 */
+  color: var(--text-strong);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.set-v {
+  color: var(--text-strong);
+  font-weight: 600;
+  text-align: right;
+  word-break: break-all;
+}
+.set-select {
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  color: var(--text-strong);
+  background: var(--input-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+}
+.set-select option {
+  background: var(--option-bg);
+  color: var(--text-strong);
+}
+/* ── 自定义下拉（启动页 / 关闭按钮）────────────────────────────────────────
+   原生 <select> 在 WebView2 里由系统绘制选项面板，无法跟随深浅主题与 --accent。
+   这里改成「按钮 + 门户弹层」：按钮尺寸/圆角对齐 .set-select（6px 10px / 9px），
+   弹层 fixed 挂在 body 上（SettingsPanel.tsx 用 createPortal），因此不会被
+   .ddet-body 的 overflow-y:auto 裁切。 */
+.set-dd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 132px;
+  max-width: 190px;
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  line-height: 1.2;
+  color: var(--text-strong);
+  background: var(--input-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--dur-tap) ease, border-color var(--dur-tap) ease;
+}
+.set-dd:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--line-strong) 60%, var(--text-2));
+}
+.set-dd[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  background: var(--hover);
+}
+.set-dd:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+.set-dd:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.set-dd-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-dd-chev {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: transform var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+.set-dd:hover:not(:disabled) .set-dd-chev,
+.set-dd[aria-expanded="true"] .set-dd-chev {
+  color: var(--text-strong);
+}
+.set-dd[aria-expanded="true"] .set-dd-chev {
+  transform: rotate(180deg);
+}
+/* 弹层：position/top/left/width/max-height 由 JS 按触发器 rect 计算（含向上翻转） */
+.set-dd-pop {
+  position: fixed;
+  z-index: 120;
+  box-sizing: border-box;
+  padding: var(--sp-2);
+  border-radius: var(--r-md);
+  background: var(--option-bg);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-card);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  animation: setDdFade var(--dur-tap) ease both;
+}
+@keyframes setDdFade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.set-dd-opt {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-ctl);
+  line-height: 1.25;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+.set-dd-opt.active {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+.set-dd-opt.selected {
+  color: var(--accent);
+  font-weight: 600;
+}
+.set-dd-opt-l {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-dd-opt-check {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--accent);
+}
+.set-btn {
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  background: var(--hover);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-4);
+  cursor: pointer;
+  transition: background-color var(--dur-tap) ease, transform var(--dur-tap) ease;
+}
+.set-btn:hover:not(:disabled) {
+  background: var(--hover-strong);
+  transform: translateY(-1px);
+}
+.set-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.set-hint {
+  margin-top: 6px;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--muted);
+  word-break: break-all;
+}
+.set-attrib {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--muted);
+}
+.set-attrib a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.set-attrib a:hover {
+  text-decoration: underline;
+}
+.set-note {
+  margin-top: 10px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+}
+/* ── [lc-1437] 设置面板：开关控件 + 分组小标题 + 危险按钮 ──
+   开关是自绘的（不用原生 checkbox）：项目里所有控件都是自绘风格，
+   原生 checkbox 在深浅两套主题下外观不可控（且 Windows 上是系统蓝色方块，与主题冲突）。 */
+.set-sw {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--hover);
+  cursor: pointer;
+  padding: 0;
+  transition: background-color var(--dur-move) ease, border-color var(--dur-move) ease;
+}
+.set-sw::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-2);
+  transition: transform var(--dur-move) var(--ease-enter), background-color var(--dur-move) ease;
+}
+.set-sw.on {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.set-sw.on::after {
+  transform: translateX(18px);
+  background: var(--accent);
+}
+.set-sw:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.set-desc {
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--muted);
+  margin-top: 2px;
+}
+/* 危险动作（退出登录）：红色描边，与普通按钮区分 */
+.set-btn.danger {
+  color: var(--danger);
+  border-color: rgba(229, 72, 77, 0.45);
+}
+.set-btn.danger:hover:not(:disabled) {
+  background: rgba(229, 72, 77, 0.1);
+}
+/* 行内确认（退出登录 / 关闭询问共用）：替换该行内容，不弹二级弹窗 */
+.set-confirm {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.set-confirm-q {
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  margin-right: auto;
+}
+/* [lc-1514] 关闭询问的浮层（原生关闭按钮触发，独立于设置面板）。
+   玻璃化：遮罩半透明 + 动态模糊背后界面，弹窗本体也走半透明玻璃 + 自身
+   backdrop-filter。.perf 性能模式会全局关掉 backdrop-filter，自动降级为
+   半透明纯色，不用另写兼容。 */
+.close-ask {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 10, 16, 0.42);
+  backdrop-filter: blur(10px) saturate(1.15);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  animation: fadeIn var(--dur-tap) ease both;
+}
+.close-ask-box {
+  width: min(360px, 88vw);
+  border-radius: var(--r-lg);
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card);
+  padding: var(--sp-4) var(--sp-4) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  animation: closeAskPop var(--dur-page) var(--ease-enter) both;
+}
+@keyframes closeAskPop {
+  from { opacity: 0; transform: scale(0.94) translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+/* [lc-2217] 关闭询问浮层里的输入框（短剧 18+ 站源确认语）：显式覆盖全局 input 样式，
+   否则会被全局的 12/16 内边距撑高 */
+.close-ask-in {
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  outline: none;
+  transition: border-color var(--dur-tap), box-shadow var(--dur-tap);
+}
+.close-ask-in::placeholder {
+  color: var(--muted);
+}
+.close-ask-in:focus {
+  border-color: rgb(var(--accent-rgb) / 0.65);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.22);
+}
+
+/* 记忆选项：整行可点（label 包 input） */
+.close-ask-remember {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+.close-ask-remember input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.close-ask-box h3 {
+  margin: 0;
+  font-size: var(--fs-body);
+  color: var(--text-strong);
+}
+.close-ask-box p {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.close-ask-acts {
+  display: flex;
+  gap: var(--sp-2);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+/* ── [lc-1437] 性能模式：全局降级（关动画 + 关磨砂）──
+   磨砂（backdrop-filter）是这类界面的最大开销：它是每帧对背后内容做一次高斯模糊，
+   低配机上滚动直接掉帧。动画归零是为了"点了就有反馈"而不是"等它演完"。
+   保留 transition-property 本身（只把时长压到 0），这样视觉状态仍会更新、不会卡在中间态。 */
+.perf *,
+.perf *::before,
+.perf *::after {
+  transition-duration: var(--dur-tap) !important;
+  animation-duration: var(--dur-tap) !important;
+  animation-delay: 0ms !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+/* [perf-opaque] 性能模式：磨砂（backdrop-filter）已关，但**外壳与侧栏仍跟随「界面透明度」**。
+   [ui-opacity-fix] 早先这里用 `!important` 把 .app-shell / .sidebar 强制成实色，
+   结果性能模式下透明度滑杆对整窗/侧栏完全失效（用户反馈「侧栏透明度恒为 85%」）。
+   现在只把「靠模糊掩盖、必须实底才不脏」的浮层补成 --panel，外壳与侧栏交回
+   --ui-surface-alpha / --ui-sidebar-alpha（默认 85%，低配机想更实可自行调高）。
+   注意变量必须是**已定义的不透明色**（--panel，见 01-tokens.css）：之前这里写了一个
+   未定义的 --panel，`background: var(--panel)` 在计算值阶段失效，整条声明回退为
+   `transparent`，导致设置卡/详情卡/胶囊/浮层全部变透明。 */
+.perf .set-card,
+.perf .ddet,
+.perf .navbar,
+.perf .lsc-pop {
+  background: var(--panel) !important;
+}
+/* [lc-2120] 关闭询问弹窗的实底兜底：.close-ask-box 用 --glass-bg（半透明玻璃），
+   而 .perf 会把 backdrop-filter 全部关掉 —— 半透明底在没有模糊时会直接透出桌面/底层
+   界面，观感变成"弹窗只有 60% 不透明"。同一原因也影响 .close-ask 遮罩的层次。
+   这里给它补上实底（与 .set-card 同一档 --panel），保证无模糊时仍然是一块完整的卡。 */
+.perf .close-ask {
+  /* 遮罩加深一档：没有模糊时靠不透明度拉开层次 */
+  background: rgba(0, 0, 0, 0.45) !important;
+}
+.perf .close-ask-box {
+  background: var(--panel) !important;
+}
+
+/* ── [lc-1561] 自建弹幕接口（danmu_api）：多地址输入 + 连通测试 ──
+   纵向布局的行（正文换行排），与 .set-row 的「左右两端」区分开。 */
+.set-row-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+/* [lc-1861] 引擎/档位按钮组：允许换行 + 等尺寸，避免新增按钮把整行横向挤爆、
+   进而把右侧 .set-desc 压成极窄竖条导致整块纵向拉长。描述文字另起一行占满宽度。 */
+.set-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+/* 组内按钮取消 .sub-cred-btn 的 margin-left:auto（那是为右对齐单按钮设计的），
+   并统一最小宽度，使多按钮视觉等尺寸、换行整齐。 */
+.set-btn-row .sub-cred-btn {
+  margin-left: 0;
+  min-width: 96px;
+  text-align: center;
+}
+/* ── [bili-qr] B 站扫码登录：二维码居中展示（SVG data URI，后端生成） ── */
+.set-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  margin-top: 4px;
+  background: var(--input-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+}
+.set-qr-img {
+  display: block;
+  width: 200px;
+  height: 200px;
+  padding: var(--sp-2);
+  box-sizing: border-box;
+  background: #fff;
+  border-radius: var(--r-sm);
+}
+.set-qr-tip {
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: center;
+}
+.set-qr-tip.ok {
+  color: var(--accent);
+}
+.set-qr-tip.err {
+  color: var(--danger);
+}
+.set-qr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+}
+.set-ta {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--text-strong);
+  background: var(--input-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3);
+  resize: vertical;
+}
+.set-ta::placeholder {
+  color: var(--muted);
+}
+.set-ta:disabled {
+  opacity: 0.5;
+}
+/* ── [player] 播放器选择：PotPlayer 路径输入 / 探测与校验 / 能力差异提示 ──
+   输入框与 .set-ta 同一套尺寸与圆角（7px 10px / 9px），单行；状态行沿用
+   .set-upd-dot 的语义色（ok 绿 / err 红 / dim 灰）。能力提示用琥珀色描边，
+   深浅主题都只做低透明度混合，不写死底色。 */
+.set-input {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  line-height: 1.4;
+  color: var(--text-strong);
+  background: var(--input-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3);
+  transition: background-color var(--dur-tap) ease, border-color var(--dur-tap) ease;
+}
+.set-input::placeholder {
+  color: var(--muted);
+}
+.set-input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  background: var(--hover);
+}
+.set-input:disabled {
+  opacity: 0.5;
+}
+.set-pot-status {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-cap);
+  line-height: 1.4;
+  color: var(--muted);
+  word-break: break-all;
+}
+.set-pot-status.ok {
+  color: var(--good);
+}
+.set-pot-status.err {
+  color: var(--danger);
+}
+.set-pot-status.dim {
+  color: var(--muted);
+}
+.set-warn {
+  margin: 2px 0 6px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+}
+.set-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.set-note {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  word-break: break-all;
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── [更新与维护] 检查 / 下载 / 补丁 ──
+   尺寸与 .set-btn 一致（13px / 7px 14px / 9px 圆角）；颜色全部取既有变量，
+   深色主题自动跟随。进度条用 --accent，错误行用与 .set-btn.danger 同源的红色。 */
+.set-btn.primary {
+  color: #fff;
+  background: var(--accent);
+  /* 完整复位 .set-btn 的尺寸：避免与 10-login.css 的通用 .primary
+     （margin-top:16px / padding:12px / font-size: var(--fs-body) / box-shadow）串味，
+     导致扫码登录等主按钮被顶偏、比同行按钮高。 */
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-4);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  margin: 0;
+  box-shadow: none;
+}
+.set-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 82%, #000);
+}
+.set-upd {
+  gap: var(--sp-2);
+}
+.set-upd-status {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-ctl);
+  color: var(--text-strong);
+}
+.set-upd-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--muted);
+}
+.set-upd-dot.ok {
+  background: var(--good-bg);
+}
+.set-upd-dot.warn {
+  background: var(--gold);
+}
+.set-upd-dot.err {
+  background: var(--danger-bg);
+}
+.set-upd-status-text {
+  font-weight: 600;
+}
+.set-upd-date {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.set-upd-notes-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.set-upd-notes-toggle {
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-cap);
+}
+.set-upd-notes {
+  margin: 0;
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 220px;
+  overflow: auto;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.set-upd-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: 100%;
+}
+.set-upd-bar {
+  position: relative;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.set-upd-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  transition: width var(--dur-move) ease;
+}
+.set-upd-progress-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  min-width: 0;
+}
+.set-upd-pct {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  font-weight: 600;
+}
+.set-upd-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-upd-ok {
+  font-size: var(--fs-ctl);
+  color: var(--good);
+  font-weight: 600;
+}
+.set-upd-err {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-cap);
+  color: var(--danger);
+  word-break: break-word;
+}
+
+/* ── [lc-2348] 弹幕屏蔽类型多选 chips ──
+   视觉取 .libf-chip 的克制基线（无底色、低透明、选中才提亮），但这里是**多选开关**
+   而非单选导航，所以选中态加 1px accent 描边 —— 只变字色在多选场景下看不出「已开」。
+   尺寸沿用设置页 --fs-ctl / --r-sm，不引入第 4 种字号。 */
+.set-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+}
+.set-chip {
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  background: none;
+  padding: 0 var(--sp-3);
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  line-height: 24px;
+  /* 用 --text-strong：设置页正文统一用这套；--ink 在全仓 CSS 里未定义
+     （47-libfilters.css 的 .libf-chip 引用了它但落空，是既有问题，不在此处跟风） */
+  color: var(--text-strong);
+  opacity: 0.8;
+  cursor: pointer;
+  border-radius: var(--r-sm);
+  transition: opacity 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+.set-chip:hover:not(:disabled) {
+  opacity: 1;
+}
+.set-chip.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  opacity: 1;
+}
+.set-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ── 手柄设置 ──
+   沿用 .set-row / .set-k / .set-desc / .set-btn / .set-sw 的尺寸与变量；
+   仅新增连接状态点、滑杆与固定按键表，深浅主题自动跟随。 */
+.set-pad-status {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 62%;
+  justify-content: flex-end;
+}
+.set-pad-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--muted);
+}
+.set-pad-dot.on {
+  background: rgb(var(--good-rgb, var(--accent-rgb)) / 0.2);
+  box-shadow: 0 0 6px rgba(63, 185, 80, 0.5);
+}
+.set-pad-dot.off {
+  background: var(--gold);
+}
+.set-pad-name {
+  min-width: 0;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+.set-pad-slider {
+  align-items: center;
+}
+/* 通用滑块行（外观 → 界面透明度等）：与手柄滑块同一套 .set-range-* 控件 */
+.set-slider-row {
+  align-items: center;
+}
+.set-range-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex: 0 0 auto;
+}
+.set-range {
+  width: 150px;
+  max-width: 42vw;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.set-range:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.set-range-val {
+  min-width: 48px;
+  text-align: right;
+  font-size: var(--fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.set-pad-keys {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+  margin: 8px 0 6px;
+  padding: var(--sp-3) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--hover);
+}
+.set-pad-key {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-cap);
+}
+.set-pad-btn {
+  flex: 0 0 auto;
+  min-width: 42px;
+  padding: var(--sp-0) var(--sp-2);
+  text-align: center;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: var(--text-strong);
+  background: var(--option-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+}
+.set-pad-act {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+/* ── 窄窗：标签栏从左侧竖列翻到顶部横排（可横向滚动，不换行不溢出） ──
+   同一套 DOM，只改 flex 方向与指示条方向，不需要 JS 监听窗口尺寸。 */
+@media (max-width: 700px) {
+  .set-layout {
+    flex-direction: column;
+  }
+  .set-tabs {
+    flex-direction: row;
+    align-items: center;
+    width: auto;
+    padding: var(--sp-2) var(--sp-3);
+    gap: var(--sp-1);
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .set-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .set-tab {
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--r-full);
+  }
+  .set-tab::before {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 1px;
+    width: auto;
+    height: 2px;
+    transform: scaleX(0);
+  }
+  .set-tab.on::before {
+    transform: scaleX(1);
+  }
+  .set-body {
+    padding: var(--sp-4) var(--sp-4) var(--sp-4);
+  }
+}
+@media (max-width: 480px) {
+  .set-pad-keys {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .set-pad-status {
+    max-width: 100%;
+  }
+  .set-range {
+    width: 110px;
+  }
+}
+/* 系统「减少动态效果」：标签切换动画与指示条过渡直接关掉（与 29-transitions.css 同一约定）。
+   .perf 性能模式由全局规则统一把时长压到 0，这里不重复处理。 */
+@media (prefers-reduced-motion: reduce) {
+  .set-tabpane {
+    animation: none;
+  }
+  .set-tab,
+  .set-tab::before {
+    transition: none;
+  }
+}
+
+
+
+/* ── [danmaku-diagnose] 自建源手动诊断 ──
+   结果面板与设置行同色系：容器用 --hover，条目只做文字色区分（ok/warn/fail），
+   避免在深浅主题下写死底色。关键词输入复用 .set-input，仅收窄宽度。 */
+.set-diag-kw {
+  width: 240px;
+  flex: 0 1 240px;
+}
+.set-diag {
+  margin-top: 10px;
+  padding: var(--sp-3) var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--hover);
+}
+.set-diag-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.set-diag-head .set-k {
+  margin-right: auto;
+}
+.set-diag-src {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.set-diag-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.set-diag-item {
+  display: grid;
+  grid-template-columns: 18px auto auto 1fr;
+  gap: var(--sp-2);
+  align-items: baseline;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.set-diag-ico {
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+}
+.set-diag-label {
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+.set-diag-time {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.set-diag-detail {
+  min-width: 0;
+  word-break: break-word;
+}
+.set-diag-item.warn .set-diag-label {
+  color: var(--gold);
+}
+.set-diag-item.fail .set-diag-label {
+  color: var(--danger);
+}
+.set-diag-err {
+  margin-top: 8px;
+  font-size: var(--fs-cap);
+  color: var(--danger);
+  word-break: break-word;
+}
+.set-diag-run {
+  margin-top: 8px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+/* ── [lc-2009] 滤镜速查弹窗（ShaderGuideModal）── */
+.sg-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 240;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: sg-in var(--dur-page) ease-out;
+}
+@keyframes sg-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.sg-box {
+  width: min(920px, calc(100vw - 48px));
+  height: min(78vh, 720px);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: sg-pop var(--dur-page) ease-out;
+}
+@keyframes sg-pop {
+  from { transform: scale(0.96); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.sg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-4) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.sg-title { font-size: var(--fs-body); font-weight: 600; color: var(--text-strong); }
+.sg-close {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  cursor: pointer;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
+}
+.sg-close:hover { background: var(--hover, #ffffff14); color: var(--text-strong); }
+.sg-body { overflow-y: auto; padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+.sg-sec, .sg-sub {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  margin-bottom: 10px;
+  overflow: hidden;
+  background: transparent;
+}
+.sg-sec > summary, .sg-sub > summary {
+  cursor: pointer;
+  padding: var(--sp-3) var(--sp-4);
+  font-size: var(--fs-ctl);
+  color: var(--text);
+  user-select: none;
+  list-style: none;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.sg-sec > summary::-webkit-details-marker, .sg-sub > summary::-webkit-details-marker { display: none; }
+.sg-sec > summary::before, .sg-sub > summary::before {
+  content: "▸";
+  color: var(--muted);
+  transition: transform var(--dur-tap) ease;
+}
+.sg-sec[open] > summary::before, .sg-sub[open] > summary::before { transform: rotate(90deg); }
+.sg-sec > summary:hover, .sg-sub > summary:hover { background: var(--hover); }
+.sg-sub { margin: 0 10px 10px; }
+.sg-sec > .sg-sub:first-of-type { margin-top: 0; }
+.sg-sum { font-size: var(--fs-cap); color: var(--muted); font-weight: 400; }
+.sg-table { width: 100%; border-collapse: collapse; font-size: var(--fs-cap); }
+.sg-table th {
+  text-align: left;
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--muted);
+  font-weight: 500;
+  border-bottom: 1px solid var(--line);
+  background: var(--ph-bg);
+}
+.sg-table td {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  vertical-align: top;
+}
+.sg-table tr:last-child td { border-bottom: none; }
+.sg-scene { color: var(--text-strong); }
+.sg-func { color: var(--muted); }
+.sg-note { font-size: var(--fs-cap); color: var(--muted); margin-top: 2px; }
+/* [lc-2341] 实测毫秒：等宽数字，避免各行 ms 位数不同时右边缘跳动 */
+.sg-ms { font-variant-numeric: tabular-nums; }
+/* 首次编译耗时（一次性卡顿）：用暖色提醒，和稳态每帧开销区分开 */
+.sg-compile { color: var(--orange-9, #f76b15); }
+.sg-perf { font-weight: 600; white-space: nowrap; }
+.sg-chip {
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: var(--fs-cap);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, border-color var(--dur-tap) ease;
+}
+.sg-chip:hover { background: var(--hover); border-color: var(--accent); }
+.sg-chip.on {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.sg-chip:disabled { opacity: 0.5; cursor: default; }
+.sg-tips {
+  margin-top: 12px;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.sg-tip { font-size: var(--fs-cap); color: var(--muted); }
+.sg-status {
+  margin-top: 10px;
+  font-size: var(--fs-cap);
+  color: var(--accent);
+  text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-overlay, .sg-box { animation: none; }
+}

@@ -1,0 +1,338 @@
+/* ─────────────── 海报卡 ─────────────── */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: var(--sp-4);
+}
+.card {
+  cursor: pointer;
+  animation: pageIn var(--dur-page) ease both;
+}
+.poster-box {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--ph-bg);
+  border: 1px solid var(--line);
+  transition: transform var(--dur-move) ease, box-shadow var(--dur-move) ease, border-color var(--dur-move) ease;
+}
+/* [lc-114] 图片骨架屏：**只作为底层占位，图片盖在上面**。
+   之前用 `opacity:0 → .is-loaded{opacity:1}` 的写法有竞态：图片若在 React 挂上 onLoad
+   之前就已 complete（命中 WebView 缓存时很常见），回调永不触发 ⇒ 骨架屏不消失 + 图片 opacity
+   永久为 0 ⇒ 表现为"图片出不来"。改为纯层叠，不需要任何 JS 时序。 */
+.poster-skeleton {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: linear-gradient(
+    100deg,
+    var(--ph-bg) 30%,
+    rgba(255, 255, 255, 0.07) 48%,
+    var(--ph-bg) 66%
+  );
+  background-size: 300% 100%;
+  animation: posterShimmer 1.25s linear infinite;
+}
+@keyframes posterShimmer {
+  from { background-position: 130% 0; }
+  to { background-position: -30% 0; }
+}
+.poster-box > img {
+  position: relative;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .poster-skeleton { animation: none; }
+}
+
+.card:hover .poster-box {
+  transform: translateY(-4px);
+  border-color: rgb(var(--accent-rgb) / 0.55);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), 0 0 0 1px rgb(var(--shadow-rgb) / 0.11),
+    0 0 24px rgb(var(--shadow-rgb) / 0.2);
+}
+.poster-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform var(--dur-page) ease;
+}
+.card:hover .poster-box img {
+  transform: scale(1.05);
+}
+.poster-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-hero);
+  opacity: 0.35;
+}
+.card-hover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, rgba(10, 12, 18, 0.1), rgba(10, 12, 18, 0.62));
+  opacity: 0;
+  transition: opacity var(--dur-move);
+}
+.card:hover .card-hover {
+  opacity: 1;
+}
+/* [lc-2321] 材质/排版交给 .pl-pill（玻璃底 + 主色三角）；这里只留入场动效。 */
+.play-pill {
+  transform: translateY(6px);
+  transition: transform var(--dur-move);
+}
+.card:hover .play-pill {
+  transform: none;
+}
+.rating {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  background: rgba(10, 12, 18, 0.78);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-cap);
+  color: var(--gold);
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+}
+.ep-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  background: rgba(10, 12, 18, 0.78);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-cap);
+  color: rgba(233, 235, 244, 0.9);
+  backdrop-filter: blur(6px);
+}
+.watched-badge {
+  position: absolute;
+  bottom: 9px;
+  right: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  /* [lc-1425] 同 .ep-mark.seen：压在海报上，改深色毛玻璃底（不再是主色渐变+反白） */
+  background: rgba(10, 12, 18, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: var(--fs-cap);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 3.5px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.progress > div {
+  height: 100%;
+  background: var(--accent-grad);
+  /* [lc-2118] 原有一圈 0 0 8px 的装饰发光：进度条靠颜色区分已够，光只是噪声。 */
+}
+.card-title {
+  margin-top: 9px;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.card-sub {
+  margin-top: 2px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* [lc-1714] 首页媒体库行卡片：标题下方的元信息（年份/季集/更新日期 · 续看剩余）。
+   字段缺失时组件不渲染对应行，这里只负责排版与主题色（深浅色均走 token）。 */
+.card-meta {
+  margin-top: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  min-width: 0;
+}
+.card-meta-line {
+  font-size: var(--fs-cap);
+  line-height: 1.35;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-meta-cont {
+  font-size: var(--fs-cap);
+  line-height: 1.35;
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* [lc-1714] 仅首页媒体库行（showMeta）：海报下方的标题与元信息整体水平居中。
+   多行标题同样居中（-webkit-box 各行跟随 text-align）；其它 PosterCard 用法不受影响。 */
+.card-meta-center .card-title,
+.card-meta-center .card-sub,
+.card-meta-center .card-meta {
+  text-align: center;
+}
+.card-meta-center .card-meta {
+  align-items: center;
+  justify-content: center;
+}
+.card-meta-center .card-meta-line,
+.card-meta-center .card-meta-cont {
+  width: 100%;
+}
+
+
+/* ─────────── [lc-1654] 海报卡四项操作（对齐飞牛网页端卡片） ───────────
+   覆盖层：中间大圆播放 + 底部一行（已看 / 收藏 / 更多），悬停显形。
+   结构完全浮在 .poster-box 内，不改动标题/角标/进度条布局。 */
+.poster-actions {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  opacity: 0;
+  transition: opacity var(--dur-move);
+  background: linear-gradient(180deg, rgba(10, 12, 18, 0.08), rgba(10, 12, 18, 0.62));
+}
+.card:hover .poster-actions {
+  opacity: 1;
+}
+/* [lc-2321] 外观交给 51-play-controls.css 的 .pl-circle（玻璃底 + 主色三角）；
+   这里只保留定位。原来 62px 实心蓝盘在整面海报墙上过响，且 `margin-left:2px`
+   是给描边三角打的重心补丁 —— 换成 PlayGlyph 后不需要了。 */
+.pa-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  /* [lc-2370] 居中只放 transform，缩放走独立 `scale`（见 11-controls.css 的
+     button:active 注释）：以前 hover 把 scale 塞进 transform，加上全局
+     button:active 的 transform:scale 覆盖，按下会丢掉居中 → 按钮跳位 → 点击落空。
+     另一好处：scale 与 transform 可各自独立过渡，不会互相打断。 */
+  transform: translate(-50%, -50%);
+}
+.pa-play:hover {
+  scale: 1.05;
+}
+.pa-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+}
+.pa-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(10, 12, 18, 0.35);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  transition: background var(--dur-tap), color var(--dur-tap), transform var(--dur-tap);
+}
+.pa-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+.pa-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+/* 已观看 / 已收藏：用明显的实色底 + 内描边区分，不再是同样的深色圆底 */
+.pa-btn.is-on {
+  color: #fff;
+  background: rgba(61, 220, 151, 0.82);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.38),
+    0 4px 12px rgba(61, 220, 151, 0.35);
+}
+.pa-btn.is-on:hover {
+  background: rgba(61, 220, 151, 0.95);
+}
+.pa-heart.is-on {
+  color: #fff;
+  background: rgba(255, 107, 138, 0.86);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.38),
+    0 4px 12px rgba(255, 107, 138, 0.38);
+}
+.pa-heart.is-on:hover {
+  background: rgba(255, 107, 138, 0.97);
+}
+/* [lc-1744] 心形激活态要「实心」：lucide 图标默认 fill="none"，只有给带 `.fill`
+   的 svg 补 fill 才会从空心描边变成实心（此前只有 `.pa-play .fill` 有这条规则，
+   心形漏了 → 即使加了 is-on 也一直是空心描边，看起来像没点亮）。 */
+.pa-heart .fill {
+  fill: currentColor;
+  stroke: none;
+}
+.pa-more-wrap {
+  position: relative;
+}
+/* 更多菜单：绝对定位浮层（在卡片内向上弹出，避开底部一行） */
+.pa-menu {
+  position: absolute;
+  right: 0;
+  bottom: 42px;
+  min-width: 132px;
+  padding: var(--sp-2);
+  border-radius: var(--r-md);
+  /* 跟随主题：浅色主题白底深字、深色主题深底浅字，避免深底配深字看不清 */
+  background: var(--bg-3);
+  color: var(--text-strong);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  z-index: 20;
+}
+.pa-menu button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-strong);
+  font-size: var(--fs-ctl);
+  text-align: left;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pa-menu button:hover {
+  background: var(--hover-strong);
+}

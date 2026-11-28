@@ -1,0 +1,98 @@
+/* ─────────────── 首页：继续观看横排 ─────────────── */
+
+.hscroll {
+  display: flex;
+  gap: var(--sp-4);
+  overflow-x: auto;
+  padding-bottom: 10px;
+  /* [lc-1431] 横向归零。原来用「负边距 -26 + 同值 padding 26」自造通栏
+     （意图是让横向滚动条能贴到容器边缘），但在 .home-full 已提供 26px padding 的
+     前提下，那套自补净推出 -26px ⇒ 卡片跑到窗口最左，与轮播文字不齐。
+     首页的横向留白现在**统一由 .home-full 提供**，这里不再自补。 */
+  margin: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+.hscroll .card {
+  min-width: 148px;
+  width: 148px;
+  flex: none;
+}
+.hscroll::-webkit-scrollbar {
+  height: 7px;
+}
+/* [lc-1714] 首页媒体库行居中：外层保持 overflow-x:auto，内层轨道按内容宽度水平居中。
+   卡片少时两侧留白对称；卡片超宽时 auto 外边距归零、宽度撑开，外层照常横向滚动。 */
+.hscroll.srow-center {
+  display: block;
+}
+.hscroll.srow-center .srow-track {
+  display: flex;
+  gap: var(--sp-4);
+  width: max-content;
+  margin-inline: auto;
+}
+.continue-card .poster-box {
+  aspect-ratio: 16 / 10;
+}
+/* 继续观看卡片中间的播放按钮：点击直接续播；卡片其它区域点击进详情 */
+/* [lc-2321] 外观（玻璃底 + 主色三角 + 尺寸档）交给 51-play-controls.css 的
+   .pl-circle.pl-sm；这里只保留**定位与悬停显形**这一层行为。
+   原来那套「黑底 + 白描边 + 字符 ▶ + 46px」与海报卡的 62px 蓝盘并存，
+   同一屏出现两种圆形播放键。 */
+.continue-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  transition: background var(--dur-tap) ease, box-shadow var(--dur-tap) ease, scale var(--dur-tap) ease,
+    transform var(--dur-tap) ease, opacity var(--dur-move) ease;
+  z-index: 3;
+  /* 默认隐藏，悬停卡片时出现 */
+  opacity: 0;
+  pointer-events: none;
+}
+.continue-card:hover .continue-play,
+.continue-card:focus-within .continue-play {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* [lc-2322] 与选集角标同理：卡片悬停就代表「要点了」，此时圆钮自己还没 hover，
+   必须由父级把 .pl-circle 的 hover 态提前给上（同一套值，改一边要改两边）。 */
+.continue-card:hover .continue-play,
+.continue-card:focus-within .continue-play {
+  background: rgba(255, 255, 255, 0.72);
+  color: #10141c;
+  filter: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+}
+/* 触屏设备没有 hover：始终显示 */
+@media (hover: none) {
+  .continue-play {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+/* [lc-2370] 缩放一律用**独立 `scale` 属性**，不写进 `transform`。
+   原因见 51-play-controls.css 的 `.pl-circle:active` 注释：本按钮靠
+   `transform: translate(-50%,-50%)` 居中，任何把 scale 塞进 transform 的规则
+   （无论 hover 还是 active）都会在层叠里与别人互相覆盖，按下瞬间丢掉居中 →
+   按钮跳半个身位 → 真人点击的 down/up 跨过这次跳动 ⇒ click 落到卡片 ⇒ 进详情。
+   scale 独立后：居中恒由 transform 保证，缩放恒由 scale 负责，两者互不干扰。 */
+.continue-play:hover {
+  scale: 1.05;
+}
+.continue-play:active {
+  scale: 0.94;
+}
+/* 已有中间播放按钮，不再显示 hover 的「▶ 续播」胶囊 */
+.continue-card .card-hover {
+  display: none;
+}
+
+/* [lc-1646] 继续观看：标题与信息行都居中（用户要求），与海报视觉居中对齐 */
+.continue-card .card-title,
+.continue-card .card-sub {
+  text-align: center;
+}
+

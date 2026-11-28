@@ -210,7 +210,6 @@ export function TraktWeekCalendar({
                     >
                       <div className="tcal-poster">
                         <SafePosterImg src={img} fallbackSrc={fb} />
-                        {it.inLib && <span className="pdisc-lib-tag">已在库</span>}
                         {(it.timeLabel || it.source === "trakt") && (
                           <span className="tcal-time-pill">
                             <span>{it.timeLabel || "已更新"}</span>

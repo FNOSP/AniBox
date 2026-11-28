@@ -157,6 +157,13 @@ export const fetchTraktDiscover = (args: {
 export const fetchTraktTracking = (force = false) =>
   invoke<TraktTrackingOverview>("trakt_tracking_overview", { force });
 
+export const fetchTraktCalendarWeek = (startDate: string, days = 7, force = false) =>
+  invoke<{ startDate: string; days: number; items: TraktCalendarItem[] }>("trakt_calendar_week", {
+    startDate,
+    days,
+    force,
+  });
+
 export const toggleTraktWatch = (mediaType: "tv" | "movie", tmdbId: number, follow: boolean) =>
   invoke<{ ok: boolean; following: boolean }>("trakt_toggle_watch", { mediaType, tmdbId, follow });
 

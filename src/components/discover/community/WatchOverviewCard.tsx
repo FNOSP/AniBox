@@ -65,7 +65,7 @@ export function WatchOverviewCard({
   const recentStream = useMemo(() => {
     const copy = [...historyItems];
     copy.sort((a, b) => (b.playedAt ?? 0) - (a.playedAt ?? 0));
-    return copy.slice(0, 6);
+    return copy.slice(0, 7);
   }, [historyItems]);
 
   const maxHour = Math.max(...stats.hourBins, 1);
@@ -264,7 +264,7 @@ export function WatchOverviewCard({
               播放任意剧集或电影后，这里将按时间线记录你的观影足迹
             </div>
           ) : (
-            <div className="dhub-stream-list">
+            <div className={`dhub-stream-list${recentStream.length >= 7 ? " full" : ""}`}>
               {recentStream.map((it) => {
                 const pct = Math.round(Math.min(1, Math.max(0, it.progress ?? 0)) * 100);
                 const isDone = it.finished || pct >= 92;

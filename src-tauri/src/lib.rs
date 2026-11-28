@@ -4729,6 +4729,7 @@ pub fn run() {
             tmdb::tmdb_credits,
             // [lc-123] 发现页：TMDB 当季热门/即将播出（一条命令带 mode 参数）
             tmdb::tmdb_discover,
+            tmdb::tmdb_polaris_shelf,
             // [lc-1577] 发现页左栏「媒体库」搜索框（真实 TMDB 搜索）
             tmdb::tmdb_search,
             // [lc-2190] 发现页 IPTV 栏：自托管 iPTV（akiralereal/iptv）播放列表（取列表 + 播放 + 源测试）
@@ -5126,9 +5127,13 @@ pub fn run() {
             trakt::trakt_disconnect,
             trakt::trakt_discover,
             trakt_sync::trakt_tracking_overview,
+            trakt_sync::trakt_toggle_watch,
+            trakt_sync::trakt_dismiss_continue,
+            trakt_sync::trakt_watch_history,
             trakt_sync::trakt_user_stats,
             trakt_sync::trakt_sync_history,
-            trakt_sync::trakt_scrobble
+            trakt_sync::trakt_scrobble,
+            trakt_sync::trakt_scrobble_guid
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

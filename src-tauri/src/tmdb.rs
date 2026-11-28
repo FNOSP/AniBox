@@ -2491,6 +2491,112 @@ pub(crate) async fn mini_meta(media_type: &str, tmdb_id: i64) -> Option<Value> {
     Some(out)
 }
 
+/// Polaris 发现流通用榜单引擎（对标 Polaris 静态榜单配置表，但全部走本项目签名镜像 + disk_cache 缓存）：
+///   arg.key                 : 缓存标识（如 "trend_tv_day" / "region_kr_hot" / "net_213"）
+///   arg.kind                : "trending_day" | "trending_week" | "discover"
+///   arg.mediaType           : "tv" | "movie"
+///   arg.sortBy              : 如 "popularity.desc" | "vote_average.desc"
+///   arg.voteCountGte        : 最低评分人数
+///   arg.dateGteDaysAgo      : 滚动日期起点（今天 - N 天，仅用于 discover）
+///   arg.withGenres          : 如 "16"
+///   arg.withoutGenres       : 如 "16,10763,10764,10766,10767"
+///   arg.withNetworks        : 如 "213" (Netflix)
+///   arg.withCompanies       : 如 "10342" (吉卜力)
+///   arg.withOriginalLanguage: 如 "ko" | "zh" | "en" | "ja"
+///   arg.withOriginCountry   : 如 "CN" | "KR" | "US"
+///   arg.animeFilter         : true 时在 trending 结果中过滤 genre_ids 含 16（动画）
+///   arg.force               : 跳过本地 TTL 检查（仍带 If-None-Match）
+#[tauri::command]
+pub async fn tmdb_polaris_shelf(arg: Value) -> Result<Value, String> {
+    let key_id = arg.get("key").and_then(|v| v.as_str()).unwrap_or("shelf").trim().to_string();
+    let kind = arg.get("kind").and_then(|v| v.as_str()).unwrap_or("discover");
+    let is_movie = arg.get("mediaType").and_then(|v| v.as_str()) == Some("movie");
+    let mt = if is_movie { "movie" } else { "tv" };
+    let anime_filter = arg.get("animeFilter").and_then(|v| v.as_bool()).unwrap_or(false);
+    let force = arg.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+    let page = arg.get("page").and_then(|v| v.as_i64()).unwrap_or(1).clamp(1, 5);
+    let today = today_ymd();
+
+    let path = match kind {
+        "trending_day" => format!("/3/trending/{mt}/day?language={LANG}&page={page}"),
+        "trending_week" => format!("/3/trending/{mt}/week?language={LANG}&page={page}"),
+        _ => {
+            let sort_by = arg.get("sortBy").and_then(|v| v.as_str()).unwrap_or("popularity.desc");
+            let mut p = format!("/3/discover/{mt}?sort_by={sort_by}&language={LANG}&page={page}");
+            if let Some(vc) = arg.get("voteCountGte").and_then(|v| v.as_i64()).filter(|&n| n > 0) {
+                p.push_str(&format!("&vote_count.gte={vc}"));
+            }
+            if let Some(days_ago) = arg.get("dateGteDaysAgo").and_then(|v| v.as_i64()).filter(|&d| d > 0) {
+                let d_days = (mirror_sign::now_secs() / 86_400) as i64 - days_ago;
+                let (y, m, d) = civil_from_days(d_days);
+                let gte_key = if is_movie { "primary_release_date.gte" } else { "first_air_date.gte" };
+                p.push_str(&format!("&{gte_key}={y:04}-{m:02}-{d:02}"));
+            }
+            for (param, field) in [
+                ("with_genres", "withGenres"),
+                ("without_genres", "withoutGenres"),
+                ("with_networks", "withNetworks"),
+                ("with_companies", "withCompanies"),
+                ("with_original_language", "withOriginalLanguage"),
+                ("with_origin_country", "withOriginCountry"),
+            ] {
+                if let Some(val) = arg.get(field).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                    p.push_str(&format!("&{param}={val}"));
+                }
+            }
+            p
+        }
+    };
+
+    let ttl = if kind.starts_with("trending") {
+        DISCOVER_TTL_TRENDING_SECS
+    } else {
+        DISCOVER_TTL_SEASON_SECS
+    };
+    let cache_key = format!("json:tmdb:polaris:v1|{key_id}|{mt}|{kind}|{page}|{anime_filter}|{today}");
+    let (payload, changed) = disk_cache::json_cached_conditional(
+        &cache_key,
+        ttl,
+        force,
+        false,
+        |_| true,
+        |etag| {
+            let path = path.clone();
+            let today = today.clone();
+            let kind = kind.to_string();
+            let key_id = key_id.clone();
+            async move {
+                match get_json_cond(&path, etag.as_deref()).await? {
+                    MirrorGet::NotModified => Ok(disk_cache::Cond::NotModified),
+                    MirrorGet::Fresh(mut raw, et) => {
+                        if anime_filter {
+                            if let Some(arr) = raw.get_mut("results").and_then(|r| r.as_array_mut()) {
+                                arr.retain(|it| {
+                                    it.get("genre_ids")
+                                        .and_then(|g| g.as_array())
+                                        .map(|gs| gs.iter().any(|x| x.as_i64() == Some(16)))
+                                        .unwrap_or(false)
+                                });
+                            }
+                        }
+                        Ok(disk_cache::Cond::Fresh(
+                            discover_payload(&raw, is_movie, &today, &kind, &key_id, false, "", "", page),
+                            et,
+                        ))
+                    }
+                }
+            }
+        },
+    )
+    .await?;
+
+    let mut out = payload;
+    if let Value::Object(ref mut m) = out {
+        m.insert("changed".into(), json!(changed));
+    }
+    Ok(out)
+}
+
 /// "YYYY-MM-DD" → (年, 月, 日)。日期算术的输入输出都用字符串（today_ymd 产出的形态），
 /// 这里只作为**自测断言**的解析器（生产路径不经过它）。
 #[cfg_attr(not(test), allow(dead_code))]

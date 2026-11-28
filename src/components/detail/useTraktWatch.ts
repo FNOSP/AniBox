@@ -1,21 +1,46 @@
 /* 详情页「添加到追剧日历」状态与操作 Hook：
-   · 查询当前 Trakt 登录态与追踪概览（5 分钟磁盘缓存），回显是否已在追剧日历/待看清单
-   · 已连接：直接切换 toggleTraktWatch 并广播 anibox-trakt-calendar-changed
-   · 未连接：点击时由调用方弹出 TraktConnectModal，连接成功后自动补一次加入追剧 */
+   · 查询当前本地日历订阅 ∪ Trakt 追踪概览，回显是否已加入追剧日历
+   · 点击加入时：① 写本地追剧日历订阅 + Trakt（若已连） ② 同步标记 Bangumi「在看」(kind=3)
+   · 派发 anibox-trakt-calendar-changed 与 anibox-bgm-collect-changed，保证日历与评分栏即时刷新 */
 import { useCallback, useEffect, useState } from "react";
-import {
-  fetchTraktStatus,
-  fetchTraktTracking,
-  toggleTraktWatch,
-  type TraktStatus,
-} from "../../lib/trakt";
+import { invoke } from "@tauri-apps/api/core";
+import { fetchTraktTracking, toggleTraktWatch } from "../../lib/trakt";
 
-export function useTraktWatch(tmdbId: number, mediaType: "tv" | "movie") {
-  const [status, setStatus] = useState<TraktStatus | null>(null);
+export type UseTraktWatchArgs = {
+  tmdbId: number;
+  mediaType: "tv" | "movie";
+  title?: string;
+  originalTitle?: string;
+  year?: string;
+  bgmSubjectId?: number | null;
+  bgmCover?: string;
+};
+
+function currentWeekBounds(): { minYmd: string; maxYmd: string } {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dow = d.getDay();
+  const diff = dow === 0 ? -6 : 1 - dow;
+  d.setDate(d.getDate() + diff);
+  const end = new Date(d);
+  end.setDate(end.getDate() + 6);
+  const fmt = (x: Date) =>
+    `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+  return { minYmd: fmt(d), maxYmd: fmt(end) };
+}
+
+export function useTraktWatch({
+  tmdbId,
+  mediaType,
+  title = "",
+  originalTitle = "",
+  year = "",
+  bgmSubjectId = null,
+  bgmCover = "",
+}: UseTraktWatchArgs) {
   const [following, setFollowing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  const [connectOpen, setConnectOpen] = useState(false);
 
   const checkFollowing = useCallback(
     async (force = false) => {
@@ -24,12 +49,6 @@ export function useTraktWatch(tmdbId: number, mediaType: "tv" | "movie") {
         return;
       }
       try {
-        const st = await fetchTraktStatus();
-        setStatus(st);
-        if (!st.connected) {
-          setFollowing(false);
-          return;
-        }
         const ov = await fetchTraktTracking(force);
         const hit =
           ov.watchlist?.some((w) => w.tmdbId === tmdbId && w.mediaType === mediaType) ||
@@ -39,7 +58,7 @@ export function useTraktWatch(tmdbId: number, mediaType: "tv" | "movie") {
               ov.playback?.some((p) => p.tmdbId === tmdbId)));
         setFollowing(!!hit);
       } catch {
-        /* 状态探测失败保持现状 */
+        /* 探测失败保持现状 */
       }
     },
     [tmdbId, mediaType],
@@ -51,63 +70,110 @@ export function useTraktWatch(tmdbId: number, mediaType: "tv" | "movie") {
 
   useEffect(() => {
     if (!note) return;
-    const t = window.setTimeout(() => setNote(""), 2600);
+    const t = window.setTimeout(() => setNote(""), 3600);
     return () => window.clearTimeout(t);
   }, [note]);
 
-  const applyFollow = useCallback(
-    async (next: boolean) => {
-      if (!tmdbId || tmdbId <= 0 || busy) return;
-      setBusy(true);
-      setNote("");
-      try {
-        const res = await toggleTraktWatch(mediaType, tmdbId, next);
-        setFollowing(!!res.following);
-        setNote(res.following ? "已添加到追剧日历" : "已从追剧日历移除");
-        window.dispatchEvent(new Event("anibox-trakt-calendar-changed"));
-      } catch (e) {
-        setNote(String(e));
-      } finally {
-        setBusy(false);
+  const resolveBgmId = useCallback(async (): Promise<{ id: number; name?: string; cover?: string } | null> => {
+    if (bgmSubjectId && bgmSubjectId > 0) {
+      return { id: bgmSubjectId, name: title || originalTitle, cover: bgmCover };
+    }
+    const q = (originalTitle || title).trim();
+    if (!q) return null;
+    try {
+      const m = await invoke<{
+        subject_id?: number;
+        name_cn?: string;
+        name?: string;
+        images?: { common?: string; medium?: string };
+      }>("bgm_match", {
+        query: q,
+        year: year || null,
+        mediaType: mediaType === "movie" ? "Movie" : "TV",
+        cacheKey: null,
+      });
+      const sid = Number(m?.subject_id ?? 0);
+      if (sid > 0) {
+        return {
+          id: sid,
+          name: m?.name_cn || m?.name || title,
+          cover: m?.images?.common || m?.images?.medium || bgmCover,
+        };
       }
-    },
-    [tmdbId, mediaType, busy],
-  );
+    } catch {
+      /* 非 Bangumi 收录作品（如真人美剧）静默跳过 */
+    }
+    return null;
+  }, [bgmSubjectId, bgmCover, title, originalTitle, year, mediaType]);
 
   const toggle = useCallback(async () => {
     if (!tmdbId || tmdbId <= 0 || busy) return;
-    let st = status;
-    if (!st) {
-      st = await fetchTraktStatus().catch(() => null);
-      if (st) setStatus(st);
-    }
-    if (!st?.connected) {
-      setConnectOpen(true);
-      return;
-    }
-    await applyFollow(!following);
-  }, [tmdbId, busy, status, following, applyFollow]);
+    const next = !following;
+    setBusy(true);
+    setNote("");
+    try {
+      const [res, bgmHit] = await Promise.all([
+        toggleTraktWatch(mediaType, tmdbId, next),
+        resolveBgmId(),
+      ]);
 
-  const onConnected = useCallback(
-    (next: TraktStatus) => {
-      setStatus(next);
-      setConnectOpen(false);
-      if (next.connected) {
-        void applyFollow(true);
+      let bgmSynced = false;
+      if (bgmHit && bgmHit.id > 0) {
+        try {
+          await invoke("bgm_collect_set", {
+            subjectId: bgmHit.id,
+            kind: next ? 3 : 0,
+            name: bgmHit.name || title || null,
+            cover: bgmHit.cover || null,
+          });
+          bgmSynced = true;
+          window.dispatchEvent(
+            new CustomEvent("anibox-bgm-collect-changed", {
+              detail: { subjectId: bgmHit.id, kind: next ? 3 : 0 },
+            }),
+          );
+        } catch {
+          /* Bangumi 收藏异常不阻断追剧日历本身 */
+        }
       }
-    },
-    [applyFollow],
-  );
+
+      setFollowing(!!res.following);
+      window.dispatchEvent(new Event("anibox-trakt-calendar-changed"));
+
+      if (res.following) {
+        const bgmPart = bgmSynced ? "，并已同步 Bangumi「在看」" : "";
+        const { minYmd, maxYmd } = currentWeekBounds();
+        const nextD = (res.nextAirDate || "").trim();
+        const lastD = (res.lastAirDate || "").trim();
+        const relD = (res.releaseDate || "").trim();
+        const hitThisWeek =
+          (nextD >= minYmd && nextD <= maxYmd) ||
+          (lastD >= minYmd && lastD <= maxYmd) ||
+          (mediaType === "movie" && relD >= minYmd && relD <= maxYmd);
+
+        if (hitThisWeek) {
+          setNote(`已添加到追剧日历${bgmPart}（本周已入历）`);
+        } else if (nextD) {
+          setNote(`已添加到追剧日历${bgmPart}（下集 ${nextD} 更新）`);
+        } else if (lastD) {
+          setNote(`已添加到追剧日历${bgmPart}（最近更新 ${lastD}）`);
+        } else {
+          setNote(`已添加到追剧日历${bgmPart}`);
+        }
+      } else {
+        setNote(bgmSynced ? "已移出追剧日历与 Bangumi 在看" : "已从追剧日历移除");
+      }
+    } catch (e) {
+      setNote(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [tmdbId, mediaType, title, busy, following, resolveBgmId]);
 
   return {
-    status,
-    setStatus,
     following,
     busy,
     note,
-    connectOpen,
-    setConnectOpen,
     toggle,
-    onConnected,
   };
 }

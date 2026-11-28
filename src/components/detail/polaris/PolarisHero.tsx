@@ -14,7 +14,6 @@
  *   · `.pw-detail-btn-icon`       54~71 × 38~48 横向胶囊 + 白玻璃 —— main.css:6309
  */
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   CalendarCheck as IcoCalCheck,
   CalendarPlus as IcoCalPlus,
@@ -22,7 +21,6 @@ import {
 } from "lucide-react";
 import { PlayGlyph } from "../../common/PlayGlyph";
 import { STATUS_CN } from "../../../lib/region";
-import { TraktConnectModal } from "../../discover/tracking/TraktConnectModal";
 import { useFavorite } from "../useFavorite";
 import { useTraktWatch } from "../useTraktWatch";
 import { epLabel } from "./shared";
@@ -58,7 +56,15 @@ export function PolarisHero({
   const { fav, favGuid, busy: favBusy, toggle: toggleFav } = useFavorite(m.favItem);
   const tmdbId = Number(m.tmdbId || m.base.tmdb_id || 0);
   const mediaType = m.isSeries ? "tv" : "movie";
-  const traktWatch = useTraktWatch(tmdbId, mediaType);
+  const traktWatch = useTraktWatch({
+    tmdbId,
+    mediaType,
+    title: m.title,
+    originalTitle: m.originalTitle,
+    year: m.year,
+    bgmSubjectId: m.bgmSubjectId,
+    bgmCover: m.bgmCover,
+  });
 
   /* 题材串：Polaris 是一个 .pw-detail-meta-item 纯文本。
      分隔符用「/」而不是中点 —— 项目规范禁止用「·」当分隔符（AGENTS.md UI 第 1 条）。 */
@@ -236,17 +242,6 @@ export function PolarisHero({
           </div>
         </div>
       </div>
-
-      {traktWatch.connectOpen &&
-        createPortal(
-          <TraktConnectModal
-            status={traktWatch.status}
-            onStatusChanged={traktWatch.setStatus}
-            onConnected={traktWatch.onConnected}
-            onClose={() => traktWatch.setConnectOpen(false)}
-          />,
-          document.body,
-        )}
     </section>
   );
 }

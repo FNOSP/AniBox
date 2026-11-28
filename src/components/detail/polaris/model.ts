@@ -30,6 +30,9 @@ export type PolarisModel = {
   base: MediaItem;
   /** 解析后的 TMDB ID（覆盖未入库占位与已入库 trim_id 匹配） */
   tmdbId?: number;
+  /** 解析后的 Bangumi 条目 ID 与封面（详情页一键添加到追剧日历时同步 BGM「在看」） */
+  bgmSubjectId?: number;
+  bgmCover?: string;
   title: string;
   originalTitle: string;
   isSeries: boolean;

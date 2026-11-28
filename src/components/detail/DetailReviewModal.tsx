@@ -129,21 +129,35 @@ export function DetailReviewModal({
           )}
 
           {/* 1-5 星评分 */}
-          <div className="cv2-composer-stars" role="group" aria-label="评分">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button
-                key={n}
-                type="button"
-                className={`cv2-star-btn${displayStar >= n ? " on" : ""}`}
-                onMouseEnter={() => setHoverScore(n)}
-                onMouseLeave={() => setHoverScore(null)}
-                onClick={() => setScore(score === n ? null : n)}
-                title={SCORE_HINTS[n]}
-                aria-label={SCORE_HINTS[n]}
-              >
-                <IcoStar size={18} strokeWidth={2} aria-hidden="true" />
-              </button>
-            ))}
+          <div
+            className="cv2-composer-stars pdt-review-stars"
+            role="group"
+            aria-label="评分"
+            onMouseLeave={() => setHoverScore(null)}
+          >
+            {[1, 2, 3, 4, 5].map((n) => {
+              const active = displayStar >= n;
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  className={`cv2-star${active ? " on" : ""}`}
+                  style={{ transitionDelay: active ? `${(n - 1) * 18}ms` : "0ms" }}
+                  onMouseEnter={() => setHoverScore(n)}
+                  onClick={() => setScore(score === n ? null : n)}
+                  title={SCORE_HINTS[n]}
+                  aria-label={SCORE_HINTS[n]}
+                  aria-pressed={score === n}
+                >
+                  <IcoStar
+                    size={20}
+                    strokeWidth={2}
+                    fill={active ? "currentColor" : "none"}
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
             <span className="cv2-composer-starh">
               {displayStar ? SCORE_HINTS[displayStar] : "点击星级打分（可选）"}
             </span>

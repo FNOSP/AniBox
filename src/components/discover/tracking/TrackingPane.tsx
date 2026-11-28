@@ -1,8 +1,7 @@
-/* 发现页「追剧」：已按用户要求去掉「接着看 / 续播点」，改为 Trakt Web 同款 7 列追剧周日历 + 右侧迷你月历：
+/* 发现页「追剧」：Trakt Web 同款 7 列追剧周日历 + 右侧迷你月历：
    · 左侧主区：月份头栏 + 本周条目数 + < 今天 > 切周 + 周视图/列表切换 + 7 列海报网格（当天高亮列 + 接下来分割线）
    · 右侧栏：迷你月历（当前选中周整行框选、今天实心圆点、点击任意日期跳转）+ 数据源筛选（全部/Trakt/Bangumi）+ 同步
-   · 融合数据：Trakt 按周日历 + Bangumi 每日新番；未连 Trakt 时可一键连接并仍可用 Bangumi 日历
-   · 下方：想看清单（若非空）+ Bangumi 正在追书架 */
+   · 融合数据：Trakt 我的日历 + Bangumi 正在追番剧（严格过滤，仅显示正在追）；下方保留想看清单（非空时） */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -15,7 +14,7 @@ import {
   Link2 as IcoLink,
   X as IcoX,
 } from "lucide-react";
-import { bgmImg, tmdbImg } from "../../../lib/images";
+import { tmdbImg } from "../../../lib/images";
 import {
   fetchTraktCalendarWeek,
   fetchTraktStatus,
@@ -29,7 +28,6 @@ import {
 import { libHasTitle, normTitle, resolveLibItem, useLibIndex } from "../../../hooks/useLibIndex";
 import { useRefresh } from "../../../hooks/useRefresh";
 import type { BgmCalendarDay, BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../../types";
-import type { BgmWatchCover } from "../BgmAccountCard";
 import { localDay } from "../shared";
 import { MiniMonthCalendar, mondayOf, type CalSourceFilter } from "./MiniMonthCalendar";
 import { TraktConnectModal } from "./TraktConnectModal";
@@ -76,7 +74,6 @@ export function TrackingPane({
   const [bgmDays, setBgmDays] = useState<BgmCalendarDay[]>([]);
   const [bgmWatching, setBgmWatching] = useState<{ id: string; kind: number; name: string }[]>([]);
   const [watchlist, setWatchlist] = useState<TraktWatchlistItem[]>([]);
-  const [bgmWatch, setBgmWatch] = useState<BgmWatchCover[]>([]);
   const [busy, setBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncNote, setSyncNote] = useState("");
@@ -84,7 +81,6 @@ export function TrackingPane({
   const [connectOpen, setConnectOpen] = useState(false);
 
   const wlShelfRef = useRef<HTMLDivElement | null>(null);
-  const bgmShelfRef = useRef<HTMLDivElement | null>(null);
   const { tick: refreshTick, reportBusy } = useRefresh();
   const [lastTick, setLastTick] = useState(refreshTick);
 
@@ -92,13 +88,11 @@ export function TrackingPane({
 
   const loadBase = useCallback(async (force = false) => {
     try {
-      const [st, bgmW, bgmCal, bgmStats] = await Promise.all([
+      const [st, bgmCal, bgmStats] = await Promise.all([
         fetchTraktStatus().catch(() => null),
-        invoke<{ items?: BgmWatchCover[] }>("bgm_watching_covers", { limit: 18 }).catch(() => ({ items: [] })),
         invoke<{ days?: BgmCalendarDay[] }>("bgm_calendar", { force, noEtag: false, day: localDay() }).catch(() => ({ days: [] })),
         invoke<{ list?: { id: string; kind: number; name: string }[] }>("bgm_collect_stats").catch(() => ({ list: [] })),
       ]);
-      setBgmWatch(Array.isArray(bgmW?.items) ? bgmW.items : []);
       setBgmDays(Array.isArray(bgmCal?.days) ? bgmCal.days : []);
       setBgmWatching(Array.isArray(bgmStats?.list) ? bgmStats.list.filter((e) => e.kind === 3) : []);
       if (st) {
@@ -503,81 +497,6 @@ export function TrackingPane({
                       <div className="pdisc-mini-meta">
                         {w.year ? `${w.year} 年` : w.mediaType === "movie" ? "电影" : "剧集"}
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {/* Bangumi 正在追 */}
-        {bgmWatch.length > 0 && (
-          <section className="pdisc-mod">
-            <div className="pdisc-head">
-              <h3 className="pdisc-title">Bangumi 正在追</h3>
-              <span className="dhub-sec-cnt">{bgmWatch.length} 部</span>
-              <span className="pdisc-head-sp" />
-              <div className="pdisc-arrows">
-                <button
-                  type="button"
-                  className="pdisc-arrow"
-                  onClick={() => bgmShelfRef.current?.scrollBy({ left: -600, behavior: "smooth" })}
-                  aria-label="向左滚动"
-                >
-                  <IcoLeft size={16} />
-                </button>
-                <button
-                  type="button"
-                  className="pdisc-arrow"
-                  onClick={() => bgmShelfRef.current?.scrollBy({ left: 600, behavior: "smooth" })}
-                  aria-label="向右滚动"
-                >
-                  <IcoRight size={16} />
-                </button>
-              </div>
-            </div>
-            <div ref={bgmShelfRef} className="pdisc-shelf is-swap">
-              {bgmWatch.map((w, i) => {
-                const hit = resolveLibItem(lib.byTitle, w.name);
-                return (
-                  <div
-                    key={w.id}
-                    className="pdisc-pc"
-                    style={{ ["--i" as string]: i }}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      if (hit) {
-                        onOpenLib(hit);
-                        return;
-                      }
-                      onOpenBgm({
-                        id: w.id,
-                        type: 2,
-                        name: w.name,
-                        name_cn: w.name,
-                        air_date: "",
-                        votes: 0,
-                        doing: 0,
-                        cover: w.cover,
-                      });
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") e.preventDefault();
-                    }}
-                  >
-                    <div className="pdisc-pc-art">
-                      {w.cover ? (
-                        <img src={bgmImg(w.cover)} alt="" loading="lazy" draggable={false} />
-                      ) : (
-                        <span className="pdisc-ph"><IcoFilm size={22} /></span>
-                      )}
-                      {hit && <span className="pdisc-lib-tag">已在库</span>}
-                    </div>
-                    <div className="pdisc-mini-info">
-                      <div className="pdisc-mini-title">{w.name}</div>
-                      <div className="pdisc-mini-meta">正在追番</div>
                     </div>
                   </div>
                 );

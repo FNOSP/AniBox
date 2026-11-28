@@ -29,10 +29,7 @@ export function MiniMonthCalendar({
   onJumpToday,
   sourceFilter,
   onSourceChange,
-  traktConnected,
-  syncBusy,
   refreshBusy,
-  onSyncHistory,
   onRefresh,
 }: {
   weekStart: Date;
@@ -40,10 +37,7 @@ export function MiniMonthCalendar({
   onJumpToday: () => void;
   sourceFilter: CalSourceFilter;
   onSourceChange: (f: CalSourceFilter) => void;
-  traktConnected: boolean;
-  syncBusy: boolean;
   refreshBusy: boolean;
-  onSyncHistory: () => void;
   onRefresh: () => void;
 }) {
   const [cursorMonth, setCursorMonth] = useState(
@@ -97,9 +91,8 @@ export function MiniMonthCalendar({
   const monthTitle = `${cursorMonth.getFullYear()}年${cursorMonth.getMonth() + 1}月`;
 
   return (
-    <aside className="tcal-side">
-      <div className="tcal-side-card">
-        <div className="tcal-side-hd">
+    <div className="tcal-side-card">
+      <div className="tcal-side-hd">
           <span className="tcal-side-title">{monthTitle}</span>
           <div className="tcal-side-nav">
             <button
@@ -162,7 +155,19 @@ export function MiniMonthCalendar({
         </div>
 
         <div className="tcal-side-filter">
-          <span className="tcal-side-label">日历筛选</span>
+          <div className="tcal-filter-hd">
+            <span className="tcal-side-label">日历筛选</span>
+            <button
+              type="button"
+              className="tcal-mini-btn"
+              disabled={refreshBusy}
+              onClick={onRefresh}
+              title="刷新本周日历"
+              aria-label="刷新本周日历"
+            >
+              <IcoRefresh size={13} className={refreshBusy ? "hist-sync-spin" : ""} />
+            </button>
+          </div>
           <div className="tcal-filter-pills">
             {(
               [
@@ -182,31 +187,6 @@ export function MiniMonthCalendar({
             ))}
           </div>
         </div>
-
-        {traktConnected && (
-          <div className="tcal-side-acts">
-            <button
-              type="button"
-              className="dhub-btn-ghost tcal-full-btn"
-              disabled={syncBusy}
-              onClick={onSyncHistory}
-            >
-              <IcoRefresh size={13} className={syncBusy ? "hist-sync-spin" : ""} />
-              同步媒体库到 Trakt
-            </button>
-            <button
-              type="button"
-              className="dhub-btn-ghost"
-              disabled={refreshBusy}
-              onClick={onRefresh}
-              title="刷新本周日历"
-              aria-label="刷新本周日历"
-            >
-              <IcoRefresh size={13} className={refreshBusy ? "hist-sync-spin" : ""} />
-            </button>
-          </div>
-        )}
       </div>
-    </aside>
   );
 }

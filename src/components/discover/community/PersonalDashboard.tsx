@@ -249,11 +249,14 @@ export function PersonalDashboard({
             traktStatus={traktStatus}
             traktStats={traktStats}
             bgmAcct={bgmAcct}
+            bgmStats={bgmStats}
             onOpenTraktConnect={() => setTraktConnectOpen(true)}
             onTraktChanged={(next) => {
               setTraktStatus(next);
               if (!next.connected) setTraktStats(null);
             }}
+            onBgmChanged={(next) => setBgmAcct(next)}
+            onAfterSync={() => loadPersonal()}
           />
         </div>
       )}

@@ -33,6 +33,7 @@ import (
 	"fntvplus/internal/inject"
 	"fntvplus/internal/security"
 	"fntvplus/internal/stats"
+	"fntvplus/internal/webapp"
 )
 
 // Deps 是构造 Server 所需的依赖。
@@ -93,6 +94,17 @@ func NewServer(d Deps) *Server {
 		mux.Handle("/app/fntvplus/api/stats/enabled", d.Stats.EnabledHandler())
 		mux.Handle("/app/fntvplus/api/stats/ping", d.Stats.PingHandler())
 		mux.Handle("/app/fntvplus/api/stats/reset", d.Stats.ResetHandler())
+	}
+
+	// 2c) [fpk-webapp] 自建 SPA 静态托管（计划书 §4）：/app/fntvplus/web/。
+	//      与 /v/（旧注入版）**共存**（§4.3）：稳定后 /v/ 再 302 过去，注入插件路径
+	//      保留做应急回退；开关 webappEnabled（设置面板写 Extra，默认开）。
+	if getSettingBool(d.Config, "webappEnabled", true) {
+		mux.HandleFunc("/app/fntvplus/web/", webapp.Handler())
+		// 裸 /app/fntvplus/web（无尾斜杠）归一到带斜杠形态
+		mux.HandleFunc("/app/fntvplus/web", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+		})
 	}
 
 	// 3) 白名单代理（M3 落地，M1 先占位返回 501，避免误开代理面）。
@@ -377,6 +389,22 @@ const upstreamErrorHTML = `<!doctype html>
   </script>
 </body>
 </html>`
+
+// getSettingBool 读取 Extra 里的布尔设置键（"1"/"true" 为真，"0"/"false" 为假；
+// 缺省返回 def）。webappEnabled 等新开关走这里，不动 config 的已知字段结构。
+func getSettingBool(cfg *config.Config, key string, def bool) bool {
+	v, ok := cfg.GetSetting(key)
+	if !ok {
+		return def
+	}
+	switch strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", v))) {
+	case "1", "true", "on":
+		return true
+	case "0", "false", "off":
+		return false
+	}
+	return def
+}
 
 // proxyAPIStub 是白名单代理的占位（M3 落地）。M1 阶段返回 501，避免误开代理面。
 func proxyAPIStub(w http.ResponseWriter, r *http.Request) {

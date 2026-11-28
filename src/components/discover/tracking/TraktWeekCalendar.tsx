@@ -2,8 +2,38 @@
    · 顶部：月份标题 + 本周项目数 + 视图切换（周网格 / 紧凑列表）+ 上一周/今天/下一周
    · 周网格：7 列（周一至周日），列头显示星期与日期数字；当天实心高亮圆圈 + 整列淡底突出 + 「接下来」指示线
    · 列内卡片：大圆角 2:3 竖版海报 + 左上「已在库」标签 + 底部磨砂时刻标签 + 图下两行（中文剧名 + 第X季 第Y集） */
+import { useEffect, useState } from "react";
 import { Film as IcoFilm } from "lucide-react";
 import { bgmImg, tmdbImg } from "../../../lib/images";
+
+function SafePosterImg({ src, fallbackSrc }: { src: string; fallbackSrc?: string }) {
+  const [cur, setCur] = useState(src);
+  const [failed, setFailed] = useState(!src);
+
+  useEffect(() => {
+    setCur(src);
+    setFailed(!src);
+  }, [src]);
+
+  if (failed || !cur) {
+    return <span className="pdisc-ph"><IcoFilm size={20} /></span>;
+  }
+  return (
+    <img
+      src={cur}
+      alt=""
+      loading="lazy"
+      draggable={false}
+      onError={() => {
+        if (fallbackSrc && cur !== fallbackSrc) {
+          setCur(fallbackSrc);
+        } else {
+          setFailed(true);
+        }
+      }}
+    />
+  );
+}
 
 export type WeekCalendarEntry = {
   key: string;
@@ -98,7 +128,8 @@ export function TraktWeekCalendar({
             </div>
             <div className="ptrack-cal-grid">
               {d.items.map((it) => {
-                const img = it.source === "bgm" ? bgmImg(it.poster, "large") : tmdbImg(it.poster, "w500");
+                const img = it.source === "bgm" ? bgmImg(it.poster) : tmdbImg(it.poster, "w500");
+                const fb = it.source === "trakt" && it.poster ? tmdbImg(it.poster, "w342") : "";
                 return (
                   <div
                     key={it.key}
@@ -114,7 +145,7 @@ export function TraktWeekCalendar({
                     }}
                   >
                     <span className="ptrack-cal-poster">
-                      {img ? <img src={img} alt="" loading="lazy" draggable={false} /> : <IcoFilm size={14} />}
+                      <SafePosterImg src={img} fallbackSrc={fb} />
                     </span>
                     <div className="ptrack-cal-info">
                       <b>{it.title}</b>
@@ -154,7 +185,8 @@ export function TraktWeekCalendar({
 
             <div className="tcal-col-cards">
               {d.items.map((it, idx) => {
-                const img = it.source === "bgm" ? bgmImg(it.poster, "large") : tmdbImg(it.poster, "w500");
+                const img = it.source === "bgm" ? bgmImg(it.poster) : tmdbImg(it.poster, "w500");
+                const fb = it.source === "trakt" && it.poster ? tmdbImg(it.poster, "w342") : "";
                 return (
                   <div key={it.key} className="tcal-card-slot">
                     {d.isToday && idx === nextIdx && (
@@ -177,11 +209,7 @@ export function TraktWeekCalendar({
                       }}
                     >
                       <div className="tcal-poster">
-                        {img ? (
-                          <img src={img} alt="" loading="lazy" draggable={false} />
-                        ) : (
-                          <span className="pdisc-ph"><IcoFilm size={20} /></span>
-                        )}
+                        <SafePosterImg src={img} fallbackSrc={fb} />
                         {it.inLib && <span className="pdisc-lib-tag">已在库</span>}
                         {(it.timeLabel || it.source === "trakt") && (
                           <span className="tcal-time-pill">

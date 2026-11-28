@@ -360,6 +360,8 @@ export type BgmCalendarItem = {
   votes: number;
   doing: number;
   cover: string;
+  /** 日历大图（large → common → medium，取自上游真实字段） */
+  coverLarge?: string;
 };
 
 /** 星期分组（/calendar 的顶层元素：上游是**裸数组**，不是 /v0 的 {data,total}） */

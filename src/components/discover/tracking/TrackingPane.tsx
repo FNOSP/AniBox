@@ -214,7 +214,7 @@ export function TrackingPane({
               source: "bgm",
               bgmId: it.id,
               title,
-              poster: it.cover || "",
+              poster: it.coverLarge || it.cover || "",
               airIso: `${dayYmd}T12:00:00`,
               dayYmd,
               timeLabel: "",

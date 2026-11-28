@@ -74,6 +74,8 @@ export type TraktCalendarItem = {
   tmdbId: number;
   mediaType: "tv";
   title: string;
+  originalTitle?: string;
+  rawTitle?: string;
   poster: string;
   backdropPath?: string;
   firstAired: string;

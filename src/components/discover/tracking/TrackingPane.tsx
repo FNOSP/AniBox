@@ -73,6 +73,7 @@ export function TrackingPane({
   const [traktItems, setTraktItems] = useState<TraktCalendarItem[]>([]);
   const [bgmDays, setBgmDays] = useState<BgmCalendarDay[]>([]);
   const [bgmWatching, setBgmWatching] = useState<{ id: string; kind: number; name: string }[]>([]);
+  const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number }>>({});
   const [watchlist, setWatchlist] = useState<TraktWatchlistItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
@@ -153,6 +154,75 @@ export function TrackingPane({
     );
   }, [active, refreshTick, lastTick, weekStartStr, loadBase, loadWeek, reportBusy]);
 
+  // 为追剧日历里的 Bangumi 正在追番剧补全 AniList 精确放送时刻（与 BgmPane 同口径）
+  useEffect(() => {
+    if (!active || sourceFilter === "trakt" || !bgmWatching.length || !bgmDays.length) return;
+    const subIds = new Set(bgmWatching.map((e) => e.id));
+    const subNames = new Set(bgmWatching.map((e) => normTitle(e.name)).filter(Boolean));
+    const matchedDays: { offset: number; items: BgmCalendarItem[] }[] = [];
+    for (const dayGroup of bgmDays) {
+      const offset = dayGroup.id - 1;
+      if (offset < 0 || offset > 6) continue;
+      const followed = (dayGroup.items ?? []).filter(
+        (it) =>
+          subIds.has(String(it.id)) ||
+          libHasTitle(subNames, it.name_cn || it.name) ||
+          (!!it.name && libHasTitle(subNames, it.name)),
+      );
+      if (followed.length > 0) matchedDays.push({ offset, items: followed });
+    }
+    if (!matchedDays.length) return;
+
+    let alive = true;
+    void Promise.all(
+      matchedDays.map(async ({ offset, items }) => {
+        const d = new Date(weekStart);
+        d.setDate(d.getDate() + offset);
+        d.setHours(0, 0, 0, 0);
+        const start = Math.floor(d.getTime() / 1000);
+        try {
+          const res = await invoke<{ items?: { episode: number; airingAt: number; titles: string[] }[] }>(
+            "anilist_day_schedule",
+            { start, end: start + 86400 },
+          );
+          const idx = new Map<string, { ep: number; at: number }>();
+          for (const s of res?.items ?? []) {
+            for (const t of s.titles ?? []) {
+              const n = normTitle(t);
+              if (n.length >= 2 && !idx.has(n)) idx.set(n, { ep: s.episode, at: s.airingAt });
+            }
+          }
+          const out: Record<string, { ep: number; at: number }> = {};
+          for (const it of items) {
+            const keys = [normTitle(it.name_cn || it.name), normTitle(it.name)].filter((k) => k.length >= 2);
+            let hit = keys.map((k) => idx.get(k)).find(Boolean);
+            if (!hit) {
+              const kk = keys.filter((k) => k.length >= 3);
+              for (const [t, v] of idx) {
+                if (t.length >= 3 && kk.some((k) => t.startsWith(k) || k.startsWith(t))) {
+                  hit = v;
+                  break;
+                }
+              }
+            }
+            if (hit) out[String(it.id)] = hit;
+          }
+          return out;
+        } catch {
+          return {};
+        }
+      }),
+    ).then((parts) => {
+      if (!alive) return;
+      const merged: Record<string, { ep: number; at: number }> = {};
+      for (const p of parts) Object.assign(merged, p);
+      setAirMap(merged);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [active, sourceFilter, weekStart, bgmDays, bgmWatching]);
+
   // 合并本周正在追的剧集（Trakt 我的日历 + Bangumi 正在追<kind=3>，绝不显示未追的公开全表）
   const weekEntries = useMemo<WeekCalendarEntry[]>(() => {
     const start = new Date(weekStart);
@@ -209,16 +279,20 @@ export function TrackingPane({
             const norm = normTitle(title);
             if (norm && seenPerDay.has(`${dayYmd}|${norm}`)) continue;
             if (norm) seenPerDay.add(`${dayYmd}|${norm}`);
+            const air = airMap[String(it.id)];
+            const airIso = air ? new Date(air.at * 1000).toISOString() : `${dayYmd}T12:00:00`;
+            const timeLabel = air ? fmtTime12(airIso) : "";
+            const epLabel = air && air.ep > 0 ? `第${air.ep}集` : "新番更新";
             out.push({
               key: `bgm-${it.id}-${dayYmd}`,
               source: "bgm",
               bgmId: it.id,
               title,
               poster: it.coverLarge || it.cover || "",
-              airIso: `${dayYmd}T12:00:00`,
+              airIso,
               dayYmd,
-              timeLabel: "",
-              epLabel: "新番更新",
+              timeLabel,
+              epLabel,
               episodeTitle: "",
               inLib:
                 !!resolveLibItem(lib.byTitle, title) ||
@@ -231,7 +305,7 @@ export function TrackingPane({
     }
 
     return out;
-  }, [weekStart, sourceFilter, status?.connected, traktItems, bgmDays, bgmWatching, lib.byTitle]);
+  }, [weekStart, sourceFilter, status?.connected, traktItems, bgmDays, bgmWatching, airMap, lib.byTitle]);
 
   const openCalendarEntry = (entry: WeekCalendarEntry) => {
     const hit = resolveLibItem(lib.byTitle, entry.title);

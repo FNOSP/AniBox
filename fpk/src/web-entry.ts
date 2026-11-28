@@ -27,6 +27,7 @@ import './preload/plugins/mobileStyle';
 // [lc-1319] UI 模式手动切换按钮（右下角浮层，贴「每日放送」上方；依赖 mobileStyle 模式真源）
 import './preload/plugins/uiModeToggle';
 import './preload/plugins/pageAnim';
+import './preload/plugins/pauseGuard'; // [pause-guard] 拦截「暂停后转码完成轮询触发的自动 play」（用户报障：暂停后一会儿自动播放）
 import './preload/plugins/personWorks';
 import './preload/plugins/playMemory';
 // playButton / playChoice / playMaskButton 不挂载（[v0.70.0]）：外部播放器（MPV/PotPlayer）

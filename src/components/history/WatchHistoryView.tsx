@@ -20,6 +20,7 @@ import {
   Sparkles as IcoSparklesL,
 } from "lucide-react";
 import { imgUrl } from "../../lib/images";
+import { buildHeat, fmtDay, heatLevel, type HistoryHeatDay } from "../../lib/watchStats";
 import { useRefresh } from "../../hooks/useRefresh";
 import { MediaItem } from "../../types";
 import { WatchReport } from "./WatchReport";
@@ -69,8 +70,7 @@ export type HistoryItem = {
   myReview?: string;
 };
 
-/** [lc-1668] 热力图的一天（count = 当天去重作品数；同一部剧一天只算一次） */
-export type HistoryHeatDay = { y: number; m0: number; d: number; count: number };
+export type { HistoryHeatDay };
 
 type HistoryResp = {
   items?: HistoryItem[];
@@ -197,59 +197,7 @@ function Stars({ value, size = 13 }: { value: number; size?: number }) {
   );
 }
 
-/* ── 热力图（GitHub 贡献图口径，照抄原项目：列=周、行=星期，53 周 = 过去一年） ── */
-
-type HeatCell = { date: Date; count: number; future: boolean };
-
-const HEAT_CELL = 12; // 与 37-history.css 的 --hist-hcell 同步
-const HEAT_GAP = 4;
-const HEAT_WEEKS = 53;
-
-function localKey(d: Date): string {
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
-const pad2 = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-const fmtDay = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-/** 颜色档位（照抄原项目）：0=空 1=1部 2=2~3 3=4~5 4=6+ */
-const heatLevel = (c: number) => (c <= 0 ? 0 : c === 1 ? 1 : c <= 3 ? 2 : c <= 5 ? 3 : 4);
-
-function buildHeat(days: HistoryHeatDay[]) {
-  const counts = new Map<string, number>();
-  for (const b of days) {
-    if (b.count > 0) counts.set(`${b.y}-${b.m0}-${b.d}`, b.count);
-  }
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const end = new Date(today);
-  end.setDate(end.getDate() + (6 - end.getDay())); // 对齐到周六（本周尾）
-  const start = new Date(end);
-  start.setDate(start.getDate() - (HEAT_WEEKS * 7 - 1)); // 起点 = 周日
-  const weeks: HeatCell[][] = [];
-  const cursor = new Date(start);
-  for (let w = 0; w < HEAT_WEEKS; w++) {
-    const col: HeatCell[] = [];
-    for (let dow = 0; dow < 7; dow++) {
-      const future = cursor > today;
-      col.push({ date: new Date(cursor), count: future ? 0 : counts.get(localKey(cursor)) ?? 0, future });
-      cursor.setDate(cursor.getDate() + 1);
-    }
-    weeks.push(col);
-  }
-  // 月份标签：月份变化时打一个，隔一个打（避免 53 周挤满，照抄原项目口径）
-  const months: { left: number; text: string }[] = [];
-  let lastMonth = -1;
-  let skip = 0;
-  weeks.forEach((wk, wi) => {
-    const m = wk[0].date.getMonth();
-    if (m !== lastMonth) {
-      if (skip % 2 === 0) months.push({ left: wi * (HEAT_CELL + HEAT_GAP), text: `${m + 1}月` });
-      lastMonth = m;
-      skip++;
-    }
-  });
-  const total = [...counts.values()].reduce((s, n) => s + n, 0);
-  return { weeks, months, total, activeDays: counts.size };
-}
+/* ── 热力图（已抽至 src/lib/watchStats.ts 共用） ── */
 
 const WEEKDAY_LABELS = ["日", "一", "二", "三", "四", "五", "六"];
 

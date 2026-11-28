@@ -125,7 +125,16 @@ export class HlsEngine implements MediaEngine {
   }
 
   play(): void {
-    void this.video?.play().catch(() => {});
+    const v = this.video;
+    if (!v) return;
+    v.play().catch((e) => {
+      // 自动播放策略拦截（NotAllowedError）：无 user activation 的起播（自动连播
+      // 的下一集等）按 Chrome 允许路径走 muted 起播，播起来后由控件条手动恢复声音
+      if (e && (e.name === "NotAllowedError" || String(e).includes("play()"))) {
+        v.muted = true;
+        v.play().catch(() => {});
+      }
+    });
   }
   pause(): void {
     this.video?.pause();

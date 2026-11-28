@@ -6,7 +6,7 @@
 //   · 登录复用 fpk 代理现有机制（Cookie 落 IP + 访问密码门禁，计划书 §4.3）：
 //     启动 probe_session 探活，失败时跳现有飞牛登录页（SPA 不做登录页）；
 //   · 桌面壳专属（TitleBar/NavCapsule/更新器/关闭询问）不进网页端。
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "./platform";
 import { listen } from "./platform/events";
 import { DetailView } from "./components/detail/DetailView";
@@ -227,6 +227,30 @@ export function WebApp() {
     const t = window.setTimeout(() => setErr(""), 6000);
     return () => window.clearTimeout(t);
   }, [err]);
+
+  // 桌面 play_item 命令的网页端承接（platform 层改派）：导航到网页播放器。
+  // 标题取当前详情条目（DetailView 的播放按钮都在详情页内）。
+  const detailItemRef = useRef<MediaItem | null>(null);
+  useEffect(() => {
+    detailItemRef.current = detailItem;
+  }, [detailItem]);
+  useEffect(() => {
+    const un = listen<{ guid: string; mediaGuid?: string }>("webapp-play", (e) => {
+      const it = detailItemRef.current;
+      const title = String(it?.title ?? "").trim();
+      const tvTitle = String(it?.tv_title ?? "").trim();
+      setPlayTarget({
+        guid: e.payload?.guid ?? "",
+        title: tvTitle || title || "播放",
+        tvTitle: tvTitle || undefined,
+        ...(it ? {} : {}),
+      } as PlayTarget);
+      setView("player");
+    });
+    return () => {
+      un.then((f) => f()).catch(() => {});
+    };
+  }, []);
 
   // 「继续观看」刷新信号（播放器上报后 emit，壳级转发给 HomePage 通过事件总线）
   useEffect(() => {
@@ -466,7 +490,9 @@ function SidebarNav({
   onOpenHistory: () => void;
   onOpenSettings: () => void;
 }) {
-  const shown = useDelayedUnmount(open);
+  // useDelayedUnmount 返回 [mounted, closing] 元组——此前误当布尔用导致 scrim 常驻
+  // 盖住整个内容区（真手势点击全被拦，真机验收 round-10 命中测试实锤）。
+  const [shown] = useDelayedUnmount(open);
   if (!shown) return null;
   return (
     <>

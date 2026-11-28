@@ -73,14 +73,16 @@ export class ProgressReporter {
     if (!s) return;
     if (positionSec <= 0 || durationSec <= 0) return;
     this.lastSentSec = positionSec;
-    // 飞牛 play/record（ts/duration 秒）；body 形状照 fnos_progress.rs report
+    // 飞牛 play/record（ts/duration 秒）；body 形状照 fnos_progress.rs report：
+    // play_link = **主机名**（host_of(server) 剥 scheme/端口后的部分，实测传转码链接
+    // 会 Invalid Params）；media/video/audio/subtitle guid 必须全量（play/info 的 meta）。
     reportProgressToFnos({
       item_guid: s.itemGuid,
       media_guid: s.mediaGuid,
       video_guid: s.videoGuid,
       audio_guid: s.audioGuid,
       subtitle_guid: s.subtitleGuid,
-      play_link: s.playLink,
+      play_link: location.hostname,
       ts: Math.floor(positionSec),
       duration: Math.floor(durationSec),
     })

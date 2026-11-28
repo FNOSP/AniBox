@@ -29,8 +29,8 @@ pub const DEFAULT_BASE: &str = "https://inbox.690075.xyz";
 /// 设备码的盐。**改动会让所有用户变成「新用户」**（历史评论找不回来），不要动。
 const DEVICE_SALT: &str = "anibox-community-v1:";
 
-const LIST_TIMEOUT_MS: u64 = 8000;
-const WRITE_TIMEOUT_MS: u64 = 12000;
+const LIST_TIMEOUT_MS: u64 = 20_000;
+const WRITE_TIMEOUT_MS: u64 = 25_000;
 
 /// [lc-2402] community_auth 复用同一 HTTP 客户端（连接池/超时口径一致）。
 pub(crate) fn http() -> &'static reqwest::Client {
@@ -38,7 +38,9 @@ pub(crate) fn http() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .user_agent("AniBox/community")
-            .connect_timeout(Duration::from_secs(5))
+            .connect_timeout(Duration::from_secs(12))
+            .tcp_keepalive(Duration::from_secs(30))
+            .pool_idle_timeout(Duration::from_secs(90))
             .build()
             .expect("community http client")
     })

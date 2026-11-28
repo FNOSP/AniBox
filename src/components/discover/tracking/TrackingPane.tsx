@@ -1,13 +1,12 @@
-/* 发现页「追剧模式」（Polaris 风格 UI 对齐）：
-   · 顶部环境光总览横幅（采样首部追剧作品剧照 + 状态胶囊 + 同步/声波刷新）
-   · 「接着看」Polaris 16:9.2 横向书架（集数进度条 + 在库可播直达 + 「不再继续」隐藏防复活）
-   · 「未看完续播点」横向书架（已完成集自动剔除 + 单条清除）
-   · 「Bangumi 正在追」Polaris .pdisc-pc 渐变海报书架
-   · 「追剧放送日历」深色图表卡 + PolarisSegmented 分段切换（全部｜今日｜即将播出｜近期已播）
-   · 「想看清单」Polaris 环境光书架 + PolarisSegmented（全部｜剧集｜电影） */
+/* 发现页「追剧模式」（浅/深双主题通透玻璃卡片 + Polaris 书架交互）：
+   · 顶部轻盈玻璃状态条（淡彩环境光晕，浅色通透白亮、深色深灰玻璃）
+   · 「接着看」&「未看完续播点」16:9 剧照 + 图下干净信息区横滑书架
+   · 「追剧放送日历」自适应玻璃卡片网格 + 分段筛选 + 默认折叠展开
+   · 「想看清单」&「Bangumi 正在追」竖版海报横滑书架 */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ChevronDown as IcoDown,
   ChevronLeft as IcoLeft,
   ChevronRight as IcoRight,
   Film as IcoFilm,
@@ -34,6 +33,8 @@ import { TraktConnectModal } from "./TraktConnectModal";
 
 type CalFilter = "all" | "today" | "upcoming" | "recent";
 type WlFilter = "all" | "tv" | "movie";
+
+const CAL_PREVIEW_LIMIT = 10;
 
 function epTag(season: number, episode: number): string {
   if (!season && !episode) return "";
@@ -73,6 +74,7 @@ export function TrackingPane({
   const [err, setErr] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
   const [calFilter, setCalFilter] = useState<CalFilter>("all");
+  const [calExpanded, setCalExpanded] = useState(false);
   const [wlFilter, setWlFilter] = useState<WlFilter>("all");
 
   const upShelfRef = useRef<HTMLDivElement | null>(null);
@@ -218,20 +220,19 @@ export function TrackingPane({
     return list;
   }, [data?.calendar, calFilter]);
 
+  const shownCalendar = calExpanded ? filteredCalendar : filteredCalendar.slice(0, CAL_PREVIEW_LIMIT);
+
   const filteredWatchlist = useMemo(() => {
     const list = data?.watchlist ?? [];
     if (wlFilter === "all") return list;
     return list.filter((w) => w.mediaType === wlFilter);
   }, [data?.watchlist, wlFilter]);
 
-  // 顶部环境光横幅主视觉图：优先首部接着看剧照 → 首部续播点 → 想看清单 → BGM 封面
   const heroArt = useMemo(() => {
     const up = data?.upNext.find((x) => x.backdropPath || x.poster);
-    if (up) return tmdbImg(up.backdropPath || up.poster, "w1280");
+    if (up) return tmdbImg(up.backdropPath || up.poster, "w780");
     const pb = data?.playback.find((x) => x.backdropPath || x.poster);
-    if (pb) return tmdbImg(pb.backdropPath || pb.poster, "w1280");
-    const wl = data?.watchlist.find((x) => x.backdropPath || x.poster);
-    if (wl) return tmdbImg(wl.backdropPath || wl.poster, "w1280");
+    if (pb) return tmdbImg(pb.backdropPath || pb.poster, "w780");
     const bg = bgmWatch.find((x) => x.cover);
     return bg ? bgmImg(bg.cover) : "";
   }, [data, bgmWatch]);
@@ -244,7 +245,7 @@ export function TrackingPane({
   return (
     <div className="dhub-scroll pdisc-scroll">
       <div className="pdisc-flow ptrack-flow">
-        {/* Polaris 环境光追剧模式总览横幅 */}
+        {/* 轻盈自适应玻璃追剧状态条 */}
         <header className="ptrack-hero">
           {heroArt && (
             <div
@@ -255,43 +256,47 @@ export function TrackingPane({
           )}
           <div className="ptrack-hero-body">
             <div className="ptrack-hero-left">
-              <div className="ptrack-hero-kicker">
-                <span className={`dhub-dot${status?.connected ? " on" : ""}`} />
-                <span>
-                  {status?.connected
-                    ? `Trakt 追剧模式 ${status.username || "已授权"}`
-                    : "Trakt 追剧模式未连接"}
+              <div className="ptrack-hero-title-row">
+                <h2 className="ptrack-hero-title">追剧进度</h2>
+                <span className="ptrack-conn-pill">
+                  <span className={`dhub-dot${status?.connected ? " on" : ""}`} />
+                  {status?.connected ? `Trakt ${status.username || "已连接"}` : "Trakt 未连接"}
                 </span>
               </div>
-              <h2 className="ptrack-hero-title">我的追剧进度</h2>
               <div className="ptrack-hero-stats">
                 {status?.connected && data ? (
                   <>
-                    <span className="ptrack-stat-pill">
-                      <b>{data.upNext.length}</b> 部待追
-                    </span>
-                    <span className="ptrack-stat-pill">
-                      <b>{data.playback.length}</b> 个续播点
-                    </span>
-                    <span className="ptrack-stat-pill">
-                      <b>{data.calendar.length}</b> 集近期更新
-                    </span>
-                    <span className="ptrack-stat-pill">
-                      <b>{data.watchlist.length}</b> 部想看
-                    </span>
+                    {data.upNext.length > 0 && (
+                      <span className="ptrack-stat-pill">
+                        待追 <b>{data.upNext.length}</b> 部
+                      </span>
+                    )}
+                    {data.playback.length > 0 && (
+                      <span className="ptrack-stat-pill">
+                        续播 <b>{data.playback.length}</b> 项
+                      </span>
+                    )}
+                    {data.calendar.length > 0 && (
+                      <span className="ptrack-stat-pill">
+                        近期更新 <b>{data.calendar.length}</b> 集
+                      </span>
+                    )}
+                    {data.watchlist.length > 0 && (
+                      <span className="ptrack-stat-pill">
+                        想看 <b>{data.watchlist.length}</b> 部
+                      </span>
+                    )}
                   </>
                 ) : (
-                  <span className="ptrack-stat-pill">
-                    播放进度自动同步（≥92% 标记已看）
-                  </span>
+                  <span className="ptrack-stat-pill">连接后自动同步播放进度与下一集提醒</span>
                 )}
                 {bgmWatch.length > 0 && (
                   <span className="ptrack-stat-pill">
                     Bangumi 在追 <b>{bgmWatch.length}</b> 部
                   </span>
                 )}
+                {syncNote && <span className="ptrack-hero-note">{syncNote}</span>}
               </div>
-              {syncNote && <div className="ptrack-hero-note">{syncNote}</div>}
             </div>
 
             <div className="ptrack-hero-acts">
@@ -299,16 +304,16 @@ export function TrackingPane({
                 <>
                   <button
                     type="button"
-                    className="pdisc-mq-btn-ghost"
+                    className="dhub-btn-ghost"
                     disabled={syncBusy || busy}
                     onClick={() => void runHistorySync()}
                   >
-                    <IcoRefresh size={14} className={syncBusy ? "hist-sync-spin" : ""} />
+                    <IcoRefresh size={13} className={syncBusy ? "hist-sync-spin" : ""} />
                     同步库内记录
                   </button>
                   <button
                     type="button"
-                    className={`pdisc-refresh-btn ptrk-light-wave${busy ? " loading" : ""}`}
+                    className={`pdisc-refresh-btn${busy ? " loading" : ""}`}
                     title="刷新追剧数据"
                     aria-label="刷新追剧数据"
                     onClick={() => void loadAll(true)}
@@ -322,10 +327,10 @@ export function TrackingPane({
               ) : (
                 <button
                   type="button"
-                  className="pdisc-mq-btn"
+                  className="pl-solid pl-h-sm"
                   onClick={() => setConnectOpen(true)}
                 >
-                  <IcoLink size={15} />
+                  <IcoLink size={14} />
                   连接 Trakt
                 </button>
               )}
@@ -351,7 +356,7 @@ export function TrackingPane({
               </section>
             ) : data ? (
               <>
-                {/* 1. 接着看 Polaris 横向书架 */}
+                {/* 1. 接着看：16:9 剧照 + 图下干净信息区 */}
                 <section className="pdisc-mod">
                   <div className="pdisc-head">
                     <h3 className="pdisc-title">接着看</h3>
@@ -423,18 +428,18 @@ export function TrackingPane({
                               >
                                 <IcoX size={13} />
                               </button>
-                              <div className="ptrack-up-info">
-                                <div className="ptrack-up-title">{u.title}</div>
-                                <div className="ptrack-up-sub">
-                                  {u.episodeTitle ||
-                                    (u.aired > 0 ? `已看 ${u.completed}/${u.aired} 集` : `已看 ${u.completed} 次`)}
-                                </div>
-                              </div>
                               {u.aired > 0 && (
                                 <div className="ptrack-prog">
                                   <span style={{ width: `${pct}%` }} />
                                 </div>
                               )}
+                            </div>
+                            <div className="ptrack-up-body">
+                              <div className="ptrack-up-title">{u.title}</div>
+                              <div className="ptrack-up-sub">
+                                {u.episodeTitle ||
+                                  (u.aired > 0 ? `已看 ${u.completed}/${u.aired} 集` : `已看 ${u.completed} 次`)}
+                              </div>
                             </div>
                           </div>
                         );
@@ -509,15 +514,15 @@ export function TrackingPane({
                               >
                                 <IcoX size={13} />
                               </button>
-                              <div className="ptrack-up-info">
-                                <div className="ptrack-up-title">{p.title}</div>
-                                <div className="ptrack-up-sub">
-                                  {p.mediaType === "tv" ? epTag(p.season, p.episode) : "电影"}
-                                  {p.episodeTitle ? ` ${p.episodeTitle}` : ""}
-                                </div>
-                              </div>
                               <div className="ptrack-prog">
                                 <span style={{ width: `${pct}%` }} />
+                              </div>
+                            </div>
+                            <div className="ptrack-up-body">
+                              <div className="ptrack-up-title">{p.title}</div>
+                              <div className="ptrack-up-sub">
+                                {p.mediaType === "tv" ? epTag(p.season, p.episode) : "电影"}
+                                {p.episodeTitle ? ` ${p.episodeTitle}` : ""}
                               </div>
                             </div>
                           </div>
@@ -527,9 +532,9 @@ export function TrackingPane({
                   </section>
                 )}
 
-                {/* 3. 14 日追剧日历（Polaris 深色图表卡 + 分段切换） */}
+                {/* 3. 14 日追剧日历（通透玻璃卡网格 + 分段筛选 + 默认折叠 10 条） */}
                 <section className="ptrack-cal-card">
-                  <div className="pdisc-head ptrk-cal-head">
+                  <div className="pdisc-head">
                     <h3 className="pdisc-title">追剧放送日历</h3>
                     <PolarisSegmented<CalFilter>
                       options={[
@@ -539,122 +544,127 @@ export function TrackingPane({
                         { key: "recent", label: "近期已播" },
                       ]}
                       value={calFilter}
-                      onChange={setCalFilter}
+                      onChange={(v) => {
+                        setCalFilter(v);
+                        setCalExpanded(false);
+                      }}
                       ariaLabel="日历筛选"
                     />
                     <span className="pdisc-head-sp" />
-                    <span className="ptrack-cal-cnt">{filteredCalendar.length} 集</span>
+                    <span className="dhub-sec-cnt">{filteredCalendar.length} 集</span>
                   </div>
 
                   {filteredCalendar.length === 0 ? (
-                    <div className="pdisc-chart-empty">当前筛选暂无更新剧集</div>
+                    <div className="dhub-empty">当前筛选暂无更新剧集</div>
                   ) : (
-                    <div key={calFilter} className="ptrack-cal-grid is-swap">
-                      {filteredCalendar.map((c, idx) => {
-                        const p = tmdbImg(c.poster, "w185");
-                        return (
-                          <div
-                            key={`${c.tmdbId}-${c.season}-${c.episode}-${idx}`}
-                            className="pdisc-cr ptrack-cr"
-                            role="button"
-                            tabIndex={0}
-                            onClick={() =>
-                              openEntry(c.tmdbId, c.title, "tv", "", c.poster, c.backdropPath || "")
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                openEntry(c.tmdbId, c.title, "tv", "", c.poster, c.backdropPath || "");
+                    <>
+                      <div key={calFilter} className="ptrack-cal-grid is-swap">
+                        {shownCalendar.map((c, idx) => {
+                          const p = tmdbImg(c.poster, "w185");
+                          return (
+                            <div
+                              key={`${c.tmdbId}-${c.season}-${c.episode}-${idx}`}
+                              className="ptrack-cal-item"
+                              style={{ ["--i" as string]: idx }}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() =>
+                                openEntry(c.tmdbId, c.title, "tv", "", c.poster, c.backdropPath || "")
                               }
-                            }}
-                          >
-                            <span className="pdisc-cr-p">
-                              {p ? <img src={p} alt="" loading="lazy" draggable={false} /> : <IcoFilm size={14} />}
-                            </span>
-                            <div className="pdisc-cr-t">
-                              <b>{c.title}</b>
-                              <small>
-                                {fmtAirDay(c.firstAired)}
-                                {c.episodeTitle ? ` ${c.episodeTitle}` : ""}
-                              </small>
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  openEntry(c.tmdbId, c.title, "tv", "", c.poster, c.backdropPath || "");
+                                }
+                              }}
+                            >
+                              <span className="ptrack-cal-poster">
+                                {p ? <img src={p} alt="" loading="lazy" draggable={false} /> : <IcoFilm size={14} />}
+                              </span>
+                              <div className="ptrack-cal-info">
+                                <b>{c.title}</b>
+                                <small>
+                                  {fmtAirDay(c.firstAired)}
+                                  {c.episodeTitle ? ` ${c.episodeTitle}` : ""}
+                                </small>
+                              </div>
+                              <span className="ptrack-cr-ep">{epTag(c.season, c.episode)}</span>
                             </div>
-                            <span className="ptrack-cr-ep">{epTag(c.season, c.episode)}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
+                          );
+                        })}
+                      </div>
+                      {filteredCalendar.length > CAL_PREVIEW_LIMIT && (
+                        <button
+                          type="button"
+                          className="ptrack-cal-more"
+                          onClick={() => setCalExpanded((v) => !v)}
+                        >
+                          <IcoDown size={14} className={calExpanded ? "rot" : ""} />
+                          {calExpanded ? "收起日历" : `展开全部 ${filteredCalendar.length} 集`}
+                        </button>
+                      )}
+                    </>
                   )}
                 </section>
 
-                {/* 4. 想看清单（Polaris 环境光书架 + 类型分段） */}
-                <section className="pdisc-amb">
-                  {wlBgArt && (
-                    <div
-                      key={wlBgArt}
-                      className="pdisc-amb-bg is-on"
-                      style={{ backgroundImage: `url('${wlBgArt}')` }}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <div className="pdisc-head">
-                    <h3 className="pdisc-title">想看清单</h3>
-                    <PolarisSegmented<WlFilter>
-                      options={[
-                        { key: "all", label: "全部" },
-                        { key: "tv", label: "剧集" },
-                        { key: "movie", label: "电影" },
-                      ]}
-                      value={wlFilter}
-                      onChange={setWlFilter}
-                      ariaLabel="想看清单类型"
-                    />
-                    <span className="pdisc-head-sp" />
-                    <div className="pdisc-arrows">
-                      <button
-                        type="button"
-                        className="pdisc-arrow"
-                        onClick={() => wlShelfRef.current?.scrollBy({ left: -600, behavior: "smooth" })}
-                        aria-label="向左滚动"
-                      >
-                        <IcoLeft size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        className="pdisc-arrow"
-                        onClick={() => wlShelfRef.current?.scrollBy({ left: 600, behavior: "smooth" })}
-                        aria-label="向右滚动"
-                      >
-                        <IcoRight size={16} />
-                      </button>
+                {/* 4. 想看清单（支持有数据时才占位） */}
+                {data.watchlist.length > 0 && (
+                  <section className="pdisc-amb">
+                    {wlBgArt && (
+                      <div
+                        key={wlBgArt}
+                        className="pdisc-amb-bg is-on"
+                        style={{ backgroundImage: `url('${wlBgArt}')` }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <div className="pdisc-head">
+                      <h3 className="pdisc-title">想看清单</h3>
+                      <PolarisSegmented<WlFilter>
+                        options={[
+                          { key: "all", label: "全部" },
+                          { key: "tv", label: "剧集" },
+                          { key: "movie", label: "电影" },
+                        ]}
+                        value={wlFilter}
+                        onChange={setWlFilter}
+                        ariaLabel="想看清单类型"
+                      />
+                      <span className="pdisc-head-sp" />
+                      <div className="pdisc-arrows">
+                        <button
+                          type="button"
+                          className="pdisc-arrow"
+                          onClick={() => wlShelfRef.current?.scrollBy({ left: -600, behavior: "smooth" })}
+                          aria-label="向左滚动"
+                        >
+                          <IcoLeft size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pdisc-arrow"
+                          onClick={() => wlShelfRef.current?.scrollBy({ left: 600, behavior: "smooth" })}
+                          aria-label="向右滚动"
+                        >
+                          <IcoRight size={16} />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  {filteredWatchlist.length === 0 ? (
-                    <div className="pdisc-chart-empty">当前清单为空</div>
-                  ) : (
-                    <div ref={wlShelfRef} key={wlFilter} className="pdisc-shelf pdisc-shelf--poster is-swap">
-                      {filteredWatchlist.map((w, i) => {
-                        const poster = tmdbImg(w.poster, "w342");
-                        const inLib = !!resolveLibItem(lib.byTitle, w.title);
-                        return (
-                          <div
-                            key={`${w.mediaType}-${w.tmdbId}`}
-                            className="pdisc-pc ptrack-wl-card"
-                            style={{ ["--i" as string]: i }}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() =>
-                              openEntry(
-                                w.tmdbId,
-                                w.title,
-                                w.mediaType,
-                                w.year,
-                                w.poster,
-                                w.backdropPath || "",
-                              )
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
+                    {filteredWatchlist.length === 0 ? (
+                      <div className="dhub-empty">该类型下暂无条目</div>
+                    ) : (
+                      <div ref={wlShelfRef} key={wlFilter} className="pdisc-shelf pdisc-shelf--poster is-swap">
+                        {filteredWatchlist.map((w, i) => {
+                          const poster = tmdbImg(w.poster, "w342");
+                          const inLib = !!resolveLibItem(lib.byTitle, w.title);
+                          return (
+                            <div
+                              key={`${w.mediaType}-${w.tmdbId}`}
+                              className="pdisc-pc ptrack-wl-card"
+                              style={{ ["--i" as string]: i }}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() =>
                                 openEntry(
                                   w.tmdbId,
                                   w.title,
@@ -662,46 +672,61 @@ export function TrackingPane({
                                   w.year,
                                   w.poster,
                                   w.backdropPath || "",
-                                );
+                                )
                               }
-                            }}
-                          >
-                            <div className="pdisc-pc-art">
-                              {poster ? (
-                                <img src={poster} alt="" loading="lazy" draggable={false} />
-                              ) : (
-                                <span className="pdisc-ph"><IcoFilm size={22} /></span>
-                              )}
-                              {inLib && <span className="pdisc-lib-tag">已在库</span>}
-                              <button
-                                type="button"
-                                className="ptrack-dismiss"
-                                title="移出想看清单"
-                                aria-label="移出想看清单"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void removeWatchlist(w.mediaType, w.tmdbId);
-                                }}
-                              >
-                                <IcoX size={13} />
-                              </button>
-                              <div className="pdisc-pc-info">
-                                <b>{w.title}</b>
-                                <small>{w.year ? `${w.year} 年` : w.mediaType === "movie" ? "电影" : "剧集"}</small>
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  openEntry(
+                                    w.tmdbId,
+                                    w.title,
+                                    w.mediaType,
+                                    w.year,
+                                    w.poster,
+                                    w.backdropPath || "",
+                                  );
+                                }
+                              }}
+                            >
+                              <div className="pdisc-pc-art">
+                                {poster ? (
+                                  <img src={poster} alt="" loading="lazy" draggable={false} />
+                                ) : (
+                                  <span className="pdisc-ph"><IcoFilm size={22} /></span>
+                                )}
+                                {inLib && <span className="pdisc-lib-tag">已在库</span>}
+                                <button
+                                  type="button"
+                                  className="ptrack-dismiss"
+                                  title="移出想看清单"
+                                  aria-label="移出想看清单"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void removeWatchlist(w.mediaType, w.tmdbId);
+                                  }}
+                                >
+                                  <IcoX size={13} />
+                                </button>
+                              </div>
+                              <div className="pdisc-mini-info">
+                                <div className="pdisc-mini-title">{w.title}</div>
+                                <div className="pdisc-mini-meta">
+                                  {w.year ? `${w.year} 年` : w.mediaType === "movie" ? "电影" : "剧集"}
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
               </>
             ) : null}
           </>
         )}
 
-        {/* Bangumi 正在追（Polaris 渐变海报书架） */}
+        {/* Bangumi 正在追 */}
         {bgmWatch.length > 0 && (
           <section className="pdisc-mod">
             <div className="pdisc-head">
@@ -772,10 +797,10 @@ export function TrackingPane({
                         <span className="pdisc-ph"><IcoFilm size={22} /></span>
                       )}
                       {inLib && <span className="pdisc-lib-tag">已在库</span>}
-                      <div className="pdisc-pc-info">
-                        <b>{w.name}</b>
-                        <small>正在追番</small>
-                      </div>
+                    </div>
+                    <div className="pdisc-mini-info">
+                      <div className="pdisc-mini-title">{w.name}</div>
+                      <div className="pdisc-mini-meta">正在追番</div>
                     </div>
                   </div>
                 );

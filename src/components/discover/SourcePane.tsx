@@ -25,7 +25,9 @@ import {
   LayoutList as IcoListL,
   Rows3 as IcoRowsL,
   Search as IcoSearchL,
+  Sparkles as IcoSparklesL,
   Star as IcoStarL,
+  TrendingUp as IcoTrendingL,
   Tv as IcoTvL,
   X as IcoXL,
 } from "lucide-react";
@@ -33,11 +35,13 @@ import { DState, Dsk, UP_MAX_PAGE } from "./shared";
 import { IptvPane } from "./IptvPane";
 import { DuanjuPane } from "./DuanjuPane";
 import { tmdbImg } from "../../lib/images";
+import { fetchTraktDiscover } from "../../lib/trakt";
 import { useRefresh } from "../../hooks/useRefresh";
 import { TmdbDiscoverItem } from "../../types";
 
 type MediaKind = "tv" | "movie";
 type SubTab = "season" | "popular" | "upcoming";
+type TraktMode = "trending" | "popular" | "anticipated";
 type ViewMode = "timeline" | "grid" | "list";
 type SortMode = "time" | "rating";
 
@@ -61,11 +65,14 @@ const WEEKDAYS_CN = ["周日", "周一", "周二", "周三", "周四", "周五",
 /** 子标签 → 徽章文案/配色（当季=绿系、热门=主色系、即将播出=橙系） */
 const SUB_LABEL: Record<SubTab, string> = { season: "当季", popular: "热门", upcoming: "即将播出" };
 const SUB_TONE: Record<SubTab, string> = { season: "airing", popular: "hot", upcoming: "soon" };
+const TRAKT_LABEL: Record<TraktMode, string> = { trending: "实时热门", popular: "最受欢迎", anticipated: "最受期待" };
+const TRAKT_TONE: Record<TraktMode, string> = { trending: "hot", popular: "airing", anticipated: "soon" };
 
-/** ── [lc-2076] 左栏内容源（顶行三枚徽标切换；IPTV / 短剧为占位，数据源后续接入） ── */
-type Source = "tmdb" | "iptv" | "duanju";
+/** ── [lc-2076] 左栏内容源（顶行徽标切换：TMDB / Trakt / IPTV / 短剧） ── */
+type Source = "tmdb" | "trakt" | "iptv" | "duanju";
 const SRC_META: Record<Source, { label: string; tone: string }> = {
   tmdb: { label: "TMDB", tone: "tmdb" },
+  trakt: { label: "Trakt", tone: "trakt" },
   iptv: { label: "IPTV", tone: "iptv" },
   duanju: { label: "短剧", tone: "duanju" },
 };
@@ -136,13 +143,23 @@ function DlibPoster({ it, size, cls }: { it: TmdbDiscoverItem; size: string; cls
   );
 }
 
-/** 子标签徽章（当季/热门/即将播出）：文案与配色由**当前子标签**决定 */
-function DlibBadge({ sub }: { sub: SubTab }) {
-  return <span className={`dlib-badge dlib-badge-${SUB_TONE[sub]}`}>{SUB_LABEL[sub]}</span>;
+/** 子标签徽章：文案与配色由当前子标签或 Trakt 模式决定 */
+function DlibBadge({ label, tone }: { label: string; tone: string }) {
+  return <span className={`dlib-badge dlib-badge-${tone}`}>{label}</span>;
 }
 
 /** 时间线行里的横卡：竖版海报 + 标题/徽章 + 副标题 + 题材 + 2 行简介 + 右侧大号评分 */
-function TimelineCard({ it, sub, onOpen }: { it: TmdbDiscoverItem; sub: SubTab; onOpen: () => void }) {
+function TimelineCard({
+  it,
+  badgeLabel,
+  badgeTone,
+  onOpen,
+}: {
+  it: TmdbDiscoverItem;
+  badgeLabel: string;
+  badgeTone: string;
+  onOpen: () => void;
+}) {
   const genres = (it.genres || []).slice(0, 4);
   return (
     <div className="dlib-card" title={tipOf(it)} onClick={onOpen}>
@@ -150,7 +167,7 @@ function TimelineCard({ it, sub, onOpen }: { it: TmdbDiscoverItem; sub: SubTab; 
       <div className="dlib-cinfo">
         <div className="dlib-chead">
           <span className="dlib-ctitle">{it.title}</span>
-          <DlibBadge sub={sub} />
+          <DlibBadge label={badgeLabel} tone={badgeTone} />
         </div>
         <div className="dlib-csub">{subtitleOf(it)}</div>
         {genres.length > 0 && (
@@ -251,6 +268,7 @@ export function SourcePane({
   const [src, setSrc] = useState<Source>("tmdb"); // 当前内容源（顶行徽标）
   const [mediaType, setMediaType] = useState<MediaKind>("tv");
   const [subTab, setSubTab] = useState<SubTab>("season");
+  const [traktMode, setTraktMode] = useState<TraktMode>("trending");
   const [view, setView] = useState<ViewMode>("timeline");
   const [sort, setSort] = useState<SortMode>("time");
 
@@ -263,6 +281,13 @@ export function SourcePane({
   const [totalPages, setTotalPages] = useState(0);
   const [moreBusy, setMoreBusy] = useState(false);
   const [moreErr, setMoreErr] = useState(""); // 追加页失败：只提示，不动已显示的列表
+
+  // ── Trakt 公开发现列表（仅需 Client ID） ──
+  const [tItems, setTItems] = useState<TmdbDiscoverItem[]>([]);
+  const [tBusy, setTBusy] = useState(false);
+  const [tErr, setTErr] = useState("");
+  const [tNonce, setTNonce] = useState(0);
+  const tForceRef = useRef(false);
 
   // ── 搜索（回车触发；结果与标签列表共用同一套三视图） ──
   const [query, setQuery] = useState("");
@@ -306,7 +331,7 @@ export function SourcePane({
 
   // 取数：当季/热门各 1 页；即将播出先取第 1 页（后续页由「加载更多」追）
   useEffect(() => {
-    if (!active) return;
+    if (!active || src !== "tmdb") return;
     const key = `${mediaType}|${subTab}`;
     const switched = keyRef.current !== key;
     keyRef.current = key;
@@ -355,7 +380,42 @@ export function SourcePane({
     return () => {
       alive = false;
     };
-  }, [active, mediaType, subTab, nonce, probe, reportBusy]);
+  }, [active, src, mediaType, subTab, nonce, probe, reportBusy]);
+
+  // Trakt 公开发现取数（仅在选中 Trakt 源且面板激活时触发）
+  const traktKeyRef = useRef("");
+  useEffect(() => {
+    if (!active || src !== "trakt") return;
+    const key = `${mediaType}|${traktMode}`;
+    if (traktKeyRef.current !== key) {
+      traktKeyRef.current = key;
+      setTItems([]);
+    }
+    let alive = true;
+    const force = tForceRef.current;
+    tForceRef.current = false;
+    setTBusy(true);
+    setTErr("");
+    fetchTraktDiscover({ mediaType, mode: traktMode, page: 1, force })
+      .then((d) => {
+        if (!alive) return;
+        if (d?.changed === false && tItems.length > 0 && traktKeyRef.current === key) return;
+        setTItems(Array.isArray(d?.items) ? d.items : []);
+      })
+      .catch((e) => {
+        if (alive) setTErr(String(e));
+      })
+      .finally(() => {
+        if (alive) setTBusy(false);
+        if (refreshingRef.current) {
+          refreshingRef.current = false;
+          reportBusy("tmdb", false);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [active, src, mediaType, traktMode, tNonce, reportBusy]);
 
   // [lc-123-rev5] 后台探测：每 10 分钟一次 —— **304 极便宜**（未变只传几十字节），
   // 且命令层只在 TTL 过期时才真发请求；未变时 changed=false ⇒ 上面那个分支一个 state 都不碰。
@@ -453,13 +513,18 @@ export function SourcePane({
     lastRefreshTick.current = refreshTick;
     refreshingRef.current = true;
     reportBusy("tmdb", true);
+    if (src === "trakt") {
+      tForceRef.current = true;
+      setTNonce((n) => n + 1);
+      return;
+    }
     if (searchTerm) {
       doSearch(searchTerm, mediaType);
       return;
     }
     softForceRef.current = true;
     setNonce((n) => n + 1);
-  }, [active, refreshTick, searchTerm, mediaType, doSearch, reportBusy]);
+  }, [active, src, refreshTick, searchTerm, mediaType, doSearch, reportBusy]);
 
   // 切主标签：子标签重置为「当季」+ 退出搜索（搜索用的是**主标签的 mediaType**）
   function pickMedia(mt: MediaKind) {
@@ -475,8 +540,11 @@ export function SourcePane({
     clearSearch();
   }
 
-  const searching = searchTerm !== "";
-  const list = searching ? sItems : items;
+  const isTrakt = src === "trakt";
+  const searching = !isTrakt && searchTerm !== "";
+  const list = isTrakt ? tItems : searching ? sItems : items;
+  const badgeLabel = isTrakt ? TRAKT_LABEL[traktMode] : SUB_LABEL[subTab];
+  const badgeTone = isTrakt ? TRAKT_TONE[traktMode] : SUB_TONE[subTab];
 
   // 概览数字按**当前显示的列表**实时算（搜索时按搜索结果算）；rating=0 视为「无评分」，不参与均值（否则会把均分拉低到失真）
   const rated = list.filter((x) => x.rating > 0);
@@ -509,11 +577,22 @@ export function SourcePane({
     return out;
   }, [sorted, sort]);
 
-  const loadingNow = searching ? sBusy && sItems.length === 0 : busy && items.length === 0;
-  const errNow = searching ? sErr : items.length ? "" : err;
+  const loadingNow = isTrakt
+    ? tBusy && tItems.length === 0
+    : searching
+      ? sBusy && sItems.length === 0
+      : busy && items.length === 0;
+  const errNow = isTrakt ? (tItems.length ? "" : tErr) : searching ? sErr : items.length ? "" : err;
   // 内容切换（标签/视图/排序/搜索词）时换 key ⇒ 重新挂载 ⇒ 条目依次入场（不靠每次 render 乱触发）
-  const contentKey = `${mediaType}|${subTab}|${view}|${sort}|${searchTerm}`;
-  const retryNow = searching ? () => doSearch(searchTerm, mediaType) : hardRetry;
+  const contentKey = `${src}|${mediaType}|${isTrakt ? traktMode : subTab}|${view}|${sort}|${searchTerm}`;
+  const retryNow = isTrakt
+    ? () => {
+        tForceRef.current = true;
+        setTNonce((n) => n + 1);
+      }
+    : searching
+      ? () => doSearch(searchTerm, mediaType)
+      : hardRetry;
 
   function renderTimeline() {
     if (sort === "rating") {
@@ -540,7 +619,12 @@ export function SourcePane({
                   <div className="dlib-dotcol">
                     <span className="dlib-dot" />
                   </div>
-                  <TimelineCard it={it} sub={subTab} onOpen={() => onOpenDetail(it, mediaType)} />
+                  <TimelineCard
+                    it={it}
+                    badgeLabel={badgeLabel}
+                    badgeTone={badgeTone}
+                    onOpen={() => onOpenDetail(it, mediaType)}
+                  />
                 </div>
               ))}
             </div>
@@ -572,7 +656,12 @@ export function SourcePane({
                     <div className="dlib-dotcol">
                       <span className="dlib-dot" />
                     </div>
-                    <TimelineCard it={it} sub={subTab} onOpen={() => onOpenDetail(it, mediaType)} />
+                    <TimelineCard
+                    it={it}
+                    badgeLabel={badgeLabel}
+                    badgeTone={badgeTone}
+                    onOpen={() => onOpenDetail(it, mediaType)}
+                  />
                   </div>
                 );
               })}
@@ -606,7 +695,7 @@ export function SourcePane({
                     <IcoFilmL size={20} strokeWidth={1.7} />
                   </span>
                 )}
-                <DlibBadge sub={subTab} />
+                <DlibBadge label={badgeLabel} tone={badgeTone} />
                 {it.rating > 0 && (
                   <span className={`dlib-gscore ${scoreClass(it.rating)}`}>
                     <IcoStarL size={10} strokeWidth={2} className="rating-ico fill" />
@@ -651,7 +740,7 @@ export function SourcePane({
               <div className="dlib-linfo">
                 <div className="dlib-lhead">
                   <span className="dlib-ltitle">{it.title}</span>
-                  <DlibBadge sub={subTab} />
+                  <DlibBadge label={badgeLabel} tone={badgeTone} />
                 </div>
                 <div className="dlib-lsub">{subtitleOf(it)}</div>
                 {meta ? <div className="dlib-lmeta">{meta}</div> : null}
@@ -681,6 +770,8 @@ export function SourcePane({
               >
                 {s === "tmdb" ? (
                   <IcoFilmL size={13} strokeWidth={2.4} />
+                ) : s === "trakt" ? (
+                  <IcoTrendingL size={13} strokeWidth={2.4} />
                 ) : s === "iptv" ? (
                   <IcoTvL size={13} strokeWidth={2.4} />
                 ) : (
@@ -699,10 +790,10 @@ export function SourcePane({
             </span>
           </div>
 
-          {/* ②③ 次行/第三行仅 TMDB 源显示（标签/搜索/排序/概览统计都是 TMDB 自己的东西） */}
-          {src === "tmdb" && (
+          {/* ②③ 次行/第三行：TMDB 与 Trakt 共用媒体类型 + 排序/视图/统计栏 */}
+          {(src === "tmdb" || src === "trakt") && (
             <>
-          {/* ② 次行：主/子标签 + 搜索框（用户给的排法：搜索紧挨标签、同占一行） */}
+          {/* ② 次行：主/子标签 + 搜索框（Trakt 源免搜索框） */}
           <div className="dlib-row2">
             <div className="dlib-tabs">
               <div className="dlib-tgroup">
@@ -716,56 +807,75 @@ export function SourcePane({
                 </button>
               </div>
               <span className="dlib-tdiv" aria-hidden="true" />
-              <div className="dlib-tgroup">
-                <button className={`dlib-tab${subTab === "season" ? " on" : ""}`} onClick={() => pickSub("season")}>
-                  <IcoCalendarL size={14} strokeWidth={2} />
-                  <span>当季</span>
-                </button>
-                <button className={`dlib-tab${subTab === "popular" ? " on" : ""}`} onClick={() => pickSub("popular")}>
-                  <IcoFlameL size={14} strokeWidth={2} />
-                  <span>热门</span>
-                </button>
-                <button className={`dlib-tab${subTab === "upcoming" ? " on" : ""}`} onClick={() => pickSub("upcoming")}>
-                  <IcoClockL size={14} strokeWidth={2} />
-                  <span>即将播出</span>
-                </button>
-              </div>
+              {src === "tmdb" ? (
+                <div className="dlib-tgroup">
+                  <button className={`dlib-tab${subTab === "season" ? " on" : ""}`} onClick={() => pickSub("season")}>
+                    <IcoCalendarL size={14} strokeWidth={2} />
+                    <span>当季</span>
+                  </button>
+                  <button className={`dlib-tab${subTab === "popular" ? " on" : ""}`} onClick={() => pickSub("popular")}>
+                    <IcoFlameL size={14} strokeWidth={2} />
+                    <span>热门</span>
+                  </button>
+                  <button className={`dlib-tab${subTab === "upcoming" ? " on" : ""}`} onClick={() => pickSub("upcoming")}>
+                    <IcoClockL size={14} strokeWidth={2} />
+                    <span>即将播出</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="dlib-tgroup">
+                  <button className={`dlib-tab${traktMode === "trending" ? " on" : ""}`} onClick={() => setTraktMode("trending")}>
+                    <IcoFlameL size={14} strokeWidth={2} />
+                    <span>实时热门</span>
+                  </button>
+                  <button className={`dlib-tab${traktMode === "popular" ? " on" : ""}`} onClick={() => setTraktMode("popular")}>
+                    <IcoTrendingL size={14} strokeWidth={2} />
+                    <span>最受欢迎</span>
+                  </button>
+                  <button className={`dlib-tab${traktMode === "anticipated" ? " on" : ""}`} onClick={() => setTraktMode("anticipated")}>
+                    <IcoSparklesL size={14} strokeWidth={2} />
+                    <span>最受期待</span>
+                  </button>
+                </div>
+              )}
             </div>
-            <form
-              className="dlib-search"
-              // [lc-2200] 点胶囊任意位置（放大镜、留白）都聚焦输入框；X 清除键除外
-              onMouseDown={(e) => {
-                const t = e.target as HTMLElement;
-                if (t.closest(".dlib-search-x")) return;
-                if (t !== searchInRef.current) {
-                  e.preventDefault();
-                  searchInRef.current?.focus();
-                }
-              }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                doSearch(query, mediaType);
-              }}
-            >
-              <IcoSearchL size={15} strokeWidth={2} className="dlib-search-ico" />
-              <input
-                className="dlib-search-in"
-                ref={searchInRef}
-                value={query}
-                placeholder="搜索电影、剧集…"
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setQuery(v);
-                  // 输入清空 = 退出搜索（否则列表会停在旧结果上，看着像"卡住"）
-                  if (!v.trim()) clearSearch();
+            {src === "tmdb" && (
+              <form
+                className="dlib-search"
+                // [lc-2200] 点胶囊任意位置（放大镜、留白）都聚焦输入框；X 清除键除外
+                onMouseDown={(e) => {
+                  const t = e.target as HTMLElement;
+                  if (t.closest(".dlib-search-x")) return;
+                  if (t !== searchInRef.current) {
+                    e.preventDefault();
+                    searchInRef.current?.focus();
+                  }
                 }}
-              />
-              {query ? (
-                <button type="button" className="dlib-search-x" title="清除" onClick={clearSearch}>
-                  <IcoXL size={13} strokeWidth={2.4} />
-                </button>
-              ) : null}
-            </form>
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  doSearch(query, mediaType);
+                }}
+              >
+                <IcoSearchL size={15} strokeWidth={2} className="dlib-search-ico" />
+                <input
+                  className="dlib-search-in"
+                  ref={searchInRef}
+                  value={query}
+                  placeholder="搜索电影、剧集…"
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setQuery(v);
+                    // 输入清空 = 退出搜索（否则列表会停在旧结果上，看着像"卡住"）
+                    if (!v.trim()) clearSearch();
+                  }}
+                />
+                {query ? (
+                  <button type="button" className="dlib-search-x" title="清除" onClick={clearSearch}>
+                    <IcoXL size={13} strokeWidth={2.4} />
+                  </button>
+                ) : null}
+              </form>
+            )}
           </div>
 
           {/* ③ 第三行：排序 + 视图切换 + 概览统计（lc-2074：统计从栏头第一行挪来此处、占视图切换右侧余宽；
@@ -837,7 +947,7 @@ export function SourcePane({
           ) : !list.length ? (
             <DState
               err=""
-              emptyText={searching ? `未找到与「${searchTerm}」相关的条目` : `${SUB_LABEL[subTab]}暂无数据`}
+              emptyText={searching ? `未找到与「${searchTerm}」相关的条目` : `${badgeLabel}暂无数据`}
               onRetry={retryNow}
             />
           ) : (
@@ -846,18 +956,18 @@ export function SourcePane({
             </div>
           )}
           {/* 「加载更多」按钮类名用既有的 .dmore-btn（**.dmore** 是详情页容器，不能撞） */}
-          {moreAvail && (
+          {!isTrakt && moreAvail && (
             <button className="dmore-btn" onClick={loadMore} disabled={moreBusy}>
               {moreBusy ? "加载中…" : "加载更多"}
             </button>
           )}
           {/* 上游页数被后端夹在上限内：如实说明"只显示到第 N 部"，不谎称"已全部加载" */}
-          {!searching && subTab === "upcoming" && items.length > 0 && !moreAvail && page >= upLastPage && total > items.length && (
+          {!isTrakt && !searching && subTab === "upcoming" && items.length > 0 && !moreAvail && page >= upLastPage && total > items.length && (
             <div className="dup-hint">
               已显示前 {items.length} 部 · 共 {total} 部
             </div>
           )}
-          {!searching && subTab === "upcoming" && moreErr && <div className="dup-hint">加载失败：{moreErr}</div>}
+          {!isTrakt && !searching && subTab === "upcoming" && moreErr && <div className="dup-hint">加载失败：{moreErr}</div>}
             </>
           )}
         </div>

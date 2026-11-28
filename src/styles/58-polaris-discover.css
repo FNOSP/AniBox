@@ -618,29 +618,43 @@
   transform: translateY(-4px);
 }
 
-/* ── 环境光沉浸专题卡片（Polaris .pw-disc-amb） ────────────── */
+/* ── 环境光沉浸专题卡片（浅/深双主题自适应，不再在浅色下显示黑砖块） ──────────── */
 .pdisc-amb {
   position: relative;
   isolation: isolate;
   overflow: hidden;
   padding: 20px 0 8px;
   border-radius: var(--pdisc-r);
-  background: #141418;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow-card);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+[data-theme="dark"] .pdisc-amb {
+  background: #141418;
+  border-color: rgba(255, 255, 255, 0.08);
 }
 
 .pdisc-amb-bg {
   position: absolute;
-  inset: -20%;
+  inset: -24%;
   z-index: 0;
   background-size: cover;
   background-position: center;
-  filter: blur(60px) saturate(0.75) brightness(0.48);
+  filter: blur(60px) saturate(1.35);
   opacity: 0;
   transition: opacity 0.8s ease;
 }
 
-.pdisc-amb-bg.is-on { opacity: 1; }
+.pdisc-amb-bg.is-on { opacity: 0.16; }
+
+[data-theme="dark"] .pdisc-amb-bg {
+  filter: blur(60px) saturate(0.75) brightness(0.48);
+}
+
+[data-theme="dark"] .pdisc-amb-bg.is-on { opacity: 1; }
 
 .pdisc-amb::before {
   content: "";
@@ -648,17 +662,11 @@
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(10, 10, 14, 0.25) 0%, rgba(10, 10, 14, 0.55) 100%);
+  background: transparent;
 }
 
-.pdisc-amb::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-  pointer-events: none;
+[data-theme="dark"] .pdisc-amb::before {
+  background: linear-gradient(180deg, rgba(10, 10, 14, 0.25) 0%, rgba(10, 10, 14, 0.55) 100%);
 }
 
 .pdisc-amb > .pdisc-head,
@@ -669,37 +677,6 @@
 
 .pdisc-amb > .pdisc-head {
   padding: 0 24px 12px;
-}
-
-.pdisc-amb .pdisc-title {
-  color: rgba(255, 255, 255, 0.94);
-}
-
-.pdisc-amb .pdisc-seg {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.16);
-}
-
-.pdisc-amb .pdisc-seg-btn {
-  color: rgba(255, 255, 255, 0.72);
-}
-
-.pdisc-amb .pdisc-seg-btn.is-on {
-  color: #16161a;
-}
-
-.pdisc-amb .pdisc-seg-thumb {
-  background: rgba(255, 255, 255, 0.94);
-}
-
-.pdisc-amb .pdisc-arrow {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.85);
-}
-
-.pdisc-amb .pdisc-refresh-btn .wave-bar {
-  background: rgba(255, 255, 255, 0.65);
 }
 
 .pdisc-shelf--poster {
@@ -720,7 +697,7 @@
 .pdisc-skel-pc {
   aspect-ratio: 2 / 3;
   border-radius: var(--pdisc-r);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--ph-bg);
 }
 
 .pdisc-pc-art {
@@ -729,8 +706,9 @@
   aspect-ratio: 2 / 3;
   overflow: hidden;
   border-radius: var(--pdisc-r);
-  background: #202026;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+  background: var(--ph-bg);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
 }
 
 .pdisc-pc-art > img {
@@ -746,7 +724,7 @@
   right: 0;
   bottom: 0;
   padding: 36px 10px 10px;
-  background: linear-gradient(0deg, rgba(20, 20, 24, 0.96) 0%, rgba(20, 20, 24, 0.82) 52%, rgba(20, 20, 24, 0) 100%);
+  background: linear-gradient(0deg, rgba(20, 20, 24, 0.94) 0%, rgba(20, 20, 24, 0.78) 52%, rgba(20, 20, 24, 0) 100%);
 }
 
 .pdisc-pc-info b {
@@ -763,13 +741,13 @@
   display: block;
   margin-top: 2px;
   font-size: var(--fs-cap);
-  color: rgba(255, 255, 255, 0.68);
+  color: rgba(255, 255, 255, 0.72);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* ── Trakt 双栏风向标榜单（Polaris .pw-disc-charts） ──────────── */
+/* ── Trakt 双栏风向标榜单（浅/深双主题自适应玻璃底） ────────── */
 .pdisc-charts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -780,14 +758,21 @@
   position: relative;
   overflow: hidden;
   border-radius: var(--pdisc-r);
-  background: #141418;
+  background: var(--bg-2);
   box-shadow: var(--shadow-card);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+[data-theme="dark"] .pdisc-chart {
+  background: #141418;
+  border-color: rgba(255, 255, 255, 0.08);
 }
 
 .pdisc-chart-hd {
   position: relative;
-  height: 116px;
+  height: 108px;
   overflow: hidden;
   background: #1a1a20;
 }
@@ -805,7 +790,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(14, 14, 18, 0.15) 0%, rgba(14, 14, 18, 0.55) 55%, #141418 100%);
+  background: linear-gradient(180deg, rgba(14, 14, 18, 0.12) 0%, rgba(14, 14, 18, 0.72) 100%);
 }
 
 .pdisc-chart-hd-t {
@@ -826,13 +811,13 @@
   display: block;
   margin-top: 3px;
   font-size: var(--fs-cap);
-  color: rgba(255, 255, 255, 0.65);
+  color: rgba(255, 255, 255, 0.75);
 }
 
 .pdisc-chart-empty {
   padding: var(--sp-5);
   font-size: var(--fs-ctl);
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--muted);
 }
 
 .pdisc-chart-list {
@@ -841,7 +826,7 @@
   grid-template-rows: repeat(5, auto);
   grid-auto-flow: column;
   column-gap: 8px;
-  padding: 6px 12px 14px;
+  padding: 10px 12px 14px;
 }
 
 .pdisc-cr {
@@ -858,14 +843,14 @@
 }
 
 .pdisc-cr:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover-strong);
 }
 
 .pdisc-cr-n {
   font-size: var(--fs-subtitle);
   font-weight: 800;
   text-align: center;
-  color: rgba(255, 255, 255, 0.42);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -874,10 +859,10 @@
   aspect-ratio: 2 / 3;
   border-radius: var(--r-sm);
   overflow: hidden;
-  background: #222;
+  background: var(--ph-bg);
   display: grid;
   place-items: center;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--muted);
 }
 
 .pdisc-cr-p img {
@@ -898,14 +883,14 @@
   text-overflow: ellipsis;
   font-size: var(--fs-ctl);
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.94);
+  color: var(--text-strong);
 }
 
 .pdisc-cr-t small {
   display: block;
   margin-top: 2px;
   font-size: var(--fs-cap);
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -914,7 +899,7 @@
 .pdisc-cr-s {
   font-size: var(--fs-ctl);
   font-weight: 700;
-  color: rgba(255, 255, 255, 0.78);
+  color: var(--accent);
   font-variant-numeric: tabular-nums;
 }
 

@@ -73,7 +73,8 @@ export function isAuthExpired(raw: unknown): boolean {
    「无法连接服务器，请确认 NAS 地址与网络连接」，用户就永远看不到真正该改的那个开关。
    文案与 `src-tauri/src/fnapi.rs::local_network_denied_hint` 保持一致。 */
 const LOCAL_NETWORK_HINT = /本地网络/;
-const LOCAL_NETWORK_TIP = "macOS 15+ 还需在「系统设置 → 隐私与安全性 → 本地网络」允许 AniBox";
+const LOCAL_NETWORK_TIP =
+  "macOS 15+ 还需在「系统设置 → 隐私与安全性 → 本地网络」允许 AniBox（若开关已开启仍报错，请关闭重开或终端执行 tccutil reset LocalNetwork com.anibox.app 后重启）";
 
 function friendlyNetwork(text: string): string {
   const macTip = LOCAL_NETWORK_HINT.test(text) ? `。${LOCAL_NETWORK_TIP}` : "";

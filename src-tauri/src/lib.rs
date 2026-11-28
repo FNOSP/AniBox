@@ -115,6 +115,9 @@ mod playback_speed;
 mod player;
 mod proxy;
 mod tmdb;
+// [discover-hub] 桌面端 Trakt 接入（OAuth 设备流 + 加密落盘 + 公开发现 + 追剧/历史同步）
+mod trakt;
+mod trakt_sync;
 // [update] 全量更新（自建下载器 + NSIS）+ 前端资源热补丁覆盖层（fntvweb 协议）
 mod update;
 // [lc-1663] 匿名使用统计（心跳上报，移植自旧项目 usageStats.ts）
@@ -5113,7 +5116,19 @@ pub fn run() {
             webrs::webrs_check_updates,
             // [lc-1757] 在线采集源目录（TMDB 剧集侧，上游 = 本仓库 docs/maccms-catalog/）
             webrs::webrs_maccms_catalog,
-            webrs::webrs_maccms_install
+            webrs::webrs_maccms_install,
+            // [discover-hub] 桌面端 Trakt 接入
+            trakt::trakt_status,
+            trakt::trakt_set_credentials,
+            trakt::trakt_clear_credentials,
+            trakt::trakt_device_start,
+            trakt::trakt_device_poll,
+            trakt::trakt_disconnect,
+            trakt::trakt_discover,
+            trakt_sync::trakt_tracking_overview,
+            trakt_sync::trakt_user_stats,
+            trakt_sync::trakt_sync_history,
+            trakt_sync::trakt_scrobble
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -189,7 +189,7 @@ fn retry_after_ms(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     Some((secs * 1000).min(THROTTLE_MAX_BACKOFF_MS))
 }
 
-fn year_of(s: &str) -> String {
+pub(crate) fn year_of(s: &str) -> String {
     s.chars().take(4).collect()
 }
 
@@ -226,7 +226,7 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 }
 
 /// 今天（UTC）的 YYYY-MM-DD —— discover 的日期窗口与"是否已开播"判据都用它
-fn today_ymd() -> String {
+pub(crate) fn today_ymd() -> String {
     let (y, m, d) = civil_from_days((mirror_sign::now_secs() / 86_400) as i64);
     format!("{y:04}-{m:02}-{d:02}")
 }
@@ -2440,6 +2440,55 @@ fn discover_payload(
         "totalPages": d.get("total_pages").and_then(|v| v.as_i64()).unwrap_or(0),
         "items": items,
     })
+}
+
+/// 供 Trakt 等跨源模块复用的轻量中文元数据（30 天磁盘缓存；优先读缓存，缺失才打 TMDB 镜像）。
+pub(crate) async fn mini_meta(media_type: &str, tmdb_id: i64) -> Option<Value> {
+    if tmdb_id <= 0 {
+        return None;
+    }
+    let mt = if media_type == "movie" { "movie" } else { "tv" };
+    let key = format!("json:tmdb:mini:{mt}:{tmdb_id}");
+    if let Some(v) = disk_cache::json_get(&key, 30 * 24 * 3600) {
+        return Some(v);
+    }
+    let path = format!("/3/{mt}/{tmdb_id}?language={LANG}");
+    let d = get_json(&path).await.ok()?;
+    let s = |k: &str| d.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let is_movie = mt == "movie";
+    let title = if is_movie {
+        let t = s("title");
+        if t.is_empty() { s("original_title") } else { t }
+    } else {
+        let t = s("name");
+        if t.is_empty() { s("original_name") } else { t }
+    };
+    let original = if is_movie { s("original_title") } else { s("original_name") };
+    let date = if is_movie { s("release_date") } else { s("first_air_date") };
+    let genres: Vec<String> = d
+        .get("genres")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|g| g.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let out = json!({
+        "tmdbId": tmdb_id,
+        "title": title,
+        "originalTitle": original,
+        "year": year_of(&date),
+        "date": date,
+        "poster": s("poster_path"),
+        "backdropPath": s("backdrop_path"),
+        "genres": genres,
+        "overview": s("overview"),
+        "rating": d.get("vote_average").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        "votes": d.get("vote_count").and_then(|v| v.as_i64()).unwrap_or(0),
+    });
+    disk_cache::json_put(&key, &out);
+    Some(out)
 }
 
 /// "YYYY-MM-DD" → (年, 月, 日)。日期算术的输入输出都用字符串（today_ymd 产出的形态），

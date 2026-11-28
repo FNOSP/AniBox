@@ -146,9 +146,52 @@ pub async fn detect_fn_os_port(raw: &str) -> Option<u16> {
  */
 pub(crate) fn local_network_denied_hint() -> &'static str {
     if cfg!(target_os = "macos") {
-        "。macOS 15+ 还需在「系统设置 → 隐私与安全性 → 本地网络」允许 AniBox（系统升级后该授权可能失效）"
+        "。macOS 15+ 还需在「系统设置 → 隐私与安全性 → 本地网络」允许 AniBox；若开关已开启仍报错（常见于未公证版本覆盖更新后系统沿用旧签名授权），请先关闭开关再重开并完全退出（Cmd+Q）重启，或在终端执行 tccutil reset LocalNetwork com.anibox.app 后重启重新授权"
     } else {
         ""
+    }
+}
+
+/// 从错误链提取最具体的底层原因（不含 URL/凭据），便于排查 OS 错误码（如 os error 65 / 61 / DNS / TLS）。
+pub(crate) fn root_error_cause(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut deepest: Option<String> = None;
+    let mut cur = err.source();
+    while let Some(src) = cur {
+        let s = src.to_string();
+        if !s.trim().is_empty() {
+            deepest = Some(s);
+        }
+        cur = src.source();
+    }
+    deepest.unwrap_or_else(|| err.to_string())
+}
+
+/// 统一格式化 `reqwest` 传输层错误（供 `fnapi` 与 `access_code` 共用）：
+/// 1. 把脱敏后的底层错误链写入诊断日志（便于区分本地网络拦截 os error 65 与端口/TLS/DNS 失败）；
+/// 2. 对连接失败/超时追加 macOS 本地网络授权与假开关重置提示，并附简短底层原因。
+pub(crate) fn format_reqwest_transport_error(
+    scope: &str,
+    err: reqwest::Error,
+    connect_msg: &str,
+    timeout_msg: &str,
+    other_prefix: &str,
+) -> String {
+    let clean = err.without_url();
+    let detail = root_error_cause(&clean);
+    let short_detail: String = detail.chars().take(160).collect();
+    crate::libmpv::trace(&format!("[{scope}] 传输失败: {clean} | 根因: {detail}"));
+    if clean.is_connect() {
+        format!(
+            "{connect_msg}{}（原因：{short_detail}）",
+            local_network_denied_hint()
+        )
+    } else if clean.is_timeout() {
+        format!(
+            "{timeout_msg}{}（原因：{short_detail}）",
+            local_network_denied_hint()
+        )
+    } else {
+        format!("{other_prefix}: {short_detail}")
     }
 }
 
@@ -456,18 +499,14 @@ impl FnClient {
         let resp = req.send().await.map_err(|e| {
             if e.is_builder() {
                 "服务器地址格式无效。示例：http://192.168.31.170:18888 或 100.66.1.2:18888（英文冒号；不带端口时默认 80）".to_string()
-            } else if e.is_connect() {
-                format!(
-                    "无法连接服务器：请确认 NAS 地址与端口、本机与 NAS 网络互通（Tailscale 需已连接）、防火墙放行{}",
-                    local_network_denied_hint()
-                )
-            } else if e.is_timeout() {
-                format!(
-                    "连接超时：网络不可达或 NAS 未响应{}",
-                    local_network_denied_hint()
-                )
             } else {
-                format!("网络错误: {}", e)
+                format_reqwest_transport_error(
+                    "fnapi",
+                    e,
+                    "无法连接服务器：请确认 NAS 地址与端口、本机与 NAS 网络互通（Tailscale 需已连接）、防火墙放行",
+                    "连接超时：网络不可达或 NAS 未响应",
+                    "网络错误",
+                )
             }
         })?;
         // 先记录 Set-Cookie（访问码网关授权 / 会话 Cookie），再处理状态与重定向
@@ -554,10 +593,39 @@ mod lc1993_tests {
         if cfg!(target_os = "macos") {
             assert!(hint.contains("本地网络"), "macOS 必须提示本地网络权限：{hint}");
             assert!(hint.contains("隐私与安全性"), "macOS 必须给出系统设置路径：{hint}");
+            assert!(hint.contains("tccutil reset LocalNetwork"), "macOS 必须给出假开关重置命令：{hint}");
             assert!(hint.starts_with('。'), "必须以句号开头以便直接拼在提示后：{hint}");
         } else {
             assert!(hint.is_empty(), "非 macOS 不得追加该提示（会误导用户）：{hint}");
         }
+    }
+
+    #[test]
+    fn root_error_cause_prefers_deepest_source() {
+        #[derive(Debug)]
+        struct Inner;
+        impl std::fmt::Display for Inner {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "No route to host (os error 65)")
+            }
+        }
+        impl std::error::Error for Inner {}
+
+        #[derive(Debug)]
+        struct Outer(Inner);
+        impl std::fmt::Display for Outer {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "error sending request")
+            }
+        }
+        impl std::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        assert_eq!(root_error_cause(&Outer(Inner)), "No route to host (os error 65)");
+        assert_eq!(root_error_cause(&Inner), "No route to host (os error 65)");
     }
 
     // [lc-2427] 拼接后的错误串形态：连接类错误必须保留原有诊断信息，且 hint 只出现一次。

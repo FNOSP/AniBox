@@ -84,20 +84,14 @@ pub async fn establish(base_url: &str, access_code: &str) -> Result<String, Acce
             req = req.header("Cookie", "mode=relay");
         }
         let resp = req.send().await.map_err(|e| {
-                if e.is_timeout() {
-                    network(format!(
-                        "访问码验证请求超时{}",
-                        crate::fnapi::local_network_denied_hint()
-                    ))
-                } else if e.is_connect() {
-                    network(format!(
-                        "无法连接到访问码验证服务{}",
-                        crate::fnapi::local_network_denied_hint()
-                    ))
-                } else {
-                    network(format!("访问码验证请求失败: {e}"))
-                }
-            })?;
+            network(crate::fnapi::format_reqwest_transport_error(
+                "access_code",
+                e,
+                "无法连接到访问码验证服务",
+                "访问码验证请求超时",
+                "访问码验证请求失败",
+            ))
+        })?;
 
         // 网关授权 Cookie 落表（后续 API 请求自动携带）
         crate::fnapi::capture_cookies(current.as_str(), resp.headers());

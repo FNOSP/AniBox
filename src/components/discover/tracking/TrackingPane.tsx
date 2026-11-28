@@ -15,6 +15,7 @@ import {
   X as IcoX,
 } from "lucide-react";
 import { tmdbImg } from "../../../lib/images";
+import { invalidatePersistPrefix, readPersist, writePersist } from "../../../lib/discoverCache";
 import {
   fetchTraktCalendarWeek,
   fetchTraktStatus,
@@ -68,13 +69,22 @@ function epLabelCN(season: number, episode: number): string {
   return "";
 }
 
-// 详情页增删追剧日历后标记为脏，切回追剧页时绕过 5 分钟缓存立即刷新
+// 详情页增删追剧日历后标记为脏，切回追剧页时绕过 3 天缓存立即刷新
 let traktCalDirty = false;
 if (typeof window !== "undefined") {
   window.addEventListener("anibox-trakt-calendar-changed", () => {
     traktCalDirty = true;
+    invalidatePersistPrefix("track.");
   });
 }
+
+type TrackBasePersist = {
+  status: TraktStatus | null;
+  traktStats: TraktUserStats | null;
+  bgmAcct: BgmAccountState;
+  bgmStats: BgmCollectStats;
+  watchlist: TraktWatchlistItem[];
+};
 
 export function TrackingPane({
   active,
@@ -88,18 +98,36 @@ export function TrackingPane({
   onOpenLib: (item: MediaItem) => void;
 }) {
   const lib = useLibIndex(active);
-  const [status, setStatus] = useState<TraktStatus | null>(null);
-  const [traktStats, setTraktStats] = useState<TraktUserStats | null>(null);
-  const [bgmAcct, setBgmAcct] = useState<BgmAccountState>({ bound: false });
-  const [bgmStats, setBgmStats] = useState<BgmCollectStats>({ total: 0, byType: {} });
-  const [weekStart, setWeekStart] = useState<Date>(() => mondayOf(new Date()));
+  const initWeek = useMemo(() => mondayOf(new Date()), []);
+  const initWeekStr = toYmd(initWeek);
+  const initBase = useMemo(() => readPersist<TrackBasePersist>("track.base").data, []);
+
+  const [status, setStatus] = useState<TraktStatus | null>(() => initBase?.status ?? null);
+  const [traktStats, setTraktStats] = useState<TraktUserStats | null>(() => initBase?.traktStats ?? null);
+  const [bgmAcct, setBgmAcct] = useState<BgmAccountState>(() => initBase?.bgmAcct ?? { bound: false });
+  const [bgmStats, setBgmStats] = useState<BgmCollectStats>(
+    () => initBase?.bgmStats ?? { total: 0, byType: {} },
+  );
+  const [weekStart, setWeekStart] = useState<Date>(initWeek);
   const [viewMode, setViewMode] = useState<"week" | "list">("week");
   const [sourceFilter, setSourceFilter] = useState<CalSourceFilter>("all");
-  const [traktItems, setTraktItems] = useState<TraktCalendarItem[]>([]);
-  const [bgmDays, setBgmDays] = useState<BgmCalendarDay[]>([]);
-  const [bgmWatching, setBgmWatching] = useState<{ id: string; kind: number; name: string }[]>([]);
-  const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number; titles: string[] }>>({});
-  const [watchlist, setWatchlist] = useState<TraktWatchlistItem[]>([]);
+  const [traktItems, setTraktItems] = useState<TraktCalendarItem[]>(
+    () => readPersist<TraktCalendarItem[]>(`track.week.${initWeekStr}`).data ?? [],
+  );
+  const [bgmDays, setBgmDays] = useState<BgmCalendarDay[]>(
+    () => readPersist<BgmCalendarDay[]>("bgm.calendar").data ?? [],
+  );
+  const [bgmWatching, setBgmWatching] = useState<{ id: string; kind: number; name: string }[]>(() =>
+    Array.isArray(initBase?.bgmStats?.list)
+      ? initBase.bgmStats.list.filter((e) => e.kind === 3)
+      : [],
+  );
+  const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number; titles: string[] }>>(
+    () =>
+      readPersist<Record<string, { ep: number; at: number; titles: string[] }>>(`track.air.${initWeekStr}`)
+        .data ?? {},
+  );
+  const [watchlist, setWatchlist] = useState<TraktWatchlistItem[]>(() => initBase?.watchlist ?? []);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
@@ -111,35 +139,65 @@ export function TrackingPane({
   const weekStartStr = toYmd(weekStart);
 
   const loadBase = useCallback(async (force = false) => {
+    if (!force) {
+      const baseSnap = readPersist<TrackBasePersist>("track.base");
+      const calSnap = readPersist<BgmCalendarDay[]>("bgm.calendar");
+      if (baseSnap.fresh && baseSnap.data && calSnap.fresh && calSnap.data?.length) {
+        return;
+      }
+    }
     try {
+      const calSnap = !force ? readPersist<BgmCalendarDay[]>("bgm.calendar") : { data: null, fresh: false };
       const [st, bgmCal, bgmA, bgmS, ov] = await Promise.all([
         fetchTraktStatus().catch(() => null),
-        invoke<{ days?: BgmCalendarDay[] }>("bgm_calendar", { force, noEtag: false, day: localDay() }).catch(() => ({ days: [] })),
+        calSnap.fresh && calSnap.data?.length
+          ? Promise.resolve({ days: calSnap.data })
+          : invoke<{ days?: BgmCalendarDay[] }>("bgm_calendar", { force, noEtag: false, day: localDay() }).catch(() => ({ days: [] })),
         invoke<BgmAccountState>("bgm_account_status").catch((): BgmAccountState => ({ bound: false })),
         invoke<BgmCollectStats>("bgm_collect_stats").catch((): BgmCollectStats => ({ total: 0, byType: {}, list: [] })),
         fetchTraktTracking(force).catch(() => null),
       ]);
-      setBgmDays(Array.isArray(bgmCal?.days) ? bgmCal.days : []);
+      const nextDays = Array.isArray(bgmCal?.days) ? bgmCal.days : [];
+      if (nextDays.length > 0 && !calSnap.fresh) {
+        writePersist("bgm.calendar", nextDays);
+      }
+      setBgmDays(nextDays);
       setBgmAcct(bgmA);
       setBgmStats(bgmS);
       setBgmWatching(Array.isArray(bgmS?.list) ? bgmS.list.filter((e) => e.kind === 3) : []);
-      setWatchlist(Array.isArray(ov?.watchlist) ? ov.watchlist : []);
+      const nextWl = Array.isArray(ov?.watchlist) ? ov.watchlist : [];
+      setWatchlist(nextWl);
+      let nextTs: TraktUserStats | null = null;
       if (st) {
         setStatus(st);
         if (st.connected) {
-          fetchTraktUserStats(force)
-            .then((ts) => setTraktStats(ts))
-            .catch(() => {});
+          nextTs = await fetchTraktUserStats(force).catch(() => null);
+          setTraktStats(nextTs);
         } else {
           setTraktStats(null);
         }
       }
+      writePersist<TrackBasePersist>("track.base", {
+        status: st ?? null,
+        traktStats: nextTs,
+        bgmAcct: bgmA,
+        bgmStats: bgmS,
+        watchlist: nextWl,
+      });
     } catch {
       /* ignore */
     }
   }, []);
 
   const loadWeek = useCallback(async (startStr: string, force = false) => {
+    const wkKey = `track.week.${startStr}`;
+    if (!force) {
+      const snap = readPersist<TraktCalendarItem[]>(wkKey);
+      if (snap.fresh && snap.data) {
+        setTraktItems(snap.data);
+        return;
+      }
+    }
     setBusy(true);
     setErr("");
     try {
@@ -148,7 +206,9 @@ export function TrackingPane({
       d.setDate(d.getDate() - 1);
       const queryStart = toYmd(d);
       const res = await fetchTraktCalendarWeek(queryStart, 9, force);
-      setTraktItems(Array.isArray(res?.items) ? res.items : []);
+      const nextItems = Array.isArray(res?.items) ? res.items : [];
+      writePersist(wkKey, nextItems);
+      setTraktItems(nextItems);
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -183,9 +243,15 @@ export function TrackingPane({
     );
   }, [active, refreshTick, lastTick, weekStartStr, loadBase, loadWeek, reportBusy]);
 
-  // 为追剧日历里的 Bangumi 正在追番剧补全 AniList 精确放送时刻（与 BgmPane 同口径）
+  // 为追剧日历里的 Bangumi 正在追番剧补全 AniList 精确放送时刻（3 天持久化）
   useEffect(() => {
     if (!active || sourceFilter === "trakt" || !bgmWatching.length || !bgmDays.length) return;
+    const airKey = `track.air.${weekStartStr}`;
+    const snap = readPersist<Record<string, { ep: number; at: number; titles: string[] }>>(airKey);
+    if (snap.fresh && snap.data) {
+      setAirMap(snap.data);
+      return;
+    }
     const subIds = new Set(bgmWatching.map((e) => e.id));
     const subNames = new Set(bgmWatching.map((e) => normTitle(e.name)).filter(Boolean));
     const matchedDays: { offset: number; items: BgmCalendarItem[] }[] = [];
@@ -248,12 +314,13 @@ export function TrackingPane({
       if (!alive) return;
       const merged: Record<string, { ep: number; at: number; titles: string[] }> = {};
       for (const p of parts) Object.assign(merged, p);
+      writePersist(airKey, merged);
       setAirMap(merged);
     });
     return () => {
       alive = false;
     };
-  }, [active, sourceFilter, weekStart, bgmDays, bgmWatching]);
+  }, [active, sourceFilter, weekStart, weekStartStr, bgmDays, bgmWatching]);
 
   // 合并本周正在追的剧集（Trakt 我的日历 + Bangumi 正在追<kind=3>，同周同剧自动跨源去重）
   const weekEntries = useMemo<WeekCalendarEntry[]>(() => {
@@ -435,8 +502,10 @@ export function TrackingPane({
 
   const removeWatchlist = async (mediaType: "tv" | "movie", tmdbId: number) => {
     setWatchlist((prev) => prev.filter((w) => !(w.mediaType === mediaType && w.tmdbId === tmdbId)));
+    invalidatePersistPrefix("track.");
     try {
       await toggleTraktWatch(mediaType, tmdbId, false);
+      await loadWeek(weekStartStr, true);
     } catch (e) {
       setErr(String(e));
     }
@@ -546,7 +615,10 @@ export function TrackingPane({
               sourceFilter={sourceFilter}
               onSourceChange={setSourceFilter}
               refreshBusy={busy}
-              onRefresh={() => void loadWeek(weekStartStr, true)}
+              onRefresh={() => {
+                invalidatePersistPrefix("track.");
+                void Promise.all([loadBase(true), loadWeek(weekStartStr, true)]);
+              }}
             />
             <PlatformSyncPanel
               traktStatus={status}
@@ -555,6 +627,7 @@ export function TrackingPane({
               bgmStats={bgmStats}
               onOpenTraktConnect={() => setConnectOpen(true)}
               onTraktChanged={(next) => {
+                invalidatePersistPrefix("track.");
                 setStatus(next);
                 if (!next.connected) {
                   setTraktStats(null);
@@ -566,10 +639,12 @@ export function TrackingPane({
                 }
               }}
               onBgmChanged={(next) => {
+                invalidatePersistPrefix("track.");
                 setBgmAcct(next);
                 void loadBase(true);
               }}
               onAfterSync={async () => {
+                invalidatePersistPrefix("track.");
                 await Promise.all([loadBase(true), loadWeek(weekStartStr, true)]);
               }}
             />

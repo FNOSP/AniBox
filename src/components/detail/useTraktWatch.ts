@@ -4,6 +4,7 @@
    · 派发 anibox-trakt-calendar-changed 与 anibox-bgm-collect-changed，保证日历与评分栏即时刷新 */
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { invalidatePersistPrefix } from "../../lib/discoverCache";
 import { fetchTraktTracking, toggleTraktWatch } from "../../lib/trakt";
 
 export type UseTraktWatchArgs = {
@@ -138,6 +139,7 @@ export function useTraktWatch({
       }
 
       setFollowing(!!res.following);
+      invalidatePersistPrefix("track.");
       window.dispatchEvent(new Event("anibox-trakt-calendar-changed"));
 
       if (res.following) {

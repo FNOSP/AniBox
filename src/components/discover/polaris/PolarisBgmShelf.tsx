@@ -212,7 +212,7 @@ export function PolarisBgmShelf({
             >
               <div className="pdisc-pc-art">
                 {it.cover ? (
-                  <img src={bgmImg(it.cover)} alt="" loading="lazy" draggable={false} />
+                  <img src={bgmImg(it.cover, "large")} alt="" loading="lazy" draggable={false} />
                 ) : (
                   <span className="pdisc-ph"><IcoFilm size={20} /></span>
                 )}

@@ -23,7 +23,7 @@ export function imgUrl(p?: string | null): string {
  *  上下文，http 图会被当混合内容拦掉 ⇒ 整片裂图。这里统一升到 https（同一主机，站点支持）。
  *  [lc-128] 其它域名（理论上不该有）不代理、不改写：fntvimg 只认识 NAS / TMDB / Bangumi 三个上游。 */
 
-export function bgmImg(u?: string | null): string {
+export function bgmImg(u?: string | null, size?: "large" | "common" | "medium"): string {
   const s = String(u ?? "").trim();
   if (!s) return "";
   let path = "";
@@ -38,6 +38,10 @@ export function bgmImg(u?: string | null): string {
     path = s.startsWith("/") ? s : `/${s}`;
   }
   if (!path) return "";
+  if (size) {
+    const code = size === "large" ? "l" : size === "common" ? "c" : "m";
+    path = path.replace(/\/pic\/cover\/[lcmsg]\//, `/pic/cover/${code}/`);
+  }
   // 少数图带查询串：自定义协议下 `?` 会被当 query 丢掉，这里用 %3F 编进路径（Rust 侧原样透传）
   return imgUrl(`/__bgm${path.replace(/\?/g, "%3F")}`);
 }

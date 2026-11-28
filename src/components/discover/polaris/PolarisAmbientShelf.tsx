@@ -83,7 +83,7 @@ export function PolarisAmbientShelf<T extends string>({
       ) : (
         <div ref={shelfRef} key={swapKey} className="pdisc-shelf pdisc-shelf--poster is-swap">
           {items.slice(0, 18).map((it, i) => {
-            const poster = tmdbImg(it.poster, "w342");
+            const poster = tmdbImg(it.poster, "w500");
             const inLib = libChecker(it);
             return (
               <div

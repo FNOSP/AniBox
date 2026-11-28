@@ -211,8 +211,22 @@ export function PolarisBgmShelf({
               }}
             >
               <div className="pdisc-pc-art">
-                {it.cover ? (
-                  <img src={bgmImg(it.cover, "large")} alt="" loading="lazy" draggable={false} />
+                {it.coverLarge || it.cover ? (
+                  <img
+                    src={bgmImg(it.coverLarge || it.cover)}
+                    alt=""
+                    loading="lazy"
+                    draggable={false}
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (img.dataset.fb !== "1" && it.cover && it.coverLarge && it.cover !== it.coverLarge) {
+                        img.dataset.fb = "1";
+                        img.src = bgmImg(it.cover);
+                      } else {
+                        img.style.display = "none";
+                      }
+                    }}
+                  />
                 ) : (
                   <span className="pdisc-ph"><IcoFilm size={20} /></span>
                 )}

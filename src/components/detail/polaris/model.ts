@@ -28,6 +28,8 @@ import type { ArtworkRole } from "../../../lib/detailArtwork";
 export type PolarisModel = {
   /* ── 条目基本信息 ── */
   base: MediaItem;
+  /** 解析后的 TMDB ID（覆盖未入库占位与已入库 trim_id 匹配） */
+  tmdbId?: number;
   title: string;
   originalTitle: string;
   isSeries: boolean;

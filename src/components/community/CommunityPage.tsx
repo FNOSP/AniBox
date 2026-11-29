@@ -129,6 +129,7 @@ export function CommunityPage({
   // [community-sync] 缓存交流讨论已拉取列表与最新时间戳：切 Tab 回来秒显并仅做 after 增量拉取
   const talkCacheRef = useRef<{ items: CommunityPost[]; nextCursor: number | null } | null>(null);
   const latestTalkTsRef = useRef<number>(0);
+  const talkEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (guest) {
@@ -351,6 +352,13 @@ export function CommunityPage({
       return true;
     });
   }, [posts, tab, talkFilter, talkQuery]);
+
+  // 交流讨论为 Telegram 聊天流视图：按时间正序展示（旧消息在上，新消息在下）
+  const chronologicalTalkPosts = useMemo(() => {
+    if (!filteredTalkPosts) return null;
+    if (tab !== "talk") return filteredTalkPosts;
+    return [...filteredTalkPosts].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  }, [filteredTalkPosts, tab]);
 
   const wrapCls = embedded ? "dhub-scroll dhub-cm-wrap" : "content lib-root cv2-page";
 
@@ -619,8 +627,18 @@ export function CommunityPage({
                     {/* 频道消息流画布 */}
                     <div className="tg-channel-canvas in-shell">
                       <div className="tg-channel-stream">
-                        {filteredTalkPosts !== null &&
-                          groupByTgDate(filteredTalkPosts).map((grp) => (
+                        {nextCursor !== null && (
+                          <button
+                            type="button"
+                            className="cv2-more"
+                            onClick={() => void loadMore()}
+                            disabled={loadingMore}
+                          >
+                            {loadingMore ? "加载中…" : "加载更早动态"}
+                          </button>
+                        )}
+                        {chronologicalTalkPosts !== null &&
+                          groupByTgDate(chronologicalTalkPosts).map((grp) => (
                             <div key={grp.dayKey} className="tg-channel-group">
                               <div className="tg-date-row">
                                 <span className="tg-date-pill">{grp.label}</span>
@@ -646,20 +664,11 @@ export function CommunityPage({
                               ))}
                             </div>
                           ))}
-                        {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
-                        {filteredTalkPosts !== null && filteredTalkPosts.length === 0 && !feedErr && (
+                        {chronologicalTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
+                        {chronologicalTalkPosts !== null && chronologicalTalkPosts.length === 0 && !feedErr && (
                           <div className="empty">当前筛选下暂无动态，来发布第一条影评吧</div>
                         )}
-                        {nextCursor !== null && (
-                          <button
-                            type="button"
-                            className="cv2-more"
-                            onClick={() => void loadMore()}
-                            disabled={loadingMore}
-                          >
-                            {loadingMore ? "加载中…" : "加载更多动态"}
-                          </button>
-                        )}
+                        <div ref={talkEndRef} />
                       </div>
                     </div>
 
@@ -680,6 +689,9 @@ export function CommunityPage({
                           });
                           void hydrateListMeta([p]);
                           bumpActive();
+                          requestAnimationFrame(() => {
+                            talkEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                          });
                         }}
                       />
                     )}

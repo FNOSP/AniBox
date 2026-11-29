@@ -133,7 +133,11 @@ func main() {
 	if gate.Enabled() {
 		log.Printf("[fntvplus] 访问密码门禁已开启（未验证请求将看到密码页）")
 	}
-	if err := http.ListenAndServe(addr, srv); err != nil {
+	// [lc-2519] TCP 入口强制鉴权（飞牛上架安全合规：「如有必要监听端口需有自己的
+	// 鉴权机制，不可免鉴权访问」）：未设访问密码时首访看到设置密码引导页；
+	// 已设密码走 srv 内部 security.Gate（密码页/30 天免输）。
+	// 网关 socket 入口不包这层——fnOS 网关已校验 NAS 登录态，微应用零二次登录。
+	if err := http.ListenAndServe(addr, tcpAuthGate(srv, cfg)); err != nil {
 		log.Fatalf("listen %s: %v", addr, err)
 	}
 }

@@ -548,6 +548,37 @@
   font-variant-numeric: tabular-nums;
 }
 
+.tcal-trakt-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tcal-trakt-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+
+.tcal-trakt-cell b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.tcal-trakt-cell span {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.2;
+}
+
 .tcal-plat-acts {
   display: flex;
   align-items: center;

@@ -36,8 +36,8 @@
   width: 50px;
 }
 
-/* ── 右侧卡包入口卡片（与 .pdisc-mq 等高） ───────────────────── */
-.bbox-tile {
+/* ── 右侧卡包入口卡片（与 .pdisc-mq 等高；浅色白昼展台 / 深色暗房展台） ── */
+button.bbox-tile {
   --pack-color: #1e38dc;
   --pack-highlight: #7ba2ff;
   --pack-shadow: #081042;
@@ -47,15 +47,29 @@
     1.195, 1.167, 1.13, 1.089, 1.05, 1.016, 0.99, 0.972, 0.961, 0.958,
     0.96, 0.965, 0.973, 0.981, 0.989, 0.996, 1.002, 1.006, 1.008, 1
   );
+  /* 浅色模式默认：柔和白昼光学展台，衬托中央镀铝金属卡包 */
+  --bbox-tile-bg:
+    radial-gradient(88% 68% at 50% 42%, color-mix(in srgb, var(--pack-highlight) 18%, transparent), transparent 72%),
+    linear-gradient(165deg, #f7f8fb 0%, #eef0f6 58%, #e6e9f2 100%);
+  --bbox-tile-border: rgba(15, 23, 42, 0.09);
+  --bbox-tile-border-hover: color-mix(in srgb, var(--pack-color) 34%, rgba(15, 23, 42, 0.16));
+  --bbox-tile-ink: #1d1d1f;
+  --bbox-tile-pill-bg: rgba(255, 255, 255, 0.78);
+  --bbox-tile-pill-border: rgba(15, 23, 42, 0.08);
+  --bbox-tile-pill-ink: #3a3a40;
+  --bbox-tile-cta-bg: #1d1d1f;
+  --bbox-tile-cta-bg-hover: #000000;
+  --bbox-tile-cta-ink: #ffffff;
+  --bbox-tile-shadow-hover:
+    0 18px 38px -14px rgba(15, 23, 42, 0.18),
+    0 4px 12px -4px rgba(15, 23, 42, 0.08);
   position: relative;
   flex: 0 0 clamp(256px, 23vw, 326px);
   height: clamp(300px, 25vw, 440px);
   border-radius: var(--pdisc-r);
   overflow: hidden;
-  border: 1px solid var(--line);
-  background:
-    radial-gradient(85% 65% at 50% 42%, color-mix(in srgb, var(--pack-highlight) 24%, transparent), transparent 72%),
-    linear-gradient(160deg, #131826 0%, #0b0e17 55%, #111524 100%);
+  border: 1px solid var(--bbox-tile-border);
+  background: var(--bbox-tile-bg);
   box-shadow: var(--shadow-card);
   cursor: pointer;
   display: flex;
@@ -67,17 +81,40 @@
   user-select: none;
   -webkit-user-select: none;
   text-align: left;
-  transition: border-color 180ms ease, box-shadow 220ms var(--bbox-ease), transform 220ms var(--bbox-ease);
+  transition: border-color 180ms ease, box-shadow 220ms var(--bbox-ease);
 }
 
-.bbox-tile:hover {
-  border-color: color-mix(in srgb, var(--pack-highlight) 58%, rgba(255, 255, 255, 0.22));
-  box-shadow:
-    0 20px 44px -14px rgba(0, 0, 0, 0.52),
-    0 0 28px -8px color-mix(in srgb, var(--pack-highlight) 52%, transparent);
+[data-theme="dark"] button.bbox-tile {
+  --bbox-tile-bg:
+    radial-gradient(85% 65% at 50% 42%, color-mix(in srgb, var(--pack-highlight) 22%, transparent), transparent 72%),
+    linear-gradient(160deg, #161b2a 0%, #0e121c 56%, #131826 100%);
+  --bbox-tile-border: rgba(255, 255, 255, 0.1);
+  --bbox-tile-border-hover: color-mix(in srgb, var(--pack-highlight) 48%, rgba(255, 255, 255, 0.2));
+  --bbox-tile-ink: rgba(255, 255, 255, 0.9);
+  --bbox-tile-pill-bg: rgba(255, 255, 255, 0.1);
+  --bbox-tile-pill-border: rgba(255, 255, 255, 0.14);
+  --bbox-tile-pill-ink: rgba(255, 255, 255, 0.86);
+  --bbox-tile-cta-bg: rgba(255, 255, 255, 0.92);
+  --bbox-tile-cta-bg-hover: #ffffff;
+  --bbox-tile-cta-ink: #111111;
+  --bbox-tile-shadow-hover:
+    0 20px 44px -14px rgba(0, 0, 0, 0.56),
+    0 0 24px -8px color-mix(in srgb, var(--pack-highlight) 42%, transparent);
 }
 
-.bbox-tile:focus-visible {
+/* 显式压住全局 11-controls.css 的 button:hover / button:active 背景与缩放，消除悬停闪烁 */
+button.bbox-tile:hover {
+  background: var(--bbox-tile-bg);
+  border-color: var(--bbox-tile-border-hover);
+  box-shadow: var(--bbox-tile-shadow-hover);
+}
+
+button.bbox-tile:active {
+  background: var(--bbox-tile-bg);
+  scale: none;
+}
+
+button.bbox-tile:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -90,16 +127,24 @@
   height: 240px;
   translate: -50% -50%;
   border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--pack-highlight) 46%, transparent), transparent 74%);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--pack-highlight) 36%, transparent), transparent 74%);
   filter: blur(22px);
-  opacity: 0.6;
+  opacity: 0.38;
   pointer-events: none;
-  transition: opacity 260ms var(--bbox-ease), scale 320ms var(--bbox-ease);
+  transition: opacity 240ms var(--bbox-ease), scale 280ms var(--bbox-ease);
 }
 
-.bbox-tile:hover .bbox-tile-aura {
-  opacity: 0.95;
-  scale: 1.1;
+[data-theme="dark"] .bbox-tile-aura {
+  opacity: 0.52;
+}
+
+button.bbox-tile:hover .bbox-tile-aura {
+  opacity: 0.56;
+  scale: 1.06;
+}
+
+[data-theme="dark"] button.bbox-tile:hover .bbox-tile-aura {
+  opacity: 0.78;
 }
 
 .bbox-tile-head {
@@ -118,16 +163,16 @@
 .bbox-tile-kicker {
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  color: rgba(255, 255, 255, 0.88);
+  letter-spacing: 0.04em;
+  color: var(--bbox-tile-ink);
 }
 
 .bbox-tile-count {
   padding: 2px 8px;
   border-radius: var(--r-full);
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.88);
+  background: var(--bbox-tile-pill-bg);
+  border: 1px solid var(--bbox-tile-pill-border);
+  color: var(--bbox-tile-pill-ink);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -225,17 +270,17 @@
   height: 30px;
   padding: 0 14px;
   border-radius: var(--r-full);
-  background: rgba(255, 255, 255, 0.92);
-  color: #111;
+  background: var(--bbox-tile-cta-bg);
+  color: var(--bbox-tile-cta-ink);
   font-size: 12px;
   font-weight: 700;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
   transition: transform 180ms var(--bbox-ease), background 160ms ease;
 }
 
-.bbox-tile:hover .bbox-tile-cta {
-  background: #fff;
-  transform: scale(1.04);
+button.bbox-tile:hover .bbox-tile-cta {
+  background: var(--bbox-tile-cta-bg-hover);
+  transform: scale(1.03);
 }
 
 /* ── 包装袋内部工业级烫金/丝印版式（入口卡包与全屏舞台共用） ── */
@@ -848,7 +893,7 @@
   background: linear-gradient(100deg, #f3f6fb, #ffffff 14%, #b8c2d6 28%, #ffffff 43%, #c5cfe2 58%, #fcfdff 73%, #b2bdd1 87%, #eef1f7);
 }
 
-.bbox-grab-zone {
+button.bbox-grab-zone {
   position: absolute;
   inset: -24px -16px -8px;
   margin: 0;
@@ -860,6 +905,11 @@
   cursor: grab;
   touch-action: none;
   transform: translateZ(calc(var(--pack-depth) / 2 + 1px));
+}
+button.bbox-grab-zone:hover,
+button.bbox-grab-zone:active {
+  background: none;
+  scale: none;
 }
 .bbox-pack.tearing .bbox-grab-zone,
 .bbox-pack.tugging .bbox-grab-zone {
@@ -1359,7 +1409,7 @@
   .pdisc-hero-row {
     flex-direction: column;
   }
-  .bbox-tile {
+  button.bbox-tile {
     flex: none;
     width: 100%;
     height: 260px;

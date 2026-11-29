@@ -96,3 +96,5 @@
 @import "./60-blindbox-pack.css";
 /* [tg-channel] 社区交流讨论 Telegram 频道消息复刻样式 */
 @import "./61-tg-channel.css";
+/* [ambient-surface] 苹果风三层材质体系 + 极微磨砂质感 + 动态海报环境光 */
+@import "./62-ambient-surface.css";

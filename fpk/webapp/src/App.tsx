@@ -154,7 +154,26 @@ export function WebApp() {
       .finally(() => setBooting(false));
   }, []);
   useEffect(() => {
-    void probeSession();
+    // [lc-2518] OAuth 回调：/app/fntvplus/oauth/result 302 回来带 ?oauth_code= →
+    // 换 token（服务端存）→ 清 URL 参数 → probe 进应用
+    const code = new URLSearchParams(location.search).get("oauth_code");
+    if (!code) {
+      void probeSession();
+      return;
+    }
+    invoke<{ code?: number }>("webapp_login", { oauth_code: code })
+      .then((r) => {
+        if (r && typeof r.code === "number" && r.code !== 0) {
+          showAppToast("授权登录失败，请重试");
+        }
+      })
+      .catch(() => showAppToast("授权登录失败，请重试"))
+      .finally(() => {
+        try {
+          history.replaceState(null, "", location.pathname);
+        } catch { /* ignore */ }
+        void probeSession();
+      });
   }, [probeSession]);
 
   const reportErr = useCallback((raw: unknown, context?: string) => {

@@ -23,6 +23,24 @@ export function LoginGate({ detail, onSuccess }: { detail?: string; onSuccess: (
   const [password, setPassword] = useState("");
   const [state, setState] = useState<LoginState>("idle");
   const [errMsg, setErrMsg] = useState("");
+  // [lc-2518] 授权登录（主路径）：跳 fnOS /signin 授权页，授权完成回调 code 换 token
+  const startOAuth = useCallback(async () => {
+    setState("busy");
+    setErrMsg("");
+    try {
+      const r = await invoke<{ signin_url?: string }>("webapp_oauth_start");
+      if (r?.signin_url) {
+        location.href = r.signin_url; // 同 origin 跳 fnOS 授权页，完成后 302 回 SPA 带 code
+        return;
+      }
+      setState("err");
+      setErrMsg("未获取到授权页地址");
+    } catch (ex) {
+      setState("err");
+      setErrMsg(String(ex));
+    }
+  }, []);
+  // OAuth 回调成功标志：刷新后 code 已在 URL，交给 App.tsx 处理（见 useOAuthCallback）
 
   const submit = useCallback(
     async (e?: React.FormEvent) => {
@@ -128,7 +146,13 @@ export function LoginGate({ detail, onSuccess }: { detail?: string; onSuccess: (
       <form style={style.card} onSubmit={submit}>
         <div style={style.title}>登录飞牛账号</div>
         <div style={style.desc}>
-          {detail || "使用飞牛 NAS 的影视账号登录（与影视 App 同一账号）。"}
+          {detail || "推荐使用飞牛授权登录（NAS 账号授权，无需输入密码）；也可使用影视账号密码登录。"}
+        </div>
+        <button type="button" style={{ ...style.primary, width: "100%" }} onClick={() => void startOAuth()} disabled={state === "busy"}>
+          {state === "busy" ? "跳转中…" : "飞牛授权登录（推荐）"}
+        </button>
+        <div style={{ ...style.desc, fontSize: 11.5, opacity: 0.75 }}>
+          —— 或使用影视账号密码 ——
         </div>
         <input
           style={style.field}

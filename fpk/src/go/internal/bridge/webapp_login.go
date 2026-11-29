@@ -20,9 +20,11 @@ package bridge
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +51,85 @@ var (
 	loginFailUntil = map[string]loginFailEntry{}
 )
 
+// handleWebappOAuthStart [lc-2518] 飞牛 OAuth 授权登录第一步（用户拍板走飞牛授权登录）：
+// 服务端调 /v/api/v1/sys/config（genAuthx，免 token 实测 code=0）取 nas_oauth.app_id，
+// 拼出 fnOS 授权页 URL 返回给前端 location.href 跳转：
+//   {scheme}://{r.Host}/signin?client_id=<app_id>&redirect_uri=<fpk 回调>
+// redirect_uri 用 fpk 自己的 /app/fntvplus/oauth/result（proxy.go 拦截读 code → 302 回
+// SPA），端口直连与网关两种模式都能回到 SPA。授权完成后的 code 由 handleWebappLogin
+// 的 oauth_code 分支换 token（/v/api/v1/auth {source:"Trim-NAS", code}，桌面 fnid.rs 同款）。
+func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) {
+	cfgPath := "/v/api/v1/sys/config"
+	req, err := http.NewRequest(http.MethodGet, b.effectiveUpstream()+cfgPath, nil)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "build request: "+err.Error())
+		return
+	}
+	req.Header.Set("Authx", genAuthx(cfgPath, ""))
+	if r.Host != "" {
+		req.Host = r.Host
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "无法连接飞牛服务："+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Code int `json:"code"`
+		Data struct {
+			NasOauth struct {
+				AppID string `json:"app_id"`
+			} `json:"nas_oauth"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || out.Code != 0 {
+		writeErr(w, http.StatusBadGateway, "sys/config 读取失败（code 非零或响应异常）")
+		return
+	}
+	appID := strings.TrimSpace(out.Data.NasOauth.AppID)
+	if appID == "" {
+		writeErr(w, http.StatusBadGateway, "fnOS 未返回 nas_oauth.app_id（系统版本可能不支持授权登录）")
+		return
+	}
+	// 回调地址：沿用浏览器访问 fpk 的 origin（r.Host 已含端口）
+	callback := "http://" + r.Host + "/app/fntvplus/oauth/result"
+	signin := "http://" + r.Host + "/signin?client_id=" + url.QueryEscape(appID) +
+		"&redirect_uri=" + url.QueryEscape(callback)
+	writeJSON(w, http.StatusOK, map[string]any{"app_id": appID, "signin_url": signin, "callback": callback})
+}
+
+// oauthTokenByCode [lc-2518] 授权码换 token：POST /v/api/v1/auth {source:"Trim-NAS", code}
+// （桌面 fnid.rs 步骤 4 同款；实测无效 code → {"code":11004,"msg":"auth error"}）。
+func (b *Bridge) oauthTokenByCode(code string) (string, int, string, error) {
+	payload, _ := json.Marshal(map[string]any{"source": "Trim-NAS", "code": code})
+	req, err := http.NewRequest(http.MethodPost, b.effectiveUpstream()+"/v/api/v1/auth", strings.NewReader(string(payload)))
+	if err != nil {
+		return "", 0, "", err
+	}
+	req.Header.Set("Authx", genAuthx("/v/api/v1/auth", string(payload)))
+	req.Header.Set("Content-Type", "application/json")
+	if r := b.client; r != nil {
+		if resp, err := r.Do(req); err != nil {
+			return "", 0, "", err
+		} else {
+			defer resp.Body.Close()
+			var out struct {
+				Code int `json:"code"`
+				Msg  string `json:"msg"`
+				Data struct {
+					Token string `json:"token"`
+				} `json:"data"`
+			}
+			if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+				return "", 0, "", err
+			}
+			return out.Data.Token, out.Code, out.Msg, nil
+		}
+	}
+	return "", 0, "", fmt.Errorf("client unavailable")
+}
+
 // handleWebappLogin POST {username, password} → 透传上游 JSON + 会话 Cookie 落浏览器。
 func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -56,12 +137,30 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username  string `json:"username"`
+		Password  string `json:"password"`
+		OAuthCode string `json:"oauth_code"`
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 	if err != nil || json.Unmarshal(raw, &body) != nil {
 		writeErr(w, http.StatusBadRequest, "bad body")
+		return
+	}
+	// [lc-2518] 授权码分支：fnOS /signin 授权完成 → 回调携带 code → 这里换 token。
+	// 与账号密码分支互斥；code 一次性，失败让用户回 SPA 重新发起授权。
+	if strings.TrimSpace(body.OAuthCode) != "" {
+		tok, code, msg, err := b.oauthTokenByCode(strings.TrimSpace(body.OAuthCode))
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "无法连接飞牛服务："+err.Error())
+			return
+		}
+		if code != 0 || tok == "" {
+			writeErr(w, http.StatusOK, "授权码换取 token 失败（code="+itoa(code)+" "+msg+"），请重新发起授权")
+			return
+		}
+		_ = b.cfg.SetSetting(serverFnTokenSetting, tok)
+		log.Printf("[webapp-login] OAuth code → token 已存服务端（len=%d）", len(tok))
+		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "data": map[string]any{"token": tok}})
 		return
 	}
 	username := strings.TrimSpace(body.Username)

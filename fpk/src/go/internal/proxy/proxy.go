@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"fntvplus/internal/admin"
 	"fntvplus/internal/bridge"
 	"fntvplus/internal/config"
+	"fntvplus/internal/imgproxy"
 	"fntvplus/internal/inject"
 	"fntvplus/internal/security"
 	"fntvplus/internal/stats"
@@ -96,16 +98,21 @@ func NewServer(d Deps) *Server {
 		mux.Handle("/app/fntvplus/api/stats/reset", d.Stats.ResetHandler())
 	}
 
-	// 2c) [fpk-webapp] 自建 SPA 静态托管（计划书 §4）：/app/fntvplus/web/。
-	//      与 /v/（旧注入版）**共存**（§4.3）：稳定后 /v/ 再 302 过去，注入插件路径
-	//      保留做应急回退；开关 webappEnabled（设置面板写 Extra，默认开）。
-	if getSettingBool(d.Config, "webappEnabled", true) {
-		mux.HandleFunc("/app/fntvplus/web/", webapp.Handler())
-		// 裸 /app/fntvplus/web（无尾斜杠）归一到带斜杠形态
-		mux.HandleFunc("/app/fntvplus/web", func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
-		})
-	}
+	// 2c) [fpk-webapp] 自建 SPA 静态托管：/app/fntvplus/web/。
+	//      [1.5.5] 用户拍板「旧的全部不要」：SPA 成为唯一页面，webappEnabled 开关删除
+	//      （恒开）；旧注入增强页 /v/ 的 HTML 一律 302 进 SPA（见 makeProxy）。
+	mux.HandleFunc("/app/fntvplus/web/", webapp.Handler())
+	// 裸 /app/fntvplus/web（无尾斜杠）归一到带斜杠形态
+	mux.HandleFunc("/app/fntvplus/web", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+	})
+
+	// 2d) [fpk-webapp] 网页端图片代理：/app/fntvplus/img/（对齐桌面 imgproto.rs 的
+	//      __tmdb/__bgm/__dj 轨 + 社区图 __cm；磁盘缓存落 VarDir/imgcache）。
+	//      SPA 图片函数（images.ts）不再输出桌面自定义协议 fntvimg://——浏览器里
+	//      没有该协议处理器，此前全裂图；现在全部走这里或 /v/api/v1/sys/img（NAS 图片，
+	//      复用下方 /v/ 反代 + 浏览器同源 Cookie）。
+	mux.Handle("/app/fntvplus/img/", imgproxy.Handler(filepath.Join(d.VarDir, "imgcache")))
 
 	// 3) 白名单代理（M3 落地，M1 先占位返回 501，避免误开代理面）。
 	mux.HandleFunc("/app/fntvplus/api/proxy", proxyAPIStub)
@@ -118,9 +125,9 @@ func NewServer(d Deps) *Server {
 	//     访问码/登录跳转链会被 gatewayLocation 拉回本命名空间（见下），没有这条兜底路由，
 	//     拉回的路径会落进 "/" 兜底反代（前缀不剥离）而 404，登录链断裂。
 	//     [fpk-webapp] 1.5.4：根路径 /app/fntvplus/（fnOS 桌面图标打开形态）精确匹配 →
-	//     默认 302 进自建 SPA；其余子路径照旧反代。
+	//     302 进自建 SPA；其余子路径照旧反代。1.5.5 起恒定（开关已删）。
 	mux.HandleFunc("/app/fntvplus/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/app/fntvplus/" && getSettingBool(d.Config, "webappEnabled", true) {
+		if r.URL.Path == "/app/fntvplus/" {
 			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
 			return
 		}
@@ -135,14 +142,10 @@ func NewServer(d Deps) *Server {
 	//      网关模式下浏览器从不访问裸根，所以这个坑此前一直没暴露。
 	//    - 其余全部路径（/assets、/static 等 SPA 资源，影视网页静态资源不一定都在 /v/ 下）
 	//      一律反代给上游——端口服务模式下本服务就是影视网页的完整镜像。
-	// [fpk-webapp] 1.5.4 起默认入口 = 自建 SPA（用户要求整个重构：点图标直接进新网页端）；
-	// 旧注入增强页 /v/ 保留为回退通道（应急开关 webappEnabled=false 时恢复旧行为）。
+	// [fpk-webapp] 1.5.5：入口恒定 = 自建 SPA（「旧的全部不要」——webappEnabled 开关
+	// 与旧页回退一并删除）。
 	spaEntry := func(w http.ResponseWriter, r *http.Request) {
-		if getSettingBool(d.Config, "webappEnabled", true) {
-			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
-			return
-		}
-		http.Redirect(w, r, "/app/fntvplus/v/", http.StatusFound)
+		http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
 	}
 	mux.HandleFunc("/app/fntvplus", spaEntry)
 	// 兜底反代只构造一次：makeProxy 内部会建 Transport，放进 handler 里逐请求重建会
@@ -150,11 +153,7 @@ func NewServer(d Deps) *Server {
 	fallbackProxy := makeProxy(d, "")
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
-			if getSettingBool(d.Config, "webappEnabled", true) {
-				http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
-			} else {
-				http.Redirect(w, r, "/v/", http.StatusFound)
-			}
+			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
 			return
 		}
 		fallbackProxy(w, r)
@@ -297,6 +296,25 @@ func makeProxy(d Deps, strip string) http.HandlerFunc {
 		}
 
 		ct := resp.Header.Get("Content-Type")
+
+		// [fpk-webapp] 1.5.5 旧页下线（用户拍板「旧的全部不要」）：/v/ 路径来的
+		// text/html（旧注入增强壳 = fnOS 影视原网页）一律 302 进自建 SPA。
+		// API/静态资源/视频流（非 HTML）照旧透传——SPA 的 fnapi 与 NAS 图片
+		// （/v/api/v1/sys/img）不受影响。旧注入链路从此不可达（payload 端点保留无害）。
+		if isVPath(rest) && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+			strings.Contains(strings.ToLower(ct), "text/html") {
+			// 保会话：上游 HTML 页可能同时下发会话 Cookie（lc-2055 的放宽语义仍适用），
+			// 直接 302 会把 Set-Cookie 一起丢掉 → 登录态建立失败。先按模式放宽再带回。
+			if strip == "" {
+				relaxSetCookieForDirect(resp.Header)
+			}
+			for _, sc := range resp.Header.Values("Set-Cookie") {
+				w.Header().Add("Set-Cookie", sc)
+			}
+			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+			return
+		}
+
 		enhance := d.Config.Get().EnhancementEnabled
 
 		// [访问码] 注入只针对影视页路径（/v*）的正常响应；fnOS 登录页等其它 HTML 原样透传，
@@ -408,22 +426,6 @@ const upstreamErrorHTML = `<!doctype html>
   </script>
 </body>
 </html>`
-
-// getSettingBool 读取 Extra 里的布尔设置键（"1"/"true" 为真，"0"/"false" 为假；
-// 缺省返回 def）。webappEnabled 等新开关走这里，不动 config 的已知字段结构。
-func getSettingBool(cfg *config.Config, key string, def bool) bool {
-	v, ok := cfg.GetSetting(key)
-	if !ok {
-		return def
-	}
-	switch strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", v))) {
-	case "1", "true", "on":
-		return true
-	case "0", "false", "off":
-		return false
-	}
-	return def
-}
 
 // proxyAPIStub 是白名单代理的占位（M3 落地）。M1 阶段返回 501，避免误开代理面。
 func proxyAPIStub(w http.ResponseWriter, r *http.Request) {

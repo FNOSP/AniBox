@@ -235,14 +235,20 @@ func runRelease(relName, relVer, arch string) (string, error) {
 	if strings.TrimSpace(relName) == "" {
 		return "", fmt.Errorf("正式发布需要 --name <显示名>")
 	}
-	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(relVer) {
-		return "", fmt.Errorf("版号须为 x.y.z 三段数字（当前输入: %q）", relVer)
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+(\.\d+)?$`).MatchString(relVer) {
+		return "", fmt.Errorf("版号须为 x.y.z 或 x.y.z.w 四段数字（当前输入: %q）", relVer)
 	}
 	// [v1.6.3] 双轨版号: release_version = 正式版号；version = 本次安装包实际版本号
+	// [1.5.4.1] 四段输入（重出包加后缀，fnOS 覆盖安装按版本比较）：release_version
+	// 取三段基线（商店口径），version 用完整四段（实际安装包版本）。
+	relBase := relVer
+	if i := regexp.MustCompile(`^\d+\.\d+\.\d+`).FindString(relVer); i != "" {
+		relBase = i
+	}
 	if err := manifestSetString("display_name", relName); err != nil {
 		return "", err
 	}
-	if err := manifestSetString("release_version", relVer); err != nil {
+	if err := manifestSetString("release_version", relBase); err != nil {
 		return "", err
 	}
 	if err := manifestSetString("version", relVer); err != nil {

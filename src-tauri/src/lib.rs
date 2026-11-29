@@ -167,6 +167,10 @@ pub struct AppState {
     pub potplayer_pid: Mutex<Option<u32>>,
     /// 最近一次前端主题（player_stop 后恢复 SWCA 染色用）
     pub last_light: std::sync::Mutex<Option<bool>>,
+    /// Windows DWM 系统圆角（DWMWA_WINDOW_CORNER_PREFERENCE）是否生效（Win10 等不支持时为 false，前端回退 CSS 圆角）
+    pub win_system_round_corner: std::sync::atomic::AtomicBool,
+    /// Windows DWM 系统亚克力底板（DWMWA_SYSTEMBACKDROP_TYPE）是否生效（Win10/Win11 21H2/FNTV_NO_ACRYLIC=1 时为 false，前端自动切实色避免壁纸锐利透出）
+    pub win_system_backdrop: std::sync::atomic::AtomicBool,
 }
 
 impl Default for AppState {
@@ -179,6 +183,8 @@ impl Default for AppState {
             builtin_child: Mutex::new(None),
             potplayer_pid: Mutex::new(None),
             last_light: std::sync::Mutex::new(None),
+            win_system_round_corner: std::sync::atomic::AtomicBool::new(false),
+            win_system_backdrop: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -4397,10 +4403,11 @@ mod winvisual {
     }
 
     /// DWM 系统亚克力底板（DWMSBT_TRANSIENTWINDOW）：DWM 原生绘制、无 SWCA 的 1px 白边；
-    /// 明暗由 DWMWA_USE_IMMERSIVE_DARK_MODE 跟随应用主题
-    pub fn set_backdrop(hwnd: isize, dark: bool) {
+    /// 明暗由 DWMWA_USE_IMMERSIVE_DARK_MODE 跟随应用主题。
+    /// 返回是否成功启用（Win10 / Win11 21H2 不支持属性 38 时返回 false）。
+    pub fn set_backdrop(hwnd: isize, dark: bool) -> bool {
         use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-        unsafe {
+        let hr = unsafe {
             let dark_flag: u32 = if dark { 1 } else { 0 };
             DwmSetWindowAttribute(
                 hwnd as _,
@@ -4414,25 +4421,27 @@ mod winvisual {
                 38, // DWMWA_SYSTEMBACKDROP_TYPE
                 &backdrop as *const u32 as *const core::ffi::c_void,
                 4,
-            );
-        }
+            )
+        };
         disable_dwm_border(hwnd);
+        hr == 0
     }
 
     /// DWM 系统圆角（DWMWCP_ROUND）：抗锯齿完美、自动跟随窗口尺寸；
-    /// SWCA 模糊层与 webview 一起被系统圆角化（SetWindowRgn 硬边裁剪有锯齿，弃用）
-    pub fn set_system_round_corner(hwnd: isize) {
+    /// 返回是否成功启用（Win10 不支持属性 33 时返回 false，前端据此回退 CSS 圆角）。
+    pub fn set_system_round_corner(hwnd: isize) -> bool {
         use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
         let pref: u32 = 2; // DWMWCP_ROUND
-        unsafe {
+        let hr = unsafe {
             DwmSetWindowAttribute(
                 hwnd as _,
                 33, // DWMWA_WINDOW_CORNER_PREFERENCE
                 &pref as *const u32 as *const core::ffi::c_void,
                 4,
-            );
-        }
+            )
+        };
         disable_dwm_border(hwnd);
+        hr == 0
     }
 
     pub fn hwnd_isize(win: &tauri::Window) -> Option<isize> {
@@ -4451,6 +4460,15 @@ fn dev_log(msg: String) {
 }
 
 #[tauri::command]
+fn get_window_visual_caps(state: State<'_, AppState>) -> serde_json::Value {
+    use std::sync::atomic::Ordering;
+    serde_json::json!({
+        "systemRoundCorner": state.win_system_round_corner.load(Ordering::Relaxed),
+        "systemBackdrop": state.win_system_backdrop.load(Ordering::Relaxed),
+    })
+}
+
+#[tauri::command]
 fn set_acrylic_tint(
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -4459,9 +4477,14 @@ fn set_acrylic_tint(
     *state.last_light.lock().unwrap() = Some(light);
     #[cfg(target_os = "windows")]
     {
+        use std::sync::atomic::Ordering;
         use winvisual::{hwnd_isize, set_backdrop};
-        if let Some(hwnd) = hwnd_isize(&window) {
-            set_backdrop(hwnd, !light);
+        let no_acrylic = std::env::var("FNTV_NO_ACRYLIC").ok().as_deref() == Some("1");
+        if !no_acrylic {
+            if let Some(hwnd) = hwnd_isize(&window) {
+                let ok = set_backdrop(hwnd, !light);
+                state.win_system_backdrop.store(ok, Ordering::Relaxed);
+            }
         }
     }
     #[cfg(not(target_os = "windows"))]
@@ -4638,15 +4661,23 @@ pub fn run() {
             //   关掉它即可判定：椭圆消失 ⇒ 就是亚克力；仍在 ⇒ 另有来源（那就要 DevTools 点选确认）。
             #[cfg(target_os = "windows")]
             if let Some(win) = app.get_webview_window("main") {
+                use std::sync::atomic::Ordering;
                 use winvisual::{hwnd_isize_wv, set_backdrop, set_system_round_corner};
                 if let Some(hwnd) = hwnd_isize_wv(&win) {
+                    let st = app.state::<AppState>();
                     let no_acrylic = std::env::var("FNTV_NO_ACRYLIC").ok().as_deref() == Some("1");
-                    if no_acrylic {
+                    let backdrop_ok = if no_acrylic {
                         libmpv::trace("FNTV_NO_ACRYLIC=1 → 跳过亚克力底板（仅保留系统圆角）");
+                        false
                     } else {
-                        set_backdrop(hwnd, false); // 默认浅色
-                    }
-                    set_system_round_corner(hwnd);
+                        set_backdrop(hwnd, false) // 默认浅色
+                    };
+                    let round_ok = set_system_round_corner(hwnd);
+                    st.win_system_backdrop.store(backdrop_ok, Ordering::Relaxed);
+                    st.win_system_round_corner.store(round_ok, Ordering::Relaxed);
+                    libmpv::trace(&format!(
+                        "[winvisual] system_round_corner={round_ok} system_backdrop={backdrop_ok}"
+                    ));
                 }
             }
             // 窗口以 visible:false 创建：延迟到透明化/圆角区域/模糊全部就位后再显示，
@@ -4721,6 +4752,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_acrylic_tint,
+            get_window_visual_caps,
             dev_log,
             mpv_input,
             tmdb::tmdb_show_details,

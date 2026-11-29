@@ -235,6 +235,29 @@ function App() {
     // 侧栏玻璃比外壳略实一点（+4%），保证导航文字可读
     root.style.setProperty("--ui-sidebar-alpha", `${sidebar}%`);
   }, []);
+  // 跨设备视觉能力自适配（Win10 / Win11 21H2 / 无亚克力设备）：
+  // · 无 DWM 硬件圆角（systemRoundCorner=false）→ 挂 data-sys-round="0"，CSS 自动回退 10px 抗锯齿圆角；
+  // · 无 DWM 亚克力模糊底板（systemBackdrop=false）→ 外壳与侧栏自动切 100% 实色，避免桌面壁纸无模糊锐利透出。
+  useEffect(() => {
+    let alive = true;
+    invoke<{ systemRoundCorner?: boolean; systemBackdrop?: boolean }>("get_window_visual_caps")
+      .then((caps) => {
+        if (!alive || !caps) return;
+        const root = document.documentElement;
+        const hasRound = !!caps.systemRoundCorner;
+        const hasBackdrop = !!caps.systemBackdrop;
+        root.dataset.sysRound = hasRound ? "1" : "0";
+        root.dataset.sysBackdrop = hasBackdrop ? "1" : "0";
+        if (!hasBackdrop) {
+          root.style.setProperty("--ui-surface-alpha", "100%");
+          root.style.setProperty("--ui-sidebar-alpha", "100%");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   // 启动时拉一次真实配置（校正本地镜像；失败就继续用本地值）
   useEffect(() => {
     invoke<AppSettings>("get_settings")

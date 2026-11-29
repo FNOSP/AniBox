@@ -82,6 +82,8 @@ export type TraktCalendarItem = {
   season: number;
   episode: number;
   episodeTitle: string;
+  /** 由飞牛媒体库自动检测出的在更剧集（无需连接 Trakt/Bangumi 即可上日历） */
+  fromLibrary?: boolean;
 };
 
 export type TraktWatchlistItem = {

@@ -19,6 +19,7 @@ use crate::{disk_cache, fnapi, history, tmdb, AppState};
 
 /// 追剧页日历、追踪概览与统计本地持久化 TTL：3 天刷新一次（手动刷新或增删追剧时主动清缓存更新）。
 const TRACKING_TTL_SECS: u64 = 3 * 24 * 3600;
+const LIB_ONGOING_TTL_SECS: u64 = 6 * 3600;
 const STATS_TTL_SECS: u64 = 3 * 24 * 3600;
 const HISTORY_TTL_SECS: u64 = 3 * 24 * 3600;
 const ENRICH_CONCURRENCY: usize = 6;
@@ -632,7 +633,97 @@ fn build_calendar_entry(x: &Value, meta_map: &HashMap<(String, i64), Value>) -> 
     })
 }
 
-/// 按指定起始日与天数拉取追剧周日历（Trakt 我的日历 ∪ 本地订阅/Watchlist 的 TMDB 真实排期补齐）。
+/// 扫描飞牛媒体库中正在连载/近期更新的剧集 TMDB ID（用于未连接 Trakt/Bangumi 时自动上追剧日历）。
+/// 结果走 6 小时磁盘缓存，手动刷新时绕过；未登录飞牛服务器时静默返回空列表。
+async fn collect_ongoing_library_tv_ids(app: &AppHandle, force: bool) -> Vec<i64> {
+    let cfg = app.state::<AppState>().config.read().await.clone();
+    if cfg.server.trim().is_empty() || cfg.token.trim().is_empty() {
+        return Vec::new();
+    }
+    let cache_key = "json:lib:ongoing_tv:v1";
+    if !force {
+        if let Some(cached) = disk_cache::json_get(cache_key, LIB_ONGOING_TTL_SECS) {
+            if let Some(arr) = cached.as_array() {
+                return arr.iter().filter_map(|v| v.as_i64()).filter(|&id| id > 0).collect();
+            }
+        }
+    }
+
+    let client = fnapi::new_client();
+    let mut ongoing: Vec<i64> = Vec::new();
+    let mut unknown: Vec<i64> = Vec::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    const PAGE_SIZE: usize = 60;
+    const MAX_PAGES: usize = 4;
+
+    for page in 1..=MAX_PAGES {
+        let body = json!({
+            "tags": { "type": ["TV"] },
+            "sort_type": "DESC",
+            "sort_column": "create_time",
+            "exclude_grouped_video": 1,
+            "page": page,
+            "page_size": PAGE_SIZE,
+        });
+        let Ok(res) = client
+            .call(&cfg.server, "/v/api/v1/item/list", "POST", &cfg.token, Some(body))
+            .await
+        else {
+            break;
+        };
+        let list = res
+            .pointer("/data/list")
+            .or_else(|| res.get("list"))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let page_len = list.len();
+        for it in list {
+            let status = it
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            // 明确已完结/取消的剧集直接跳过，不浪费 TMDB 排期查询配额
+            if matches!(status.as_str(), "ended" | "canceled" | "cancelled" | "released") {
+                continue;
+            }
+            let trim = it
+                .get("trim_id")
+                .or_else(|| it.get("trimId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let (tmdb_s, _) = history::parse_trim_ids(trim);
+            let Ok(tmdb_id) = tmdb_s.parse::<i64>() else {
+                continue;
+            };
+            if tmdb_id <= 0 || !seen.insert(tmdb_id) {
+                continue;
+            }
+            if matches!(
+                status.as_str(),
+                "returning series" | "in production" | "planned" | "pilot"
+            ) {
+                ongoing.push(tmdb_id);
+            } else if unknown.len() < 16 {
+                // 部分旧版 fnOS 列表未带 status 字段：保留最近入库的少量剧集交给 TMDB 判定本周是否有更新
+                unknown.push(tmdb_id);
+            }
+        }
+        if page_len < PAGE_SIZE {
+            break;
+        }
+    }
+
+    ongoing.extend(unknown);
+    ongoing.truncate(40);
+    let val = Value::Array(ongoing.iter().map(|&id| json!(id)).collect());
+    disk_cache::json_put(cache_key, &val);
+    ongoing
+}
+
+/// 按指定起始日与天数拉取追剧周日历（Trakt 我的日历 ∪ 本地订阅/Watchlist ∪ 媒体库在更剧集的 TMDB 真实排期补齐）。
 #[tauri::command]
 pub async fn trakt_calendar_week(
     app: AppHandle,
@@ -648,7 +739,7 @@ pub async fn trakt_calendar_week(
     let end = add_days_ymd(&start, days - 1);
     let force = force.unwrap_or(false);
     let slug = slug_or_default(&app);
-    let cache_key = format!("json:trakt:cal:v3:{slug}:{start}:{days}");
+    let cache_key = format!("json:trakt:cal:v4:{slug}:{start}:{days}");
 
     if !force {
         if let Some(cached) = disk_cache::json_get(&cache_key, TRACKING_TTL_SECS) {
@@ -663,6 +754,7 @@ pub async fn trakt_calendar_week(
         .filter(|s| s.tmdb_id > 0)
         .map(|s| (s.media_type, s.tmdb_id))
         .collect();
+    let mut explicit_sub_ids: HashSet<i64> = candidate_subs.iter().map(|(_, id)| *id).collect();
 
     if is_trakt_connected(&app) {
         let cal_path = format!("/calendars/my/shows/{start}/{days}");
@@ -697,6 +789,7 @@ pub async fn trakt_calendar_week(
             if wl_code < 400 {
                 for x in wl_val.as_array().cloned().unwrap_or_default() {
                     if let Some(tid) = x.pointer("/show/ids/tmdb").and_then(|v| v.as_i64()).filter(|&n| n > 0) {
+                        explicit_sub_ids.insert(tid);
                         let pair = ("tv".to_string(), tid);
                         if !candidate_subs.contains(&pair) {
                             candidate_subs.push(pair);
@@ -707,11 +800,19 @@ pub async fn trakt_calendar_week(
         }
     }
 
-    // 对 Trakt 日历未下发的订阅/Watchlist 条目，用 TMDB 真实排期（nextEp / lastEp / 当季集数 air_date）补齐本周日历
+    // 无论是否连接 Trakt：自动把飞牛媒体库中正在连载/更新的剧集纳入本周排期检查
+    for tid in collect_ongoing_library_tv_ids(&app, force).await {
+        let pair = ("tv".to_string(), tid);
+        if !candidate_subs.contains(&pair) {
+            candidate_subs.push(pair);
+        }
+    }
+
+    // 对 Trakt 日历未下发的订阅/Watchlist/库内在更剧集，用 TMDB 真实排期（nextEp / lastEp / 当季集数 air_date）补齐本周日历
     let fallback_targets: Vec<(String, i64)> = candidate_subs
         .into_iter()
         .filter(|(_, tid)| !covered_shows.contains(tid))
-        .take(36)
+        .take(56)
         .collect();
     if !fallback_targets.is_empty() {
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(ENRICH_CONCURRENCY));
@@ -727,6 +828,7 @@ pub async fn trakt_calendar_week(
         }
         for (mt, tid, sched_opt) in futures_util::future::join_all(futs).await {
             let Some(sched) = sched_opt else { continue };
+            let from_library = !explicit_sub_ids.contains(&tid);
             let title = sched.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let orig = sched.get("originalTitle").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let poster = sched.get("poster").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -750,6 +852,7 @@ pub async fn trakt_calendar_week(
                         "season": ep.get("season").and_then(|v| v.as_i64()).unwrap_or(0),
                         "episode": ep.get("episode").and_then(|v| v.as_i64()).unwrap_or(0),
                         "episodeTitle": ep.get("episodeTitle").and_then(|v| v.as_str()).unwrap_or(""),
+                        "fromLibrary": from_library,
                     }));
                 }
             }

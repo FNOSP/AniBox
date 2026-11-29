@@ -1,0 +1,1632 @@
+/* ═══════════════ [lc-1599] 应用内反馈（工单制）面板 ═══════════════
+   信息架构（整体重排）：
+     · 顶部标题区（品牌图标 + 标题 + 说明）
+     · 一级分区导航（反馈 / 日志与诊断）—— 常驻，两条主线一眼可见
+     · 反馈分区：二级标签「我的工单 / 新建反馈」+ 工单会话详情层
+     · 日志与诊断分区：工具条（刷新 / 导出诊断包）+ 自适应卡片网格
+   外壳复用 .ddet-mask/.ddet（与 SettingsPanel 同款，定义见 20-bgm-detail.css），
+   内部全部 fbx- 前缀；颜色走 01-tokens.css 的变量（深/浅两套主题都成立）。
+   仅状态徽章的橙/绿在现有 token 里没有对应项 —— 直接沿用 19-discover.css
+   .dlib-ov-v.orange/.green 那组值（浅 #a97b12/#1f9d63、深 #ffd479/#3ddc97），保持全局一致。 */
+
+:root,
+[data-theme="light"] {
+  --fbx-orange: var(--warn);
+  --fbx-green: var(--good);
+}
+[data-theme="dark"] {
+  --fbx-orange: var(--gold);
+  --fbx-green: var(--good);
+}
+
+/* ── 面板外壳 ── */
+.fbx-card {
+  width: min(820px, 94vw);
+  max-height: min(84vh, 840px);
+}
+.fbx-close {
+  z-index: 3;
+  transition: background-color var(--dur-move) var(--ease),
+    color var(--dur-move) var(--ease),
+    box-shadow var(--dur-move) var(--ease),
+    transform var(--dur-move) var(--ease);
+}
+.fbx-close:active {
+  transform: scale(0.92);
+  transition-duration: var(--dur-tap);
+}
+
+/* ── 顶部标题区 ── */
+.fbx-hd {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+  min-width: 0;
+}
+.fbx-brand-ico {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.fbx-hd-txt {
+  min-width: 0;
+  padding-right: 34px;
+}
+.fbx-title {
+  margin: 0;
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-strong);
+}
+.fbx-subtitle {
+  margin: 2px 0 0;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 一级分区导航（分段卡片） ── */
+.fbx-nav {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-5) var(--sp-3);
+}
+.fbx-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-3);
+  font-family: inherit;
+  text-align: left;
+  color: var(--text-2);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition: background-color var(--dur-move) var(--ease),
+    border-color var(--dur-move) var(--ease),
+    color var(--dur-move) var(--ease),
+    box-shadow var(--dur-move) var(--ease),
+    transform var(--dur-move) var(--ease);
+}
+.fbx-nav-btn:hover {
+  background: var(--hover-strong);
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+.fbx-nav-btn:active {
+  transform: translateY(0) scale(0.985);
+  transition-duration: var(--dur-tap);
+}
+.fbx-nav-btn.is-active {
+  color: var(--text-strong);
+  background: color-mix(in srgb, var(--accent) 12%, var(--hover));
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.fbx-nav-btn > svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.fbx-nav-btn.is-active > svg {
+  color: var(--accent);
+}
+.fbx-nav-txt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  min-width: 0;
+}
+.fbx-nav-txt b {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  line-height: 1.3;
+}
+.fbx-nav-txt small {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fbx-nav-btn.is-active .fbx-nav-txt small {
+  color: var(--text-2);
+}
+
+/* body 改为不滚动的弹性列：各分区自己管滚动区（列表 / 表单 / 消息 / 诊断网格），
+   会话视图的回复框才能钉在底部，而不是被整页滚动带走 */
+.ddet-body.fbx-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 var(--sp-5) var(--sp-4);
+}
+
+/* ── 通用控件 ── */
+.fbx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  background: var(--hover);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-4);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-move) var(--ease),
+    border-color var(--dur-move) var(--ease),
+    color var(--dur-move) var(--ease),
+    box-shadow var(--dur-move) var(--ease),
+    transform var(--dur-move) var(--ease),
+    filter var(--dur-move) var(--ease);
+}
+.fbx-btn:hover:not(:disabled) {
+  background: var(--hover-strong);
+  transform: translateY(-1px);
+}
+.fbx-btn:active:not(:disabled) {
+  /* 按压回弹：轻微内收 + 下压，松手由 transition 平滑回位 */
+  transform: translateY(0) scale(0.97);
+  transition-duration: var(--dur-tap);
+}
+.fbx-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.fbx-btn.primary {
+  background: var(--accent-grad);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.fbx-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+.fbx-btn.subtle {
+  padding: var(--sp-2) var(--sp-3);
+  background: transparent;
+  border-color: var(--line);
+  color: var(--text-2);
+}
+.fbx-btn.subtle:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+a.fbx-btn {
+  text-decoration: none;
+}
+
+/* 键盘焦点可见（鼠标点击不出现焦点环）。用 box-shadow 焦点环而非 outline，
+   这样它可以随 0.18s 的 transition 平滑出现（outline 颜色过渡在部分 WebView 上不生效）。 */
+.fbx-btn:focus-visible,
+.fbx-nav-btn:focus-visible,
+.fbx-tab:focus-visible,
+.fbx-row:focus-visible,
+.fbx-tid:focus-visible,
+.fbx-linkbtn:focus-visible,
+.fbx-close:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-3), 0 0 0 4px color-mix(in srgb, var(--accent) 72%, transparent);
+}
+.fbx-btn.primary:focus-visible {
+  box-shadow: 0 0 0 2px var(--bg-3), 0 0 0 4px color-mix(in srgb, var(--accent) 72%, transparent),
+    0 2px 10px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.fbx-ta:focus-visible,
+.fbx-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+.fbx-check input[type="checkbox"]:focus-visible,
+.fbx-toggle-row input[type="checkbox"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-3), 0 0 0 4px color-mix(in srgb, var(--accent) 72%, transparent);
+}
+
+/* 行内提示 / 状态条 */
+.fbx-note {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: 0; /* 覆盖全局 .err 的 margin-bottom，避免在弹性布局里多出空隙 */
+  font-size: var(--fs-ctl);
+  line-height: 1.5;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  background: var(--hover);
+  color: var(--text-2);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.fbx-note.err {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+  color: var(--err-text);
+}
+.fbx-linkbtn {
+  flex: 0 0 auto;
+  font-family: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  padding: var(--sp-0) var(--sp-1);
+  cursor: pointer;
+  text-decoration: underline;
+  transition: opacity var(--dur-move) var(--ease),
+    box-shadow var(--dur-move) var(--ease),
+    transform var(--dur-move) var(--ease);
+}
+.fbx-linkbtn:hover {
+  opacity: 0.78;
+}
+.fbx-linkbtn:active {
+  transform: scale(0.97);
+  transition-duration: var(--dur-tap);
+}
+
+/* 小标签 */
+.fbx-chip {
+  flex: 0 0 auto;
+  font-size: var(--fs-cap);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.fbx-chip.on {
+  color: var(--fbx-green);
+  border-color: color-mix(in srgb, var(--fbx-green) 45%, transparent);
+  background: color-mix(in srgb, var(--fbx-green) 14%, transparent);
+}
+.fbx-chip.off {
+  color: var(--muted);
+  border-color: var(--line-strong);
+}
+
+/* ── 状态徽章（待处理=中性灰 / 已确认=蓝 / 已跟进=橙 / 已解决=绿 / 已关闭=深灰） ──
+   [lc-1701] 统一尺寸：固定高度 + 等宽内边距 + line-height:1，保证列表行、会话头、
+   各种状态文字切换时高度与基线不跳动；圆角与 .fbx-chip 保持同一套 999px 胶囊。 */
+.fbx-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  box-sizing: border-box;
+  /* 只占内容宽度，任何父级 flex/block 下都不会被拉成整条 */
+  width: fit-content;
+  max-width: 100%;
+  height: 22px;
+  min-width: 54px;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+/* 状态点：与文字同色，弱化到 0.85，深/浅主题都靠 currentColor 自适应 */
+.fbx-badge::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+}
+.fbx-badge.fbx-st-open {
+  color: var(--muted);
+  border-color: var(--line-strong);
+}
+.fbx-badge.fbx-st-confirmed {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.fbx-badge.fbx-st-progress {
+  color: var(--fbx-orange);
+  border-color: color-mix(in srgb, var(--fbx-orange) 45%, transparent);
+  background: color-mix(in srgb, var(--fbx-orange) 14%, transparent);
+}
+.fbx-badge.fbx-st-resolved {
+  color: var(--fbx-green);
+  border-color: color-mix(in srgb, var(--fbx-green) 45%, transparent);
+  background: color-mix(in srgb, var(--fbx-green) 14%, transparent);
+}
+.fbx-badge.fbx-st-closed {
+  color: var(--text-2);
+  background: var(--hover-strong);
+  border-color: var(--line-strong);
+  opacity: 0.85;
+}
+.fbx-badge.fbx-st-unknown {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+/* ── 加载 / 空态 / 错误态 ── */
+.fbx-spinner {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  animation: fbx-spin 0.8s linear infinite;
+}
+.fbx-spinner.sm {
+  width: 13px;
+  height: 13px;
+  border-width: 2px;
+}
+@keyframes fbx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.fbx-state {
+  flex: 1;
+  min-height: 170px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-4);
+  text-align: center;
+  color: var(--muted);
+}
+.fbx-state-ico {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.fbx-state-title {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.fbx-state-txt {
+  margin: 0;
+  max-width: 330px;
+  font-size: var(--fs-cap);
+  line-height: 1.65;
+  color: var(--muted);
+}
+.fbx-state .fbx-btn {
+  margin-top: 4px;
+}
+
+/* ═════════ 反馈分区 ═════════ */
+.fbx-fb {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.fbx-subbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.fbx-tabs {
+  display: inline-flex;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  border-radius: var(--r-md);
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+.fbx-tab {
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-move) var(--ease),
+    color var(--dur-move) var(--ease),
+    box-shadow var(--dur-move) var(--ease),
+    transform var(--dur-move) var(--ease);
+}
+.fbx-tab:hover {
+  color: var(--text-2);
+  background: var(--hover-strong);
+}
+.fbx-tab:active {
+  transform: scale(0.98);
+  transition-duration: var(--dur-tap);
+}
+.fbx-tab.is-active {
+  color: var(--text-strong);
+  background: var(--bg-3);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+.fbx-subbar-actions {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* 工单列表 */
+.fbx-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-0) var(--sp-1) var(--sp-0) var(--sp-0);
+}
+.fbx-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-width: 0;
+  /* 状态徽章在 meta 行内联，右侧只留给未读标记 */
+  padding: var(--sp-3) var(--sp-4);
+  text-align: left;
+  font-family: inherit;
+  color: var(--text);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition: background-color var(--dur-move) var(--ease),
+    border-color var(--dur-move) var(--ease),
+    box-shadow var(--dur-move) var(--ease),
+    transform var(--dur-move) var(--ease);
+}
+.fbx-row:hover {
+  background: var(--hover-strong);
+  border-color: var(--line-strong);
+  transform: translateX(2px);
+}
+/* 未读高亮：左侧强调条 + 轻微染色，和 hover 叠加时仍能分辨 */
+.fbx-row.is-unread {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 9%, var(--hover));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.fbx-row.is-unread::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+.fbx-row.is-unread .fbx-row-title {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+.fbx-row:active {
+  transform: translateX(1px) scale(0.995);
+  transition-duration: var(--dur-tap);
+}
+.fbx-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  flex: 1;
+  min-width: 0;
+}
+.fbx-row-title {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fbx-row-meta {
+  /* 强制横排：避免旧的 HMR 样式残留把这里变成纵向，导致胶囊掉到时间下方 */
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+/* 时间文本自己负责省略，徽章永远与它同一行 */
+.fbx-row-metatext {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fbx-row-side {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-1);
+}
+/* meta 行内联的状态胶囊：跟在「最后回复 …」后面 */
+.fbx-row-meta .fbx-badge {
+  display: inline-flex !important;
+  flex: 0 0 auto;
+  height: 18px;
+  min-width: 0;
+  padding: 0 var(--sp-2);
+  margin-left: 6px;
+  font-size: var(--fs-cap);
+  vertical-align: middle;
+}
+
+/* 未读标记（列表行与会话头共用）：比状态徽章更轻，只做提示不抢状态色 */
+.fbx-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  box-sizing: border-box;
+  height: 19px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-full);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.fbx-tag.new {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.fbx-tag.status {
+  color: var(--fbx-orange);
+  border-color: color-mix(in srgb, var(--fbx-orange) 42%, transparent);
+  background: color-mix(in srgb, var(--fbx-orange) 13%, transparent);
+}
+
+/* ── 新建反馈表单 ── */
+.fbx-form {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.fbx-form-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-0) var(--sp-1) var(--sp-0) var(--sp-0);
+}
+.fbx-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-4) var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--hover);
+}
+.fbx-pane-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.fbx-pane-h {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.fbx-pane-h > svg {
+  color: var(--muted);
+}
+.fbx-k {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-3);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.fbx-req {
+  font-size: var(--fs-cap);
+  font-weight: 400;
+  color: var(--muted);
+}
+.fbx-ta,
+.fbx-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  color: var(--text-strong);
+  background: var(--input-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3);
+}
+.fbx-ta {
+  line-height: 1.6;
+  resize: vertical;
+}
+.fbx-ta::placeholder,
+.fbx-input::placeholder {
+  color: var(--muted);
+}
+.fbx-ta:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.fbx-count {
+  align-self: flex-end;
+  margin-top: -4px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.fbx-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin-top: 4px;
+  padding: var(--sp-3) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--input-bg);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--dur-move) var(--ease),
+    border-color var(--dur-move) var(--ease),
+    box-shadow var(--dur-move) var(--ease),
+    transform var(--dur-move) var(--ease);
+}
+.fbx-toggle-row:hover {
+  border-color: var(--line-strong);
+}
+.fbx-toggle-row:active {
+  transform: scale(0.995);
+  transition-duration: var(--dur-tap);
+}
+.fbx-toggle-row input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  accent-color: var(--accent);
+  cursor: pointer;
+  transition: box-shadow var(--dur-move) var(--ease);
+}
+.fbx-toggle-txt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  min-width: 0;
+}
+.fbx-toggle-txt b {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.fbx-toggle-txt small {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.fbx-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+.fbx-check input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  accent-color: var(--accent);
+  cursor: pointer;
+  transition: box-shadow var(--dur-move) var(--ease);
+}
+.fbx-check input[type="checkbox"]:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.fbx-check:has(input[type="checkbox"]:disabled) {
+  opacity: 0.65;
+  cursor: default;
+}
+.fbx-hint {
+  margin: 0;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.fbx-form-ft {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+/* 表单底部按钮：取消 / 提交必须**同高同盒**。
+   之前只给 .subtle 补了 padding，但两个按钮仍受全局 button 的行高/内容影响而高度不一致；
+   这里直接锁死两者的 height / padding / line-height，避免再被继承值撑出大小差。 */
+.fbx-form-ft .fbx-btn {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 var(--sp-4);
+  line-height: 1;
+  font-size: var(--fs-ctl);
+}
+
+/* ── 工单会话（反馈详情层） ── */
+.fbx-thread {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.fbx-thread-hd {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  row-gap: var(--sp-2);
+  padding-bottom: 2px;
+}
+.fbx-tidwrap {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-end;
+}
+.fbx-tid {
+  min-width: 0;
+  max-width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  background: var(--hover);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  padding: var(--sp-1) var(--sp-2);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--dur-move) var(--ease),
+    border-color var(--dur-move) var(--ease),
+    background-color var(--dur-move) var(--ease),
+    box-shadow var(--dur-move) var(--ease),
+    transform var(--dur-move) var(--ease);
+}
+.fbx-tid:hover {
+  color: var(--text-2);
+  border-color: var(--line);
+}
+.fbx-tid:active {
+  transform: scale(0.98);
+  transition-duration: var(--dur-tap);
+}
+.fbx-copy {
+  flex: 0 0 auto;
+  font-size: var(--fs-cap);
+  color: var(--accent);
+}
+.fbx-msgs {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-0) var(--sp-1) var(--sp-1) var(--sp-0);
+}
+/* 消息层次：头像（我/官）→ 角色 + 时间 → 正文气泡。
+   头像固定 26px，正文占满剩余宽度；用户消息整行右对齐（头像在右）。 */
+.fbx-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  max-width: 86%;
+  min-width: 0;
+}
+.fbx-msg.user {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+.fbx-msg.admin {
+  align-self: flex-start;
+}
+.fbx-msg-ava {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+.fbx-msg.admin .fbx-msg-ava {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.fbx-msg.user .fbx-msg-ava {
+  color: var(--text-2);
+  background: var(--hover-strong);
+  border: 1px solid var(--line);
+}
+.fbx-msg-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.fbx-msg.user .fbx-msg-body {
+  align-items: flex-end;
+}
+.fbx-msg-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  font-size: var(--fs-cap);
+  line-height: 1.3;
+  color: var(--muted);
+}
+.fbx-msg.user .fbx-msg-head {
+  flex-direction: row-reverse;
+}
+.fbx-msg-role {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.fbx-msg-time {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fbx-msg-txt {
+  font-size: var(--fs-ctl);
+  line-height: 1.65;
+  padding: var(--sp-3) var(--sp-3);
+  border-radius: var(--r-md);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.fbx-msg.user .fbx-msg-txt {
+  background: var(--accent-grad);
+  color: #fff;
+  border-bottom-right-radius: 5px;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.fbx-msg.admin .fbx-msg-txt {
+  background: var(--hover);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-bottom-left-radius: 5px;
+}
+.fbx-thread-empty {
+  margin: auto;
+  padding: var(--sp-4) var(--sp-3);
+  text-align: center;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--muted);
+}
+/* 回复区：输入框与发送按钮**等高**（stretch），间距统一 10px；
+   聚焦时整条回复区顶边描边变强调色，配合输入框自身的焦点环形成清晰的层级。 */
+.fbx-reply {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0 0;
+  border-top: 1px solid var(--line);
+  transition: border-color var(--dur-move) var(--ease);
+}
+.fbx-reply:focus-within {
+  border-top-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+.fbx-reply-ta {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  max-height: 132px;
+  padding: var(--sp-3) var(--sp-3);
+  line-height: 1.55;
+  resize: none;
+}
+.fbx-send {
+  flex: 0 0 auto;
+  align-self: stretch;
+  box-sizing: border-box;
+  min-width: 92px;
+  min-height: 46px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-md);
+  line-height: 1;
+  font-size: var(--fs-ctl);
+}
+
+/* ═════════ 日志与诊断分区 ═════════ */
+.fbx-diag-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.fbx-diag-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.fbx-diag-heading {
+  min-width: 0;
+}
+.fbx-diag-heading .fbx-hint {
+  margin-top: 3px;
+}
+.fbx-diag-actions {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.fbx-diag {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-0) var(--sp-1) var(--sp-0) var(--sp-0);
+}
+.fbx-diag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: var(--sp-3);
+  align-items: start;
+}
+.fbx-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-0);
+  min-width: 0;
+  padding: var(--sp-4) var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--hover);
+}
+.fbx-span2 {
+  grid-column: 1 / -1;
+}
+/* 匿名统计：置顶独立卡片，用强调色描边与其它日志卡片区分 */
+.fbx-stats-sec {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--hover));
+}
+.fbx-stats-side {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 0 0 auto;
+}
+.fbx-stats-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+.fbx-stats-body .fbx-hint {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.fbx-sec-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+.fbx-sec-h {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.fbx-sec-h > svg {
+  color: var(--muted);
+}
+.fbx-kv {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-1) 0;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+.fbx-kv > span:first-child {
+  flex: 0 0 74px;
+  color: var(--muted);
+}
+.fbx-kv > span:last-child,
+.fbx-kv code {
+  min-width: 0;
+}
+.fbx-kv code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--fs-cap);
+  color: var(--text);
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+.fbx-btnrow {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.fbx-btnrow-inline {
+  margin-top: 0;
+}
+/* 日志与诊断：顶部工具条 + 各按钮行统一到与 .fbx-form-ft .fbx-btn 相同的口径。
+   基类 .fbx-btn 原本按内容自适应（7px/13px、12.5px），.subtle 又改成 6px/10px，
+   导致「刷新全部 / 导出诊断包」及日志行按钮高低、宽窄不一。这里统一锁死盒模型：
+   同高 34px、水平居中、line-height:1；主/次按钮仅保留原有配色层级差异。
+   选择器位于 .fbx-btn.subtle 之后，确保覆盖其 padding。 */
+.fbx-diag-actions,
+.fbx-btnrow {
+  align-items: center;
+}
+.fbx-diag-actions .fbx-btn,
+.fbx-btnrow .fbx-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 var(--sp-4);
+  margin: 0;
+  line-height: 1;
+  font-size: var(--fs-ctl);
+}
+.fbx-modgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 7px 12px;
+  margin: 9px 0 4px;
+  padding: var(--sp-3) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--input-bg);
+}
+.fbx-pre {
+  margin: 9px 0 0;
+  padding: var(--sp-3) var(--sp-3);
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--fs-cap);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+/* ── 内部滚动区滚动条（与 .ddet-body 同款） ── */
+.fbx-list::-webkit-scrollbar,
+.fbx-msgs::-webkit-scrollbar,
+.fbx-form-scroll::-webkit-scrollbar,
+.fbx-diag::-webkit-scrollbar,
+.fbx-pre::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+.fbx-list::-webkit-scrollbar-thumb,
+.fbx-msgs::-webkit-scrollbar-thumb,
+.fbx-form-scroll::-webkit-scrollbar-thumb,
+.fbx-diag::-webkit-scrollbar-thumb,
+.fbx-pre::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: var(--r-md);
+}
+
+/* ── 入场动画（淡入上浮，克制不抢戏） ──
+   只在容器/行**挂载时**跑一次：输入、轮询、状态更新都不会重建这些节点，
+   因此不会在打字或 20s 轮询时重播。行用 backwards 填充，动画结束后交回
+   hover/active 的 transform。 */
+@keyframes fbxFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.fbx-fb,
+.fbx-thread,
+.fbx-diag-wrap {
+  animation: fbxFadeUp var(--dur-move) var(--ease) both;
+}
+.fbx-sec,
+.fbx-row {
+  animation: fbxFadeUp var(--dur-move) var(--ease) backwards;
+}
+/* 错峰：仅前 8 项依次延后 22ms，避免长列表整体拖慢 */
+.fbx-row:nth-child(1),
+.fbx-sec:nth-child(1) {
+  animation-delay: 0ms;
+}
+.fbx-row:nth-child(2),
+.fbx-sec:nth-child(2) {
+  animation-delay: 20ms;
+}
+.fbx-row:nth-child(3),
+.fbx-sec:nth-child(3) {
+  animation-delay: 40ms;
+}
+.fbx-row:nth-child(4),
+.fbx-sec:nth-child(4) {
+  animation-delay: 60ms;
+}
+.fbx-row:nth-child(5),
+.fbx-sec:nth-child(5) {
+  animation-delay: 80ms;
+}
+.fbx-row:nth-child(6),
+.fbx-sec:nth-child(6) {
+  animation-delay: 120ms;
+}
+.fbx-row:nth-child(7),
+.fbx-sec:nth-child(7) {
+  animation-delay: 140ms;
+}
+.fbx-row:nth-child(n + 8),
+.fbx-sec:nth-child(n + 8) {
+  animation-delay: 160ms;
+}
+
+/* ── 关闭退场：遮罩淡出 + 卡片轻微缩放/下移 ──
+   由 FeedbackPanel 在 requestClose 时挂 `.fbx-closing`，220ms 动画结束后再调用
+   onClose 真正卸载（与 TSX 的 CLOSE_ANIM_MS 对齐）。选择器同时命中 .ddet-mask，
+   才能盖掉它自带的 `animation: pageIn`。 */
+.ddet-mask.fbx-closing {
+  animation: fbxMaskOut var(--dur-tap) var(--ease) forwards;
+  pointer-events: none;
+}
+.ddet-mask.fbx-closing .fbx-card {
+  animation: fbxCardOut var(--dur-tap) var(--ease) forwards;
+}
+@keyframes fbxMaskOut {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes fbxCardOut {
+  to {
+    opacity: 0;
+    transform: scale(0.97) translateY(8px);
+  }
+}
+
+/* ── 工单更新 toast（复用 .side-toast 的玻璃外观，位置改为窗口底部居中） ── */
+.side-toast.fb-toast {
+  left: 50%;
+  bottom: 26px;
+  z-index: 70;
+  max-width: min(520px, 86vw);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.5;
+}
+
+/* ── [lc-1728] 全局轻提示（showAppToast / AppToastHost）：复用 .side-toast 玻璃外观，
+      底部居中、无阻塞；用于「本地已生效 + 回填飞牛失败」这类 best-effort 提醒。 ── */
+.app-toast-wrap {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 26px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  pointer-events: none;
+}
+.app-toast {
+  max-width: min(520px, 86vw);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-card);
+  font-size: var(--fs-ctl);
+  line-height: 1.5;
+  text-align: center;
+  white-space: normal;
+  animation: app-toast-in var(--dur-move) ease;
+}
+@keyframes app-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── 窄窗口适配（侧栏展开/收起、窄面板） ── */
+@media (max-width: 640px) {
+  .fbx-card {
+    width: 96vw;
+    max-height: calc(100vh - 84px); /* 扣掉 .ddet-mask 的上下内边距，窄窗口也不溢出 */
+  }
+  .fbx-hd {
+    padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  }
+  .fbx-nav {
+    padding: 0 var(--sp-4) var(--sp-3);
+  }
+  .ddet-body.fbx-body {
+    padding: 0 var(--sp-4) var(--sp-4);
+  }
+  .fbx-nav-btn {
+    padding: var(--sp-3) var(--sp-3);
+  }
+  .fbx-nav-txt small {
+    display: none;
+  }
+  .fbx-subbar-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .fbx-diag-grid {
+    grid-template-columns: 1fr;
+  }
+  .fbx-kv > span:first-child {
+    flex-basis: 64px;
+  }
+  /* 列表行：标题/时间占主列，状态与未读标记在右侧换行堆叠，避免挤出横向滚动 */
+  .fbx-row {
+    align-items: flex-start;
+    gap: var(--sp-3);
+    padding: var(--sp-3) var(--sp-3);
+  }
+  .fbx-row-side {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: var(--sp-1);
+    max-width: 48%;
+  }
+  .fbx-row-meta {
+    white-space: normal;
+  }
+  .fbx-badge {
+    min-width: 48px;
+    height: 21px;
+    padding: 0 var(--sp-2);
+  }
+  /* 消息：头像缩到 24px，气泡最多占 94%，长英文/URL 不撑破 */
+  .fbx-msg {
+    max-width: 94%;
+  }
+  .fbx-msg-ava {
+    width: 24px;
+    height: 24px;
+    font-size: var(--fs-cap);
+  }
+  /* 会话头：工单号独占一行，避免和状态/未读标记互相挤压 */
+  .fbx-thread-hd .fbx-tidwrap {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+  /* 回复区：窄窗改为上下两段，按钮占满宽度（仍然保持同样的间距与圆角） */
+  .fbx-reply {
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+  .fbx-reply-ta {
+    flex-basis: 100%;
+  }
+  .fbx-send {
+    width: 100%;
+    min-height: 40px;
+    align-self: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 关闭退场直接跳过（TSX 侧也会同步直接调用 onClose） */
+  .ddet-mask.fbx-closing,
+  .ddet-mask.fbx-closing .fbx-card,
+  .fbx-fb,
+  .fbx-thread,
+  .fbx-diag-wrap,
+  .fbx-sec,
+  .fbx-row {
+    animation: none;
+  }
+  .fbx-btn,
+  .fbx-row,
+  .fbx-nav-btn,
+  .fbx-tab,
+  .fbx-tid,
+  .fbx-close,
+  .fbx-linkbtn,
+  .fbx-toggle-row,
+  .fbx-check input[type="checkbox"],
+  .fbx-toggle-row input[type="checkbox"] {
+    transition: none;
+  }
+  /* 不做位移/缩放，保留颜色与焦点环反馈 */
+  .fbx-btn:hover:not(:disabled),
+  .fbx-btn:active:not(:disabled),
+  .fbx-row:hover,
+  .fbx-row:active,
+  .fbx-nav-btn:hover,
+  .fbx-nav-btn:active,
+  .fbx-tab:active,
+  .fbx-tid:active,
+  .fbx-close:active,
+  .fbx-linkbtn:active,
+  .fbx-toggle-row:active {
+    transform: none;
+  }
+  .fbx-spinner {
+    animation-duration: 1.6s;
+  }
+}
+
+/* ═════════ [lc-2442] 反馈附图（FeedbackImages）+ v2 工单段 + 会话附图 ═════════ */
+
+.fb2imgs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 2px;
+}
+.fb2imgs-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fb2imgs-card {
+  position: relative;
+  width: 96px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-2);
+  flex: none;
+}
+.fb2imgs-thumb {
+  display: block;
+  width: 96px;
+  height: 64px;
+  object-fit: cover;
+  background: var(--input-bg);
+}
+.fb2imgs-thumb.ph {
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+.fb2imgs-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 6px 5px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.fb2imgs-shrink {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.fb2imgs-x {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+.fb2imgs-x:hover {
+  background: rgba(0, 0, 0, 0.78);
+}
+.fb2imgs-add {
+  width: 96px;
+  height: 92px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  flex: none;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.fb2imgs-add:hover {
+  border-color: rgb(var(--accent-rgb) / 0.65);
+  color: var(--text-strong);
+}
+.fb2imgs-err {
+  margin: 0;
+  font-size: 12px;
+  color: #e5484d;
+}
+
+/* 工单列表：社区账号工单段（v2） */
+.fbx-v2wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.fbx-v2head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fbx-v2empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 会话消息附图 */
+.fbx-msg-imgs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.fbx-msg-img {
+  width: 128px;
+  height: 86px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  cursor: default;
+}
+.fbx-msg-img.ph {
+  background: var(--input-bg);
+}
+.fbx-msg-img.lost {
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--input-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fb2imgs-x,
+  .fb2imgs-add {
+    transition: none;
+  }
+}

@@ -1,0 +1,2689 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [lc-2396] 详情页「影院」版式 —— Polaris Player 5.2.8 详情页还原
+
+   来源：`Polaris Player_5.2.8_x64-setup.exe` 解包后的
+        `web/index.html:1570-1920`（详情 overlay 的 DOM）+ `web/styles/main.css`。
+   下文凡标「Polaris @行号」的都是 extracted main.css 的原始行号，便于逐条核对。
+
+   启用条件：设置项 `detailStyle = "polaris"`（默认 "original"，即原有版式）。
+   两套版式**互不影响**：本文件所有选择器都以 `.pdt` 为根（`pdt` = polaris detail），
+   原有 `.dv2-*` / `.mved-*` / `.mv-*` 一条规则都不改动。
+
+   ── 与 Polaris 原版的有意差异（唯一清单，其余一律照抄）────────────────────────
+   ① 覆盖层：Polaris 是 `position: absolute; inset: 0`（它整个 app 就是一个窗口）；
+      AniBox 有 40px 悬浮标题栏与侧栏浮层，所以这里同样 absolute 铺满 `.view-pane`，
+      但返回键上移到避开标题栏的位置（top 54px = 标题栏 40 + 14，与 .dv2-rail 同基准）。
+   ② 首屏让位：Polaris 是 `calc(100vh - 180px)`（它没有顶栏）；这里改用
+      `calc(100vh - 180px - 40px)`，把标题栏那 40px 让出来，语义一致。
+   ③ 分隔符：Polaris 元信息行用「·」分隔；项目规范禁止（AGENTS.md UI 第 1 条），
+      改用「/」，字号/颜色/间距不变。
+   ④ 字体：Polaris 用随包的两个品牌字体（PolarisNavFZ / PolarisCWSC，17MB + 2.8MB，
+      版权归其作者）。这里落到系统字体栈（PingFang / 微软雅黑 / 系统 UI），
+      **字号、字重、字距全部照抄原值**（中文标题仍是 500 字重 + 1.5px 正字距）。
+   ⑤ 剧集卡的「追剧模式 / 集数区间选择器 / 集数跳转输入框 / 虚拟（同目录）剧集」是
+      Polaris 独有的播放链路功能，AniBox 没有对应概念 —— 不搬（避免做了点不动的按钮）。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 根容器：覆盖层 ──────────────────────────────────────────────────────────
+   Polaris @5046 `.pw-detail-overlay`：inset 0 / background #000 / overflow hidden
+   Polaris @5058 `.active`：animation pwPageEnter 1.31s cb(.32,.72,0,1)（只做 opacity 0→1）
+
+   ⚠ 宿主容器（main.detail-full）：`.content` 自带 `padding: 32px 24px 28px` +
+   `overflow-y: auto`，两样都必须让位，否则会出现：
+     · 覆盖层被内边距推离视口边缘（inset 0 只到 padding 内沿，露出白边）
+     · 外层 main 与内层 .pdt-scroll **双滚动**（滚轮先滚外层，页面像卡住）
+   所以 main 在 polaris 下追加 `.pdt-detail` 类（见 DetailView 的 className 分支），
+   这里把它的 padding / 滚动 / 背景全部归零。`original` 下这个类不存在，
+   老路径一行都不受影响。 */
+.detail-full.pdt-detail {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background: #000;
+  /* 覆盖层要 relative 定位在 main 之内：.view-pane 是 flex 容器但没有 position，
+     不加这条 `.pdt` 的 inset:0 会跑到 .view-stack 上（跨过标题栏基线）。 */
+  position: relative;
+}
+
+.pdt {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  background: #000;
+  animation: pdt-page-enter 1.31s cubic-bezier(0.32, 0.72, 0, 1);
+  /* 详情页恒为深色底（背景大图 + 黑），不受应用主题影响 —— 与 Polaris 一致 */
+  color-scheme: dark;
+  isolation: isolate;
+}
+@keyframes pdt-page-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ── 背景层（固定不滚）─────────────────────────────────────────────────────
+   Polaris @5076 `.pw-detail-backdrop-fixed`：
+     inset 0 / z-index 0 / pointer-events none / overflow hidden / contain layout paint style */
+.pdt-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  contain: layout paint style;
+}
+
+/* Polaris @5084 `.pw-detail-backdrop-img`：
+   初始 opacity 0 + scale(1.1)，`.is-loaded` → opacity .82 + saturate(1.08) contrast(1.03)
+   + ken-burns 40s ease-in-out infinite alternate */
+.pdt-backdrop-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+  opacity: 0;
+  transform: scale(1.1);
+  will-change: transform, opacity;
+  transition: transform 0.1s linear, opacity 0.35s ease;
+}
+.pdt-backdrop-img.is-loaded {
+  opacity: 0.82;
+  filter: saturate(1.08) contrast(1.03);
+  animation: pdt-ken-burns 40s ease-in-out infinite alternate;
+}
+/* Polaris @5103 ken-burns：scale 1.10→1.12、translate 0→(-1.5%,-1%)（几乎不可察觉的呼吸） */
+@keyframes pdt-ken-burns {
+  0% { transform: scale(1.1) translate(0%, 0%); }
+  100% { transform: scale(1.12) translate(-1.5%, -1%); }
+}
+/* Polaris @5107：滚动时暂停动画（省 GPU，也避免 transform 与滚动合成打架） */
+.pdt.is-scrolling .pdt-backdrop-img {
+  animation-play-state: paused !important;
+}
+
+/* Polaris @5110 `.pw-detail-backdrop-gradient`：**十段式**渐变，40% 前全透明，
+   50%→100% 八档渐进到 #0a0a0e 实色（分段越多过渡越像"雾"而不是"带"） */
+.pdt-backdrop-gradient {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 10, 14, 0) 0%,
+    rgba(10, 10, 14, 0) 40%,
+    rgba(10, 10, 14, 0.12) 50%,
+    rgba(10, 10, 14, 0.26) 60%,
+    rgba(10, 10, 14, 0.44) 68%,
+    rgba(10, 10, 14, 0.6) 76%,
+    rgba(10, 10, 14, 0.74) 84%,
+    rgba(10, 10, 14, 0.88) 92%,
+    rgba(10, 10, 14, 0.96) 97%,
+    rgba(10, 10, 14, 1) 100%
+  );
+}
+
+/* ── 返回胶囊 ────────────────────────────────────────────────────────────────
+   Polaris @5130 `.pw-detail-close`：44~54 × 40 / radius 999 / bg rgba(0,0,0,.16)
+   + blur(20px) saturate(110%)；hover 整体反白、图标 20px stroke 4。
+   差异①：top 由 48 改 54（避开 40px 悬浮标题栏，与 .dv2-rail 的返回键同一基准）。 */
+.pdt-close {
+  position: absolute;
+  /* Polaris 原值 top: 48px; left: 48px —— 见差异① */
+  top: 54px;
+  left: 48px;
+  width: clamp(44px, 2.7vw, 54px);
+  height: 40px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.16);
+  color: rgba(255, 255, 255, 0.95);
+  cursor: pointer;
+  z-index: 100;
+  isolation: isolate;
+  /* Polaris @5141：性能模式下不做 backdrop-filter（html.fx-lite）；本项目对应 html.perf */
+  transition:
+    background 0.25s cubic-bezier(0.25, 1, 0.5, 1),
+    border-color 0.25s cubic-bezier(0.25, 1, 0.5, 1),
+    color 0.25s cubic-bezier(0.25, 1, 0.5, 1),
+    scale 0.25s cubic-bezier(0.25, 1, 0.5, 1);
+}
+html:not(.perf) .pdt-close {
+  -webkit-backdrop-filter: blur(20px) saturate(110%);
+  backdrop-filter: blur(20px) saturate(110%);
+}
+/* Polaris @5152：hover 整个翻成白色 + 黑色图标（强对比反色交互） */
+.pdt-close:is(:hover, :focus-visible) {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: transparent;
+  color: #1a1a1a;
+  scale: 1.03;
+}
+.pdt-close:active {
+  scale: 0.96;
+  transition-duration: 0.12s;
+}
+/* Polaris @5172：svg 20×20 / stroke-width 4 / fill none；
+   translateX(-3.5%) 是**光学居中**（‹ 形状视觉重心偏左，要往左挪一点才看起来居中） */
+.pdt-close svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke-width: 4;
+  transform: translateX(-3.5%);
+}
+
+/* ── 滚动容器 ────────────────────────────────────────────────────────────────
+   Polaris @5187 `.pw-detail-scroll-container`：inset 0 / overflow-y auto /
+   scroll-behavior smooth / padding-bottom 100px / 滚动条彻底隐藏 */
+.pdt-scroll {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-behavior: smooth;
+  padding-bottom: 100px;
+  /* [lc-2122 同源] 滚动条不压内容：留出稳定沟槽，宽屏下内容不会因出现滚动条而横跳 */
+  scrollbar-gutter: stable;
+}
+.pdt-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* ══════════ 首屏 ══════════════════════════════════════════════════════════
+   Polaris @5201 `.pw-detail-hero-section`：
+     min-height: calc(100vh - 180px) / flex column / justify-content: flex-end /
+     padding: 0 clamp(40px,4.17vw,80px) 18px / position relative / z-index 1
+   差异②：再减 40px 让开悬浮标题栏。
+   `calc(100vh - 180px)` 的 180px 是「让玻璃控制台露一小截」，提示还有内容可滚 ——
+   这是很关键的排版决定，不能改。 */
+.pdt-hero {
+  min-height: calc(100vh - 220px);
+  min-height: calc(100vh - 180px - 40px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0 clamp(40px, 4.17vw, 80px) 18px;
+  position: relative;
+  z-index: 1;
+}
+
+/* Polaris @5211 `.pw-detail-hero-lockup`：flex / align-items flex-end / gap 50px
+   + 入场 pwDetailFadeUp 1.2s cb(.19,1,.22,1) 延迟 .2s（from translateY(30px) opacity 0） */
+.pdt-hero-lockup {
+  display: flex;
+  align-items: flex-end;
+  gap: 50px;
+  animation: pdt-fade-up 1.2s cubic-bezier(0.19, 1, 0.22, 1) 0.2s forwards;
+  opacity: 0;
+  transform: translateY(30px);
+}
+@keyframes pdt-fade-up {
+  from { opacity: 0; transform: translateY(30px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Polaris @5221 `.pw-detail-poster-container-3d` 是 **display: none !important** ——
+   5.2.8 首屏是纯文字版式（背景大图 + 左下角文字块），没有海报卡片。
+   这里保留同名占位元素以对照源码结构，同样不渲染。 */
+.pdt-poster-slot {
+  display: none !important;
+}
+
+/* Polaris @5532 `.pw-detail-hero-info`：flex 1（吃满剩余宽度） */
+.pdt-hero-info {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 0;
+}
+
+/* ── 标题区（logo / 文字互斥）───────────────────────────────────────────────
+   Polaris @5565 `.pw-detail-title-container`：min-height 100px + padding-top 15px +
+   overflow visible（**预留固定高度，避免 logo 加载完成后下方内容跳一下**） */
+.pdt-title-wrap {
+  min-height: 100px;
+  padding-top: 15px;
+  overflow: visible;
+  position: relative;
+  z-index: 25;
+}
+.pdt-title-wrap .pdt-title { display: block; }
+.pdt-title-wrap.has-logo .pdt-title { display: none; }
+
+/* Polaris @5554 `.pw-detail-logo`：max 340×120 / contain / margin-bottom 20px /
+   drop-shadow(0 4px 12px rgba(0,0,0,.6))。两张按主题互斥。 */
+.pdt-logo {
+  max-width: 340px;
+  max-height: 120px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin-bottom: 20px;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.6));
+}
+/* 浅色主题用 alt（通常是英文深色版）、深色主题用 primary（中文白版）——
+   与 MovieHeroEditorial 的 .mved-logo-* 同一口径。
+   ⚠ 详情页恒为深色底（背景大图），所以这里**固定显示白字版**（primary），
+     不跟应用主题走 —— Polaris 也是这么做的（它没有浅色详情页）。 */
+.pdt-logo-light { display: none; }
+.pdt-logo-dark { display: block; }
+/* 只有一张 logo 时（没有 dark 版），把 light 反色显示，避免白底图压在白背景上看不见 */
+.pdt-title-wrap:not(:has(.pdt-logo-dark)) .pdt-logo-light {
+  display: block;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.6)) invert(1) brightness(1.6);
+}
+.pdt-title-wrap:not(:has(.pdt-logo-dark)) .pdt-logo-dark { display: none; }
+
+/* Polaris @5538 `.pw-detail-title`：clamp(43px,3.44vw,66px) / line-height .95 /
+   letter-spacing -2px / 渐变文字（#fff 30% → 70% 白，右下更淡）+ text-shadow。
+   Polaris @33979 覆写：**中文必须 500 字重 + 1.5px 正字距**（原 -2px/800 会让中文糊成一坨）。
+   这里直接取覆写后的终值（这是 Polaris 的实际渲染结果）。 */
+.pdt-title {
+  font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Source Han Sans SC", system-ui, sans-serif;
+  font-synthesis: none;
+  font-size: clamp(43px, 3.44vw, 66px);
+  font-weight: 500;
+  line-height: 0.95;
+  letter-spacing: 1.5px;
+  margin: 0 0 20px;
+  background: linear-gradient(to bottom right, #fff 30%, rgba(255, 255, 255, 0.7));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+  width: fit-content;
+  max-width: 100%;
+}
+.pdt-title-season {
+  font-size: 0.56em;
+  letter-spacing: 1px;
+}
+
+/* 原名（原始语言标题）：Polaris 没有这一行，但 AniBox 的详情页一直有 ——
+   放在标题下方、与元信息同档颜色，不抢视觉。 */
+.pdt-original {
+  font-size: 15px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.45);
+  margin: -12px 0 16px;
+  letter-spacing: 0.5px;
+}
+
+/* ── 元信息行 ────────────────────────────────────────────────────────────────
+   Polaris @5961 `.pw-detail-meta`：flex / align-items center / gap 16px / 16px /
+   font-weight 600 / rgba(255,255,255,.6) / margin-bottom 20px
+   `.pw-detail-rating .score`：16px / 700 / 纯白（这行里唯一的视觉焦点） */
+.pdt-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 16px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.6);
+  margin-bottom: 20px;
+}
+.pdt-meta-item {
+  font-size: 16px;
+  color: rgba(255, 255, 255, 0.6);
+}
+.pdt-rating {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+/* Polaris @5974：TMDB 标 18px 高（原版是内联 base64 SVG） */
+.pdt-tmdb-logo {
+  height: 18px;
+  width: auto;
+  display: block;
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.82);
+}
+.pdt-score {
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+}
+
+/* 状态胶囊：Polaris 没有这个元素（它的连载状态在类型标签里）。
+   这里沿用 AniBox 详情页的状态语义，但按 Polaris 的玻璃胶囊语言重画。 */
+.pdt-state {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.14);
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+}
+.pdt-state.airing {
+  color: #7ee0a8;
+  background: rgba(52, 199, 120, 0.16);
+  border-color: rgba(52, 199, 120, 0.3);
+}
+.pdt-state.done {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+/* ── 简介（3 行折叠 + 展开圆钮）───────────────────────────────────────────
+   Polaris @6034 `.pw-detail-overview`：
+     clamp(13px,0.94vw,18px) / line-height 1.6 / rgba(255,255,255,.85) /
+     max-width 800px / text-shadow(0 2px 4px black.5)
+   @6043 `.pw-detail-overview-container`：max-width 800px / margin-bottom 20px
+   `.collapsed`：-webkit-line-clamp 3
+   @6057 `.pw-detail-overview-toggle`：28px 圆形 / margin-left auto 靠右 / 白 22% 底 */
+.pdt-overview-wrap {
+  max-width: 800px;
+  margin-bottom: 20px;
+  position: relative;
+}
+.pdt-overview {
+  font-size: clamp(13px, 0.94vw, 18px);
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.85);
+  margin: 0;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pdt-overview.expanded {
+  display: block;
+  overflow: visible;
+}
+.pdt-overview-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  margin-top: 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.8);
+  cursor: pointer;
+  position: relative;
+  z-index: 51;
+  transition: background 0.2s, color 0.2s;
+}
+.pdt-overview-toggle:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.3);
+}
+.pdt-overview-toggle svg {
+  transition: transform 0.2s;
+}
+.pdt-overview-toggle.expanded svg {
+  transform: rotate(180deg);
+}
+
+/* ── 动作区 ──────────────────────────────────────────────────────────────────
+   Polaris @6096 `.pw-detail-actions`：flex / gap clamp(12px,1.04vw,20px) / align-items center */
+
+/* 播放药丸（Polaris @6166 `.ios-play-btn` + @6186 `.pw-detail-play-solid`）：
+     radius 9999 / padding 9px 26px 9px 10px（**左比右小**：左边是圆形图标，
+     圆的最外沿本身有视觉留白，padding 给小一点才光学居中）
+     bg #f2f2f2 / 两层投影 / hover → #fff / active scale(.96)
+     icon-circle 30px / svg 22px / title 16px-600 / subtitle 12px-500 rgba(0,0,0,.6)
+     进度条 3px 贴圆角底边 */
+.pdt-actions {
+  display: flex;
+  gap: clamp(12px, 1.04vw, 20px);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pdt-play {
+  position: relative;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 26px 9px 10px;
+  border: none;
+  border-radius: 9999px;
+  background: #f2f2f2;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.16);
+  cursor: pointer;
+  overflow: hidden;
+  transition: all 0.35s cubic-bezier(0.25, 1, 0.5, 1);
+  font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+.pdt-play:hover { background: #fff; transform: scale(1.03); }
+.pdt-play:active { transform: scale(0.96); opacity: 0.85; transition: all 0.1s ease-out; }
+.pdt-play:disabled { opacity: 0.5; cursor: default; transform: none; }
+.pdt-play-circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: transparent;
+  color: #000;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 1;
+}
+.pdt-play-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+}
+.pdt-play-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: #000;
+}
+.pdt-play-sub {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: rgba(0, 0, 0, 0.6);
+}
+/* Polaris @6135 `.pw-detail-play-progress`：3px 贴按钮底边，fill 是 black 12% */
+.pdt-play-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: transparent;
+  z-index: 0;
+}
+.pdt-play-progress i {
+  display: block;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.12);
+  transition: width 0.3s ease;
+}
+
+/* 图标键（Polaris @6309 `.pw-detail-btn-icon`）：
+     **横向胶囊**（宽 54~71、高 38~48，不是圆形）+ 白玻璃 scrim .5 + blur(20px) saturate(1.7)
+     三层阴影（inset 顶高光 .7px 白 .9 / inset 内描边 .7px 黑 .10 / 外投影 0 14px 30px）
+     hover scrim .58 + scale(1.1)；active scale(0.9) */
+.pdt-icon-btn {
+  position: relative;
+  width: clamp(54px, 3.7vw, 71px);
+  height: clamp(38px, 2.5vw, 48px);
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.5);
+  color: rgba(0, 0, 0, 0.88);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  isolation: isolate;
+  transition: transform 0.25s cubic-bezier(0.25, 1, 0.5, 1), background 0.2s;
+  /* [lc-2413] 顺序不能反：压缩器去重时保留「同名属性的最后一条」，
+     `-webkit-` 必须写在标准属性**前面**，否则标准那条被吃掉、只剩前缀版
+     （Chrome/WebView2 不认 `-webkit-backdrop-filter`，computed 直接是 none）。
+     `brightness(1)` 也删掉：恒等变换无作用，但会被压成非法的 `brightness()`。 */
+  -webkit-backdrop-filter: blur(20px) saturate(1.7);
+  backdrop-filter: blur(20px) saturate(1.7);
+}
+/* 三层阴影放在伪元素上（不占布局、也不被 overflow 裁掉） */
+.pdt-icon-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  box-shadow:
+    inset 0 0.7px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 0.7px rgba(0, 0, 0, 0.1),
+    0 14px 30px rgba(0, 0, 0, 0.18);
+}
+.pdt-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.58);
+  transform: scale(1.1);
+}
+.pdt-icon-btn:active { transform: scale(0.9); }
+.pdt-icon-btn:disabled { opacity: 0.55; cursor: default; transform: none; }
+/* Polaris @6348：收藏态图标是系统红 #ff3b30 + 实心 */
+.pdt-icon-btn.is-fav > svg { color: #ff3b30; }
+.pdt-icon-btn.is-watch > svg { color: var(--accent, #2e7cf6); }
+
+.pdt-action-note {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(18, 18, 22, 0.72);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  white-space: nowrap;
+}
+
+/* ══════════ 玻璃控制台 ═══════════════════════════════════════════════════
+   Polaris @6395 `.pw-detail-console-section`：padding 40px 80px / position relative
+   @6405 `.pw-detail-console-inner`：入场 pwDetailFadeUp 1.2s cb(.19,1,.22,1) **延迟 .6s**
+     （比首屏 lockup 的 .2s 更晚，形成层次） */
+.pdt-console {
+  padding: 40px 80px;
+  position: relative;
+}
+.pdt-console-inner {
+  opacity: 0;
+  transform: translateY(40px);
+  animation: pdt-fade-up 1.2s cubic-bezier(0.19, 1, 0.22, 1) 0.6s forwards;
+}
+
+/* 主体模糊层（Polaris @6409 `::before`）—— 三个手法叠在一起：
+   ① 半透明深色底 rgba(10,10,14,.55)（不是纯黑）
+   ② 噪点：内联 SVG feTurbulence(baseFrequency .9 / numOctaves 2) 经 feColorMatrix
+      压到 **alpha .015** 的白噪点、128×128 平铺（让玻璃"有材质"而不是"糊了一片"）
+   ③ blur(24px) saturate(180%) brightness(.85)（大半径模糊 + 强提饱和 + 压暗）
+   再加 **19 段** mask 让玻璃层顶部完全无缝融进背景图（数字是按 smoothstep 采样的，不是随手填） */
+.pdt-console::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: -100px;
+  z-index: -1;
+  pointer-events: none;
+  background: rgba(10, 10, 14, 0.55);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.015 0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)'/%3E%3C/svg%3E");
+  -webkit-backdrop-filter: blur(24px) saturate(180%) brightness(0.85);
+  backdrop-filter: blur(24px) saturate(180%) brightness(0.85);
+  -webkit-mask-image: linear-gradient(to bottom,
+    rgba(0,0,0,0)      0px,
+    rgba(0,0,0,0.0016) 10px,
+    rgba(0,0,0,0.0115) 20px,
+    rgba(0,0,0,0.0355) 30px,
+    rgba(0,0,0,0.0764) 40px,
+    rgba(0,0,0,0.1350) 50px,
+    rgba(0,0,0,0.2099) 60px,
+    rgba(0,0,0,0.2984) 70px,
+    rgba(0,0,0,0.3967) 80px,
+    rgba(0,0,0,0.5)    90px,
+    rgba(0,0,0,0.6033) 100px,
+    rgba(0,0,0,0.7016) 110px,
+    rgba(0,0,0,0.7901) 120px,
+    rgba(0,0,0,0.8650) 130px,
+    rgba(0,0,0,0.9236) 140px,
+    rgba(0,0,0,0.9645) 150px,
+    rgba(0,0,0,0.9885) 160px,
+    rgba(0,0,0,0.9984) 170px,
+    rgba(0,0,0,1)      180px,
+    rgba(0,0,0,1)      100%);
+  mask-image: linear-gradient(to bottom,
+    rgba(0,0,0,0)      0px,
+    rgba(0,0,0,0.0016) 10px,
+    rgba(0,0,0,0.0115) 20px,
+    rgba(0,0,0,0.0355) 30px,
+    rgba(0,0,0,0.0764) 40px,
+    rgba(0,0,0,0.1350) 50px,
+    rgba(0,0,0,0.2099) 60px,
+    rgba(0,0,0,0.2984) 70px,
+    rgba(0,0,0,0.3967) 80px,
+    rgba(0,0,0,0.5)    90px,
+    rgba(0,0,0,0.6033) 100px,
+    rgba(0,0,0,0.7016) 110px,
+    rgba(0,0,0,0.7901) 120px,
+    rgba(0,0,0,0.8650) 130px,
+    rgba(0,0,0,0.9236) 140px,
+    rgba(0,0,0,0.9645) 150px,
+    rgba(0,0,0,0.9885) 160px,
+    rgba(0,0,0,0.9984) 170px,
+    rgba(0,0,0,1)      180px,
+    rgba(0,0,0,1)      100%);
+}
+
+/* 三级渐进模糊（Polaris @6468 / @6490 / @6512）——
+   不做一次 24px 大模糊，而是 2px → 5px → 10px 三层叠加，
+   模糊强度随滚动方向逐级递增，视觉上像景深从远到近；每层都用 mask 让两端淡入淡出。 */
+.pdt-glass-stair1,
+.pdt-glass-stair2 {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: transparent;
+}
+.pdt-glass-stair1 {
+  height: 100px;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  -webkit-mask-image: linear-gradient(to bottom,
+    rgba(0,0,0,0) 0px, rgba(0,0,0,1) 14px, rgba(0,0,0,1) 70px, rgba(0,0,0,0) 100px);
+  mask-image: linear-gradient(to bottom,
+    rgba(0,0,0,0) 0px, rgba(0,0,0,1) 14px, rgba(0,0,0,1) 70px, rgba(0,0,0,0) 100px);
+}
+.pdt-glass-stair2 {
+  height: 140px;
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  -webkit-mask-image: linear-gradient(to bottom,
+    rgba(0,0,0,0) 30px, rgba(0,0,0,1) 55px, rgba(0,0,0,1) 110px, rgba(0,0,0,0) 140px);
+  mask-image: linear-gradient(to bottom,
+    rgba(0,0,0,0) 30px, rgba(0,0,0,1) 55px, rgba(0,0,0,1) 110px, rgba(0,0,0,0) 140px);
+}
+/* 第三级（Polaris 的 ::after，blur 10px / 180px 高） */
+.pdt-console::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 180px;
+  z-index: -1;
+  pointer-events: none;
+  background: transparent;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  -webkit-mask-image: linear-gradient(to bottom,
+    rgba(0,0,0,0) 70px, rgba(0,0,0,1) 95px, rgba(0,0,0,1) 150px, rgba(0,0,0,0) 180px);
+  mask-image: linear-gradient(to bottom,
+    rgba(0,0,0,0) 70px, rgba(0,0,0,1) 95px, rgba(0,0,0,1) 150px, rgba(0,0,0,0) 180px);
+}
+
+/* ── 区块标题 ────────────────────────────────────────────────────────────────
+   Polaris @7432 `.pw-detail-heading-title`（主区块标题，与首页 .pw-section-title 同规格）：
+     17px / 500 / 1.5px 字距 / rgba(235,235,245,.6)
+   Polaris @6536 `.pw-detail-section-header`（小标签）：
+     13px / 700 / rgba(255,255,255,.4) / 1px 字距 / margin-bottom 20px */
+.pdt-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-synthesis: none;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: 1.5px;
+  color: rgba(235, 235, 245, 0.6);
+  white-space: nowrap;
+}
+.pdt-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.pdt-section-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.4);
+  letter-spacing: 1px;
+}
+.pdt-section-hint {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.28);
+  letter-spacing: 0.4px;
+}
+
+/* ══════════ 版本条（资源卡横排）════════════════════════════════════════════
+   Polaris @6548 `.pw-detail-source-scroller`：flex / gap 16 / padding 20px 20px 40px /
+   margin -20px -20px 0 / scroll-snap-type: x mandatory（详情页唯一保留吸附的横排）
+   卡片（@6826 最终形态 + @6642 尺寸）：
+     白玻璃 scrim .5 / radius 14 / inset 0 .7px 白高光 / min 160 max 240 / padding 14 16 /
+     文字 rgba(0,0,0,.85)（**深色字**，因为底是 50% 白玻璃）/ hover .58 / active .66 */
+.pdt-source-scroller {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  padding: 20px 20px 40px;
+  margin: -20px -20px 0;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.pdt-source-scroller::-webkit-scrollbar { display: none; }
+
+.pdt-source-card {
+  flex: 0 0 auto;
+  min-width: 160px;
+  max-width: 240px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px 16px;
+  border: none;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.5);
+  color: rgba(0, 0, 0, 0.85);
+  box-shadow: inset 0 0.7px 0 rgba(255, 255, 255, 0.6);
+  /* [lc-2413] 顺序不能反：压缩器去重时保留「同名属性的最后一条」，
+     `-webkit-` 必须写在标准属性**前面**，否则标准那条被吃掉、只剩前缀版
+     （Chrome/WebView2 不认 `-webkit-backdrop-filter`，computed 直接是 none）。
+     `brightness(1)` 也删掉：恒等变换无作用，但会被压成非法的 `brightness()`。 */
+  -webkit-backdrop-filter: blur(20px) saturate(1.7);
+  backdrop-filter: blur(20px) saturate(1.7);
+  cursor: pointer;
+  text-align: left;
+  position: relative;
+  transition: background 0.2s, box-shadow 0.2s;
+}
+.pdt-source-card:hover {
+  background: rgba(255, 255, 255, 0.58);
+  box-shadow: inset 0 0.7px 0 rgba(255, 255, 255, 0.7);
+}
+.pdt-source-card.active {
+  background: rgba(255, 255, 255, 0.66);
+  box-shadow: inset 0 0.7px 0 rgba(255, 255, 255, 0.85);
+  color: rgba(0, 0, 0, 0.9);
+}
+/* 卡内文字（Polaris @6845）：分辨率标签 14px/700、信息行 13px/60% 黑 */
+.pdt-source-tag {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.pdt-source-info {
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+/* HDR 小徽标（Polaris @6764 `.pw-detail-hdr-tag`）：11px/600 / 琥珀色 / 底 15% */
+.pdt-source-hdr {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8a5a00;
+  background: rgba(255, 190, 0, 0.22);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.pdt-source-warn {
+  font-size: 11px;
+  font-weight: 600;
+  color: #b3261e;
+  background: rgba(179, 38, 30, 0.12);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+/* [lc-2408] 选集上方的「文件位置」行已删除（用户：这里的资源详情去掉，下面已经有了）。
+   原本这里有三条规则 .pdt-filepath / -k / -v / -solo —— 连同一个 900px 断点里的
+   `.pdt-filepath { margin-top: -18px }` 一起清掉了。
+   路径现在只在下方 .pdt-filepath-row（玻璃长条里的「资源详情」）显示一处。 */
+
+/* ══════════ 剧集横排 ══════════════════════════════════════════════════════
+   Polaris @7124 `.pw-episodes-section`：margin 20px 0
+   `.pw-episodes-section-header`：flex space-between / margin-bottom 16px / wrap / gap 12px */
+.pdt-episodes {
+  margin: 20px 0;
+}
+/* [lc-2404] 选集是控制台的**第一个**区块时，上方三份竖向留白叠加：
+     hero padding-bottom 18 + console padding-top 40 + 选集 margin-top 20 = 106px。
+   这是首屏「播放按钮 → 选集」那一段。
+
+   [lc-2409] 用户给了新的对齐基准：**要和「简介 → 播放按钮」那段一样宽**
+   （截图里画了两个红框，说「间距不对啊要和第一个红框位置一样」）。
+   实测（1440×900 逻辑像素）：
+     · 框1「简介 → 播放」= 21.2px（=.pdt-overview-wrap 的 margin-bottom 20 + 行高余量）
+     · 框2「播放 → 选集」= 49.2px
+   所以要再压 28px：18 + 40 - 38 = 20，接近框1 的 21.2。
+
+   为什么用负边距而不是减 console 的 padding-top：console 的 40px 上内边距
+   是 Polaris 原值（@6395），全站所有区块共用；动它会连带改掉「版本块→选集」
+   「选集→规格」等每一处间距。只惩罚"选集恰好是首块"这一种情况，影响面最小。
+   为什么不用 `:first-child`：控制台里选集前面可能还有版本块（多版本时），
+   那时选集不是首块、本该保留正常 margin。由 TSX 按数据显式给 `.pdt-episodes-first`。 */
+.pdt-episodes.pdt-episodes-first {
+  margin-top: -38px;
+}
+/* [lc-2399] 头部左对齐：摘要在「选集」右边（用户要求）。
+   [lc-2400] 右端重新有内容了（翻页圆钮），但**不用 space-between** ——
+     那样右端按钮会被拉到整行最右，而左组（标题+摘要+季胶囊）在窄窗换行时
+     两者会互相挤。改用「左组 flex:1 + 右组 flex:0」：左组自己占满剩余宽度、
+     内部左对齐，右组始终贴右。行为比 space-between 稳定。 */
+.pdt-episodes-head {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+/* 标题 + 摘要 + 季胶囊全部挤在左侧一行；gap 12 与 Polaris @7124 的 section-header 同档 */
+.pdt-episodes-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+/* ── 翻页圆钮（[lc-2400] 用户指定：去掉轨道两侧的雪佛兰箭头，改成图片里的圆形按钮，
+      位置放到头部右边 —— 也就是上一版季/集摘要腾出来的位置）────────────────────
+
+   尺寸按用户图片的比例取：圆 36px、图标约 14px、白底、极淡描边、柔和投影。
+   原来那套（44×64 无底 + 38px svg + 双层 drop-shadow 挂轨道外 −62px）整体废弃。 */
+.pdt-ep-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.pdt-ep-nav-btn {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 50%;
+  /* 白底 + 轻微上浮的实心感：截图里是两个几乎纯白的圆，靠描边和投影分离背景 */
+  background: rgba(255, 255, 255, 0.9);
+  color: #1c1c1e;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  transition:
+    background 0.18s ease,
+    transform 0.18s cubic-bezier(0.25, 1, 0.5, 1),
+    opacity 0.18s ease;
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+}
+.pdt-ep-nav-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  pointer-events: none;
+}
+/* 视图切换键的图标：用户给的原始 viewBox 是 1024×1024、图形本身偏宽
+   （实占约 846×676），按 14px 正方形排会上下留出空白显得偏小，
+   所以单独给 15×15 并让它按比例居中铺满。 */
+.pdt-ep-nav-btn.pdt-ep-view-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.pdt-ep-nav-btn:hover:not(:disabled) {
+  background: #fff;
+  transform: scale(1.06);
+}
+.pdt-ep-nav-btn:active:not(:disabled) {
+  transform: scale(0.94);
+  transition-duration: 0.1s;
+}
+/* 到头：置灰但仍占位（隐藏会让整行在滚动时左右跳动） */
+.pdt-ep-nav-btn:disabled {
+  opacity: 0.28;
+  cursor: default;
+  box-shadow: none;
+}
+/* 性能模式：去掉模糊与投影 */
+html.perf .pdt-ep-nav-btn {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* ── [lc-2401] 视图切换键的「已切换」态 ──────────────────────────────────────
+   它与两个翻页键同尺寸同底色（36px 白圆），所以不能靠"变成另一个颜色"来标状态
+   （会破坏这一组的一致性）。改成**白底上压一圈深色内环** —— 物理世界里按钮被
+   按进去的样子，与翻页键的纯白平面区分得开，又不引入新的颜色。
+   图标本身是双向箭头，指向不表达"当前是哪一种"，状态只能靠这个内环 + tooltip。 */
+.pdt-ep-view-btn[aria-pressed="true"] {
+  box-shadow:
+    inset 0 0 0 2px rgba(28, 28, 30, 0.55),
+    0 2px 8px rgba(0, 0, 0, 0.18);
+}
+html.perf .pdt-ep-view-btn[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px rgba(28, 28, 30, 0.55);
+}
+/* 季选择胶囊：Polaris 是服务器下拉（`.pw-detail-server-btn` 12px / 白 8% 底）。
+   这里铺开成胶囊行，视觉取同一档参数。 */
+.pdt-season-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pdt-season-pill {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+.pdt-season-pill:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+/* Polaris @7360 `.pw-server-pill.active`：白 95% 底 + 黑字 + 600（不是彩色） */
+.pdt-season-pill.active {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: transparent;
+  color: #000;
+  font-weight: 600;
+}
+/* 季/集摘要（「第 1 季 · 共 8 集 · 无缺失」）—— [lc-2399] 现在紧跟「选集」标题。
+   它是标题的补充说明，不是独立控件：字号比标题（17px）小一档、颜色更弱，
+   并**向左收一点**（margin-left -4px）：标题字距 1.5px 自带视觉留白，
+   按 12px 的 gap 排会显得离得太远。 */
+.pdt-episodes-meta {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.4);
+  letter-spacing: 0.3px;
+  margin-left: -4px;
+}
+
+/* 轨道容器（Polaris @7146）：position relative + display flow-root
+   [lc-2400] **选集区不再用它了** —— 翻页箭头已移到头部右侧的圆钮（.pdt-ep-nav），
+   这个容器只剩剧照/主演/推荐三条横排还在用（.pdt-rail，箭头仍挂两侧）。
+   保留 `.pdt-episodes-rail` 这条选择器只是为了不让 DOM 里的类名悬空（它现在
+   不含箭头，实际等价于一个普通块）。 */
+.pdt-episodes-rail,
+.pdt-rail {
+  position: relative;
+  display: flow-root;
+  margin: -20px 0;
+}
+
+/* 箭头（Polaris @7150）：44×64 / radius 12 / 无底无框 / opacity 0（容器 hover 才显）/
+   svg 38px + 双层 drop-shadow / hover scale 1.12 / 到头 opacity .2
+   定位：left/right −62px 挂在**容器外面**（console 左右 80px padding，外面还有空间） */
+.pdt-rail-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 64px;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 50;
+  opacity: 0;
+  transition: opacity 0.3s, transform 0.2s;
+}
+.pdt-rail-arrow svg {
+  width: 38px;
+  height: 38px;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 2px rgba(0, 0, 0, 0.35));
+}
+.pdt-episodes-rail:hover .pdt-rail-arrow,
+.pdt-rail:hover .pdt-rail-arrow {
+  opacity: 1;
+}
+.pdt-rail-arrow:hover {
+  transform: translateY(-50%) scale(1.12);
+}
+.pdt-rail-arrow.left { left: -62px; }
+.pdt-rail-arrow.right { right: -62px; }
+.pdt-rail-arrow.disabled {
+  opacity: 0.2 !important;
+  pointer-events: none;
+}
+
+/* 滚动条（Polaris @8052）：flex / gap clamp(18px,1.2vw,24px) /
+   padding 20px 40px 48px / margin 0 -40px -28px / 隐藏滚动条 */
+.pdt-episodes-scroller,
+.pdt-rail-scroller {
+  display: flex;
+  gap: clamp(18px, 1.2vw, 24px);
+  overflow-x: auto;
+  padding: 20px 40px 48px;
+  margin: 0 -40px -28px;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+.pdt-episodes-scroller::-webkit-scrollbar,
+.pdt-rail-scroller::-webkit-scrollbar { display: none; }
+
+/* ── [lc-2403] 横排边缘渐隐（用户要求：卡片不要直接截断）─────────────────────
+   问题：`overflow-x: auto` 把滚出去的卡片一刀切在容器边上，硬边很难看，
+   也分不清"这里结束了"还是"后面还有"。
+
+   Polaris 的做法是固定百分比（@27600 `linear-gradient(to right, transparent 0%,
+   black 10%, black 90%, transparent 100%)`）—— **这里不照搬**：
+   我们的 scroller 带 `margin: 0 -40px` 负边距补偿，容器比内容列宽出 80px，
+   固定 10% 在 1600px 上就是 160px，会淡掉将近半张卡。
+
+   改成两层：
+   ① **宽度用固定像素**（`--pdt-fade`），与容器宽度无关，宽屏窄屏观感一致；
+   ② **方向按实际滚动位置给**（data-fade，由 useRailArrows 算）：
+        none（两侧都到头 / 内容不足一屏）→ 不加 mask，卡片保持完整
+        end（在开头，右边还有）        → 只淡右边
+        start（滚到底，左边还有）      → 只淡左边
+        both                            → 两侧都淡
+      只在"确实还有内容"的那一侧淡出 —— 否则首尾卡会凭空缺一块，像渲染坏了。
+
+   渐隐起点落在容器边缘：scroller 的 40px 内边距让卡片静止位比容器边缘内缩 40px，
+   所以 --pdt-fade 里有 40px 是"空走"，真正吃到卡片上的部分从 40px 之后开始。
+   96px 里约 56px 落在卡面上，够成一道柔边又不至于把卡吃掉。 */
+.pdt-episodes-scroller {
+  --pdt-fade: 96px;
+}
+.pdt-episodes-scroller[data-fade="end"] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--pdt-fade)), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--pdt-fade)), transparent 100%);
+}
+.pdt-episodes-scroller[data-fade="start"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 var(--pdt-fade));
+  mask-image: linear-gradient(to right, transparent 0%, #000 var(--pdt-fade));
+}
+.pdt-episodes-scroller[data-fade="both"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 var(--pdt-fade),
+    #000 calc(100% - var(--pdt-fade)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 var(--pdt-fade),
+    #000 calc(100% - var(--pdt-fade)),
+    transparent 100%
+  );
+}
+/* data-fade="none"：无规则 —— 不加 mask，卡片边缘保持干净（内容不足一屏的常见情况） */
+
+/* 剧集卡（Polaris @8124 + [lc-2397] 版式改造）：
+     flex 0 0 clamp(260px,19.8vw,380px) / radius clamp(16px,1.23vw,24px)
+   [lc-2397] 卡片从「图上叠字」改成**纵向两段**：封面在上、标题与简介在图外下方
+     （用户指定的版式，对照其截图）。阴影从卡片移到图块上 —— 文字区没有底，
+     阴影留在卡片上会在下方凭空多出一圈暗边。 */
+.pdt-ep-card {
+  flex: 0 0 clamp(260px, 19.8vw, 380px);
+  width: clamp(260px, 19.8vw, 380px);
+  cursor: pointer;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  border-radius: clamp(16px, 1.23vw, 24px);
+}
+@media (max-width: 980px) {
+  .pdt-ep-card {
+    flex-basis: 240px;
+    width: 240px;
+  }
+}
+/* 缩略图容器（Polaris @8140）：aspect-ratio **16 / 9.2** / overflow hidden /
+   兜底底色 linear-gradient(145deg, #2a2a2a, #1a1a1a)
+   [lc-2397] 三层阴影（--pw-elev）挪到这里：它属于"图"，不属于整张卡。 */
+.pdt-ep-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 9.2;
+  border-radius: clamp(16px, 1.23vw, 24px);
+  overflow: hidden;
+  position: relative;
+  background: linear-gradient(145deg, #2a2a2a, #1a1a1a);
+  border: none;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.32),
+    0 6px 14px rgba(0, 0, 0, 0.36),
+    0 12px 24px rgba(0, 0, 0, 0.28);
+}
+.pdt-ep-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.2s ease;
+  transform-origin: center center;
+}
+/* Polaris @8160：hover **只缩图** scale(1.07)，卡片本身不缩放 */
+.pdt-ep-card:hover .pdt-ep-img { transform: scale(1.07); }
+/* 性能模式总开关（Polaris `body.ui-mode-performance` → 本项目 html.perf） */
+html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
+
+/* 底部渐变叠层（Polaris @8205 `.pw-episode-overlay`）：
+     linear-gradient(to top, black.9 → black.4 40% → black.1 70% → transparent)
+/* ── 图上角标（[lc-2397] 用户版式：集号/集名移到图外，图内只留日期与时长） ──
+   对照截图：左上「2023/7/5」、左下「24m」，都是压在图上的小字浮标。
+   共用一套浮标语言（半透明黑底 + 模糊 + 圆角），保证两张角标视觉同重。 */
+.pdt-ep-date,
+.pdt-ep-dur {
+  position: absolute;
+  z-index: 4;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.42);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  line-height: 1.25;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
+  backdrop-filter: blur(10px) saturate(130%);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+.pdt-ep-date {
+  top: 10px;
+  left: 10px;
+}
+.pdt-ep-dur {
+  left: 10px;
+  bottom: 10px;
+}
+
+/* ── 图外文字区（[lc-2397]：封面在上，下面为标题和简介） ────────────────────
+   行高与间距按截图的呼吸走：标题紧贴图下方 10px，简介再隔 4px。
+   文字区**没有底**（截图中卡片是"图 + 裸文字"），所以不加背景、不加内边距左右，
+   与图块左边缘严格对齐（padding 0）。 */
+.pdt-ep-body {
+  padding: 10px 2px 0;
+  min-width: 0;
+}
+/* 标题行：S1E1 - 集名。集号用弱色，集名单行省略 —— 与截图一致（号在前、名在后） */
+.pdt-ep-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.pdt-ep-no {
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.55);
+  letter-spacing: 0.3px;
+}
+.pdt-ep-title {
+  font-size: clamp(14px, 0.9vw, 16px);
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+/* 简介：截图上是两行、超出省略（多行 clamp 比单行省略信息量更大，也不撑高卡片） */
+.pdt-ep-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.5);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  /* 与 .pdt-ep-title 同一左边界；两行高度固定，卡片高度因此整齐 */
+}
+
+/* 中央播放钮（Polaris @8251 `.pw-play-indicator`）：
+   48px 白圆 / 从 scale(.6) 弹到 1 / hover 才出现 / box-shadow 0 8px 16px black.4 */
+.pdt-ep-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(0.6);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #fff;
+  color: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+  z-index: 6;
+}
+.pdt-ep-play svg {
+  width: 20px;
+  height: 20px;
+}
+.pdt-ep-card:hover .pdt-ep-play {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* 进度条（Polaris @8169）：**5px** / 白 85% / 外发光 + 内超高光 /
+   border-radius 0 3px 3px 0（左端贴卡片左边，所以只有右端圆角） */
+.pdt-ep-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  z-index: 5;
+  background: transparent;
+}
+.pdt-ep-progress i {
+  display: block;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.35), inset 0 0.5px 0 rgba(255, 255, 255, 0.5);
+  border-radius: 0 3px 3px 0;
+  transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 正在看（Polaris @8185）：2px 白描边 + 16px 白泛光（**不改背景**） */
+.pdt-ep-card.watching .pdt-ep-thumb {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.65), 0 0 16px rgba(255, 255, 255, 0.18);
+}
+
+/* ── 「已看」开关（[lc-2398] 合并后的**唯一入口**）────────────────────────
+   视觉沿用 Polaris @8298 的 26px 玻璃球（四层 box-shadow：内上高光 .55 /
+   内下暗边 .10 / 外投影 black.28 / 外半像素描边 white.12 + 回弹 0.28s），
+   但**从只读指示改成可点开关**（用户要求：两个对勾只留一个，右上角这个改成标记观看）。
+
+   两种状态：
+     · 未看 = 暗态描边（半透明黑底 + 白描边 + 灰勾），悬停才明显 —— 平时不抢画面
+     · 已看 = 亮起实心白球（截图里的样子），点击取消
+   未看时不再 opacity:0 隐藏 —— 隐藏了就找不到入口，用户没法手动补标（lc-1832 的语义）。 */
+.pdt-ep-check {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  /* 未看态 */
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  color: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  z-index: 6;
+  opacity: 1;
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
+  backdrop-filter: blur(10px) saturate(130%);
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+/* 未看时弱一档（0.72 → 0.55），悬停/聚焦升回全亮 */
+.pdt-ep-check:hover,
+.pdt-ep-check:focus-visible {
+  background: rgba(0, 0, 0, 0.5);
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #fff;
+  transform: scale(1.1);
+}
+.pdt-ep-check:active {
+  transform: scale(0.92);
+  transition-duration: 0.1s;
+}
+/* 已看态：Polaris 原样的白玻璃球（渐变 + 四层阴影）+ 深色勾，回弹入场 */
+.pdt-ep-check.on {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.8) 100%);
+  border-color: rgba(255, 255, 255, 0.9);
+  color: #111;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.1),
+    0 2px 8px rgba(0, 0, 0, 0.28),
+    0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  animation: pdt-check-pop 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes pdt-check-pop {
+  from { transform: scale(0.72); }
+  to { transform: scale(1); }
+}
+
+/* 单集元数据入口：Polaris 的右键菜单（我们做成常显的小 ⋯，hover 才亮） */
+.pdt-ep-meta {
+  position: absolute;
+  top: 10px;
+  right: 44px;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.4);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 7;
+  padding: 0;
+  opacity: 0;
+  transition: opacity 0.2s, background 0.2s;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.pdt-ep-card:hover .pdt-ep-meta { opacity: 1; }
+.pdt-ep-meta:hover { background: rgba(0, 0, 0, 0.62); color: #fff; }
+
+/* ══════════ [lc-2401] 纯数字网格（选集第二种形态）══════════════════════════
+   用户要求：点切换键把下面的剧集卡换成「纯数字显示」，样式要统一原风格。
+
+   参数来源与取舍：
+     · 布局取原版式 `.dv2e-grid`（22-detail-v2.css:781）—— auto-fill / minmax 64px /
+       gap 8px / 方块 1:1 / 集号居中，这套已经在老版式里被验证过能一屏看全一季。
+     · 配色**不能**照搬 .dv2e-cell 那套 token（--bg-3 / --line / --text-strong）：
+       详情页恒为深色底（.pdt 有 color-scheme: dark），而 token 跟着**应用主题**走 ——
+       浅色主题下 --bg-3 是 rgba(255,255,255,.9)、--text-strong 是近黑，
+       落在黑背景上会出现一片白方块 + 黑字，和影院版式完全脱节。
+       所以这里改用影院版自己的深色口径（白 8% 底 / 白 14% 描边 / 白字），
+       与 .pdt-season-pill、.pdt-source-card 同一档。
+     · 正在看 = 白底黑字（与季胶囊 .active、播放药丸同一套"反白"语言，
+       而不是老版式的 accent 渐变 —— 影院版式里从不出现强调色）。
+     · 已看 = 弱化（白 40% 字 + 更淡的底），进度 = 底部 3px 白条（老版式同规格）。
+   网格态没有横向滚动，所以头部两个翻页键会置灰（见 TSX 的 disabled 条件）。 */
+.pdt-ep-grid-wrap {
+  /* 横向**不加**内边距：相邻的横排 scroller 是 `padding 0 40px + margin 0 -40px`，
+     净偏移为 0（卡片左边缘正好落在控制台内容区左边缘，与「选集」标题对齐）。
+     这里给 40px 就会比卡片缩进多出 40px，两态切换时整块内容会左右跳。 */
+  padding: 4px 0 8px;
+  margin: 0;
+}
+.pdt-ep-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 8px;
+}
+.pdt-ep-cell {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.92);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  overflow: hidden;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    transform 0.18s cubic-bezier(0.25, 1, 0.5, 1);
+}
+.pdt-ep-cell:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+.pdt-ep-cell:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.7);
+  outline-offset: 2px;
+}
+/* 正在看：反白（与 .pdt-season-pill.active 的「白底黑字」同一语言） */
+.pdt-ep-cell.playing {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: transparent;
+  color: #000;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+/* 已看：弱化，但仍可点（不是禁用） */
+.pdt-ep-cell.seen:not(.playing) {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.4);
+}
+.pdt-ep-cell-no {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.15;
+  text-align: center;
+}
+
+/* 已看开关（与卡片态 .pdt-ep-check 同语义，缩到 18px 适配方块）：
+   已看(.on) 常显白球；未看隐身，hover/键盘聚焦才浮现半透明勾 ——
+   方块只有 64px，常显会盖住集号。 */
+.pdt-ep-cell-mark {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.62);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.18s ease,
+    background 0.18s ease,
+    color 0.18s ease;
+}
+.pdt-ep-cell-mark.on {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.92);
+  color: #111;
+}
+.pdt-ep-cell:hover .pdt-ep-cell-mark,
+.pdt-ep-cell:focus-within .pdt-ep-cell-mark {
+  opacity: 0.85;
+}
+.pdt-ep-cell-mark:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.5);
+  color: #fff;
+}
+/* 正在看（白底）上反色，否则白球贴白底看不见 */
+.pdt-ep-cell.playing .pdt-ep-cell-mark {
+  color: rgba(0, 0, 0, 0.6);
+}
+.pdt-ep-cell.playing .pdt-ep-cell-mark.on {
+  background: #111;
+  color: #fff;
+}
+.pdt-ep-cell.playing .pdt-ep-cell-mark:hover {
+  background: rgba(0, 0, 0, 0.18);
+  color: #000;
+}
+
+/* 单集元数据入口：hover/聚焦才出现（与卡片态的 ⋯ 一致） */
+.pdt-ep-cell-meta {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.18s ease,
+    background 0.18s ease,
+    color 0.18s ease;
+}
+.pdt-ep-cell:hover .pdt-ep-cell-meta,
+.pdt-ep-cell:focus-within .pdt-ep-cell-meta {
+  opacity: 1;
+}
+.pdt-ep-cell-meta:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+.pdt-ep-cell.playing .pdt-ep-cell-meta {
+  color: rgba(0, 0, 0, 0.55);
+}
+.pdt-ep-cell.playing .pdt-ep-cell-meta:hover {
+  background: rgba(0, 0, 0, 0.12);
+  color: #000;
+}
+
+/* 进度：底部 3px 细条（与老版式 .dv2e-cell-prog 同规格） */
+.pdt-ep-cell-prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.pdt-ep-cell-prog i {
+  display: block;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.8);
+  transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.pdt-ep-cell.playing .pdt-ep-cell-prog {
+  background: rgba(0, 0, 0, 0.12);
+}
+.pdt-ep-cell.playing .pdt-ep-cell-prog i {
+  background: rgba(0, 0, 0, 0.75);
+}
+
+/* 网格骨架（加载中）：与卡片骨架同一个 shimmer，方块形态 */
+.pdt-ep-cell-sk {
+  pointer-events: none;
+  border-color: transparent;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(255, 255, 255, 0.09) 50%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  background-size: 200% 100%;
+  animation: pdt-shimmer 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 骨架（加载中）：与 Polaris 的 shimmer 同参数 */
+.pdt-ep-card-sk { pointer-events: none; }
+.pdt-ep-card-sk .pdt-ep-thumb {
+  background: linear-gradient(90deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(255, 255, 255, 0.09) 50%,
+    rgba(255, 255, 255, 0.04) 100%);
+  background-size: 200% 100%;
+  animation: pdt-shimmer 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes pdt-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* 空态（Polaris @8320 `.pw-episodes-empty`）：padding 40px 20px / 白 40% / 居中 */
+.pdt-episodes-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 14px;
+  text-align: center;
+  width: 100%;
+}
+
+/* ══════════ 技术规格（4 列玻璃网格）════════════════════════════════════════
+   Polaris @6878 `.pw-detail-info-panel`：margin-top 48px / 背景阴影模糊全 none
+   @6885 `-specs-grid`：repeat(4,1fr) / gap 20 / align-items stretch
+   @6891 `-spec-group`：flex column / justify-content center / gap 8 / padding 24px 28px
+   @7005 玻璃板三层阴影 + radius 14 */
+.pdt-specs {
+  margin-top: 48px;
+}
+.pdt-specs-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+.pdt-spec-group {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 28px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow:
+    inset 0 0.7px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 0.7px rgba(0, 0, 0, 0.1),
+    0 14px 30px rgba(0, 0, 0, 0.18);
+  /* [lc-2413] 顺序不能反：压缩器去重时保留「同名属性的最后一条」，
+     `-webkit-` 必须写在标准属性**前面**，否则标准那条被吃掉、只剩前缀版
+     （Chrome/WebView2 不认 `-webkit-backdrop-filter`，computed 直接是 none）。
+     `brightness(1)` 也删掉：恒等变换无作用，但会被压成非法的 `brightness()`。 */
+  -webkit-backdrop-filter: blur(20px) saturate(1.7);
+  backdrop-filter: blur(20px) saturate(1.7);
+  transition: transform 0.2s cubic-bezier(0.25, 1, 0.5, 1), background 0.2s;
+}
+.pdt-spec-group:hover {
+  background: rgba(255, 255, 255, 0.58);
+  transform: translateY(-2px);
+}
+/* 组头（Polaris @6912）：13px / 700 / 大写 / 1px 字距 / 黑 55% */
+.pdt-spec-head {
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(0, 0, 0, 0.55);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* 值（Polaris @6924）：20px / 600 / 黑 88% / 0.2px 字距 */
+.pdt-spec-val {
+  font-size: 20px;
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.88);
+  letter-spacing: 0.2px;
+  line-height: 1.2;
+}
+/* 标签（Polaris @6932）：13px / 500 / 黑 55% */
+.pdt-spec-lbl {
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(0, 0, 0, 0.55);
+}
+/* 技术徽标（Polaris @6940）：10px / 700 / 黑 75% / 黑 10% 底 / radius 4 */
+.pdt-tech-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  color: rgba(0, 0, 0, 0.75);
+  background: rgba(0, 0, 0, 0.1);
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-top: 4px;
+  align-self: flex-start;
+}
+.pdt-spec-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ── [lc-2406] 资源详情行（完整路径）────────────────────────────────────────
+   位置：原来展开按钮的地方（规格网格下方）。
+   对照用户给的第二张图：标签与路径同一行、**完整路径**、行尾一个 ›。
+
+   [lc-2407] 用户纠正：「那个长条底加回来」—— 上一版我把玻璃底去掉了（读图二时
+   判断成裸文字行），实际用户要的是**保留原来的玻璃长条底色**，只是内容换成完整路径。
+   所以这里加回与四个规格方块同一套玻璃板配方（`main.css:7005`）：
+   50% 白底 + inset 0.7px 高光 + inset 0.7px 黑 10% 描边 + 0 14px 30px 投影
+   + blur(20px) saturate(1.7)，圆角 14、内边距与 .pdt-spec-group 同档（24px 28px）。
+   这样它和上面四个方块读起来是同一组玻璃元素，而不是一块"掉在地上的裸字"。
+
+   排版：标签与路径同一行（baseline 对齐），行尾一个 › 指向右侧。
+   路径按 `/` 拆段渲染（.pdt-path-seg），段整体不可拆、换行只发生在段间 ——
+   与 `.mved-file-path`（lc-2275/2276）同一套做法，理由写在 PolarisFilePath.tsx 里。
+   最多两行，超出省略；完整路径始终在 title 里，悬停可看。 */
+.pdt-filepath-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 16px;
+  margin-top: 20px;
+  padding: 20px 28px;
+  min-width: 0;
+  box-sizing: border-box;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow:
+    inset 0 0.7px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 0.7px rgba(0, 0, 0, 0.1),
+    0 14px 30px rgba(0, 0, 0, 0.18);
+  /* [lc-2413] 顺序不能反：压缩器去重时保留「同名属性的最后一条」，
+     `-webkit-` 必须写在标准属性**前面**，否则标准那条被吃掉、只剩前缀版
+     （Chrome/WebView2 不认 `-webkit-backdrop-filter`，computed 直接是 none）。
+     `brightness(1)` 也删掉：恒等变换无作用，但会被压成非法的 `brightness()`。 */
+  -webkit-backdrop-filter: blur(20px) saturate(1.7);
+  backdrop-filter: blur(20px) saturate(1.7);
+}
+/* 标签：13px / 600 / **黑 55%**（[lc-2407] 玻璃底是半透明白，深色字才读得清；
+   原来写白 55% 是给"深底裸文字"配的，加到玻璃上会淡到看不见） */
+.pdt-filepath-row-k {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.55);
+  letter-spacing: 0.6px;
+  white-space: nowrap;
+}
+/* 路径主体：13px / 等宽 / **黑 88%**（同上，玻璃底上要用深色字）；两行封顶、段间换行 */
+.pdt-filepath-row-v {
+  font-size: 13px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: rgba(0, 0, 0, 0.88);
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* 路径段：整体不可拆（换行只发生在段间） */
+.pdt-path-seg {
+  display: inline-block;
+  /* inline-block 之间默认有空白间隙，路径里不能有 —— 段本身已带前导 `/`，
+     多一个空格会让路径看起来有间隙 */
+  margin: 0;
+}
+/* 行尾 › ：纯装饰（图二里有），比路径再弱一档
+   [lc-2407] 玻璃底上是深色字，所以这里也用黑（原 白 30% 在白底上等于消失） */
+.pdt-filepath-row-chev {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  color: rgba(0, 0, 0, 0.3);
+}
+.pdt-filepath-row-chev svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+@media screen and (max-width: 900px) {
+  /* 窄屏：标签单独一行，路径占满（长路径横排放不下） */
+  .pdt-filepath-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .pdt-filepath-row-k {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ══════════ 剧照 / 主演 / 推荐 三条次级横排 ═══════════════════════════════ */
+.pdt-stills { margin-top: 40px; }
+.pdt-cast { margin-top: 40px; }
+.pdt-recs { margin-top: 40px; }
+/* [lc-2411] 标题与下方卡片之间要有可见间距（用户：「标题和下面卡片要加距离」）。
+   **为什么原来贴在一起（实测 0px）**：横排 scroller 用了 Polaris 的
+   `padding: 24px 40px + margin: -24px -40px` —— 上下内边距与负边距互相抵消，
+   净位移为 0。而 `.pdt-section-head` 的 `margin-bottom: 20px` 正好落进这个
+   被抵消掉的区间里，于是标题与卡片严丝合缝贴住。
+   Polaris 原版也是这套值，它没暴露是因为它的 section-header 与 scroller 之间
+   多一层 `-rail-container` 包装（不受负边距影响）；我们省掉了那层直接相邻，
+   负边距就把 margin 吃掉了。
+
+   修法：把 `.pdt-section-head` 的 20px 之外**再加上被抵消的量**
+   （剧照 24、主演 20、推荐 24），让净可见间距回到 20px。
+   只加在这三条次级横排内（`:is()` 收窄），不动版本条那处 —— 版本条的
+   scroller 负边距是 `-20px -20px 0`（底边为 0），本来就没有这个问题。 */
+.pdt-stills > .pdt-section-head,
+.pdt-cast > .pdt-section-head,
+.pdt-recs > .pdt-section-head {
+  margin-bottom: 40px; /* 20（设计意图）+ 20/24（被负边距吃掉的部分）取整为 40 */
+}
+
+/* 剧照滚动条（Polaris @8364）：flex / gap 16 / padding 24px 40px / margin -24px -40px /
+   **overscroll-behavior-inline: contain**（横向滚到底不会带着页面一起滚） */
+.pdt-stills-scroller {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  padding: 24px 40px;
+  margin: -24px -40px;
+  overscroll-behavior-inline: contain;
+}
+.pdt-stills-scroller::-webkit-scrollbar { display: none; }
+
+/* 剧照卡（Polaris @17714 精确值）：
+     flex 0 0 clamp(260px,19.8vw,380px) / width 同 / aspect-ratio **16/9.2** /
+     radius 14 / overflow hidden / cursor pointer / background 白 8% /
+     transition transform .42s cb(.16,1,.3,1), box-shadow .42s ease, filter .42s ease */
+.pdt-still-card {
+  flex: 0 0 clamp(260px, 19.8vw, 380px);
+  width: clamp(260px, 19.8vw, 380px);
+  aspect-ratio: 16 / 9.2;
+  border: none;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.08);
+  position: relative;
+  isolation: isolate;
+  transition: transform 0.42s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.42s ease, filter 0.42s ease;
+}
+/* [lc-2410] hover 照抄 Polaris @17742：**scale(1.045) + 提亮提对比**，
+   不是上一版的 translateY(-3px) scale(1.02)（那是我自己发挥的，原项目没有位移）。 */
+.pdt-still-card:hover {
+  transform: scale(1.045);
+  filter: brightness(1.04) contrast(1.04);
+  z-index: 20;
+}
+@media (max-width: 980px) {
+  .pdt-still-card {
+    flex-basis: 240px;
+    width: 240px;
+  }
+}
+/* 图片（Polaris @8376）：object-fit cover / object-position **center** /
+   pointer-events none / **opacity 0 → 1（0.32s ease）**，由卡片的 .is-loaded 触发。
+   [lc-2410] 这条淡入是原项目的实际行为（图片解码完才显示，避免半张图闪）；
+   上一版只写了 object-fit，漏了 opacity 过渡，图片会硬切出现。 */
+.pdt-still-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.32s ease;
+}
+.pdt-still-card.is-loaded .pdt-still-img {
+  opacity: 1;
+}
+/* 加载中骨架（Polaris @8389 `.pw-detail-still-card.is-loading::before`）：
+   斜向 shimmer + 白 8% 底，2.8s 循环 —— 与剧集卡骨架同一套节奏 */
+.pdt-still-card.is-loading::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.05) 50%, transparent 100%),
+    rgba(255, 255, 255, 0.08);
+  background-size: 200% 100%, 100% 100%;
+  animation: pdt-shimmer 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* 主演滚动条（Polaris @8407）：flex / gap 20 / padding 20px 40px / margin -20px -40px */
+.pdt-cast-scroller {
+  display: flex;
+  gap: 20px;
+  overflow-x: auto;
+  overflow-y: visible;
+  padding: 20px 40px;
+  margin: -20px -40px;
+  scrollbar-width: none;
+  align-items: flex-start;
+}
+.pdt-cast-scroller::-webkit-scrollbar { display: none; }
+
+/* 演员单元（Polaris @8420）：80px 宽竖排 / gap 8 */
+.pdt-c-unit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 80px;
+  flex-shrink: 0;
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  transition: transform 0.2s;
+}
+/* hover scale(1.15) —— 比卡片的 1.07 激进得多（头像小，需要更明显的反馈） */
+.pdt-c-unit.clickable:hover {
+  transform: scale(1.15);
+  z-index: 10;
+}
+.pdt-c-unit:disabled { cursor: default; }
+
+/* 头像（Polaris @8426）：80px 正圆 / cover / 1px 白 8% 边 / 两层阴影 */
+.pdt-c-img {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center top;
+  background: linear-gradient(145deg, #2a2a2a, #1a1a1a);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: all 0.25s cubic-bezier(0.25, 1, 0.5, 1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.5);
+}
+.pdt-c-unit:hover .pdt-c-img {
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+/* 名字（Polaris @8448）：12px / 白 / 居中 / opacity .8 */
+.pdt-c-name {
+  font-size: 12px;
+  color: #fff;
+  text-align: center;
+  line-height: 1.2;
+  opacity: 0.8;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 角色名：Polaris 没有这一行，但演员页的语义需要它区分同名演员 —— 比名字再弱一档 */
+.pdt-c-char {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.42);
+  text-align: center;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: -4px;
+}
+
+/* 推荐滚动条（Polaris @8533 的 .pw-detail-horizontal-rail，取同档 padding/gap） */
+.pdt-recs-scroller {
+  display: flex;
+  gap: 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 20px 40px;
+  margin: -20px -40px;
+  scroll-behavior: smooth;
+  overscroll-behavior-inline: contain;
+}
+.pdt-recs-scroller::-webkit-scrollbar { display: none; }
+
+/* 推荐卡（Polaris @8533）：flex 0 0 280px / aspect-ratio **16/9**（不是 16/9.2，
+   推荐卡没有底部文字条）/ radius 12，内部 inner radius 14 + --pw-elev
+   动效比别处慢：0.5s cb(.16,1,.3,1)（"看完了顺便看看"的次要内容，慢一点显得从容） */
+.pdt-rec-card {
+  flex: 0 0 280px;
+  width: 280px;
+  aspect-ratio: 16 / 9;
+  border: none;
+  padding: 0;
+  background: none;
+  border-radius: 12px;
+  position: relative;
+  cursor: pointer;
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  z-index: 1;
+}
+.pdt-rec-card:hover { z-index: 50; }
+.pdt-rec-card:disabled { cursor: default; }
+.pdt-rec-inner {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  position: relative;
+  background: #222;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.32),
+    0 6px 14px rgba(0, 0, 0, 0.36),
+    0 12px 24px rgba(0, 0, 0, 0.28);
+}
+.pdt-rec-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #222;
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: center center;
+}
+.pdt-rec-card:hover .pdt-rec-img { transform: scale(1.07); }
+/* 浮层（Polaris @8568）：底部黑 80% 渐变 / 常态 opacity 0，hover 显示 */
+.pdt-rec-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.8), transparent 60%);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 12px;
+  opacity: 0;
+  transition: opacity 0.3s;
+  z-index: 2;
+}
+.pdt-rec-card:hover .pdt-rec-overlay { opacity: 1; }
+.pdt-rec-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.pdt-rec-sub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+/* ══════════ 详情标签页（复用 DetailView 的七个面板）══════════════════════
+   这里只把原有 `.dseg.dv2-seg` / `.dbody.dv2-body` 的浅色外观改成
+   Polaris 玻璃控制台的深色语言（**不改结构与行为**：面板本身一行不动）。
+   参考 Polaris 的 `.pw-detail-section-header` 与玻璃胶囊。 */
+.pdt-tabs {
+  margin-top: 48px;
+}
+.pdt-tabs .dv2-seg {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  padding: 4px;
+}
+.pdt-tabs .dv2-seg .dseg-btn {
+  color: rgba(255, 255, 255, 0.62);
+  background: transparent;
+  border-radius: 10px;
+  transition: background 0.2s, color 0.2s;
+}
+.pdt-tabs .dv2-seg .dseg-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.9);
+}
+/* 选中态：Polaris 的 `.pw-server-pill.active` 是白底黑字（不用彩色填充） */
+.pdt-tabs .dv2-seg .dseg-btn.active {
+  background: rgba(255, 255, 255, 0.95);
+  color: #000;
+  font-weight: 600;
+}
+.pdt-tabs .dv2-seg .dseg-btn::after { display: none; }
+/* Switch 键：与其它标签同尺寸，选中时用系统蓝提示"右列已切在线搜索" */
+.pdt-tabs .dv2-seg .dv2-switch.switch-on {
+  background: rgba(10, 132, 255, 0.9);
+  color: #fff;
+}
+
+/* ── [lc-2413] 影院版式标签体的玻璃容器包裹 ──────────────────────────────────
+   用户给的第二个参考图：内容不是裸压在玻璃控制台上，而是**每块都躺在一张
+   圆角半透明白底的卡片里**（与上面四个规格方块、资源详情行同一套玻璃语言）。
+
+   结构（由 TSX 的 renderPdtTabsBody 给出）：
+     .pdt-tabs-body      外层，负责高度与滚动（不画底）
+       └ .pdt-tabs-card  玻璃板：50% 白底 + inset 高光 + 双层投影 + blur/saturate
+           └ .dv2-body   面板内容（沿用 renderEditorialTabsBody）
+
+   为什么滚动放在外层而不是卡片上：卡片要能"包住"内容并留内边距，
+   滚动条若在卡片内会切掉内边距的右侧视觉；放外层则卡片整体随内容滚动，
+   滚动条贴在卡片外沿，与下方规格区的滚动手感一致。 */
+.pdt-tabs-body {
+  margin-top: 14px;
+  height: min(560px, 62vh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  /* 给滚动条留出空间，不让它压住卡片右边缘 */
+  padding-right: 8px;
+  margin-right: -8px;
+}
+.pdt-tabs-body::-webkit-scrollbar { width: 8px; }
+.pdt-tabs-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+.pdt-tabs-body::-webkit-scrollbar-track { background: transparent; }
+
+.pdt-tabs-card {
+  padding: 24px 28px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow:
+    inset 0 0.7px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 0.7px rgba(0, 0, 0, 0.1),
+    0 14px 30px rgba(0, 0, 0, 0.18);
+  /* [lc-2413] 不写 `brightness(1)`：它是恒等变换、无视觉作用，但**压缩器会把它
+     优化成 `brightness()`**（空参数），那是无效语法 —— 整条 backdrop-filter
+     会被浏览器丢弃，实测 computed 值变成 `none`，卡片就没有背景模糊了。
+     这类"语义等价但语法非法"的压缩结果不会报错，只能靠 computed 值发现。 */
+  -webkit-backdrop-filter: blur(20px) saturate(1.7);
+  backdrop-filter: blur(20px) saturate(1.7);
+  /* 卡片自己不再滚（滚动在外层），高度由内容决定 */
+  min-height: 100%;
+  box-sizing: border-box;
+}
+
+/* 标签体：Polaris 控制台里没有卡片底（内容直接压在玻璃上），
+   高 560px 给一个稳定视口（比经典版矮 —— 它在长页里只是中段一块）。
+   [lc-2413] **这段原来整套是"白字压在深底"的配色**；现在影院版式的标签体已经
+   包进半透明白玻璃卡片（.pdt-tabs-card），白字在那上面等于消失。
+   整套改成深色口径，与 .pdt-spec-group / .pdt-filepath-row 同一套。
+   仍然保留"是否在卡片内"的区分：直接挂在 .pdt-tabs 下（无卡片）时用旧的白字，
+   嵌在 .pdt-tabs-card 里时用深色 —— 这样两条路径都对。 */
+.pdt-tabs .dv2-body {
+  margin-top: 14px;
+  height: min(560px, 62vh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 8px;
+  margin-right: -8px;
+  scrollbar-gutter: stable;
+  color: rgba(255, 255, 255, 0.85);
+}
+.pdt-tabs .dv2-body::-webkit-scrollbar { width: 8px; }
+.pdt-tabs .dv2-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+.pdt-tabs .dv2-body::-webkit-scrollbar-track { background: transparent; }
+
+/* 面板内的深色化（`.dpanel` / `.tmdb-sec` / `.dsec` 等在经典版是浅色卡片）。
+   只在本容器内生效 —— 作用域限制在 `.pdt-tabs`，绝不会溢出到别的页面。 */
+.pdt-tabs .dpanel,
+.pdt-tabs .dpanel-single,
+.pdt-tabs .tmdb-sec,
+.pdt-tabs .dmore {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+}
+.pdt-tabs .tmdb-sec-t,
+.pdt-tabs .dsec-t,
+.pdt-tabs .mved-ov-t {
+  color: rgba(255, 255, 255, 0.5);
+}
+.pdt-tabs .dfold,
+.pdt-tabs .mved-lead,
+.pdt-tabs .dtext {
+  color: rgba(255, 255, 255, 0.82);
+}
+.pdt-tabs .dtag,
+.pdt-tabs .mved-tag {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.78);
+}
+.pdt-tabs .empty {
+  color: rgba(255, 255, 255, 0.4);
+}
+/* 「更多」里的技术行（键值对）与展开区同一套深色语义 */
+.pdt-tabs .dextra-row {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+.pdt-tabs .dextra-k {
+  color: rgba(255, 255, 255, 0.45);
+}
+.pdt-tabs .dextra-v {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+/* ── [lc-2413] 卡片内的深色覆盖（必须写在上面那一组**之后**）───────────────
+   上面那组白字规则的选择器是 `.pdt-tabs X`（特异性 0,2,0/0,2,1），
+   而卡片内的元素同时命中 `.pdt-tabs .pdt-tabs-card X`（0,3,x）——
+   特异性更高，所以只要写在后面就一定能盖住，不需要 !important。
+   **顺序是关键**：把这段写在白字那组前面会被反盖回去（第一次就踩了这个坑，
+   实测文字仍是白 0.82、面板仍叠着白 0.06 的底）。 */
+.pdt-tabs .pdt-tabs-card .dv2-body {
+  height: auto;
+  margin-top: 0;
+  overflow: visible;
+  padding-right: 0;
+  margin-right: 0;
+  color: rgba(0, 0, 0, 0.85);
+}
+.pdt-tabs .pdt-tabs-card .dpanel,
+.pdt-tabs .pdt-tabs-card .dpanel-single,
+.pdt-tabs .pdt-tabs-card .tmdb-sec,
+.pdt-tabs .pdt-tabs-card .dmore {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+.pdt-tabs .pdt-tabs-card .tmdb-sec-t,
+.pdt-tabs .pdt-tabs-card .dsec-t,
+.pdt-tabs .pdt-tabs-card .mved-ov-t {
+  color: rgba(0, 0, 0, 0.5);
+}
+.pdt-tabs .pdt-tabs-card .dfold,
+.pdt-tabs .pdt-tabs-card .mved-lead,
+.pdt-tabs .pdt-tabs-card .dtext {
+  color: rgba(0, 0, 0, 0.82);
+}
+.pdt-tabs .pdt-tabs-card .dtag,
+.pdt-tabs .pdt-tabs-card .mved-tag {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: rgba(0, 0, 0, 0.1);
+  color: rgba(0, 0, 0, 0.72);
+}
+.pdt-tabs .pdt-tabs-card .empty,
+.pdt-tabs .pdt-tabs-card .dempty {
+  color: rgba(0, 0, 0, 0.45);
+}
+.pdt-tabs .pdt-tabs-card .dextra-row {
+  border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+.pdt-tabs .pdt-tabs-card .dextra-k {
+  color: rgba(0, 0, 0, 0.45);
+}
+.pdt-tabs .pdt-tabs-card .dextra-v {
+  color: rgba(0, 0, 0, 0.8);
+}
+
+/* ── [lc-2416] 关联条目：封面框**跟着图片自身比例走**（不锁死竖版）──────────────
+   用户：「封面是横的就弄横着的，不锁死竖的样式」。
+
+   上一轮（lc-2414）的做法是框保持 2/3、图片 contain，结果方图上下留白、
+   横图更惨（框里只剩一条）。留白是"不裁切"的妥协，但用户要的不是不裁切，
+   是**框形跟内容一致**。
+
+   现在：`.drel-cv` 取消固定比例，高度由 `<img>` 撑开（width:100% + height:auto），
+   图片多高的比例、框就是什么比例。竖版海报仍是 132×198 的观感（图片自己就是 2:3），
+   方图变成 132×132，横图变成 132×74 —— 都不裁、不留白。
+   代价是一列里卡片高度不再整齐，这是"不锁死"的必然结果，用户明确要这个。
+
+   `:not(:has(img))` 那条是兜底：没封面时（渲染 .poster-empty 占位）没有图片可跟随，
+   仍给 2:3 竖版占位，免得高度塌成 0。`:has` 在 WebView2（Chromium 105+）可用；
+   万一不支持，退化成"占位块高度 0"，不影响有封面的正常路径。
+
+   只在影院版式的玻璃卡里生效，经典版式保持原样（那边仍是 2/3 + cover）。 */
+.pdt-tabs .pdt-tabs-card .drel-cv {
+  aspect-ratio: auto;
+  background: rgba(0, 0, 0, 0.06);
+  border-color: rgba(0, 0, 0, 0.1);
+}
+.pdt-tabs .pdt-tabs-card .drel-cv:not(:has(img)) {
+  aspect-ratio: 2 / 3;
+}
+.pdt-tabs .pdt-tabs-card .drel-cv img {
+  width: 100%;
+  height: auto; /* 高度由图片自身比例决定 —— 这就是"不锁死"的实现方式 */
+  object-fit: contain; /* 框与图同比例时它等于铺满；保留是为了异常尺寸下仍不裁切 */
+  display: block;
+}
+/* 列头与卡名原来是 `var(--text-strong)` / `var(--text-2)`，跟应用主题走：
+   深色主题下等于**白字压在白色玻璃卡上**，一个字都看不见。改用深色口径。 */
+.pdt-tabs .pdt-tabs-card .drel-col-h {
+  color: rgba(0, 0, 0, 0.85);
+}
+.pdt-tabs .pdt-tabs-card .drel-col-n {
+  color: rgba(0, 0, 0, 0.42);
+}
+.pdt-tabs .pdt-tabs-card .drel-nm {
+  color: rgba(0, 0, 0, 0.7);
+}
+/* 封面框的底与描边同样跟主题（--ph-bg / --line），在白卡上会发灰发白。
+   换成中性深色。（底/描边的具体值已并入上面 lc-2416 那条 .drel-cv 规则） */
+.pdt-tabs .pdt-tabs-card .drel-col {
+  border-right-color: rgba(0, 0, 0, 0.1);
+}
+.pdt-tabs .pdt-tabs-card .drel-card:hover .drel-cv {
+  border-color: rgba(0, 0, 0, 0.26);
+}
+/* TMDB 兜底卡片（横版 16:9）同理：标题颜色也是主题变量 */
+.pdt-tabs .pdt-tabs-card .drel-tmdb-nm {
+  color: rgba(0, 0, 0, 0.85);
+}
+.pdt-tabs .pdt-tabs-card .drel-tmdb-cv {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: rgba(0, 0, 0, 0.1);
+}
+
+/* ══════════ 响应式（对齐 Polaris 自己的断点）══════════════════════════════
+   Polaris 的窄屏处理：资源卡 768px 收窄（@6810）、剧集卡 980px 收 240px（@8130）、
+   展开区 900px 单列（@7115）。这里再补一条全局的栅格降级。 */
+@media (max-width: 1400px) {
+  .pdt-console { padding: 40px 60px; }
+  .pdt-specs-grid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 1100px) {
+  .pdt-console { padding: 32px 40px; }
+  .pdt-rail-arrow.left { left: -44px; }
+  .pdt-rail-arrow.right { right: -44px; }
+}
+@media (max-width: 900px) {
+  .pdt-hero {
+    padding: 0 24px 18px;
+    min-height: calc(100vh - 140px);
+  }
+  .pdt-console { padding: 24px 24px 40px; }
+  .pdt-title { font-size: clamp(32px, 8vw, 48px); letter-spacing: 1px; }
+  .pdt-specs-grid { grid-template-columns: 1fr; }
+  .pdt-spec-group { padding: 18px 20px; }
+  .pdt-logo { max-width: 260px; max-height: 90px; }
+  .pdt-episodes-scroller { padding: 20px 8px 40px; margin: 0 -8px -20px; }
+  /* [lc-2401] 网格横向内边距本来就是 0（对齐 scroller 的净偏移），窄屏不用改；
+     这里只收上下的气口，与卡片态一致。 */
+  .pdt-ep-grid-wrap { padding: 4px 0 8px; }
+  .pdt-stills-scroller,
+  .pdt-cast-scroller,
+  .pdt-recs-scroller { padding: 20px 8px; margin: -20px -8px; }
+  /* 窄屏箭头挂在容器外会被裁 → 收到容器内侧 */
+  .pdt-rail-arrow.left { left: 0; }
+  .pdt-rail-arrow.right { right: 0; }
+  .pdt-source-scroller { padding: 16px 8px 32px; margin: -16px -8px 0; }
+  .pdt-close { top: 50px; left: 20px; }
+  .pdt-tabs .dv2-body { height: min(480px, 58vh); }
+}
+@media (max-width: 640px) {
+  .pdt-actions { gap: 10px; }
+  .pdt-play { padding: 8px 20px 8px 8px; gap: 10px; }
+  .pdt-icon-btn { width: 48px; height: 40px; }
+  .pdt-meta { gap: 10px; font-size: 14px; }
+  .pdt-meta-item { font-size: 14px; }
+}
+
+/* ══════════ 无障碍 / 性能模式 ══════════════════════════════════════════════ */
+@media (prefers-reduced-motion: reduce) {
+  .pdt,
+  .pdt-hero-lockup,
+  .pdt-console-inner {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .pdt-backdrop-img.is-loaded { animation: none; }
+  .pdt-play,
+  .pdt-icon-btn,
+  .pdt-ep-img,
+  .pdt-ep-cell,
+  .pdt-ep-cell-mark,
+  .pdt-ep-cell-meta,
+  .pdt-rec-img,
+  .pdt-c-unit,
+  .pdt-still-card {
+    transition: none;
+  }
+  .pdt-ep-card:hover .pdt-ep-img,
+  .pdt-rec-card:hover .pdt-rec-img { transform: none; }
+}
+/* 性能模式（html.perf）：关掉所有口糊滤镜与 Ken Burns —— 与 Polaris 的
+   `body.ui-mode-performance` 同语义，也与本项目 lc-1437 的降级口径一致。 */
+html.perf .pdt-backdrop-img.is-loaded { animation: none; }
+html.perf .pdt-console::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.perf .pdt-glass-stair1,
+html.perf .pdt-glass-stair2,
+html.perf .pdt-console::after {
+  display: none;
+}
+html.perf .pdt-icon-btn,
+html.perf .pdt-spec-group,
+html.perf .pdt-source-card {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.perf .pdt-ep-card:hover .pdt-ep-img,
+html.perf .pdt-rec-card:hover .pdt-rec-img,
+html.perf .pdt-c-unit.clickable:hover {
+  transform: none;
+}
+
+/* ── [lc-2417] 艺术图选择器 ────────────────────────────────────────────────
+   照 WWPlayer 1.3.20 `App-CkjaZB73.css` 的实际值复刻（源选择器 → 本文件选择器）：
+     .art-rail                        → .pdt-art-rail
+       gap:18px; display:flex; overflow:visible(由 .pdt-* 覆盖层给滚动); 隐藏滚动条
+     .art-card                        → .pdt-art-card     flex:0 0 300px
+     .art-card img                    → aspect-ratio 16/9; object-fit cover; radius
+     .art-card-poster                 → flex-basis:112px; img 2/3 + contain
+     .art-card-logo img               → object-fit:contain
+     .art-card:hover img              → translateY(-2px)
+     .art-card[aria-pressed=true]     → outline 2px; outline-offset:-2px
+     .artwork-command                 → radius-full; padding 6px 14px
+     .artwork-viewer-indicator        → 28x28 圆钮; font-size 12px
+   配色：本区块在影院版式的深色画布上，沿用该版式的白玻璃语言
+   （与 .pdt-spec-group / .pdt-tabs-card 同族），不引入源项目的 --glass-* 变量。 */
+
+/* 工具栏：标题 + 分类胶囊 + 箭头，一行放不下时分类可横滚（源 .artwork-categories flex-wrap:wrap） */
+.pdt-artwork { margin-top: 48px; }
+.pdt-artwork-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  /* 源 .artwork-toolbar > .section-title-wrap { flex:none }
+         .artwork-toolbar > .artwork-categories { flex-wrap:nowrap; flex:1; min-width:0 } */
+}
+.pdt-artwork-toolbar > .pdt-heading { flex: none; }
+.pdt-artwork-cats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.pdt-artwork-arrows { display: flex; gap: 8px; flex: none; }
+
+/* 分类胶囊（源 .artwork-command） */
+.pdt-artwork-cmd {
+  flex: none;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 6px 14px;
+  cursor: pointer;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+.pdt-artwork-cmd:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.pdt-artwork-cmd[aria-pressed="true"] {
+  /* 源：aria-pressed=true 用 interaction-active-fill（实心高亮） */
+  color: #000;
+  background: rgba(255, 255, 255, 0.95);
+  border-color: transparent;
+  font-weight: 600;
+}
+.pdt-artwork-cmd:disabled { opacity: 0.5; cursor: default; }
+
+/* 横排（源 .art-rail） */
+.pdt-art-rail {
+  display: flex;
+  gap: 18px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-behavior: smooth;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  /* 与其它横排一致：padding + 负 margin 抵消，让卡片贴齐内容边缘 */
+  padding: 20px 40px;
+  margin: -20px -40px;
+  margin-top: 0;
+  padding-top: 0;
+}
+.pdt-art-rail::-webkit-scrollbar { display: none; }
+
+/* 卡片（源 .art-card） */
+.pdt-art-card {
+  flex: 0 0 300px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 12px;
+  overflow: hidden;
+  transition: transform 0.22s cubic-bezier(0.25, 1, 0.5, 1);
+}
+.pdt-art-card img {
+  display: block;
+  width: 100%;
+  /* 源：aspect-ratio 16/9 + object-fit cover（剧照/艺术图是横图） */
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  transition: transform 0.22s cubic-bezier(0.25, 1, 0.5, 1), box-shadow 0.22s ease;
+}
+/* 源 .art-card:hover img → translateY(-2px) */
+.pdt-art-card:hover img,
+.pdt-art-card:focus-visible img {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+}
+/* 源 .art-card-poster → flex-basis 112px；img 2/3 + contain */
+.pdt-art-card-poster { flex-basis: 112px; }
+.pdt-art-card-poster img {
+  aspect-ratio: 2 / 3;
+  object-fit: contain;
+}
+/* 源 .art-card-logo img → contain（横长条 logo，留白即可） */
+.pdt-art-card-logo img {
+  aspect-ratio: auto;
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.06);
+  min-height: 64px;
+  max-height: 112px;
+}
+/* 源 .art-card[aria-pressed=true] → outline 2px, offset -2px */
+.pdt-art-card[aria-pressed="true"] img {
+  outline: 2px solid rgba(255, 255, 255, 0.9);
+  outline-offset: -2px;
+  border-radius: 12px;
+}
+.pdt-art-card:focus-visible { outline: none; }
+
+/* ── 全屏查看器（源 .modal-backdrop.artwork-viewer-backdrop） ── */
+.pdt-artwork-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 3vw, 40px);
+  background: rgba(0, 0, 0, 0.82);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: pdtArtworkIn 0.25s ease-out both;
+}
+.pdt-artwork-backdrop.is-closing { animation: pdtArtworkOut 0.2s ease-in both; }
+@keyframes pdtArtworkIn { from { opacity: 0 } to { opacity: 1 } }
+@keyframes pdtArtworkOut { from { opacity: 1 } to { opacity: 0 } }
+
+/* 大图（源 .artwork-viewer-image）：
+   max-block-size: calc(100vh - 164px)（给底部操作区留位置） */
+.pdt-artwork-viewer-img {
+  max-width: calc(100vw - clamp(64px, 12vw, 160px));
+  max-height: calc(100vh - 164px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* 关闭钮（源 .artwork-viewer-close small-round） */
+.pdt-artwork-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.pdt-artwork-close:hover {
+  background: #fff;
+  color: #000;
+}
+
+/* 底部操作（源 .artwork-viewer-actions：absolute; bottom:60px; 居中） */
+.pdt-artwork-actions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 60px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  z-index: 1;
+}
+.pdt-artwork-status {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* 数字指示器（源 .artwork-viewer-indicator：28x28，12px 字） */
+.pdt-artwork-indicators {
+  position: absolute;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  padding: 2px;
+  max-width: min(560px, calc(100vw - 32px));
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  z-index: 1;
+}
+.pdt-artwork-indicators::-webkit-scrollbar { display: none; }
+.pdt-artwork-indicator {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+.pdt-artwork-indicator:hover { background: rgba(255, 255, 255, 0.22); }
+.pdt-artwork-indicator.is-active {
+  color: #fff;
+  background: #0a84ff;
+  border-color: #0a84ff;
+}
+.pdt-artwork-indicator:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.8);
+  outline-offset: 1px;
+}
+
+/* 窄屏：卡片缩窄（源在 .art-card 上没做断点，这里补一条防止一屏只看到一张） */
+@media (max-width: 1100px) {
+  .pdt-art-card { flex-basis: 240px; }
+  .pdt-art-card-poster { flex-basis: 96px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pdt-artwork-backdrop,
+  .pdt-artwork-backdrop.is-closing { animation-duration: 1ms; }
+  .pdt-art-card,
+  .pdt-art-card img { transition: none; }
+}

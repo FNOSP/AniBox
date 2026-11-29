@@ -1,0 +1,1 @@
+async function s(n,o){const e=await fetch(n,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(o??{}),credentials:"include"});if(!e.ok){let r="";try{const t=await e.json();r=t&&(t.error||t.message)?String(t.error||t.message):""}catch{}throw new Error(r||`HTTP ${e.status}`)}return e.json()}export{s as apiPost};

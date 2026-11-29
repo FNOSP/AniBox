@@ -1,0 +1,563 @@
+/* [lc-1700] 演员页（TMDB / Bangumi 人物）：
+   顶部横幅（竖版头像 + 姓名/标签/简介）→ 筛选标签 → 自适应海报墙。
+   全部颜色取自 01-tokens.css 的变量，深浅主题通用；动效统一 cubic-bezier 缓动，
+   prefers-reduced-motion 下全部关闭。 */
+
+.pp-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.pp-topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+/* ── 顶部横幅 ── */
+.pp-banner {
+  display: flex;
+  gap: var(--sp-5);
+  padding: var(--sp-4);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+}
+
+.pp-avatar {
+  width: 150px;
+  flex: none;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--ph-bg);
+  border: 1px solid var(--line);
+}
+
+.pp-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pp-avatar-fb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: var(--fs-hero);
+  font-weight: 800;
+  color: var(--muted);
+  background: linear-gradient(160deg, var(--bg-1), var(--bg-3));
+}
+
+.pp-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.pp-name {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  font-size: var(--fs-page);
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  color: var(--text-strong);
+}
+
+.pp-src {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  padding: var(--sp-0) var(--sp-3);
+  border-radius: var(--r-full);
+  color: var(--text-strong);
+  background: var(--sel-bg);
+  border: 1px solid rgb(var(--accent-rgb) / 0.35);
+}
+
+.pp-src.bgm {
+  color: var(--accent-2);
+  background: var(--sel-bg);
+  border-color: rgb(var(--accent-rgb) / 0.35);
+}
+
+.pp-orig {
+  margin-top: -4px;
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+}
+
+.pp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.pp-chip {
+  font-size: var(--fs-cap);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+  color: var(--text-2);
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+
+.pp-stats {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+}
+
+.pp-stats b {
+  margin-right: 3px;
+  font-size: var(--fs-body);
+  font-weight: 800;
+  color: var(--text-strong);
+}
+
+.pp-stats .sep {
+  width: 1px;
+  height: 12px;
+  background: var(--line-strong);
+}
+
+.pp-bio p {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  line-height: 1.8;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pp-bio.open p {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+.pp-bio-toggle {
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: var(--fs-ctl);
+  cursor: pointer;
+}
+
+.pp-bio-toggle:hover {
+  text-decoration: underline;
+}
+
+/* ── 筛选标签 ── */
+.pp-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+
+.pp-tabs {
+  display: inline-flex;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.pp-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  cursor: pointer;
+  transition: background var(--dur-move) var(--ease-enter),
+    color var(--dur-move) var(--ease-enter);
+}
+
+.pp-tab:hover {
+  background: var(--hover);
+}
+
+.pp-tab.on {
+  background: var(--sel-bg);
+  color: var(--text-strong);
+  box-shadow: 0 4px 14px rgb(var(--shadow-rgb) / 0.18);
+}
+
+.pp-tab-n {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-full);
+  background: var(--hover);
+  color: var(--text-2);
+}
+
+.pp-tab.on .pp-tab-n {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.pp-total {
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+}
+
+/* ── 海报墙 ── */
+.pp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 20px 14px;
+  padding-bottom: 8px;
+}
+
+.pw-card {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius);
+  animation: pwIn var(--dur-page) var(--ease-enter) both;
+  animation-delay: calc(var(--pw-i, 0) * 40ms);
+  transition: transform var(--dur-page) var(--ease-enter);
+}
+
+/* 无论能否打开都保留 hover 反馈（不能跳转的条目也不该"死气沉沉"） */
+.pw-card:hover {
+  transform: translateY(-4px);
+}
+
+@keyframes pwIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.pw-card.clickable {
+  cursor: pointer;
+}
+
+.pw-card.clickable:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
+  outline-offset: 3px;
+}
+
+.pw-cv {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--ph-bg);
+  border: 1px solid var(--line);
+  transition: border-color var(--dur-move) ease, box-shadow var(--dur-page) var(--ease-enter);
+}
+
+.pw-card.clickable:hover .pw-cv {
+  border-color: rgb(var(--accent-rgb) / 0.55);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.14);
+}
+
+.pw-cv img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform var(--dur-page) var(--ease-enter);
+}
+
+.pw-card:hover .pw-cv img {
+  transform: scale(1.045);
+}
+
+.pw-cv-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: var(--fs-hero);
+  font-weight: 800;
+  color: var(--muted);
+  background: linear-gradient(160deg, var(--bg-1), var(--bg-3));
+}
+
+.pw-year {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-full);
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+/* [lc-1701] 已入库徽章（右上角绿色；未入库不显示，避免噪音） */
+.pw-stock {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-full);
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  line-height: 1.5;
+  color: #fff;
+  background: rgba(34, 160, 88, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+.pw-role {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--sp-4) var(--sp-2) var(--sp-2);
+  font-size: var(--fs-cap);
+  line-height: 1.3;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.78));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pw-nm {
+  margin-top: 8px;
+  font-size: var(--fs-ctl);
+  line-height: 1.4;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pw-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: 4px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+.pw-type {
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  color: var(--text-2);
+}
+
+.pw-score {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+/* ── 骨架 ── */
+.pp-skel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.pp-skel-banner {
+  display: flex;
+  gap: var(--sp-5);
+  padding: var(--sp-4);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.pp-skel-avatar {
+  width: 150px;
+  flex: none;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+}
+
+.pp-skel-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding-top: 6px;
+}
+
+.pp-skel-line {
+  height: 14px;
+  border-radius: var(--r-sm);
+}
+
+.pp-skel-line.w40 {
+  width: 40%;
+}
+.pp-skel-line.w70 {
+  width: 70%;
+}
+.pp-skel-line.w80 {
+  width: 80%;
+}
+.pp-skel-line.w90 {
+  width: 90%;
+}
+
+.pp-skel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 20px 14px;
+}
+
+.pp-skel-card {
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+}
+
+.pp-skel-avatar,
+.pp-skel-line,
+.pp-skel-card {
+  background: linear-gradient(90deg, var(--skel-base) 25%, var(--skel-shine) 37%, var(--skel-base) 63%);
+  background-size: 400% 100%;
+  animation: ppShimmer 1.4s ease infinite;
+}
+
+@keyframes ppShimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+/* ── 空态 / 错误态 ── */
+.pp-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-7) 0;
+  text-align: center;
+}
+
+.pp-state-t {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.pp-state-d {
+  max-width: 520px;
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.pp-state-btn {
+  margin-top: 8px;
+}
+
+/* ── 详情页里可点击的人物行（hover / focus 反馈） ── */
+.bgmc-item.clickable {
+  cursor: pointer;
+  transition: background var(--dur-tap) ease;
+}
+
+.bgmc-item.clickable:hover {
+  background: var(--hover);
+}
+
+.bgmc-item.clickable:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
+  outline-offset: -2px;
+  border-radius: var(--r-sm);
+}
+
+.mv-cast-item.clickable {
+  cursor: pointer;
+  margin: -6px;
+  padding: var(--sp-2);
+  border-radius: var(--r-md);
+  transition: background var(--dur-move) ease;
+}
+
+.mv-cast-item.clickable:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.mv-cast-item.clickable:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.65);
+  outline-offset: 2px;
+}
+
+/* ── 窄屏 ── */
+@media (max-width: 760px) {
+  .pp-banner {
+    flex-direction: column;
+  }
+  .pp-avatar,
+  .pp-skel-avatar {
+    width: 120px;
+  }
+}
+
+/* ── 减弱动态效果 ── */
+@media (prefers-reduced-motion: reduce) {
+  .pw-card,
+  .pp-skel-avatar,
+  .pp-skel-line,
+  .pp-skel-card {
+    animation: none;
+  }
+  .pw-card.clickable,
+  .pw-card:hover,
+  .pw-cv img,
+  .pw-cv,
+  .pp-tab,
+  .bgmc-item.clickable,
+  .mv-cast-item.clickable {
+    transition: none;
+  }
+  .pw-card:hover {
+    transform: none;
+  }
+  .pw-card:hover .pw-cv img {
+    transform: none;
+  }
+}

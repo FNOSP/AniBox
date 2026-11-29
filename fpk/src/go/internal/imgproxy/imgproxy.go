@@ -1,0 +1,350 @@
+// Package imgproxy —— [fpk-webapp] 网页端图片代理（对齐桌面端 imgproto.rs 的四条轨）。
+//
+// 背景：桌面端图片走 Tauri 自定义协议 fntvimg://（imgproto.rs，含三级缓存）；SPA 跑在
+// 浏览器里没有这个协议处理器，所有 fntvimg.localhost / fntvimg:// 地址全部裂图。
+// 本包把四条代理轨搬到 fpk Go 后端，前端 webapp/src/lib/images.ts 统一输出
+// /app/fntvplus/img/<轨>/<rest>（同源，无跨域问题）。
+//
+// 路由（前缀 /app/fntvplus/img/ 由 mux 挂载，本包剥掉）：
+//   __tmdb/<rest> → https://tmdb.690075.xyz/img/<rest>  免签名；失败回 workers.dev 备胎
+//   __bgm/<rest>  → https://bgm.690075.xyz/img/<rest>   签名轨（FNTV_BGM_SECRET，与 API 同密钥）；
+//                   无密钥或镜像 Degradable 时退直连 https://lain.bgm.tv/<rest>
+//                   （lain.bgm.tv 在部分网络下被 DNS 污染——退路尽力而为，与桌面语义一致）
+//   __dj/<b64url> → base64url（RawURLEncoding）还原出完整 http(s) URL（短剧封面）；
+//                   拒绝非 http(s) 与内网/回环目标（服务端代拉，防 SSRF）
+//   __cm/<rest>   → https://img.690075.xyz/<rest>       社区图公开域（免签）
+//   其余前缀一律 404。NAS 图片不走这里：前端直接输出 /v/api/v1/sys/img/<path>
+//   复用 /v/ 反代（浏览器同源 Cookie 自动附带，见 images.ts 的 imgUrl）。
+//
+// 磁盘缓存：与桌面 disk_cache 同语义（URL 寻址、命中绝不回源、永不过期——图片 URL
+// 含内容哈希/尺寸档位，同 URL 内容视作不变）。落 VarDir/imgcache（<hash>.img 正文 +
+// <hash>.ct Content-Type），上限 512MiB，写入超限时按 mtime 从旧到新清到 80%。
+//
+// 已知边界（如实标注）：短剧「红果」源封面是 .heic，桌面端由 Rust heic.rs 转 JPEG；
+// Go 侧无 heic 解码能力，本包原样透传（WebView 不支持 heic 时该图不显示，其余站源不受影响）。
+package imgproxy
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"fntvplus/internal/mirror"
+)
+
+// 上游基址（与桌面 imgproto.rs / mirror 包一致）。
+const (
+	tmdbImgBase  = "https://tmdb.690075.xyz"
+	tmdbImgAlt   = "https://fntv-tmdb-mirror.122983191.workers.dev"
+	bgmImgBase   = "https://bgm.690075.xyz"
+	bgmImgDirect = "https://lain.bgm.tv"
+	cmImgBase    = "https://img.690075.xyz"
+
+	cacheLimitBytes = 512 << 20 // 磁盘缓存上限 512MiB（超过按 mtime 清最旧到 80%）
+	cacheTrimTo     = 80        // 清理目标（占上限的百分比）
+)
+
+// client 公共图片上游客户端：允许重定向（图片 CDN 常见 302）。
+var client = &http.Client{
+	Timeout: 20 * time.Second,
+	Transport: &http.Transport{
+		Proxy:               http.ProxyFromEnvironment, // TMDB/BGM 镜像可能需要系统代理
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 20,
+		IdleConnTimeout:     90 * time.Second,
+	},
+}
+
+// Handler 返回图片代理 handler。cacheDir 为空 = 不落盘（纯透传）。
+func Handler(cacheDir string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// 用 EscapedPath 取原始编码形态：前端 bgmImg 把 query 编成 %3F 塞进路径，
+		// r.URL.Path 是解码后的（%3F → ?），会破坏「pathWithQuery 与最终请求完全一致」的签名约束。
+		esc := r.URL.EscapedPath()
+		rest := strings.TrimPrefix(esc, "/app/fntvplus/img")
+		rest = strings.TrimPrefix(rest, "/")
+
+		switch {
+		case strings.HasPrefix(rest, "__tmdb/"):
+			serveTMDB(w, cacheDir, rest[len("__tmdb/"):])
+		case strings.HasPrefix(rest, "__bgm/"):
+			serveBGM(w, cacheDir, rest[len("__bgm/"):])
+		case strings.HasPrefix(rest, "__dj/"):
+			serveDJ(w, r, rest[len("__dj/"):], cacheDir)
+		case strings.HasPrefix(rest, "__cm/"):
+			serveUpstream(w, cacheDir, cmImgBase+"/"+rest[len("__cm/"):])
+		default:
+			http.NotFound(w, r)
+		}
+	}
+}
+
+// ── 各轨上游拼装 ──────────────────────────────────────────────────────────
+
+// serveTMDB 免签轨：主端点 Degradable（网络错/5xx）回 workers.dev 备胎。
+func serveTMDB(w http.ResponseWriter, cacheDir, rest string) {
+	fetchAndServe(w, []upstreamTarget{
+		{url: tmdbImgBase + "/img/" + rest},
+		{url: tmdbImgAlt + "/img/" + rest},
+	}, cacheDir)
+}
+
+// serveBGM 签名轨：有密钥走镜像（ApplyAuth 三件套），Degradable 或无密钥退直连。
+func serveBGM(w http.ResponseWriter, cacheDir, rest string) {
+	secret := mirror.ResolveSecret("FNTV_BGM_SECRET", mirror.BGMSecret)
+	if secret == "" {
+		fetchAndServe(w, []upstreamTarget{{url: bgmImgDirect + "/" + rest}}, cacheDir)
+		return
+	}
+	fetchAndServe(w, []upstreamTarget{
+		{url: bgmImgBase + "/img/" + rest, auth: func(req *http.Request, pathWithQuery string) {
+			mirror.ApplyAuth(req, secret, http.MethodGet, pathWithQuery, "")
+		}},
+		{url: bgmImgDirect + "/" + rest}, // 直连退路（无签名）
+	}, cacheDir)
+}
+
+// serveDJ 短剧封面轨：base64url 还原完整 URL，仅放行公网 http(s)。
+func serveDJ(w http.ResponseWriter, r *http.Request, b64 string, cacheDir string) {
+	raw, err := base64.RawURLEncoding.DecodeString(b64)
+	if err != nil || len(raw) == 0 || len(raw) > 2048 {
+		http.Error(w, "bad __dj encoding", http.StatusBadRequest)
+		return
+	}
+	target := string(raw)
+	u, err := url.Parse(target)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		http.Error(w, "only http(s) targets allowed", http.StatusBadRequest)
+		return
+	}
+	if privateHost(u.Hostname()) {
+		http.Error(w, "internal targets not allowed", http.StatusBadRequest)
+		return
+	}
+	serveUpstream(w, cacheDir, target)
+}
+
+// privateHost 拒绝内网/回环目标（服务端代拉的 SSRF 面）：
+// 先做字符串级检查，再 DNS 解析校验实际 IP（域名可解析到私网也拦）。
+func privateHost(host string) bool {
+	h := strings.ToLower(strings.Trim(host, "[]"))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	if ip == nil {
+		// 域名：解析后看实际指向（解析失败视为不可达，拒绝）
+		addrs, err := net.LookupIP(h)
+		if err != nil || len(addrs) == 0 {
+			return true
+		}
+		ip = addrs[0]
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+		return true
+	}
+	return false
+}
+
+// ── 上游拉取 + 缓存 ───────────────────────────────────────────────────────
+
+// authFn 签名钩子：签名轨在发请求前对 req 挂三件套（pathWithQuery 与最终 URL 一致）。
+type authFn func(req *http.Request, pathWithQuery string)
+
+// upstreamTarget 一个待尝试的上游端点（按序 Degradable 回退）。
+type upstreamTarget struct {
+	url  string
+	auth authFn
+}
+
+// serveUpstream 单端点形态（__cm / __dj 用）。
+func serveUpstream(w http.ResponseWriter, cacheDir, upstream string) {
+	fetchAndServe(w, []upstreamTarget{{url: upstream}}, cacheDir)
+}
+
+// fetchResult 单次端点拉取结果。
+type fetchResult struct {
+	ct       string // 成功时的 Content-Type
+	data     []byte // 成功时的正文
+	status   int    // 非 degraded 时的落笔状态码（成功 200；确定性失败=上游码/404）
+	errText  string
+	degraded bool // true = 网络错/5xx/429，可换下一个端点重试
+}
+
+// fetchAndServe 按序尝试端点：degradable 换下一个；否则按最后一次结果落笔。
+// cacheDir 非空时先查磁盘缓存（按**首个端点 URL** 寻址——同一张图各端点内容
+// 相同，避免每端点存一份）。
+func fetchAndServe(w http.ResponseWriter, targets []upstreamTarget, cacheDir ...string) {
+	dir := ""
+	if len(cacheDir) > 0 {
+		dir = cacheDir[0]
+	}
+	if dir != "" {
+		if ct, data, ok := cacheGet(dir, targets[0].url); ok {
+			writeImg(w, ct, data)
+			return
+		}
+	}
+
+	var last fetchResult
+	for _, t := range targets {
+		last = fetchUpstream(t)
+		if !last.degraded {
+			break
+		}
+	}
+	if last.errText != "" {
+		log.Printf("[imgproxy] %s: %s", targets[0].url, last.errText)
+	}
+	if last.data != nil {
+		if dir != "" {
+			cachePut(dir, targets[0].url, last.ct, last.data)
+		}
+		writeImg(w, last.ct, last.data)
+		return
+	}
+	if last.status == 0 {
+		last.status = http.StatusBadGateway
+		if last.errText == "" {
+			last.errText = "img upstream unavailable"
+		}
+	}
+	http.Error(w, last.errText, last.status)
+}
+
+// fetchUpstream 拉一个端点。
+//   - 成功 → ct/data/status=200
+//   - 网络错 / 5xx / 429 → degraded=true（换端点重试）
+//   - 4xx / 非图片响应 → status+errText 落笔（确定性失败，不重试）
+func fetchUpstream(t upstreamTarget) fetchResult {
+	req, err := http.NewRequest(http.MethodGet, t.url, nil)
+	if err != nil {
+		return fetchResult{status: http.StatusBadRequest, errText: "bad upstream url: " + err.Error()}
+	}
+	req.Header.Set("User-Agent", "AniBox-fpk/1.0 (+https://github.com/YDMY007/Fntv-Plus)")
+	// pathWithQuery 必须与最终请求 URL 的 path+query 完全一致（签名约束，见 mirror.ApplyAuth）
+	pathWithQuery := req.URL.EscapedPath()
+	if req.URL.RawQuery != "" {
+		pathWithQuery += "?" + req.URL.RawQuery
+	}
+	if t.auth != nil {
+		t.auth(req, pathWithQuery)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fetchResult{degraded: true, errText: "upstream error " + t.url + ": " + err.Error()}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+		// 5xx/429 视为 Degradable 换端点；4xx 确定性拒绝（403=签名被拒/404=图不存在）
+		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+			return fetchResult{degraded: true, errText: fmt.Sprintf("upstream %s -> %d", t.url, resp.StatusCode)}
+		}
+		return fetchResult{status: resp.StatusCode, errText: fmt.Sprintf("img upstream HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(body)))}
+	}
+	ct := resp.Header.Get("Content-Type")
+	if !strings.HasPrefix(ct, "image/") && !strings.Contains(ct, "octet-stream") {
+		// 非 image 响应（HTML 错误页 / JSON）不透传不缓存，按 404 处理（桌面 imgproto 同语义）
+		return fetchResult{status: http.StatusNotFound, errText: "upstream returned non-image (" + ct + ")"}
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || len(data) == 0 {
+		return fetchResult{degraded: true, errText: fmt.Sprintf("upstream %s empty body: %v", t.url, err)}
+	}
+	return fetchResult{ct: ct, data: data, status: http.StatusOK}
+}
+
+// writeImg 成功响应（immutable：URL 寻址的内容视作不变）。
+func writeImg(w http.ResponseWriter, ct string, data []byte) {
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// ── 磁盘缓存（URL 寻址，永不过期；超限按 mtime 清最旧） ─────────────────────
+
+func cachePaths(cacheDir, url string) (imgPath, ctPath string) {
+	sum := sha256.Sum256([]byte(url))
+	name := filepath.Join(cacheDir, hex.EncodeToString(sum[:8]))
+	return name + ".img", name + ".ct"
+}
+
+func cacheGet(cacheDir, url string) (ct string, data []byte, ok bool) {
+	imgPath, ctPath := cachePaths(cacheDir, url)
+	raw, err := os.ReadFile(imgPath)
+	if err != nil || len(raw) == 0 {
+		return "", nil, false
+	}
+	ctRaw, err := os.ReadFile(ctPath)
+	if err != nil || len(ctRaw) == 0 {
+		return "", nil, false
+	}
+	return string(ctRaw), raw, true
+}
+
+func cachePut(cacheDir, url, ct string, data []byte) {
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		return
+	}
+	imgPath, ctPath := cachePaths(cacheDir, url)
+	// 原子写：temp + rename，避免读到半截文件
+	tmp := imgPath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, imgPath); err != nil {
+		_ = os.Remove(tmp)
+		return
+	}
+	_ = os.WriteFile(ctPath, []byte(ct), 0o644)
+	trimCache(cacheDir)
+}
+
+// trimCache 总量超限时按 mtime 从旧到新删到上限的 80%（只在写入路径触发）。
+func trimCache(cacheDir string) {
+	type entry struct {
+		path  string
+		size  int64
+		mtime time.Time
+	}
+	var entries []entry
+	var total int64
+	_ = filepath.Walk(cacheDir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() || !strings.HasSuffix(p, ".img") {
+			return nil
+		}
+		entries = append(entries, entry{p, fi.Size(), fi.ModTime()})
+		total += fi.Size()
+		return nil
+	})
+	if total <= cacheLimitBytes {
+		return
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].mtime.Before(entries[j].mtime) })
+	limit := cacheLimitBytes * int64(cacheTrimTo) / 100
+	for _, e := range entries {
+		if total <= limit {
+			break
+		}
+		if err := os.Remove(e.path); err == nil {
+			_ = os.Remove(strings.TrimSuffix(e.path, ".img") + ".ct")
+			total -= e.size
+		}
+	}
+}

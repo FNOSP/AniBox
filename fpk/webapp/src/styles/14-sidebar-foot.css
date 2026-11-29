@@ -1,0 +1,285 @@
+/* ─────────────── 侧栏底部：用户行 + 快捷操作卡 ───────────────
+   逐行复刻主仓库 src/preload/plugins/embyWall.ts injectSettingsUI()
+   （lc-1121 折叠体 / lc-1126 图标行 / lc-365 版本行），变量取 [data-theme="dark"] 档：
+   --fnos-sidebar-btn-bg = rgba(30,34,52,.38)。按钮底色用白浮层以保证
+   在本应用纯色侧栏底上的同款层级观感（原版按钮与卡同变量、靠毛玻璃差显形）。 */
+.side-userrow:not([data-theme="dark"] [data-theme="light"] *) {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-1) var(--sp-3);
+}
+/* [lc-1886] 用户行可点击：跳设置「账号」页 */
+.side-userrow-btn {
+  cursor: pointer;
+  border-radius: var(--r-md);
+  transition: background-color var(--dur-tap) ease;
+}
+.side-userrow-btn:hover {
+  background: var(--hover);
+}
+.side-userrow-btn:focus-visible {
+  outline: 2px solid var(--primary, #0066ff);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-userrow-btn {
+    transition: none;
+  }
+}
+.side-actions {
+  position: sticky;
+  bottom: 2px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-radius: var(--r-lg);
+  display: flex;
+  flex-direction: column;
+  background: var(--glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  color: var(--glass-text);
+  font-size: var(--fs-cap);
+  user-select: none;
+  overflow: hidden;
+}
+/* [lc-1665] 展开/收起：内容淡入上浮；高度补间由 Sidebar.tsx 用 WAAPI 完成，
+   两者叠加形成「面板长大/收拢 + 内容换气」的过渡，不再是硬切。 */
+.sa-pane {
+  animation: saPaneIn var(--dur-move) var(--ease-enter);
+}
+.sa-full {
+  display: flex;
+  flex-direction: column;
+}
+@keyframes saPaneIn {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sa-pane {
+    animation: none;
+  }
+}
+.sa-head {
+  padding: var(--sp-2) 0 var(--sp-2);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+  flex-shrink: 0;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--glass-text-2);
+  transition: background-color var(--dur-tap) ease;
+}
+.sa-head:hover {
+  background: var(--glass-btn-bg);
+  color: var(--glass-text);
+}
+.sa-chev {
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--glass-text-dim);
+  border-bottom: 1.5px solid var(--glass-text-dim);
+  transform: rotate(45deg);
+  margin-top: -3px;
+}
+.sa-btn {
+  position: relative;
+  box-sizing: border-box;
+  width: calc(100% - 28px);
+  margin: 0 14px;
+  padding: var(--sp-3) var(--sp-3);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  background: var(--glass-btn-bg);
+  color: var(--glass-text);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  font-family: inherit;
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  text-align: center;
+  transition: background-color var(--dur-tap) ease, transform var(--dur-tap) ease;
+}
+.sa-head + .sa-btn {
+  margin-top: 2px;
+}
+.sa-btn + .sa-btn {
+  margin-top: 6px;
+}
+.sa-btn:hover {
+  background: var(--glass-btn-hover);
+  transform: translateY(-1px);
+}
+.sa-ver {
+  margin: 10px 14px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-line);
+  text-align: center;
+  font-size: var(--fs-cap);
+  letter-spacing: 0.3px;
+  color: var(--glass-text-dim);
+  user-select: none;
+}
+/* [lc-122] 关于区署名（版本行下方）：TMDB 强制署名 + Bangumi；窄栏内小字居中，链接可点 */
+.sa-attrib {
+  margin: -6px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  text-align: center;
+  font-size: var(--fs-cap);
+  line-height: 1.45;
+  color: var(--glass-text-dim);
+  user-select: none;
+}
+.sa-attrib a {
+  color: var(--glass-text-2);
+  text-decoration: underline;
+}
+.sa-attrib a:hover {
+  color: var(--glass-text);
+}
+.sa-icons {
+  padding: var(--sp-2) var(--sp-3);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+}
+.sa-ico {
+  position: relative;
+  box-sizing: border-box;
+  width: 38px;
+  height: 36px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+  background: var(--glass-btn-bg);
+  color: var(--glass-text);
+  font-size: var(--fs-body);
+  font-family: inherit;
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color var(--dur-tap) ease, transform var(--dur-tap) ease;
+}
+.sa-ico:hover {
+  background: var(--glass-btn-hover);
+  transform: translateY(-1px);
+}
+.sa-expand {
+  background: transparent;
+  color: var(--glass-text-dim);
+  font-size: var(--fs-ctl);
+  border: 1px dashed var(--glass-border);
+  box-shadow: none;
+  transition: background-color var(--dur-tap) ease, color var(--dur-tap) ease;
+}
+.sa-expand:hover {
+  background: var(--glass-btn-bg);
+  color: var(--glass-text);
+  transform: none;
+}
+/* [lc-1701] 反馈未读角标：收起态贴图标右上角，展开态贴按钮右侧居中。
+   红底白字 + 与卡片同色的描边环，保证在玻璃底和深浅主题上都清楚。 */
+.sa-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-full);
+  background: var(--danger-bg);
+  color: #fff;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--glass-bg);
+  pointer-events: none;
+  animation: saBadgeIn var(--dur-move) var(--ease-enter);
+}
+.sa-btn .sa-badge {
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+}
+@keyframes saBadgeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.sa-btn .sa-badge {
+  animation-name: saBadgeInY;
+}
+@keyframes saBadgeInY {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sa-badge {
+    animation: none;
+  }
+}
+.side-toast {
+  position: fixed;
+  left: 112px;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--toast-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  color: var(--glass-text);
+  font-size: var(--fs-ctl);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: toast-in var(--dur-move) ease;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+

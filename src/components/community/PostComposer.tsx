@@ -1,6 +1,6 @@
 /* 社区无图片纯净发帖器：
    · board="talk"：搜索关联影视作品（带海报年份预览）+ 1–5 星评分（含定性文案）+ 可选标题 + 影评感受
-   · board="feedback"：分类胶囊（功能建议/体验优化/播放与源/问题反馈）+ 简明标题 + 详细描述 */
+   · board="feedback"：分类胶囊（优化建议 / 反馈Bug）+ 简明标题 + 详细描述 */
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Film as IcoFilm, Search as IcoSearch, Send as IcoSend, Star as IcoStar } from "lucide-react";
@@ -31,7 +31,7 @@ const SCORE_HINTS: Record<number, string> = {
   5: "5 星 力荐",
 };
 
-export const FEEDBACK_CATEGORIES = ["功能建议", "体验优化", "播放与源", "问题反馈"] as const;
+export const FEEDBACK_CATEGORIES = ["优化建议", "反馈Bug"] as const;
 export type FeedbackCategory = (typeof FEEDBACK_CATEGORIES)[number];
 
 export function PostComposer({
@@ -60,7 +60,7 @@ export function PostComposer({
   const [results, setResults] = useState<SearchItem[]>([]);
   const [searching, setSearching] = useState(false);
 
-  const [fbCat, setFbCat] = useState<FeedbackCategory>("功能建议");
+  const [fbCat, setFbCat] = useState<FeedbackCategory>("优化建议");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [score, setScore] = useState<number | null>(initial?.score ?? null);
   const [hoverScore, setHoverScore] = useState<number | null>(null);
@@ -322,7 +322,7 @@ export function PostComposer({
             disabled={busy}
           >
             <IcoSend size={13} strokeWidth={2} />
-            {busy ? "发布中…" : board === "feedback" ? "提交建议" : "发布动态"}
+            {busy ? "发布中…" : board === "feedback" ? (fbCat === "反馈Bug" ? "提交反馈" : "提交建议") : "发布动态"}
           </button>
         </div>
       </div>

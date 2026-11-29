@@ -1,5 +1,8 @@
 node_modules/
 dist/
+# [fpk-webapp] embed 的 SPA 产物必须入库（go:embed all:dist，与 inject/payload 同策略）
+!src/go/internal/webapp/dist/
+!src/go/internal/webapp/dist/**
 *.log
 .DS_Store
 

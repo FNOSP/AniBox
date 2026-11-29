@@ -1,0 +1,125 @@
+/* ─────────────── 详情页 hero ─────────────── */
+
+/* 剧集详情骨架：顶部悬浮返回 + 内容滚动（Kazumi 风重排见文末 lc-118 节） */
+.detail-full {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-7) var(--sp-5) var(--sp-4); /* 顶部 = 悬浮标题栏40px + 14px 间距 */
+  gap: var(--sp-4);
+}
+.meta-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+.meta {
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+}
+.type-chip {
+  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.4);
+}
+.ep-row.playing .ep-row-title {
+  color: var(--accent);
+}
+
+/* 剧集行卡（复刻飞牛原版：左 16:9 剧照 + 右标题·清晰度徽标·两行简介·时长，无卡片底） */
+.ep-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  padding: 0 var(--sp-5);
+}
+.ep-row {
+  display: flex;
+  gap: var(--sp-5);
+  min-width: 0;
+  cursor: pointer;
+}
+.ep-thumb {
+  position: relative;
+  width: 300px;
+  min-width: 300px;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--ph-bg);
+}
+.ep-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform var(--dur-page) ease;
+}
+.ep-row:hover .ep-thumb img {
+  transform: scale(1.04);
+}
+.ep-play {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  font-size: var(--fs-cap);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-left: 2px;
+}
+.ep-body {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+}
+.ep-row-title {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ep-row:hover .ep-row-title {
+  color: var(--accent);
+}
+.ep-quality {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  font-size: var(--fs-cap);
+  line-height: 16px;
+  vertical-align: 2px;
+  letter-spacing: 0.5px;
+  font-weight: 400;
+}
+.ep-overview {
+  margin: 8px 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  line-height: 1.7;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.ep-duration {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: var(--fs-ctl);
+}
+

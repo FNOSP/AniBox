@@ -1,0 +1,157 @@
+/* ─────────────── 内容区 ─────────────── */
+
+.content {
+  flex: 1;
+  /* 关键：作为 flex 子项必须能收缩到父容器高度以内，否则会按内容高度撑开
+     （`.app-shell` 是 overflow:hidden，撑开后内容被裁掉、自身也失去滚动空间）。
+     发现页的 `.dscroll` 早就有这一条，首页 `.content` 之前漏了。 */
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--sp-8) var(--sp-5) var(--sp-7);
+}
+.section-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-3);
+  margin: 26px 0 16px;
+}
+.season-tabs {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.season-tab {
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--dur-tap), color var(--dur-tap), border-color var(--dur-tap);
+}
+.season-tab:hover {
+  color: var(--text-strong);
+  background: var(--hover);
+}
+.season-tab.active {
+  background: var(--sel-bg);
+  border-color: rgb(var(--accent-rgb) / 0.35);
+  color: var(--text-strong);
+}
+.section-head:first-child {
+  margin-top: 4px;
+}
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-bottom: 20px;
+}
+.page-head h3 {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+.back {
+  height: 34px;
+  min-width: 34px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-ctl);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--sp-3);
+  white-space: nowrap;
+  gap: var(--sp-0);
+}
+h3 {
+  margin: 0;
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+}
+.muted {
+  color: var(--muted);
+  font-size: var(--fs-cap);
+  font-weight: 400;
+}
+.overview {
+  margin: 0;
+  line-height: 1.75;
+  color: var(--text-2);
+}
+.empty {
+  color: var(--muted);
+  padding: var(--sp-7) 0;
+  text-align: center;
+  letter-spacing: 1px;
+}
+.global-err {
+  position: absolute;
+  top: 48px;
+  left: 14px;
+  right: 14px;
+  z-index: 35;
+  margin: 0;
+}
+
+
+/* [lc-1727] 媒体库「滚动加载更多」的状态行。
+   之前库页只取第一页（60 条）且没有触底加载，>60 条的库看不到后面的内容。 */
+.lib-more-busy {
+  padding: var(--sp-4) 0 var(--sp-2);
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-ctl);
+  letter-spacing: 0.5px;
+}
+.lib-more-err {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) 0 var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-ctl);
+}
+.lib-more-err .back {
+  height: 28px;
+  min-width: 28px;
+  font-size: var(--fs-cap);
+  padding: 0 var(--sp-3);
+}
+.lib-more-sentinel {
+  height: 1px;
+}
+.lib-retry {
+  margin-left: 10px;
+  height: 26px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-family: inherit;
+  cursor: pointer;
+}
+.lib-retry:hover {
+  color: var(--text-strong);
+  background: var(--hover);
+}
+
+/* [lc-1989] 侧栏开发中标签（JavHub / 云盘接入） */
+.side-devtag {
+  margin-left: auto;
+  font-size: var(--fs-cap);
+  line-height: 1;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  opacity: 0.9;
+  flex: none;
+}

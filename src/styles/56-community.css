@@ -196,7 +196,8 @@
 }
 .cv2-avatar.has-img,
 .cv2-fava.has-img,
-.cv2-rava.has-img {
+.cv2-rava.has-img,
+.tg-msg-ava.has-img {
   padding: 0;
   background: transparent;
   overflow: hidden;
@@ -671,15 +672,26 @@
   cursor: pointer;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  transition: color 140ms ease, transform 140ms ease;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--r-xs);
+  transition: color 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .cv2-star:hover {
-  transform: scale(1.12);
+  transform: scale(1.16);
+}
+.cv2-star:active {
+  transform: scale(0.9);
 }
 .cv2-star.on {
   color: #f5a524;
+  animation: cv2-star-pop 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes cv2-star-pop {
+  0% { transform: scale(0.84); }
+  55% { transform: scale(1.22); }
+  100% { transform: scale(1); }
 }
 .cv2-composer-starh {
   margin-left: var(--sp-2);
@@ -1236,8 +1248,13 @@
   gap: 1px;
 }
 
-.cv2-score-stars svg {
+.cv2-score-stars svg.is-filled {
   fill: currentColor;
+}
+
+.cv2-score-stars svg.is-empty {
+  fill: none;
+  opacity: 0.45;
 }
 
 /* 作品小海报锚点卡 */
@@ -1682,15 +1699,86 @@
   gap: 8px;
 }
 
-/* ── 官方计划版（Roadmap 三列看板） ── */
+/* ── 双栏看板（左半边：官方计划版 / 右半边：反馈 Bug） ── */
+.cv2-dual-roadmap {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+  align-items: start;
+}
+
 .cv2-roadmap-box {
   background: var(--bg-2);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  padding: var(--sp-4);
+  padding: var(--sp-3);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
+  min-width: 0;
+}
+
+.cv2-roadmap-box.is-bug .cv2-roadmap-title svg {
+  color: #ef4444;
+}
+
+.cv2-roadmap-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cv2-rm-addbox,
+.cv2-rm-editcard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+
+.cv2-rm-addrow {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.cv2-rm-addacts,
+.cv2-rm-editacts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cv2-rm-editbtn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.cv2-rm-editbtn:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.cv2-rm-pinchk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
 }
 
 .cv2-roadmap-hd {
@@ -1772,6 +1860,11 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: 2px;
 }
 
 .cv2-rm-colempty {
@@ -1923,6 +2016,12 @@
   background: var(--bg-1);
 }
 
+@media (max-width: 1080px) {
+  .cv2-dual-roadmap {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 900px) {
   .cv2-roadmap-cols,
   .cv2-work-topgrid {
@@ -1933,8 +2032,254 @@
 @media (prefers-reduced-motion: reduce) {
   .cv2-thread,
   .cv2-rm-card,
-  .cv2-feed-card {
+  .cv2-feed-card,
+  .cv2-star.on {
     animation: none;
     transition: none;
   }
+}
+
+/* ── 详情页「写评价并发送到讨论区」弹窗 ── */
+.pdt-review-modal {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.pdt-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.pdt-review-work {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+
+.pdt-review-poster {
+  width: 48px;
+  height: 68px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--bg-2);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.pdt-review-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pdt-review-workinfo {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pdt-review-worktitle {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pdt-review-workmeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pdt-review-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pdt-review-ok {
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: rgba(34, 197, 94, 0.12);
+  color: #16a34a;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+}
+
+[data-theme="dark"] .pdt-review-ok {
+  color: #4ade80;
+}
+
+/* ── Telegram 风格快捷表情回应（Reactions） ── */
+.cv2-react-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cv2-react-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cv2-react-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-1) !important;
+  color: var(--text-2);
+  box-shadow: none;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cv2-react-pill:hover:not(:disabled) {
+  background: var(--hover) !important;
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+
+.cv2-react-pill:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.cv2-react-pill.mine {
+  background: rgb(var(--accent-rgb) / 0.14) !important;
+  border-color: rgb(var(--accent-rgb) / 0.52);
+  color: rgb(var(--accent-rgb));
+  font-weight: 600;
+}
+
+.cv2-react-pill.pop {
+  animation: cv2-react-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes cv2-react-pop {
+  0% { transform: scale(0.82); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+.cv2-react-emo {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.cv2-react-cnt {
+  font-variant-numeric: tabular-nums;
+}
+
+.cv2-react-addwrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cv2-react-add {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px dashed var(--line-strong);
+  background: transparent !important;
+  box-shadow: none;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.cv2-react-add:hover,
+.cv2-react-add.on {
+  background: var(--hover) !important;
+  color: var(--text-strong);
+  border-style: solid;
+  transform: scale(1.06);
+}
+
+.cv2-react-picker {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+  animation: cv2-picker-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] .cv2-react-picker {
+  background: #23252d;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+@keyframes cv2-picker-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.cv2-react-pickbtn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent !important;
+  box-shadow: none;
+  color: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.34, 1.56, 0.64, 1), background 140ms ease;
+}
+
+.cv2-react-pickbtn:hover {
+  background: rgba(0, 0, 0, 0.06) !important;
+  transform: scale(1.22);
+}
+
+[data-theme="dark"] .cv2-react-pickbtn:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+}
+
+.cv2-react-pickbtn.on {
+  background: rgb(var(--accent-rgb) / 0.16) !important;
+}
+
+.cv2-react-err {
+  font-size: 12px;
+  color: var(--danger);
 }

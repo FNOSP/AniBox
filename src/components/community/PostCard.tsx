@@ -22,11 +22,14 @@ import {
   type CommunityPost,
   type PlanStatus,
   type PostPlanMeta,
+  type PostReactionItem,
   type TmdbMiniMeta,
 } from "../../lib/community";
 import { tmdbImg } from "../../lib/images";
+import type { TmdbDiscoverItem } from "../../types";
 import { CommunityAvatar } from "./CommunityAvatar";
 import { PostReplyThread, avatarColor } from "./PostReplyThread";
+import { ReactionBar } from "./ReactionBar";
 import { ReportDialog } from "./ReportDialog";
 import "../../styles/56-community.css";
 
@@ -61,6 +64,7 @@ export function PostCard({
   post,
   workMeta,
   plan,
+  reactions,
   defaultExpandReplies = false,
   canWrite = true,
   onDelete,
@@ -68,10 +72,13 @@ export function PostCard({
   isAdmin = false,
   onChanged,
   onPlanChanged,
+  onReactionsChange,
+  onOpenWork,
 }: {
   post: CommunityPost;
   workMeta?: TmdbMiniMeta | null;
   plan?: PostPlanMeta;
+  reactions?: PostReactionItem[];
   defaultExpandReplies?: boolean;
   canWrite?: boolean;
   onDelete?: (p: CommunityPost) => void;
@@ -79,6 +86,8 @@ export function PostCard({
   isAdmin?: boolean;
   onChanged?: (p: CommunityPost) => void;
   onPlanChanged?: (postId: string, next: PostPlanMeta) => void;
+  onReactionsChange?: (postId: string, next: PostReactionItem[]) => void;
+  onOpenWork?: (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
 }) {
   const [repliesOpen, setRepliesOpen] = useState(defaultExpandReplies);
   const [replyCount, setReplyCount] = useState<number | null>(null);
@@ -196,10 +205,14 @@ export function PostCard({
             </>
           )}
           {!isFeedback && post.score && post.score > 0 ? (
-            <span className="cv2-score-pill" title={`评分：${post.score} 星`}>
-              <span className="cv2-score-stars">
-                {Array.from({ length: post.score }, (_, idx) => (
-                  <IcoStar key={idx} size={12} />
+            <span className="cv2-score-pill" title={`评分：${post.score} / 5 星`}>
+              <span className="cv2-score-stars" aria-hidden="true">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <IcoStar
+                    key={i}
+                    size={12}
+                    className={i <= post.score! ? "is-filled" : "is-empty"}
+                  />
                 ))}
               </span>
               <b>{SCORE_TEXT[post.score] || `${post.score}星`}</b>
@@ -208,28 +221,74 @@ export function PostCard({
         </div>
       </div>
 
-      {/* 交流讨论：内嵌影视作品锚点小卡 */}
-      {!isFeedback && post.workTitle && (
-        <div className="cv2-work-anchor">
-          <div className="cv2-work-thumb">
-            {posterSrc ? (
-              <img src={posterSrc} alt="" loading="lazy" draggable={false} />
-            ) : (
-              <IcoFilm size={16} />
-            )}
-          </div>
-          <div className="cv2-work-meta">
-            <div className="cv2-work-trow">
-              <span className="cv2-work-chip">{post.mediaType === "movie" ? "电影" : "剧集"}</span>
-              <b className="cv2-work-name">{workMeta?.title || post.workTitle}</b>
-              {workMeta?.year && <span className="cv2-sr-year">{workMeta.year}</span>}
+      {/* 交流讨论：内嵌影视作品锚点小卡（支持点击直达详情页） */}
+      {!isFeedback &&
+        post.workTitle &&
+        (onOpenWork && post.tmdbId > 0 ? (
+          <button
+            type="button"
+            className="cv2-work-anchor clickable"
+            onClick={() =>
+              onOpenWork(
+                {
+                  tmdbId: post.tmdbId,
+                  title: workMeta?.title || post.workTitle,
+                  originalTitle: workMeta?.originalTitle || "",
+                  year: workMeta?.year || "",
+                  date: workMeta?.year ? `${workMeta.year}-01-01` : "",
+                  state: "unknown",
+                  rating: workMeta?.rating ?? 0,
+                  votes: 0,
+                  popularity: 0,
+                  poster: workMeta?.poster || "",
+                  backdropPath: workMeta?.backdropPath || "",
+                  overview: "",
+                  genres: [],
+                },
+                post.mediaType === "movie" ? "movie" : "tv",
+              )
+            }
+            title={`查看《${workMeta?.title || post.workTitle}》详情`}
+          >
+            <div className="cv2-work-thumb">
+              {posterSrc ? (
+                <img src={posterSrc} alt="" loading="lazy" draggable={false} />
+              ) : (
+                <IcoFilm size={16} />
+              )}
             </div>
-            {workMeta?.originalTitle && workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
-              <div className="cv2-work-orig">{workMeta.originalTitle}</div>
-            )}
+            <div className="cv2-work-meta">
+              <div className="cv2-work-trow">
+                <span className="cv2-work-chip">{post.mediaType === "movie" ? "电影" : "剧集"}</span>
+                <b className="cv2-work-name">{workMeta?.title || post.workTitle}</b>
+                {workMeta?.year && <span className="cv2-sr-year">{workMeta.year}</span>}
+              </div>
+              {workMeta?.originalTitle && workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
+                <div className="cv2-work-orig">{workMeta.originalTitle}</div>
+              )}
+            </div>
+          </button>
+        ) : (
+          <div className="cv2-work-anchor">
+            <div className="cv2-work-thumb">
+              {posterSrc ? (
+                <img src={posterSrc} alt="" loading="lazy" draggable={false} />
+              ) : (
+                <IcoFilm size={16} />
+              )}
+            </div>
+            <div className="cv2-work-meta">
+              <div className="cv2-work-trow">
+                <span className="cv2-work-chip">{post.mediaType === "movie" ? "电影" : "剧集"}</span>
+                <b className="cv2-work-name">{workMeta?.title || post.workTitle}</b>
+                {workMeta?.year && <span className="cv2-sr-year">{workMeta.year}</span>}
+              </div>
+              {workMeta?.originalTitle && workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
+                <div className="cv2-work-orig">{workMeta.originalTitle}</div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        ))}
 
       {/* 标题与正文 */}
       {isFeedback && fbParsed ? (
@@ -321,7 +380,7 @@ export function PostCard({
         </div>
       )}
 
-      {/* 底部动作栏（展开回帖讨论 / 举报 / 删帖 / 管理） */}
+      {/* 底部动作栏（展开回帖讨论 / 快捷表情回应 / 举报 / 删帖 / 管理） */}
       {!post.deleted && (
         <div className="cv2-fcard-ft" onClick={(e) => e.stopPropagation()}>
           <button
@@ -338,6 +397,15 @@ export function PostCard({
                   : "回帖交流"}
             </span>
           </button>
+
+          {!post.retracted && (
+            <ReactionBar
+              postId={post.id}
+              reactions={reactions ?? []}
+              canWrite={canWrite}
+              onChange={(next) => onReactionsChange?.(post.id, next)}
+            />
+          )}
 
           <div className="cv2-fcard-ops">
             {canReport && !post.retracted && !post.mine && (

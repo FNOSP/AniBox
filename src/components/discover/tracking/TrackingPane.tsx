@@ -100,7 +100,7 @@ export function TrackingPane({
   const lib = useLibIndex(active);
   const initWeek = useMemo(() => mondayOf(new Date()), []);
   const initWeekStr = toYmd(initWeek);
-  const initBase = useMemo(() => readPersist<TrackBasePersist>("track.base").data, []);
+  const initBase = useMemo(() => readPersist<TrackBasePersist>("track.base.v2").data, []);
 
   const [status, setStatus] = useState<TraktStatus | null>(() => initBase?.status ?? null);
   const [traktStats, setTraktStats] = useState<TraktUserStats | null>(() => initBase?.traktStats ?? null);
@@ -140,9 +140,27 @@ export function TrackingPane({
 
   const loadBase = useCallback(async (force = false) => {
     if (!force) {
-      const baseSnap = readPersist<TrackBasePersist>("track.base");
+      const baseSnap = readPersist<TrackBasePersist>("track.base.v2");
       const calSnap = readPersist<BgmCalendarDay[]>("bgm.calendar");
       if (baseSnap.fresh && baseSnap.data && calSnap.fresh && calSnap.data?.length) {
+        // 若缓存的 Trakt 统计全 0 或缺新字段，后台强制补拉一次防止旧缓存锁死
+        const ts = baseSnap.data.traktStats;
+        const staleStats =
+          baseSnap.data.status?.connected &&
+          (!ts ||
+            typeof ts.watchedEpisodes !== "number" ||
+            (ts.totalPlays === 0 && ts.watchedShows === 0 && ts.watchedMovies === 0));
+        if (staleStats) {
+          void fetchTraktUserStats(true)
+            .then((freshTs) => {
+              setTraktStats(freshTs);
+              writePersist<TrackBasePersist>("track.base.v2", {
+                ...baseSnap.data!,
+                traktStats: freshTs,
+              });
+            })
+            .catch(() => {});
+        }
         return;
       }
     }
@@ -177,7 +195,7 @@ export function TrackingPane({
           setTraktStats(null);
         }
       }
-      writePersist<TrackBasePersist>("track.base", {
+      writePersist<TrackBasePersist>("track.base.v2", {
         status: st ?? null,
         traktStats: nextTs,
         bgmAcct: bgmA,

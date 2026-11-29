@@ -1,0 +1,122 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [lc-1407] 「继续观看」/ 媒体库横排的**左右翻页箭头**
+   背景：这两条横排是 overflow-x:auto，但本项目全局隐藏了滚动条（`* { scrollbar-width:none }`）
+   且滚轮只滚纵向 —— 用户实际"无法横向滑动"。按用户要求复用**轮播同款雪佛龙**做翻页。
+   与轮播（.mist-nav）的区别：轮播箭头固定在 banner 两侧、按鼠标靠近哪侧显形；
+   横排箭头**只在鼠标进入这一行时显形**（首页一屏多条横排，否则到处是箭头很吵），
+   并且到两端后对应侧自动淡出 + 禁用（没有更多内容时不该还留个可按的箭头）。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+.srow {
+  position: relative; /* 箭头的定位基座 */
+}
+
+/* 箭头本体：大号雪佛龙、无底无框（与轮播 .mist-nav 同一套观感），默认完全透明 */
+/* [lc-1409] 三处按用户反馈调整：
+   ① **去掉圆形底色**，只留 < > 字形（与海报轮播的 .mist-nav 同一观感：无底无框靠 text-shadow 立住）；
+   ② **相对图片区域垂直居中**，而不是相对整行 —— 整行还含图片下方的标题/副标题，
+      按整行居中箭头会落到图片偏下（用户看到的正是这个）。居中基准 = --srow-img-h
+      （由 ScrollRow 量第一张卡的 .poster-box 高度写入；aspect-ratio 保证它不依赖图片是否加载完）；
+   ③ 字号提到 40px，贴近轮播那种"大号雪佛龙"的分量。 */
+.srow-nav {
+  position: absolute;
+  /* 垂直居中于图片：top = 图片高度的一半，再用 translateY(-50%) 拉回半个自身 */
+  /* --srow-img-h 由 ScrollRow 写入（图片高度；量不到则写整行高度）。这里给个中性兜底值。 */
+  top: calc(var(--srow-img-h, 160px) / 2);
+  transform: translateY(-50%);
+  z-index: 6;
+  /* [lc-2378] 尺寸/图标/投影**逐项照 Polaris 首页轨道箭头**（main.css:31611-31656）：
+     44×64 点击区、12px 圆角、38×38 的 SVG 雪佛龙、双层 drop-shadow。
+     原来那套是 54×88 + 文字字形（`‹`/`›`）+ 单层 text-shadow，用户反馈
+     「左右的雪佛兰切换按钮不明显」—— 字符笔画太细，压在亮海报上几乎看不见。
+     Polaris 改用粗描边 SVG（stroke-width 2.6）+ 双投影，任何底图上都立得住。 */
+  width: 44px;
+  height: 64px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  outline: none;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none; /* 默认不可点：避免"看不见却点得到"的误触 */
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+/* 图标本体：Polaris 用双层 drop-shadow（大范围柔光 + 2px 贴边勾勒）。
+   原来靠 text-shadow 立住字符，换成 SVG 后投影要挂在 svg 上。 */
+.srow-nav svg {
+  width: 38px;
+  height: 38px;
+  display: block;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 2px rgba(0, 0, 0, 0.35));
+}
+/* ⚠ 必须显式兜住 hover/active：全局 button:hover 会铺一层底色、:active 有 scale(.97)，
+   特异性高于单类选择器（同 lc-1402 的 padding 坑），不复位就会又冒出个方块底色。 */
+.srow-nav:hover {
+  background: none;
+  border: 0;
+  color: #fff;
+  /* [lc-2378] 悬停放大 1.12（Polaris `.pw-track-arrow:hover` 同款），
+     translateY 必须保留，否则会跳一下 */
+  transform: translateY(-50%) scale(1.12);
+}
+.srow-nav.is-on {
+  opacity: 1;
+  pointer-events: auto;
+}
+.srow-nav:active {
+  background: none;
+  color: #fff;
+  transform: translateY(-50%) scale(0.94); /* 与 Polaris 入场初始 scale 同档 */
+}
+.srow-nav:focus-visible {
+  outline: none;
+  opacity: 1;
+  color: #fff;
+}
+.srow-nav:disabled {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+/* 两侧位置：[lc-2378] 改为贴 0（Polaris `.pw-track-arrow-left/right` 就是 left:0 / right:0）。
+   原来是 54px 宽时留 6px，现在 44px 宽、贴边更贴近 Polaris 的观感。 */
+.srow-prev {
+  left: 0;
+}
+.srow-next {
+  right: 0;
+}
+
+/* 少动效偏好：去掉过渡（显隐仍是瞬时的，功能不受影响） */
+@media (prefers-reduced-motion: reduce) {
+  .srow-nav {
+    transition: none;
+  }
+  .srow-nav:active {
+    /* 少动效：连按下的缩放也去掉，只保留位移基准 */
+    transform: translateY(-50%);
+  }
+}
+
+/* [lc-1409] 「继续观看」卡片整体放大（用户要求）。
+   ⚠ 为什么要单独一条、且必须放在 `.hscroll .card` **之后**：
+   那条规则给两种卡共用了 148px 的固定宽（`min-width` + `width` + `flex:none`），
+   媒体库海报卡要按 2:3 竖版 148px，而继续观看是 16:10 横版 —— 同样 148px 宽时横版卡
+   显得又小又扁。两者特异性相同（都是 0,0,2,0），所以**靠源顺序决定胜负**：
+   这条写在后面才能覆盖掉共用宽度。宽度一涨，16:10 的图片高度跟着涨，卡片整体就放大了。 */
+.hscroll .continue-card {
+  min-width: 236px;
+  width: 236px;
+}
+/* 放大后标题字号顺手提一点（原来 13px 是配 148px 小卡的） */
+.hscroll .continue-card .card-title {
+  font-size: var(--fs-ctl);
+}
+

@@ -5005,6 +5005,8 @@ pub fn run() {
             community_content::community_v2_post_reply_send,
             community_content::community_v2_delete_reply,
             community_content::community_v2_plan_batch,
+            community_content::community_v2_react_batch,
+            community_content::community_v2_react_toggle,
             tmdb::tmdb_mini_batch,
             // [lc-2446] 社区 v2 P4：举报 + 管理
             community_admin::community_v2_report,

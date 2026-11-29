@@ -89,8 +89,19 @@ export function PlatformSyncPanel({
         </div>
 
         {traktStatus?.connected && traktStats && (
-          <div className="tcal-plat-stat">
-            电影 {traktStats.watchedMovies} / 剧集 {traktStats.watchedShows} / 播放 {traktStats.totalPlays} 次
+          <div className="tcal-trakt-grid" aria-label="Trakt 所有时间统计">
+            <div className="tcal-trakt-cell">
+              <b>{traktStats.totalPlays.toLocaleString()}</b>
+              <span>播放次数</span>
+            </div>
+            <div className="tcal-trakt-cell">
+              <b>{traktStats.watchedShows.toLocaleString()}</b>
+              <span>剧集</span>
+            </div>
+            <div className="tcal-trakt-cell">
+              <b>{(traktStats.commentsCount ?? 0).toLocaleString()}</b>
+              <span>评论</span>
+            </div>
           </div>
         )}
 
@@ -167,9 +178,16 @@ export function PlatformSyncPanel({
 
         {bgmAcct.bound && (
           <div className="tcal-plat-stat">
-            {bgmVerifyFailed
-              ? "账号校验异常，请在设置中重试或更换令牌"
-              : `在看 ${counts(3)} / 想看 ${counts(1)} / 看过 ${counts(2)}（共 ${bgmStats.total ?? 0} 部）`}
+            {bgmVerifyFailed ? (
+              "账号校验异常，请在设置中重试或更换令牌"
+            ) : (
+              <>
+                <div>
+                  在看 {counts(3)} / 想看 {counts(1)} / 看过 {counts(2)}
+                </div>
+                <div className="tcal-plat-stat-sub">（共 {bgmStats.total ?? 0} 部）</div>
+              </>
+            )}
           </div>
         )}
 

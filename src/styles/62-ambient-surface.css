@@ -1,0 +1,148 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [ambient-surface] 苹果风三层材质体系 + 极微磨砂质感 + 动态海报环境光
+   - 方案 A（全局生效）：
+       浅色 = 云雾冷灰画布（#eef0f5）+ 柔白抬升卡片 + 细腻高光顶边，告别惨白平涂；
+       深色 = 午夜深邃岩黑画布（#12141a）+ 三层抬升表面 + 1px 玻璃切边高光 + 顶部天光，告别死黑纯色；
+       微噪点层 = 极淡磨砂颗粒（性能模式下自动隐藏），消除大面积渐变色带。
+   - 方案 B（与设置项 detailStyle === "polaris" 同步生效）：
+       由 src/lib/ambientTint.ts 写入 `html[data-ambient="on"]` 与 `--ambient-rgb`，
+       在窗口顶部与 Polaris 影院详情页底部铺一层极克制的海报氛围晕染，650ms 平滑过渡。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+:root,
+[data-theme="light"] {
+  /* ── 浅色：苹果云雾冷灰画布 + 柔白抬升卡片（拉开画布 / 卡片 / 浮层三层明度）── */
+  --bg-0: rgba(235, 238, 244, 0.58);
+  --bg-1: rgba(255, 255, 255, 0.72);
+  --bg-2: rgba(255, 255, 255, 0.86);
+  --bg-3: rgba(255, 255, 255, 0.95);
+  --line: rgba(15, 23, 42, 0.08);
+  --line-strong: rgba(15, 23, 42, 0.14);
+  --shadow-card:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 8px 24px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --hover: rgba(15, 23, 42, 0.045);
+  --hover-strong: rgba(15, 23, 42, 0.085);
+  --input-bg: rgba(120, 125, 138, 0.12);
+  --ph-bg: rgba(120, 125, 138, 0.08);
+  --skel-base: rgba(120, 125, 138, 0.11);
+  --skel-shine: rgba(255, 255, 255, 0.58);
+  --panel: #f4f6fa;
+  --glass-bg: rgba(255, 255, 255, 0.86);
+  --toast-bg: rgba(255, 255, 255, 0.94);
+  /* 动态氛围默认冷蓝灰通道（data-ambient="off" 时透明不可见） */
+  --ambient-rgb: 118 154 206;
+}
+
+[data-theme="dark"] {
+  /* ── 深色：苹果午夜深邃岩黑画布（#12141a）+ 三层抬升表面 + 1px 切边高光 ── */
+  --bg-0: rgba(22, 24, 31, 0.5);
+  --bg-1: rgba(31, 34, 43, 0.7);
+  --bg-2: rgba(41, 45, 56, 0.8);
+  --bg-3: rgba(50, 55, 68, 0.92);
+  --line: rgba(255, 255, 255, 0.085);
+  --line-strong: rgba(255, 255, 255, 0.15);
+  --shadow-card:
+    0 1px 2px rgba(0, 0, 0, 0.36),
+    0 12px 32px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --option-bg: #252832;
+  --panel: #181a22;
+  --glass-bg: rgba(34, 37, 46, 0.8);
+  --glass-border: rgba(255, 255, 255, 0.15);
+  --glass-line: rgba(255, 255, 255, 0.14);
+  --toast-bg: rgba(36, 39, 49, 0.92);
+  --ambient-rgb: 120 156 212;
+}
+
+/* ── 外壳背景：苹果风多层柔和天光（替换纯平单色底） ── */
+.app-shell {
+  isolation: isolate;
+  background:
+    radial-gradient(1080px 580px at 14% -12%, rgba(255, 255, 255, 0.82), transparent 66%),
+    radial-gradient(960px 560px at 88% -6%, rgba(208, 220, 240, 0.48), transparent 68%),
+    radial-gradient(880px 520px at 50% 112%, rgba(204, 212, 228, 0.26), transparent 70%),
+    rgb(238 240 245 / var(--ui-surface-alpha, 85%));
+}
+
+[data-theme="dark"] .app-shell:not([data-theme="dark"] [data-theme="light"] *) {
+  background:
+    radial-gradient(1150px 580px at 20% -14%, rgba(130, 158, 204, 0.14), transparent 68%),
+    radial-gradient(900px 540px at 88% -8%, rgba(96, 124, 174, 0.09), transparent 66%),
+    radial-gradient(900px 520px at 50% 110%, rgba(72, 92, 132, 0.07), transparent 72%),
+    rgb(18 20 26 / var(--ui-surface-alpha, 85%));
+}
+
+/* ── 动态海报环境光层（仅 detailStyle="polaris" 时由 data-ambient="on" 淡入） ── */
+.app-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(1040px 540px at 22% -10%, rgb(var(--ambient-rgb) / 0.14), transparent 68%),
+    radial-gradient(860px 480px at 84% 4%, rgb(var(--ambient-rgb) / 0.09), transparent 70%);
+  transition: opacity var(--dur-hero, 650ms) var(--ease-enter, ease-out);
+}
+
+[data-theme="dark"] .app-shell:not([data-theme="dark"] [data-theme="light"] *)::before {
+  background:
+    radial-gradient(1100px 560px at 22% -12%, rgb(var(--ambient-rgb) / 0.24), transparent 68%),
+    radial-gradient(880px 500px at 84% 6%, rgb(var(--ambient-rgb) / 0.14), transparent 72%);
+}
+
+html[data-ambient="on"] .app-shell::before {
+  opacity: 1;
+}
+
+/* ── 极微磨砂颗粒层：消除大面积浅色/深色渐变色带，提升苹果风实体材质感 ── */
+.app-shell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.018;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-size: 128px 128px;
+}
+
+[data-theme="dark"] .app-shell:not([data-theme="dark"] [data-theme="light"] *)::after {
+  opacity: 0.026;
+}
+
+/* 确保窗口主体内容始终叠在氛围光与颗粒层之上 */
+.app-shell > .main-row {
+  position: relative;
+  z-index: 1;
+}
+
+/* ── Polaris 影院详情页同步氛围融合：底部不再死黑，带极克制的海报主色晕染 ── */
+html[data-ambient="on"] .pdt-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 580px at 50% 108%, rgb(var(--ambient-rgb) / 0.2), transparent 68%),
+    radial-gradient(760px 420px at 14% 28%, rgb(var(--ambient-rgb) / 0.1), transparent 70%);
+  transition: opacity var(--dur-hero, 650ms) var(--ease-enter, ease-out);
+}
+
+/* 性能模式 / 减少动效：关闭动态氛围与颗粒纹理 */
+html.perf .app-shell::before,
+html.perf .app-shell::after,
+html.perf .pdt-backdrop::after {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell::before,
+  .pdt-backdrop::after {
+    transition: none;
+  }
+}

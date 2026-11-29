@@ -46,18 +46,17 @@
   will-change: transform;
 }
 /* 收起态：整体左移出屏 + 淡出 + 轻微缩小（不是"挤没"，是"抽走"） */
-/* 深色主题：同样半透明 + 模糊，透明度略高于浅色主题以保证可读 */
+/* 深色主题：同样半透明 + 模糊，与午夜岩黑画布协调 */
 [data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
-  background: rgba(28, 28, 30, 0.82);
+  background: rgba(22, 24, 31, 0.84);
 }
 /* [ui-opacity] 侧栏玻璃跟随「界面透明度」：比外壳略实 4%（--ui-sidebar-alpha），
-   模糊与描边不变。用 `rgb(R G B / alpha)`（WebView2 109 起即支持）而不是 color-mix()：
-   color-mix 需要 WebView2 ≥ 111，在 109/110 上会落到上面固定 alpha 的兜底值（调了没反应）。 */
+   模糊与描边不变。用 `rgb(R G B / alpha)`（WebView2 109 起即支持）而不是 color-mix()。 */
 .sidebar {
-  background: rgb(245 245 247 / var(--ui-sidebar-alpha, 89%));
+  background: rgb(244 246 250 / var(--ui-sidebar-alpha, 89%));
 }
 [data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
-  background: rgb(28 28 30 / var(--ui-sidebar-alpha, 89%));
+  background: rgb(22 24 31 / var(--ui-sidebar-alpha, 89%));
 }
 /* 收起态：平滑滑出屏（不缩放、不淡出 —— 淡出会让"滑走"失去实体感） */
 .sidebar.collapsed {
@@ -74,10 +73,10 @@
 /* 无毛玻璃支持时（极旧 WebView）：退回接近实心的主题底色，至少保证可读 */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .sidebar {
-    background: #f5f5f7;
+    background: #f4f6fa;
   }
   [data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
-    background: #1c1c1e;
+    background: #181a22;
   }
 }
 /* [lc-2120] 性能模式（html.perf）下的兜底 —— 这是「dev 正常、打包版侧栏几乎全透」的真因。

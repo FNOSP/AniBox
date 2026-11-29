@@ -11,7 +11,7 @@ import {
   fetchPolarisShelf,
   type PolarisShelfDef,
 } from "../../../lib/polarisDiscover";
-import { isMediaWatched } from "../../../lib/blindBoxDraw";
+import { isMediaWatched, type BlindBoxTrendingCandidate } from "../../../lib/blindBoxDraw";
 import { invalidatePersistPrefix, readPersist, writePersist } from "../../../lib/discoverCache";
 import { fetchTraktDiscover, fetchTraktStatus, toggleTraktWatch } from "../../../lib/trakt";
 import { loadWatchedOverrides } from "../../../lib/watched";
@@ -114,6 +114,39 @@ export function PolarisDiscoverFlow({
     () => libItems.filter((it) => !isMediaWatched(it, watchedOverrides)).length,
     [libItems, watchedOverrides],
   );
+
+  // 收集发现页热门榜单中「不在库」的剧集与电影，供盲盒抽取（优先剧集）
+  const trendingNotInLib = useMemo(() => {
+    const map = new Map<string, BlindBoxTrendingCandidate>();
+    const add = (list: TmdbDiscoverItem[] | undefined, mediaType: "tv" | "movie") => {
+      if (!Array.isArray(list)) return;
+      for (const it of list) {
+        if (!it?.tmdbId || !it?.title) continue;
+        if (
+          (lib.state === "ok" || lib.state === "partial") &&
+          (libHasTitle(lib.titles, it.title) ||
+            (!!it.originalTitle && libHasTitle(lib.titles, it.originalTitle)))
+        ) {
+          continue;
+        }
+        const key = `${mediaType}:${it.tmdbId}`;
+        if (!map.has(key)) map.set(key, { item: it, mediaType });
+      }
+    };
+
+    // 优先收集剧集榜单
+    add(marqueeItems, "tv");
+    add(traktShows, "tv");
+    for (const def of [...POLARIS_RANK_TABS, ...POLARIS_AMBIENT_TABS, ...POLARIS_BRAND_TABS]) {
+      if (def.mediaType === "tv") add(shelves[def.key], "tv");
+    }
+    // 其次补充电影榜单
+    add(traktMovies, "movie");
+    for (const def of [...POLARIS_RANK_TABS, ...POLARIS_AMBIENT_TABS, ...POLARIS_BRAND_TABS]) {
+      if (def.mediaType === "movie") add(shelves[def.key], "movie");
+    }
+    return [...map.values()];
+  }, [lib.state, lib.titles, marqueeItems, shelves, traktShows, traktMovies]);
 
   const { tick: refreshTick, reportBusy } = useRefresh();
   const lastTickRef = useRef(refreshTick);
@@ -308,17 +341,23 @@ export function PolarisDiscoverFlow({
           unwatchedCount={unwatchedCount}
           totalCount={libItems.length}
           loading={lib.state === "loading"}
-          onOpen={() => setPackOpen(true)}
+          onOpen={() => {
+            if (lib.state === "none") setLibNonce((n) => n + 1);
+            setPackOpen(true);
+          }}
         />
       </div>
 
       <BlindBoxPackModal
         open={packOpen}
         items={libItems}
+        trendingItems={trendingNotInLib}
+        libLoading={lib.state === "loading"}
         watchedOverrides={watchedOverrides}
         initialTheme={packTheme}
         onClose={() => setPackOpen(false)}
         onOpenLib={onOpenLib}
+        onOpenDetail={onOpenDetail}
         onThemeChange={setPackTheme}
       />
 

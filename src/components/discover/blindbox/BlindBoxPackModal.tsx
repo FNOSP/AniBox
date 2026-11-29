@@ -1,9 +1,10 @@
 /* 全屏片库盲盒拆包弹窗：
    通过 Portal 挂载到 document.body，承载 BlindBoxStageEngine 三维拆包舞台，
-   支持「优先未看 / 全部片库」切换、摇包验包、一键翻开、再来一包、
-   以及点击放大后的卡牌直达片库详情页播放。 */
-import { useCallback, useEffect, useRef, useState } from "react";
+   支持「片库未看 / 热门新剧 / 混合盲盒」三档抽取模式、打开时自动实时补拉片库、
+   摇包验包、一键翻开、再来一包，以及点击放大卡直达片库或 TMDB 详情页。 */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { invoke } from "@tauri-apps/api/core";
 import {
   ExternalLink as IcoOpen,
   RotateCw as IcoAgain,
@@ -15,27 +16,34 @@ import {
 import {
   drawBlindBoxPack,
   type BlindBoxFilterMode,
+  type BlindBoxTrendingCandidate,
 } from "../../../lib/blindBoxDraw";
 import { createBlindBoxSound, type BlindBoxSoundController } from "../../../lib/blindBoxSound";
-import type { MediaItem } from "../../../types";
+import type { MediaItem, TmdbDiscoverItem } from "../../../types";
 import { BlindBoxStageEngine, type StageUiSnapshot } from "./BlindBoxStageEngine";
 import { PACK_COPY, PACK_THEMES, type PackTheme } from "./packThemes";
 
 export function BlindBoxPackModal({
   open,
   items,
+  trendingItems,
+  libLoading,
   watchedOverrides,
   initialTheme,
   onClose,
   onOpenLib,
+  onOpenDetail,
   onThemeChange,
 }: {
   open: boolean;
   items: MediaItem[];
+  trendingItems: BlindBoxTrendingCandidate[];
+  libLoading: boolean;
   watchedOverrides: Set<string>;
   initialTheme: PackTheme;
   onClose: () => void;
   onOpenLib: (item: MediaItem) => void;
+  onOpenDetail: (item: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
   onThemeChange?: (theme: PackTheme) => void;
 }) {
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -53,9 +61,18 @@ export function BlindBoxPackModal({
 
   const engineRef = useRef<BlindBoxStageEngine | null>(null);
   const soundRef = useRef<BlindBoxSoundController | null>(null);
-  const recentGuidsRef = useRef<Set<string>>(new Set());
+  const recentKeysRef = useRef<Set<string>>(new Set());
 
-  const [mode, setMode] = useState<BlindBoxFilterMode>("unwatched");
+  // 兜底实时补拉的片库列表（解决登录态就绪晚于 useLibIndex 首次拉取导致的空库误报）
+  const [fallbackLib, setFallbackLib] = useState<MediaItem[]>([]);
+  const [fetchingFallback, setFetchingFallback] = useState(false);
+
+  const effectiveLib = useMemo(() => {
+    if (items.length > 0) return items;
+    return fallbackLib;
+  }, [items, fallbackLib]);
+
+  const [mode, setMode] = useState<BlindBoxFilterMode>("mixed");
   const [muted, setMuted] = useState(false);
   const [ui, setUi] = useState<StageUiSnapshot>({
     phase: "enter",
@@ -67,32 +84,73 @@ export function BlindBoxPackModal({
     theme: initialTheme,
   });
 
-  const hasItems = items.length > 0;
+  // 打开弹窗时若片库为空，主动实时拉取前两页片库条目兜底
+  useEffect(() => {
+    if (!open || items.length > 0 || fallbackLib.length > 0) return;
+    let alive = true;
+    setFetchingFallback(true);
+    (async () => {
+      try {
+        const collected: MediaItem[] = [];
+        for (const page of [1, 2]) {
+          const res = await invoke<{ list?: MediaItem[]; data?: { list?: MediaItem[] } }>(
+            "get_items_global",
+            { typeFilter: ["Movie", "TV"], page },
+          );
+          const list = Array.isArray(res?.list)
+            ? res.list
+            : Array.isArray(res?.data?.list)
+              ? res.data!.list!
+              : [];
+          collected.push(...list);
+          if (list.length < 60) break;
+        }
+        if (alive && collected.length > 0) {
+          setFallbackLib(collected);
+        }
+      } catch {
+        /* 游客态或未登录时忽略，自动使用热门榜单 */
+      } finally {
+        if (alive) setFetchingFallback(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [open, items.length, fallbackLib.length]);
+
+  const hasAnyPool = effectiveLib.length > 0 || trendingItems.length > 0;
+  const isWaitingInit = !hasAnyPool && (libLoading || fetchingFallback);
 
   const dealNextPack = useCallback(
-    (targetMode: BlindBoxFilterMode, forcedTheme?: PackTheme) => {
+    (
+      targetMode: BlindBoxFilterMode,
+      forcedTheme?: PackTheme,
+      libOverride?: MediaItem[],
+    ) => {
       const eng = engineRef.current;
-      if (!eng || items.length === 0) return;
+      const useLib = libOverride ?? effectiveLib;
+      if (!eng || (useLib.length === 0 && trendingItems.length === 0)) return;
 
-      // 当最近抽过的数量超过池子 70% 时清空防重集合，开启新一轮
-      if (recentGuidsRef.current.size >= Math.max(5, Math.floor(items.length * 0.7))) {
-        recentGuidsRef.current.clear();
+      const totalCap = Math.max(useLib.length + trendingItems.length, 1);
+      if (recentKeysRef.current.size >= Math.max(5, Math.floor(totalCap * 0.7))) {
+        recentKeysRef.current.clear();
       }
-      const roll = drawBlindBoxPack(items, watchedOverrides, {
+      const roll = drawBlindBoxPack(useLib, trendingItems, watchedOverrides, {
         mode: targetMode,
-        recentGuids: recentGuidsRef.current,
+        recentKeys: recentKeysRef.current,
         packSize: 5,
       });
       for (const e of roll.entries) {
-        recentGuidsRef.current.add(e.item.guid);
+        recentKeysRef.current.add(e.key);
       }
       eng.startFreshPack(roll, forcedTheme);
     },
-    [items, watchedOverrides],
+    [effectiveLib, trendingItems, watchedOverrides],
   );
 
   useEffect(() => {
-    if (!open || !hasItems) return;
+    if (!open || !hasAnyPool) return;
 
     const sound = createBlindBoxSound();
     soundRef.current = sound;
@@ -122,7 +180,11 @@ export function BlindBoxPackModal({
     );
     engineRef.current = eng;
 
-    dealNextPack(mode, initialTheme);
+    // 默认优先抽片库未看（若片库为空则自动抽不在库热门新剧）
+    const startMode: BlindBoxFilterMode =
+      effectiveLib.length > 0 ? mode : trendingItems.length > 0 ? "trending" : mode;
+    if (startMode !== mode) setMode(startMode);
+    dealNextPack(startMode, initialTheme);
 
     return () => {
       eng.destroy();
@@ -130,9 +192,9 @@ export function BlindBoxPackModal({
       sound.destroy();
       soundRef.current = null;
     };
-    // 仅在 open/hasItems 切换时重建舞台引擎
+    // 仅在 open / hasAnyPool 切换时初始化舞台引擎
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, hasItems]);
+  }, [open, hasAnyPool]);
 
   useEffect(() => {
     if (!open) return;
@@ -175,7 +237,11 @@ export function BlindBoxPackModal({
     if (!entry) return;
     soundRef.current?.call("click");
     onClose();
-    onOpenLib(entry.item);
+    if (entry.source === "library" && entry.libraryItem) {
+      onOpenLib(entry.libraryItem);
+    } else if (entry.discoverItem) {
+      onOpenDetail(entry.discoverItem, entry.mediaKind);
+    }
   };
 
   return createPortal(
@@ -192,15 +258,27 @@ export function BlindBoxPackModal({
             type="button"
             className={`bbox-top-btn${mode === "unwatched" ? " on" : ""}`}
             onClick={() => handleModeSwitch("unwatched")}
+            disabled={effectiveLib.length === 0}
+            title={effectiveLib.length === 0 ? "当前片库未加载或为空" : "优先抽取片库中未看过的电影与剧集"}
           >
-            优先未看
+            片库未看
           </button>
           <button
             type="button"
-            className={`bbox-top-btn${mode === "all" ? " on" : ""}`}
-            onClick={() => handleModeSwitch("all")}
+            className={`bbox-top-btn${mode === "mixed" ? " on" : ""}`}
+            onClick={() => handleModeSwitch("mixed")}
+            title="片库未看作品 + 不在库的热门榜单剧集混合抽取"
           >
-            全部片库
+            混合盲盒
+          </button>
+          <button
+            type="button"
+            className={`bbox-top-btn${mode === "trending" ? " on" : ""}`}
+            onClick={() => handleModeSwitch("trending")}
+            disabled={trendingItems.length === 0}
+            title="仅抽取当前媒体库里还没有的热门榜单剧集与电影"
+          >
+            热门新剧
           </button>
         </div>
 
@@ -226,11 +304,16 @@ export function BlindBoxPackModal({
         </div>
       </header>
 
-      {!hasItems ? (
+      {isWaitingInit ? (
         <div className="bbox-empty-box">
-          <h3 className="bbox-empty-title">片库暂无可抽取的影视</h3>
+          <h3 className="bbox-empty-title">正在准备盲盒卡包…</h3>
+          <p className="bbox-empty-sub">正在同步媒体库与热门榜单，请稍候。</p>
+        </div>
+      ) : !hasAnyPool ? (
+        <div className="bbox-empty-box">
+          <h3 className="bbox-empty-title">暂无可抽取的影视内容</h3>
           <p className="bbox-empty-sub">
-            登录后同步飞牛媒体库中的电影与剧集，即可拆开盲盒随机发掘未看作品。
+            未检测到片库条目且发现页榜单尚未加载完成，请稍后刷新重试。
           </p>
           <button type="button" className="bbox-dock-btn primary" onClick={onClose}>
             知道了
@@ -308,9 +391,9 @@ export function BlindBoxPackModal({
                   <div className="bbox-back-print-box">
                     <b className="bbox-brand-mark">{PACK_COPY.logo}</b>
                     <p className="bbox-back-blurb">
-                      随机抽取片库电影与剧集
+                      随机抽取片库未看与热门新剧
                       <br />
-                      发掘尘封未看的宝藏作品
+                      发掘下一部想看的好作品
                     </p>
                     <span className="bbox-back-spec">{PACK_COPY.backSpec}</span>
                   </div>
@@ -323,7 +406,7 @@ export function BlindBoxPackModal({
                   className="bbox-grab-zone"
                   ref={grabZoneRef}
                   type="button"
-                  aria-label="片库盲盒补充包。按住顶部封口横向拖动撕开，或直接点击拆包。"
+                  aria-label="盲盒补充包。按住顶部封口横向拖动撕开，或直接点击拆包。"
                 />
               </div>
             </div>
@@ -334,7 +417,7 @@ export function BlindBoxPackModal({
           <div className="bbox-bottom-chrome">
             <p className="bbox-hint">
               {ui.zoomedEntry
-                ? `${ui.zoomedEntry.item.title} · ${ui.zoomedEntry.metaLine}`
+                ? `${ui.zoomedEntry.title} · ${ui.zoomedEntry.metaLine}`
                 : ui.hint}
             </p>
 

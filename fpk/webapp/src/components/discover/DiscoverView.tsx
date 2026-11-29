@@ -99,7 +99,7 @@ export function DiscoverView({
               type="button"
               className={`dhub-mode-btn${mode === "classic" ? " on" : ""}`}
               onClick={() => switchMode("classic")}
-              title="高级检索、IPTV 与短剧源"
+              title="高级检索与 IPTV 源"
             >
               <IcoClassic size={13} />
               检索与源

@@ -102,8 +102,11 @@ func handleSecurityInit(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 		writeInitErr(w, http.StatusInternalServerError, "保存失败: "+err.Error())
 		return
 	}
-	// 表单提交 → 设置成功页（引导回首页）；fetch → JSON
-	if r.Header.Get("X-Requested-With") == "fetch" || r.Header.Get("Accept") == "application/json" {
+	// 响应形态与请求解析一致：JSON 提交 → JSON 响应（前端 fetch 判 ok）；
+	// form 原生提交（no-JS 兜底）→ HTML 成功页。
+	// [lc-2519b] 旧判断用 Accept/X-Requested-With 头——前端 JSON fetch 没设这两个头，
+	// 成功时误回 HTML 成功页 → 前端解析不出 ok → 显示「设置失败」（密码实际已写盘）。
+	if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 		return
@@ -127,5 +130,5 @@ input{width:100%;box-sizing:border-box;margin-bottom:10px;padding:10px 14px;bord
 button{width:100%;padding:10px 0;border:none;border-radius:999px;background:#4c7dff;color:#fff;font-size:13.5px;font-weight:600;cursor:pointer}
 .err{color:#ff7a7a;font-size:12.5px;min-height:18px;margin:0 0 8px}
 </style></head><body><div class="card"><h2>设置访问密码</h2><p>局域网直连入口需要访问密码（安全要求，所有设备共用）。设置后所有入口密码相同；不使用直连入口可忽略本页，通过飞牛桌面图标（统一网关）访问无需密码。</p><div class="err" id="e"></div><form action="/app/fntvplus/api/security/init" method="post" onsubmit="return doInit(event)"><input id="p1" name="password" type="password" placeholder="设置密码（至少 4 位，建议 6 位以上）"><input id="p2" name="password2" type="password" placeholder="确认密码"><button type="submit">保存并进入</button></form></div><script>
-async function doInit(ev){ev.preventDefault();var p1=document.getElementById('p1').value,p2=document.getElementById('p2').value;if(!p1||p1.length<4){document.getElementById('e').textContent='密码至少 4 位（当前 '+p1.length+' 位）';return false}if(p2&&p1!==p2){document.getElementById('e').textContent='两次输入不一致';return false}var r=await fetch('/app/fntvplus/api/security/init',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:p1,password2:p2})});var j=await r.json().catch(function(){return{}});if(j.ok){location.href='/';return false}document.getElementById('e').textContent=(j.error||'设置失败');return false}
+async function doInit(ev){ev.preventDefault();var p1=document.getElementById('p1').value,p2=document.getElementById('p2').value;if(!p1||p1.length<4){document.getElementById('e').textContent='密码至少 4 位（当前 '+p1.length+' 位）';return false}if(p2&&p1!==p2){document.getElementById('e').textContent='两次输入不一致';return false}var r=await fetch('/app/fntvplus/api/security/init',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({password:p1,password2:p2})});var j=await r.json().catch(function(){return{}});if(j.ok){location.href='/';return false}document.getElementById('e').textContent=(j.error||'设置失败');return false}
 </script></body></html>`

@@ -121,7 +121,10 @@ func main() {
 	//   ② TCP 端口（全部网卡）：浏览器/电视/平板直接访问 http://<NAS地址>:<端口>/v/。
 	if *sock != "" {
 		sockPath := filepath.Join(*destDir, *sock)
-		if err := serveSocket(sockPath, srv); err != nil {
+		// [lc-2534] 统一网关入口注入可信标记（飞牛官方协议：网关校验 NAS 登录态后转发，
+		// 并带 X-Trim-Username 等可信用户 Header——gateway-registration 文档）。
+		// SPA 的 probe/鉴权据此走「网关模式」：零二次登录。
+		if err := serveSocket(sockPath, gatewayEntry(srv)); err != nil {
 			log.Printf("[fntvplus] WARN: gateway socket %s 不可用: %v（TCP 端口入口不受影响）", sockPath, err)
 		} else {
 			log.Printf("[fntvplus] gateway socket ready: %s", sockPath)
@@ -137,7 +140,9 @@ func main() {
 	// 鉴权机制，不可免鉴权访问」）：未设访问密码时首访看到设置密码引导页；
 	// 已设密码走 srv 内部 security.Gate（密码页/30 天免输）。
 	// 网关 socket 入口不包这层——fnOS 网关已校验 NAS 登录态，微应用零二次登录。
-	if err := http.ListenAndServe(addr, tcpAuthGate(srv, cfg)); err != nil {
+	// [lc-2534] TCP 入口：剥 X-Anibox-Entry/X-Trim-* 标记（客户端不可伪造网关身份）
+	// + 强制鉴权闸（合规：自有鉴权机制）
+	if err := http.ListenAndServe(addr, tcpAuthGate(stripGatewayMark(srv), cfg)); err != nil {
 		log.Fatalf("listen %s: %v", addr, err)
 	}
 }

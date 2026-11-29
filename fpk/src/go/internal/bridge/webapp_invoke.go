@@ -326,6 +326,14 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 
 	/* ── 会话探针（lib.rs probe_session：play/list 或 user/info 轻探）── */
 	case "probe_session":
+		// [lc-2534] 统一网关模式（socket 入口，fnOS 已校验 NAS 登录态）：fnOS 转发的
+		// X-Trim-Username 即可信身份（gateway-registration 官方协议）——直接视为已登录，
+		// fnapi 走浏览器 fnOS 会话 Cookie（影视认）→ 网关模式零二次登录。
+		if gwUser := strings.TrimSpace(r.Header.Get("X-Trim-Username")); gwUser != "" &&
+			r.Header.Get("X-Anibox-Entry") == "gateway" {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 0, "data": map[string]any{"username": gwUser}})
+			return
+		}
 		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/user/info") })
 	case "get_media_sum": // GET /v/api/v1/mediadb/sum（lib.rs:1262，侧栏分类计数）
 		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/mediadb/sum") })

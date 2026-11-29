@@ -447,6 +447,9 @@ fn friendly_login_error(raw: &str) -> String {
     if has("code=5000") {
         return "请求签名失效，请重试。".to_string();
     }
+    if has("HTTP 502") || has("HTTP 503") || has("HTTP 504") || has("网关/代理不可达") {
+        return "无法连接到飞牛影视服务（HTTP 502/503/504 网关错误），请检查 NAS 是否在线、端口是否正确，以及 Tailscale/局域网连通状态。".to_string();
+    }
     // 访问码门禁：接口被网关拦成门户 HTML（不是 JSON）。
     if has("返回了网页") || has("返回非 JSON") {
         return "登录被访问码门禁拦截（服务器返回网页）。请在登录页填写「访问码」后重试。".to_string();
@@ -483,7 +486,7 @@ async fn request_login_token(
         )
         .await;
     if let Err(ref e) = res {
-        crate::libmpv::trace(&format!("[login] v1 明文登录失败: {e}"));
+        crate::libmpv::trace(&format!("[login] v1 明文登录失败 (server={server}): {e}"));
     }
     res
 }

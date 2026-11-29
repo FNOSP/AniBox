@@ -61,6 +61,7 @@ pub async fn establish(base_url: &str, access_code: &str) -> Result<String, Acce
         .map_err(|_| network("访问码验证地址无效"))?;
 
     let client = reqwest::Client::builder()
+        .no_proxy()
         .danger_accept_invalid_certs(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_millis(VERIFY_TIMEOUT_MS))

@@ -200,7 +200,7 @@ export function TgChannelPost({
                       <IcoStar
                         key={i}
                         size={11}
-                        className={i <= post.score! ? "filled" : "empty"}
+                        className={i <= post.score! ? "is-filled" : "is-empty"}
                       />
                     ))}
                   </span>

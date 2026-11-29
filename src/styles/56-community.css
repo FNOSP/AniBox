@@ -1198,11 +1198,11 @@
   gap: 1px;
 }
 
-.cv2-score-stars svg.filled {
+.cv2-score-stars svg.is-filled {
   fill: currentColor;
 }
 
-.cv2-score-stars svg.empty {
+.cv2-score-stars svg.is-empty {
   fill: none;
   opacity: 0.45;
 }

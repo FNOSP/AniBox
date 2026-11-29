@@ -210,7 +210,7 @@ export function PostCard({
                   <IcoStar
                     key={i}
                     size={12}
-                    className={i <= post.score! ? "filled" : "empty"}
+                    className={i <= post.score! ? "is-filled" : "is-empty"}
                   />
                 ))}
               </span>

@@ -12,8 +12,10 @@
 //
 //	fntvplus --port $TRIM_SERVICE_PORT --etc $TRIM_PKGETC --var $TRIM_PKGVAR --dest $TRIM_APPDEST
 //
-// 上游地址优先级：--upstream > 环境变量 FNTV_UPSTREAM > 环境变量 TRIM_SYS_WEB_PORT
-// （拼成 http://127.0.0.1:<port>）> 默认 http://127.0.0.1:5666。
+// 上游地址优先级：--upstream > 环境变量 FNTV_UPSTREAM > TRIM_SYS_WEB_PORT（fnOS 注入的
+// 系统 Web 端口，新版影视=系统 Web 的 /v/ 路径，lc-2517）> 127.0.0.1:17777 > 5666 兜底。
+// 多候选间做 TCP 活性探测，第一个可连的胜出；全死时按优先级取第一个可解析的
+// （影视服务可能晚于本应用启动，不能因上游暂不可达而拒绝启动）。
 package main
 
 import (
@@ -28,6 +30,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"fntvplus/internal/config"
 	"fntvplus/internal/inject"
@@ -208,27 +211,53 @@ func serveSocket(sockPath string, h http.Handler) error {
 	return nil
 }
 
-// resolveUpstream 按优先级推导回环上游地址。
+// resolveUpstream 推导回环上游地址：候选按优先级排列，做 TCP 活性探测择优。
+//
+// [lc-2517] 向导已删除「影视端口」字段（用户实测填错值也不影响——存量配置的 upstream
+// 覆盖了它；但全新安装会把错误的 5666 写进 config，是隐藏地雷）。现在上游完全自动推导：
+// fnOS 注入的 TRIM_SYS_WEB_PORT 就是真实系统 Web 端口（影视挂其 /v/ 下），17777/5666
+// 作为兜底候选；多候选间用 TCP dial 择活（500ms 超时），全死时回退第一个可解析的
+// （不因影视服务未起而拒绝启动，启动后管理页可热改）。
 func resolveUpstream(flagVal string) (*url.URL, error) {
 	candidates := []string{
 		flagVal,
 		os.Getenv("FNTV_UPSTREAM"),
 	}
-	if p := os.Getenv("TRIM_SYS_WEB_PORT"); p != "" {
+	if p := strings.TrimSpace(os.Getenv("TRIM_SYS_WEB_PORT")); p != "" {
 		candidates = append(candidates, "http://127.0.0.1:"+p)
 	}
-	candidates = append(candidates, "http://127.0.0.1:5666") // 本地兜底
+	candidates = append(candidates,
+		"http://127.0.0.1:17777", // fnOS 8.x 系统 Web 实测端口
+		"http://127.0.0.1:5666",  // 老 fnOS 影视独立端口兜底
+	)
 
+	parsed := make([]*url.URL, 0, len(candidates))
 	for _, c := range candidates {
-		if c == "" {
+		if strings.TrimSpace(c) == "" {
 			continue
 		}
 		u, err := url.Parse(c)
-		if err == nil && u.Scheme != "" && u.Host != "" {
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			continue
+		}
+		parsed = append(parsed, u)
+	}
+	if len(parsed) == 0 {
+		return nil, fmt.Errorf("no valid upstream address")
+	}
+	// 活性探测：dial 500ms，第一个可连的胜出
+	for _, u := range parsed {
+		conn, err := net.DialTimeout("tcp", u.Host, 500*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			if u.String() != parsed[0].String() {
+				log.Printf("[fntvplus] upstream probe: %s 活性命中（首选 %s 不可达）", u.Host, parsed[0].Host)
+			}
 			return u, nil
 		}
 	}
-	return nil, fmt.Errorf("no valid upstream address")
+	log.Printf("[fntvplus] upstream probe: 全部候选不可达，按优先级取 %s（影视服务可能未启动）", parsed[0].Host)
+	return parsed[0], nil
 }
 
 // buildVersion 由打包器编译时注入（-ldflags "-X main.buildVersion=<manifest version>"），

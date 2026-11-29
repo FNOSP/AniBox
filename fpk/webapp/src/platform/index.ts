@@ -83,6 +83,9 @@ const WEBAPP_CMDS: Record<string, (args: any) => any> = {
   // tmdb_search 传 { arg: {...} } 照桌面 Tauri 形状原样转发；tmdb_mini_batch 传 { items }。
   tmdb_search: (a) => a,
   tmdb_mini_batch: (a) => a,
+  // [lc-2542] 桌面 TMDB 命令族（Polaris 书架 / 五模式发现流）：Go webappInvoke 有同名 case。
+  tmdb_polaris_shelf: (a) => a,
+  tmdb_discover: (a) => a,
 };
 
 // item/list 请求体构造（照 Rust get_items lib.rs:736 / get_items_global :1513 /

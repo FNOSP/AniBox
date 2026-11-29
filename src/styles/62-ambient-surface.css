@@ -11,6 +11,13 @@
 
 :root,
 [data-theme="light"] {
+  /* ── 苹果风同心圆角阶梯（macOS Sequoia / Apple TV+ 比例，满足 内圆角 = 外圆角 - 内边距）── */
+  --r-xs: 6px;    /* 徽标、小角标、小标签（原 4px） */
+  --r-sm: 8px;    /* 按钮、输入框、小控件（原 6px，Apple 8px 标准） */
+  --r-md: 12px;   /* 海报卡、常规卡片、侧栏菜单项（原 10px） */
+  --r-lg: 18px;   /* 弹窗、设置面板、大浮层（原 14px，与内层 8/12px 形成同心圆） */
+  --radius: 12px; /* 兼容旧变量引用，与 --r-md 同步 */
+
   /* ── 浅色：苹果云雾冷灰画布 + 柔白抬升卡片（拉开画布 / 卡片 / 浮层三层明度）── */
   --bg-0: rgba(235, 238, 244, 0.58);
   --bg-1: rgba(255, 255, 255, 0.72);
@@ -56,8 +63,15 @@
   --ambient-rgb: 120 156 212;
 }
 
-/* ── 外壳背景：苹果风多层柔和天光（替换纯平单色底） ── */
+/* ── 外壳背景：苹果风多层柔和天光（替换纯平单色底）
+   ⚠ 四角漏白根治：Win11 已在 Rust 侧启用 DWM 原生硬件圆角（DWMWCP_ROUND，约 8px，
+   最大化时系统自动变直角）。原 01-tokens.css 里 `.app-shell { border-radius: 10px }`
+   比系统圆角多裁 2px，会在 8px~10px 之间夹出月牙透明缝、最大化时露出 10px 直角白角。
+   这里归零 border-radius 并铺满 100%，外轮廓完全交由 DWM 硬件抗锯齿裁切，彻底消除四角漏白。 ── */
 .app-shell {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
   isolation: isolate;
   background:
     radial-gradient(1080px 580px at 14% -12%, rgba(255, 255, 255, 0.82), transparent 66%),

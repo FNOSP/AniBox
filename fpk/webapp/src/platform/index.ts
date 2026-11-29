@@ -567,6 +567,30 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     if (j && j.ok === false && j.error) throw new Error(String(j.error));
     return j as T;
   }
+
+  /* 5.62) [lc-2540] 桌面命令族（trakt_/bgm_/iptv_ 等 Rust 下划线命名）：
+     拷自桌面的组件调用点零改动，统一转发 Go bridge/webapp/desktop/invoke。
+     iptv_play 例外：Go 探速择优后改派本地事件（网页播放器 startLive 直播 HLS）。 */
+  if (
+    typeof cmd === "string" &&
+    (cmd.startsWith("trakt_") || cmd.startsWith("bgm_") || cmd === "iptv_channels_get")
+  ) {
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", { cmd, args: args ?? {} });
+    if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    return r as T;
+  }
+  if (cmd === "iptv_play") {
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", {
+      cmd: "iptv_play_probe",
+      args: args ?? {},
+    });
+    if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    const picked = String((r as any)?.picked ?? args?.url ?? "");
+    if (!picked) throw new Error("频道地址为空");
+    // 桌面版此处拉起 mpv；网页端改派本地事件（PlaybackManager.startLive 直播 HLS）
+    emitLocal("webapp-play-live", { title: String(args?.title ?? "直播"), url: picked });
+    return undefined as T;
+  }
   if (
     typeof cmd === "string" &&
     (cmd.startsWith("community_v2_") || cmd.startsWith("community_admin_"))
@@ -586,6 +610,32 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   if (cmd === "get_watch_report") {
     const { localWatchReport } = await import("./watchHistory");
     return (await localWatchReport()) as T;
+  }
+
+  /* 5.68) [lc-2540] 播放进度本地台账 + 已看标记 + tmdb_show_details 网页版映射 */
+  if (cmd === "record_watch_session") {
+    const { updateLocalProgress } = await import("../lib/watchHistoryLocal");
+    updateLocalProgress(String(args?.guid ?? ""), {
+      positionMs: Number(args?.watchedMs ?? 0),
+      durationMs: 0,
+      finished: !!args?.finished,
+    });
+    return undefined as T;
+  }
+  if (cmd === "watched_get_all") {
+    // 飞牛可用的卡片走 set_item_watched 回读；本地标记第一版空集（不会误标）
+    return { items: [] as string[] } as T;
+  }
+  if (cmd === "tmdb_show_details") {
+    const arg = args?.arg && typeof args.arg === "object" ? args.arg : (args ?? {});
+    return (await apiPost("/app/fntvplus/api/bridge/tmdb/show", {
+      tmdbId: arg.tmdbId,
+      title: arg.title,
+      year: arg.year,
+      mediaType: arg.mediaType,
+      seasonNumber: arg.seasonNumber,
+      force: !!arg.force,
+    })) as T;
   }
 
   /* 5.5) 播放命令：桌面 play_item = 解析 guid → 起 mpv 窗口（Rust 链）；

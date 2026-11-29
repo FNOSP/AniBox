@@ -50,6 +50,7 @@ export function WebApp() {
   const [detailFrom, setDetailFrom] = useState<DetailFrom>("home");
   const [personTarget, setPersonTarget] = useState<PersonTarget | null>(null);
   const [playTarget, setPlayTarget] = useState<PlayTarget | null>(null);
+  const [livePlay, setLivePlay] = useState<{ title: string; url: string } | null>(null); // [lc-2540] IPTV 直播（platform iptv_play 改派）
   const [err, setErr] = useState("");
   const [booting, setBooting] = useState(true);
   const cUnread = useCommunityUnread(); // [lc-2535] 社区通知未读角标（未登录社区时 hook 内部自会回落 0）
@@ -311,8 +312,14 @@ export function WebApp() {
       } as PlayTarget);
       setView("player");
     });
+    const un2 = listen<{ title: string; url: string }>("webapp-play-live", (e) => {
+      // [lc-2540] IPTV 直播：PlaybackManager.startLive 直播 HLS（不经飞牛会话）
+      setLivePlay({ title: String(e.payload?.title ?? "直播"), url: String(e.payload?.url ?? "") });
+      setView("player");
+    });
     return () => {
       un.then((f) => f()).catch(() => {});
+      un2.then((f) => f()).catch(() => {});
     };
   }, []);
 
@@ -529,9 +536,10 @@ export function WebApp() {
             onOpenWork={(work: any) => openItem(work, "person")}
           />
         )}
-        {view === "player" && playTarget && (
+        {view === "player" && (playTarget || livePlay) && (
           <PlayerPage
-            target={playTarget}
+            target={playTarget ?? ({ guid: "__iptv__", title: livePlay?.title ?? "直播" } as PlayTarget)}
+            liveUrl={livePlay?.url}
             onBack={closePlayer}
             reportErr={reportErr}
             onOpenItem={(it) => openItem(it, detailFrom)}

@@ -17,11 +17,14 @@ import type { PlayTarget } from "../types";
 
 export function PlayerPage({
   target,
+  liveUrl,
   onBack,
   reportErr,
   onOpenItem,
 }: {
   target: PlayTarget;
+  /** [lc-2540] IPTV 直播直链（platform iptv_play 改派）：非空时走 startLive 不走飞牛会话 */
+  liveUrl?: string;
   onBack: () => void;
   reportErr: (e: unknown, ctx?: string) => void;
   onOpenItem?: (it: any) => void;
@@ -71,6 +74,31 @@ export function PlayerPage({
       },
     });
     mgrRef.current = mgr;
+    if (liveUrl) {
+      // [lc-2540] IPTV 直播（hls.js；不经飞牛会话、不记进度）
+      void mgr
+        .startLive(liveUrl, stage, {
+          onTimeUpdate: (p, d) => {
+            if (dead) return;
+            setPos(p);
+            setDuration(d);
+            mgr.setCurrent(p, d);
+          },
+          onPlaying: () => !dead && setPlaying(true),
+          onPause: () => !dead && setPlaying(false),
+          onEnded: () => {
+            if (dead) return;
+            setPlaying(false);
+          },
+          onError: (e) => {
+            if (dead) return;
+            setError(String(e.message ?? e));
+          },
+        }, `iptv:${liveUrl}`)
+        .catch((e) => {
+          if (!dead) reportErr(e, "直播起播失败");
+        });
+    } else {
     void mgr
       .start(target, stage, {
         onTimeUpdate: (p, d) => {
@@ -97,6 +125,7 @@ export function PlayerPage({
       .catch((e) => {
         if (!dead) reportErr(e, "起播失败");
       });
+    }
 
     return () => {
       dead = true;

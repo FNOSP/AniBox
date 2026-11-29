@@ -178,9 +178,16 @@ export function PlatformSyncPanel({
 
         {bgmAcct.bound && (
           <div className="tcal-plat-stat">
-            {bgmVerifyFailed
-              ? "账号校验异常，请在设置中重试或更换令牌"
-              : `在看 ${counts(3)} / 想看 ${counts(1)} / 看过 ${counts(2)}（共 ${bgmStats.total ?? 0} 部）`}
+            {bgmVerifyFailed ? (
+              "账号校验异常，请在设置中重试或更换令牌"
+            ) : (
+              <>
+                <div>
+                  在看 {counts(3)} / 想看 {counts(1)} / 看过 {counts(2)}
+                </div>
+                <div className="tcal-plat-stat-sub">（共 {bgmStats.total ?? 0} 部）</div>
+              </>
+            )}
           </div>
         )}
 

@@ -4,10 +4,12 @@
  * 前端拿到的是**脱敏后的会话**（accountId / 打码邮箱 / 昵称 / 角色），绝无 token。
  * 所有网络调用都走 Rust 命令 —— 本文件里没有任何 fetch。 */
 
-import { invoke } from "@/platform";
+import { invoke } from "@tauri-apps/api/core";
 import { imgUrl } from "./images";
 
 export type CommunityRole = "user" | "admin";
+
+export const COMMUNITY_NICK_MAX = 7;
 
 /** community_v2_session 返回的脱敏会话（token 不在其中） */
 export type CommunitySession = {
@@ -19,6 +21,8 @@ export type CommunitySession = {
   role: CommunityRole;
   /** 认证徽章：admin = 页头显示认证标 */
   badge?: CommunityRole;
+  /** 仅管理员可用：自定义头像 R2 key */
+  avatarKey?: string;
   deviceId: string;
 };
 
@@ -28,10 +32,27 @@ export type CommunityMe = {
   email: string;
   nick: string;
   nickSuffix: string;
+  nickUpdatedAt?: number;
+  nickCooldownUntil?: number;
+  avatarKey?: string;
   badge?: CommunityRole;
   role: CommunityRole;
   status: string;
+  muteUntil?: number;
   banned?: boolean;
+  createdAt: number;
+  lastLoginAt?: number;
+  stats: { posts: number; comments: number };
+};
+
+/** 讨论区点击头像快捷查看的用户公开资料（不含隐私字段） */
+export type CommunityUserProfile = {
+  id: string;
+  nick: string;
+  nickSuffix: string;
+  badge?: CommunityRole;
+  avatarKey?: string;
+  status: string;
   createdAt: number;
   stats: { posts: number; comments: number };
 };
@@ -94,11 +115,38 @@ export const logoutAccount = () => invoke<{ ok: boolean; remoteRevoked: boolean 
 
 export const changeNick = (nick: string) => invoke<CommunitySession>("community_v2_set_nick", { nick });
 
+export const setPresetAvatar = (preset: string) =>
+  invoke<CommunitySession>("community_v2_set_preset_avatar", { preset });
+
+export const setAdminAvatar = (preparedId: string) =>
+  invoke<CommunitySession>("community_v2_set_avatar", { preparedId });
+
+export const clearAdminAvatar = () => invoke<CommunitySession>("community_v2_clear_avatar");
+
 export const fetchDevices = () => invoke<CommunityDevice[]>("community_v2_devices");
 
 export const revokeDevice = (id: string) => invoke("community_v2_revoke_device", { id });
 
 export const revokeOtherDevices = () => invoke("community_v2_revoke_others");
+
+export const changePassword = (currentPassword: string, newPassword: string, revokeOthers = true) =>
+  invoke<{ ok: boolean }>("community_v2_change_password", {
+    currentPassword,
+    newPassword,
+    revokeOthers,
+  });
+
+export const deleteAccount = (password: string) =>
+  invoke<{ ok: boolean }>("community_v2_delete_account", { password });
+
+export const requestPasswordReset = (email: string) =>
+  invoke<{ cooldownSec: number; maskedEmail: string }>("community_v2_reset_request", { email });
+
+export const confirmPasswordReset = (email: string, code: string, newPassword: string) =>
+  invoke<{ ok: boolean }>("community_v2_reset_confirm", { email, code, newPassword });
+
+export const fetchUserProfile = (accountId: string) =>
+  invoke<CommunityUserProfile>("community_v2_user_profile", { accountId });
 
 /* ── 图片（P2，lc-2442）────────────────────────────── */
 
@@ -115,7 +163,8 @@ export type PreparedImage = {
   preview: string;
 };
 
-export const prepareImage = (path: string) => invoke<PreparedImage>("community_prepare_image", { path });
+// 网页端无文件系统：传 File 对象（platform 里 canvas 压缩 + 内存暂存，桌面版传路径字符串）
+export const prepareImage = (file: File) => invoke<PreparedImage>("community_prepare_image", { file });
 
 export type UploadedImage = {
   id: string;
@@ -163,14 +212,18 @@ export type CommunityPostImage = {
 
 export type CommunityPost = {
   id: string;
+  /** 作者云 ID（用于点击头像查看公开资料） */
+  accountId?: string;
   nick: string;
   /** 作者昵称后缀快照（admin 账号为空串 = 免 @） */
   nickSuffix?: string;
   /** 作者徽章：admin = 认证 */
   badge?: CommunityRole;
-  /** 板块：talk=交流讨论（绑作品）| feedback=反馈建议（软件建议公开帖） */
+  /** 仅管理员可用：自定义头像 R2 key */
+  avatarKey?: string;
+  /** 板块：talk=交流讨论（可选绑作品；不绑作品时 mediaType="chat" 为自由讨论消息）| feedback=反馈建议 */
   board: "talk" | "feedback";
-  mediaType: "movie" | "tv";
+  mediaType: "movie" | "tv" | "chat";
   tmdbId: number;
   workTitle: string;
   score: number | null;
@@ -193,6 +246,7 @@ export type CommunityComment2 = {
   nick: string;
   nickSuffix?: string;
   badge?: CommunityRole;
+  avatarKey?: string;
   body: string | null;
   deleted: boolean;
   createdAt: number;
@@ -244,7 +298,7 @@ export function newRequestId(): string {
 export const createPost = (
   args: {
     board: "talk" | "feedback";
-    mediaType?: "movie" | "tv";
+    mediaType?: "movie" | "tv" | "chat";
     tmdbId?: number;
     workTitle?: string;
     score?: number | null;
@@ -265,8 +319,18 @@ export const createPost = (
     clientRequestId: newRequestId(),
   });
 
-export const fetchFeed = (sort: "new" | "hot", board: "talk" | "feedback" | null, cursor: number = 0) =>
-  invoke<{ items: CommunityPost[]; nextCursor: number | null }>("community_v2_feed", { sort, board, cursor });
+export const fetchFeed = (
+  sort: "new" | "hot",
+  board: "talk" | "feedback" | null,
+  cursor: number = 0,
+  after?: number,
+) =>
+  invoke<{ items: CommunityPost[]; nextCursor: number | null }>("community_v2_feed", {
+    sort,
+    board,
+    cursor,
+    after: after && after > 0 ? Math.floor(after) : undefined,
+  });
 
 export const fetchWorkAgg = (mediaType: string, tmdbId: number) =>
   invoke<CommunityWorkAgg>("community_v2_work", { mediaType, tmdbId });
@@ -434,9 +498,11 @@ export type PostReplyNode = {
   id: string;
   parentId: string | null;
   rootId: string | null;
+  accountId?: string | null;
   nick: string;
   nickSuffix?: string;
   badge?: CommunityRole;
+  avatarKey?: string;
   body: string | null;
   deleted: boolean;
   createdAt: number;
@@ -472,6 +538,30 @@ export const deletePostReply = (id: string) =>
 
 export const fetchPlanBatch = (postIds: string[], force = false) =>
   invoke<Record<string, PostPlanMeta>>("community_v2_plan_batch", { postIds, force });
+
+export type PostReactionItem = {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  myCommentId: string | null;
+};
+
+export const QUICK_REACTIONS = ["👍", "❤️", "🔥", "😂", "😮", "🎉", "👏", "😭"] as const;
+
+export const fetchReactionBatch = (postIds: string[], force = false) =>
+  invoke<Record<string, PostReactionItem[]>>("community_v2_react_batch", { postIds, force });
+
+export const togglePostReaction = (args: {
+  postId: string;
+  emoji: string;
+  removeCommentId?: string | null;
+}) =>
+  invoke<{ action: "added" | "removed"; commentId: string | null }>("community_v2_react_toggle", {
+    postId: args.postId,
+    emoji: args.emoji,
+    removeCommentId: args.removeCommentId ?? null,
+    clientRequestId: newRequestId(),
+  });
 
 export const adminSetPostPlan = (args: {
   postId: string;

@@ -88,6 +88,8 @@
 
 /* [discover-hub] 发现页重构：分页胶囊 + 追剧页签 + 社区强绑定个人数据面板 */
 @import "./57-discover-hub.css";
+@import "./61-tg-channel.css";
+
 /* [polaris-discover] Polaris 风格发现流 */
 @import "./58-polaris-discover.css";
 /* [polaris-tracking] Polaris 风格追剧页面 */

@@ -79,6 +79,10 @@ const WEBAPP_CMDS: Record<string, (args: any) => any> = {
   get_media_sum: () => undefined,
   get_favorites_list: (a) => ({ page: a?.page ?? 1 }),
   mdb_tags_get: () => undefined,
+  // [lc-2535] TMDB 检索（桌面 tmdb.rs::tmdb_search / tmdb_mini_batch 网页版走 Go 镜像取数）。
+  // tmdb_search 传 { arg: {...} } 照桌面 Tauri 形状原样转发；tmdb_mini_batch 传 { items }。
+  tmdb_search: (a) => a,
+  tmdb_mini_batch: (a) => a,
 };
 
 // item/list 请求体构造（照 Rust get_items lib.rs:736 / get_items_global :1513 /
@@ -515,6 +519,75 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     }
   }
 
+  /* 5.6) [lc-2535] 社区 v2 命令族：Go 服务端持 token 直连 inbox Worker
+     （桌面是 Rust 侧持 token；网页端由 fpk bridge/community_invoke.go 扮演同一角色）。
+     注意 community_prepare_image / community_upload_image / community_v2_set_avatar
+     在下方有浏览器端实现（压缩在 canvas，暂存在内存），不走 Go invoke 通道。 */
+  if (cmd === "community_prepare_image") {
+    const { communityPrepareUpload, communityStageUpload } = await import("./communityImage");
+    const file: File | undefined = args?.file ?? args?.path;
+    if (!(file instanceof File)) {
+      throw new Error("网页端请直接传 File 对象（localStorage 无文件系统路径）");
+    }
+    const p = await communityPrepareUpload(file);
+    const preparedId = communityStageUpload(p);
+    return {
+      preparedId,
+      originalBytes: file.size,
+      finalBytes: p.full.length,
+      w: p.w,
+      h: p.h,
+      fmt: p.fmt,
+      preview: p.preview,
+    } as T;
+  }
+  if (cmd === "community_upload_image") {
+    const { communityTakeUpload, communitySendUpload } = await import("./communityImage");
+    const p = communityTakeUpload(String(args?.preparedId ?? ""));
+    if (!p) throw new Error("暂存已失效，请重新选图");
+    return (await communitySendUpload(args?.scope === "feedback" ? "feedback" : "post", p)) as T;
+  }
+  if (cmd === "community_v2_set_avatar") {
+    const { communityTakeUpload, communitySendUpload } = await import("./communityImage");
+    const p = communityTakeUpload(String(args?.preparedId ?? ""));
+    if (!p) throw new Error("暂存已失效，请重新选图");
+    return (await communitySendUpload("avatar", p)) as T;
+  }
+  if (cmd === "community_discard_prepared") {
+    const { communityDiscardUpload } = await import("./communityImage");
+    communityDiscardUpload(String(args?.preparedId ?? ""));
+    return undefined as T;
+  }
+  if (cmd === "community_feedback_image_data") {
+    const r = await fetch(
+      "/app/fntvplus/api/bridge/webapp/community/image-data?id=" + encodeURIComponent(String(args?.id ?? args ?? "")),
+      { credentials: "include" },
+    );
+    const j = await r.json().catch(() => null);
+    if (j && j.ok === false && j.error) throw new Error(String(j.error));
+    return j as T;
+  }
+  if (
+    typeof cmd === "string" &&
+    (cmd.startsWith("community_v2_") || cmd.startsWith("community_admin_"))
+  ) {
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/community/invoke", { cmd, args: args ?? {} });
+    if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    return r as T;
+  }
+
+  /* 5.65) [lc-2535] 观影历史（网页端本地台账版；桌面 get_watch_history 形状）。
+     PersonalDashboard / WatchHistoryView 都调它 —— 网页端没有 Rust 台账，取 localStorage
+     本机记录 + 飞牛侧的合并交给页面（fnosOk=false 告知页面降级）。 */
+  if (cmd === "get_watch_history") {
+    const { localHistoryItems } = await import("./watchHistory");
+    return (await localHistoryItems()) as T;
+  }
+  if (cmd === "get_watch_report") {
+    const { localWatchReport } = await import("./watchHistory");
+    return (await localWatchReport()) as T;
+  }
+
   /* 5.5) 播放命令：桌面 play_item = 解析 guid → 起 mpv 窗口（Rust 链）；
      网页端改派本地事件，App 壳监听后导航到 PlayerPage（组件调用点零改动） */
   if (cmd === "play_item" || cmd === "external-play") {
@@ -656,3 +729,26 @@ function buildBridgePostBody(cmd: string, args: any): any {
 
 // 本地事件别名（组件里的 listen 从 events.ts 走）
 export { emitLocal, onLocal } from "./events";
+
+/* ───────────────────────── 网页端选图（桌面 plugin-dialog 的等价物） ───────────────────────── */
+
+/** [lc-2535] 弹 <input type=file> 选一张图（PersonalDashboard 头像上传用）。
+ *  桌面组件里 openDialog({...}) → file 路径字符串；网页端给 File 对象，prepareImage 消费。 */
+export function pickImageFile(): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/jpeg,image/png,image/gif,image/webp,image/bmp";
+    input.style.display = "none";
+    input.onchange = () => {
+      resolve(input.files && input.files.length > 0 ? input.files[0] : null);
+      input.remove();
+    };
+    input.oncancel = () => {
+      resolve(null);
+      input.remove();
+    };
+    document.body.appendChild(input);
+    input.click();
+  });
+}

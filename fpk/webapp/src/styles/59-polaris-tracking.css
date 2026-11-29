@@ -288,8 +288,8 @@
   font-weight: 600;
   line-height: 1.35;
   white-space: nowrap;
-  backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
 }
 
 .tcal-pill-dot {
@@ -355,8 +355,8 @@
   background: var(--bg-2);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-card);
-  backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   padding: var(--sp-3);
   display: flex;
   flex-direction: column;
@@ -468,8 +468,12 @@
   gap: 4px;
 }
 
-.tcal-fpill {
-  height: 26px;
+button.tcal-fpill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
   background: var(--bg-3);
@@ -477,15 +481,28 @@
   font: inherit;
   font-size: var(--fs-cap);
   font-weight: 600;
+  line-height: 1;
   cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
 }
 
-[data-theme="dark"] .tcal-fpill {
+button.tcal-fpill:hover {
+  border-color: var(--line-strong);
+  background: var(--bg-2);
+  color: var(--text-strong);
+  transform: none;
+}
+
+[data-theme="dark"] button.tcal-fpill {
   background: rgba(255, 255, 255, 0.05);
 }
 
-.tcal-fpill.on {
+[data-theme="dark"] button.tcal-fpill:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+button.tcal-fpill.on,
+button.tcal-fpill.on:hover {
   border-color: rgb(var(--accent-rgb) / 0.55);
   background: rgb(var(--accent-rgb) / 0.12);
   color: var(--accent);
@@ -544,8 +561,43 @@
 .tcal-plat-stat {
   font-size: var(--fs-cap);
   color: var(--muted);
-  line-height: 1.4;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
+}
+
+.tcal-plat-stat-sub {
+  margin-top: 2px;
+}
+
+.tcal-trakt-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tcal-trakt-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+
+.tcal-trakt-cell b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.tcal-trakt-cell span {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.2;
 }
 
 .tcal-plat-acts {

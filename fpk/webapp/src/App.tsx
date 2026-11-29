@@ -5,6 +5,7 @@
 //   · 页面数据下放到各页面容器（src/pages/*）；
 //   · 登录复用 fpk 代理现有机制（Cookie 落 IP + 访问密码门禁，§4.3）；
 //   · 桌面壳专属（窗口控制键/拖拽热区）经 platform/window shim 自动 no-op。
+import { useCommunityUnread } from "./hooks/useCommunityUnread";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "./platform";
 import { listen } from "./platform/events";
@@ -51,6 +52,7 @@ export function WebApp() {
   const [playTarget, setPlayTarget] = useState<PlayTarget | null>(null);
   const [err, setErr] = useState("");
   const [booting, setBooting] = useState(true);
+  const cUnread = useCommunityUnread(); // [lc-2535] 社区通知未读角标（未登录社区时 hook 内部自会回落 0）
   const [sessionOk, setSessionOk] = useState(false);
   // [lc-2507] 未登录引导屏（替代旧「自动跳旧页登录链」——那会被 Go 侧旧页 302 弹回形成刷新循环）
   const [needLogin, setNeedLogin] = useState(false);
@@ -500,7 +502,7 @@ export function WebApp() {
           <DiscoverView
             active
             guest={false}
-            communityUnread={0}
+            communityUnread={cUnread}
             onOpenDetail={(it: any) => openItem(it as any, "discover")}
             onOpenBgm={(it: any) => openItem(it as any, "discover")}
             onOpenLib={(it: any) => openItem(it as any, "discover")}

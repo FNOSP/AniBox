@@ -126,6 +126,9 @@ export type TraktUserStats = {
   totalPlays: number;
   ratingsCount: number;
   ratingDist: [number, number, number, number, number];
+  watchedEpisodes?: number;
+  totalMinutes?: number;
+  commentsCount?: number;
 };
 
 export type TraktSyncHistoryResult = {

@@ -68,12 +68,20 @@ pub(crate) fn gateway_cookies(url: &str) -> String {
  * 仅当用户裸填「私有地址且未带端口」时触发；命中返回端口，否则 None 回落手填。 */
 fn is_private_host(host: &str) -> bool {
     let h = host.trim().to_ascii_lowercase();
-    if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+    if h == "localhost"
+        || h == "127.0.0.1"
+        || h == "::1"
+        || h.ends_with(".local")
+        || h.ends_with(".lan")
+        || h.ends_with(".home")
+        || h.ends_with(".internal")
+    {
         return true;
     }
     let octets: Vec<u8> = h.split('.').filter_map(|p| p.parse::<u8>().ok()).collect();
     if octets.len() == 4 {
         return matches!(octets[0], 10 | 127)
+            || (octets[0] == 100 && (64..=127).contains(&octets[1])) // Tailscale / CGNAT 100.64.0.0/10
             || (octets[0] == 172 && (16..=31).contains(&octets[1]))
             || (octets[0] == 192 && octets[1] == 168);
     }
@@ -110,6 +118,7 @@ pub async fn detect_fn_os_port(raw: &str) -> Option<u16> {
     }
     let candidates = [5666u16, 8000, 5667, 8001, 80];
     let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
         .danger_accept_invalid_certs(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_millis(1500))
@@ -231,7 +240,9 @@ pub fn new_client() -> FnClient {
         "x-trim-client-version",
         reqwest::header::HeaderValue::from_static("616"),
     );
+    // 飞牛 NAS 请求始终直连，绕过系统代理：避免 Clash 等本地代理劫持 Tailscale(100.64.0.0/10)/内网 IP 返回 HTTP 502。
     let http = reqwest::Client::builder()
+        .no_proxy()
         .danger_accept_invalid_certs(true)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(8))
@@ -539,6 +550,9 @@ impl FnClient {
                 "[lc-1993] 会话失效 HTTP 401: {method} {path} body={text}"
             ));
             return Err(ERR_AUTH_EXPIRED.to_string());
+        }
+        if matches!(status, 502 | 503 | 504) {
+            return Err(format!("HTTP {status} 网关/代理不可达（请确认 NAS 在线且端口可达）"));
         }
         if ct.contains("text/html") {
             return Err(format!(

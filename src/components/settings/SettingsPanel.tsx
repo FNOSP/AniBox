@@ -3807,9 +3807,10 @@ export function SettingsPanel({
 /* ── [lc-1820] AI 增强（可选组件）：补帧与超分运行时 ──────────────────────
    运行时（Python+VapourSynth R79+ncnn RIFE v4.6+MVTools+AnimeJaNai 超分，约 46MB）
    不进安装包，软件内下载到 %APPDATA%/com.anibox.app/ai-enhance（卸载不残留安装目录）。
-   就绪后：插帧引擎 RIFE（仅 720P 及以下源实时）与 MVTools（全显卡）、AI 超分 DML/
-   TensorRT 档可用；倍速/HDR/超4K 片源自动让路（安全契约）。
-   [lc-2004] nvidia/rife_dml 引擎档与 quality_tier 运动平滑基线已删除。 */
+   就绪后：插帧引擎 RIFE（仅 720P 及以下源实时）与 MVTools（全显卡）、AI 超分 DML
+   档可用；倍速/HDR/超4K 片源自动让路（安全契约）。
+   [lc-2004] nvidia/rife_dml 引擎档与 quality_tier 运动平滑基线已删除。
+   [lc-2546] TensorRT 扩展大包（引擎档/下载/状态）已整体下线。 */
 function AiEnhanceRow() {
   const [status, setStatus] = useState<{
     installed: boolean;
@@ -3819,7 +3820,6 @@ function AiEnhanceRow() {
     engine: string;
     defaultOn: boolean;
     superresDmlReady: boolean;
-    tensorrtReady: boolean;
     mvtoolsReady: boolean;
     svpReady: boolean;
     superresEngine: string;
@@ -3852,7 +3852,6 @@ function AiEnhanceRow() {
       engine: string;
       defaultOn: boolean;
       superresDmlReady: boolean;
-      tensorrtReady: boolean;
       mvtoolsReady: boolean;
       svpReady: boolean;
       superresEngine: string;
@@ -3931,14 +3930,14 @@ function AiEnhanceRow() {
     };
   }, [refresh]);
 
-  const download = async (pack?: string) => {
+  const download = async () => {
     setErr("");
-    setBusy(pack ?? "base");
+    setBusy("base");
     setPct(0);
     setDlSpeed(-1);
     setDlRemain(-1);
     try {
-      await invoke("ai_enhance_download", { pack: pack ?? null });
+      await invoke("ai_enhance_download");
       refresh();
     } catch (e) {
       setErr(String(e));
@@ -3960,11 +3959,11 @@ function AiEnhanceRow() {
     }
   };
 
-  const remove = async (pack?: string) => {
+  const remove = async () => {
     setErr("");
-    setBusy(pack ?? "base");
+    setBusy("base");
     try {
-      await invoke("ai_enhance_delete", { pack: pack ?? null });
+      await invoke("ai_enhance_delete");
       refresh();
     } catch (e) {
       setErr(String(e));
@@ -4172,14 +4171,11 @@ function AiEnhanceRow() {
           [
             ["off", "关闭"],
             ["dml", "AnimeJaNai · DML"],
-            ["tensorrt", "AnimeJaNai · TensorRT"],
           ] as const
         ).map(([val, label]) => {
           const cur = status?.superresEngine ?? "off";
           const on = cur === val;
-          const locked =
-            (val === "dml" && !status?.superresDmlReady) ||
-            (val === "tensorrt" && !status?.tensorrtReady);
+          const locked = val === "dml" && !status?.superresDmlReady;
           return (
             <button
               key={val}
@@ -4189,13 +4185,11 @@ function AiEnhanceRow() {
               title={
                 val === "dml"
                   ? "AnimeJaNai V2 L1 x2 · DirectML · 全显卡（需基础组件）"
-                  : val === "tensorrt"
-                    ? "AnimeJaNai TensorRT FP16 · 仅 RTX 40/50 · 需下方大包"
-                    : "不挂 AI 超分（GLSL 着色器链不受影响）"
+                  : "不挂 AI 超分（GLSL 着色器链不受影响）"
               }
               onClick={() =>
                 locked
-                  ? setErr(val === "tensorrt" ? "需先下载 TensorRT 大包（约 1.1GB）" : "需先下载基础组件")
+                  ? setErr("需先下载基础组件")
                   : void pickSuperres(val)
               }
             >
@@ -4207,25 +4201,6 @@ function AiEnhanceRow() {
         <span className="set-desc">
           AI 超分限 SDR 且源 ≤1920x1200，超限自动跳过回退 GLSL 链。
         </span>
-      </div>
-
-      {/* TensorRT 扩展大包（RTX 40/50 限定） */}
-      <div className="set-row" style={{ gap: 10, paddingLeft: 4 }}>
-        <span className="set-k" style={{ flex: "none" }}>TensorRT 大包</span>
-        <span className="set-desc" style={{ flex: 1 }}>
-          {status?.tensorrtReady
-            ? "已安装（vstrt + CUDA/TensorRT 运行库）"
-            : "未安装 · 约 1.1GB，仅 RTX 40/50 系列；其他显卡无需下载"}
-        </span>
-        {status?.tensorrtReady ? (
-          <button type="button" className="sub-cred-btn" onClick={() => void remove("tensorrt")} disabled={!!busy}>
-            删除大包
-          </button>
-        ) : (
-          <button type="button" className="sub-cred-btn on" onClick={() => void download("tensorrt")} disabled={!!busy}>
-            {busy === "tensorrt" ? "下载中…" : "下载大包（1.1GB）"}
-          </button>
-        )}
       </div>
 
       <div className="set-desc">

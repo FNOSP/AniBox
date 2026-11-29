@@ -13,7 +13,6 @@ const REQUIRED = [
   "vs/rife.vpy",
   "vs/mvtools.vpy",
   "vs/superres.vpy",
-  "vs/superres_trt.vpy",
   "runtime/Lib/site-packages/vapoursynth/vsscript.dll",
   "runtime/libvapoursynth.dll",
   "runtime/plugins/librife.dll",
@@ -55,17 +54,6 @@ for (const rel of REQUIRED) {
 const local = JSON.parse(fs.readFileSync(path.join(SRC, "manifest.json"), "utf8"));
 const version = process.argv[2] || local.version || "1.0.0";
 
-// [lc-2004] packs（TRT 大包等扩展包）不随基础包重打——从线上 manifest 原样保留，
-// 防止重发基础包时把 packs.tensorrt 抹掉（TRT 下载入口会报「清单缺 packs.tensorrt」）。
-let packs;
-try {
-  const res = await fetch("https://ai.690075.xyz/manifest.json");
-  const remote = await res.json();
-  if (remote.packs && typeof remote.packs === "object") packs = remote.packs;
-} catch {
-  console.warn("（拉不到线上 manifest，packs 段将缺失——如需 TRT 大包入口请手工合并）");
-}
-
 fs.mkdirSync(OUT_DIR, { recursive: true });
 const zip = path.join(OUT_DIR, `anibox-ai-enhance-${version}.zip`);
 if (fs.existsSync(zip)) fs.rmSync(zip);
@@ -87,7 +75,6 @@ const manifest = {
   // [lc-2262] notes 随版本更新（面板「有更新」提示会展示这一行）。
   notes: "RIFE/MVTools/SVP 补帧 + AI 超分运行时（全 GPU）；1.3.1：SVP 补帧按显示器刷新率自适应取档（160Hz 屏补到 160，不再固定 60）+ MPV-lite 调参 + 4K 降采样分析",
 };
-if (packs) manifest.packs = packs;
 fs.writeFileSync(path.join(OUT_DIR, "manifest.json"), JSON.stringify(manifest, null, 2));
 console.log(`zip:   ${zip}`);
 console.log(`size:  ${(buf.length / 1048576).toFixed(1)} MB`);

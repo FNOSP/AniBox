@@ -131,24 +131,31 @@ export function WebApp() {
 
   /* ── 会话探测（§4.3：SPA 不做登录页）──
      [lc-2507] 未登录不再自动跳旧页（旧页已 302 回 SPA，自动跳=刷新循环），
-     改置 needLogin 渲染引导屏；登录链入口收进 LoginGate（带 redirect= 穿 Go 放行闸）。 */
-  useEffect(() => {
-    invoke<any>("probe_session")
+     改置 needLogin 渲染登录屏。
+     [lc-2509] probe 抽成可复用回调：LoginGate 表单登录成功后重探，通过即整屏进应用。 */
+  const probeSession = useCallback(() => {
+    return invoke<any>("probe_session")
       .then((v) => {
         const data = v?.data ?? v;
         if (data && (data.username || data.guid || data.user)) {
           setSessionOk(true);
           setUsername(String(data.username ?? ""));
-        } else {
-          setNeedLogin(true);
+          setNeedLogin(false);
+          return true;
         }
+        setNeedLogin(true);
+        return false;
       })
       .catch(() => {
         setErr("无法连接 fpk 服务（bridge 端点不可用），请检查 AniBox fpk 版本");
         showAppToast("无法连接 fpk 服务，请检查 AniBox fpk 版本");
+        return false;
       })
       .finally(() => setBooting(false));
   }, []);
+  useEffect(() => {
+    void probeSession();
+  }, [probeSession]);
 
   const reportErr = useCallback((raw: unknown, context?: string) => {
     const kind = classifyError(raw);
@@ -338,11 +345,9 @@ export function WebApp() {
 
   const detailItemNonNull = detailItem as MediaItem | null;
 
-  // [lc-2507] 未登录：整屏替换为登录引导（不再渲染空壳应用，也不再自动跳转）
+  // [lc-2507/2509] 未登录：整屏替换为登录屏（内建账号密码表单，登录成功重探即进应用）
   if (needLogin) {
-    return (
-      <LoginGate detail="当前浏览器没有有效的登录会话。点「去登录」在新页面完成登录，然后点「重试」或回到本页。" />
-    );
+    return <LoginGate onSuccess={() => void probeSession()} />;
   }
 
   return (

@@ -287,6 +287,15 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     return r as T;
   }
 
+  /* 0.5) [lc-2509] 账号密码登录桥（独立端点：响应带 Set-Cookie，不走 invoke 通道） */
+  if (cmd === "webapp_login") {
+    const a = args ?? {};
+    return (await apiPost("/app/fntvplus/api/bridge/webapp/login", {
+      username: a.username ?? "",
+      password: a.password ?? "",
+    })) as T;
+  }
+
   /* 1) webapp 媒体库命令族 */
   if (Object.prototype.hasOwnProperty.call(WEBAPP_CMDS, cmd)) {
     const xform = WEBAPP_CMDS[cmd];

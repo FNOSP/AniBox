@@ -78,6 +78,8 @@ func (a webappArgs) raw(key string) json.RawMessage {
 // MountWebapp 把 webapp 命令族挂到 bridge 路由（Mount 末尾调用）。
 func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/invoke", b.webappInvoke)
+	// [lc-2509] 账号密码登录桥：SPA 内建登录（不跳出命名空间），见 webapp_login.go
+	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/login", b.handleWebappLogin)
 }
 
 // webappInvoke 统一命令分发。每个 case 对齐 Rust 侧命令注释里的飞牛端点。

@@ -12,6 +12,7 @@ import {
   type TmdbMiniMeta,
 } from "../../lib/community";
 import { PostCard } from "./PostCard";
+import { TgChannelPost } from "./TgChannelPost";
 
 export function PostDetail({
   postId,
@@ -83,19 +84,34 @@ export function PostDetail({
       {loading && <div className="empty">加载中…</div>}
       {err && <div className="set-warn cv2-warn">{err}</div>}
 
-      {data && (
-        <PostCard
-          post={data.post}
-          workMeta={workMeta}
-          plan={plan}
-          defaultExpandReplies
-          canWrite={!!session && !banned}
-          canReport={!!session && !data.post.mine}
-          isAdmin={!!isAdmin}
-          onChanged={() => void load()}
-          onPlanChanged={(_, next) => setPlan(next)}
-        />
-      )}
+      {data &&
+        (data.post.board === "talk" ? (
+          <div className="tg-channel-canvas compact">
+            <div className="tg-channel-stream">
+              <TgChannelPost
+                post={data.post}
+                workMeta={workMeta}
+                defaultExpandReplies
+                canWrite={!!session && !banned}
+                canReport={!!session && !data.post.mine}
+                isAdmin={!!isAdmin}
+                onChanged={() => void load()}
+              />
+            </div>
+          </div>
+        ) : (
+          <PostCard
+            post={data.post}
+            workMeta={workMeta}
+            plan={plan}
+            defaultExpandReplies
+            canWrite={!!session && !banned}
+            canReport={!!session && !data.post.mine}
+            isAdmin={!!isAdmin}
+            onChanged={() => void load()}
+            onPlanChanged={(_, next) => setPlan(next)}
+          />
+        ))}
     </div>
   );
 }

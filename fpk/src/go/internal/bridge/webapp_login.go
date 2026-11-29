@@ -65,7 +65,10 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadGateway, "build request: "+err.Error())
 		return
 	}
-	req.Header.Set("Authx", genAuthx(cfgPath, ""))
+	if authx := genAuthx(cfgPath, ""); authx != "" {
+		// [lc-2531] 空串不设头（同 callFnOSJSON）
+		req.Header.Set("Authx", authx)
+	}
 	if r.Host != "" {
 		req.Host = r.Host
 	}
@@ -107,7 +110,10 @@ func (b *Bridge) oauthTokenByCode(code string) (string, int, string, error) {
 	if err != nil {
 		return "", 0, "", err
 	}
-	req.Header.Set("Authx", genAuthx("/v/api/v1/auth", string(payload)))
+	if authx := genAuthx("/v/api/v1/auth", string(payload)); authx != "" {
+		// [lc-2531] 空串不设头（同 callFnOSJSON）
+		req.Header.Set("Authx", authx)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if r := b.client; r != nil {
 		if resp, err := r.Do(req); err != nil {
@@ -198,7 +204,10 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "build request: "+err.Error())
 		return
 	}
-	req.Header.Set("Authx", genAuthx("/v/api/v1/login", string(payload)))
+	if authx := genAuthx("/v/api/v1/login", string(payload)); authx != "" {
+		// [lc-2531] 空串不设头：v1 login 免签可用（实测 code=0），错签/空头反而被拒
+		req.Header.Set("Authx", authx)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	// [访问码] 保留浏览器原始 Host（上游按 Web 主机校验解锁 Cookie，同 makeProxy / callFnOSJSON）
 	req.Host = r.Host

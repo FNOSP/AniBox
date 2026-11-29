@@ -143,7 +143,18 @@ export function WebApp() {
           setNeedLogin(false);
           return true;
         }
-        setNeedLogin(true);
+        // [lc-2531] 未登录：**直接拉起飞牛登录**（旧版「未登录自动跳系统登录页」体验恢复）——
+        // 自动跳 fnOS /signin 授权页（登录 NAS 账号 + 点授权 → 回调换 token 免密码）；
+        // oauth/start 拿不到授权页时才显示引导屏兜底。
+        invoke<{ signin_url?: string }>("webapp_oauth_start")
+          .then((r) => {
+            if (r?.signin_url) {
+              location.href = r.signin_url;
+              return;
+            }
+            setNeedLogin(true);
+          })
+          .catch(() => setNeedLogin(true));
         return false;
       })
       .catch(() => {

@@ -82,8 +82,8 @@ pub async fn community_v2_post(
     }
     let client_request_id = uuid_or_err(&client_request_id)?;
     let text = body.trim().to_string();
-    if text.chars().count() < 3 {
-        return Err("正文至少 3 个字".into());
+    if text.is_empty() {
+        return Err("消息内容不能为空".into());
     }
     if text.chars().count() > 5000 {
         return Err("正文最多 5000 字".into());

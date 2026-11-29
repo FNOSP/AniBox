@@ -15,8 +15,14 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 use crate::config::{seal, unseal};
-use crate::{disk_cache, tmdb};
+use crate::{disk_cache, mirror_sign, tmdb};
 
+/// 自建 Trakt 镜像主址 + workers.dev 兜底址（与 bgm.690075.xyz / tmdb.690075.xyz 同款架构；
+/// 可通过环境变量 `FNTV_TRAKT_ENDPOINT` 逗号分隔覆盖）。
+const DEFAULT_TRAKT_ENDPOINTS: &str =
+    "https://trakt.690075.xyz,https://anibox-trakt-mirror.122983191.workers.dev";
+
+/// 降级直连上游（仅在全部镜像不可用或未注入密钥时回退使用）。
 pub(crate) const TRAKT_API: &str = "https://api.trakt.tv";
 pub(crate) const TRAKT_AUTH: &str = "https://auth.trakt.tv";
 
@@ -206,6 +212,146 @@ fn is_retryable_reqwest_err(e: &reqwest::Error) -> bool {
     e.is_timeout() || e.is_connect() || e.is_request() || e.is_body()
 }
 
+fn mirror_endpoints() -> Vec<String> {
+    mirror_sign::resolve_endpoints("FNTV_TRAKT_ENDPOINT", DEFAULT_TRAKT_ENDPOINTS)
+}
+
+fn mirror_secret() -> Option<String> {
+    mirror_sign::resolve_secret("FNTV_BGM_SECRET", option_env!("FNTV_BGM_SECRET"))
+}
+
+fn is_mirror_gate_error(code: u16, text: &str) -> bool {
+    if code == 401 {
+        return text.contains("\"bad_signature\"")
+            || text.contains("\"bad_app\"")
+            || text.contains("\"stale_signature\"");
+    }
+    if code == 500 && text.contains("\"mirror_misconfigured\"") {
+        return true;
+    }
+    false
+}
+
+/// 统一底层发送：自建镜像优先（带 `mirror_sign` 准入三件套 + 端点熔断），
+/// 镜像全部不可用或未注入密钥时自动降级直连官方域（含系统代理感知与退避重试）。
+async fn send_trakt_raw(
+    is_auth: bool,
+    method: reqwest::Method,
+    path: &str,
+    client_id: Option<&str>,
+    bearer: Option<&str>,
+    body: Option<&Value>,
+    timeout: Duration,
+) -> Result<(u16, String), String> {
+    let body_str = match body {
+        Some(v) => serde_json::to_string(v).map_err(|e| format!("序列化 Trakt 请求体失败: {e}"))?,
+        None => String::new(),
+    };
+    let mut last_err = String::new();
+
+    // ① 优先走自建镜像（国内免代理直连）
+    if let Some(secret) = mirror_secret() {
+        let mirror_path = if is_auth {
+            format!("/auth{path}")
+        } else {
+            path.to_string()
+        };
+        let endpoints = mirror_sign::healthy_endpoints(mirror_endpoints());
+        for ep in endpoints {
+            let url = format!("{ep}{mirror_path}");
+            let mut rb = http()
+                .request(method.clone(), &url)
+                .timeout(timeout)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json");
+            if let Some(cid) = client_id {
+                if !cid.is_empty() {
+                    rb = rb
+                        .header("trakt-api-version", "2")
+                        .header("trakt-api-key", cid);
+                }
+            }
+            if let Some(tok) = bearer {
+                if !tok.is_empty() {
+                    rb = rb.bearer_auth(tok);
+                }
+            }
+            rb = mirror_sign::apply_auth(rb, &secret, method.as_str(), &mirror_path, &body_str);
+            if !body_str.is_empty() {
+                rb = rb.body(body_str.clone());
+            }
+
+            match rb.send().await {
+                Ok(resp) => {
+                    let code = resp.status().as_u16();
+                    let text = resp.text().await.unwrap_or_default();
+                    if is_mirror_gate_error(code, &text) {
+                        last_err = format!("Trakt 镜像鉴权拒绝（HTTP {code}），尝试降级直连");
+                        continue;
+                    }
+                    if code >= 500 {
+                        last_err = format!("Trakt 镜像返回 HTTP {code}");
+                        continue;
+                    }
+                    mirror_sign::mark_endpoint_up(&ep);
+                    return Ok((code, text));
+                }
+                Err(e) => {
+                    mirror_sign::mark_endpoint_down(&ep);
+                    last_err = format_trakt_req_err(&e, path);
+                }
+            }
+        }
+    }
+
+    // ② 降级直连官方域（自动走系统代理/环境变量代理 + 退避重试）
+    let direct_base = if is_auth { TRAKT_AUTH } else { TRAKT_API };
+    let direct_url = format!("{direct_base}{path}");
+    let backoffs_ms = [600u64, 1400u64];
+    for attempt in 0..=backoffs_ms.len() {
+        let mut rb = http()
+            .request(method.clone(), &direct_url)
+            .timeout(timeout)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json");
+        if let Some(cid) = client_id {
+            if !cid.is_empty() {
+                rb = rb
+                    .header("trakt-api-version", "2")
+                    .header("trakt-api-key", cid);
+            }
+        }
+        if let Some(tok) = bearer {
+            if !tok.is_empty() {
+                rb = rb.bearer_auth(tok);
+            }
+        }
+        if !body_str.is_empty() {
+            rb = rb.body(body_str.clone());
+        }
+        match rb.send().await {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                let text = resp.text().await.unwrap_or_default();
+                if code >= 500 && attempt < backoffs_ms.len() {
+                    tokio::time::sleep(Duration::from_millis(backoffs_ms[attempt])).await;
+                    continue;
+                }
+                return Ok((code, text));
+            }
+            Err(e) => {
+                last_err = format_trakt_req_err(&e, path);
+                if attempt < backoffs_ms.len() && is_retryable_reqwest_err(&e) {
+                    tokio::time::sleep(Duration::from_millis(backoffs_ms[attempt])).await;
+                    continue;
+                }
+                return Err(last_err);
+            }
+        }
+    }
+    Err(last_err)
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub(crate) struct TraktStoredSession {
     #[serde(default = "default_ver")]
@@ -313,20 +459,24 @@ pub(crate) async fn refresh_token(app: &AppHandle) -> bool {
     if !sec.is_empty() {
         payload["client_secret"] = json!(sec);
     }
-    let Ok(resp) = http()
-        .post(format!("{TRAKT_AUTH}/oauth/token"))
-        .json(&payload)
-        .send()
-        .await
+    let Ok((code, text)) = send_trakt_raw(
+        true,
+        reqwest::Method::POST,
+        "/oauth/token",
+        None,
+        None,
+        Some(&payload),
+        Duration::from_secs(HTTP_TIMEOUT_SECS),
+    )
+    .await
     else {
         return false;
     };
-    let status = resp.status();
-    let Ok(out) = resp.json::<Value>().await else {
+    let Ok(out) = serde_json::from_str::<Value>(&text) else {
         return false;
     };
-    if !status.is_success() {
-        if status.as_u16() == 400 || status.as_u16() == 401 {
+    if code >= 400 {
+        if code == 400 || code == 401 {
             // refresh token 失效（invalid_grant）：清理失效 token
             s.access_token_enc.clear();
             s.refresh_token_enc.clear();
@@ -349,53 +499,34 @@ pub(crate) async fn refresh_token(app: &AppHandle) -> bool {
     save_session(app, &s).is_ok()
 }
 
-/// 公开 GET（仅需 Client ID；瞬时网络错误自动重试 1 次）。
+/// 公开 GET（仅需 Client ID；走自建镜像优先，不可用自动降级直连）。
 pub(crate) async fn trakt_public_get(app: Option<&AppHandle>, path: &str) -> Result<Value, String> {
     let cid = app
         .map(|a| effective_client_id(&load_session(a)))
         .unwrap_or_else(|| BUILTIN_CLIENT_ID.to_string());
-    let mut last_err = String::new();
-    for attempt in 0..2 {
-        let res = http()
-            .get(format!("{TRAKT_API}{path}"))
-            .header("Content-Type", "application/json")
-            .header("trakt-api-version", "2")
-            .header("trakt-api-key", &cid)
-            .send()
-            .await;
-        match res {
-            Ok(resp) => {
-                let status = resp.status();
-                let text = resp.text().await.map_err(|e| format!("读取 Trakt 响应失败: {e}"))?;
-                if status.as_u16() == 429 {
-                    return Err("Trakt 请求过于频繁，请稍后重试".into());
-                }
-                if status.is_server_error() && attempt == 0 {
-                    tokio::time::sleep(Duration::from_millis(600)).await;
-                    continue;
-                }
-                if !status.is_success() {
-                    return Err(format!("Trakt 返回错误（HTTP {status}）"));
-                }
-                if text.trim().is_empty() {
-                    return Ok(Value::Null);
-                }
-                return serde_json::from_str(&text).map_err(|e| format!("解析 Trakt JSON 失败: {e}"));
-            }
-            Err(e) => {
-                last_err = format_trakt_req_err(&e, path);
-                if attempt == 0 && is_retryable_reqwest_err(&e) {
-                    tokio::time::sleep(Duration::from_millis(600)).await;
-                    continue;
-                }
-                return Err(last_err);
-            }
-        }
+    let (code, text) = send_trakt_raw(
+        false,
+        reqwest::Method::GET,
+        path,
+        Some(&cid),
+        None,
+        None,
+        Duration::from_secs(HTTP_TIMEOUT_SECS),
+    )
+    .await?;
+    if code == 429 {
+        return Err("Trakt 请求过于频繁，请稍后重试".into());
     }
-    Err(last_err)
+    if code >= 400 {
+        return Err(format!("Trakt 返回错误（HTTP {code}）"));
+    }
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|e| format!("解析 Trakt JSON 失败: {e}"))
 }
 
-/// 带用户授权调用 Trakt API（401 自动刷新一次重试；网络抖动/5xx 自动退避重试最多 2 次；
+/// 带用户授权调用 Trakt API（镜像优先 + 降级直连；401 自动刷新一次重试；
 /// 写接口 `/sync/*` 使用更长超时避免大批量提交超时）。
 pub(crate) async fn trakt_authed_req(
     app: &AppHandle,
@@ -413,47 +544,22 @@ pub(crate) async fn trakt_authed_req(
     let call = |tok: String, cid: String| {
         let method = method.clone();
         async move {
-            let backoffs_ms = [600u64, 1400u64];
-            let mut last_err = String::new();
-            for attempt in 0..=backoffs_ms.len() {
-                let mut rb = http()
-                    .request(method.clone(), format!("{TRAKT_API}{path}"))
-                    .timeout(req_timeout)
-                    .header("Content-Type", "application/json")
-                    .header("trakt-api-version", "2")
-                    .header("trakt-api-key", &cid);
-                if !tok.is_empty() {
-                    rb = rb.bearer_auth(&tok);
-                }
-                if let Some(b) = body {
-                    rb = rb.json(b);
-                }
-                match rb.send().await {
-                    Ok(resp) => {
-                        let code = resp.status().as_u16();
-                        let text = resp.text().await.unwrap_or_default();
-                        if code >= 500 && attempt < backoffs_ms.len() {
-                            tokio::time::sleep(Duration::from_millis(backoffs_ms[attempt])).await;
-                            continue;
-                        }
-                        let val = if text.trim().is_empty() {
-                            Value::Null
-                        } else {
-                            serde_json::from_str(&text).unwrap_or(Value::Null)
-                        };
-                        return Ok::<(u16, Value), String>((code, val));
-                    }
-                    Err(e) => {
-                        last_err = format_trakt_req_err(&e, path);
-                        if attempt < backoffs_ms.len() && is_retryable_reqwest_err(&e) {
-                            tokio::time::sleep(Duration::from_millis(backoffs_ms[attempt])).await;
-                            continue;
-                        }
-                        return Err(last_err);
-                    }
-                }
-            }
-            Err(last_err)
+            let (code, text) = send_trakt_raw(
+                false,
+                method,
+                path,
+                Some(&cid),
+                if tok.is_empty() { None } else { Some(&tok) },
+                body,
+                req_timeout,
+            )
+            .await?;
+            let val = if text.trim().is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_str(&text).unwrap_or(Value::Null)
+            };
+            Ok::<(u16, Value), String>((code, val))
         }
     };
 
@@ -547,19 +653,22 @@ pub async fn trakt_clear_credentials(app: AppHandle) -> Result<Value, String> {
 pub async fn trakt_device_start(app: AppHandle) -> Result<Value, String> {
     let s = load_session(&app);
     let cid = effective_client_id(&s);
-    let resp = http()
-        .post(format!("{TRAKT_AUTH}/oauth/device/code"))
-        .json(&json!({ "client_id": cid }))
-        .send()
-        .await
-        .map_err(|e| format!("请求设备码失败: {e}"))?;
-    let status = resp.status();
-    let val: Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析设备码响应失败: {e}"))?;
-    if !status.is_success() {
-        return Err(format!("获取 Trakt 设备码失败（HTTP {status}）"));
+    let payload = json!({ "client_id": cid });
+    let (code, text) = send_trakt_raw(
+        true,
+        reqwest::Method::POST,
+        "/oauth/device/code",
+        None,
+        None,
+        Some(&payload),
+        Duration::from_secs(HTTP_TIMEOUT_SECS),
+    )
+    .await
+    .map_err(|e| format!("请求设备码失败: {e}"))?;
+    let val: Value =
+        serde_json::from_str(&text).map_err(|e| format!("解析设备码响应失败: {e}"))?;
+    if code >= 400 {
+        return Err(format!("获取 Trakt 设备码失败（HTTP {code}）"));
     }
     Ok(val)
 }
@@ -577,14 +686,18 @@ pub async fn trakt_device_poll(app: AppHandle, device_code: String) -> Result<Va
     if !sec.is_empty() {
         payload["client_secret"] = json!(sec);
     }
-    let resp = http()
-        .post(format!("{TRAKT_AUTH}/oauth/device/token"))
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("轮询授权状态失败: {e}"))?;
-    let http_code = resp.status().as_u16();
-    let val: Value = resp.json().await.unwrap_or(Value::Null);
+    let (http_code, text) = send_trakt_raw(
+        true,
+        reqwest::Method::POST,
+        "/oauth/device/token",
+        None,
+        None,
+        Some(&payload),
+        Duration::from_secs(HTTP_TIMEOUT_SECS),
+    )
+    .await
+    .map_err(|e| format!("轮询授权状态失败: {e}"))?;
+    let val: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     match http_code {
         200 => {
             let Some(at) = val.get("access_token").and_then(|v| v.as_str()).filter(|x| !x.is_empty()) else {
@@ -625,11 +738,16 @@ pub async fn trakt_disconnect(app: AppHandle) -> Result<Value, String> {
         if !sec.is_empty() {
             payload["client_secret"] = json!(sec);
         }
-        let _ = http()
-            .post(format!("{TRAKT_AUTH}/oauth/revoke"))
-            .json(&payload)
-            .send()
-            .await;
+        let _ = send_trakt_raw(
+            true,
+            reqwest::Method::POST,
+            "/oauth/revoke",
+            None,
+            None,
+            Some(&payload),
+            Duration::from_secs(HTTP_TIMEOUT_SECS),
+        )
+        .await;
     }
     s.access_token_enc.clear();
     s.refresh_token_enc.clear();

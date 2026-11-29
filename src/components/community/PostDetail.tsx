@@ -11,15 +11,18 @@ import {
   type PostPlanMeta,
   type TmdbMiniMeta,
 } from "../../lib/community";
+import type { TmdbDiscoverItem } from "../../types";
 import { PostCard } from "./PostCard";
 import { TgChannelPost } from "./TgChannelPost";
 
 export function PostDetail({
   postId,
   onBack,
+  onOpenWork,
 }: {
   postId: string;
   onBack: () => void;
+  onOpenWork?: (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
 }) {
   const [data, setData] = useState<CommunityPostDetail | null>(null);
   const [workMeta, setWorkMeta] = useState<TmdbMiniMeta | null>(null);
@@ -96,6 +99,7 @@ export function PostDetail({
                 canReport={!!session && !data.post.mine}
                 isAdmin={!!isAdmin}
                 onChanged={() => void load()}
+                onOpenWork={onOpenWork}
               />
             </div>
           </div>

@@ -151,6 +151,7 @@ export function DiscoverView({
               embedded
               guest={guest}
               onRequireLogin={onRequireLogin}
+              onOpenDetail={onOpenDetail}
             />
           </div>
         )}

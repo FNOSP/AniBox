@@ -101,6 +101,9 @@ export const logoutAccount = () => invoke<{ ok: boolean; remoteRevoked: boolean 
 
 export const changeNick = (nick: string) => invoke<CommunitySession>("community_v2_set_nick", { nick });
 
+export const setPresetAvatar = (preset: string) =>
+  invoke<CommunitySession>("community_v2_set_preset_avatar", { preset });
+
 export const setAdminAvatar = (preparedId: string) =>
   invoke<CommunitySession>("community_v2_set_avatar", { preparedId });
 

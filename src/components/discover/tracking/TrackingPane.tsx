@@ -61,6 +61,11 @@ function localYmdOf(isoOrYmd: string): string {
   return Number.isNaN(d.getTime()) ? s.slice(0, 10) : toYmd(d);
 }
 
+function isEndedStatus(status?: string): boolean {
+  const s = (status || "").trim().toLowerCase();
+  return s === "ended" || s === "canceled" || s === "cancelled" || s === "released";
+}
+
 function epLabelCN(season: number, episode: number): string {
   if (season > 0 && episode > 0) return `第${season}季 第${episode}集`;
   if (season === 0 && episode > 0) return `番外 第${episode}集`;
@@ -112,7 +117,7 @@ export function TrackingPane({
   const [viewMode, setViewMode] = useState<"week" | "list">("week");
   const [sourceFilter, setSourceFilter] = useState<CalSourceFilter>("all");
   const [traktItems, setTraktItems] = useState<TraktCalendarItem[]>(
-    () => readPersist<TraktCalendarItem[]>(`track.week.${initWeekStr}`).data ?? [],
+    () => readPersist<TraktCalendarItem[]>(`track.week.v2.${initWeekStr}`).data ?? [],
   );
   const [bgmDays, setBgmDays] = useState<BgmCalendarDay[]>(
     () => readPersist<BgmCalendarDay[]>("bgm.calendar").data ?? [],
@@ -124,7 +129,7 @@ export function TrackingPane({
   );
   const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number; titles: string[] }>>(
     () =>
-      readPersist<Record<string, { ep: number; at: number; titles: string[] }>>(`track.air.${initWeekStr}`)
+      readPersist<Record<string, { ep: number; at: number; titles: string[] }>>(`track.air.v2.${initWeekStr}`)
         .data ?? {},
   );
   const [watchlist, setWatchlist] = useState<TraktWatchlistItem[]>(() => initBase?.watchlist ?? []);
@@ -208,7 +213,7 @@ export function TrackingPane({
   }, []);
 
   const loadWeek = useCallback(async (startStr: string, force = false) => {
-    const wkKey = `track.week.${startStr}`;
+    const wkKey = `track.week.v2.${startStr}`;
     if (!force) {
       const snap = readPersist<TraktCalendarItem[]>(wkKey);
       if (snap.fresh && snap.data) {
@@ -261,10 +266,11 @@ export function TrackingPane({
     );
   }, [active, refreshTick, lastTick, weekStartStr, loadBase, loadWeek, reportBusy]);
 
-  // 为追剧日历里的 Bangumi 正在追番剧补全 AniList 精确放送时刻（3 天持久化）
+  // 为追剧日历里的 Bangumi 正在追番剧 + 媒体库内在更新番补全 AniList 精确放送时刻（3 天持久化）
   useEffect(() => {
-    if (!active || sourceFilter === "trakt" || !bgmWatching.length || !bgmDays.length) return;
-    const airKey = `track.air.${weekStartStr}`;
+    if (!active || sourceFilter === "trakt" || !bgmDays.length) return;
+    if (!bgmWatching.length && lib.byTitle.size === 0) return;
+    const airKey = `track.air.v2.${weekStartStr}`;
     const snap = readPersist<Record<string, { ep: number; at: number; titles: string[] }>>(airKey);
     if (snap.fresh && snap.data) {
       setAirMap(snap.data);
@@ -276,12 +282,18 @@ export function TrackingPane({
     for (const dayGroup of bgmDays) {
       const offset = dayGroup.id - 1;
       if (offset < 0 || offset > 6) continue;
-      const followed = (dayGroup.items ?? []).filter(
-        (it) =>
+      const followed = (dayGroup.items ?? []).filter((it) => {
+        const title = it.name_cn || it.name;
+        if (
           subIds.has(String(it.id)) ||
-          libHasTitle(subNames, it.name_cn || it.name) ||
-          (!!it.name && libHasTitle(subNames, it.name)),
-      );
+          libHasTitle(subNames, title) ||
+          (!!it.name && libHasTitle(subNames, it.name))
+        ) {
+          return true;
+        }
+        const libHit = resolveLibItem(lib.byTitle, title) || (it.name ? resolveLibItem(lib.byTitle, it.name) : null);
+        return !!libHit && !isEndedStatus(libHit.status);
+      });
       if (followed.length > 0) matchedDays.push({ offset, items: followed });
     }
     if (!matchedDays.length) return;
@@ -338,9 +350,9 @@ export function TrackingPane({
     return () => {
       alive = false;
     };
-  }, [active, sourceFilter, weekStart, weekStartStr, bgmDays, bgmWatching]);
+  }, [active, sourceFilter, weekStart, weekStartStr, bgmDays, bgmWatching, lib.byTitle]);
 
-  // 合并本周正在追的剧集（Trakt 我的日历 + Bangumi 正在追<kind=3>，同周同剧自动跨源去重）
+  // 合并本周正在追的剧集（Trakt 我的日历 + 媒体库自动检测在更剧 + Bangumi 正在追/库内新番，同周同剧自动跨源去重）
   const weekEntries = useMemo<WeekCalendarEntry[]>(() => {
     const start = new Date(weekStart);
     const end = new Date(weekStart);
@@ -354,6 +366,7 @@ export function TrackingPane({
 
     if (sourceFilter !== "bgm") {
       const inRange = traktItems.filter((c) => {
+        if (sourceFilter === "trakt" && c.fromLibrary) return false;
         const dayYmd = localYmdOf(c.firstAired);
         return dayYmd >= minYmd && dayYmd <= maxYmd;
       });
@@ -407,7 +420,7 @@ export function TrackingPane({
       }
     }
 
-    if (sourceFilter !== "trakt" && bgmWatching.length > 0) {
+    if (sourceFilter !== "trakt" && (bgmWatching.length > 0 || lib.byTitle.size > 0)) {
       const subIds = new Set(bgmWatching.map((e) => e.id));
       const subNames = new Set(bgmWatching.map((e) => normTitle(e.name)).filter(Boolean));
       const seenBgmIds = new Set<number>();
@@ -426,10 +439,14 @@ export function TrackingPane({
               subIds.has(String(it.id)) ||
               libHasTitle(subNames, title) ||
               (!!it.name && libHasTitle(subNames, it.name));
-            if (!isFollowing) continue;
+            const libHit =
+              resolveLibItem(lib.byTitle, title) ||
+              (it.name ? resolveLibItem(lib.byTitle, it.name) : null);
+            const isLibOngoing = !!libHit && !isEndedStatus(libHit.status);
+            if (!isFollowing && !isLibOngoing) continue;
 
             const air = airMap[String(it.id)];
-            // 跨源去重：用中译名、日文原名及 AniList 三语别名一起比对 Trakt 本周标题，消除不同译名撞车
+            // 跨源去重：用中译名、日文原名及 AniList 三语别名一起比对 Trakt/TMDB 本周标题，消除不同译名撞车
             const bgmCandidates = [title, it.name, ...(air?.titles ?? [])].filter(Boolean);
             if (
               traktTitlesThisWeek.size > 0 &&
@@ -459,9 +476,7 @@ export function TrackingPane({
               timeLabel,
               epLabel,
               episodeTitle: "",
-              inLib:
-                !!resolveLibItem(lib.byTitle, title) ||
-                (!!it.name && !!resolveLibItem(lib.byTitle, it.name)),
+              inLib: !!libHit,
               raw: it,
             });
           }

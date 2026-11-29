@@ -102,19 +102,23 @@ pub async fn community_v2_post(
     post_authed(&app, "/v2/posts", &payload).await
 }
 
-/// 信息流（sort: new|hot）。
+/// 信息流（sort: new|hot；after > 0 时按 created_at > after 增量拉取）。
 #[tauri::command]
 pub async fn community_v2_feed(
     app: tauri::AppHandle,
     sort: String,
     board: Option<String>,
     cursor: Option<i64>,
+    after: Option<i64>,
 ) -> Result<Value, String> {
     let s = if sort.trim() == "hot" { "hot" } else { "new" };
     let cursor = cursor.unwrap_or(0).max(0);
     let mut qs = format!("sort={s}&cursor={cursor}&limit=10");
     if let Some(b) = board.map(|b| b.trim().to_string()).filter(|b| b == "talk" || b == "feedback") {
         qs.push_str(&format!("&board={b}"));
+    }
+    if let Some(ts) = after.filter(|&v| v > 0) {
+        qs.push_str(&format!("&after={ts}"));
     }
     get_authed(&app, &format!("/v2/feed?{qs}")).await
 }

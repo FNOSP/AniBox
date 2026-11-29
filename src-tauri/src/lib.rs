@@ -4980,6 +4980,7 @@ pub fn run() {
             community_auth::community_v2_logout,
             community_auth::community_v2_session,
             community_auth::community_v2_set_nick,
+            community_auth::community_v2_set_preset_avatar,
             community_auth::community_v2_clear_avatar,
             community_auth::community_v2_devices,
             community_auth::community_v2_revoke_device,

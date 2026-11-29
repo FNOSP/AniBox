@@ -356,7 +356,27 @@ pub async fn community_v2_set_nick(app: AppHandle, nick: String) -> Result<Value
     Ok(public_session(&s))
 }
 
-/// 清除管理员自定义头像，恢复默认首字母头像（服务端二次校验管理员权限）。
+/// 选择内置头像（全员可用；传空串恢复默认首字母头像）。
+#[tauri::command]
+pub async fn community_v2_set_preset_avatar(app: AppHandle, preset: String) -> Result<Value, String> {
+    let trimmed = preset.trim();
+    if !trimmed.is_empty()
+        && (trimmed.len() > 64 || !trimmed.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+    {
+        return Err("内置头像标识不合法".into());
+    }
+    let data = v2_authed_json(
+        &app,
+        reqwest::Method::PUT,
+        "/v2/account/avatar/preset",
+        Some(json!({ "preset": trimmed })),
+    )
+    .await?;
+    let avatar_key = data.get("avatarKey").and_then(|v| v.as_str()).unwrap_or("");
+    update_session_avatar(&app, avatar_key)
+}
+
+/// 清除当前头像（内置或管理员自定义），恢复默认首字母头像。
 #[tauri::command]
 pub async fn community_v2_clear_avatar(app: AppHandle) -> Result<Value, String> {
     let _ = v2_authed_json(&app, reqwest::Method::DELETE, "/v2/account/avatar", None).await?;

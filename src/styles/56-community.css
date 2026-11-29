@@ -2064,3 +2064,153 @@
 [data-theme="dark"] .pdt-review-ok {
   color: #4ade80;
 }
+
+/* ── Telegram 风格快捷表情回应（Reactions） ── */
+.cv2-react-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cv2-react-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cv2-react-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cv2-react-pill:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+
+.cv2-react-pill:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.cv2-react-pill.mine {
+  background: rgb(var(--accent-rgb) / 0.14);
+  border-color: rgb(var(--accent-rgb) / 0.52);
+  color: rgb(var(--accent-rgb));
+  font-weight: 600;
+}
+
+.cv2-react-pill.pop {
+  animation: cv2-react-pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes cv2-react-pop {
+  0% { transform: scale(0.82); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+.cv2-react-emo {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.cv2-react-cnt {
+  font-variant-numeric: tabular-nums;
+}
+
+.cv2-react-addwrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.cv2-react-add {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.cv2-react-add:hover,
+.cv2-react-add.on {
+  background: var(--hover);
+  color: var(--text-strong);
+  border-style: solid;
+  transform: scale(1.06);
+}
+
+.cv2-react-picker {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 999px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  animation: cv2-picker-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes cv2-picker-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.cv2-react-pickbtn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.34, 1.56, 0.64, 1), background 140ms ease;
+}
+
+.cv2-react-pickbtn:hover {
+  background: var(--hover);
+  transform: scale(1.22);
+}
+
+.cv2-react-pickbtn.on {
+  background: rgb(var(--accent-rgb) / 0.16);
+}
+
+.cv2-react-err {
+  font-size: 12px;
+  color: var(--danger);
+}

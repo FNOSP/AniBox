@@ -5,7 +5,7 @@
      - 交流讨论（无图片纯净动态流：作品小海报锚点 + 星级评价 + 筛选搜索 + 直接展开回帖交流）
      - 反馈建议（官方计划版三列看板 + 反馈池 + 管理员实时更新状态与订选 + 全员跟帖）
      - 我的动态 / 互动通知 / 管理台 */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell as IcoBell,
   Film as IcoFilm,
@@ -39,6 +39,7 @@ import {
   type TmdbMiniMeta,
 } from "../../lib/community";
 import { resolveLibItem, useLibIndex } from "../../hooks/useLibIndex";
+import { useCommunityFeedSync } from "../../hooks/useCommunityFeedSync";
 import type { MediaItem, TmdbDiscoverItem } from "../../types";
 import { PersonalDashboard } from "../discover/community/PersonalDashboard";
 import { AdminPanel } from "./AdminPanel";
@@ -66,6 +67,7 @@ function fmtRel(ms: number): string {
 
 export function CommunityPage({
   embedded = false,
+  active = true,
   guest = false,
   onBack,
   onRequireLogin,
@@ -73,6 +75,8 @@ export function CommunityPage({
   onOpenLib,
 }: {
   embedded?: boolean;
+  /** 是否处于当前可见视图（DiscoverView 常驻挂载，切走时传 false 以停止增量同步） */
+  active?: boolean;
   guest?: boolean;
   onBack?: () => void;
   onRequireLogin?: () => void;
@@ -122,6 +126,9 @@ export function CommunityPage({
   const [notifUnread, setNotifUnread] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // [community-sync] 缓存交流讨论已拉取列表与最新时间戳：切 Tab 回来秒显并仅做 after 增量拉取
+  const talkCacheRef = useRef<{ items: CommunityPost[]; nextCursor: number | null } | null>(null);
+  const latestTalkTsRef = useRef<number>(0);
 
   useEffect(() => {
     if (guest) {
@@ -183,7 +190,14 @@ export function CommunityPage({
           tab === "talk"
             ? await fetchFeed("new", "talk", cursor)
             : await fetchMinePosts(null, cursor);
-        setPosts((prev) => (cursor === 0 || !prev ? r.items : [...prev, ...r.items]));
+        setPosts((prev) => {
+          const merged = cursor === 0 || !prev ? r.items : [...prev, ...r.items];
+          if (tab === "talk") {
+            talkCacheRef.current = { items: merged, nextCursor: r.nextCursor };
+            latestTalkTsRef.current = merged.reduce((mx, x) => Math.max(mx, x.createdAt || 0), 0);
+          }
+          return merged;
+        });
         setNextCursor(r.nextCursor);
         void hydrateListMeta(r.items);
       } catch (e) {
@@ -193,6 +207,45 @@ export function CommunityPage({
     },
     [guest, tab, session, hydrateListMeta],
   );
+
+  // [community-sync] 仅拉 created_at > latestTalkTs 的新增消息，按 id 去重合并到顶部
+  const syncTalkIncremental = useCallback(async (): Promise<boolean> => {
+    if (guest || !session || session === "loading" || tab !== "talk") return false;
+    const after = latestTalkTsRef.current;
+    if (after <= 0) return false;
+    const r = await fetchFeed("new", "talk", 0, after);
+    if (!r.items || r.items.length === 0) return false;
+    let added: CommunityPost[] = [];
+    setPosts((prev) => {
+      const base = prev ?? talkCacheRef.current?.items ?? [];
+      const seen = new Set(base.map((x) => x.id));
+      added = r.items.filter((x) => !seen.has(x.id));
+      if (added.length === 0) return base;
+      const merged = [...added, ...base].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      latestTalkTsRef.current = merged.reduce((mx, x) => Math.max(mx, x.createdAt || 0), after);
+      talkCacheRef.current = {
+        items: merged,
+        nextCursor: talkCacheRef.current?.nextCursor ?? null,
+      };
+      return merged;
+    });
+    if (added.length > 0) {
+      void hydrateListMeta(added);
+      return true;
+    }
+    return false;
+  }, [guest, session, tab, hydrateListMeta]);
+
+  const { bumpActive } = useCommunityFeedSync({
+    enabled:
+      active &&
+      !guest &&
+      !!session &&
+      session !== "loading" &&
+      tab === "talk" &&
+      posts !== null,
+    onSync: syncTalkIncremental,
+  });
 
   useEffect(() => {
     if (guest || !session || session === "loading") return;
@@ -205,6 +258,12 @@ export function CommunityPage({
           setNextCursor(r.nextCursor);
         })
         .catch((e) => setFeedErr(String(e)));
+      return;
+    }
+    // 切回交流讨论时直接复用缓存，交给 useCommunityFeedSync 做一次轻量 after 增量补拉
+    if (tab === "talk" && talkCacheRef.current) {
+      setPosts(talkCacheRef.current.items);
+      setNextCursor(talkCacheRef.current.nextCursor);
       return;
     }
     void loadList(0);
@@ -265,6 +324,8 @@ export function CommunityPage({
       await logoutAccount();
       setSession(null);
       setPosts(null);
+      talkCacheRef.current = null;
+      latestTalkTsRef.current = 0;
       setDetailId("");
     } catch (e) {
       setErr(String(e));
@@ -608,8 +669,17 @@ export function CommunityPage({
                         mode={composeMode}
                         onModeChange={setComposeMode}
                         onPosted={(p) => {
-                          setPosts((prev) => [p, ...(prev ?? [])]);
+                          setPosts((prev) => {
+                            const next = [p, ...(prev ?? []).filter((x) => x.id !== p.id)];
+                            talkCacheRef.current = {
+                              items: next,
+                              nextCursor: talkCacheRef.current?.nextCursor ?? nextCursor,
+                            };
+                            latestTalkTsRef.current = Math.max(latestTalkTsRef.current, p.createdAt || 0);
+                            return next;
+                          });
                           void hydrateListMeta([p]);
+                          bumpActive();
                         }}
                       />
                     )}

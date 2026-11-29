@@ -106,6 +106,12 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	call := browserFnOSCall(r, body.Cookie)
+	// [lc-2513] 服务端登录 token 优先（v1 login 后存 config）——浏览器 Cookie 通道
+	// 对影视鉴权无效，登录后所有 fnapi 调用由服务端以桌面同款头代发。
+	if tok := b.serverFnToken(); tok != "" {
+		call.Authorization = tok
+		call.Cookie = "mode=relay; Trim-MC-token=" + tok
+	}
 
 	// fnOS GET / POST 调用的两个薄壳：端点白名单内的路径 + 服务端 Authx 签名。
 	fnGet := func(path string) (map[string]any, error) {
@@ -366,6 +372,11 @@ func (b *Bridge) callFnOSGetQuery(path string, query [][2]string, call fnOSCall)
 	}
 	if authx := genAuthx(path, strings.Join(signParts, "&")); authx != "" {
 		req.Header.Set("Authx", authx)
+	}
+	if call.Authorization != "" {
+		// [lc-2513] 桌面 fnapi.rs 同款头（同 callFnOSJSON）
+		req.Header.Set("Authorization", call.Authorization)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	}
 	if call.Cookie != "" {
 		req.Header.Set("Cookie", call.Cookie)

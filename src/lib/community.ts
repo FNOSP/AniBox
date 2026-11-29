@@ -38,7 +38,21 @@ export type CommunityMe = {
   badge?: CommunityRole;
   role: CommunityRole;
   status: string;
+  muteUntil?: number;
   banned?: boolean;
+  createdAt: number;
+  lastLoginAt?: number;
+  stats: { posts: number; comments: number };
+};
+
+/** 讨论区点击头像快捷查看的用户公开资料（不含隐私字段） */
+export type CommunityUserProfile = {
+  id: string;
+  nick: string;
+  nickSuffix: string;
+  badge?: CommunityRole;
+  avatarKey?: string;
+  status: string;
   createdAt: number;
   stats: { posts: number; comments: number };
 };
@@ -115,6 +129,25 @@ export const revokeDevice = (id: string) => invoke("community_v2_revoke_device",
 
 export const revokeOtherDevices = () => invoke("community_v2_revoke_others");
 
+export const changePassword = (currentPassword: string, newPassword: string, revokeOthers = true) =>
+  invoke<{ ok: boolean }>("community_v2_change_password", {
+    currentPassword,
+    newPassword,
+    revokeOthers,
+  });
+
+export const deleteAccount = (password: string) =>
+  invoke<{ ok: boolean }>("community_v2_delete_account", { password });
+
+export const requestPasswordReset = (email: string) =>
+  invoke<{ cooldownSec: number; maskedEmail: string }>("community_v2_reset_request", { email });
+
+export const confirmPasswordReset = (email: string, code: string, newPassword: string) =>
+  invoke<{ ok: boolean }>("community_v2_reset_confirm", { email, code, newPassword });
+
+export const fetchUserProfile = (accountId: string) =>
+  invoke<CommunityUserProfile>("community_v2_user_profile", { accountId });
+
 /* ── 图片（P2，lc-2442）────────────────────────────── */
 
 /** community_prepare_image 返回（压缩完成后暂存于 Rust 侧，凭 preparedId 上传） */
@@ -178,6 +211,8 @@ export type CommunityPostImage = {
 
 export type CommunityPost = {
   id: string;
+  /** 作者云 ID（用于点击头像查看公开资料） */
+  accountId?: string;
   nick: string;
   /** 作者昵称后缀快照（admin 账号为空串 = 免 @） */
   nickSuffix?: string;
@@ -462,6 +497,7 @@ export type PostReplyNode = {
   id: string;
   parentId: string | null;
   rootId: string | null;
+  accountId?: string | null;
   nick: string;
   nickSuffix?: string;
   badge?: CommunityRole;

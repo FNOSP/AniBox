@@ -202,12 +202,25 @@
   background: transparent;
   overflow: hidden;
 }
+.cv2-avatar.is-preset,
+.cv2-fava.is-preset,
+.cv2-rava.is-preset,
+.tg-msg-ava.is-preset {
+  background: var(--input-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
 .cv2-ava-img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   border-radius: 50%;
   display: block;
+}
+.cv2-ava-img.is-preset {
+  width: 82%;
+  height: 82%;
+  object-fit: contain;
+  border-radius: 0;
 }
 .cv2-avatar-btn {
   position: relative;
@@ -238,9 +251,107 @@
 .cv2-avatar-btn:focus-visible .cv2-avatar-mask {
   opacity: 1;
 }
+
+/* ── 内置头像选择弹窗 ───────────────────────────────────────── */
+.cv2-avapick-modal {
+  width: min(520px, 92vw);
+  max-height: min(600px, 84vh);
+  display: flex;
+  flex-direction: column;
+}
+.cv2-avapick-body {
+  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+}
+.cv2-avapick-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cv2-avapick-pill {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.cv2-avapick-pill:hover {
+  color: var(--text-strong);
+  border-color: rgb(var(--accent-rgb) / 0.45);
+}
+.cv2-avapick-pill.on {
+  background: rgb(var(--accent-rgb) / 0.16);
+  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.5);
+  font-weight: 600;
+}
+.cv2-avapick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 8px;
+  overflow-y: auto;
+  padding: 2px 4px 4px 2px;
+}
+.cv2-avapick-item {
+  aspect-ratio: 1 / 1;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1.5px solid transparent;
+  background: var(--input-bg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+.cv2-avapick-item:hover:not(:disabled) {
+  transform: scale(1.06);
+  background: var(--bg-2);
+  border-color: rgb(var(--accent-rgb) / 0.4);
+}
+.cv2-avapick-item.on {
+  border-color: var(--accent);
+  background: rgb(var(--accent-rgb) / 0.14);
+}
+.cv2-avapick-item:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.cv2-avapick-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.cv2-avapick-ft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--line);
+}
 @media (prefers-reduced-motion: reduce) {
-  .cv2-avatar-mask {
+  .cv2-avatar-mask,
+  .cv2-avapick-pill,
+  .cv2-avapick-item {
     transition: none;
+  }
+  .cv2-avapick-item:hover:not(:disabled) {
+    transform: none;
   }
 }
 .cv2-acct-main {

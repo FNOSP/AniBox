@@ -7,7 +7,6 @@
    - 5 张媒体库盲盒卡螺旋出包、扇形排布、3D 悬停/翻牌、放大检视回调 */
 import type { BlindBoxCardEntry, BlindBoxPackRoll } from "../../../lib/blindBoxDraw";
 import type { BlindBoxSoundController } from "../../../lib/blindBoxSound";
-import { imgUrl } from "../../../lib/images";
 import { PACK_COPY, PACK_THEMES, RARITY_VISUALS, type PackTheme } from "./packThemes";
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -124,12 +123,15 @@ function buildMediaCardMarkup(entry: BlindBoxCardEntry): string {
   const edges =
     '<i class="bbox-card-edge"></i><i class="bbox-card-edge"></i><i class="bbox-card-edge"></i>';
   const back = buildCardBackMarkup();
-  const posterSrc = imgUrl(entry.item.poster || entry.item.series_poster || "");
-  const title = escapeHtml(entry.item.title);
+  const posterSrc = entry.posterUrl || "";
+  const title = escapeHtml(entry.title);
   const kindLabel = entry.mediaKind === "tv" ? "剧集" : "电影";
-  const statusBadge = entry.watched
-    ? `<span class="bbox-status-badge watched">已看</span>`
-    : `<span class="bbox-status-badge unwatched">未看</span>`;
+  const statusBadge =
+    entry.source === "trending"
+      ? `<span class="bbox-status-badge trending">热门新剧</span>`
+      : entry.watched
+        ? `<span class="bbox-status-badge watched">已看</span>`
+        : `<span class="bbox-status-badge unwatched">未看</span>`;
   const ratingBadge =
     entry.rating !== null
       ? `<span class="bbox-rating-stamp">★ ${entry.rating.toFixed(1)}</span>`
@@ -139,6 +141,12 @@ function buildMediaCardMarkup(entry: BlindBoxCardEntry): string {
   const posterHtml = posterSrc
     ? `<img class="bbox-poster-img" src="${escapeHtml(posterSrc)}" alt="${title}" draggable="false" />`
     : `<div class="bbox-poster-fallback"><span>${title.slice(0, 2)}</span></div>`;
+  const serialText =
+    entry.source === "trending"
+      ? "热门榜单 · 未入库"
+      : entry.watched
+        ? "库内重温"
+        : "片库新发现";
 
   return (
     edges +
@@ -156,7 +164,7 @@ function buildMediaCardMarkup(entry: BlindBoxCardEntry): string {
     `</div>` +
     `<p class="bbox-card-trait">${escapeHtml(entry.metaLine)}</p>` +
     `<div class="bbox-card-foot-row">` +
-    `<span class="bbox-card-serial">${entry.watched ? "库内重温" : "片库新发现"}</span>` +
+    `<span class="bbox-card-serial">${serialText}</span>` +
     `<span class="bbox-card-rarity"><i class="bbox-rarity-gems">${entry.rarityMark}</i> ${entry.rarityLabel}</span>` +
     `</div>` +
     `</div>` +
@@ -1436,7 +1444,7 @@ export class BlindBoxStageEngine {
     if (rank >= 4) {
       this.showBanner(
         entry.rarity === "secret" ? "SECRET RARE HIT" : "ULTRA RARE HIT",
-        `${entry.rarity === "secret" ? "殿堂高分" : "口碑佳作"} · ${entry.item.title}`,
+        `${entry.rarity === "secret" ? "殿堂高分" : "口碑佳作"} · ${entry.title}`,
       );
     }
 

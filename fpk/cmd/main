@@ -60,10 +60,10 @@ start() {
     if [ -n "$FNTV_SERVICE_PORT" ]; then
       SVC_PORT="$FNTV_SERVICE_PORT"
     fi
-    if [ -n "$FNTV_UPSTREAM_PORT" ]; then
-      UPSTREAM_ARG="--upstream http://127.0.0.1:$FNTV_UPSTREAM_PORT"
-    fi
-    log "wizard.env: FNTV_SERVICE_PORT=$FNTV_SERVICE_PORT FNTV_UPSTREAM_PORT=$FNTV_UPSTREAM_PORT"
+    # [lc-2517] 向导不再询问影视端口（新版 fnOS 影视=系统 Web 端口的 /v/ 路径，
+    # TRIM_SYS_WEB_PORT 由 fnOS 注入真实值；resolveUpstream 带活性探测自动兜底）。
+    :
+    log "wizard.env: FNTV_SERVICE_PORT=$FNTV_SERVICE_PORT"
   fi
   log "effective: SVC_PORT=$SVC_PORT UPSTREAM_ARG=${UPSTREAM_ARG:-<builtin>}"
 

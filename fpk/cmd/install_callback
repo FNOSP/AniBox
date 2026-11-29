@@ -33,29 +33,27 @@ log="$(dirname "$TRIM_PKGVAR")/wizard_install.log"
 {
   echo "==== install_callback wizard vars ===="
   echo "wizard_service_port=${wizard_service_port:-<unset>}"
-  echo "wizard_upstream_port=${wizard_upstream_port:-<unset>}"
+
   echo "existing wizard.env: $([ -f "$ENVFILE" ] && echo yes || echo no)"
 } >> "$log" 2>&1
 
-if [ -n "$wizard_service_port" ] || [ -n "$wizard_upstream_port" ]; then
-  # 读回现有值作为缺省（防「向导传空/只传一项」把另一项抹掉）
+# [lc-2517] 影视端口（wizard_upstream_port）已从向导删除：新版 fnOS 影视=系统 Web
+# 端口的 /v/ 路径，上游由后端按 TRIM_SYS_WEB_PORT + 活性探测自动推导（resolveUpstream）。
+if [ -n "$wizard_service_port" ]; then
+  # 读回现有值作为缺省（防「向导传空」把已有值抹掉）
   CUR_SVC=""
-  CUR_UP=""
   if [ -f "$ENVFILE" ]; then
     # shellcheck disable=SC1090
     . "$ENVFILE" 2>/dev/null
     CUR_SVC="$FNTV_SERVICE_PORT"
-    CUR_UP="$FNTV_UPSTREAM_PORT"
   fi
 
   NEW_SVC="${wizard_service_port:-$CUR_SVC}"
-  NEW_UP="${wizard_upstream_port:-$CUR_UP}"
 
   {
     echo "# AniBox 安装/升级向导端口配置（由 cmd/install_callback 生成，供 cmd/main 启动读取）"
     echo "# 手动改动本文件后重启应用即可生效。"
     [ -n "$NEW_SVC" ] && echo "FNTV_SERVICE_PORT=$NEW_SVC"
-    [ -n "$NEW_UP" ] && echo "FNTV_UPSTREAM_PORT=$NEW_UP"
   } > "$ENVFILE"
 fi
 

@@ -1025,13 +1025,17 @@ fn parse_trakt_all_time_stats(v: &Value) -> Option<Value> {
     }))
 }
 
-/// 用户「所有时间」统计（优先走官方轻量非 VIP 端点 `GET /users/{slug}/stats`，失败不写入全 0 毒化缓存）。
+/// 用户「所有时间」统计：
+/// · 优先走官方轻量非 VIP 端点 `GET /users/{slug}/stats`；
+/// · Trakt 上游对该端点有 1 小时公共 CDN 缓存（`s-maxage=3600`），同步后常返回 HTTP 200 的全 0 JSON；
+///   因此当 stats 返回全 0（或请求失败）时，自动走实时鉴权接口 `/sync/watched/shows?extended=noseasons`
+///   与 `/sync/watched/movies` 交叉核验并取较大值；且全 0 结果不落盘缓存。
 #[tauri::command]
 pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Value, String> {
     let force = force.unwrap_or(false);
     let slug = slug_or_default(&app);
-    // v2 缓存键：自动淘汰旧版因请求失败被写死的全 0 缓存
-    let cache_key = format!("json:trakt:stats:v2:{slug}");
+    // v3 缓存键：自动淘汰旧版被 Trakt CDN 全 0 污染的缓存
+    let cache_key = format!("json:trakt:stats:v3:{slug}");
 
     if !force {
         if let Some(cached) = disk_cache::json_get(&cache_key, STATS_TTL_SECS) {
@@ -1047,22 +1051,26 @@ pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Val
         }
     }
 
-    // 若自定义 slug 返回 404/非 2xx，尝试 /users/me/stats 兜底
     let primary_ok = matches!(&stats_res, Ok((c, _)) if *c < 400);
     if !primary_ok && slug != "me" {
         stats_res = trakt_authed_req(&app, reqwest::Method::GET, "/users/me/stats", None).await;
     }
 
-    if let Ok((code, val)) = stats_res {
-        if code < 400 {
-            if let Some(out) = parse_trakt_all_time_stats(&val) {
-                disk_cache::json_put(&cache_key, &out);
-                return Ok(out);
-            }
+    let parsed_stats = stats_res
+        .ok()
+        .and_then(|(code, val)| if code < 400 { parse_trakt_all_time_stats(&val) } else { None });
+
+    if let Some(ref st) = parsed_stats {
+        let plays = st.get("totalPlays").and_then(|v| v.as_i64()).unwrap_or(0);
+        let shows = st.get("watchedShows").and_then(|v| v.as_i64()).unwrap_or(0);
+        let movies = st.get("watchedMovies").and_then(|v| v.as_i64()).unwrap_or(0);
+        if plays > 0 || shows > 0 || movies > 0 {
+            disk_cache::json_put(&cache_key, st);
+            return Ok(st.clone());
         }
     }
 
-    // 兜底：回退 sync/watched + sync/ratings，且只有至少一个请求成功才写缓存
+    // stats 失败或 Trakt CDN 返回全 0：走实时鉴权接口交叉核验
     let (wm_res, ws_res, rt_res) = tokio::join!(
         trakt_authed_req(&app, reqwest::Method::GET, "/sync/watched/movies", None),
         trakt_authed_req(&app, reqwest::Method::GET, "/sync/watched/shows?extended=noseasons", None),
@@ -1084,7 +1092,7 @@ pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Val
         .ok()
         .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None });
 
-    if movies_opt.is_none() && shows_opt.is_none() && ratings_opt.is_none() {
+    if parsed_stats.is_none() && movies_opt.is_none() && shows_opt.is_none() && ratings_opt.is_none() {
         return Err("获取 Trakt 统计失败，请稍后重试".into());
     }
 
@@ -1092,11 +1100,13 @@ pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Val
     let shows = shows_opt.unwrap_or_default();
     let ratings = ratings_opt.unwrap_or_default();
 
-    let watched_episodes: i64 = shows
+    let rt_watched_movies = movies.len() as i64;
+    let rt_watched_shows = shows.len() as i64;
+    let rt_watched_episodes: i64 = shows
         .iter()
         .map(|x| x.get("plays").and_then(|v| v.as_i64()).unwrap_or(0))
         .sum();
-    let total_plays: i64 = movies
+    let rt_total_plays: i64 = movies
         .iter()
         .chain(shows.iter())
         .map(|x| x.get("plays").and_then(|v| v.as_i64()).unwrap_or(1))
@@ -1110,17 +1120,35 @@ pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Val
         }
     }
 
+    let base_get = |k: &str| -> i64 {
+        parsed_stats
+            .as_ref()
+            .and_then(|s| s.get(k))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+    };
+
+    let watched_movies = rt_watched_movies.max(base_get("watchedMovies"));
+    let watched_shows = rt_watched_shows.max(base_get("watchedShows"));
+    let watched_episodes = rt_watched_episodes.max(base_get("watchedEpisodes"));
+    let total_plays = rt_total_plays.max(base_get("totalPlays"));
+    let total_minutes = base_get("totalMinutes");
+    let ratings_count = (ratings.len() as i64).max(base_get("ratingsCount"));
+    let comments_count = base_get("commentsCount");
+
     let out = json!({
-        "watchedMovies": movies.len(),
-        "watchedShows": shows.len(),
+        "watchedMovies": watched_movies,
+        "watchedShows": watched_shows,
         "watchedEpisodes": watched_episodes,
         "totalPlays": total_plays,
-        "totalMinutes": 0,
-        "ratingsCount": ratings.len(),
-        "commentsCount": 0,
+        "totalMinutes": total_minutes,
+        "ratingsCount": ratings_count,
+        "commentsCount": comments_count,
         "ratingDist": dist,
     });
-    disk_cache::json_put(&cache_key, &out);
+    if total_plays > 0 || watched_shows > 0 || watched_movies > 0 || ratings_count > 0 || comments_count > 0 {
+        disk_cache::json_put(&cache_key, &out);
+    }
     Ok(out)
 }
 

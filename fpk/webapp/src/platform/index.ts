@@ -571,14 +571,26 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     return j as T;
   }
 
-  /* 5.62) [lc-2540] 桌面命令族（trakt_/bgm_/iptv_ 等 Rust 下划线命名）：
-     拷自桌面的组件调用点零改动，统一转发 Go bridge/webapp/desktop/invoke。
-     iptv_play 例外：Go 探速择优后改派本地事件（网页播放器 startLive 直播 HLS）。 */
+  /* 5.62) [lc-2540/2548] 桌面命令族（trakt_/bgm_/iptv_/tmdb_credits/metadata_/subtitle_/
+     feedback_list 等 Rust 下划线命名）：拷自桌面的组件调用点零改动，统一转发
+     Go bridge/webapp/desktop/invoke。iptv_play 例外：Go 探速择优后改派本地事件
+     （网页播放器 startLive 直播 HLS）。 */
+  const DESKTOP_CMDS = [
+    "iptv_channels_get", "iptv_sources_test", "feedback_list",
+    "tmdb_credits", "tmdb_season_stills", "tmdb_rating_details",
+    "metadata_search", "metadata_get_override", "metadata_set_override", "metadata_clear_override",
+    "subtitle_search", "subtitle_download",
+  ];
+  const DESKTOP_ARG_WRAP = ["tmdb_credits"]; // 桌面 Tauri { arg: {...} } 包裹族
   if (
     typeof cmd === "string" &&
-    (cmd.startsWith("trakt_") || cmd.startsWith("bgm_") || cmd === "iptv_channels_get")
+    (cmd.startsWith("trakt_") || cmd.startsWith("bgm_") || DESKTOP_CMDS.includes(cmd))
   ) {
-    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", { cmd, args: args ?? {} });
+    let payload = (args ?? {}) as Record<string, unknown>;
+    if (DESKTOP_ARG_WRAP.includes(cmd) && payload.arg && typeof payload.arg === "object") {
+      payload = payload.arg as Record<string, unknown>;
+    }
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", { cmd, args: payload });
     if (r && r.ok === false && r.error) throw new Error(String(r.error));
     return r as T;
   }
@@ -628,6 +640,22 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   if (cmd === "watched_get_all") {
     // 飞牛可用的卡片走 set_item_watched 回读；本地标记第一版空集（不会误标）
     return { items: [] as string[] } as T;
+  }
+  if (cmd === "subtitle_download") {
+    let payload = (args ?? {}) as Record<string, unknown>;
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", { cmd, args: payload });
+    if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    const resp = r as { mounted?: boolean; title?: string; data?: string };
+    // 网页端无本地缓存目录：base64 留 localStorage（同名字幕下次播放可复用；超出配额静默跳过）
+    if (resp?.data) {
+      try {
+        localStorage.setItem(`fntv:subtitle:${resp.title ?? "sub"}`, resp.data);
+        return { mounted: false, title: resp.title } as T;
+      } catch {
+        /* 容量超限：仍返回原始响应 */
+      }
+    }
+    return r as T;
   }
   if (cmd === "tmdb_show_details") {
     const arg = args?.arg && typeof args.arg === "object" ? args.arg : (args ?? {});

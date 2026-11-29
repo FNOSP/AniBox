@@ -84,6 +84,8 @@ func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
 	// [lc-2535] 社区 v2 命令族 + 图片管线（token 服务端持有），见 community_invoke.go
 	b.MountCommunity(mux)
+	// [lc-2540] 桌面命令族（trakt_/bgm_/iptv_ 等下划线命名 → 各 desktop_*.go）
+	b.MountDesktop(mux)
 }
 
 // webappInvoke 统一命令分发。每个 case 对齐 Rust 侧命令注释里的飞牛端点。
@@ -383,6 +385,36 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out, err := b.handleTmdbMiniBatch(items)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+
+	/* ── [lc-2540] 桌面 TMDB 命令族（Polaris 书架 / 五模式发现流）── */
+	case "tmdb_polaris_shelf", "tmdb_discover":
+		var arg map[string]any
+		if raw := args.raw("arg"); len(raw) > 0 && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &arg); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad arg: "+err.Error())
+				return
+			}
+		} else if len(args) > 0 {
+			arg = map[string]any{}
+			for k, v := range args {
+				var tmp any
+				if json.Unmarshal(v, &tmp) == nil {
+					arg[k] = tmp
+				}
+			}
+		}
+		var out any
+		var err error
+		if cmd == "tmdb_polaris_shelf" {
+			out, err = b.handleTmdbPolarisShelf(arg)
+		} else {
+			out, err = b.handleTmdbDiscover(arg)
+		}
 		if err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 			return

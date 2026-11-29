@@ -61,6 +61,7 @@ import { bgmImg, pickImgStr, pickLargestImg, tmdbImg } from "./lib/images";
 import { DUR, prefersReducedMotion } from "./lib/motion";
 import { DEFAULT_SETTINGS, readThemeSoundPrefs, writeThemeSoundPrefs } from "./lib/settings";
 import { applyThemeToDocument, readStoredTheme, THEME_STORAGE_KEY } from "./lib/theme";
+import { applyAmbientTintToDocument, sampleAmbientRgb } from "./lib/ambientTint";
 // [liquid-theme] 液体主题切换：揭示层内是新主题作用域的视觉快照，液体经过处即换主题
 import { useLiquidThemeReveal } from "./components/liquid-theme";
 import { computeUiAlpha } from "./lib/uiOpacity";
@@ -342,6 +343,30 @@ function App() {
   // 只在首页生效：发现/库/详情页顶栏底下是应用底色 → 交回 "auto"（跟随主题）。
   const [heroTone, setHeroTone] = useState<ChromeTone>("auto");
   const onHeroTone = useCallback((t: ChromeTone) => setHeroTone(t), []);
+  // [ambient-tint] 动态海报环境光：仅在设置中详情页版式切为 "polaris"（影院）且非性能模式时生效。
+  const [homeHeroSrc, setHomeHeroSrc] = useState<string | null>(null);
+  const [detailHeroSrc, setDetailHeroSrc] = useState<string | null>(null);
+  const onHomeHeroSrc = useCallback((src: string | null) => setHomeHeroSrc(src), []);
+  const onDetailAmbientSrc = useCallback((src: string | null) => setDetailHeroSrc(src), []);
+  useEffect(() => {
+    const enabled = settings.detailStyle === "polaris" && !settings.perfMode;
+    if (!enabled) {
+      applyAmbientTintToDocument(null);
+      return;
+    }
+    const targetSrc = view === "detail" ? detailHeroSrc : view === "home" ? homeHeroSrc : null;
+    if (!targetSrc) {
+      applyAmbientTintToDocument(null);
+      return;
+    }
+    let alive = true;
+    void sampleAmbientRgb(targetSrc).then((rgb) => {
+      if (alive) applyAmbientTintToDocument(rgb);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [settings.detailStyle, settings.perfMode, view, homeHeroSrc, detailHeroSrc]);
   // 启动会话检查期：不渲染任何视图，避免带有效会话时闪登录页
   const [booting, setBooting] = useState(true);
   const [username, setUserName] = useState("");
@@ -1075,6 +1100,7 @@ function App() {
     theme,
     onChange: setTheme,
     applyDomTheme: applyThemeToDocument,
+    backing: { light: "#eef0f5", dark: "#12141a" },
     // 性能模式 / 系统减少动效 → 直接切（不铺全屏重绘层）
     instant: settings.perfMode || prefersReducedMotion(),
     audioEnabled: settings.themeSound,
@@ -1649,6 +1675,7 @@ function App() {
                 onPlay={play}
                 onOpenItem={openItem}
                 onHeroTone={onHeroTone}
+                onHeroSrc={onHomeHeroSrc}
                 onEditMeta={posterEditMeta}
                 onRefreshMeta={posterRefreshMeta}
               />
@@ -1734,6 +1761,7 @@ function App() {
                 movieDetailStyle={settings.movieDetailStyle ?? "editorial"}
                 /* [lc-2396] 详情页版式（剧集/电影共用）：original（原有，默认）| polaris（Polaris 全屏详情页） */
                 detailStyle={settings.detailStyle ?? "original"}
+                onAmbientSrc={onDetailAmbientSrc}
                 onOpenTmdb={openTmdbRecommendation}
                 onOpenPerson={openPerson}
                 onBack={() => {

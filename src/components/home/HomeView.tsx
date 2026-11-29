@@ -35,6 +35,7 @@ export function HomeView({
   onPlay,
   onOpenItem,
   onHeroTone,
+  onHeroSrc,
   onEditMeta,
   onRefreshMeta,
 }: {
@@ -63,6 +64,8 @@ export function HomeView({
   onOpenItem: (item: MediaItem) => void;
   /** [lc-123-rev4] hero 图亮度采样结果上报（App → TitleBar 自适应反色） */
   onHeroTone?: (t: ChromeTone) => void;
+  /** [ambient-tint] 当前轮播主图地址上报（影院模式同步动态海报环境光） */
+  onHeroSrc?: (src: string | null) => void;
   /** [lc-1654] 海报卡「编辑元数据 / 刷新元数据」由 App 注入（弹窗不在卡片内部） */
   onEditMeta?: (item: MediaItem) => void;
   onRefreshMeta?: (item: MediaItem) => void;
@@ -446,6 +449,7 @@ export function HomeView({
               onPlay={onPlay}
               onDetail={onOpenItem}
               onTone={onHeroTone}
+              onActiveSrc={onHeroSrc}
             />
             {continueSection(true)}
           </div>
@@ -457,6 +461,7 @@ export function HomeView({
             onPlay={onPlay}
             onDetail={onOpenItem}
             onTone={onHeroTone}
+            onActiveSrc={onHeroSrc}
           />
         )}
         {/* [lc-2047] 一个库都没有（游客态）时整条不渲染：否则会浮着一个孤零零的

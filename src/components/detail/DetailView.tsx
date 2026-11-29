@@ -417,6 +417,7 @@ export function DetailView({
   webrsOn = false,
   movieDetailStyle = "editorial",
   detailStyle = "original",
+  onAmbientSrc,
 }: {
   base: MediaItem;
   onBack: () => void;
@@ -437,6 +438,8 @@ export function DetailView({
    *  "original" = 原有版式（默认，行为一字未改）| "polaris" = Polaris 全屏详情页。
    *  走 polaris 时下面几条原始渲染分支全部让位（见 return 里的分支条件）。 */
   detailStyle?: "original" | "polaris";
+  /** [ambient-tint] 影院详情页上报背景/海报地址，供动态海报环境光同步采样 */
+  onAmbientSrc?: (src: string | null) => void;
 }) {
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [seasons, setSeasons] = useState<Season[]>([]);
@@ -2625,6 +2628,18 @@ export function DetailView({
   const prefPoster = artUrlOf(artworkApplied.poster ?? artworkPicks.poster);
   const prefBackdrop = artUrlOf(artworkApplied.backdrop ?? artworkPicks.backdrop);
   const prefLogo = artUrlOf(artworkApplied.logo ?? artworkPicks.logo);
+
+  // [ambient-tint] 影院版式（polaris）时上报当前主图供动态海报环境光采样
+  const ambientTargetSrc =
+    detailStyle === "polaris" && dataReady
+      ? prefBackdrop || movieBackdrop || prefPoster || poster || null
+      : null;
+  useEffect(() => {
+    onAmbientSrc?.(ambientTargetSrc);
+    return () => {
+      onAmbientSrc?.(null);
+    };
+  }, [ambientTargetSrc, onAmbientSrc]);
 
 
 

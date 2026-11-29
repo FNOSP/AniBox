@@ -1,22 +1,64 @@
-// LoginGate —— [lc-2507] 未登录引导屏（替代旧行为「自动跳旧页登录链」）。
+// LoginGate —— [lc-2509] 未登录引导屏 + 内建登录表单（同源登录桥，不再跳出命名空间）。
 //
-// 背景（刷新循环血案）：旧实现 SPA 探测未登录就 `location.href = "/v/index.html?redirect=…"`
-// （旧页登录链），而 1.5.5 起旧页 HTML 一律 302 回 SPA → 未登录 → 再跳 → 无限刷新
-// （用户报「安装后屏幕一直闪一直刷新」）。
-// 现改为**引导屏**：不自动跳转，由用户点击「去登录」（带 redirect= 参数穿过 Go 侧
-// 登录链放行闸 → 上游影视登录视图）或「重试」（probe 重新探测）。
-// Go 侧配套：proxy.go 的 302 拦截放行带 redirect 参数的 /v/ HTML（登录链专用通道）。
+// 演进：v1 自动跳旧页登录链（被 Go 302 弹回 → 刷新循环，1.5.5 真机血案）；v2 引导屏 +
+//「去登录」按钮（fnOS 微应用窗口把命名空间外的导航弹回应用首页——真机「一点就跳回来」）。
+// v3（本版）：SPA 直接 POST 账号密码到 Go 登录桥 /app/fntvplus/api/bridge/webapp/login
+// （服务端转发飞牛 v1 明文登录 + 会话 Cookie 剥 Secure/Domain 落同源）→ probe 通过进应用。
+// 登录链（/v/index.html?redirect=…）保留为 Go 侧放行闸的既有能力，但不再是主路径。
 
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { invoke } from "@/platform";
 
 const SPA_ENTRY = "/app/fntvplus/web/";
 
-/** 登录链入口：redirect= 参数是穿过 Go 302 拦截的通行证（proxy.go 按它放行）。 */
+/** 登录链入口（保留：redirect= 参数是穿过 Go 302 拦截的通行证）。 */
 export function loginChainUrl(): string {
   return "/v/index.html?redirect=" + encodeURIComponent(SPA_ENTRY);
 }
 
-export function LoginGate({ detail }: { detail?: string }) {
+type LoginState = "idle" | "busy" | "err";
+
+export function LoginGate({ detail, onSuccess }: { detail?: string; onSuccess: () => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [state, setState] = useState<LoginState>("idle");
+  const [errMsg, setErrMsg] = useState("");
+
+  const submit = useCallback(
+    async (e?: React.FormEvent) => {
+      e?.preventDefault();
+      if (state === "busy") return;
+      const u = username.trim();
+      if (!u || !password) {
+        setState("err");
+        setErrMsg("请填写账号与密码");
+        return;
+      }
+      setState("busy");
+      setErrMsg("");
+      try {
+        // 桌面 lib.rs login 的网页端同语义桥（v1 明文 + 30s 失败冷却在 Go 侧）
+        const r = await invoke<{ code?: number; error?: string; message?: string }>("webapp_login", {
+          username: u,
+          password,
+        });
+        if (r && typeof r.code === "number" && r.code !== 0) {
+          // 飞牛错误码原样展示（-15=密码错/临时封禁提示由 Go 侧文案兜底）
+          setState("err");
+          setErrMsg(String(r.error || r.message || `登录失败（code=${r.code}）`));
+          return;
+        }
+        onSuccess();
+      } catch (ex) {
+        setState("err");
+        setErrMsg(String(ex));
+      } finally {
+        setState("idle");
+      }
+    },
+    [username, password, state, onSuccess],
+  );
+
   const style = useMemo(
     () => ({
       wrap: {
@@ -32,58 +74,91 @@ export function LoginGate({ detail }: { detail?: string }) {
         display: "flex",
         flexDirection: "column" as const,
         alignItems: "center",
-        gap: 14,
-        maxWidth: 420,
-        padding: "36px 44px",
+        gap: 12,
+        width: 360,
+        padding: "32px 36px",
         borderRadius: 20,
         background: "var(--bg-2, #17171c)",
         border: "1px solid var(--line-1, rgba(255,255,255,.08))",
-        textAlign: "center" as const,
       },
       title: { fontSize: 17, fontWeight: 600, color: "var(--text-strong, #fff)" },
-      desc: { fontSize: 13, lineHeight: 1.7, color: "var(--text-2, rgba(255,255,255,.62))" },
-      row: { display: "flex", gap: 10, marginTop: 6 },
+      desc: { fontSize: 12.5, lineHeight: 1.7, color: "var(--text-2, rgba(255,255,255,.62))", textAlign: "center" as const },
+      field: {
+        width: "100%",
+        boxSizing: "border-box" as const,
+        borderRadius: 10,
+        border: "1px solid var(--line-1, rgba(255,255,255,.14))",
+        background: "var(--bg-3, rgba(255,255,255,.05))",
+        color: "var(--text-1, rgba(255,255,255,.9))",
+        fontSize: 13.5,
+        padding: "10px 14px",
+        outline: "none",
+      },
+      err: { fontSize: 12.5, lineHeight: 1.6, color: "#ff7a7a", width: "100%" },
+      row: { display: "flex", gap: 10, width: "100%", marginTop: 2 },
       primary: {
         appearance: "none" as const,
         border: "none",
         borderRadius: 999,
-        padding: "9px 22px",
-        fontSize: 13,
+        padding: "10px 0",
+        flex: 1,
+        fontSize: 13.5,
         fontWeight: 600,
         cursor: "pointer",
         color: "#fff",
         background: "var(--accent, #4c7dff)",
+        opacity: state === "busy" ? 0.6 : 1,
       },
       ghost: {
         appearance: "none" as const,
         border: "1px solid var(--line-1, rgba(255,255,255,.14))",
         borderRadius: 999,
-        padding: "9px 22px",
+        padding: "10px 20px",
         fontSize: 13,
         cursor: "pointer",
         color: "var(--text-1, rgba(255,255,255,.85))",
         background: "transparent",
       },
     }),
-    [],
+    [state],
   );
 
   return (
     <div style={style.wrap} role="alertdialog" aria-label="需要登录">
-      <div style={style.card}>
-        <div style={style.title}>需要登录飞牛账号</div>
+      <form style={style.card} onSubmit={submit}>
+        <div style={style.title}>登录飞牛账号</div>
         <div style={style.desc}>
-          {detail || "当前浏览器没有有效的登录会话。登录完成后回到本页即可正常使用。"}
+          {detail || "使用飞牛 NAS 的影视账号登录（与影视 App 同一账号）。"}
         </div>
+        <input
+          style={style.field}
+          type="text"
+          value={username}
+          autoComplete="username"
+          placeholder="账号"
+          onChange={(e) => setUsername(e.target.value)}
+        />
+        <input
+          style={style.field}
+          type="password"
+          value={password}
+          autoComplete="current-password"
+          placeholder="密码"
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        {state === "err" && errMsg ? <div style={style.err}>{errMsg}</div> : null}
         <div style={style.row}>
-          <button type="button" style={style.primary} onClick={() => (location.href = loginChainUrl())}>
-            去登录
+          <button type="submit" style={style.primary} disabled={state === "busy"}>
+            {state === "busy" ? "登录中…" : "登录"}
           </button>
           <button type="button" style={style.ghost} onClick={() => location.reload()}>
             重试
           </button>
         </div>
-      </div>
+        <div style={{ ...style.desc, fontSize: 11.5, opacity: 0.75 }}>
+          登录失败时请勿连续点击：飞牛会对连续密码错误临时封禁账号。
+        </div>
+      </form>
     </div>
   );
 }

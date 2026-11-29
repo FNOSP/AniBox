@@ -168,9 +168,9 @@ export type CommunityPost = {
   nickSuffix?: string;
   /** 作者徽章：admin = 认证 */
   badge?: CommunityRole;
-  /** 板块：talk=交流讨论（绑作品）| feedback=反馈建议（软件建议公开帖） */
+  /** 板块：talk=交流讨论（可选绑作品；不绑作品时 mediaType="chat" 为自由讨论消息）| feedback=反馈建议 */
   board: "talk" | "feedback";
-  mediaType: "movie" | "tv";
+  mediaType: "movie" | "tv" | "chat";
   tmdbId: number;
   workTitle: string;
   score: number | null;
@@ -244,7 +244,7 @@ export function newRequestId(): string {
 export const createPost = (
   args: {
     board: "talk" | "feedback";
-    mediaType?: "movie" | "tv";
+    mediaType?: "movie" | "tv" | "chat";
     tmdbId?: number;
     workTitle?: string;
     score?: number | null;

@@ -38,9 +38,10 @@ export function TgChannelSidebar({
     for (const p of posts) {
       if (p.deleted) continue;
       if ((p.score ?? 0) >= 4) high += 1;
-      if (!p.tmdbId || p.tmdbId <= 0 || !p.workTitle) continue;
+      if (!p.tmdbId || p.tmdbId <= 0 || !p.workTitle || p.mediaType === "chat") continue;
 
-      const key = `${p.mediaType}:${p.tmdbId}`;
+      const mt: "movie" | "tv" = p.mediaType === "movie" ? "movie" : "tv";
+      const key = `${mt}:${p.tmdbId}`;
       const meta = workMetaMap[key];
       const existing = map.get(key);
       if (existing) {
@@ -53,7 +54,7 @@ export function TgChannelSidebar({
         map.set(key, {
           key,
           tmdbId: p.tmdbId,
-          mediaType: p.mediaType,
+          mediaType: mt,
           title: meta?.title || p.workTitle,
           originalTitle: meta?.originalTitle || "",
           year: meta?.year || "",

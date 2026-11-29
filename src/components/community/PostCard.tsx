@@ -244,7 +244,7 @@ export function PostCard({
                   overview: "",
                   genres: [],
                 },
-                post.mediaType,
+                post.mediaType === "movie" ? "movie" : "tv",
               )
             }
             title={`查看《${workMeta?.title || post.workTitle}》详情`}

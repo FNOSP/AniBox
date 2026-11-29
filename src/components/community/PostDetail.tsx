@@ -50,7 +50,7 @@ export function PostDetail({
     try {
       const det = await fetchPostDetail(postId);
       setData(det);
-      if (det.post.board === "talk" && det.post.tmdbId > 0) {
+      if (det.post.board === "talk" && det.post.mediaType !== "chat" && det.post.tmdbId > 0) {
         const metaMap = await fetchTmdbMiniBatch([
           { mediaType: det.post.mediaType, tmdbId: det.post.tmdbId },
         ]).catch((): Record<string, TmdbMiniMeta> => ({}));

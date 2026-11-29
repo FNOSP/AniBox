@@ -37,6 +37,8 @@ export function ReactionBar({
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [pickerOpen]);
 
+  const myReaction = reactions.find((r) => r.mine);
+
   const handleToggle = async (emoji: string) => {
     if (!canWrite || busy) return;
     setPickerOpen(false);
@@ -45,6 +47,13 @@ export function ReactionBar({
     const prev = reactions;
     const existing = prev.find((r) => r.emoji === emoji);
     const removing = Boolean(existing?.mine);
+
+    // 每个账户对每条动态只能发表一次表情回应
+    if (!removing && myReaction) {
+      setErrTip("每条动态只能发表一次表情回应，点击已选表情可取消");
+      window.setTimeout(() => setErrTip(""), 2600);
+      return;
+    }
 
     // 乐观更新并触发弹跳动画
     let next: PostReactionItem[];
@@ -111,7 +120,7 @@ export function ReactionBar({
           </button>
         ))}
 
-        {canWrite && (
+        {canWrite && !myReaction && (
           <div className="cv2-react-addwrap">
             <button
               type="button"

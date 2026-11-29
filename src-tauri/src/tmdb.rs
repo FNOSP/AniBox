@@ -69,23 +69,17 @@ const THROTTLE_MAX_ATTEMPTS: usize = 4;
 const THROTTLE_BASE_BACKOFF_MS: u64 = 600;
 const THROTTLE_MAX_BACKOFF_MS: u64 = 8_000;
 
-/// [lc-1417] 详情页 TMDB 数据的落盘 TTL：**120 天**（用户指定："数据拉了直接本地落盘
-/// 不要老是拉取""落盘时间 120 天，用户也可自行清除"）。
-/// 覆盖演员表（CREDITS）与条目详情（SHOW，剧照/相似/别名那批）。
-/// 想立刻更新 → 设置面板「清理缓存」；那条命令会一并清掉这些。
-const CREDITS_TTL_SECS: u64 = 120 * 24 * 3600;
-/// 条目详情（tmdb_show_details）的 TTL，与上面同值、单独命名以便日后分别调整
-const SHOW_TTL_SECS: u64 = 120 * 24 * 3600;
-/// 单集剧照（tmdb_season_stills，`/3/tv/{id}/season/{n}`）的落盘 TTL：**24 小时**。
-/// 取舍：旧值 120 天对「追更剧」是致命的 —— 新集加入后默认路径会一直读到旧缓存（缺新集剧照）。
-/// 24h 让缓存最多陈旧一天；而**新集刚出现时前端会带 `force: true` 主动重拉**（跳过缓存并覆盖），
-/// 因此这里只需兜住「普通进入页面」的场景，不必为了追更把 TTL 压到几分钟（那会显著增加镜像请求）。
-/// 代价：非追更的老剧一天后也会重拉一次季度剧照，请求量很小、可接受。
-const SEASON_STILLS_TTL_SECS: u64 = 24 * 3600;
+/// 详情页 TMDB 元数据统一落盘 TTL：**30 天**（用户指定：点进剧集详情页拉取的元数据本地保存 30 天，不重复拉取）。
+/// 覆盖：演职员表（CREDITS）、条目详情（SHOW）、单集剧照（SEASON_STILLS）、评分分布（RATING）、演职员人物详情。
+/// 想立刻更新 → 详情页顶栏 ⟳ 强制刷新或设置面板「清理缓存」。
+const CREDITS_TTL_SECS: u64 = 30 * 24 * 3600;
+/// 条目详情（tmdb_show_details）的 TTL（30 天）
+const SHOW_TTL_SECS: u64 = 30 * 24 * 3600;
+/// 单集剧照（tmdb_season_stills，`/3/tv/{id}/season/{n}`）的落盘 TTL：**30 天**（新集出现或手动刷新时前端传 `force: true` 覆盖）。
+const SEASON_STILLS_TTL_SECS: u64 = 30 * 24 * 3600;
 
-/// [lc-1576] 评分分布（tmdb_rating_details，镜像 /rating-details 路由）的落盘 TTL：**24 小时**。
-/// 分布数据变化很慢（但比演员表/详情"活"一点——新评分每天都在涨），24h 是平衡点。
-const RATING_TTL_SECS: u64 = 24 * 3600;
+/// [lc-1576] 评分分布（tmdb_rating_details，镜像 /rating-details 路由）的落盘 TTL：**30 天**。
+const RATING_TTL_SECS: u64 = 30 * 24 * 3600;
 
 /// [lc-123-rev5] 发现页落盘缓存 TTL（用户反馈"刷得太频繁，想要"检测新增才刷新"）：
 ///   · 当季 12 小时 / 即将播出 24 小时 —— 这类榜单一天最多变一两次，镜像侧还有自己的边缘缓存；

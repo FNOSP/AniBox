@@ -311,8 +311,8 @@ button.tg-ftab.on::after {
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
-  backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   user-select: none;
 }
 
@@ -1167,8 +1167,8 @@ button.tg-side-btn {
   display: grid;
   place-items: center;
   cursor: pointer;
-  backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   transition: background-color 140ms ease, transform 140ms ease;
 }
 

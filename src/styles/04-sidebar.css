@@ -20,8 +20,8 @@
   /* 动态模糊玻璃：半透明底色 + backdrop-filter。透明度取 0.82，
      既保留毛玻璃质感，又不会让背后内容清楚透出来。 */
   background: rgba(245, 245, 247, 0.82);
-  backdrop-filter: blur(22px) saturate(1.35);
   -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  backdrop-filter: blur(22px) saturate(1.35);
   border-right: 1px solid var(--line);
   box-shadow: 8px 0 32px rgba(0, 0, 0, 0.14);
   padding: var(--sp-7) var(--sp-3) var(--sp-3);

@@ -455,8 +455,8 @@ button.bbox-tile:hover .bbox-tile-cta {
   background:
     radial-gradient(64% 54% at 50% 44%, rgba(36, 48, 86, 0.38) 0%, rgba(7, 10, 16, 0.94) 100%),
     rgba(6, 8, 14, 0.92);
-  backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
   color: #f4f5f7;
   animation: bboxModalIn 250ms var(--ease-out);
 }

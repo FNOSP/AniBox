@@ -573,8 +573,8 @@ html:not(.perf) .pdt-close {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
-  backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
   white-space: nowrap;
 }
 

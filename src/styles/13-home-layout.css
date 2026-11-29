@@ -211,8 +211,8 @@
   overflow-y: auto;
   border-radius: var(--r-lg);
   background: rgba(30, 34, 52, 0.92);
-  backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.28);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
   padding: var(--sp-3) var(--sp-3);

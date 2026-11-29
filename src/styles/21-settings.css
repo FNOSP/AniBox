@@ -477,16 +477,16 @@
   align-items: center;
   justify-content: center;
   background: rgba(8, 10, 16, 0.42);
-  backdrop-filter: blur(10px) saturate(1.15);
   -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.15);
   animation: fadeIn var(--dur-tap) ease both;
 }
 .close-ask-box {
   width: min(360px, 88vw);
   border-radius: var(--r-lg);
   background: var(--glass-bg);
-  backdrop-filter: blur(20px) saturate(1.2);
   -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  backdrop-filter: blur(20px) saturate(1.2);
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-card);
   padding: var(--sp-4) var(--sp-4) var(--sp-4);
@@ -566,8 +566,8 @@
   transition-duration: var(--dur-tap) !important;
   animation-duration: var(--dur-tap) !important;
   animation-delay: 0ms !important;
-  backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 /* [perf-opaque] 性能模式：磨砂（backdrop-filter）已关，但**外壳与侧栏仍跟随「界面透明度」**。
    [ui-opacity-fix] 早先这里用 `!important` 把 .app-shell / .sidebar 强制成实色，

@@ -91,24 +91,12 @@ export function PlatformSyncPanel({
         {traktStatus?.connected && traktStats && (
           <div className="tcal-trakt-grid" aria-label="Trakt 所有时间统计">
             <div className="tcal-trakt-cell">
-              <b>{(traktStats.watchedEpisodes ?? 0).toLocaleString()}</b>
-              <span>集数</span>
-            </div>
-            <div className="tcal-trakt-cell">
-              <b>{traktStats.watchedShows.toLocaleString()}</b>
-              <span>剧集</span>
-            </div>
-            <div className="tcal-trakt-cell">
-              <b>{traktStats.watchedMovies.toLocaleString()}</b>
-              <span>电影</span>
-            </div>
-            <div className="tcal-trakt-cell">
               <b>{traktStats.totalPlays.toLocaleString()}</b>
               <span>播放次数</span>
             </div>
             <div className="tcal-trakt-cell">
-              <b>{traktStats.ratingsCount.toLocaleString()}</b>
-              <span>评分</span>
+              <b>{traktStats.watchedShows.toLocaleString()}</b>
+              <span>剧集</span>
             </div>
             <div className="tcal-trakt-cell">
               <b>{(traktStats.commentsCount ?? 0).toLocaleString()}</b>

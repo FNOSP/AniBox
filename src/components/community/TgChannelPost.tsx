@@ -40,20 +40,20 @@ const SCORE_TEXT: Record<number, string> = {
   5: "力荐",
 };
 
-/** Telegram 频道气泡左下角小尾巴（telegram-tt MessageAppendix 原版路径） */
-function TgBubbleAppendix() {
+/** Telegram 频道气泡小尾巴（telegram-tt MessageAppendix 原版路径：他人左下 / 本人右下） */
+function TgBubbleAppendix({ isOwn }: { isOwn: boolean }) {
+  const d = isOwn
+    ? "M6 17H0V0c.193 2.84.876 5.767 2.05 8.782.904 2.325 2.446 4.485 4.625 6.48A1 1 0 016 17z"
+    : "M3 17h6V0c-.193 2.84-.876 5.767-2.05 8.782-.904 2.325-2.446 4.485-4.625 6.48A1 1 0 003 17z";
   return (
     <svg
-      className="tg-appendix"
+      className={`tg-appendix${isOwn ? " own" : ""}`}
       width="9"
       height="20"
       viewBox="0 0 9 20"
       aria-hidden="true"
     >
-      <path
-        className="tg-appendix-fill"
-        d="M3 17h6V0c-.193 2.84-.876 5.767-2.05 8.782-.904 2.325-2.446 4.485-4.625 6.48A1 1 0 003 17z"
-      />
+      <path className="tg-appendix-fill" d={d} />
     </svg>
   );
 }
@@ -163,7 +163,7 @@ export function TgChannelPost({
       : "发表评论";
 
   return (
-    <article className={`tg-msg${post.deleted ? " deleted" : ""}`}>
+    <article className={`tg-msg${post.mine ? " own" : ""}${post.deleted ? " deleted" : ""}`}>
       <span
         className="tg-msg-ava"
         style={{ background: senderBg }}
@@ -175,7 +175,7 @@ export function TgChannelPost({
       <div className="tg-msg-col">
         <div className="tg-msg-row">
           <div className={`tg-bubble${post.deleted ? " no-comments" : ""}`}>
-            <TgBubbleAppendix />
+            <TgBubbleAppendix isOwn={Boolean(post.mine)} />
 
             {/* 发送者名 + 认证徽章 + 星级评分 */}
             <div className="tg-bubble-hd">
@@ -194,10 +194,14 @@ export function TgChannelPost({
               </div>
 
               {post.score && post.score > 0 ? (
-                <span className="tg-score-tag" title={`评分：${post.score} 星`}>
-                  <span className="tg-score-stars">
-                    {Array.from({ length: post.score }, (_, idx) => (
-                      <IcoStar key={idx} size={11} />
+                <span className="tg-score-tag" title={`评分：${post.score} / 5 星`}>
+                  <span className="tg-score-stars" aria-hidden="true">
+                    {[1, 2, 3, 4, 5].map((i) => (
+                      <IcoStar
+                        key={i}
+                        size={11}
+                        className={i <= post.score! ? "filled" : "empty"}
+                      />
                     ))}
                   </span>
                   <span>{SCORE_TEXT[post.score] || `${post.score}星`}</span>
@@ -263,7 +267,11 @@ export function TgChannelPost({
 
             {/* 标题与正文 */}
             {post.title && <h4 className="tg-post-title">{post.title}</h4>}
-            {post.body && <p className="tg-post-body">{post.body}</p>}
+            {post.body ? (
+              <p className="tg-post-body">{post.body}</p>
+            ) : post.retracted && !post.deleted ? (
+              <p className="tg-post-retracted">正文已被管理员撤回（可点击气泡旁「恢复显示」还原）</p>
+            ) : null}
 
             {/* Reactions + 右下角时间 Meta */}
             <div className="tg-footer-meta">

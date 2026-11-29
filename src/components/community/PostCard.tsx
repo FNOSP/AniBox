@@ -204,10 +204,14 @@ export function PostCard({
             </>
           )}
           {!isFeedback && post.score && post.score > 0 ? (
-            <span className="cv2-score-pill" title={`评分：${post.score} 星`}>
-              <span className="cv2-score-stars">
-                {Array.from({ length: post.score }, (_, idx) => (
-                  <IcoStar key={idx} size={12} />
+            <span className="cv2-score-pill" title={`评分：${post.score} / 5 星`}>
+              <span className="cv2-score-stars" aria-hidden="true">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <IcoStar
+                    key={i}
+                    size={12}
+                    className={i <= post.score! ? "filled" : "empty"}
+                  />
                 ))}
               </span>
               <b>{SCORE_TEXT[post.score] || `${post.score}星`}</b>

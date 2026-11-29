@@ -38,7 +38,8 @@ import {
   type PostReactionItem,
   type TmdbMiniMeta,
 } from "../../lib/community";
-import type { TmdbDiscoverItem } from "../../types";
+import { resolveLibItem, useLibIndex } from "../../hooks/useLibIndex";
+import type { MediaItem, TmdbDiscoverItem } from "../../types";
 import { PersonalDashboard } from "../discover/community/PersonalDashboard";
 import { AdminPanel } from "./AdminPanel";
 import { AuthPanel } from "./AuthPanel";
@@ -69,13 +70,40 @@ export function CommunityPage({
   onBack,
   onRequireLogin,
   onOpenDetail,
+  onOpenLib,
 }: {
   embedded?: boolean;
   guest?: boolean;
   onBack?: () => void;
   onRequireLogin?: () => void;
   onOpenDetail?: (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
+  onOpenLib?: (item: MediaItem) => void;
 }) {
+  const lib = useLibIndex(!guest);
+
+  const openWorkItem = useCallback(
+    (it: TmdbDiscoverItem, mt: "tv" | "movie") => {
+      let hit: MediaItem | null =
+        resolveLibItem(lib.byTitle, it.title) ||
+        (it.originalTitle ? resolveLibItem(lib.byTitle, it.originalTitle) : null);
+      if (!hit && it.tmdbId > 0) {
+        for (const item of lib.byTitle.values()) {
+          if (item.tmdb_id === it.tmdbId) {
+            hit = item;
+            break;
+          }
+        }
+      }
+      if (hit && onOpenLib) {
+        onOpenLib(hit);
+      } else {
+        onOpenDetail?.(it, mt);
+      }
+    },
+    [lib.byTitle, onOpenDetail, onOpenLib],
+  );
+
+  const canOpenWork = Boolean(onOpenDetail || onOpenLib);
   const [session, setSession] = useState<LoadState>("loading");
   const [tab, setTab] = useState<Tab>("talk");
   const [talkSort, setTalkSort] = useState<"new" | "hot">("new");
@@ -347,7 +375,7 @@ export function CommunityPage({
       />
 
       {detailId ? (
-        <PostDetail postId={detailId} onBack={() => setDetailId("")} onOpenWork={onOpenDetail} />
+        <PostDetail postId={detailId} onBack={() => setDetailId("")} onOpenWork={canOpenWork ? openWorkItem : undefined} />
       ) : (
         <div className="dhub-cm-feed">
           {/* 主分区标签栏 */}
@@ -562,7 +590,7 @@ export function CommunityPage({
                                   onReactionsChange={(postId, next) =>
                                     setReactionMap((prev) => ({ ...prev, [postId]: next }))
                                   }
-                                  onOpenWork={onOpenDetail}
+                                  onOpenWork={canOpenWork ? openWorkItem : undefined}
                                 />
                               ))}
                             </div>
@@ -618,7 +646,7 @@ export function CommunityPage({
                   <TgChannelSidebar
                     posts={posts ?? []}
                     workMetaMap={workMetaMap}
-                    onOpenWork={onOpenDetail}
+                    onOpenWork={canOpenWork ? openWorkItem : undefined}
                   />
                 </div>
               ) : (
@@ -644,7 +672,7 @@ export function CommunityPage({
                         onReactionsChange={(postId, next) =>
                           setReactionMap((prev) => ({ ...prev, [postId]: next }))
                         }
-                        onOpenWork={onOpenDetail}
+                        onOpenWork={canOpenWork ? openWorkItem : undefined}
                       />
                     ))}
                     {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}

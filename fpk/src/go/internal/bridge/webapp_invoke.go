@@ -82,6 +82,8 @@ func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/login", b.handleWebappLogin)
 	// [lc-2518] 飞牛 OAuth 授权登录第一步：取 app_id + 拼授权页 URL（用户拍板走飞牛授权登录）
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
+	// [lc-2535] 社区 v2 命令族 + 图片管线（token 服务端持有），见 community_invoke.go
+	b.MountCommunity(mux)
 }
 
 // webappInvoke 统一命令分发。每个 case 对齐 Rust 侧命令注释里的飞牛端点。
@@ -346,6 +348,46 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 	/* ── 标签维度（lib.rs mdb_tags_get：tags 维度来自 item/list 响应，前端已够用；预留）── */
 	case "mdb_tags_get":
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/tags/list", map[string]any{}) })
+
+	/* ── [lc-2535] TMDB 检索（桌面 tmdb.rs::tmdb_search / tmdb_mini_batch 网页版）── */
+	case "tmdb_search":
+		var arg map[string]any
+		if raw := args.raw("arg"); len(raw) > 0 && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &arg); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad arg: "+err.Error())
+				return
+			}
+		} else if len(args) > 0 {
+			// 兼容无 arg 包裹的传参（PostComposer/SourcePane 传 { arg: {...} }，照桌面 Tauri 形状）
+			arg = map[string]any{}
+			for k, v := range args {
+				var tmp any
+				if json.Unmarshal(v, &tmp) == nil {
+					arg[k] = tmp
+				}
+			}
+		}
+		out, err := b.handleTmdbSearch(arg)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	case "tmdb_mini_batch":
+		var items []any
+		if raw := args.raw("items"); len(raw) > 0 && string(raw) != "null" {
+			// 前端传 { items: [...] }（无 arg 包裹）
+			if err := json.Unmarshal(raw, &items); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad items: "+err.Error())
+				return
+			}
+		}
+		out, err := b.handleTmdbMiniBatch(items)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 
 	default:
 		writeErr(w, http.StatusBadRequest, "未知 webapp 命令: "+cmd)

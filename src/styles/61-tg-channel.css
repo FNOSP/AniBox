@@ -90,10 +90,43 @@
   --tg-react-chosen-text: #ffffff;
 }
 
+/* ── 交流讨论单屏固定外壳：大框固定占满视口剩余高度，左右内部各自独立滚动 ── */
+.is-tg-talk {
+  padding-bottom: var(--sp-4);
+}
+
+.is-tg-talk > .page-head,
+.is-tg-talk > .cv2-warn,
+.is-tg-talk > .dhub-me {
+  flex-shrink: 0;
+}
+
+.is-tg-talk > .dhub-cm-feed {
+  flex: 1;
+  min-height: 0;
+}
+
+.is-tg-talk > .dhub-cm-feed > .cv2-nav-bar,
+.is-tg-talk > .dhub-cm-feed > .cv2-warn {
+  flex-shrink: 0;
+}
+
+.is-tg-talk .cv2-talk-wrap {
+  flex: 1;
+  min-height: 0;
+}
+
+.is-tg-talk .cv2-talk-wrap > .cv2-warn {
+  flex-shrink: 0;
+}
+
 /* ── Telegram 桌面端双栏频道外壳 ── */
 .tg-shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 292px;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 360px;
   border-radius: var(--r-lg);
   border: 1px solid var(--tg-canvas-border);
   background: var(--tg-surface);
@@ -105,6 +138,9 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 /* 频道顶栏（头像 + 频道名 + 搜索 + 分区标签） */
@@ -115,6 +151,7 @@
   padding: 12px 16px 0;
   background: var(--tg-surface);
   border-bottom: 1px solid var(--tg-border);
+  flex-shrink: 0;
 }
 
 .tg-chan-head-top {
@@ -270,10 +307,13 @@ button.tg-ftab.on::after {
   border-radius: 0;
   border: none;
   flex: 1;
-  min-height: 440px;
+  min-height: 0;
   padding: 16px 22px 22px;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
 }
 
 .tg-channel-stream {
@@ -319,6 +359,7 @@ button.tg-ftab.on::after {
 /* ── Telegram 频道底部发送栏（默认聊天输入条 + 切换剧集动态模式） ── */
 .tg-chan-foot {
   position: relative;
+  flex-shrink: 0;
   background: var(--tg-surface);
   border-top: 1px solid var(--tg-border);
   padding: 10px 14px;
@@ -329,6 +370,9 @@ button.tg-ftab.on::after {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-height: 62%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .tg-compose-modebar {
@@ -490,12 +534,22 @@ button.tg-send-circle.ready:active {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 .tg-aside-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex-shrink: 0;
+}
+
+.tg-aside-works {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .tg-aside-hd {
@@ -506,6 +560,7 @@ button.tg-send-circle.ready:active {
   font-weight: 700;
   color: var(--tg-text-secondary);
   letter-spacing: 0.02em;
+  flex-shrink: 0;
 }
 
 .tg-aside-hd svg {
@@ -545,6 +600,12 @@ button.tg-send-circle.ready:active {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 
 button.tg-aside-work {
@@ -1216,11 +1277,17 @@ button.cv2-work-anchor.clickable:hover {
 @media (max-width: 1020px) {
   .tg-shell {
     grid-template-columns: 1fr;
+    grid-template-rows: minmax(320px, 1fr) auto;
   }
 
   .tg-chan-aside {
     border-left: none;
     border-top: 1px solid var(--tg-border);
+    height: auto;
+  }
+
+  .tg-aside-works {
+    max-height: 220px;
   }
 }
 

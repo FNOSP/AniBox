@@ -160,3 +160,46 @@ html.perf .pdt-backdrop::after {
     transition: none;
   }
 }
+
+/* ── [hfade] 全站横向卡片滚动容器统一左右边缘渐隐（替代硬边裁剪） ──
+   由 src/hooks/useHorizontalFade.ts 或 useRailArrows 写入 data-hfade，
+   只在「还能继续滚动的那一侧」用 mask-image 柔和淡出，各主题与动态氛围下均无缝融入。 */
+[data-hfade] {
+  --hfade: 72px;
+}
+[data-hfade="end"] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--hfade)), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--hfade)), transparent 100%);
+}
+[data-hfade="start"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 var(--hfade));
+  mask-image: linear-gradient(to right, transparent 0%, #000 var(--hfade));
+}
+[data-hfade="both"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 var(--hfade),
+    #000 calc(100% - var(--hfade)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 var(--hfade),
+    #000 calc(100% - var(--hfade)),
+    transparent 100%
+  );
+}
+.pdt-stills-scroller[data-hfade],
+.pdt-cast-scroller[data-hfade],
+.pdt-recs-scroller[data-hfade] {
+  --hfade: 88px;
+}
+.lib-strip[data-hfade],
+.pdt-source-scroller[data-hfade] {
+  --hfade: 56px;
+}
+.mved-versions[data-hfade] {
+  --hfade: 48px;
+}

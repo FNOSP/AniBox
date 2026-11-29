@@ -2104,19 +2104,25 @@ export class BlindBoxStageEngine {
             : 0;
 
         if (isZoomed) {
+          const cardBaseW = this.packWidth * 0.84;
+          const cardBaseH = cardBaseW * 1.4;
+          const targetZ = 240;
+          const persp = 1400 / (1400 - targetZ);
+          const maxScaleW = (window.innerWidth * 0.68) / (cardBaseW * persp);
+          const maxScaleH = ((window.innerHeight - 190) * 0.86) / (cardBaseH * persp);
           p.x.to = 0;
-          p.y.to = -window.innerHeight * 0.06;
-          p.z.to = 260;
+          p.y.to = -window.innerHeight * 0.045;
+          p.z.to = targetZ;
           p.rz.to = 0;
-          p.s.to = Math.min(1.28, (window.innerWidth * 0.72) / (this.packWidth * 0.84));
-          p.rx.to = (0.5 - c.hy) * 28;
-          p.ry.to = (c.hx - 0.5) * 32;
+          p.s.to = clamp(Math.min(1.22, maxScaleW, maxScaleH), 0.72, 1.22);
+          p.rx.to = (0.5 - c.hy) * 20;
+          p.ry.to = (c.hx - 0.5) * 24;
         } else if (this.zoomedCard) {
-          p.x.to = f.x * 1.06;
-          p.y.to = f.y + 18;
-          p.z.to = f.z - 80;
+          p.x.to = f.x * 1.14;
+          p.y.to = f.y + 34;
+          p.z.to = -220;
           p.rz.to = f.rz;
-          p.s.to = f.s * 0.92;
+          p.s.to = f.s * 0.84;
           p.rx.to = 0;
           p.ry.to = 0;
         } else {
@@ -2149,14 +2155,18 @@ export class BlindBoxStageEngine {
           this.zoomedCard === c ||
           (!this.zoomedCard && (c.hovered || (c.elevated && p.z.x > c.fan.z + 30)));
       }
+      c.el.classList.toggle("is-zoomed", this.zoomedCard === c);
+      c.el.classList.toggle("is-dimmed", Boolean(this.zoomedCard && this.zoomedCard !== c));
       c.el.style.zIndex = String(
         this.zoomedCard === c
-          ? 20
-          : c.elevated
-            ? 10
-            : c.phase === "orbit"
-              ? c.depthRank
-              : this.cards.length - c.idx,
+          ? 40
+          : this.zoomedCard
+            ? 1 + c.idx
+            : c.elevated
+              ? 15
+              : c.phase === "orbit"
+                ? c.depthRank
+                : this.cards.length - c.idx,
       );
 
       if (c.phase === "fanned" && c.frontShown) {

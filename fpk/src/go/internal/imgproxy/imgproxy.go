@@ -110,7 +110,7 @@ func Handler(d Deps) http.HandlerFunc {
 				http.Error(w, "upstream unavailable", http.StatusBadGateway)
 				return
 			}
-			serveNAS(w, d.CacheDir, up, path, d.FnToken)
+			serveNAS(w, r, d.CacheDir, up, path, d.FnToken)
 		default:
 			http.NotFound(w, r)
 		}
@@ -306,7 +306,7 @@ func writeImg(w http.ResponseWriter, ct string, data []byte) {
 
 // serveNAS [lc-2533] fnOS sys/img 代发：桌面 fnapi.rs 同款头（Authorization+Cookie 双带
 // +anibox UA）——实测无凭据返回 200+JSON 43B（裂图），带凭据 200 image/webp。
-func serveNAS(w http.ResponseWriter, cacheDir, upstream, path string, fnToken func() string) {
+func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path string, fnToken func() string) {
 	target := strings.TrimRight(upstream, "/") + "/v/api/v1/sys/img" + path
 	req, err := http.NewRequest(http.MethodGet, target, nil)
 	if err != nil {
@@ -317,10 +317,20 @@ func serveNAS(w http.ResponseWriter, cacheDir, upstream, path string, fnToken fu
 	if fnToken != nil {
 		tok = fnToken()
 	}
+	// [lc-2534] Cookie 双带：浏览器原始 Cookie（网关模式=fnOS 会话，影视直接认）+
+	// 服务端 token 追加（端口直连模式）。与 fnapi 桥（webappInvoke）同一口径。
+	if browserCookie := r.Header.Get("Cookie"); browserCookie != "" {
+		cookie := browserCookie
+		if tok != "" {
+			cookie = mergeCookieLocal(browserCookie, "Trim-MC-token="+tok)
+		}
+		req.Header.Set("Cookie", cookie)
+	} else if tok != "" {
+		req.Header.Set("Cookie", "mode=relay; Trim-MC-token="+tok)
+	}
 	if tok != "" {
 		// 桌面 fnapi.rs:487-493 同款头
 		req.Header.Set("Authorization", tok)
-		req.Header.Set("Cookie", "mode=relay; Trim-MC-token="+tok)
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	}
 	resp, err := client.Do(req)
@@ -346,6 +356,34 @@ func serveNAS(w http.ResponseWriter, cacheDir, upstream, path string, fnToken fu
 		cachePut(cacheDir, "nas:"+path, ct, data)
 	}
 	writeImg(w, ct, data)
+}
+
+// mergeCookieLocal 合并 Cookie 片段（按 name 覆盖保持顺序；bridge.mergeCookie 是
+// 包私有，这里同语义本地实现）。
+func mergeCookieLocal(base, add string) string {
+	if base == "" {
+		return add
+	}
+	addPair := strings.SplitN(add, "=", 2)
+	addName := strings.TrimSpace(addPair[0])
+	var out []string
+	replaced := false
+	for _, p := range strings.Split(base, "; ") {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		name := strings.TrimSpace(strings.SplitN(p, "=", 2)[0])
+		if strings.EqualFold(name, addName) {
+			out = append(out, add)
+			replaced = true
+		} else {
+			out = append(out, p)
+		}
+	}
+	if !replaced {
+		out = append(out, add)
+	}
+	return strings.Join(out, "; ")
 }
 
 // ── 磁盘缓存（URL 寻址，永不过期；超限按 mtime 清最旧） ─────────────────────

@@ -152,6 +152,7 @@ export function DiscoverView({
               guest={guest}
               onRequireLogin={onRequireLogin}
               onOpenDetail={onOpenDetail}
+              onOpenLib={onOpenLib}
             />
           </div>
         )}

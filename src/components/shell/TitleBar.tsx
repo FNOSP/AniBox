@@ -80,7 +80,10 @@ export function TitleBar({
       win
         .isMaximized()
         .then((v) => {
-          if (alive) setIsMaximized(v);
+          if (alive) {
+            setIsMaximized(v);
+            document.documentElement.dataset.maximized = v ? "1" : "0";
+          }
         })
         .catch(() => {
           /* 非 Tauri 环境/查询失败：保留上一次状态 */

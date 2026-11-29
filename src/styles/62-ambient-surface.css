@@ -80,6 +80,12 @@
     rgb(238 240 245 / var(--ui-surface-alpha, 85%));
 }
 
+/* Win10 等不支持 DWM 硬件圆角的设备：非最大化时由 CSS 裁出平滑抗锯齿圆角 + 极细描边，最大化自动回直角 */
+html[data-sys-round="0"]:not([data-maximized="1"]) .app-shell {
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
 [data-theme="dark"] .app-shell:not([data-theme="dark"] [data-theme="light"] *) {
   background:
     radial-gradient(1150px 580px at 20% -14%, rgba(130, 158, 204, 0.14), transparent 68%),

@@ -430,7 +430,7 @@
   top: 20px;
   left: 24px;
   right: 24px;
-  z-index: 30;
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -877,6 +877,12 @@
   --py: 50;
   --hyp: 0;
   --aura-color: transparent;
+  transition: opacity 220ms var(--ease-out), filter 220ms var(--ease-out);
+}
+.bbox-card.is-dimmed {
+  opacity: 0.32;
+  filter: brightness(0.68) blur(1px);
+  pointer-events: none;
 }
 .bbox-card:focus {
   outline: none;
@@ -1247,7 +1253,7 @@
   position: fixed;
   left: 50%;
   bottom: 22px;
-  z-index: 30;
+  z-index: 50;
   translate: -50% 0;
   display: flex;
   flex-direction: column;

@@ -405,6 +405,90 @@ pub async fn community_v2_revoke_others(app: AppHandle) -> Result<Value, String>
     v2_authed_json(&app, reqwest::Method::POST, "/v2/devices/revoke-others", Some(json!({}))).await
 }
 
+/// 修改当前账号密码（验证旧密码；默认同时撤销其他登录设备）。
+#[tauri::command]
+pub async fn community_v2_change_password(
+    app: AppHandle,
+    current_password: String,
+    new_password: String,
+    revoke_others: Option<bool>,
+) -> Result<Value, String> {
+    v2_authed_json(
+        &app,
+        reqwest::Method::POST,
+        "/v2/account/password",
+        Some(json!({
+            "currentPassword": current_password,
+            "newPassword": new_password,
+            "revokeOthers": revoke_others.unwrap_or(true),
+        })),
+    )
+    .await
+}
+
+/// 注销当前账号（验证密码；成功后清理本地会话）。
+#[tauri::command]
+pub async fn community_v2_delete_account(app: AppHandle, password: String) -> Result<Value, String> {
+    let res = v2_authed_json(
+        &app,
+        reqwest::Method::POST,
+        "/v2/account/delete",
+        Some(json!({ "password": password })),
+    )
+    .await?;
+    clear_session(&app);
+    Ok(res)
+}
+
+/// 忘记密码第一步：向已注册邮箱发送 6 位重置验证码。
+#[tauri::command]
+pub async fn community_v2_reset_request(email: String) -> Result<Value, String> {
+    v2_post(
+        "/v2/auth/reset-request",
+        &json!({ "email": email.trim().to_lowercase() }),
+        WRITE_TIMEOUT_MS,
+    )
+    .await
+}
+
+/// 忘记密码第二步：校验验证码并重置密码（同时撤销全部旧设备会话）。
+#[tauri::command]
+pub async fn community_v2_reset_confirm(
+    email: String,
+    code: String,
+    new_password: String,
+) -> Result<Value, String> {
+    v2_post(
+        "/v2/auth/reset-confirm",
+        &json!({
+            "email": email.trim().to_lowercase(),
+            "code": code.trim(),
+            "newPassword": new_password,
+        }),
+        WRITE_TIMEOUT_MS,
+    )
+    .await
+}
+
+/// 讨论区点击头像查看指定用户公开资料（不含邮箱等隐私字段）。
+#[tauri::command]
+pub async fn community_v2_user_profile(app: AppHandle, account_id: String) -> Result<Value, String> {
+    let id = account_id.trim();
+    if id.is_empty()
+        || id.len() > 64
+        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err("无效的账号 ID".into());
+    }
+    v2_authed_json(
+        &app,
+        reqwest::Method::GET,
+        &format!("/v2/accounts/{id}/profile"),
+        None,
+    )
+    .await
+}
+
 // ───────────────────────── 测试 ─────────────────────────
 
 #[cfg(test)]

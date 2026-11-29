@@ -2,13 +2,16 @@
    Telegram 频道消息样式复刻（基于 Telegram Web A / telegram-tt 官方 SCSS）
    · 浅色：画布 #e7ebf0 + 白色气泡 #ffffff + 蓝强调 #3390ec + 反应 #ebf3fd/#3390ec
    · 深色：画布 #0f0f0f + 深灰气泡 #212121 + 紫强调 #8774e1 + 反应 rgba(255,255,255,.1)/#8774e1
-   · 气泡圆角 15px (0.9375rem)，左下角带 9×20 SVG 小尾巴，底部全宽 CommentButton 分隔条
+   · 桌面端频道完整窗口：左栏（频道顶栏 + 气泡消息画布 + 底部快捷发帖条）+ 右栏（频道概览与热议作品）
    ═══════════════════════════════════════════════════════════════ */
 
+.tg-shell,
 .tg-channel-canvas {
+  --tg-surface: #ffffff;
+  --tg-surface-sub: #f4f4f5;
   --tg-canvas-bg: #e7ebf0;
-  --tg-canvas-pattern: radial-gradient(rgba(51, 144, 236, 0.045) 1px, transparent 1px);
-  --tg-canvas-border: rgba(0, 0, 0, 0.06);
+  --tg-canvas-pattern: radial-gradient(rgba(51, 144, 236, 0.05) 1px, transparent 1px);
+  --tg-canvas-border: rgba(0, 0, 0, 0.08);
   --tg-bubble-bg: #ffffff;
   --tg-bubble-hover: #f4f4f5;
   --tg-bubble-shadow: 0 1px 2px rgba(114, 114, 114, 0.25);
@@ -18,7 +21,7 @@
   --tg-border: #dadce0;
   --tg-accent: #3390ec;
   --tg-accent-tint: rgba(51, 144, 236, 0.09);
-  --tg-accent-tint-hover: rgba(51, 144, 236, 0.15);
+  --tg-accent-tint-hover: rgba(51, 144, 236, 0.16);
   --tg-date-bg: rgba(74, 92, 108, 0.42);
   --tg-date-text: #ffffff;
   --tg-side-btn-bg: rgba(74, 92, 108, 0.36);
@@ -31,20 +34,15 @@
   --tg-react-chosen-hover: #1a82ea;
   --tg-react-chosen-text: #ffffff;
   --tg-bubble-radius: 15px;
-
-  position: relative;
-  border-radius: var(--r-lg);
-  border: 1px solid var(--tg-canvas-border);
-  background-color: var(--tg-canvas-bg);
-  background-image: var(--tg-canvas-pattern);
-  background-size: 20px 20px;
-  padding: 16px 20px 20px;
 }
 
+[data-theme="dark"] .tg-shell,
 [data-theme="dark"] .tg-channel-canvas {
+  --tg-surface: #212121;
+  --tg-surface-sub: #181818;
   --tg-canvas-bg: #0f0f0f;
-  --tg-canvas-pattern: radial-gradient(rgba(135, 116, 225, 0.065) 1px, transparent 1px);
-  --tg-canvas-border: rgba(255, 255, 255, 0.07);
+  --tg-canvas-pattern: radial-gradient(rgba(135, 116, 225, 0.07) 1px, transparent 1px);
+  --tg-canvas-border: rgba(255, 255, 255, 0.08);
   --tg-bubble-bg: #212121;
   --tg-bubble-hover: #2c2c2c;
   --tg-bubble-shadow: 0 1px 2px rgba(16, 16, 16, 0.612);
@@ -54,7 +52,7 @@
   --tg-border: #303030;
   --tg-accent: #8774e1;
   --tg-accent-tint: rgba(135, 116, 225, 0.14);
-  --tg-accent-tint-hover: rgba(135, 116, 225, 0.22);
+  --tg-accent-tint-hover: rgba(135, 116, 225, 0.24);
   --tg-date-bg: rgba(255, 255, 255, 0.14);
   --tg-date-text: #ffffff;
   --tg-side-btn-bg: rgba(255, 255, 255, 0.12);
@@ -68,27 +66,140 @@
   --tg-react-chosen-text: #ffffff;
 }
 
-/* 居中消息列（对齐 telegram-tt --messages-container-width: 47.5rem） */
-.tg-channel-stream {
-  width: 100%;
-  max-width: 47.5rem;
-  margin: 0 auto;
+/* ── Telegram 桌面端双栏频道外壳 ── */
+.tg-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 292px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--tg-canvas-border);
+  background: var(--tg-surface);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.tg-chan-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 频道顶栏（头像 + 频道名 + 筛选/搜索） */
+.tg-chan-head {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 12px 16px;
+  background: var(--tg-surface);
+  border-bottom: 1px solid var(--tg-border);
+}
+
+.tg-chan-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tg-chan-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tg-chan-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #3390ec 0%, #5ea9f5 100%);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(51, 144, 236, 0.28);
+}
+
+[data-theme="dark"] .tg-chan-avatar {
+  background: linear-gradient(135deg, #766ac8 0%, #9b8cf0 100%);
+  box-shadow: 0 2px 6px rgba(118, 106, 200, 0.34);
+}
+
+.tg-chan-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tg-chan-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--tg-text);
+  line-height: 1.25;
+}
+
+.tg-chan-sub {
+  font-size: 12px;
+  color: var(--tg-text-secondary);
+  line-height: 1.25;
+}
+
+.tg-chan-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tg-chan-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* 频道消息画布 */
+.tg-channel-canvas {
+  position: relative;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--tg-canvas-border);
+  background-color: var(--tg-canvas-bg);
+  background-image: var(--tg-canvas-pattern);
+  background-size: 20px 20px;
+  padding: 16px 20px 20px;
+}
+
+.tg-channel-canvas.in-shell {
+  border-radius: 0;
+  border: none;
+  flex: 1;
+  min-height: 440px;
+  padding: 16px 22px 22px;
+  display: flex;
+  flex-direction: column;
+}
+
+.tg-channel-stream {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .tg-channel-group {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 /* 日期分隔胶囊（StickyDate 样式） */
 .tg-date-row {
   display: flex;
   justify-content: center;
-  margin: 6px 0 4px;
+  margin: 2px 0 4px;
   pointer-events: none;
 }
 
@@ -97,7 +208,7 @@
   align-items: center;
   justify-content: center;
   height: 24px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: 999px;
   background: var(--tg-date-bg);
   color: var(--tg-date-text);
@@ -107,6 +218,227 @@
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   user-select: none;
+}
+
+/* ── 频道底部发帖触发栏 / 内嵌编辑器 ── */
+.tg-chan-foot {
+  background: var(--tg-surface);
+  border-top: 1px solid var(--tg-border);
+  padding: 10px 16px;
+}
+
+button.tg-foot-trigger {
+  width: 100%;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--tg-border);
+  background: var(--tg-surface-sub);
+  color: var(--tg-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+button.tg-foot-trigger:hover {
+  border-color: var(--tg-accent);
+  background: var(--tg-surface-sub);
+  color: var(--tg-text);
+  transform: none;
+}
+
+.tg-foot-trigger-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tg-foot-trigger-cta {
+  color: var(--tg-accent);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* ── 右侧频道信息与热议作品侧栏 ── */
+.tg-chan-aside {
+  background: var(--tg-surface);
+  border-left: 1px solid var(--tg-border);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.tg-aside-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tg-aside-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tg-text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.tg-aside-hd svg {
+  color: var(--tg-accent);
+}
+
+.tg-aside-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tg-aside-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 6px;
+  border-radius: 10px;
+  background: var(--tg-surface-sub);
+}
+
+.tg-aside-stat b {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--tg-text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.tg-aside-stat span {
+  font-size: 12px;
+  color: var(--tg-text-secondary);
+}
+
+.tg-aside-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+button.tg-aside-work {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tg-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+button.tg-aside-work:hover:not(:disabled) {
+  background: var(--tg-surface-sub);
+  border-color: var(--tg-border);
+  transform: none;
+}
+
+button.tg-aside-work:disabled {
+  cursor: default;
+}
+
+.tg-aside-thumb {
+  width: 34px;
+  height: 48px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--tg-surface-sub);
+  display: grid;
+  place-items: center;
+  color: var(--tg-text-secondary);
+  flex-shrink: 0;
+}
+
+.tg-aside-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.tg-aside-wmeta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tg-aside-wtitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tg-text);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tg-aside-wsub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--tg-text-secondary);
+  flex-wrap: wrap;
+}
+
+.tg-aside-wstar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: #d97706;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .tg-aside-wstar {
+  color: #fbbf24;
+}
+
+.tg-aside-wstar svg {
+  fill: currentColor;
+}
+
+.tg-aside-go {
+  color: var(--tg-text-secondary);
+  opacity: 0.65;
+  flex-shrink: 0;
+  transition: transform 140ms ease, opacity 140ms ease, color 140ms ease;
+}
+
+button.tg-aside-work:hover:not(:disabled) .tg-aside-go {
+  transform: translateX(2px);
+  opacity: 1;
+  color: var(--tg-accent);
+}
+
+.tg-aside-empty {
+  padding: 14px 10px;
+  border-radius: 10px;
+  background: var(--tg-surface-sub);
+  font-size: 12px;
+  color: var(--tg-text-secondary);
+  text-align: center;
+  line-height: 1.5;
 }
 
 /* ── 单条频道消息行 ── */
@@ -154,7 +486,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: min(560px, calc(100% - 46px));
+  flex: 1;
+  max-width: min(640px, calc(100% - 46px));
   min-width: 0;
 }
 
@@ -168,21 +501,22 @@
 /* ── Telegram 气泡本体 ── */
 .tg-bubble {
   position: relative;
+  flex: 1;
   min-width: 240px;
   max-width: 100%;
   background: var(--tg-bubble-bg);
   color: var(--tg-text);
   border-radius: var(--tg-bubble-radius) var(--tg-bubble-radius) var(--tg-bubble-radius) 0;
   box-shadow: var(--tg-bubble-shadow);
-  padding: 7px 12px 0;
+  padding: 8px 13px 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
   transition: background-color 150ms ease;
 }
 
 .tg-bubble.no-comments {
-  padding-bottom: 7px;
+  padding-bottom: 8px;
 }
 
 /* 左下角小尾巴（telegram-tt MessageAppendix 原版 SVG） */
@@ -201,7 +535,6 @@
   transition: fill 150ms ease;
 }
 
-/* 当鼠标悬浮在底部 CommentButton 评论条上时，左下角小尾巴同步变为 hover 色 */
 .tg-bubble:has(.tg-comment-btn:hover) .tg-appendix-fill {
   fill: var(--tg-bubble-hover);
 }
@@ -284,21 +617,28 @@
   fill: currentColor;
 }
 
-/* ── 内嵌作品预览卡（复刻 Telegram WebPage Preview 左竖条 + 淡色底 + 右缩略图） ── */
-.tg-webpage {
+/* ── 内嵌作品预览卡（复刻 Telegram WebPage Preview 左竖条 + 淡色底 + 右缩略图，可点击跳详情） ── */
+.tg-webpage,
+button.tg-webpage {
   position: relative;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 10px 6px 11px;
+  padding: 7px 10px 7px 12px;
+  border: none;
   border-radius: 6px;
   background: var(--tg-accent-tint);
+  color: var(--tg-text);
+  font: inherit;
+  text-align: left;
   overflow: hidden;
   transition: background-color 150ms ease;
 }
 
-.tg-webpage::before {
+.tg-webpage::before,
+button.tg-webpage::before {
   content: "";
   position: absolute;
   left: 0;
@@ -308,8 +648,13 @@
   background: var(--tg-accent);
 }
 
-.tg-webpage:hover {
+button.tg-webpage.clickable {
+  cursor: pointer;
+}
+
+button.tg-webpage.clickable:hover {
   background: var(--tg-accent-tint-hover);
+  transform: none;
 }
 
 .tg-webpage-text {
@@ -321,10 +666,29 @@
 }
 
 .tg-webpage-site {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
   font-weight: 600;
   color: var(--tg-accent);
   line-height: 1.25;
+}
+
+.tg-webpage-linkhint {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.78;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+button.tg-webpage.clickable:hover .tg-webpage-linkhint {
+  opacity: 1;
+  transform: translateX(2px);
 }
 
 .tg-webpage-title {
@@ -347,8 +711,8 @@
 }
 
 .tg-webpage-thumb {
-  width: 40px;
-  height: 56px;
+  width: 42px;
+  height: 58px;
   border-radius: 5px;
   overflow: hidden;
   background: rgba(128, 128, 128, 0.14);
@@ -459,13 +823,13 @@
 }
 
 /* ── 气泡底部全宽「评论栏」（复刻 telegram-tt CommentButton.scss） ── */
-.tg-comment-btn {
+button.tg-comment-btn {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: calc(100% + 24px);
-  margin: 0 -12px 0;
-  padding: 9px 12px;
+  width: calc(100% + 26px);
+  margin: 0 -13px 0;
+  padding: 9px 13px;
   border: none;
   border-top: 1px solid var(--tg-border);
   border-radius: 0 0 var(--tg-bubble-radius) 0;
@@ -480,8 +844,10 @@
   transition: background-color 150ms ease, color 150ms ease;
 }
 
-.tg-comment-btn:hover {
+button.tg-comment-btn:hover {
   background: var(--tg-bubble-hover);
+  color: var(--tg-accent);
+  transform: none;
 }
 
 .tg-comment-btn-ico {
@@ -505,7 +871,7 @@
   transition: transform 180ms ease;
 }
 
-.tg-comment-btn.open .tg-comment-btn-chevron {
+button.tg-comment-btn.open .tg-comment-btn-chevron {
   transform: rotate(90deg);
 }
 
@@ -525,9 +891,10 @@
   opacity: 1;
 }
 
-.tg-side-btn {
+button.tg-side-btn {
   width: 30px;
   height: 30px;
+  padding: 0;
   border-radius: 50%;
   border: none;
   background: var(--tg-side-btn-bg);
@@ -540,13 +907,14 @@
   transition: background-color 140ms ease, transform 140ms ease;
 }
 
-.tg-side-btn:hover:not(:disabled) {
+button.tg-side-btn:hover:not(:disabled) {
   background: var(--tg-side-btn-hover);
+  color: var(--tg-side-btn-text);
   transform: scale(1.06);
 }
 
-.tg-side-btn.danger:hover:not(:disabled) {
-  background: rgba(229, 72, 77, 0.88);
+button.tg-side-btn.danger:hover:not(:disabled) {
+  background: rgba(229, 72, 77, 0.9);
   color: #ffffff;
 }
 
@@ -563,8 +931,35 @@
   padding: 12px 14px;
 }
 
+/* ── PostCard 作品锚点卡可点击增强 ── */
+button.cv2-work-anchor.clickable {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+button.cv2-work-anchor.clickable:hover {
+  border-color: rgb(var(--accent-rgb) / 0.5);
+  background: var(--bg-2);
+  transform: none;
+}
+
+@media (max-width: 1020px) {
+  .tg-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .tg-chan-aside {
+    border-left: none;
+    border-top: 1px solid var(--tg-border);
+  }
+}
+
 @media (max-width: 720px) {
-  .tg-channel-canvas {
+  .tg-channel-canvas,
+  .tg-channel-canvas.in-shell {
     padding: 12px 10px 16px;
   }
 
@@ -581,10 +976,14 @@
   .tg-msg,
   .tg-bubble,
   .tg-appendix-fill,
-  .tg-comment-btn,
+  button.tg-comment-btn,
   .tg-comment-btn-chevron,
   .tg-side-ops,
-  .tg-side-btn {
+  button.tg-side-btn,
+  button.tg-webpage,
+  .tg-webpage-linkhint,
+  button.tg-aside-work,
+  .tg-aside-go {
     animation: none;
     transition: none;
   }

@@ -30,6 +30,15 @@ import (
 
 const loginCooldownSecs = 30
 
+// serverFnTokenSetting 服务端 fnapi token 的 config 存储键（v1 login 的 data.token；
+// 单用户场景，重启不丢；失效由前端 auth-expired → 重新登录覆盖）。
+const serverFnTokenSetting = "webapp_fn_token"
+
+// serverFnToken 当前服务端持有的 fnapi token（空=未登录）。
+func (b *Bridge) serverFnToken() string {
+	return getSetting(b.cfg, serverFnTokenSetting)
+}
+
 type loginFailEntry struct {
 	until  time.Time
 	fp     string // 密码指纹（md5hex）：改密码立即放行
@@ -106,7 +115,7 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 	var out map[string]any
 	_ = json.Unmarshal(data, &out)
 
-	// 密码失败（code=-15/-1 等）记冷却；成功清零
+	// 密码失败（code=-15/-1 等）记冷却；成功清零 + 服务端收下 token
 	if code, ok := out["code"].(float64); ok && code != 0 {
 		loginFailMu.Lock()
 		loginFailUntil[key] = loginFailEntry{until: time.Now().Add(loginCooldownSecs * time.Second), fp: fp}
@@ -115,6 +124,14 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 		loginFailMu.Lock()
 		delete(loginFailUntil, key)
 		loginFailMu.Unlock()
+		// [lc-2513] token 存服务端（config 持久化）：之后所有 fnapi 调用由 Go 桥以
+		// 桌面同款头（Authorization+Cookie 双带）代发，浏览器无需任何 Cookie。
+		if dataObj, ok := out["data"].(map[string]any); ok {
+			if tok, ok := dataObj["token"].(string); ok && tok != "" {
+				_ = b.cfg.SetSetting(serverFnTokenSetting, tok)
+				log.Printf("[webapp-login] fnapi token 已存服务端（len=%d）", len(tok))
+			}
+		}
 	}
 
 	// 会话 Cookie 剥 Secure/Domain 落浏览器（host-only，http 源可存；lc-2055 同语义）

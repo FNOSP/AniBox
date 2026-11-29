@@ -77,10 +77,11 @@ export type CommunityDevice = {
   current: boolean;
 };
 
-/** 显示名：重名时用 4 位后缀区分（小明 @a3f2）；认证账号（badge=admin）免后缀 */
+/** 显示名：统一以 `@昵称` 展示（用户已有唯一云 ID，不再拼接 4 位后缀） */
 export function communityTagOf(s: { nick: string; nickSuffix?: string; badge?: string }): string {
-  if (s.badge === "admin") return s.nick;
-  return s.nickSuffix ? `${s.nick} @${s.nickSuffix}` : s.nick;
+  const nick = (s.nick || "").trim();
+  if (!nick) return "";
+  return nick.startsWith("@") ? nick : `@${nick}`;
 }
 
 /** 设备码 → 「标识」栏的 8 位大写（050C9DD3） */

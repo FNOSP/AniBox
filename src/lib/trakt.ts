@@ -123,8 +123,11 @@ export type TraktTrackingOverview = {
 export type TraktUserStats = {
   watchedMovies: number;
   watchedShows: number;
+  watchedEpisodes?: number;
   totalPlays: number;
+  totalMinutes?: number;
   ratingsCount: number;
+  commentsCount?: number;
   ratingDist: [number, number, number, number, number];
 };
 

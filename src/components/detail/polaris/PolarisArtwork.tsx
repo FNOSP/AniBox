@@ -183,7 +183,7 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
       </div>
 
       {/* ── 横排（源 `.art-rail`） ── */}
-      <div className="pdt-art-rail" ref={railRef}>
+      <div className="pdt-art-rail" data-hfade={rail.fade} ref={railRef}>
         {display.map((p, i) => {
           const src = isLocal(p) ? artworkUrl(p) : tmdbImg(p, "w780");
           const isPicked = !!picked && isLocal(p);

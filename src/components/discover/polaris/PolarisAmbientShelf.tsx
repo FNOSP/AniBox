@@ -2,6 +2,7 @@
    背景取首张海报 blur(60px) 环境光晕，内置分段切换器 + 2:3 竖版海报书架 + 35ms 交错入场。 */
 import { useRef } from "react";
 import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm, Star as IcoStar } from "lucide-react";
+import { useHorizontalFade } from "../../../hooks/useHorizontalFade";
 import { tmdbImg } from "../../../lib/images";
 import type { TmdbDiscoverItem } from "../../../types";
 import { PolarisSegmented } from "./PolarisSegmented";
@@ -30,6 +31,7 @@ export function PolarisAmbientShelf<T extends string>({
   onOpen: (it: TmdbDiscoverItem) => void;
 }) {
   const shelfRef = useRef<HTMLDivElement | null>(null);
+  const fade = useHorizontalFade(shelfRef, [swapKey, items.length, loading]);
   const firstArt = items.find((x) => x.backdropPath || x.poster);
   const bgUrl = firstArt ? tmdbImg(firstArt.backdropPath || firstArt.poster, "w780") : "";
 
@@ -81,7 +83,7 @@ export function PolarisAmbientShelf<T extends string>({
           ))}
         </div>
       ) : (
-        <div ref={shelfRef} key={swapKey} className="pdisc-shelf pdisc-shelf--poster is-swap">
+        <div ref={shelfRef} key={swapKey} data-hfade={fade} className="pdisc-shelf pdisc-shelf--poster is-swap">
           {items.slice(0, 18).map((it, i) => {
             const poster = tmdbImg(it.poster, "w500");
             const inLib = libChecker(it);

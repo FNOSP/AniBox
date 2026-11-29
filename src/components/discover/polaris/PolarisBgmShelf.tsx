@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { CalendarDays as IcoCal, ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm } from "lucide-react";
 import { bgmImg } from "../../../lib/images";
 import { readPersist, writePersist } from "../../../lib/discoverCache";
+import { useHorizontalFade } from "../../../hooks/useHorizontalFade";
 import { libHasTitle, normTitle, resolveLibItem, type LibIndex } from "../../../hooks/useLibIndex";
 import type { BgmCalendarDay, BgmCalendarItem, MediaItem } from "../../../types";
 import { SeasonArchive } from "../SeasonArchive";
@@ -128,6 +129,7 @@ export function PolarisBgmShelf({
     // 已在库优先排在前面
     return [...list.filter((r) => r.inLib), ...list.filter((r) => !r.inLib)];
   }, [dayItems, lib]);
+  const fade = useHorizontalFade(shelfRef, [wd, sortedRows.length]);
 
   const openItem = (it: BgmCalendarItem) => {
     const hit =
@@ -208,7 +210,7 @@ export function PolarisBgmShelf({
         </div>
       </div>
 
-      <div ref={shelfRef} key={`bgm-${wd}`} className="pdisc-shelf pdisc-shelf--bgm is-swap">
+      <div ref={shelfRef} key={`bgm-${wd}`} data-hfade={fade} className="pdisc-shelf pdisc-shelf--bgm is-swap">
         {sortedRows.map(({ it, inLib }, i) => {
           const title = it.name_cn || it.name;
           const a = airMap[String(it.id)];

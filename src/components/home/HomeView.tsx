@@ -7,6 +7,7 @@ import { PlayGlyph } from "../common/PlayGlyph";
 import { ScrollRow } from "../common/ScrollRow";
 import { CarouselView } from "./CarouselView";
 import { PolarisHero } from "./PolarisHero";
+import { useHorizontalFade } from "../../hooks/useHorizontalFade";
 import { pick } from "../../lib/format";
 import type { HeroMeta } from "../../lib/heroMeta";
 import { imgUrl, pickLargestImg } from "../../lib/images";
@@ -77,7 +78,9 @@ export function HomeView({
   const [coverBusy, setCoverBusy] = useState<string | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const coverTargetLib = useRef<string | null>(null);
+  const libStripRef = useRef<HTMLDivElement | null>(null);
   const shownLibs = libs.filter((l) => !hiddenLibs.includes(l.guid));
+  const libStripFade = useHorizontalFade(libStripRef, [shownLibs.length, carouselStyle]);
   // [lc-2047] 只有全屏 hero 的「裸首页」（游客态 / 一个库都没接）：没有下方任何横排时
   // 不该再留尾部空白、也不该能滚动 —— hero 本身就是 100vh，多出的 padding 会撑出
   // 一截可滚动的空白（用户反馈：未登录时首页还能滚，底部一片空）。
@@ -339,7 +342,11 @@ export function HomeView({
   const libStrip = (floating = true) => {
     if (libs.length === 0) return null;
     const strip = (
-      <div className={`lib-strip${floating ? "" : " lib-strip-block"}`}>
+      <div
+        ref={libStripRef}
+        data-hfade={libStripFade}
+        className={`lib-strip${floating ? "" : " lib-strip-block"}`}
+      >
             {shownLibs.map((lib) => {
               // [library-cover] 优先级：自定义封面 → 最新条目横图 → 库自带横图 → 库海报。
               const cover =

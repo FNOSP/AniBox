@@ -1612,7 +1612,11 @@ func (b *Bridge) callFnOSJSON(method, path string, body json.RawMessage, call fn
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authx", genAuthx(path, dataJSON))
+	if authx := genAuthx(path, dataJSON); authx != "" {
+		// [lc-2531] 空串不设头——设置空 Authx 头会被上游判 invalid sign（比无头更糟）；
+		// 未注入材料时 v1 login 等端点走免签通道（实测 code=0）
+		req.Header.Set("Authx", authx)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if call.Authorization != "" {
 		// [lc-2513] 桌面 fnapi.rs:487-493 同款头（Authorization+Cookie+anibox UA）

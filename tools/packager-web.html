@@ -16,9 +16,21 @@
   *{ box-sizing:border-box; margin:0; padding:0; }
   html,body{ height:100%; }
   body{
-    display:flex; flex-direction:column; height:100vh;
+    display:flex; min-height:100vh;
     background:var(--bg); color:var(--text);
     font:13px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;
+  }
+  /* 页面主体占视口 75%、居中留白（用户定稿：不要铺满） */
+  .wrap{
+    width:75%; height:75vh; margin:auto;
+    display:flex; flex-direction:column;
+    background:var(--bg);
+    border:1px solid var(--line); border-radius:12px;
+    box-shadow:0 8px 30px rgba(34,43,64,.06);
+    overflow:hidden;
+  }
+  @media (max-width: 900px), (max-height: 640px){
+    .wrap{ width:95%; height:95vh; border-radius:0; border:none; box-shadow:none; }
   }
   @media (prefers-reduced-motion: reduce){
     *,*::before,*::after{ transition:none !important; animation:none !important; }
@@ -135,6 +147,7 @@
 </style>
 </head>
 <body>
+<div class="wrap">
   <header class="topbar">
     <div class="logo">A</div>
     <div class="title">
@@ -170,6 +183,7 @@
   </div>
 
   <div class="errtip" id="err"></div>
+</div>
 
 <script>
 'use strict';

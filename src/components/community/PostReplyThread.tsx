@@ -11,6 +11,7 @@ import {
   sendPostReply,
   type PostReplyNode,
 } from "../../lib/community";
+import { CommunityAvatar } from "./CommunityAvatar";
 import { ReportDialog } from "./ReportDialog";
 
 function fmtRelTime(ms: number): string {
@@ -124,13 +125,13 @@ export function PostReplyThread({
     const tag = communityTagOf({ nick: c.nick, nickSuffix: c.nickSuffix, badge: c.badge });
     return (
       <div key={c.id} className={`cv2-rnode${isSub ? " is-sub" : ""}`}>
-        <span
+        <CommunityAvatar
+          nick={c.nick}
+          badge={c.badge}
+          avatarKey={c.avatarKey}
           className="cv2-rava"
           style={{ background: avatarColor(c.nick || "U") }}
-          aria-hidden="true"
-        >
-          {(c.nick || "?").slice(0, 1).toUpperCase()}
-        </span>
+        />
         <div className="cv2-rmain">
           <div className="cv2-rhead">
             <span className="cv2-rnick">{tag}</span>

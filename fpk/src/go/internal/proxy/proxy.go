@@ -117,7 +117,15 @@ func NewServer(d Deps) *Server {
 	// 4b) [访问码] 网关前缀下的其余路径（/login、/access-code 等 fnOS 原生页）也一并反代：
 	//     访问码/登录跳转链会被 gatewayLocation 拉回本命名空间（见下），没有这条兜底路由，
 	//     拉回的路径会落进 "/" 兜底反代（前缀不剥离）而 404，登录链断裂。
-	mux.HandleFunc("/app/fntvplus/", makeProxy(d, "/app/fntvplus"))
+	//     [fpk-webapp] 1.5.4：根路径 /app/fntvplus/（fnOS 桌面图标打开形态）精确匹配 →
+	//     默认 302 进自建 SPA；其余子路径照旧反代。
+	mux.HandleFunc("/app/fntvplus/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/app/fntvplus/" && getSettingBool(d.Config, "webappEnabled", true) {
+			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+			return
+		}
+		makeProxy(d, "/app/fntvplus")(w, r)
+	})
 
 	// 5) 兜底：
 	//    - /app/fntvplus 根 → /app/fntvplus/v/（网关入口）；
@@ -127,15 +135,26 @@ func NewServer(d Deps) *Server {
 	//      网关模式下浏览器从不访问裸根，所以这个坑此前一直没暴露。
 	//    - 其余全部路径（/assets、/static 等 SPA 资源，影视网页静态资源不一定都在 /v/ 下）
 	//      一律反代给上游——端口服务模式下本服务就是影视网页的完整镜像。
-	mux.HandleFunc("/app/fntvplus", func(w http.ResponseWriter, r *http.Request) {
+	// [fpk-webapp] 1.5.4 起默认入口 = 自建 SPA（用户要求整个重构：点图标直接进新网页端）；
+	// 旧注入增强页 /v/ 保留为回退通道（应急开关 webappEnabled=false 时恢复旧行为）。
+	spaEntry := func(w http.ResponseWriter, r *http.Request) {
+		if getSettingBool(d.Config, "webappEnabled", true) {
+			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+			return
+		}
 		http.Redirect(w, r, "/app/fntvplus/v/", http.StatusFound)
-	})
+	}
+	mux.HandleFunc("/app/fntvplus", spaEntry)
 	// 兜底反代只构造一次：makeProxy 内部会建 Transport，放进 handler 里逐请求重建会
 	// 泄漏连接池（每个请求新开一批连接）。
 	fallbackProxy := makeProxy(d, "")
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
-			http.Redirect(w, r, "/v/", http.StatusFound)
+			if getSettingBool(d.Config, "webappEnabled", true) {
+				http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+			} else {
+				http.Redirect(w, r, "/v/", http.StatusFound)
+			}
 			return
 		}
 		fallbackProxy(w, r)

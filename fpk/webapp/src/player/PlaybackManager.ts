@@ -13,7 +13,7 @@
 //   ③④ 直链特殊容器（mkv/HEVC）+ 用户开「原盘直连」→ WasmEngine（失败自动回退 ②）
 //   直播 IPTV → hls.js
 
-import { HlsEngine } from "./engine/HlsEngine";
+import { ArtPlayerEngine } from "./engine/ArtPlayerEngine";
 import { WasmEngine, probeWasmDecoder, hasSharedArrayBuffer } from "./engine/WasmEngine";
 import { canNativePlay, hasWebCodecsHevc, isHlsUrl, type MediaEngine, type MediaEngineEvents, type TrackDesc } from "./engine/MediaEngine";
 import { fetchPlayInfo, fetchQualities } from "../api/detailData";
@@ -112,8 +112,8 @@ export class PlaybackManager {
     if (decision.mode === "native") {
       // ① 原生直连：video.src = webapp/stream/direct（Range 透传）
       const url = directUrl(itemGuid);
-      await this.startEngine(new HlsEngine(events), engineHost);
-      await (this.engine as HlsEngine).openDirect(url, { startSec: resumeSec });
+      await this.startEngine(new ArtPlayerEngine(events), engineHost);
+      await this.engine.openDirect(url, { startSec: resumeSec });
       this.currentLink = url;
       this.isTranscode = false;
       this.currentHeight = 0;
@@ -179,9 +179,9 @@ export class PlaybackManager {
   ): Promise<void> {
     this.badge = this.badge.state === "native" && reason !== "直播" ? { state: "transcode", reason } : this.badge;
     if (!this.engine) {
-      await this.startEngine(new HlsEngine(events), engineHost);
+      await this.startEngine(new ArtPlayerEngine(events), engineHost);
     }
-    await (this.engine as HlsEngine).openHls(url, { startSec: resumeSec });
+    await this.engine.openHls(url, { startSec: resumeSec });
     this.currentLink = url;
     this.isTranscode = true;
     this.startReporting(itemGuid, resumeSec);
@@ -253,13 +253,13 @@ export class PlaybackManager {
     this.reporter.immediate(this.engine?.position ?? 0, this.engine?.duration ?? 0);
     if (r.mode === "direct") {
       const url = directUrl(itemGuid);
-      await (this.engine as HlsEngine).openDirect(url, { startSec: this.engine?.position ?? 0 });
+      await this.engine.openDirect(url, { startSec: this.engine?.position ?? 0 });
       this.currentLink = url;
       this.isTranscode = false;
       this.currentHeight = 0;
       this.badge = { state: "native", reason: "" };
     } else {
-      await (this.engine as HlsEngine).openHls(r.playLink!, { startSec: this.engine?.position ?? 0 });
+      await this.engine.openHls(r.playLink!, { startSec: this.engine?.position ?? 0 });
       this.currentLink = r.playLink!;
       this.isTranscode = true;
       this.currentHeight = height;
@@ -347,7 +347,7 @@ export class PlaybackManager {
             startSeconds: Math.floor(sec),
             oldPlayLink: this.currentLink,
           });
-          await (this.engine as HlsEngine).openHls(r.playLink, { startSec: sec });
+          await this.engine.openHls(r.playLink, { startSec: sec });
           this.currentLink = r.playLink;
         } catch (e) {
           console.warn("[playback] 转码 seek 重开会话失败:", e);

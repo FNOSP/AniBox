@@ -16,6 +16,7 @@ package webapp
 import (
 	"embed"
 	"io/fs"
+	"log"
 	"net/http"
 	"path"
 	"strings"
@@ -38,6 +39,21 @@ func Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// §7 路线 B：多线程 wasm 的前提（SharedArrayBuffer 需要 COOP/COEP）
 		h := w.Header()
+		if strings.HasSuffix(r.URL.Path, ".js") || strings.HasSuffix(r.URL.Path, ".html") {
+			// 诊断：embed FS 实际成员（临时，联调用）
+			var names []string
+			_ = fs.WalkDir(distFS, "dist", func(p string, d fs.DirEntry, err error) error {
+				if err == nil && !d.IsDir() && len(names) < 12 {
+					names = append(names, p)
+				}
+				return nil
+			})
+			stErr := "nil"
+			if _, err := fs.Stat(sub, strings.TrimPrefix(upathOf(r), "/")); err != nil {
+				stErr = err.Error()
+			}
+			log.Printf("[webapp-diag] %s | embed成员样例=%v | upath=%s | statErr=%s", r.URL.Path, names, upathOf(r), stErr)
+		}
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Embedder-Policy", "credentialless")
 
@@ -54,12 +70,20 @@ func Handler() http.HandlerFunc {
 			} else {
 				h.Set("Cache-Control", "no-store")
 			}
-			fileServer.ServeHTTP(w, r)
+			// http.FileServer 直接用 r.URL.Path 在 FS 里找文件——必须改写为
+			// 剥掉挂载前缀后的路径（sub FS 的根 = dist/），否则必 404（真机联调实测）。
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = upath
+			fileServer.ServeHTTP(w, r2)
 			return
 		}
 		// SPA fallback：前端路由直达刷新（如 /web/detail）回壳
 		serveIndex(w, sub)
 	}
+}
+
+func upathOf(r *http.Request) string {
+	return path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/app/fntvplus/web"))
 }
 
 func serveIndex(w http.ResponseWriter, sub fs.FS) {

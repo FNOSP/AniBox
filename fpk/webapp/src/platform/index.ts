@@ -1,7 +1,7 @@
 // platform/index.ts —— [fpk-webapp] Tauri invoke 的网页端实现（计划书 §4.1）。
 //
 // 与 Tauri 同签名：invoke<T>(cmd, args)。桌面组件拷贝后唯一改动是把
-// `import { invoke } from "@tauri-apps/api/core"` 换成 `import { invoke } from "@/platform"`。
+// `import { invoke } from "@/platform"` 换成 `import { invoke } from "@/platform"`。
 //
 // 路由规则：
 //   1. webapp 命令族（媒体库/详情/搜索/收藏/观看状态/进度/元数据编辑）→
@@ -76,6 +76,8 @@ const WEBAPP_CMDS: Record<string, (args: any) => any> = {
   scrap_rescrap: (a) => ({ payload: a?.payload ?? a }),
   scrap_unscrap: (a) => ({ payload: a?.payload ?? a }),
   probe_session: () => undefined,
+  get_media_sum: () => undefined,
+  get_favorites_list: (a) => ({ page: a?.page ?? 1 }),
   mdb_tags_get: () => undefined,
 };
 

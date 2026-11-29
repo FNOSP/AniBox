@@ -1,0 +1,236 @@
+// player/engine/ArtPlayerEngine.ts —— 主路线引擎（1.5.4 用户要求「播放器换掉」）：
+// ArtPlayer 专业控件壳（全屏/mini 进度条/画中画/快进/设置/倍速）+ hls.js 引擎托管。
+// 替换 1.5.4 内测版的自研精简控件条；MediaEngine 接口不变（PlaybackManager 零改动接入）。
+//
+// 集成方式：ArtPlayer 构造时 customType.m3u8 走 hls.js（MSE），直链走原生 src。
+// 清晰度/弹幕/下一集等业务按钮由 PlayerPage 经 controls.add 挂到 ArtPlayer 工具栏。
+// 弹幕 canvas 由 DanmakuLayer 渲染在 ArtPlayer 容器内（$video 同源定位，z 夹在视频与控件之间）。
+
+import Artplayer from "artplayer";
+import Hls from "hls.js";
+import type { MediaEngine, MediaEngineEvents, EngineKind } from "./MediaEngine";
+
+/** 飞牛转码 playlist 分片少（3–5 段）的 hls.js 缓冲收紧参数（§11 风险 4）。 */
+const HLS_OPTS = {
+  maxBufferLength: 15,
+  maxMaxBufferLength: 30,
+  maxBufferSize: 60 * 1000 * 1000,
+  liveSyncDurationCount: 3,
+  startFragPrefetch: true,
+  enableWorker: true,
+};
+
+export class ArtPlayerEngine implements MediaEngine {
+  readonly kind: EngineKind = "hls";
+  private art: Artplayer | null = null;
+  private hls: Hls | null = null;
+  private ev: MediaEngineEvents = {};
+  private container: HTMLDivElement | null = null;
+  private pendingStart = 0;
+  private currentIsHls = false;
+  private currentUrl = "";
+
+  constructor(events: MediaEngineEvents = {}) {
+    this.ev = events;
+  }
+
+  async mount(container: HTMLDivElement): Promise<void> {
+    this.container = container;
+    // ArtPlayer 实例在首次 open 时创建（构造要求 url）；mount 只留容器。
+    // 时间源：ArtPlayer 包装的 video 元素与原生事件一致。
+  }
+
+  private async ensureArt(url: string, isHls: boolean): Promise<Artplayer> {
+    if (this.art) return this.art;
+    if (!this.container) throw new Error("ArtPlayer 容器未挂载");
+    const events = this.ev;
+    const art = new Artplayer({
+      container: this.container,
+      url,
+      type: isHls ? "m3u8" : "",
+      customType: {
+        m3u8: (video: HTMLVideoElement, url: string) => {
+          this.teardownHls();
+          if (Hls.isSupported()) {
+            const hls = new Hls(HLS_OPTS);
+            this.hls = hls;
+            hls.attachMedia(video);
+            hls.on(Hls.Events.MEDIA_ATTACHED, () => hls.loadSource(url));
+            hls.on(Hls.Events.ERROR, (_e, data) => {
+              if (!data.fatal) return;
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                if (
+                  data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+                  data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR
+                ) {
+                  events.onError?.(new Error(`HLS manifest 加载失败: ${data.details}`));
+                } else {
+                  hls.startLoad();
+                }
+              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                hls.recoverMediaError();
+              } else {
+                events.onError?.(new Error(`HLS fatal: ${data.type}/${data.details}`));
+              }
+            });
+            hls.loadSource(url);
+          } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+            video.src = url; // Safari 原生 HLS
+          } else {
+            events.onError?.(new Error("当前浏览器不支持 MSE 与原生 HLS"));
+          }
+        },
+      },
+      // 起播位置（ArtPlayer 无原生 startSec 选项 → loadedmetadata 后 seek）
+      autoplay: true,
+      autoSize: true,
+      autoMini: true,
+      setting: true,
+      playbackRate: true,
+      aspectRatio: true,
+      flip: true,
+      fullscreen: true,
+      fullscreenWeb: true,
+      miniProgressBar: true,
+      mutex: true,
+      backdrop: true,
+      hotkey: true,
+      pip: true,
+      screenshot: false, // 直链跨域 canvas 污染，关闭截屏避免报错
+      moreVideoAttr: {
+        playsInline: true,
+        preload: "auto",
+      },
+    });
+    this.art = art;
+    // 事件桥
+    art.on("video:timeupdate", () => this.ev.onTimeUpdate?.(art.currentTime, art.duration || 0));
+    art.on("video:playing", () => this.ev.onPlaying?.());
+    art.on("video:pause", () => this.ev.onPause?.());
+    art.on("video:ended", () => this.ev.onEnded?.());
+    art.on("video:waiting", () => this.ev.onWaiting?.());
+    art.on("video:durationchange", () => this.ev.onDurationChange?.(art.duration || 0));
+    art.on("error", () => this.ev.onError?.(new Error("ArtPlayer error")));
+    // 起播点
+    if (this.pendingStart > 1) {
+      const sec = this.pendingStart;
+      art.on("video:loadedmetadata", () => {
+        try {
+          art.currentTime = sec;
+        } catch {
+          /* ignore */
+        }
+      }, { once: true } as any);
+    }
+    return art;
+  }
+
+  private teardownHls(): void {
+    if (this.hls) {
+      this.hls.destroy();
+      this.hls = null;
+    }
+  }
+
+  async openDirect(url: string, opts?: { startSec?: number }): Promise<void> {
+    this.currentIsHls = false;
+    this.currentUrl = url;
+    this.pendingStart = opts?.startSec ?? 0;
+    if (this.art) {
+      this.art.switchUrl(url);
+      this.art.type = "";
+      if (this.pendingStart > 1) {
+        const sec = this.pendingStart;
+        this.art.once("video:loadedmetadata", () => {
+          try {
+            this.art!.currentTime = sec;
+          } catch {
+            /* ignore */
+          }
+        });
+      }
+    } else {
+      await this.ensureArt(url, false);
+    }
+  }
+
+  async openHls(url: string, opts?: { startSec?: number }): Promise<void> {
+    this.currentIsHls = true;
+    this.currentUrl = url;
+    this.pendingStart = opts?.startSec ?? 0;
+    if (this.art) {
+      this.art.type = "m3u8";
+      this.art.switchUrl(url);
+      if (this.pendingStart > 1) {
+        const sec = this.pendingStart;
+        this.art.once("video:loadedmetadata", () => {
+          try {
+            this.art!.currentTime = sec;
+          } catch {
+            /* ignore */
+          }
+        });
+      }
+    } else {
+      await this.ensureArt(url, true);
+    }
+  }
+
+  play(): void {
+    const v = this.art?.video as HTMLVideoElement | undefined;
+    if (!v) return;
+    v.play().catch((e) => {
+      // 自动播放策略拦截：muted 起播兜底（自动连播的下一集等无手势场景）
+      if (e && (e.name === "NotAllowedError" || String(e).includes("play()"))) {
+        v.muted = true;
+        v.play().catch(() => {});
+      }
+    });
+  }
+  pause(): void {
+    this.art?.pause();
+  }
+  get paused(): boolean {
+    return this.art ? (this.art.video as HTMLVideoElement).paused : true;
+  }
+  seek(sec: number): void {
+    if (this.art) this.art.currentTime = sec;
+  }
+  setRate(rate: number): void {
+    if (this.art) this.art.playbackRate = rate;
+  }
+  get rate(): number {
+    return this.art?.playbackRate ?? 1;
+  }
+  setVolume(v: number): void {
+    if (this.art) this.art.volume = Math.max(0, Math.min(1, v));
+  }
+  get position(): number {
+    return this.art?.currentTime ?? 0;
+  }
+  get duration(): number {
+    return this.art?.duration && isFinite(this.art.duration) ? this.art.duration : 0;
+  }
+  get videoElement(): HTMLVideoElement | null {
+    return (this.art?.video as HTMLVideoElement) ?? null;
+  }
+
+  /** ArtPlayer 容器（PlayerPage 挂业务控件/弹幕层用）。 */
+  get containerEl(): HTMLElement | null {
+    return ((this.art as any)?.template?.$player as HTMLElement) ?? null;
+  }
+
+  /** ArtPlayer 实例（PlayerPage 挂 controls.add 业务按钮用）。 */
+  get artRef(): Artplayer | null {
+    return this.art;
+  }
+
+  destroy(): void {
+    this.teardownHls();
+    if (this.art) {
+      this.art.destroy(false);
+      this.art = null;
+    }
+    this.container = null;
+  }
+}

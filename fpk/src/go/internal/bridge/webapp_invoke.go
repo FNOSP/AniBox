@@ -314,6 +314,13 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 	/* ── 会话探针（lib.rs probe_session：play/list 或 user/info 轻探）── */
 	case "probe_session":
 		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/user/info") })
+	case "get_media_sum": // GET /v/api/v1/mediadb/sum（lib.rs:1262，侧栏分类计数）
+		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/mediadb/sum") })
+	case "get_favorites_list": // POST /v/api/v1/favorite/list {page}（lib.rs get_favorites 的飞牛半边）
+		page := args.integer("page", 1)
+		b.webappCallFn(w, func() (map[string]any, error) {
+			return fnPost("/v/api/v1/favorite/list", map[string]any{"page": page, "page_size": 60})
+		})
 
 	/* ── 标签维度（lib.rs mdb_tags_get：tags 维度来自 item/list 响应，前端已够用；预留）── */
 	case "mdb_tags_get":

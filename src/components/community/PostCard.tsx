@@ -31,6 +31,7 @@ import { CommunityAvatar } from "./CommunityAvatar";
 import { PostReplyThread, avatarColor } from "./PostReplyThread";
 import { ReactionBar } from "./ReactionBar";
 import { ReportDialog } from "./ReportDialog";
+import { UserProfilePopover, type UserCardSeed } from "./UserProfilePopover";
 import "../../styles/56-community.css";
 
 function fmtTime(ms: number): string {
@@ -94,6 +95,22 @@ export function PostCard({
   const [reporting, setReporting] = useState(false);
   const [busyAdmin, setBusyAdmin] = useState(false);
   const [adminErr, setAdminErr] = useState("");
+  const [profilePop, setProfilePop] = useState<{ seed: UserCardSeed; rect: DOMRect } | null>(null);
+
+  const openAuthorCard = (el: HTMLElement) => {
+    if (!post.accountId) return;
+    setProfilePop({
+      seed: {
+        accountId: post.accountId,
+        nick: post.nick,
+        nickSuffix: post.nickSuffix,
+        badge: post.badge,
+        avatarKey: post.avatarKey,
+        mine: post.mine,
+      },
+      rect: el.getBoundingClientRect(),
+    });
+  };
 
   // 管理员反馈计划控制台草稿
   const curPlan: PostPlanMeta = plan ?? {
@@ -171,16 +188,51 @@ export function PostCard({
     <article className={`cv2-feed-card${post.deleted ? " deleted" : ""}${curPlan.pinned && isFeedback ? " is-pinned" : ""}`}>
       {/* 作者与状态顶栏 */}
       <div className="cv2-fcard-hd">
-        <CommunityAvatar
-          nick={post.nick}
-          badge={post.badge}
-          avatarKey={post.avatarKey}
-          className="cv2-fava"
-          style={{ background: avatarColor(post.nick || "U") }}
-        />
+        {post.accountId ? (
+          <button
+            type="button"
+            className="cv2-ava-trigger"
+            onClick={(e) => {
+              e.stopPropagation();
+              openAuthorCard(e.currentTarget);
+            }}
+            title={`查看 ${authorTag} 的资料`}
+            aria-label={`查看 ${authorTag} 的资料`}
+          >
+            <CommunityAvatar
+              nick={post.nick}
+              badge={post.badge}
+              avatarKey={post.avatarKey}
+              className="cv2-fava"
+              style={{ background: avatarColor(post.nick || "U") }}
+            />
+          </button>
+        ) : (
+          <CommunityAvatar
+            nick={post.nick}
+            badge={post.badge}
+            avatarKey={post.avatarKey}
+            className="cv2-fava"
+            style={{ background: avatarColor(post.nick || "U") }}
+          />
+        )}
         <div className="cv2-fauthor">
           <div className="cv2-fauthor-row">
-            <span className="cv2-post-nick">{authorTag}</span>
+            {post.accountId ? (
+              <button
+                type="button"
+                className="cv2-post-nick cv2-nick-trigger"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openAuthorCard(e.currentTarget);
+                }}
+                title={`查看 ${authorTag} 的资料`}
+              >
+                {authorTag}
+              </button>
+            ) : (
+              <span className="cv2-post-nick">{authorTag}</span>
+            )}
             {post.badge === "admin" && (
               <span className="cv2-badge-admin">
                 <IcoShield size={11} /> 认证
@@ -466,6 +518,13 @@ export function PostCard({
 
       {reporting && (
         <ReportDialog kind="post" refId={post.id} onClose={() => setReporting(false)} />
+      )}
+      {profilePop && (
+        <UserProfilePopover
+          seed={profilePop.seed}
+          anchorRect={profilePop.rect}
+          onClose={() => setProfilePop(null)}
+        />
       )}
     </article>
   );

@@ -31,6 +31,7 @@ import { CommunityAvatar } from "./CommunityAvatar";
 import { PostReplyThread, avatarColor } from "./PostReplyThread";
 import { ReactionBar } from "./ReactionBar";
 import { ReportDialog } from "./ReportDialog";
+import { UserProfilePopover, type UserCardSeed } from "./UserProfilePopover";
 import { formatTgFullDateTime, formatTgTime } from "./tgDateGroup";
 
 const SCORE_TEXT: Record<number, string> = {
@@ -89,6 +90,22 @@ export function TgChannelPost({
   const [reporting, setReporting] = useState(false);
   const [busyAdmin, setBusyAdmin] = useState(false);
   const [adminErr, setAdminErr] = useState("");
+  const [profilePop, setProfilePop] = useState<{ seed: UserCardSeed; rect: DOMRect } | null>(null);
+
+  const openAuthorCard = (el: HTMLElement) => {
+    if (!post.accountId) return;
+    setProfilePop({
+      seed: {
+        accountId: post.accountId,
+        nick: post.nick,
+        nickSuffix: post.nickSuffix,
+        badge: post.badge,
+        avatarKey: post.avatarKey,
+        mine: post.mine,
+      },
+      rect: el.getBoundingClientRect(),
+    });
+  };
 
   const adminAct = async (fn: () => Promise<CommunityPost>) => {
     if (!isAdmin || busyAdmin) return;
@@ -165,13 +182,34 @@ export function TgChannelPost({
 
   return (
     <article className={`tg-msg${post.mine ? " own" : ""}${post.deleted ? " deleted" : ""}`}>
-      <CommunityAvatar
-        nick={post.nick}
-        badge={post.badge}
-        avatarKey={post.avatarKey}
-        className="tg-msg-ava"
-        style={{ background: senderBg }}
-      />
+      {post.accountId ? (
+        <button
+          type="button"
+          className="cv2-ava-trigger"
+          onClick={(e) => {
+            e.stopPropagation();
+            openAuthorCard(e.currentTarget);
+          }}
+          title={`查看 ${authorTag} 的资料`}
+          aria-label={`查看 ${authorTag} 的资料`}
+        >
+          <CommunityAvatar
+            nick={post.nick}
+            badge={post.badge}
+            avatarKey={post.avatarKey}
+            className="tg-msg-ava"
+            style={{ background: senderBg }}
+          />
+        </button>
+      ) : (
+        <CommunityAvatar
+          nick={post.nick}
+          badge={post.badge}
+          avatarKey={post.avatarKey}
+          className="tg-msg-ava"
+          style={{ background: senderBg }}
+        />
+      )}
 
       <div className="tg-msg-col">
         <div className="tg-msg-row">
@@ -181,9 +219,24 @@ export function TgChannelPost({
             {/* 发送者名 + 认证徽章 + 星级评分 */}
             <div className="tg-bubble-hd">
               <div className="tg-sender-wrap">
-                <span className="tg-sender-name" style={{ color: senderBg }}>
-                  {authorTag}
-                </span>
+                {post.accountId ? (
+                  <button
+                    type="button"
+                    className="tg-sender-name cv2-nick-trigger"
+                    style={{ color: senderBg }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openAuthorCard(e.currentTarget);
+                    }}
+                    title={`查看 ${authorTag} 的资料`}
+                  >
+                    {authorTag}
+                  </button>
+                ) : (
+                  <span className="tg-sender-name" style={{ color: senderBg }}>
+                    {authorTag}
+                  </span>
+                )}
                 {post.badge === "admin" && (
                   <span className="tg-badge-admin">
                     <IcoShield size={11} /> 认证
@@ -383,6 +436,13 @@ export function TgChannelPost({
 
       {reporting && (
         <ReportDialog kind="post" refId={post.id} onClose={() => setReporting(false)} />
+      )}
+      {profilePop && (
+        <UserProfilePopover
+          seed={profilePop.seed}
+          anchorRect={profilePop.rect}
+          onClose={() => setProfilePop(null)}
+        />
       )}
     </article>
   );

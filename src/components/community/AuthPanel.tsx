@@ -15,8 +15,10 @@ import {
 } from "lucide-react";
 import {
   COMMUNITY_NICK_MAX,
+  confirmPasswordReset,
   loginAccount,
   registerAccount,
+  requestPasswordReset,
   resendCode,
   verifyCode,
   type CommunitySession,
@@ -26,19 +28,22 @@ import {
 const PRIVACY_NOTICE =
   "使用社区功能需要注册账号。为了社区安全与违规追责，我们会记录你的发言内容、操作动作、账号、设备标识与 IP 网段，保留 90 天。这些记录仅用于处理举报与违规，不对外提供。\n\n你可以在设置中注销账号。注销后我们会删除你的账号信息与 90 天内的审核日志；已被举报并处置的内容记录会继续保留，用于应对必要的核查。";
 
-type Stage = "login" | "regForm" | "regCode";
+type Stage = "login" | "regForm" | "regCode" | "resetForm" | "resetCode";
 
 export function AuthPanel({ onDone }: { onDone: (s: CommunitySession) => void }) {
   const [stage, setStage] = useState<Stage>("login");
   const [email, setEmail] = useState("");
   const [pwd, setPwd] = useState("");
+  const [pwd2, setPwd2] = useState("");
   const [nick, setNick] = useState("");
   const [agree, setAgree] = useState(false);
   const [pending, setPending] = useState<{ pendingId: string; maskedEmail: string } | null>(null);
+  const [resetMasked, setResetMasked] = useState("");
   const [code, setCode] = useState("");
   const [cooldown, setCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [info, setInfo] = useState("");
   const codeRef = useRef<HTMLInputElement | null>(null);
 
   // 重发倒计时
@@ -86,8 +91,36 @@ export function AuthPanel({ onDone }: { onDone: (s: CommunitySession) => void })
 
   const submitLogin = () =>
     run(async () => {
+      setInfo("");
       const s = await loginAccount(email.trim(), pwd);
       onDone(s);
+    });
+
+  const submitResetRequest = () =>
+    run(async () => {
+      setInfo("");
+      const r = await requestPasswordReset(email.trim());
+      setResetMasked(r.maskedEmail || email.trim());
+      setCooldown(r.cooldownSec || 60);
+      setCode("");
+      setPwd("");
+      setPwd2("");
+      setStage("resetCode");
+      window.setTimeout(() => codeRef.current?.focus(), 50);
+    });
+
+  const submitResetConfirm = () =>
+    run(async () => {
+      if (pwd !== pwd2) {
+        setErr("两次输入的新密码不一致");
+        return;
+      }
+      await confirmPasswordReset(email.trim(), code.trim(), pwd);
+      setPwd("");
+      setPwd2("");
+      setCode("");
+      setInfo("密码已重置，请使用新密码登录");
+      setStage("login");
     });
 
   const nickLen = [...nick.trim()].length;
@@ -95,6 +128,8 @@ export function AuthPanel({ onDone }: { onDone: (s: CommunitySession) => void })
     email.trim().length > 0 && pwd.length >= 8 && nickLen >= 1 && nickLen <= COMMUNITY_NICK_MAX && agree && !busy;
   const canVerify = /^\d{6}$/.test(code.trim()) && !busy;
   const canLogin = email.trim().length > 0 && pwd.length > 0 && !busy;
+  const canResetReq = email.trim().length > 0 && !busy;
+  const canResetConfirm = /^\d{6}$/.test(code.trim()) && pwd.length >= 8 && pwd2.length >= 8 && !busy;
 
   return (
     <div className="cv2-auth">
@@ -162,6 +197,19 @@ export function AuthPanel({ onDone }: { onDone: (s: CommunitySession) => void })
           <button type="submit" className="pl-solid pl-h-sm" disabled={!canLogin}>
             {busy ? "登录中…" : "登录"}
           </button>
+          <div className="cv2-resend">
+            <button
+              type="button"
+              className="cmlink"
+              onClick={() => {
+                setStage("resetForm");
+                setErr("");
+                setInfo("");
+              }}
+            >
+              忘记密码？
+            </button>
+          </div>
         </form>
       )}
 
@@ -263,6 +311,111 @@ export function AuthPanel({ onDone }: { onDone: (s: CommunitySession) => void })
         </form>
       )}
 
+      {stage === "resetForm" && (
+        <form
+          className="cv2-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitResetRequest();
+          }}
+        >
+          <label className="cv2-field">
+            <span className="cv2-field-label">
+              <IcoMail size={13} strokeWidth={2} /> 注册邮箱
+            </span>
+            <input
+              className="cv2-input"
+              type="email"
+              value={email}
+              autoComplete="email"
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="输入注册时使用的邮箱"
+            />
+          </label>
+          <button type="submit" className="pl-solid pl-h-sm" disabled={!canResetReq}>
+            {busy ? "发送中…" : "发送重置验证码"}
+          </button>
+          <div className="cv2-resend">
+            <button
+              type="button"
+              className="cmlink"
+              onClick={() => {
+                setStage("login");
+                setErr("");
+              }}
+            >
+              返回登录
+            </button>
+          </div>
+        </form>
+      )}
+
+      {stage === "resetCode" && (
+        <form
+          className="cv2-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitResetConfirm();
+          }}
+        >
+          <div className="cv2-code-hint">
+            验证码已发送至 <b>{resetMasked || email}</b>
+          </div>
+          <input
+            ref={codeRef}
+            className="cv2-input cv2-code"
+            inputMode="numeric"
+            maxLength={6}
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+            placeholder="6 位验证码"
+          />
+          <label className="cv2-field">
+            <span className="cv2-field-label">
+              <IcoKey size={13} strokeWidth={2} /> 新密码
+            </span>
+            <input
+              className="cv2-input"
+              type="password"
+              autoComplete="new-password"
+              value={pwd}
+              onChange={(e) => setPwd(e.target.value)}
+              placeholder="8 位以上，字母和数字"
+            />
+          </label>
+          <label className="cv2-field">
+            <span className="cv2-field-label">
+              <IcoKey size={13} strokeWidth={2} /> 确认新密码
+            </span>
+            <input
+              className="cv2-input"
+              type="password"
+              autoComplete="new-password"
+              value={pwd2}
+              onChange={(e) => setPwd2(e.target.value)}
+              placeholder="再次输入新密码"
+            />
+          </label>
+          <button type="submit" className="pl-solid pl-h-sm" disabled={!canResetConfirm}>
+            <IcoSend size={13} strokeWidth={2} />
+            {busy ? "重置中…" : "重置密码"}
+          </button>
+          <div className="cv2-resend">
+            {cooldown > 0 ? (
+              <span className="cv2-resend-wait">{cooldown}s 后可重发</span>
+            ) : (
+              <button type="button" className="cmlink" onClick={() => void submitResetRequest()} disabled={busy}>
+                <IcoRefresh size={12} strokeWidth={2} /> 重新发送
+              </button>
+            )}
+            <button type="button" className="cmlink" onClick={() => setStage("login")}>
+              返回登录
+            </button>
+          </div>
+        </form>
+      )}
+
+      {info && <div className="cv2-acct-ok">{info}</div>}
       {err && <div className="set-warn cv2-warn">{err}</div>}
     </div>
   );

@@ -11,6 +11,7 @@ import {
   LogOut as IcoLogout,
   Monitor as IcoMonitor,
   ShieldCheck as IcoShield,
+  UserRound as IcoUser,
   X as IcoX,
 } from "lucide-react";
 import {
@@ -27,6 +28,7 @@ import {
   type CommunitySession,
 } from "../../../lib/community";
 import type { HistoryHeatDay, ReportResp } from "../../../lib/watchStats";
+import { AccountDetailModal } from "../../community/AccountDetailModal";
 import { AvatarPickerModal } from "../../community/AvatarPickerModal";
 import { CommunityAvatar } from "../../community/CommunityAvatar";
 import { DeviceManager } from "../../community/DeviceManager";
@@ -73,6 +75,7 @@ export function PersonalDashboard({
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarErr, setAvatarErr] = useState("");
+  const [detailOpen, setDetailOpen] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
 
@@ -262,6 +265,15 @@ export function PersonalDashboard({
         </div>
 
         <div className="dhub-me-acts">
+          <button
+            type="button"
+            className="dhub-btn-ghost"
+            onClick={() => setDetailOpen(true)}
+            title="查看个人详情、云 ID 与账号安全"
+          >
+            <IcoUser size={13} />
+            详情
+          </button>
           {!nickEditing && (
             <button
               type="button"
@@ -361,6 +373,22 @@ export function PersonalDashboard({
           onResetDefault={() => void resetAvatar()}
           onUploadCustom={isAdminBadge ? () => void pickAdminAvatar() : undefined}
           onClose={() => setAvatarOpen(false)}
+        />
+      )}
+
+      {detailOpen && (
+        <AccountDetailModal
+          session={session}
+          me={me}
+          onMeChange={setMe}
+          onSessionUpdated={onSessionUpdated}
+          onOpenAvatar={() => {
+            setAvatarErr("");
+            setAvatarOpen(true);
+          }}
+          onOpenDevices={() => setDevOpen(true)}
+          onAccountDeleted={onLogout}
+          onClose={() => setDetailOpen(false)}
         />
       )}
 

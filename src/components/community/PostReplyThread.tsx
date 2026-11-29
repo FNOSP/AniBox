@@ -13,6 +13,7 @@ import {
 } from "../../lib/community";
 import { CommunityAvatar } from "./CommunityAvatar";
 import { ReportDialog } from "./ReportDialog";
+import { UserProfilePopover, type UserCardSeed } from "./UserProfilePopover";
 
 function fmtRelTime(ms: number): string {
   const diff = Date.now() - ms;
@@ -49,6 +50,22 @@ export function PostReplyThread({
   const [actBusyId, setActBusyId] = useState("");
   const [err, setErr] = useState("");
   const [reportTargetId, setReportTargetId] = useState("");
+  const [profilePop, setProfilePop] = useState<{ seed: UserCardSeed; rect: DOMRect } | null>(null);
+
+  const openUserCard = (c: PostReplyNode, el: HTMLElement) => {
+    if (!c.accountId) return;
+    setProfilePop({
+      seed: {
+        accountId: c.accountId,
+        nick: c.nick,
+        nickSuffix: c.nickSuffix,
+        badge: c.badge,
+        avatarKey: c.avatarKey,
+        mine: c.mine,
+      },
+      rect: el.getBoundingClientRect(),
+    });
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -125,16 +142,51 @@ export function PostReplyThread({
     const tag = communityTagOf({ nick: c.nick, nickSuffix: c.nickSuffix, badge: c.badge });
     return (
       <div key={c.id} className={`cv2-rnode${isSub ? " is-sub" : ""}`}>
-        <CommunityAvatar
-          nick={c.nick}
-          badge={c.badge}
-          avatarKey={c.avatarKey}
-          className="cv2-rava"
-          style={{ background: avatarColor(c.nick || "U") }}
-        />
+        {c.accountId ? (
+          <button
+            type="button"
+            className="cv2-ava-trigger"
+            onClick={(e) => {
+              e.stopPropagation();
+              openUserCard(c, e.currentTarget);
+            }}
+            title={`查看 ${tag} 的资料`}
+            aria-label={`查看 ${tag} 的资料`}
+          >
+            <CommunityAvatar
+              nick={c.nick}
+              badge={c.badge}
+              avatarKey={c.avatarKey}
+              className="cv2-rava"
+              style={{ background: avatarColor(c.nick || "U") }}
+            />
+          </button>
+        ) : (
+          <CommunityAvatar
+            nick={c.nick}
+            badge={c.badge}
+            avatarKey={c.avatarKey}
+            className="cv2-rava"
+            style={{ background: avatarColor(c.nick || "U") }}
+          />
+        )}
         <div className="cv2-rmain">
           <div className="cv2-rhead">
-            <span className="cv2-rnick">{tag}</span>
+            {c.accountId ? (
+              <button
+                type="button"
+                className="cv2-rnick cv2-nick-trigger"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openUserCard(c, e.currentTarget);
+                }}
+                title={`查看 ${tag} 的资料`}
+              >
+                {tag}
+              </button>
+            ) : (
+              <span className="cv2-rnick">{tag}</span>
+            )}
             {c.badge === "admin" && <span className="cv2-badge-admin">认证</span>}
             {c.mine && <span className="cv2-post-flag me">我</span>}
             <span className="cv2-post-time">{fmtRelTime(c.createdAt)}</span>
@@ -244,6 +296,13 @@ export function PostReplyThread({
 
       {reportTargetId && (
         <ReportDialog kind="comment" refId={reportTargetId} onClose={() => setReportTargetId("")} />
+      )}
+      {profilePop && (
+        <UserProfilePopover
+          seed={profilePop.seed}
+          anchorRect={profilePop.rect}
+          onClose={() => setProfilePop(null)}
+        />
       )}
     </div>
   );

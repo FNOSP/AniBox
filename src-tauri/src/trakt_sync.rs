@@ -969,12 +969,69 @@ pub async fn trakt_watch_history(app: AppHandle, force: Option<bool>) -> Result<
     Ok(out)
 }
 
-/// 用户统计（全走非 VIP 端点：`sync/watched` + `sync/ratings`）。
+/// 解析 Trakt `/users/{slug}/stats` 官方「所有时间」统计响应。
+fn parse_trakt_all_time_stats(v: &Value) -> Option<Value> {
+    if !v.is_object() {
+        return None;
+    }
+    let movies = v.get("movies");
+    let shows = v.get("shows");
+    let seasons = v.get("seasons");
+    let episodes = v.get("episodes");
+    let ratings = v.get("ratings");
+    // 至少包含 movies / shows / episodes 之一才视为有效 stats 响应
+    if movies.is_none() && shows.is_none() && episodes.is_none() {
+        return None;
+    }
+
+    let get_i64 = |obj: Option<&Value>, key: &str| -> i64 {
+        obj.and_then(|o| o.get(key)).and_then(|x| x.as_i64()).unwrap_or(0)
+    };
+
+    let watched_movies = get_i64(movies, "watched");
+    let watched_shows = get_i64(shows, "watched");
+    let watched_episodes = get_i64(episodes, "watched");
+    let movie_plays = get_i64(movies, "plays");
+    let episode_plays = get_i64(episodes, "plays");
+    let total_plays = movie_plays + episode_plays;
+    let total_minutes = get_i64(movies, "minutes") + get_i64(episodes, "minutes");
+    let ratings_count = get_i64(ratings, "total");
+    let comments_count = get_i64(movies, "comments")
+        + get_i64(shows, "comments")
+        + get_i64(seasons, "comments")
+        + get_i64(episodes, "comments");
+
+    let mut dist = [0i64; 5];
+    if let Some(dobj) = ratings.and_then(|r| r.get("distribution")).and_then(|d| d.as_object()) {
+        for (k, val) in dobj {
+            if let (Ok(score), Some(cnt)) = (k.parse::<i64>(), val.as_i64()) {
+                if (1..=10).contains(&score) && cnt > 0 {
+                    let star = ((score + 1) / 2).clamp(1, 5) as usize;
+                    dist[star - 1] += cnt;
+                }
+            }
+        }
+    }
+
+    Some(json!({
+        "watchedMovies": watched_movies,
+        "watchedShows": watched_shows,
+        "watchedEpisodes": watched_episodes,
+        "totalPlays": total_plays,
+        "totalMinutes": total_minutes,
+        "ratingsCount": ratings_count,
+        "commentsCount": comments_count,
+        "ratingDist": dist,
+    }))
+}
+
+/// 用户「所有时间」统计（优先走官方轻量非 VIP 端点 `GET /users/{slug}/stats`，失败不写入全 0 毒化缓存）。
 #[tauri::command]
 pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Value, String> {
     let force = force.unwrap_or(false);
     let slug = slug_or_default(&app);
-    let cache_key = format!("json:trakt:stats:v1:{slug}");
+    // v2 缓存键：自动淘汰旧版因请求失败被写死的全 0 缓存
+    let cache_key = format!("json:trakt:stats:v2:{slug}");
 
     if !force {
         if let Some(cached) = disk_cache::json_get(&cache_key, STATS_TTL_SECS) {
@@ -982,6 +1039,30 @@ pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Val
         }
     }
 
+    let primary_path = format!("/users/{slug}/stats");
+    let mut stats_res = trakt_authed_req(&app, reqwest::Method::GET, &primary_path, None).await;
+    if let Err(e) = &stats_res {
+        if e.contains("未连接") || e.contains("失效") {
+            return Err(e.clone());
+        }
+    }
+
+    // 若自定义 slug 返回 404/非 2xx，尝试 /users/me/stats 兜底
+    let primary_ok = matches!(&stats_res, Ok((c, _)) if *c < 400);
+    if !primary_ok && slug != "me" {
+        stats_res = trakt_authed_req(&app, reqwest::Method::GET, "/users/me/stats", None).await;
+    }
+
+    if let Ok((code, val)) = stats_res {
+        if code < 400 {
+            if let Some(out) = parse_trakt_all_time_stats(&val) {
+                disk_cache::json_put(&cache_key, &out);
+                return Ok(out);
+            }
+        }
+    }
+
+    // 兜底：回退 sync/watched + sync/ratings，且只有至少一个请求成功才写缓存
     let (wm_res, ws_res, rt_res) = tokio::join!(
         trakt_authed_req(&app, reqwest::Method::GET, "/sync/watched/movies", None),
         trakt_authed_req(&app, reqwest::Method::GET, "/sync/watched/shows?extended=noseasons", None),
@@ -993,19 +1074,28 @@ pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Val
         }
     }
 
-    let movies = wm_res
+    let movies_opt = wm_res
         .ok()
-        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
-        .unwrap_or_default();
-    let shows = ws_res
+        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None });
+    let shows_opt = ws_res
         .ok()
-        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
-        .unwrap_or_default();
-    let ratings = rt_res
+        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None });
+    let ratings_opt = rt_res
         .ok()
-        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None })
-        .unwrap_or_default();
+        .and_then(|(c, v)| if c < 400 { v.as_array().cloned() } else { None });
 
+    if movies_opt.is_none() && shows_opt.is_none() && ratings_opt.is_none() {
+        return Err("获取 Trakt 统计失败，请稍后重试".into());
+    }
+
+    let movies = movies_opt.unwrap_or_default();
+    let shows = shows_opt.unwrap_or_default();
+    let ratings = ratings_opt.unwrap_or_default();
+
+    let watched_episodes: i64 = shows
+        .iter()
+        .map(|x| x.get("plays").and_then(|v| v.as_i64()).unwrap_or(0))
+        .sum();
     let total_plays: i64 = movies
         .iter()
         .chain(shows.iter())
@@ -1023,8 +1113,11 @@ pub async fn trakt_user_stats(app: AppHandle, force: Option<bool>) -> Result<Val
     let out = json!({
         "watchedMovies": movies.len(),
         "watchedShows": shows.len(),
+        "watchedEpisodes": watched_episodes,
         "totalPlays": total_plays,
+        "totalMinutes": 0,
         "ratingsCount": ratings.len(),
+        "commentsCount": 0,
         "ratingDist": dist,
     });
     disk_cache::json_put(&cache_key, &out);

@@ -601,6 +601,7 @@ export function DetailView({
      都有落盘缓存，命中连请求都不发 —— 头像这类数据面修复后，刷新按钮必须能强制回源。 */
   const creditsForceRef = useRef(false);
   const tmdbForceRef = useRef(false);
+  const stillsForceRef = useRef(false);
   const [tmdbTick, setTmdbTick] = useState(0);
   // [lc-128] 剧照点击放大（original 尺寸：走同一套三级缓存，拉了即落盘）
   const [zoom, setZoom] = useState("");
@@ -798,13 +799,17 @@ export function DetailView({
     const sig = `s${seasonNo}:${missingNums.join(",")}`;
     const prev = stillReqRef.current.get(cacheKey);
     const now = Date.now();
-    if (prev) {
+    const forceManual = stillsForceRef.current;
+    stillsForceRef.current = false;
+    if (prev && !forceManual) {
       if (prev.sig === sig) return; // 同一签名：已请求过，去重
       if (now - prev.at < STILL_RETRY_COOLDOWN_MS) return; // 换签名：短冷却
     }
+    // 首次进入优先走后端 30 天本地缓存（force: false）；仅在手动刷新或同会话内集列表变化时强刷
+    const shouldForce = forceManual || Boolean(prev && prev.sig !== sig);
     stillReqRef.current.set(cacheKey, { sig, at: now });
     invoke<{ episodes?: { episodeNumber?: number; still?: string }[] }>("tmdb_season_stills", {
-      arg: { tmdbId, seasonNumber: seasonNo, force: true },
+      arg: { tmdbId, seasonNumber: seasonNo, force: shouldForce || undefined },
     })
       .then((r) => {
         const map: Record<number, string> = {};
@@ -818,7 +823,7 @@ export function DetailView({
       .catch(() => {
         /* 静默降级：不弹错、不影响选集与播放 */
       });
-  }, [isSeries, noFnOS, episodes, tmdbAnchor.tmdbId, seasons, seasonIdx]);
+  }, [isSeries, noFnOS, episodes, tmdbAnchor.tmdbId, seasons, seasonIdx, tmdbTick]);
 
   // [lc-1629] 统一的「带 force 重取」：置三个 force ref + bump progTick，让条目详情/季/集都跳过缓存。
   //   播放结束（lc-1595）与元数据写操作成功后（编辑/匹配/刷新/解除）共用同一条路径。
@@ -831,6 +836,8 @@ export function DetailView({
     creditsLoadedRef.current = false;
     creditsForceRef.current = true;
     tmdbForceRef.current = true;
+    stillsForceRef.current = true;
+    stillReqRef.current.clear();
     setCreditsNonce((n) => n + 1);
     setTmdbTick((n) => n + 1);
   }, []);

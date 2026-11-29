@@ -4985,6 +4985,11 @@ pub fn run() {
             community_auth::community_v2_devices,
             community_auth::community_v2_revoke_device,
             community_auth::community_v2_revoke_others,
+            community_auth::community_v2_change_password,
+            community_auth::community_v2_delete_account,
+            community_auth::community_v2_reset_request,
+            community_auth::community_v2_reset_confirm,
+            community_auth::community_v2_user_profile,
             // [lc-2442] 社区图片管线
             community_images::community_prepare_image,
             community_images::community_upload_image,

@@ -25,6 +25,7 @@ import {
   type TmdbMiniMeta,
 } from "../../lib/community";
 import { tmdbImg } from "../../lib/images";
+import { CommunityAvatar } from "./CommunityAvatar";
 import { PostReplyThread, avatarColor } from "./PostReplyThread";
 import { ReportDialog } from "./ReportDialog";
 import "../../styles/56-community.css";
@@ -161,13 +162,13 @@ export function PostCard({
     <article className={`cv2-feed-card${post.deleted ? " deleted" : ""}${curPlan.pinned && isFeedback ? " is-pinned" : ""}`}>
       {/* 作者与状态顶栏 */}
       <div className="cv2-fcard-hd">
-        <span
+        <CommunityAvatar
+          nick={post.nick}
+          badge={post.badge}
+          avatarKey={post.avatarKey}
           className="cv2-fava"
           style={{ background: avatarColor(post.nick || "U") }}
-          aria-hidden="true"
-        >
-          {(post.nick || "?").slice(0, 1).toUpperCase()}
-        </span>
+        />
         <div className="cv2-fauthor">
           <div className="cv2-fauthor-row">
             <span className="cv2-post-nick">{authorTag}</span>

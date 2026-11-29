@@ -4,15 +4,29 @@
    · 支持收起为紧凑身份条，给下方社区信息流留出更多空间。 */
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronUp as IcoChevron, LogOut as IcoLogout, Monitor as IcoMonitor, ShieldCheck as IcoShield, X as IcoX } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
+  Camera as IcoCamera,
+  ChevronUp as IcoChevron,
+  LogOut as IcoLogout,
+  Monitor as IcoMonitor,
+  ShieldCheck as IcoShield,
+  X as IcoX,
+} from "lucide-react";
+import {
+  COMMUNITY_NICK_MAX,
   changeNick,
+  clearAdminAvatar,
   communityTagOf,
+  discardPrepared,
   fetchMe,
+  prepareImage,
+  setAdminAvatar,
   type CommunityMe,
   type CommunitySession,
 } from "../../../lib/community";
 import type { HistoryHeatDay, ReportResp } from "../../../lib/watchStats";
+import { CommunityAvatar } from "../../community/CommunityAvatar";
 import { DeviceManager } from "../../community/DeviceManager";
 import type { HistoryItem } from "../../history/WatchHistoryView";
 import { WatchReport } from "../../history/WatchReport";
@@ -22,6 +36,14 @@ type HistoryResp = {
   items?: HistoryItem[];
   heat?: HistoryHeatDay[];
 };
+
+function fmtNickCooldown(untilMs: number): string {
+  const left = untilMs - Date.now();
+  if (left <= 0) return "";
+  const hours = Math.ceil(left / 3_600_000);
+  if (hours >= 24) return `${Math.ceil(left / 86_400_000)} 天后可改`;
+  return `${Math.max(1, hours)} 小时后可改`;
+}
 
 export function PersonalDashboard({
   session,
@@ -46,6 +68,8 @@ export function PersonalDashboard({
   const [nickDraft, setNickDraft] = useState("");
   const [nickBusy, setNickBusy] = useState(false);
   const [nickErr, setNickErr] = useState("");
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarErr, setAvatarErr] = useState("");
   const [devOpen, setDevOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
 
@@ -59,13 +83,18 @@ export function PersonalDashboard({
       invoke<HistoryResp>("get_watch_history").catch(() => null),
       invoke<ReportResp>("get_watch_report").catch(() => null),
     ]);
-    if (m) setMe(m);
+    if (m) {
+      setMe(m);
+      if ((m.avatarKey || "") !== (session.avatarKey || "")) {
+        onSessionUpdated({ avatarKey: m.avatarKey || "" });
+      }
+    }
     if (hist) {
       setHistoryItems(Array.isArray(hist.items) ? hist.items : []);
       setHeatDays(Array.isArray(hist.heat) ? hist.heat : []);
     }
     if (rep) setRawReport(rep);
-  }, []);
+  }, [onSessionUpdated, session.avatarKey]);
 
   useEffect(() => {
     void loadPersonal();
@@ -84,11 +113,23 @@ export function PersonalDashboard({
   };
 
   const shownNick = me ? communityTagOf(me) : communityTagOf(session);
-  const isAdminBadge = session.badge === "admin" || me?.badge === "admin";
+  const currentNick = me?.nick || session.nick;
+  const isAdminBadge = session.role === "admin" || session.badge === "admin" || me?.role === "admin" || me?.badge === "admin";
+  const currentAvatarKey = isAdminBadge ? (me?.avatarKey ?? session.avatarKey ?? "") : "";
+  const cooldownUntil = me?.nickCooldownUntil ?? 0;
+  const cooldownText = cooldownUntil > Date.now() ? fmtNickCooldown(cooldownUntil) : "";
 
   const saveNick = async () => {
     const next = nickDraft.trim();
-    if (!next) return;
+    const len = [...next].length;
+    if (len < 1 || len > COMMUNITY_NICK_MAX) {
+      setNickErr(`昵称需 1–${COMMUNITY_NICK_MAX} 个字`);
+      return;
+    }
+    if (next === currentNick) {
+      setNickEditing(false);
+      return;
+    }
     setNickBusy(true);
     setNickErr("");
     try {
@@ -104,13 +145,86 @@ export function PersonalDashboard({
     }
   };
 
+  const pickAdminAvatar = async () => {
+    if (!isAdminBadge || avatarBusy) return;
+    setAvatarErr("");
+    let preparedId = "";
+    try {
+      const path = await openDialog({
+        multiple: false,
+        filters: [
+          {
+            name: "图片",
+            extensions: ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic"],
+          },
+        ],
+      });
+      if (!path || typeof path !== "string") return;
+      setAvatarBusy(true);
+      const prepared = await prepareImage(path);
+      preparedId = prepared.preparedId;
+      const updated = await setAdminAvatar(preparedId);
+      preparedId = "";
+      const nextKey = updated.avatarKey || "";
+      setMe((prev) => (prev ? { ...prev, avatarKey: nextKey } : prev));
+      onSessionUpdated({ avatarKey: nextKey });
+    } catch (e) {
+      if (preparedId) {
+        void discardPrepared(preparedId).catch(() => {});
+      }
+      setAvatarErr(String(e));
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const resetAdminAvatar = async () => {
+    if (!isAdminBadge || avatarBusy || !currentAvatarKey) return;
+    setAvatarBusy(true);
+    setAvatarErr("");
+    try {
+      await clearAdminAvatar();
+      setMe((prev) => (prev ? { ...prev, avatarKey: "" } : prev));
+      onSessionUpdated({ avatarKey: "" });
+    } catch (e) {
+      setAvatarErr(String(e));
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const nickDraftLen = [...nickDraft.trim()].length;
+
   return (
     <div className={`dhub-me${collapsed ? " fold" : ""}`}>
       {/* 账号身份头（常驻可见） */}
       <div className="dhub-me-bar">
-        <span className="cv2-avatar" aria-hidden="true">
-          {(me?.nick || session.nick).slice(0, 1).toUpperCase() || "?"}
-        </span>
+        {isAdminBadge ? (
+          <button
+            type="button"
+            className="cv2-avatar-btn"
+            onClick={() => void pickAdminAvatar()}
+            disabled={avatarBusy}
+            title={avatarBusy ? "上传中…" : "更换管理员头像"}
+            aria-label="更换管理员头像"
+          >
+            <CommunityAvatar
+              nick={currentNick}
+              badge="admin"
+              avatarKey={currentAvatarKey}
+              className="cv2-avatar"
+            />
+            <span className="cv2-avatar-mask" aria-hidden="true">
+              <IcoCamera size={14} strokeWidth={2} />
+            </span>
+          </button>
+        ) : (
+          <CommunityAvatar
+            nick={currentNick}
+            badge="user"
+            className="cv2-avatar"
+          />
+        )}
         <div className="dhub-me-id">
           <div className="dhub-me-name">
             <span>{shownNick}</span>
@@ -131,16 +245,29 @@ export function PersonalDashboard({
         </div>
 
         <div className="dhub-me-acts">
+          {isAdminBadge && currentAvatarKey && (
+            <button
+              type="button"
+              className="dhub-btn-ghost"
+              disabled={avatarBusy}
+              onClick={() => void resetAdminAvatar()}
+            >
+              重置头像
+            </button>
+          )}
           {!nickEditing && (
             <button
               type="button"
               className="dhub-btn-ghost"
+              disabled={!!cooldownText}
+              title={cooldownText ? `每 7 天仅可修改一次昵称（${cooldownText}）` : "修改昵称（限 7 字，每 7 天一次）"}
               onClick={() => {
+                setNickErr("");
                 setNickEditing(true);
-                setNickDraft(me?.nick || session.nick);
+                setNickDraft(currentNick.slice(0, COMMUNITY_NICK_MAX));
               }}
             >
-              改昵称
+              {cooldownText || "改昵称"}
             </button>
           )}
           <button type="button" className="dhub-btn-ghost" onClick={() => setDevOpen(true)}>
@@ -163,19 +290,21 @@ export function PersonalDashboard({
         </div>
       </div>
 
+      {avatarErr && <div className="set-warn cv2-warn">{avatarErr}</div>}
+
       {nickEditing && (
         <div className="cv2-card cv2-nickedit">
           <input
             className="cv2-input"
             value={nickDraft}
-            maxLength={24}
+            maxLength={COMMUNITY_NICK_MAX}
             onChange={(e) => setNickDraft(e.target.value)}
-            placeholder="新昵称（1–24 字）"
+            placeholder={`新昵称（1–${COMMUNITY_NICK_MAX} 字）`}
           />
           <button
             type="button"
             className="pl-solid pl-h-sm"
-            disabled={nickBusy || nickDraft.trim().length < 1}
+            disabled={nickBusy || nickDraftLen < 1 || nickDraftLen > COMMUNITY_NICK_MAX || nickDraft.trim() === currentNick}
             onClick={() => void saveNick()}
           >
             {nickBusy ? "保存中…" : "保存"}

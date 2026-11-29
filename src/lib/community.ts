@@ -9,6 +9,8 @@ import { imgUrl } from "./images";
 
 export type CommunityRole = "user" | "admin";
 
+export const COMMUNITY_NICK_MAX = 7;
+
 /** community_v2_session 返回的脱敏会话（token 不在其中） */
 export type CommunitySession = {
   accountId: string;
@@ -19,6 +21,8 @@ export type CommunitySession = {
   role: CommunityRole;
   /** 认证徽章：admin = 页头显示认证标 */
   badge?: CommunityRole;
+  /** 仅管理员可用：自定义头像 R2 key */
+  avatarKey?: string;
   deviceId: string;
 };
 
@@ -28,6 +32,9 @@ export type CommunityMe = {
   email: string;
   nick: string;
   nickSuffix: string;
+  nickUpdatedAt?: number;
+  nickCooldownUntil?: number;
+  avatarKey?: string;
   badge?: CommunityRole;
   role: CommunityRole;
   status: string;
@@ -93,6 +100,11 @@ export const loginAccount = (email: string, password: string) =>
 export const logoutAccount = () => invoke<{ ok: boolean; remoteRevoked: boolean }>("community_v2_logout");
 
 export const changeNick = (nick: string) => invoke<CommunitySession>("community_v2_set_nick", { nick });
+
+export const setAdminAvatar = (preparedId: string) =>
+  invoke<CommunitySession>("community_v2_set_avatar", { preparedId });
+
+export const clearAdminAvatar = () => invoke<CommunitySession>("community_v2_clear_avatar");
 
 export const fetchDevices = () => invoke<CommunityDevice[]>("community_v2_devices");
 
@@ -168,6 +180,8 @@ export type CommunityPost = {
   nickSuffix?: string;
   /** 作者徽章：admin = 认证 */
   badge?: CommunityRole;
+  /** 仅管理员可用：自定义头像 R2 key */
+  avatarKey?: string;
   /** 板块：talk=交流讨论（绑作品）| feedback=反馈建议（软件建议公开帖） */
   board: "talk" | "feedback";
   mediaType: "movie" | "tv";
@@ -193,6 +207,7 @@ export type CommunityComment2 = {
   nick: string;
   nickSuffix?: string;
   badge?: CommunityRole;
+  avatarKey?: string;
   body: string | null;
   deleted: boolean;
   createdAt: number;
@@ -437,6 +452,7 @@ export type PostReplyNode = {
   nick: string;
   nickSuffix?: string;
   badge?: CommunityRole;
+  avatarKey?: string;
   body: string | null;
   deleted: boolean;
   createdAt: number;

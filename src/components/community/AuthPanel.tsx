@@ -14,6 +14,7 @@ import {
   UserRound as IcoUser,
 } from "lucide-react";
 import {
+  COMMUNITY_NICK_MAX,
   loginAccount,
   registerAccount,
   resendCode,
@@ -89,7 +90,9 @@ export function AuthPanel({ onDone }: { onDone: (s: CommunitySession) => void })
       onDone(s);
     });
 
-  const canRegister = email.trim().length > 0 && pwd.length >= 8 && nick.trim().length > 0 && agree && !busy;
+  const nickLen = [...nick.trim()].length;
+  const canRegister =
+    email.trim().length > 0 && pwd.length >= 8 && nickLen >= 1 && nickLen <= COMMUNITY_NICK_MAX && agree && !busy;
   const canVerify = /^\d{6}$/.test(code.trim()) && !busy;
   const canLogin = email.trim().length > 0 && pwd.length > 0 && !busy;
 
@@ -203,9 +206,9 @@ export function AuthPanel({ onDone }: { onDone: (s: CommunitySession) => void })
             <input
               className="cv2-input"
               value={nick}
-              maxLength={24}
+              maxLength={COMMUNITY_NICK_MAX}
               onChange={(e) => setNick(e.target.value)}
-              placeholder="社区里显示的名字"
+              placeholder={`社区里显示的名字（1–${COMMUNITY_NICK_MAX} 字）`}
             />
           </label>
           <label className="cv2-agree">

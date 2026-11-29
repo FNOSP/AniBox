@@ -524,6 +524,11 @@ button.bbox-tile:hover .bbox-tile-cta {
   color: #fff;
 }
 
+.bbox-top-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
 .bbox-top-btn.icon-only {
   width: 32px;
   padding: 0;
@@ -1111,6 +1116,11 @@ button.bbox-grab-zone:active {
   background: linear-gradient(135deg, #ff3d6e, #ff8a3d);
   color: #ffffff;
   box-shadow: 0 3px 10px rgba(255, 61, 110, 0.55);
+}
+.bbox-status-badge.trending {
+  background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(99, 102, 241, 0.55);
 }
 .bbox-status-badge.watched {
   background: rgba(14, 16, 28, 0.78);

@@ -12,6 +12,10 @@ export interface WebviewWindowShim {
   onResized(cb?: unknown): Promise<() => void>;
   onDestroyed(cb?: unknown): Promise<() => void>;
   setFullscreen(on: boolean): Promise<void>;
+  /** TitleBar 的窗口控制键在网页端为 no-op（浏览器无窗口管理器） */
+  toggleMaximize(): Promise<void>;
+  startResizeDragging(_dir: string): Promise<void>;
+  startDragging(): Promise<void>;
 }
 
 function noopUnlisten(): () => void {
@@ -37,6 +41,9 @@ export function getCurrentWindow(): WebviewWindowShim {
     onResized: async () => noopUnlisten(),
     onDestroyed: async () => noopUnlisten(),
     setFullscreen: async () => {},
+    toggleMaximize: async () => {},
+    startResizeDragging: async () => {},
+    startDragging: async () => {},
   };
 }
 

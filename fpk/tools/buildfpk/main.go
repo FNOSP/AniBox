@@ -235,14 +235,20 @@ func runRelease(relName, relVer, arch string) (string, error) {
 	if strings.TrimSpace(relName) == "" {
 		return "", fmt.Errorf("正式发布需要 --name <显示名>")
 	}
-	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(relVer) {
-		return "", fmt.Errorf("版号须为 x.y.z 三段数字（当前输入: %q）", relVer)
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+(\.\d+)?$`).MatchString(relVer) {
+		return "", fmt.Errorf("版号须为 x.y.z 或 x.y.z.w 四段数字（当前输入: %q）", relVer)
 	}
 	// [v1.6.3] 双轨版号: release_version = 正式版号；version = 本次安装包实际版本号
+	// [1.5.4.1] 四段输入（重出包加后缀，fnOS 覆盖安装按版本比较）：release_version
+	// 取三段基线（商店口径），version 用完整四段（实际安装包版本）。
+	relBase := relVer
+	if i := regexp.MustCompile(`^\d+\.\d+\.\d+`).FindString(relVer); i != "" {
+		relBase = i
+	}
 	if err := manifestSetString("display_name", relName); err != nil {
 		return "", err
 	}
-	if err := manifestSetString("release_version", relVer); err != nil {
+	if err := manifestSetString("release_version", relBase); err != nil {
 		return "", err
 	}
 	if err := manifestSetString("version", relVer); err != nil {
@@ -266,6 +272,7 @@ func runRelease(relName, relVer, arch string) (string, error) {
 // manifest platform=all，启动脚本 cmd/main 按内核架构（uname -m）选择。
 func buildPackage(kind, arch string) (string, error) {
 	syncPayload()
+	syncWebapp()
 	if err := stageLicenses(); err != nil {
 		return "", err
 	}
@@ -348,6 +355,69 @@ func syncPayload() {
 		return
 	}
 	fmt.Println("       dist/fntv-plus.user.js -> src/go/internal/inject/payload/ 同步完成")
+}
+
+// syncWebapp [fpk-webapp] 重建自建 SPA 并同步到 Go embed 目录（internal/webapp/dist）。
+// node 不可用则沿用仓库里已提交的 dist（与 payload 同策略，保证离线可编译）。
+// §7 打包校验清单加一条：产物中不存在 dist/encode（x264/x265 wasm 是 GPL 传染源，严禁进包）。
+func syncWebapp() {
+	node, _ := exec.LookPath("node")
+	if node == "" {
+		fmt.Println("[skip] 未找到 node，使用已内置的 SPA dist（如改了 webapp 源码请装 node 后重跑）")
+		return
+	}
+	webappDir := filepath.Join(root, "webapp")
+	if _, err := os.Stat(filepath.Join(webappDir, "package.json")); err != nil {
+		fmt.Println("[skip] webapp/package.json 不存在，跳过 SPA 构建")
+		return
+	}
+	fmt.Println("[1b/3] 重建自建 SPA (vite build)...")
+	build := exec.Command("npm", "run", "build")
+	build.Dir = webappDir
+	build.Stdout, build.Stderr = os.Stdout, os.Stderr
+	if err := build.Run(); err != nil {
+		fmt.Printf("[warn] SPA 构建失败（%v），继续使用现有 dist\n", err)
+		return
+	}
+	dist := filepath.Join(webappDir, "dist")
+	embed := filepath.Join(root, "src", "go", "internal", "webapp", "dist")
+	if err := os.RemoveAll(embed); err != nil {
+		fmt.Printf("[warn] 清理 SPA embed 目录失败: %v\n", err)
+		return
+	}
+	if err := copyDir(dist, embed); err != nil {
+		fmt.Printf("[warn] SPA dist 同步到 embed 目录失败: %v\n", err)
+		return
+	}
+	// [§7] GPL 校验：产物中不存在 dist/encode
+	enc := filepath.Join(embed, "encode")
+	if st, err := os.Stat(enc); err == nil && st.IsDir() {
+		fmt.Println("[error] SPA 产物含 dist/encode（GPL 传染源，严禁进包）——中止打包")
+		os.Exit(1)
+	}
+	// WebCodecs/wasm 探测：jassub 的 worker wasm 应在产物里（字幕渲染依赖）
+	if _, err := os.Stat(filepath.Join(embed, "assets")); err != nil {
+		fmt.Println("[warn] SPA 产物缺 assets/（字幕 worker 可能未就位）")
+	}
+	fmt.Println("       webapp/dist -> src/go/internal/webapp/dist/ 同步完成（无 encode 侧 ✓）")
+}
+
+// copyDir 递归复制目录（syncWebapp 用）。
+func copyDir(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		return copyFile(p, target)
+	})
 }
 
 // buildBackend 交叉编译 linux/<arch> 后端到 app/server/fntvplus。

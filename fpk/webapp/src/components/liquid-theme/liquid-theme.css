@@ -1,0 +1,109 @@
+/* [liquid-theme] 液体主题切换的 CSS（随模块自带，调用方只需 import 本文件）。
+ *
+ * 全部使用 :where() 包住子选择器 → 特异性降到 0，宿主项目能用任意规则覆盖，
+ * 不会与既有样式打架（"清晰的主题样式作用域"）。
+ */
+
+/* ── 舞台：固定铺满视口，自身不参与布局，不吃事件 ── */
+.lt-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 1600;
+  pointer-events: none;
+  /* 隔离图层：揭示层内的重绘不影响底层真实界面 */
+  contain: layout style paint;
+}
+
+.lt-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* ── 新主题揭示层 ── */
+.lt-reveal {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  /* 液体轮廓之外完全不可见（clip-path 由 JS 每帧写入） */
+  will-change: clip-path;
+}
+
+.lt-backing {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* 不透明：液体边缘内侧的第一层实色，防止透出旧主题 */
+}
+
+/* 快照宿主：与真实界面同尺寸、同坐标系 */
+.lt-host {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  /* 克隆体内部的 fixed 元素：保持相对视口定位（与真实界面一致） */
+  transform: none;
+}
+
+/* [lc-2158] 揭示层内**关闭所有 backdrop-filter**。
+ *
+ *  为什么必须关（用户反馈「发现页黑切白左边一整块会闪一下」）：
+ *    AniBox 的侧栏是 `backdrop-filter: blur(22px) saturate(1.35)` 的玻璃，
+ *    发现页左栏顶部还有三条 `blur(14px)` 的玻璃胶囊。
+ *    backdrop-filter 采样的是**它背后真实渲染的像素**：
+ *      · 真实层背后 = 桌面 / 海报 / 滚动内容（会变）
+ *      · 揭示层背后 = `.lt-backing` 纯色（固定）
+ *    同一块玻璃在两层的采样源不同 → 混出的颜色不同。实测真实深色侧栏是
+ *    rgb(28,28,30)，而揭示层那份因为背后是背板纯色会偏出几级；
+ *    又因为侧栏是**整块**（224×800），这点色差在整个左侧区域连成一片，
+ *    淡出时就成了"左边一整块闪一下"。
+ *
+ *  为什么关掉是对的、不是降级：
+ *    揭示层是**静态视觉快照**，它背后压根没有真实内容（只有背板）。
+ *    继续模糊一个纯色背板，除了引入"本不该有的采样差"，没有任何视觉收益。
+ *    关掉后玻璃按 `background` 的 89% 半透明直接算色 —— 与真实层在
+ *    "背后无内容"的等价条件下结果一致，也就不会跳。
+ *
+ *  注意用 `.lt-host` 前缀提高特异性并配合 !important：各模块的玻璃规则
+ *  有的写在 `@supports` 里、有的带属性选择器，靠层叠顺序压不住。 */
+.lt-host,
+.lt-host * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 克隆体内的 sticky/fixed 需要与真实层一致：fixed 元素的包含块若是 .lt-host
+   就会相对宿主定位 —— 而宿主本身就铺满视口且从 (0,0) 起，等价于视口。
+   滚动容器内部的 sticky 由 DOM 结构 + 同步后的 scrollTop 自然对齐。 */
+
+/* ── 湿边高光：一条 1.5px 描边，与液体轮廓同形 ── */
+.lt-sheen {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+/* ── 指针拦截层（动画期间避免点到过期内容） ── */
+.lt-block {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  cursor: default;
+  background: transparent;
+}
+
+/* 性能模式 / 减少动效：整层不渲染（JS 侧也不会创建） */
+html.perf .lt-stage {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lt-stage {
+    display: none;
+  }
+}

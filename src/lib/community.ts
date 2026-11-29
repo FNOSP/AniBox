@@ -182,9 +182,9 @@ export type CommunityPost = {
   badge?: CommunityRole;
   /** 仅管理员可用：自定义头像 R2 key */
   avatarKey?: string;
-  /** 板块：talk=交流讨论（绑作品）| feedback=反馈建议（软件建议公开帖） */
+  /** 板块：talk=交流讨论（可选绑作品；不绑作品时 mediaType="chat" 为自由讨论消息）| feedback=反馈建议 */
   board: "talk" | "feedback";
-  mediaType: "movie" | "tv";
+  mediaType: "movie" | "tv" | "chat";
   tmdbId: number;
   workTitle: string;
   score: number | null;
@@ -259,7 +259,7 @@ export function newRequestId(): string {
 export const createPost = (
   args: {
     board: "talk" | "feedback";
-    mediaType?: "movie" | "tv";
+    mediaType?: "movie" | "tv" | "chat";
     tmdbId?: number;
     workTitle?: string;
     score?: number | null;
@@ -488,6 +488,30 @@ export const deletePostReply = (id: string) =>
 
 export const fetchPlanBatch = (postIds: string[], force = false) =>
   invoke<Record<string, PostPlanMeta>>("community_v2_plan_batch", { postIds, force });
+
+export type PostReactionItem = {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  myCommentId: string | null;
+};
+
+export const QUICK_REACTIONS = ["👍", "❤️", "🔥", "😂", "😮", "🎉", "👏", "😭"] as const;
+
+export const fetchReactionBatch = (postIds: string[], force = false) =>
+  invoke<Record<string, PostReactionItem[]>>("community_v2_react_batch", { postIds, force });
+
+export const togglePostReaction = (args: {
+  postId: string;
+  emoji: string;
+  removeCommentId?: string | null;
+}) =>
+  invoke<{ action: "added" | "removed"; commentId: string | null }>("community_v2_react_toggle", {
+    postId: args.postId,
+    emoji: args.emoji,
+    removeCommentId: args.removeCommentId ?? null,
+    clientRequestId: newRequestId(),
+  });
 
 export const adminSetPostPlan = (args: {
   postId: string;

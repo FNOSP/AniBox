@@ -1,0 +1,160 @@
+/* ═══════════════ [lc-1600] 游客模式（未登录也能用） ═══════════════
+   ① 登录页「先逛逛（游客模式）」次级按钮（.gst-enter）；
+   ② 「查看详情 / 播放需要登录」引导弹窗（外壳复用 .ddet-mask + .ddet 卡片，内层 .gst-*）。
+   颜色全部走 01-tokens 变量 —— 深浅主题各自成立；弹层外壳与设置面板/详情页简介弹窗同款。 */
+
+/* ── 登录页：先逛逛 —— 刻意弱于 .primary 渐变主按钮（透明底 + 弱描边 + 次要文字色） ── */
+.gst-enter {
+  margin-top: 10px;
+  padding: var(--sp-3) var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  cursor: pointer;
+  transition: color var(--dur-tap) ease, border-color var(--dur-tap) ease, background-color var(--dur-tap) ease;
+}
+.gst-enter:hover {
+  color: var(--text-strong);
+  border-color: var(--accent);
+  background: var(--hover);
+}
+.gst-enter:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── 引导弹窗卡片（外壳 = .ddet；这里只定尺寸与内部排版） ──
+   [lc-1603] 居中构图：图标徽章 → 标题 → 副标题 → 居中双按钮；顶部一条 accent 渐变细线。 */
+.gst-modal {
+  width: min(420px, 92vw);
+  padding: var(--sp-6) var(--sp-5) var(--sp-5);
+  text-align: center;
+  /* 背景做出层次（比 .ddet 的单色更有纵深），深浅主题都成立 */
+  background: linear-gradient(180deg, var(--bg-2), var(--bg-3));
+  /* [lc-1603] 进场：卡片微放大 + 上浮 */
+  animation: gstModalIn var(--dur-move) var(--ease-enter);
+}
+/* 顶部 3px accent 渐变细线（靠 .ddet 的 overflow:hidden 收边） */
+.gst-modal::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--accent-grad);
+}
+@keyframes gstModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* 图标徽章：浅 accent 底 + accent 色线性图标，轻微延迟 pop */
+.gst-badge {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-lg);
+  color: var(--text-strong);
+  background: var(--sel-bg);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / 0.11);
+  animation: gstBadgePop var(--dur-page) 60ms var(--ease-spring) both;
+}
+@keyframes gstBadgePop {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.gst-hd {
+  margin: 0;
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+  color: var(--text-strong);
+  line-height: 1.45;
+}
+.gst-sub {
+  margin: 8px 0 0;
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+  line-height: 1.6;
+}
+.gst-acts {
+  display: flex;
+  justify-content: center;
+  gap: var(--sp-3);
+  margin-top: 22px;
+}
+.gst-btn {
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  border-radius: var(--r-md);
+  padding: var(--sp-3) var(--sp-4);
+  min-width: 96px;
+  cursor: pointer;
+  border: 1px solid var(--line-strong);
+  background: var(--hover);
+  color: var(--text-strong);
+  transition: filter var(--dur-tap) ease, background-color var(--dur-tap) ease, transform var(--dur-tap) ease, box-shadow var(--dur-tap) ease;
+}
+.gst-btn.ghost:hover {
+  background: var(--hover-strong);
+  transform: translateY(-1px);
+}
+.gst-btn.primary {
+  border: none;
+  background: var(--accent-grad);
+  color: #fff;
+  box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / 0.19);
+}
+.gst-btn.primary:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 9px 22px rgb(var(--shadow-rgb) / 0.25);
+}
+/* [lc-1603] 关闭：遮罩淡出 + 卡片微缩下沉。由 GuestLoginPrompt 在关闭时挂上 `.gst-mask-closing`，
+   等动画走完（--dur-tap）再真正卸载 —— 类名要**同时命中 .ddet-mask**（不然会被它自己的
+   `animation: pageIn` 按文件顺序盖掉）。 */
+.ddet-mask.gst-mask-closing {
+  animation: gstMaskOut var(--dur-tap) ease forwards;
+}
+.ddet-mask.gst-mask-closing .gst-modal {
+  animation: gstModalOut var(--dur-tap) var(--ease-exit) forwards;
+}
+@keyframes gstMaskOut {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes gstModalOut {
+  to {
+    opacity: 0;
+    transform: scale(0.94) translateY(10px);
+  }
+}
+/* 减弱动效：只保留静态内容，不要位移/缩放 */
+@media (prefers-reduced-motion: reduce) {
+  .gst-modal,
+  .gst-badge,
+  .ddet-mask.gst-mask-closing,
+  .ddet-mask.gst-mask-closing .gst-modal {
+    animation: none;
+  }
+}

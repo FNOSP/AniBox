@@ -1,0 +1,28 @@
+{
+  "name": "anibox-fpk-webapp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AniBox fpk 网页端自建 SPA（React + Vite，替代飞牛原网页注入形态）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.build.json && vite build",
+    "build:only": "vite build",
+    "check": "tsc --noEmit -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.20",
+    "artplayer": "^5.2.3",
+    "jassub": "^1.7.25",
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  }
+}

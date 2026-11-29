@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // 构建期类型检查：拷贝自桌面的组件按宽松口径（strict=false），自写模块要求在此基础上仍可编译。
+    // 已知豁免：桌面拷贝组件里的隐式 any 不阻断构建（后续逐文件收紧）。
+    "allowJs": false
+  },
+  "include": ["src"]
+}

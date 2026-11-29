@@ -82,8 +82,8 @@ pub async fn community_v2_post(
     }
     let client_request_id = uuid_or_err(&client_request_id)?;
     let text = body.trim().to_string();
-    if text.chars().count() < 3 {
-        return Err("正文至少 3 个字".into());
+    if text.is_empty() {
+        return Err("消息内容不能为空".into());
     }
     if text.chars().count() > 5000 {
         return Err("正文最多 5000 字".into());
@@ -231,11 +231,14 @@ pub async fn community_v2_read_notifications(
 // ─────────── 动态楼中楼回帖通道 & 反馈建议计划看板状态通道 ───────────
 // Worker `readTmdbId` 允许 (0, 1_000_000_000) 整数，正常 TMDB ID < 10_000_000。
 // 用确定性 FNV-1a 64-bit 将每个 post_id 映射到专属通道段：
+//   · [300_000_000, 499_999_999]：该动态/反馈帖的快捷表情回应通道
 //   · [500_000_000, 699_999_999]：该动态/反馈帖的直属楼中楼回帖通道
 //   · [700_000_000, 899_999_999]：该反馈帖的管理员计划状态通道（仅认服务端签发的 badge="admin"）
 
 pub(crate) const PLAN_MARKER_PREFIX: &str = "[[ANIBOX_PLAN:";
 pub(crate) const PLAN_MARKER_SUFFIX: &str = "]]";
+const REACT_MARKER_PREFIX: &str = "[[ANIBOX_REACT:";
+const REACT_MARKER_SUFFIX: &str = "]]";
 
 fn fnv1a64(s: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -246,12 +249,24 @@ fn fnv1a64(s: &str) -> u64 {
     h
 }
 
+pub(crate) fn post_react_channel_id(post_id: &str) -> i64 {
+    300_000_000 + ((fnv1a64(post_id.trim()) % 200_000_000) as i64)
+}
+
 pub(crate) fn post_reply_channel_id(post_id: &str) -> i64 {
     500_000_000 + ((fnv1a64(post_id.trim()) % 200_000_000) as i64)
 }
 
 pub(crate) fn post_plan_channel_id(post_id: &str) -> i64 {
     700_000_000 + ((fnv1a64(post_id.trim()) % 200_000_000) as i64)
+}
+
+fn parse_react_emoji(body: &str) -> Option<String> {
+    let inner = body.trim().strip_prefix(REACT_MARKER_PREFIX)?.strip_suffix(REACT_MARKER_SUFFIX)?.trim();
+    if inner.is_empty() || inner.len() > 24 || inner.chars().count() > 6 {
+        return None;
+    }
+    Some(inner.to_string())
 }
 
 pub(crate) fn put_plan_cache(post_id: &str, plan: &Value) {
@@ -468,6 +483,163 @@ pub async fn community_v2_plan_batch(
         out.insert(pid, val);
     }
     Ok(Value::Object(out))
+}
+
+fn aggregate_reactions(comments: &[Value]) -> Value {
+    use std::collections::BTreeMap;
+    // (emoji) -> (count, mine, myCommentId, first_idx)
+    let mut map: BTreeMap<String, (i64, bool, Option<String>, usize)> = BTreeMap::new();
+    for (idx, c) in comments.iter().enumerate() {
+        if c.get("deleted").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let body = match c.get("body").and_then(|v| v.as_str()) {
+            Some(b) => b,
+            None => continue,
+        };
+        let emoji = match parse_react_emoji(body) {
+            Some(e) => e,
+            None => continue,
+        };
+        let mine = c.get("mine").and_then(|v| v.as_bool()).unwrap_or(false);
+        let cid = c.get("id").and_then(|v| v.as_str()).map(str::to_string);
+        let entry = map.entry(emoji).or_insert((0, false, None, idx));
+        entry.0 += 1;
+        if mine {
+            entry.1 = true;
+            if entry.2.is_none() {
+                entry.2 = cid;
+            }
+        }
+    }
+    let mut list: Vec<(String, i64, bool, Option<String>, usize)> = map
+        .into_iter()
+        .map(|(e, (cnt, mine, cid, idx))| (e, cnt, mine, cid, idx))
+        .collect();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.4.cmp(&b.4)));
+    Value::Array(
+        list.into_iter()
+            .map(|(emoji, count, mine, my_comment_id, _)| {
+                json!({
+                    "emoji": emoji,
+                    "count": count,
+                    "mine": mine,
+                    "myCommentId": my_comment_id,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// 批量获取动态的快捷表情回应聚合结果。
+#[tauri::command]
+pub async fn community_v2_react_batch(
+    app: tauri::AppHandle,
+    post_ids: Vec<String>,
+    force: Option<bool>,
+) -> Result<Value, String> {
+    let force = force.unwrap_or(false);
+    let mut uniq: Vec<String> = Vec::new();
+    for raw in post_ids.into_iter().take(40) {
+        let s = raw.trim().to_string();
+        if !s.is_empty() && !uniq.contains(&s) {
+            uniq.push(s);
+        }
+    }
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+    let mut futs = Vec::with_capacity(uniq.len());
+    for pid in uniq {
+        let app_c = app.clone();
+        let sem = sem.clone();
+        futs.push(async move {
+            let cache_key = format!("json:cm:react:v1:{pid}");
+            if !force {
+                if let Some(cached) = crate::disk_cache::json_get(&cache_key, 45).filter(|v| v.is_array()) {
+                    return (pid, cached);
+                }
+            }
+            let _permit = sem.acquire().await.ok();
+            let ch = post_react_channel_id(&pid);
+            let mut resolved = Value::Array(vec![]);
+            if let Ok(w) = get_authed(&app_c, &format!("/v2/works/tv/{ch}")).await {
+                if let Some(arr) = w.get("comments").and_then(|v| v.as_array()) {
+                    resolved = aggregate_reactions(arr);
+                }
+            }
+            crate::disk_cache::json_put(&cache_key, &resolved);
+            (pid, resolved)
+        });
+    }
+    let mut out = serde_json::Map::new();
+    for (pid, val) in futures_util::future::join_all(futs).await {
+        out.insert(pid, val);
+    }
+    Ok(Value::Object(out))
+}
+
+/// 对动态发表或取消快捷表情回应。
+#[tauri::command]
+pub async fn community_v2_react_toggle(
+    app: tauri::AppHandle,
+    post_id: String,
+    emoji: String,
+    remove_comment_id: Option<String>,
+    client_request_id: String,
+) -> Result<Value, String> {
+    let pid = post_id.trim().to_string();
+    if pid.is_empty() {
+        return Err("缺少 postId".into());
+    }
+    let clean_emoji = emoji.trim().to_string();
+    if clean_emoji.is_empty() || clean_emoji.len() > 24 || clean_emoji.chars().count() > 6 {
+        return Err("无效的表情符号".into());
+    }
+    let cache_key = format!("json:cm:react:v1:{pid}");
+    let ch = post_react_channel_id(&pid);
+
+    if let Some(cid) = remove_comment_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        let dev = crate::community::device_id(&app);
+        let resp = http()
+            .delete(format!("{}/v1/comments/{cid}", base_url()))
+            .header("X-Anibox-Device", &dev)
+            .timeout(Duration::from_millis(WRITE_TIMEOUT_MS))
+            .send()
+            .await
+            .map_err(|e| net_err(&e))?;
+        parse_v2(resp).await?;
+        crate::disk_cache::json_put(&cache_key, &Value::Null);
+        return Ok(json!({ "action": "removed", "commentId": Value::Null }));
+    }
+
+    // 校验：每个账户对每条动态只能发表一次表情回应
+    if let Ok(w) = get_authed(&app, &format!("/v2/works/tv/{ch}")).await {
+        if let Some(arr) = w.get("comments").and_then(|v| v.as_array()) {
+            let already = arr.iter().any(|c| {
+                !c.get("deleted").and_then(|v| v.as_bool()).unwrap_or(false)
+                    && c.get("mine").and_then(|v| v.as_bool()).unwrap_or(false)
+                    && c.get("body").and_then(|v| v.as_str()).and_then(parse_react_emoji).is_some()
+            });
+            if already {
+                return Err("每条动态只能发表一次表情回应".into());
+            }
+        }
+    }
+
+    let req_id = uuid_or_err(&client_request_id)?;
+    let payload = json!({
+        "mediaType": "tv",
+        "tmdbId": ch,
+        "title": "react",
+        "body": format!("{REACT_MARKER_PREFIX}{clean_emoji}{REACT_MARKER_SUFFIX}"),
+        "clientRequestId": req_id,
+    });
+    let res = post_authed(&app, "/v2/comments", &payload).await?;
+    let cid = res
+        .pointer("/comment/id")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    crate::disk_cache::json_put(&cache_key, &Value::Null);
+    Ok(json!({ "action": "added", "commentId": cid }))
 }
 
 // ───────────────────────── 测试 ─────────────────────────

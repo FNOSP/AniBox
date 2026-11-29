@@ -56,6 +56,8 @@ vite.config.d.ts
 /inbox-mirror/
 # [lc-2358] Pixiv 图片镜像（与 tmdb/bgm 同一套 Cloudflare Worker 脚手架）
 /pixiv-mirror/
+# [trakt-mirror] Trakt API/OAuth 国内直连镜像（Cloudflare Worker 脚手架，不入库）
+/trakt-mirror/
 /RELEASE.md
 /release.cmd
 .release-dryrun.cmd

@@ -1,0 +1,225 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [lc-1570] 详情页「评分组件」（用户设计稿接入）：放送开始 / 评分+星级 / Ranked 排名+复制 /
+   收藏状态同步（下拉）/ 评分透视柱状图。挂在海报右侧空位（.dv2-topinfo）。
+   数据 BGM 优先、TMDB 兜底（见 DetailView 的传参）。
+   ⚠ 全选择器挂 .drw 前缀（原稿的 .label/.bar/.star 等是通用名，防撞车）；
+   深色跟随应用主题 [data-theme="dark"]（原稿的 prefers-color-scheme 换成它，与全站一致）；
+   尺寸整体收紧一档（原稿是 820px 独立卡片，这里要塞进海报右侧）。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* [lc-2146] 配色整体收敛到全站语义体系（改前这里自成一套：57 个 --drw-* 颜色变量，
+   浅深主题各写一遍孤立的十六进制值）。
+   关键改动：
+     · 追番状态原来 6 条各配一种**实心色**（未追灰 / 在看绿 / 想看蓝 / 搁置橙 /
+       看过紫 / 抛弃红），一屏里六种色相 —— 而且"看过=紫"与全站基调冲突。
+       改为**统一中性底 + 语义色文字**：状态差别由文字色与字重表达，底色一律中性，
+       按钮不再像六颗糖果。
+       映射：在看→good / 想看→accent / 搁置→warn / 看过→中性（已归档，不该抢眼）/
+             抛弃→danger / 未追→中性弱化
+     · 星级保留金色：那是**评分语义**，全站唯一的暖色数据用途（AGENTS.md 允许保留）。
+     · 柱状图原来独用一套蓝（#bee3f8/#4299e1/#2b6cb0）⇒ 改 --accent 单色阶。 */
+.drw, .drw-drop {
+  --drw-border: var(--line-strong);
+  --drw-text-1: var(--text-strong);
+  --drw-text-2: var(--muted);
+  --drw-green-dark: var(--good);
+  --drw-green-light: var(--good);
+  /* 星级：金色是评分专用暖色，保留；浅深主题各取一档 */
+  --drw-star-1: var(--gold);
+  --drw-star-2: var(--gold);
+  --drw-star-stroke: var(--gold);
+  --drw-star-empty: rgba(120, 120, 128, 0.28);
+  --drw-star-shadow: rgba(240, 166, 60, 0.35);
+  --drw-dot-start: var(--accent);
+  --drw-dot-rating: var(--good);
+  --drw-dot-rank: var(--good);
+  --drw-drop-bg: var(--bg-3);
+  --drw-drop-hover: var(--hover-strong);
+  --drw-drop-item: var(--sel-bg);
+  --drw-drop-shadow: rgba(0, 0, 0, 0.16);
+  /* 柱状图：强调色单色阶（量级用透明度表达，不引入新色相） */
+  --drw-chart-1: rgba(0, 113, 227, 0.18);
+  --drw-chart-2: rgba(0, 113, 227, 0.62);
+  --drw-chart-hover: var(--accent-solid);
+  --drw-chart-glow: rgba(0, 113, 227, 0.3);
+  --drw-chart-text: var(--accent);
+  /* 状态按钮：底色中性/淡底，前景承载语义 */
+  --drw-btn-sync-bg: var(--sel-bg-strong); --drw-btn-sync-fg: var(--good); --drw-btn-sync-sh: transparent;
+  --drw-btn-0-bg: var(--sel-bg-strong); --drw-btn-0-fg: var(--muted); --drw-btn-0-sh: transparent;
+  --drw-btn-3-bg: var(--good-bg); --drw-btn-3-fg: var(--good); --drw-btn-3-sh: transparent;
+  --drw-btn-1-bg: var(--sel-bg-strong); --drw-btn-1-fg: var(--accent); --drw-btn-1-sh: transparent;
+  --drw-btn-4-bg: var(--warn-bg); --drw-btn-4-fg: var(--warn); --drw-btn-4-sh: transparent;
+  --drw-btn-2-bg: var(--sel-bg-strong); --drw-btn-2-fg: var(--text-2); --drw-btn-2-sh: transparent;
+  --drw-btn-5-bg: var(--danger-bg); --drw-btn-5-fg: var(--danger); --drw-btn-5-sh: transparent;
+}
+[data-theme="dark"] .drw:not([data-theme="dark"] [data-theme="light"] *), [data-theme="dark"] .drw-drop:not([data-theme="dark"] [data-theme="light"] *) {
+  --drw-border: var(--line-strong);
+  --drw-text-1: var(--text-strong);
+  --drw-text-2: var(--muted);
+  --drw-green-dark: var(--good);
+  --drw-green-light: var(--good);
+  --drw-star-1: var(--gold);
+  --drw-star-2: var(--gold);
+  --drw-star-stroke: var(--gold);
+  --drw-star-empty: rgba(120, 120, 128, 0.36);
+  --drw-star-shadow: rgba(245, 166, 35, 0.45);
+  --drw-dot-start: var(--accent);
+  --drw-dot-rating: var(--good);
+  --drw-dot-rank: var(--good);
+  --drw-drop-bg: var(--bg-2);
+  --drw-drop-hover: var(--hover-strong);
+  --drw-drop-item: var(--sel-bg);
+  --drw-drop-shadow: rgba(0, 0, 0, 0.45);
+  --drw-chart-1: rgba(10, 132, 255, 0.22);
+  --drw-chart-2: rgba(10, 132, 255, 0.68);
+  --drw-chart-hover: var(--accent-solid);
+  --drw-chart-glow: rgba(10, 132, 255, 0.4);
+  --drw-chart-text: var(--accent);
+}
+
+/* 局部 reset（原稿的 * 全局重置收进 .drw 作用域；.drw-drop 是 portal 出去的浮层，单独盖） */
+.drw, .drw *, .drw *::before, .drw *::after,
+.drw-drop, .drw-drop *, .drw-drop *::before, .drw-drop *::after { box-sizing: border-box; margin: 0; padding: 0; }
+.drw ul, .drw-drop { list-style: none; }
+
+/* [lc-1573] min-height 与左侧竖版海报同高：132px 宽 × 3/2 = 198px（海报 aspect-ratio 2/3） */
+.drw { display: flex; justify-content: space-between; align-items: stretch; gap: var(--sp-4); width: 100%; min-width: 0; min-height: 198px; }
+
+/* ── 左列：信息 + 收藏按钮 ── */
+/* [lc-1573] 原固定宽度 42%/240px 比内容（约 165px）宽太多、撑出空档；改 flex: 0 1 auto 按内容宽自适应 */
+.drw .left-section { display: flex; flex-direction: column; justify-content: space-between; gap: var(--sp-2); flex: 0 1 auto; min-width: 170px; max-width: 250px; position: relative; z-index: 10; }
+.drw .info-group { margin-bottom: 12px; }
+.drw .label { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-cap); color: var(--drw-text-2); font-weight: 500; letter-spacing: 0.4px; margin-bottom: 4px; }
+.drw .label::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--drw-dot, var(--drw-text-2)); box-shadow: 0 0 0 3px var(--drw-dot-halo, transparent); }
+/* [lc-2146] 光晕统一走语义通道变量（原为三组自造 rgba） */
+.drw .label-start { --drw-dot: var(--drw-dot-start); --drw-dot-halo: rgb(var(--accent-rgb) / 0.15); }
+.drw .label-rating { --drw-dot: var(--drw-dot-rating); --drw-dot-halo: rgb(var(--good-rgb) / 0.15); }
+.drw .label-rank { --drw-dot: var(--drw-dot-rank); --drw-dot-halo: rgb(var(--good-rgb) / 0.15); }
+.drw .value { font-size: var(--fs-subtitle); font-weight: 700; color: var(--drw-text-1); line-height: 1.2; }
+.drw .value.rank { color: var(--drw-green-light); }
+
+/* 放送开始（无底色日期） */
+.drw .date-inline { display: inline-flex; align-items: center; gap: var(--sp-2); cursor: default; transition: transform var(--dur-page) var(--ease); }
+.drw .date-inline:hover { transform: translateX(2px); }
+.drw .calendar-icon { width: 15px; height: 15px; stroke: var(--drw-dot-start); stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--dur-page) var(--ease-spring); }
+.drw .date-inline:hover .calendar-icon { transform: scale(1.2) rotate(-5deg); }
+.drw .date-part { font-size: var(--fs-title); font-weight: 800; color: var(--drw-text-1); font-variant-numeric: tabular-nums; line-height: 1; transition: color var(--dur-page) ease; }
+.drw .date-part.year { font-size: var(--fs-body); color: var(--drw-text-2); font-weight: 600; }
+.drw .date-part.divider { color: var(--drw-text-2); font-weight: 400; font-size: var(--fs-ctl); opacity: 0.6; margin: 0 2px; }
+.drw .date-inline:hover .date-part.year,
+.drw .date-inline:hover .date-part.divider { color: var(--drw-dot-start); opacity: 1; }
+
+/* 评分 + 星级 */
+.drw .rating-display { display: flex; align-items: center; gap: var(--sp-3); }
+.drw .rating-number { font-size: var(--fs-page); font-weight: 800; color: var(--drw-green-dark); line-height: 1.1; letter-spacing: -0.5px; text-shadow: 0 4px 12px rgba(89, 158, 70, 0.15); transition: transform var(--dur-page) var(--ease-spring); transform-origin: left center; }
+.drw .rating-stars { display: flex; gap: var(--sp-1); align-items: center; transform: translateY(2px); transition: transform var(--dur-page) var(--ease-spring); }
+.drw .star { width: 16px; height: 16px; transform-origin: center center; }
+.drw .star.filled { fill: url(#drwStarGradient); stroke: var(--drw-star-stroke); stroke-width: 1.5; filter: drop-shadow(0 2px 4px var(--drw-star-shadow)); }
+.drw .star.empty { fill: transparent; stroke: var(--drw-star-empty); stroke-width: 1.5; }
+.drw .rating-display:hover .rating-number { transform: scale(1.08); }
+.drw .rating-display:hover .rating-stars { transform: translateY(-1px); }
+.drw .rating-display:hover .star { animation: drwStarPulse var(--dur-page) var(--ease-spring); }
+.drw .rating-display:hover .star:nth-child(1) { animation-delay: 0ms; }
+.drw .rating-display:hover .star:nth-child(2) { animation-delay: 80ms; }
+.drw .rating-display:hover .star:nth-child(3) { animation-delay: 140ms; }
+.drw .rating-display:hover .star:nth-child(4) { animation-delay: 220ms; }
+.drw .rating-display:hover .star:nth-child(5) { animation-delay: 240ms; }
+
+/* Ranked + 复制 */
+.drw .rank-display { display: inline-flex; align-items: center; gap: var(--sp-2); position: relative; }
+.drw .copy-btn { position: relative; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: none; background: transparent; border-radius: var(--r-sm); cursor: pointer; color: var(--drw-text-2); transition: background var(--dur-page) ease, transform var(--dur-move) var(--ease-spring); -webkit-tap-highlight-color: transparent; }
+.drw .copy-btn:hover { background: rgba(72, 187, 120, 0.12); color: var(--drw-green-dark); transform: scale(1.05); }
+.drw .copy-btn:active { transform: scale(0.9); }
+.drw .copy-btn svg { position: absolute; width: 13px; height: 13px; stroke: currentColor; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: all var(--dur-page) var(--ease-spring); }
+.drw .icon-copy { opacity: 1; transform: scale(1) rotate(0deg); }
+.drw .icon-check { opacity: 0; transform: scale(0.5) rotate(-45deg); stroke: var(--drw-green-dark); }
+.drw .copy-btn.copied .icon-copy { opacity: 0; transform: scale(0.5) rotate(45deg); }
+.drw .copy-btn.copied .icon-check { opacity: 1; transform: scale(1.1) rotate(0deg); }
+.drw .copy-btn.copied { background: rgba(72, 187, 120, 0.15); color: var(--drw-green-dark); }
+.drw .copy-tooltip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%) translateY(6px) scale(0.95); background: var(--drw-green-dark); color: #fff; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-sm); font-size: var(--fs-cap); font-weight: 600; white-space: nowrap; opacity: 0; pointer-events: none; transition: all var(--dur-page) var(--ease-spring); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15); z-index: 20; }
+.drw .copy-tooltip::after { content: ""; position: absolute; bottom: -4px; left: 50%; transform: translateX(-50%); border-width: 4px 4px 0; border-style: solid; border-color: var(--drw-green-dark) transparent transparent; }
+.drw .copy-tooltip.show { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+
+/* 收藏按钮 + 下拉 */
+.drw .watch-component { position: relative; display: inline-block; margin-top: 4px; }
+.drw .watch-btn { display: flex; align-items: center; justify-content: center; background: var(--drw-btn-sync-bg); color: var(--drw-btn-sync-fg); border: none; border-radius: var(--r-lg); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-ctl); font-weight: 600; cursor: pointer; min-width: 124px; box-shadow: 0 4px 12px var(--drw-btn-sync-sh), inset 0 1px 0 rgba(255, 255, 255, 0.2); transition: all var(--dur-page) var(--ease); -webkit-tap-highlight-color: transparent; overflow: hidden; }
+/* [lc-2146] 状态按钮：底色改中性/语义淡底后，原来的「有色阴影 + 白色内高光」
+   是实心色块时代的遗物 —— 淡底上再加一道白内描边会显得脏。统一为无色阴影 + 细描边。 */
+.drw .watch-btn[data-status="未追"],
+.drw .watch-btn[data-status="在看"],
+.drw .watch-btn[data-status="想看"],
+.drw .watch-btn[data-status="搁置"],
+.drw .watch-btn[data-status="看过"],
+.drw .watch-btn[data-status="抛弃"] {
+  border: 1px solid var(--line-strong);
+  box-shadow: none;
+}
+.drw .watch-btn[data-status="未追"] { background: var(--drw-btn-0-bg); color: var(--drw-btn-0-fg); }
+.drw .watch-btn[data-status="在看"] { background: var(--drw-btn-3-bg); color: var(--drw-btn-3-fg); border-color: var(--good-border); }
+.drw .watch-btn[data-status="想看"] { background: var(--drw-btn-1-bg); color: var(--drw-btn-1-fg); }
+.drw .watch-btn[data-status="搁置"] { background: var(--drw-btn-4-bg); color: var(--drw-btn-4-fg); border-color: var(--warn-border); }
+.drw .watch-btn[data-status="看过"] { background: var(--drw-btn-2-bg); color: var(--drw-btn-2-fg); }
+.drw .watch-btn[data-status="抛弃"] { background: var(--drw-btn-5-bg); color: var(--drw-btn-5-fg); border-color: var(--danger-border); }
+.drw .watch-btn[data-status="在看"] { background: var(--drw-btn-3-bg); color: var(--drw-btn-3-fg); box-shadow: 0 4px 12px var(--drw-btn-3-sh), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+.drw .watch-btn[data-status="想看"] { background: var(--drw-btn-1-bg); color: var(--drw-btn-1-fg); box-shadow: 0 4px 12px var(--drw-btn-1-sh), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+.drw .watch-btn[data-status="搁置"] { background: var(--drw-btn-4-bg); color: var(--drw-btn-4-fg); box-shadow: 0 4px 12px var(--drw-btn-4-sh), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+.drw .watch-btn[data-status="看过"] { background: var(--drw-btn-2-bg); color: var(--drw-btn-2-fg); box-shadow: 0 4px 12px var(--drw-btn-2-sh), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+.drw .watch-btn[data-status="抛弃"] { background: var(--drw-btn-5-bg); color: var(--drw-btn-5-fg); box-shadow: 0 4px 12px var(--drw-btn-5-sh), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+.drw .watch-btn:hover { transform: translateY(-2px); filter: brightness(1.1); }
+.drw .watch-component.active .watch-btn { transform: translateY(1px) scale(0.98); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); filter: brightness(0.95); }
+.drw .watch-btn:disabled { opacity: 0.55; cursor: default; transform: none; filter: none; }
+.drw .btn-content { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); transition: opacity var(--dur-move) var(--ease), transform var(--dur-move) var(--ease); }
+.drw .watch-btn.changing .btn-content { opacity: 0; transform: scale(0.8) translateY(4px); }
+.drw .watch-btn .btn-icon { width: 15px; height: 15px; stroke: currentColor; stroke-width: 2.5; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--dur-page) ease; }
+.drw .watch-component.active .sync-icon { transform: rotate(180deg); }
+.drw .watch-btn.bounce { animation: drwBtnBounce var(--dur-page) var(--ease-spring); }
+
+/* [lc-1572] 下拉浮层：portal 到 body + position:fixed —— 避开 .content 内的层叠/合成怪癖
+   （lc-1504 同款坑：浮层与玻璃/滚动层在 WebView2 会画错顺序，曾表现为被标签条半透明穿透）。
+   top/left 由组件按按钮 rect 现算（内联 style）。 */
+.drw-drop { position: fixed; width: 126px; background: var(--drw-drop-bg); border-radius: var(--r-md); box-shadow: 0 12px 32px var(--drw-drop-shadow); padding: var(--sp-2) 0; z-index: 100; opacity: 0; pointer-events: none; transform: translateY(-15px) scale(0.95); transform-origin: top center; transition: opacity var(--dur-page) var(--ease-spring), transform var(--dur-page) var(--ease-spring); overflow: hidden; }
+.drw-drop.open { opacity: 1; pointer-events: auto; transform: translateY(0) scale(1); }
+.drw-drop li { list-style: none; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-ctl); color: var(--drw-text-1); cursor: pointer; transition: all var(--dur-move) ease; border-left: 3px solid transparent; opacity: 0; transform: translateY(-8px); }
+.drw-drop li svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--dur-move) ease; }
+.drw-drop.open li { opacity: 1; transform: translateY(0); }
+.drw-drop.open li:nth-child(1) { transition-delay: 40ms; }
+.drw-drop.open li:nth-child(2) { transition-delay: 80ms; }
+.drw-drop.open li:nth-child(3) { transition-delay: 120ms; }
+.drw-drop.open li:nth-child(4) { transition-delay: 160ms; }
+.drw-drop.open li:nth-child(5) { transition-delay: 200ms; }
+.drw-drop.open li:nth-child(6) { transition-delay: 240ms; }
+.drw-drop li:hover { background: var(--drw-drop-item); color: var(--drw-green-dark); }
+.drw-drop li:hover svg { transform: scale(1.15); }
+.drw-drop li.selected { font-weight: 700; background: var(--drw-drop-hover); }
+.drw-drop li[data-value="未追"].selected { color: var(--drw-btn-0-bg); border-left-color: var(--drw-btn-0-bg); }
+.drw-drop li[data-value="在看"].selected { color: var(--drw-btn-3-bg); border-left-color: var(--drw-btn-3-bg); }
+.drw-drop li[data-value="想看"].selected { color: var(--drw-btn-1-bg); border-left-color: var(--drw-btn-1-bg); }
+.drw-drop li[data-value="搁置"].selected { color: var(--drw-btn-4-bg); border-left-color: var(--drw-btn-4-bg); }
+.drw-drop li[data-value="看过"].selected { color: var(--drw-btn-2-bg); border-left-color: var(--drw-btn-2-bg); }
+.drw-drop li[data-value="抛弃"].selected { color: var(--drw-btn-5-bg); border-left-color: var(--drw-btn-5-bg); }
+
+.drw-note { font-size: var(--fs-cap); color: var(--drw-text-2); line-height: 1.4; }
+
+/* ── 右列：评分透视 ── */
+.drw .right-section { display: flex; flex-direction: column; justify-content: flex-end; flex: 1 1 auto; min-width: 0; position: relative; z-index: 5; }
+.drw .chart-title { align-self: flex-start; margin-left: 10px; font-size: var(--fs-cap); color: var(--drw-text-2); font-weight: 500; letter-spacing: 0.4px; margin-bottom: 5px; }
+.drw .chart { display: flex; align-items: flex-end; justify-content: space-between; flex: 1; min-height: 128px; gap: var(--sp-1); padding-bottom: 3px; border-bottom: 1px solid var(--drw-border); }
+.drw .bar-wrapper { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; flex: 1; cursor: pointer; border-radius: var(--r-sm); transition: background var(--dur-page) ease; min-width: 0; }
+.drw .bar-wrapper:hover { background: rgba(128, 128, 128, 0.05); }
+.drw .bar { width: 100%; max-width: 30px; border-radius: var(--r-sm) 7px 2px 2px; background: linear-gradient(to top, var(--drw-chart-1), var(--drw-chart-2)); transform-origin: bottom; transition: all var(--dur-page) var(--ease); }
+.drw .bar-wrapper:hover .bar { background: linear-gradient(to top, var(--drw-chart-2), var(--drw-chart-hover)); transform: translateY(-3px) scaleY(1.02); box-shadow: 0 6px 16px var(--drw-chart-glow); filter: saturate(1.1); }
+.drw .bar-wrapper:active .bar { transform: translateY(0) scaleY(0.96); filter: brightness(1); transition: all var(--dur-tap) ease; }
+.drw .x-label { font-size: var(--fs-cap); color: var(--drw-text-2); margin-top: 6px; font-weight: 500; transition: color var(--dur-page), transform var(--dur-page), font-weight var(--dur-move); }
+.drw .bar-wrapper:hover .x-label { color: var(--drw-chart-text); font-weight: bold; transform: scale(1.1); }
+
+@keyframes drwStarPulse {
+  0% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.28); filter: brightness(1.35); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+@keyframes drwBtnBounce {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.05); }
+  60% { transform: scale(0.97); }
+  100% { transform: scale(1); }
+}

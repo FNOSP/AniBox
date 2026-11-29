@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>AniBox</title>
+    <link rel="icon" type="image/png" href="/app/fntvplus/qrcode.png" />
+    <style>
+      /* 首帧前按存储值预置主题，避免刷新闪错主题（对齐桌面 main.tsx） */
+      html[data-theme="dark"] { background: #141516; }
+      html[data-theme="light"] { background: #f4f5f7; }
+    </style>
+    <script>
+      try {
+        var t = localStorage.getItem("fntv-theme");
+        if (t === "dark" || t === "light") {
+          document.documentElement.setAttribute("data-theme", t);
+        } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        } else {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "light");
+      }
+    </script>
+    <script type="module" crossorigin src="/app/fntvplus/web/assets/index-CCGOsoaJ.js"></script>
+    <link rel="modulepreload" crossorigin href="/app/fntvplus/web/assets/vendor-nf7bT_Uh.js">
+    <link rel="modulepreload" crossorigin href="/app/fntvplus/web/assets/player-BNRcJj07.js">
+    <link rel="stylesheet" crossorigin href="/app/fntvplus/web/assets/index-B935J5k7.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

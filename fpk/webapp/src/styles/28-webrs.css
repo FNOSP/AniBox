@@ -1,0 +1,1054 @@
+/* ══════════════════════ [lc-1500] 在线资源面板（发现页无源条目）══════════════════════
+   发现页条目没有飞牛 guid → 右栏选集区换成「在线资源」：源选择 + 关键词搜索 →
+   搜索结果 → 线路/选集 → 解析直链 → 独立 mpv。视觉语言沿用 .dv2e / .season-tab 那套。 */
+/* [lc-1508] 整块改轻量：与「选集」头部之间留呼吸、行距收紧、控件统一 30px 高 */
+.webrs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin-top: 12px;
+  /* [lc-1512] 之前左右 padding 是 0 —— 搜索栏直接顶在外层容器（.dv2e-list 卡片）的
+     左右边框上，看着"和容器框贴在一起"。这里给四边都留出内边距。 */
+  padding: var(--sp-4) var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+/* [lc-1509] 搜索栏：**一套统一规格**（同高 32px / 同圆角 / 同边框 / 同字体），
+   根治"按钮歪、边框挨太近"——之前 input 走全局 `padding:10px 13px`（content-box，
+   项目没有全局 border-box），button 走 `padding:8px 15px`，各自覆盖对齐必然错位。 */
+.webrs-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.webrs-bar input,
+.webrs-bar select,
+.webrs-bar .webrs-go,
+.webrs-bar .webrs-gear,
+.webrs-bar .webrs-add {
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+}
+.webrs-bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 var(--sp-3);
+  line-height: 30px;
+  background: var(--input-bg);
+  color: var(--text-strong);
+  outline: none;
+  transition: border-color var(--dur-tap), background var(--dur-tap);
+}
+.webrs-bar input:focus {
+  border-color: var(--accent);
+  background: var(--bg-3);
+}
+.webrs-bar select {
+  flex: 0 0 auto;
+  max-width: 96px;
+  padding: 0 var(--sp-2);
+  background: var(--option-bg);
+  color: var(--text-strong);
+  cursor: pointer;
+}
+.webrs-bar .webrs-go,
+.webrs-bar .webrs-gear,
+.webrs-bar .webrs-add {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--sp-4);
+  background: var(--glass-btn-bg);
+  color: var(--text-strong);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--dur-tap), color var(--dur-tap), border-color var(--dur-tap);
+}
+.webrs-bar .webrs-go {
+  color: var(--accent);
+  font-weight: 600;
+}
+.webrs-bar .webrs-go:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.webrs-bar .webrs-gear,
+.webrs-bar .webrs-add:hover,
+.webrs-bar .webrs-gear:hover {
+  background: var(--glass-btn-bg);
+}
+.webrs-bar .webrs-gear {
+  width: 34px;
+  padding: 0;
+  font-size: var(--fs-body);
+  color: var(--text-2);
+}
+.webrs-bar .webrs-gear:hover,
+.webrs-bar .webrs-add:hover {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.webrs-bar .webrs-go:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.webrs-err {
+  font-size: var(--fs-cap);
+  color: var(--err-text);
+  background: var(--err-bg);
+  border: 1px solid var(--err-border);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+  word-break: break-all;
+}
+/* [lc-1508] 引导提示（非错误）：中性淡底，别用红色吓人 */
+.webrs-hint {
+  /* [lc-1511] 搜索栏与提示框明确拉开（用户反馈"两个框挨边了"） */
+  margin-top: 6px;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  background: var(--hover);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+}
+/* [lc-1747] 行内状态行（搜索中 / 嗅探进度 / 拉起播放器）：小号次级文本。
+   此前一直没有样式（裸 div），嗅探进度也走这里后补上，与 hint 同排不抢眼。 */
+.webrs-note {
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  padding: 0 var(--sp-1);
+  word-break: break-all;
+}
+/* [lc-1747] 错误行带操作（人机验证失败 + 「打开网页手动验证」兜底） */
+.webrs-err.webrs-err-acts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+/* [lc-1747] 「打开网页手动验证」兜底按钮：同 .webrs-g-verify 规格（小号玻璃钮） */
+.webrs-manual {
+  flex: 0 0 auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass-btn-bg);
+  color: var(--accent);
+  font-size: var(--fs-cap);
+  padding: var(--sp-1) var(--sp-3);
+  cursor: pointer;
+  transition: background var(--dur-tap), border-color var(--dur-tap);
+}
+.webrs-manual:hover:not(:disabled) {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+}
+.webrs-manual:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.webrs-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.webrs-list button {
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--glass-btn-bg);
+  color: var(--text-strong);
+  padding: var(--sp-3) var(--sp-3);
+  font-size: var(--fs-ctl);
+  cursor: pointer;
+  transition: background var(--dur-tap), border-color var(--dur-tap);
+}
+.webrs-list button:hover {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+}
+.webrs-crumbs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.webrs-cur {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.webrs-back {
+  flex: 0 0 auto;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: var(--fs-cap);
+  cursor: pointer;
+}
+.webrs-roads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.webrs-roads button {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  padding: var(--sp-1) var(--sp-3);
+  cursor: pointer;
+}
+.webrs-roads button.on {
+  background: var(--sel-bg);
+  border-color: var(--line-strong);
+  color: var(--text-strong);
+}
+.webrs-eps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: var(--sp-2);
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.webrs-eps button {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--glass-btn-bg);
+  color: var(--text-strong);
+  font-size: var(--fs-cap);
+  padding: var(--sp-2) var(--sp-1);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background var(--dur-tap), border-color var(--dur-tap);
+}
+.webrs-eps button:hover:not(:disabled) {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+}
+.webrs-eps button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── [lc-1501] 多源聚合面板（Kazumi「播放来源」式）── */
+.webrs-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  max-height: 460px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.webrs-g {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--glass-btn-bg);
+}
+.webrs-g.ok {
+  border-color: var(--line-strong);
+}
+.webrs-g.captcha {
+  border-color: rgba(178, 106, 0, 0.35);
+}
+/* [lc-1622] 行头 = 折叠按钮（左）+ 「去验证」（captcha 时，右）。默认全展开，
+   故这里是「收起」入口而非唯一展开入口。 */
+.webrs-g-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 38px;
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3);
+}
+.webrs-g-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 30px;
+  padding: var(--sp-0) var(--sp-1);
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  line-height: 1.4;
+}
+.webrs-g-toggle:hover {
+  background: var(--hover);
+}
+.webrs-g-st {
+  flex: 0 0 auto;
+  font-size: var(--fs-cap);
+}
+.webrs-g-name {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.webrs-g-badge {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: var(--fs-cap);
+  border-radius: var(--r-full);
+  padding: var(--sp-0) var(--sp-2);
+  color: var(--muted);
+  background: var(--ph-bg);
+}
+.webrs-g-badge.ok {
+  color: var(--good);
+  background: rgba(46, 125, 50, 0.12);
+}
+.webrs-g-badge.empty {
+  color: var(--muted);
+  background: var(--ph-bg);
+}
+.webrs-g-badge.error {
+  color: var(--err-text);
+  background: var(--err-bg);
+}
+.webrs-g-arrow {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: var(--fs-cap);
+}
+.webrs-g-tip {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  padding: 0 var(--sp-3) var(--sp-3);
+  line-height: 1.5;
+}
+.webrs-g-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-0) var(--sp-2) var(--sp-2);
+  max-height: 220px;
+  overflow-y: auto;
+}
+.webrs-g-items button {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  color: var(--text-strong);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-ctl);
+  cursor: pointer;
+}
+.webrs-g-ep {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* [lc-2321] 三角改用 <PlayGlyph>（单一路径），这里只留布局与配色。 */
+.webrs-g-play {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--accent);
+}
+.webrs-g-items button:hover {
+  border-color: var(--accent);
+  background: var(--hover-strong);
+}
+.webrs-sub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.webrs-src {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.webrs-add-modal {
+  width: min(480px, 92vw);
+  max-height: 86vh;
+  /* [lc-1504] 弹窗底色改不透明：半透明 bg-2 叠在 mask 的 backdrop blur 上，
+     会随背后海报/页面内容透出明暗斑块（截图里 dalvdm 行上的"白条"就是这类
+     合成残影），且列表文字对比度被拖低 */
+  background: var(--option-bg);
+}
+/* [lc-1503] modal 主体：flex 列 + 内部滚动，修 sum-modal overflow:hidden 把
+   列表/tip 裁掉的问题 */
+.webrs-mgr-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--sp-4) var(--sp-4);
+  overflow-y: auto;
+}
+/* 全局把滚动条藏干净了（* { scrollbar-width:none }），但 WebView2 的 Fluent
+   悬浮滚动条仍会在长列表里画出大块残影 —— 这里给管理列表一条自绘细滚动条，
+   既提供滚动位置反馈，也把 Fluent 的画法顶掉 */
+.webrs-mgr-body::-webkit-scrollbar {
+  display: block;
+  width: 6px;
+}
+.webrs-mgr-body::-webkit-scrollbar-thumb {
+  display: block;
+  border-radius: var(--r-xs);
+  background: var(--line-strong);
+}
+.webrs-mgr-body::-webkit-scrollbar-track {
+  display: block;
+  background: transparent;
+}
+.webrs-mgr-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.webrs-add-ta {
+  width: 100%;
+  min-height: 240px;
+  resize: vertical;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  padding: var(--sp-3);
+  font-size: var(--fs-cap);
+  font-family: Consolas, monospace;
+  outline: none;
+}
+.webrs-add-ta:focus {
+  border-color: var(--accent);
+}
+.webrs-add-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: 8px;
+}
+
+/* ── [lc-1775] 本条目在线观看记录（最近几集 + 上次源 + 时间，玻璃卡） ── */
+.webrs-recent {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.28) 100%);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  box-shadow: 0 4px 14px rgba(96, 130, 190, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  padding: var(--sp-3) var(--sp-3);
+}
+.webrs-recent-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin-bottom: 8px;
+}
+.webrs-recent-title {
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--text-strong);
+  letter-spacing: 0.5px;
+}
+.webrs-recent-sub {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.webrs-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+/* [lc-1775] 每条记录独立一横行：左集标签、中源名徽标、右相对时间 */
+.webrs-recent-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-cap);
+  cursor: pointer;
+  transition: border-color var(--dur-tap), box-shadow var(--dur-tap), transform var(--dur-tap);
+}
+.webrs-recent-chip:hover {
+  border-color: var(--accent);
+  box-shadow: 0 2px 10px rgba(96, 130, 190, 0.16);
+  transform: translateY(-1px);
+}
+.webrs-recent-ep {
+  font-weight: 600;
+  max-width: 180px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.webrs-recent-src {
+  font-size: var(--fs-cap);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-radius: var(--r-full);
+  padding: var(--sp-0) var(--sp-2);
+  max-width: 110px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.webrs-recent-ago {
+  margin-left: auto;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ── [lc-1752] 添加采集源表单（苹果CMS V10，只填一个接口地址） ── */
+.webrs-mac-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: 10px;
+}.webrs-mac-hint {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  line-height: 1.6;
+}
+.webrs-mac-input {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  padding: var(--sp-3) var(--sp-3);
+  font-size: var(--fs-cap);
+  outline: none;
+}
+.webrs-mac-input:focus {
+  border-color: var(--accent);
+}
+
+/* ── [lc-2336] TVBox 配置导入（单链接）：一行输入 + 结果分组 ──
+   结果区只用三级信息：概览 → 分组标题 → 条目；条目名与地址一行放不下时地址截断（保留可 hover 看全）。 */
+.webrs-tvbox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: 10px;
+}
+.webrs-tvbox-row {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.webrs-tvbox-row .webrs-go {
+  flex: 0 0 auto;
+}
+.webrs-tvbox-res {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.webrs-tvbox-sum {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  line-height: 1.6;
+}
+.webrs-tvbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.webrs-tvbox-title {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.webrs-tvbox-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-cap);
+  min-width: 0;
+}
+.webrs-tvbox-name {
+  flex: 0 0 auto;
+  color: var(--text-strong);
+}
+.webrs-tvbox-tag {
+  flex: 0 0 auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  padding: var(--sp-0) var(--sp-2);
+  color: var(--muted);
+}
+.webrs-tvbox-url {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.webrs-tvbox-skip {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+/* ── [lc-1502] 源管理设置面板（⚙ 勾选启用）；搜索栏控件规格见上方统一规则 ── */
+.webrs-mgr-count {
+  font-size: var(--fs-cap);
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 8px;
+}
+.webrs-mgr-acts {
+  display: flex;
+  gap: var(--sp-2);
+  margin-bottom: 8px;
+}
+.webrs-mgr-acts button {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass-btn-bg);
+  color: var(--text-strong);
+  font-size: var(--fs-cap);
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+}
+.webrs-mgr-acts button:hover {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+}
+.webrs-mgr-acts .webrs-mgr-addbtn {
+  margin-left: auto;
+}
+.webrs-mgr-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-top: 6px;
+}
+.webrs-mgr-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--glass-btn-bg);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+  transition: background var(--dur-tap), border-color var(--dur-tap);
+}
+.webrs-mgr-row:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+.webrs-mgr-row.on {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+.webrs-mgr-main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  cursor: pointer;
+  min-width: 0;
+}
+.webrs-mgr-main input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.webrs-mgr-name {
+  font-size: var(--fs-ctl);
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.webrs-mgr-mode {
+  flex: 0 0 auto;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  padding: var(--sp-0) var(--sp-2);
+}
+.webrs-mgr-x {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  line-height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  cursor: pointer;
+}
+.webrs-mgr-x:hover {
+  background: var(--err-bg);
+  color: var(--err-text);
+}
+.webrs-mgr-tip {
+  margin-top: 10px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+/* ── [lc-1503] 源测试徽标（一键测试后挂在每行）── */
+.webrs-mgr-test {
+  flex: 0 0 auto;
+  font-size: var(--fs-cap);
+  border-radius: var(--r-full);
+  padding: var(--sp-0) var(--sp-2);
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--ph-bg);
+}
+.webrs-mgr-test.loading {
+  animation: webrsPulse 1s ease-in-out infinite;
+}
+.webrs-mgr-test.ok {
+  color: var(--good);
+  background: rgba(46, 125, 50, 0.12);
+}
+.webrs-mgr-test.error {
+  color: var(--err-text);
+  background: var(--err-bg);
+}
+@keyframes webrsPulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+.webrs-mgr-acts button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ── [lc-1505] 详情信息页剧照骨架行：横排容器（.dvstill-row 本身无 flex，
+   真实行布局由 ScrollRow 提供，骨架是静态 div 需要自己横排）── */
+.dsk-still-row {
+  display: flex;
+  gap: var(--sp-3);
+  overflow: hidden;
+}
+.dsk-still-row .dsk-dstill {
+  flex: 0 0 124px;
+}
+
+
+/* ── [lc-1606] 反爬验证闭环（图片验证码弹窗 / 状态反馈 / 分组行）──
+   来源返回挑战页时：搜索栏下方给状态，type1 弹窗收验证码，type2/3 自动完成。 */
+.webrs-captcha-ok {
+  font-size: var(--fs-cap);
+  color: var(--good);
+  background: rgba(46, 125, 50, 0.12);
+  border: 1px solid rgba(46, 125, 50, 0.28);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+}
+.webrs-g-badge.captcha {
+  color: var(--warn);
+  background: rgba(178, 106, 0, 0.14);
+}
+.webrs-g-verify {
+  flex: 0 0 auto;
+  margin-left: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass-btn-bg);
+  color: var(--accent);
+  font-size: var(--fs-cap);
+  padding: var(--sp-1) var(--sp-3);
+  cursor: pointer;
+  transition: background var(--dur-tap), border-color var(--dur-tap);
+}
+.webrs-g-verify:hover {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+}
+.webrs-captcha-modal {
+  width: min(400px, 92vw);
+  background: var(--option-bg);
+  animation: webrsCapIn var(--dur-move) ease-out;
+}
+.webrs-captcha-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-1) var(--sp-4) var(--sp-4);
+}
+.webrs-captcha-tip {
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+}
+.webrs-captcha-imgwrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 88px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: #fff;
+  padding: var(--sp-2);
+}
+.webrs-captcha-img {
+  max-width: 100%;
+  max-height: 120px;
+}
+.webrs-captcha-input {
+  box-sizing: border-box;
+  height: 34px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-ctl);
+  letter-spacing: 2px;
+  outline: none;
+  transition: border-color var(--dur-tap), background var(--dur-tap);
+}
+.webrs-captcha-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-3);
+}
+.webrs-captcha-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+}
+.webrs-captcha-acts .webrs-go {
+  box-sizing: border-box;
+  height: 32px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  padding: 0 var(--sp-4);
+  cursor: pointer;
+}
+.webrs-captcha-acts .webrs-go:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.webrs-captcha-cancel {
+  box-sizing: border-box;
+  height: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass-btn-bg);
+  color: var(--text-strong);
+  font-size: var(--fs-ctl);
+  padding: 0 var(--sp-4);
+  cursor: pointer;
+  transition: background var(--dur-tap), border-color var(--dur-tap);
+}
+.webrs-captcha-cancel:hover {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+}
+/* [lc-1747] 弹窗里的「打开网页手动验证」兜底：同取消钮规格，accent 字色示「这是出路」 */
+.webrs-captcha-acts .webrs-captcha-manual {
+  color: var(--accent);
+  margin-right: auto;
+}
+@keyframes webrsCapIn {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .webrs-captcha-modal { animation: none; }
+  .webrs-captcha-input,
+  .webrs-captcha-cancel,
+  .webrs-g-verify { transition: none; }
+}
+
+/* ── [lc-1608] 在线规则目录（KazumiRules index.json）：检查更新 / 逐条安装·更新 / 全部更新 ──
+   排版与配色沿用上方 .webrs-mgr-* 那套（同 border/bg/圆角/字号）。 */
+.webrs-cat {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.webrs-cat-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: 8px;
+}
+.webrs-cat-title {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  margin-right: auto;
+}
+.webrs-cat-hd button {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass-btn-bg);
+  color: var(--text-strong);
+  font-size: var(--fs-cap);
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+  transition: background var(--dur-tap), border-color var(--dur-tap), color var(--dur-tap);
+}
+.webrs-cat-hd button:hover:not(:disabled) {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+}
+.webrs-cat-hd .webrs-cat-upall {
+  color: var(--accent);
+  font-weight: 600;
+}
+.webrs-cat-hd button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.webrs-cat-msg {
+  font-size: var(--fs-cap);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+  margin-bottom: 8px;
+  color: var(--text-2);
+  background: var(--hover);
+  border: 1px solid var(--line-strong);
+  word-break: break-all;
+}
+.webrs-cat-msg.ok {
+  color: var(--good);
+  background: rgba(46, 125, 50, 0.12);
+  border-color: rgba(46, 125, 50, 0.28);
+}
+.webrs-cat-msg.err {
+  color: var(--err-text);
+  background: var(--err-bg);
+  border-color: var(--err-border);
+}
+.webrs-cat-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  max-height: 240px;
+  overflow-y: auto;
+}
+.webrs-cat-list::-webkit-scrollbar {
+  display: block;
+  width: 6px;
+}
+.webrs-cat-list::-webkit-scrollbar-thumb {
+  display: block;
+  border-radius: var(--r-xs);
+  background: var(--line-strong);
+}
+.webrs-cat-list {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.webrs-cat-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--glass-btn-bg);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+}
+.webrs-cat-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-ctl);
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.webrs-cat-ver {
+  flex: 0 0 auto;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  padding: var(--sp-0) var(--sp-2);
+}
+.webrs-cat-state {
+  flex: 0 0 auto;
+  font-size: var(--fs-cap);
+  border-radius: var(--r-full);
+  padding: var(--sp-0) var(--sp-2);
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--ph-bg);
+}
+.webrs-cat-state.update {
+  color: var(--warn);
+  background: rgba(178, 106, 0, 0.14);
+}
+.webrs-cat-state.installed {
+  color: var(--good);
+  background: rgba(46, 125, 50, 0.12);
+}
+.webrs-cat-act {
+  flex: 0 0 auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--glass-btn-bg);
+  color: var(--text-strong);
+  font-size: var(--fs-cap);
+  padding: var(--sp-1) var(--sp-3);
+  cursor: pointer;
+  transition: background var(--dur-tap), border-color var(--dur-tap), color var(--dur-tap);
+}
+.webrs-cat-act.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+.webrs-cat-act:hover:not(:disabled) {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+}
+.webrs-cat-act:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .webrs-cat-hd button,
+  .webrs-cat-act { transition: none; }
+}

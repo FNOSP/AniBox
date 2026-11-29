@@ -153,6 +153,9 @@ func (b *Bridge) Mount(mux *http.ServeMux) {
 	// [v1.10.x] Jav 番号刮削（个人库整理，默认关）：javbus 抓取 + 封面代理
 	mux.HandleFunc("/app/fntvplus/api/bridge/jav/lookup", b.javLookupHandler)
 	mux.HandleFunc("/app/fntvplus/api/bridge/jav/image", b.javImageHandler)
+	// [fpk-webapp] 自建 SPA 的媒体库命令族 + 播放会话层（见 webapp_invoke.go / webapp_stream.go）
+	b.MountWebapp(mux)
+	b.MountWebappStream(mux)
 }
 
 // muxHandler 返回内部路由表（挂好全部 bridge 子路由的 http.Handler），

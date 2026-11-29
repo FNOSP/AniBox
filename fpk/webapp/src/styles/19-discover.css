@@ -1,0 +1,3850 @@
+/* ═══════════════════ [lc-123] 发现页（左 TMDB / 右 Bangumi） ═══════════════════
+   两栏各 50%、**各自纵向滚动**（.dscroll 各是独立滚动容器）：左栏滚到第五屏，右栏位置不动。
+   两栏的状态（骨架屏/失败重试/空态）也各自独立 —— 一边挂掉不影响另一边。 */
+
+.discover {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding-top: 40px; /* = 顶栏高度：内容不从顶栏底下穿过（与 .content 62px 同一约定） */
+}
+
+.dpane {
+  flex: 1 1 50%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dpane-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  /* [lc-123-rev2] 顶部 48px（原 16px）= 40px 顶栏让位 + 浮层胶囊的避让
+     （胶囊 [lc-2212] 起 top 44px、高 40px → 底边 84px，正好在第一行 88px 之上）。
+     首页没有这个问题（胶囊浮在满幅 hero 的图面上）。 */
+  padding: var(--sp-7) var(--sp-5) var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.dpane-hd h2 {
+  margin: 0;
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+  color: var(--text-strong);
+  letter-spacing: 0.2px;
+}
+
+/* [lc-123-rev] 栏头计数（替代原来的 .dsrc 数据源徽标 ——
+   用户明确不要界面上出现「TMDB · /3/discover/...」「Bangumi · /calendar」这类端点标注） */
+.dn {
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dsp {
+  flex: 1;
+}
+
+.dchips {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.dchip {
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  cursor: pointer;
+  transition: var(--dur-tap);
+}
+
+.dchip:hover {
+  color: var(--text-strong);
+  background: var(--hover-strong);
+}
+
+.dchip.on {
+  color: var(--text-strong);
+  background: var(--sel-bg);
+  border-color: var(--line-strong);
+}
+
+/* 右栏表头的单独刷新按钮 */
+.dicon {
+  width: 30px;
+  height: 26px;
+  padding: 0; /* [lc-1402] 同 .tb-icon：固定 px 宽的图标钮必须复位全局 button 的 15px 左右 padding */
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  cursor: pointer;
+  /* [lc-1590] 动效：悬停转 180°、忙时（disabled）持续旋转 */
+  transition: background var(--dur-move), color var(--dur-move), transform var(--dur-page) var(--ease);
+}
+
+.dicon:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+.dicon:hover:not(:disabled) {
+  transform: rotate(180deg);
+}
+
+.dicon:disabled {
+  opacity: 0.45;
+  cursor: default;
+  animation: diconSpin 1s linear infinite;
+}
+@keyframes diconSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 两栏**各自**的滚动容器（min-height:0 是 flex 子项能滚动的前提） */
+.dscroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 var(--sp-5) var(--sp-5);
+}
+
+.dscroll::-webkit-scrollbar {
+  width: 9px;
+}
+
+.dscroll::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: var(--r-md);
+}
+
+.dcap {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+
+.dsub-h {
+  margin: 18px 0 10px;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+/* 小节标题后面的补充说明（「按热度排序」这类，弱化处理） */
+.dsub-h span {
+  margin-left: 8px;
+  font-size: var(--fs-ctl);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* ── [lc-123-rev9] 左栏（**用户权威设计稿**）：
+      主推区 = 紧凑左右分栏（竖版海报 140×210 + 实底信息列，无文字压图）；
+      「本季新剧」= 2:3 竖版海报网格（auto-fill minmax(140px,1fr)）；
+      「即将播出」紧凑行沿用 .duplist。
+      颜色全部走主题变量（设计稿的 #8a2be2/#0b0e14 不照抄）。 ── */
+
+/* 主推分栏 */
+.dfeat {
+  display: flex;
+  gap: var(--sp-5);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--sp-5);
+}
+
+.dfeat-poster {
+  position: relative;
+  width: 140px;
+  height: 210px;
+  flex-shrink: 0;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--ph-bg);
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.25);
+}
+
+.dfeat-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dfeat-poster-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.dfeat-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-3);
+}
+
+.dfeat-title {
+  font-size: var(--fs-page);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.dfeat-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+}
+
+/* 评分徽章（深底金字胶囊，同设计稿 .tmdb-score-badge） */
+.dfeat-score {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-1);
+  color: var(--gold);
+  font-weight: 700;
+  font-size: var(--fs-ctl);
+}
+
+.dfeat-kind {
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-cap);
+  background: rgb(var(--accent-rgb) / 0.16);
+  color: var(--accent);
+}
+
+.dfeat-desc {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  line-height: 1.6;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.dfeat-btn {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: var(--sp-2) var(--sp-5);
+  border: none;
+  border-radius: var(--r-sm);
+  background: var(--accent-grad);
+  color: #fff;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: filter var(--dur-move), opacity var(--dur-move);
+}
+
+.dfeat-btn:hover {
+  filter: brightness(1.12);
+}
+
+.dfeat-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* 标准海报网格（设计稿 .tmdb-grid：auto-fill 140px） */
+.dpcgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--sp-4);
+}
+
+/* 海报卡（设计稿 .tmdb-card）：2:3 原比例，不再裁 16:9。
+   [lc-1444] 整卡可点（进入主详情页） */
+.dpc {
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--bg-2);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: transform var(--dur-move), box-shadow var(--dur-move), border-color var(--dur-move);
+}
+
+.dpc:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-card);
+  border-color: var(--line-strong);
+}
+
+.dpc-img {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  background: var(--ph-bg);
+}
+
+.dpc-img > img {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dpc-empty {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted);
+}
+
+/* 右上评分角标（深底金字 + 毛玻璃，同设计稿 .card-score） */
+.dpc-rate {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 2;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--r-sm);
+  background: rgba(10, 12, 18, 0.85);
+  backdrop-filter: blur(4px);
+  color: var(--gold);
+}
+
+.dpc-bd {
+  padding: var(--sp-3) var(--sp-3) var(--sp-3);
+}
+
+.dpc-t {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dpc-s {
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+/* ── 「即将播出」紧凑列表（日期徽章 + 一行标题 + 类型小标签） ── */
+
+.duplist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.dup {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+}
+
+.dup:hover {
+  background: var(--hover);
+}
+
+.dup-d {
+  flex: 0 0 auto;
+  width: 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--sp-1) 0 var(--sp-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--hover);
+  font-size: var(--fs-cap);
+  line-height: 1.15;
+  color: var(--muted);
+}
+
+.dup-d b {
+  font-size: var(--fs-body);
+  color: var(--text-strong);
+}
+
+.dup-t {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-ctl);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* [lc-1416] 「加载更多」居中胶囊按钮 —— 改名 .dmore → **.dmore-btn**。
+   为什么必须改名：原来它与「演职人员」页的**容器** `<div class="dpanel dmore">` 撞名，
+   而 `.dmore` 这条单独选择器（不加标签限定）**同样命中那个 div** —— 于是这个 block 级、
+   撑满宽度的容器套上了胶囊样式（border-radius: var(--r-full) 让上下变半圆、中间还是矩形）
+   + :hover 高亮。用户看到的"背景有个大椭圆、鼠标放上去还高亮"就是这个，
+   不是任何几何绘制，是**类名冲突**。容器那侧（.dmore / .dmore .dsec）语义正确、保持不动。 */
+.dmore-btn {
+  display: block;
+  margin: 12px auto 0;
+  padding: var(--sp-2) var(--sp-5);
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--hover);
+  color: var(--text);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.dmore-btn:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+.dmore-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 尾部说明行（原 .dmore-hint，避开 dmore-* 前缀与上面按钮混淆） */
+.dup-hint {
+  margin-top: 10px;
+  text-align: center;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+/* ── 右栏：星期胶囊（分段控件：7 段等宽 + 滑动指示器） ── */
+
+/* [lc-2211] 两栏之间的缝 = 页面左右外边距（24）：两栏靠中线那一侧各收一半（12 + 12 = 24）。
+   原来每栏内侧都是 24，中缝 48 = 外侧的两倍，看起来两栏被硬推开。
+   外边保持不变：左栏左 24、右栏右 24。 */
+.dlib-pane .dpane-hd {
+  padding-right: var(--sp-3);
+}
+.dlib-pane .dscroll.dlib-scroll {
+  /* 特异性要与后面的 `.dscroll.dlib-scroll { padding: 0 var(--sp-5) var(--sp-6) }` 打平以上 */
+  padding-right: var(--sp-3);
+}
+.bgm-pane .dpane-hd {
+  padding-left: var(--sp-3);
+}
+.bgm-pane .bgmac {
+  margin-left: var(--sp-3);
+}
+.bgm-pane .dweeks {
+  padding-left: var(--sp-3);
+}
+.bgm-pane .dscroll {
+  padding-left: var(--sp-3);
+  padding-right: var(--sp-5);
+}
+
+/* [lc-2207] 版式：**一条胶囊**装下 7 天分组 + 往季表（用户要求「同一层胶囊里」）；
+   左右内缩与上面 Bangumi 长胶囊的 margin 同源 → 整条与卡片/栏头/列表同宽；
+   永不换行（窄栏靠分段收缩 + 部数省略号降级）。 */
+.dweeks {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: nowrap;
+  padding: 0 var(--sp-5) var(--sp-3);
+}
+
+/* [lc-2199] 原「今日状态条」(.dtoday 浅蓝块) 已按用户要求整块移除 —— 汇总句并入栏头
+   「新番更新 · 99 部 / 周」那一行（.dsum），右栏少一行。窄栏下整句换行到下一行
+   （.dpane-hd 是 flex-wrap），不截断文字。 */
+.dsum {
+  min-width: 0;
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+}
+
+/* [lc-2203] 星期行改成**胶囊分段控件**（用户要求「改成胶囊切换，对齐左边」）：
+   外观与左栏「标签 / 搜索胶囊」同一套 token（glass 底 + glass 描边 + 全圆角 + 43px 高），
+   选中指示器沿用顶栏「首页 | 发现」胶囊的「水滴」动效：
+     · 外层 .dwseg-ind 按槽位 translateX 搬家（--ease-spring 带过冲）
+     · 内层 i 每次切换重放 scaleX 挤压（React 用 key 换新触发重放）
+   原来那套两行文字 + 底部迷你进度条随卡片形态一并去掉（分段控件里放不下也不该放）。 */
+/* [lc-2207] 胶囊内部：7 天分组（占满剩余宽度，指示器以它为基准）+ 竖分隔 + 往季表（第 8 段）。
+   这结构与左栏「标签组 | .dlib-tdiv | 搜索」完全一致。 */
+.dwseg {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 43px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+}
+
+/* 7 天分组：指示器的定位基座（宽度 = 7 槽，往季表不参与） */
+.dwseg-group {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+
+/* 竖分隔：与左栏 .dlib-tdiv 同款（往季表与星期分组之间的分界） */
+.dwseg-div {
+  flex-shrink: 0;
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--line);
+}
+
+/* 滑动指示器：与 .nav-cap-ind 同款几何 —— 在 7 天分组内，宽度 = 单槽宽 */
+.dwseg-ind {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: calc(100% / 7);
+  pointer-events: none;
+  transition: transform var(--dur-page) var(--ease-spring);
+  will-change: transform;
+}
+
+.dwseg-ind i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--r-full);
+  /* 与左栏标签选中 chip 同一档灰度（不引入色相） */
+  background: var(--sel-bg);
+  animation: dwsegBlob var(--dur-tap) ease-out;
+}
+
+/* 「水滴」挤压：切换瞬间横向回弹一下（顶栏胶囊用的同一手法） */
+@keyframes dwsegBlob {
+  from {
+    transform: scaleX(0.92);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* 单段：7 段等宽，单行 —— 星期名 + 部数，超出用省略号 */
+.dwseg-btn {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  /* 横向内边距压到 4px：7 段挤在一条 43px 胶囊里，把宽度让给「周一 + 14 部」，
+     半宽栏（约 610px 栏宽）以上就不会截断 */
+  padding: 0 var(--sp-1);
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition: color var(--dur-move);
+}
+
+.dwseg-btn:hover {
+  color: var(--text-strong);
+}
+
+.dwseg-btn.on {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.dwseg-d {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 部数：小一号、弱化色（窄栏先挤这里，不挤星期名） */
+.dwseg-n {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dwseg-btn.on .dwseg-n {
+  color: var(--text-2);
+}
+
+/* 今天：星期名前的呼吸小圆点（原「悬在文字上方」的点在单行胶囊里没位置） */
+.dwseg-dot {
+  flex-shrink: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: dwsegDot 2.4s ease-in-out infinite;
+}
+@keyframes dwsegDot {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.35);
+  }
+}
+
+/* ── 右栏：当日更新列表 ── */
+
+.dlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* [lc-123-rev] 分组标题（在库 / 不在库；带数量）。只在"索引完整"时出现（见 useLibIndex） */
+/* [lc-2213] 分组头与左栏 `.dlib-ghd` 同一套：淡蓝胶囊（复用 .dlib-gpill）+ 数量 + 下方虚线；
+   原来是「已在飞牛库 · 4」一行灰字，和左栏分组头完全不像。 */
+.dgrp {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  /* [lc-2214] 与左栏 `.dlib-ghd` 的纵向节奏逐项对齐：margin-bottom 11（原 12）、
+     首项 margin-top 0（原 2）→ 两边虚线落在同一条水平线上 */
+  margin: 10px 0 11px;
+  padding: 0 0 9px;
+  border-bottom: 1px dashed var(--line);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dgrp-n {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dgrp:first-child {
+  margin-top: 0;
+}
+
+/* [lc-1538] 原「当天汇总条」.ddaybar 从列表上方移走（列表不再重复显示当日汇总）；
+   [lc-1583] 曾独立成 `.dtoday` 浅蓝容器；[lc-2199] 已整块移除，汇总句并入栏头 `.dsum`。 */
+
+/* 行：左侧强调竖条（::before）+ 封面（左上角该天序号）+ 标题/标签 */
+.ditem {
+  position: relative;
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background var(--dur-tap), border-color var(--dur-tap), transform var(--dur-move) var(--ease),
+    box-shadow var(--dur-move);
+}
+
+/* [lc-1590] 列表入场：切天/首次渲染时逐条淡入上浮（前 12 条按序递增延迟，更靠后的一起入）。
+   ⚠ fill-mode 用 `backwards` 而不是 `both`：`both` 会在动画结束后**钉住** transform，
+   把悬停的 translateX(3px) 顶掉（动画的填充值优先于普通声明）。 */
+.dlist > * {
+  animation: ditemIn var(--dur-page) var(--ease) backwards;
+}
+.dlist > :nth-child(1) {
+  animation-delay: 20ms;
+}
+.dlist > :nth-child(2) {
+  animation-delay: 40ms;
+}
+.dlist > :nth-child(3) {
+  animation-delay: 60ms;
+}
+.dlist > :nth-child(4) {
+  animation-delay: 80ms;
+}
+.dlist > :nth-child(5) {
+  animation-delay: 100ms;
+}
+.dlist > :nth-child(6) {
+  animation-delay: 120ms;
+}
+.dlist > :nth-child(7) {
+  animation-delay: 140ms;
+}
+.dlist > :nth-child(8) {
+  animation-delay: 160ms;
+}
+.dlist > :nth-child(9) {
+  animation-delay: 180ms;
+}
+.dlist > :nth-child(10) {
+  animation-delay: 200ms;
+}
+.dlist > :nth-child(11) {
+  animation-delay: 220ms;
+}
+.dlist > :nth-child(12) {
+  animation-delay: 240ms;
+}
+@keyframes ditemIn {
+  0% {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ditem::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: var(--r-xs);
+  background: var(--accent);
+  opacity: 0.5;
+}
+
+.ditem:hover,
+.ditem:focus-visible {
+  background: var(--hover);
+  border-color: var(--line);
+  outline: none;
+  /* [lc-1590] 悬停轻微右移 + 柔影；左侧强调竖条同步提亮 */
+  transform: translateX(3px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.06);
+}
+.ditem:hover::before,
+.ditem:focus-visible::before {
+  opacity: 1;
+}
+
+.dcv {
+  position: relative; /* 序号角标 .drk 的定位基座 */
+  width: 46px;
+  height: 62px;
+  min-width: 46px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--ph-bg);
+  display: grid;
+  place-items: center;
+}
+
+.dcv img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dcv.empty {
+  color: var(--muted);
+  font-size: var(--fs-subtitle);
+}
+
+/* 封面左上角：该天列表内的序号（1 起；分组重排后仍是原序） */
+.drk {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  padding: var(--sp-0) var(--sp-2);
+  border-bottom-right-radius: 8px;
+  background: rgba(10, 17, 29, 0.72);
+  color: var(--gold);
+}
+
+.dtx {
+  flex: 1;
+  min-width: 0;
+}
+
+.dt1 {
+  font-size: var(--fs-body);
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dt2 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+/* 评分色阶标签：≥8 绿 / 7–8 黄 / <7 灰（score 为 null 时不渲染） */
+.dsc {
+  font-weight: 700;
+  font-size: var(--fs-cap);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+}
+
+.dsc.hi {
+  color: var(--good);
+  background: rgba(61, 220, 151, 0.16);
+}
+
+.dsc.mid {
+  color: var(--warn);
+  background: rgba(232, 180, 66, 0.18);
+}
+
+.dsc.lo {
+  color: var(--muted);
+  background: var(--hover-strong);
+}
+
+[data-theme="dark"] .dsc.hi:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--good);
+}
+
+[data-theme="dark"] .dsc.mid:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--gold);
+}
+
+/* 「已在库」标（索引不完整时也会用：只给命中项打标，不分组、不标"不在库"） */
+.dlib {
+  font-size: var(--fs-cap);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+  background: rgba(61, 220, 151, 0.16);
+  color: var(--good);
+}
+
+[data-theme="dark"] .dlib:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--good);
+}
+
+/* 「今日更新」角标（红色；仅当选中天=今天）。**刻意不叫 .dtag** —— 那是详情页
+   "类型/关键词"胶囊的既有类名（详情页那套有 hover 描边、语义是可选标签），复用会把两处样式绑在一起。 */
+.ditem-tag {
+  display: inline-block;
+  font-size: var(--fs-cap);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+  background: rgba(221, 90, 90, 0.16);
+  color: var(--danger);
+}
+
+[data-theme="dark"] .ditem-tag:not([data-theme="dark"] [data-theme="light"] *) {
+  background: rgba(221, 90, 90, 0.2);
+  color: #ff9a9a;
+}
+
+/* [lc-1581] 「第 N 话」角标（中性蓝，与红色「今日更新」区分）—— 分集端点里 airdate=所选那天 的那一话 */
+.ditem-tag.ep {
+  background: rgba(74, 135, 240, 0.14);
+  color: var(--accent);
+}
+[data-theme="dark"] .ditem-tag.ep:not([data-theme="dark"] [data-theme="light"] *) {
+  background: rgba(74, 135, 240, 0.22);
+  color: var(--accent);
+}
+
+/* ── 骨架 / 失败 / 空态（两栏共用；微光语言对齐 .poster-skeleton） ── */
+
+.dsk {
+  display: block;
+  background: linear-gradient(100deg, var(--skel-base) 30%, var(--skel-shine) 48%, var(--skel-base) 66%);
+  background-size: 300% 100%;
+  animation: dskShimmer 1.25s linear infinite;
+}
+
+.dsk-poster {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.dsk-cv {
+  width: 46px;
+  height: 62px;
+  min-width: 46px;
+  border-radius: var(--r-sm);
+}
+
+/* 「即将播出」骨架行的日期徽章占位（与 .dup-d 同尺寸） */
+.dsk-date {
+  width: 46px;
+  height: 34px;
+  min-width: 46px;
+  border-radius: var(--r-md);
+}
+
+.dsk-line {
+  height: 11px;
+  border-radius: var(--r-sm);
+  margin: 6px 9px;
+}
+
+.dsk-line.short {
+  width: 55%;
+}
+
+@keyframes dskShimmer {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -30% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsk,
+  .dip-card {
+    animation: none;
+  }
+}
+
+.dstate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-5) var(--sp-4);
+  font-size: var(--fs-ctl);
+  color: var(--muted);
+  text-align: center;
+}
+
+.dstate-msg {
+  max-width: 100%;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.dretry {
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: var(--hover);
+  color: var(--text);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.dretry:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   [lc-1577] 发现页左栏 TMDB 面板 —— 按用户设计稿（`媒体库_动画版.html`）重做的新一节。
+   · 全部类名带 `dlib-` 前缀（根容器 `dlib-pane`），keyframes 同样带前缀 —— 本项目出过
+     `.dmore` 撞名事故（新按钮类名撞上详情页容器，用户看到莫名的大椭圆），所以新类名一律加前缀。
+   · 颜色全部走主题变量（设计稿的白色底/浅灰渐变**不照抄** —— 那会破深色主题）；
+     只有"压在图片上"的角标（海报网格的徽章/评分）用固定深色底，与既有 .dpc-rate 同一套做法。
+   · 面板要塞进**半宽左栏**：所有行都 flex-wrap + min-width:0 + ellipsis，绝不允许横向溢出。
+   ═══════════════════════════════════════════════════════════════════════════════ */
+
+/* 根类名用 `dlib-pane`（**刻意不叫 `dlib`**）：仓库里已有一条 `.dlib`（BgmCalRow 的「已在库」徽章：
+   11px 字号 + 绿底 + 绿字 + 1px 7px 内边距 + 圆角，`[data-theme="dark"] .dlib` 还会改色）——同名会互相串味
+   （本项目踩过 `.dmore` 撞名的坑：详情页容器套上胶囊样式，用户看到莫名的大椭圆）。改叫 `dlib-pane`
+   后两边彻底无关，不需要任何元素限定或属性复位。 */
+.dlib-pane:not([data-theme="dark"] [data-theme="light"] *) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--fs-body);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  animation: dlibPageIn var(--dur-page) var(--ease) both;
+}
+
+[data-theme="dark"] .dlib-pane:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--text);
+}
+
+/* ── 栏头：两行（① 品牌+概览+搜索 ② 标签+视图+排序）。.dpane-hd 已给 56px 顶部让位，这里只改布局 ── */
+.dpane-hd.dlib-hd {
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  gap: var(--sp-3);
+}
+
+.dlib-row1 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  /* 徽标 + 免责说明**永远同一行**（lc-2086）：nowrap —— 徽标不缩，说明文字不够宽时
+     省略号截断（hover 有完整全文），绝不把说明挤到第二行 */
+  flex-wrap: nowrap;
+}
+
+.dlib-row2 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+/* 第三行：排序 + 视图切换 + 概览统计（lc-2074：统计从第一行挪来、占视图切换右侧余宽，左对齐） */
+.dlib-row3 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+/* ── 源徽标（TMDB / IPTV / 短剧；lc-2076）—— 点击切换左栏内容源 ──
+   [lc-2148] 修两个问题：
+   ① **看不见**：lc-2146 的配色收敛把三源的品牌渐变换成了淡底
+      （accent-bg / good-bg / danger-bg 这些 **16% 透明度的浅底**），
+      但 `color: #fff` 白字没跟着改 ⇒ 淡底 + 白字 = 白底白字，TMDB 直接看不见。
+   ② **三个各一个色**：选中态原本一家一个渐变（青绿 / 红橙 / 紫），
+      用户明确不要。三个标签是**同一种控件**（互斥切换），
+      选中态必须统一 —— 选中 = 实心 accent + 反白，未选中 = 玻璃弱化。
+      这与全站「一个控件一种外观」一致，颜色只表达"选中/未选中"这一件事。 */
+.dlib-src {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--muted);
+  font-size: var(--fs-cap);
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  font-family: inherit;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color var(--dur-tap), border-color var(--dur-tap), background-color var(--dur-tap);
+}
+
+.dlib-src > svg {
+  flex-shrink: 0;
+}
+
+.dlib-src:hover {
+  color: var(--text-strong);
+  background: var(--hover-strong);
+}
+
+/* [lc-2148] 选中态统一：实心 accent + 反白。
+   三个标签是同一种控件（互斥切换），差别只该是"选中/未选中"两态；
+   一家一个渐变的写法（青绿 / 红橙 / 紫）会让用户以为三种源的性质不同。
+   反白字压实心 accent 上对比度 4.7:1（--accent-solid 与 --accent-on 的既定配对）。 */
+.dlib-src.on {
+  border-color: transparent;
+  background: var(--accent-solid);
+  color: var(--accent-on);
+}
+
+.dlib-src.on:hover {
+  background: var(--accent-solid);
+  filter: brightness(1.06);
+}
+
+/* 源徽标后的浅字说明（测试功能 + 版权风险规避）：小号弱化、整块不拆行（窄栏随 row1 换行） */
+.dlib-note {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 占位页（IPTV / 短剧；NOT IMPLEMENTED —— 数据源后续接入，届时整个 Stub 换真面板） */
+.dlib-stub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-8) var(--sp-4);
+  color: var(--muted);
+}
+
+.dlib-stub-ico {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-lg);
+  background: var(--hover);
+  color: var(--text-2);
+}
+
+.dlib-stub-t {
+  font-size: var(--fs-ctl);
+}
+
+/* ── IPTV 栏（lc-2077/lc-2079 样式优化；数据源自托管 iPTV（lc-2190），见 IptvPane.tsx / iptv.rs）── */
+.dip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+/* 分组 chips：普通一行（与短剧栏 .dj-chips 同做法）。
+   lc-2087b：曾做「吸顶 + 全宽玻璃底」，但半透明矩形压在滚过的卡片上像一块遮罩（用户要求去掉）
+   —— 撤掉吸顶与背景，chips 自身就是玻璃胶囊，无需容器底色。
+   [lc-2190] 自托管 iPTV 有 60+ 分组：全 wrap 会吃掉半屏，改为**单行横向滚动**；
+   搜索框固定在行尾（不参与滚动，始终可见）。 */
+.dip-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.dip-chips {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  /* 上下留空气：横向滚动条与 focus-visible 对焦环都不能被 overflow 裁掉 */
+  padding: 4px 2px 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.dip-chips::-webkit-scrollbar {
+  height: 6px;
+}
+
+.dip-chips::-webkit-scrollbar-thumb {
+  border-radius: var(--r-full);
+  background: var(--line-strong);
+}
+
+.dip-chips::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dip-chip {
+  flex: 0 0 auto; /* 横向滚动容器里不许被压窄 */
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-tap), color var(--dur-tap), border-color var(--dur-tap);
+}
+
+.dip-chip:hover {
+  color: var(--text-strong);
+}
+
+.dip-chip.on {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+
+/* 频道搜索（同短剧栏 .dj-search 的玻璃胶囊；固定在 chips 行尾，频道全在本地、输入即过滤） */
+.dip-search {
+  flex: 0 0 176px;
+  height: 30px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  color: var(--text-strong);
+  font-size: var(--fs-cap);
+  font-family: inherit;
+  outline: none;
+  transition: border-color var(--dur-tap);
+}
+
+.dip-search:focus {
+  border-color: var(--accent);
+}
+
+.dip-search::placeholder {
+  color: var(--muted);
+}
+
+/* 过期缓存 / 起播失败的内联提示（橙色同 .dlib-ov-v.orange 口径） */
+.dip-hint {
+  font-size: var(--fs-cap);
+  color: var(--warn);
+}
+
+[data-theme="dark"] .dip-hint:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--gold);
+}
+
+/* 频道格子：与 TMDB 海报网格（dlib-gcard）同一套卡片语言 —— 台标满铺卡顶、悬停上浮 */
+.dip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: var(--sp-3);
+}
+
+.dip-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  overflow: hidden;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform var(--dur-page) ease, box-shadow var(--dur-page) ease, border-color var(--dur-page) ease;
+  animation: dlibGridIn var(--dur-page) var(--ease) both;
+}
+
+.dip-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-card);
+  border-color: var(--line-strong);
+}
+
+/* 按压反馈：快速回落（高频交互 120–180ms 口径） */
+.dip-card:active {
+  transform: translateY(-1px) scale(0.98);
+  transition-duration: var(--dur-tap);
+}
+
+.dip-card:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.dip-logo {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--ph-bg);
+  overflow: hidden;
+}
+
+/* 台标挂图/缺图的占位：居中 Tv 图标（首字方案已废 —— 单字太丑） */
+.dip-phico {
+  color: var(--muted);
+}
+
+.dip-logo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: var(--sp-3);
+}
+
+/* 收藏星标：裸星无底，投影保证在深浅台标上都可见；点它只切换收藏（stopPropagation），
+   不触发起播。实心 = .rating-ico.fill（项目既有）。lc-2094：挪到左上角。
+   lc-2095（用户澄清）：收藏实心仍是金黄 --gold 不动；改的是**未收藏的描边色** ——
+   白→暖橙 #f76b15（与金黄同族、浅色台标上清晰、暗示可点收藏）。 */
+.dip-fav {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--warn);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+  cursor: pointer;
+  transition: color var(--dur-tap), transform var(--dur-tap);
+}
+
+.dip-fav:hover {
+  transform: scale(1.12);
+}
+
+.dip-fav.on {
+  color: var(--gold);
+}
+
+.dip-name {
+  padding: var(--sp-2) var(--sp-3) var(--sp-2);
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 底行：来源注明（akiralereal/iptv，GPL-3.0）+ 数据更新时间（直播源新鲜度有意义） */
+.dip-src {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  padding: var(--sp-0) var(--sp-0) 0;
+}
+
+/* 键盘可达：对焦环与卡片语言一致 */
+.dip-chip:focus-visible,
+.dip-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 概览（共 N 部作品 / 平均分 / 最高分 / 更新于）—— lc-2074 起排在第三行视图切换右侧 */
+.dlib-ov {
+  /* 统计四件套（共 N 部作品 / 平均分 / 最高分 / 更新于）：吃掉视图切换右侧的余宽；
+     半宽栏里放不下就**整块**换到下一行（340px 的 flex-basis 正好在半宽栏触发换行）
+     [lc-2215] 按用户要求也装进胶囊：与 .dlib-switch 同一套玻璃底 + 细边 + 全圆角，
+     右缘天生贴到栏内容右缘（= 上面搜索胶囊的右缘），宽度不会超出。 */
+  flex: 1 1 340px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  /* [lc-2216] 胶囊里永远一行（不再折行）；实在放不下时由外层 .dlib-row3 的 wrap 把整块换行 */
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  /* 高度对齐同排的排序胶囊 / 上方搜索胶囊（都是 43px） */
+  min-height: 43px;
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  font-size: var(--fs-cap);
+}
+
+.dlib-ov-i {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-1);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dlib-ov-k {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.dlib-ov-v {
+  font-size: var(--fs-ctl);
+  font-weight: 800;
+  color: var(--text-strong);
+  letter-spacing: -0.2px;
+}
+
+.dlib-ov-v.accent {
+  font-size: var(--fs-body);
+  color: var(--accent);
+}
+
+.dlib-ov-v.orange {
+  font-size: var(--fs-body);
+  color: var(--warn);
+}
+
+.dlib-ov-v.green {
+  font-size: var(--fs-body);
+  color: var(--good);
+}
+
+[data-theme="dark"] .dlib-ov-v.orange:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--gold);
+}
+
+[data-theme="dark"] .dlib-ov-v.green:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--good);
+}
+
+/* 搜索框（玻璃胶囊；窄栏下整体换行，宽度自适应） */
+.dlib-search {
+  /* 与标签**同行**（用户排法），紧挨标签往后排、吃掉剩余宽度；限宽免得被拉成超长框 */
+  flex: 1 1 180px;
+  min-width: 150px;
+  max-width: 320px;
+  /* [lc-2200] 与左侧标签胶囊同高（用户要求「要和前面的一样大」）：
+     标签胶囊 = 外层内边距 4×2 + 按钮内边距 8×2 + 13px 文本行高(~17) + 边框 2 = 43px。 */
+  height: 43px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+  /* 整条胶囊都是输入区（点放大镜/留白也能聚焦，见 SourcePane 的 onMouseDown） */
+  cursor: text;
+  transition: border-color var(--dur-move), box-shadow var(--dur-move);
+}
+
+.dlib-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.22);
+}
+
+.dlib-search-ico {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+/* [lc-2200] 聚焦时放大镜「回正落定」一下。
+   原来用 dlibSearchSpin 做 360° 全旋 + 0.9→1.1 缩放，15px 图标上是闪一下的观感
+   （用户反馈「动画有问题」）；改成小幅回正，动作短而稳。 */
+.dlib-search:focus-within .dlib-search-ico {
+  animation: dlibSearchSpin var(--dur-move) var(--ease-enter);
+}
+
+.dlib-search-in {
+  flex: 1;
+  min-width: 0;
+  /* [lc-2200] 覆盖全局 input 样式：全局 padding 12/16 把输入框撑成 41px，比 43px 胶囊
+     还高的同时上下溢出 → 清掉内边距/圆角，让它只负责文字与光标 */
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  color: var(--text);
+  font-size: var(--fs-ctl);
+  font-family: inherit;
+}
+
+/* [lc-2200] 全局 input:focus 会给内层输入框再画一圈 3px 蓝环（圆角 10、位置比胶囊还大），
+   叠在胶囊里就是截图里那个多余的框 —— 焦点态统一交给外层 .dlib-search:focus-within */
+.dlib-search-in:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.dlib-search-in::placeholder {
+  color: var(--muted);
+}
+
+.dlib-search-x {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-tap), color var(--dur-tap);
+}
+
+.dlib-search-x:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+/* ── 第二行：主/子标签（同一玻璃胶囊，中间竖分隔） ── */
+.dlib-tabs {
+  /* 半宽栏里标签组必须**整块**排版：不拉伸、组内也不换行 ——
+     否则「节目/电影」被 flex:1 拉满一整行、子标签再占一行（用户截图里的零碎感）。
+     换行交给外层 .dlib-row2 整块进行。 */
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-wrap: nowrap;
+  padding: var(--sp-1);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+}
+
+.dlib-tgroup {
+  flex: 0 0 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  /* 按钮按内容宽排（不拉伸、不换行）—— 换行由 .dlib-row2 整块决定 */
+  flex-wrap: nowrap;
+  gap: var(--sp-1);
+}
+
+.dlib-tdiv {
+  flex-shrink: 0;
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--line);
+}
+
+.dlib-tab {
+  flex: 0 0 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  font-family: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background var(--dur-move), color var(--dur-move);
+}
+
+.dlib-tab > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dlib-tab > svg {
+  flex-shrink: 0;
+}
+
+.dlib-tab:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.dlib-tab.on {
+  background: var(--sel-bg);
+  color: var(--text-strong);
+    animation: dlibTabPop var(--dur-page) var(--ease-spring);
+}
+
+/* 视图切换 / 排序切换（两个独立玻璃胶囊） */
+.dlib-switch {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  /* [lc-2215] 与同排的排序胶囊 / 统计胶囊同高 43（视图胶囊原本只有 38，并排时矮一截） */
+  min-height: 43px;
+  padding: var(--sp-1);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(14px);
+}
+
+.dlib-vbtn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--dur-move), color var(--dur-move);
+}
+
+.dlib-vbtn:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.dlib-vbtn.on {
+  background: var(--sel-bg);
+  color: var(--text-strong);
+    animation: dlibPop var(--dur-page) var(--ease-spring);
+}
+
+/* 排序胶囊：文字按钮自带 6px 纵向内边距，比视图圆钮（28px）高一点 ——
+   容器内边距从 4px 收到 3px，让两个胶囊与标签栏视觉等高。 */
+.dlib-sort {
+  padding: var(--sp-1) var(--sp-1);
+}
+
+.dlib-sbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-move), color var(--dur-move);
+}
+
+.dlib-sbtn:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+.dlib-sbtn.on {
+  background: var(--sel-bg);
+  color: var(--text-strong);
+    animation: dlibPop var(--dur-page) var(--ease-spring);
+}
+
+/* 滚动容器沿用 .dscroll（已 overflow-x: hidden ⇒ 横向绝不溢出），这里只补一点内边距细节。
+   注：`.dlib-content` 是「内容切换时换 key 重挂载」的边界容器，本身不需要任何样式 ——
+   入场动画挂在具体条目上（见下面 .dlib-row / .dlib-gcard / .dlib-lrow），换 key 即重播。 */
+.dscroll.dlib-scroll {
+  padding: 0 var(--sp-5) var(--sp-6);
+}
+
+/* 搜索结果**没有独立的结果条**：搜索态由栏头概览标题显示「搜索结果（N 条）」（唯一说明处），
+   退出搜索 = 清空搜索框（输入清空会自动回列表，见 TmdbPane 的 onChange）或点框内 ×。 */
+
+/* ── 时间线视图 ── */
+.dlib-tl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.dlib-grp {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 组头依次入场（内容切换时重挂载 ⇒ 重播） */
+.dlib-tl > .dlib-grp {
+  animation: dlibEnter var(--dur-page) var(--ease) both;
+}
+
+.dlib-ghd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin-bottom: 11px;
+  padding-bottom: 9px;
+  border-bottom: 1px dashed var(--line);
+}
+
+/* [lc-2147] 分组头胶囊：与右栏那块浅蓝（原「今日状态条」，lc-2199 已移除）同一套淡蓝。
+   演变：原本是 `--accent-grad` 实心蓝 + 白字 + 蓝色投影 —— 每屏出现好几次的
+   实心蓝块，用户反馈「太显眼了」；我先改成中性灰，用户又要求
+   「和右边日期显示的浅蓝色同步一下」——右栏那块浅蓝用的就是
+   `--accent-wash`（accent 16% → 4%）。所以这里直接用**同一条渐变**，
+   让左栏日期与信息块在视觉上属于同一个体系：都是"淡蓝信息块"，
+   而不是一边实心蓝、一边死灰。
+   文字用 --text-strong 而非白字：淡蓝底上白字看不清（对比度不足），
+   深色主题下这套 accent 叠色同样成立。 */
+.dlib-gpill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-full);
+  /* 与 .dtoday 完全一致：同一条 120deg 渐变 + 同一档 accent 浓度 */
+  background: var(--accent-wash); /* [lc-2149] 与圆点/胶囊同源，改浓度只改 token */
+  color: var(--text-strong);
+  border: 1px solid var(--line);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dlib-gpill > svg {
+  flex-shrink: 0;
+}
+
+.dlib-gcnt {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dlib-rows {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+/* 时间轴竖线：左 50px = 日期列(40) + 圆点列(22) 的中心 */
+.dlib-line {
+  position: absolute;
+  left: 50px;
+  top: 14px;
+  bottom: 14px;
+  width: 2px;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--line-strong) 6%,
+    var(--line-strong) 94%,
+    transparent 100%
+  );
+}
+
+.dlib-row {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 40px 22px minmax(0, 1fr);
+  align-items: stretch;
+  min-width: 0;
+  animation: dlibRowIn var(--dur-page) var(--ease) both;
+}
+
+.dlib-date {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  padding-right: 6px;
+}
+
+/* [lc-2147] 左栏日号与右栏星期胶囊对齐：
+   右栏 .dwseg-d 是 `--fs-ctl / 600 / --text-2`，左栏原来是
+   `--fs-subtitle(17) / 800 / --text-strong` —— 又大又黑又粗，
+   在一列列表里比卡片标题还抢眼。用户要求「和右边日期显示的浅蓝色同步」，
+   除了底色（见上方 .dlib-gpill），字号字重也一并对齐：
+   日号保留比星期大一档（它才是行首主信息），但字重从 800 降到 700、
+   颜色改 --text-2，与右栏同一层级。 */
+.dlib-day {
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-2);
+}
+
+.dlib-wd {
+  margin-top: 2px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* 排行榜模式：行首 #1/#2/#3…（前三名配色不同） */
+.dlib-rank {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-right: 3px;
+  font-size: var(--fs-body);
+  font-weight: 900;
+  font-style: italic;
+  color: var(--muted);
+}
+
+.dlib-rank.r1 {
+  color: var(--text-2);
+}
+
+.dlib-rank.r2 {
+  color: #7c8899;
+}
+
+.dlib-rank.r3 {
+  color: var(--text-2);
+}
+
+[data-theme="dark"] .dlib-rank.r1:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--text-2);
+}
+
+[data-theme="dark"] .dlib-rank.r2:not([data-theme="dark"] [data-theme="light"] *) {
+  color: #c3ccda;
+}
+
+[data-theme="dark"] .dlib-rank.r3:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--text-2);
+}
+
+.dlib-dotcol {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* [lc-2149] 时间线圆点：从「深蓝描边环」改成与右栏同族的淡蓝。
+   改前是 `border: 3px solid var(--accent)`（实心强调蓝）+ 一圈 18% 蓝光晕 ——
+   在 11px 的小圆点上，3px 描边几乎占满，整颗点就是一块深蓝，比卡片还抢眼。
+   用户要求「换成和右边列表头的浅蓝色」。
+   改法：不用描边，直接让圆点本身是**淡蓝实心**（与 --accent-wash 同浓度
+   0.16 ~ 0.04 的中间值），外圈保留一圈更淡的 halo —— 淡而不失定位感。
+   注意：渐变在 11px 圆点上看不出方向，所以这里用同族的实心色而非渐变。 */
+.dlib-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: rgb(var(--accent-rgb) / 0.28);
+  border: none;
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.1);
+  transition: transform var(--dur-page) ease, box-shadow var(--dur-page) ease, background-color var(--dur-page) ease;
+}
+
+.dlib-row:hover .dlib-dot {
+  transform: scale(1.25);
+  background: rgb(var(--accent-rgb) / 0.42);
+  box-shadow: 0 0 0 5px rgb(var(--accent-rgb) / 0.12);
+}
+
+/* [lc-2149] 名次圆点（rm1/rm2/rm3）：圆点已改为"无描边 + 实心淡色"，
+   原来的 `border-color` 写法会全部失效（元素没有边框）。改为设 background，
+   且原来那三组色（金/银灰/铜）与 lc-2146「名次不用三色相」的取舍冲突 ——
+   统一走中性灰阶：第一名最实、第三名最淡，靠**深浅**表达名次而非色相。 */
+.dlib-row.rm1 .dlib-dot {
+  background: rgb(var(--accent-rgb) / 0.42);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.12);
+}
+
+.dlib-row.rm2 .dlib-dot {
+  background: rgb(var(--accent-rgb) / 0.3);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.09);
+}
+
+.dlib-row.rm3 .dlib-dot {
+  background: rgb(var(--accent-rgb) / 0.22);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.07);
+}
+
+/* 时间线首行的圆点持续脉冲（设计稿 dotPulse） */
+.dlib-rows > .dlib-row:first-of-type .dlib-dot {
+  animation: dlibDotPulse 2.5s ease-in-out infinite;
+}
+
+/* 时间线里的横卡：海报 | 信息列 | 大号评分 */
+.dlib-card {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: transform var(--dur-page) ease, box-shadow var(--dur-page) ease, border-color var(--dur-page) ease;
+}
+
+.dlib-card:hover {
+  transform: translateX(4px);
+  box-shadow: var(--shadow-card);
+  border-color: var(--line-strong);
+}
+
+/* 三种视图共用的海报块（缺图走 .dlib-ph 占位，不留破图） */
+.dlib-poster,
+.dlib-lposter {
+  position: relative;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--ph-bg);
+}
+
+.dlib-poster {
+  width: 70px;
+  height: 105px;
+}
+
+.dlib-lposter {
+  width: 46px;
+  height: 69px;
+  border-radius: var(--r-sm);
+}
+
+.dlib-poster img,
+.dlib-lposter img,
+.dlib-gposter img {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform var(--dur-page) ease;
+}
+
+.dlib-card:hover .dlib-poster img,
+.dlib-lrow:hover .dlib-lposter img,
+.dlib-gcard:hover .dlib-gposter img {
+  transform: scale(1.06);
+}
+
+.dlib-ph {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.dlib-cinfo {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-2);
+}
+
+.dlib-chead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dlib-ctitle {
+  min-width: 0;
+  flex: 0 1 auto;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dlib-card:hover .dlib-ctitle {
+  color: var(--accent);
+}
+
+.dlib-csub {
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dlib-genres {
+  display: flex;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dlib-genre {
+  font-size: var(--fs-cap);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-xs);
+  background: var(--sel-bg);
+  color: var(--text-strong);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dlib-cov {
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--muted);
+  padding-left: 7px;
+  border-left: 2px solid var(--line-strong);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.dlib-cscore {
+  flex-shrink: 0;
+  min-width: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  padding-left: 11px;
+  border-left: 1px solid var(--line);
+}
+
+.dlib-scorenum {
+  font-size: var(--fs-title);
+  font-weight: 900;
+  line-height: 1;
+}
+
+.dlib-scorelab {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* 评分色阶（与既有 .dsc 同一套口径：≥8 绿 / 6–8 黄 / <6 红） */
+.dlib-scorenum.hi,
+.dlib-lscore.hi {
+  color: var(--good);
+}
+
+.dlib-scorenum.mid,
+.dlib-lscore.mid {
+  color: var(--warn);
+}
+
+.dlib-scorenum.lo,
+.dlib-lscore.lo {
+  color: var(--danger);
+}
+
+[data-theme="dark"] .dlib-scorenum.hi:not([data-theme="dark"] [data-theme="light"] *), [data-theme="dark"] .dlib-lscore.hi:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--good);
+}
+
+[data-theme="dark"] .dlib-scorenum.mid:not([data-theme="dark"] [data-theme="light"] *), [data-theme="dark"] .dlib-lscore.mid:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--gold);
+}
+
+[data-theme="dark"] .dlib-scorenum.lo:not([data-theme="dark"] [data-theme="light"] *), [data-theme="dark"] .dlib-lscore.lo:not([data-theme="dark"] [data-theme="light"] *) {
+  color: #ff9a9a;
+}
+
+/* ── 子标签徽章（当季=绿系 / 热门=主色系 / 即将播出=橙系） ── */
+.dlib-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dlib-badge::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.dlib-badge-airing {
+  background: rgba(61, 220, 151, 0.16);
+  color: var(--good);
+}
+
+.dlib-badge-hot {
+  background: rgb(var(--accent-rgb) / 0.16);
+  color: var(--accent);
+}
+
+.dlib-badge-soon {
+  background: rgba(232, 180, 66, 0.18);
+  color: var(--warn);
+}
+
+[data-theme="dark"] .dlib-badge-airing:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--good);
+}
+
+[data-theme="dark"] .dlib-badge-soon:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--gold);
+}
+
+/* ── 网格视图：2:3 竖版海报卡（左上徽章 + 右下评分 + 标题/元信息/题材） ── */
+.dlib-gv {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: var(--sp-4);
+}
+
+.dlib-gcard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: transform var(--dur-page) ease, box-shadow var(--dur-page) ease, border-color var(--dur-page) ease;
+  animation: dlibGridIn var(--dur-page) var(--ease) both;
+}
+
+.dlib-gcard:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-card);
+  border-color: var(--line-strong);
+}
+
+.dlib-gposter {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  background: var(--ph-bg);
+}
+
+/* 压在图片上的角标：固定深底 + 亮色字（与既有 .dpc-rate 同一套做法 —— 图面上不受主题影响） */
+.dlib-gposter > .dlib-badge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  background: rgba(10, 12, 18, 0.72);
+  backdrop-filter: blur(6px);
+  color: var(--good);
+}
+
+.dlib-gposter > .dlib-badge-hot {
+  color: var(--accent);
+}
+
+.dlib-gposter > .dlib-badge-soon {
+  color: var(--gold);
+}
+
+.dlib-gcard:hover .dlib-gposter > .dlib-badge {
+  transform: scale(1.06);
+}
+
+.dlib-gscore {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-0);
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+  background: rgba(10, 12, 18, 0.78);
+  backdrop-filter: blur(6px);
+  font-size: var(--fs-cap);
+  font-weight: 800;
+}
+
+.dlib-gscore.hi {
+  color: var(--good);
+}
+
+.dlib-gscore.mid {
+  color: var(--gold);
+}
+
+.dlib-gscore.lo {
+  color: #ff9a9a;
+}
+
+.dlib-ginfo {
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-3) var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dlib-gtitle {
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dlib-gcard:hover .dlib-gtitle {
+  color: var(--accent);
+}
+
+.dlib-gmeta {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 紧凑列表视图 ── */
+.dlib-lv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dlib-lrow {
+  position: relative;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-2);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform var(--dur-move) ease, box-shadow var(--dur-move) ease, border-color var(--dur-move) ease;
+  animation: dlibListIn var(--dur-page) var(--ease) both;
+}
+
+/* 悬停时左侧亮起一条主色竖条（设计稿 list-card::before） */
+.dlib-lrow::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--accent);
+  transform: scaleY(0);
+  transition: transform var(--dur-page) var(--ease);
+}
+
+.dlib-lrow:hover {
+  transform: translateX(4px);
+  box-shadow: var(--shadow-card);
+  border-color: var(--line-strong);
+}
+
+.dlib-lrow:hover::before {
+  transform: scaleY(1);
+}
+
+.dlib-linfo {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.dlib-lhead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dlib-ltitle {
+  min-width: 0;
+  flex: 0 1 auto;
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dlib-lrow:hover .dlib-ltitle {
+  color: var(--accent);
+}
+
+.dlib-lsub {
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dlib-lmeta {
+  min-width: 0;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dlib-lscore {
+  flex-shrink: 0;
+  min-width: 44px;
+  text-align: center;
+  font-size: var(--fs-subtitle);
+  font-weight: 900;
+  color: var(--muted);
+}
+
+/* ── 骨架（形状按当前视图摆，避免加载完跳动） ── */
+.dlib-sktl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.dlib-skrow {
+  display: grid;
+  grid-template-columns: 40px 22px minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+}
+
+.dlib-skdate {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+}
+
+.dlib-skdate > .dsk-line {
+  flex: 1;
+  margin: 0;
+}
+
+.dlib-skdot {
+  justify-self: center;
+  align-self: center;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--skel-base);
+}
+
+.dlib-skcard {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  gap: var(--sp-3);
+  min-width: 0;
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.dlib-skp,
+.dlib-skgp,
+.dlib-sklp {
+  position: relative;
+  overflow: hidden;
+  background: var(--ph-bg);
+}
+
+.dlib-skp {
+  width: 70px;
+  height: 105px;
+  border-radius: var(--r-sm);
+}
+
+.dlib-sklp {
+  width: 46px;
+  height: 69px;
+  border-radius: var(--r-sm);
+}
+
+.dlib-sklines {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.dlib-sklines > .dsk-line {
+  margin: 5px 0;
+}
+
+.dlib-skgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: var(--sp-4);
+}
+
+.dlib-skg {
+  min-width: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.dlib-skgp {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+}
+
+.dlib-skg .dlib-sklines > .dsk-line {
+  margin: 7px 9px;
+}
+
+.dlib-sklist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dlib-skl {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: var(--sp-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--sp-2);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+/* ── 动画（keyframes 名一律 dlib 前缀，避免与既有动画撞名） ── */
+@keyframes dlibPageIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dlibTabPop {
+  0% {
+    transform: scale(0.92);
+  }
+  60% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes dlibPop {
+  0% {
+    transform: scale(0.78);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes dlibEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dlibRowIn {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dlibGridIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dlibListIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* [lc-2200] 放大镜聚焦动效：小幅回正（原 360° 全旋 + 缩放会闪） */
+@keyframes dlibSearchSpin {
+  from {
+    transform: rotate(-60deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes dlibDotPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgb(var(--accent-rgb) / 0.08);
+  }
+}
+
+/* 系统「减少动态效果」时全关（与仓库其它节一致） */
+@media (prefers-reduced-motion: reduce) {
+  .dlib-pane,
+  .dlib-tl > .dlib-grp,
+  .dlib-row,
+  .dlib-gcard,
+  .dlib-lrow,
+  .dlib-tab.on,
+  .dlib-vbtn.on,
+  .dlib-sbtn.on,
+  .dlib-search:focus-within .dlib-search-ico,
+  .dlib-rows > .dlib-row:first-of-type .dlib-dot,
+  .dicon:disabled,
+  .dwseg-ind i,
+  .dwseg-dot,
+  .dlist > *,
+  .arc-modal,
+  .arc-card,
+  .ddet-mask.arc-mask-closing,
+  .ddet-mask.arc-mask-closing .arc-modal {
+    animation: none;
+  }
+  /* [lc-1605] 新增的卡片 hover/active 过渡一并关掉 */
+  .arc-card,
+  .arc-cv {
+    transition: none;
+  }
+  /* [lc-2203] 星期分段控件的：指示器不再滑动 */
+  .dwseg-ind {
+    transition: none;
+  }
+}
+
+/* ══════════════ [lc-1589] 星期行「总表查询」按钮 + 往季番表弹窗 ══════════════
+   用户要求：七个星期格子压缩、右侧留位放「总表查询」；点击弹窗选年份 + 季度，看该季真实番表。
+   [lc-1605] 数据 = **Bangumi 镜像**（Rust `bgm_season`，/v0/subjects?year&month，按 year+month 落盘 7 天）
+   —— 换掉原 AniList（标题只有日语原生）。卡片改为可点击跳详情 + 进场/hover 动效。 */
+
+/* 星期行里的查询按钮：不加 flex:1 ⇒ 不抢格子的伸缩，七格自然被压缩 */
+/* [lc-2207] 「往季表」= **同一条星期胶囊里的第 8 段**（用户要求「同一层胶囊里」）：
+   不再自带胶囊外壳（无边框/无玻璃底），高度随胶囊内容行，hover 只上浮一档灰。 */
+.darc-btn {
+  flex: 0 0 auto;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-3);
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-move), color var(--dur-move);
+}
+.darc-btn:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+
+/* 弹窗卡片（遮罩 = 既有的 .ddet-mask；关闭键复用 .ddet-close） */
+.arc-modal {
+  position: relative; /* 年份面板的透明遮罩以它为定位基座 */
+  width: min(960px, 94vw);
+  max-height: min(82vh, 740px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  /* [lc-1592] 进场：卡片微放大 + 上浮 */
+  animation: arcModalIn var(--dur-move) var(--ease);
+}
+@keyframes arcModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* [lc-1592] 关闭：遮罩淡出 + 卡片微缩下沉。由 SeasonArchive 在关闭时挂上 `.arc-mask-closing`，
+   等动画走完（--dur-tap）再真正卸载 —— 所以类名要**同时命中 .ddet-mask**（不然会被它自己的
+   `animation: pageIn` 按文件顺序盖掉）。 */
+.ddet-mask.arc-mask-closing {
+  animation: arcMaskOut var(--dur-tap) ease forwards;
+}
+.ddet-mask.arc-mask-closing .arc-modal {
+  animation: arcModalOut var(--dur-tap) var(--ease-exit) forwards;
+}
+@keyframes arcMaskOut {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes arcModalOut {
+  to {
+    opacity: 0;
+    transform: scale(0.97) translateY(8px);
+  }
+}
+.arc-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+  color: var(--accent);
+}
+.arc-hd h3 {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 800;
+  color: var(--text-strong);
+}
+.arc-x {
+  position: static;
+  margin-left: auto;
+}
+.arc-sel {
+  position: relative;
+  z-index: 5; /* 高于 .arc-yback（年份面板的透明遮罩），选择行始终可点 */
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+/* 年份面板打开时铺满卡片的透明遮罩：点空白处收起（z-index 低于 .arc-sel） */
+.arc-yback {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: transparent;
+}
+/* [lc-1591] 自定义年份下拉：原生 <select> 的展开列表没法美化，改成按钮 + 4 列年份网格 */
+.arc-yearwrap {
+  position: relative;
+}
+.arc-ybtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 30px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--option-bg, var(--bg-3));
+  color: var(--text);
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--dur-move), border-color var(--dur-move);
+}
+.arc-ybtn:hover,
+.arc-ybtn.on {
+  background: var(--hover-strong);
+  border-color: var(--accent);
+}
+.arc-ychev {
+  transition: transform var(--dur-page) var(--ease);
+}
+.arc-ybtn.on .arc-ychev {
+  transform: rotate(180deg);
+}
+.arc-ypanel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 6;
+  width: 236px;
+  max-height: 232px;
+  overflow-y: auto;
+  padding: var(--sp-2);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--sp-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  box-shadow: var(--shadow-card);
+  animation: arcPanelIn var(--dur-tap) ease;
+}
+@keyframes arcPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.arc-yitem {
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--dur-tap), color var(--dur-tap);
+}
+.arc-yitem:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+.arc-yitem.on {
+  background: var(--sel-bg);
+  color: var(--text-strong);
+}
+.arc-seasons {
+  display: flex;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+}
+.arc-sbtn {
+  height: 30px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-ctl);
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--dur-move), color var(--dur-move);
+}
+.arc-sbtn:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+.arc-sbtn.on {
+  background: var(--sel-bg);
+  color: var(--text-strong);
+  border-color: var(--line-strong);
+}
+.arc-cnt {
+  margin-left: auto;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+.arc-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-4) var(--sp-4) var(--sp-4);
+}
+.arc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 14px 12px;
+}
+/* [lc-1605] 卡片改为**可点击**（<button>）：先重置按钮默认样式，再加 hover/active 微动效
+   （上浮 + 阴影 + 缓动曲线，参照既有卡片 .dlib-gcard / .darc-btn 的写法）。
+   进场用错峰淡入：animation-delay 由 SeasonArchive 按 index 内联给；
+   ⚠️ fill-mode 用 **backwards**（不是 both）—— 动画结束后不再占用 transform，
+   否则 fill-forwards 会盖掉 :hover 的 translateY（经典坑）。 */
+.arc-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  border-radius: var(--r-sm);
+  animation: arcCardIn var(--dur-page) var(--ease) backwards;
+}
+@keyframes arcCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* [lc-1605] 交互态只给**真卡片**（<button>）：骨架屏是 <div class="arc-card">，
+   不该带指针/hover 上浮（否则加载态看着像能点） */
+button.arc-card {
+  cursor: pointer;
+  transition: transform var(--dur-page) var(--ease);
+}
+button.arc-card:hover {
+  transform: translateY(-3px);
+}
+button.arc-card:active {
+  transform: translateY(-1px) scale(0.985);
+}
+button.arc-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.arc-cv {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--ph-bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  /* [lc-1605] 封面跟着卡片一起动（上浮 + 阴影加深） */
+  transition: transform var(--dur-page) var(--ease), box-shadow var(--dur-page) ease;
+}
+button.arc-card:hover .arc-cv {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.18);
+}
+/* [lc-1605] 少动效：新加的淡入/上浮一并关掉。**必须放在定义之后** ——
+   同特异性下后者胜，放前面（文件上部那个通用块）会被这里的 animation/transition 盖掉。 */
+@media (prefers-reduced-motion: reduce) {
+  .arc-card {
+    animation: none;
+  }
+  button.arc-card,
+  button.arc-card:hover,
+  button.arc-card:active,
+  .arc-cv,
+  button.arc-card:hover .arc-cv {
+    transition: none;
+    transform: none;
+  }
+}
+.arc-cv img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  /* [lc-1625] 图片就绪时淡入，避免"占位块 → 图"硬切 */
+  animation: arcImgIn var(--dur-page) ease;
+}
+@keyframes arcImgIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* [lc-1625] 封面占位骨架：图片字节到达前显示一块缓慢流动的微光（图加载完自然盖住它）。
+   走 background-position 动画（GPU 合成，几乎零成本）；`.arc-cv` 已有 overflow:hidden 兜住。 */
+.arc-cv {
+  background: linear-gradient(
+    100deg,
+    var(--ph-bg) 30%,
+    var(--hover, rgba(120, 120, 128, 0.12)) 50%,
+    var(--ph-bg) 70%
+  );
+  background-size: 200% 100%;
+  animation: arcShimmer 1.3s ease-in-out infinite;
+}
+@keyframes arcShimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arc-cv img {
+    animation: none;
+  }
+  .arc-cv {
+    animation: none;
+  }
+}
+.arc-noimg {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: var(--fs-cap);
+}
+.arc-score {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.72);
+  color: var(--gold, #ffd479);
+  font-size: var(--fs-cap);
+  font-weight: 800;
+}
+.arc-t {
+  margin-top: 6px;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arc-meta {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+
+/* ── 短剧栏（lc-2078；数据源 guoapp「红果鉴」Go 核心，见 DuanjuPane.tsx / duanju.rs）── */
+.dj {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  position: relative;
+}
+
+/* 站源行：一级胶囊（同 dip-chip 视觉，稍大） */
+.dj-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* 分类 + 搜索行 */
+.dj-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.dj-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dj-chip {
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-tap), color var(--dur-tap), border-color var(--dur-tap);
+}
+
+.dj-chip.sm {
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-cap);
+}
+
+.dj-chip:hover {
+  color: var(--text-strong);
+}
+
+.dj-chip.on {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+
+/* 搜索框（同发现页既有 input 视觉口径） */
+.dj-search {
+  flex: 0 0 180px;
+  height: 30px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  color: var(--text-strong);
+  font-size: var(--fs-cap);
+  font-family: inherit;
+  outline: none;
+  transition: border-color var(--dur-tap);
+}
+
+.dj-search:focus {
+  border-color: var(--accent);
+}
+
+.dj-search::placeholder {
+  color: var(--muted);
+}
+
+/* 竖版海报网格（2:3；minmax 与 jvh-grid 同档） */
+.dj-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: var(--sp-3);
+}
+
+.dj-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dj-poster {
+  position: relative;
+  display: block;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  overflow: hidden;
+}
+
+.dj-poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform var(--dur-move) ease-out;
+}
+
+.dj-card:hover .dj-poster img {
+  transform: scale(1.04);
+}
+
+/* 缺图占位块（纯色，不放假图） */
+.dj-ph {
+  position: absolute;
+  inset: 0;
+  background: var(--hover);
+}
+
+.dj-vip {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-full);
+  background: rgba(201, 145, 0, 0.88);
+  color: #fff;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+}
+
+.dj-title {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dj-meta {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 加载更多 */
+.dj-more {
+  display: grid;
+  place-items: center;
+  padding: var(--sp-1) 0 var(--sp-1);
+}
+
+.dj-morebtn {
+  padding: var(--sp-2) var(--sp-4);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color var(--dur-tap), color var(--dur-tap);
+}
+
+.dj-morebtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+
+.dj-morebtn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* 详情浮层（面板内覆盖；同 24-javhub 抽屉的遮罩口径） */
+/* [lc-2091] fixed（不是 absolute）：详情浮层经 Portal 挂 body，遮罩以视口为参照。
+   原 absolute + inset:-12px 相对 .dj 网格容器（高数千像素）→ 面板被居中到滚动内容中段，
+   用户停在列表顶部时只见黑遮罩、面板在视口外（用户报「什么都不显示就一层黑色遮罩」）。 */
+.dj-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-5);
+  background: rgba(10, 14, 30, 0.45);
+  backdrop-filter: blur(2px);
+  animation: dj-mask-in var(--dur-tap) ease-out;
+}
+
+@keyframes dj-mask-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.dj-detail {
+  position: relative;
+  width: min(560px, 100%);
+  max-height: calc(100vh - 48px);
+  animation: dj-panel-in var(--dur-page) var(--ease-enter);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+  overflow-y: auto;
+}
+
+@keyframes dj-panel-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.dj-detail-tip {
+  padding: var(--sp-5) 0;
+  font-size: var(--fs-ctl);
+  color: var(--text-2);
+  text-align: center;
+}
+
+/* [lc-2098] 关闭按钮图标错位修复：全局 `button { padding: var(--sp-2) var(--sp-4) }` 会把 28px 见方的
+   圆形按钮内容区挤成负宽（宽 28 - padding 30 = 内容溢出），grid 居中的 SVG 被推到右下方。
+   显式 padding:0 + box-sizing:border-box + flex 居中，三件套缺一不可。 */
+.dj-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: color var(--dur-tap), border-color var(--dur-tap);
+}
+
+.dj-close:hover {
+  color: var(--text-strong);
+  border-color: var(--accent);
+}
+
+/* 详情头部：竖版海报 + 信息列 */
+.dj-dhead {
+  display: flex;
+  gap: var(--sp-4);
+  padding-right: 28px;
+}
+
+.dj-dposter {
+  flex: 0 0 112px;
+  width: 112px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  object-fit: cover;
+}
+
+.dj-dinfo {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dj-dtitle {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text-strong);
+  line-height: 1.3;
+}
+
+.dj-dmeta {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+.dj-dtags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.dj-tag {
+  padding: var(--sp-0) var(--sp-2);
+  border-radius: var(--r-full);
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+}
+
+.dj-ddesc {
+  font-size: var(--fs-cap);
+  line-height: 1.55;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 选集分组 chips */
+.dj-epgroups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* 选集格子 */
+.dj-eps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: var(--sp-2);
+}
+
+.dj-ep {
+  padding: var(--sp-2) 0;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-sm);
+  background: var(--glass-bg);
+  color: var(--text-2);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color var(--dur-tap), color var(--dur-tap);
+}
+
+.dj-ep:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-strong);
+}
+
+.dj-ep:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* 起播失败 / 来源注明 */
+.dj-hint {
+  font-size: var(--fs-cap);
+  color: var(--warn);
+}
+
+[data-theme="dark"] .dj-hint:not([data-theme="dark"] [data-theme="light"] *) {
+  color: var(--gold);
+}
+
+.dj-src {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+/* ── [lc-2099] 短剧收藏：左栏收藏标签 / 卡片星标 / 详情页星标 ── */
+
+/* 「收藏」标签（置顶）：与站源 chips 同视觉，星标 + 计数 */
+.dj-favtab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.dj-favcount {
+  min-width: 15px;
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-full);
+  background: var(--hover-strong);
+  color: var(--muted);
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+
+.dj-favtab.on .dj-favcount {
+  background: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+
+/* 卡片右上角星标（不占卡片点击；固定尺寸钮必须复位全局 button padding） */
+.dj-star {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  box-sizing: border-box;
+  border: none;
+  border-radius: var(--r-full);
+  background: rgba(12, 16, 28, 0.42);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.9);
+  transition: opacity var(--dur-tap) ease-out, transform var(--dur-tap) ease-out, color var(--dur-tap);
+}
+
+/* 悬停卡片才显出星标（避免糊满屏幕）；已收藏 / 键盘聚焦时常显 */
+.dj-card:hover .dj-star,
+.dj-star:focus-visible,
+.dj-star.on {
+  opacity: 1;
+  transform: none;
+}
+
+.dj-star.on {
+  color: var(--gold);
+}
+
+.dj-star:hover {
+  transform: scale(1.1);
+}
+
+/* 收藏视图里始终可见（已收藏状态） */
+.dj-star.on:hover {
+  transform: scale(1.1);
+}
+
+/* 详情页右上角收藏星标（关闭按钮左侧） */
+.dj-dfav {
+  position: absolute;
+  top: 12px;
+  right: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: color var(--dur-tap), border-color var(--dur-tap);
+}
+
+.dj-dfav:hover {
+  color: var(--text-strong);
+  border-color: var(--accent);
+}
+
+.dj-dfav.on {
+  color: var(--gold);
+  border-color: rgba(255, 197, 61, 0.55);
+}
+
+/* 收藏空态副提示 */
+.dlib-stub-hint {
+  margin-top: 4px;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+/* ── [lc-2113] 排序胶囊（并入分类行，紧跟「全部」；不再单独占一行）── */
+/* 分类与排序之间的细分隔线：1px 竖条，高度对齐胶囊文字区 */
+.dj-divider {
+  flex: 0 0 1px;
+  align-self: center;
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+  opacity: 0.7;
+  margin: 0 2px;
+}
+
+/* 排序胶囊与分类胶囊同视觉，但选中态用**描边 + 主色文字**区分（避免两组胶囊抢同一种
+   实心蓝，用户分不清哪个是分类、哪个是排序） */
+.dj-sortchip.on {
+  border-color: var(--accent);
+  background: transparent;
+  color: var(--accent);
+}
+
+/* ── [lc-2123] 短剧观看记录（详情页「上次看到」+ 集数状态）── */
+.dj-dhist {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dj-dhist-t {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* 「继续观看」：主色实心小按钮（固定高度钮 → 复位全局 button padding） */
+.dj-dhist-go {
+  height: 24px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity var(--dur-tap);
+}
+
+.dj-dhist-go:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.dj-dhist-go:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+/* 看过的集：文字变浅（与上游详情页同口径），当前集用主色描边 */
+.dj-ep.watched {
+  color: var(--muted);
+}
+
+.dj-ep.current {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* ── [lc-2181] 青空登录弹窗（复用 ddet/dsc 外壳，此处只管表单与滑块验证码） ── */
+.sor-login {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 340px;
+}
+.sor-input {
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  color: var(--text-strong);
+  background: var(--hover);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: var(--sp-3) var(--sp-4);
+  outline: none;
+  transition: border-color var(--dur-tap) ease, background-color var(--dur-tap) ease;
+}
+.sor-input:focus {
+  border-color: var(--accent);
+  background: var(--panel);
+}
+.sor-error {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d5393e;
+}
+.sor-cap-tip {
+  font-size: var(--fs-ctl);
+  color: var(--text);
+}
+.sor-cap-img {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  flex: none;
+}
+.sor-cap-img img:first-child {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.sor-cap-img img:last-child {
+  position: absolute;
+  top: 0;
+  object-fit: fill;
+  filter: drop-shadow(0 1px 4px rgb(0 0 0 / 0.35));
+}
+.sor-cap-busy {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.4);
+}
+.sor-cap-loading {
+  height: 120px;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-ctl);
+  color: var(--text);
+}
+.sor-slider {
+  position: relative;
+  height: 44px;
+  border-radius: 22px;
+  background: var(--hover);
+  overflow: hidden;
+  flex: none;
+}
+.sor-slider-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 22px;
+  background: rgb(var(--accent-rgb) / 0.18);
+  transition: none;
+}
+.sor-slider-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 22px;
+  background: var(--accent);
+  color: #fff;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.sor-slider-handle:active {
+  cursor: grabbing;
+}
+.sor-acct {
+  margin-left: auto;
+}
+/* 已登录账号 chip：描边主色（同排序胶囊选中态），区别于实心蓝的「选中站源」 */
+.sor-acct.on {
+  border-color: var(--accent);
+  background: transparent;
+  color: var(--accent);
+}
+/* [lc-2189] 站源健康：加载失败的站点从 chips 剔除；骨架/重试入口 */
+.dj-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dj-chip.dj-src-retry {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* [lc-2240] 触底加载哨兵（滚到这里自动接下一批 50 条） */
+.dj-sentinel {
+  height: 1px;
+  margin-top: var(--sp-2);
+}
+.dj-more-hint {
+  display: block;
+  text-align: center;
+  padding: var(--sp-3) 0;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+
+/* ── [lc-2294] 短剧栏首屏加载态（进度条 + 网格骨架）──
+   进度条宽度由 DuanjuPane 的 boot 阶段驱动（连接核心 → 读缓存 → 打网络），
+   骨架卡片形状对齐 .dj-card：2:3 海报 + 两行文字，数据到了不跳动。 */
+.dj-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.dj-loadbar {
+  height: 3px;
+  border-radius: var(--r-full);
+  background: var(--ph-bg);
+  overflow: hidden;
+}
+
+.dj-loadbar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--dur-move) ease-out;
+}
+
+.dj-loading-t {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+
+.dj-loading-pct {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.dj-loading-hint {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+.dj-skcard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.dj-skposter {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  overflow: hidden;
+}
+
+.dj-skcard > .dsk-line {
+  margin: 0;
+}
+
+/* [lc-2294] 详情浮层骨架：形状对齐 .dj-dhead（112px 竖版海报 + 信息列）与 .dj-eps 格子 */
+.dj-dsk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.dj-dsk-head {
+  display: flex;
+  gap: var(--sp-4);
+  padding-right: 28px;
+}
+
+.dj-dsk-poster {
+  position: relative;
+  flex: 0 0 112px;
+  width: 112px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--hover);
+}
+
+.dj-dsk-lines {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.dj-dsk-lines > .dsk-line {
+  margin: 5px 0;
+}
+
+.dj-dsk-eps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: var(--sp-2);
+}
+
+.dj-dsk-ep {
+  height: 30px;
+  border-radius: var(--r-sm);
+}
+
+/* ── [lc-2299] 短剧榜单 ──
+   入口 chip 与「收藏」并列（站点行内），内容区复用 .dj-grid / .dj-card，
+   只加名次角标与"更新时间"说明行。 */
+.dj-chip.dj-boardtab {
+  /* 与收藏同构，不加新配色；榜单靠图标区分 */
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.dj-rank-updated {
+  margin-bottom: var(--sp-2);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+/* 名次角标：前三名给强调色，其余用中性底 —— 只在榜单视图出现，
+   目录/收藏视图没有这个元素，互不影响。 */
+.dj-rank {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.dj-rank-1,
+.dj-rank-2,
+.dj-rank-3 {
+  background: var(--accent-solid);
+  color: #fff;
+}
+
+/* ── [lc-2300] 详情浮层清晰度选择 ──
+   仅当核心回传多于一档时渲染；胶囊样式复用 .dj-chip sm，只加一行标签与间距。 */
+.dj-quality {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.dj-quality-k {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}

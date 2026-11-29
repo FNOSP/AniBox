@@ -1,0 +1,287 @@
+/* ═══════════════════ [lc-2431] 内容区顶部「首页 | 发现」**液态玻璃** tab 栏 ═══════════════════
+   效果来源：CoolApk 16.7.4 底栏 → https://github.com/Kyant0/AndroidLiquidGlass
+   （Apache-2.0）。它是 AGSL RuntimeShader 做的**真折射**：
+     · 面板 lens(24, 24)：整条栏是一块圆角透镜，边缘把背景向内吸；
+     · 滑块 lens(10, 14, dispersion)：按下才长出来，带 7 采样色散；
+     · 高光用 SDF 梯度 · 45° 法线（不是普通 linear-gradient）；
+     · 动效是 Compose spring（位置 1.0/1000，形变 0.6·0.7/250）。
+   Web 侧等效实现：SDF 位移图 → <feImage> + <feDisplacementMap> → backdrop-filter: url(#id)。
+   真折射能力已实测（tests/probe_lens_visual_2431.cjs 截图：条纹在边缘被弯曲放大）。
+
+   定位沿用旧版（lc-123-rev2）：.navbar 是绝对定位浮层，不占布局高度；
+   top:44px 让开栏头第一行（lc-2212）。浮层 pointer-events:none，
+   点击权只收回到 .nav-cap（不拦下方海报）。
+
+   ⚠ 旧版 `.nav-cap` 的深玻璃底 + 白滑块（lc-2111 苹果分段控件）已整体替换。
+   保留 `.nav-cap` / `.nav-cap-l` 类名：focusNav.ts 的手柄焦点选择器按类名命中。 */
+
+.navbar {
+  position: absolute;
+  /* [lc-2212] 上抬 8px（52 → 44 = 顶栏 40 + 4px 间隙）：原来胶囊底边 92px 会压住
+     左右栏栏头第一行（内容从 88px 起），「新番更新」标题被切上半截；
+     44 + 40(胶囊高) = 84 < 88，刚好让开。 */
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  pointer-events: none;
+}
+
+/* ── 栏体 ─────────────────────────────────────────────────────────
+   不能在这里写 overflow:hidden —— 它会把 backdrop-filter 的采样区域一起裁掉
+   （边缘出现硬切）。滑块/指示器自己有 border-radius，不需要容器裁切。 */
+.nav-cap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  /* 定宽：两个槽各 48px + 左右 4px padding = 104px。
+     旧版由按钮的 width:44px 撑开，这版按钮改 flex:1 后没有固有宽度，
+     容器会塌到 44px（实测过），所以这里必须给明确宽度。 */
+  width: 104px;
+  height: 40px;
+  padding: 4px;
+  border-radius: var(--r-full);
+  -webkit-app-region: no-drag; /* 顶栏整条是拖拽区，胶囊必须不参与拖窗 */
+  pointer-events: auto;
+  /* 兜底外观：透镜不可用时（旧内核 / reduce-motion）仍然是一块像样的玻璃 */
+  background: rgba(28, 28, 30, 0.42);
+  /* [lc-2435] **不加外投影**：`0 8px 24px` 会在胶囊下沿铺一条贯穿整宽的暗带
+     （实测底缘下方 2~8px 从 231 压到 216，跨满 104px 全宽），
+     在浅色玻璃上就是用户看到的"长条阴影"。边界靠玻璃层的内高光 + 内描边交代。 */
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 浅色主题下的兜底底（深玻璃在浅色页面上发灰） */
+/* 浅色主题：外框底比玻璃层更淡 —— 原版浅色 containerColor 是 0xFAFAFA @40%，
+   但在浅色页面上这层白会把折射整片压平（实测出图几乎全白）。这里降到 @16%，
+   让下方的折射可见；玻璃层自己还有一层白 @40%（见 .nav-cap-glass）。 */
+[data-theme="light"] .nav-cap {
+  background: rgba(236, 236, 240, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+/* ── 玻璃层：真折射 + 模糊 ────────────────────────────────────────
+   面板折射参数照抄原版 lens(24dp, 24dp)：refractionHeight = refractionAmount = 24。
+   saturate(1.5) 对应原版 vibrancy() 的 saturation 1.5。 */
+.nav-cap-glass {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  /* 滤镜顺序是**语义**的，不是随意的：CSS 按从左到右执行。
+     原版 Compose 的链是 vibrancy() → blur() → lens()（BackdropEffectScope 每调用一次就
+     把上一次的 renderEffect 包一层，lens 的 "content" 输入拿到的是"已模糊+已饱和"的图）。
+     所以这里必须是 saturate → blur → url(lens)：
+       写反成 url(lens) blur(8px) 时，blur 会把折射位移整个抹平 —— 实测差异巨大
+       （tests/artifacts/probe_lens_vs_blur_2431.png：反序 = 平整灰面，正序 = 真透镜）。 */
+  backdrop-filter: saturate(1.5) blur(8px) url(#anibox-lens-panel);
+  -webkit-backdrop-filter: saturate(1.5) blur(8px) url(#anibox-lens-panel);
+  /* 原版 onDrawSurface: containerColor —— 深色 0x121212 @40%，浅色 0xFAFAFA @40% */
+  background: rgba(18, 18, 18, 0.4);
+  /* 顶部高光 ≈ Highlight.Default：SDF 梯度 · 45° 法线，白色 50%，
+     CSS 没有 SDF 高光，inset 阴影是最接近的一档。 */
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+/* 浅色玻璃层同样降到 @22%（原版 40%）：白色压得太实会盖掉折射条纹 */
+[data-theme="light"] .nav-cap-glass {
+  /* 叠一层中性灰而不是纯白：折射会把背景的色相带进来（红色条纹 → 整片发粉），
+     中性灰在视觉上把色偏压下去、又不遮掉折射结构。 */
+  background: rgba(236, 236, 240, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.05);
+}
+
+/* 透镜不可用（旧内核 / reduce-motion）→ 退回纯模糊玻璃 */
+.nav-cap.nav-cap-plain .nav-cap-glass {
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+}
+
+/* ── 滑块（指示器）───────────────────────────────────────────────
+   [lc-2433] 动画回到 lc-123-rev6 那一套（用户明确要求）：绝对定位在等宽槽位上，
+   translateX(0|100%) 在两槽间搬家，缓动 --ease-spring（带过冲）+ --dur-page = "水滴"黏滞感。
+   液态玻璃视觉保留（玻璃层 + 滑块本体），但**去掉了弹簧状态机 / 拖拽 / 按压鼓包**。
+
+   结构：.nav-cap-ind（定位 + 位移） > i（视觉 + 切换重放缩放）。
+   两槽等宽：宽度 calc((100% - 8px) / 2)（100% 是栏内宽 96 − 左右 padding 8）。 */
+.nav-cap-ind {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 2);
+  z-index: 1;
+  pointer-events: none;
+  transform: translateX(0);
+  transition: transform var(--dur-page) var(--ease-spring);
+  will-change: transform;
+}
+
+.nav-cap[data-side="discover"] .nav-cap-ind {
+  transform: translateX(100%);
+}
+
+/* 滑块本体 = 液态玻璃药丸。
+   静止态不叠折射（原版 Kyant 的滑块 lens 由 pressProgress 驱动，静止时恒为 0）：
+   液态观感由面板那层常驻折射提供，滑块只做"半透明白药丸 + 柔和高光"。 */
+.nav-cap-ind i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: relative;
+  border-radius: var(--r-full);
+  /* [lc-2433] 白色 10% 在深色玻璃上几乎看不见边界 —— 实测填纯色验证过形状本身是
+     完整药丸（左右都圆），但 10% 白的边缘对比度太低，视觉上会读成"右边是方的"。
+     提到 18% 并加一层柔和外描边，让药丸轮廓清晰可辨；
+     液质感仍由面板那层折射 + 内高光提供。 */
+  /* [lc-2434] **不要外投影**：低对比的浅色玻璃上，`0 3px 10px` 会在药丸右侧
+     拖出一条细长的暗带（用户报的"长条阴影"）。选中块只需要内高光 + 内描边
+     交代边界，投影交给面板那一层承担。 */
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+[data-theme="light"] .nav-cap-ind i {
+  background: rgba(0, 0, 0, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+/* [lc-2433] 这里**不用 scaleX 缩放**，与 lc-123-rev6 有一处必要偏离：
+   原版 i 没有 border-radius（白底靠容器视觉），横向压扁看不出来；
+   我们这层是圆角药丸，非等比缩放会把两端圆头压成直边 —— 动画途中看起来像方块
+   （实测 t≈35ms 截图两端出现直边）。液态玻璃的形状本身就是签名，
+   宁可少这一下"黏滞"，也不能让它在切换途中变方。
+   animation 名保留（关键帧为空）以便日后回调，同时保证每次切换都重放。 */
+.nav-cap[data-side="home"] .nav-cap-ind i {
+  animation: navBlobHome var(--dur-tap) var(--ease-enter);
+}
+
+.nav-cap[data-side="discover"] .nav-cap-ind i {
+  animation: navBlobDiscover var(--dur-tap) var(--ease-enter);
+}
+
+@keyframes navBlobHome {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes navBlobDiscover {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* ── 按钮 ─────────────────────────────────────────────────────────
+   等宽两槽（flex:1），图标居中；文字只留 aria/title。 */
+button.nav-cap-l {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  /* [lc-2436] 必须用 `button.nav-cap-l` 提特异性（0,1,1）压过全局
+     `button:hover { background: var(--hover-strong) }`。
+     血训：`.nav-cap-l`（0,1,0）斗不过 `button:hover`（0,1,1），
+     鼠标一悬停，全局规则就把按钮背景从 transparent 改成 rgba(0,0,0,.08) ——
+     在胶囊里表现为一条 48×18 的深色矩形"长条"（用户报的"长条阴影"，
+     而且还是"鼠标放上去才显示"）。同理 :hover 也要一并压住。 */
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--dur-tap) var(--ease);
+}
+
+[data-theme="light"] .nav-cap-l {
+  color: rgba(0, 0, 0, 0.68);
+}
+
+/* 选中态：原版是 accentColor tint（浅色 0x0088FF / 深色 0x0091FF）。
+   我们把滑块做成中性玻璃，所以图标只提对比、不引入第二个色相。
+   同样要压住全局 button 背景（见上一条注释），保持透明。 */
+.nav-cap-l.on {
+  background: transparent;
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+[data-theme="light"] .nav-cap-l.on {
+  color: #000;
+  text-shadow: none;
+}
+
+/* 悬停只改图标颜色，背景必须保持透明（否则全局 button:hover 会塞一块深色） */
+button.nav-cap-l:hover,
+button.nav-cap-l:active {
+  background: transparent;
+  color: #fff;
+}
+
+[data-theme="light"] button.nav-cap-l:hover,
+[data-theme="light"] button.nav-cap-l:active {
+  background: transparent;
+  color: #000;
+}
+
+button.nav-cap-l:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--r-full);
+}
+
+/* 图标在切换时轻微缩放（保留旧版 navIconPop 的手感，缩短到 tap 档） */
+.nav-cap-l.on svg {
+  animation: navIconPop var(--dur-tap) var(--ease-enter);
+}
+
+@keyframes navIconPop {
+  from {
+    transform: scale(0.92);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+/* ── 无障碍：减少动效 ─────────────────────────────────────────────
+   瞬时切换、不缩放、不复位（与 lc-123-rev6 的守卫一致）。 */
+@media (prefers-reduced-motion: reduce) {
+  .nav-cap-ind {
+    transition: none;
+  }
+  .nav-cap[data-side="home"] .nav-cap-ind i,
+  .nav-cap[data-side="discover"] .nav-cap-ind i,
+  .nav-cap-l.on svg {
+    animation: none;
+  }
+}
+
+/* 左上角的"当前页"字样（顶栏左侧现在只剩它 + 侧栏/刷新/主题按钮） */
+.tb-crumb {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text);
+  padding-left: 2px;
+}

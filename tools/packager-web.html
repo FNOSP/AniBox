@@ -24,79 +24,95 @@
     *,*::before,*::after{ transition:none !important; animation:none !important; }
   }
 
-  .topbar{
-    display:flex; align-items:center; gap:12px;
-    padding:14px 20px 10px;
+  /* 单行工具条：全部控件一行，进度线贴底边（不占独立行） */
+  .toolbar{
+    position:relative; flex:none;
+    display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+    padding:6px 20px 8px;
+    background:var(--card); border-bottom:1px solid var(--line);
   }
   .logo{
-    width:34px; height:34px; border-radius:9px; flex:none;
+    width:28px; height:28px; border-radius:8px; flex:none;
     background:linear-gradient(135deg,#6c9bff,#8f6cff);
-    color:#fff; font-size:16px; font-weight:700;
+    color:#fff; font-size:14px; font-weight:700;
     display:flex; align-items:center; justify-content:center;
   }
-  .title h1{ font-size:15px; font-weight:600; line-height:1.3; }
-  .title p{ font-size:12px; color:var(--muted); }
-  .spacer{ flex:1; }
-  .badge{
-    font-size:12px; font-weight:600; padding:3px 10px; border-radius:99px;
-    background:var(--line); color:var(--muted); transition:background 160ms ease;
-  }
-  .badge.building{ background:#e6efff; color:#3d6fd8; animation:pulse 1.6s ease-in-out infinite; }
-  .badge.success{ background:#e3f5eb; color:var(--ok); }
-  .badge.failed{ background:#fdebec; color:var(--bad); }
-  @keyframes pulse{ 50%{ opacity:.55; } }
-  .elapsed{ font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
-  .ghost{
-    border:none; background:none; color:var(--muted); font-size:12px;
-    padding:5px 8px; border-radius:7px; cursor:pointer;
-    transition:background 140ms ease, color 140ms ease;
-  }
-  .ghost:hover{ background:var(--line); color:var(--text); }
-
-  .form{
-    display:flex; align-items:center; gap:10px; flex-wrap:wrap;
-    margin:0 20px 10px; padding:12px 14px;
-    background:var(--card); border:1px solid var(--line); border-radius:10px;
-  }
-  .field{ display:flex; align-items:center; gap:7px; }
+  .title{ font-size:14px; font-weight:600; white-space:nowrap; }
+  .field{ display:flex; align-items:center; gap:6px; }
   .field label{ font-size:12px; color:var(--muted); white-space:nowrap; }
   input[type=text]{
-    height:30px; padding:0 10px; font-size:13px; color:var(--text);
-    background:#fff; border:1px solid var(--line); border-radius:8px;
+    height:28px; padding:0 9px; font-size:13px; color:var(--text);
+    background:#fff; border:1px solid var(--line); border-radius:7px;
     outline:none; transition:border-color 140ms ease;
   }
   input[type=text]:focus{ border-color:var(--accent); }
-  #ver{ width:120px; }
-  #out{ flex:1; min-width:200px; }
-  .check{ display:flex; align-items:center; gap:7px; font-size:12px; color:var(--text);
+  #ver{ width:104px; }
+  #out{ flex:1; min-width:180px; }
+  .check{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text);
           cursor:pointer; user-select:none; white-space:nowrap; }
   .check input{ accent-color:var(--accent); width:14px; height:14px; cursor:pointer; }
   #start{
-    height:32px; padding:0 18px; border:none; border-radius:8px;
+    height:30px; padding:0 16px; border:none; border-radius:7px;
     background:var(--accent); color:#fff; font-size:13px; font-weight:600;
     cursor:pointer; white-space:nowrap;
     transition:background 140ms ease;
   }
   #start:hover{ background:var(--accent-h); }
   #start:disabled{ background:#a8bfe8; cursor:default; }
-
-  .stage{
-    display:flex; align-items:center; gap:12px;
-    margin:0 20px 8px; padding:0 4px;
+  #start.stop{ background:var(--bad); }
+  #start.stop:hover{ background:#d0303a; }
+  .spacer{ flex:1; }
+  #step{ font-size:12px; color:var(--muted); white-space:nowrap; max-width:260px; overflow:hidden; text-overflow:ellipsis; }
+  .badge{
+    font-size:12px; font-weight:600; padding:3px 10px; border-radius:99px;
+    background:var(--line); color:var(--muted); transition:background 160ms ease;
+    white-space:nowrap;
   }
-  #step{ font-size:12px; color:var(--muted); white-space:nowrap; min-width:0; }
+  .badge.building{ background:#e6efff; color:#3d6fd8; animation:pulse 1.6s ease-in-out infinite; }
+  .badge.success{ background:#e3f5eb; color:var(--ok); }
+  .badge.failed{ background:#fdebec; color:var(--bad); }
+  @keyframes pulse{ 50%{ opacity:.55; } }
+  .elapsed{ font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .ghost{
+    border:none; background:none; color:var(--muted); font-size:12px;
+    padding:4px 8px; border-radius:7px; cursor:pointer;
+    transition:background 140ms ease, color 140ms ease;
+    white-space:nowrap;
+  }
+  .ghost:hover{ background:var(--line); color:var(--text); }
+  /* 进度线：工具条底边 3px，无独立行 */
   .track{
-    flex:1; height:6px; border-radius:99px; background:#dde3f0; overflow:hidden;
+    position:absolute; left:0; right:0; bottom:-1px; height:3px;
+    background:transparent;
   }
   .fill{
-    height:100%; width:0; border-radius:99px; background:var(--accent);
+    height:100%; width:0; background:var(--accent);
     transition:width 300ms ease-out, background 200ms ease;
   }
   .fill.done{ background:var(--ok); }
   .fill.bad{ background:var(--bad); }
 
+  /* 产物条（成功时）：紧凑一行，日志区只让出一条的高度 */
+  .artifact{
+    display:none; align-items:center; gap:14px; flex-wrap:wrap;
+    margin:0 20px; padding:6px 14px;
+    background:var(--card); border:1px solid var(--line); border-radius:8px;
+    flex:none;
+  }
+  .artifact.show{ display:flex; }
+  .artifact .name{ font-weight:600; white-space:nowrap; }
+  .artifact .meta{ font-size:12px; color:var(--muted); font-family:Consolas,monospace; word-break:break-all; }
+  #open{
+    height:26px; padding:0 12px; border:1px solid var(--line); border-radius:7px;
+    background:var(--bg); color:var(--accent); font-size:12px; font-weight:600;
+    cursor:pointer; transition:background 140ms ease;
+    white-space:nowrap;
+  }
+  #open:hover{ background:var(--line); }
+
+  /* 日志区：占满剩余全部 */
   .term{
-    flex:1; min-height:0; margin:0 20px 12px;
+    flex:1; min-height:0; margin:10px 20px 16px;
     background:var(--term-bg); color:var(--term-fg);
     border-radius:8px; padding:10px 14px;
     font:12px/1.55 Consolas,"Cascadia Mono",monospace;
@@ -106,24 +122,13 @@
   .term::-webkit-scrollbar-thumb{ background:#3a3a52; border-radius:99px; }
   .term .empty{ color:#6e6e8a; }
 
-  .artifact{
-    display:none; align-items:center; gap:14px; flex-wrap:wrap;
-    margin:0 20px 12px; padding:11px 14px;
-    background:var(--card); border:1px solid var(--line); border-radius:10px;
-  }
-  .artifact.show{ display:flex; }
-  .artifact .name{ font-weight:600; }
-  .artifact .meta{ font-size:12px; color:var(--muted); font-family:Consolas,monospace; word-break:break-all; }
-  #open{
-    height:28px; padding:0 12px; border:1px solid var(--line); border-radius:8px;
-    background:var(--bg); color:var(--accent); font-size:12px; font-weight:600;
-    cursor:pointer; transition:background 140ms ease;
-  }
-  #open:hover{ background:var(--line); }
-
+  /* 错误提示：浮动 toast，不占布局 */
   .errtip{
-    display:none; margin:0 20px 10px; padding:8px 14px;
+    position:fixed; left:50%; bottom:26px; transform:translateX(-50%);
+    max-width:70vw; padding:8px 16px;
     background:#fdebec; color:var(--bad); font-size:12px; border-radius:8px;
+    box-shadow:0 4px 16px rgba(229,72,77,.18);
+    display:none; z-index:10;
   }
   .errtip.show{ display:block; }
 
@@ -132,31 +137,20 @@
 </style>
 </head>
 <body>
-  <header class="topbar">
+  <header class="toolbar">
     <div class="logo">A</div>
-    <div class="title">
-      <h1>AniBox 打包</h1>
-      <p>本地构建，自动注入密钥</p>
-    </div>
-    <div class="spacer"></div>
-    <span class="elapsed" id="elapsed"></span>
-    <span class="badge" id="badge">就绪</span>
-    <button class="ghost" id="quit">退出服务</button>
-  </header>
-
-  <div class="form">
+    <span class="title">AniBox 打包</span>
     <div class="field"><label>版本号</label><input type="text" id="ver"></div>
     <div class="field"><label>出包位置</label><input type="text" id="out"></div>
     <label class="check"><input type="checkbox" id="over">覆盖同名安装包，否则自动加时间戳后缀</label>
     <button id="start">开始打包</button>
-  </div>
-
-  <div class="stage">
+    <div class="spacer"></div>
     <span id="step">就绪</span>
+    <span class="badge" id="badge">就绪</span>
+    <span class="elapsed" id="elapsed"></span>
+    <button class="ghost" id="quit">退出服务</button>
     <div class="track"><div class="fill" id="fill"></div></div>
-  </div>
-
-  <div class="term" id="term"><div class="empty">等待打包任务</div></div>
+  </header>
 
   <div class="artifact" id="artifact">
     <span class="name" id="artName"></span>
@@ -164,6 +158,8 @@
     <div class="spacer"></div>
     <button id="open">打开所在文件夹</button>
   </div>
+
+  <div class="term" id="term"><div class="empty">等待打包任务</div></div>
 
   <div class="errtip" id="err"></div>
 
@@ -254,8 +250,9 @@ function renderState(s){
     fill.className = 'fill bad';
     if (stepEl.textContent === '就绪') setStep('构建失败', null);
   }
-  $('start').disabled = building;
-  $('start').textContent = building ? '打包中…' : '开始打包';
+  $('start').disabled = false;
+  $('start').classList.toggle('stop', building);
+  $('start').textContent = building ? '停止构建' : '开始打包';
 
   /* 表单初始值只在为空时填（避免覆盖用户输入） */
   if (!$('ver').value) $('ver').value = s.lastVersion || s.confVersion || '';
@@ -277,7 +274,7 @@ function renderState(s){
     }
   }
 
-  /* 产物卡 */
+  /* 产物条 */
   const a = s.artifact;
   const box = $('artifact');
   if (a && a.path){
@@ -296,7 +293,7 @@ async function poll(){
     const r = await fetch('/api/poll?offset=' + offset);
     if (!r.ok) return;
     const s = await r.json();
-    if (offset > s.fileSize){        /* 文件被新一轮构建清空 → 重置日志区 */
+    if (offset > s.logOffset){       /* 缓冲被新一轮构建清空 → 重置日志区 */
       term.innerHTML = ''; offset = 0;
     } else if (s.chunk){
       const empty = term.querySelector('.empty');
@@ -309,7 +306,18 @@ async function poll(){
 }
 
 async function startBuild(){
-  if (building || dead) return;
+  if (dead) return;
+  if (building){
+    /* 构建中按钮 = 停止构建：杀构建进程树，收割由轮询完成 */
+    try {
+      const r = await fetch('/api/stop', { method: 'POST', headers: { 'Content-Length': '0' } });
+      if (!r.ok){
+        const j = await r.json().catch(() => ({}));
+        showErr(j.error || ('停止失败 ' + r.status));
+      }
+    } catch (e) { showErr('服务未响应'); }
+    return;
+  }
   try {
     const r = await fetch('/api/start', {
       method: 'POST',

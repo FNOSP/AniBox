@@ -287,6 +287,15 @@ function Invoke-Start($ctx) {
     }
 }
 
+function Invoke-Stop($ctx) {
+    # 停止当前构建：杀启动的进程树（构建入口 pwsh 及其 npm/tauri/cargo/rustc 后代）
+    if ($script:Run.State -ne 'building' -or -not $script:Run.Proc) {
+        Send-Json $ctx 409 @{ error = '当前没有进行中的构建' }; return
+    }
+    try { $script:Run.Proc.Kill($true) } catch {}
+    Send-Json $ctx 200 @{ ok = $true }   # 收割由下一次 poll 触发（HasExited → failed）
+}
+
 function Invoke-OpenDir($ctx) {
     $body = Read-BodyJson $ctx.Request
     $path = [string]$body.path
@@ -330,6 +339,10 @@ try {
                 '/api/poll'    { Invoke-Poll $ctx }
                 '/api/start'   {
                     if ($ctx.Request.HttpMethod -eq 'POST') { Invoke-Start $ctx }
+                    else { Send-Json $ctx 405 @{ error = 'method not allowed' } }
+                }
+                '/api/stop'    {
+                    if ($ctx.Request.HttpMethod -eq 'POST') { Invoke-Stop $ctx }
                     else { Send-Json $ctx 405 @{ error = 'method not allowed' } }
                 }
                 '/api/opendir' {

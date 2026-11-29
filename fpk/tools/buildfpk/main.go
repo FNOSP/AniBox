@@ -490,6 +490,9 @@ func mirrorSecretLdflags() []string {
 	specs := []spec{
 		{"FNTV_TMDB_SECRET", "tmdb-mirror", ".secret.local", "fntvplus/internal/mirror.TMDBSecret"},
 		{"FNTV_BGM_SECRET", "bgm-mirror", ".secret.local", "fntvplus/internal/mirror.BGMSecret"},
+		// [lc-2548] OpenSubtitles 字幕源内置 key（secrets/opensubtitles.local 单行裸 key）。
+		// 缺失不致命：仅 opensubtitles 源不可用，其余字幕源照常。
+		{"ANIBOX_OPENSUB_KEY", "", "opensubtitles.local", "fntvplus/internal/bridge.OpenSubBuiltinKey"},
 	}
 	var out []string
 	for _, s := range specs {

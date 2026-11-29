@@ -96,6 +96,8 @@ func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFu
 		return b.traktCmdScrobble(a)
 	case "trakt_sync_history":
 		return b.traktCmdSyncHistory(fnPost)
+	case "trakt_tracking_overview":
+		return b.traktCmdTrackingOverview(a)
 
 	/* ── bgm（desktop_bgm.go）── */
 	case "bgm_calendar":
@@ -136,10 +138,16 @@ func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFu
 		return b.bgmCmdEpisodeWatched(a)
 	case "bgm_watching_covers":
 		return b.bgmCmdWatchingCovers(a)
+	case "bgm_person":
+		return b.handleBgmPerson(a)
+	case "bgm_person_works":
+		return b.handleBgmPersonWorks(a)
 
 	/* ── iptv（desktop_iptv.go）── */
 	case "iptv_channels_get":
 		return b.iptvCmdChannelsGet()
+	case "iptv_sources_test":
+		return b.handleIptvSourcesTest(a)
 	case "iptv_play_probe":
 		// 桌面 iptv_play = 探速择优后拉起播放器；网页端只做择优（platform 层改派本地事件）
 		urls := []string{}
@@ -154,6 +162,34 @@ func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFu
 			urls = append([]string{first}, urls...)
 		}
 		return map[string]any{"picked": iptvPlayProbe(urls)}, nil
+
+	/* ── [lc-2548] TMDB 详情族（演员表/季剧照/评分分布）── */
+	case "tmdb_credits":
+		return b.handleTmdbCredits(a)
+	case "tmdb_season_stills":
+		return b.handleTmdbSeasonStills(a)
+	case "tmdb_rating_details":
+		return b.handleTmdbRatingDetails(a)
+
+	/* ── [lc-2548] 元数据编辑（搜索 + 本地 override）── */
+	case "metadata_search":
+		return b.handleMetadataSearch(a)
+	case "metadata_get_override":
+		return b.handleMetadataGetOverride(a)
+	case "metadata_set_override":
+		return b.handleMetadataSetOverride(a)
+	case "metadata_clear_override":
+		return b.handleMetadataClearOverride(a)
+
+	/* ── [lc-2548] 字幕搜索/下载（四纯 API 源）── */
+	case "subtitle_search":
+		return b.handleSubtitleSearch(a)
+	case "subtitle_download":
+		return b.handleSubtitleDownload(a)
+
+	/* ── [lc-2548] 反馈工单列表（stats.690075.xyz + 本地索引）── */
+	case "feedback_list":
+		return b.handleFeedbackList()
 
 	/* ── trakt_scrobble_guid（播放页打点：play/info 解析 → scrobble；桌面 trakt_sync.rs:1564）── */
 	case "trakt_scrobble_guid": {

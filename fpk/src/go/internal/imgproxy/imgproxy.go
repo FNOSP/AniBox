@@ -66,8 +66,17 @@ var client = &http.Client{
 	},
 }
 
-// Handler 返回图片代理 handler。cacheDir 为空 = 不落盘（纯透传）。
-func Handler(cacheDir string) http.HandlerFunc {
+// Deps 图片代理的运行期依赖（[lc-2533] NAS 图轨需要动态上游与服务端 fnapi token）。
+type Deps struct {
+	CacheDir string
+	// Upstream 动态取当前上游（管理页可热改；启动推导值兜底）
+	Upstream func() string
+	// FnToken 服务端持有的 fnapi token（config webapp_fn_token；空=未登录）
+	FnToken func() string
+}
+
+// Handler 返回图片代理 handler。Deps.CacheDir 为空 = 不落盘（纯透传）。
+func Handler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// 用 EscapedPath 取原始编码形态：前端 bgmImg 把 query 编成 %3F 塞进路径，
 		// r.URL.Path 是解码后的（%3F → ?），会破坏「pathWithQuery 与最终请求完全一致」的签名约束。
@@ -77,13 +86,31 @@ func Handler(cacheDir string) http.HandlerFunc {
 
 		switch {
 		case strings.HasPrefix(rest, "__tmdb/"):
-			serveTMDB(w, cacheDir, rest[len("__tmdb/"):])
+			serveTMDB(w, d.CacheDir, rest[len("__tmdb/"):])
 		case strings.HasPrefix(rest, "__bgm/"):
-			serveBGM(w, cacheDir, rest[len("__bgm/"):])
+			serveBGM(w, d.CacheDir, rest[len("__bgm/"):])
 		case strings.HasPrefix(rest, "__dj/"):
-			serveDJ(w, r, rest[len("__dj/"):], cacheDir)
+			serveDJ(w, r, rest[len("__dj/"):], d.CacheDir)
 		case strings.HasPrefix(rest, "__cm/"):
-			serveUpstream(w, cacheDir, cmImgBase+"/"+rest[len("__cm/"):])
+			serveUpstream(w, d.CacheDir, cmImgBase+"/"+rest[len("__cm/"):])
+		case strings.HasPrefix(rest, "nas/"):
+			// [lc-2533] NAS 图轨（sys/img）：fnOS 系统图片服务**要求影视 token 鉴权**——
+			// 无凭据时返回 200+JSON（43B 错误体，浏览器渲染为裂图）。浏览器 img 请求
+			// 经反代裸奔没有凭据 → 服务端代发：注入桌面同款头（Authorization+Cookie 双带
+			// +anibox UA，token=config webapp_fn_token）→ 200 image/webp。
+			path := rest[len("nas/"):]
+			if !strings.HasPrefix(path, "/") {
+				path = "/" + path
+			}
+			up := ""
+			if d.Upstream != nil {
+				up = d.Upstream()
+			}
+			if up == "" {
+				http.Error(w, "upstream unavailable", http.StatusBadGateway)
+				return
+			}
+			serveNAS(w, d.CacheDir, up, path, d.FnToken)
 		default:
 			http.NotFound(w, r)
 		}
@@ -275,6 +302,50 @@ func writeImg(w http.ResponseWriter, ct string, data []byte) {
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+// serveNAS [lc-2533] fnOS sys/img 代发：桌面 fnapi.rs 同款头（Authorization+Cookie 双带
+// +anibox UA）——实测无凭据返回 200+JSON 43B（裂图），带凭据 200 image/webp。
+func serveNAS(w http.ResponseWriter, cacheDir, upstream, path string, fnToken func() string) {
+	target := strings.TrimRight(upstream, "/") + "/v/api/v1/sys/img" + path
+	req, err := http.NewRequest(http.MethodGet, target, nil)
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	tok := ""
+	if fnToken != nil {
+		tok = fnToken()
+	}
+	if tok != "" {
+		// 桌面 fnapi.rs:487-493 同款头
+		req.Header.Set("Authorization", tok)
+		req.Header.Set("Cookie", "mode=relay; Trim-MC-token="+tok)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("[imgproxy] nas upstream error: %v", err)
+		http.Error(w, "img upstream: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	ct := resp.Header.Get("Content-Type")
+	// 未鉴权/错误时 fnOS 返回 200+application/json——识别后按 404 处理（桌面 imgproto 同语义）
+	if !strings.HasPrefix(ct, "image/") && !strings.Contains(ct, "octet-stream") {
+		http.Error(w, "unauthorized or bad image response", http.StatusNotFound)
+		return
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || len(data) == 0 {
+		http.Error(w, "empty body", http.StatusBadGateway)
+		return
+	}
+	if cacheDir != "" {
+		cachePut(cacheDir, "nas:"+path, ct, data)
+	}
+	writeImg(w, ct, data)
 }
 
 // ── 磁盘缓存（URL 寻址，永不过期；超限按 mtime 清最旧） ─────────────────────

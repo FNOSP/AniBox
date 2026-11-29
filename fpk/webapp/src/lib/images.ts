@@ -31,7 +31,9 @@ export function imgUrl(p?: string | null): string {
   if (path.startsWith("/__tmdb/")) return `https://tmdb.690075.xyz/img${path.slice("/__tmdb".length)}`;
   if (path.startsWith("/__cm/")) return `https://img.690075.xyz/${path.slice("/__cm/".length)}`;
   if (path.startsWith("/__")) return `/app/fntvplus/img${path}`;
-  return `/v/api/v1/sys/img${path}`;
+  // [lc-2533] NAS 图轨走服务端代发（imgproxy nas/，注入桌面同款头）——sys/img 要求
+  // 影视 token 鉴权（无凭据返回 200+JSON 43B=裂图），浏览器 img 经反代裸奔没凭据。
+  return `/app/fntvplus/img/nas${path}`;
 }
 
 /** [lc-119] Bangumi 头像/封面：走 fntvimg 代理的 `/__bgm/*`（**拉了即落盘**，下次零网络），

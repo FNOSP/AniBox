@@ -124,7 +124,17 @@ func NewServer(d Deps) *Server {
 	//      SPA 图片函数（images.ts）不再输出桌面自定义协议 fntvimg://——浏览器里
 	//      没有该协议处理器，此前全裂图；现在全部走这里或 /v/api/v1/sys/img（NAS 图片，
 	//      复用下方 /v/ 反代 + 浏览器同源 Cookie）。
-	mux.Handle("/app/fntvplus/img/", imgproxy.Handler(filepath.Join(d.VarDir, "imgcache")))
+	imgCache := filepath.Join(d.VarDir, "imgcache")
+	mux.Handle("/app/fntvplus/img/", imgproxy.Handler(imgproxy.Deps{
+		CacheDir: imgCache,
+		Upstream: func() string { return effectiveUpstream(d).String() },
+		FnToken: func() string {
+			if v, _ := d.Config.GetSetting("webapp_fn_token"); v != "" {
+				return v
+			}
+			return ""
+		},
+	}))
 
 	// 3) 白名单代理（M3 落地，M1 先占位返回 501，避免误开代理面）。
 	mux.HandleFunc("/app/fntvplus/api/proxy", proxyAPIStub)

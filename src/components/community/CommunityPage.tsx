@@ -418,9 +418,10 @@ export function CommunityPage({
   const banned = "banned" in session && (session as CommunitySession & { banned?: boolean }).banned;
   const sess = session as CommunitySession & { banned?: boolean };
   const isAdmin = sess.role === "admin" || sess.badge === "admin";
+  const mainCls = tab === "talk" && !detailId ? `${wrapCls} is-tg-talk` : wrapCls;
 
   return (
-    <main className={wrapCls}>
+    <main className={mainCls}>
       {!embedded && (
         <div className="page-head">
           <button className="back" onClick={onBack}>‹</button>

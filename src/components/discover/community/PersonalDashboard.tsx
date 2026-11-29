@@ -22,10 +22,12 @@ import {
   fetchMe,
   prepareImage,
   setAdminAvatar,
+  setPresetAvatar,
   type CommunityMe,
   type CommunitySession,
 } from "../../../lib/community";
 import type { HistoryHeatDay, ReportResp } from "../../../lib/watchStats";
+import { AvatarPickerModal } from "../../community/AvatarPickerModal";
 import { CommunityAvatar } from "../../community/CommunityAvatar";
 import { DeviceManager } from "../../community/DeviceManager";
 import type { HistoryItem } from "../../history/WatchHistoryView";
@@ -68,6 +70,7 @@ export function PersonalDashboard({
   const [nickDraft, setNickDraft] = useState("");
   const [nickBusy, setNickBusy] = useState(false);
   const [nickErr, setNickErr] = useState("");
+  const [avatarOpen, setAvatarOpen] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarErr, setAvatarErr] = useState("");
   const [devOpen, setDevOpen] = useState(false);
@@ -115,7 +118,7 @@ export function PersonalDashboard({
   const shownNick = me ? communityTagOf(me) : communityTagOf(session);
   const currentNick = me?.nick || session.nick;
   const isAdminBadge = session.role === "admin" || session.badge === "admin" || me?.role === "admin" || me?.badge === "admin";
-  const currentAvatarKey = isAdminBadge ? (me?.avatarKey ?? session.avatarKey ?? "") : "";
+  const currentAvatarKey = me?.avatarKey ?? session.avatarKey ?? "";
   const cooldownUntil = me?.nickCooldownUntil ?? 0;
   const cooldownText = cooldownUntil > Date.now() ? fmtNickCooldown(cooldownUntil) : "";
 
@@ -145,6 +148,23 @@ export function PersonalDashboard({
     }
   };
 
+  const selectPresetAvatar = async (presetKey: string) => {
+    if (avatarBusy) return;
+    setAvatarBusy(true);
+    setAvatarErr("");
+    try {
+      const updated = await setPresetAvatar(presetKey);
+      const nextKey = updated.avatarKey || "";
+      setMe((prev) => (prev ? { ...prev, avatarKey: nextKey } : prev));
+      onSessionUpdated({ avatarKey: nextKey });
+      setAvatarOpen(false);
+    } catch (e) {
+      setAvatarErr(String(e));
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
   const pickAdminAvatar = async () => {
     if (!isAdminBadge || avatarBusy) return;
     setAvatarErr("");
@@ -168,6 +188,7 @@ export function PersonalDashboard({
       const nextKey = updated.avatarKey || "";
       setMe((prev) => (prev ? { ...prev, avatarKey: nextKey } : prev));
       onSessionUpdated({ avatarKey: nextKey });
+      setAvatarOpen(false);
     } catch (e) {
       if (preparedId) {
         void discardPrepared(preparedId).catch(() => {});
@@ -178,14 +199,15 @@ export function PersonalDashboard({
     }
   };
 
-  const resetAdminAvatar = async () => {
-    if (!isAdminBadge || avatarBusy || !currentAvatarKey) return;
+  const resetAvatar = async () => {
+    if (avatarBusy || !currentAvatarKey) return;
     setAvatarBusy(true);
     setAvatarErr("");
     try {
       await clearAdminAvatar();
       setMe((prev) => (prev ? { ...prev, avatarKey: "" } : prev));
       onSessionUpdated({ avatarKey: "" });
+      setAvatarOpen(false);
     } catch (e) {
       setAvatarErr(String(e));
     } finally {
@@ -199,32 +221,27 @@ export function PersonalDashboard({
     <div className={`dhub-me${collapsed ? " fold" : ""}`}>
       {/* 账号身份头（常驻可见） */}
       <div className="dhub-me-bar">
-        {isAdminBadge ? (
-          <button
-            type="button"
-            className="cv2-avatar-btn"
-            onClick={() => void pickAdminAvatar()}
-            disabled={avatarBusy}
-            title={avatarBusy ? "上传中…" : "更换管理员头像"}
-            aria-label="更换管理员头像"
-          >
-            <CommunityAvatar
-              nick={currentNick}
-              badge="admin"
-              avatarKey={currentAvatarKey}
-              className="cv2-avatar"
-            />
-            <span className="cv2-avatar-mask" aria-hidden="true">
-              <IcoCamera size={14} strokeWidth={2} />
-            </span>
-          </button>
-        ) : (
+        <button
+          type="button"
+          className="cv2-avatar-btn"
+          onClick={() => {
+            setAvatarErr("");
+            setAvatarOpen(true);
+          }}
+          disabled={avatarBusy}
+          title="更换头像"
+          aria-label="更换头像"
+        >
           <CommunityAvatar
             nick={currentNick}
-            badge="user"
+            badge={isAdminBadge ? "admin" : "user"}
+            avatarKey={currentAvatarKey}
             className="cv2-avatar"
           />
-        )}
+          <span className="cv2-avatar-mask" aria-hidden="true">
+            <IcoCamera size={14} strokeWidth={2} />
+          </span>
+        </button>
         <div className="dhub-me-id">
           <div className="dhub-me-name">
             <span>{shownNick}</span>
@@ -245,16 +262,6 @@ export function PersonalDashboard({
         </div>
 
         <div className="dhub-me-acts">
-          {isAdminBadge && currentAvatarKey && (
-            <button
-              type="button"
-              className="dhub-btn-ghost"
-              disabled={avatarBusy}
-              onClick={() => void resetAdminAvatar()}
-            >
-              重置头像
-            </button>
-          )}
           {!nickEditing && (
             <button
               type="button"
@@ -342,6 +349,19 @@ export function PersonalDashboard({
             </div>
           </div>
         </div>
+      )}
+
+      {avatarOpen && (
+        <AvatarPickerModal
+          currentAvatarKey={currentAvatarKey}
+          isAdmin={isAdminBadge}
+          busy={avatarBusy}
+          error={avatarErr}
+          onSelectPreset={(k) => void selectPresetAvatar(k)}
+          onResetDefault={() => void resetAvatar()}
+          onUploadCustom={isAdminBadge ? () => void pickAdminAvatar() : undefined}
+          onClose={() => setAvatarOpen(false)}
+        />
       )}
 
       {reportOpen && <WatchReport items={historyItems} onClose={() => setReportOpen(false)} />}

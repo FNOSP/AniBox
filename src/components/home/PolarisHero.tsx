@@ -48,6 +48,7 @@ export function PolarisHero({
   onPlay,
   onDetail,
   onTone,
+  onActiveSrc,
 }: {
   items: MediaItem[];
   bds: Record<string, string>;
@@ -58,6 +59,8 @@ export function PolarisHero({
   onDetail: (item: MediaItem) => void;
   /** 顶栏自适应反色：与 Misty 版同口径，取当前这张 hero 图采样 */
   onTone?: (t: ChromeTone) => void;
+  /** [ambient-tint] 上报当前轮播大图地址，供影院模式动态海报环境光采样 */
+  onActiveSrc?: (src: string | null) => void;
 }) {
   const n = items.length;
   const [idx, setIdx] = useState(0);
@@ -132,6 +135,9 @@ export function PolarisHero({
 
   // 顶栏自适应反色（与 Misty 版同口径）
   const activeSrc = activeItem ? backdropOf(activeItem) : "";
+  useEffect(() => {
+    onActiveSrc?.(activeSrc || null);
+  }, [activeSrc, onActiveSrc]);
   useEffect(() => {
     if (!onTone) return;
     if (!activeSrc) {

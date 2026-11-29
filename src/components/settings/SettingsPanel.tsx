@@ -2060,7 +2060,7 @@ export function SettingsPanel({
                     <div>
                       <span className="set-k">详情页版式</span>
                       <div className="set-desc">
-                        原版：现有剧集两栏、电影杂志风。影院：全屏背景大图配玻璃控制台，剧集与电影共用。
+                        原版：现有剧集两栏、电影杂志风。影院：全屏背景大图配玻璃控制台，并同步启用动态海报环境光。
                       </div>
                     </div>
                     <SetSelect

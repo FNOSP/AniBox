@@ -14,6 +14,7 @@ export function CarouselView({
   onPlay,
   onDetail,
   onTone,
+  onActiveSrc,
 }: {
   items: MediaItem[];
   bds: Record<string, string>;
@@ -22,6 +23,8 @@ export function CarouselView({
   onDetail: (item: MediaItem) => void;
   /** [lc-123-rev4] 上报"当前这张 hero 图的顶栏 chrome 色"（App 透传给 TitleBar；仅首页用） */
   onTone?: (t: ChromeTone) => void;
+  /** [ambient-tint] 上报当前轮播大图地址，供影院模式动态海报环境光采样 */
+  onActiveSrc?: (src: string | null) => void;
 }) {
   // [lc-1523] 真无限轮播：轨道 = [最后一张克隆, ...items, 第一张克隆]，
   //   pos 是**轨道下标**（1..n 为真实位；0 / n+1 为首尾克隆位）。
@@ -149,6 +152,10 @@ export function CarouselView({
         ? imgUrl(activeItem.poster)
         : null
     : null;
+  useEffect(() => {
+    onActiveSrc?.(activeSrc);
+  }, [activeSrc, onActiveSrc]);
+
   useEffect(() => {
     if (!onTone) return;
     if (!activeSrc) {

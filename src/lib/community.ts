@@ -283,8 +283,18 @@ export const createPost = (
     clientRequestId: newRequestId(),
   });
 
-export const fetchFeed = (sort: "new" | "hot", board: "talk" | "feedback" | null, cursor: number = 0) =>
-  invoke<{ items: CommunityPost[]; nextCursor: number | null }>("community_v2_feed", { sort, board, cursor });
+export const fetchFeed = (
+  sort: "new" | "hot",
+  board: "talk" | "feedback" | null,
+  cursor: number = 0,
+  after?: number,
+) =>
+  invoke<{ items: CommunityPost[]; nextCursor: number | null }>("community_v2_feed", {
+    sort,
+    board,
+    cursor,
+    after: after && after > 0 ? Math.floor(after) : undefined,
+  });
 
 export const fetchWorkAgg = (mediaType: string, tmdbId: number) =>
   invoke<CommunityWorkAgg>("community_v2_work", { mediaType, tmdbId });

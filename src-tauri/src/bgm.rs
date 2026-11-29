@@ -53,11 +53,13 @@ const DIRECT_TIMEOUT_SECS: u64 = 8;
 const DIRECT_MAX_ATTEMPTS: usize = 2;
 const DIRECT_RETRY_BACKOFF_MS: u64 = 500;
 
-// 缓存 TTL（秒）：匹配结果最稳（30 天）；条目评分/排名会动（6h）；剧集（24h）；角色/制作人员（7 天）
+// 详情页 Bangumi 元数据统一本地持久化 TTL：**30 天**（落盘至 disk_cache，与 TMDB 共用缓存池和清理入口）
 const TTL_MATCH: u64 = 30 * 24 * 3600;
-const TTL_SUBJECT: u64 = 6 * 3600;
-const TTL_EPISODES: u64 = 24 * 3600;
-const TTL_PERSONS: u64 = 7 * 24 * 3600;
+const TTL_SUBJECT: u64 = 30 * 24 * 3600;
+const TTL_EPISODES: u64 = 30 * 24 * 3600;
+const TTL_PERSONS: u64 = 30 * 24 * 3600;
+const TTL_COMMENTS: u64 = 30 * 24 * 3600;
+const TTL_REVIEWS: u64 = 30 * 24 * 3600;
 /// 每日新番表（/calendar）：[lc-1671] **TTL 12 小时**（原 3 小时）。
 /// 依据：新番表是一张**按星期几固定**的周表，一天最多变一两次；且用户反馈"每次启动都在拉"——
 /// 3 小时太短，重启几次就过期回源。到期也**不无脑重拉**：带 ETag 条件请求，上游 304 就只顺延
@@ -501,34 +503,11 @@ async fn post_json(path_with_query: &str, body: &Value) -> Result<Value, String>
     mirror_call("POST", path_with_query, Some(&s)).await
 }
 
-// ───────────────────────── 落盘缓存（%TEMP%/fntv-bgm-cache/） ─────────────────────────
-
-fn cache_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("fntv-bgm-cache")
-}
-
-/// 文件名保险：fnOS guid 一般是 uuid，但仍把非 [A-Za-z0-9_-] 字符换成 '_'。
-fn safe_key(k: &str) -> String {
-    k.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
+// ───────────────────────── 落盘缓存（统一走 disk_cache：<app_data_dir>/cache/json/） ─────────────────────────
 
 async fn cache_get(kind: &str, key: &str, ttl: u64) -> Option<Value> {
-    let p = cache_dir().join(format!("{kind}_{}.json", safe_key(key)));
-    let s = tokio::fs::read_to_string(&p).await.ok()?;
-    let v: Value = serde_json::from_str(&s).ok()?;
-    let t = v.get("t").and_then(|x| x.as_u64())?;
-    if now_secs().saturating_sub(t) > ttl {
-        return None;
-    }
-    let val = v.get("v").cloned();
+    let full_key = format!("json:bgm:{kind}:{key}");
+    let val = crate::disk_cache::json_get(&full_key, ttl);
     if val.is_some() {
         crate::libmpv::trace(&format!("[bgm] cache HIT {kind} {key}"));
     }
@@ -536,13 +515,8 @@ async fn cache_get(kind: &str, key: &str, ttl: u64) -> Option<Value> {
 }
 
 async fn cache_put(kind: &str, key: &str, val: &Value) {
-    let dir = cache_dir();
-    if tokio::fs::create_dir_all(&dir).await.is_err() {
-        return;
-    }
-    let p = dir.join(format!("{kind}_{}.json", safe_key(key)));
-    let body = json!({ "t": now_secs(), "v": val });
-    let _ = tokio::fs::write(&p, body.to_string()).await;
+    let full_key = format!("json:bgm:{kind}:{key}");
+    crate::disk_cache::json_put(&full_key, val);
 }
 
 // ───────────────────────── 匹配打分（标题相似度 + 年份 + 类型） ─────────────────────────
@@ -1194,13 +1168,19 @@ pub async fn bgm_related(id: i64) -> Result<Value, String> {
 }
 
 /// 吐槽（评论）：GET /p1/subjects/{id}/comments?limit={l}&offset={o}。
-/// **不落盘缓存**：评论会持续增长，交给镜像边缘缓存（x-fntv-cache 头可观察）。
+/// 落盘缓存 30 天（disk_cache），按 `id:offset:limit` 分键，避免每次进详情页重复拉取。
 /// 分页交给前端：offset += **实际返回条数**（不假定 limit 生效）。
 #[tauri::command]
 pub async fn bgm_comments(id: i64, offset: Option<i64>, limit: Option<i64>) -> Result<Value, String> {
     let l = limit.unwrap_or(20).clamp(1, 50);
     let o = offset.unwrap_or(0).max(0);
-    get_json(&format!("/p1/subjects/{id}/comments?limit={l}&offset={o}")).await
+    let key = format!("{id}:{o}:{l}");
+    if let Some(v) = cache_get("comments", &key, TTL_COMMENTS).await {
+        return Ok(v);
+    }
+    let v = get_json(&format!("/p1/subjects/{id}/comments?limit={l}&offset={o}")).await?;
+    cache_put("comments", &key, &v).await;
+    Ok(v)
 }
 
 /// [lc-1412] 评论（长影评）：GET /p1/subjects/{id}/reviews?limit={l}&offset={o}
@@ -1210,12 +1190,18 @@ pub async fn bgm_comments(id: i64, offset: Option<i64>, limit: Option<i64>) -> R
 ///   · `entry.summary` 是**摘要**（已截断，带尾部省略），完整正文要另打 entry 详情，本页只做列表；
 ///   · `entry.replies` 是回复数（列表右上角那个「N 回复」）；
 ///   · 与「吐槽」是**两套东西**：吐槽是短评（/comments，7262 条），评论是长影评（/reviews，268 条）。
-/// **不落盘缓存**（同吐槽：会持续增长，交给镜像边缘缓存）。
+/// 落盘缓存 30 天（disk_cache），按 `id:offset:limit` 分键，避免每次进详情页重复拉取。
 #[tauri::command]
 pub async fn bgm_reviews(id: i64, offset: Option<i64>, limit: Option<i64>) -> Result<Value, String> {
     let l = limit.unwrap_or(20).clamp(1, 50);
     let o = offset.unwrap_or(0).max(0);
-    get_json(&format!("/p1/subjects/{id}/reviews?limit={l}&offset={o}")).await
+    let key = format!("{id}:{o}:{l}");
+    if let Some(v) = cache_get("reviews", &key, TTL_REVIEWS).await {
+        return Ok(v);
+    }
+    let v = get_json(&format!("/p1/subjects/{id}/reviews?limit={l}&offset={o}")).await?;
+    cache_put("reviews", &key, &v).await;
+    Ok(v)
 }
 
 /// [lc-123] 每日新番表（发现页右栏）：GET /calendar —— **裸数组**，7 组

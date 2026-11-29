@@ -682,11 +682,11 @@ button.tg-aside-work:hover:not(:disabled) .tg-aside-go {
   gap: 1px;
 }
 
-.tg-score-stars svg.filled {
+.tg-score-stars svg.is-filled {
   fill: currentColor;
 }
 
-.tg-score-stars svg.empty {
+.tg-score-stars svg.is-empty {
   fill: none;
   opacity: 0.45;
 }

@@ -473,6 +473,30 @@ export const deletePostReply = (id: string) =>
 export const fetchPlanBatch = (postIds: string[], force = false) =>
   invoke<Record<string, PostPlanMeta>>("community_v2_plan_batch", { postIds, force });
 
+export type PostReactionItem = {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  myCommentId: string | null;
+};
+
+export const QUICK_REACTIONS = ["👍", "❤️", "🔥", "😂", "😮", "🎉", "👏", "😭"] as const;
+
+export const fetchReactionBatch = (postIds: string[], force = false) =>
+  invoke<Record<string, PostReactionItem[]>>("community_v2_react_batch", { postIds, force });
+
+export const togglePostReaction = (args: {
+  postId: string;
+  emoji: string;
+  removeCommentId?: string | null;
+}) =>
+  invoke<{ action: "added" | "removed"; commentId: string | null }>("community_v2_react_toggle", {
+    postId: args.postId,
+    emoji: args.emoji,
+    removeCommentId: args.removeCommentId ?? null,
+    clientRequestId: newRequestId(),
+  });
+
 export const adminSetPostPlan = (args: {
   postId: string;
   status: PlanStatus;

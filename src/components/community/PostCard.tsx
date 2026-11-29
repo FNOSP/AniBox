@@ -22,10 +22,12 @@ import {
   type CommunityPost,
   type PlanStatus,
   type PostPlanMeta,
+  type PostReactionItem,
   type TmdbMiniMeta,
 } from "../../lib/community";
 import { tmdbImg } from "../../lib/images";
 import { PostReplyThread, avatarColor } from "./PostReplyThread";
+import { ReactionBar } from "./ReactionBar";
 import { ReportDialog } from "./ReportDialog";
 import "../../styles/56-community.css";
 
@@ -60,6 +62,7 @@ export function PostCard({
   post,
   workMeta,
   plan,
+  reactions,
   defaultExpandReplies = false,
   canWrite = true,
   onDelete,
@@ -67,10 +70,12 @@ export function PostCard({
   isAdmin = false,
   onChanged,
   onPlanChanged,
+  onReactionsChange,
 }: {
   post: CommunityPost;
   workMeta?: TmdbMiniMeta | null;
   plan?: PostPlanMeta;
+  reactions?: PostReactionItem[];
   defaultExpandReplies?: boolean;
   canWrite?: boolean;
   onDelete?: (p: CommunityPost) => void;
@@ -78,6 +83,7 @@ export function PostCard({
   isAdmin?: boolean;
   onChanged?: (p: CommunityPost) => void;
   onPlanChanged?: (postId: string, next: PostPlanMeta) => void;
+  onReactionsChange?: (postId: string, next: PostReactionItem[]) => void;
 }) {
   const [repliesOpen, setRepliesOpen] = useState(defaultExpandReplies);
   const [replyCount, setReplyCount] = useState<number | null>(null);
@@ -318,6 +324,16 @@ export function PostCard({
             </button>
           </div>
         </div>
+      )}
+
+      {/* TG 风格快捷表情回应栏 */}
+      {!post.deleted && !post.retracted && (
+        <ReactionBar
+          postId={post.id}
+          reactions={reactions ?? []}
+          canWrite={canWrite}
+          onChange={(next) => onReactionsChange?.(post.id, next)}
+        />
       )}
 
       {/* 底部动作栏（展开回帖讨论 / 举报 / 删帖 / 管理） */}

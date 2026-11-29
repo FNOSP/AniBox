@@ -11,6 +11,37 @@
   position: relative; /* 箭头的定位基座 */
 }
 
+/* [lc-2403 同款] 首页/通用横排轨道左右边缘渐隐（替代硬边裁剪）：
+   与 Polaris 影院详情页 .pdt-episodes-scroller 同一套四态 data-fade + mask-image，
+   只在「还能继续滚动的那一侧」柔和淡出，箭头在 .srow 层级上不受遮罩影响。 */
+.srow > .hscroll {
+  --srow-fade: 72px;
+}
+.srow > .hscroll[data-fade="end"] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--srow-fade)), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--srow-fade)), transparent 100%);
+}
+.srow > .hscroll[data-fade="start"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 var(--srow-fade));
+  mask-image: linear-gradient(to right, transparent 0%, #000 var(--srow-fade));
+}
+.srow > .hscroll[data-fade="both"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 var(--srow-fade),
+    #000 calc(100% - var(--srow-fade)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 var(--srow-fade),
+    #000 calc(100% - var(--srow-fade)),
+    transparent 100%
+  );
+}
+
 /* 箭头本体：大号雪佛龙、无底无框（与轮播 .mist-nav 同一套观感），默认完全透明 */
 /* [lc-1409] 三处按用户反馈调整：
    ① **去掉圆形底色**，只留 < > 字形（与海报轮播的 .mist-nav 同一观感：无底无框靠 text-shadow 立住）；

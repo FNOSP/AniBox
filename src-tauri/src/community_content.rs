@@ -591,21 +591,37 @@ pub async fn community_v2_react_toggle(
         return Err("无效的表情符号".into());
     }
     let cache_key = format!("json:cm:react:v1:{pid}");
+    let ch = post_react_channel_id(&pid);
+
     if let Some(cid) = remove_comment_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        let rb = authed(
-            &app,
-            http()
-                .delete(format!("{}/v2/comments/{cid}", base_url()))
-                .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
-        )?;
-        let resp = rb.send().await.map_err(|e| net_err(&e))?;
+        let dev = crate::community::device_id(&app);
+        let resp = http()
+            .delete(format!("{}/v1/comments/{cid}", base_url()))
+            .header("X-Anibox-Device", &dev)
+            .timeout(Duration::from_millis(WRITE_TIMEOUT_MS))
+            .send()
+            .await
+            .map_err(|e| net_err(&e))?;
         parse_v2(resp).await?;
         crate::disk_cache::json_put(&cache_key, &Value::Null);
         return Ok(json!({ "action": "removed", "commentId": Value::Null }));
     }
 
+    // 校验：每个账户对每条动态只能发表一次表情回应
+    if let Ok(w) = get_authed(&app, &format!("/v2/works/tv/{ch}")).await {
+        if let Some(arr) = w.get("comments").and_then(|v| v.as_array()) {
+            let already = arr.iter().any(|c| {
+                !c.get("deleted").and_then(|v| v.as_bool()).unwrap_or(false)
+                    && c.get("mine").and_then(|v| v.as_bool()).unwrap_or(false)
+                    && c.get("body").and_then(|v| v.as_str()).and_then(parse_react_emoji).is_some()
+            });
+            if already {
+                return Err("每条动态只能发表一次表情回应".into());
+            }
+        }
+    }
+
     let req_id = uuid_or_err(&client_request_id)?;
-    let ch = post_react_channel_id(&pid);
     let payload = json!({
         "mediaType": "tv",
         "tmdbId": ch,

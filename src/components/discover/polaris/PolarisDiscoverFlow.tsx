@@ -2,7 +2,7 @@
    整合顶部播报横幅 + Apple TV 式数字排行书架 + Bangumi 横向新番书架
    + 环境光地区精选卡 + 平台/片厂精选 + Trakt 实时风向标双栏榜。
    全部条目标注「已在库」并直通可播详情页，支持一键加入 Trakt 追剧模式。 */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   POLARIS_AMBIENT_TABS,
   POLARIS_BRAND_TABS,
@@ -11,11 +11,16 @@ import {
   fetchPolarisShelf,
   type PolarisShelfDef,
 } from "../../../lib/polarisDiscover";
+import { isMediaWatched } from "../../../lib/blindBoxDraw";
 import { invalidatePersistPrefix, readPersist, writePersist } from "../../../lib/discoverCache";
 import { fetchTraktDiscover, fetchTraktStatus, toggleTraktWatch } from "../../../lib/trakt";
+import { loadWatchedOverrides } from "../../../lib/watched";
 import { libHasTitle, resolveLibItem, useLibIndex } from "../../../hooks/useLibIndex";
 import { useRefresh } from "../../../hooks/useRefresh";
 import type { BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../../types";
+import { BlindBoxPackModal } from "../blindbox/BlindBoxPackModal";
+import { BlindBoxPackTile } from "../blindbox/BlindBoxPackTile";
+import { PACK_THEMES, type PackTheme } from "../blindbox/packThemes";
 import { PolarisAmbientShelf } from "./PolarisAmbientShelf";
 import { PolarisBgmShelf } from "./PolarisBgmShelf";
 import { PolarisMarqueeBanner } from "./PolarisMarqueeBanner";
@@ -82,6 +87,33 @@ export function PolarisDiscoverFlow({
   const [traktConnected, setTraktConnected] = useState(false);
   const [followedIds, setFollowedIds] = useState<Set<number>>(() => new Set());
   const [toast, setToast] = useState("");
+  const [packOpen, setPackOpen] = useState(false);
+  const [packTheme, setPackTheme] = useState<PackTheme>(() => PACK_THEMES[0]);
+  const [watchedOverrides, setWatchedOverrides] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    loadWatchedOverrides().then((s) => {
+      if (alive) setWatchedOverrides(new Set(s));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [active, libNonce]);
+
+  const libItems = useMemo(() => {
+    const uniq = new Map<string, MediaItem>();
+    for (const it of lib.byTitle.values()) {
+      if (it?.guid && !uniq.has(it.guid)) uniq.set(it.guid, it);
+    }
+    return [...uniq.values()];
+  }, [lib.byTitle]);
+
+  const unwatchedCount = useMemo(
+    () => libItems.filter((it) => !isMediaWatched(it, watchedOverrides)).length,
+    [libItems, watchedOverrides],
+  );
 
   const { tick: refreshTick, reportBusy } = useRefresh();
   const lastTickRef = useRef(refreshTick);
@@ -262,12 +294,32 @@ export function PolarisDiscoverFlow({
     <div className="pdisc-flow">
       {toast && <div className="pdisc-toast">{toast}</div>}
 
-      <PolarisMarqueeBanner
-        items={marqueeItems}
-        libChecker={isItemInLib}
-        followedIds={followedIds}
-        onOpen={(it) => openItem(it, "tv")}
-        onFollow={traktConnected ? handleFollow : undefined}
+      <div className="pdisc-hero-row">
+        <PolarisMarqueeBanner
+          items={marqueeItems}
+          libChecker={isItemInLib}
+          followedIds={followedIds}
+          onOpen={(it) => openItem(it, "tv")}
+          onFollow={traktConnected ? handleFollow : undefined}
+        />
+
+        <BlindBoxPackTile
+          theme={packTheme}
+          unwatchedCount={unwatchedCount}
+          totalCount={libItems.length}
+          loading={lib.state === "loading"}
+          onOpen={() => setPackOpen(true)}
+        />
+      </div>
+
+      <BlindBoxPackModal
+        open={packOpen}
+        items={libItems}
+        watchedOverrides={watchedOverrides}
+        initialTheme={packTheme}
+        onClose={() => setPackOpen(false)}
+        onOpenLib={onOpenLib}
+        onThemeChange={setPackTheme}
       />
 
       <PolarisRankShelf

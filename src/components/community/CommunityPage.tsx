@@ -25,6 +25,7 @@ import {
   fetchMinePosts,
   fetchNotifications,
   fetchPlanBatch,
+  fetchReactionBatch,
   fetchSession,
   fetchTmdbMiniBatch,
   logoutAccount,
@@ -33,6 +34,7 @@ import {
   type CommunityPost,
   type CommunitySession,
   type PostPlanMeta,
+  type PostReactionItem,
   type TmdbMiniMeta,
 } from "../../lib/community";
 import { PersonalDashboard } from "../discover/community/PersonalDashboard";
@@ -76,6 +78,7 @@ export function CommunityPage({
   const [posts, setPosts] = useState<CommunityPost[] | null>(null);
   const [workMetaMap, setWorkMetaMap] = useState<Record<string, TmdbMiniMeta>>({});
   const [minePlanMap, setMinePlanMap] = useState<Record<string, PostPlanMeta>>({});
+  const [reactionMap, setReactionMap] = useState<Record<string, PostReactionItem[]>>({});
   const [feedErr, setFeedErr] = useState("");
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -123,6 +126,12 @@ export function CommunityPage({
     if (fbIds.length > 0) {
       fetchPlanBatch(fbIds, false)
         .then((res) => setMinePlanMap((prev) => ({ ...prev, ...res })))
+        .catch(() => {});
+    }
+    const allIds = items.filter((p) => !p.deleted && !p.retracted).map((p) => p.id);
+    if (allIds.length > 0) {
+      fetchReactionBatch(allIds, false)
+        .then((res) => setReactionMap((prev) => ({ ...prev, ...res })))
         .catch(() => {});
     }
   }, []);
@@ -524,6 +533,7 @@ export function CommunityPage({
                     post={p}
                     workMeta={p.board === "talk" ? workMetaMap[`${p.mediaType}:${p.tmdbId}`] : null}
                     plan={p.board === "feedback" ? minePlanMap[p.id] : undefined}
+                    reactions={reactionMap[p.id]}
                     canWrite={!banned}
                     onDelete={p.mine ? (x) => void remove(x) : undefined}
                     canReport={tab !== "mine" && !p.mine}
@@ -533,6 +543,9 @@ export function CommunityPage({
                     }
                     onPlanChanged={(postId, next) =>
                       setMinePlanMap((prev) => ({ ...prev, [postId]: next }))
+                    }
+                    onReactionsChange={(postId, next) =>
+                      setReactionMap((prev) => ({ ...prev, [postId]: next }))
                     }
                   />
                 ))}

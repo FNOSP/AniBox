@@ -8,9 +8,11 @@ import {
   deletePost,
   fetchFeed,
   fetchPlanBatch,
+  fetchReactionBatch,
   type CommunityPost,
   type PlanStatus,
   type PostPlanMeta,
+  type PostReactionItem,
 } from "../../lib/community";
 import { PostCard, splitFeedbackTitle } from "./PostCard";
 import { PostComposer } from "./PostComposer";
@@ -49,6 +51,7 @@ export function FeedbackBoardView({
 }) {
   const [posts, setPosts] = useState<CommunityPost[] | null>(null);
   const [planMap, setPlanMap] = useState<Record<string, PostPlanMeta>>({});
+  const [reactionMap, setReactionMap] = useState<Record<string, PostReactionItem[]>>({});
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -61,8 +64,12 @@ export function FeedbackBoardView({
     const ids = list.filter((p) => !p.deleted).map((p) => p.id);
     if (ids.length === 0) return;
     try {
-      const batch = await fetchPlanBatch(ids, force);
+      const [batch, reacts] = await Promise.all([
+        fetchPlanBatch(ids, force).catch(() => ({})),
+        fetchReactionBatch(ids, force).catch(() => ({})),
+      ]);
       setPlanMap((prev) => ({ ...prev, ...batch }));
+      setReactionMap((prev) => ({ ...prev, ...reacts }));
     } catch {
       /* ignore */
     }
@@ -305,6 +312,7 @@ export function FeedbackBoardView({
             <PostCard
               post={p}
               plan={effectivePlanMap[p.id]}
+              reactions={reactionMap[p.id]}
               defaultExpandReplies={focusPostId === p.id}
               canWrite={canWrite}
               canReport={!p.mine}
@@ -315,6 +323,9 @@ export function FeedbackBoardView({
               }
               onPlanChanged={(postId, next) =>
                 setPlanMap((prev) => ({ ...prev, [postId]: next }))
+              }
+              onReactionsChange={(postId, next) =>
+                setReactionMap((prev) => ({ ...prev, [postId]: next }))
               }
             />
           </div>

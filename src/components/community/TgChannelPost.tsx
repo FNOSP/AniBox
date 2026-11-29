@@ -147,7 +147,7 @@ export function TgChannelPost({
         overview: "",
         genres: [],
       },
-      post.mediaType,
+      post.mediaType === "movie" ? "movie" : "tv",
     );
   };
 

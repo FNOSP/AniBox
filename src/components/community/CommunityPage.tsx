@@ -8,16 +8,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bell as IcoBell,
-  Edit3 as IcoEdit,
-  Flame as IcoFlame,
+  Film as IcoFilm,
   Lightbulb as IcoIdea,
   Lock as IcoLock,
+  MessageCircle as IcoChat,
   MessageSquare as IcoMsg,
   Radio as IcoChannel,
   Search as IcoSearch,
   ShieldCheck as IcoShield,
   Sparkles as IcoNew,
-  Star as IcoStar,
+  Tv as IcoTv,
 } from "lucide-react";
 import {
   communityTagOf,
@@ -45,14 +45,14 @@ import { AdminPanel } from "./AdminPanel";
 import { AuthPanel } from "./AuthPanel";
 import { FeedbackBoardView } from "./FeedbackBoardView";
 import { PostCard } from "./PostCard";
-import { PostComposer } from "./PostComposer";
 import { PostDetail } from "./PostDetail";
+import { TgChannelComposer, type TgComposeMode } from "./TgChannelComposer";
 import { TgChannelPost } from "./TgChannelPost";
 import { TgChannelSidebar } from "./TgChannelSidebar";
 import { groupByTgDate } from "./tgDateGroup";
 
 type Tab = "talk" | "feedback" | "mine" | "notifications" | "admin";
-type TalkFilter = "all" | "tv" | "movie" | "high";
+type TalkFilter = "all" | "chat" | "tv" | "movie";
 type LoadState = "loading" | CommunitySession | null;
 
 function fmtRel(ms: number): string {
@@ -106,9 +106,9 @@ export function CommunityPage({
   const canOpenWork = Boolean(onOpenDetail || onOpenLib);
   const [session, setSession] = useState<LoadState>("loading");
   const [tab, setTab] = useState<Tab>("talk");
-  const [talkSort, setTalkSort] = useState<"new" | "hot">("new");
   const [talkFilter, setTalkFilter] = useState<TalkFilter>("all");
   const [talkQuery, setTalkQuery] = useState("");
+  const [composeMode, setComposeMode] = useState<TgComposeMode>("chat");
 
   const [posts, setPosts] = useState<CommunityPost[] | null>(null);
   const [workMetaMap, setWorkMetaMap] = useState<Record<string, TmdbMiniMeta>>({});
@@ -118,7 +118,6 @@ export function CommunityPage({
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [detailId, setDetailId] = useState("");
-  const [composing, setComposing] = useState(false);
   const [notifs, setNotifs] = useState<CommunityNotification[] | null>(null);
   const [notifUnread, setNotifUnread] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -149,7 +148,9 @@ export function CommunityPage({
 
   const hydrateListMeta = useCallback(async (items: CommunityPost[]) => {
     const talkPairs = items
-      .filter((p) => p.board === "talk" && p.tmdbId > 0 && !p.deleted)
+      .filter((p): p is CommunityPost & { mediaType: "movie" | "tv" } =>
+        p.board === "talk" && p.mediaType !== "chat" && p.tmdbId > 0 && !p.deleted,
+      )
       .map((p) => ({ mediaType: p.mediaType, tmdbId: p.tmdbId }));
     const fbIds = items.filter((p) => p.board === "feedback" && !p.deleted).map((p) => p.id);
 
@@ -180,7 +181,7 @@ export function CommunityPage({
       try {
         const r =
           tab === "talk"
-            ? await fetchFeed(talkSort, "talk", cursor)
+            ? await fetchFeed("new", "talk", cursor)
             : await fetchMinePosts(null, cursor);
         setPosts((prev) => (cursor === 0 || !prev ? r.items : [...prev, ...r.items]));
         setNextCursor(r.nextCursor);
@@ -190,7 +191,7 @@ export function CommunityPage({
         if (cursor === 0) setPosts([]);
       }
     },
-    [guest, tab, talkSort, session, hydrateListMeta],
+    [guest, tab, session, hydrateListMeta],
   );
 
   useEffect(() => {
@@ -278,9 +279,10 @@ export function CommunityPage({
     const q = talkQuery.trim().toLowerCase();
     return posts.filter((p) => {
       if (p.deleted) return false;
-      if (talkFilter === "tv" && p.mediaType !== "tv") return false;
-      if (talkFilter === "movie" && p.mediaType !== "movie") return false;
-      if (talkFilter === "high" && (p.score ?? 0) < 4) return false;
+      const isChat = !p.tmdbId || p.tmdbId <= 0 || p.mediaType === "chat";
+      if (talkFilter === "chat" && !isChat) return false;
+      if (talkFilter === "tv" && (isChat || p.mediaType !== "tv")) return false;
+      if (talkFilter === "movie" && (isChat || p.mediaType !== "movie")) return false;
       if (q) {
         const hay = `${p.workTitle} ${p.title} ${p.body ?? ""} ${p.nick}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -386,7 +388,7 @@ export function CommunityPage({
                 className={tab === "talk" ? "on" : ""}
                 onClick={() => {
                   setTab("talk");
-                  setComposing(false);
+                  setComposeMode("chat");
                 }}
               >
                 <IcoMsg size={13} strokeWidth={2} aria-hidden="true" /> 交流讨论
@@ -396,7 +398,7 @@ export function CommunityPage({
                 className={tab === "feedback" ? "on" : ""}
                 onClick={() => {
                   setTab("feedback");
-                  setComposing(false);
+                  setComposeMode("chat");
                 }}
               >
                 <IcoIdea size={13} strokeWidth={2} aria-hidden="true" /> 反馈建议
@@ -406,7 +408,7 @@ export function CommunityPage({
                 className={tab === "mine" ? "on" : ""}
                 onClick={() => {
                   setTab("mine");
-                  setComposing(false);
+                  setComposeMode("chat");
                 }}
               >
                 我的动态
@@ -416,7 +418,7 @@ export function CommunityPage({
                 className={tab === "notifications" ? "on" : ""}
                 onClick={() => {
                   setTab("notifications");
-                  setComposing(false);
+                  setComposeMode("chat");
                 }}
               >
                 <IcoBell size={13} strokeWidth={2} aria-hidden="true" /> 互动通知
@@ -430,7 +432,7 @@ export function CommunityPage({
                   className={tab === "admin" ? "on" : ""}
                   onClick={() => {
                     setTab("admin");
-                    setComposing(false);
+                    setComposeMode("chat");
                   }}
                 >
                   <IcoShield size={13} strokeWidth={2} aria-hidden="true" /> 管理台
@@ -502,65 +504,53 @@ export function CommunityPage({
                         </div>
 
                         <div className="tg-chan-head-acts">
-                          <div className="cv2-mini-search">
+                          <div className="tg-search-box">
                             <IcoSearch size={13} />
                             <input
                               value={talkQuery}
                               onChange={(e) => setTalkQuery(e.target.value)}
-                              placeholder="检索作品或关键词…"
+                              placeholder="搜索消息或作品…"
                             />
                           </div>
-                          {!banned && !composing && (
-                            <button
-                              type="button"
-                              className="pl-solid pl-h-sm"
-                              onClick={() => setComposing(true)}
-                            >
-                              <IcoEdit size={13} />
-                              发布动态
-                            </button>
-                          )}
                         </div>
                       </div>
 
-                      <div className="tg-chan-filters">
+                      <div className="tg-chan-filters" role="tablist" aria-label="频道分区">
                         <button
                           type="button"
-                          className={`cv2-fpill${talkSort === "new" && talkFilter === "all" ? " on" : ""}`}
-                          onClick={() => {
-                            setTalkSort("new");
-                            setTalkFilter("all");
-                          }}
+                          role="tab"
+                          aria-selected={talkFilter === "all"}
+                          className={`tg-ftab${talkFilter === "all" ? " on" : ""}`}
+                          onClick={() => setTalkFilter("all")}
                         >
                           <IcoNew size={12} /> 最新动态
                         </button>
                         <button
                           type="button"
-                          className={`cv2-fpill${talkSort === "hot" ? " on" : ""}`}
-                          onClick={() => setTalkSort("hot")}
+                          role="tab"
+                          aria-selected={talkFilter === "chat"}
+                          className={`tg-ftab${talkFilter === "chat" ? " on" : ""}`}
+                          onClick={() => setTalkFilter("chat")}
                         >
-                          <IcoFlame size={12} /> 置顶热议
+                          <IcoChat size={12} /> 讨论区
                         </button>
                         <button
                           type="button"
-                          className={`cv2-fpill${talkFilter === "high" ? " on" : ""}`}
-                          onClick={() => setTalkFilter((f) => (f === "high" ? "all" : "high"))}
+                          role="tab"
+                          aria-selected={talkFilter === "tv"}
+                          className={`tg-ftab${talkFilter === "tv" ? " on" : ""}`}
+                          onClick={() => setTalkFilter("tv")}
                         >
-                          <IcoStar size={12} /> 高分推荐
+                          <IcoTv size={12} /> 剧集
                         </button>
                         <button
                           type="button"
-                          className={`cv2-fpill${talkFilter === "tv" ? " on" : ""}`}
-                          onClick={() => setTalkFilter((f) => (f === "tv" ? "all" : "tv"))}
+                          role="tab"
+                          aria-selected={talkFilter === "movie"}
+                          className={`tg-ftab${talkFilter === "movie" ? " on" : ""}`}
+                          onClick={() => setTalkFilter("movie")}
                         >
-                          剧集
-                        </button>
-                        <button
-                          type="button"
-                          className={`cv2-fpill${talkFilter === "movie" ? " on" : ""}`}
-                          onClick={() => setTalkFilter((f) => (f === "movie" ? "all" : "movie"))}
-                        >
-                          电影
+                          <IcoFilm size={12} /> 电影
                         </button>
                       </div>
                     </div>
@@ -612,33 +602,16 @@ export function CommunityPage({
                       </div>
                     </div>
 
-                    {/* 频道底部快捷发帖栏 / 内嵌发帖器 */}
+                    {/* Telegram 频道底部发送栏（默认发送消息模式，点击切换为剧集动态） */}
                     {!banned && (
-                      <div className="tg-chan-foot">
-                        {composing ? (
-                          <PostComposer
-                            board="talk"
-                            onPosted={(p) => {
-                              setComposing(false);
-                              setPosts((prev) => [p, ...(prev ?? [])]);
-                              void hydrateListMeta([p]);
-                            }}
-                            onCancel={() => setComposing(false)}
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            className="tg-foot-trigger"
-                            onClick={() => setComposing(true)}
-                          >
-                            <span className="tg-foot-trigger-left">
-                              <IcoEdit size={14} />
-                              <span>在频道发布一条剧评或讨论…</span>
-                            </span>
-                            <span className="tg-foot-trigger-cta">发布动态</span>
-                          </button>
-                        )}
-                      </div>
+                      <TgChannelComposer
+                        mode={composeMode}
+                        onModeChange={setComposeMode}
+                        onPosted={(p) => {
+                          setPosts((prev) => [p, ...(prev ?? [])]);
+                          void hydrateListMeta([p]);
+                        }}
+                      />
                     )}
                   </div>
 

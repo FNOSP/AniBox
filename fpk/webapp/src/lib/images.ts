@@ -15,12 +15,21 @@ export function imgUrl(p?: string | null): string {
   //   上游（如详情页 poster 链路）现在是"TMDB 完整 URL 与飞牛相对路径混在一个变量里"，
   //   在这里兜住比在每个调用点判来源更可靠。
   if (p.startsWith("/app/fntvplus/img") || p.startsWith("/v/api/v1/sys/img")) return p;
+  // [lc-2532] 外网镜像绝对 URL 直通（tmdbImg 直连形态再进 imgUrl 不重包）
+  if (p.startsWith("https://tmdb.690075.xyz/") || p.startsWith("https://img.690075.xyz/")) return p;
   // 其它绝对 URL（http/https）直通：AniList 封面/横图（s4.anilist.co 等）不在代理轨里，
   //   包一层只会变成 `.../https://...` 的 404 路径。
   //   与 CastTab 的 `avatar.startsWith("http") ? avatar : imgUrl(avatar)` 是同一语义。
   if (p.startsWith("http://") || p.startsWith("https://")) return p;
   const path = p.startsWith("/") ? p : `/${p}`;
-  // `__` 前缀 = 外网代理轨（fpk Go 后端 imgproxy）；其余 = NAS 图片轨（/v/ 反代 + Cookie）。
+  // [lc-2532] `__` 前缀 = 外网轨，**浏览器直连外网镜像**（不再经 NAS 的 imgproxy 中转）：
+  //   NAS 应用容器出外网受限时 imgproxy 全裂（真机实测），而用户浏览器访问 CF 镜像
+  //   （tmdb.690075.xyz 等）必然可达，且镜像自带长缓存（CDN 30 天）——浏览器 HTTP 缓存
+  //   天然承担「拉了不重复拉」，无需服务端落盘。Bangumi 签名轨（/__bgm）例外：镜像要
+  //   签名，浏览器签不了，仍走 /app/fntvplus/img 代理。
+  // 其余 = NAS 图片轨（/v/ 反代 + Cookie/token 双带）。
+  if (path.startsWith("/__tmdb/")) return `https://tmdb.690075.xyz/img${path.slice("/__tmdb".length)}`;
+  if (path.startsWith("/__cm/")) return `https://img.690075.xyz/${path.slice("/__cm/".length)}`;
   if (path.startsWith("/__")) return `/app/fntvplus/img${path}`;
   return `/v/api/v1/sys/img${path}`;
 }
@@ -140,5 +149,7 @@ export function djImg(u?: string | null): string {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
   const b64 = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  // [lc-2532] 直连原始外链（不经 NAS imgproxy——NAS 出外网受限时全裂）；防短剧 CDN
+  // 防盗链由 <img referrerpolicy="no-referrer"> 承担（DuanjuPane img 已带）。
   return `/app/fntvplus/img/__dj/${b64}`;
 }

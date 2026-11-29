@@ -838,11 +838,8 @@ impl MpvSession {
         // [lc-1820] AI 增强组件就绪时注入 VapourSynth 运行环境：mpv 的 vapoursynth
         // 滤镜经 VSScript.dll（PATH 定位）加载组件内 Python；PATH 前置 runtime 与
         // vapoursynth 子目录。进程启动前设好，运行时切引擎无需再动环境。
-        // [lc-2004] TRT 扩展包不再用自带 Python3.14 VSScript 体系（mpv 内实测初始化
-        // 崩溃 0xC0000005，且原注入路径 Lib/site-packages/vapoursynth 在 TRT 包内根本
-        // 不存在=0x7e）。现在统一用基础包 VapourSynth R79/Python3.12 运行时承载，
-        // TRT 只贡献 vs-plugins C 插件（vstrt/akarin，API3 跨版本）+ nvinfer/cudart
-        // 运行库——实测 1080P 源 41.1ms/帧（1.01× 实时），比 DML 快约 20%。
+        // [lc-2546] TRT 扩展大包已整体下线（下载/落位易翻车、收益仅 ~20%），相关
+        // PATH 追加分流一并删除；超分只保留基础包 DML 档。
         if let Some(root) = crate::enhance::enhance_root(&app) {
             if crate::enhance::runtime_ready(&app) {
                 let rt = root.join("runtime");
@@ -851,18 +848,7 @@ impl MpvSession {
                 command.env("PYTHONNOUSERSITE", "1");
                 command.env("PYTHONDONTWRITEBYTECODE", "1");
                 if let Ok(path_var) = std::env::var("PATH") {
-                    let mut extra = format!("{};{}", rt.display(), vs_py.display());
-                    // 超分=TensorRT 档：TRT 的 C 插件与 TRT 运行库追加进 PATH
-                    // （引擎缓存/vpy 模型路径由 superres_trt.vpy 自行按绝对路径取）
-                    if crate::enhance::superres_engine_is_trt(&app)
-                        && crate::enhance::tensorrt_ready(&app)
-                    {
-                        let trt = root.join("tensorrt").join("runtime");
-                        extra.push(';');
-                        extra.push_str(&trt.join("vs-plugins").display().to_string());
-                        extra.push(';');
-                        extra.push_str(&trt.join("vs-plugins").join("vsmlrt-cuda").display().to_string());
-                    }
+                    let extra = format!("{};{}", rt.display(), vs_py.display());
                     command.env("PATH", format!("{};{}", extra, path_var));
                 }
             }

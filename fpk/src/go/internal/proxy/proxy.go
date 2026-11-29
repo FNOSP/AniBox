@@ -301,8 +301,14 @@ func makeProxy(d Deps, strip string) http.HandlerFunc {
 		// text/html（旧注入增强壳 = fnOS 影视原网页）一律 302 进自建 SPA。
 		// API/静态资源/视频流（非 HTML）照旧透传——SPA 的 fnapi 与 NAS 图片
 		// （/v/api/v1/sys/img）不受影响。旧注入链路从此不可达（payload 端点保留无害）。
+		//
+		// [lc-2507] 登录链放行闸：SPA 未登录引导屏的「去登录」跳 /v/index.html?redirect=<SPA>
+		// ——redirect 参数是穿过本 302 的通行证（上游未登录态返回 200 登录视图 HTML，
+		// 若拦掉会把用户弹回 SPA 的未登录引导屏形成刷新循环——1.5.5.1 之前的真机血案）。
+		// 带此参数的请求照常透传上游 HTML（登录视图 + 注入 payload），登录完成后用户
+		// 点「重试」probe 通过即可进 SPA。
 		if isVPath(rest) && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
-			strings.Contains(strings.ToLower(ct), "text/html") {
+			strings.Contains(strings.ToLower(ct), "text/html") && r.URL.Query().Get("redirect") == "" {
 			// 保会话：上游 HTML 页可能同时下发会话 Cookie（lc-2055 的放宽语义仍适用），
 			// 直接 302 会把 Set-Cookie 一起丢掉 → 登录态建立失败。先按模式放宽再带回。
 			if strip == "" {

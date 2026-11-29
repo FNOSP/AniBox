@@ -10,6 +10,7 @@ import { invoke } from "./platform";
 import { listen } from "./platform/events";
 import { TitleBar } from "./components/shell/TitleBar";
 import { NavCapsule } from "./components/shell/NavCapsule";
+import { LoginGate } from "./components/shell/LoginGate";
 import { Sidebar } from "./components/sidebar/Sidebar";
 import { DetailView } from "./components/detail/DetailView";
 import { DiscoverView } from "./components/discover/DiscoverView";
@@ -51,6 +52,8 @@ export function WebApp() {
   const [err, setErr] = useState("");
   const [booting, setBooting] = useState(true);
   const [sessionOk, setSessionOk] = useState(false);
+  // [lc-2507] 未登录引导屏（替代旧「自动跳旧页登录链」——那会被 Go 侧旧页 302 弹回形成刷新循环）
+  const [needLogin, setNeedLogin] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const closeSidebar = () => setSidebarOpen(false);
   // 侧栏数据（桌面同款：分类计数 / 收藏总数 / 用户行 / 服务器行）
@@ -126,7 +129,9 @@ export function WebApp() {
     }
   });
 
-  /* ── 会话探测（§4.3：SPA 不做登录页）── */
+  /* ── 会话探测（§4.3：SPA 不做登录页）──
+     [lc-2507] 未登录不再自动跳旧页（旧页已 302 回 SPA，自动跳=刷新循环），
+     改置 needLogin 渲染引导屏；登录链入口收进 LoginGate（带 redirect= 穿 Go 放行闸）。 */
   useEffect(() => {
     invoke<any>("probe_session")
       .then((v) => {
@@ -135,7 +140,7 @@ export function WebApp() {
           setSessionOk(true);
           setUsername(String(data.username ?? ""));
         } else {
-          location.href = "/v/index.html?redirect=" + encodeURIComponent("/app/fntvplus/web/");
+          setNeedLogin(true);
         }
       })
       .catch(() => {
@@ -153,11 +158,11 @@ export function WebApp() {
         .then((v) => {
           const data = v?.data ?? v;
           if (!(data && (data.username || data.guid || data.user))) {
-            location.href = "/v/index.html?redirect=" + encodeURIComponent("/app/fntvplus/web/");
+            setNeedLogin(true);
           }
         })
         .catch(() => {
-          location.href = "/v/index.html?redirect=" + encodeURIComponent("/app/fntvplus/web/");
+          setNeedLogin(true);
         });
       return;
     }
@@ -332,6 +337,13 @@ export function WebApp() {
   }, []);
 
   const detailItemNonNull = detailItem as MediaItem | null;
+
+  // [lc-2507] 未登录：整屏替换为登录引导（不再渲染空壳应用，也不再自动跳转）
+  if (needLogin) {
+    return (
+      <LoginGate detail="当前浏览器没有有效的登录会话。点「去登录」在新页面完成登录，然后点「重试」或回到本页。" />
+    );
+  }
 
   return (
     <div className="app-shell">

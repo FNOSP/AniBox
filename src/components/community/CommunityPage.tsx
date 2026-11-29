@@ -44,6 +44,8 @@ import { FeedbackBoardView } from "./FeedbackBoardView";
 import { PostCard } from "./PostCard";
 import { PostComposer } from "./PostComposer";
 import { PostDetail } from "./PostDetail";
+import { TgChannelPost } from "./TgChannelPost";
+import { groupByTgDate } from "./tgDateGroup";
 
 type Tab = "talk" | "feedback" | "mine" | "notifications" | "admin";
 type TalkFilter = "all" | "tv" | "movie" | "high";
@@ -526,36 +528,71 @@ export function CommunityPage({
 
               {feedErr && <div className="set-warn cv2-warn">{feedErr}</div>}
 
-              <div className="cv2-post-list">
-                {(filteredTalkPosts ?? []).map((p) => (
-                  <PostCard
-                    key={p.id}
-                    post={p}
-                    workMeta={p.board === "talk" ? workMetaMap[`${p.mediaType}:${p.tmdbId}`] : null}
-                    plan={p.board === "feedback" ? minePlanMap[p.id] : undefined}
-                    reactions={reactionMap[p.id]}
-                    canWrite={!banned}
-                    onDelete={p.mine ? (x) => void remove(x) : undefined}
-                    canReport={tab !== "mine" && !p.mine}
-                    isAdmin={isAdmin}
-                    onChanged={(updated) =>
-                      setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
-                    }
-                    onPlanChanged={(postId, next) =>
-                      setMinePlanMap((prev) => ({ ...prev, [postId]: next }))
-                    }
-                    onReactionsChange={(postId, next) =>
-                      setReactionMap((prev) => ({ ...prev, [postId]: next }))
-                    }
-                  />
-                ))}
-                {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
-                {filteredTalkPosts !== null && filteredTalkPosts.length === 0 && !feedErr && (
-                  <div className="empty">
-                    {tab === "mine" ? "还没有发布过动态" : "当前筛选下暂无动态，来发布第一条影评吧"}
+              {tab === "talk" ? (
+                <div className="tg-channel-canvas">
+                  <div className="tg-channel-stream">
+                    {filteredTalkPosts !== null &&
+                      groupByTgDate(filteredTalkPosts).map((grp) => (
+                        <div key={grp.dayKey} className="tg-channel-group">
+                          <div className="tg-date-row">
+                            <span className="tg-date-pill">{grp.label}</span>
+                          </div>
+                          {grp.items.map((p) => (
+                            <TgChannelPost
+                              key={p.id}
+                              post={p}
+                              workMeta={workMetaMap[`${p.mediaType}:${p.tmdbId}`]}
+                              reactions={reactionMap[p.id]}
+                              canWrite={!banned}
+                              onDelete={p.mine ? (x) => void remove(x) : undefined}
+                              canReport={!p.mine}
+                              isAdmin={isAdmin}
+                              onChanged={(updated) =>
+                                setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
+                              }
+                              onReactionsChange={(postId, next) =>
+                                setReactionMap((prev) => ({ ...prev, [postId]: next }))
+                              }
+                            />
+                          ))}
+                        </div>
+                      ))}
+                    {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
+                    {filteredTalkPosts !== null && filteredTalkPosts.length === 0 && !feedErr && (
+                      <div className="empty">当前筛选下暂无动态，来发布第一条影评吧</div>
+                    )}
                   </div>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className="cv2-post-list">
+                  {(filteredTalkPosts ?? []).map((p) => (
+                    <PostCard
+                      key={p.id}
+                      post={p}
+                      workMeta={p.board === "talk" ? workMetaMap[`${p.mediaType}:${p.tmdbId}`] : null}
+                      plan={p.board === "feedback" ? minePlanMap[p.id] : undefined}
+                      reactions={reactionMap[p.id]}
+                      canWrite={!banned}
+                      onDelete={p.mine ? (x) => void remove(x) : undefined}
+                      canReport={false}
+                      isAdmin={isAdmin}
+                      onChanged={(updated) =>
+                        setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
+                      }
+                      onPlanChanged={(postId, next) =>
+                        setMinePlanMap((prev) => ({ ...prev, [postId]: next }))
+                      }
+                      onReactionsChange={(postId, next) =>
+                        setReactionMap((prev) => ({ ...prev, [postId]: next }))
+                      }
+                    />
+                  ))}
+                  {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
+                  {filteredTalkPosts !== null && filteredTalkPosts.length === 0 && !feedErr && (
+                    <div className="empty">还没有发布过动态</div>
+                  )}
+                </div>
+              )}
 
               {nextCursor !== null && (
                 <button type="button" className="cv2-more" onClick={() => void loadMore()} disabled={loadingMore}>

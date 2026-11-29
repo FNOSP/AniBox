@@ -9,7 +9,8 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::sync::OnceLock;
+use std::error::Error as _;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
@@ -24,20 +25,185 @@ pub(crate) const TRAKT_AUTH: &str = "https://auth.trakt.tv";
 pub(crate) const BUILTIN_CLIENT_ID: &str = "T6sdwAyHzJGBOZNMiyfrb_7sTy2bRCuXhQdl1YMA-wE";
 
 const SESSION_FILE: &str = "trakt-session.json";
-const HTTP_TIMEOUT_SECS: u64 = 12;
+const CONNECT_TIMEOUT_SECS: u64 = 10;
+const HTTP_TIMEOUT_SECS: u64 = 25;
+const SYNC_WRITE_TIMEOUT_SECS: u64 = 45;
 const DISCOVER_TTL_SECS: u64 = 3 * 24 * 3600;
 const ENRICH_CONCURRENCY: usize = 6;
 
-pub(crate) fn http() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .user_agent("AniBox/4.2 (trakt)")
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
-            .build()
-            .expect("trakt http client")
-    })
+/// 读取当前生效的代理地址（环境变量 > Windows 系统代理）。
+fn detect_proxy_url() -> Option<String> {
+    for key in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"] {
+        if let Ok(v) = std::env::var(key) {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                return Some(normalize_proxy_url(trimmed));
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(sys_proxy) = read_windows_system_proxy() {
+            return Some(sys_proxy);
+        }
+    }
+    None
+}
+
+fn normalize_proxy_url(raw: &str) -> String {
+    let s = raw.trim();
+    if s.contains("://") {
+        return s.to_string();
+    }
+    // Windows ProxyServer 可能是 `http=127.0.0.1:7890;https=127.0.0.1:7890` 或裸 `127.0.0.1:7890`
+    if s.contains('=') {
+        let mut https_val = None;
+        let mut http_val = None;
+        let mut socks_val = None;
+        for part in s.split(';') {
+            if let Some((k, v)) = part.split_once('=') {
+                let k = k.trim().to_ascii_lowercase();
+                let v = v.trim();
+                if v.is_empty() {
+                    continue;
+                }
+                match k.as_str() {
+                    "https" => https_val = Some(v),
+                    "http" => http_val = Some(v),
+                    "socks" | "socks5" => socks_val = Some(v),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(v) = https_val.or(http_val) {
+            return if v.contains("://") { v.to_string() } else { format!("http://{v}") };
+        }
+        if let Some(v) = socks_val {
+            return if v.contains("://") { v.to_string() } else { format!("socks5://{v}") };
+        }
+    }
+    format!("http://{s}")
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_system_proxy() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_DWORD, REG_SZ,
+    };
+
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\0"
+        .encode_utf16()
+        .collect();
+    let mut hkey: HKEY = std::ptr::null_mut();
+    let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if status != 0 || hkey.is_null() {
+        return None;
+    }
+
+    let result = (|| {
+        let enable_name: Vec<u16> = "ProxyEnable\0".encode_utf16().collect();
+        let mut val_type: u32 = 0;
+        let mut enable: u32 = 0;
+        let mut enable_len: u32 = std::mem::size_of::<u32>() as u32;
+        let st = unsafe {
+            RegQueryValueExW(
+                hkey,
+                enable_name.as_ptr(),
+                std::ptr::null_mut(),
+                &mut val_type,
+                &mut enable as *mut u32 as *mut u8,
+                &mut enable_len,
+            )
+        };
+        if st != 0 || val_type != REG_DWORD || enable == 0 {
+            return None;
+        }
+
+        let server_name: Vec<u16> = "ProxyServer\0".encode_utf16().collect();
+        let mut buf = [0u16; 512];
+        let mut buf_bytes: u32 = (buf.len() * std::mem::size_of::<u16>()) as u32;
+        let mut s_type: u32 = 0;
+        let st2 = unsafe {
+            RegQueryValueExW(
+                hkey,
+                server_name.as_ptr(),
+                std::ptr::null_mut(),
+                &mut s_type,
+                buf.as_mut_ptr() as *mut u8,
+                &mut buf_bytes,
+            )
+        };
+        if st2 != 0 || s_type != REG_SZ || buf_bytes < 2 {
+            return None;
+        }
+        let u16_len = (buf_bytes as usize) / 2;
+        let end = buf[..u16_len].iter().position(|&c| c == 0).unwrap_or(u16_len);
+        let raw = String::from_utf16_lossy(&buf[..end]);
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(normalize_proxy_url(trimmed))
+        }
+    })();
+
+    unsafe {
+        RegCloseKey(hkey);
+    }
+    result
+}
+
+fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
+    let mut b = reqwest::Client::builder()
+        .user_agent("AniBox/4.5 (trakt)")
+        .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
+        .pool_idle_timeout(Duration::from_secs(30));
+    if let Some(p) = proxy_url {
+        if let Ok(proxy) = reqwest::Proxy::all(p) {
+            b = b.proxy(proxy);
+        }
+    }
+    b.build().expect("trakt http client")
+}
+
+/// 返回与当前系统/环境代理一致的 reqwest::Client（代理不变时复用连接池，变化时自动重建）。
+pub(crate) fn http() -> reqwest::Client {
+    static CACHE: OnceLock<Mutex<(Option<String>, reqwest::Client)>> = OnceLock::new();
+    let cur_proxy = detect_proxy_url();
+    let lock = CACHE.get_or_init(|| {
+        let client = build_http_client(cur_proxy.as_deref());
+        Mutex::new((cur_proxy.clone(), client))
+    });
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.0 != cur_proxy {
+        guard.1 = build_http_client(cur_proxy.as_deref());
+        guard.0 = cur_proxy;
+    }
+    guard.1.clone()
+}
+
+fn format_trakt_req_err(e: &reqwest::Error, path: &str) -> String {
+    let detail = e
+        .source()
+        .map(|s| format!(" ({s})"))
+        .unwrap_or_default();
+    if e.is_timeout() {
+        format!(
+            "Trakt 请求超时（{path}），国内直连 api.trakt.tv 可能需要开启系统代理或稍后重试{detail}"
+        )
+    } else if e.is_connect() {
+        format!(
+            "无法连接 Trakt（{path}），请检查网络或系统代理是否可用{detail}"
+        )
+    } else {
+        format!("Trakt 请求失败（{path}）: {e}{detail}")
+    }
+}
+
+fn is_retryable_reqwest_err(e: &reqwest::Error) -> bool {
+    e.is_timeout() || e.is_connect() || e.is_request() || e.is_body()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -183,63 +349,111 @@ pub(crate) async fn refresh_token(app: &AppHandle) -> bool {
     save_session(app, &s).is_ok()
 }
 
-/// 公开 GET（仅需 Client ID）。
+/// 公开 GET（仅需 Client ID；瞬时网络错误自动重试 1 次）。
 pub(crate) async fn trakt_public_get(app: Option<&AppHandle>, path: &str) -> Result<Value, String> {
     let cid = app
         .map(|a| effective_client_id(&load_session(a)))
         .unwrap_or_else(|| BUILTIN_CLIENT_ID.to_string());
-    let resp = http()
-        .get(format!("{TRAKT_API}{path}"))
-        .header("Content-Type", "application/json")
-        .header("trakt-api-version", "2")
-        .header("trakt-api-key", cid)
-        .send()
-        .await
-        .map_err(|e| format!("Trakt 请求失败: {e}"))?;
-    let status = resp.status();
-    let text = resp.text().await.map_err(|e| format!("读取 Trakt 响应失败: {e}"))?;
-    if status.as_u16() == 429 {
-        return Err("Trakt 请求过于频繁，请稍后重试".into());
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        let res = http()
+            .get(format!("{TRAKT_API}{path}"))
+            .header("Content-Type", "application/json")
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", &cid)
+            .send()
+            .await;
+        match res {
+            Ok(resp) => {
+                let status = resp.status();
+                let text = resp.text().await.map_err(|e| format!("读取 Trakt 响应失败: {e}"))?;
+                if status.as_u16() == 429 {
+                    return Err("Trakt 请求过于频繁，请稍后重试".into());
+                }
+                if status.is_server_error() && attempt == 0 {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    continue;
+                }
+                if !status.is_success() {
+                    return Err(format!("Trakt 返回错误（HTTP {status}）"));
+                }
+                if text.trim().is_empty() {
+                    return Ok(Value::Null);
+                }
+                return serde_json::from_str(&text).map_err(|e| format!("解析 Trakt JSON 失败: {e}"));
+            }
+            Err(e) => {
+                last_err = format_trakt_req_err(&e, path);
+                if attempt == 0 && is_retryable_reqwest_err(&e) {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    continue;
+                }
+                return Err(last_err);
+            }
+        }
     }
-    if !status.is_success() {
-        return Err(format!("Trakt 返回错误（HTTP {status}）"));
-    }
-    if text.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-    serde_json::from_str(&text).map_err(|e| format!("解析 Trakt JSON 失败: {e}"))
+    Err(last_err)
 }
 
-/// 带用户授权调用 Trakt API（401 自动刷新一次重试；426=VIP only；420=限额）。
+/// 带用户授权调用 Trakt API（401 自动刷新一次重试；网络抖动/5xx 自动退避重试最多 2 次；
+/// 写接口 `/sync/*` 使用更长超时避免大批量提交超时）。
 pub(crate) async fn trakt_authed_req(
     app: &AppHandle,
     method: reqwest::Method,
     path: &str,
     body: Option<&Value>,
 ) -> Result<(u16, Value), String> {
+    let is_write_sync = method == reqwest::Method::POST && path.starts_with("/sync/");
+    let req_timeout = Duration::from_secs(if is_write_sync {
+        SYNC_WRITE_TIMEOUT_SECS
+    } else {
+        HTTP_TIMEOUT_SECS
+    });
+
     let call = |tok: String, cid: String| {
         let method = method.clone();
         async move {
-            let mut rb = http()
-                .request(method, format!("{TRAKT_API}{path}"))
-            .header("Content-Type", "application/json")
-                .header("trakt-api-version", "2")
-                .header("trakt-api-key", cid);
-            if !tok.is_empty() {
-                rb = rb.bearer_auth(tok);
+            let backoffs_ms = [600u64, 1400u64];
+            let mut last_err = String::new();
+            for attempt in 0..=backoffs_ms.len() {
+                let mut rb = http()
+                    .request(method.clone(), format!("{TRAKT_API}{path}"))
+                    .timeout(req_timeout)
+                    .header("Content-Type", "application/json")
+                    .header("trakt-api-version", "2")
+                    .header("trakt-api-key", &cid);
+                if !tok.is_empty() {
+                    rb = rb.bearer_auth(&tok);
+                }
+                if let Some(b) = body {
+                    rb = rb.json(b);
+                }
+                match rb.send().await {
+                    Ok(resp) => {
+                        let code = resp.status().as_u16();
+                        let text = resp.text().await.unwrap_or_default();
+                        if code >= 500 && attempt < backoffs_ms.len() {
+                            tokio::time::sleep(Duration::from_millis(backoffs_ms[attempt])).await;
+                            continue;
+                        }
+                        let val = if text.trim().is_empty() {
+                            Value::Null
+                        } else {
+                            serde_json::from_str(&text).unwrap_or(Value::Null)
+                        };
+                        return Ok::<(u16, Value), String>((code, val));
+                    }
+                    Err(e) => {
+                        last_err = format_trakt_req_err(&e, path);
+                        if attempt < backoffs_ms.len() && is_retryable_reqwest_err(&e) {
+                            tokio::time::sleep(Duration::from_millis(backoffs_ms[attempt])).await;
+                            continue;
+                        }
+                        return Err(last_err);
+                    }
+                }
             }
-            if let Some(b) = body {
-                rb = rb.json(b);
-            }
-            let resp = rb.send().await.map_err(|e| format!("Trakt 请求失败: {e}"))?;
-            let code = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            let val = if text.trim().is_empty() {
-                Value::Null
-            } else {
-                serde_json::from_str(&text).unwrap_or(Value::Null)
-            };
-            Ok::<(u16, Value), String>((code, val))
+            Err(last_err)
         }
     };
 

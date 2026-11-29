@@ -1047,7 +1047,8 @@ pub async fn trakt_sync_history(app: AppHandle, state: State<'_, AppState>) -> R
 
     const PAGE_SIZE: usize = 200;
     const MAX_PAGES: usize = 20;
-    const BATCH_SIZE: usize = 60;
+    // 单批 25 部：剧集在 Trakt 服务端会展开成大量集记录，过大容易触发网关超时
+    const BATCH_SIZE: usize = 25;
 
     emit_sync_progress(
         &app,

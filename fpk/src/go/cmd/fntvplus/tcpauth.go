@@ -13,9 +13,12 @@ package main
 
 import (
 	"crypto/subtle"
+	"encoding/json"
 	"fmt"
+	"io"
 	"html"
 	"net/http"
+	"strings"
 
 	"fntvplus/internal/config"
 )
@@ -71,14 +74,24 @@ func handleSecurityInit(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 		writeInitErr(w, http.StatusMethodNotAllowed, "POST only")
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		writeInitErr(w, http.StatusBadRequest, "bad form")
-		return
+	var pw, pw2 string
+	if ct := r.Header.Get("Content-Type"); strings.Contains(ct, "application/json") {
+		// [lc-2519b] 引导页 JS 用 JSON 提交（FormData+fetch 在部分 WebView 有兼容性问题，
+		// 用户实测「输 6 位密码报至少 4 位」= 表单字段丢失 → pw 为空被长度校验拦截）
+		var j struct{ Password, Password2 string }
+		_ = json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&j)
+		pw, pw2 = j.Password, j.Password2
+	} else {
+		if err := r.ParseForm(); err != nil {
+			writeInitErr(w, http.StatusBadRequest, "bad form")
+			return
+		}
+		pw = r.FormValue("password")
+		pw2 = r.FormValue("password2")
 	}
-	pw := r.FormValue("password")
-	pw2 := r.FormValue("password2")
 	if len(pw) < 4 {
-		writeInitErr(w, http.StatusBadRequest, "密码至少 4 位")
+		// 诊断化文案：带上实际收到的长度（0=字段丢失，一眼区分「没收到」与「太短」）
+		writeInitErr(w, http.StatusBadRequest, fmt.Sprintf("密码至少 4 位（当前收到 %d 个字符）", len(pw)))
 		return
 	}
 	if pw2 != "" && subtle.ConstantTimeCompare([]byte(pw), []byte(pw2)) != 1 {
@@ -113,6 +126,6 @@ h2{margin:0 0 6px;font-size:17px}p{margin:0 0 18px;font-size:12.5px;line-height:
 input{width:100%;box-sizing:border-box;margin-bottom:10px;padding:10px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#eee;font-size:13.5px;outline:none}
 button{width:100%;padding:10px 0;border:none;border-radius:999px;background:#4c7dff;color:#fff;font-size:13.5px;font-weight:600;cursor:pointer}
 .err{color:#ff7a7a;font-size:12.5px;min-height:18px;margin:0 0 8px}
-</style></head><body><div class="card"><h2>设置访问密码</h2><p>局域网直连入口需要访问密码（安全要求，所有设备共用）。设置后所有入口密码相同；不使用直连入口可忽略本页，通过飞牛桌面图标（统一网关）访问无需密码。</p><div class="err" id="e"></div><form onsubmit="return doInit(event)"><input id="p1" type="password" placeholder="设置密码（至少 4 位）"><input id="p2" type="password" placeholder="确认密码"><button type="submit">保存并进入</button></form></div><script>
-async function doInit(ev){ev.preventDefault();var p1=document.getElementById('p1').value,p2=document.getElementById('p2').value;var f=new FormData();f.append('password',p1);f.append('password2',p2);var r=await fetch('/app/fntvplus/api/security/init',{method:'POST',body:f});var j=await r.json().catch(function(){return{}});if(j.ok){location.href='/';return false}document.getElementById('e').textContent=j.error||'设置失败';return false}
+</style></head><body><div class="card"><h2>设置访问密码</h2><p>局域网直连入口需要访问密码（安全要求，所有设备共用）。设置后所有入口密码相同；不使用直连入口可忽略本页，通过飞牛桌面图标（统一网关）访问无需密码。</p><div class="err" id="e"></div><form action="/app/fntvplus/api/security/init" method="post" onsubmit="return doInit(event)"><input id="p1" name="password" type="password" placeholder="设置密码（至少 4 位，建议 6 位以上）"><input id="p2" name="password2" type="password" placeholder="确认密码"><button type="submit">保存并进入</button></form></div><script>
+async function doInit(ev){ev.preventDefault();var p1=document.getElementById('p1').value,p2=document.getElementById('p2').value;if(!p1||p1.length<4){document.getElementById('e').textContent='密码至少 4 位（当前 '+p1.length+' 位）';return false}if(p2&&p1!==p2){document.getElementById('e').textContent='两次输入不一致';return false}var r=await fetch('/app/fntvplus/api/security/init',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:p1,password2:p2})});var j=await r.json().catch(function(){return{}});if(j.ok){location.href='/';return false}document.getElementById('e').textContent=(j.error||'设置失败');return false}
 </script></body></html>`

@@ -89,6 +89,15 @@ function Get-ConfVersion {
     } catch { return '4.1.0' }
 }
 
+function Get-CrateTotal {
+    # cargo 在管道下不输出 Building [x/y] 进度条（TTY 专属），网页端进度靠 Compiling
+    # 行计数，此总数（Cargo.lock 的 [[package]] 数）作分母
+    try {
+        $cargo = Get-Content -LiteralPath (Join-Path $RepoRoot 'src-tauri/Cargo.lock') -Raw
+        return ([regex]::Matches($cargo, '(?m)^\[\[package\]\]')).Count
+    } catch { return 0 }
+}
+
 # ── 运行态（单构建互斥：$Run.State 即状态机）──
 $script:Run = @{
     State     = 'idle'      # idle | building | success | failed
@@ -99,6 +108,7 @@ $script:Run = @{
     Version   = ''
     OutDir    = $prefs.OutDir
     Overwrite = [bool]$prefs.Overwrite
+    Crates    = 0
     ExitCode  = $null
     StartedAt = $null       # DateTime
     EndedAt   = $null
@@ -172,6 +182,7 @@ function Start-Build([string]$ver, [bool]$over, [string]$out) {
     $script:Run.Version   = $ver
     $script:Run.OutDir    = $out
     $script:Run.Overwrite = $over
+    $script:Run.Crates    = Get-CrateTotal
     $script:Run.ExitCode  = $null
     $script:Run.EndedAt   = $null
     $script:Run.Artifact  = $null
@@ -264,6 +275,7 @@ function Invoke-Poll($ctx) {
         version    = $script:Run.Version
         outDir     = $script:Run.OutDir
         overwrite  = [bool]$script:Run.Overwrite
+        crates     = $script:Run.Crates
         exitCode   = $script:Run.ExitCode
         startedAt  = $(if ($script:Run.StartedAt) { $script:Run.StartedAt.ToString('o') } else { $null })
         endedAt    = $(if ($script:Run.EndedAt)   { $script:Run.EndedAt.ToString('o') }   else { $null })

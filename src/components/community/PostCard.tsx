@@ -326,17 +326,7 @@ export function PostCard({
         </div>
       )}
 
-      {/* TG 风格快捷表情回应栏 */}
-      {!post.deleted && !post.retracted && (
-        <ReactionBar
-          postId={post.id}
-          reactions={reactions ?? []}
-          canWrite={canWrite}
-          onChange={(next) => onReactionsChange?.(post.id, next)}
-        />
-      )}
-
-      {/* 底部动作栏（展开回帖讨论 / 举报 / 删帖 / 管理） */}
+      {/* 底部动作栏（展开回帖讨论 / 快捷表情回应 / 举报 / 删帖 / 管理） */}
       {!post.deleted && (
         <div className="cv2-fcard-ft" onClick={(e) => e.stopPropagation()}>
           <button
@@ -353,6 +343,15 @@ export function PostCard({
                   : "回帖交流"}
             </span>
           </button>
+
+          {!post.retracted && (
+            <ReactionBar
+              postId={post.id}
+              reactions={reactions ?? []}
+              canWrite={canWrite}
+              onChange={(next) => onReactionsChange?.(post.id, next)}
+            />
+          )}
 
           <div className="cv2-fcard-ops">
             {canReport && !post.retracted && !post.mine && (

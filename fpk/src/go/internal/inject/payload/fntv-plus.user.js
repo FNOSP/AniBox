@@ -19964,7 +19964,7 @@ html.fntv-boot-hide #root{visibility:hidden}
         ipcRenderer.once("version-info", (_e, info) => {
           if (!info || !info.version) return;
           const ver = String(info.version).replace(/-web$/, "");
-          const bt = "2026-11-28 16:32" ? " (2026-11-28 16:32)" : "";
+          const bt = "2026-11-29 12:14" ? " (2026-11-29 12:14)" : "";
           aboutVer.textContent = "\u7248\u672C\uFF1Av" + ver + bt;
         });
       } catch (_) {
@@ -24244,6 +24244,117 @@ html.fntv-boot-hide #root{visibility:hidden}
   }
   registerHook("onReady" /* OnReady */, initPageAnim);
 
+  // src/preload/plugins/pauseGuard.ts
+  init_logger();
+  var log11 = logger_default;
+  var GESTURE_WINDOW_MS = 1200;
+  var PAUSE_MARK_WINDOW_MS = 1e3;
+  var RECLAIM_DELAY_MS = 80;
+  var ATTACH_POLL_MS = 1e3;
+  var PLAYER_ROOT_SEL = ".trim-mc__video-player--root";
+  var lastUserInputAt = 0;
+  var userPaused = false;
+  var pausedEl = null;
+  var pausedSrc = "";
+  var installed = false;
+  function sessionSrc(v) {
+    try {
+      return String(v.currentSrc || v.src || "");
+    } catch {
+      return "";
+    }
+  }
+  function inPlayerPage() {
+    try {
+      return !!document.querySelector(PLAYER_ROOT_SEL);
+    } catch {
+      return false;
+    }
+  }
+  function onPlayInvocation(v) {
+    try {
+      if (!userPaused) return;
+      if (!inPlayerPage()) return;
+      if (Date.now() - lastUserInputAt <= GESTURE_WINDOW_MS) return;
+      if (v !== pausedEl) return;
+      const src = sessionSrc(v);
+      if (!src || src !== pausedSrc) return;
+      log11.info("[pause-guard] \u62E6\u622A\u6682\u505C\u6001\u4E0B\u7684\u81EA\u52A8 play\uFF08\u8F6C\u7801\u5B8C\u6210\u8F6E\u8BE2\u89E6\u53D1\uFF09\uFF0C\u62C9\u56DE\u6682\u505C");
+      window.setTimeout(() => {
+        try {
+          if (!v.paused) v.pause();
+        } catch {
+        }
+      }, RECLAIM_DELAY_MS);
+    } catch {
+    }
+  }
+  function attach(v) {
+    if (v.dataset.fntvPauseGuard === "1") return;
+    v.dataset.fntvPauseGuard = "1";
+    v.addEventListener("pause", () => {
+      try {
+        if (Date.now() - lastUserInputAt <= PAUSE_MARK_WINDOW_MS) {
+          userPaused = true;
+          pausedEl = v;
+          pausedSrc = sessionSrc(v);
+        }
+      } catch {
+      }
+    });
+    v.addEventListener("play", () => {
+      try {
+        if (Date.now() - lastUserInputAt <= GESTURE_WINDOW_MS) {
+          userPaused = false;
+          return;
+        }
+        const src = sessionSrc(v);
+        if (v !== pausedEl || src !== pausedSrc) {
+          userPaused = false;
+          return;
+        }
+      } catch {
+      }
+    });
+    v.addEventListener("playing", () => {
+      try {
+        if (Date.now() - lastUserInputAt <= GESTURE_WINDOW_MS) userPaused = false;
+      } catch {
+      }
+    });
+  }
+  function install() {
+    if (installed) return;
+    installed = true;
+    const mark = (e) => {
+      if (e.isTrusted) lastUserInputAt = Date.now();
+    };
+    document.addEventListener("pointerdown", mark, true);
+    document.addEventListener("keydown", mark, true);
+    document.addEventListener("click", mark, true);
+    const origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {
+      const p = origPlay.apply(this);
+      onPlayInvocation(this);
+      return p;
+    };
+    window.setInterval(() => {
+      try {
+        const v = document.querySelector("video");
+        if (v) attach(v);
+      } catch {
+      }
+    }, ATTACH_POLL_MS);
+    log11.info("[pause-guard] \u5DF2\u6302\u8F7D\uFF08\u6682\u505C\u540E\u62E6\u622A\u8F6C\u7801\u5B8C\u6210\u8F6E\u8BE2\u89E6\u53D1\u7684\u81EA\u52A8 play\uFF09");
+  }
+  registerHook("onReady" /* OnReady */, () => {
+    try {
+      install();
+    } catch (e) {
+      log11.error("[pause-guard] \u5B89\u88C5\u5931\u8D25:", String(e).substring(0, 120));
+    }
+  });
+
   // src/preload/plugins/personWorks.ts
   init_electron();
   var STYLE_ID8 = "fnos-person-works-style";
@@ -24724,7 +24835,7 @@ html.fntv-boot-hide #root{visibility:hidden}
     } catch {
     }
   }
-  function attach(v) {
+  function attach2(v) {
     if (v.dataset.fntvPlayMem === "1") return;
     v.dataset.fntvPlayMem = "1";
     let suppressUntil = 0;
@@ -24782,7 +24893,7 @@ html.fntv-boot-hide #root{visibility:hidden}
     window.setInterval(() => {
       try {
         const v = document.querySelector("video");
-        if (v) attach(v);
+        if (v) attach2(v);
       } catch {
       }
     }, 1500);
@@ -24964,9 +25075,9 @@ html.fntv-boot-hide #root{visibility:hidden}
     if (!b) return;
     wired = true;
     wireBar(b, v);
-    log11("\u8FDB\u5EA6\u6761\u5DF2\u5B9A\u4F4D\u5E76\u63A5\u7EBF: " + (b.className || b.tagName).toString().slice(0, 80));
+    log12("\u8FDB\u5EA6\u6761\u5DF2\u5B9A\u4F4D\u5E76\u63A5\u7EBF: " + (b.className || b.tagName).toString().slice(0, 80));
   }
-  function log11(msg) {
+  function log12(msg) {
     try {
       console.info("[previewThumb]", msg);
     } catch {
@@ -25000,7 +25111,7 @@ html.fntv-boot-hide #root{visibility:hidden}
   // src/preload/plugins/skipMarker.ts
   init_electron();
   init_logger();
-  var log12 = logger_default;
+  var log13 = logger_default;
   var PANEL_ID3 = "fntv-marker-panel";
   var MARKER_STYLE_ID = "fntv-marker-panel-style";
   var SKIP_BTN_ID = "fntv-marker-skip-btn";
@@ -25075,7 +25186,7 @@ html.fntv-boot-hide #root{visibility:hidden}
       configAt = Date.now();
       return config;
     } catch (e) {
-      log12.warn("[skip-marker] \u8BFB\u914D\u7F6E\u5931\u8D25:", e.message);
+      log13.warn("[skip-marker] \u8BFB\u914D\u7F6E\u5931\u8D25:", e.message);
       return null;
     }
   }
@@ -25090,7 +25201,7 @@ html.fntv-boot-hide #root{visibility:hidden}
       effectiveGuid = guid;
       return effective;
     } catch (e) {
-      log12.warn("[skip-marker] \u67E5\u8BE2\u751F\u6548\u6807\u8BB0\u5931\u8D25:", e.message);
+      log13.warn("[skip-marker] \u67E5\u8BE2\u751F\u6548\u6807\u8BB0\u5931\u8D25:", e.message);
       return null;
     }
   }
@@ -25178,7 +25289,7 @@ html.fntv-boot-hide #root{visibility:hidden}
     if (!btnWrap) createControlBtn();
     if (btnWrap && btnWrap.parentElement !== bar2) {
       bar2.appendChild(btnWrap);
-      log12.info("[skip-marker] \u6807\u8BB0\u5165\u53E3\u5DF2\u6CE8\u5165\u63A7\u5236\u680F(" + String(bar2.className).slice(0, 40) + ")");
+      log13.info("[skip-marker] \u6807\u8BB0\u5165\u53E3\u5DF2\u6CE8\u5165\u63A7\u5236\u680F(" + String(bar2.className).slice(0, 40) + ")");
     }
   }
   function removeControlBtn() {
@@ -25257,7 +25368,7 @@ html.fntv-boot-hide #root{visibility:hidden}
     if (kind === "intro") dismissedIntro = true;
     else dismissedOutro = true;
     skipBtnEl.style.display = "none";
-    log12.info(`[skip-marker] \u515C\u5E95\u8DF3\u8FC7(${kind}) \u2192 ${Math.round(target)}s`);
+    log13.info(`[skip-marker] \u515C\u5E95\u8DF3\u8FC7(${kind}) \u2192 ${Math.round(target)}s`);
   }
   function onTimeUpdate() {
     if (!skipBtnEl || !boundVideo) return;
@@ -25780,7 +25891,7 @@ button.fntv-mk-btn.fntv-mk-ghost:hover{background-color:rgba(255,255,255,.13)}
       if (guid !== currentGuid2) return;
       onTimeUpdate();
     } catch (e) {
-      log12.warn("[skip-marker] ensureAll \u5F02\u5E38:", e.message);
+      log13.warn("[skip-marker] ensureAll \u5F02\u5E38:", e.message);
     }
   }
   registerHook("onReady" /* OnReady */, () => {
@@ -25797,7 +25908,7 @@ button.fntv-mk-btn.fntv-mk-ghost:hover{background-color:rgba(255,255,255,.13)}
     try {
       await getConfig();
     } catch (e) {
-      log12.warn("[skip-marker] \u521D\u59CB\u5316\u5931\u8D25:", e.message);
+      log13.warn("[skip-marker] \u521D\u59CB\u5316\u5931\u8D25:", e.message);
     }
   })();
 

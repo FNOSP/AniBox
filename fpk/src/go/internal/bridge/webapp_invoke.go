@@ -108,11 +108,14 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	call := browserFnOSCall(r, body.Cookie)
-	// [lc-2513] 服务端登录 token 优先（v1 login 后存 config）——浏览器 Cookie 通道
-	// 对影视鉴权无效，登录后所有 fnapi 调用由服务端以桌面同款头代发。
+	// [lc-2513/2519] 服务端 token（Authorization）与浏览器 Cookie **双带**：
+	//   · 网关模式：浏览器自带 fnOS 网关会话 Cookie（fnOS 已鉴权）→ 影视直接认
+	//     → probe 通过，**零二次登录**（飞牛合规要求的「鉴权接入统一网关」形态）；
+	//   · 端口直连：无 fnOS Cookie → Authorization（服务端 v1/OAuth token）生效。
+	// Cookie 不能被 token 覆盖（此前实现丢掉了 fnOS 会话 = 网关模式白白多一步登录）。
 	if tok := b.serverFnToken(); tok != "" {
 		call.Authorization = tok
-		call.Cookie = "mode=relay; Trim-MC-token=" + tok
+		call.Cookie = mergeCookie(call.Cookie, "Trim-MC-token="+tok)
 	}
 
 	// fnOS GET / POST 调用的两个薄壳：端点白名单内的路径 + 服务端 Authx 签名。

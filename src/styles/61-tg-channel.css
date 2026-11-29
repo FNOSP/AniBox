@@ -14,6 +14,18 @@
   --tg-canvas-border: rgba(0, 0, 0, 0.08);
   --tg-bubble-bg: #ffffff;
   --tg-bubble-hover: #f4f4f5;
+  --tg-own-bubble-bg: #eeffde;
+  --tg-own-bubble-hover: #e1f7cc;
+  --tg-own-border: rgba(79, 174, 78, 0.22);
+  --tg-own-accent: #3f9d4b;
+  --tg-own-accent-tint: rgba(79, 174, 78, 0.12);
+  --tg-own-accent-tint-hover: rgba(79, 174, 78, 0.2);
+  --tg-own-meta: #4fae4e;
+  --tg-own-react-bg: #cef0ba;
+  --tg-own-react-hover: #b5e0a4;
+  --tg-own-react-text: #2e7d32;
+  --tg-own-react-chosen-bg: #4fae4e;
+  --tg-own-react-chosen-hover: #3f9d4b;
   --tg-bubble-shadow: 0 1px 2px rgba(114, 114, 114, 0.25);
   --tg-text: #000000;
   --tg-text-secondary: #707579;
@@ -45,6 +57,18 @@
   --tg-canvas-border: rgba(255, 255, 255, 0.08);
   --tg-bubble-bg: #212121;
   --tg-bubble-hover: #2c2c2c;
+  --tg-own-bubble-bg: #2b5278;
+  --tg-own-bubble-hover: #325e89;
+  --tg-own-border: rgba(255, 255, 255, 0.14);
+  --tg-own-accent: #a4d4ff;
+  --tg-own-accent-tint: rgba(255, 255, 255, 0.1);
+  --tg-own-accent-tint-hover: rgba(255, 255, 255, 0.17);
+  --tg-own-meta: rgba(255, 255, 255, 0.68);
+  --tg-own-react-bg: rgba(255, 255, 255, 0.14);
+  --tg-own-react-hover: rgba(255, 255, 255, 0.24);
+  --tg-own-react-text: #ffffff;
+  --tg-own-react-chosen-bg: rgba(255, 255, 255, 0.28);
+  --tg-own-react-chosen-hover: rgba(255, 255, 255, 0.38);
   --tg-bubble-shadow: 0 1px 2px rgba(16, 16, 16, 0.612);
   --tg-text: #ffffff;
   --tg-text-secondary: #aaaaaa;
@@ -466,6 +490,51 @@ button.tg-aside-work:hover:not(:disabled) .tg-aside-go {
   opacity: 0.6;
 }
 
+/* 本人发布的消息：头像在右、气泡靠右、右下角小尾巴、Telegram Outgoing 配色 */
+.tg-msg.own {
+  flex-direction: row-reverse;
+  --tg-bubble-bg: var(--tg-own-bubble-bg);
+  --tg-bubble-hover: var(--tg-own-bubble-hover);
+  --tg-border: var(--tg-own-border);
+  --tg-accent: var(--tg-own-accent);
+  --tg-accent-tint: var(--tg-own-accent-tint);
+  --tg-accent-tint-hover: var(--tg-own-accent-tint-hover);
+  --tg-meta: var(--tg-own-meta);
+  --tg-react-bg: var(--tg-own-react-bg);
+  --tg-react-hover: var(--tg-own-react-hover);
+  --tg-react-text: var(--tg-own-react-text);
+  --tg-react-chosen-bg: var(--tg-own-react-chosen-bg);
+  --tg-react-chosen-hover: var(--tg-own-react-chosen-hover);
+}
+
+.tg-msg.own .tg-msg-row {
+  flex-direction: row-reverse;
+}
+
+.tg-msg.own .tg-bubble {
+  border-radius: var(--tg-bubble-radius) var(--tg-bubble-radius) 0 var(--tg-bubble-radius);
+}
+
+.tg-msg.own .tg-appendix.own {
+  left: auto;
+  right: -9px;
+}
+
+.tg-msg.own button.tg-comment-btn {
+  border-radius: 0 0 0 var(--tg-bubble-radius);
+}
+
+[data-theme="dark"] .tg-msg.own .tg-sender-name {
+  color: #a4d4ff !important;
+}
+
+.tg-post-retracted {
+  margin: 0;
+  font-size: 13px;
+  font-style: italic;
+  color: var(--tg-text-secondary);
+}
+
 /* 左侧圆形头像（贴底对齐，同 Telegram 频道/群组消息） */
 .tg-msg-ava {
   width: 36px;
@@ -613,8 +682,13 @@ button.tg-aside-work:hover:not(:disabled) .tg-aside-go {
   gap: 1px;
 }
 
-.tg-score-stars svg {
+.tg-score-stars svg.filled {
   fill: currentColor;
+}
+
+.tg-score-stars svg.empty {
+  fill: none;
+  opacity: 0.45;
 }
 
 /* ── 内嵌作品预览卡（复刻 Telegram WebPage Preview 左竖条 + 淡色底 + 右缩略图，可点击跳详情） ── */

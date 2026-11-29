@@ -1198,8 +1198,13 @@
   gap: 1px;
 }
 
-.cv2-score-stars svg {
+.cv2-score-stars svg.filled {
   fill: currentColor;
+}
+
+.cv2-score-stars svg.empty {
+  fill: none;
+  opacity: 0.45;
 }
 
 /* 作品小海报锚点卡 */

@@ -493,6 +493,38 @@ pub async fn community_upload_image(app: AppHandle, prepared_id: String, scope: 
     Ok(data)
 }
 
+/// 管理员上传自定义头像（复用 prepare_image 暂存图，服务端二次校验管理员权限）。
+#[tauri::command]
+pub async fn community_v2_set_avatar(app: AppHandle, prepared_id: String) -> Result<Value, String> {
+    let stored = load_prepare(&app, &prepared_id)?;
+    let ext = if stored.fmt == "gif" { "gif" } else { "jpg" };
+    let mime = if stored.fmt == "gif" { "image/gif" } else { "image/jpeg" };
+
+    let form = reqwest::multipart::Form::new().part(
+        "file",
+        reqwest::multipart::Part::bytes(stored.full)
+            .file_name(format!("avatar.{ext}"))
+            .mime_str(mime)
+            .map_err(|e| format!("multipart 组装失败: {e}"))?,
+    );
+
+    let rb = authed(
+        &app,
+        http()
+            .post(format!("{}{}", base_url(), "/v2/account/avatar"))
+            .timeout(Duration::from_millis(20_000)),
+    )?;
+    let resp = rb
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| crate::community_auth::net_err(&e))?;
+    let data = crate::community_auth::parse_v2(resp).await?;
+    drop_prepare(&app, &prepared_id);
+    let avatar_key = data.get("avatarKey").and_then(|v| v.as_str()).unwrap_or("");
+    crate::community_auth::update_session_avatar(&app, avatar_key)
+}
+
 /// 用户移除/换图：丢掉暂存。
 #[tauri::command]
 pub async fn community_discard_prepared(app: AppHandle, prepared_id: String) -> Result<(), String> {

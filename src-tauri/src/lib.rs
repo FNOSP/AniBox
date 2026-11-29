@@ -4980,12 +4980,14 @@ pub fn run() {
             community_auth::community_v2_logout,
             community_auth::community_v2_session,
             community_auth::community_v2_set_nick,
+            community_auth::community_v2_clear_avatar,
             community_auth::community_v2_devices,
             community_auth::community_v2_revoke_device,
             community_auth::community_v2_revoke_others,
             // [lc-2442] 社区图片管线
             community_images::community_prepare_image,
             community_images::community_upload_image,
+            community_images::community_v2_set_avatar,
             community_images::community_discard_prepared,
             community_images::community_feedback_image_data,
             // [lc-2445] 社区 v2 内容

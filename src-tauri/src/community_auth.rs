@@ -44,6 +44,9 @@ struct StoredSession {
     badge: String,
     #[serde(default)]
     role: String,
+    /// 仅管理员可用：自定义头像 R2 key（a/<uid>-<ts>.<ext>）
+    #[serde(default)]
+    avatar_key: String,
     /// seal(token)；明文只在内存
     token_enc: String,
     #[serde(default)]
@@ -89,8 +92,17 @@ fn public_session(s: &StoredSession) -> Value {
         "nickSuffix": s.nick_suffix,
         "badge": s.badge,
         "role": s.role,
+        "avatarKey": s.avatar_key,
         "deviceId": s.device_id,
     })
+}
+
+/// 更新本地会话中的管理员自定义头像 key 并返回前端可见会话。
+pub(crate) fn update_session_avatar(app: &AppHandle, avatar_key: &str) -> Result<Value, String> {
+    let mut s = read_session(app).ok_or_else(|| "未登录".to_string())?;
+    s.avatar_key = avatar_key.to_string();
+    write_session(app, &s)?;
+    Ok(public_session(&s))
 }
 
 // ───────────────────────── HTTP ─────────────────────────
@@ -223,6 +235,11 @@ async fn store_session(
             .and_then(|x| x.as_str())
             .unwrap_or("user")
             .to_string(),
+        avatar_key: data
+            .get("avatarKey")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string(),
         token_enc: crate::config::seal(&token),
         device_id: String::new(),
     };
@@ -236,6 +253,9 @@ async fn store_session(
             .to_string();
         if let Some(b) = me.get("badge").and_then(|x| x.as_str()) {
             s.badge = b.to_string();
+        }
+        if let Some(a) = me.get("avatarKey").and_then(|x| x.as_str()) {
+            s.avatar_key = a.to_string();
         }
         if s.nick.is_empty() {
             s.nick = me.get("nick").and_then(|x| x.as_str()).unwrap_or_default().to_string();
@@ -319,16 +339,28 @@ pub async fn community_v2_session(app: AppHandle) -> Option<Value> {
     read_session(&app).map(|s| public_session(&s))
 }
 
-/// 改昵称：只影响之后的发言（历史内容存的是昵称快照，服务端语义）。
+/// 改昵称：只影响之后的发言（历史内容存的是昵称快照，服务端语义）；限 1–7 字且 7 天冷却。
 #[tauri::command]
 pub async fn community_v2_set_nick(app: AppHandle, nick: String) -> Result<Value, String> {
-    let data = v2_authed_json(&app, reqwest::Method::PATCH, "/v2/account", Some(json!({ "nick": nick.trim() }))).await?;
+    let trimmed = nick.trim();
+    let len = trimmed.chars().count();
+    if len == 0 || len > 7 {
+        return Err("昵称需 1–7 个字".into());
+    }
+    let data = v2_authed_json(&app, reqwest::Method::PATCH, "/v2/account", Some(json!({ "nick": trimmed }))).await?;
     let mut s = read_session(&app).ok_or_else(|| "未登录".to_string())?;
     if let Some(n) = data.get("nick").and_then(|x| x.as_str()) {
         s.nick = n.to_string();
     }
     write_session(&app, &s)?;
     Ok(public_session(&s))
+}
+
+/// 清除管理员自定义头像，恢复默认首字母头像（服务端二次校验管理员权限）。
+#[tauri::command]
+pub async fn community_v2_clear_avatar(app: AppHandle) -> Result<Value, String> {
+    let _ = v2_authed_json(&app, reqwest::Method::DELETE, "/v2/account/avatar", None).await?;
+    update_session_avatar(&app, "")
 }
 
 /// 设备列表：[{ id, os, screen, scale, ipNet, deviceCode, createdAt, lastSeenAt, current }]。
@@ -369,6 +401,7 @@ mod tests {
             nick_suffix: "e155".into(),
             role: "user".into(),
             badge: "user".into(),
+            avatar_key: String::new(),
             token_enc: "enc:v1:xxx".into(),
             device_id: "d_1".into(),
         };
@@ -408,6 +441,7 @@ mod tests {
             nick_suffix: "e155".into(),
             role: "admin".into(),
             badge: "admin".into(),
+            avatar_key: "a/u_abc-1.jpg".into(),
             token_enc: "enc:v1:secret".into(),
             device_id: "d_1".into(),
         };
@@ -417,6 +451,7 @@ mod tests {
         assert!(!text.contains("enc:v1"), "public_session 不得含密文: {text}");
         assert_eq!(v["role"], "admin");
         assert_eq!(v["nickSuffix"], "e155");
+        assert_eq!(v["avatarKey"], "a/u_abc-1.jpg");
     }
 
     #[test]

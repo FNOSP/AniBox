@@ -299,7 +299,7 @@ pub async fn community_v2_post_replies(app: tauri::AppHandle, post_id: String) -
     let v2_fut = get_authed(&app, &v2_path);
     let (v1_res, v2_res) = tokio::join!(v1_fut, v2_fut);
 
-    let mut badge_map: std::collections::HashMap<String, (String, String, bool)> = std::collections::HashMap::new();
+    let mut badge_map: std::collections::HashMap<String, (String, String, bool, String)> = std::collections::HashMap::new();
     if let Ok(w) = v2_res {
         if let Some(arr) = w.get("comments").and_then(|v| v.as_array()) {
             for c in arr {
@@ -307,7 +307,8 @@ pub async fn community_v2_post_replies(app: tauri::AppHandle, post_id: String) -
                     let badge = c.get("badge").and_then(|v| v.as_str()).unwrap_or("user").to_string();
                     let suffix = c.get("nickSuffix").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let mine = c.get("mine").and_then(|v| v.as_bool()).unwrap_or(false);
-                    badge_map.insert(cid.to_string(), (badge, suffix, mine));
+                    let avatar_key = c.get("avatarKey").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    badge_map.insert(cid.to_string(), (badge, suffix, mine, avatar_key));
                 }
             }
         }
@@ -323,9 +324,12 @@ pub async fn community_v2_post_replies(app: tauri::AppHandle, post_id: String) -
     for it in &mut items {
         if let Some(obj) = it.as_object_mut() {
             let cid = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            if let Some((badge, suffix, mine)) = badge_map.get(&cid) {
+            if let Some((badge, suffix, mine, avatar_key)) = badge_map.get(&cid) {
                 obj.insert("badge".into(), json!(badge));
                 obj.insert("nickSuffix".into(), json!(suffix));
+                if !avatar_key.is_empty() {
+                    obj.insert("avatarKey".into(), json!(avatar_key));
+                }
                 if *mine {
                     obj.insert("mine".into(), json!(true));
                 }

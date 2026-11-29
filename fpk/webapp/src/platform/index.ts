@@ -287,9 +287,20 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     return r as T;
   }
 
+  /* 0.45) [lc-2518] 飞牛 OAuth 授权登录第一步（取 app_id + 拼授权页 URL） */
+  if (cmd === "webapp_oauth_start") {
+    return (await apiGet("/app/fntvplus/api/bridge/webapp/oauth/start")) as T;
+  }
+
   /* 0.5) [lc-2509] 账号密码登录桥（独立端点：响应带 Set-Cookie，不走 invoke 通道） */
   if (cmd === "webapp_login") {
     const a = args ?? {};
+    // [lc-2518] oauth_code 分支（授权码换 token）与账号密码分支同端点
+    if (a.oauth_code) {
+      return (await apiPost("/app/fntvplus/api/bridge/webapp/login", {
+        oauth_code: String(a.oauth_code),
+      })) as T;
+    }
     return (await apiPost("/app/fntvplus/api/bridge/webapp/login", {
       username: a.username ?? "",
       password: a.password ?? "",

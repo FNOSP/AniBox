@@ -80,6 +80,8 @@ func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/invoke", b.webappInvoke)
 	// [lc-2509] 账号密码登录桥：SPA 内建登录（不跳出命名空间），见 webapp_login.go
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/login", b.handleWebappLogin)
+	// [lc-2518] 飞牛 OAuth 授权登录第一步：取 app_id + 拼授权页 URL（用户拍板走飞牛授权登录）
+	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
 }
 
 // webappInvoke 统一命令分发。每个 case 对齐 Rust 侧命令注释里的飞牛端点。

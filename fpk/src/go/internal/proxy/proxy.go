@@ -107,6 +107,18 @@ func NewServer(d Deps) *Server {
 		http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
 	})
 
+	// 2e) [lc-2518] 飞牛 OAuth 授权回调：/signin 授权完成后 fnOS 302 到
+	//      redirect_uri（/app/fntvplus/oauth/result?code=xxx）——在此读 code →
+	//      302 回 SPA（?oauth_code=），SPA 用它走 /webapp/login 的 oauth_code 分支换 token。
+	mux.HandleFunc("/app/fntvplus/oauth/result", func(w http.ResponseWriter, r *http.Request) {
+		code := r.URL.Query().Get("code")
+		if code == "" {
+			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, "/app/fntvplus/web/?oauth_code="+url.QueryEscape(code), http.StatusFound)
+	})
+
 	// 2d) [fpk-webapp] 网页端图片代理：/app/fntvplus/img/（对齐桌面 imgproto.rs 的
 	//      __tmdb/__bgm/__dj 轨 + 社区图 __cm；磁盘缓存落 VarDir/imgcache）。
 	//      SPA 图片函数（images.ts）不再输出桌面自定义协议 fntvimg://——浏览器里

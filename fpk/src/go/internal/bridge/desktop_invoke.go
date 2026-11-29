@@ -181,11 +181,13 @@ func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFu
 	case "metadata_clear_override":
 		return b.handleMetadataClearOverride(a)
 
-	/* ── [lc-2548] 字幕搜索/下载（四纯 API 源）── */
+	/* ── [lc-2548/2551] 字幕搜索/下载（六源：四 API 源 + subhd/acgrip 论坛源）── */
 	case "subtitle_search":
-		return b.handleSubtitleSearch(a)
+		return b.handleSubtitleSearchV2(a)
 	case "subtitle_download":
-		return b.handleSubtitleDownload(a)
+		return b.handleSubtitleDownloadV2(a)
+	case "subtitle_source_login":
+		return b.handleSubtitleSourceLogin(a)
 
 	/* ── [lc-2548] 反馈工单列表（stats.690075.xyz + 本地索引）── */
 	case "feedback_list":

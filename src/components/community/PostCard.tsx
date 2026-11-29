@@ -26,6 +26,7 @@ import {
   type TmdbMiniMeta,
 } from "../../lib/community";
 import { tmdbImg } from "../../lib/images";
+import type { TmdbDiscoverItem } from "../../types";
 import { PostReplyThread, avatarColor } from "./PostReplyThread";
 import { ReactionBar } from "./ReactionBar";
 import { ReportDialog } from "./ReportDialog";
@@ -71,6 +72,7 @@ export function PostCard({
   onChanged,
   onPlanChanged,
   onReactionsChange,
+  onOpenWork,
 }: {
   post: CommunityPost;
   workMeta?: TmdbMiniMeta | null;
@@ -84,6 +86,7 @@ export function PostCard({
   onChanged?: (p: CommunityPost) => void;
   onPlanChanged?: (postId: string, next: PostPlanMeta) => void;
   onReactionsChange?: (postId: string, next: PostReactionItem[]) => void;
+  onOpenWork?: (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
 }) {
   const [repliesOpen, setRepliesOpen] = useState(defaultExpandReplies);
   const [replyCount, setReplyCount] = useState<number | null>(null);
@@ -213,28 +216,74 @@ export function PostCard({
         </div>
       </div>
 
-      {/* 交流讨论：内嵌影视作品锚点小卡 */}
-      {!isFeedback && post.workTitle && (
-        <div className="cv2-work-anchor">
-          <div className="cv2-work-thumb">
-            {posterSrc ? (
-              <img src={posterSrc} alt="" loading="lazy" draggable={false} />
-            ) : (
-              <IcoFilm size={16} />
-            )}
-          </div>
-          <div className="cv2-work-meta">
-            <div className="cv2-work-trow">
-              <span className="cv2-work-chip">{post.mediaType === "movie" ? "电影" : "剧集"}</span>
-              <b className="cv2-work-name">{workMeta?.title || post.workTitle}</b>
-              {workMeta?.year && <span className="cv2-sr-year">{workMeta.year}</span>}
+      {/* 交流讨论：内嵌影视作品锚点小卡（支持点击直达详情页） */}
+      {!isFeedback &&
+        post.workTitle &&
+        (onOpenWork && post.tmdbId > 0 ? (
+          <button
+            type="button"
+            className="cv2-work-anchor clickable"
+            onClick={() =>
+              onOpenWork(
+                {
+                  tmdbId: post.tmdbId,
+                  title: workMeta?.title || post.workTitle,
+                  originalTitle: workMeta?.originalTitle || "",
+                  year: workMeta?.year || "",
+                  date: workMeta?.year ? `${workMeta.year}-01-01` : "",
+                  state: "unknown",
+                  rating: workMeta?.rating ?? 0,
+                  votes: 0,
+                  popularity: 0,
+                  poster: workMeta?.poster || "",
+                  backdropPath: workMeta?.backdropPath || "",
+                  overview: "",
+                  genres: [],
+                },
+                post.mediaType,
+              )
+            }
+            title={`查看《${workMeta?.title || post.workTitle}》详情`}
+          >
+            <div className="cv2-work-thumb">
+              {posterSrc ? (
+                <img src={posterSrc} alt="" loading="lazy" draggable={false} />
+              ) : (
+                <IcoFilm size={16} />
+              )}
             </div>
-            {workMeta?.originalTitle && workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
-              <div className="cv2-work-orig">{workMeta.originalTitle}</div>
-            )}
+            <div className="cv2-work-meta">
+              <div className="cv2-work-trow">
+                <span className="cv2-work-chip">{post.mediaType === "movie" ? "电影" : "剧集"}</span>
+                <b className="cv2-work-name">{workMeta?.title || post.workTitle}</b>
+                {workMeta?.year && <span className="cv2-sr-year">{workMeta.year}</span>}
+              </div>
+              {workMeta?.originalTitle && workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
+                <div className="cv2-work-orig">{workMeta.originalTitle}</div>
+              )}
+            </div>
+          </button>
+        ) : (
+          <div className="cv2-work-anchor">
+            <div className="cv2-work-thumb">
+              {posterSrc ? (
+                <img src={posterSrc} alt="" loading="lazy" draggable={false} />
+              ) : (
+                <IcoFilm size={16} />
+              )}
+            </div>
+            <div className="cv2-work-meta">
+              <div className="cv2-work-trow">
+                <span className="cv2-work-chip">{post.mediaType === "movie" ? "电影" : "剧集"}</span>
+                <b className="cv2-work-name">{workMeta?.title || post.workTitle}</b>
+                {workMeta?.year && <span className="cv2-sr-year">{workMeta.year}</span>}
+              </div>
+              {workMeta?.originalTitle && workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
+                <div className="cv2-work-orig">{workMeta.originalTitle}</div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        ))}
 
       {/* 标题与正文 */}
       {isFeedback && fbParsed ? (

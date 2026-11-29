@@ -13,6 +13,7 @@ import {
   Lightbulb as IcoIdea,
   Lock as IcoLock,
   MessageSquare as IcoMsg,
+  Radio as IcoChannel,
   Search as IcoSearch,
   ShieldCheck as IcoShield,
   Sparkles as IcoNew,
@@ -37,6 +38,7 @@ import {
   type PostReactionItem,
   type TmdbMiniMeta,
 } from "../../lib/community";
+import type { TmdbDiscoverItem } from "../../types";
 import { PersonalDashboard } from "../discover/community/PersonalDashboard";
 import { AdminPanel } from "./AdminPanel";
 import { AuthPanel } from "./AuthPanel";
@@ -45,6 +47,7 @@ import { PostCard } from "./PostCard";
 import { PostComposer } from "./PostComposer";
 import { PostDetail } from "./PostDetail";
 import { TgChannelPost } from "./TgChannelPost";
+import { TgChannelSidebar } from "./TgChannelSidebar";
 import { groupByTgDate } from "./tgDateGroup";
 
 type Tab = "talk" | "feedback" | "mine" | "notifications" | "admin";
@@ -65,11 +68,13 @@ export function CommunityPage({
   guest = false,
   onBack,
   onRequireLogin,
+  onOpenDetail,
 }: {
   embedded?: boolean;
   guest?: boolean;
   onBack?: () => void;
   onRequireLogin?: () => void;
+  onOpenDetail?: (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
 }) {
   const [session, setSession] = useState<LoadState>("loading");
   const [tab, setTab] = useState<Tab>("talk");
@@ -342,7 +347,7 @@ export function CommunityPage({
       />
 
       {detailId ? (
-        <PostDetail postId={detailId} onBack={() => setDetailId("")} />
+        <PostDetail postId={detailId} onBack={() => setDetailId("")} onOpenWork={onOpenDetail} />
       ) : (
         <div className="dhub-cm-feed">
           {/* 主分区标签栏 */}
@@ -444,160 +449,216 @@ export function CommunityPage({
               )}
             </div>
           ) : (
-            /* 交流讨论 / 我的动态 */
+            /* 交流讨论（Telegram 双栏频道窗口） / 我的动态 */
             <div className="cv2-talk-wrap">
-              {tab === "talk" && (
-                <div className="cv2-toolbar">
-                  <div className="cv2-filter-row">
-                    <button
-                      type="button"
-                      className={`cv2-fpill${talkSort === "new" && talkFilter === "all" ? " on" : ""}`}
-                      onClick={() => {
-                        setTalkSort("new");
-                        setTalkFilter("all");
-                      }}
-                    >
-                      <IcoNew size={12} /> 最新动态
-                    </button>
-                    <button
-                      type="button"
-                      className={`cv2-fpill${talkSort === "hot" ? " on" : ""}`}
-                      onClick={() => setTalkSort("hot")}
-                    >
-                      <IcoFlame size={12} /> 置顶热议
-                    </button>
-                    <button
-                      type="button"
-                      className={`cv2-fpill${talkFilter === "high" ? " on" : ""}`}
-                      onClick={() => setTalkFilter((f) => (f === "high" ? "all" : "high"))}
-                    >
-                      <IcoStar size={12} /> 高分推荐
-                    </button>
-                    <button
-                      type="button"
-                      className={`cv2-fpill${talkFilter === "tv" ? " on" : ""}`}
-                      onClick={() => setTalkFilter((f) => (f === "tv" ? "all" : "tv"))}
-                    >
-                      剧集
-                    </button>
-                    <button
-                      type="button"
-                      className={`cv2-fpill${talkFilter === "movie" ? " on" : ""}`}
-                      onClick={() => setTalkFilter((f) => (f === "movie" ? "all" : "movie"))}
-                    >
-                      电影
-                    </button>
-                  </div>
-
-                  <div className="cv2-toolbar-right">
-                    <div className="cv2-mini-search">
-                      <IcoSearch size={13} />
-                      <input
-                        value={talkQuery}
-                        onChange={(e) => setTalkQuery(e.target.value)}
-                        placeholder="检索作品或关键词…"
-                      />
-                    </div>
-                    {!banned && !composing && (
-                      <button
-                        type="button"
-                        className="pl-solid pl-h-sm"
-                        onClick={() => setComposing(true)}
-                      >
-                        <IcoEdit size={13} />
-                        发布动态
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {tab === "talk" && composing && !banned && (
-                <div className="cv2-card">
-                  <PostComposer
-                    board="talk"
-                    onPosted={(p) => {
-                      setComposing(false);
-                      setPosts((prev) => [p, ...(prev ?? [])]);
-                      void hydrateListMeta([p]);
-                    }}
-                    onCancel={() => setComposing(false)}
-                  />
-                </div>
-              )}
-
               {feedErr && <div className="set-warn cv2-warn">{feedErr}</div>}
 
               {tab === "talk" ? (
-                <div className="tg-channel-canvas">
-                  <div className="tg-channel-stream">
-                    {filteredTalkPosts !== null &&
-                      groupByTgDate(filteredTalkPosts).map((grp) => (
-                        <div key={grp.dayKey} className="tg-channel-group">
-                          <div className="tg-date-row">
-                            <span className="tg-date-pill">{grp.label}</span>
+                <div className="tg-shell">
+                  <div className="tg-chan-main">
+                    {/* Telegram 频道顶栏 */}
+                    <div className="tg-chan-head">
+                      <div className="tg-chan-head-top">
+                        <div className="tg-chan-id">
+                          <span className="tg-chan-avatar" aria-hidden="true">
+                            <IcoChannel size={18} strokeWidth={2} />
+                          </span>
+                          <div className="tg-chan-titles">
+                            <span className="tg-chan-name">AniBox 交流频道</span>
+                            <span className="tg-chan-sub">
+                              {filteredTalkPosts === null
+                                ? "同步消息中…"
+                                : `${filteredTalkPosts.length} 条频道消息`}
+                            </span>
                           </div>
-                          {grp.items.map((p) => (
-                            <TgChannelPost
-                              key={p.id}
-                              post={p}
-                              workMeta={workMetaMap[`${p.mediaType}:${p.tmdbId}`]}
-                              reactions={reactionMap[p.id]}
-                              canWrite={!banned}
-                              onDelete={p.mine ? (x) => void remove(x) : undefined}
-                              canReport={!p.mine}
-                              isAdmin={isAdmin}
-                              onChanged={(updated) =>
-                                setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
-                              }
-                              onReactionsChange={(postId, next) =>
-                                setReactionMap((prev) => ({ ...prev, [postId]: next }))
-                              }
-                            />
-                          ))}
                         </div>
-                      ))}
-                    {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
-                    {filteredTalkPosts !== null && filteredTalkPosts.length === 0 && !feedErr && (
-                      <div className="empty">当前筛选下暂无动态，来发布第一条影评吧</div>
+
+                        <div className="tg-chan-head-acts">
+                          <div className="cv2-mini-search">
+                            <IcoSearch size={13} />
+                            <input
+                              value={talkQuery}
+                              onChange={(e) => setTalkQuery(e.target.value)}
+                              placeholder="检索作品或关键词…"
+                            />
+                          </div>
+                          {!banned && !composing && (
+                            <button
+                              type="button"
+                              className="pl-solid pl-h-sm"
+                              onClick={() => setComposing(true)}
+                            >
+                              <IcoEdit size={13} />
+                              发布动态
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="tg-chan-filters">
+                        <button
+                          type="button"
+                          className={`cv2-fpill${talkSort === "new" && talkFilter === "all" ? " on" : ""}`}
+                          onClick={() => {
+                            setTalkSort("new");
+                            setTalkFilter("all");
+                          }}
+                        >
+                          <IcoNew size={12} /> 最新动态
+                        </button>
+                        <button
+                          type="button"
+                          className={`cv2-fpill${talkSort === "hot" ? " on" : ""}`}
+                          onClick={() => setTalkSort("hot")}
+                        >
+                          <IcoFlame size={12} /> 置顶热议
+                        </button>
+                        <button
+                          type="button"
+                          className={`cv2-fpill${talkFilter === "high" ? " on" : ""}`}
+                          onClick={() => setTalkFilter((f) => (f === "high" ? "all" : "high"))}
+                        >
+                          <IcoStar size={12} /> 高分推荐
+                        </button>
+                        <button
+                          type="button"
+                          className={`cv2-fpill${talkFilter === "tv" ? " on" : ""}`}
+                          onClick={() => setTalkFilter((f) => (f === "tv" ? "all" : "tv"))}
+                        >
+                          剧集
+                        </button>
+                        <button
+                          type="button"
+                          className={`cv2-fpill${talkFilter === "movie" ? " on" : ""}`}
+                          onClick={() => setTalkFilter((f) => (f === "movie" ? "all" : "movie"))}
+                        >
+                          电影
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 频道消息流画布 */}
+                    <div className="tg-channel-canvas in-shell">
+                      <div className="tg-channel-stream">
+                        {filteredTalkPosts !== null &&
+                          groupByTgDate(filteredTalkPosts).map((grp) => (
+                            <div key={grp.dayKey} className="tg-channel-group">
+                              <div className="tg-date-row">
+                                <span className="tg-date-pill">{grp.label}</span>
+                              </div>
+                              {grp.items.map((p) => (
+                                <TgChannelPost
+                                  key={p.id}
+                                  post={p}
+                                  workMeta={workMetaMap[`${p.mediaType}:${p.tmdbId}`]}
+                                  reactions={reactionMap[p.id]}
+                                  canWrite={!banned}
+                                  onDelete={p.mine ? (x) => void remove(x) : undefined}
+                                  canReport={!p.mine}
+                                  isAdmin={isAdmin}
+                                  onChanged={(updated) =>
+                                    setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
+                                  }
+                                  onReactionsChange={(postId, next) =>
+                                    setReactionMap((prev) => ({ ...prev, [postId]: next }))
+                                  }
+                                  onOpenWork={onOpenDetail}
+                                />
+                              ))}
+                            </div>
+                          ))}
+                        {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
+                        {filteredTalkPosts !== null && filteredTalkPosts.length === 0 && !feedErr && (
+                          <div className="empty">当前筛选下暂无动态，来发布第一条影评吧</div>
+                        )}
+                        {nextCursor !== null && (
+                          <button
+                            type="button"
+                            className="cv2-more"
+                            onClick={() => void loadMore()}
+                            disabled={loadingMore}
+                          >
+                            {loadingMore ? "加载中…" : "加载更多动态"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 频道底部快捷发帖栏 / 内嵌发帖器 */}
+                    {!banned && (
+                      <div className="tg-chan-foot">
+                        {composing ? (
+                          <PostComposer
+                            board="talk"
+                            onPosted={(p) => {
+                              setComposing(false);
+                              setPosts((prev) => [p, ...(prev ?? [])]);
+                              void hydrateListMeta([p]);
+                            }}
+                            onCancel={() => setComposing(false)}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="tg-foot-trigger"
+                            onClick={() => setComposing(true)}
+                          >
+                            <span className="tg-foot-trigger-left">
+                              <IcoEdit size={14} />
+                              <span>在频道发布一条剧评或讨论…</span>
+                            </span>
+                            <span className="tg-foot-trigger-cta">发布动态</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
+
+                  {/* 右侧频道信息与热议作品栏 */}
+                  <TgChannelSidebar
+                    posts={posts ?? []}
+                    workMetaMap={workMetaMap}
+                    onOpenWork={onOpenDetail}
+                  />
                 </div>
               ) : (
-                <div className="cv2-post-list">
-                  {(filteredTalkPosts ?? []).map((p) => (
-                    <PostCard
-                      key={p.id}
-                      post={p}
-                      workMeta={p.board === "talk" ? workMetaMap[`${p.mediaType}:${p.tmdbId}`] : null}
-                      plan={p.board === "feedback" ? minePlanMap[p.id] : undefined}
-                      reactions={reactionMap[p.id]}
-                      canWrite={!banned}
-                      onDelete={p.mine ? (x) => void remove(x) : undefined}
-                      canReport={false}
-                      isAdmin={isAdmin}
-                      onChanged={(updated) =>
-                        setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
-                      }
-                      onPlanChanged={(postId, next) =>
-                        setMinePlanMap((prev) => ({ ...prev, [postId]: next }))
-                      }
-                      onReactionsChange={(postId, next) =>
-                        setReactionMap((prev) => ({ ...prev, [postId]: next }))
-                      }
-                    />
-                  ))}
-                  {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
-                  {filteredTalkPosts !== null && filteredTalkPosts.length === 0 && !feedErr && (
-                    <div className="empty">还没有发布过动态</div>
-                  )}
-                </div>
-              )}
+                <>
+                  <div className="cv2-post-list">
+                    {(filteredTalkPosts ?? []).map((p) => (
+                      <PostCard
+                        key={p.id}
+                        post={p}
+                        workMeta={p.board === "talk" ? workMetaMap[`${p.mediaType}:${p.tmdbId}`] : null}
+                        plan={p.board === "feedback" ? minePlanMap[p.id] : undefined}
+                        reactions={reactionMap[p.id]}
+                        canWrite={!banned}
+                        onDelete={p.mine ? (x) => void remove(x) : undefined}
+                        canReport={false}
+                        isAdmin={isAdmin}
+                        onChanged={(updated) =>
+                          setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
+                        }
+                        onPlanChanged={(postId, next) =>
+                          setMinePlanMap((prev) => ({ ...prev, [postId]: next }))
+                        }
+                        onReactionsChange={(postId, next) =>
+                          setReactionMap((prev) => ({ ...prev, [postId]: next }))
+                        }
+                        onOpenWork={onOpenDetail}
+                      />
+                    ))}
+                    {filteredTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
+                    {filteredTalkPosts !== null && filteredTalkPosts.length === 0 && !feedErr && (
+                      <div className="empty">还没有发布过动态</div>
+                    )}
+                  </div>
 
-              {nextCursor !== null && (
-                <button type="button" className="cv2-more" onClick={() => void loadMore()} disabled={loadingMore}>
-                  {loadingMore ? "加载中…" : "加载更多动态"}
-                </button>
+                  {nextCursor !== null && (
+                    <button type="button" className="cv2-more" onClick={() => void loadMore()} disabled={loadingMore}>
+                      {loadingMore ? "加载中…" : "加载更多动态"}
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}

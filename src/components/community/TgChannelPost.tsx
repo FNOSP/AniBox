@@ -26,6 +26,7 @@ import {
   type TmdbMiniMeta,
 } from "../../lib/community";
 import { tmdbImg } from "../../lib/images";
+import type { TmdbDiscoverItem } from "../../types";
 import { PostReplyThread, avatarColor } from "./PostReplyThread";
 import { ReactionBar } from "./ReactionBar";
 import { ReportDialog } from "./ReportDialog";
@@ -68,6 +69,7 @@ export function TgChannelPost({
   isAdmin = false,
   onChanged,
   onReactionsChange,
+  onOpenWork,
 }: {
   post: CommunityPost;
   workMeta?: TmdbMiniMeta | null;
@@ -79,6 +81,7 @@ export function TgChannelPost({
   isAdmin?: boolean;
   onChanged?: (p: CommunityPost) => void;
   onReactionsChange?: (postId: string, next: PostReactionItem[]) => void;
+  onOpenWork?: (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
 }) {
   const [repliesOpen, setRepliesOpen] = useState(defaultExpandReplies);
   const [replyCount, setReplyCount] = useState<number | null>(null);
@@ -124,6 +127,31 @@ export function TgChannelPost({
     badge: post.badge,
   });
 
+  const canOpenWork = Boolean(onOpenWork && post.tmdbId > 0 && post.workTitle);
+
+  const handleOpenWork = () => {
+    if (!canOpenWork || !onOpenWork) return;
+    onOpenWork(
+      {
+        tmdbId: post.tmdbId,
+        title: workMeta?.title || post.workTitle,
+        originalTitle: workMeta?.originalTitle || "",
+        year: workMeta?.year || "",
+        date: workMeta?.year ? `${workMeta.year}-01-01` : "",
+        state: "unknown",
+        rating: workMeta?.rating ?? 0,
+        votes: 0,
+        popularity: 0,
+        poster: workMeta?.poster || "",
+        backdropPath: workMeta?.backdropPath || "",
+        overview: "",
+        genres: [],
+      },
+      post.mediaType,
+    );
+  };
+
+  const showAdminDelete = isAdmin && !(post.mine && onDelete);
   const showSideOps =
     !post.deleted &&
     ((canReport && !post.retracted && !post.mine) || isAdmin || (post.mine && Boolean(onDelete)));
@@ -177,29 +205,61 @@ export function TgChannelPost({
               ) : null}
             </div>
 
-            {/* 内嵌影视作品预览（Telegram WebPage Preview 样式） */}
-            {post.workTitle && (
-              <div className="tg-webpage">
-                <div className="tg-webpage-text">
-                  <span className="tg-webpage-site">
-                    {post.mediaType === "movie" ? "电影" : "剧集"}
-                    {workMeta?.year ? ` ${workMeta.year}` : ""}
-                  </span>
-                  <span className="tg-webpage-title">{workMeta?.title || post.workTitle}</span>
-                  {workMeta?.originalTitle &&
-                    workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
-                      <span className="tg-webpage-desc">{workMeta.originalTitle}</span>
+            {/* 内嵌影视作品预览（Telegram WebPage Preview 样式；可点击直达作品详情页） */}
+            {post.workTitle &&
+              (canOpenWork ? (
+                <button
+                  type="button"
+                  className="tg-webpage clickable"
+                  onClick={handleOpenWork}
+                  title={`查看《${workMeta?.title || post.workTitle}》详情`}
+                >
+                  <div className="tg-webpage-text">
+                    <span className="tg-webpage-site">
+                      <span>
+                        {post.mediaType === "movie" ? "电影" : "剧集"}
+                        {workMeta?.year ? ` ${workMeta.year}` : ""}
+                      </span>
+                      <span className="tg-webpage-linkhint">
+                        查看详情 <IcoChevronRight size={12} />
+                      </span>
+                    </span>
+                    <span className="tg-webpage-title">{workMeta?.title || post.workTitle}</span>
+                    {workMeta?.originalTitle &&
+                      workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
+                        <span className="tg-webpage-desc">{workMeta.originalTitle}</span>
+                      )}
+                  </div>
+                  <div className="tg-webpage-thumb">
+                    {posterSrc ? (
+                      <img src={posterSrc} alt="" loading="lazy" draggable={false} />
+                    ) : (
+                      <IcoFilm size={16} />
                     )}
+                  </div>
+                </button>
+              ) : (
+                <div className="tg-webpage">
+                  <div className="tg-webpage-text">
+                    <span className="tg-webpage-site">
+                      {post.mediaType === "movie" ? "电影" : "剧集"}
+                      {workMeta?.year ? ` ${workMeta.year}` : ""}
+                    </span>
+                    <span className="tg-webpage-title">{workMeta?.title || post.workTitle}</span>
+                    {workMeta?.originalTitle &&
+                      workMeta.originalTitle !== (workMeta.title || post.workTitle) && (
+                        <span className="tg-webpage-desc">{workMeta.originalTitle}</span>
+                      )}
+                  </div>
+                  <div className="tg-webpage-thumb">
+                    {posterSrc ? (
+                      <img src={posterSrc} alt="" loading="lazy" draggable={false} />
+                    ) : (
+                      <IcoFilm size={16} />
+                    )}
+                  </div>
                 </div>
-                <div className="tg-webpage-thumb">
-                  {posterSrc ? (
-                    <img src={posterSrc} alt="" loading="lazy" draggable={false} />
-                  ) : (
-                    <IcoFilm size={16} />
-                  )}
-                </div>
-              </div>
-            )}
+              ))}
 
             {/* 标题与正文 */}
             {post.title && <h4 className="tg-post-title">{post.title}</h4>}
@@ -268,16 +328,18 @@ export function TgChannelPost({
                   >
                     {post.retracted ? <IcoRestore size={13} /> : <IcoRetract size={13} />}
                   </button>
-                  <button
-                    type="button"
-                    className="tg-side-btn danger"
-                    disabled={busyAdmin}
-                    onClick={() => void actDelete()}
-                    title="管理员删除"
-                    aria-label="管理员删除"
-                  >
-                    <IcoTrash size={13} />
-                  </button>
+                  {showAdminDelete && (
+                    <button
+                      type="button"
+                      className="tg-side-btn danger"
+                      disabled={busyAdmin}
+                      onClick={() => void actDelete()}
+                      title="管理员删除"
+                      aria-label="管理员删除"
+                    >
+                      <IcoTrash size={13} />
+                    </button>
+                  )}
                 </>
               )}
               {post.mine && onDelete && (

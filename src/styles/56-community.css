@@ -192,6 +192,55 @@
   color: var(--text-strong);
   font-weight: 700;
   flex: none;
+  overflow: hidden;
+}
+.cv2-avatar.has-img,
+.cv2-fava.has-img,
+.cv2-rava.has-img {
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+.cv2-ava-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+.cv2-avatar-btn {
+  position: relative;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  flex: none;
+  display: inline-flex;
+}
+.cv2-avatar-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.cv2-avatar-mask {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.48);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.cv2-avatar-btn:hover .cv2-avatar-mask,
+.cv2-avatar-btn:focus-visible .cv2-avatar-mask {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv2-avatar-mask {
+    transition: none;
+  }
 }
 .cv2-acct-main {
   flex: 1;

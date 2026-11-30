@@ -39,37 +39,41 @@ fn official_default() -> Vec<DanmakuSource> {
     }]
 }
 
+/// 同步读取弹弹play 兼容源列表（文件缺失/损坏 → 官方默认）。
+/// 供 Tauri 命令与详情页弹幕摘要模块共用。
+pub fn read_sources(app: &AppHandle) -> Vec<DanmakuSource> {
+    let Ok(p) = file_path(app) else {
+        return official_default();
+    };
+    match std::fs::read_to_string(&p) {
+        Ok(s) => match serde_json::from_str::<Value>(&s) {
+            Ok(v) => {
+                let sources = v
+                    .get("sources")
+                    .and_then(|x| x.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let mut out = Vec::new();
+                for s in sources {
+                    // 逐项宽容解析：坏一项丢一项，不让单项拖垮整份列表
+                    if let Ok(mut d) = serde_json::from_value::<DanmakuSource>(s) {
+                        normalize(&mut d);
+                        out.push(d);
+                    }
+                }
+                out
+            }
+            Err(_) => official_default(),
+        },
+        Err(_) => official_default(),
+    }
+}
+
 /// 读列表（文件缺失/损坏 → 官方默认，绝不 Err——面板始终可编辑并重写修复）。
 #[tauri::command]
 pub async fn danmaku_sources_get(app: AppHandle) -> Result<serde_json::Value, String> {
-    let p = file_path(&app)?;
-    let list: Vec<DanmakuSource> = match std::fs::read_to_string(&p) {
-        Ok(s) => {
-            match serde_json::from_str::<Value>(&s) {
-                Ok(v) => {
-                    let sources = v
-                        .get("sources")
-                        .and_then(|x| x.as_array())
-                        .cloned()
-                        .unwrap_or_default();
-                    let mut out = Vec::new();
-                    for s in sources {
-                        // 逐项宽容解析：坏一项丢一项，不让单项拖垮整份列表
-                        if let Ok(mut d) = serde_json::from_value::<DanmakuSource>(s) {
-                            normalize(&mut d);
-                            out.push(d);
-                        }
-                    }
-                    out
-                }
-                Err(_) => {
-                    // 损坏：回落默认（面板一保存即修复）
-                    official_default()
-                }
-            }
-        }
-        Err(_) => official_default(),
-    };
+    let _ = file_path(&app)?;
+    let list = read_sources(&app);
     Ok(json!({ "sources": list, "restartNeeded": false }))
 }
 

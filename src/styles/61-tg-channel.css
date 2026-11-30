@@ -292,6 +292,16 @@ button.tg-ftab.on::after {
   background: var(--tg-accent);
 }
 
+/* 频道消息画布容器（承载滚动区与右下角悬浮按钮） */
+.tg-canvas-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 /* 频道消息画布 */
 .tg-channel-canvas {
   position: relative;
@@ -1475,6 +1485,142 @@ button.tg-emoji-cell img {
   user-select: all;
 }
 
+/* ── Telegram 顶部更早历史条 / 未读消息分隔条 / 右下角回到底部按钮 ── */
+.tg-load-older-row {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 6px;
+}
+
+button.tg-load-older-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 999px;
+  background: var(--tg-date-bg);
+  color: var(--tg-date-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+
+button.tg-load-older-btn:hover:not(:disabled) {
+  background: var(--tg-side-btn-hover);
+  transform: none;
+}
+
+button.tg-load-older-btn:disabled {
+  opacity: 0.78;
+  cursor: default;
+}
+
+.tg-spin {
+  animation: tg-spin-rot 0.9s linear infinite;
+}
+
+@keyframes tg-spin-rot {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Telegram 风格未读消息分隔横条 */
+.tg-unread-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px -8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--tg-accent);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  user-select: none;
+}
+
+[data-theme="dark"] .tg-unread-divider {
+  background: rgba(33, 33, 33, 0.9);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.36);
+}
+
+/* Telegram 风格右下角回到底部圆形悬浮按钮 + 未读数角标 */
+button.tg-scroll-down-btn {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  z-index: 6;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--tg-canvas-border);
+  background: var(--tg-surface);
+  color: var(--tg-text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.14);
+  opacity: 0;
+  transform: translateY(10px) scale(0.92);
+  pointer-events: none;
+  transition:
+    opacity 180ms ease-out,
+    transform 200ms ease-out,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+[data-theme="dark"] button.tg-scroll-down-btn {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+button.tg-scroll-down-btn.visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+button.tg-scroll-down-btn:hover {
+  background: var(--tg-bubble-hover);
+  color: var(--tg-accent);
+  transform: translateY(0) scale(1);
+}
+
+button.tg-scroll-down-btn:active {
+  transform: translateY(0) scale(0.95);
+}
+
+.tg-scroll-down-badge {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--tg-accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tg-msg,
   .tg-bubble,
@@ -1488,7 +1634,9 @@ button.tg-emoji-cell img {
   button.tg-aside-work,
   .tg-aside-go,
   .tg-emoji-pop,
-  button.tg-emoji-cell {
+  button.tg-emoji-cell,
+  button.tg-scroll-down-btn,
+  .tg-spin {
     animation: none;
     transition: none;
   }

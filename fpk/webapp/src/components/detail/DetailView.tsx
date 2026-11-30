@@ -628,7 +628,16 @@ export function DetailView({
     return () => window.clearTimeout(t);
   }, [tab]);
 
-  const isSeries = base.type === "TvSeries" || base.type === "TV";
+  /* [lc-2565] 剧集判定要容错：从「继续观看」进来的是 **Episode/Season** 条目
+     （guid 是集/季 guid、parent_guid 指向季/剧），按严格等值判断会把它当电影，
+     整页渲染成「杂志风」单页（mved-detail），海报/选集/右栏全丢（真机实证）。
+     Go 侧 get_continue_watching 已做剧级改写（continue_watching.go），这里是
+     第二道防线：即便上游形状变了（改写失效），Episode/Season 也不能走电影版式。 */
+  const typeLower = String(base.type ?? "").toLowerCase();
+  const isSeries =
+    base.type === "TvSeries" || base.type === "TV" ||
+    typeLower === "tvseries" || typeLower === "tv" ||
+    typeLower === "episode" || typeLower === "season";
   // [lc-1652] 电影（非剧集、且有飞牛条目）走「沉浸式」样板版式；发现页占位条目保持原样
   const isMovie = !isSeries && !/^discover-/.test(base.guid);
   // [lc-1444] 发现页条目形态：guid 是 `discover-<tmdbId>` 占位标识（不是真飞牛 guid），

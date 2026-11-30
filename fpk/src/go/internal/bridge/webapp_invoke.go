@@ -187,8 +187,8 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, v)
-	case "get_continue_watching": // GET /v/api/v1/play/list（剧级改写在网页端 api 层做）
-		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/play/list") })
+	case "get_continue_watching": // GET /v/api/v1/play/list → 剧级改写（见 continue_watching.go）
+		b.webappCallFn(w, func() (map[string]any, error) { return b.handleContinueWatching(fnGet) })
 
 	/* ── 播放元信息 / 版本（lib.rs:1889）── */
 	case "get_media_versions", "get_stream_list": // GET /v/api/v1/stream/list/{guid}（mediainfo 全量字段：video_streams/audio_streams/subtitle_streams/files/file_stream 原样透传）

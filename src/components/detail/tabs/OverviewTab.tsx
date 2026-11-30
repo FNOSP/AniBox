@@ -9,6 +9,12 @@ import { BgmTag } from "../../../types";
 type Props = {
   bgmTags: BgmTag[];
   bgmMeta?: BgmDetailMeta | null;
+  bgmCounts?: Record<string, number> | null;
+  showBgmHistogram?: boolean;
+  bgmIsAnime?: boolean;
+  bgmMatchBusy?: boolean;
+  bgmMatchErr?: string;
+  onRetryBgm?: () => void;
   onRematchBgm?: () => void;
   overview: string;
   setZoom: (u: string) => void;
@@ -20,6 +26,12 @@ type Props = {
 export function OverviewTab({
   bgmTags,
   bgmMeta = null,
+  bgmCounts = null,
+  showBgmHistogram = false,
+  bgmIsAnime = false,
+  bgmMatchBusy = false,
+  bgmMatchErr = "",
+  onRetryBgm,
   onRematchBgm,
   overview,
   setZoom,
@@ -36,9 +48,12 @@ export function OverviewTab({
           <div className="tmdb-sec">
             <div className="tmdb-sec-t">标签</div>
             <div className="dv2-itags">
-              {bgmTags.slice(0, 12).map((t, i) => (
+              {bgmTags.slice(0, 14).map((t, i) => (
                 <span key={`${t.name}-${i}`} className="dtag" title={t.count ? `${t.count} 人标记` : ""}>
-                  {t.name}
+                  <span>{t.name}</span>
+                  {Number(t.count ?? 0) > 0 && (
+                    <span className="dtag-cnt">{Number(t.count).toLocaleString("zh-CN")}</span>
+                  )}
                 </span>
               ))}
             </div>
@@ -56,8 +71,17 @@ export function OverviewTab({
             </div>
           </div>
         )}
-        {/* 检测到有效的 Bangumi 详情数据时，展开展示制作班底、放送信息与收藏统计 */}
-        {bgmMeta && <BgmDetailSection meta={bgmMeta} onRematch={onRematchBgm} />}
+        {/* 检测到有效的 Bangumi 详情数据时展开制作班底/原名别名/收藏统计；动画暂未命中时提供重试与手动匹配 */}
+        <BgmDetailSection
+          meta={bgmMeta}
+          ratingCounts={bgmCounts}
+          showHistogram={showBgmHistogram}
+          isAnime={bgmIsAnime}
+          busy={bgmMatchBusy}
+          error={bgmMatchErr}
+          onRetry={onRetryBgm}
+          onRematch={onRematchBgm}
+        />
         {/* [lc-1404] 剧照由 TmdbExtra 一处渲染（相似剧集/更多块见「更多」页，lc-1565/1566）。
             [lc-1655] 电影页（showStills=false）整块不渲染：剧照改由头图「剧照」按钮全屏轮播。 */}
         {/* [lc-1420] 分块骨架：TMDB 详情没回来之前摆「剧照行」骨架，到位无跳动。

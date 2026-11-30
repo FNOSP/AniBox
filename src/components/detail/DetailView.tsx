@@ -2591,6 +2591,16 @@ export function DetailView({
         <OverviewTab
           bgmTags={bgmTags}
           bgmMeta={bgmMeta}
+          bgmCounts={bgmCounts}
+          showBgmHistogram={isMovie}
+          bgmIsAnime={detectIsAnime(data, genres) === true}
+          bgmMatchBusy={bgmMatchBusy}
+          bgmMatchErr={bgmMatchErr}
+          onRetryBgm={() => {
+            bgmRef.current = null;
+            bgmInflightRef.current = null;
+            setBgmReloadNonce((n) => n + 1);
+          }}
           onRematchBgm={() => setBgmPickerOpen(true)}
           overview={overview}
           setZoom={setZoom}
@@ -2732,7 +2742,20 @@ export function DetailView({
               <div className="mved-alias">{editorialAliases.join(" / ")}</div>
             </div>
           )}
-          {bgmMeta && <BgmDetailSection meta={bgmMeta} onRematch={() => setBgmPickerOpen(true)} />}
+          <BgmDetailSection
+            meta={bgmMeta}
+            ratingCounts={bgmCounts}
+            showHistogram
+            isAnime={detectIsAnime(data, genres) === true}
+            busy={bgmMatchBusy}
+            error={bgmMatchErr}
+            onRetry={() => {
+              bgmRef.current = null;
+              bgmInflightRef.current = null;
+              setBgmReloadNonce((n) => n + 1);
+            }}
+            onRematch={() => setBgmPickerOpen(true)}
+          />
         </div>
       )}
       {tab === "related" && (

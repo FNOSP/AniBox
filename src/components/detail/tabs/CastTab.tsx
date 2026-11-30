@@ -170,8 +170,8 @@ export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy,
             </ul>
           </section>
         )}
-        {/* 制作人员（Bangumi）：经典版在 TMDB 已有 crew 时避免重复；新版 bgmOnly 模式下完整展示 */}
-        {persons.length > 0 && (bgmOnly || crew.length === 0) && (
+        {/* 制作人员（Bangumi）：完整展示动画制作班底（TMDB crew 通常只有少数导演/编剧，不互相遮挡） */}
+        {persons.length > 0 && (
           <section className="dsec">
             <h2 className="dsec-t">
               制作人员

@@ -14,6 +14,14 @@ import {
 import { DetailSkeleton } from "./DetailSkeleton";
 // [lc-1629] 飞牛每集/条目自定义元数据操作弹层（编辑元数据 / 手动匹配 / 刷新 / 解除匹配）
 import { MetaEditModal, type MetaTarget } from "./MetaEditModal";
+import { BgmDetailSection } from "./BgmDetailSection";
+import { BgmMatchModal } from "./BgmMatchModal";
+import {
+  detectIsAnime,
+  extractBgmAnchorId,
+  extractOriginalTitle,
+  parseBgmDetailMeta,
+} from "./bgmMeta";
 import { BGM_PAGE, TAB_LABEL, bgmList, fnosCast, pickGenres } from "./helpers";
 // [GH#8] 播放失败要「看得见」：play-note 在 hero 区易被忽略（mac 用户「点击播放完全没反应」
 // 的反馈即此观感），错误同时走 App 全局 toast。
@@ -611,6 +619,9 @@ export function DetailView({
   const [bgmEps, setBgmEps] = useState<BgmEpisodeRow[]>([]);
   // [lc-1401] Bangumi 条目详情（顶部标签框用它的 tags[]；与 bgm 匹配分开存，语义不同）
   const [bgmSub, setBgmSub] = useState<Record<string, unknown> | null>(null);
+  const [bgmPickerOpen, setBgmPickerOpen] = useState(false);
+  const [bgmReloadNonce, setBgmReloadNonce] = useState(0);
+  const bgmTmdbRetryRef = useRef("");
   // 注意：与吐槽一样**不做 busy 重入闸门** —— StrictMode 的双调用会「首跑 abort + 二跑早退」，
   // 骨架屏会永久卡住；靠 alive 标志丢弃过期结果即可（最坏情况是 dev 下多发一次请求）。
 
@@ -673,7 +684,7 @@ export function DetailView({
      · 单季、多季第一季 → 允许（剧根 subject 就是这一季）；
      · 多季其它季 → 仅当本次 BGM 匹配确实命中了「当前季」且与剧根 subject 不同才允许，
        否则（回落剧根/第一季）一律禁用，避免把第一季的集标题/简介串过来。 */
-  const bgmSeriesSubjectId = Number(base.bgm_id ?? 0) || 0;
+  const bgmSeriesSubjectId = extractBgmAnchorId(data, base);
   const bgmCurrentSubjectId = Number(bgm?.subject_id ?? 0) || 0;
   const bgmMappingAllowed =
     !multiSeason ||
@@ -682,25 +693,31 @@ export function DetailView({
       bgmCurrentSubjectId > 0 &&
       bgmCurrentSubjectId !== bgmSeriesSubjectId);
 
-  // [lc-1444] Bangumi 定位统一入口：发现页右栏条目自带 bgm_id → **直连**（省一次标题匹配，
-  //   也不会匹配错同名番）；否则 bgm_match(标题+年)。结果写 bgmRef + setBgm，供
-  //   首屏标签框 / 影评 / 吐槽 / 更多 / 关联五个懒加载点共用同一条路径。
-  // [lc-1728] 多季条目：Bangumi 的 subject 是「按季」的（第二季是独立 subject）。原来只用剧根
-  //   标题匹配 → 永远命中第一季，于是切到第 2 季时标签/评分/角色/评论/关联全是第一季的数据。
-  //   现在第 2 季起用「剧名 + 季名/季号」重搜一次（cacheKey = 季 guid，独立缓存）；搜不到
-  //   才回落到剧根匹配（此时禁用按集号映射，避免串季）。
-  const resolveBgm = useCallback(async (): Promise<BgmMatch | null> => {
+  const resolveBgm = useCallback(async (forceMatch = false): Promise<BgmMatch | null> => {
     const cached = bgmRef.current;
-    if (cached) return cached;
+    if (cached && !forceMatch) return cached;
     const d = data ?? {};
     const seriesTitle = String(pick(d, ["tvTitle", "title"]) ?? base.title).trim() || base.title;
+    const origTitle = extractOriginalTitle(d, tmdb, seriesTitle);
+    const tmdbGenreList: string[] = Array.isArray(tmdb?.genres)
+      ? (tmdb?.genres as unknown[]).map((x) => String(x))
+      : [];
+    const isAnime = detectIsAnime(d, tmdbGenreList);
+    const anchorId = extractBgmAnchorId(d, base);
+    const currentSeason = seasons[seasonIdx];
+    const seasonEpCount =
+      Number(currentSeason?.number_of_episodes ?? currentSeason?.local_number_of_episodes ?? 0) ||
+      episodes.length ||
+      Number(base.number_of_episodes ?? base.local_number_of_episodes ?? 0) ||
+      null;
+
     let m: BgmMatch | null = null;
     let seasonMatched = false;
+
     if (multiSeason && seasonNo > 1) {
       const sn = seasons[seasonIdx];
       const rawSeasonTitle = String(sn?.title ?? "").trim();
       const label = seasonLabelOf(sn, seasonIdx).no;
-      // 季名若是「第 N 季」这类泛称，就拼成「剧名 第N季」；否则若已含剧名直接用，避免重复。
       const isGeneric = !rawSeasonTitle || /^第\s*\d+\s*季$/.test(rawSeasonTitle) || rawSeasonTitle === label;
       const query = isGeneric
         ? `${seriesTitle} ${label}`
@@ -711,35 +728,77 @@ export function DetailView({
         String(sn?.release_date || sn?.air_date || "").slice(0, 4) ||
         String(base.release_date || "").slice(0, 4) ||
         null;
-      try {
-        const r = await invoke<BgmMatch | null>("bgm_match", {
-          query,
-          year,
-          mediaType: base.type ?? null,
-          cacheKey: seasonGuid || `season-${seasonNo}`,
-        });
-        if (r && r.subject_id) {
-          // 校验确实命中「当前季」：与剧根 subject 不同，或条目名里带明确季标记。
-          // 否则视为 bgm_match 去掉季后缀后的回落（第一季），不标记 seasonMatched，
-          // 从而禁用按集号映射，避免把第一季内容串过来。
-          const nm = `${r.name ?? ""} ${r.name_cn ?? ""}`;
-          const distinctFromSeries = bgmSeriesSubjectId > 0 && r.subject_id !== bgmSeriesSubjectId;
-          seasonMatched = distinctFromSeries || looksLikeSeason(nm, seasonNo);
-          m = r;
+
+      if (anchorId > 0 && seasonNo <= 5 && !forceMatch) {
+        try {
+          let curId = anchorId;
+          let stepHit: BgmRelated | null = null;
+          for (let step = 2; step <= seasonNo; step++) {
+            const rels = bgmList<BgmRelated>(await invoke<BgmRelated[]>("bgm_related", { id: curId }));
+            const sequels = rels.filter((r) => String(r.relation ?? "").includes("续集") && Number(r.id) > 0);
+            if (!sequels.length) {
+              stepHit = null;
+              break;
+            }
+            const pickedRel =
+              (step === seasonNo &&
+                sequels.find((r) => looksLikeSeason(`${r.name ?? ""} ${r.name_cn ?? ""}`, seasonNo))) ||
+              sequels[0];
+            curId = Number(pickedRel.id);
+            stepHit = pickedRel;
+          }
+          if (stepHit && Number(stepHit.id) > 0) {
+            m = {
+              subject_id: Number(stepHit.id),
+              name: stepHit.name,
+              name_cn: stepHit.name_cn,
+              matched_by: "sequel-chain",
+            };
+            seasonMatched = true;
+          }
+        } catch {
+          /* 续集链失败 → 回落关键字匹配 */
         }
-      } catch {
-        /* 季匹配失败 → 回落剧根匹配（下面） */
+      }
+
+      if (!m) {
+        const seasonOrig = origTitle ? `${origTitle} Season ${seasonNo}` : null;
+        try {
+          const r = await invoke<BgmMatch | null>("bgm_match", {
+            query,
+            year,
+            mediaType: base.type ?? null,
+            cacheKey: seasonGuid || `season-${seasonNo}`,
+            originalTitle: seasonOrig,
+            episodeCount: seasonEpCount,
+            isAnime: isAnime ?? null,
+            force: forceMatch || null,
+          });
+          if (r && r.subject_id) {
+            const nm = `${r.name ?? ""} ${r.name_cn ?? ""}`;
+            const distinctFromSeries = anchorId > 0 && r.subject_id !== anchorId;
+            seasonMatched = distinctFromSeries || r.matched_by === "manual" || looksLikeSeason(nm, seasonNo);
+            m = r;
+          }
+        } catch {
+          /* 季匹配失败 → 回落剧根匹配（下面） */
+        }
       }
     }
+
     if (!m) {
-      if (base.bgm_id && (!multiSeason || seasonNo <= 1)) {
-        m = { subject_id: base.bgm_id };
+      if (anchorId > 0 && (!multiSeason || seasonNo <= 1)) {
+        m = { subject_id: anchorId, matched_by: "anchor" };
       } else {
         const r = await invoke<BgmMatch | null>("bgm_match", {
           query: seriesTitle,
           year: String(base.release_date || "").slice(0, 4) || null,
           mediaType: base.type ?? null,
           cacheKey: base.guid,
+          originalTitle: origTitle || null,
+          episodeCount: seasonEpCount,
+          isAnime: isAnime ?? null,
+          force: forceMatch || null,
         });
         m = r && r.subject_id ? r : null;
       }
@@ -748,7 +807,7 @@ export function DetailView({
     bgmRef.current = m;
     setBgm(m);
     return m;
-  }, [base.bgm_id, base.guid, base.title, base.type, base.release_date, data, multiSeason, seasonIdx, seasons, seasonGuid, seasonNo, bgmSeriesSubjectId]);
+  }, [base, data, tmdb, multiSeason, seasonIdx, seasons, seasonGuid, seasonNo, episodes.length]);
 
   /** [lc-128] TMDB 精确锚点：飞牛条目 `trim_id` 形如 `tm63578`（TMDB id）/ `tt325158`（IMDb id）/
    *  `bg456080`（Bangumi，无 TMDB id）；另有显式 `tmdb_id`/`imdb_id` 字段时优先。有锚点就**直接定位**，
@@ -1229,20 +1288,20 @@ export function DetailView({
     setRelatedBusy(false);
   }, [bgmSeasonKey, multiSeason]);
 
-  // [lc-1401] 条目详情（bgm_subject）：新版式顶部的「标签框」用它（tags[]），**必须一开始就有**，
-  // 所以不再等用户点某个标签页 —— 匹配 + 详情两次请求在进页面时就发（都走镜像 + 落盘缓存：
-  // match 30 天、subject 6h），首屏不等它们（标签框自己显示骨架屏）。
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
         let m = bgmRef.current;
         if (!m) {
-          m = await resolveBgm();
+          m = await resolveBgm(bgmReloadNonce > 0);
           if (!alive) return;
           setBgmProbed(true);
         }
-        if (!m) return;
+        if (!m) {
+          if (alive) setBgmSub(null);
+          return;
+        }
         const s = await invoke<Record<string, unknown>>("bgm_subject", { id: m.subject_id });
         if (alive && s && !(s as { error?: unknown }).error) setBgmSub(s);
       } catch {
@@ -1252,7 +1311,35 @@ export function DetailView({
     return () => {
       alive = false;
     };
-  }, [base.guid, data, bgmSeasonKey]);
+  }, [base.guid, data, bgmSeasonKey, bgmReloadNonce]);
+
+  useEffect(() => {
+    if (!tmdb || bgmRef.current) return;
+    const retryKey = `${base.guid}:${bgmSeasonKey}`;
+    if (bgmTmdbRetryRef.current === retryKey) return;
+    const mainTitle = String(pick(data ?? {}, ["tvTitle", "title"]) ?? base.title).trim() || base.title;
+    const orig = extractOriginalTitle(data, tmdb, mainTitle);
+    const tmdbGenreList: string[] = Array.isArray(tmdb?.genres)
+      ? (tmdb?.genres as unknown[]).map((x) => String(x))
+      : [];
+    const isAnime = detectIsAnime(data, tmdbGenreList);
+    if (isAnime === false || !orig) return;
+    bgmTmdbRetryRef.current = retryKey;
+    let alive = true;
+    (async () => {
+      try {
+        const m = await resolveBgm(false);
+        if (!alive || !m) return;
+        const s = await invoke<Record<string, unknown>>("bgm_subject", { id: m.subject_id });
+        if (alive && s && !(s as { error?: unknown }).error) setBgmSub(s);
+      } catch {
+        /* 补搜失败静默 */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [tmdb, base.guid, base.title, data, bgmSeasonKey, resolveBgm]);
 
   // [lc-1412] 评论（长影评）懒加载：与吐槽同款（切到该页才发、复用 bgmRef 匹配、nonce 重试），
   // 数据源换成 /p1/.../reviews。与吐槽**互相独立**：各自有自己的 offset/到底/错误态。
@@ -1897,6 +1984,44 @@ export function DetailView({
     String(pick(bgmSub ?? {}, ["date"]) ?? "").trim() ||
     String(pick(tmdb ?? {}, ["airDate"]) ?? "").trim();
   const ratingSubjectId = bgm?.subject_id ?? base.bgm_id ?? null;
+  const bgmMeta = parseBgmDetailMeta(bgmSub, ratingSubjectId);
+  const bgmCacheKey = multiSeason && seasonNo > 1 ? seasonGuid || `season-${seasonNo}` : base.guid;
+  const applyManualBgm = useCallback(
+    (next: BgmMatch | null, action: "override" | "clear" | "disable") => {
+      bgmRef.current = next;
+      bgmSeasonMatchedRef.current = Boolean(next && multiSeason && seasonNo > 1);
+      setBgm(next);
+      setBgmSub(null);
+      setBgmEps([]);
+      reviewsOffset.current = 0;
+      reviewsDoneRef.current = false;
+      setReviews([]);
+      setReviewsDone(false);
+      setReviewsErr("");
+      commentsOffset.current = 0;
+      commentsDoneRef.current = false;
+      setComments([]);
+      setCommentsDone(false);
+      setCommentsErr("");
+      moreLoadedRef.current = false;
+      setChars([]);
+      setPersons([]);
+      setMoreErr("");
+      relatedLoadedRef.current = false;
+      setRelated([]);
+      setRelatedErr("");
+      if (action === "override" && next?.subject_id) {
+        showAppToast(`已切换 Bangumi 条目为「${next.name_cn || next.name || `#${next.subject_id}`}」`);
+        setBgmReloadNonce((n) => n + 1);
+      } else if (action === "clear") {
+        showAppToast("已恢复自动匹配，正在重新识别 Bangumi 条目");
+        setBgmReloadNonce((n) => n + 1);
+      } else if (action === "disable") {
+        showAppToast("已解除当前条目的 Bangumi 关联");
+      }
+    },
+    [multiSeason, seasonNo],
+  );
   // [lc-1598] 「有观看记录」判据（给评分组件的状态按钮用）：条目级 watched/ts 有值，或任意一集有进度/已看。
   //   为 true 时 RatingWidget 会把「未追 / 想看」默认改成「在看」（用户要求）。
   // [lc-1728] 多季：剧根的 watched/ts 是「整部/第一季」口径，不能代表当前季；只认本季各集进度。
@@ -2391,6 +2516,8 @@ export function DetailView({
       {activeTab === "overview" && (
         <OverviewTab
           bgmTags={bgmTags}
+          bgmMeta={bgmMeta}
+          onRematchBgm={() => setBgmPickerOpen(true)}
           overview={overview}
           setZoom={setZoom}
           tmdb={tmdb}
@@ -2433,7 +2560,14 @@ export function DetailView({
           onOpenPerson={onOpenPerson}
         />
       )}
-      {activeTab === "extra" && <ExtraTab tmdb={tmdb} tmdbDone={tmdbDone} />}
+      {activeTab === "extra" && (
+        <ExtraTab
+          tmdb={tmdb}
+          tmdbDone={tmdbDone}
+          bgmMeta={bgmMeta}
+          onRematchBgm={() => setBgmPickerOpen(true)}
+        />
+      )}
       {activeTab === "reviews" && (
         <ReviewsTab
           loadMoreReviews={loadMoreReviews}
@@ -2521,6 +2655,7 @@ export function DetailView({
               <div className="mved-alias">{editorialAliases.join(" / ")}</div>
             </div>
           )}
+          {bgmMeta && <BgmDetailSection meta={bgmMeta} onRematch={() => setBgmPickerOpen(true)} />}
         </div>
       )}
       {tab === "related" && (
@@ -2557,7 +2692,14 @@ export function DetailView({
           onOpenPerson={onOpenPerson}
         />
       )}
-      {tab === "extra" && <ExtraTab tmdb={tmdb} tmdbDone={tmdbDone} />}
+      {tab === "extra" && (
+        <ExtraTab
+          tmdb={tmdb}
+          tmdbDone={tmdbDone}
+          bgmMeta={bgmMeta}
+          onRematchBgm={() => setBgmPickerOpen(true)}
+        />
+      )}
       {tab === "reviews" && (
         <ReviewsTab
           loadMoreReviews={loadMoreReviews}
@@ -2733,6 +2875,9 @@ export function DetailView({
             logoLight: prefLogo || tmdbHeroLogoLight,
             logoDark: prefLogo || tmdbHeroLogoDark,
             rating: ratingScore,
+            ratingSource,
+            bgmRank: bgmMeta?.rank ?? (bgmRank > 0 ? bgmRank : null),
+            bgmPlatform: bgmMeta?.platform || undefined,
             votes: ratingTotal,
             year: String(pick(tmdb ?? {}, ["year"]) ?? "").trim(),
             runtimeMin,
@@ -3650,6 +3795,19 @@ export function DetailView({
           onClose={() => setSubPickerOpen(false)}
         />
       )}
+      <BgmMatchModal
+        open={bgmPickerOpen}
+        cacheKey={bgmCacheKey}
+        defaultQuery={
+          multiSeason && seasonNo > 1
+            ? `${title || base.title} 第 ${seasonNo} 季`
+            : title || base.title
+        }
+        originalTitle={originalTitle || undefined}
+        currentSubjectId={ratingSubjectId}
+        onClose={() => setBgmPickerOpen(false)}
+        onApplied={applyManualBgm}
+      />
     </main>
   );
 }

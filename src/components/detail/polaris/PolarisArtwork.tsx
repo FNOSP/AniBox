@@ -28,7 +28,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X as IcoCloseL } from "lucide-react";
+import { Check as IcoCheckL, X as IcoCloseL } from "lucide-react";
 import { tmdbImg } from "../../../lib/images";
 import {
   ARTWORK_ROLES,
@@ -73,6 +73,8 @@ type Props = {
   pools: ImagePools;
   /** 已存偏好：role → 本地文件路径 */
   picks: Partial<Record<ArtworkRole, string>>;
+  /** 已存偏好对应的 TMDB 源路径：role → TMDB file_path（用于列表去重，避免同一张图出现两次） */
+  pickedSources?: Partial<Record<ArtworkRole, string>>;
   /** 当前展示用的默认图（未设偏好时高亮它） */
   defaults: Partial<Record<ArtworkRole, string>>;
   /** 设为偏好 / 恢复默认。null → 恢复默认。
@@ -83,40 +85,94 @@ type Props = {
       ⚠ [lc-2419] 以前这里传的是 src（TMDB 路径），父级直接当 <img src> 用
       → 浏览器把 `/abc.jpg` 当应用自身地址请求 → 裂图。 */
   onApplied?: (role: ArtworkRole, localPath: string | null) => void;
+  /** TMDB 艺术图数据是否正在加载中：无数据且加载中时渲染骨架屏，避免页面空白跳动 */
+  loading?: boolean;
+  /** 视觉变体：polaris = 新版暗色影院风；classic = 旧版详情页主题适配 */
+  variant?: "polaris" | "classic";
 };
 
-export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Props) {
+export function PolarisArtwork({
+  pools,
+  picks,
+  pickedSources,
+  defaults,
+  onSave,
+  onApplied,
+  loading = false,
+  variant = "polaris",
+}: Props) {
   const [role, setRole] = useState<ArtworkRole>("poster");
 
-  // 已设偏好 → 放进候选首位（源实现 `C = [...(y ? [y] : []), ...S.filter(x => x !== y)]`）
   const picked = picks[role];
+  const pickedSrc = pickedSources?.[role];
   const defaultPath = defaults[role];
   const built = buildPools(pools);
+
+  /* 展示顺序与去重逻辑：
+     1. 用户已设偏好（且本地协议地址有效）→ 置顶第 1 位，并过滤掉候选池里的同源 TMDB 图（防重复）；
+     2. 未设偏好但存在系统默认图且在候选池中 → 把默认图置顶第 1 位，让「当前生效图」永远在首位一目了然。 */
+  const hasValidPicked = !!picked && Boolean(artworkUrl(picked));
   const display: string[] = (() => {
     const pool = built[role];
-    if (!picked) return pool;
-    // 偏好是本地文件（不是 TMDB 路径），用协议 URL 展示在最前
-    return [picked, ...pool];
+    if (hasValidPicked && picked) {
+      const rest = pickedSrc ? pool.filter((p) => p !== pickedSrc) : pool;
+      return [picked, ...rest];
+    }
+    if (defaultPath && pool.includes(defaultPath)) {
+      return [defaultPath, ...pool.filter((p) => p !== defaultPath)];
+    }
+    return pool;
   })();
 
   const [viewerAt, setViewerAt] = useState<number | null>(null);
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const railRef = useRef<HTMLDivElement | null>(null);
-  const rail = useRailArrows(railRef, [role, display.length]);
+  const rail = useRailArrows(railRef, [role, display.length, loading]);
+
+  // 切换分类时清除上一次操作残留的状态提示，并把横排滚回最左
+  useEffect(() => {
+    setStatus("");
+    railRef.current?.scrollTo({ left: 0, behavior: "auto" });
+  }, [role]);
 
   /* 只有当海报 / 剧照 / Logo 三个分类全部为空且没有任何已存偏好时，才隐藏整个艺术图区块。
-     不能按当前选中分类 `display.length === 0` 直接 return null，否则用户点到一个无图的分类
-     （如冷门剧没有 Logo）会让整个模块连同工具栏一起消失，再也切不回其它分类。 */
+     加载中（loading=true）时渲染骨架屏，避免页面下方数据未就位时直接空白。 */
   const hasAny = ARTWORK_ROLES.some((r) => built[r].length > 0 || Boolean(picks[r]));
-  if (!hasAny) return null;
+  const rootClass = `pdt-artwork${variant === "classic" ? " is-classic" : ""}`;
 
-  const isLocal = (p: string) => p === picked;
+  if (!hasAny) {
+    if (!loading) return null;
+    return (
+      <section className={`${rootClass} is-loading`} aria-label="艺术图加载中">
+        <div className="pdt-section-head pdt-artwork-toolbar">
+          <span className="pdt-heading">艺术图</span>
+          <div className="pdt-artwork-cats" aria-hidden="true">
+            <span className="pdt-sk pdt-sk-pill" />
+            <span className="pdt-sk pdt-sk-pill" />
+            <span className="pdt-sk pdt-sk-pill" />
+          </div>
+        </div>
+        <div className="pdt-art-rail pdt-art-rail-sk" aria-hidden="true">
+          {Array.from({ length: 7 }, (_, i) => (
+            <div key={i} className="pdt-art-card pdt-art-card-poster pdt-art-card-sk">
+              <div className="pdt-sk pdt-art-sk-box" />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  const isLocal = (p: string) => hasValidPicked && p === picked;
   /** 是否是 TMDB 的 file_path（可交给后端下载的那种）。
       本地偏好路径（.../detail-artwork/<hex>/<role>.webp）与代理 URL 都不算。 */
   const isTmdbPath = (p: string) => /^\/[^:]*\.(jpe?g|png|webp|avif)$/i.test(String(p ?? ""));
 
-  const openViewer = (i: number) => setViewerAt(i);
+  const openViewer = (i: number) => {
+    setStatus("");
+    setViewerAt(i);
+  };
 
   const save = async (src: string | null) => {
     if (saving) return;
@@ -125,7 +181,7 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
        绝不能把 display 首项（已存偏好的本地绝对路径）再传回后端 ——
        那会被 resolve_source 判成"不支持的艺术图来源"，正是用户报的这个错。 */
     if (src !== null && !isTmdbPath(src)) {
-      setStatus("只能把 TMDB 的图设为偏好");
+      setStatus("只能把 TMDB 的图设为默认");
       return;
     }
     setSaving(true);
@@ -135,6 +191,11 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
       /* [lc-2419] 只把**本地文件路径**交给父级。
          传 src（TMDB 路径）会让 `/abc.jpg` 被当成应用自身地址 → 裂图。 */
       onApplied?.(role, localPath || null);
+      /* 设为默认或恢复默认后，当前生效图都会置顶到第 0 位：
+         同步把查看器索引切到 0（防止列表位移导致画面跳到上一张），并把横排滚回首位。 */
+      setViewerAt((prev) => (prev !== null ? 0 : null));
+      railRef.current?.scrollTo({ left: 0, behavior: "smooth" });
+      setStatus(src === null ? "已恢复默认" : `已设为默认${ROLE_LABEL[role]}`);
     } catch (e) {
       setStatus(String(e));
     } finally {
@@ -143,7 +204,7 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
   };
 
   return (
-    <section className="pdt-artwork">
+    <section className={rootClass}>
       {/* ── 工具栏：标题 + 三段分类 + 箭头（源 `.artwork-toolbar`） ── */}
       <div className="pdt-section-head pdt-artwork-toolbar">
         <span className="pdt-heading">艺术图</span>
@@ -164,7 +225,7 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
           <button
             type="button"
             className="pdt-ep-nav-btn"
-            disabled={!rail.atStart}
+            disabled={rail.atStart}
             aria-label="上一张"
             onClick={() => rail.scrollBy(-1)}
           >
@@ -175,7 +236,7 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
           <button
             type="button"
             className="pdt-ep-nav-btn"
-            disabled={!rail.atEnd}
+            disabled={rail.atEnd}
             aria-label="下一张"
             onClick={() => rail.scrollBy(1)}
           >
@@ -193,8 +254,9 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
         ) : (
           display.map((p, i) => {
             const src = isLocal(p) ? artworkUrl(p) : tmdbImg(p, "w780");
-            const isPicked = !!picked && isLocal(p);
-            const isDefault = !picked && !!defaultPath && p === defaultPath;
+            const isPicked = isLocal(p);
+            const isDefault = !hasValidPicked && !!defaultPath && p === defaultPath;
+            const isActive = isPicked || isDefault;
             /* [lc-2421] src 为空就不渲染这张卡。
                用户截图里那个空白框就是 `<img src="">`：偏好图放首位，
                但 artworkUrl 解析失败返回空串（旧版 URL 形态在 Windows 上加载不到、
@@ -205,12 +267,23 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
               <button
                 key={`${role}-${p}-${i}`}
                 type="button"
-                className={`pdt-art-card pdt-art-card-${role}`}
-                aria-label={`${ROLE_LABEL[role]} ${i + 1}`}
-                aria-pressed={isPicked || isDefault}
+                className={`pdt-art-card pdt-art-card-${role}${isPicked ? " is-picked" : isDefault ? " is-default" : ""}`}
+                aria-label={`${ROLE_LABEL[role]} ${i + 1}${isPicked ? "（当前默认）" : isDefault ? "（系统默认）" : ""}`}
+                aria-pressed={isActive}
                 onClick={() => openViewer(i)}
               >
                 <img src={src} alt="" loading="lazy" decoding="async" draggable={false} />
+                {isPicked && (
+                  <span className="pdt-art-badge is-picked" aria-hidden="true">
+                    <IcoCheckL size={11} strokeWidth={3} />
+                    <span>当前</span>
+                  </span>
+                )}
+                {isDefault && (
+                  <span className="pdt-art-badge is-default" aria-hidden="true">
+                    默认
+                  </span>
+                )}
               </button>
             );
           })
@@ -222,12 +295,18 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
           <ArtworkViewer
             role={role}
             list={display}
-            index={viewerAt}
-            picked={picked}
+            index={Math.min(viewerAt, Math.max(0, display.length - 1))}
+            picked={hasValidPicked ? picked : undefined}
             saving={saving}
             status={status}
-            onIndex={setViewerAt}
-            onClose={() => setViewerAt(null)}
+            onIndex={(nextIdx) => {
+              setStatus("");
+              setViewerAt(nextIdx);
+            }}
+            onClose={() => {
+              setStatus("");
+              setViewerAt(null);
+            }}
             onSave={save}
             toSrc={(p) => {
               /* [lc-2421] 偏好图解析失败时不要给空 src（会画成裂图框）。
@@ -235,7 +314,7 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
               if (p === picked) {
                 const u = artworkUrl(p);
                 if (u) return u;
-                return tmdbImg(p, "original");
+                return pickedSrc ? tmdbImg(pickedSrc, "original") : tmdbImg(p, "original");
               }
               return tmdbImg(p, "original");
             }}
@@ -354,7 +433,7 @@ function ArtworkViewer({
             onSave(cur);
           }}
         >
-          {isCurrentPicked ? "当前偏好" : "设为偏好"}
+          {isCurrentPicked ? "当前默认" : "设为默认"}
         </button>
         {picked && (
           <button type="button" className="pdt-artwork-cmd" disabled={saving} onClick={() => onSave(null)}>

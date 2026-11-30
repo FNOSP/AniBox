@@ -41,6 +41,8 @@ import { MovieHero } from "./MovieHero";
 import { MovieHeroEditorial } from "./MovieHeroEditorial";
 // [lc-2396] Polaris 版式（剧集/电影共用）：设置项 detailStyle = "polaris" 时整页由它渲染
 import { PolarisDetail } from "./polaris/PolarisDetail";
+import { PolarisSkeleton } from "./polaris/PolarisSkeleton";
+import { PolarisArtwork, type ImagePools } from "./polaris/PolarisArtwork";
 // [lc-1747] 在线播放恢复挂载（lc-1627 曾因功能搁置而注释，配套 Rust 加固已就位）。
 import { WebrsPanel } from "../webrs/WebrsPanel";
 // [lc-1783] 应用内下载字幕弹窗（迅雷/assrt/OpenSubtitles 扇出，下载自动挂载）
@@ -53,9 +55,11 @@ import { DUR, prefersReducedMotion } from "../../lib/motion";
 import {
   artworkOwner,
   artworkUrl,
+  readArtworkSources,
   readDetailArtwork,
   setDetailArtwork,
   type ArtworkRole,
+  type ArtworkSources,
 } from "../../lib/detailArtwork";
 import { useRefresh } from "../../hooks/useRefresh";
 import { BgmCharacter, BgmComment, BgmEpisodeRow, BgmMatch, BgmPerson, BgmRelated, BgmReview, BgmTag, Episode, MediaItem, MediaSpecs, MediaVersion, PersonTarget, PlayItem, Season, TmdbCreditPerson, TmdbCredits } from "../../types";
@@ -2313,6 +2317,8 @@ export function DetailView({
      本项目没有那套概念，用 TMDB 身份最稳定：同一部剧的所有集共用一个 owner）。
      picks 存的是本地文件绝对路径（后端已按 role 落成 webp）。 */
   const [artworkPicks, setArtworkPicks] = useState<Partial<Record<ArtworkRole, string>>>({});
+  /** 已存偏好对应的 TMDB 源路径映射（用于艺术图列表去重，避免保存后重复显示） */
+  const [artworkSources, setArtworkSources] = useState<ArtworkSources>({});
   /** 重读偏好用的计数器（保存失败/外部改动时 bump 一次即可重新拉） */
   const [artworkTick, setArtworkTick] = useState(0);
   /** 偏好变化后真正生效的图（供首屏背景/海报/Logo 使用）；null = 用默认 */
@@ -2322,6 +2328,15 @@ export function DetailView({
     if (!id) return "";
     return artworkOwner(id, isSeries ? "tv" : "movie");
   })();
+  useEffect(() => {
+    setArtworkApplied({});
+    if (!artworkOwnerStr) {
+      setArtworkPicks({});
+      setArtworkSources({});
+      return;
+    }
+    setArtworkSources(readArtworkSources(artworkOwnerStr));
+  }, [artworkOwnerStr]);
   useEffect(() => {
     if (!artworkOwnerStr) return;
     let alive = true;
@@ -2351,6 +2366,7 @@ export function DetailView({
         else delete next[role];
         return next;
       });
+      setArtworkSources(readArtworkSources(artworkOwnerStr));
       // 让加载 effect 重跑一次：以磁盘为准再校一遍（保存与读取口径必须一致）
       setArtworkTick((t) => t + 1);
       /* [lc-2420] 广播一次：首页轮播也要跟着换图。
@@ -2585,6 +2601,35 @@ export function DetailView({
       </button>
     </nav>
   );
+  /* [lc-2417] 艺术图候选池与默认图（新旧版详情页共用同一套数据与保存回调） */
+  const artworkImagePools: ImagePools = (() => {
+    const ip = (tmdb ?? {}).imagePools as ImagePools | undefined;
+    if (ip) return ip;
+    const bd = Array.isArray((tmdb ?? {}).backdrops)
+      ? ((tmdb ?? {}).backdrops as unknown[]).map((p) => String(p ?? "")).filter(Boolean)
+      : [];
+    return { artPool: bd.length > 0 ? bd : movieStills };
+  })();
+  const artworkDefaults: Partial<Record<ArtworkRole, string>> = {
+    poster: String((tmdb ?? {}).heroPoster ?? "") || undefined,
+    backdrop: String((tmdb ?? {}).heroBackdrop ?? "") || undefined,
+    logo: String((tmdb ?? {}).titleLogo ?? "") || undefined,
+  };
+  const handleArtworkApplied = (role: ArtworkRole, path: string | null) =>
+    setArtworkApplied((prev) => ({ ...prev, [role]: path }));
+  const classicArtworkConfig = {
+    pools: artworkImagePools,
+    picks: artworkPicks,
+    pickedSources: artworkSources,
+    defaults: artworkDefaults,
+    onSave: saveArtwork,
+    onApplied: handleArtworkApplied,
+  };
+  const specsLoading =
+    !noFnOS &&
+    ((isSeries && epsLoading && episodes.length === 0) ||
+      (!!versionTargetGuid && versionGuid !== versionTargetGuid));
+
   const tabsBodyEl = (
     <div ref={bodyRef} className={`dbody dv2-body${tabAnim ? " view-in" : ""}`} onScroll={onDetailScroll}>
       {activeTab === "overview" && (
@@ -2606,8 +2651,9 @@ export function DetailView({
           setZoom={setZoom}
           tmdb={tmdb}
           tmdbDone={tmdbDone}
-          /* [lc-1655] 电影页不再渲染剧照块（剧照改全屏轮播）；剧集页保持原行为 */
+          /* [lc-1655] 电影页不再渲染旧剧照块；接入艺术图模块后剧集与经典电影共用 */
           showStills={!isMovie}
+          artwork={classicArtworkConfig}
         />
       )}
       {activeTab === "related" && (
@@ -2756,6 +2802,20 @@ export function DetailView({
             }}
             onRematch={() => setBgmPickerOpen(true)}
           />
+          {detailStyle === "original" && (
+            <div className="mved-ov-sec">
+              <PolarisArtwork
+                pools={artworkImagePools}
+                picks={artworkPicks}
+                pickedSources={artworkSources}
+                defaults={artworkDefaults}
+                onSave={saveArtwork}
+                onApplied={handleArtworkApplied}
+                loading={!tmdbDone}
+                variant="classic"
+              />
+            </div>
+          )}
         </div>
       )}
       {tab === "related" && (
@@ -2872,9 +2932,15 @@ export function DetailView({
     if (!v) return "";
     return artworkUrl(v) || v;
   };
-  const prefPoster = artUrlOf(artworkApplied.poster ?? artworkPicks.poster);
-  const prefBackdrop = artUrlOf(artworkApplied.backdrop ?? artworkPicks.backdrop);
-  const prefLogo = artUrlOf(artworkApplied.logo ?? artworkPicks.logo);
+  const prefPoster = artUrlOf(
+    artworkApplied.poster !== undefined ? artworkApplied.poster : artworkPicks.poster,
+  );
+  const prefBackdrop = artUrlOf(
+    artworkApplied.backdrop !== undefined ? artworkApplied.backdrop : artworkPicks.backdrop,
+  );
+  const prefLogo = artUrlOf(
+    artworkApplied.logo !== undefined ? artworkApplied.logo : artworkPicks.logo,
+  );
 
   // [ambient-tint] 影院版式（polaris）时上报当前主图供动态海报环境光采样
   const ambientTargetSrc =
@@ -2955,7 +3021,13 @@ export function DetailView({
           判据用 `!dataReady && !err`：出错时走上面的 .err，已有数据时立即换成真内容。
           [lc-1444] 发现页条目没有飞牛详情，dataReady 立即为真 —— 不等、不摆骨架。
           ⚠ 只包住"两栏主体"—— 返回键与标题（rail）是从 base 直接来的，不需要等网络。 */}
-      {!dataReady && !err && <DetailSkeleton />}
+      {!dataReady && !err && (
+        detailStyle === "polaris" ? (
+          <PolarisSkeleton onBack={onBack} isSeries={isSeries} />
+        ) : (
+          <DetailSkeleton />
+        )
+      )}
 
       {/* [lc-2396] 影院版式（Polaris）：剧集与电影**共用同一套**，由设置项 detailStyle 切换。
           走这里时下面所有原有版式分支（editorial / classic / 两栏 .dv2）全部让位 ——
@@ -3050,30 +3122,14 @@ export function DetailView({
             filePath:
               mediaVersions.find((v) => v.media_guid === selectedMediaGuid)?.file_path || "",
             specs: mediaSpecs,
-            /* [lc-2417] 艺术图选择器的三套候选池（照 WWPlayer 的 poster/backdrop/logo）。
-               `imagePools` 来自后端新增字段：artPool / posterPool / logoPool，
-               都按面积降序排好。
-               ⚠ 兼容旧后端：若 imagePools 缺失（老构建/缓存旧响应），
-               用 `backdrops` 兜底到 artPool，避免整块消失。 */
-            imagePools: (() => {
-              const ip = (tmdb ?? {}).imagePools as
-                | { artPool?: string[]; posterPool?: string[]; logoPool?: { path: string; lang?: string }[] }
-                | undefined;
-              if (ip) return ip;
-              const bd = Array.isArray((tmdb ?? {}).backdrops)
-                ? ((tmdb ?? {}).backdrops as unknown[]).map((p) => String(p ?? "")).filter(Boolean)
-                : [];
-              return { artPool: bd.length > 0 ? bd : movieStills };
-            })(),
+            specsLoading,
+            tmdbDone,
+            imagePools: artworkImagePools,
             artworkPicks,
-            artworkDefaults: {
-              poster: String((tmdb ?? {}).heroPoster ?? "") || undefined,
-              backdrop: String((tmdb ?? {}).heroBackdrop ?? "") || undefined,
-              logo: String((tmdb ?? {}).titleLogo ?? "") || undefined,
-            },
+            artworkSources,
+            artworkDefaults,
             onSaveArtwork: saveArtwork,
-            onArtworkApplied: (role, path) =>
-              setArtworkApplied((prev) => ({ ...prev, [role]: path })),
+            onArtworkApplied: handleArtworkApplied,
             cast: castResolved,
             crew,
             recommendations: tmdbRecs,
@@ -3140,8 +3196,8 @@ export function DetailView({
         <MovieHeroEditorial
           title={title}
           originalTitle={originalTitle}
-          backdrop={movieBackdrop}
-          poster={poster}
+          backdrop={prefBackdrop || movieBackdrop}
+          poster={prefPoster || poster}
           rating={ratingScore}
           votes={ratingTotal}
           year={String(pick(tmdb ?? {}, ["year"]) ?? "").trim()}
@@ -3211,8 +3267,8 @@ export function DetailView({
         <MovieHero
           title={title}
           originalTitle={originalTitle}
-          backdrop={movieBackdrop}
-          poster={poster}
+          backdrop={prefBackdrop || movieBackdrop}
+          poster={prefPoster || poster}
           rating={ratingScore}
           votes={ratingTotal}
           year={String(pick(tmdb ?? {}, ["year"]) ?? "").trim()}
@@ -3272,8 +3328,8 @@ export function DetailView({
           {/* 竖版封面 + 标题（海报来自本机条目，无则用 Bangumi 的） */}
           <div className="dv2-top" style={isMovie ? { display: "none" } : undefined}>
             <div className="dv2-poster">
-              {poster || bgmCover ? (
-                <img src={poster ? imgUrl(poster) : bgmCover} alt={title} draggable={false} />
+              {prefPoster || poster || bgmCover ? (
+                <img src={prefPoster || (poster ? imgUrl(poster) : bgmCover)} alt={title} draggable={false} />
               ) : (
                 <div className="poster-empty"><IcoFilmL size={22} strokeWidth={1.8} /></div>
               )}

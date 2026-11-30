@@ -8,7 +8,9 @@
   gap: 16px;
   height: 100%;
   min-height: 0;
-  padding: 12px 20px 16px;
+  /* [lc-2564] 顶部 12 → 52：顶栏是 absolute 浮层（40px），不加让位时播放器画面
+     和左上角返回键都被顶栏图标压住（真机截图确认）。52 = 40 + 12 的气口。 */
+  padding: 52px 20px 16px;
   background: var(--bg-1);
 }
 .player-stage-wrap {
@@ -361,172 +363,13 @@
   letter-spacing: 0.06em;
 }
 
-/* ── 顶栏（网页端壳）── */
-.web-topbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 44px;
-  padding: 0 14px;
-  background: var(--ui-surface, var(--bg-2));
-  border-bottom: 1px solid var(--line-1, rgb(255 255 255 / 8%));
-  position: sticky;
-  top: 0;
-  z-index: 30;
-}
-.tb-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-xs, 6px);
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-.tb-btn:hover {
-  background: var(--hover-1, rgb(255 255 255 / 8%));
-}
-.tb-page-capsule {
-  display: flex;
-  background: var(--bg-3);
-  border-radius: 999px;
-  padding: 2px;
-}
-.tb-capsule-face {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
-  padding: 4px 14px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.tb-capsule-face.on {
-  background: var(--accent, #3b82f6);
-  color: #fff;
-}
-.tb-spring {
-  flex: 1;
-}
-.web-content {
-  height: calc(100vh - 44px);
-  overflow: auto;
-}
-
-/* ── 侧栏（复用桌面 04-sidebar.css 的骨架，占位类兜底）── */
-.sidebar-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 39;
-  background: rgb(0 0 0 / 36%);
-}
-.sidebar {
-  position: fixed;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  z-index: 40;
-  width: 220px;
-  background: var(--ui-surface, var(--bg-2));
-  border-right: 1px solid var(--line-1, rgb(255 255 255 / 8%));
-  padding: 14px 10px;
-  overflow: auto;
-}
-.snav-row {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
-  text-align: left;
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--r-xs, 6px);
-  cursor: pointer;
-  transition: background-color 120ms ease;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.snav-row:hover {
-  background: var(--hover-1, rgb(255 255 255 / 8%));
-}
-.snav-sep {
-  height: 1px;
-  background: var(--line-1, rgb(255 255 255 / 8%));
-  margin: 8px 4px;
-}
-
-/* ── 搜索页 ── */
-.search-page {
-  padding: 16px 24px;
-}
-.search-bar {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.search-input {
-  flex: 1;
-  max-width: 520px;
-  padding: 9px 14px;
-  border-radius: var(--r-md, 10px);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--text-strong);
-  font-size: 14px;
-  outline: none;
-}
-.search-input:focus {
-  border-color: var(--accent, #3b82f6);
-}
-.search-close {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
-  cursor: pointer;
-  padding: 6px 10px;
-}
-.search-cats {
-  display: flex;
-  gap: 8px;
-  margin: 14px 0 18px;
-  flex-wrap: wrap;
-}
-.search-cat {
-  appearance: none;
-  border: 0;
-  background: var(--bg-3);
-  color: var(--text-2);
-  font-size: 12px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-.search-cat.on {
-  background: var(--accent, #3b82f6);
-  color: #fff;
-}
-.poster-wall {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 14px;
-}
-
 /* ── 设置页 ── */
+/* [lc-2564] 顶栏是 absolute 浮层（40px），页面容器必须自己让位，否则「设置」标题
+   和第一行会钻到顶栏图标底下（真机截图确认过）。留 40 + 16。 */
 .settings-page {
   max-width: 640px;
   margin: 0 auto;
-  padding: 20px 24px 60px;
+  padding: 56px 24px 60px;
 }
 .settings-head {
   display: flex;

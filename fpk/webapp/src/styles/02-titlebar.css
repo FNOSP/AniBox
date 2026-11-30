@@ -71,14 +71,14 @@
   display: flex;
   align-items: stretch;
   justify-content: flex-end;
-  /* [lc-1702] 关闭键已拆到独立图层（.tb-close-layer，46px），这里给它让出位置 */
-  padding-right: 46px;
+  /* [lc-2564] 网页端：桌面版这里给关闭键让出 46px，三键删掉后改为常规右侧内距，
+     搜索胶囊贴到视口右缘（不再留一条无主空白）。 */
+  padding-right: var(--sp-2);
 }
 /* [lc-123-rev3] 顶栏内部容器与文字控件一律透明底/无描边（只有 hover/active 才允许半透明底，
    见 .tb-icon:hover / .tb-link:hover / .tb-btn:hover） */
 .tb-left,
 .tb-right,
-.tb-buttons,
 .tb-crumb,
 .tb-brand,
 .tb-page {
@@ -190,47 +190,22 @@
   background: var(--tb-hover-bg);
   color: var(--tb-fg);
 }
-.tb-buttons {
-  display: flex;
-  height: 100%;
-}
-.tb-btn {
-  width: 46px;
-  height: 100%;
-  padding: 0; /* 同 .tb-icon：不复位 padding 会把最小化/最大化/关闭的 SVG 压扁 */
-  border: none;
-  background: transparent;
-  color: var(--tb-fg);
-  font-size: var(--fs-cap);
-  cursor: pointer;
-  /* [fix] 最小化/最大化改用 Lucide SVG：与关闭键一致地水平垂直居中（原文本字形靠 text-align 居中） */
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.tb-btn:hover {
-  background: var(--tb-hover-bg);
-  color: var(--tb-fg);
-}
-.tb-btn.tb-close:hover {
-  /* 关闭键 hover：保持"变红"的约定，但改成半透明（顶栏透明后不整块盖住底下的海报） */
-  background: rgba(229, 72, 77, 0.58);
-  color: #fff;
-}
+/* [lc-2564] 桌面版的最小化/最大化/关闭三键样式一并移除（`.tb-buttons` / `.tb-btn` /
+   `.tb-close-layer`）——网页端不再渲染这些元素，留着只会误导后来者以为还有窗口管理器。
+   注意 60-player.css 里还有一套旧壳的 `.tb-btn`（30×30 圆角小方块），
+   那是遗留的网页壳占位类，与顶栏无关，暂不动它。 */
 /* [lc-1703] 二值色调：所有图标/文字统一取 --tb-fg（实心纯黑 #0b0d12 或实心纯白 #fff），
    不再使用 difference / 半透明图标；text-shadow 一律去掉。 */
 .titlebar .tb-crumb,
 .titlebar .tb-page,
 .titlebar .tb-icon,
-.titlebar .tb-link,
-.titlebar .tb-btn {
+.titlebar .tb-link {
   color: var(--tb-fg);
   text-shadow: none;
 }
 /* hover：同色系半透明底（黑图标配浅灰、白图标配深灰），图标本身保持实心不变色。 */
 .titlebar .tb-icon:hover,
 .titlebar .tb-link:hover,
-.titlebar .tb-btn:hover,
 .titlebar .tb-crumb.tb-crumb-btn:hover {
   background: var(--tb-hover-bg);
   color: var(--tb-fg);
@@ -239,45 +214,8 @@
   background: var(--tb-hover-bg-strong);
 }
 /* 焦点环：跟随当前图标色（纯黑/纯白），任何底色都留得住轮廓。 */
-.titlebar :focus-visible,
-.tb-close-layer :focus-visible {
+.titlebar :focus-visible {
   outline: 2px solid var(--tb-fg);
   outline-offset: -2px;
-}
-
-/* [lc-1703] 关闭键独立图层：可点击（z-index 52 > .titlebar 50），
-   data-tone 与顶栏同步；图标同色实心，hover 红色保留。 */
-.tb-close-layer {
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 46px;
-  height: 40px;
-  z-index: 52;
-  display: flex;
-  --tb-fg: #0b0d12;
-}
-.tb-close-layer[data-tone="light"] {
-  --tb-fg: #0b0d12;
-}
-.tb-close-layer[data-tone="dark"] {
-  --tb-fg: #ffffff;
-}
-.tb-close-layer .tb-close {
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--tb-fg);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-shadow: none;
-}
-.tb-close-layer .tb-close:hover {
-  background: rgba(229, 72, 77, 0.9);
-  color: #fff;
 }
 

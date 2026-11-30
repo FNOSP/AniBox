@@ -1,7 +1,8 @@
-/* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { useEffect, useState } from "react";
-import { getCurrentWindow } from "@/platform/window";
-import { Copy as IcoCopy, Menu as IcoMenuL, Minus as IcoMinus, RotateCw as IcoRotateCw, Square as IcoSquare, X as IcoXL } from "lucide-react";
+/* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。
+   [lc-2564] 网页端形态：删除桌面壳专属的最小化/最大化/关闭三键与 `data-tauri-drag-region`
+   拖拽区（浏览器里没有窗口管理器，三键点了是空操作；拖拽属性也没有任何消费者）。
+   顶栏高度维持 40px：内容区的 `padding-top` 仍按它让位（见 06-content.css）。 */
+import { Menu as IcoMenuL, RotateCw as IcoRotateCw } from "lucide-react";
 import { ChromeTone } from "../../types";
 import type { MediaItem } from "../../types";
 import { Tone, useAdaptiveTone } from "../../lib/adaptiveTone";
@@ -10,7 +11,7 @@ import { SearchLauncher } from "../search/SearchLauncher";
 /* [lc-1709] 顶栏二值色调采样已抽到 src/lib/adaptiveTone.ts（与详情页头图共用同一实现）。
  * 这里只声明顶栏的采样区域：窗口顶部 40px 横带；跳过顶栏自身浮层，穿透到真实背景。 */
 const SAMPLE_BAND = 40;
-const OVERLAY_SELECTOR = ".titlebar, .tb-brand-layer, .tb-close-layer";
+const OVERLAY_SELECTOR = ".titlebar, .tb-brand-layer";
 
 function titlebarPoints(): { x: number; y: number }[] {
   const w = window.innerWidth;
@@ -67,48 +68,15 @@ export function TitleBar({
   /** [lc-1725] 登录页/游客态禁用搜索（不渲染入口） */
   searchDisabled?: boolean;
 }) {
-  const win = getCurrentWindow();
   const tone = useTitlebarTone(page, nav);
   const crumb = page === "discover" ? "发现" : "首页";
-  // [fix] 最大化状态：用于把"最大化/还原"按钮的图标在 Square（最大化）与 Copy（还原）之间切换。
-  // 优先用 Tauri 的 isMaximized() 初始化，并监听窗口 resize（拖动改变大小/双击标题栏等都会触发）持续同步。
-  const [isMaximized, setIsMaximized] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    let unlisten: (() => void) | undefined;
-    const sync = () => {
-      win
-        .isMaximized()
-        .then((v) => {
-          if (alive) setIsMaximized(v);
-        })
-        .catch(() => {
-          /* 非 Tauri 环境/查询失败：保留上一次状态 */
-        });
-    };
-    sync();
-    win
-      .onResized(sync)
-      .then((fn) => {
-        if (alive) unlisten = fn;
-        else fn(); // 组件已卸载：立刻注销，避免监听泄漏
-      })
-      .catch(() => {
-        /* 注册失败：仅失去实时同步，按钮点击仍可用 */
-      });
-    return () => {
-      alive = false;
-      unlisten?.();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   return (
     <>
       {/* [lc-1703] 二值色调：data-tone 决定图标/文字用**实心纯黑**还是**实心纯白**。
           采样逻辑见文件顶部 useTitlebarTone（背景图片/纯色 + 主题兜底）。
-          品牌 logo 与关闭键不在 .titlebar 内部，各自由独立图层承载（关闭键同步 tone）。 */}
-      <div className="titlebar" data-tone={tone} data-tauri-drag-region>
-        <div className="tb-left" data-tauri-drag-region>
+          品牌 logo 不在 .titlebar 内部，由独立图层承载。 */}
+      <div className="titlebar" data-tone={tone}>
+        <div className="tb-left">
           {nav && onToggleSidebar && (
             <button
               className="tb-icon"
@@ -123,8 +91,7 @@ export function TitleBar({
           )}
           {/* [lc-123] 左上角这行字 = **当前页名**（首页/发现），随胶囊切换（不再是"回首页"按钮） */}
           {/* [lc-1661] 用户要求：点这行字快速回首页。传了 onHome 才渲染成按钮（可点）；
-              没传仍是纯文本，保持向后兼容。button 不是 data-tauri-drag-region 的命中目标，
-              所以点击不会被拖拽区吞掉（同 .tb-icon 的既有行为）。 */}
+              没传仍是纯文本，保持向后兼容。 */}
           {nav &&
             (onHome ? (
               <button
@@ -162,32 +129,15 @@ export function TitleBar({
           )}
           {!nav && <span className="tb-page">{title}</span>}
         </div>
-        {/* [lc-1702] 中部只保留窗口按钮里的最小化/最大化（关闭键独立成层）。
-            整条顶栏仍是拖拽区：中间的空白不拦截拖拽。 */}
-        <div className="tb-right" data-tauri-drag-region>
-          {/* [lc-1725] 全局搜索入口：胶囊按钮 + Ctrl/Cmd+K；不参与拖拽 */}
+        {/* [lc-2564] 右侧只留全局搜索入口（桌面版的窗口三键已删）。
+            顶栏不再是拖拽区，右侧可以直接贴到视口右缘。 */}
+        <div className="tb-right">
           {onSearchOpenItem && <SearchLauncher onOpenItem={onSearchOpenItem} disabled={searchDisabled} />}
-          <div className="tb-buttons">
-            <button className="tb-btn" title="最小化" onClick={() => win.minimize()}>
-              <IcoMinus size={16} strokeWidth={1.8} />
-            </button>
-            <button
-              className="tb-btn"
-              title={isMaximized ? "还原" : "最大化"}
-              onClick={() => win.toggleMaximize()}
-            >
-              {isMaximized ? (
-                <IcoCopy size={15} strokeWidth={1.8} />
-              ) : (
-                <IcoSquare size={15} strokeWidth={1.8} />
-              )}
-            </button>
-          </div>
         </div>
       </div>
 
       {/* [lc-1703] 品牌 logo：独立图层（不参与色调切换，保持原渐变/浮动）。
-          pointer-events:none —— 不吃鼠标事件，拖拽仍由下方 .titlebar 接管。 */}
+          pointer-events:none —— 不吃鼠标事件。 */}
       <div className="tb-brand-layer">
         <svg
           className="tb-brand tb-brand-logo"
@@ -220,14 +170,6 @@ export function TitleBar({
             >AniBox</text>
           </g>
         </svg>
-      </div>
-
-      {/* [lc-1703] 关闭键独立图层：可点击（在 .titlebar 之上），同步 data-tone
-          使用同一套实心纯黑/纯白；hover 红色保留。 */}
-      <div className="tb-close-layer" data-tone={tone}>
-        <button className="tb-btn tb-close" title="关闭" onClick={() => win.close()}>
-          <IcoXL size={16} strokeWidth={1.8} />
-        </button>
       </div>
     </>
   );

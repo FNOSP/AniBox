@@ -76,7 +76,7 @@ const STYLE_ID = "fntv-focus-style";
 /** 固定在视口顶部、不随内容滚动的「壳层」：顶栏、窗口按钮层、首页/发现胶囊浮层。
  *  它们永远停在同一个 y 上；若和滚动内容一起参与几何距离比较，内容往下滚之后
  *  按方向键会总是先命中它们（表现为“跳回顶部”）。 */
-const CHROME_SELECTOR = ".titlebar, .tb-close-layer, .tb-brand-layer, .navbar";
+const CHROME_SELECTOR = ".titlebar, .tb-brand-layer, .navbar"; // [lc-2564] 网页端无关闭键层
 
 let frameEl: HTMLDivElement | null = null;
 let focusedEl: HTMLElement | null = null;
@@ -184,7 +184,7 @@ function isChromeCandidate(el: HTMLElement): boolean {
 /** 顶栏/窗口按钮层（比胶囊更“高”的一层）：从内容向上移动时让胶囊优先，
  *  这样「首页 / 发现」两个按钮不会被顶栏两侧的图标按钮抢走。 */
 function isTopChrome(el: HTMLElement): boolean {
-  return !!el.closest(".titlebar, .tb-close-layer, .tb-brand-layer");
+  return !!el.closest(".titlebar, .tb-brand-layer");
 }
 
 /** 当前最高可见弹层（作为焦点作用域）；没有则 null = 整页。 */

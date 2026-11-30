@@ -146,12 +146,31 @@ export function PolarisStills({
 export function PolarisCast({
   cast,
   onOpenPerson,
+  loading = false,
 }: {
   cast: TmdbCreditPerson[];
   onOpenPerson?: (c: TmdbCreditPerson) => void;
+  loading?: boolean;
 }) {
   const list = cast.filter((c) => String(c.name ?? "").trim()).slice(0, 24);
-  if (list.length === 0) return null;
+  if (list.length === 0) {
+    if (!loading) return null;
+    return (
+      <section className="pdt-cast" aria-label="主演加载中">
+        <div className="pdt-section-head">
+          <span className="pdt-heading">主演</span>
+        </div>
+        <div className="pdt-cast-scroller" aria-hidden="true">
+          {Array.from({ length: 8 }, (_, i) => (
+            <div key={i} className="pdt-c-unit pdt-c-unit-sk">
+              <span className="pdt-sk pdt-c-img-sk" />
+              <span className="pdt-sk pdt-c-name-sk" />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="pdt-cast">
       <div className="pdt-section-head">
@@ -202,12 +221,30 @@ export function PolarisCast({
 export function PolarisRecommendations({
   items,
   onOpen,
+  loading = false,
 }: {
   items: TmdbRecommendation[];
   onOpen?: (r: TmdbRecommendation) => void;
+  loading?: boolean;
 }) {
   const list = items.filter((r) => r.tmdbId).slice(0, 20);
-  if (list.length === 0) return null;
+  if (list.length === 0) {
+    if (!loading) return null;
+    return (
+      <section className="pdt-recs" aria-label="相关推荐加载中">
+        <div className="pdt-section-head">
+          <span className="pdt-heading">相关推荐</span>
+        </div>
+        <div className="pdt-recs-scroller" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className="pdt-rec-card pdt-rec-card-sk">
+              <span className="pdt-sk pdt-rec-sk-box" />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="pdt-recs">
       <div className="pdt-section-head">

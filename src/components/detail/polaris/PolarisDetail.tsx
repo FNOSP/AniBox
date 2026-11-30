@@ -152,22 +152,26 @@ export function PolarisDetail({
               specs={m.specs}
               filePath={m.filePath}
               danmaku={danmaku}
+              loading={Boolean(m.specsLoading)}
             />
 
             {/* 剧照横排 */}
             {/* [lc-2417] 剧照横排升级为「艺术图」选择器（照 WWPlayer 1.3.20）：
-                三段分类（海报/剧照/Logo）+ 横排 + 点图全屏 + 设为偏好/恢复默认 */}
+                三段分类（海报/剧照/Logo）+ 横排 + 点图全屏 + 设为默认/恢复默认 */}
             <PolarisArtwork
               pools={m.imagePools}
               picks={m.artworkPicks}
+              pickedSources={m.artworkSources}
               defaults={m.artworkDefaults}
               onSave={m.onSaveArtwork}
               onApplied={m.onArtworkApplied}
+              loading={m.tmdbDone === false}
             />
 
             {/* 主演横排 */}
             <PolarisCast
               cast={m.cast}
+              loading={m.tmdbDone === false}
               onOpenPerson={
                 m.onOpenPerson
                   ? (c) =>
@@ -204,6 +208,7 @@ export function PolarisDetail({
             {/* 相关推荐（Polaris 的 .pw-detail-more-content 区 → 这里用 TMDB 推荐） */}
             <PolarisRecommendations
               items={m.recommendations}
+              loading={m.tmdbDone === false}
               onOpen={
                 m.onOpenTmdb
                   ? (r) => m.onOpenTmdb?.(r.tmdbId, r.title, r.year, m.isSeries ? "tv" : "movie")

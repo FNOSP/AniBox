@@ -46,6 +46,76 @@ export function artworkOwner(tmdbId: number | string, mediaType: "tv" | "movie")
 /** 已存偏好：role → 本地文件绝对路径（后端给的是路径，这里拼成协议 URL）。 */
 export type ArtworkPicks = Partial<Record<ArtworkRole, string>>;
 
+/** 已存偏好的 TMDB 源路径映射：role → TMDB file_path（用于列表去重与状态识别）。 */
+export type ArtworkSources = Partial<Record<ArtworkRole, string>>;
+
+const ARTWORK_SRC_STORAGE_KEY = "anibox-artwork-src-map";
+const MAX_SRC_OWNERS = 300;
+
+/** 内存版本表：同名 <role>.webp 覆盖写入后递增版本，避免 WebView2/浏览器命中旧图缓存。 */
+const artworkRevMap = new Map<string, number>();
+
+function normLocalPath(localPath: string): string {
+  return String(localPath ?? "").trim().replace(/\\/g, "/").toLowerCase();
+}
+
+/** 递增指定本地偏好图的缓存版本号（保存成功后自动调用）。 */
+export function bumpArtworkRev(localPath: string): number {
+  const key = normLocalPath(localPath);
+  if (!key) return 0;
+  const next = Math.max(Date.now(), (artworkRevMap.get(key) ?? 0) + 1);
+  artworkRevMap.set(key, next);
+  return next;
+}
+
+/** 读取某个 owner 记录的偏好源路径（TMDB file_path），读取失败时静默返回空对象。 */
+export function readArtworkSources(owner: string): ArtworkSources {
+  if (!owner) return {};
+  try {
+    const raw = localStorage.getItem(ARTWORK_SRC_STORAGE_KEY);
+    if (!raw) return {};
+    const all = JSON.parse(raw) as Record<string, ArtworkSources>;
+    const entry = all?.[owner];
+    if (!entry || typeof entry !== "object") return {};
+    const out: ArtworkSources = {};
+    for (const role of ARTWORK_ROLES) {
+      const p = String(entry[role] ?? "").trim();
+      if (p) out[role] = p;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** 写入或清除某个 owner + role 对应的 TMDB 源路径（src === null 时清除）。 */
+export function writeArtworkSource(owner: string, role: ArtworkRole, src: string | null): void {
+  if (!owner) return;
+  try {
+    const raw = localStorage.getItem(ARTWORK_SRC_STORAGE_KEY);
+    const all: Record<string, ArtworkSources> = raw ? JSON.parse(raw) : {};
+    const cur: ArtworkSources = { ...(all[owner] ?? {}) };
+    if (src && src.trim()) {
+      cur[role] = src.trim();
+    } else {
+      delete cur[role];
+    }
+    delete all[owner];
+    if (Object.keys(cur).length > 0) {
+      all[owner] = cur;
+    }
+    const keys = Object.keys(all);
+    if (keys.length > MAX_SRC_OWNERS) {
+      for (const k of keys.slice(0, keys.length - MAX_SRC_OWNERS)) {
+        delete all[k];
+      }
+    }
+    localStorage.setItem(ARTWORK_SRC_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    /* localStorage 不可用时静默忽略 */
+  }
+}
+
 /** 本地偏好文件 → 可放进 <img src> 的 URL。
  *  协议：`artwork://preferred/<sha256(owner)>/<role>?v=<mtime>`
  *  与源实现的 `ww-image://preferred-artwork/<id>/<role>?v=mtimeNs` 同构。 */
@@ -62,7 +132,7 @@ export function artworkUrl(localPath: string, mtimeSec?: number): string {
   // 路径形如 .../detail-artwork/<64hex>/<role>.webp
   const m = /\/([a-f0-9]{64})\/(poster|backdrop|logo)\.webp$/i.exec(p);
   if (!m) return "";
-  const v = mtimeSec ?? 0;
+  const v = mtimeSec ?? artworkRevMap.get(p.toLowerCase()) ?? 0;
   const path = `/${m[1].toLowerCase()}/${m[2].toLowerCase()}${v ? `?v=${v}` : ""}`;
   /* [lc-2421] 必须按平台分成两种形态 —— 与 `imgUrl()` / `imgproto.rs` 顶部注释同口径：
        · Windows：`http://artwork.localhost/<path>`
@@ -95,7 +165,14 @@ export async function setDetailArtwork(
   role: ArtworkRole,
   src: string | null,
 ): Promise<string> {
-  return invoke<string>("set_detail_artwork", { owner, role, src });
+  const localPath = await invoke<string>("set_detail_artwork", { owner, role, src });
+  if (localPath) {
+    bumpArtworkRev(localPath);
+    writeArtworkSource(owner, role, src);
+  } else {
+    writeArtworkSource(owner, role, null);
+  }
+  return localPath;
 }
 
 /** [lc-2420] 批量读偏好（首页轮播一次要显示 8+ 部片子，逐个 invoke 太慢）。

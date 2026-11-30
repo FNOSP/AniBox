@@ -853,6 +853,107 @@ fn merge_candidates(dst: &mut Vec<Value>, src: Vec<Value>) {
     }
 }
 
+/// 将 Bangumi 老版 `GET /search/subject/{kw}` 返回的条目对齐到 v0 搜索候选结构。
+fn normalize_legacy_search_item(raw: &Value) -> Value {
+    let date = raw
+        .get("date")
+        .or_else(|| raw.get("air_date"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let eps = raw
+        .get("eps")
+        .or_else(|| raw.get("eps_count"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    json!({
+        "id": raw.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+        "name": raw.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+        "name_cn": raw.get("name_cn").and_then(|v| v.as_str()).unwrap_or(""),
+        "date": date,
+        "platform": raw.get("platform").and_then(|v| v.as_str()).unwrap_or(""),
+        "eps": eps,
+        "total_episodes": eps,
+        "score": raw.get("rating").and_then(|r| r.get("score")).cloned().unwrap_or(Value::Null),
+        "rank": raw.get("rank").cloned().unwrap_or(Value::Null),
+        "images": raw.get("images").cloned().unwrap_or(Value::Null),
+    })
+}
+
+/// 搜索 Bangumi 动画条目（双通道）：
+/// 1) 主通道：`POST /v0/search/subjects`（信息最全，含 platform / eps / rating）；
+/// 2) 兜底通道：主通道失败（如上游 ES 502 / 超时）或返回空时，降级直连老版
+///    `GET /search/subject/{kw}?type=2&responseGroup=small&max_results=15`，
+///    避开 v0 POST 并发 502 导致的整页匹配失败。
+async fn search_subjects_raw(kw: &str) -> Result<Vec<Value>, String> {
+    let v0_res = post_json(
+        "/v0/search/subjects",
+        &json!({ "keyword": kw, "filter": { "type": [2] } }),
+    )
+    .await;
+    let mut v0_err: Option<String> = None;
+    match v0_res {
+        Ok(resp) => {
+            if let Some(arr) = resp.get("data").and_then(|d| d.as_array()) {
+                if !arr.is_empty() {
+                    return Ok(arr.clone());
+                }
+            }
+        }
+        Err(e) => {
+            crate::libmpv::trace(&format!(
+                "[bgm] v0 搜索失败（{kw}）→ 降级 GET /search/subject 兜底：{e}"
+            ));
+            v0_err = Some(e);
+        }
+    }
+
+    let legacy_path = format!(
+        "/search/subject/{}?type=2&responseGroup=small&max_results=15",
+        urlencoding::encode(kw)
+    );
+    match direct_call("GET", &legacy_path, "", &[]).await {
+        Ok(resp) => {
+            let list = resp
+                .get("list")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().map(normalize_legacy_search_item).collect::<Vec<_>>())
+                .unwrap_or_default();
+            if !list.is_empty() {
+                crate::libmpv::trace(&format!(
+                    "[bgm] GET /search/subject 兜底命中（{kw}）：{} 条",
+                    list.len()
+                ));
+                return Ok(list);
+            }
+            if let Some(err) = v0_err {
+                Err(err)
+            } else {
+                Ok(Vec::new())
+            }
+        }
+        Err(legacy_err) => {
+            if let Some(err) = v0_err {
+                Err(format!("{err}；GET 兜底也失败：{legacy_err}"))
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    }
+}
+
+/// 按 cache_key 串行化 `bgm_match`：防止前端多个并发面板同时命中未缓存条目时
+/// 向 Bangumi 并发轰炸多个重复搜索请求（易触发上游 502）。
+fn match_key_lock(key: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(key.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
 // ───────────────────────── Tauri 命令 ─────────────────────────
 
 /// 匹配：POST /v0/search/subjects（filter.type=[2] 动画），多标题联合搜索 + 综合打分选最佳。
@@ -880,6 +981,11 @@ pub async fn bgm_match(
     }
     let ck = cache_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let force_refresh = force.unwrap_or(false);
+    // 同一条目并发调用 bgm_match 时串行执行：首个写完 match_v2 缓存后，后续直接命中缓存
+    let lock_key = ck.map(str::to_string).unwrap_or_else(|| format!("q:{q}"));
+    let key_mutex = match_key_lock(&lock_key);
+    let _flight_guard = key_mutex.lock().await;
+
     if let Some(ck) = ck {
         if let Some(manual) = cache_get("match_manual", ck, TTL_MATCH_MANUAL).await {
             if manual.get("disabled").and_then(|v| v.as_bool()) == Some(true) {
@@ -912,14 +1018,8 @@ pub async fn bgm_match(
 
     let primary_kw = queries[0].clone();
     let mut items: Vec<Value> = Vec::new();
-    let resp = post_json(
-        "/v0/search/subjects",
-        &json!({ "keyword": primary_kw, "filter": { "type": [2] } }),
-    )
-    .await?;
-    if let Some(arr) = resp.get("data").and_then(|d| d.as_array()) {
-        merge_candidates(&mut items, arr.clone());
-    }
+    let arr1 = search_subjects_raw(&primary_kw).await?;
+    merge_candidates(&mut items, arr1);
 
     let mut picked = pick_best_v2(&items, &queries, want_year, mt, episode_count, is_anime);
 
@@ -927,16 +1027,9 @@ pub async fn bgm_match(
     if let Some(ref o) = orig {
         if picked.as_ref().map(|(s, _, _)| *s < 0.85).unwrap_or(true) {
             crate::libmpv::trace(&format!("[bgm] 使用原名补搜: {o}"));
-            if let Ok(resp2) = post_json(
-                "/v0/search/subjects",
-                &json!({ "keyword": o, "filter": { "type": [2] } }),
-            )
-            .await
-            {
-                if let Some(arr) = resp2.get("data").and_then(|d| d.as_array()) {
-                    merge_candidates(&mut items, arr.clone());
-                    picked = pick_best_v2(&items, &queries, want_year, mt, episode_count, is_anime);
-                }
+            if let Ok(arr2) = search_subjects_raw(o).await {
+                merge_candidates(&mut items, arr2);
+                picked = pick_best_v2(&items, &queries, want_year, mt, episode_count, is_anime);
             }
         }
     }
@@ -945,25 +1038,18 @@ pub async fn bgm_match(
     if picked.as_ref().map(|(s, _, _)| *s < 0.70).unwrap_or(true) {
         if let Some(alt) = strip_season_suffix(&q) {
             crate::libmpv::trace(&format!("[bgm] 去季标题补搜: {alt}"));
-            if let Ok(resp3) = post_json(
-                "/v0/search/subjects",
-                &json!({ "keyword": alt, "filter": { "type": [2] } }),
-            )
-            .await
-            {
-                if let Some(arr) = resp3.get("data").and_then(|d| d.as_array()) {
-                    merge_candidates(&mut items, arr.clone());
-                    let mut queries_with_alt = queries.clone();
-                    queries_with_alt.push(alt);
-                    picked = pick_best_v2(
-                        &items,
-                        &queries_with_alt,
-                        want_year,
-                        mt,
-                        episode_count,
-                        is_anime,
-                    );
-                }
+            if let Ok(arr3) = search_subjects_raw(&alt).await {
+                merge_candidates(&mut items, arr3);
+                let mut queries_with_alt = queries.clone();
+                queries_with_alt.push(alt);
+                picked = pick_best_v2(
+                    &items,
+                    &queries_with_alt,
+                    want_year,
+                    mt,
+                    episode_count,
+                    is_anime,
+                );
             }
         }
     }
@@ -971,12 +1057,20 @@ pub async fn bgm_match(
     let (_, item, matched_by) = picked.ok_or_else(|| {
         format!("Bangumi 未找到与「{primary_kw}」足够相似的条目（候选 {} 条）", items.len())
     })?;
+    let hit_id = item.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
     crate::libmpv::trace(&format!(
-        "[bgm] match 「{primary_kw}」 → {} ({matched_by})",
-        item.get("id").and_then(|v| v.as_i64()).unwrap_or(0)
+        "[bgm] match 「{primary_kw}」 → {hit_id} ({matched_by})"
     ));
 
-    let out = format_match_item(&item, &matched_by);
+    // 若命中条目来自老版 GET 兜底（缺 score 或 date），尝试用 bgm_subject 补全完整字段
+    let mut out = format_match_item(&item, &matched_by);
+    if hit_id > 0 && out.get("score").map(|v| v.is_null()).unwrap_or(true) {
+        if let Ok(full) = bgm_subject(hit_id).await {
+            if full.get("id").and_then(|v| v.as_i64()).unwrap_or(0) > 0 {
+                out = format_match_item(&full, &matched_by);
+            }
+        }
+    }
     if let Some(ck) = ck {
         cache_put("match_v2", ck, &out).await;
     }
@@ -991,16 +1085,8 @@ pub async fn bgm_search(query: String, limit: Option<usize>) -> Result<Value, St
         return Ok(json!({ "items": [] }));
     }
     let n = limit.unwrap_or(15).clamp(1, 30);
-    let resp = post_json(
-        "/v0/search/subjects",
-        &json!({ "keyword": q, "filter": { "type": [2] } }),
-    )
-    .await?;
-    let items: Vec<Value> = resp
-        .get("data")
-        .and_then(|d| d.as_array())
-        .cloned()
-        .unwrap_or_default()
+    let raw_items = search_subjects_raw(q).await?;
+    let items: Vec<Value> = raw_items
         .into_iter()
         .take(n)
         .map(|it| {
@@ -2271,5 +2357,25 @@ mod tests {
             Some(false),
         );
         assert!(picked4.is_none(), "非动画真人剧不应误配部分包含的动画");
+
+        // 5) legacy GET /search/subject 返回项经 normalize_legacy_search_item 后可精准命中
+        let legacy_raw = serde_json::json!({
+            "id": 586255,
+            "name": "#ゾンビさがしてます",
+            "name_cn": "僵尸搜寻中",
+            "air_date": "",
+            "type": 2
+        });
+        let legacy_norm = super::normalize_legacy_search_item(&legacy_raw);
+        let picked5 = pick_best_v2(
+            &[legacy_norm],
+            &["僵尸搜寻中".into(), "#ゾンビさがしてます".into()],
+            Some(2026),
+            Some("TV"),
+            Some(12),
+            Some(true),
+        )
+        .expect("legacy GET 兜底条目应精准命中 586255");
+        assert_eq!(picked5.1["id"].as_i64(), Some(586255));
     }
 }

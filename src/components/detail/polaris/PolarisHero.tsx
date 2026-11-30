@@ -112,15 +112,26 @@ export function PolarisHero({
           <div className="pdt-meta">
             {m.rating != null && m.rating > 0 && (
               <span className="pdt-rating" title={ratingVotes}>
-                <svg className="pdt-tmdb-logo" viewBox="0 0 24 24" aria-label="TMDB" role="img">
+                <svg
+                  className="pdt-tmdb-logo"
+                  viewBox="0 0 24 24"
+                  aria-label={m.ratingSource === "bgm" ? "BGM" : "TMDB"}
+                  role="img"
+                >
                   <rect x="1" y="6" width="22" height="12" rx="3" fill="currentColor" opacity="0.18" />
                   <text x="12" y="15.4" textAnchor="middle" fontSize="7.4" fontWeight="800" fill="currentColor">
-                    TMDB
+                    {m.ratingSource === "bgm" ? "BGM" : "TMDB"}
                   </text>
                 </svg>
                 <span className="pdt-score">{m.rating.toFixed(1)}</span>
               </span>
             )}
+            {m.bgmRank != null && m.bgmRank > 0 && (
+              <span className="pdt-meta-item pdt-bgm-rank" title="Bangumi 排名">
+                排名 #{m.bgmRank}
+              </span>
+            )}
+            {m.bgmPlatform && <span className="pdt-meta-item">{m.bgmPlatform}</span>}
             {m.year && <span className="pdt-meta-item">{m.year}</span>}
             {m.isSeries
               ? m.episodes.length > 0 && (

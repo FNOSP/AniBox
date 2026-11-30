@@ -2150,6 +2150,18 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   border-color: rgba(255, 255, 255, 0.26);
   color: #fff;
 }
+.pdt-bgm-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pdt-bgm-empty-bar {
+  padding: 16px 22px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 13px;
+}
 
 .pdt-bgm-card {
   padding: 24px 28px;

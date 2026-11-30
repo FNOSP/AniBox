@@ -405,6 +405,11 @@ export function WebApp() {
         onSearchOpenItem={(item: MediaItem) => openItem(item, page === "discover" ? "discover" : "home")}
         searchDisabled={false}
       />
+      {/* [lc-2564] 补上桌面端的 .main-row 层：侧栏是 position:absolute 浮层，
+          定位祖先必须是「顶栏之下、占满剩余高度」的这一层（桌面 App.tsx:1570 同构）。
+          少了它，侧栏的 top:0/bottom:0 会贴到 .app-shell 上（含顶栏那 40px），
+          侧栏头部被顶栏压住。 */}
+      <div className="main-row">
       {sidebarOpen && (
         <div className="sidebar-scrim" aria-hidden="true" onClick={() => setSidebarOpen(false)} />
       )}
@@ -527,7 +532,7 @@ export function WebApp() {
           />
         )}
         {view === "settings" && (
-          <SettingsPage settings={settings} patchSettings={patchSettings} onClose={() => navTo(page)} />
+          <SettingsPage settings={settings} patchSettings={patchSettings} />
         )}
         {view === "person" && personTarget && (
           <PersonPage
@@ -545,6 +550,7 @@ export function WebApp() {
             onOpenItem={(it) => openItem(it, detailFrom)}
           />
         )}
+      </div>
       </div>
       {toastShown && <AppToastHost />}
       {disclaimerOpen && (

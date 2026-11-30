@@ -10,11 +10,9 @@ type TraktStatus = { connected?: boolean; clientSource?: string; expiresAt?: num
 export function SettingsPage({
   settings,
   patchSettings,
-  onClose,
 }: {
   settings: AppSettings;
   patchSettings: (patch: Partial<AppSettings>) => Promise<void>;
-  onClose: () => void;
 }) {
   const [trakt, setTrakt] = useState<TraktStatus | null>(null);
   const [serverInfo, setServerInfo] = useState<{ version?: string; upstream?: string }>({});
@@ -29,10 +27,9 @@ export function SettingsPage({
 
   return (
     <div className="settings-page">
+      {/* [lc-2564] 去掉页内「‹ 返回」：顶栏左侧的页名本身就是回首页入口，
+          页面右上还有全局导航；同屏两个返回入口只会让层级看起来混乱。 */}
       <div className="settings-head">
-        <button type="button" className="settings-back" onClick={onClose}>
-          ‹ 返回
-        </button>
         <h2>设置</h2>
       </div>
 

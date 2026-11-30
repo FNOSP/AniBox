@@ -24,8 +24,10 @@ type Props = {
   retryMore: () => void;
   /** [lc-1700] 点人物 → 打开演员页（TMDB cast/crew、BGM 角色声优/制作人员） */
   onOpenPerson?: (t: PersonTarget) => void;
+  /** 新版影院详情页上方已有「主演」横排，此处仅展示 Bangumi 角色/声优与制作人员，避免重复 */
+  bgmOnly?: boolean;
 };
-export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy, creditsCast, creditsErr, crew, fbCast, moreBusy, moreErr, moreProbed, persons, retryCredits, retryMore, onOpenPerson }: Props) {
+export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy, creditsCast, creditsErr, crew, fbCast, moreBusy, moreErr, moreProbed, persons, retryCredits, retryMore, onOpenPerson, bgmOnly = false }: Props) {
   /** TMDB 人物（cast / crew 通用）：id > 0 才可点 */
   const openTmdb = (c: any) => {
     const id = Number(c?.id ?? 0);
@@ -53,9 +55,9 @@ export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy,
   return (
     <>
       <div className="dpanel dmore">
-        {/* (1) 演员表（TMDB 主源）：骨架 / 失败重试 / 数据 */}
-        {creditsBusy && !credits && !creditsErr && <BgmListSkeleton />}
-        {creditsErr && !creditsCast.length && !showCast.length && (
+        {/* (1) 演员表（TMDB 主源）：骨架 / 失败重试 / 数据（新版详情页 bgmOnly 模式下跳过，避免与上方主演横排重复） */}
+        {!bgmOnly && creditsBusy && !credits && !creditsErr && <BgmListSkeleton />}
+        {!bgmOnly && creditsErr && !creditsCast.length && !showCast.length && (
           <div className="bgmc-state">
             <div className="bgmc-state-t">演员表（TMDB）加载失败</div>
             <div className="bgmc-state-d">{creditsErr}</div>
@@ -64,7 +66,7 @@ export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy,
             </button>
           </div>
         )}
-        {cast.length > 0 && (
+        {!bgmOnly && cast.length > 0 && (
           <section className="dsec">
             <h2 className="dsec-t">
               演职人员
@@ -88,7 +90,7 @@ export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy,
             </ul>
           </section>
         )}
-        {crew.length > 0 && (
+        {!bgmOnly && crew.length > 0 && (
           <section className="dsec">
             <h2 className="dsec-t">
               制作
@@ -110,7 +112,7 @@ export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy,
           </section>
         )}
         {/* (2) 飞牛演员字段（**只兜底**：TMDB 完全没数据时才显示；没有该字段则整块不出现） */}
-        {!creditsBusy && !cast.length && !crew.length && fbCast.length > 0 && (
+        {!bgmOnly && !creditsBusy && !cast.length && !crew.length && fbCast.length > 0 && (
           <section className="dsec">
             <h2 className="dsec-t">
               演职人员
@@ -144,10 +146,9 @@ export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy,
           moreProbed &&
           chars.length === 0 &&
           persons.length === 0 &&
-          !creditsBusy &&
-          cast.length === 0 &&
-          crew.length === 0 &&
-          fbCast.length === 0 && <div className="empty">暂无角色与制作人员信息</div>}
+          (bgmOnly || (!creditsBusy && cast.length === 0 && crew.length === 0 && fbCast.length === 0)) && (
+            <div className="empty">暂无角色与制作人员信息</div>
+          )}
         {chars.length > 0 && (
           <section className="dsec">
             <h2 className="dsec-t">
@@ -169,8 +170,8 @@ export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy,
             </ul>
           </section>
         )}
-        {/* 制作人员（Bangumi）：TMDB 已有 crew 时不再重复展示同一批人 */}
-        {persons.length > 0 && crew.length === 0 && (
+        {/* 制作人员（Bangumi）：经典版在 TMDB 已有 crew 时避免重复；新版 bgmOnly 模式下完整展示 */}
+        {persons.length > 0 && (bgmOnly || crew.length === 0) && (
           <section className="dsec">
             <h2 className="dsec-t">
               制作人员

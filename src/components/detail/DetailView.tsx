@@ -2488,18 +2488,22 @@ export function DetailView({
      这一页在影院版式下纯重复。
      注意：过滤后**没有 overview 兜底了**，所以归一化的兜底值是第一个剩余项
      （评论），不能写死 "overview"，否则 activeTab 会永远落在一个不在列表里的值。 */
-  /* [lc-2413] 影院版式只保留「评论 / 吐槽 / 关联 / 讨论」（overview/more/extra 已在首屏与演职员区展示）。
-     去重：影院版式下方已有独立「相关推荐」横排（同源 TMDB recommendations），
-     无 Bangumi 条目时不再显示「关联」页签（避免无 BGM 关联时拿 TMDB 推荐兜底导致与下方重复）。
-     当只剩 1 个页签（如无 BGM 剧集仅剩「讨论」）时，直接以新版原生区块标题呈现，不再渲染冗余切换条。 */
-  const pdtTabIds = tabIds.filter(
-    (id) =>
-      id !== "overview" &&
-      id !== "more" &&
-      id !== "extra" &&
-      (id !== "related" || hasBgmId),
-  );
+  /* [lc-2413] 影院版式标签页规划：
+     · 有 Bangumi 收录时：展示「角色（BGM 角色/CV + 制作人员）/ 评论 / 吐槽 / 关联（仅 BGM 关联）/ 讨论」；
+     · 无 Bangumi 收录时：过滤掉角色与关联（上方已有主演横排、下方已有相关推荐横排），仅保留「讨论」。
+     · 仅剩 1 个页签时直出新版原生区块标题，无页签时不渲染空壳。 */
+  const pdtTabIds: string[] = hasBgmId
+    ? ["more", "reviews", "comments", "related", ...communityTabIds]
+    : [...communityTabIds];
   const pdtActiveTab = pdtTabIds.includes(activeTab) ? activeTab : (pdtTabIds[0] ?? "");
+  /* 修复新版详情页首屏默认页签懒加载未触发的问题：
+     四个 BGM 懒加载 effect 监听的是内部 `tab` 状态，进入新版详情页时 `tab` 初始为 "overview"，
+     必须同步到归一后的 `pdtActiveTab`，首屏默认页签（角色/讨论）才能立即发起请求。 */
+  useEffect(() => {
+    if (detailStyle === "polaris" && pdtActiveTab && tab !== pdtActiveTab) {
+      setTab(pdtActiveTab);
+    }
+  }, [detailStyle, pdtActiveTab, tab]);
   const pdtTabsNavEl =
     pdtTabIds.length === 0 ? null : pdtTabIds.length === 1 ? (
       <div className="pdt-section-head pdt-tabs-single-head">
@@ -2663,7 +2667,7 @@ export function DetailView({
      面板体自己仍按原始 activeTab 渲染 —— 「角色」页签没了但面板还在。 */
   const renderEditorialTabsBody = (
     tab: string,
-    opts?: { disableRelatedTmdbFallback?: boolean },
+    opts?: { disableRelatedTmdbFallback?: boolean; bgmOnlyCast?: boolean },
   ) => (
     <div
       ref={bodyRef}
@@ -2732,6 +2736,7 @@ export function DetailView({
           retryCredits={retryCredits}
           retryMore={retryMore}
           onOpenPerson={onOpenPerson}
+          bgmOnly={opts?.bgmOnlyCast}
         />
       )}
       {tab === "extra" && (
@@ -2795,7 +2800,10 @@ export function DetailView({
     !tab ? null : (
       <div className="pdt-tabs-body">
         <div className="pdt-tabs-card">
-          {renderEditorialTabsBody(tab, { disableRelatedTmdbFallback: true })}
+          {renderEditorialTabsBody(tab, {
+            disableRelatedTmdbFallback: true,
+            bgmOnlyCast: true,
+          })}
         </div>
       </div>
     );
@@ -3015,6 +3023,9 @@ export function DetailView({
             crew,
             recommendations: tmdbRecs,
             tags: bgmTags,
+            bgmMeta,
+            bgmCounts,
+            onRematchBgm: () => setBgmPickerOpen(true),
             tabsNav: pdtTabsNavEl,
             tabsBody: renderPdtTabsBody(pdtActiveTab),
             /* [lc-2412] activeTab 也要归一：若用户上次停在「角色/更多」，切到影院版式后

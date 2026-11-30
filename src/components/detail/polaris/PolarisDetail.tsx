@@ -38,6 +38,7 @@ import { PolarisVersions } from "./PolarisVersions";
 import { PolarisSpecs } from "./PolarisSpecs";
 import { PolarisCast, PolarisRecommendations } from "./PolarisRails";
 import { PolarisArtwork } from "./PolarisArtwork";
+import { PolarisBgmPanel } from "./PolarisBgmPanel";
 import type { PolarisModel } from "./model";
 
 export function PolarisDetail({
@@ -172,7 +173,15 @@ export function PolarisDetail({
               }
             />
 
-            {/* 详情标签页（评论/吐槽/关联/讨论）—— 新版暗色玻璃适配，无内容时不占空壳 */}
+            {/* Bangumi 扩展资料（有 BGM 收录时完整呈现：制作班底 / 评分分布 / 收藏统计 / 热门标签 / 纠正匹配） */}
+            <PolarisBgmPanel
+              meta={m.bgmMeta ?? null}
+              ratingCounts={m.bgmCounts ?? null}
+              tags={m.tags}
+              onRematch={m.onRematchBgm}
+            />
+
+            {/* 详情标签页（角色/评论/吐槽/关联/讨论）—— 新版暗色玻璃适配，无内容时不占空壳 */}
             {(m.tabsNav || m.tabsBody) && (
               <section className="pdt-tabs">
                 {m.tabsNav}

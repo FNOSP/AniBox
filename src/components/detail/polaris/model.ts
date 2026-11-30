@@ -21,6 +21,7 @@ import type {
   TmdbCreditPerson,
 } from "../../../types";
 import type { TmdbRecommendation } from "../tabs/RelatedTab";
+import type { BgmDetailMeta } from "../bgmMeta";
 import type { ImagePools } from "./PolarisArtwork";
 import type { ArtworkRole } from "../../../lib/detailArtwork";
 
@@ -127,6 +128,12 @@ export type PolarisModel = {
   recommendations: TmdbRecommendation[];
   /** Bangumi 主题标签 */
   tags: BgmTag[];
+  /** Bangumi 扩展资料（平台/话数/制作班底/别名/收藏统计/外链） */
+  bgmMeta?: BgmDetailMeta | null;
+  /** Bangumi 1–10 分评分分布 */
+  bgmCounts?: Record<string, number> | null;
+  /** 手动纠正 Bangumi 匹配弹窗入口 */
+  onRematchBgm?: () => void;
 
   /* ── 标签页（沿用 DetailView 的七个面板，不重写）── */
   tabsNav: ReactNode;

@@ -2,10 +2,14 @@
    [lc-1567] 标签/简介从首屏移入本页（用户要求）：版面 = 标签 → 简介 → 剧照，
    同一容器（.dpanel-single）、节间浅横线分隔。 */
 import { TmdbExtra } from "../TmdbExtra";
+import { BgmDetailSection } from "../BgmDetailSection";
+import type { BgmDetailMeta } from "../bgmMeta";
 import { BgmTag } from "../../../types";
 
 type Props = {
   bgmTags: BgmTag[];
+  bgmMeta?: BgmDetailMeta | null;
+  onRematchBgm?: () => void;
   overview: string;
   setZoom: (u: string) => void;
   tmdb: Record<string, unknown> | null;
@@ -15,6 +19,8 @@ type Props = {
 };
 export function OverviewTab({
   bgmTags,
+  bgmMeta = null,
+  onRematchBgm,
   overview,
   setZoom,
   tmdb,
@@ -50,6 +56,8 @@ export function OverviewTab({
             </div>
           </div>
         )}
+        {/* 检测到有效的 Bangumi 详情数据时，展开展示制作班底、放送信息与收藏统计 */}
+        {bgmMeta && <BgmDetailSection meta={bgmMeta} onRematch={onRematchBgm} />}
         {/* [lc-1404] 剧照由 TmdbExtra 一处渲染（相似剧集/更多块见「更多」页，lc-1565/1566）。
             [lc-1655] 电影页（showStills=false）整块不渲染：剧照改由头图「剧照」按钮全屏轮播。 */}
         {/* [lc-1420] 分块骨架：TMDB 详情没回来之前摆「剧照行」骨架，到位无跳动。

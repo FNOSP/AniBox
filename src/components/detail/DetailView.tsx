@@ -2488,25 +2488,41 @@ export function DetailView({
      这一页在影院版式下纯重复。
      注意：过滤后**没有 overview 兜底了**，所以归一化的兜底值是第一个剩余项
      （评论），不能写死 "overview"，否则 activeTab 会永远落在一个不在列表里的值。 */
+  /* [lc-2413] 影院版式只保留「评论 / 吐槽 / 关联 / 讨论」（overview/more/extra 已在首屏与演职员区展示）。
+     去重：影院版式下方已有独立「相关推荐」横排（同源 TMDB recommendations），
+     无 Bangumi 条目时不再显示「关联」页签（避免无 BGM 关联时拿 TMDB 推荐兜底导致与下方重复）。
+     当只剩 1 个页签（如无 BGM 剧集仅剩「讨论」）时，直接以新版原生区块标题呈现，不再渲染冗余切换条。 */
   const pdtTabIds = tabIds.filter(
-    (id) => id !== "overview" && id !== "more" && id !== "extra",
+    (id) =>
+      id !== "overview" &&
+      id !== "more" &&
+      id !== "extra" &&
+      (id !== "related" || hasBgmId),
   );
   const pdtActiveTab = pdtTabIds.includes(activeTab) ? activeTab : (pdtTabIds[0] ?? "");
-  const pdtTabsNavEl = (
-    <nav className="dseg dv2-seg" role="tablist">
-      {pdtTabIds.map((id) => (
-        <button
-          key={id}
-          role="tab"
-          aria-selected={pdtActiveTab === id}
-          className={`dseg-btn${pdtActiveTab === id ? " active" : ""}`}
-          onClick={() => setTab(id)}
-        >
-          {TAB_LABEL[id]}
-        </button>
-      ))}
-    </nav>
-  );
+  const pdtTabsNavEl =
+    pdtTabIds.length === 0 ? null : pdtTabIds.length === 1 ? (
+      <div className="pdt-section-head pdt-tabs-single-head">
+        <span className="pdt-heading">{TAB_LABEL[pdtTabIds[0]]}</span>
+      </div>
+    ) : (
+      <div className="pdt-tabs-head">
+        <nav className="pdt-tabs-seg" role="tablist" aria-label="详情扩展内容">
+          {pdtTabIds.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={pdtActiveTab === id}
+              className={`pdt-tabs-btn${pdtActiveTab === id ? " active" : ""}`}
+              onClick={() => setTab(id)}
+            >
+              {TAB_LABEL[id]}
+            </button>
+          ))}
+        </nav>
+      </div>
+    );
 
   const tabsNavEl = (
     <nav className="dseg dv2-seg" role="tablist">
@@ -2645,7 +2661,10 @@ export function DetailView({
      它的 activeTab 要用归一化后的 pdtActiveTab；editorial 版式仍用原始 activeTab。
      不做成参数的话，传 pdtActiveTab 只影响外层 `activeTab` 字段，
      面板体自己仍按原始 activeTab 渲染 —— 「角色」页签没了但面板还在。 */
-  const renderEditorialTabsBody = (tab: string) => (
+  const renderEditorialTabsBody = (
+    tab: string,
+    opts?: { disableRelatedTmdbFallback?: boolean },
+  ) => (
     <div
       ref={bodyRef}
       className={`dbody dv2-body mved-tabbody${tabAnim ? " view-in" : ""}`}
@@ -2691,6 +2710,7 @@ export function DetailView({
           tmdbDone={tmdbDone}
           mediaType={isSeries ? "tv" : "movie"}
           onOpenTmdb={onOpenTmdb}
+          disableTmdbFallback={opts?.disableRelatedTmdbFallback}
         />
       )}
       {tab === "more" && (
@@ -2771,11 +2791,14 @@ export function DetailView({
      （这份多一层 `.pdt-tabs-card` 包裹 + 滚动落在内层），
      强行合并会让 editorial 那份多出无用分支。共用的是里面的面板内容，
      所以这里复用它并把结果放进包裹层 —— 面板逻辑仍然只有一份。 */
-  const renderPdtTabsBody = (tab: string) => (
-    <div className="pdt-tabs-body">
-      <div className="pdt-tabs-card">{renderEditorialTabsBody(tab)}</div>
-    </div>
-  );
+  const renderPdtTabsBody = (tab: string) =>
+    !tab ? null : (
+      <div className="pdt-tabs-body">
+        <div className="pdt-tabs-card">
+          {renderEditorialTabsBody(tab, { disableRelatedTmdbFallback: true })}
+        </div>
+      </div>
+    );
   /* [lc-2417] 图片偏好生效：用户「设为偏好」后，首屏背景 / 海报 / Logo 换成选中的那张。
      优先级与源实现 `f(e, t)` 一致：偏好图 → 默认最佳值 → 空。
      用的是本地 webp（`artwork://` 协议），不是 TMDB 原图 —— 偏好就是为了"离线也用这张"。

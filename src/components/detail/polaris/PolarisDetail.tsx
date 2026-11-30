@@ -172,11 +172,13 @@ export function PolarisDetail({
               }
             />
 
-            {/* 详情标签页（明细/评论/吐槽/关联/角色/更多/讨论）—— 直接复用 DetailView 的面板 */}
-            <section className="pdt-tabs">
-              {m.tabsNav}
-              {m.tabsBody}
-            </section>
+            {/* 详情标签页（评论/吐槽/关联/讨论）—— 新版暗色玻璃适配，无内容时不占空壳 */}
+            {(m.tabsNav || m.tabsBody) && (
+              <section className="pdt-tabs">
+                {m.tabsNav}
+                {m.tabsBody}
+              </section>
+            )}
 
             {/* 相关推荐（Polaris 的 .pw-detail-more-content 区 → 这里用 TMDB 推荐） */}
             <PolarisRecommendations

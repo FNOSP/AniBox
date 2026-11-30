@@ -59,8 +59,9 @@ const DIRECT_RETRY_BACKOFF_MS: u64 = 500;
 
 /// 语言参数（**镜像不再注入**，客户端每个请求都显式带）
 const LANG: &str = "zh-CN";
-/// 图片语言：zh-CN + en + null（zh-CN 单独用会把 images 过滤成 0 条）
-const INCLUDE_IMAGE_LANG: &str = "zh-CN,en,null";
+/// 图片语言：zh-CN + zh + en + ja + ko + null
+/// （zh-CN 单独用会把 images 过滤成 0 条；漏掉 ja/ko 会导致日漫/日韩剧只有原语种 Logo 时被滤空）
+const INCLUDE_IMAGE_LANG: &str = "zh-CN,zh,en,ja,ko,null";
 /// 视频（预告片）语言：en/ja 是绝大多数预告片的语言，null 收住无语言视频
 const INCLUDE_VIDEO_LANG: &str = "zh-CN,en,ja,null";
 
@@ -1371,9 +1372,10 @@ pub async fn tmdb_show_details(arg: Value) -> Result<Value, String> {
     } else {
         "credits,external_ids,keywords,alternative_titles,images,videos,release_dates,watch/providers,recommendations"
     };
-    // [lc-1417] **落盘缓存 120 天**：键按 mt + tmdb id，同一部剧任何入口进来都命中同一份。
+    // [lc-1417] **落盘缓存 30 天**：键按 mt + tmdb id，同一部剧任何入口进来都命中同一份。
     //   缓存的是**上游原始响应**（不是归一化结果）—— 归一化逻辑改了不必等缓存过期。
-    let detail_key = format!("json:show:{mt}:{id}");
+    //   v2：include_image_language 补齐 zh/ja/ko 后升级缓存键，避免命中旧的 logos:[] 缓存。
+    let detail_key = format!("json:show:v2:{mt}:{id}");
     let d = if force {
         crate::libmpv::trace(&format!("[tmdb] show_details force=true 跳过缓存 {detail_key}"));
         let fresh = get_json(&detail_path(mt, id, append)).await?;
@@ -3176,7 +3178,7 @@ mod tests {
         let dp = super::detail_path("tv", 1399, "credits,images,videos");
         assert!(dp.starts_with("/3/tv/1399?"), "{dp}");
         assert!(dp.contains("language=zh-CN"), "详情必须显式带 language：{dp}");
-        assert!(dp.contains("include_image_language=zh-CN,en,null"), "图片语言：{dp}");
+        assert!(dp.contains("include_image_language=zh-CN,zh,en,ja,ko,null"), "图片语言：{dp}");
         assert!(
             dp.contains("include_video_language=zh-CN,en,ja,null"),
             "视频语言（不然预告片会被 zh-CN 滤空）：{dp}"

@@ -55,6 +55,8 @@ const DIRECT_RETRY_BACKOFF_MS: u64 = 500;
 
 // 详情页 Bangumi 元数据统一本地持久化 TTL：**30 天**（落盘至 disk_cache，与 TMDB 共用缓存池和清理入口）
 const TTL_MATCH: u64 = 30 * 24 * 3600;
+/// 手动绑定/解除 Bangumi 条目覆盖的持久化 TTL（10 年，除非用户主动改回或清缓存）
+const TTL_MATCH_MANUAL: u64 = 10 * 365 * 24 * 3600;
 const TTL_SUBJECT: u64 = 30 * 24 * 3600;
 const TTL_EPISODES: u64 = 30 * 24 * 3600;
 const TTL_PERSONS: u64 = 30 * 24 * 3600;
@@ -601,7 +603,7 @@ fn dice(a: &str, b: &str) -> f64 {
     2.0 * hit as f64 / (av.len() - 1 + bv.len() - 1) as f64
 }
 
-/// 标题相似度：归一化后 全等=1 / 包含=0.72+0.28×短长比 / 其余=dice。
+/// 标题相似度：归一化后 全等=1 / 包含=0.72+0.28×短长比（短词防误命中） / 其余=dice。
 /// `pub(crate)`：tmdb.rs 复用（TMDB 搜索的"第一条即最佳"必须补门槛，用的是同一个相似度）。
 pub(crate) fn title_sim(q: &str, cand: &str) -> f64 {
     if q.is_empty() || cand.is_empty() {
@@ -616,7 +618,13 @@ pub(crate) fn title_sim(q: &str, cand: &str) -> f64 {
         } else {
             (cand, q)
         };
-        return 0.72 + 0.28 * (char_count(short) as f64 / char_count(long) as f64);
+        let short_len = char_count(short);
+        let ratio = short_len as f64 / char_count(long) as f64;
+        // 短词（<3 字）且长度占比很低时，子串包含极易误伤无关长标题，改为按比例折扣 + dice 取大
+        if short_len < 3 && ratio < 0.5 {
+            return (0.45 * ratio + 0.25).max(dice(q, cand));
+        }
+        return 0.72 + 0.28 * ratio;
     }
     dice(q, cand)
 }
@@ -681,30 +689,115 @@ fn strip_season_suffix(q: &str) -> Option<String> {
     }
 }
 
-/// 从搜索结果里挑选最佳条目：标题相似度 + 年份 + 类型加权。
-/// 权重：有年份 0.65/0.25/0.10（标题/年份/类型）；无年份 0.85/0.15（标题/类型）。
-/// 门槛：标题相似度 ≥ 0.45 且总分 ≥ 0.50，否则视为「匹配失败」（宁可不匹配，不给错条目）。
-fn pick_best(
+/// 候选集数评分：帮助区分正片（12/24 集）与同名 1 集 OVA / PV / 特典。
+fn eps_adjust(want_eps: Option<i64>, cand_eps: Option<i64>) -> f64 {
+    let (Some(w), Some(c)) = (want_eps, cand_eps) else {
+        return 0.0;
+    };
+    if w <= 1 || c <= 0 {
+        return 0.0;
+    }
+    let diff = (w - c).abs();
+    if diff == 0 {
+        0.08
+    } else if diff <= 2 {
+        0.05
+    } else if c == 1 && w >= 6 {
+        -0.12
+    } else if c <= 3 && w >= 10 {
+        -0.07
+    } else {
+        0.0
+    }
+}
+
+/// 热度微调（最多 +0.04）：同名正片（评分人数多）在平局或近似分时稳定胜过冷门特典/CM。
+fn popularity_bonus(it: &Value) -> f64 {
+    let total = it
+        .get("rating")
+        .and_then(|r| r.get("total"))
+        .and_then(|v| v.as_i64())
+        .or_else(|| it.get("collection").and_then(|c| c.get("collect")).and_then(|v| v.as_i64()))
+        .unwrap_or(0);
+    if total <= 0 {
+        return 0.0;
+    }
+    (((total + 1) as f64).log10() / 100.0).min(0.04)
+}
+
+/// 候选条目归一化输出（`bgm_match` / `bgm_match_override` 共用）。
+fn format_match_item(item: &Value, matched_by: &str) -> Value {
+    let score = item
+        .get("score")
+        .filter(|v| !v.is_null())
+        .or_else(|| item.get("rating").and_then(|r| r.get("score")))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let rank = item
+        .get("rank")
+        .filter(|v| !v.is_null())
+        .or_else(|| item.get("rating").and_then(|r| r.get("rank")))
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({
+        "subject_id": item.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+        "name": item.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+        "name_cn": item.get("name_cn").and_then(|v| v.as_str()).unwrap_or(""),
+        "date": item.get("date").and_then(|v| v.as_str()).unwrap_or(""),
+        "score": score,
+        "rank": rank,
+        "images": item.get("images").cloned().unwrap_or(Value::Null),
+        "matched_by": matched_by,
+    })
+}
+
+/// 从搜索结果里挑选最佳条目：多标题相似度 + 年份（严控错年）+ 类型 + 集数 + 热度微调。
+/// - 权重：有年份 0.65/0.25/0.10（标题/年份/类型）；无年份 0.85/0.15（标题/类型）。
+/// - 年份硬惩罚：双方都有年份且差 ≥ 2 年、且标题非几乎完全一致（sim < 0.92）时扣 0.22，防错年硬配。
+/// - 非动画防误配：is_anime == Some(false) 时大幅提高门槛（sim >= 0.85 且 total >= 0.82）。
+fn pick_best_v2(
     items: &[Value],
-    query: &str,
+    queries: &[String],
     want_year: Option<i32>,
     media_type: Option<&str>,
+    want_eps: Option<i64>,
+    is_anime: Option<bool>,
 ) -> Option<(f64, Value, String)> {
-    const MIN_TITLE_SIM: f64 = 0.45;
-    const MIN_TOTAL: f64 = 0.50;
-    let qn = norm(query);
+    let strict_non_anime = is_anime == Some(false);
+    let min_title_sim = if strict_non_anime { 0.95 } else { 0.50 };
+    let min_total = if strict_non_anime { 0.90 } else { 0.56 };
+
+    let norm_queries: Vec<String> = queries
+        .iter()
+        .map(|s| norm(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if norm_queries.is_empty() {
+        return None;
+    }
+
     let mut best: Option<(f64, Value, String)> = None;
     for it in items {
         let name = it.get("name").and_then(|v| v.as_str()).unwrap_or("");
         let name_cn = it.get("name_cn").and_then(|v| v.as_str()).unwrap_or("");
-        let sim_cn = title_sim(&qn, &norm(name_cn));
-        let sim_ja = title_sim(&qn, &norm(name));
-        let (sim, which) = if sim_cn >= sim_ja {
-            (sim_cn, "name_cn")
-        } else {
-            (sim_ja, "name")
-        };
-        if sim < MIN_TITLE_SIM {
+        let norm_ja = norm(name);
+        let norm_cn = norm(name_cn);
+
+        let mut sim = 0.0f64;
+        let mut which = "name";
+        for qn in &norm_queries {
+            let s_cn = title_sim(qn, &norm_cn);
+            if s_cn > sim {
+                sim = s_cn;
+                which = "name_cn";
+            }
+            let s_ja = title_sim(qn, &norm_ja);
+            if s_ja > sim {
+                sim = s_ja;
+                which = "name";
+            }
+        }
+        if sim < min_title_sim {
             continue;
         }
         let date = it.get("date").and_then(|v| v.as_str()).unwrap_or("");
@@ -712,19 +805,35 @@ fn pick_best(
         let ys = year_score(want_year, got_year);
         let platform = it.get("platform").and_then(|v| v.as_str()).unwrap_or("");
         let ts = type_score(media_type, platform);
-        let total = if want_year.is_some() {
+        let cand_eps = it
+            .get("eps")
+            .and_then(|v| v.as_i64())
+            .or_else(|| it.get("total_episodes").and_then(|v| v.as_i64()));
+
+        let mut total = if want_year.is_some() {
             0.65 * sim + 0.25 * ys + 0.10 * ts
         } else {
             0.85 * sim + 0.15 * ts
         };
-        if total < MIN_TOTAL {
+        // 年份明显冲突（差 ≥ 2 年）且标题并非高度一致 → 施加硬惩罚，防同名不同年错配
+        if let (Some(w), Some(g)) = (want_year, got_year) {
+            if (w - g).abs() >= 2 && sim < 0.92 {
+                total -= 0.22;
+            }
+        }
+        total += eps_adjust(want_eps, cand_eps);
+        total += popularity_bonus(it);
+
+        if total < min_total {
             continue;
         }
         let matched_by = format!(
-            "title={sim:.2}({which}) year={}/{} platform={} total={total:.2}",
+            "title={sim:.2}({which}) year={}/{} platform={} eps={}/{} total={total:.2}",
             want_year.map(|y| y.to_string()).unwrap_or_else(|| "—".into()),
             got_year.map(|y| y.to_string()).unwrap_or_else(|| "—".into()),
             if platform.is_empty() { "—" } else { platform },
+            want_eps.map(|e| e.to_string()).unwrap_or_else(|| "—".into()),
+            cand_eps.map(|e| e.to_string()).unwrap_or_else(|| "—".into()),
         );
         if best.as_ref().map(|(b, _, _)| total > *b).unwrap_or(true) {
             best = Some((total, it.clone(), matched_by));
@@ -733,73 +842,222 @@ fn pick_best(
     best
 }
 
+/// 合并两批候选并按 subject id 去重（保持先到顺序）。
+fn merge_candidates(dst: &mut Vec<Value>, src: Vec<Value>) {
+    for it in src {
+        let id = it.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        if id > 0 && dst.iter().any(|x| x.get("id").and_then(|v| v.as_i64()) == Some(id)) {
+            continue;
+        }
+        dst.push(it);
+    }
+}
+
 // ───────────────────────── Tauri 命令 ─────────────────────────
 
-/// 匹配：POST /v0/search/subjects（filter.type=[2] 动画），打分选最佳。
-/// 结果按 cache_key（调用方传 fnOS 条目 guid）落盘缓存 30 天，避免每次进详情页都搜。
-/// 返回 { subject_id, name, name_cn, date, score, rank, images, matched_by }。
+/// 匹配：POST /v0/search/subjects（filter.type=[2] 动画），多标题联合搜索 + 综合打分选最佳。
+/// 结果优先读取手动覆盖（match_manual），其次读自动匹配缓存（match_v2，30 天）。
+/// 返回 { subject_id, name, name_cn, date, score, rank, images, matched_by }（手动解除时返回 null）。
 #[tauri::command]
 pub async fn bgm_match(
     query: String,
     year: Option<String>,
     media_type: Option<String>,
     cache_key: Option<String>,
+    original_title: Option<String>,
+    episode_count: Option<i64>,
+    is_anime: Option<bool>,
+    force: Option<bool>,
 ) -> Result<Value, String> {
     let q = query.trim().to_string();
-    if q.is_empty() {
+    let orig = original_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && norm(s) != norm(&q))
+        .map(str::to_string);
+    if q.is_empty() && orig.is_none() {
         return Err("匹配标题为空".into());
     }
     let ck = cache_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let force_refresh = force.unwrap_or(false);
     if let Some(ck) = ck {
-        if let Some(v) = cache_get("match", ck, TTL_MATCH).await {
-            return Ok(v);
+        if let Some(manual) = cache_get("match_manual", ck, TTL_MATCH_MANUAL).await {
+            if manual.get("disabled").and_then(|v| v.as_bool()) == Some(true) {
+                return Ok(Value::Null);
+            }
+            if manual.get("subject_id").and_then(|v| v.as_i64()).unwrap_or(0) > 0 {
+                return Ok(manual);
+            }
+        }
+        if !force_refresh {
+            if let Some(v) = cache_get("match_v2", ck, TTL_MATCH).await {
+                return Ok(v);
+            }
         }
     }
 
-    let mut resp = post_json("/v0/search/subjects", &json!({ "keyword": q, "filter": { "type": [2] } })).await?;
-    let mut items: Vec<Value> = resp
-        .get("data")
-        .and_then(|d| d.as_array())
-        .cloned()
-        .unwrap_or_default();
-    if items.is_empty() {
+    let want_year = year
+        .as_deref()
+        .and_then(|y| y.trim().get(0..4))
+        .and_then(|y| y.parse::<i32>().ok());
+    let mt = media_type.as_deref();
+
+    let mut queries: Vec<String> = Vec::new();
+    if !q.is_empty() {
+        queries.push(q.clone());
+    }
+    if let Some(ref o) = orig {
+        queries.push(o.clone());
+    }
+
+    let primary_kw = queries[0].clone();
+    let mut items: Vec<Value> = Vec::new();
+    let resp = post_json(
+        "/v0/search/subjects",
+        &json!({ "keyword": primary_kw, "filter": { "type": [2] } }),
+    )
+    .await?;
+    if let Some(arr) = resp.get("data").and_then(|d| d.as_array()) {
+        merge_candidates(&mut items, arr.clone());
+    }
+
+    let mut picked = pick_best_v2(&items, &queries, want_year, mt, episode_count, is_anime);
+
+    // 若有原名（日文/英文）且当前未命中或置信度不够高 → 用原名补搜并合并候选池
+    if let Some(ref o) = orig {
+        if picked.as_ref().map(|(s, _, _)| *s < 0.85).unwrap_or(true) {
+            crate::libmpv::trace(&format!("[bgm] 使用原名补搜: {o}"));
+            if let Ok(resp2) = post_json(
+                "/v0/search/subjects",
+                &json!({ "keyword": o, "filter": { "type": [2] } }),
+            )
+            .await
+            {
+                if let Some(arr) = resp2.get("data").and_then(|d| d.as_array()) {
+                    merge_candidates(&mut items, arr.clone());
+                    picked = pick_best_v2(&items, &queries, want_year, mt, episode_count, is_anime);
+                }
+            }
+        }
+    }
+
+    // 仍未命中或低分，且标题含「第 N 季」后缀 → 去季后缀补搜一次
+    if picked.as_ref().map(|(s, _, _)| *s < 0.70).unwrap_or(true) {
         if let Some(alt) = strip_season_suffix(&q) {
-            crate::libmpv::trace(&format!("[bgm] 搜索无结果，去季标题重试: {alt}"));
-            resp = post_json(
+            crate::libmpv::trace(&format!("[bgm] 去季标题补搜: {alt}"));
+            if let Ok(resp3) = post_json(
                 "/v0/search/subjects",
                 &json!({ "keyword": alt, "filter": { "type": [2] } }),
             )
-            .await?;
-            items = resp
-                .get("data")
-                .and_then(|d| d.as_array())
-                .cloned()
-                .unwrap_or_default();
+            .await
+            {
+                if let Some(arr) = resp3.get("data").and_then(|d| d.as_array()) {
+                    merge_candidates(&mut items, arr.clone());
+                    let mut queries_with_alt = queries.clone();
+                    queries_with_alt.push(alt);
+                    picked = pick_best_v2(
+                        &items,
+                        &queries_with_alt,
+                        want_year,
+                        mt,
+                        episode_count,
+                        is_anime,
+                    );
+                }
+            }
         }
     }
 
-    let want_year = year.as_deref().and_then(|y| y.trim().get(0..4)).and_then(|y| y.parse::<i32>().ok());
-    let mt = media_type.as_deref();
-    let picked = pick_best(&items, &q, want_year, mt).ok_or_else(|| {
-        format!("Bangumi 未找到与「{q}」足够相似的条目（候选 {} 条）", items.len())
+    let (_, item, matched_by) = picked.ok_or_else(|| {
+        format!("Bangumi 未找到与「{primary_kw}」足够相似的条目（候选 {} 条）", items.len())
     })?;
-    let (_, item, matched_by) = picked;
-    crate::libmpv::trace(&format!("[bgm] match 「{q}」 → {} ({matched_by})", item.get("id").and_then(|v| v.as_i64()).unwrap_or(0)));
+    crate::libmpv::trace(&format!(
+        "[bgm] match 「{primary_kw}」 → {} ({matched_by})",
+        item.get("id").and_then(|v| v.as_i64()).unwrap_or(0)
+    ));
 
-    let out = json!({
-        "subject_id": item.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
-        "name": item.get("name").and_then(|v| v.as_str()).unwrap_or(""),
-        "name_cn": item.get("name_cn").and_then(|v| v.as_str()).unwrap_or(""),
-        "date": item.get("date").and_then(|v| v.as_str()).unwrap_or(""),
-        "score": item.get("score").cloned().unwrap_or(Value::Null),
-        "rank": item.get("rank").cloned().unwrap_or(Value::Null),
-        "images": item.get("images").cloned().unwrap_or(Value::Null),
-        "matched_by": matched_by,
-    });
+    let out = format_match_item(&item, &matched_by);
     if let Some(ck) = ck {
-        cache_put("match", ck, &out).await;
+        cache_put("match_v2", ck, &out).await;
     }
     Ok(out)
+}
+
+/// 前端手动搜索 Bangumi 动画条目（供详情页「切换 Bangumi 匹配」弹窗使用）。
+#[tauri::command]
+pub async fn bgm_search(query: String, limit: Option<usize>) -> Result<Value, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(json!({ "items": [] }));
+    }
+    let n = limit.unwrap_or(15).clamp(1, 30);
+    let resp = post_json(
+        "/v0/search/subjects",
+        &json!({ "keyword": q, "filter": { "type": [2] } }),
+    )
+    .await?;
+    let items: Vec<Value> = resp
+        .get("data")
+        .and_then(|d| d.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .take(n)
+        .map(|it| {
+            let score = it
+                .get("score")
+                .filter(|v| !v.is_null())
+                .or_else(|| it.get("rating").and_then(|r| r.get("score")))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let rank = it
+                .get("rank")
+                .filter(|v| !v.is_null())
+                .or_else(|| it.get("rating").and_then(|r| r.get("rank")))
+                .cloned()
+                .unwrap_or(Value::Null);
+            json!({
+                "subject_id": it.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+                "name": it.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                "name_cn": it.get("name_cn").and_then(|v| v.as_str()).unwrap_or(""),
+                "date": it.get("date").and_then(|v| v.as_str()).unwrap_or(""),
+                "platform": it.get("platform").and_then(|v| v.as_str()).unwrap_or(""),
+                "eps": it.get("eps").and_then(|v| v.as_i64()).or_else(|| it.get("total_episodes").and_then(|v| v.as_i64())).unwrap_or(0),
+                "score": score,
+                "rank": rank,
+                "images": it.get("images").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect();
+    Ok(json!({ "items": items }))
+}
+
+/// 手动覆盖某条目的 Bangumi 匹配（写入 match_manual 持久化缓存并返回 BgmMatch）。
+#[tauri::command]
+pub async fn bgm_match_override(cache_key: String, subject_id: i64) -> Result<Value, String> {
+    let ck = cache_key.trim();
+    if ck.is_empty() || subject_id <= 0 {
+        return Err("无效的 cache_key 或 subject_id".into());
+    }
+    let subj = bgm_subject(subject_id).await?;
+    let out = format_match_item(&subj, "manual");
+    cache_put("match_manual", ck, &out).await;
+    Ok(out)
+}
+
+/// 清除或禁用某条目的 Bangumi 匹配：disable=true 表示明确解除绑定；false 表示恢复自动匹配。
+#[tauri::command]
+pub async fn bgm_match_clear(cache_key: String, disable: Option<bool>) -> Result<Value, String> {
+    let ck = cache_key.trim();
+    if ck.is_empty() {
+        return Err("无效的 cache_key".into());
+    }
+    if disable.unwrap_or(false) {
+        cache_put("match_manual", ck, &json!({ "disabled": true })).await;
+    } else {
+        cache_put("match_manual", ck, &json!({ "cleared": true })).await;
+    }
+    Ok(json!({ "ok": true }))
 }
 
 /// [lc-1720] 手动元数据搜索：POST /v0/search/subjects，**返回原始候选列表**（不做打分/挑最佳）。
@@ -1930,5 +2188,88 @@ mod tests {
         // 明确往季：2015 年任意季都不是当季
         assert!(!is_current_season(2015, 1));
         assert!(!is_current_season(2015, 10));
+    }
+
+    /// 新版 BGM 匹配打分（不触网）：原名命中、错年拒配、集数区分正片与 OVA、非动画收紧门槛。
+    #[test]
+    fn pick_best_v2_improves_accuracy() {
+        use super::pick_best_v2;
+        // 1) 中译名差异时，靠日文原名精准命中
+        let items = vec![
+            serde_json::json!({
+                "id": 100, "name": "葬送のフリーレン", "name_cn": "葬送的芙莉莲",
+                "date": "2023-09-29", "platform": "TV", "eps": 28,
+                "rating": { "total": 18000, "score": 8.6 }
+            }),
+            serde_json::json!({
+                "id": 101, "name": "葬送のフリーレン ●●の魔法", "name_cn": "葬送的芙莉莲 迷你动画",
+                "date": "2023-10-11", "platform": "WEB", "eps": 11,
+                "rating": { "total": 200, "score": 7.0 }
+            }),
+        ];
+        let picked = pick_best_v2(
+            &items,
+            &["芙莉莲".into(), "葬送のフリーレン".into()],
+            Some(2023),
+            Some("TV"),
+            Some(28),
+            Some(true),
+        )
+        .expect("应精准命中正片");
+        assert_eq!(picked.1["id"].as_i64(), Some(100));
+
+        // 2) 集数区分：正片 12 集不应被同名 1 集 OVA/PV 抢走
+        let eps_items = vec![
+            serde_json::json!({
+                "id": 201, "name": "Demo Anime OVA", "name_cn": "测试番剧",
+                "date": "2024-04-01", "platform": "OVA", "eps": 1,
+                "rating": { "total": 50 }
+            }),
+            serde_json::json!({
+                "id": 202, "name": "Demo Anime", "name_cn": "测试番剧",
+                "date": "2024-04-06", "platform": "TV", "eps": 12,
+                "rating": { "total": 3000 }
+            }),
+        ];
+        let picked2 = pick_best_v2(
+            &eps_items,
+            &["测试番剧".into()],
+            Some(2024),
+            Some("TV"),
+            Some(12),
+            Some(true),
+        )
+        .expect("应选中 12 集 TV 正片");
+        assert_eq!(picked2.1["id"].as_i64(), Some(202));
+
+        // 3) 年份差 ≥ 2 年且标题仅为部分包含 → 扣分拒配，不硬凑错条目
+        let wrong_year_items = vec![serde_json::json!({
+            "id": 301, "name": "星之声 特别篇", "name_cn": "星之声 特别篇",
+            "date": "2002-02-02", "platform": "TV", "eps": 1
+        })];
+        let picked3 = pick_best_v2(
+            &wrong_year_items,
+            &["星之声".into()],
+            Some(2025),
+            Some("TV"),
+            Some(12),
+            Some(true),
+        );
+        assert!(picked3.is_none(), "年份差 23 年且仅部分包含应拒配");
+
+        // 4) 非动画剧集（is_anime = Some(false)）收紧门槛，不误配近似动画
+        let non_anime_items = vec![serde_json::json!({
+            "id": 401, "name": "暗夜行者 动画版", "name_cn": "暗夜行者 动画版",
+            "date": "2022-05-01", "platform": "TV", "eps": 12
+        })];
+        let picked4 = pick_best_v2(
+            &non_anime_items,
+            &["暗夜行者".into()],
+            Some(2022),
+            Some("TV"),
+            Some(24),
+            Some(false),
+        );
+        assert!(picked4.is_none(), "非动画真人剧不应误配部分包含的动画");
     }
 }

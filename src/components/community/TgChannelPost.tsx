@@ -182,7 +182,10 @@ export function TgChannelPost({
       : "发表评论";
 
   return (
-    <article className={`tg-msg${post.mine ? " own" : ""}${post.deleted ? " deleted" : ""}`}>
+    <article
+      className={`tg-msg${post.mine ? " own" : ""}${post.deleted ? " deleted" : ""}`}
+      data-tg-post-id={post.id}
+    >
       {post.accountId ? (
         <button
           type="button"

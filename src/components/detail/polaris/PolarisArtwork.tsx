@@ -105,7 +105,11 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
   const railRef = useRef<HTMLDivElement | null>(null);
   const rail = useRailArrows(railRef, [role, display.length]);
 
-  if (display.length === 0 && !picked) return null;
+  /* 只有当海报 / 剧照 / Logo 三个分类全部为空且没有任何已存偏好时，才隐藏整个艺术图区块。
+     不能按当前选中分类 `display.length === 0` 直接 return null，否则用户点到一个无图的分类
+     （如冷门剧没有 Logo）会让整个模块连同工具栏一起消失，再也切不回其它分类。 */
+  const hasAny = ARTWORK_ROLES.some((r) => built[r].length > 0 || Boolean(picks[r]));
+  if (!hasAny) return null;
 
   const isLocal = (p: string) => p === picked;
   /** 是否是 TMDB 的 file_path（可交给后端下载的那种）。
@@ -184,29 +188,33 @@ export function PolarisArtwork({ pools, picks, defaults, onSave, onApplied }: Pr
 
       {/* ── 横排（源 `.art-rail`） ── */}
       <div className="pdt-art-rail" data-hfade={rail.fade} ref={railRef}>
-        {display.map((p, i) => {
-          const src = isLocal(p) ? artworkUrl(p) : tmdbImg(p, "w780");
-          const isPicked = !!picked && isLocal(p);
-          const isDefault = !picked && !!defaultPath && p === defaultPath;
-          /* [lc-2421] src 为空就不渲染这张卡。
-             用户截图里那个空白框就是 `<img src="">`：偏好图放首位，
-             但 artworkUrl 解析失败返回空串（旧版 URL 形态在 Windows 上加载不到、
-             或路径不含 <64hex> 段），于是画出一个什么也没有的框。
-             宁可不显示，也不要一个空框 —— 空框会被误读成"图坏了"。 */
-          if (!src) return null;
-          return (
-            <button
-              key={`${role}-${p}-${i}`}
-              type="button"
-              className={`pdt-art-card pdt-art-card-${role}`}
-              aria-label={`${ROLE_LABEL[role]} ${i + 1}`}
-              aria-pressed={isPicked || isDefault}
-              onClick={() => openViewer(i)}
-            >
-              <img src={src} alt="" loading="lazy" decoding="async" draggable={false} />
-            </button>
-          );
-        })}
+        {display.length === 0 ? (
+          <div className="pdt-art-empty">暂无{ROLE_LABEL[role]}</div>
+        ) : (
+          display.map((p, i) => {
+            const src = isLocal(p) ? artworkUrl(p) : tmdbImg(p, "w780");
+            const isPicked = !!picked && isLocal(p);
+            const isDefault = !picked && !!defaultPath && p === defaultPath;
+            /* [lc-2421] src 为空就不渲染这张卡。
+               用户截图里那个空白框就是 `<img src="">`：偏好图放首位，
+               但 artworkUrl 解析失败返回空串（旧版 URL 形态在 Windows 上加载不到、
+               或路径不含 <64hex> 段），于是画出一个什么也没有的框。
+               宁可不显示，也不要一个空框 —— 空框会被误读成"图坏了"。 */
+            if (!src) return null;
+            return (
+              <button
+                key={`${role}-${p}-${i}`}
+                type="button"
+                className={`pdt-art-card pdt-art-card-${role}`}
+                aria-label={`${ROLE_LABEL[role]} ${i + 1}`}
+                aria-pressed={isPicked || isDefault}
+                onClick={() => openViewer(i)}
+              >
+                <img src={src} alt="" loading="lazy" decoding="async" draggable={false} />
+              </button>
+            );
+          })
+        )}
       </div>
 
       {viewerAt !== null &&

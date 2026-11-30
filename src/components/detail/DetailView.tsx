@@ -626,8 +626,14 @@ export function DetailView({
   // 手动切换/纠正 Bangumi 条目弹层开关与重拉触发器
   const [bgmPickerOpen, setBgmPickerOpen] = useState(false);
   const [bgmReloadNonce, setBgmReloadNonce] = useState(0);
+  const [bgmMatchBusy, setBgmMatchBusy] = useState(false);
+  const [bgmMatchErr, setBgmMatchErr] = useState("");
   // 记录每个条目是否已用 TMDB 原名/类型做过补搜（避免重复触发）
   const bgmTmdbRetryRef = useRef("");
+  // 单飞去重（single-flight）：同一条目/季在 bgm_match 飞行期间，
+  // 多个并发面板（bgm_subject / bgm_episodes / 角色 / 评论 / 吐槽 / 关联）共用同一个 Promise，
+  // 防止进页瞬间同时向 Bangumi 发出 4~5 条重复搜索请求触发上游 502。
+  const bgmInflightRef = useRef<{ key: string; promise: Promise<BgmMatch | null> } | null>(null);
   // 注意：与吐槽一样**不做 busy 重入闸门** —— StrictMode 的双调用会「首跑 abort + 二跑早退」，
   // 骨架屏会永久卡住；靠 alive 标志丢弃过期结果即可（最坏情况是 dev 下多发一次请求）。
 
@@ -701,123 +707,145 @@ export function DetailView({
 
   // [lc-1444] Bangumi 定位统一入口：支持精确锚点（base.bgm_id / trim_id bg<id>）、
   //   双标题（中文名 + 日文/英文原名）、集数、动画类型信号，以及多季续集关联链优先。
+  //   带单飞去重（single-flight），避免同一详情页多个并发 effect 同时发出重复 bgm_match。
   const resolveBgm = useCallback(async (forceMatch = false): Promise<BgmMatch | null> => {
     const cached = bgmRef.current;
     if (cached && !forceMatch) return cached;
-    const d = data ?? {};
-    const seriesTitle = String(pick(d, ["tvTitle", "title"]) ?? base.title).trim() || base.title;
-    const origTitle = extractOriginalTitle(d, tmdb, seriesTitle);
-    const tmdbGenreList: string[] = Array.isArray(tmdb?.genres)
-      ? (tmdb?.genres as unknown[]).map((x) => String(x))
-      : [];
-    const isAnime = detectIsAnime(d, tmdbGenreList);
-    const anchorId = extractBgmAnchorId(d, base);
-    const currentSeason = seasons[seasonIdx];
-    const seasonEpCount =
-      Number(currentSeason?.number_of_episodes ?? currentSeason?.local_number_of_episodes ?? 0) ||
-      episodes.length ||
-      Number(base.number_of_episodes ?? base.local_number_of_episodes ?? 0) ||
-      null;
+    const flightKey = `${base.guid}:${bgmSeasonKey}`;
+    if (!forceMatch && bgmInflightRef.current?.key === flightKey) {
+      return bgmInflightRef.current.promise;
+    }
 
-    let m: BgmMatch | null = null;
-    let seasonMatched = false;
+    const run = (async (): Promise<BgmMatch | null> => {
+      setBgmMatchBusy(true);
+      setBgmMatchErr("");
+      try {
+        const d = data ?? {};
+        const seriesTitle = String(pick(d, ["tvTitle", "title"]) ?? base.title).trim() || base.title;
+        const origTitle = extractOriginalTitle(d, tmdb, seriesTitle);
+        const tmdbGenreList: string[] = Array.isArray(tmdb?.genres)
+          ? (tmdb?.genres as unknown[]).map((x) => String(x))
+          : [];
+        const isAnime = detectIsAnime(d, tmdbGenreList);
+        const anchorId = extractBgmAnchorId(d, base);
+        const currentSeason = seasons[seasonIdx];
+        const seasonEpCount =
+          Number(currentSeason?.number_of_episodes ?? currentSeason?.local_number_of_episodes ?? 0) ||
+          episodes.length ||
+          Number(base.number_of_episodes ?? base.local_number_of_episodes ?? 0) ||
+          null;
 
-    if (multiSeason && seasonNo > 1) {
-      const sn = seasons[seasonIdx];
-      const rawSeasonTitle = String(sn?.title ?? "").trim();
-      const label = seasonLabelOf(sn, seasonIdx).no;
-      const isGeneric = !rawSeasonTitle || /^第\s*\d+\s*季$/.test(rawSeasonTitle) || rawSeasonTitle === label;
-      const query = isGeneric
-        ? `${seriesTitle} ${label}`
-        : rawSeasonTitle.includes(seriesTitle)
-          ? rawSeasonTitle
-          : `${seriesTitle} ${rawSeasonTitle}`;
-      const year =
-        String(sn?.release_date || sn?.air_date || "").slice(0, 4) ||
-        String(base.release_date || "").slice(0, 4) ||
-        null;
+        let m: BgmMatch | null = null;
+        let seasonMatched = false;
 
-      // 多季优先尝试：若已知剧根/第 1 季 BGM ID，顺着「续集」关联链按季号推进（第 2 季走 1 步）
-      if (anchorId > 0 && seasonNo <= 5 && !forceMatch) {
-        try {
-          let curId = anchorId;
-          let stepHit: BgmRelated | null = null;
-          for (let step = 2; step <= seasonNo; step++) {
-            const rels = bgmList<BgmRelated>(await invoke<BgmRelated[]>("bgm_related", { id: curId }));
-            const sequels = rels.filter((r) => String(r.relation ?? "").includes("续集") && Number(r.id) > 0);
-            if (!sequels.length) {
-              stepHit = null;
-              break;
+        if (multiSeason && seasonNo > 1) {
+          const sn = seasons[seasonIdx];
+          const rawSeasonTitle = String(sn?.title ?? "").trim();
+          const label = seasonLabelOf(sn, seasonIdx).no;
+          const isGeneric = !rawSeasonTitle || /^第\s*\d+\s*季$/.test(rawSeasonTitle) || rawSeasonTitle === label;
+          const query = isGeneric
+            ? `${seriesTitle} ${label}`
+            : rawSeasonTitle.includes(seriesTitle)
+              ? rawSeasonTitle
+              : `${seriesTitle} ${rawSeasonTitle}`;
+          const year =
+            String(sn?.release_date || sn?.air_date || "").slice(0, 4) ||
+            String(base.release_date || "").slice(0, 4) ||
+            null;
+
+          // 多季优先尝试：若已知剧根/第 1 季 BGM ID，顺着「续集」关联链按季号推进（第 2 季走 1 步）
+          if (anchorId > 0 && seasonNo <= 5 && !forceMatch) {
+            try {
+              let curId = anchorId;
+              let stepHit: BgmRelated | null = null;
+              for (let step = 2; step <= seasonNo; step++) {
+                const rels = bgmList<BgmRelated>(await invoke<BgmRelated[]>("bgm_related", { id: curId }));
+                const sequels = rels.filter((r) => String(r.relation ?? "").includes("续集") && Number(r.id) > 0);
+                if (!sequels.length) {
+                  stepHit = null;
+                  break;
+                }
+                const pickedRel =
+                  (step === seasonNo &&
+                    sequels.find((r) => looksLikeSeason(`${r.name ?? ""} ${r.name_cn ?? ""}`, seasonNo))) ||
+                  sequels[0];
+                curId = Number(pickedRel.id);
+                stepHit = pickedRel;
+              }
+              if (stepHit && Number(stepHit.id) > 0) {
+                m = {
+                  subject_id: Number(stepHit.id),
+                  name: stepHit.name,
+                  name_cn: stepHit.name_cn,
+                  matched_by: "sequel-chain",
+                };
+                seasonMatched = true;
+              }
+            } catch {
+              /* 续集链失败 → 回落关键字匹配 */
             }
-            // 同一步有多个续集时，最后一步优先选年份/季号匹配的，否则取第一条正统续集
-            const pickedRel =
-              (step === seasonNo &&
-                sequels.find((r) => looksLikeSeason(`${r.name ?? ""} ${r.name_cn ?? ""}`, seasonNo))) ||
-              sequels[0];
-            curId = Number(pickedRel.id);
-            stepHit = pickedRel;
           }
-          if (stepHit && Number(stepHit.id) > 0) {
-            m = {
-              subject_id: Number(stepHit.id),
-              name: stepHit.name,
-              name_cn: stepHit.name_cn,
-              matched_by: "sequel-chain",
-            };
-            seasonMatched = true;
+
+          if (!m) {
+            const seasonOrig = origTitle ? `${origTitle} Season ${seasonNo}` : null;
+            try {
+              const r = await invoke<BgmMatch | null>("bgm_match", {
+                query,
+                year,
+                mediaType: base.type ?? null,
+                cacheKey: seasonGuid || `season-${seasonNo}`,
+                originalTitle: seasonOrig,
+                episodeCount: seasonEpCount,
+                isAnime: isAnime ?? null,
+                force: forceMatch || null,
+              });
+              if (r && r.subject_id) {
+                const nm = `${r.name ?? ""} ${r.name_cn ?? ""}`;
+                const distinctFromSeries = anchorId > 0 && r.subject_id !== anchorId;
+                seasonMatched = distinctFromSeries || r.matched_by === "manual" || looksLikeSeason(nm, seasonNo);
+                m = r;
+              }
+            } catch {
+              /* 季匹配失败 → 回落剧根匹配（下面） */
+            }
           }
-        } catch {
-          /* 续集链失败 → 回落关键字匹配 */
+        }
+
+        if (!m) {
+          if (anchorId > 0 && (!multiSeason || seasonNo <= 1)) {
+            m = { subject_id: anchorId, matched_by: "anchor" };
+          } else {
+            const r = await invoke<BgmMatch | null>("bgm_match", {
+              query: seriesTitle,
+              year: String(base.release_date || "").slice(0, 4) || null,
+              mediaType: base.type ?? null,
+              cacheKey: base.guid,
+              originalTitle: origTitle || null,
+              episodeCount: seasonEpCount,
+              isAnime: isAnime ?? null,
+              force: forceMatch || null,
+            });
+            m = r && r.subject_id ? r : null;
+          }
+        }
+        bgmSeasonMatchedRef.current = seasonMatched;
+        bgmRef.current = m;
+        setBgm(m);
+        return m;
+      } catch (e) {
+        setBgmMatchErr(String(e));
+        throw e;
+      } finally {
+        setBgmMatchBusy(false);
+        if (bgmInflightRef.current?.key === flightKey) {
+          bgmInflightRef.current = null;
         }
       }
+    })();
 
-      if (!m) {
-        const seasonOrig = origTitle ? `${origTitle} Season ${seasonNo}` : null;
-        try {
-          const r = await invoke<BgmMatch | null>("bgm_match", {
-            query,
-            year,
-            mediaType: base.type ?? null,
-            cacheKey: seasonGuid || `season-${seasonNo}`,
-            originalTitle: seasonOrig,
-            episodeCount: seasonEpCount,
-            isAnime: isAnime ?? null,
-            force: forceMatch || null,
-          });
-          if (r && r.subject_id) {
-            const nm = `${r.name ?? ""} ${r.name_cn ?? ""}`;
-            const distinctFromSeries = anchorId > 0 && r.subject_id !== anchorId;
-            seasonMatched = distinctFromSeries || r.matched_by === "manual" || looksLikeSeason(nm, seasonNo);
-            m = r;
-          }
-        } catch {
-          /* 季匹配失败 → 回落剧根匹配（下面） */
-        }
-      }
-    }
-
-    if (!m) {
-      if (anchorId > 0 && (!multiSeason || seasonNo <= 1)) {
-        m = { subject_id: anchorId, matched_by: "anchor" };
-      } else {
-        const r = await invoke<BgmMatch | null>("bgm_match", {
-          query: seriesTitle,
-          year: String(base.release_date || "").slice(0, 4) || null,
-          mediaType: base.type ?? null,
-          cacheKey: base.guid,
-          originalTitle: origTitle || null,
-          episodeCount: seasonEpCount,
-          isAnime: isAnime ?? null,
-          force: forceMatch || null,
-        });
-        m = r && r.subject_id ? r : null;
-      }
-    }
-    bgmSeasonMatchedRef.current = seasonMatched;
-    bgmRef.current = m;
-    setBgm(m);
-    return m;
-  }, [base, data, tmdb, multiSeason, seasonIdx, seasons, seasonGuid, seasonNo, episodes.length]);
+    bgmInflightRef.current = { key: flightKey, promise: run };
+    return run;
+  }, [base, data, tmdb, multiSeason, seasonIdx, seasons, seasonGuid, seasonNo, episodes.length, bgmSeasonKey]);
 
   /** [lc-128] TMDB 精确锚点：飞牛条目 `trim_id` 形如 `tm63578`（TMDB id）/ `tt325158`（IMDb id）/
    *  `bg456080`（Bangumi，无 TMDB id）；另有显式 `tmdb_id`/`imdb_id` 字段时优先。有锚点就**直接定位**，
@@ -1257,6 +1285,8 @@ export function DetailView({
     setRelatedBusy(false);
     setBgmEps([]);
     setBgmSub(null);
+    setBgmMatchErr("");
+    bgmInflightRef.current = null;
     setZoom("");
   }, [base.guid]);
 
@@ -1267,10 +1297,12 @@ export function DetailView({
   useEffect(() => {
     if (!multiSeason) return;
     bgmRef.current = null;
+    bgmInflightRef.current = null;
     bgmSeasonMatchedRef.current = false;
     setBgm(null);
     setBgmProbed(false);
     setBgmSub(null);
+    setBgmMatchErr("");
     setBgmEps([]);
     commentsOffset.current = 0;
     commentsDoneRef.current = false;
@@ -3025,6 +3057,14 @@ export function DetailView({
             tags: bgmTags,
             bgmMeta,
             bgmCounts,
+            bgmIsAnime: detectIsAnime(data, genres) === true,
+            bgmMatchBusy,
+            bgmMatchErr,
+            onRetryBgm: () => {
+              bgmRef.current = null;
+              bgmInflightRef.current = null;
+              setBgmReloadNonce((n) => n + 1);
+            },
             onRematchBgm: () => setBgmPickerOpen(true),
             tabsNav: pdtTabsNavEl,
             tabsBody: renderPdtTabsBody(pdtActiveTab),

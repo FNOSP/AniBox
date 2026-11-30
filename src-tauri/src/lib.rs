@@ -4783,6 +4783,9 @@ pub fn run() {
             tmdb::tmdb_season_stills,
             // [lc-119] Bangumi（全线走自建镜像，见 bgm.rs 头部说明）
             bgm::bgm_match,
+            bgm::bgm_search,
+            bgm::bgm_match_override,
+            bgm::bgm_match_clear,
             bgm::bgm_subject,
             bgm::bgm_episodes,
             bgm::bgm_characters,

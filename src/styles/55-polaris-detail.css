@@ -3128,6 +3128,7 @@ html.perf .pdt-c-unit.clickable:hover {
 
 /* 卡片（源 .art-card） */
 .pdt-art-card {
+  position: relative;
   flex: 0 0 300px;
   padding: 0;
   border: 0;
@@ -3143,6 +3144,7 @@ html.perf .pdt-c-unit.clickable:hover {
   /* 源：aspect-ratio 16/9 + object-fit cover（剧照/艺术图是横图） */
   aspect-ratio: 16 / 9;
   object-fit: cover;
+  background: rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   transition: transform 0.22s cubic-bezier(0.25, 1, 0.5, 1), box-shadow 0.22s ease;
@@ -3153,27 +3155,63 @@ html.perf .pdt-c-unit.clickable:hover {
   transform: translateY(-2px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
 }
-/* 源 .art-card-poster → flex-basis 112px；img 2/3 + contain */
+/* 海报卡：统一 2/3 比例 + object-fit: cover，避免非标准 2:3 海报出现上下留白与直角边 */
 .pdt-art-card-poster { flex-basis: 112px; }
 .pdt-art-card-poster img {
   aspect-ratio: 2 / 3;
-  object-fit: contain;
+  object-fit: cover;
 }
 /* 源 .art-card-logo img → contain（横长条 logo，留白即可） */
 .pdt-art-card-logo img {
-  aspect-ratio: auto;
+  aspect-ratio: 16 / 9;
   object-fit: contain;
+  padding: 12px;
+  box-sizing: border-box;
   background: rgba(255, 255, 255, 0.06);
   min-height: 64px;
   max-height: 112px;
 }
-/* 源 .art-card[aria-pressed=true] → outline 2px, offset -2px */
+/* 选中态：当前默认（用户自选）强高亮，系统默认次级描边 */
 .pdt-art-card[aria-pressed="true"] img {
-  outline: 2px solid rgba(255, 255, 255, 0.9);
+  outline: 2px solid rgba(255, 255, 255, 0.72);
   outline-offset: -2px;
   border-radius: 12px;
 }
+.pdt-art-card.is-picked img {
+  outline: 2px solid rgba(255, 255, 255, 0.96);
+  outline-offset: -2px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
 .pdt-art-card:focus-visible { outline: none; }
+
+/* 卡片角标：区分「当前（用户设为默认）」与「默认（系统默认）」 */
+.pdt-art-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.pdt-art-badge.is-picked {
+  color: #0b0d12;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+.pdt-art-badge.is-default {
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(15, 18, 26, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
 
 /* ── 全屏查看器（源 .modal-backdrop.artwork-viewer-backdrop） ── */
 .pdt-artwork-backdrop {
@@ -3294,9 +3332,244 @@ html.perf .pdt-c-unit.clickable:hover {
   .pdt-art-card { flex-basis: 240px; }
   .pdt-art-card-poster { flex-basis: 96px; }
 }
+
+/* ── 旧版详情页艺术图模块主题适配（.pdt-artwork.is-classic） ─────────────────── */
+.pdt-artwork.is-classic {
+  margin-top: 0;
+}
+.pdt-artwork.is-classic .pdt-artwork-toolbar {
+  margin-bottom: 12px;
+  gap: 10px;
+}
+.pdt-artwork.is-classic .pdt-heading {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--tx-2);
+}
+.pdt-artwork.is-classic .pdt-artwork-cmd {
+  font-size: 12px;
+  padding: 4px 11px;
+  color: var(--tx-2);
+  background: var(--bg-2);
+  border-color: var(--line);
+}
+.pdt-artwork.is-classic .pdt-artwork-cmd:hover {
+  color: var(--tx);
+  background: var(--bg-3);
+}
+.pdt-artwork.is-classic .pdt-artwork-cmd[aria-pressed="true"] {
+  color: #fff;
+  background: var(--accent, #0a84ff);
+  border-color: transparent;
+}
+.pdt-artwork.is-classic .pdt-ep-nav-btn {
+  width: 28px;
+  height: 28px;
+  color: var(--tx-2);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+.pdt-artwork.is-classic .pdt-ep-nav-btn:hover:not(:disabled) {
+  color: var(--tx);
+  background: var(--bg-3);
+}
+.pdt-artwork.is-classic .pdt-art-rail {
+  gap: 12px;
+  padding: 4px 0 6px;
+  margin: 0;
+}
+.pdt-artwork.is-classic .pdt-art-empty {
+  min-height: 56px;
+  color: var(--tx-3);
+}
+.pdt-artwork.is-classic .pdt-art-card {
+  flex-basis: 210px;
+  border-radius: 10px;
+}
+.pdt-artwork.is-classic .pdt-art-card img {
+  border-radius: 10px;
+  background: var(--bg-2);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+}
+.pdt-artwork.is-classic .pdt-art-card-poster {
+  flex-basis: 92px;
+}
+.pdt-artwork.is-classic .pdt-art-card-logo img {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+.pdt-artwork.is-classic .pdt-art-card[aria-pressed="true"] img {
+  outline: 2px solid var(--accent, #0a84ff);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+.pdt-artwork.is-classic .pdt-art-badge.is-picked {
+  color: #fff;
+  background: var(--accent, #0a84ff);
+}
+.pdt-artwork.is-classic .pdt-sk {
+  background: linear-gradient(
+    100deg,
+    var(--skel-base, rgba(128, 128, 128, 0.14)) 35%,
+    var(--skel-shine, rgba(128, 128, 128, 0.24)) 50%,
+    var(--skel-base, rgba(128, 128, 128, 0.14)) 65%
+  );
+  background-size: 240% 100%;
+}
+
+/* ── 新版详情页（Polaris）骨架屏与分块加载占位 ────────────────────────────── */
+@keyframes pdtSkShimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+.pdt-sk {
+  display: block;
+  border-radius: 10px;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.07) 35%,
+    rgba(255, 255, 255, 0.15) 50%,
+    rgba(255, 255, 255, 0.07) 65%
+  );
+  background-size: 240% 100%;
+  animation: pdtSkShimmer 1.4s infinite linear;
+}
+.pdt-skeleton .pdt-hero-lockup,
+.pdt-skeleton .pdt-console-inner {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+.pdt-sk-hero-info {
+  width: min(680px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.pdt-sk-title {
+  width: 58%;
+  height: 52px;
+  border-radius: 14px;
+}
+.pdt-sk-meta-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.pdt-sk-meta {
+  width: 96px;
+  height: 20px;
+  border-radius: 999px;
+}
+.pdt-sk-meta.short { width: 64px; }
+.pdt-sk-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 620px;
+}
+.pdt-sk-line {
+  width: 100%;
+  height: 15px;
+  border-radius: 6px;
+}
+.pdt-sk-line.short { width: 68%; }
+.pdt-sk-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 6px;
+}
+.pdt-sk-play {
+  width: 156px;
+  height: 48px;
+  border-radius: 999px;
+}
+.pdt-sk-icon {
+  width: 56px;
+  height: 44px;
+  border-radius: 999px;
+}
+.pdt-sk-heading {
+  width: 84px;
+  height: 20px;
+  border-radius: 6px;
+}
+.pdt-sk-pill {
+  width: 54px;
+  height: 30px;
+  border-radius: 999px;
+}
+
+/* 技术规格分块骨架 */
+.pdt-spec-group.is-sk {
+  min-height: 126px;
+  pointer-events: none;
+}
+.pdt-sk-spec-head {
+  width: 56px;
+  height: 13px;
+  border-radius: 4px;
+}
+.pdt-sk-spec-val {
+  width: 68%;
+  height: 22px;
+  border-radius: 6px;
+}
+.pdt-sk-spec-lbl {
+  width: 44%;
+  height: 13px;
+  border-radius: 4px;
+}
+.pdt-sk-filepath {
+  margin-top: 14px;
+  width: 100%;
+  height: 42px;
+  border-radius: 14px;
+}
+
+/* 艺术图分块骨架 */
+.pdt-art-card-sk {
+  pointer-events: none;
+}
+.pdt-art-sk-box {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+}
+
+/* 主演分块骨架 */
+.pdt-c-unit-sk {
+  pointer-events: none;
+}
+.pdt-c-img-sk {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+}
+.pdt-c-name-sk {
+  width: 56px;
+  height: 12px;
+  border-radius: 4px;
+  margin-top: 8px;
+}
+
+/* 相关推荐分块骨架 */
+.pdt-rec-card-sk {
+  pointer-events: none;
+}
+.pdt-rec-sk-box {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pdt-artwork-backdrop,
   .pdt-artwork-backdrop.is-closing { animation-duration: 1ms; }
   .pdt-art-card,
   .pdt-art-card img { transition: none; }
+  .pdt-sk { animation: none; }
 }

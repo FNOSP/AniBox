@@ -9,13 +9,52 @@ type Props = {
   meta: BgmDetailMeta | null;
   ratingCounts: Record<string, number> | null;
   tags: BgmTag[];
+  isAnime?: boolean;
+  busy?: boolean;
+  error?: string;
+  onRetry?: () => void;
   onRematch?: () => void;
 };
 
 const SCORE_LEVELS = ["10", "9", "8", "7", "6", "5", "4", "3", "2", "1"] as const;
 
-export function PolarisBgmPanel({ meta, ratingCounts, tags, onRematch }: Props) {
-  if (!meta) return null;
+export function PolarisBgmPanel({
+  meta,
+  ratingCounts,
+  tags,
+  isAnime = false,
+  busy = false,
+  error = "",
+  onRetry,
+  onRematch,
+}: Props) {
+  if (!meta) {
+    if (!isAnime) return null;
+    return (
+      <section className="pdt-bgm" aria-label="Bangumi 资料">
+        <div className="pdt-bgm-head">
+          <div className="pdt-bgm-head-l">
+            <span className="pdt-heading">Bangumi 资料</span>
+          </div>
+          <div className="pdt-bgm-head-r">
+            {onRetry && (
+              <button type="button" className="pdt-bgm-action" disabled={busy} onClick={onRetry}>
+                {busy ? "匹配中…" : "重新匹配"}
+              </button>
+            )}
+            {onRematch && (
+              <button type="button" className="pdt-bgm-action" onClick={onRematch}>
+                手动匹配
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="pdt-bgm-empty-bar" title={error || undefined}>
+          {busy ? "正在检索 Bangumi 资料…" : "暂未匹配到 Bangumi 条目，可重试或手动匹配"}
+        </div>
+      </section>
+    );
+  }
 
   const {
     name,

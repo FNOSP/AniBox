@@ -173,11 +173,15 @@ export function PolarisDetail({
               }
             />
 
-            {/* Bangumi 扩展资料（有 BGM 收录时完整呈现：制作班底 / 评分分布 / 收藏统计 / 热门标签 / 纠正匹配） */}
+            {/* Bangumi 扩展资料（有 BGM 收录时完整呈现；动画未命中时提供轻量重试/手动匹配入口） */}
             <PolarisBgmPanel
               meta={m.bgmMeta ?? null}
               ratingCounts={m.bgmCounts ?? null}
               tags={m.tags}
+              isAnime={m.bgmIsAnime}
+              busy={m.bgmMatchBusy}
+              error={m.bgmMatchErr}
+              onRetry={m.onRetryBgm}
               onRematch={m.onRematchBgm}
             />
 

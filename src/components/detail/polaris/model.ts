@@ -132,6 +132,14 @@ export type PolarisModel = {
   bgmMeta?: BgmDetailMeta | null;
   /** Bangumi 1–10 分评分分布 */
   bgmCounts?: Record<string, number> | null;
+  /** 当前条目是否判定为动画（用于未命中时提供轻量级重试/手动匹配入口） */
+  bgmIsAnime?: boolean;
+  /** Bangumi 自动匹配进行中 */
+  bgmMatchBusy?: boolean;
+  /** Bangumi 自动匹配失败信息 */
+  bgmMatchErr?: string;
+  /** 重新发起 Bangumi 自动匹配 */
+  onRetryBgm?: () => void;
   /** 手动纠正 Bangumi 匹配弹窗入口 */
   onRematchBgm?: () => void;
 

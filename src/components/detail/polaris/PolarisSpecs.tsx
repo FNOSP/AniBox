@@ -24,6 +24,8 @@
 import type { MediaSpecs, MediaVersion } from "../../../types";
 import { fmtBitrate, fmtBytes, fmtChannels } from "./shared";
 import { PolarisFilePath } from "./PolarisFilePath";
+import { PolarisDanmakuCard } from "./PolarisDanmakuCard";
+import type { DanmakuSummaryState } from "./useDanmakuSummary";
 
 /** 一格显示值：空则「—」。 */
 function v(x?: string | number | null): string {
@@ -35,12 +37,15 @@ export function PolarisSpecs({
   version,
   specs,
   filePath,
+  danmaku,
 }: {
   /** 当前选中的视频流（没有则整块不渲染） */
   version: MediaVersion | null;
   specs: MediaSpecs | null;
   /** 当前版本的完整路径（资源详情行；空则不渲染该行） */
   filePath?: string;
+  /** 当前分集的弹幕三源数据摘要（有值则在最右侧展示第 5 张弹幕卡） */
+  danmaku?: DanmakuSummaryState | null;
 }) {
   if (!version) return null;
 
@@ -69,7 +74,7 @@ export function PolarisSpecs({
 
   return (
     <div className="pdt-specs">
-      <div className="pdt-specs-grid">
+      <div className={`pdt-specs-grid${danmaku ? " has-danmaku" : ""}`}>
         <div className="pdt-spec-group">
           <div className="pdt-spec-head">文件信息</div>
           <div className="pdt-spec-item">
@@ -119,6 +124,8 @@ export function PolarisSpecs({
             <span className="pdt-spec-lbl">字幕流</span>
           </div>
         </div>
+
+        {danmaku && <PolarisDanmakuCard danmaku={danmaku} />}
       </div>
 
       {/* [lc-2406] 资源详情：原展开按钮的位置改成完整路径行 */}

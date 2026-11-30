@@ -576,8 +576,9 @@ async function handle(req, res) {
             console.log(`[danmaku-shim] /danmaku title=${JSON.stringify(title)} ep=${ep} season=${season} guid=${guid || '(无)'} alt=${altTitle ? JSON.stringify(altTitle) : '(无)'}`);
             // [lc-1561] 走移植的编排器（= 主仓库 biliRunner.runBiliDanmaku）：自建源 → 内置 B站
             // → 弹弹play(Lua 侧) 的优先级、低于阈值叠加合并、逐源 traces 全部与原项目一致。
-            // seriesKey 由 play-meta.json 直供（Rust 已解析出 parent_guid，省一次 HTTP）。
-            const seriesKey = readSeriesKey();
+            // 详情页预览请求（preview=1）显式使用 query 的 series/guid，不回退读 play-meta.json 避免串剧。
+            const isPreview = q('preview') === '1';
+            const seriesKey = q('series') || guid || (isPreview ? '' : readSeriesKey());
             const r = await withTimeout(
                 loadRunner().runBiliDanmaku(title, ep, out, threshold, season, 60000, true, '', seriesKey, altTitle),
                 180000,

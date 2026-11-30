@@ -4828,6 +4828,8 @@ pub fn run() {
             danmaku::danmaku_fetch_selfhosted,
             // [danmaku-diagnose] 设置面板「诊断」：Node / 自建源 / 业务匹配 / shim / Cookie / 播放上下文
             danmaku::diagnose::danmaku_diagnose,
+            // 详情页弹幕三源数据摘要（自建源 / B站 / 弹弹play）
+            danmaku::summary::danmaku_detail_summary,
             // [lc-1434] 设置面板（通用/外观）：白名单子集读写 + 启动页查询
             get_settings,
             set_settings,

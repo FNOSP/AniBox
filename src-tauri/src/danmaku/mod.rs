@@ -16,6 +16,8 @@ pub mod memory;
 pub mod server;
 // [lc-2330] 弹幕共享映射（inbox.690075.xyz）：一季选对一次，同组设备自动命中
 pub mod shared_map;
+// 详情页弹幕三源数据摘要（自建源 / B站 / 弹弹play）
+pub mod summary;
 pub mod types;
 pub mod xml;
 

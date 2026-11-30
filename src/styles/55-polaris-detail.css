@@ -2512,6 +2512,13 @@ html.perf .pdt-c-unit.clickable:hover {
   padding-top: 0;
 }
 .pdt-art-rail::-webkit-scrollbar { display: none; }
+.pdt-art-empty {
+  display: flex;
+  align-items: center;
+  min-height: 72px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.56);
+}
 
 /* 卡片（源 .art-card） */
 .pdt-art-card {

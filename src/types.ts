@@ -220,6 +220,26 @@ export type MediaSpecs = {
   container?: string;
 };
 
+/** 详情页技术规格区：单条弹幕源摘要（自建源 / B站 / 弹弹play）。 */
+export type DanmakuSourceSummary = {
+  id: "danmu_api" | "bilibili" | "dandanplay" | string;
+  label: string;
+  status: "hit" | "mapped" | "ready" | "miss" | "disabled" | "error" | string;
+  count: number | null;
+  detail: string;
+};
+
+/** 详情页技术规格区：当前分集弹幕三源数据摘要。 */
+export type DanmakuSummary = {
+  totalCount: number;
+  hitSources: number;
+  readySources: number;
+  episodeLabel: string;
+  sources: DanmakuSourceSummary[];
+  extraCount: number;
+  biliLoggedIn?: boolean | null;
+};
+
 
 export type Season = {
   guid: string;

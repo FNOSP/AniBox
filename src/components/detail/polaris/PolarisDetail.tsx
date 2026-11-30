@@ -39,6 +39,7 @@ import { PolarisSpecs } from "./PolarisSpecs";
 import { PolarisCast, PolarisRecommendations } from "./PolarisRails";
 import { PolarisArtwork } from "./PolarisArtwork";
 import { PolarisBgmPanel } from "./PolarisBgmPanel";
+import { useDanmakuSummary } from "./useDanmakuSummary";
 import type { PolarisModel } from "./model";
 
 export function PolarisDetail({
@@ -87,6 +88,8 @@ export function PolarisDetail({
    *  它没有顶栏。我们顶部有 40px 悬浮标题栏，所以换成 var(--pdt-hero-offset) 由 CSS 叠加。 */
   const selectedVersion =
     m.versions.find((v) => v.media_guid === m.selectedMediaGuid) ?? m.versions[0] ?? null;
+
+  const danmaku = useDanmakuSummary(m, !!selectedVersion);
 
   return (
     <div
@@ -143,8 +146,13 @@ export function PolarisDetail({
             {/* 剧集横排（剧集限定） */}
             <PolarisEpisodes m={m} />
 
-            {/* [lc-2406] 技术规格 4 列网格（用户澄清「上面的四个不动」）+ 下方资源详情行 */}
-            <PolarisSpecs version={selectedVersion} specs={m.specs} filePath={m.filePath} />
+            {/* [lc-2406] 技术规格网格（4 项媒体信息 + 弹幕三源卡片）+ 下方资源详情行 */}
+            <PolarisSpecs
+              version={selectedVersion}
+              specs={m.specs}
+              filePath={m.filePath}
+              danmaku={danmaku}
+            />
 
             {/* 剧照横排 */}
             {/* [lc-2417] 剧照横排升级为「艺术图」选择器（照 WWPlayer 1.3.20）：

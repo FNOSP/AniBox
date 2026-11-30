@@ -50,6 +50,9 @@ export type PolarisModel = {
   logoLight: string;
   logoDark: string;
   rating: number | null;
+  ratingSource?: "bgm" | "tmdb" | "none";
+  bgmRank?: number | null;
+  bgmPlatform?: string;
   votes: number;
   year: string;
   runtimeMin: number;

@@ -2083,6 +2083,258 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   color: rgba(255, 255, 255, 0.62);
 }
 
+/* ══════════ Bangumi 资料区（新版暗色液态玻璃统一风格）══════════════════════
+   与下方 .pdt-tabs-body 共享同一套暗色液态玻璃表面、18px 外圆角、12px 内子卡同心圆圆角。 */
+.pdt-bgm {
+  margin-top: 48px;
+}
+.pdt-bgm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.pdt-bgm-head-l,
+.pdt-bgm-head-r {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pdt-bgm-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pdt-bgm-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+.pdt-bgm-pill.is-rank {
+  border-color: rgba(251, 191, 36, 0.28);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+  font-weight: 600;
+}
+.pdt-bgm-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.84);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.pdt-bgm-action:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #fff;
+}
+
+.pdt-bgm-card {
+  padding: 24px 28px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 42px rgba(0, 0, 0, 0.3);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 24px 28px;
+}
+.pdt-bgm-card.has-two-cols {
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr);
+  align-items: start;
+}
+.pdt-bgm-left,
+.pdt-bgm-right {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.pdt-bgm-staff {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px 20px;
+}
+.pdt-bgm-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pdt-bgm-k {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.46);
+  line-height: 1.3;
+}
+.pdt-bgm-v {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.9);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.pdt-bgm-names {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.pdt-bgm-name-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+.pdt-bgm-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.pdt-bgm-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 12px;
+  line-height: 1;
+}
+.pdt-bgm-tag-n {
+  color: rgba(255, 255, 255, 0.44);
+  font-variant-numeric: tabular-nums;
+}
+
+.pdt-bgm-scorebox {
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pdt-bgm-score-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pdt-bgm-score-num {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.pdt-bgm-score-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.56);
+  font-variant-numeric: tabular-nums;
+}
+.pdt-bgm-score-rank {
+  color: #fbbf24;
+  font-weight: 600;
+}
+.pdt-bgm-hist {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+}
+.pdt-bgm-hist-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.pdt-bgm-hist-track {
+  width: 100%;
+  height: 58px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.pdt-bgm-hist-bar {
+  display: block;
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(180deg, #fbbf24, #f59e0b);
+  transition: height 0.25s ease-out;
+}
+.pdt-bgm-hist-lbl {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.44);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.pdt-bgm-coll {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  gap: 8px;
+}
+.pdt-bgm-coll-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.pdt-bgm-coll-v {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.pdt-bgm-coll-k {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.48);
+  line-height: 1.2;
+}
+
 /* ══════════ 详情标签页（新版暗色液态玻璃重制）══════════════════════════════
    适配 Polaris 影院暗色毛玻璃控制台，作用域严格限定在 `.pdt-tabs` 内，
    不影响经典版 / 杂志版详情页。
@@ -2488,6 +2740,109 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   color: rgba(255, 255, 255, 0.8);
 }
 
+/* ── 角色与制作人员面板（CastTab · Bangumi 角色/CV + 制作人员）暗色液态玻璃网格 ── */
+.pdt-tabs .pdt-tabs-card .dmore {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.pdt-tabs .pdt-tabs-card .dsec {
+  margin: 0;
+}
+.pdt-tabs .pdt-tabs-card .dsec-t {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+}
+.pdt-tabs .pdt-tabs-card .dsec-src {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 12px;
+  font-weight: 500;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-item.clickable {
+  cursor: pointer;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-item.clickable:hover {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.18);
+  transform: translateY(-1px);
+}
+.pdt-tabs .pdt-tabs-card .bgmc-avatar {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center top;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+}
+.pdt-tabs .pdt-tabs-card .bgmc-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-nick {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-role {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-sub {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.52);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ══════════ 响应式（对齐 Polaris 自己的断点）══════════════════════════════
    Polaris 的窄屏处理：资源卡 768px 收窄（@6810）、剧集卡 980px 收 240px（@8130）、
    展开区 900px 单列（@7115）。这里再补一条全局的栅格降级。 */
@@ -2522,6 +2877,8 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   .pdt-rail-arrow.right { right: 0; }
   .pdt-source-scroller { padding: 16px 8px 32px; margin: -16px -8px 0; }
   .pdt-close { top: 50px; left: 20px; }
+  .pdt-bgm-card { padding: 18px 20px; border-radius: 16px; }
+  .pdt-bgm-card.has-two-cols { grid-template-columns: 1fr; }
   .pdt-tabs-body { max-height: min(540px, 64vh); border-radius: 16px; }
   .pdt-tabs-card { padding: 18px 20px; }
 }
@@ -2552,12 +2909,16 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   .pdt-rec-img,
   .pdt-c-unit,
   .pdt-still-card,
+  .pdt-bgm-action,
+  .pdt-bgm-hist-bar,
   .pdt-tabs-btn,
+  .pdt-tabs .pdt-tabs-card .bgmc-item,
   .pdt-tabs .pdt-tabs-card .drel-cv {
     transition: none;
   }
   .pdt-ep-card:hover .pdt-ep-img,
   .pdt-rec-card:hover .pdt-rec-img,
+  .pdt-tabs .pdt-tabs-card .bgmc-item.clickable:hover,
   .pdt-tabs .pdt-tabs-card .drel-card:hover .drel-cv { transform: none; }
 }
 /* 性能模式（html.perf）：关掉所有口糊滤镜与 Ken Burns —— 与 Polaris 的
@@ -2575,6 +2936,7 @@ html.perf .pdt-console::after {
 html.perf .pdt-icon-btn,
 html.perf .pdt-spec-group,
 html.perf .pdt-source-card,
+html.perf .pdt-bgm-card,
 html.perf .pdt-tabs-seg,
 html.perf .pdt-tabs-body {
   -webkit-backdrop-filter: none;

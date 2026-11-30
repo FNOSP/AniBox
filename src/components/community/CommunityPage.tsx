@@ -5,11 +5,13 @@
      - 交流讨论（无图片纯净动态流：作品小海报锚点 + 星级评价 + 筛选搜索 + 直接展开回帖交流）
      - 反馈建议（官方计划版三列看板 + 反馈池 + 管理员实时更新状态与订选 + 全员跟帖）
      - 我的动态 / 互动通知 / 管理台 */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown as IcoArrowDown,
   Bell as IcoBell,
   Film as IcoFilm,
   Lightbulb as IcoIdea,
+  Loader2 as IcoSpin,
   Lock as IcoLock,
   MessageCircle as IcoChat,
   MessageSquare as IcoMsg,
@@ -40,6 +42,7 @@ import {
 } from "../../lib/community";
 import { resolveLibItem, useLibIndex } from "../../hooks/useLibIndex";
 import { useCommunityFeedSync } from "../../hooks/useCommunityFeedSync";
+import { useTgChannelScroll } from "../../hooks/useTgChannelScroll";
 import type { MediaItem, TmdbDiscoverItem } from "../../types";
 import { PersonalDashboard } from "../discover/community/PersonalDashboard";
 import { AdminPanel } from "./AdminPanel";
@@ -129,7 +132,6 @@ export function CommunityPage({
   // [community-sync] 缓存交流讨论已拉取列表与最新时间戳：切 Tab 回来秒显并仅做 after 增量拉取
   const talkCacheRef = useRef<{ items: CommunityPost[]; nextCursor: number | null } | null>(null);
   const latestTalkTsRef = useRef<number>(0);
-  const talkEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (guest) {
@@ -359,6 +361,18 @@ export function CommunityPage({
     if (tab !== "talk") return filteredTalkPosts;
     return [...filteredTalkPosts].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   }, [filteredTalkPosts, tab]);
+
+  const tgAccountId = session && session !== "loading" ? session.accountId : "";
+  const tgScroll = useTgChannelScroll({
+    accountId: tgAccountId,
+    active: active && !guest && !!tgAccountId && tab === "talk" && !detailId,
+    posts: tab === "talk" ? chronologicalTalkPosts : null,
+    isUnfiltered: talkFilter === "all" && talkQuery.trim() === "",
+    viewKey: `${talkFilter}:${talkQuery.trim()}`,
+    hasMoreOlder: nextCursor !== null,
+    loadingMore,
+    onLoadOlder: loadMore,
+  });
 
   const wrapCls = embedded ? "dhub-scroll dhub-cm-wrap" : "content lib-root cv2-page";
 
@@ -625,52 +639,90 @@ export function CommunityPage({
                       </div>
                     </div>
 
-                    {/* 频道消息流画布 */}
-                    <div className="tg-channel-canvas in-shell">
-                      <div className="tg-channel-stream">
-                        {nextCursor !== null && (
-                          <button
-                            type="button"
-                            className="cv2-more"
-                            onClick={() => void loadMore()}
-                            disabled={loadingMore}
-                          >
-                            {loadingMore ? "加载中…" : "加载更早动态"}
-                          </button>
-                        )}
-                        {chronologicalTalkPosts !== null &&
-                          groupByTgDate(chronologicalTalkPosts).map((grp) => (
-                            <div key={grp.dayKey} className="tg-channel-group">
-                              <div className="tg-date-row">
-                                <span className="tg-date-pill">{grp.label}</span>
-                              </div>
-                              {grp.items.map((p) => (
-                                <TgChannelPost
-                                  key={p.id}
-                                  post={p}
-                                  workMeta={workMetaMap[`${p.mediaType}:${p.tmdbId}`]}
-                                  reactions={reactionMap[p.id]}
-                                  canWrite={!banned}
-                                  onDelete={p.mine ? (x) => void remove(x) : undefined}
-                                  canReport={!p.mine}
-                                  isAdmin={isAdmin}
-                                  onChanged={(updated) =>
-                                    setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
-                                  }
-                                  onReactionsChange={(postId, next) =>
-                                    setReactionMap((prev) => ({ ...prev, [postId]: next }))
-                                  }
-                                  onOpenWork={canOpenWork ? openWorkItem : undefined}
-                                />
-                              ))}
+                    {/* 频道消息流画布（含右下角 Telegram 回到底部悬浮按钮） */}
+                    <div className="tg-canvas-stage">
+                      <div
+                        ref={tgScroll.canvasRef}
+                        className="tg-channel-canvas in-shell"
+                        onScroll={tgScroll.handleScroll}
+                      >
+                        <div ref={tgScroll.streamRef} className="tg-channel-stream">
+                          {nextCursor !== null && (
+                            <div className="tg-load-older-row">
+                              <button
+                                type="button"
+                                className="tg-load-older-btn"
+                                onClick={() => tgScroll.requestLoadOlder()}
+                                disabled={loadingMore}
+                              >
+                                {loadingMore && <IcoSpin size={13} className="tg-spin" aria-hidden="true" />}
+                                {loadingMore ? "加载更早消息…" : "加载更早消息"}
+                              </button>
                             </div>
-                          ))}
-                        {chronologicalTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
-                        {chronologicalTalkPosts !== null && chronologicalTalkPosts.length === 0 && !feedErr && (
-                          <div className="empty">当前筛选下暂无动态，来发布第一条影评吧</div>
-                        )}
-                        <div ref={talkEndRef} />
+                          )}
+                          {chronologicalTalkPosts !== null &&
+                            groupByTgDate(chronologicalTalkPosts).map((grp) => (
+                              <div key={grp.dayKey} className="tg-channel-group">
+                                <div className="tg-date-row">
+                                  <span className="tg-date-pill">{grp.label}</span>
+                                </div>
+                                {grp.items.map((p) => (
+                                  <Fragment key={p.id}>
+                                    {tgScroll.unreadDividerPostId === p.id && (
+                                      <div className="tg-unread-divider" data-tg-unread-divider="1" role="separator">
+                                        <span>未读消息</span>
+                                      </div>
+                                    )}
+                                    <TgChannelPost
+                                      post={p}
+                                      workMeta={workMetaMap[`${p.mediaType}:${p.tmdbId}`]}
+                                      reactions={reactionMap[p.id]}
+                                      canWrite={!banned}
+                                      onDelete={p.mine ? (x) => void remove(x) : undefined}
+                                      canReport={!p.mine}
+                                      isAdmin={isAdmin}
+                                      onChanged={(updated) =>
+                                        setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
+                                      }
+                                      onReactionsChange={(postId, next) =>
+                                        setReactionMap((prev) => ({ ...prev, [postId]: next }))
+                                      }
+                                      onOpenWork={canOpenWork ? openWorkItem : undefined}
+                                    />
+                                  </Fragment>
+                                ))}
+                              </div>
+                            ))}
+                          {chronologicalTalkPosts === null && !feedErr && <div className="empty">加载动态中…</div>}
+                          {chronologicalTalkPosts !== null && chronologicalTalkPosts.length === 0 && !feedErr && (
+                            <div className="empty">当前筛选下暂无动态，来发布第一条影评吧</div>
+                          )}
+                        </div>
                       </div>
+
+                      <button
+                        type="button"
+                        className={`tg-scroll-down-btn${tgScroll.showScrollDown ? " visible" : ""}`}
+                        onClick={() => tgScroll.scrollToBottom("smooth")}
+                        title={
+                          tgScroll.unreadBelowCount > 0
+                            ? `${tgScroll.unreadBelowCount} 条未读消息，跳到底部`
+                            : "回到最新消息"
+                        }
+                        aria-label={
+                          tgScroll.unreadBelowCount > 0
+                            ? `${tgScroll.unreadBelowCount} 条未读消息，跳到底部`
+                            : "回到最新消息"
+                        }
+                        tabIndex={tgScroll.showScrollDown ? 0 : -1}
+                      >
+                        {tgScroll.unreadBelowCount > 0 && (
+                          <span className="tg-scroll-down-badge">
+                            {tgScroll.unreadBelowCount > 99 ? "99+" : tgScroll.unreadBelowCount}
+                          </span>
+                        )}
+                        <IcoArrowDown size={20} strokeWidth={2.2} aria-hidden="true" />
+                      </button>
                     </div>
 
                     {/* Telegram 频道底部发送栏（默认发送消息模式，点击切换为剧集动态） */}
@@ -679,6 +731,7 @@ export function CommunityPage({
                         mode={composeMode}
                         onModeChange={setComposeMode}
                         onPosted={(p) => {
+                          tgScroll.notifySelfPosted(p.id);
                           setPosts((prev) => {
                             const next = [p, ...(prev ?? []).filter((x) => x.id !== p.id)];
                             talkCacheRef.current = {
@@ -690,9 +743,6 @@ export function CommunityPage({
                           });
                           void hydrateListMeta([p]);
                           bumpActive();
-                          requestAnimationFrame(() => {
-                            talkEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                          });
                         }}
                       />
                     )}

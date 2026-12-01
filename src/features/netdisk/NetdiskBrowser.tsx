@@ -12,7 +12,6 @@
  *    · 网格视图保留（文件夹多时更好看），与列表共用同一份排序/筛选。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import {
   ChevronLeft,
   Folder,
@@ -29,6 +28,8 @@ import {
 import {
   browseAll,
   favoriteFolder,
+  notifyLibraryChanged,
+  scrapePaths,
   listFavorites,
   play,
   type ProviderInfo,
@@ -278,16 +279,10 @@ export function NetdiskBrowser({
     setBusyFav(true);
     onToast(`正在扫描 ${picked.length} 个文件夹并刮削…`);
     try {
-      const r = await invoke<{
-        ok: boolean;
-        rootsAdded: number;
-        rootsTotal: number;
-        scan?: { count?: number; movies?: number; episodes?: number };
-        scrape?: { matched?: number; unmatched?: string[]; seasonsFetched?: number } | null;
-      }>("cloud_library_scrape_paths", {
-        provider: active.sourceId,
-        folders: picked.map((e) => ({ fid: e.fileId, name: e.name })),
-      });
+      const r = await scrapePaths(
+        active.sourceId,
+        picked.map((e) => ({ fid: e.fileId, name: e.name })),
+      );
       const s = r.scan;
       const sc = r.scrape;
       const parts = [
@@ -299,6 +294,8 @@ export function NetdiskBrowser({
       onToast(parts.join("，"));
       setSelected(new Set());
       reloadFavorites();
+      // [lc-2596] 通知首页重拉网盘库 —— 否则回首页看不到刚入库的媒体库
+      notifyLibraryChanged();
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -405,20 +402,8 @@ export function NetdiskBrowser({
         <button className="nd-icon-btn" onClick={refresh} disabled={loading} title="刷新">
           <RefreshCw size={15} className={loading ? "nd-spin" : ""} />
         </button>
-        {/* [lc-2595] 「选中项目刮削成库」取代旧的「收藏此目录」。
-            勾选若干文件夹 → 一次扫描刮削 → 首页出现对应网盘的媒体库。 */}
-        <button
-          className={`nd-scrape-btn${selected.size > 0 ? " ready" : ""}`}
-          onClick={() => void scrapeSelected()}
-          disabled={busyFav || selected.size === 0}
-          title={
-            selected.size === 0
-              ? "先勾选要入库的文件夹"
-              : `把选中的 ${selected.size} 个文件夹刮削成媒体库`
-          }
-        >
-          {busyFav ? "刮削中…" : `选中项目刮削成库${selected.size > 0 ? `（${selected.size}）` : ""}`}
-        </button>
+        {/* [lc-2600] 「选中项目刮削成库」已移到面包屑行右端（见下方 nd-crumbs），
+            用户要求让出工具栏这一格，按钮与面包屑同一水平线。 */}
         {onLogout && (
           <button
             className="nd-icon-btn"
@@ -504,25 +489,43 @@ export function NetdiskBrowser({
           收藏状态改为在目录树里**原地标记**（见行内的 ★ 与 toolbar 的星标按钮），
           目录树本身与网盘网页版完全一致，一行不多一行不少。 */}
 
-      {/* ── 面包屑 ── */}
-      <div className="nd-crumbs">
-        {crumbs.map((c, i) => (
-          <span key={`${c.fid}-${i}`}>
-            {i > 0 && <span className="nd-crumb-sep">/</span>}
-            <button
-              className="nd-crumb"
-              onClick={() => {
-                const next = crumbs.slice(0, i + 1);
-                setCrumbs(next);
-                void load(active, c.fid, false);
-              }}
-            >
-              {c.name}
-            </button>
-          </span>
-        ))}
-        {/* [lc-2595] 「媒体库」入口已移除（用户要求）。它打开的是这个来源的海报墙，
-            与首页的媒体库卡片重复；现在入库统一走工具栏的「选中项目刮削成库」。 */}
+      {/* ── 面包屑行：左侧路径可横滚，右侧固定「选中项目刮削成库」 ──
+          [lc-2600] 按钮原本在工具栏，用户要求挪到这一行右端（红框位置）。
+          放在 .nd-crumbs 内部会跟着 overflow-x 一起被裁掉，所以拆成外层 flex：
+          左边 .nd-crumbs 自己横滚，右边按钮始终贴边可见。 */}
+      <div className="nd-crumb-bar">
+        <div className="nd-crumbs">
+          {crumbs.map((c, i) => (
+            <span key={`${c.fid}-${i}`}>
+              {i > 0 && <span className="nd-crumb-sep">/</span>}
+              <button
+                className="nd-crumb"
+                onClick={() => {
+                  const next = crumbs.slice(0, i + 1);
+                  setCrumbs(next);
+                  void load(active, c.fid, false);
+                }}
+              >
+                {c.name}
+              </button>
+            </span>
+          ))}
+          {/* [lc-2595] 「媒体库」入口已移除（用户要求）。它打开的是这个来源的海报墙，
+              与首页的媒体库卡片重复；现在入库统一走「选中项目刮削成库」。 */}
+        </div>
+        {/* [lc-2600] 勾选若干文件夹 → 一次扫描刮削 → 首页出现对应网盘的媒体库。 */}
+        <button
+          className={`nd-scrape-btn nd-scrape-btn-end${selected.size > 0 ? " ready" : ""}`}
+          onClick={() => void scrapeSelected()}
+          disabled={busyFav || selected.size === 0}
+          title={
+            selected.size === 0
+              ? "先勾选要入库的文件夹"
+              : `把选中的 ${selected.size} 个文件夹刮削成媒体库`
+          }
+        >
+          {busyFav ? "刮削中…" : `选中项目刮削成库${selected.size > 0 ? `（${selected.size}）` : ""}`}
+        </button>
       </div>
 
       {err && <p className="nd-err">{err}</p>}

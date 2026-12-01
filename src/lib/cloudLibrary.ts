@@ -18,7 +18,25 @@
 import { invoke } from "@tauri-apps/api/core";
 import { tmdbImg } from "./images";
 
-/** 一条索引条目（对应 Rust `CloudItem`） */
+/** [lc-2596] 网盘库内容变了（刮削/入库/移除）时广播的 window 事件名。
+ *
+ *  为什么需要：首页的 `cloudLibs` 只在 `loadHome` 里拉一次。用户点
+ *  「选中项目刮削成库」成功后不会自动回到首页重载，于是首页一直显示
+ *  「没有网盘库」—— 用户报障「显示刮削了，怎么没有在媒体库这里显示」。
+ *  这里把「库变了」这件事做成事件：任何改变库的地方广播一次，App 收到就重拉。
+ *  定义放在服务层（而不是 api.ts），避免 App 为了一个常量去依赖 features/。 */
+export const CLOUD_LIB_CHANGED = "anibox:cloud-lib-changed";
+
+/** 广播「网盘库变了」（任何改变入库结果的地方都应调用）。 */
+export function notifyLibraryChanged(): void {
+  try {
+    window.dispatchEvent(new CustomEvent(CLOUD_LIB_CHANGED));
+  } catch {
+    /* 非浏览器环境忽略 */
+  }
+}
+
+/** 每条索引条目（对应 Rust `CloudItem`） */
 export type CloudLibItem = {
   fileId: string;
   parent: string;

@@ -37,7 +37,7 @@ import { CloudFolderView } from "./components/library/CloudFolderView";
 // [lc-2578] 网盘条目 guid 判定（cloud:<provider>:<title>）
 import { parseCloudGuid, parseCloudFolderGuid } from "./lib/cloudAdapter";
 // [lc-2578] 网盘库后台自动重扫触发器
-import { autoScanTick, fetchOverview, type CloudLibOverview } from "./lib/cloudLibrary";
+import { autoScanTick, CLOUD_LIB_CHANGED, fetchOverview, type CloudLibOverview } from "./lib/cloudLibrary";
 import { JavHubPage } from "./components/javhub/JavHubPage";
 import { GalleryPage } from "./components/gallery/GalleryPage";
 import { FeedbackPanel } from "./components/feedback/FeedbackPanel";
@@ -464,6 +464,19 @@ function App() {
   useEffect(() => {
     if (view === "home") void refreshFavTotal();
   }, [view, refreshFavTotal]);
+
+  /* [lc-2596] 切回首页时重拉网盘库卡片。
+     与上面的事件监听是双保险：事件覆盖「刮削完成就在本页广播」，
+     这里覆盖「用户从任何页面回到首页」——用户很可能在网盘页刮削完、
+     手动点侧栏回首页，此时若只依赖事件（例如事件在挂载前已发过）就会看不到新库。 */
+  useEffect(() => {
+    if (view !== "home") return;
+    void fetchOverview()
+      .then(setCloudLibs)
+      .catch(() => {
+        /* 失败保留旧列表 */
+      });
+  }, [view]);
 
   /* ── [lc-1710] 启动自动检查更新 + [lc-1787] 常驻 12 小时定时复查 ──
      进入主界面（非登录页、启动会话检查完成、免责声明已处理）后延迟 5 秒请求一次
@@ -1194,7 +1207,24 @@ function App() {
     };
   }, [guest, view]);
 
-  // 首页数据落盘（30 分钟 TTL）：重启/会话恢复时零请求直出；数据落定 1.5s 后快照
+  /* [lc-2596] 网盘库内容变化时重拉首页卡片。
+     · 触发源：网盘页「选中项目刮削成库」成功后广播 `CLOUD_LIB_CHANGED`；
+     · 为什么需要：`cloudLibs` 只在 `loadHome` 里拉一次，刮削完不重载首页
+       就一直显示旧状态 —— 用户报障「显示刮削了，怎么没有在媒体库这里显示」；
+     · 回到首页时也会重拉一次（见下面 view→home 的 effect），双保险。 */
+  useEffect(() => {
+    const reload = () => {
+      void fetchOverview()
+        .then(setCloudLibs)
+        .catch(() => {
+          /* 拉失败保留旧列表，不要把用户的库清空 */
+        });
+    };
+    window.addEventListener(CLOUD_LIB_CHANGED, reload);
+    return () => window.removeEventListener(CLOUD_LIB_CHANGED, reload);
+  }, []);
+
+    // 首页数据落盘（30 分钟 TTL）：重启/会话恢复时零请求直出；数据落定 1.5s 后快照
   useEffect(() => {
     // [lc-1600] 游客数据不写快照（快照是登录态恢复路径在用；游客条目混进去会在
     // 下次带会话启动时被恢复出来）。guest 只作守卫、不进依赖：若因它触发一次

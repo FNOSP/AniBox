@@ -474,7 +474,22 @@ pub async fn cloud_library_overview(provider_labels: Option<Value>) -> Result<Va
     let mut out: Vec<Value> = Vec::new();
 
     for l in &st.libs {
-        let provider_label = labels.get(&l.provider).cloned().unwrap_or_else(|| l.provider.clone());
+        // [lc-2596] 厂商名的来源顺序：
+        //   ① 前端传的 labels（最准，可含用户自定义名）
+        //   ② 后端内置 PROVIDERS 表（「quark」→「夸克网盘」）
+        //   ③ 退化用 provider 原始 id
+        // 走 ② 是必须的：`fetchOverview()` 调用时不传 labels，
+        // 上一版会直接落到 ③，首页卡片标题就变成「quark」而不是「夸克网盘」。
+        let provider_label = labels
+            .get(&l.provider)
+            .cloned()
+            .or_else(|| {
+                crate::cloud::PROVIDERS
+                    .iter()
+                    .find(|(id, _)| *id == l.provider)
+                    .map(|(_, label)| label.to_string())
+            })
+            .unwrap_or_else(|| l.provider.clone());
         // [lc-2595] 一张卡 = 一个网盘（用户要求「对应媒体库名字改成对应网盘的名称」）。
         // 之前是「一个媒体根一张卡」，用户勾选多个目录后首页会出现多张同类卡，
         // 名字也是目录名 —— 与用户的预期不符。现在同盘所有根合并统计，名字用厂商名。

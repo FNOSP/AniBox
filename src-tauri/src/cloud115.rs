@@ -363,6 +363,8 @@ pub async fn cloud115_list(
                     "size": size,
                     "pickcode": if is_dir { "" } else { pc },
                     "kind": if is_dir { "dir" } else if is_video { "video" } else { "audio" },
+                    // [lc-2588] 115 的 `t` 是秒级修改时间
+                    "mtimeMs": it.get("t").and_then(|x| x.as_u64()).unwrap_or(0).saturating_mul(1000),
                 }));
             }
         }

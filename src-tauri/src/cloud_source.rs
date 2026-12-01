@@ -78,6 +78,18 @@ pub struct SourceEntry {
     pub item_type: String,
     /// 媒体服务器专有：S01E02
     pub episode_label: String,
+    /// [lc-2588] 修改时间（毫秒 UTC）。0 = 上游没给。
+    ///
+    /// 为什么要它：文件管理器形态的列表右侧要显示「大小 / 日期」两列
+    /// （boxplayer 就是这样），而各家的上游字段名与单位各不相同：
+    ///   · 115      `t` 秒
+    ///   · 夸克      `updated_at` 毫秒
+    ///   · 百度      `server_mtime` 秒
+    ///   · 阿里      `updated_at` ISO8601 字符串
+    ///   · 123       `updateAt` ISO8601 字符串
+    ///   · WebDAV    `getlastmodified` HTTP 日期
+    /// 统一成毫秒后前端只做一次格式化，不再为每个源写一套。
+    pub mtime_ms: u64,
 }
 
 impl SourceEntry {
@@ -94,6 +106,9 @@ impl SourceEntry {
         }
         if !self.episode_label.is_empty() {
             row["episodeLabel"] = json!(self.episode_label);
+        }
+        if self.mtime_ms > 0 {
+            row["mtimeMs"] = json!(self.mtime_ms);
         }
         row
     }
@@ -127,6 +142,12 @@ impl SourceEntry {
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string(),
+            // 各家适配器已把时间统一成 `mtimeMs`；这里只做数字兜底
+            mtime_ms: v
+                .get("mtimeMs")
+                .or_else(|| v.get("mtime_ms"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0),
         })
     }
 }
@@ -191,8 +212,32 @@ fn page_from_native(v: &Value) -> Result<SourcePage, String> {
     })
 }
 
-/// 某来源是否可被「加入媒体库」（扫描器可用性判定）。
+/// [lc-2588] 文件管理器式浏览的统一入口。
 ///
+/// 与 `list_source` 的区别：它给「扫描器」用（只关心能不能继续下钻），
+/// 这个给「界面的文件列表」用 —— 要带上 `mtimeMs` 等展示字段，并且
+/// **不吞掉空目录/空结果里的 total 信息**，让工具栏能显示「共 N 项」。
+///
+/// 前端只需调这一个命令，网盘 / WebDAV / 媒体服务器三种来源同一形状。
+#[tauri::command]
+pub async fn cloud_browse(
+    app: tauri::AppHandle,
+    source_id: String,
+    parent: Option<String>,
+    cursor: Option<String>,
+) -> Result<Value, String> {
+    let parent = parent.unwrap_or_default();
+    let cursor = cursor.unwrap_or_default();
+    let page = list_source(&app, &source_id, &parent, &cursor).await?;
+    let items: Vec<Value> = page.entries.iter().map(|e| e.to_json()).collect();
+    Ok(json!({
+        "items": items,
+        "nextCursor": page.next_cursor,
+        "count": items.len(),
+    }))
+}
+
+/// 某来源是否可被「加入媒体库」（扫描器可用性判定）。///
 /// 网盘永远可扫；WebDAV 需要有账号；媒体服务器**不参与本地扫描**
 /// （它的元数据由服务端提供，扫进来反而会重复且失真）—— 与既有
 /// `emby.rs` 注释「媒体服务器没有 cloud_library 索引」的约定一致。
@@ -275,6 +320,35 @@ mod tests {
         assert_eq!(back["isDir"], true);
         // 空的 itemType/episodeLabel 不该出现在输出里（前端判空即可）
         assert!(back.get("itemType").is_none());
+    }
+
+    #[test]
+    fn mtime_reads_millis_field_as_is() {
+        // 各适配器已经把上游时间归一成毫秒写进 mtimeMs，这里只做数字读取，不做二次换算
+        let ms = json!({"fileId":"a","name":"n","mtimeMs":1704067200000u64});
+        assert_eq!(SourceEntry::from_json(&ms).unwrap().mtime_ms, 1_704_067_200_000);
+
+        // 缺时间不报错，降级为 0（上游没给就是没给）
+        let none = json!({"fileId":"a","name":"n"});
+        assert_eq!(SourceEntry::from_json(&none).unwrap().mtime_ms, 0);
+    }
+
+    #[test]
+    fn to_json_includes_mtime_only_when_known() {
+        let e = SourceEntry {
+            file_id: "f".into(),
+            name: "n".into(),
+            is_dir: false,
+            size: 1,
+            kind: "video".into(),
+            item_type: String::new(),
+            episode_label: String::new(),
+            mtime_ms: 1704067200000,
+        };
+        assert_eq!(e.to_json()["mtimeMs"], 1704067200000u64);
+
+        let unknown = SourceEntry { mtime_ms: 0, ..e };
+        assert!(unknown.to_json().get("mtimeMs").is_none(), "0 不该出现在输出里");
     }
 
     #[test]

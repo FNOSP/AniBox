@@ -342,14 +342,21 @@ export function LibView({
   // 根层拉一次维度选项（tag/genres + tag/list + tag/iso3166）。
   // [lc-1805f] 真实库按库范围拉（Rust 侧把 ancestor_guid 传给 tag/list，飞鲸口径）；
   // 直播分类页无库 guid，飞鲸用 type=LiveChannel 收窄维度。
+  /* [lc-2614] 网盘库 / 媒体服务器库没有飞牛的分类标签体系（`mdb_tags_get` 打的是
+     飞牛自己的 tag 接口），去打只会白发 3 个必失败的请求。直接给空表 →
+     `row()` 对空 opts 返回 null → 筛选行自动隐藏（与失败降级同一结果，但零请求）。 */
   useEffect(() => {
     if (!atRoot || isFav || dim) return;
+    if (lib.guid.startsWith("fncloud:") || lib.guid.startsWith("fnemby:")) {
+      setDim({});
+      return;
+    }
     const ag = isAllCat ? null : lib.guid;
     const tagType = lib.guid === "_cat:LiveChannel" ? "LiveChannel" : null;
     invoke<Record<string, Opt[]>>("mdb_tags_get", { ancestorGuid: ag, tagType })
       .then((r) => setDim(r ?? {}))
       .catch(() => setDim({}));
-  }, [atRoot, isFav, dim, lib.guid]);
+  }, [atRoot, isFav, dim, lib.guid, isAllCat]);
 
   /** 把当前筛选编码成 Rust filters 参数（服务端过滤）。
    *  [lc-1805f] cat 一并入 filters.type（库页/分类页同一套：影视类型选中即整体替换 tags.type，

@@ -36,12 +36,54 @@
 
 /* ── 首页横排卡片：148 → 172px ──
    172px → 卡高约 332px（2:3 海报 + 元信息行），一行约 9~10 张，
-   比原来 12 张更松弛；一屏正好 2.5 行，不需要滚动太多。 */
+   比原来 12 张更松弛；一屏正好 2.5 行，不需要滚动太多。
+
+   [lc-2571] **必须排除 .continue-card**：继续观看是 16:10 横卡，桌面端在
+   23-scroll-arrows.css:145 单独给了 236px（"同样 148px 宽时横版显得又小又扁"）。
+   本规则与那条特异性同为 (0,0,2,0)，而本文件在 index.css 链尾、后加载 ⇒
+   会反过来把 236px 压成 172px，比桌面端**更小**（用户反馈"继续观看每个卡片都太小"）。
+   排除后继续观看走下面的专属规则。 */
 @media (min-width: 1600px) {
-  .hscroll .card,
-  .srow-track > .card {
+  .hscroll .card:not(.continue-card),
+  .srow-track > .card:not(.continue-card) {
     min-width: 172px;
     width: 172px;
+  }
+}
+
+/* ── 继续观看横卡：236 → 252px（[lc-2571]）──
+   起点是桌面端 236px（16:10 横卡；桌面端特意比海报卡 148 大 1.59 倍，因为
+   同样宽度下横版卡显得又小又扁，见 23-scroll-arrows.css:139 的注释）。
+
+   252 这个值由**实测排布**反推，不是拍脑袋：
+   · 轨道可用宽 = 1686px（1748 视口 − 左右各 31px 的 --home-pad ×zoom1.2）
+   · 卡宽 W + 间距 19px（--sp-4:16 ×1.2），要放满 5 张完整：
+     (1686 − 19) / 5 ≈ 333 —— 放 5 张可以到 333px！但 5 张 333px 的横卡
+     面积过大，一屏只有 5 部剧，翻页成本高。
+   · 取中间值 252px：一行 6 张完整（(1686+19)/271 ≈ 6.3 → 6 张），
+     面积比桌面 236 只放大 7%，比改前 172px（被误压）大 46%。
+   亲测 272px 时实测只完整显示 4 张（第 5 张右缘 1740 > 容器 1717 被裁），
+   252px 才能到 6 张，是「不浪费横向空间」与「卡片够大」的平衡点。 */
+@media (min-width: 1600px) {
+  .hscroll .continue-card {
+    min-width: 252px;
+    width: 252px;
+  }
+  .hscroll .continue-card .card-title {
+    /* 236px 配 --fs-ctl(14px)；252px 给 15px（略提一档，长标题仍 2 行内） */
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  /* card-sub 保持桌面端的 --fs-cap（12px），**不跟着放大**：
+     它是「第 N 集 · 剩余 X 分钟」这类辅助行，桌面端刻意比标题小两档；
+     上一版我把它提到 --fs-body(17px) 结果比标题 15px 还大，层级反了。
+     大屏下 --fs-cap 已由字号阶梯从 12 抬到 13，够用。 */
+  /* 续播圆钮同步放大：51-play-controls 的 .pl-sm 是 38px，252px 卡上略小。
+     实际 DOM 是 `class="continue-play pl-circle pl-sm"`（同一个元素三个类），
+     所以选择器必须写成 `.continue-play.pl-sm`（复合），不是后代选择器。 */
+  .hscroll .continue-card .continue-play.pl-sm {
+    width: 44px;
+    height: 44px;
   }
 }
 

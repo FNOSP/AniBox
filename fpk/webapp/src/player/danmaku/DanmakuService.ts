@@ -58,6 +58,9 @@ const LS_FILTER_KEY = "fntv:webapp-danmaku-filter";
 
 export class DanmakuService {
   private allItems: DanmakuItem[] = [];
+  /** [lc-2579] 未经屏蔽词/类型过滤的原始条目。过滤要能来回切换，
+   *  必须保留一份原样数据，否则「先屏蔽顶部、再取消」时被丢的条目回不来。 */
+  private rawItems: DanmakuItem[] = [];
   private meta: DanmakuMeta | null = null;
   private filter: FilterConfig = { blacklist: [], blockTypes: [] };
   private offsetSec = 0; // 时间轴校正（bridge 偏移存储已有，本地镜像）
@@ -67,8 +70,10 @@ export class DanmakuService {
   private loading = false;
   private inflight = false;
   private lastGuid: string | null = null;
-  /** guid → 结果的内存 LRU（照 danmakuWeb：上限 3，控内存）。 */
-  private cache = new Map<string, { items: DanmakuItem[]; meta: DanmakuMeta | null }>();
+  /** guid → 结果的内存 LRU（照 danmakuWeb：上限 3，控内存）。
+   *  [lc-2579] raw = 原始条目，items = 按当时过滤配置算出的结果；
+   *  命中时用 raw 按**当前**配置重算，屏蔽项切换才不会互相污染。 */
+  private cache = new Map<string, { raw: DanmakuItem[]; items: DanmakuItem[]; meta: DanmakuMeta | null }>();
   private static CACHE_MAX = 3;
 
   onLoaded?: (items: DanmakuItem[], meta: DanmakuMeta | null) => void;
@@ -154,11 +159,12 @@ export class DanmakuService {
     if (hit && !opts.force) {
       this.cache.delete(guid);
       this.cache.set(guid, hit);
-      this.allItems = hit.items;
+      this.rawItems = hit.raw;
+      this.allItems = this.filterItems(hit.raw); // [lc-2579] 命中缓存也按当前过滤重跑
       this.meta = hit.meta;
       this.lastGuid = guid;
       this.fedSegment = -1;
-      this.onLoaded?.(hit.items, hit.meta);
+      this.onLoaded?.(this.allItems, hit.meta);
       return;
     }
     this.loading = true;
@@ -169,17 +175,20 @@ export class DanmakuService {
         this.onError?.(String(r.error ?? "弹幕获取失败"));
         return;
       }
-      const items = this.filterItems(toStringItems(r?.items ?? r?.danmaku ?? []));
+      // [lc-2579] 先存原始条目，过滤结果另算（保证屏蔽项可来回切换）
+      const raw = toStringItems(r?.items ?? r?.danmaku ?? []);
+      const items = this.filterItems(raw);
       const meta = (r?.meta ?? null) as DanmakuMeta | null;
       if (r?.maxScreen) this.onMaxScreen?.(Number(r.maxScreen) || 0);
       // LRU
       this.cache.delete(guid);
-      this.cache.set(guid, { items, meta });
+      this.cache.set(guid, { raw, items, meta });
       while (this.cache.size > DanmakuService.CACHE_MAX) {
         const oldest = this.cache.keys().next().value;
         if (oldest === undefined) break;
         this.cache.delete(oldest);
       }
+      this.rawItems = raw;
       this.allItems = items;
       this.meta = meta;
       this.lastGuid = guid;
@@ -202,6 +211,17 @@ export class DanmakuService {
     return this.meta;
   }
 
+  /** [lc-2579] 未经过滤的原始条目（面板切换屏蔽项时用于重新过滤，不重发请求）。 */
+  get rawAll(): DanmakuItem[] {
+    return this.rawItems;
+  }
+
+  /** [lc-2579] 按当前过滤配置重算 allItems（不发请求）。 */
+  applyFilterTo(raw: DanmakuItem[]): void {
+    this.rawItems = raw;
+    this.allItems = this.filterItems(raw);
+  }
+
   /** 屏蔽词/类型过滤（多源合并重复 ±2s 同文本去重在 bridge 侧已做，本地 ±1s 由渲染核做）。 */
   private filterItems(items: DanmakuItem[]): DanmakuItem[] {
     const bl = this.filter.blacklist.map((s) => s.toLowerCase());
@@ -218,19 +238,13 @@ export class DanmakuService {
     });
   }
 
-  /** 分段喂（§8.1：60s 窗口，只把当前窗口交给渲染核）。
-   *  返回值 = [segmentStart, segmentEnd) 内的弹幕（已含时间轴校正）；窗口没变返回 null。 */
-  feed(tSec: number): { items: DanmakuItem[]; from: number; to: number } | null {
-    const t = tSec - this.offsetSec;
-    const idx = Math.floor(Math.max(0, t) / this.segmentSize);
-    if (idx === this.fedSegment) return null;
-    this.fedSegment = idx;
-    const from = idx * this.segmentSize;
-    const to = from + this.segmentSize;
-    // 窗口带前后各 2s 预垫，避免切窗瞬间边界弹幕丢
-    const items = this.allItems.filter((d) => d.time >= from - 2 && d.time < to + 2);
-    return { items, from, to };
-  }
+  /* [lc-2579] 分段喂（feed）已移除。
+     原设计按 60s 窗口只把当前窗口交给渲染核，但调用方每跨窗都会调
+     engine.loadItems() —— 而它内部会 resetRenderState（清 active、cursor 归零）。
+     结果是跨窗瞬间在飞的弹幕全部消失，且一旦落进没有弹幕的窗口，engine 的
+     items 被换成空数组后整段都画不出东西（实测 878s 采样零像素，根因即此）。
+     现在改为一次装全量：引擎自带 cursor 二分定位 + 同屏硬顶 200 + 位图按需生成，
+     单集一两万条也无压力。分段窗口下标仍保留在 fedSegment 里仅供兼容。 */
 
   /** 全量（面板统计/导出用）。 */
   get all(): DanmakuItem[] {
@@ -249,7 +263,9 @@ export class DanmakuService {
 
   async pick(bvid: string, ep?: number): Promise<DanmakuItem[]> {
     const r = await invoke<any>("danmaku:pick", { bvid, ep: ep ?? 0 });
-    const items = this.filterItems(toStringItems(r?.items ?? r?.danmaku ?? []));
+    const raw = toStringItems(r?.items ?? r?.danmaku ?? []);
+    const items = this.filterItems(raw);
+    this.rawItems = raw;
     this.allItems = items;
     this.fedSegment = -1;
     this.meta = r?.meta ?? null;
@@ -263,6 +279,7 @@ export class DanmakuService {
       await invoke("danmaku:clear", { guid: this.lastGuid }).catch(() => {});
     }
     this.cache.clear();
+    this.rawItems = [];
     this.allItems = [];
     this.meta = null;
     this.lastGuid = null;

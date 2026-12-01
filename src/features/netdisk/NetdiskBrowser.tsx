@@ -317,8 +317,9 @@ export function NetdiskBrowser({
 
   const isRoot = crumbs.length <= 1;
 
-  /** [lc-2590] 当前平台下已收藏的目录（收藏是平台内部的东西，不进顶部 tab 行）。 */
-  const driveFavorites = favorites.filter((f) => f.provider === active.sourceId);
+  /** [lc-2591] 当前平台下已收藏目录的 fid 集合 —— 只用于在目录树里原位标星，
+   *  **不再**拿它铺任何额外的列表（用户要的就是一棵干净的目录树）。 */
+  const favFids = new Set(favorites.filter((f) => f.provider === active?.sourceId).map((f) => f.fid));
 
   return (
     <div className="nd-main">
@@ -416,24 +417,12 @@ export function NetdiskBrowser({
         </div>
       </div>
 
-      {/* [lc-2590] 本平台已收藏的目录：依附在平台内部（收藏属于某个盘里的某个目录，
-          不能跟「平台」平级排在顶部 tab 行）。只在根目录显示，进到子目录后就收起，
-          避免在深层目录里还挂着快捷入口干扰「原始目录树」的阅读。 */}
-      {isRoot && driveFavorites.length > 0 && (
-        <div className="nd-favbar">
-          <span className="nd-favbar-label">已收藏</span>
-          {driveFavorites.map((f) => (
-            <button
-              key={f.fid}
-              className="nd-favchip"
-              onClick={() => void load(active, f.fid, true, f.name || f.fid)}
-              title={`跳到收藏的目录：${f.name || f.fid}`}
-            >
-              ★ {f.name || f.fid}
-            </button>
-          ))}
-        </div>
-      )}
+      {/* [lc-2591] 这里**不再**单独铺一排「已收藏」胶囊。
+          用户原话「你把文件夹全摊开出来干嘛，我要的是直接展示网盘的原始目录树」——
+          那排胶囊就是把目录树里的文件夹又拽出来复制成一份横向列表，
+          等于同一批条目在页面上出现两次，看起来就是「摊开」。
+          收藏状态改为在目录树里**原地标记**（见行内的 ★ 与 toolbar 的星标按钮），
+          目录树本身与网盘网页版完全一致，一行不多一行不少。 */}
 
       {/* ── 面包屑 ── */}
       <div className="nd-crumbs">
@@ -479,8 +468,16 @@ export function NetdiskBrowser({
               title={e.name}
             >
               <span className="nd-row-icon">{iconFor(e)}</span>
-              <span className="nd-row-name">{e.name}</span>
+              <span className="nd-row-name">
+                {e.name}
+                {/* [lc-2591] 已收藏的目录就在原位标一个星 —— 不另起一排胶囊 */}
+                <span className="nd-row-fav-hit" data-fav={favFids.has(e.fileId) ? "1" : undefined}>
+                  {favFids.has(e.fileId) ? "★" : ""}
+                </span>
+              </span>
               <span className="nd-row-size">{fmtSize(e.size)}</span>
+              {/* [lc-2591] 类型列：对齐网盘网页版（「文件夹 / 视频 / 音频」） */}
+              <span className="nd-row-kind">{kindLabel(e.kind, e.isDir)}</span>
               <span className="nd-row-time">{fmtDateTime(e.mtimeMs)}</span>
               <button className="nd-row-open" onClick={() => enter(e)}>
                 {e.isDir ? "打开" : "播放"}

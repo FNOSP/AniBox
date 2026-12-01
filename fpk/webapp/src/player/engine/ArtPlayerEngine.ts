@@ -115,9 +115,20 @@ export class ArtPlayerEngine implements MediaEngine {
          飞到哪里去了」—— 不是消失，是挤成一排看不清。这里只留必需的；
          倍速/字幕等收进 setting 面板（飞牛也是这个组织方式）。 */
       setting: true,
-      playbackRate: false, // 倍速进 setting，不占底栏
-      aspectRatio: false,  // 画面比例 / 镜像：飞牛没有这两个按钮
-      flip: false,
+      /* [lc-2609] 齿轮里必须有东西。
+         上一轮精简按钮时只留了 `setting: true` 却没给 `settings` 数组 ——
+         ArtPlayer 的齿轮只是「开关面板」，面板内容完全由 settings 决定，
+         于是点开是空的（用户：「那个齿轮你里面的设置呢，啥也没有在这做摆设是吧」）。
+
+         ⚠ 不要自己手写 settings 项：ArtPlayer 内置了 playbackRate / aspectRatio /
+         flip 三个插件，它们自带 name、selector、选中态同步（`setting.check`
+         需要传 **SettingOption 对象** 而非字符串 name，且内部靠
+         `find('playback-rate-'+rate)` 定位），手写极易漏掉 `name` 导致
+         选中态落不到任何一项。直接开这三个开关即可。
+         这三个都是「进设置面板、不占底栏按钮」的形态，正好符合精简后的布局。 */
+      playbackRate: true,  // 倍速 0.5~2.0（进设置面板）
+      aspectRatio: true,   // 画面比例（进设置面板）
+      flip: true,          // 画面镜像（进设置面板）
       fullscreen: true,
       fullscreenWeb: false, // 网页全屏在 fpk 内嵌场景行为不稳，去掉
       miniProgressBar: false, // 迷你进度条会和主进度条打架

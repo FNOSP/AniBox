@@ -344,14 +344,17 @@
 .dm-panel {
   position: absolute;
   right: 14px;
-  /* [lc-2607] 抬到控件条之上：底栏 36 + 进度条区 28 + 间距，避免面板压住控件 */
-  bottom: 74px;
+  /* [lc-2609] 面板高度必须**避开底栏**。
+     实测底栏控件距视口底 43（36×1.2）、进度条区再往上 43。原 bottom:74
+     仍让 518px 高的面板压住了底栏与进度条（用户：「这个弹窗挡住了」）。
+     这里把可用高度严格限制为「视口 − 底栏 130 − 上留白 24」，
+     超出内部滚动 —— 面板永远长不过底栏上沿。 */
+  bottom: 130px;
   z-index: 16;
-  /* [lc-2607] 320 宽是「校正」那行能放下的下限 —— 原来 300 会让
-     「屏蔽底部 / 屏蔽顶部 / 校正」三个元素挤到换行，标签竖排断开。 */
   width: 320px;
-  max-height: calc(var(--vh, 100vh) - 160px);
+  max-height: calc(var(--vh, 100vh) - 154px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -364,6 +367,7 @@
   box-shadow: 0 12px 40px rgb(0 0 0 / 32%);
   color: #10141c;
   animation: wp-menu-in 160ms ease-out;
+  scrollbar-width: thin;
 }
 .dm-row {
   display: flex;
@@ -975,10 +979,46 @@
 /* 弹窗（清晰度菜单 / 弹幕设置面板）：modernz clear 档的纱底
    浅灰 #C9CDD3 60%（modernz.lua:1498-1502）+ 浅黑文字 #1C1410
    （modernz.lua:4745 primary = "1C1410"，即 #10141C） */
+/* 清晰度菜单（React 侧挂在 .player-stage 上，绝对定位于按钮正上方）
+   [lc-2609] 原来只写了底色/圆角，条目（.art-quality-item）一点样式都没有，
+   而且菜单被 appendChild 进 36×36 的圆形按钮里 → 实测整个菜单只有 31×16，
+   条目零内边距，看起来就是个错位的小方块（用户：「画质切换那个样式都不对」）。
+   现在补全：容器给 padding + min-width，条目给落点尺寸/悬停/选中态。 */
 .player-stage .art-quality-menu {
+  position: absolute;
+  z-index: 17;
+  min-width: 108px;
+  padding: 6px;
   border-radius: 10px;
   background: rgb(201 205 211 / 60%);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 8px 26px rgb(0 0 0 / 18%);
+  backdrop-filter: blur(18px) saturate(120%);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 26%);
   color: #10141c;
+  animation: wp-menu-in 140ms ease-out;
+}
+.player-stage .art-quality-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1;
+  color: #10141c;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.player-stage .art-quality-item:hover {
+  background: rgb(255 255 255 / 55%);
+}
+/* 当前档位：实心底 + 白字，与其它档位明确区分（不靠颜色深浅猜） */
+.player-stage .art-quality-item.on {
+  background: #10141c;
+  color: #fff;
+  font-weight: 600;
+}
+.player-stage .art-quality-item.on:hover {
+  background: #10141c;
 }

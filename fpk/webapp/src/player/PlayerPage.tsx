@@ -67,6 +67,12 @@ export function PlayerPage({
     if (!stage) return;
     const mgr = new PlaybackManager(target.guid, {
       onSnapshot: (s) => !dead && setSnap(s),
+      /* [lc-2579] 引擎真正就绪（含 wasm→转码回退成功）时清掉之前的探测期错误。
+         WasmEngine 未实现时会先 onError 再抛，回退转码成功后那条错误若不清，
+         画面在播、底下却常驻「NOT IMPLEMENTED：libmedia 直连软解…」。 */
+      onEngineReady: () => {
+        if (!dead) setError("");
+      },
       onError: (e) => {
         if (dead) return;
         setError(String(e.message ?? e));
@@ -286,21 +292,29 @@ export function PlayerPage({
     <div className="player-page">
       <div className="player-stage-wrap">
         <div className="player-stage" ref={stageRef}>
-          {/* ArtPlayer 在这里创建 video 与全部控件；弹幕 canvas 叠加其上 */}
-          {dmOn && (
-            <DanmakuLayer
-              stageRef={stageRef}
-              enabled={dmOn}
-              onToggleEnabled={toggleDm}
-              getTime={() => {
-                const e = mgrRef.current?.engineRef;
-                return { position: e?.position ?? 0, duration: e?.duration ?? 0, paused: e?.paused ?? true };
-              }}
-              guid={target.guid}
-              maxScreen={0}
-            />
-          )}
+          {/* ArtPlayer 在这里创建 video 与全部控件。
+              [lc-2579] ⚠ 弹幕层**不能**放在这里：ArtPlayer 构造时会把 container
+              的 innerHTML 清空（它要自己接管 DOM），React 渲染的 .dm-canvas 会被
+              直接删掉 —— 实测 stage.children 只剩 art-video-player，canvas 消失、
+              弹幕层根本不挂载（danmaku 面板也无法打开）。
+              弹幕层因此移到下一层 .player-dm-layer（与 .player-stage 平级）。 */}
         </div>
+        {/* 弹幕覆盖层：独立于 ArtPlayer 的 DOM，按 video 的实际 rect 定位。
+            [lc-2579] 常挂载、用 enabled 控制画面显隐。原实现 {dmOn && ...} 会在
+            关掉弹幕时把整个组件（含设置面板）卸载 —— 用户点了「关」之后面板也
+            跟着消失，再也没有入口把它开回来（实测开关一点，.dm-canvas 和
+            .dm-panel 同时从 DOM 消失）。canvas 显隐交给 DanmakuLayer 内部。 */}
+        <DanmakuLayer
+          stageRef={stageRef}
+          enabled={dmOn}
+          onToggleEnabled={toggleDm}
+          getTime={() => {
+            const e = mgrRef.current?.engineRef;
+            return { position: e?.position ?? 0, duration: e?.duration ?? 0, paused: e?.paused ?? true };
+          }}
+          guid={target.guid}
+          maxScreen={0}
+        />
 
         {error && <div className="player-error">{error}</div>}
 

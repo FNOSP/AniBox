@@ -133,14 +133,22 @@ export class PlaybackManager {
         return;
       } catch (e) {
         console.warn("[playback] wasm 直连失败 → 回退转码:", e);
+        /* [lc-2579] **必须销毁已挂载的 WasmEngine**。
+           原实现只改了 badge，this.engine 仍停在 WasmEngine 上；随后走转码分支时
+           startHls() 的判断是 `if (!this.engine) await startEngine(...)` —— 引擎非空
+           所以不会再建，直接把 m3u8 交给 WasmEngine.openHls()，它无条件抛
+           「WasmEngine 不承载 HLS」⇒ 整条播放链路失败（用户报「点击播放不了」）。
+           destroy() 后 this.engine 置 null（见 startEngine/destroy），转码分支
+           会正常新建 ArtPlayerEngine。 */
+        this.engine?.destroy();
+        this.engine = null;
         this.badge = { state: "transcode", reason: "直连软解不可用，已回退转码" };
       }
     }
 
     // ② 转码会话（默认路径）
     try {
-      const r = await requestTranscodeSession({
-        itemGuid,
+      const r = await requestTranscodeSession({        itemGuid,
         mediaGuid: String(item.media_guid ?? this.playInfo?.media_guid ?? ""),
         fileGuid,
         videoGuid,
@@ -154,6 +162,12 @@ export class PlaybackManager {
       });
       await this.startHls(r.playLink, engineHost, events, itemGuid, resumeSec, this.badge.reason || "转码");
       this.currentHeight = 0; // 首建按档位表最高档（服务端默认）
+      /* [lc-2579] 转码已接管：清掉之前 WasmEngine 探测阶段发出的错误。
+         WasmEngine.openDirect 在未实现时会先 ev.onError 再抛异常，PlayerPage 把这个
+         错误渲染成常驻的 .player-error；回退转码成功后画面明明在播，底下却挂着
+         「NOT IMPLEMENTED：libmedia 直连软解待 dist/decode wasm 资产就位后启用」。
+         onEngineReady 由 PlayerPage 用来清 error 状态。 */
+      this.ev.onEngineReady?.(this.engine!);
     } catch (e: any) {
       this.ev.onError?.(new Error(`转码会话创建失败: ${e?.message ?? e}`));
       throw e;

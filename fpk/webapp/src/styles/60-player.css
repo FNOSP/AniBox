@@ -40,11 +40,17 @@
   color: var(--text-muted, #888);
   font-size: 13px;
 }
+/* [lc-2579] 弹幕 canvas。
+   位置与尺寸由 DanmakuEngine.syncCanvasRect() 每次同步时按 video 的实际 rect 写入
+   （已含相对 offsetParent 的偏移换算），这里只负责定位方式与层级。
+   z-index 取 60：ArtPlayer 内部 video 层在 10 以下、art-controls 在 60+ 量级，
+   弹幕要压住画面但让位于控件条。父级 .player-stage-wrap 是 relative + overflow:hidden，
+   出界部分天然被裁掉。 */
 .dm-canvas {
   position: absolute;
   left: 0;
   top: 0;
-  z-index: 5; /* 高于 video，低于控件条 */
+  z-index: 60;
   pointer-events: none;
 }
 .player-side {

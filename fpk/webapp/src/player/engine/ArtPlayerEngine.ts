@@ -55,6 +55,11 @@ export class ArtPlayerEngine implements MediaEngine {
             const hls = new Hls(HLS_OPTS);
             this.hls = hls;
             hls.attachMedia(video);
+            /* [lc-2579] loadSource 只调一次。
+               原代码在 MEDIA_ATTACHED 回调里调一次、紧接着外面又调一次 —— hls.js
+               第二次 loadSource 会丢掉第一次的 manifest 解析结果重新拉取，
+               表现为起播慢半拍、偶发首帧黑屏。挂到 MEDIA_ATTACHED 上就够
+               （attachMedia 是异步的，同步调用 loadSource 前的附加还没完成）。 */
             hls.on(Hls.Events.MEDIA_ATTACHED, () => hls.loadSource(url));
             hls.on(Hls.Events.ERROR, (_e, data) => {
               if (!data.fatal) return;
@@ -73,7 +78,6 @@ export class ArtPlayerEngine implements MediaEngine {
                 events.onError?.(new Error(`HLS fatal: ${data.type}/${data.details}`));
               }
             });
-            hls.loadSource(url);
           } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
             video.src = url; // Safari 原生 HLS
           } else {

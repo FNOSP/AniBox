@@ -50,28 +50,50 @@
   border-radius: 0;
   overflow: hidden;
   background: #000;
-  --art-progress-height: 3px;
-  --art-progress-hover-height: 5px;
-  --art-control-height: 40px;
+  /* [lc-2586] 底部控件改照桌面端 mpv 的 modernz 皮肤「透明悬浮」档
+     （script-opts/anibox_skin.conf: skin=clear）。取值全部来自源文件，
+     逐条对照见下方「控件条」段的注释。这里只是兜底：权威值必须写在
+     .art-video-player 上（ArtPlayer 在该元素自己有同名变量，就近覆盖）。 */
+  --art-progress-height: 6px;
+  --art-progress-hover-height: 6px;
+  --art-control-height: 36px;
   --art-control-icon-size: 24px;
   --art-control-icon-scale: 1;
-  --art-progress-color: rgb(51, 116, 219);
-  --art-loaded-color: rgb(255 255 255 / 28%);
+  --art-control-opacity: 1;
+  --art-progress-color: rgb(255 255 255 / 29.4%);
+  --art-loaded-color: rgb(177 177 177 / 41%);
   --art-highlight-color: rgb(255 255 255 / 20%);
-  --art-font-color: rgb(255 255 255 / 80%);
+  --art-hover-color: rgb(255 255 255 / 29.4%);
+  --art-font-color: #fff;
+  --art-indicator-size: 14px;
+  --art-indicator-scale: 1;
+  --art-padding: 0px;
+  --art-progress-top-gap: 0px;
+  --art-bottom-gap: 0px;
+  --art-bottom-height: 110px;
+  --art-bottom-offset: 0px;
 }
 /* 变量必须同时在 .art-video-player 上声明一次：ArtPlayer 自己在该元素上
    设了同名变量（46px 等），只写外层会被就近覆盖（实测按钮高度不变）。 */
 .player-stage .art-video-player {
-  --art-progress-height: 3px;
-  --art-progress-hover-height: 5px;
-  --art-control-height: 40px;
+  --art-progress-height: 6px;
+  --art-progress-hover-height: 6px;
+  --art-control-height: 36px;
   --art-control-icon-size: 24px;
   --art-control-icon-scale: 1;
-  --art-progress-color: rgb(51, 116, 219);
-  --art-loaded-color: rgb(255 255 255 / 28%);
+  --art-control-opacity: 1;
+  --art-progress-color: rgb(255 255 255 / 29.4%);
+  --art-loaded-color: rgb(177 177 177 / 41%);
   --art-highlight-color: rgb(255 255 255 / 20%);
-  --art-font-color: rgb(255 255 255 / 80%);
+  --art-hover-color: rgb(255 255 255 / 29.4%);
+  --art-font-color: #fff;
+  --art-indicator-size: 14px;
+  --art-indicator-scale: 1;
+  --art-padding: 0px;
+  --art-progress-top-gap: 0px;
+  --art-bottom-gap: 0px;
+  --art-bottom-height: 110px;
+  --art-bottom-offset: 0px;
 }
 .player-stage video.wp-video {
   width: 100%;
@@ -546,10 +568,16 @@
    离开才淡出。比 ArtPlayer 自己的 3s 闲置隐藏更符合「网页播放器」预期。 */
 .player-stage .art-video-player:hover .art-bottom {
   opacity: 1 !important;
-  pointer-events: auto !important;
+  /* [lc-2586] 只让**子元素**继承可点，.art-bottom 自身必须保持 pointer-events:none。
+     它是 position:absolute; inset:0 的满屏层（实测 980 高），一旦 auto 就会
+     吞掉整个画面区的点击 —— 播放器中间点不动、双击不能全屏。
+     ArtPlayer 本来就把 pointer-events:auto 放在 .art-controls / .art-progress 上。 */
+  pointer-events: none !important;
 }
-.player-stage .art-video-player:hover .art-controls {
+.player-stage .art-video-player:hover .art-controls,
+.player-stage .art-video-player:hover .art-progress {
   opacity: 1 !important;
+  pointer-events: auto !important;
 }
 /* 鼠标静止时不要变隐形指针（那会让用户以为控件坏了） */
 .player-stage .art-video-player.art-hide-cursor,
@@ -557,102 +585,201 @@
   cursor: auto !important;
 }
 
-/* ── 控件条：照飞牛原生播放器（xgplayer）实测值 ──
-   实测 2026-12-01 飞牛影视播放页：
-     · .xgplayer-controls 高 72、贴底、全宽；
-     · 进度条独立一行在控件条上方：容器高 20、已播放段高 3、圆角 3；
-     · 已播放段 rgb(51,116,219)；缓存段白 28%；
-     · 图标 24×24、色 rgba(255,255,255,.8)；
-     · 左组顺序：播放/暂停(24) → 音量(120) → 时间(82)；时间字号 14。
-   ArtPlayer 默认是 46 高的大按钮 + 红进度条，这里按 xgplayer 口径重排。
+/* ── 控件条：照桌面端 mpv 的 modernz 皮肤「透明悬浮」档 1:1 复刻 ──
+   源：D:\GitHub\AniBox\src-tauri\bundle-resources\third_party\fntv-mpv\portable_config\
+       script-opts/anibox_skin.conf（skin=clear）+ scripts/modernz.lua
+   目标：D:\GitHub\AniBox-fpkweb\fpk\webapp\src\styles\60-player.css
+
+   【最重要的那条】clear 档是**完全没有底板**的：
+     modernz.lua:5478  glass_panel() 第 2 行  if MODERNZ_SKIN_CLEAR then return end
+     modernz.lua:5694  layouts["default"] 全函数**不调用** setup_bg_elements
+   → 没有渐变、没有描边、没有阴影、没有模糊，只有图标/进度条浮在画面上。
+   所以这里必须把 ArtPlayer 自带的 .art-bottom 渐变彻底清掉。
+
+   几何（modernz.lua:5700-5732，W=窗口宽 H=窗口高）：
+     panel_margin = 20        → 面板/控件距视口边缘 20
+     btn          = 36        → 控件热区 36×36，hover 圆半径 btn/2 = 18
+     play_pause   = 44 高     → 播放键 44×44（modernz.lua:5966 hover_radius=22）
+     radius=34, inset = max(6, 34-18) = 16
+     panel_h = seek_off(51) + 32 + inset(16) + btn/2(18) = 117
+     控件中心距视口底 = margin(20) + inset(16) + btn/2(18) = 54
+     进度条中心距视口底 = margin(20) + (panel_h - seek_off 51) = 86
+     pad_x = max(18, inset+8) = 24  → 进度条行左右内缩 24
+     控件行左右内缩 inset = 16
+     时间码宽 tw ≈ 42，进度条再让出 tw+12 = 54  → 进度条左右内缩 24+54 = 78
+     groups gaps = {left:4, center:10, right:4}
 
    ⚠ 两个已知坑（都实测过）：
    1. ArtPlayer 的 CSS 运行时由 JS 注入，排在 index.css 之后 → 同优先级它赢，
       必须 !important。
-   2. --art-control-height 必须设 .art-video-player 上（已在 .player-stage 定义），
-      设在更外层会被 ArtPlayer 自己的 .art-video-player{...46px} 就近覆盖。 */
+   2. --art-* 变量必须设 .art-video-player 上（上面已设），设在更外层会被
+      ArtPlayer 自己的同名变量就近覆盖。 */
 .player-stage .art-bottom {
   padding: 0 !important;
-  background: linear-gradient(to top, rgb(0 0 0 / 62%) 0%, rgb(0 0 0 / 30%) 46%, transparent 100%) !important;
-  transition: opacity 160ms ease-out;
+  /* [lc-2586] modernz clear 档无底板 —— 删掉原来的黑色渐变 */
+  background: none !important;
+  background-image: none !important;
+  transition: opacity 200ms ease-out;
 }
+/* 控件行：36 高、中心距视口底 54 → 底边留 36 */
 .player-stage .art-controls {
-  height: 72px !important;
-  padding: 0 10px !important;
+  position: relative !important;
+  height: 36px !important;
+  /* 控件行左右内缩 inset=16（modernz.lua:5901 row_x0 = px+inset） */
+  padding: 0 16px !important;
+  margin-bottom: 36px;
 }
 .player-stage .art-controls-left,
 .player-stage .art-controls-right {
-  gap: 4px;
+  gap: 4px; /* gaps = {4,10,4} */
 }
 .player-stage .art-controls .art-control {
-  min-width: 40px !important;
-  height: 40px !important;
+  min-width: 36px !important;
+  min-height: 36px !important;
+  height: 36px !important;
   padding: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   font-size: 13px !important;
-  color: rgb(255 255 255 / 80%) !important;
-  transition: color 140ms ease;
+  /* modernz: side_buttons_color / middle_buttons_color 都是纯白，opacity 1 */
+  color: #fff !important;
+  opacity: 1 !important;
+  border-radius: 50% !important;
+  /* hover_effect = "box"（modernz.lua:203） → 悬停出圆形底 */
+  transition: background-color 140ms ease, color 140ms ease;
 }
+/* hover 圆：白 10%（hover_alpha=0xE6 → 1-230/255），按下白 18%（button_held_box_alpha=18） */
 .player-stage .art-controls .art-control:hover {
+  background-color: rgb(255 255 255 / 10%) !important;
   color: #fff !important;
 }
-/* 图标 24（xgplayer 实测 24×24） */
+.player-stage .art-controls .art-control:active {
+  background-color: rgb(255 255 255 / 18%) !important;
+}
+/* 图标 24（modernz.lua:156-158 sidebuttons_size/midbuttons_size=24） */
 .player-stage .art-controls .art-control svg {
-  /* 飞牛 xgplayer 实测：图标盒子 24×24，但图形本体只有 16~20 —— 
-     写 24 会显得又粗又满，按 20 更接近。 */
-  width: 20px !important;
-  height: 20px !important;
+  width: 24px !important;
+  height: 24px !important;
 }
-.player-stage .art-control-time,
-.player-stage .art-control-time p {
-  min-width: 0 !important;
-  font-size: 14px !important;
-  color: rgb(255 255 255 / 85%) !important;
-  font-variant-numeric: tabular-nums;
+/* 播放键：44×44、图标 28、圆角半径 22，绝对居中
+   （modernz.lua:5966 play_pause hover_radius=22 / geometry.h=44；
+     modernz.lua:155 playpause_size=28）
+   ArtPlayer 只支持 left/right 两组，居中靠绝对定位，不占左组布局位。 */
+.player-stage .art-controls .art-control-playAndPause {
+  position: absolute !important;
+  left: 50% !important;
+  top: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  min-width: 44px !important;
+  width: 44px !important;
+  height: 44px !important;
+  min-height: 44px !important;
+  border-radius: 50% !important;
 }
-/* 进度条：独立一行、贴控件条上沿、轨高 3、圆角 3（xgplayer 口径） */
+.player-stage .art-controls .art-control-playAndPause svg {
+  width: 28px !important;
+  height: 28px !important;
+}
+/* 进度条行：中心距视口底 86 → 高 28（其上沿 = 控件行顶 72）
+   左右内缩 78 = pad_x(24) + 时间码宽(42) + 间隔(12) */
 .player-stage .art-bottom .art-progress {
-  margin: 0 10px !important;
-  height: 20px !important;
+  margin: 0 78px !important;
+  height: 28px !important;
+  padding: 0 !important;
   display: flex;
   align-items: center;
 }
+/* 轨道 6 高、圆角 3（modernz.lua:1033 large={radius=3,height=6}） */
 .player-stage .art-bottom .art-progress .art-control-progress {
-  height: 3px !important;
+  height: 6px !important;
+  border-radius: 3px !important;
+  /* 未播放轨道：白 29.4%（modernz.lua:2594 alpha[1]=0xB4 → 1-180/255） */
+  background-color: rgb(255 255 255 / 29.4%) !important;
+}
+/* ArtPlayer 把轨道背景画在 inner 上，不是 control-progress 上 —— 两处都要给 */
+.player-stage .art-bottom .art-progress .art-control-progress-inner {
+  height: 100% !important;
+  background-color: rgb(255 255 255 / 29.4%) !important;
   border-radius: 3px !important;
 }
+/* 已播放：纯白（modernz.lua:175 seekbarfg_color="#FFFFFF"）
+   ⚠ ArtPlayer 用的是 --art-theme（默认红），不是 --art-progress-color */
 .player-stage .art-bottom .art-progress .art-progress-played {
-  background-color: rgb(51, 116, 219) !important;
+  background-color: #fff !important;
   border-radius: 3px !important;
 }
+/* 缓存段：#B1B1B1 41.2%（modernz.lua:177 seekbar_cache_color + seekrangealpha=150） */
 .player-stage .art-bottom .art-progress .art-progress-loaded {
-  background-color: rgb(255 255 255 / 28%) !important;
+  background-color: rgb(177 177 177 / 41.2%) !important;
+  border-radius: 3px !important;
 }
+/* 章节高亮段：白 20%（沿用，modernz 的 nibble 不在网页端实现） */
 .player-stage .art-bottom .art-progress .art-progress-highlight {
   background-color: rgb(255 255 255 / 20%) !important;
 }
+/* 把手：直径 14.4（modernz.lua:213 seek_handle_size=0.8 × 18 高），常显白色
+   （slider_hover_size=100 → 悬停不缩放） */
 .player-stage .art-bottom .art-progress .art-progress-indicator {
-  background-color: rgb(51, 116, 219) !important;
+  width: 14px !important;
+  height: 14px !important;
+  background-color: #fff !important;
+  border-radius: 50% !important;
+  --art-indicator-size: 14px;
+  --art-indicator-scale: 1;
 }
-/* 业务按钮（清晰度 / 弹幕）：xgplayer 里是文字按钮，字号 13 */
+/* 时间码：15px，当前时间纯白、总时长 muted #AEB7C4
+   （modernz.lua:100 time_font_size=15 / :192 muted_text_color="#AEB7C4"）
+   位置：与进度条同一水平线，分列两端 —— 左端对齐 pad_x=24，
+   右端对齐 x1 = W-24（modernz.lua:5778-5789 seek_cy 两端 an=4/an=6）。
+   进度条中线距视口底 86（margin20 + panel_h117 - seek_off51），
+   文字 15 高 → 底边 = 86 - 7.5 ≈ 78.5。 */
+.wp-time-pos,
+.wp-time-end {
+  position: absolute;
+  bottom: 78px;
+  z-index: 12;
+  font-size: 15px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 200ms ease-out;
+}
+.wp-time-pos {
+  left: 24px;
+  color: #fff;
+}
+.wp-time-end {
+  right: 24px;
+  color: #aeb7c4;
+}
+/* 控件条隐藏时时间码一起淡出（modernz 里它们同属 OSC，alpha 同步） */
+.player-stage-wrap:not(:hover) .wp-time-pos,
+.player-stage-wrap:not(:hover) .wp-time-end {
+  opacity: 0;
+}
+/* 业务按钮（清晰度 / 弹幕）：modernz 里是图标按钮，文字按钮保持白色 13px */
 .player-stage .art-controls .art-quality-btn,
 .player-stage .art-controls .art-dm-btn {
   font-size: 13px !important;
   line-height: 1;
   padding: 0 8px !important;
-  color: rgb(255 255 255 / 80%) !important;
+  color: #fff !important;
   cursor: pointer;
 }
 .player-stage .art-controls .art-quality-btn:hover,
 .player-stage .art-controls .art-dm-btn:hover {
   color: #fff !important;
 }
-/* 弹幕设置面板 / 清晰度菜单：深色玻璃（xgplayer 同一套暗色浮层观感） */
+/* 弹窗（清晰度菜单 / 弹幕设置面板）：modernz clear 档的纱底
+   浅灰 #C9CDD3 60%（modernz.lua:1498-1502）+ 浅黑文字 #1C1410
+   （modernz.lua:4745 primary = "1C1410"，即 #10141C） */
 .player-stage .art-quality-menu {
   border-radius: 10px;
-  background: rgb(18 18 18 / 92%);
+  background: rgb(201 205 211 / 60%);
   backdrop-filter: blur(14px);
-  box-shadow: 0 8px 26px rgb(0 0 0 / 42%);
+  box-shadow: 0 8px 26px rgb(0 0 0 / 18%);
+  color: #10141c;
 }

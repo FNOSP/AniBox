@@ -215,10 +215,12 @@
 
 /* ── 返回 / skip / 错误 ── */
 .wp-back {
-  position: absolute;
-  left: 12px;
-  top: 12px;
-  z-index: 12;
+  /* [lc-2585] 从 absolute 改回**流内**：它现在在 .wp-top-bar 里当第一个 flex 子项，
+     之前用 absolute 定位到 stage-wrap 的 left:12/top:12，脱离文档流，
+     导致 top-bar 里的标题从 padding 起点(x≈14)开始排 —— 标题直接压在返回键上。
+     用户反馈「左上角的标题位置动一下啊左上角有个返回键的」即此。 */
+  position: relative;
+  flex: none;
   appearance: none;
   border: 0;
   width: 34px;
@@ -227,6 +229,7 @@
   background: rgb(0 0 0 / 52%);
   color: #fff;
   font-size: 18px;
+  line-height: 1;
   cursor: pointer;
   transition: background-color 140ms ease;
 }
@@ -373,6 +376,9 @@
   color: var(--text-muted);
   font-size: 14px;
 }
+.app-booting {
+  background: var(--bg-1);
+}
 .boot-splash {
   display: grid;
   place-items: center;
@@ -478,8 +484,8 @@
   z-index: 14;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px 18px;
+  gap: 10px;
+  padding: 12px 16px 22px;
   background: linear-gradient(to bottom, rgb(0 0 0 / 62%), transparent);
   opacity: 0;
   transition: opacity 160ms ease-out;
@@ -491,6 +497,8 @@
   pointer-events: auto;
 }
 .wp-top-title {
+  /* [lc-2585] 返回键已在流内（34×34），gap 12 自动拉开间距，
+     不再需要额外的 margin-left。标题与返回键同一 flex 行、垂直居中对齐。 */
   min-width: 0;
   max-width: 52%;
   overflow: hidden;
@@ -528,6 +536,25 @@
 .wp-sub-chip:hover {
   background: rgb(255 255 255 / 16%);
   color: #fff;
+}
+
+/* ── 控件条显隐：ArtPlayer 默认靠 .art-control-show 类切换 opacity ──
+   实测它由 mousemove 触发，且在 `art-hide-cursor`（静止 3s）后隐藏。
+   用户反馈「鼠标移动到底栏 ui 控件不出现」—— 根因是鼠标停在播放器内不动时
+   会进入 hide-cursor 态，此时移到底部不会重新触发（必须再动一下）。
+   这里补一层：只要鼠标**在播放器区域内**，控件条就保持可见，
+   离开才淡出。比 ArtPlayer 自己的 3s 闲置隐藏更符合「网页播放器」预期。 */
+.player-stage .art-video-player:hover .art-bottom {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+.player-stage .art-video-player:hover .art-controls {
+  opacity: 1 !important;
+}
+/* 鼠标静止时不要变隐形指针（那会让用户以为控件坏了） */
+.player-stage .art-video-player.art-hide-cursor,
+.player-stage .art-video-player.art-hide-cursor * {
+  cursor: auto !important;
 }
 
 /* ── 控件条：照飞牛原生播放器（xgplayer）实测值 ──

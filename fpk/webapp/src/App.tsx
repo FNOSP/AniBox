@@ -349,6 +349,10 @@ export function WebApp() {
   }, []);
   const closePlayer = useCallback(() => {
     setPlayTarget(null);
+    /* [lc-2585] livePlay 也必须清 —— 它此前从不清空，点过一次直播后
+       `view === "player"` 的提前 return 分支会一直命中 livePlay 判空，
+       即使 playTarget 已经清掉。 */
+    setLivePlay(null);
     setView(detailItem ? "detail" : "home");
   }, [detailItem]);
   const navTo = useCallback((v: "home" | "discover") => {
@@ -449,6 +453,18 @@ export function WebApp() {
   // [lc-2507/2509] 未登录：整屏替换为登录屏（内建账号密码表单，登录成功重探即进应用）
   if (needLogin) {
     return <LoginGate onSuccess={() => void probeSession()} />;
+  }
+
+  /* [lc-2585] 启动期兜底：probe_session 未完成前不要渲染空壳。
+     `booting` 之前只声明、从来没人消费 —— 登录探测期间 App 照常渲染，
+     数据全空、只有底色，用户看到的就是「一打开一片黑/一片空」。
+     这里给一个明确的加载态（黑底 + 文案），探测完成即进应用。 */
+  if (booting) {
+    return (
+      <div className="app-shell app-booting">
+        <div className="boot-splash">加载中…</div>
+      </div>
+    );
   }
 
   /* [lc-2584] 播放页整屏接管：**不放** TitleBar / Sidebar / NavCapsule。

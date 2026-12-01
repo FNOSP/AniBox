@@ -38,6 +38,9 @@ export function PlayerPage({
   const [pos, setPos] = useState(0);
   const [duration, setDuration] = useState(0);
   const [dmOn, setDmOn] = useState(() => DanmakuService.loadEnabled());
+  /* [lc-2580] 弹幕设置面板的开关提到页面级：底栏「弹幕」按钮控制它。
+     之前面板挂在 DanmakuLayer 内部且默认展开，进播放页就压住小半个画面。 */
+  const [dmPanelOpen, setDmPanelOpen] = useState(false);
   const [skip, setSkip] = useState<{ skipStart: number; skipEnd: number; source: string } | null>(null);
   const [nextEp, setNextEp] = useState<any | null>(null);
   /* [lc-2580] 右侧选集面板（用户要求「网页B站那种样式，左边播放右边选集」）。
@@ -222,6 +225,31 @@ export function PlayerPage({
     };
   }, [snap?.tiers.length, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* [lc-2580] 底栏「弹幕」按钮 —— 设置面板默认收起了（见 DanmakuLayer），
+     需要一个入口能把它叫出来（B站 也是底栏一个「弹」字按钮）。 */
+  useEffect(() => {
+    const art = (mgrRef.current?.engineRef as any)?.art as Artplayer | undefined;
+    if (!art) return;
+    try {
+      art.controls.remove("dm-settings");
+    } catch {
+      /* 首次无该控件 */
+    }
+    art.controls.add({
+      name: "dm-settings",
+      index: 4,
+      position: "right",
+      html: "弹幕",
+      mounted: (el: HTMLElement) => {
+        el.classList.add("art-dm-btn");
+        el.onclick = (e) => {
+          e.stopPropagation();
+          setDmPanelOpen((v) => !v);
+        };
+      },
+    });
+  }, [playing]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // skip 数据 + 下一集
   useEffect(() => {
     let dead = false;
@@ -319,6 +347,8 @@ export function PlayerPage({
           stageRef={stageRef}
           enabled={dmOn}
           onToggleEnabled={toggleDm}
+          panelOpen={dmPanelOpen}
+          onPanelClose={() => setDmPanelOpen(false)}
           getTime={() => {
             const e = mgrRef.current?.engineRef;
             return { position: e?.position ?? 0, duration: e?.duration ?? 0, paused: e?.paused ?? true };

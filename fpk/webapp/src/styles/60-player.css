@@ -26,10 +26,20 @@
   border-radius: var(--r-lg, 16px);
   overflow: hidden;
 }
-/* 画面区：黑底 + 16:9 容器，圆角只加在这里（元信息条在它下方，不套黑底） */
+/* 画面区：黑底 + 16:9 容器，圆角只加在这里（元信息条在它下方，不套黑底）
+   [lc-2580] 锁 16:9 且**两种约束都要满足**：
+     · 宽度够宽时按高度反算宽度（宽屏浏览器下不会上下留黑边）；
+     · 高度够高时按宽度反算高度（窄屏时不会溢出）。
+   用 flex 居中承载，内层 aspect-ratio 块自适应。 */
+.player-stage-wrap {
+  /* 见上方定义：纵排 flex */
+}
 .player-stage {
   position: relative;
-  flex: 1;
+  flex: 0 1 auto;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  align-self: center;
   min-height: 0;
   border-radius: var(--r-lg, 16px);
   overflow: hidden;
@@ -42,89 +52,117 @@
   background: #000;
 }
 
-/* ── 选集面板（右侧，B站 形态） ──
-   宽 240：B站 网页端右侧选集列表约 240~280，当前视口下留出足够的播放区。
-   头部固定、列表自滚（sticky 会与 .player-page 的 overflow 上下文打架，用 flex 分配）。 */
+/* ── 选集面板（右侧，照 bilibili 番剧页实测版式） ──
+   实测口径（2026-12-01 bilibili.com/bangumi/play/ss28747）：
+     面板宽 320；格子约 44×48 深底、6 列；当前集 = 青色文字 rgb(0,174,236)，
+     **不加实心背景**；分页 tab 12px / 圆角 4px / 激活底 rgba(255,255,255,.08)。
+   注意：面板与格子必须用**固定深色**，不能走 --bg-2/--bg-3 —— 那两个变量随主题走，
+   浅色主题下会变成近白底（实测首版就踩了：面板 rgba(255,255,255,.95)）。 */
 .ep-panel {
-  width: 240px;
+  width: 320px;
   flex: none;
   display: flex;
   flex-direction: column;
+  /* [lc-2580] 面板高度跟播放区对齐，不要跟着整页撑满：
+     播放区是 16:9（宽 1285 → 高 723 + 元信息条 26），面板如果按 flex 拉伸
+     会一直到底部留一大片空白。用 align-self 让它按内容高度、最高不超过播放区。 */
+  align-self: flex-start;
+  max-height: calc(100% - 34px);
   min-height: 0;
-  padding: 14px 4px 0 12px;
+  padding: 12px 0 0;
   border-radius: var(--r-lg, 16px);
-  background: var(--bg-2);
-  border: 1px solid var(--line-1, rgb(255 255 255 / 8%));
+  background: #141618;
+  border: 1px solid rgb(255 255 255 / 8%);
+  overflow: hidden;
 }
 .ep-head {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 0 8px 10px;
+  padding: 0 16px 10px;
 }
 .ep-head-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-.ep-head-count {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.ep-subtitle {
-  padding: 0 8px 10px;
-  font-size: 12px;
-  color: var(--text-muted);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  color: #f1f2f3;
+}
+.ep-head-count {
+  flex: none;
+  font-size: 12px;
+  color: rgb(255 255 255 / 45%);
+  font-variant-numeric: tabular-nums;
+}
+/* 分页 tab（>50 集才出现）：B站 同款小胶囊 */
+.ep-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 16px 10px;
+}
+.ep-tab {
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: rgb(148 153 160);
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0 4px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ep-tab:hover {
+  color: #fff;
+}
+.ep-tab.on {
+  background: rgb(255 255 255 / 8%);
+  color: #00aeec;
 }
 .ep-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 8px 12px 4px;
+  padding: 0 16px 14px;
   scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 16%) transparent;
 }
 .ep-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
+  gap: 4px;
 }
 .ep-cell {
   appearance: none;
-  aspect-ratio: 1 / 1;
+  height: 44px;
   display: grid;
   place-items: center;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm, 8px);
-  background: var(--bg-3, rgb(255 255 255 / 6%));
-  color: var(--text-2, #b8b8b8);
+  border: 0;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 8%);
+  color: #c9ccd0;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    border-color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 .ep-cell:hover {
-  background: var(--bg-4, rgb(255 255 255 / 12%));
-  color: var(--text-strong, #fff);
-}
-/* 当前集：品牌色实心（B站 用主色高亮当前集） */
-.ep-cell.on {
-  background: var(--accent, #3b82f6);
-  border-color: var(--accent, #3b82f6);
+  background: rgb(255 255 255 / 16%);
   color: #fff;
+}
+/* 当前集：B站 用青色文字标识，格子底色不变（实测 activeS.bg = 透明） */
+.ep-cell.on {
+  color: #00aeec;
   font-weight: 600;
   cursor: default;
 }
-/* 看过的集：只把文字压暗，不做第二个高亮色（避免和当前集抢注意力） */
+/* 看过的集：文字压暗，与「当前集/未看」区分 */
 .ep-cell.watched {
-  color: var(--text-muted, #8a8a8a);
+  color: rgb(255 255 255 / 32%);
 }
 
 /* ── 画面下方元信息条（标题 / 徽标 / 音轨 / 字幕） ── */

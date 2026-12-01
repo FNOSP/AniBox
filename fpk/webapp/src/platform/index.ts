@@ -322,6 +322,18 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     if (mapped !== undefined) payload.args = mapped;
     const r = await apiPost("/app/fntvplus/api/bridge/webapp/invoke", payload);
     if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    /* [lc-2568] fnOS 原生响应是 {code,data,...} 包裹（get_seasons / get_episodes /
+       get_item_detail / get_items 等直接透传上游），而组件按桌面 Rust 命令的形状消费
+       （已解包的数组/对象）—— 等价于桌面 Rust 各命令末尾的 `resp["data"].take()`。
+       不解包会让 `Array.isArray(ss)` 恒为 false：详情页「已入库 0 集」+ 骨架屏永不消失。
+       只解「纯 fnOS 包裹」（有 code、没有 ok）——bridge 自建的归一结构原样透传。 */
+    if (r && typeof r === "object" && "code" in (r as any) && !("ok" in (r as any))) {
+      const code = Number((r as any).code);
+      if (Number.isFinite(code) && code !== 0) {
+        throw new Error(String((r as any).msg ?? (r as any).message ?? `code=${code}`));
+      }
+      return (((r as any).data ?? null) as T);
+    }
     return r as T;
   }
 
@@ -510,7 +522,8 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
         page: 1,
         pageSize: 200,
       });
-      const list = (r && r.data && Array.isArray(r.data.list)) ? r.data.list : [];
+      // [lc-2568] 解包后形状是 {list,total}；保留旧形状兜底
+      const list = (r && Array.isArray(r.list)) ? r.list : ((r && r.data && Array.isArray(r.data.list)) ? r.data.list : []);
       const season = list.find((c: any) => String(c?.type ?? "").toLowerCase() === "season" && !!c.guid)
         || list.find((c: any) => {
           const t = String(c?.type ?? "").toLowerCase();
@@ -580,6 +593,10 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     "tmdb_credits", "tmdb_season_stills", "tmdb_rating_details",
     "metadata_search", "metadata_get_override", "metadata_set_override", "metadata_clear_override",
     "subtitle_search", "subtitle_download",
+    // [lc-2568] 影院版式详情页的弹幕三源摘要卡片（Go bridge/danmaku_summary.go）
+    "danmaku_detail_summary",
+    // [lc-2568] Bangumi 手动纠正匹配（详情页「纠正匹配」弹窗）
+    "bgm_search", "bgm_match_override", "bgm_match_clear",
   ];
   const DESKTOP_ARG_WRAP = ["tmdb_credits"]; // 桌面 Tauri { arg: {...} } 包裹族
   if (
@@ -659,14 +676,37 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   }
   if (cmd === "tmdb_show_details") {
     const arg = args?.arg && typeof args.arg === "object" ? args.arg : (args ?? {});
-    return (await apiPost("/app/fntvplus/api/bridge/tmdb/show", {
+    const r = (await apiPost("/app/fntvplus/api/bridge/tmdb/show", {
       tmdbId: arg.tmdbId,
+      /* [lc-2575] 补 trimId / imdbId 两个锚点。DetailView 的 tmdbAnchor 已经
+         算好这两项并作为 invoke 参数传下来，这里却只透传了 tmdbId —— 而飞牛
+         条目通常只有 trim_id（tm63578 / tt43691408 / bg456080）与 imdb_id，
+         没有 tmdb_id 字段 ⇒ 锚点全丢、只剩标题搜索。
+         后果：TMDB 里没有中文名的日番（如「转生哥布林有问题吗？」）搜索无果
+         ⇒ resolvedCommunityTmdbId=0 ⇒ hasTmdb=false ⇒ **「讨论」页签消失**
+         （用户反馈「少了讨论」）。
+         Go 侧 anchorToTmdbID（tmdbshow.go）用 imdbId 走 /3/find 反查，
+         所以这里只是漏传，补上即可。 */
+      trimId: arg.trimId,
+      imdbId: arg.imdbId,
       title: arg.title,
       year: arg.year,
       mediaType: arg.mediaType,
       seasonNumber: arg.seasonNumber,
       force: !!arg.force,
-    })) as T;
+    })) as any;
+    /* [lc-2575] 解包 {ok,data} —— 与桌面 Rust `tmdb_show_details` 同形状。
+       桌面侧该命令直接返回 normalize_show 的结果（`tmdbId` / `title` / `cast`
+       都在顶层），DetailView 因此写的是 `d.tmdbId`。
+       网页端 Go handler 返回的是 `{ok:true, data:{...}}`，不解包就变成
+       `d.data.tmdbId` ⇒ `resolvedCommunityTmdbId` 恒 0 ⇒ hasTmdb=false
+       ⇒「讨论」页签不出现，且详情页 TMDB 侧（剧照/推荐/演员）全部空。
+       失败时（`ok:false`）把 error 提到顶层，让调用方沿用 `!r.error` 判据。 */
+    if (r && typeof r === "object" && "ok" in r) {
+      if (r.ok === false) return { error: String(r.error ?? "TMDB 请求失败") } as T;
+      return ((r.data ?? null) as T);
+    }
+    return r as T;
   }
 
   /* 5.5) 播放命令：桌面 play_item = 解析 guid → 起 mpv 窗口（Rust 链）；

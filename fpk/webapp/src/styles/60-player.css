@@ -2,48 +2,61 @@
    颜色全部走 01-tokens.css 的 CSS 变量（Radix 口径）；动画遵循全局规范：
    进入 ease-out、退出 ease-in、hover/按压 120–180ms、布局变化无回弹。 */
 
-/* ── 播放页布局（[lc-2580] 改成 B站 网页版形态：左播放、右选集） ── */
+/* ── 播放页布局：照飞牛原生播放器（xgplayer）形态 ──
+   实测 2026-12-01 飞牛影视播放页（http://100.66.1.2:17777/v/）：
+     · 整页只有 video，尺寸 = 视口（实测 1749×980，0 偏移）
+     · 没有任何侧栏、没有播放器之外的页面装饰
+     · 控件条贴底、高 72、全宽；进度条独立一行在上方（高 20、轨高 3）
+     · 图标 24×24、颜色 rgba(255,255,255,.8)；时间字号 14
+     · 进度条已播放段 rgb(51,116,219)、圆角 3
+   因此这里改成：播放页铺满可用区域（黑底），stage 不再做 16:9 盒子。 */
 .player-page {
   display: flex;
-  gap: 16px;
   height: 100%;
   min-height: 0;
-  /* 顶部 12 → 52：顶栏是 absolute 浮层（40px），不加让位时播放器画面
-     和左上角返回键都被顶栏图标压住（真机截图确认）。52 = 40 + 12 的气口。 */
-  padding: 52px 20px 16px;
-  background: var(--bg-1);
+  padding: 0;
+  background: #000;
 }
 .player-stage-wrap {
   position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  /* [lc-2580] 改成纵排 flex：画面区（stage）占满剩余高度，元信息条固定一行。
-     原来 stage 是 absolute inset:0 铺满整块，底部的 .wp-meta-bar 会被它盖住。 */
   display: flex;
   flex-direction: column;
-  background: transparent;
-  border-radius: var(--r-lg, 16px);
-  overflow: hidden;
+  background: #000;
 }
-/* 画面区：黑底 + 16:9 容器，圆角只加在这里（元信息条在它下方，不套黑底）
-   [lc-2580] 锁 16:9 且**两种约束都要满足**：
-     · 宽度够宽时按高度反算宽度（宽屏浏览器下不会上下留黑边）；
-     · 高度够高时按宽度反算高度（窄屏时不会溢出）。
-   用 flex 居中承载，内层 aspect-ratio 块自适应。 */
-.player-stage-wrap {
-  /* 见上方定义：纵排 flex */
-}
+/* 画面区：铺满，视频 contain 居中（飞牛同款：全屏黑底 + 画面居中） */
 .player-stage {
   position: relative;
-  flex: 0 1 auto;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  align-self: center;
+  flex: 1;
   min-height: 0;
-  border-radius: var(--r-lg, 16px);
+  width: 100%;
+  border-radius: 0;
   overflow: hidden;
   background: #000;
+  --art-progress-height: 3px;
+  --art-progress-hover-height: 5px;
+  --art-control-height: 40px;
+  --art-control-icon-size: 24px;
+  --art-control-icon-scale: 1;
+  --art-progress-color: rgb(51, 116, 219);
+  --art-loaded-color: rgb(255 255 255 / 28%);
+  --art-highlight-color: rgb(255 255 255 / 20%);
+  --art-font-color: rgb(255 255 255 / 80%);
+}
+/* 变量必须同时在 .art-video-player 上声明一次：ArtPlayer 自己在该元素上
+   设了同名变量（46px 等），只写外层会被就近覆盖（实测按钮高度不变）。 */
+.player-stage .art-video-player {
+  --art-progress-height: 3px;
+  --art-progress-hover-height: 5px;
+  --art-control-height: 40px;
+  --art-control-icon-size: 24px;
+  --art-control-icon-scale: 1;
+  --art-progress-color: rgb(51, 116, 219);
+  --art-loaded-color: rgb(255 255 255 / 28%);
+  --art-highlight-color: rgb(255 255 255 / 20%);
+  --art-font-color: rgb(255 255 255 / 80%);
 }
 .player-stage video.wp-video {
   width: 100%;
@@ -51,227 +64,22 @@
   object-fit: contain;
   background: #000;
 }
-
-/* ── 选集面板（右侧，照 bilibili 番剧页实测版式） ──
-   实测口径（2026-12-01 实测 bilibili 播放页计算样式）：
-     · 普通视频页右侧推荐区 = **透明**，与页面同底色 rgb(241,242,243)，
-       标题字 rgb(24,25,28) 16px —— 右侧是「页面的一部分」，不是深色卡片；
-     · 播放器内部的选集弹出菜单才是深色 rgba(20,20,20,.9)（那是浮层，不是常驻栏）；
-     · 格子：6 列、约 44×48；当前集 = 青色文字 rgb(0,174,236)，**不加实心背景**；
-     · 分页 tab 12px / 圆角 4px / 激活底 rgba(0,0,0,.06) 浅色主题、
-       B站 深色浮层里是 rgba(255,255,255,.08)；
-     · 进度条已完成段 = rgb(0,174,236)。
-   因此本面板**必须跟随主题**，用 tokens 变量；不能写死深色（上一版踩过：
-   浅色主题下出现一块深色板，与整页割裂）。 */
-.ep-panel {
-  width: 320px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-self: flex-start;
-  max-height: calc(100% - 34px);
-  min-height: 0;
-  padding: 4px 0 0;
-  border-radius: var(--r-lg, 16px);
-  background: transparent;
-  border: 0;
-}
-.ep-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 0 12px 10px;
-}
-.ep-head-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-.ep-head-count {
-  flex: none;
-  font-size: 12px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-/* 分页 tab（>50 集才出现）：B站 同款小胶囊 */
-.ep-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 12px 10px;
-}
-.ep-tab {
-  appearance: none;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 20px;
-  padding: 0 4px;
-  cursor: pointer;
-  font-variant-numeric: tabular-nums;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.ep-tab:hover {
-  color: var(--text-strong);
-}
-.ep-tab.on {
-  background: var(--bg-3);
-  color: #00aeec;
-}
-.ep-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 12px 14px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-1) transparent;
-}
-.ep-grid {
-  display: grid;
-  gap: 4px;
-}
-.ep-cell {
-  appearance: none;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 6px;
-  background: var(--bg-3);
-  color: var(--text-2);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.ep-cell:hover {
-  background: var(--bg-4);
-  color: var(--text-strong);
-}
-/* 当前集：B站 用青色文字标识，格子底色不变（实测 active 的 background 是透明） */
-.ep-cell.on {
-  color: #00aeec;
-  font-weight: 600;
-  cursor: default;
-}
-/* 看过的集：文字压暗，与「当前集/未看」区分 */
-.ep-cell.watched {
-  color: var(--text-faint);
-}
-
-/* ── 画面下方元信息条（标题 / 徽标 / 音轨 / 字幕） ── */
-.wp-meta-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  margin-top: 10px;
-  padding: 0 2px;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-.wp-meta-title {
-  min-width: 0;
-  max-width: 46%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-.wp-meta-dot {
-  width: 3px;
-  height: 3px;
-  flex: none;
-  border-radius: 999px;
-  background: var(--text-faint, rgb(255 255 255 / 26%));
-}
-.wp-meta-badge {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-.wp-meta-dim {
-  flex: none;
-}
-.wp-meta-subs {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-}
-.wp-sub-chip {
-  appearance: none;
-  border: 1px solid var(--line-1, rgb(255 255 255 / 14%));
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-2, #b8b8b8);
-  font-size: 12px;
-  padding: 3px 10px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.wp-sub-chip:hover {
-  background: var(--bg-3, rgb(255 255 255 / 8%));
-  color: var(--text-strong);
-}
 .wp-wasm-host {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  color: var(--text-muted, #888);
+  color: rgb(255 255 255 / 55%);
   font-size: 13px;
 }
-/* [lc-2579] 弹幕 canvas。
-   位置与尺寸由 DanmakuEngine.syncCanvasRect() 每次同步时按 video 的实际 rect 写入
-   （已含相对 offsetParent 的偏移换算），这里只负责定位方式与层级。
-   z-index 取 60：ArtPlayer 内部 video 层在 10 以下、art-controls 在 60+ 量级，
-   弹幕要压住画面但让位于控件条。父级 .player-stage-wrap 是 relative + overflow:hidden，
-   出界部分天然被裁掉。 */
+/* [lc-2583] 弹幕 canvas：位置/尺寸仍由 DanmakuEngine.syncCanvasRect() 按 video
+   实际 rect 写入（含相对 offsetParent 的偏移换算）。 */
 .dm-canvas {
   position: absolute;
   left: 0;
   top: 0;
   z-index: 60;
   pointer-events: none;
-}
-.player-side {
-  width: 260px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 8px;
-}
-.player-side h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.player-meta {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-.player-subs {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.player-subs .wp-menu-item {
-  text-align: left;
 }
 
 /* ── 控件条 ── */
@@ -644,109 +452,165 @@
   }
 }
 
-/* ── ArtPlayer 控件条：按 bilibili 实测值覆盖默认皮肤 ──
-   实测（2026-12-01 bilibili.com/video/BV1GJ411x7h7，悬停后读计算样式）：
-     · 控件条总高 35（progress 10 + bottom 35），左右内边距 12；
-     · 播放键 36×22，时间文本 80×22，字号 12px，色 rgba(255,255,255,.8)；
-     · 右侧按钮组宽 342，各按钮同为 22 高的紧凑图标；
-     · 进度条已完成段 = rgb(0,174,236)，轨高 4；
-     · 整条叠在画面上，底部有黑色渐变遮罩（不是实心黑条）。
-   ArtPlayer 默认控件是 46×46（zoom 1.2 下视觉 55），和 B站 差得远 ——
-   用户反馈「底部控件样式不对」即此。
+/* ── 顶部一条：返回 + 标题 + 徽标 + 字幕轨 ──
+   飞牛原生播放器没有顶部条（纯全屏），但网页端必须有返回入口，所以做成
+   悬停淡入的轻量浮层：默认不显眼，不挡画面。 */
+.wp-top-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px 18px;
+  background: linear-gradient(to bottom, rgb(0 0 0 / 62%), transparent);
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+  pointer-events: none;
+}
+.player-stage-wrap:hover .wp-top-bar,
+.player-stage-wrap:focus-within .wp-top-bar {
+  opacity: 1;
+  pointer-events: auto;
+}
+.wp-top-title {
+  min-width: 0;
+  max-width: 52%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+}
+.wp-top-badge {
+  flex: none;
+  font-size: 12px;
+  color: rgb(255 255 255 / 65%);
+  font-variant-numeric: tabular-nums;
+}
+.wp-top-subs {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  margin-left: auto;
+}
+.wp-sub-chip {
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 999px;
+  background: rgb(0 0 0 / 30%);
+  color: rgb(255 255 255 / 82%);
+  font-size: 12px;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.wp-sub-chip:hover {
+  background: rgb(255 255 255 / 16%);
+  color: #fff;
+}
 
-   ⚠ 结构坑（实测 DOM，别照猜）：
-     .art-bottom > .art-controls > .art-controls-left > .art-control
-     进度条在 .art-bottom .art-progress .art-control-progress
-              .art-control-progress-inner > .art-progress-played/loaded/highlight
-     —— 不是 .art-progress 直接挂 played；写 `.art-progress-played` 也能命中，
-        但改高度必须落在 .art-control-progress 上，否则条子还是默认高度 6。 */
+/* ── 控件条：照飞牛原生播放器（xgplayer）实测值 ──
+   实测 2026-12-01 飞牛影视播放页：
+     · .xgplayer-controls 高 72、贴底、全宽；
+     · 进度条独立一行在控件条上方：容器高 20、已播放段高 3、圆角 3；
+     · 已播放段 rgb(51,116,219)；缓存段白 28%；
+     · 图标 24×24、色 rgba(255,255,255,.8)；
+     · 左组顺序：播放/暂停(24) → 音量(120) → 时间(82)；时间字号 14。
+   ArtPlayer 默认是 46 高的大按钮 + 红进度条，这里按 xgplayer 口径重排。
+
+   ⚠ 两个已知坑（都实测过）：
+   1. ArtPlayer 的 CSS 运行时由 JS 注入，排在 index.css 之后 → 同优先级它赢，
+      必须 !important。
+   2. --art-control-height 必须设 .art-video-player 上（已在 .player-stage 定义），
+      设在更外层会被 ArtPlayer 自己的 .art-video-player{...46px} 就近覆盖。 */
 .player-stage .art-bottom {
-  padding: 0 0 2px !important;
-  background: linear-gradient(to top, rgb(0 0 0 / 55%) 0%, rgb(0 0 0 / 22%) 55%, transparent 100%) !important;
-  transition: opacity 150ms ease-out;
+  padding: 0 !important;
+  background: linear-gradient(to top, rgb(0 0 0 / 62%) 0%, rgb(0 0 0 / 30%) 46%, transparent 100%) !important;
+  transition: opacity 160ms ease-out;
 }
 .player-stage .art-controls {
-  padding: 0 12px;
-  height: 35px;
+  height: 72px !important;
+  padding: 0 10px !important;
 }
 .player-stage .art-controls-left,
 .player-stage .art-controls-right {
-  gap: 2px;
+  gap: 4px;
 }
 .player-stage .art-controls .art-control {
-  min-width: 30px !important;
-  height: 22px !important;
+  min-width: 40px !important;
+  height: 40px !important;
   padding: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  font-size: 12px !important;
+  font-size: 13px !important;
   color: rgb(255 255 255 / 80%) !important;
   transition: color 140ms ease;
 }
 .player-stage .art-controls .art-control:hover {
-  color: #fff;
+  color: #fff !important;
 }
-/* 图标本体缩小（默认 20~24px） */
+/* 图标 24（xgplayer 实测 24×24） */
 .player-stage .art-controls .art-control svg {
-  width: 15px !important;
-  height: 15px !important;
+  /* 飞牛 xgplayer 实测：图标盒子 24×24，但图形本体只有 16~20 —— 
+     写 24 会显得又粗又满，按 20 更接近。 */
+  width: 20px !important;
+  height: 20px !important;
 }
-/* 时间显示 */
 .player-stage .art-control-time,
 .player-stage .art-control-time p {
   min-width: 0 !important;
-  font-size: 12px !important;
-  color: rgb(255 255 255 / 80%) !important;
+  font-size: 14px !important;
+  color: rgb(255 255 255 / 85%) !important;
   font-variant-numeric: tabular-nums;
 }
-/* 进度条：轨高 4、已完成段青色（B站 口径）。
-   高度要落 .art-control-progress（它的 height 来自 --art-progress-height 变量）。 */
-.player-stage .art-video-player {
-  --art-progress-height: 4px;
-  --art-progress-hover-height: 6px;
-  /* ArtPlayer 的控件行高、图标尺寸、进度条配色全都走官方 CSS 变量
-     （变量名从 node_modules/artplayer/dist/artplayer.js 里 grep 出来的，
-     对着写比猜选择器可靠）。光写 .art-control{height} 不够 ——
-     外层行高与内边距会把盒子撑回去（实测 height 仍是 55）。 */
-  --art-control-height: 22px;
-  --art-control-icon-size: 16px;
-  --art-control-icon-scale: 1;
-  --art-progress-color: #00aeec;   /* 已播放段（B站 青） */
-  --art-loaded-color: rgb(255 255 255 / 28%);     /* 已缓冲段 */
-  --art-highlight-color: rgb(255 255 255 / 20%);  /* 高亮（章节）段 */
-  --art-font-color: rgb(255 255 255 / 80%);
-}
+/* 进度条：独立一行、贴控件条上沿、轨高 3、圆角 3（xgplayer 口径） */
 .player-stage .art-bottom .art-progress {
-  margin: 0 12px;
-  height: 10px;
+  margin: 0 10px !important;
+  height: 20px !important;
+  display: flex;
+  align-items: center;
+}
+.player-stage .art-bottom .art-progress .art-control-progress {
+  height: 3px !important;
+  border-radius: 3px !important;
 }
 .player-stage .art-bottom .art-progress .art-progress-played {
-  background-color: #00aeec !important;
+  background-color: rgb(51, 116, 219) !important;
+  border-radius: 3px !important;
 }
 .player-stage .art-bottom .art-progress .art-progress-loaded {
   background-color: rgb(255 255 255 / 28%) !important;
 }
 .player-stage .art-bottom .art-progress .art-progress-highlight {
-  background-color: rgb(255 255 255 / 20%);
+  background-color: rgb(255 255 255 / 20%) !important;
 }
 .player-stage .art-bottom .art-progress .art-progress-indicator {
-  background-color: #00aeec !important;
+  background-color: rgb(51, 116, 219) !important;
 }
-/* 业务按钮（清晰度 / 弹幕）用文字，去掉默认按钮的外框感 */
+/* 业务按钮（清晰度 / 弹幕）：xgplayer 里是文字按钮，字号 13 */
 .player-stage .art-controls .art-quality-btn,
 .player-stage .art-controls .art-dm-btn {
-  font-size: 12px;
+  font-size: 13px !important;
   line-height: 1;
-  padding: 0 6px;
-  color: rgb(255 255 255 / 80%);
+  padding: 0 8px !important;
+  color: rgb(255 255 255 / 80%) !important;
   cursor: pointer;
 }
 .player-stage .art-controls .art-quality-btn:hover,
 .player-stage .art-controls .art-dm-btn:hover {
-  color: #fff;
+  color: #fff !important;
 }
-.player-stage .art-controls .art-control-volume:hover .art-volume-panel,
-.player-stage .art-controls .art-control-setting:hover .art-setting-panel {
+/* 弹幕设置面板 / 清晰度菜单：深色玻璃（xgplayer 同一套暗色浮层观感） */
+.player-stage .art-quality-menu {
   border-radius: 10px;
+  background: rgb(18 18 18 / 92%);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 26px rgb(0 0 0 / 42%);
 }

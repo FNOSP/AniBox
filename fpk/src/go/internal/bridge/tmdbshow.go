@@ -270,6 +270,61 @@ func (b *Bridge) tmdbSearchBest(mt, title, year string) (int64, error) {
 }
 
 // resolveShowID tmdbId 直取；否则去季号后缀走递进搜索。
+/* [lc-2575] anchorToTmdbID：把飞牛条目的 trim_id / imdb_id 换算成 TMDB id。
+   飞牛刮削结果里常见三种 trim_id 形态（见桌面 resolve_tmdb_id 的类型注释）：
+     · `tm63578`     → 直接是 TMDB id
+     · `tt43691408`  → IMDb id，需要 /3/find 反查
+     · `bg456080`    → Bangumi id，TMDB 侧无对应，换算不出（返回 0）
+   另有纯数字（老口径当 TMDB id）。任一锚点成功即返回；全部失败返回 0，
+   由调用方回落标题搜索（保持原行为）。 */
+func (b *Bridge) anchorToTmdbID(trimID, imdbID, mt string) int64 {
+	trim := strings.ToLower(strings.TrimSpace(trimID))
+	imdb := strings.TrimSpace(imdbID)
+
+	// 1) trim_id = tmNNN / 纯数字 → 直接是 TMDB id
+	if strings.HasPrefix(trim, "tm") {
+		if n, err := strconv.ParseInt(trim[2:], 10, 64); err == nil && n > 0 {
+			return n
+		}
+	} else if trim != "" && !strings.HasPrefix(trim, "tt") && !strings.HasPrefix(trim, "bg") {
+		if n, err := strconv.ParseInt(trim, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+
+	// 2) trim_id = ttNNN（且没单独给 imdb_id）→ 当作 IMDb id
+	if imdb == "" && strings.HasPrefix(trim, "tt") {
+		imdb = trim
+	}
+
+	// 3) IMDb → TMDB 反查
+	if imdb != "" {
+		st, raw, err := b.tmdbGetPWQ("/3/find/" + imdb + "?language=zh-CN&external_source=imdb_id")
+		if err != nil {
+			logf("[tmdb] imdb 反查失败 (%s): %v", imdb, err)
+			return 0
+		}
+		if st < 200 || st >= 300 || raw == nil {
+			logf("[tmdb] imdb 反查异常 (%s): status=%d", imdb, st)
+			return 0
+		}
+		key := "tv_results"
+		if mt == "movie" {
+			key = "movie_results"
+		}
+		if arr, ok := raw[key].([]any); ok && len(arr) > 0 {
+			if m, ok := arr[0].(map[string]any); ok {
+				if id := int64Of(m["id"]); id > 0 {
+					logf("[tmdb] imdb 反查命中 (%s → %s/%d)", imdb, key, id)
+					return id
+				}
+			}
+		}
+		logf("[tmdb] imdb 反查无结果 (%s, %s)", imdb, key)
+	}
+	return 0
+}
+
 func (b *Bridge) resolveShowID(mt string, tmdbID int64, title, year string) (int64, error) {
 	if tmdbID > 0 {
 		return tmdbID, nil
@@ -786,7 +841,17 @@ func (b *Bridge) tmdbShow(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		// flexInt64：前端 extractTmdbId() 返回字符串（"66732"），必须兼容（详见类型注释）。
 		// 用 int64 会把字符串型 id 静默吞成 0 → 退化为「按标题搜索」→ 季页无标题即报错。
-		TmdbID       flexInt64  `json:"tmdbId"`
+		TmdbID flexInt64 `json:"tmdbId"`
+		/* [lc-2575] 补两个锚点字段。飞牛条目通常**只有** trim_id 与 imdb_id，
+		   没有 tmdb_id：`trim_id` 形如 tm63578 / tt43691408 / bg456080。
+		   原结构体没有这两个字段 ⇒ 前端就算传了也会被 json.Decode 静默丢弃
+		   （日志里只见 tmdbId=0，连 imdbId 都看不到），只能退回标题搜索；
+		   TMDB 无中文剧名的日番搜索必然无果 ⇒ 详情页拿不到 tmdbId
+		   ⇒ hasTmdb=false ⇒ 「讨论」页签消失。
+		   两者都不参与缓存 key —— imdbId 反查成功后会归一到 tmdbId，
+		   走的是同一条 id 缓存路径，无需额外缓存维度。 */
+		TrimID       string     `json:"trimId"`
+		ImdbID       string     `json:"imdbId"`
 		Title        string     `json:"title"`
 		Year         string     `json:"year"`
 		MediaType    string     `json:"mediaType"`
@@ -801,8 +866,8 @@ func (b *Bridge) tmdbShow(w http.ResponseWriter, r *http.Request) {
 	if mt != "movie" && mt != "tv" {
 		mt = "tv"
 	}
-	logf("[tmdb] show req: tmdbId=%d title=%q year=%q mt=%s season=%v",
-		req.TmdbID.Int64(), req.Title, req.Year, mt, req.SeasonNumber != nil)
+	logf("[tmdb] show req: tmdbId=%d title=%q year=%q mt=%s trim=%q imdb=%q season=%v",
+		req.TmdbID.Int64(), req.Title, req.Year, mt, req.TrimID, req.ImdbID, req.SeasonNumber != nil)
 	// [v0.62.0] 磁盘缓存：key = mt + id(或标题/年份哈希) + 季号；force 绕过
 	seasonPart := "s-1"
 	if req.SeasonNumber != nil {
@@ -824,7 +889,16 @@ func (b *Bridge) tmdbShow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	id, err := b.resolveShowID(mt, req.TmdbID.Int64(), req.Title, req.Year)
+	/* [lc-2575] 先做锚点解析（trim_id / imdb_id → TMDB id），再交给 resolveShowID。
+	   顺序与桌面 Rust `resolve_tmdb_id` 一致：显式 tmdbId > trimId(纯数字/tmNNN) >
+	   imdbId(走 /3/find 反查) > 标题搜索。
+	   这样「转生哥布林有问题吗？」这类 TMDB 无中文名的日番，可以靠飞牛刮削写好的
+	   `imdb_id=tt43691383` 直接反查到 TMDB 条目，不再依赖中文标题搜索。 */
+	anchorID := req.TmdbID.Int64()
+	if anchorID <= 0 {
+		anchorID = b.anchorToTmdbID(req.TrimID, req.ImdbID, mt)
+	}
+	id, err := b.resolveShowID(mt, anchorID, req.Title, req.Year)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": publicError(err)})
 		return

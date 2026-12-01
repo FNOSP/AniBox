@@ -1748,7 +1748,13 @@ fn quark_items(list: &[Value]) -> Vec<Value> {
                 "size": g_u64(it, &["file_size", "size"]),
                 "kind": kind,
                 // [lc-2588] 夸克 `updated_at` 是毫秒
-                "mtimeMs": g_mtime_ms(it, &["updated_at"]),
+                // [lc-2594] 实测上游还给了 `l_created_at`（创建）、`include_items`（目录内项数）、
+                // `duration`（视频时长秒）—— 能显示的全部透出，不在前端猜
+                "mtimeMs": g_mtime_ms(it, &["updated_at", "l_updated_at"]),
+                "ctimeMs": g_mtime_ms(it, &["l_created_at", "created_at"]),
+                "itemCount": g_u64(it, &["include_items"]),
+                "durationSec": g_u64(it, &["duration"]),
+                "ext": ext,
             })
         })
         .collect()

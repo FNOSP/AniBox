@@ -124,6 +124,38 @@ pub enum CloudGuid {
     },
 }
 
+/// 把 TMDB `file_path` 拼成**前端可直接用的完整代理 URL**。
+///
+/// [lc-2598] 这是真实报障「其他的全部图片是裂开的」的根因。
+///
+/// 前端消费口径（`lib/images.ts`）：
+///   · `PosterCard` / 首页卡片 / 库封面都直接 `imgUrl(item.poster)`；
+///   · `imgUrl()` 对**相对路径**会拼成 `http://fntvimg.localhost/<path>` ——
+///     那是去 NAS 找同名文件，TMDB 的 `/abc.jpg` 在 NAS 上根本不存在 ⇒ 裂图；
+///   · 对**已经是完整代理 URL** 的输入原样放行（该函数第一段就是幂等判断）。
+///
+/// 所以这里必须输出 `http://fntvimg.localhost/__tmdb/t/p/<size><path>`，不能输出裸
+/// `file_path`。尺寸取 w500：卡片宽度在 200~320 CSS px，w500 在高 DPI 下也够清晰，
+/// 且比 original 省一个数量级的流量。
+fn tmdb_url(file_path: &str) -> String {
+    if file_path.is_empty() {
+        return String::new();
+    }
+    // 已经是完整 URL（http/https/已代理）就原样返回，避免重复包一层
+    if file_path.starts_with("http://") || file_path.starts_with("https://") {
+        return file_path.to_string();
+    }
+    let p = if file_path.starts_with('/') {
+        file_path.to_string()
+    } else {
+        format!("/{file_path}")
+    };
+    if p.starts_with("/__tmdb/") {
+        return format!("http://fntvimg.localhost{p}");
+    }
+    format!("http://fntvimg.localhost/__tmdb/t/p/w500{p}")
+}
+
 /// 解析 `fncloud:` guid；不是本模块的 guid 返回 `None`（调用方据此走原来的飞牛链路）。
 pub fn parse(guid: &str) -> Option<CloudGuid> {
     let rest = guid.strip_prefix(PREFIX)?;
@@ -182,6 +214,7 @@ pub fn libs_as_json() -> Vec<Value> {
             continue;
         }
         // 库封面：取该盘第一部已刮削作品的横图/海报（飞牛库也是拿库内条目图当封面）
+        // [lc-2598] 必须转成完整代理 URL —— 首页库卡用 `imgUrl(cover)` 直出，裸 file_path 会裂
         let (poster, backdrop) = pick_lib_cover(lib.provider.as_str(), &lib.items, &meta);
         let mut v = json!({
             "guid": lib_guid(&lib.provider),
@@ -189,10 +222,10 @@ pub fn libs_as_json() -> Vec<Value> {
             "category": "网盘",
         });
         if !poster.is_empty() {
-            v["posters"] = json!([poster]);
+            v["posters"] = json!([tmdb_url(&poster)]);
         }
         if !backdrop.is_empty() {
-            v["backdrops"] = json!([backdrop]);
+            v["backdrops"] = json!([tmdb_url(&backdrop)]);
         }
         out.push(v);
     }
@@ -461,12 +494,13 @@ pub fn show_detail_json(provider: &str, title: &str) -> Option<Value> {
     }
     if !m.poster.is_empty() {
         // posters 给数组：详情页用 `pick(data, ["posters","poster"])` 取第一张
-        v["poster"] = json!(m.poster);
-        v["posters"] = json!([m.poster]);
+        // [lc-2598] 转成完整代理 URL（裸 file_path 会被 imgUrl 当 NAS 相对路径 → 裂图）
+        v["poster"] = json!(tmdb_url(&m.poster));
+        v["posters"] = json!([tmdb_url(&m.poster)]);
     }
     if !m.backdrop.is_empty() {
-        v["backdrop"] = json!(m.backdrop);
-        v["backdrops"] = json!([m.backdrop]);
+        v["backdrop"] = json!(tmdb_url(&m.backdrop));
+        v["backdrops"] = json!([tmdb_url(&m.backdrop)]);
     }
     if g.tmdb_id > 0 {
         v["tmdb_id"] = json!(g.tmdb_id);
@@ -498,12 +532,13 @@ pub fn seasons_as_json(provider: &str, title: &str) -> Option<Value> {
                 v["overview"] = json!(ms.overview);
             }
             // 季海报缺失时退回剧海报，避免季切换后封面变空
+            // [lc-2598] 一律走 tmdb_url：裸 file_path 会被 imgUrl 当 NAS 相对路径 → 裂图
             let poster = if !ms.poster.is_empty() { ms.poster.clone() } else { m.poster.clone() };
             if !poster.is_empty() {
-                v["poster"] = json!(poster);
+                v["poster"] = json!(tmdb_url(&poster));
             }
         } else if !m.poster.is_empty() {
-            v["poster"] = json!(m.poster);
+            v["poster"] = json!(tmdb_url(&m.poster));
         }
         if m.year > 0 {
             v["release_date"] = json!(format!("{}-01-01", m.year));
@@ -543,7 +578,8 @@ pub fn episodes_as_json(provider: &str, title: &str, season: u32) -> Option<Valu
                 v["overview"] = json!(me.overview);
             }
             if !me.still.is_empty() {
-                v["poster"] = json!(me.still);
+                // [lc-2598] 剧照同必须是完整代理 URL（右侧选集缩略图裂图就是这个）
+                v["poster"] = json!(tmdb_url(&me.still));
             }
             if !me.air_date.is_empty() {
                 v["air_date"] = json!(me.air_date);
@@ -553,7 +589,7 @@ pub fn episodes_as_json(provider: &str, title: &str, season: u32) -> Option<Valu
             }
         } else if !m.poster.is_empty() {
             // 没有集剧照时退回剧海报（否则选集列表是一排空块）
-            v["poster"] = json!(m.poster);
+            v["poster"] = json!(tmdb_url(&m.poster));
         }
         out.push(v);
     }
@@ -730,6 +766,33 @@ mod tests {
         assert_eq!(m.tmdb_id, 300126, "必须查到元数据");
         assert!(!m.poster.is_empty(), "海报不能为空（这正是用户看到的 bug）");
         assert!(!m.overview.is_empty());
+    }
+
+    /// [lc-2598] 图片必须是**完整代理 URL**，不能是裸 TMDB file_path。
+    ///
+    /// 现场（用户截图）：首页库卡、海报墙卡片、详情页右侧选集缩略图全部裂图，
+    /// 但详情页主海报正常 —— 因为 DetailView 自己走 `tmdb_show_details` 拿完整 URL，
+    /// 而我们映射的 `poster` 字段给的是 `/peH72….jpg`。前端 `imgUrl()` 对相对路径
+    /// 会拼成 `http://fntvimg.localhost/peH72….jpg` ⇒ 那是去 NAS 找文件 ⇒ 404 ⇒ 裂图。
+    #[test]
+    fn image_fields_are_full_proxy_urls() {
+        assert_eq!(
+            tmdb_url("/peH72SATb8AA9KIfufOCKvKFz7L.jpg"),
+            "http://fntvimg.localhost/__tmdb/t/p/w500/peH72SATb8AA9KIfufOCKvKFz7L.jpg"
+        );
+        // 不带前导斜杠也要能补全
+        assert_eq!(
+            tmdb_url("abc.jpg"),
+            "http://fntvimg.localhost/__tmdb/t/p/w500/abc.jpg"
+        );
+        // 已经是完整 URL 的原样返回（幂等，避免套两层）
+        assert_eq!(
+            tmdb_url("http://fntvimg.localhost/__tmdb/t/p/w500/x.jpg"),
+            "http://fntvimg.localhost/__tmdb/t/p/w500/x.jpg"
+        );
+        assert_eq!(tmdb_url("https://image.tmdb.org/t/p/w500/x.jpg"), "https://image.tmdb.org/t/p/w500/x.jpg");
+        // 空值保持空串（前端据此走 poster-empty 占位，不要输出 "" 以外的脏值）
+        assert_eq!(tmdb_url(""), "");
     }
 
     /// tmdbId 兜底：索引原标题也对不上（例如重扫后解析出不同标题）时，

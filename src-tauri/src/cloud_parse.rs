@@ -695,6 +695,27 @@ mod tests {
         assert!(r.search_titles.iter().any(|t| t == "葬送的芙莉莲"), "{:?}", r.search_titles);
     }
 
+    /// [lc-2583] 真机探针用例：本机 WebDAV 探针文件树里实际用的文件名。
+    /// 这三条是「真实存在过的命名」而不是我编的，保留作为回归。
+    #[test]
+    fn real_probe_file_names() {
+        // 剧集：目录给季号，文件名给 SxxEyy
+        let a = parse("进击的巨人 S01E01 1080p.mkv", Some("Season 1"));
+        assert_eq!(a.title, "进击的巨人");
+        assert_eq!((a.season, a.episode), (1, 1));
+        assert!(a.is_episode);
+        assert_eq!(a.ep_title, "", "1080p 不能当集名");
+
+        let b = parse("进击的巨人 S01E02 1080p.mkv", Some("Season 1"));
+        assert_eq!((b.season, b.episode), (1, 2));
+
+        // 电影：点分命名 + 带年 + 技术标签 + 目录名也含年份
+        let m = parse("千与千寻.2001.1080p.BluRay.mkv", Some("千与千寻 (2001)"));
+        assert_eq!(m.title, "千与千寻");
+        assert_eq!(m.year, 2001);
+        assert!(!m.is_episode);
+    }
+
     #[test]
     fn multiple_versions_dedup() {
         let r = p("千与千寻 v2.mkv");

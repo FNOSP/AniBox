@@ -82,6 +82,24 @@ export async function favoriteFolder(
   return invoke("cloud_library_favorite_folder", { provider, fid, name, favorite: true });
 }
 
+/** [lc-2596] 勾选若干目录一次性刮削入库（网盘页「选中项目刮削成库」用）。 */
+export async function scrapePaths(
+  provider: string,
+  folders: { fid: string; name: string }[],
+): Promise<{
+  ok: boolean;
+  rootsAdded: number;
+  rootsTotal: number;
+  scan?: { count?: number; movies?: number; episodes?: number };
+  scrape?: { matched?: number; unmatched?: string[]; seasonsFetched?: number } | null;
+}> {
+  return invoke("cloud_library_scrape_paths", { provider, folders });
+}
+
+// [lc-2596] 事件名与广播函数定义在服务层（lib/cloudLibrary.ts），这里只转出，
+// 让网盘模块的调用点不必跨目录 import。
+export { CLOUD_LIB_CHANGED, notifyLibraryChanged } from "../../lib/cloudLibrary";
+
 export async function listFavorites(): Promise<{ provider: string; fid: string; name: string }[]> {
   const r = await invoke<{ provider: string; fid: string; name: string }[]>("cloud_library_favorites");
   return Array.isArray(r) ? r : [];

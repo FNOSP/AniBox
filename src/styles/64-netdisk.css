@@ -15,154 +15,49 @@
   height: 100%;
 }
 
-/* ── 顶部 tab ── */
-.nd-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
+/* [lc-2589] 横向 tab 行：直接用项目既有的 .libf-bar / .libf-open（47-libfilters.css），
+   这里只补两处布局微调。 */
+.nd-tabs-bar {
+  margin: 0 0 4px;
+  flex-wrap: wrap;
 }
-.nd-back {
-  border: 0;
-  background: transparent;
-  color: var(--text-dim);
-  font-size: 20px;
-  line-height: 1;
-  padding: 4px 10px 4px 0;
-  cursor: pointer;
-  border-radius: var(--r-sm);
-  transition: color 160ms ease;
-}
-.nd-back:hover {
-  color: var(--text-strong);
-}
-.nd-tab {
-  position: relative;
-  border: 0;
-  background: transparent;
-  color: var(--text-dim);
-  font-size: 14px;
-  padding: 12px 14px;
-  cursor: pointer;
-  transition: color 160ms ease;
-}
-.nd-tab.on {
-  color: var(--text-strong);
-}
-.nd-tab.on::after {
-  content: "";
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--accent);
+.nd-tab-star {
+  font-size: 11px;
+  opacity: 0.75;
 }
 
-/* ── 两栏布局 ── */
-.nd-layout {
-  display: flex;
-  flex: 1;
-  min-height: 0;
+/* 页头的「添加网盘」（贴右） */
+.nd-add-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong, var(--border));
+  border-radius: var(--r-lg, 10px);
+  background: var(--glass, var(--bg-2));
+  color: var(--ink, var(--text));
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 160ms ease, color 160ms ease;
+}
+.nd-add-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
-/* ── 侧栏 ── */
-.nd-side {
-  width: 208px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 12px 8px;
-  border-right: 1px solid var(--border);
-  overflow-y: auto;
-}
-.nd-side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 8px 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-.nd-side-empty {
-  margin: 8px;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-.nd-side-group {
-  margin: 14px 8px 4px;
-  font-size: 12px;
-  color: var(--text-dim);
-}
-.nd-side-row {
-  display: flex;
-  align-items: center;
-  border-radius: var(--r-md);
-  transition: background-color 160ms ease;
-}
-.nd-side-row:hover {
-  background: var(--bg-3);
-}
-.nd-side-row.on {
-  background: var(--bg-3);
-}
-.nd-side-pick {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* 一个来源都没有时的空态 */
+.nd-no-source {
   flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-strong);
-  text-align: left;
-  padding: 8px 10px;
-  border-radius: var(--r-md);
-  cursor: pointer;
-  font-size: 13px;
-}
-.nd-side-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.nd-side-sub {
-  font-size: 12px;
-  color: var(--text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.nd-side-logout {
-  border: 0;
-  background: transparent;
-  color: var(--text-dim);
-  padding: 8px;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 160ms ease, color 160ms ease;
-}
-.nd-side-row:hover .nd-side-logout {
-  opacity: 1;
-}
-.nd-side-logout:hover {
-  color: var(--danger, #e5484d);
-}
-.nd-side-fav {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
-  flex-direction: row;
-  color: var(--text);
-}
-.nd-side-fav.on {
-  background: var(--bg-3);
+  justify-content: center;
+  gap: 14px;
+  color: var(--text-dim);
+  font-size: 13px;
 }
 
 /* ── 主区 ── */
@@ -717,7 +612,7 @@
   .nd-row,
   .nd-icon-btn,
   .nd-btn,
-  .nd-side-row,
+  .nd-icon-btn,
   .nd-crumb,
   .nd-login-provider,
   .nd-card-art {

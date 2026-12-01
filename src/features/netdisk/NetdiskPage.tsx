@@ -1,14 +1,20 @@
 /** [lc-2588] 网盘页（整页容器）。
  *
- *  布局照截图：顶部「网盘文件 / 快捷方式」两个 tab、左侧边栏（收藏夹/放映室/…/盘）、
- *  右侧工具栏 + 文件列表。
+ *  [lc-2589] 版式改回**我们自己的横向 tab**（用户明确要求「按我们之前那种横向tab」）。
  *
- *  为什么保留「快捷方式」tab：截图里有它，而且它承载的是「收藏的目录」这条独立路径
- *  （与盘内浏览分开，像书签）。这一版先做成「切到收藏视图」，不做成空壳。
+ *  参考 AniBox 既有页面（`page-head` + `libf-bar`）的做法，而不是照搬截图里那种
+ *  「左侧竖排边栏 + 顶部下划线 tab」：
+ *    · 顶部：圆形返回 + 标题 + 右侧「添加网盘」
+ *    · 横向胶囊行：每个盘一枚胶囊（圆点表示登录态），收藏的目录也在同一行
+ *    · 下面：工具栏（返回/刷新/收藏入库/筛选/排序/视图）+ 面包屑 + 文件列表
+ *
+ *  这样与「媒体库 / JavHub / 发现页」的视觉语言一致 —— 用户要的是 AniBox 里
+ *  长出来的一个页面，不是把别人的 UI 贴进来。
  */
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { NetdiskBrowser, NetdiskSidebar } from "./NetdiskBrowser";
+import { Plus } from "lucide-react";
+import { NetdiskBrowser } from "./NetdiskBrowser";
 import { NetdiskLoginModal } from "./NetdiskLoginModal";
 import {
   listMediaServerAccounts,
@@ -20,17 +26,16 @@ import {
   type WebdavAccount,
 } from "./api";
 
-/** 侧栏条目（与 NetdiskBrowser 内部同名类型保持一致；这里只用于传给 Sidebar） */
-type SideEntry = {
+/** 横向 tab 的一项 = 一个可浏览来源（盘 / WebDAV / 媒体服务器 / 收藏目录）。 */
+export type NetdiskTab = {
   key: string;
   title: string;
   subtitle: string;
   sourceId: string;
   path: string;
   kind: "drive" | "favorite";
-  logged: boolean;
-  fid?: string;
   provider: string;
+  fid?: string;
 };
 
 export function NetdiskPage({
@@ -72,9 +77,9 @@ export function NetdiskPage({
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  /** 与 NetdiskBrowser 用同一套 key 规则拼侧栏，保证两边选中态一致。 */
-  const side: SideEntry[] = (() => {
-    const out: SideEntry[] = [];
+  /** 横向 tab 列表：先盘（已登录的），再收藏目录。 */
+  const tabs: NetdiskTab[] = (() => {
+    const out: NetdiskTab[] = [];
     for (const p of providers) {
       if (!p.logged) continue;
       out.push({
@@ -84,7 +89,6 @@ export function NetdiskPage({
         sourceId: p.id,
         path: "",
         kind: "drive",
-        logged: true,
         provider: p.id,
       });
     }
@@ -96,7 +100,6 @@ export function NetdiskPage({
         sourceId: `webdav:${a.id}`,
         path: "",
         kind: "drive",
-        logged: true,
         provider: "webdav",
       });
     }
@@ -108,25 +111,30 @@ export function NetdiskPage({
         sourceId: `${m.kind}:${m.id}`,
         path: "",
         kind: "drive",
-        logged: true,
         provider: m.kind,
       });
     }
     for (const f of favorites) {
+      const base = out.find((t) => t.sourceId === f.provider);
       out.push({
         key: `fav:${f.provider}:${f.fid}`,
         title: f.name || f.fid,
-        subtitle: f.provider,
+        subtitle: base?.title ?? f.provider,
         sourceId: f.provider,
         path: f.fid,
         kind: "favorite",
-        logged: true,
-        fid: f.fid,
         provider: f.provider,
+        fid: f.fid,
       });
     }
     return out;
   })();
+
+  // [lc-2589] 有 tab 但没选中 → 自动选第一个（用户报障：账号在但右侧空白）
+  useEffect(() => {
+    if (activeKey) return;
+    if (tabs[0]) setActiveKey(tabs[0].key);
+  }, [activeKey, tabs]);
 
   const onLogout = async (sourceId: string) => {
     try {
@@ -139,6 +147,7 @@ export function NetdiskPage({
       } else {
         await logout(sourceId);
       }
+      setActiveKey("");
       await reload();
       setToast("已断开");
     } catch (e) {
@@ -148,20 +157,43 @@ export function NetdiskPage({
 
   return (
     <main className="content lib-root nd-page">
-      <div className="nd-tabs">
-        <button className="nd-back" onClick={onBack} title="返回首页">
+      {/* 页头：与库页/发现页同构（圆形返回 + 标题 + 右侧动作） */}
+      <div className="page-head">
+        <button className="back" onClick={onBack} title="返回首页">
           ‹
         </button>
-        <button className="nd-tab on">网盘文件</button>
+        <h3>网盘</h3>
+        <button className="nd-add-btn" onClick={() => setLoginOpen(true)}>
+          <Plus size={14} strokeWidth={2} /> 添加网盘
+        </button>
       </div>
-      <div className="nd-layout">
-        <NetdiskSidebar
-          side={side}
-          activeKey={activeKey}
-          onPick={setActiveKey}
-          onLogin={() => setLoginOpen(true)}
-          onLogout={(s) => void onLogout(s)}
-        />
+
+      {/* 横向 tab：每个来源一枚胶囊；收藏的目录带 ★ */}
+      {tabs.length > 0 ? (
+        <div className="libf-bar nd-tabs-bar">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              className={`libf-open${t.key === activeKey ? " on" : ""}`}
+              onClick={() => setActiveKey(t.key)}
+              title={t.subtitle ? `${t.title}（${t.subtitle}）` : t.title}
+            >
+              {t.kind === "favorite" && <span className="nd-tab-star">★</span>}
+              {t.title}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="nd-no-source">
+          <p>还没有接入网盘</p>
+          <button className="nd-btn nd-btn-primary" onClick={() => setLoginOpen(true)}>
+            <Plus size={15} /> 添加网盘账号
+          </button>
+        </div>
+      )}
+
+      {tabs.length > 0 && (
         <NetdiskBrowser
           providers={providers}
           webdav={webdav}
@@ -169,17 +201,22 @@ export function NetdiskPage({
           onLogin={() => setLoginOpen(true)}
           onOpenLibrary={onOpenLibrary}
           onToast={setToast}
+          onLogout={(s) => void onLogout(s)}
+          externalSide={tabs}
           externalActiveKey={activeKey}
           onActiveKey={setActiveKey}
-          externalSide={side}
         />
-      </div>
+      )}
+
       {toast && <div className="nd-toast">{toast}</div>}
       {loginOpen && (
         <NetdiskLoginModal
           providers={providers}
           onClose={() => setLoginOpen(false)}
-          onChanged={() => void reload()}
+          onChanged={() => {
+            void reload();
+            setActiveKey("");
+          }}
         />
       )}
     </main>

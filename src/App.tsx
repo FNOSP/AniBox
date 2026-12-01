@@ -1825,13 +1825,7 @@ function App() {
               工具栏 + 行式列表（大小/日期两列）+ 网格切换 + 扫码登录弹窗。 */}
           {view === "cloud115" && (
             <div className="view-pane active view-in">
-              <NetdiskPage
-                onBack={goHome}
-                onOpenLibrary={(provider, label) => {
-                  setCloudLibTarget({ provider, label });
-                  setView("cloudlib");
-                }}
-              />
+              <NetdiskPage onBack={goHome} />
             </div>
           )}
           {/* [lc-2578] 网盘媒体库独立页：海报墙 + 搜索 + 刷新刮削（复用 PosterCard / .grid 骨架）。

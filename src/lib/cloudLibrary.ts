@@ -69,17 +69,18 @@ export type CloudMeta = {
   seasonsAtMs?: number;
 };
 
-/** 总览里的一项 = **一个网盘库**（对应一个媒体根目录）。
- *  [lc-2585] 用户要求「选定的媒体文件夹 = 独立媒体库」，所以这里按 root 拆分，
- *  不再是「一个盘一张卡」。 */
+/** 总览里的一项 = **一个网盘库**（[lc-2595] 改为按网盘聚合，名字用厂商名）。
+ *  同一网盘勾选的多个目录合并统计，`rootNames` 列出全部来源目录。 */
 export type CloudLibOverview = {
   provider: string;
-  /** 库名 = 目录名（与飞牛库标题同级） */
+  /** 库名 = 网盘厂商名（「夸克网盘」），与飞牛库标题同级 */
   label: string;
   /** 厂商名（115 / 夸克…），卡片副标题用 */
   providerLabel: string;
-  /** 媒体根目录名（与 label 通常相同，保留以便区分重名） */
+  /** 第一个媒体根目录名（打开时定位用） */
   rootName: string;
+  /** [lc-2595] 该库包含的全部媒体根目录名 */
+  rootNames?: string[];
   /** 媒体根 fid（打开库时精确定位） */
   fid: string;
   count: number;

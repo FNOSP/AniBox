@@ -41,7 +41,7 @@ import { fmtDateTime, fmtSize, kindLabel } from "./format";
 import { presentEntries, summarize } from "./sorting";
 import type { Crumb, BrowseMode, NetdiskEntry, SortState, TypeFilter } from "./types";
 
-/** 侧栏条目：一个可点击的浏览入口（盘 或 收藏目录）。 */
+/** 一个可点击的浏览入口（盘 / WebDAV / 媒体服务器 / 收藏目录）。 */
 type SideEntry = {
   key: string;
   title: string;
@@ -50,7 +50,8 @@ type SideEntry = {
   /** 起始路径（收藏目录用；盘为空串 = 根） */
   path: string;
   kind: "drive" | "favorite";
-  logged: boolean;
+  /** [lc-2589] 横向 tab 版不再展示登录态字段；保留可选以兼容内部推导路径 */
+  logged?: boolean;
   fid?: string;
   /** 厂商（用于图标与排序） */
   provider: string;
@@ -63,6 +64,7 @@ export function NetdiskBrowser({
   onLogin,
   onOpenLibrary,
   onToast,
+  onLogout,
   externalActiveKey,
   onActiveKey,
   externalSide,
@@ -75,10 +77,12 @@ export function NetdiskBrowser({
   /** 打开已入库的媒体库（保留既有能力） */
   onOpenLibrary: (provider: string, label: string, rootName?: string) => void;
   onToast: (s: string) => void;
-  /** [lc-2588] 受控选中项：与页面侧栏共用一份状态（否则点侧栏右侧不跟） */
+  /** [lc-2589] 断开当前来源（侧栏取消后改由工具栏承载） */
+  onLogout?: (sourceId: string) => void;
+  /** [lc-2588] 受控选中项：与页面 tab 共用一份状态（否则点 tab 右侧不跟） */
   externalActiveKey?: string;
   onActiveKey?: (key: string) => void;
-  /** 页面已算好的侧栏条目；传了就不在内部重复拉收藏 */
+  /** 页面已算好的 tab 条目；传了就不在内部重复拉收藏 */
   externalSide?: SideEntry[];
 }) {
   const [favorites, setFavorites] = useState<{ provider: string; fid: string; name: string }[]>([]);
@@ -168,7 +172,18 @@ export function NetdiskBrowser({
   }, [providers, webdav, mediaServers, favorites, externalSide]);
 
   const active = side.find((s) => s.key === activeKey) ?? null;
-  void setActiveKey; // 受控时由父级持有；未受控时下面的 useEffect 会用它
+
+  /** [lc-2589] 侧栏有内容但没选中任何一项时自动选第一个。
+   *
+   *  这是用户报障的真 bug：账号已经加载出来（侧栏看得到「夸克网盘 / nas（Emby）」），
+   *  右侧却是「还没有可浏览的网盘」—— 因为 activeKey 初值是空串，
+   *  而 `load` 只在 activeKey 变化时触发，没人去点第一项就永远空着。
+   *  文件管理器的通例是「进来默认选第一个来源」，这里补齐。 */
+  useEffect(() => {
+    if (activeKey) return;
+    const first = side[0];
+    if (first) setActiveKey(first.key);
+  }, [activeKey, side, setActiveKey]);
 
   /** 载入某目录。`path` 缺省取当前目录的最后一段（刷新用）。 */
   const load = useCallback(
@@ -207,18 +222,21 @@ export function NetdiskBrowser({
     [],
   );
 
-  // 切换来源时重载根目录
+  // 切换来源时重载根目录。
+  // [lc-2589] 这里不能依赖 `active` 对象（每次渲染都是新引用），也不能只靠
+  // `active` 的快照 —— 用 activeKey 查表拿到当期那一项，避免读到上一次的 active。
   useEffect(() => {
-    if (!active) return;
+    const picked = side.find((s) => s.key === activeKey);
+    if (!picked) return;
     setEntries([]);
     setCrumbs([]);
     setQ("");
     setFilter("all");
     setStarred(false);
-    void load(active, active.path, true, active.title);
-    // active 的 key 变了才重载；active 对象本身每次渲染都是新引用
+    void load(picked, picked.path, true, picked.title);
+    // side 变化才重算；否则每次侧栏重建都会重新加载根目录
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeKey]);
+  }, [activeKey, side.length]);
 
   const enter = (e: NetdiskEntry) => {
     if (!active) return;
@@ -310,6 +328,19 @@ export function NetdiskBrowser({
         >
           <Star size={15} fill={starred ? "currentColor" : "none"} />
         </button>
+        {onLogout && (
+          <button
+            className="nd-icon-btn"
+            onClick={() => {
+              if (window.confirm(`断开「${active.title}」？本机凭据会被清除。`)) {
+                onLogout(active.sourceId);
+              }
+            }}
+            title="退出这个来源"
+          >
+            <LogOut size={15} />
+          </button>
+        )}
 
         <div className="nd-toolbar-right">
           <input
@@ -455,64 +486,4 @@ function iconFor(e: NetdiskEntry, big = false) {
   if (e.kind === "audio") return <Music size={size} />;
   if (e.kind === "sub") return <FileText size={size} />;
   return <FileIcon size={size} />;
-}
-
-/** 侧栏（独立导出，供 NetdiskPage 与后续复用）。 */
-export function NetdiskSidebar({
-  side,
-  activeKey,
-  onPick,
-  onLogin,
-  onLogout,
-}: {
-  side: SideEntry[];
-  activeKey: string;
-  onPick: (key: string) => void;
-  onLogin: () => void;
-  onLogout: (sourceId: string) => void;
-}) {
-  const drives = side.filter((s) => s.kind === "drive");
-  const favs = side.filter((s) => s.kind === "favorite");
-  return (
-    <aside className="nd-side">
-      <div className="nd-side-head">
-        <span>网盘文件</span>
-        <button className="nd-icon-btn" onClick={onLogin} title="添加账号">
-          <Plus size={15} />
-        </button>
-      </div>
-      {drives.length === 0 && <p className="nd-side-empty">点右上角 + 添加网盘</p>}
-      {drives.map((s) => (
-        <div key={s.key} className={`nd-side-row${s.key === activeKey ? " on" : ""}`}>
-          <button className="nd-side-pick" onClick={() => onPick(s.key)} title={`${s.title}（${s.subtitle}）`}>
-            <span className="nd-side-name">{s.title}</span>
-            <span className="nd-side-sub">{s.subtitle}</span>
-          </button>
-          <button
-            className="nd-side-logout"
-            onClick={() => onLogout(s.sourceId)}
-            title="退出登录"
-          >
-            <LogOut size={13} />
-          </button>
-        </div>
-      ))}
-      {favs.length > 0 && (
-        <>
-          <div className="nd-side-group">收藏的目录</div>
-          {favs.map((s) => (
-            <button
-              key={s.key}
-              className={`nd-side-pick nd-side-fav${s.key === activeKey ? " on" : ""}`}
-              onClick={() => onPick(s.key)}
-              title={s.title}
-            >
-              <Star size={13} fill="currentColor" />
-              <span className="nd-side-name">{s.title}</span>
-            </button>
-          ))}
-        </>
-      )}
-    </aside>
-  );
 }

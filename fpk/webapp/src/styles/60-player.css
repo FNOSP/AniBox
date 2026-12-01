@@ -1022,3 +1022,87 @@
 .player-stage .art-quality-item.on:hover {
   background: #10141c;
 }
+
+/* ── 齿轮「设置」面板：与弹幕面板 / 清晰度菜单统一口径 ──
+   [lc-2611] 用户：「设置这个也不对啊，ui 要统一啊」——截图里设置面板是
+   黑底白字（ArtPlayer 默认 `--art-widget-background: rgba(0,0,0,.85)`），
+   而弹幕面板与清晰度菜单是浅灰纱底黑字，两套并存。
+   这里把设置面板也换成 clear 档纱底：`#C9CDD3` 60% + 文字 `#10141C`，
+   并统一圆角 / 阴影 / 条目高度与内边距。
+
+   ⚠ ArtPlayer 的规则优先级很高（`background-color:#000000bf!important`），
+   所以底色必须用 !important 才盖得住。
+   ⚠ 截图里的 `data-darkreader-inline-fill` 说明用户的浏览器装了 Dark Reader
+   一类深色扩展，它会二次反色 —— 我们能做的是把自己这套配色写正确，
+   扩展的覆盖不在代码范围内。 */
+.player-stage .art-video-player.art-backdrop .art-settings,
+.player-stage .art-video-player .art-settings,
+.player-stage .art-settings {
+  /* [lc-2611] 为什么写得这么啰嗦 —— 实测出来的具体原因：
+     ArtPlayer 注入了一条**带 !important 的逗号选择器组**
+       `.art-settings, .art-video-player.art-backdrop .art-layer-auto-playback,
+        .art-video-player.art-backdrop .art-selector-list, …`
+       { background-color: #000000bf !important }
+     其中命中的是 `.art-video-player.art-backdrop .art-settings`（部分浏览器会
+     按组内任一选择器计算），特异性 (0,3,0)，与 `.player-stage .art-video-player
+     .art-settings` 打平 → **后注入者赢**，而 ArtPlayer 的 CSS 是运行时注入、
+     排在我们的 index.css 之后，于是黑底一直赢。
+     破法：把特异性提到 (0,4,0)（`.art-backdrop` 那一档），稳赢。
+     另外同步覆盖它用的 `--art-widget-background` 变量作双保险。 */
+  --art-widget-background: rgb(201 205 211 / 60%);
+  background: rgb(201 205 211 / 60%) !important;
+  background-color: rgb(201 205 211 / 60%) !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: blur(22px) saturate(120%) !important;
+  backdrop-filter: blur(22px) saturate(120%) !important;
+  border-radius: 14px !important;
+  padding: 6px !important;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 32%) !important;
+  color: #10141c !important;
+  /* 与底栏保持间距，别贴着控件 */
+  bottom: calc(var(--art-control-height) + 10px) !important;
+  right: 16px !important;
+  scrollbar-width: thin;
+}
+.player-stage .art-settings .art-setting-panel .art-setting-item {
+  height: 40px !important;
+  padding: 0 10px !important;
+  border-radius: 9px;
+  color: #10141c !important;
+  transition: background-color 120ms ease;
+}
+.player-stage .art-settings .art-setting-panel .art-setting-item:hover {
+  background-color: rgb(255 255 255 / 55%) !important;
+}
+/* 选中项原来用 --art-theme（默认红）着色，改成浅黑加粗，与清晰度菜单一致 */
+.player-stage .art-settings .art-setting-panel .art-setting-item.art-current {
+  color: #10141c !important;
+  font-weight: 600;
+}
+/* 左组文字 */
+.player-stage .art-settings .art-setting-item-left-text {
+  font-size: 13px !important;
+  color: #10141c !important;
+}
+/* 右组当前值：浅黑次要色（对应弹幕面板的 dm-count 口径） */
+.player-stage .art-settings .art-setting-item-right-tooltip {
+  font-size: 12px !important;
+  color: rgb(16 20 28 / 58%) !important;
+}
+/* 图标与箭头用 currentColor，避免默认白填充在黑底上才好看、在纱底上看不见 */
+.player-stage .art-settings .art-setting-item .art-icon,
+.player-stage .art-settings .art-setting-item svg {
+  fill: currentColor !important;
+  color: #10141c;
+}
+/* 展开后的二级列表（倍速档位 / 画面比例）：同样纱底、条目同尺寸 */
+.player-stage .art-settings .art-setting-panel.art-current > .art-setting-item {
+  color: #10141c !important;
+}
+.player-stage .art-settings .art-setting-item.art-current .art-icon-check {
+  color: #10141c;
+}
+/* 返回上一层的那一条：分隔线改成浅黑 */
+.player-stage .art-settings .art-setting-item-back {
+  border-bottom: 1px solid rgb(16 20 28 / 12%) !important;
+}

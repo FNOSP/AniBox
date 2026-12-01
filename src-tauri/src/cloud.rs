@@ -264,8 +264,164 @@ fn g_u64(v: &Value, keys: &[&str]) -> u64 {
     0
 }
 
-fn g_bool(v: &Value, keys: &[&str]) -> bool {
+/// [lc-2588] 把上游各种时间形态归一成**毫秒时间戳**。0 = 无法识别。
+///
+/// 上游差异实测：
+///   · 秒级整数（115 的 `t`、百度的 `server_mtime`）
+///   · 毫秒级整数（夸克的 `updated_at`）
+///   · ISO8601 字符串（阿里 `updated_at`、123 `updateAt`）：`2024-01-02T03:04:05.000Z`
+///   · HTTP 日期（WebDAV `getlastmodified`）：`Tue, 02 Jan 2024 03:04:05 GMT`
+///
+/// 判定「秒还是毫秒」用数量级：阈值取 1e11（≈ 5138 年，以秒计不可能到这个数），
+/// 小于它按秒，大于等于按毫秒。不依赖字段名，避免每家写一条规则。
+fn to_ms(v: Option<&Value>) -> u64 {
+    let Some(v) = v else { return 0 };
+    let raw = match v {
+        Value::Number(n) => {
+            let n = n.as_u64().unwrap_or(0);
+            if n == 0 {
+                return 0;
+            }
+            if n < 100_000_000_000 {
+                return n.saturating_mul(1000); // 秒
+            }
+            return n; // 已是毫秒
+        }
+        Value::String(s) => s.trim().to_string(),
+        _ => return 0,
+    };
+    if raw.is_empty() {
+        return 0;
+    }
+    // 纯数字字符串（少数字段是字符串包着的秒/毫秒）
+    if raw.chars().all(|c| c.is_ascii_digit()) {
+        let n: u64 = raw.parse().unwrap_or(0);
+        if n == 0 {
+            return 0;
+        }
+        return if n < 100_000_000_000 { n.saturating_mul(1000) } else { n };
+    }
+    if let Some(ms) = parse_iso8601_ms(&raw) {
+        return ms;
+    }
+    if let Some(ms) = parse_http_date_ms(&raw) {
+        return ms;
+    }
+    0
+}
+
+/// 解析 `YYYY-MM-DD[ T]HH:MM[:SS]` 形态（忽略小数秒与后缀时区）。
+///
+/// 不用 chrono：这里只需要「把字段摆进日历」这一个能力，引一个日期库
+/// 只为一个展示字段不划算（项目既有依赖里也没有 chrono）。
+fn parse_iso8601_ms(s: &str) -> Option<u64> {
+    let (date, time) = s.split_once(['T', ' '])?;
+    let mut d = date.split('-');
+    let y: i64 = d.next()?.parse().ok()?;
+    let mo: i64 = d.next()?.parse().ok()?;
+    let da: i64 = d.next()?.parse().ok()?;
+    let mut t = time.split(':');
+    let h: i64 = t.next()?.parse().ok()?;
+    let mi: i64 = t.next().unwrap_or("0").parse().ok()?;
+    let sec_raw = t.next().unwrap_or("0");
+    // 去掉小数秒与 Z / +08:00 之类后缀
+    let sec: i64 = sec_raw
+        .split(['.', 'Z', '+', '-'])
+        .next()
+        .unwrap_or("0")
+        .parse()
+        .unwrap_or(0);
+    if !(1970..=3000).contains(&y) || !(1..=12).contains(&mo) || !(1..=31).contains(&da) {
+        return None;
+    }
+    let days = days_from_civil(y, mo, da);
+    let secs = days * 86400 + h * 3600 + mi * 60 + sec;
+    if secs <= 0 {
+        return None;
+    }
+    Some((secs as u64).saturating_mul(1000))
+}
+
+/// `Tue, 02 Jan 2024 03:04:05 GMT` → ms
+fn parse_http_date_ms(s: &str) -> Option<u64> {
+    let rest = s.split_once(',').map(|(_, r)| r.trim()).unwrap_or(s.trim());
+    let mut parts = rest.split_whitespace();
+    let da: i64 = parts.next()?.parse().ok()?;
+    let mon = match parts.next()? {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let y: i64 = parts.next()?.parse().ok()?;
+    let time = parts.next().unwrap_or("00:00:00");
+    let mut t = time.split(':');
+    let h: i64 = t.next().unwrap_or("0").parse().ok()?;
+    let mi: i64 = t.next().unwrap_or("0").parse().ok()?;
+    let sec: i64 = t.next().unwrap_or("0").parse().ok()?;
+    if !(1970..=3000).contains(&y) {
+        return None;
+    }
+    let days = days_from_civil(y, mon, da);
+    let secs = days * 86400 + h * 3600 + mi * 60 + sec;
+    if secs <= 0 {
+        return None;
+    }
+    Some((secs as u64).saturating_mul(1000))
+}
+
+/// [lc-2588] 给 WebDAV 模块复用的 HTTP 日期解析（`Tue, 02 Jan 2024 03:04:05 GMT` → ms）。
+pub(crate) fn http_date_to_ms(s: &str) -> Option<u64> {
+    parse_http_date_ms(s)
+}
+
+/// 公历日期 → 距 1970-01-01 的天数（Howard Hinnant 的 civil_from_days 逆运算）。
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400; // [0, 399]
+    let mp = (m + 9) % 12; // [0, 11]
+    let doy = (153 * mp + 2) / 5 + d - 1; // [0, 365]
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
+    era * 146097 + doe - 719468
+}
+
+/// [lc-2588] 给其它模块复用的时间归一入口（光鸭等）。
+pub(crate) fn entry_mtime_ms(v: &Value, keys: &[&str]) -> u64 {
+    g_mtime_ms(v, keys)
+}
+
+/// [lc-2588] 从条目里取时间：先试调用方给的键名，再试通用键名。
+fn g_mtime_ms(v: &Value, keys: &[&str]) -> u64 {
     for k in keys {
+        if let Some(x) = v.get(*k) {
+            let ms = to_ms(Some(x));
+            if ms > 0 {
+                return ms;
+            }
+        }
+    }
+    for k in ["mtimeMs", "updated_at", "server_mtime", "updateAt", "mtime", "t"] {
+        if let Some(x) = v.get(k) {
+            let ms = to_ms(Some(x));
+            if ms > 0 {
+                return ms;
+            }
+        }
+    }
+    0
+}
+
+fn g_bool(v: &Value, keys: &[&str]) -> bool {    for k in keys {
         match v.get(*k) {
             Some(Value::Bool(b)) => return *b,
             Some(Value::Number(n)) if n.as_i64() == Some(1) => return true,
@@ -1476,6 +1632,8 @@ pub async fn cloud_list(
                         "isDir": is_dir,
                         "size": g_u64(it, &["size"]),
                         "kind": kind,
+                        // [lc-2588] 阿里 `updated_at` 是 ISO8601 字符串
+                        "mtimeMs": g_mtime_ms(it, &["updated_at"]),
                     })
                 })
                 .collect();
@@ -1545,6 +1703,8 @@ pub async fn cloud_list(
                         "isDir": is_dir,
                         "size": g_u64(it, &["Size", "size", "fileSize"]),
                         "kind": kind,
+                        // [lc-2588] 123 `updateAt` 是 ISO8601 字符串
+                        "mtimeMs": g_mtime_ms(it, &["updateAt", "UpdateAt", "updateTime"]),
                     })
                 })
                 .collect();
@@ -1579,6 +1739,8 @@ fn quark_items(list: &[Value]) -> Vec<Value> {
                 "isDir": is_dir,
                 "size": g_u64(it, &["file_size", "size"]),
                 "kind": kind,
+                // [lc-2588] 夸克 `updated_at` 是毫秒
+                "mtimeMs": g_mtime_ms(it, &["updated_at"]),
             })
         })
         .collect()
@@ -1608,6 +1770,8 @@ fn baidu_items(list: &[Value]) -> Vec<Value> {
                 "isDir": is_dir,
                 "size": g_u64(it, &["size"]),
                 "kind": kind,
+                // [lc-2588] 百度 `server_mtime` 是秒
+                "mtimeMs": g_mtime_ms(it, &["server_mtime"]),
             })
         })
         .collect()
@@ -2155,8 +2319,37 @@ mod tests {
     }
 
     #[test]
-    fn jsonp_parse() {
-        let v = jsonp_or_json("bd__cbs__lumi123({\"errno\":0,\"x\":1})").unwrap();
+    fn mtime_parses_all_upstream_shapes() {
+        // 秒级整数（115 的 t / 百度的 server_mtime）
+        assert_eq!(to_ms(Some(&json!(1704067200u64))), 1_704_067_200_000);
+        // 毫秒级整数（夸克的 updated_at）
+        assert_eq!(to_ms(Some(&json!(1704067200123u64))), 1_704_067_200_123);
+        // ISO8601（阿里 updated_at / 123 updateAt）
+        assert_eq!(to_ms(Some(&json!("2024-01-02T03:04:05.000Z"))), 1_704_164_645_000);
+        assert_eq!(to_ms(Some(&json!("2024-01-02 03:04:05"))), 1_704_164_645_000);
+        // HTTP 日期（WebDAV getlastmodified）
+        assert_eq!(to_ms(Some(&json!("Tue, 02 Jan 2024 03:04:05 GMT"))), 1_704_164_645_000);
+        // 数字串
+        assert_eq!(to_ms(Some(&json!("1704067200"))), 1_704_067_200_000);
+        // 认不出来就给 0，不猜
+        assert_eq!(to_ms(Some(&json!("not a date"))), 0);
+        assert_eq!(to_ms(Some(&json!(0))), 0);
+        assert_eq!(to_ms(None), 0);
+    }
+
+    #[test]
+    fn g_mtime_prefers_explicit_key_then_falls_back() {
+        // 调用方点名的键优先
+        let v = json!({"t": 1704067200u64, "updated_at": 1704067200000u64});
+        assert_eq!(g_mtime_ms(&v, &["t"]), 1_704_067_200_000);
+        // 没点名就按通用候选序列试
+        assert_eq!(g_mtime_ms(&v, &[]), 1_704_067_200_000);
+        // 全缺失 → 0
+        assert_eq!(g_mtime_ms(&json!({"name":"x"}), &["t"]), 0);
+    }
+
+    #[test]
+    fn jsonp_parse() {        let v = jsonp_or_json("bd__cbs__lumi123({\"errno\":0,\"x\":1})").unwrap();
         assert_eq!(v.get("errno").and_then(|x| x.as_i64()), Some(0));
         let v = jsonp_or_json("{\"a\":2}").unwrap();
         assert_eq!(v.get("a").and_then(|x| x.as_i64()), Some(2));

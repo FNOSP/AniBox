@@ -4972,6 +4972,8 @@ pub fn run() {
             // [lc-2580] 目录收藏即入库（收藏 = 加入媒体库 + 立刻扫描）
             cloud_library::cloud_library_favorite_folder,
             cloud_library::cloud_library_favorites,
+            // [lc-2588] 文件管理器式的统一浏览：网盘/WebDAV/媒体服务器同形状（带修改时间）
+            cloud_source::cloud_browse,
             jav_library::jav_library_all,
             jav_settings::jav_settings_get,
             jav_settings::jav_settings_set,

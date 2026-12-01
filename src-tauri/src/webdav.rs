@@ -235,6 +235,12 @@ fn parse_propfind_entry(block: &str, base: &str) -> Option<Value> {
     } else {
         "other"
     };
+    // [lc-2588] getlastmodified 是 HTTP 日期（`Tue, 02 Jan 2024 03:04:05 GMT`）
+    let mtime_ms = xml_tags(block, "getlastmodified")
+        .first()
+        .map(|s| s.trim())
+        .and_then(crate::cloud::http_date_to_ms)
+        .unwrap_or(0);
     Some(json!({
         "fileId": full_url,      // WebDAV 的「id」就是完整 URL
         "navId": full_url.clone(),
@@ -243,6 +249,7 @@ fn parse_propfind_entry(block: &str, base: &str) -> Option<Value> {
         "isDir": is_dir,
         "size": size,
         "kind": kind,
+        "mtimeMs": mtime_ms,
     }))
 }
 

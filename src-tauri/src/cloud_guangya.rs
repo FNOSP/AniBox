@@ -394,6 +394,8 @@ pub(crate) async fn list(fid: &str, cursor: &str) -> Result<Value, String> {
                 "kind": kind,
                 // 光鸭列表自带 gcid —— 匿名字幕精确匹配键，透出给前端/媒体库用
                 "hash": normalize_gcid(it.get("gcid").and_then(|x| x.as_str()).unwrap_or("")),
+                // [lc-2588] 修改时间：光鸭用 updateTime（毫秒）或 createTime（秒）之一
+                "mtimeMs": crate::cloud::entry_mtime_ms(it, &["updateTime", "modifyTime", "createTime"]),
             })
         })
         .collect();

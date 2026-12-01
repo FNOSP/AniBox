@@ -17,6 +17,12 @@ mod cloud_123;
 mod cloud_guangya;
 // [lc-1811] 云盘直链本地续签代理 + ffmpeg HLS 本地转码（播放中途换链）
 mod cloud_proxy;
+// [lc-2568] 网盘文件名解析器：多候选标题 + 文件夹兜底 + 技术标签剔除（思路借鉴 boxplayer
+// mediaFileNormalizer，实现自写，见文件头）。从 cloud_library.rs 拆出以便单测独立跑。
+mod cloud_parse;
+// [lc-2574] 统一来源抽象：网盘 / WebDAV / 媒体服务器收敛成同一个 list 入口，
+// 扫描器只认 SourceEntry，不再写死某一家（加新来源只补一个分派分支）。
+mod cloud_source;
 mod cloud_library;
 mod jav_library;
 mod jav_dict;
@@ -4957,6 +4963,15 @@ pub fn run() {
             cloud_library::cloud_library_scan,
             cloud_library::cloud_library_remove,
             cloud_library::cloud_library_scrape,
+            // [lc-2572] 媒体库页的网盘虚拟库：总览 + 按剧取详情
+            cloud_library::cloud_library_overview,
+            cloud_library::cloud_library_title,
+            // [lc-2573] 收藏即入库 + 定时重扫的状态查询/触发
+            cloud_library::cloud_library_health,
+            cloud_library::cloud_library_auto_scan_tick,
+            // [lc-2580] 目录收藏即入库（收藏 = 加入媒体库 + 立刻扫描）
+            cloud_library::cloud_library_favorite_folder,
+            cloud_library::cloud_library_favorites,
             jav_library::jav_library_all,
             jav_settings::jav_settings_get,
             jav_settings::jav_settings_set,

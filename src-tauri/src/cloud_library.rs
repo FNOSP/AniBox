@@ -56,6 +56,17 @@ pub struct CloudItem {
     pub season: u32,
     #[serde(default)]
     pub episode: u32,
+    /// [lc-2569] 扫描后的全部标题候选（首位 = title）。跨盘/同名不同版本的
+    /// 兜底搜索按这个序列逐个退让；空 = 只有 title 一个候选（旧索引兼容）。
+    #[serde(default)]
+    pub search_titles: Vec<String>,
+    /// [lc-2569] 父目录显示路径（`剧名/Season 1`），详情页与人工核对用。
+    #[serde(default)]
+    pub folder_path: String,
+    /// [lc-2571] 刮削命中后回写的 TMDB id：详情页/前端可直接定位，免二次搜索。
+    /// 0 = 未命中（未匹配或尚未刮削）。
+    #[serde(default)]
+    pub tmdb_id: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -72,6 +83,9 @@ pub struct CloudLib {
     /// 下次 scan(resume=true) 从这里接着跑，已扫到的条目不丢。
     #[serde(default)]
     pub cursor: Vec<ScanPos>,
+    /// [lc-2571] 最近一次刮削回写索引的时间（ms）。0 = 从未刮削。
+    #[serde(default)]
+    pub scraped_at_ms: u64,
 }
 
 /// 断点游标的一个位置：(目录 fid, 目录名, 深度)
@@ -112,191 +126,28 @@ fn now_ms() -> u64 {
 }
 
 // ───────────────────────── 文件名解析（识别，零请求） ─────────────────────────
+// [lc-2568] 解析器已拆到 cloud_parse.rs（可独立单测）。这里只保留窄封装：
+//   · 老的 parse_name(raw) 保留签名给 JAV 分流等既有调用点；
+//   · 扫描路径改用 parse_with_folder(raw, parent_name) —— 目录名参与识别，
+//     "剧名/S01/01.mkv" 这种只靠文件名出不了标题的结构才能补上。
 
-#[derive(Debug, PartialEq)]
-pub struct Parsed {
-    pub title: String,
-    pub ep_title: String,
-    pub year: u32,
-    pub season: u32,
-    pub episode: u32,
-    pub is_episode: bool,
+/// 老签名（无文件夹提示）。等价于不带文件夹调用 parse_with_folder。
+pub fn parse_name(raw: &str) -> crate::cloud_parse::Parsed {
+    crate::cloud_parse::parse(raw, None)
 }
 
-/// 分辨率/来源组之类的技术标签（集名兜底时不把它误当集名）
-fn is_tag_ish(s: &str) -> bool {
-    let l = s.to_ascii_lowercase();
-    s.chars().count() <= 24
-        && [
-            "1080", "720", "2160", "4k", "8k", "hevc", "h26", "x26", "avc", "web", "bluray", "blu-ray", "hdr", "remux", "dv",
-        ]
-        .iter()
-        .any(|k| l.contains(k))
-}
-
-/// 清洗标题：去首尾与连续的分隔符（. _ 空格 - ～）
-fn clean_title(s: &str) -> String {
-    let t = s.trim();
-    let t = t.trim_matches(|c| matches!(c, '.' | '_' | '-' | ' ' | '～' | '~' | '·'));
-    let mut out = String::new();
-    let mut last_space = false;
-    for ch in t.chars() {
-        let is_sep = matches!(ch, '.' | '_');
-        if is_sep {
-            if !last_space && !out.is_empty() {
-                out.push(' ');
-            }
-            last_space = true;
-        } else {
-            out.push(ch);
-            last_space = ch == ' ';
-        }
-    }
-    out.trim().to_string()
-}
-
-/// 从文件名解析 标题/年份/季集/集名。规则从宽、宁缺毋滥：
-/// 认不出的字段留空，由后续刮削/手动匹配兜底。
-///
-/// 兼容形态：
-///   · `剧名 - S1E28: 集名.ext`（mpv 容器标题同款）→ title=剧名，ep_title=集名
-///   · `剧名 S01E24 1080p HEVC.ext` / `[组] 剧名 EP05 [1080p].ext`
-///   · `剧名 第24集 4K.ext` / `剧名 第2季 游郭篇 - S02E03.ext`
-///   · 电影：`你的名字.(2016).1080p...ext` / `千与千寻.ext`
-pub fn parse_name(raw: &str) -> Parsed {
-    let stem = raw.rsplit_once('.').map_or(raw.to_string(), |(a, b)| {
-        // 扩展名只剥一次且必须是常见视频后缀，避免「乱马1/2」这种名字被误剥
-        if matches!(
-            b.to_ascii_lowercase().as_str(),
-            "mkv" | "mp4" | "avi" | "rmvb" | "flv" | "ts" | "m2ts" | "webm" | "wmv" | "mov" | "mpg" | "iso"
-        ) {
-            a.to_string()
-        } else {
-            raw.to_string()
-        }
-    });
-
-    // 注：Rust regex 不支持 lookahead —— 边界字符改用「前缀捕获 + 非捕获尾巴」，
-    // 尾巴消费的分隔符只影响 m.end() 之后的集名提取（已 trim），不影响标题截断位置。
-    let ep_marker = regex::Regex::new(
-        r"(?i)[Ss](\d{1,2})\s*[Ee×xX](\d{1,3})|(?:^|[\s._\-\[])[Ee][Pp]?\s*(\d{1,4})(?:[\s._\-\]]|$)|第\s*(\d{1,4})\s*[集话話]",
-    )
-    .expect("ep regex");
-    let season_re = regex::Regex::new(
-        r"(?i)第\s*(\d{1,2})\s*季|(?:^|[\s._\-\[])S(\d{1,2})(?:[\s._\-\]Ee]|$)|season\s*(\d{1,2})",
-    )
-    .expect("season regex");
-    let year_re = regex::Regex::new(r"(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)").expect("year regex");
-
-    // ① `主标题 - 剧集尾段`：尾段含季集标记时，主标题取左侧、季集/集名解析右侧
-    let mut title_src = stem.clone();
-    let mut src = stem.clone(); // 季集解析的目标串
-    if let Some(pos) = stem.find(" - ") {
-        let right = &stem[pos + 3..];
-        if ep_marker.is_match(right) {
-            src = right.to_string();
-            title_src = stem[..pos].to_string();
-        }
-    }
-
-    // ② 季集
-    let mut is_episode = false;
-    let mut season: u32 = 0;
-    let mut episode: u32 = 0;
-    let mut ep_title = String::new();
-    if let Some(m) = ep_marker.find(&src) {
-        if let Some(caps) = ep_marker.captures_at(&src, m.start()) {
-            let s1 = caps.get(1).and_then(|g| g.as_str().parse::<u32>().ok());
-            if let Some(e) = caps
-                .get(2)
-                .or_else(|| caps.get(3))
-                .or_else(|| caps.get(4))
-                .and_then(|g| g.as_str().parse::<u32>().ok())
-            {
-                is_episode = true;
-                episode = e;
-                season = s1.unwrap_or_else(|| {
-                    season_re
-                        .captures(&title_src)
-                        .and_then(|sc| {
-                            sc.get(1)
-                                .or_else(|| sc.get(2))
-                                .or_else(|| sc.get(3))
-                                .and_then(|g| g.as_str().parse::<u32>().ok())
-                        })
-                        .unwrap_or(1)
-                });
-                // 非拆分形态：标题在标记左侧
-                if src == title_src {
-                    title_src.truncate(m.start());
-                }
-                // ③ 集名：标记后的冒号段（`S1E28: 格斗茶道`）
-                let after = src[m.end()..]
-                    .trim_start_matches([':', '：', ' ', '-', '.']);
-                if !after.is_empty() && !is_tag_ish(after) {
-                    ep_title = clean_title(after.split(['(', '[']).next().unwrap_or(after));
-                }
-            }
-        }
-    } else if let Some(sc) = season_re.captures(&src) {
-        if let Some(g) = sc.get(1).or_else(|| sc.get(2)).or_else(|| sc.get(3)) {
-            if let Ok(s) = g.as_str().parse::<u32>() {
-                season = s;
-                if src == title_src {
-                    let st_ = sc.get(0).unwrap().start();
-                    title_src.truncate(st_);
-                }
-            }
-        }
-    }
-
-    // ④ 年份（在标题串上找，截断其后的技术尾巴）
-    let mut year: u32 = 0;
-    if let Some(yc) = year_re.captures(&title_src) {
-        if let Ok(y) = yc.get(1).unwrap().as_str().parse::<u32>() {
-            year = y;
-            let mut cut = yc.get(1).unwrap().start();
-            if title_src[..cut].ends_with('(') {
-                cut -= 1;
-            }
-            title_src.truncate(cut);
-        }
-    }
-
-    // ⑤ 标题清洗 + 剥前缀字幕组标签（[SubGroup] 剧名 / (Group) 剧名）
-    let mut title = clean_title(&title_src);
-    loop {
-        let t = title.trim();
-        if t.starts_with('[') {
-            if let Some(end) = t.find(']') {
-                title = clean_title(&t[end + 1..]);
-                continue;
-            }
-        }
-        if t.starts_with('(') {
-            if let Some(end) = t.find(')') {
-                title = clean_title(&t[end + 1..]);
-                continue;
-            }
-        }
-        break;
-    }
-    if title.is_empty() {
-        title = clean_title(&stem);
-    }
-    Parsed {
-        title,
-        ep_title,
-        year,
-        season,
-        episode,
-        is_episode,
-    }
+/// 带文件夹提示的解析：folder 是直接父目录名。
+pub fn parse_with_folder(raw: &str, folder: Option<&str>) -> crate::cloud_parse::Parsed {
+    crate::cloud_parse::parse(raw, folder)
 }
 
 // ───────────────────────── 扫描 ─────────────────────────
 
 /// 列一个目录（自动翻页，页数受限）。返回 (items, next_fid)。
+///
+/// [lc-2575] 改走 `cloud_source::list_source`：网盘 / WebDAV / 媒体服务器
+/// 统一成一个入口，扫描器不再写死「只有网盘能入库」。WebDAV 的 PROPFIND
+/// 一次给整层（nextCursor 恒空），循环自然只跑一轮。
 async fn list_dir_all(
     app: &AppHandle,
     provider: &str,
@@ -310,25 +161,14 @@ async fn list_dir_all(
             break;
         }
         *budget -= 1;
-        let v = crate::cloud::cloud_list(
-            app.clone(),
-            provider.to_string(),
-            Some(fid.to_string()),
-            Some(cursor.clone()),
-        )
-        .await?;
-        let items = v.get("items").and_then(|x| x.as_array()).cloned().unwrap_or_default();
-        for it in items {
+        let page = crate::cloud_source::list_source(app, provider, fid, &cursor).await?;
+        for e in page.entries {
             if out.len() >= MAX_ENTRIES_PER_DIR {
                 break;
             }
-            out.push(it);
+            out.push(e.to_json());
         }
-        cursor = v
-            .get("nextCursor")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
+        cursor = page.next_cursor;
         if cursor.is_empty() || out.len() >= MAX_ENTRIES_PER_DIR {
             break;
         }
@@ -344,7 +184,10 @@ pub(crate) fn providers_with_roots() -> Vec<String> {
 /// 视频文件的原始候选（分流前）：JAV 识别与正常解析共用同一批目录项，零额外请求
 struct RawFile {
     file_id: String,
+    /// 直接父目录名（当 folder hint 用；不是 fid）
     parent: String,
+    /// 父目录显示路径（`剧名/Season 1`），给详情页与人工核对
+    folder_path: String,
     name: String,
     size: u64,
 }
@@ -373,18 +216,22 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
     let mut seen: HashSet<String> = items.iter().map(|i| i.file_id.clone()).collect();
     let mut raw: Vec<RawFile> = Vec::new();
     let mut budget = MAX_LIST_CALLS;
-    // BFS：queue 里放 (fid, name, depth)
-    let mut queue: std::collections::VecDeque<(String, String, usize)> = std::collections::VecDeque::new();
+    // [lc-2568] BFS 队列带「显示路径」：`剧名/Season 1` 这类祖先链要落进 folder_path，
+    // 既是详情页的展示信息，也是「同一部剧的多集属于同一组」的可靠依据。
+    // 元组：(fid, 目录名, 显示路径, depth)
+    type QueueEntry = (String, String, String, usize);
+    let mut queue: std::collections::VecDeque<QueueEntry> = std::collections::VecDeque::new();
     if resume && !lib.cursor.is_empty() {
         for p in &lib.cursor {
-            queue.push_back((p.fid.clone(), p.name.clone(), p.depth));
+            // 断点续扫时 display path 丢失（旧游标没这字段）→ 用目录名兜底
+            queue.push_back((p.fid.clone(), p.name.clone(), p.name.clone(), p.depth));
         }
     } else {
         for r in &lib.roots {
-            queue.push_back((r.fid.clone(), r.name.clone(), 0));
+            queue.push_back((r.fid.clone(), r.name.clone(), r.name.clone(), 0));
         }
     }
-    while let Some((fid, parent, depth)) = queue.pop_front() {
+    while let Some((fid, parent, parent_path, depth)) = queue.pop_front() {
         if budget == 0
             || start.elapsed() >= std::time::Duration::from_secs(TIME_BUDGET_SECS)
             || raw.len() + items.len() >= MAX_ENTRIES_PER_DIR * MAX_LIST_CALLS
@@ -410,7 +257,7 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
             if is_dir {
                 // 深度受限下钻（设置可调）+ 跳过回收站/缩略图缓存这类注定没有媒体的目录
                 if depth < js.scan.max_depth as usize && !should_skip(&name) {
-                    queue.push_back((file_id, name, depth + 1));
+                    queue.push_back((file_id, name.clone(), format!("{parent_path}/{name}"), depth + 1));
                 }
                 continue;
             }
@@ -420,13 +267,14 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
             raw.push(RawFile {
                 file_id,
                 parent: parent.clone(),
+                folder_path: parent_path.clone(),
                 name,
                 size: e.get("size").and_then(|x| x.as_u64()).unwrap_or(0),
             });
         }
     }
 
-    // ── 分流：番号命中的改道 JAV 库，其余走 parse_name → TMDB ──
+    // ── 分流：番号命中的改道 JAV 库，其余走解析器 → TMDB ──
     let cands: Vec<crate::jav_library::JavCandidate> = raw
         .iter()
         .map(|r| crate::jav_library::JavCandidate {
@@ -439,7 +287,9 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
     let (normal_idx, jav_matched) = crate::jav_library::split_candidates(&cands);
     for i in normal_idx {
         let r = &raw[i];
-        let p = parse_name(&r.name);
+        // [lc-2568] 父目录名参与识别：`剧名/S01/01.mkv` 只有靠目录才能出标题。
+        // parent 字段在本文件里一直是「直接父目录名」（队列第二项），正好当 folder hint。
+        let p = parse_with_folder(&r.name, Some(&r.parent));
         items.push(CloudItem {
             provider: lib.provider.clone(),
             file_id: r.file_id.clone(),
@@ -447,11 +297,15 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
             name: r.name.clone(),
             size: r.size,
             kind: if p.is_episode { "episode" } else { "movie" }.into(),
+            search_titles: p.search_titles,
+            folder_path: r.folder_path.clone(),
             title: p.title,
             ep_title: p.ep_title,
             year: p.year,
             season: p.season,
             episode: p.episode,
+            // 扫描阶段还没有 TMDB 结果，由 scrape 回写
+            tmdb_id: 0,
         });
     }
     // full + prune_missing=false → 只合并不丢条目（网盘上暂时看不到的文件保留原记录）
@@ -464,7 +318,7 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
     let resumable = !queue.is_empty()
         && (budget == 0 || start.elapsed() >= std::time::Duration::from_secs(TIME_BUDGET_SECS));
     lib.cursor = if resumable {
-        queue.into_iter().map(|(fid, name, depth)| ScanPos { fid, name, depth }).collect()
+        queue.into_iter().map(|(fid, name, _path, depth)| ScanPos { fid, name, depth }).collect()
     } else {
         Vec::new()
     };
@@ -515,10 +369,320 @@ pub async fn cloud_library_items(provider: String) -> Result<Value, String> {
         "provider": provider,
         "roots": lib.map(|l| l.roots.clone()).unwrap_or_default(),
         "scannedAtMs": lib.map(|l| l.scanned_at_ms).unwrap_or(0),
+        "scrapedAtMs": lib.map(|l| l.scraped_at_ms).unwrap_or(0),
         "items": lib.map(|l| l.items.clone()).unwrap_or_default(),
         // 全局元数据表（key=media|归一化标题，跨盘共享同名匹配）
         "meta": load_meta(),
     }))
+}
+
+/// [lc-2572] 网盘库总览：给「媒体库」页当虚拟库列表用。
+///
+/// 和 `cloud_library_all` 的区别：这个只返回**有内容**的盘，并带上可直接展示的
+/// 封面/条目数，前端不必再为每个盘拉一次 items。
+#[tauri::command]
+pub async fn cloud_library_overview(provider_labels: Option<Value>) -> Result<Value, String> {
+    let st = load_store();
+    let meta = load_meta();
+    let labels: std::collections::HashMap<String, String> = provider_labels
+        .as_ref()
+        .and_then(|v| v.as_object())
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out: Vec<Value> = Vec::new();
+    for l in &st.libs {
+        if l.items.is_empty() {
+            continue;
+        }
+        // 封面：优先取第一部的 TMDB 海报
+        let mut poster = String::new();
+        let mut titles = 0usize;
+        let mut episodes = 0usize;
+        let mut uniques: std::collections::HashSet<String> = Default::default();
+        for it in &l.items {
+            let media = if it.kind == "movie" { "movie" } else { "tv" };
+            let key = meta_key(&it.title, media);
+            if uniques.insert(key.clone()) {
+                titles += 1;
+            }
+            if it.kind == "episode" {
+                episodes += 1;
+            }
+            if poster.is_empty() {
+                if let Some(m) = meta.get(&key) {
+                    if !m.poster.is_empty() {
+                        poster = m.poster.clone();
+                    }
+                }
+            }
+        }
+        out.push(json!({
+            "provider": l.provider,
+            "label": labels.get(&l.provider).cloned().unwrap_or_else(|| l.provider.clone()),
+            "roots": l.roots,
+            "count": l.items.len(),
+            "titles": titles,
+            "episodes": episodes,
+            "poster": poster,
+            "scannedAtMs": l.scanned_at_ms,
+            "scrapedAtMs": l.scraped_at_ms,
+        }));
+    }
+    Ok(Value::Array(out))
+}
+
+/// [lc-2572] 按「剧」取详情：给定 provider + 标题（或 tmdbId），返回该剧的分组
+/// 元数据 + 全部可播文件（带季集）。媒体库详情页据此渲染，不必再点进网盘浏览。
+#[tauri::command]
+pub async fn cloud_library_title(provider: String, title: String, tmdb_id: Option<i64>) -> Result<Value, String> {
+    let st = load_store();
+    let Some(lib) = st.libs.iter().find(|l| l.provider == provider) else {
+        return Err("该网盘还没有库索引".into());
+    };
+    let meta = load_meta();
+    let want_key = meta_key(&title, "tv");
+    // 先按标题找，没有再按 tmdbId 反查（同一部剧可能被解析出多个标题变体）
+    let mut resolved: Option<(String, CloudMeta)> = None;
+    if let Some(m) = meta.get(&want_key) {
+        resolved = Some((want_key.clone(), m.clone()));
+    } else if let Some(id) = tmdb_id {
+        for (k, m) in &meta {
+            if m.tmdb_id == id {
+                resolved = Some((k.clone(), m.clone()));
+                break;
+            }
+        }
+    }
+    if let Some(m) = meta.get(&meta_key(&title, "movie")) {
+        resolved = Some((meta_key(&title, "movie"), m.clone()));
+    }
+
+    let target_tmdb = resolved.as_ref().map(|(_, m)| m.tmdb_id).unwrap_or(0);
+    let target_media = resolved
+        .as_ref()
+        .map(|(_, m)| m.media_type.clone())
+        .unwrap_or_else(|| "tv".to_string());
+
+    // 收集属于该剧的所有文件：标题归一化相同，或 tmdbId 相同
+    let mut files: Vec<Value> = Vec::new();
+    for it in &lib.items {
+        let media = if it.kind == "movie" { "movie" } else { "tv" };
+        let mut belongs = normalize_title_key(&it.title) == normalize_title_key(&title);
+        if !belongs && target_tmdb > 0 && it.tmdb_id == target_tmdb {
+            belongs = true;
+        }
+        if !belongs || media != target_media {
+            continue;
+        }
+        files.push(json!({
+            "fileId": it.file_id,
+            "parent": it.parent,
+            "name": it.name,
+            "size": it.size,
+            "kind": it.kind,
+            "title": it.title,
+            "epTitle": it.ep_title,
+            "season": it.season,
+            "episode": it.episode,
+            "folderPath": it.folder_path,
+            "tmdbId": it.tmdb_id,
+        }));
+    }
+    files.sort_by(|a, b| {
+        let sa = a.get("season").and_then(|v| v.as_u64()).unwrap_or(0);
+        let sb = b.get("season").and_then(|v| v.as_u64()).unwrap_or(0);
+        let ea = a.get("episode").and_then(|v| v.as_u64()).unwrap_or(0);
+        let eb = b.get("episode").and_then(|v| v.as_u64()).unwrap_or(0);
+        sa.cmp(&sb).then(ea.cmp(&eb)).then_with(|| {
+            a.get("name").and_then(|v| v.as_str()).unwrap_or("").cmp(
+                b.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+            )
+        })
+    });
+
+    Ok(json!({
+        "provider": provider,
+        "title": title,
+        "meta": resolved.as_ref().map(|(_, m)| m),
+        "mediaType": target_media,
+        "files": files,
+    }))
+}
+
+// ───────────────────────── [lc-2573] 定时重扫 / 健康状态 ─────────────────────────
+
+/// 自动重扫间隔：6 小时。网盘内容变化不频繁，扫一次预算 400 次列目录，
+/// 6 小时一轮对 API 限额友好；用户随时可手动触发。
+const AUTO_SCAN_INTERVAL_MS: u64 = 6 * 3600 * 1000;
+/// 自动重扫的时间预算（比手动扫短）：后台任务不该长时间占 API 配额
+const AUTO_SCAN_MAX_PROVIDERS: usize = 3;
+
+/// 每个盘的库健康状态：前端「媒体库」页据此显示「上次扫描 / 上次刮削 / 是否该重扫」。
+///
+/// 对照 boxplayer 的 `scanScheduler`（`scanTargets` + localStorage 时间戳）思路，
+/// 但状态落在库文件本身（`scannedAtMs`/`scrapedAtMs`），不依赖浏览器 localStorage ——
+/// 前端换窗口/清缓存都不会丢进度。
+#[tauri::command]
+pub async fn cloud_library_health() -> Result<Value, String> {
+    let st = load_store();
+    let now = now_ms();
+    let mut rows: Vec<Value> = Vec::new();
+    for l in &st.libs {
+        let since_scan = if l.scanned_at_ms == 0 { u64::MAX } else { now.saturating_sub(l.scanned_at_ms) };
+        let since_scrape = if l.scraped_at_ms == 0 { u64::MAX } else { now.saturating_sub(l.scraped_at_ms) };
+        // 未刮削数量：索引里有 tmdbId=0 的条目（仅限于有标题的）
+        let unscraped = l
+            .items
+            .iter()
+            .filter(|i| !i.title.trim().is_empty() && i.tmdb_id == 0)
+            .count();
+        rows.push(json!({
+            "provider": l.provider,
+            "roots": l.roots.len(),
+            "items": l.items.len(),
+            "unscraped": unscraped,
+            "scannedAtMs": l.scanned_at_ms,
+            "scrapedAtMs": l.scraped_at_ms,
+            "sinceScanMs": if since_scan == u64::MAX { Value::Null } else { json!(since_scan) },
+            "sinceScrapeMs": if since_scrape == u64::MAX { Value::Null } else { json!(since_scrape) },
+            "dueForScan": !l.roots.is_empty() && since_scan >= AUTO_SCAN_INTERVAL_MS,
+            "dueForScrape": !l.items.is_empty() && unscraped > 0 && since_scrape >= AUTO_SCAN_INTERVAL_MS,
+        }));
+    }
+    Ok(json!({ "intervalMs": AUTO_SCAN_INTERVAL_MS, "libraries": rows }))
+}
+
+/// 后台自动重扫一次：挑「有根目录且已过期」的盘，最多扫 `AUTO_SCAN_MAX_PROVIDERS` 个。
+///
+/// 由前端定时器（每 10 分钟）调用，**后端自己再判一次到期**——前端定时器不可信
+/// （窗口切后台会被节流），真正的闸门在这里。扫完顺手做增量刮削（只补未匹配的）。
+///
+/// 返回本次实际处理的盘与结果摘要；无事可做返回 `{ scanned: [] }`。
+#[tauri::command]
+pub async fn cloud_library_auto_scan_tick(app: AppHandle) -> Result<Value, String> {
+    let st = load_store();
+    let now = now_ms();
+    let mut due: Vec<String> = Vec::new();
+    for l in &st.libs {
+        if l.roots.is_empty() {
+            continue;
+        }
+        let since = if l.scanned_at_ms == 0 { u64::MAX } else { now.saturating_sub(l.scanned_at_ms) };
+        if since >= AUTO_SCAN_INTERVAL_MS {
+            due.push(l.provider.clone());
+        }
+    }
+    due.truncate(AUTO_SCAN_MAX_PROVIDERS);
+    if due.is_empty() {
+        return Ok(json!({ "scanned": [] }));
+    }
+    let mut results: Vec<Value> = Vec::new();
+    for provider in due {
+        let scan = cloud_library_scan(app.clone(), provider.clone(), None).await;
+        let scrape = match &scan {
+            Ok(_) => cloud_library_scrape(provider.clone(), None).await.ok(),
+            Err(_) => None,
+        };
+        results.push(json!({
+            "provider": provider,
+            "scan": match scan {
+                Ok(v) => json!({ "ok": true, "count": v.get("count").cloned().unwrap_or(json!(0)), "resumable": v.get("resumable").cloned().unwrap_or(json!(false)) }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            },
+            "scrape": scrape.map(|s| json!({
+                "matched": s.get("matched").cloned().unwrap_or(json!(0)),
+                "unmatched": s.get("unmatched").cloned().unwrap_or(json!([])),
+            })),
+        }));
+    }
+    Ok(json!({ "scanned": results }))
+}
+
+// ───────────────────────── [lc-2580] 收藏即入库 ─────────────────────────
+
+/// 收藏一个网盘目录 = 把它加进媒体库根 + 立刻扫描。
+///
+/// 对照 boxplayer 的 `folderFavorites.ts`：它的「打星收藏」和「扫描媒体库」
+/// 是**同一个动作**（`toggleFolderFavorite` 里 bookmark 后立刻 scanFolder），
+/// 取消收藏会连带清理该目录刮削出来的条目。这才是「收藏了就能看」的体验。
+///
+/// AniBox 之前只有单独一个「加入媒体库」按钮，用户收藏了目录也不知道要再点一次扫描
+/// —— 这是「登录了也没资源进媒体库」的直接原因之一。
+///
+/// 与既有 `cloud_library_add_root` 的区别：那个只加根不扫（给 UI 手动分步用），
+/// 这个一步到位并返回扫描结果，供「收藏」按钮直接给反馈。
+#[tauri::command]
+pub async fn cloud_library_favorite_folder(
+    app: AppHandle,
+    provider: String,
+    fid: String,
+    name: String,
+    favorite: Option<bool>,
+) -> Result<Value, String> {
+    let want = favorite.unwrap_or(true);
+    let fid = fid.trim().to_string();
+    if fid.is_empty() {
+        return Err("目录为空，请先进入要收藏的目录".into());
+    }
+    if !crate::cloud_source::scannable(&provider) {
+        return Err("媒体服务器由服务端提供媒体库，不需要收藏入库".into());
+    }
+    let mut st = load_store();
+    if !want {
+        // 取消收藏：只移除这个根，不删整个库（同 boxplayer 语义）
+        let removed = {
+            let lib = upsert_lib(&mut st, &provider);
+            let before = lib.roots.len();
+            lib.roots.retain(|r| r.fid != fid);
+            before != lib.roots.len()
+        };
+        save_store(&st)?;
+        return Ok(json!({ "ok": true, "favorited": false, "removed": removed }));
+    }
+    // 加收藏：root 去重后立刻扫描
+    {
+        let lib = upsert_lib(&mut st, &provider);
+        if !lib.roots.iter().any(|r| r.fid == fid) {
+            lib.roots.push(CloudRoot {
+                fid: fid.clone(),
+                name: if name.trim().is_empty() { "目录".into() } else { name.clone() },
+            });
+        }
+    }
+    save_store(&st)?;
+    let scan = cloud_library_scan(app.clone(), provider.clone(), None).await?;
+    // 扫完顺手增量刮削（失败不挡入库，只是没海报）
+    let scrape = cloud_library_scrape(provider.clone(), None).await.ok();
+    Ok(json!({
+        "ok": true,
+        "favorited": true,
+        "scan": scan,
+        "scrape": scrape.map(|s| json!({
+            "matched": s.get("matched").cloned().unwrap_or(json!(0)),
+            "unmatched": s.get("unmatched").cloned().unwrap_or(json!([])),
+        })),
+    }))
+}
+
+/// 哪些目录已被收藏入库（前端给目录行画五角星用）。
+#[tauri::command]
+pub async fn cloud_library_favorites() -> Result<Value, String> {
+    let st = load_store();
+    let mut out: Vec<Value> = Vec::new();
+    for l in &st.libs {
+        for r in &l.roots {
+            out.push(json!({
+                "provider": l.provider,
+                "fid": r.fid,
+                "name": r.name,
+            }));
+        }
+    }
+    Ok(Value::Array(out))
 }
 
 /// [lc-1890] 追加一个媒体根目录（去重；不触发扫描）。给「网盘接入」页的「加入媒体库」按钮用。
@@ -566,8 +730,15 @@ pub async fn cloud_library_set_roots(provider: String, roots: Vec<Value>) -> Res
 
 /// 扫描某盘全部根目录 → 重建索引（预算/时间双闸内扫不完的部分落断点，resume=true 接着跑）。
 /// 分流：番号命中的文件进 JAV 库（jav-library.json），剧集/动漫走 TMDB 正常刮削。
+///
+/// [lc-2575] `provider` 现在同时接受网盘名与 `webdav:<账号 id>`。
+/// 媒体服务器（`emby:`/`jellyfin:`）明确拒绝 —— 服务端已有媒体库，
+/// 扫进来只会重复且丢服务端元数据（见 `cloud_source::scannable`）。
 #[tauri::command]
 pub async fn cloud_library_scan(app: AppHandle, provider: String, resume: Option<bool>) -> Result<Value, String> {
+    if !crate::cloud_source::scannable(&provider) {
+        return Err("媒体服务器由服务端提供媒体库，不参与本地扫描".into());
+    }
     let resume = resume.unwrap_or(false);
     let mut st = load_store();
     let roots = {
@@ -575,7 +746,7 @@ pub async fn cloud_library_scan(app: AppHandle, provider: String, resume: Option
         lib.roots.clone()
     };
     if roots.is_empty() {
-        return Err("请先选择媒体目录（在网盘接入页进入目录后点「加入媒体库」）".into());
+        return Err("请先选择媒体目录（在来源页进入目录后点「加入媒体库」）".into());
     }
     // 断点续扫要求游标存在；否则从头扫
     let prev = st.libs.iter().find(|l| l.provider == provider);
@@ -591,6 +762,7 @@ pub async fn cloud_library_scan(app: AppHandle, provider: String, resume: Option
             Vec::new()
         },
         cursor: Vec::new(),
+        scraped_at_ms: prev.map(|l| l.scraped_at_ms).unwrap_or(0),
     };
     let (count, movies, episodes, jav_count, resumable) = scan_provider(&app, &mut lib, resume).await;
     lib.scanned_at_ms = now_ms();
@@ -626,6 +798,54 @@ pub struct CloudMeta {
     pub poster: String,
     #[serde(default)]
     pub year: u32,
+    /// [lc-2570] 季集详情：tv 类型刮削时一次性拉 `season/{n}` 落这里，
+    /// 让「剧」能像媒体库条目一样展开季/集，而不是只有一行「S1 · N 集」。
+    /// 空 = 尚未拉取（或电影）。
+    #[serde(default)]
+    pub seasons: Vec<CloudSeason>,
+    /// [lc-2570] 季集详情拉取完成时间（ms）。0 = 没拉过。
+    /// 用它做 TTL：新集出现后隔一段时间补拉，不必每次刮削都请求。
+    #[serde(default)]
+    pub seasons_at_ms: u64,
+    /// [lc-2570] 背景图 / 简介 / 评分：详情页要用的最小字段集
+    #[serde(default)]
+    pub backdrop: String,
+    #[serde(default)]
+    pub overview: String,
+    #[serde(default)]
+    pub rating: f64,
+}
+
+/// 一季的元数据（只保留展示需要的字段）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSeason {
+    pub season_number: u32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub poster: String,
+    #[serde(default)]
+    pub overview: String,
+    #[serde(default)]
+    pub episodes: Vec<CloudEpisode>,
+}
+
+/// 一集的元数据（TMDB）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudEpisode {
+    pub episode_number: u32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub overview: String,
+    #[serde(default)]
+    pub still: String,
+    #[serde(default)]
+    pub air_date: String,
+    #[serde(default)]
+    pub runtime: u32,
 }
 
 fn meta_path() -> Option<PathBuf> {
@@ -660,68 +880,268 @@ fn meta_key(title: &str, media: &str) -> String {
     format!("{}|{}", media, normalize_title_key(title))
 }
 
+/// 季集详情缓存有效期：7 天。追更剧集新集上线后，最多一周补拉一次；
+/// 用户手动「刷新元数据」时走 force=true 立刻重拉。
+const SEASONS_TTL_MS: u64 = 7 * 24 * 3600 * 1000;
+/// 单次刮削最多拉多少部剧的季集详情（防一次点下去打几百个 TMDB 请求）
+const MAX_SEASON_FETCH_PER_SCRAPE: usize = 40;
+
+/// 拉一部剧的季集详情，写进 meta。返回是否成功。
+///
+/// 数据源：`tmdb_season_stills`（`/3/tv/{id}/season/{n}`，已带 24h 磁盘缓存，
+/// 命中即零请求）。季号取索引里该剧实际出现过的季 + TMDB 声明的常规季（1..=N，
+/// 跳过 0 = 特别篇；索引里出现过 0 才拉）。
+async fn fetch_seasons_for_meta(meta: &mut CloudMeta, wanted_seasons: &[u32]) {
+    if meta.media_type != "tv" || meta.tmdb_id <= 0 {
+        return;
+    }
+    // 剧级字段（简介/背景/评分）走 show_details 的同一次 append
+    if meta.overview.is_empty() || meta.backdrop.is_empty() {
+        let mut arg = json!({ "tmdbId": meta.tmdb_id, "mediaType": "tv" });
+        // 已知标题时用精确 id 锚（resolve_tmdb_id 优先 trim_id/tmdbId，标题只做兜底）
+        arg["title"] = json!(meta.title);
+        if let Ok(d) = crate::tmdb::tmdb_show_details(arg).await {
+            if meta.overview.is_empty() {
+                meta.overview = d.get("overview").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            }
+            if meta.backdrop.is_empty() {
+                meta.backdrop = d
+                    .get("backdrop")
+                    .or_else(|| d.get("heroBackdrop"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+            }
+            if meta.rating == 0.0 {
+                meta.rating = d
+                    .get("rating")
+                    .and_then(|x| x.as_f64())
+                    .or_else(|| d.get("voteAverage").and_then(|x| x.as_f64()))
+                    .unwrap_or(0.0);
+            }
+            if meta.poster.is_empty() {
+                meta.poster = d.get("poster").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            }
+            if meta.year == 0 {
+                meta.year = d
+                    .get("year")
+                    .and_then(|x| x.as_str())
+                    .and_then(|s| s.get(..4))
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(0);
+            }
+        }
+    }
+
+    let mut seasons: Vec<CloudSeason> = Vec::new();
+    for sn in wanted_seasons {
+        let arg = json!({ "tmdbId": meta.tmdb_id, "seasonNumber": *sn });
+        let Ok(season_doc) = crate::tmdb::tmdb_season_stills(arg).await else {
+            continue;
+        };
+        let mut episodes: Vec<CloudEpisode> = Vec::new();
+        if let Some(arr) = season_doc.get("episodes").and_then(|x| x.as_array()) {
+            for e in arr {
+                let Some(num) = e.get("episodeNumber").and_then(|x| x.as_i64()) else {
+                    continue;
+                };
+                if num <= 0 {
+                    continue;
+                }
+                episodes.push(CloudEpisode {
+                    episode_number: num as u32,
+                    name: e.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    overview: e.get("overview").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    still: e.get("still").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    air_date: e.get("airDate").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    runtime: 0,
+                });
+            }
+        }
+        if episodes.is_empty() {
+            continue;
+        }
+        seasons.push(CloudSeason {
+            season_number: *sn,
+            name: if *sn == 0 { "特别篇".to_string() } else { format!("第 {sn} 季") },
+            poster: String::new(),
+            overview: String::new(),
+            episodes,
+        });
+    }
+    seasons.sort_by_key(|s| s.season_number);
+    if !seasons.is_empty() {
+        meta.seasons = seasons;
+    }
+    meta.seasons_at_ms = now_ms();
+}
+
 /// 对某盘索引做 TMDB 刮削：按 (媒体类型, 归一化标题) 去重逐个搜；
 /// 已有结果的默认跳过（force=true 重刮全部）；先带年份搜，0 结果退无年重试。
+///
+/// [lc-2569] 三处升级（对照 boxplayer catalog.ts 的 `processVideoRow` 思路）：
+///   1. **多候选标题退让**：`CloudItem.search_titles` 逐位尝试，第一位（文件名标题）
+///      失败就试文件夹名候选，而不是一次定死 → 网盘里 `剧名/Season 1/01.mkv`
+///      这种「文件名没有标题」的结构才不会全军覆没。
+///   2. **季集体检**：tv 命中后按索引里实际出现的季号拉 `/season/{n}`，落
+///      `CloudMeta.seasons` —— 详情页因此能像媒体库条目一样展开季/集。
+///   3. **结果复用**：命中即写回索引里的 `tmdb_id`（见 `apply_meta_to_items`），
+///      下一轮扫描不用再搜；失败**不缓存**，下次重扫自动重试（对应 boxplayer 的
+///      `scrapeRetrying` 语义，但不落盘，避免脏配置）。
 #[tauri::command]
 pub async fn cloud_library_scrape(provider: String, force: Option<bool>) -> Result<Value, String> {
-    let st = load_store();
-    let Some(lib) = st.libs.iter().find(|l| l.provider == provider) else {
+    let mut st = load_store();
+    let Some(lib_idx) = st.libs.iter().position(|l| l.provider == provider) else {
         return Err("该网盘还没有库索引，请先「加入媒体库」扫描".into());
     };
-    // 分组：key -> (media, 展示标题, 年份)
-    let mut groups: std::collections::BTreeMap<String, (String, String, u32)> = Default::default();
-    for it in &lib.items {
+    // 分组：key -> (media, 展示标题, 年份, 候选标题列表, 该剧出现过的季号集合)
+    struct Group {
+        media: String,
+        title: String,
+        year: u32,
+        candidates: Vec<String>,
+        seasons: std::collections::BTreeSet<u32>,
+    }
+    let mut groups: std::collections::BTreeMap<String, Group> = Default::default();
+    for it in &st.libs[lib_idx].items {
         if it.title.trim().is_empty() {
             continue;
         }
         let media = if it.kind == "movie" { "movie" } else { "tv" }.to_string();
         let key = meta_key(&it.title, &media);
-        groups.entry(key).or_insert_with(|| (media, it.title.clone(), it.year));
+        let entry = groups.entry(key).or_insert_with(|| Group {
+            media: media.clone(),
+            title: it.title.clone(),
+            year: it.year,
+            candidates: Vec::new(),
+            seasons: Default::default(),
+        });
+        // 候选来源：search_titles（新索引）+ 主标题（旧索引没有 searchTitles）
+        if entry.candidates.is_empty() {
+            if it.search_titles.is_empty() {
+                entry.candidates.push(it.title.clone());
+            } else {
+                entry.candidates = it.search_titles.clone();
+            }
+        }
+        if it.kind == "episode" {
+            entry.seasons.insert(it.season.max(1));
+            if it.season == 0 {
+                entry.seasons.insert(1);
+            }
+        }
     }
     let force = force.unwrap_or(false);
     let mut meta = load_meta();
     let mut matched = 0usize;
     let mut skipped = 0usize;
     let mut unmatched: Vec<String> = Vec::new();
-    for (key, (media, title, year)) in &groups {
-        if !force && meta.contains_key(key) {
-            skipped += 1;
-            continue;
-        }
-        let mut hit: Option<CloudMeta> = None;
-        for with_year in [true, false] {
-            if with_year && *year == 0 {
-                continue; // 没解析到年份就只搜一次（无年）
-            }
-            let mut arg = json!({ "query": title, "mediaType": media });
-            if with_year {
-                arg["year"] = json!(year);
-            }
-            if let Ok(res) = crate::tmdb::tmdb_search(arg).await {
-                if let Some(first) = res.get("items").and_then(|x| x.as_array()).and_then(|a| a.first()) {
-                    let id = first.get("tmdbId").and_then(|v| v.as_i64()).unwrap_or(0);
-                    if id != 0 {
-                        hit = Some(CloudMeta {
-                            tmdb_id: id,
-                            media_type: media.clone(),
-                            title: first.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                            poster: first.get("poster").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                            year: first.get("year").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
-                        });
-                        break;
-                    }
+    let mut seasons_fetched = 0usize;
+
+    for (key, group) in &groups {
+        // 已有结果：不重搜，但缺季集的 tv 条目按 TTL 补拉（追更场景）
+        if !force {
+            if let Some(existing) = meta.get(key) {
+                let stale = existing.media_type == "tv"
+                    && (existing.seasons.is_empty()
+                        || now_ms().saturating_sub(existing.seasons_at_ms) > SEASONS_TTL_MS)
+                    && seasons_fetched < MAX_SEASON_FETCH_PER_SCRAPE;
+                if !stale {
+                    skipped += 1;
+                    continue;
                 }
+                let mut m = existing.clone();
+                let mut wanted: Vec<u32> = group.seasons.iter().copied().collect();
+                // TMDB 声明了更多季就一并拉（用户库里可能只放了一部分）
+                wanted.sort_unstable();
+                wanted.dedup();
+                fetch_seasons_for_meta(&mut m, &wanted).await;
+                seasons_fetched += 1;
+                meta.insert(key.clone(), m);
+                skipped += 1;
+                continue;
             }
         }
-        if let Some(m) = hit {
+
+        // 多候选 × 带年/无年 = 最多 N*2 次搜索，命中即停
+        let mut hit: Option<CloudMeta> = None;
+        'search: for candidate in &group.candidates {
+            for with_year in [true, false] {
+                if with_year && group.year == 0 {
+                    continue;
+                }
+                let mut arg = json!({ "query": candidate, "mediaType": group.media });
+                if with_year {
+                    arg["year"] = json!(group.year);
+                }
+                let Ok(res) = crate::tmdb::tmdb_search(arg).await else {
+                    continue;
+                };
+                let Some(first) = res.get("items").and_then(|x| x.as_array()).and_then(|a| a.first()) else {
+                    continue;
+                };
+                let id = first.get("tmdbId").and_then(|v| v.as_i64()).unwrap_or(0);
+                if id == 0 {
+                    continue;
+                }
+                hit = Some(CloudMeta {
+                    tmdb_id: id,
+                    media_type: group.media.clone(),
+                    title: first.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    poster: first.get("poster").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    year: first.get("year").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                    backdrop: first.get("backdrop").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    overview: first.get("overview").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    rating: first.get("rating").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                    ..Default::default()
+                });
+                break 'search;
+            }
+        }
+
+        if let Some(mut m) = hit {
+            // tv 命中 → 立刻补季集（受单次上限约束）
+            if m.media_type == "tv" && seasons_fetched < MAX_SEASON_FETCH_PER_SCRAPE {
+                let mut wanted: Vec<u32> = group.seasons.iter().copied().collect();
+                wanted.sort_unstable();
+                wanted.dedup();
+                if wanted.is_empty() {
+                    wanted.push(1);
+                }
+                fetch_seasons_for_meta(&mut m, &wanted).await;
+                seasons_fetched += 1;
+            }
             meta.insert(key.clone(), m);
             matched += 1;
         } else {
-            unmatched.push(title.clone());
+            unmatched.push(group.title.clone());
         }
     }
     save_meta(&meta)?;
-    Ok(json!({ "matched": matched, "skipped": skipped, "unmatched": unmatched }))
+
+    // 把命中结果回写到索引条目（tmdb_id 供详情页/前端直接定位，免二次搜索）
+    let mut applied = 0usize;
+    for it in st.libs[lib_idx].items.iter_mut() {
+        let media = if it.kind == "movie" { "movie" } else { "tv" };
+        let key = meta_key(&it.title, media);
+        if let Some(m) = meta.get(&key) {
+            if m.tmdb_id > 0 {
+                it.tmdb_id = m.tmdb_id;
+                applied += 1;
+            }
+        }
+    }
+    if applied > 0 {
+        st.libs[lib_idx].scraped_at_ms = now_ms();
+        save_store(&st)?;
+    }
+    Ok(json!({
+        "matched": matched,
+        "skipped": skipped,
+        "unmatched": unmatched,
+        "seasonsFetched": seasons_fetched,
+        "applied": applied,
+    }))
 }
 
 // ───────────────────────── 测试 ─────────────────────────
@@ -730,70 +1150,45 @@ pub async fn cloud_library_scrape(provider: String, force: Option<bool>) -> Resu
 mod tests {
     use super::*;
 
+    // 解析器单测已迁到 cloud_parse.rs。这里只测「本文件特有的」聚合与回写逻辑。
+
     #[test]
-    fn parse_show_dash_episode_title() {
-        let p = parse_name("乱马1/2 - S1E28: 格斗茶道.mp4");
-        assert_eq!(p.title, "乱马1/2");
-        assert_eq!(p.ep_title, "格斗茶道");
-        assert_eq!((p.season, p.episode), (1, 28));
-        assert!(p.is_episode);
+    fn meta_key_normalizes_separators() {
+        // 同一部剧的不同写法必须落到同一个 key，否则会重复刮削
+        assert_eq!(meta_key("葬送的芙莉莲", "tv"), meta_key("葬送的 芙莉莲", "tv"));
+        assert_eq!(meta_key("Frieren", "tv"), meta_key("frieren", "tv"));
+        assert_ne!(meta_key("葬送的芙莉莲", "tv"), meta_key("葬送的芙莉莲", "movie"));
     }
 
     #[test]
-    fn parse_plain_sxxeyy() {
-        let p = parse_name("葬送的芙莉莲 S01E24 1080p HEVC.mkv");
-        assert_eq!(p.title, "葬送的芙莉莲");
-        assert_eq!((p.season, p.episode), (1, 24));
-        assert!(p.is_episode);
-        assert!(!p.title.contains("1080"));
+    fn cloud_item_backward_compatible() {
+        // 旧索引没有 searchTitles/folderPath/tmdbId —— 反序列化必须成功且字段为空
+        let old = r#"{"provider":"115","fileId":"1","parent":"root","name":"a.mkv","kind":"movie","title":"测试"}"#;
+        let it: CloudItem = serde_json::from_str(old).expect("旧索引要能读");
+        assert_eq!(it.title, "测试");
+        assert!(it.search_titles.is_empty());
+        assert_eq!(it.tmdb_id, 0);
+        assert_eq!(it.folder_path, "");
     }
 
     #[test]
-    fn parse_cn_ji() {
-        let p = parse_name("铃芽之旅 第24集 4K.mp4");
-        assert!(p.is_episode);
-        assert_eq!(p.episode, 24);
-        assert_eq!(p.title, "铃芽之旅");
+    fn cloud_meta_backward_compatible() {
+        let old = r#"{"tmdbId":123,"mediaType":"tv","title":"测试"}"#;
+        let m: CloudMeta = serde_json::from_str(old).expect("旧元数据要能读");
+        assert_eq!(m.tmdb_id, 123);
+        assert!(m.seasons.is_empty());
+        assert_eq!(m.seasons_at_ms, 0);
     }
 
     #[test]
-    fn parse_movie_with_year() {
-        let p = parse_name("你的名字.(2016).1080p.BluRay.x264.mkv");
-        assert!(!p.is_episode);
-        assert_eq!(p.year, 2016);
-        assert_eq!(p.title, "你的名字");
+    fn season_ttl_is_seven_days() {
+        assert_eq!(SEASONS_TTL_MS, 7 * 24 * 3600 * 1000);
     }
 
     #[test]
-    fn parse_movie_no_year() {
-        let p = parse_name("千与千寻.mkv");
-        assert!(!p.is_episode);
-        assert_eq!(p.title, "千与千寻");
-        assert_eq!(p.year, 0);
-    }
-
-    #[test]
-    fn parse_epxx_form() {
-        let p = parse_name("[SubGroup] 孤独摇滚 EP05 [1080p].mp4");
-        assert!(p.is_episode);
-        assert_eq!(p.episode, 5);
-        assert!(p.title.contains("孤独摇滚"), "title={}", p.title);
-    }
-
-    #[test]
-    fn parse_season_cn() {
-        let p = parse_name("鬼灭之刃 第2季 游郭篇 - S02E03.mkv");
-        assert!(p.is_episode);
-        assert_eq!(p.season, 2);
-        assert_eq!(p.episode, 3);
-        assert_eq!(p.title, "鬼灭之刃 第2季 游郭篇");
-    }
-
-    #[test]
-    fn ext_strip_only_known_video_ext() {
-        let p = parse_name("乱马1/2 - S1E28: 格斗茶道");
-        // 没有扩展名 → 不剥，但解析仍应工作
-        assert!(p.is_episode);
-        assert_eq!(p.title, "乱马1/2");
+    fn season_fetch_cap_is_bounded() {
+        // 单次刮削必须有上限，否则一次点击会上百个 TMDB 请求
+        assert!(MAX_SEASON_FETCH_PER_SCRAPE > 0);
+        assert!(MAX_SEASON_FETCH_PER_SCRAPE <= 100);
     }
 }

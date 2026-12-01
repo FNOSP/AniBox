@@ -38,13 +38,7 @@ export type NetdiskTab = {
   fid?: string;
 };
 
-export function NetdiskPage({
-  onBack,
-  onOpenLibrary,
-}: {
-  onBack: () => void;
-  onOpenLibrary: (provider: string, label: string, rootName?: string) => void;
-}) {
+export function NetdiskPage({ onBack }: { onBack: () => void }) {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [webdav, setWebdav] = useState<WebdavAccount[]>([]);
   const [mediaServers, setMediaServers] = useState<MediaServerAccount[]>([]);
@@ -193,7 +187,6 @@ export function NetdiskPage({
           webdav={webdav}
           mediaServers={mediaServers}
           onLogin={() => setLoginOpen(true)}
-          onOpenLibrary={onOpenLibrary}
           onToast={setToast}
           onLogout={(s) => void onLogout(s)}
           externalSide={tabs}

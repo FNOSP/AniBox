@@ -12,6 +12,7 @@
  *    · 网格视图保留（文件夹多时更好看），与列表共用同一份排序/筛选。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   ChevronLeft,
   Folder,
@@ -24,15 +25,12 @@ import {
   LogOut,
   Plus,
   RefreshCw,
-  Star,
 } from "lucide-react";
 import {
   browseAll,
   favoriteFolder,
-  isFavorited,
   listFavorites,
   play,
-  removeFavorite,
   type ProviderInfo,
   type WebdavAccount,
   type MediaServerAccount,
@@ -63,7 +61,6 @@ export function NetdiskBrowser({
   mediaServers,
   favorites: favoritesProp,
   onLogin,
-  onOpenLibrary,
   onToast,
   onLogout,
   externalActiveKey,
@@ -77,8 +74,6 @@ export function NetdiskBrowser({
   favorites?: { provider: string; fid: string; name: string }[];
   /** 打开登录弹窗 */
   onLogin: () => void;
-  /** 打开已入库的媒体库（保留既有能力） */
-  onOpenLibrary: (provider: string, label: string, rootName?: string) => void;
   onToast: (s: string) => void;
   /** [lc-2589] 断开当前来源（侧栏取消后改由工具栏承载） */
   onLogout?: (sourceId: string) => void;
@@ -107,8 +102,9 @@ export function NetdiskBrowser({
   const [sort, setSort] = useState<SortState>({ key: "native", desc: false });
   const [filter, setFilter] = useState<TypeFilter>("all");
   const [q, setQ] = useState("");
-  const [starred, setStarred] = useState(false);
   const [busyFav, setBusyFav] = useState(false);
+  /** [lc-2595] 已勾选的条目 fileId（只统计文件夹，用来「刮削成库」） */
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   /** 竞态：切目录时旧回包不能覆盖新目录 */
   const seq = useRef(0);
 
@@ -215,12 +211,6 @@ export function NetdiskBrowser({
           }
           return [...prev, crumb];
         });
-        // ★ 状态：当前目录是否已入库
-        void isFavorited(source.sourceId, path)
-          .then((yes) => {
-            if (mine === seq.current) setStarred(yes);
-          })
-          .catch(() => {});
       } catch (e) {
         if (mine === seq.current) {
           setErr(String(e));
@@ -243,7 +233,6 @@ export function NetdiskBrowser({
     setCrumbs([]);
     setQ("");
     setFilter("all");
-    setStarred(false);
     void load(picked, picked.path, true, picked.title);
     // side 变化才重算；否则每次侧栏重建都会重新加载根目录
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -276,24 +265,39 @@ export function NetdiskBrowser({
     void load(active, curFid, false);
   };
 
-  const toggleStar = async () => {
+  /* [lc-2595] 「选中项目刮削成库」—— 替代旧的「收藏此目录」单点入口。
+     用户明确要求：勾选若干文件夹 → 点这个按钮 → 把里面的视频刮削成媒体库，
+     首页按网盘名展示成一张卡（与飞牛媒体库同样的位置与形态）。 */
+  const scrapeSelected = async () => {
     if (!active || busyFav) return;
-    const cur = crumbs[crumbs.length - 1];
-    if (!cur || !cur.fid) {
-      onToast("根目录不能收藏，请先进到要入库的文件夹");
+    const picked = shown.filter((e) => e.isDir && selected.has(e.fileId));
+    if (picked.length === 0) {
+      onToast("请先勾选要入库的文件夹");
       return;
     }
     setBusyFav(true);
+    onToast(`正在扫描 ${picked.length} 个文件夹并刮削…`);
     try {
-      if (starred) {
-        await removeFavorite(active.sourceId, cur.fid);
-        setStarred(false);
-        onToast("已移出媒体库");
-      } else {
-        await favoriteFolder(active.sourceId, cur.fid, cur.name || active.title);
-        setStarred(true);
-        onToast("已收藏并入库，正在扫描");
-      }
+      const r = await invoke<{
+        ok: boolean;
+        rootsAdded: number;
+        rootsTotal: number;
+        scan?: { count?: number; movies?: number; episodes?: number };
+        scrape?: { matched?: number; unmatched?: string[]; seasonsFetched?: number } | null;
+      }>("cloud_library_scrape_paths", {
+        provider: active.sourceId,
+        folders: picked.map((e) => ({ fid: e.fileId, name: e.name })),
+      });
+      const s = r.scan;
+      const sc = r.scrape;
+      const parts = [
+        `已入库 ${picked.length} 个文件夹`,
+        s?.count ? `索引 ${s.count} 项` : "",
+        sc?.matched ? `TMDB 识别 ${sc.matched} 部` : "",
+        sc?.unmatched?.length ? `未匹配 ${sc.unmatched.length} 部` : "",
+      ].filter(Boolean);
+      onToast(parts.join("，"));
+      setSelected(new Set());
       reloadFavorites();
     } catch (e) {
       setErr(String(e));
@@ -401,13 +405,19 @@ export function NetdiskBrowser({
         <button className="nd-icon-btn" onClick={refresh} disabled={loading} title="刷新">
           <RefreshCw size={15} className={loading ? "nd-spin" : ""} />
         </button>
+        {/* [lc-2595] 「选中项目刮削成库」取代旧的「收藏此目录」。
+            勾选若干文件夹 → 一次扫描刮削 → 首页出现对应网盘的媒体库。 */}
         <button
-          className={`nd-icon-btn${starred ? " on" : ""}`}
-          onClick={() => void toggleStar()}
-          disabled={busyFav || isRoot}
-          title={starred ? "已入库，点击移出" : "收藏此目录并入库"}
+          className={`nd-scrape-btn${selected.size > 0 ? " ready" : ""}`}
+          onClick={() => void scrapeSelected()}
+          disabled={busyFav || selected.size === 0}
+          title={
+            selected.size === 0
+              ? "先勾选要入库的文件夹"
+              : `把选中的 ${selected.size} 个文件夹刮削成媒体库`
+          }
         >
-          <Star size={15} fill={starred ? "currentColor" : "none"} />
+          {busyFav ? "刮削中…" : `选中项目刮削成库${selected.size > 0 ? `（${selected.size}）` : ""}`}
         </button>
         {onLogout && (
           <button
@@ -511,13 +521,8 @@ export function NetdiskBrowser({
             </button>
           </span>
         ))}
-        <button
-          className="nd-crumb nd-crumb-lib"
-          onClick={() => onOpenLibrary(active.sourceId, active.title)}
-          title="打开这个来源的媒体库（已刮削的海报墙）"
-        >
-          媒体库
-        </button>
+        {/* [lc-2595] 「媒体库」入口已移除（用户要求）。它打开的是这个来源的海报墙，
+            与首页的媒体库卡片重复；现在入库统一走工具栏的「选中项目刮削成库」。 */}
       </div>
 
       {err && <p className="nd-err">{err}</p>}
@@ -548,11 +553,35 @@ export function NetdiskBrowser({
               title={e.name}
             >
               <span className="nd-row-icon">{iconFor(e)}</span>
+              {/* [lc-2595] 每行一个复选框：勾选后工具栏「选中项目刮削成库」才可用。
+                  只允许勾选文件夹（文件没有「入库」语义）。
+                  点复选框不触发行点击（stopPropagation）。 */}
+              <span
+                className="nd-row-check"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  if (!e.isDir) return;
+                  setSelected((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(e.fileId)) next.delete(e.fileId);
+                    else next.add(e.fileId);
+                    return next;
+                  });
+                }}
+                role="checkbox"
+                aria-checked={selected.has(e.fileId)}
+                aria-disabled={!e.isDir}
+                title={e.isDir ? (selected.has(e.fileId) ? "取消选择" : "选择这个文件夹入库") : "文件不能入库"}
+              >
+                <span className={`nd-check-box${selected.has(e.fileId) ? " on" : ""}${e.isDir ? "" : " disabled"}`}>
+                  {selected.has(e.fileId) ? "✓" : ""}
+                </span>
+              </span>
               {/* [lc-2594] 名称 + 一行副信息：能显示多少显示多少（项数 / 时长 / 扩展名） */}
               <span className="nd-row-main">
                 <span className="nd-row-name">
                   {e.name}
-                  {/* 已收藏的目录就在原位标一个星 */}
+                  {/* 已入库的目录就在原位标一个星 */}
                   <span className="nd-row-fav-hit" data-fav={favFids.has(e.fileId) ? "1" : undefined}>
                     {favFids.has(e.fileId) ? "★" : ""}
                   </span>
@@ -581,6 +610,23 @@ export function NetdiskBrowser({
       <div className="nd-foot">
         <span>
           文件夹 {stats.dirs} · 文件 {stats.files} · 总 {stats.total}
+        </span>
+        {/* [lc-2595] 全选/反选：只作用于当前列表里的文件夹 */}
+        <span className="nd-foot-sel">
+          {selected.size > 0 && <span className="nd-foot-selcount">已选 {selected.size}</span>}
+          <button
+            className="nd-foot-link"
+            onClick={() => {
+              const dirs = shown.filter((e) => e.isDir);
+              const allPicked = dirs.length > 0 && dirs.every((e) => selected.has(e.fileId));
+              setSelected(allPicked ? new Set() : new Set(dirs.map((e) => e.fileId)));
+            }}
+          >
+            {(() => {
+              const dirs = shown.filter((e) => e.isDir);
+              return dirs.length > 0 && dirs.every((e) => selected.has(e.fileId)) ? "取消全选" : "全选文件夹";
+            })()}
+          </button>
         </span>
         <span className="nd-dim">{active.subtitle}</span>
       </div>

@@ -420,10 +420,11 @@ export function HomeView({
             })}
             {/* [lc-2582] 网盘库也进「媒体库」卡片条 —— 与飞牛库同一个视觉位置，
                 用户看到的就是一件事：这是我现在有的全部媒体库。
-                [lc-2585] 一个媒体根 = 一张卡（不再按盘汇总），点进去只显示该目录。 */}
+                [lc-2595] 一张卡 = 一个网盘，标题用网盘名（用户要求
+                「对应媒体库名字改成对应网盘的名称」）。同一盘勾选的多个目录合并统计。 */}
             {cloudLibs.filter((c) => c.titles > 0).map((c) => (
               <div
-                key={`cloud:${c.provider}:${c.rootName}`}
+                key={`cloud:${c.provider}`}
                 className="lib-strip-card"
                 onClick={() => onOpenCloudLib(c.provider, c.label, c.rootName)}
               >
@@ -436,7 +437,10 @@ export function HomeView({
                 </div>
                 <div className="lsc-shade" />
                 <div className="lsc-title">{c.label}</div>
-                <div className="lsc-cat">{c.providerLabel} {c.titles} 部</div>
+                <div className="lsc-cat">
+                  {c.titles} 部
+                  {c.rootNames && c.rootNames.length > 1 ? ` · ${c.rootNames.length} 个目录` : ""}
+                </div>
               </div>
             ))}
             <div

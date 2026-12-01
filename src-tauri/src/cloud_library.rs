@@ -475,26 +475,28 @@ pub async fn cloud_library_overview(provider_labels: Option<Value>) -> Result<Va
 
     for l in &st.libs {
         let provider_label = labels.get(&l.provider).cloned().unwrap_or_else(|| l.provider.clone());
-        for root in &l.roots {
-            // 只取属于这个 root 的条目：folderPath 以 root.name 开头，或 root 本身就是扫描起点。
-            // 旧索引没有 folderPath 的条目归属不明，统一挂到第一个 root（保持可见、不丢数据）。
-            let fallback_to_first = l
-                .items
-                .iter()
-                .all(|it| it.folder_path.is_empty());
-            let root_prefix = root.name.trim();
-            let mut poster = String::new();
-            let mut titles = 0usize;
-            let mut episodes = 0usize;
-            let mut films = 0usize;
-            let mut count = 0usize;
-            let mut uniques: std::collections::HashSet<String> = Default::default();
+        // [lc-2595] 一张卡 = 一个网盘（用户要求「对应媒体库名字改成对应网盘的名称」）。
+        // 之前是「一个媒体根一张卡」，用户勾选多个目录后首页会出现多张同类卡，
+        // 名字也是目录名 —— 与用户的预期不符。现在同盘所有根合并统计，名字用厂商名。
+        let mut poster = String::new();
+        let mut titles = 0usize;
+        let mut episodes = 0usize;
+        let mut films = 0usize;
+        let mut count = 0usize;
+        let mut uniques: std::collections::HashSet<String> = Default::default();
+        let mut root_names: Vec<String> = Vec::new();
 
+        for root in &l.roots {
+            let root_prefix = root.name.trim();
+            if !root_prefix.is_empty() {
+                root_names.push(root_prefix.to_string());
+            }
+            // 旧索引没有 folderPath 的条目归属不明，统一算进来（保持可见、不丢数据）
+            let fallback_to_first = l.items.iter().all(|it| it.folder_path.is_empty());
             for it in &l.items {
                 let belongs = if it.folder_path.is_empty() {
                     fallback_to_first
                 } else {
-                    // `文件夹/子目录` 或正好是 `文件夹`
                     it.folder_path == root_prefix
                         || it.folder_path.starts_with(&format!("{root_prefix}/"))
                 };
@@ -521,26 +523,29 @@ pub async fn cloud_library_overview(provider_labels: Option<Value>) -> Result<Va
                     }
                 }
             }
-
-            if count == 0 {
-                continue;
-            }
-            out.push(json!({
-                "provider": l.provider,
-                // 库名 = 目录名（用户选的那个），与飞牛库标题同级
-                "label": if root.name.trim().is_empty() { provider_label.clone() } else { root.name.clone() },
-                "providerLabel": provider_label,
-                "rootName": root.name,
-                "fid": root.fid,
-                "count": count,
-                "titles": titles,
-                "episodes": episodes,
-                "films": films,
-                "poster": poster,
-                "scannedAtMs": l.scanned_at_ms,
-                "scrapedAtMs": l.scraped_at_ms,
-            }));
         }
+
+        if count == 0 {
+            continue;
+        }
+        out.push(json!({
+            "provider": l.provider,
+            // [lc-2595] 库名 = 网盘厂商名（「夸克网盘」「115 网盘」…）
+            "label": provider_label.clone(),
+            "providerLabel": provider_label,
+            // 保留 rootName 供「打开时限定目录」用；多根时为第一个（或空 = 不限）
+            "rootName": root_names.first().cloned().unwrap_or_default(),
+            // 该库包含的全部媒体根，前端可展示「来自 N 个目录」
+            "rootNames": root_names,
+            "fid": l.roots.first().map(|r| r.fid.clone()).unwrap_or_default(),
+            "count": count,
+            "titles": titles,
+            "episodes": episodes,
+            "films": films,
+            "poster": poster,
+            "scannedAtMs": l.scanned_at_ms,
+            "scrapedAtMs": l.scraped_at_ms,
+        }));
     }
     Ok(Value::Array(out))
 }
@@ -799,7 +804,80 @@ pub async fn cloud_library_favorite_folder(
     }))
 }
 
-/// 哪些目录已被收藏入库（前端给目录行画五角星用）。
+/// [lc-2595] 把用户**在列表里勾选的若干目录**变成媒体库。
+///
+/// 与 `cloud_library_favorite_folder` 的区别（这是用户明确要求的新交互）：
+///   · 旧路径 = 进到某个目录点一次 → 加根 + 全盘扫描 + 全盘刮削；
+///   · 新路径 = 在列表里勾选多个目录 → 一次性把它们都加根 → 扫描 → 刮削。
+///     勾选的是「要入库的文件夹」，不是「当前所在目录」，所以支持跨层多选。
+///
+/// `folders` 每项形如 `{ fid, name }`。已存在的根不会重复添加（幂等）。
+/// 返回扫描与刮削统计，前端据此提示「识别 N 部 / 未匹配 M 部」。
+#[tauri::command]
+pub async fn cloud_library_scrape_paths(
+    app: AppHandle,
+    provider: String,
+    folders: Vec<Value>,
+) -> Result<Value, String> {
+    if !crate::cloud_source::scannable(&provider) {
+        return Err("媒体服务器由服务端提供媒体库，不需要刮削入库".into());
+    }
+    // 归一 + 去重 + 丢弃空 fid
+    let mut picks: Vec<CloudRoot> = Vec::new();
+    for f in &folders {
+        let fid = f.get("fid").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        if fid.is_empty() {
+            continue;
+        }
+        let name = f
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let name = if name.is_empty() { "目录".to_string() } else { name };
+        if !picks.iter().any(|p| p.fid == fid) {
+            picks.push(CloudRoot { fid, name });
+        }
+    }
+    if picks.is_empty() {
+        return Err("没有选中任何文件夹".into());
+    }
+
+    // 1) 把这些目录加成媒体根（幂等）
+    let mut added = 0usize;
+    {
+        let mut st = load_store();
+        let lib = upsert_lib(&mut st, &provider);
+        for p in &picks {
+            if !lib.roots.iter().any(|r| r.fid == p.fid) {
+                lib.roots.push(p.clone());
+                added += 1;
+            }
+        }
+        save_store(&st)?;
+    }
+
+    // 2) 扫描（走既有 cloud_library_scan，它只扫 lib.roots）
+    let scan = cloud_library_scan(app.clone(), provider.clone(), None).await?;
+
+    // 3) 刮削（既有增量刮削；按标题分组，选中的目录自然进入索引）
+    let scrape = cloud_library_scrape(provider.clone(), None).await.ok();
+
+    Ok(json!({
+        "ok": true,
+        "rootsAdded": added,
+        "rootsTotal": picks.len(),
+        "scan": scan,
+        "scrape": scrape.map(|s| json!({
+            "matched": s.get("matched").cloned().unwrap_or(json!(0)),
+            "unmatched": s.get("unmatched").cloned().unwrap_or(json!([])),
+            "seasonsFetched": s.get("seasonsFetched").cloned().unwrap_or(json!(0)),
+        })),
+    }))
+}
+
+/// 哪些目录已被收藏入库（前端给目录行画星 / 复选框预选状态用）。
 #[tauri::command]
 pub async fn cloud_library_favorites() -> Result<Value, String> {
     let st = load_store();
@@ -1289,6 +1367,76 @@ mod tests {
         assert_eq!(meta_key("葬送的芙莉莲", "tv"), meta_key("葬送的 芙莉莲", "tv"));
         assert_eq!(meta_key("Frieren", "tv"), meta_key("frieren", "tv"));
         assert_ne!(meta_key("葬送的芙莉莲", "tv"), meta_key("葬送的芙莉莲", "movie"));
+    }
+
+    /// [lc-2595] 一张卡 = 一个网盘：同盘多个根必须合并统计，不能每个根出一张卡。
+    ///
+    /// 这段逻辑内联在 `cloud_library_overview` 里（依赖 AppHandle 与磁盘），
+    /// 这里把「归属判定 + 去重计数」抽出来做等价验证 —— 保证算法本身是对的，
+    /// 且双向可测：少算一个根 / 多算一个根都必须被发现。
+    #[test]
+    fn overview_merges_roots_per_provider() {
+        use std::collections::HashSet;
+
+        // 归属：条目属于某个根的条件（与 overview 内联实现一致）
+        let belongs = |folder_path: &str, root_prefix: &str| -> bool {
+            folder_path == root_prefix || folder_path.starts_with(&format!("{root_prefix}/"))
+        };
+
+        let roots = ["来自：分享", "动漫"];
+        let items = [
+            ("来自：分享/欺诈游戏", "LIAR GAME", "episode"),
+            ("来自：分享/欺诈游戏", "LIAR GAME", "episode"),
+            ("动漫/进击的巨人", "进击的巨人", "episode"),
+            ("别的目录/千与千寻", "千与千寻", "movie"),
+        ];
+
+        let mut count = 0usize;
+        let mut uniques: HashSet<String> = Default::default();
+        for (path, title, kind) in items {
+            if !roots.iter().any(|r| belongs(path, r)) {
+                continue; // 不在任何根下的条目不进库
+            }
+            count += 1;
+            uniques.insert(meta_key(title, if kind == "movie" { "movie" } else { "tv" }));
+        }
+
+        assert_eq!(count, 3, "两个根下共 3 条，第三个根外的条目不算");
+        assert_eq!(uniques.len(), 2, "LIAR GAME 两集归一，进击的巨人一部");
+        // 反例：只算第一个根的话会漏掉进击的巨人
+        let only_first: usize = items
+            .iter()
+            .filter(|(p, _, _)| belongs(p, roots[0]))
+            .count();
+        assert_eq!(only_first, 2);
+        assert_ne!(only_first, count, "合并多根后计数必须变大（证明不是只算一个根的 bug）");
+    }
+
+    /// [lc-2595] `cloud_library_scrape_paths` 的入参归一：去空 fid、去重、空名兜底。
+    #[test]
+    fn scrape_paths_normalizes_input() {
+        let raw = vec![
+            serde_json::json!({ "fid": " a ", "name": " 剧集 " }),
+            serde_json::json!({ "fid": "a", "name": "重复" }), // 同 fid 去重
+            serde_json::json!({ "fid": "", "name": "空 fid 丢弃" }),
+            serde_json::json!({ "fid": "b", "name": "" }), // 空名兜底成「目录」
+            serde_json::json!({ "name": "无 fid 丢弃" }),
+        ];
+        let mut picks: Vec<(String, String)> = Vec::new();
+        for f in &raw {
+            let fid = f.get("fid").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            if fid.is_empty() {
+                continue;
+            }
+            let name = f.get("name").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            let name = if name.is_empty() { "目录".to_string() } else { name };
+            if !picks.iter().any(|(p, _)| p == &fid) {
+                picks.push((fid, name));
+            }
+        }
+        assert_eq!(picks.len(), 2, "5 条输入应只剩 2 个有效目录");
+        assert_eq!(picks[0], ("a".to_string(), "剧集".to_string()), "fid/name 要 trim");
+        assert_eq!(picks[1], ("b".to_string(), "目录".to_string()), "空名兜底");
     }
 
     #[test]

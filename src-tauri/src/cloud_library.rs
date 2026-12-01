@@ -104,9 +104,63 @@ struct CloudLibraryStore {
 }
 
 fn load_store() -> CloudLibraryStore {
+    let mut st = load_store_raw();
+    // [lc-2586] 索引里存的是「扫描那一刻」的解析结果。解析器升级后旧索引仍是旧结论
+    // （实测用户那份夸克索引 26 集全被旧解析器判成 movie、标题残留 `LIAR GAME - 01 [`），
+    // 用户不重扫就永远看不到修复。这里在加载时用最新解析器重算一遍：
+    //   · 零网络、零 IO 之外的开销（纯字符串处理，几千条毫秒级）；
+    //   · **幂等** —— 已用新解析器扫过的条目重算结果完全相同，不会反复写盘。
+    if refresh_parsed(&mut st) {
+        let _ = save_store(&st);
+    }
+    st
+}
+
+fn load_store_raw() -> CloudLibraryStore {
     let Some(p) = lib_path() else { return CloudLibraryStore::default() };
     let Ok(s) = std::fs::read_to_string(p) else { return CloudLibraryStore::default() };
     serde_json::from_str(&s).unwrap_or_default()
+}
+
+/// 用最新解析器重算所有条目的标题/季集；有实际变化时返回 true。
+///
+/// 只重算「从文件名推导出来的字段」，不动 file_id / folder_path / tmdb_id
+/// （前者是文件身份，后两者来自扫描与刮削，与解析器无关）。
+fn refresh_parsed(st: &mut CloudLibraryStore) -> bool {
+    let mut changed = false;
+    for l in &mut st.libs {
+        // 逐库记账：一个库的解析结果变了，不该把别的库也标成待重刮
+        let mut lib_changed = false;
+        for it in &mut l.items {
+            let p = parse_with_folder(&it.name, Some(&it.parent));
+            let kind = if p.is_episode { "episode" } else { "movie" };
+            if it.title == p.title
+                && it.kind == kind
+                && it.year == p.year
+                && it.season == p.season
+                && it.episode == p.episode
+                && it.ep_title == p.ep_title
+            {
+                // search_titles 是纯派生字段，不参与变更判定（旧索引可能为空，
+                // 但只要标题一致，候选补全不值得单独写盘）
+                continue;
+            }
+            it.title = p.title;
+            it.kind = kind.into();
+            it.year = p.year;
+            it.season = p.season;
+            it.episode = p.episode;
+            it.ep_title = p.ep_title;
+            it.search_titles = p.search_titles;
+            lib_changed = true;
+        }
+        // 解析结果变了 → 旧的刮削结论可能不再对口，标记为待重刮
+        if lib_changed {
+            l.scraped_at_ms = 0;
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn save_store(st: &CloudLibraryStore) -> Result<(), String> {
@@ -361,25 +415,49 @@ pub async fn cloud_library_all() -> Result<Value, String> {
 }
 
 /// 某盘的条目索引（给后续详情/刮削 UI 用）
+///
+/// [lc-2585] 新增可选 `root_name`：只返回该媒体根下的条目。
+/// 前端每个「网盘库」都是按 root 打开，不带上这个就会看到整盘内容混在一起。
 #[tauri::command]
-pub async fn cloud_library_items(provider: String) -> Result<Value, String> {
+pub async fn cloud_library_items(provider: String, root_name: Option<String>) -> Result<Value, String> {
     let st = load_store();
     let lib = st.libs.iter().find(|l| l.provider == provider);
+    let root_prefix = root_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let items: Vec<CloudItem> = match (lib, root_prefix) {
+        (Some(l), Some(root)) => l
+            .items
+            .iter()
+            .filter(|it| {
+                if it.folder_path.is_empty() {
+                    return true; // 旧索引无路径，不因此丢数据
+                }
+                it.folder_path == root || it.folder_path.starts_with(&format!("{root}/"))
+            })
+            .cloned()
+            .collect(),
+        (Some(l), None) => l.items.clone(),
+        (None, _) => Vec::new(),
+    };
     Ok(json!({
         "provider": provider,
         "roots": lib.map(|l| l.roots.clone()).unwrap_or_default(),
         "scannedAtMs": lib.map(|l| l.scanned_at_ms).unwrap_or(0),
         "scrapedAtMs": lib.map(|l| l.scraped_at_ms).unwrap_or(0),
-        "items": lib.map(|l| l.items.clone()).unwrap_or_default(),
+        "items": items,
         // 全局元数据表（key=media|归一化标题，跨盘共享同名匹配）
         "meta": load_meta(),
     }))
 }
 
-/// [lc-2572] 网盘库总览：给「媒体库」页当虚拟库列表用。
+/// [lc-2585] 网盘库总览：**每个「媒体根目录」= 一个独立媒体库**（用户要求）。
 ///
-/// 和 `cloud_library_all` 的区别：这个只返回**有内容**的盘，并带上可直接展示的
-/// 封面/条目数，前端不必再为每个盘拉一次 items。
+/// 之前的实现把整盘内容汇总成一张卡 —— 用户实测反馈「根目录里的文件在主页展开」，
+/// 因为一个盘里往往混着多个不相干的目录（番剧 / 安装包 / 电子书），
+/// 汇总成一张卡后要么平铺几十张海报，要么全都藏在一张卡里。
+///
+/// 现在：用户每收藏一个目录（`cloud_library_favorite_folder`），就产出一个库，
+/// 名字取目录名，封面取该目录里第一部的 TMDB 海报 —— 与飞牛媒体库是同一种东西，
+/// 在首页并列显示。
 #[tauri::command]
 pub async fn cloud_library_overview(provider_labels: Option<Value>) -> Result<Value, String> {
     let st = load_store();
@@ -394,51 +472,91 @@ pub async fn cloud_library_overview(provider_labels: Option<Value>) -> Result<Va
         })
         .unwrap_or_default();
     let mut out: Vec<Value> = Vec::new();
+
     for l in &st.libs {
-        if l.items.is_empty() {
-            continue;
-        }
-        // 封面：优先取第一部的 TMDB 海报
-        let mut poster = String::new();
-        let mut titles = 0usize;
-        let mut episodes = 0usize;
-        let mut uniques: std::collections::HashSet<String> = Default::default();
-        for it in &l.items {
-            let media = if it.kind == "movie" { "movie" } else { "tv" };
-            let key = meta_key(&it.title, media);
-            if uniques.insert(key.clone()) {
-                titles += 1;
-            }
-            if it.kind == "episode" {
-                episodes += 1;
-            }
-            if poster.is_empty() {
-                if let Some(m) = meta.get(&key) {
-                    if !m.poster.is_empty() {
-                        poster = m.poster.clone();
+        let provider_label = labels.get(&l.provider).cloned().unwrap_or_else(|| l.provider.clone());
+        for root in &l.roots {
+            // 只取属于这个 root 的条目：folderPath 以 root.name 开头，或 root 本身就是扫描起点。
+            // 旧索引没有 folderPath 的条目归属不明，统一挂到第一个 root（保持可见、不丢数据）。
+            let fallback_to_first = l
+                .items
+                .iter()
+                .all(|it| it.folder_path.is_empty());
+            let root_prefix = root.name.trim();
+            let mut poster = String::new();
+            let mut titles = 0usize;
+            let mut episodes = 0usize;
+            let mut films = 0usize;
+            let mut count = 0usize;
+            let mut uniques: std::collections::HashSet<String> = Default::default();
+
+            for it in &l.items {
+                let belongs = if it.folder_path.is_empty() {
+                    fallback_to_first
+                } else {
+                    // `文件夹/子目录` 或正好是 `文件夹`
+                    it.folder_path == root_prefix
+                        || it.folder_path.starts_with(&format!("{root_prefix}/"))
+                };
+                if !belongs {
+                    continue;
+                }
+                count += 1;
+                let media = if it.kind == "movie" { "movie" } else { "tv" };
+                let key = meta_key(&it.title, media);
+                if uniques.insert(key.clone()) {
+                    titles += 1;
+                    if it.kind == "movie" {
+                        films += 1;
+                    }
+                }
+                if it.kind == "episode" {
+                    episodes += 1;
+                }
+                if poster.is_empty() {
+                    if let Some(m) = meta.get(&key) {
+                        if !m.poster.is_empty() {
+                            poster = m.poster.clone();
+                        }
                     }
                 }
             }
+
+            if count == 0 {
+                continue;
+            }
+            out.push(json!({
+                "provider": l.provider,
+                // 库名 = 目录名（用户选的那个），与飞牛库标题同级
+                "label": if root.name.trim().is_empty() { provider_label.clone() } else { root.name.clone() },
+                "providerLabel": provider_label,
+                "rootName": root.name,
+                "fid": root.fid,
+                "count": count,
+                "titles": titles,
+                "episodes": episodes,
+                "films": films,
+                "poster": poster,
+                "scannedAtMs": l.scanned_at_ms,
+                "scrapedAtMs": l.scraped_at_ms,
+            }));
         }
-        out.push(json!({
-            "provider": l.provider,
-            "label": labels.get(&l.provider).cloned().unwrap_or_else(|| l.provider.clone()),
-            "roots": l.roots,
-            "count": l.items.len(),
-            "titles": titles,
-            "episodes": episodes,
-            "poster": poster,
-            "scannedAtMs": l.scanned_at_ms,
-            "scrapedAtMs": l.scraped_at_ms,
-        }));
     }
     Ok(Value::Array(out))
 }
 
 /// [lc-2572] 按「剧」取详情：给定 provider + 标题（或 tmdbId），返回该剧的分组
 /// 元数据 + 全部可播文件（带季集）。媒体库详情页据此渲染，不必再点进网盘浏览。
+///
+/// [lc-2585] 新增可选 `root_name`：只在该媒体根的范围内匹配文件。
+/// 不同目录里可能有同名剧（或同一部剧在多个目录各有一份），不限定就会串。
 #[tauri::command]
-pub async fn cloud_library_title(provider: String, title: String, tmdb_id: Option<i64>) -> Result<Value, String> {
+pub async fn cloud_library_title(
+    provider: String,
+    title: String,
+    tmdb_id: Option<i64>,
+    root_name: Option<String>,
+) -> Result<Value, String> {
     let st = load_store();
     let Some(lib) = st.libs.iter().find(|l| l.provider == provider) else {
         return Err("该网盘还没有库索引".into());
@@ -467,9 +585,22 @@ pub async fn cloud_library_title(provider: String, title: String, tmdb_id: Optio
         .map(|(_, m)| m.media_type.clone())
         .unwrap_or_else(|| "tv".to_string());
 
+    let root_prefix = root_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
     // 收集属于该剧的所有文件：标题归一化相同，或 tmdbId 相同
     let mut files: Vec<Value> = Vec::new();
     for it in &lib.items {
+        // [lc-2585] 限定到某个媒体根
+        if let Some(root) = root_prefix {
+            let in_root = if it.folder_path.is_empty() {
+                true // 旧索引无路径，不因此丢数据
+            } else {
+                it.folder_path == root || it.folder_path.starts_with(&format!("{root}/"))
+            };
+            if !in_root {
+                continue;
+            }
+        }
         let media = if it.kind == "movie" { "movie" } else { "tv" };
         let mut belongs = normalize_title_key(&it.title) == normalize_title_key(&title);
         if !belongs && target_tmdb > 0 && it.tmdb_id == target_tmdb {
@@ -1190,5 +1321,130 @@ mod tests {
         // 单次刮削必须有上限，否则一次点击会上百个 TMDB 请求
         assert!(MAX_SEASON_FETCH_PER_SCRAPE > 0);
         assert!(MAX_SEASON_FETCH_PER_SCRAPE <= 100);
+    }
+
+    // [lc-2586] 索引加载时用最新解析器重算 —— 用户旧索引里 26 条被旧解析器判成 movie，
+    // 升级后不重扫也要变成 26 集。这个测试双向验证：旧形态必须被改写，新形态必须幂等。
+    fn item(name: &str, parent: &str, kind: &str, title: &str) -> CloudItem {
+        CloudItem {
+            provider: "quark".into(),
+            file_id: name.into(),
+            parent: parent.into(),
+            name: name.into(),
+            size: 0,
+            kind: kind.into(),
+            title: title.into(),
+            ep_title: String::new(),
+            year: 0,
+            season: 0,
+            episode: 0,
+            search_titles: vec![],
+            folder_path: String::new(),
+            tmdb_id: 0,
+        }
+    }
+
+    #[test]
+    fn refresh_parsed_rewrites_stale_index() {
+        // 旧解析器的真实产物：26 集全是 movie、标题残留方括号
+        let stale = "LIAR GAME - 01 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv";
+        let mut st = CloudLibraryStore {
+            libs: vec![CloudLib {
+                provider: "quark".into(),
+                roots: vec![],
+                scanned_at_ms: 1,
+                items: vec![item(stale, "[喵萌奶茶屋&LoliHouse][简繁日内封字幕]", "movie", "LIAR GAME - 01 [")],
+                cursor: vec![],
+                scraped_at_ms: 999,
+            }],
+        };
+        assert!(refresh_parsed(&mut st), "旧形态必须被识别为需要改写");
+        let it = &st.libs[0].items[0];
+        assert_eq!(it.kind, "episode", "26 集必须归一成剧集");
+        assert_eq!(it.episode, 1, "- 01 形态要解析出集号");
+        assert_eq!(it.title, "LIAR GAME", "标题不能残留方括号");
+        assert!(it.season >= 1, "剧集必须有季号");
+        assert_eq!(st.libs[0].scraped_at_ms, 0, "解析变了要标回待重刮");
+    }
+
+    #[test]
+    fn refresh_parsed_is_idempotent() {
+        // 用新解析器算出正确结果后再跑一次，必须不产生任何变化（否则每次启动都写盘）
+        let name = "[Nekomoe kissaten&LoliHouse] LIAR GAME - 07 [WebRip 1080p].mkv";
+        let parent = "Q 欺诈游戏（2026）全26集/[喵萌奶茶屋&LoliHouse][简繁日内封字幕]";
+        let p = parse_with_folder(name, Some(parent));
+        let mut st = CloudLibraryStore {
+            libs: vec![CloudLib {
+                provider: "quark".into(),
+                roots: vec![],
+                scanned_at_ms: 1,
+                items: vec![CloudItem {
+                    provider: "quark".into(),
+                    file_id: name.into(),
+                    parent: parent.into(),
+                    name: name.into(),
+                    size: 0,
+                    kind: if p.is_episode { "episode".into() } else { "movie".into() },
+                    title: p.title.clone(),
+                    ep_title: p.ep_title.clone(),
+                    year: p.year,
+                    season: p.season,
+                    episode: p.episode,
+                    search_titles: p.search_titles.clone(),
+                    folder_path: String::new(),
+                    tmdb_id: 7,
+                }],
+                cursor: vec![],
+                scraped_at_ms: 12345,
+            }],
+        };
+        assert!(!refresh_parsed(&mut st), "已是最新解析结果时不应报告变更");
+        assert_eq!(st.libs[0].scraped_at_ms, 12345, "幂等时不能清掉刮削时间");
+        assert_eq!(st.libs[0].items[0].tmdb_id, 7, "重算不能动 tmdb_id");
+    }
+
+    #[test]
+    fn refresh_parsed_isolates_libraries() {
+        // 一个库有变化不该把另一个库的刮削时间也清掉
+        let stable = "千与千寻 (2001) [1080p].mkv";
+        let sp = parse_with_folder(stable, Some("千与千寻 (2001)"));
+        let mk = |items: Vec<CloudItem>, scraped: u64| CloudLib {
+            provider: "quark".into(),
+            roots: vec![],
+            scanned_at_ms: 1,
+            items,
+            cursor: vec![],
+            scraped_at_ms: scraped,
+        };
+        let mut st = CloudLibraryStore {
+            libs: vec![
+                mk(
+                    vec![CloudItem {
+                        provider: "quark".into(),
+                        file_id: stable.into(),
+                        parent: "千与千寻 (2001)".into(),
+                        name: stable.into(),
+                        size: 0,
+                        kind: if sp.is_episode { "episode".into() } else { "movie".into() },
+                        title: sp.title.clone(),
+                        ep_title: sp.ep_title.clone(),
+                        year: sp.year,
+                        season: sp.season,
+                        episode: sp.episode,
+                        search_titles: sp.search_titles.clone(),
+                        folder_path: String::new(),
+                        tmdb_id: 9,
+                    }],
+                    111,
+                ),
+                mk(
+                    vec![item("LIAR GAME - 01 [WebRip].mkv", "欺诈游戏", "movie", "LIAR GAME - 01 [")],
+                    222,
+                ),
+            ],
+        };
+        assert!(refresh_parsed(&mut st));
+        assert_eq!(st.libs[0].scraped_at_ms, 111, "无变化的库不该被清刮削时间");
+        assert_eq!(st.libs[1].scraped_at_ms, 0, "有变化的库才清");
     }
 }

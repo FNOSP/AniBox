@@ -244,7 +244,11 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
               恢复默认
             </button>
           </div>
+          {/* [lc-2607] 原来「屏蔽底部 / 屏蔽顶部 / 校正」挤在同一个 .dm-row 里，
+              300 宽下面板放不下，「校正」标签被迫竖排断开（用户截图）。
+              拆成两行：屏蔽一组、校正单独一行。 */}
           <div className="dm-row">
+            <span>屏蔽</span>
             {[4, 5].map((t) => (
               <button
                 key={t}
@@ -252,10 +256,12 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
                 className={`dm-btn${getFilter().blockTypes.includes(t) ? " blocked" : ""}`}
                 onClick={() => toggleType(t)}
               >
-                屏蔽{TYPE_LABELS[t]}
+                {TYPE_LABELS[t]}
               </button>
             ))}
-            <label className="dm-slider" style={{ flex: 1 }}>
+          </div>
+          <div className="dm-row">
+            <label className="dm-slider">
               <span>校正</span>
               <input
                 type="range" min={-30} max={30} step={1}
@@ -273,19 +279,30 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
           </div>
 
           {meta && (
-            <div className="dm-row dm-meta">
-              <span className="dm-count">
-                来源：{meta.source ?? "—"} · {meta.matchedTitle ?? meta.searchTitle}
-                {meta.sim != null ? `（相似度 ${Math.round(Number(meta.sim) * 100)}%）` : ""}
-              </span>
-              <button
-                type="button"
-                className="dm-btn"
-                onClick={() => void serviceRef.current?.clearMatch().then(() => setMeta(null))}
-              >
-                清除匹配
-              </button>
-            </div>
+            <>
+              {/* [lc-2607] 来源行拆成两行：
+                  ① 原来「来源：X · 标题（相似度 N%）」是用中点拼接的一长串，
+                     既违反「不用中点做分隔符」的规范，也会把「清除匹配」按钮挤出面板。
+                  ② 现在来源单独一行小字，标题 + 相似度一行，按钮独占一行靠右。 */}
+              <div className="dm-row dm-meta">
+                <span className="dm-count">来源 {meta.source ?? "—"}</span>
+              </div>
+              <div className="dm-row">
+                <span className="dm-meta-title">
+                  {meta.matchedTitle ?? meta.searchTitle}
+                  {meta.sim != null ? `（相似度 ${Math.round(Number(meta.sim) * 100)}%）` : ""}
+                </span>
+              </div>
+              <div className="dm-row dm-meta-actions">
+                <button
+                  type="button"
+                  className="dm-btn"
+                  onClick={() => void serviceRef.current?.clearMatch().then(() => setMeta(null))}
+                >
+                  清除匹配
+                </button>
+              </div>
+            </>
           )}
         </div>
       )}

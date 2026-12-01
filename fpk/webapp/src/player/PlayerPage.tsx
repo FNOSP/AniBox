@@ -412,12 +412,14 @@ export function PlayerPage({
           </div>
         )}
 
-        {/* [lc-2603] 起播状态覆盖层：卡住时把「正在做什么 / 卡了多久」显示出来，
-            并提供重试。原来这里什么都没有 —— 起播挂住时整页纯黑，
-            用户只能判定「播放器坏了」。 */}
+        {/* [lc-2607] 起播提示 —— **去掉自己画的转圈**。
+            lc-2606 把 ArtPlayer 壳提到起播之前创建后，ArtPlayer 自己就会显示
+            居中的 loading 图标（.art-icon-loading，60×60）；我这边再叠一个
+            .wp-boot-spinner 就变成屏幕上两个转圈（用户截图反馈）。
+            这里只保留一行文字提示 + 慢速时的重试，转圈交给 ArtPlayer。
+            文字放到底部控件上方，不遮挡任何控件。 */}
         {booting && !error && (
           <div className="wp-boot-overlay">
-            <div className="wp-boot-spinner" aria-hidden />
             <div className="wp-boot-text">{stalled ? "起播响应较慢，仍在等待…" : "正在起播…"}</div>
             {stalled && (
               <button

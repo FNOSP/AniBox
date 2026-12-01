@@ -28,7 +28,6 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<DanmakuEngine | null>(null);
   const serviceRef = useRef<DanmakuService | null>(null);
-  const rafRef = useRef(0);
   const [style, setStyle] = useState<DanmakuStyle>(() => ({
     ...DEFAULT_DANMAKU_STYLE,
     ...DanmakuService.loadStyle(),
@@ -40,6 +39,13 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
   const [panelOpen, setPanelOpen] = useState(true);
   const [offset, setOffset] = useState(() => serviceRef.current?.getOffset() ?? 0);
 
+  /* [lc-2579] enabled 的最新值给挂载 effect 的 interval 用（那里是闭包，
+     直接读 props.enabled 会拿到首次渲染的旧值）。必须在挂载 effect 之前声明。 */
+  const enabledRef = useRef(enabled);
+  useEffect(() => {
+    enabledRef.current = enabled;
+  }, [enabled]);
+
   // 引擎/服务单例
   useEffect(() => {
     const svc = new DanmakuService();
@@ -50,6 +56,14 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
       setMeta(m);
       setCount(items.length);
       setError("");
+      /* [lc-2579] 一次装全量，**不再分段喂**。
+         原实现：这里 loadItems(全量)，然后 rAF 里 feed() 又 loadItems(窗口内几条)。
+         loadItems 会 resetRenderState（清 active、cursor 归零），于是：
+           · 每次跨 60s 窗口，正在飞的弹幕全部凭空消失（闪烁）；
+           · 播放位置落进没有弹幕的窗口时，items 被换成空数组，整段画不出东西
+             —— 实测 878s 处采样零像素，根因就是这个，不是 canvas 坐标问题。
+         引擎内部本来就有 cursor 二分定位 + 同屏硬顶 200 + 位图按需生成，
+         一次装全量（单集几百到一两万条）没有任何性能问题。 */
       engineRef.current?.loadItems(items);
     };
     svc.onError = (e) => {
@@ -60,22 +74,12 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
     const eng = new DanmakuEngine();
     eng.setMaxScreen(maxScreen);
     eng.setStyle(style);
+    eng.setTimeOffset(svc.getOffset());
     engineRef.current = eng;
-    // 渲染循环：读外部时间源，分段喂 + seek 检测
-    let lastPos = -1;
-    const loop = () => {
-      rafRef.current = requestAnimationFrame(loop);
-      const { position, paused } = getTime();
-      if (Math.abs(position - lastPos) > 1.5) eng.onSeek(position); // seek 无鬼影
-      lastPos = position;
-      if (!paused) {
-        const seg = svc.feed(position);
-        if (seg) eng.loadItems(seg.items);
-      }
-    };
-    rafRef.current = requestAnimationFrame(loop);
+    /* [lc-2579] 这里**不再**跑第二个 rAF 驱动 feed()。
+       引擎自己 internal rAF 读 video.currentTime 渲染（见 DanmakuEngine.render），
+       外层再 feed/loadItems 只会把引擎状态重置掉。 */
     return () => {
-      cancelAnimationFrame(rafRef.current);
       eng.detach();
       engineRef.current = null;
       serviceRef.current = null;
@@ -91,7 +95,17 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
     const tryAttach = () => {
       const video = stage.querySelector("video") ?? (stage.querySelector("canvas.wp-wasm-host canvas") as HTMLVideoElement | null);
       if (video) {
-        engineRef.current?.attach(canvas, video);
+        const eng = engineRef.current;
+        if (!eng) return true;
+        eng.attach(canvas, video);
+        /* [lc-2579] attach 后补三件事，缺一个都会「数据有了但画不出」：
+           ① 渲染启停跟随当前开关（attach 不再硬置 enabled=true）；
+           ② 弹幕可能先于 video 到达（load 比 attach 快）→ 把已装的全量补进去；
+           ③ 把已持久化的时间轴校正量交给引擎。 */
+        eng.setEnabled(enabledRef.current);
+        const svc = serviceRef.current;
+        if (svc && svc.count > 0) eng.loadItems(svc.all);
+        eng.setTimeOffset(svc?.getOffset() ?? 0);
         return true;
       }
       return false;
@@ -104,7 +118,7 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
     }
   }, [stageRef]);
 
-  // 拉弹幕
+    // 拉弹幕
   useEffect(() => {
     (window as any).__dmLoadEffect = { enabled, at: Date.now() };
     if (!guid || !enabled) return;
@@ -127,8 +141,14 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
     const has = cur.blockTypes.includes(t);
     const next = has ? cur.blockTypes.filter((x) => x !== t) : [...cur.blockTypes, t];
     serviceRef.current?.setFilter(cur.blacklist, next);
-    // 过滤已加载条目：重载当前窗口
-    void serviceRef.current?.load(guid, { force: true });
+    /* [lc-2579] 过滤即时生效且不重发请求：filterItems 在 bridge 返回的**原始**
+       条目上重跑。原实现走 load(force:true) 会重新打一次后端接口，
+       而且 LRU 里存的是已过滤结果，二次过滤会把之前屏蔽的永久丢掉。 */
+    const raw = serviceRef.current?.rawAll ?? [];
+    serviceRef.current?.applyFilterTo(raw);
+    const next2 = serviceRef.current?.all ?? [];
+    setCount(next2.length);
+    engineRef.current?.loadItems(next2);
   };
   const getFilter = () => serviceRef.current?.getFilter() ?? { blacklist: [], blockTypes: [] };
 
@@ -231,6 +251,8 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
                   const v = Number(e.target.value);
                   setOffset(v);
                   serviceRef.current?.setOffset(v);
+                  // [lc-2579] 真正生效：把校正量交给渲染核（改播放时间轴 → 弹幕时间轴的映射）
+                  engineRef.current?.setTimeOffset(v);
                 }}
               />
               <span className="dm-count">{offset > 0 ? `+${offset}s` : `${offset}s`}</span>

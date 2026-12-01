@@ -76,7 +76,14 @@ export class PlaybackManager {
     this.playInfo = info;
     const item = info?.item ?? {};
     const itemGuid = String(item.guid ?? target.guid);
-    const resumeSec = Number(info?.ts ?? item.ts ?? 0) || 0;
+    let resumeSec = Number(info?.ts ?? item.ts ?? 0) || 0;
+    /* [lc-2580] 续播位置钳制：上一集看到片尾（ts ≈ duration）时，直接带着这个
+       位置起播会停在最后一帧 = 全黑画面，用户看到的就是「没报错但黑屏」。
+       判断依据 play/info 的 duration；末尾 30s 以内一律从头播，超过时长也从头。 */
+    const knownDuration = Number(item.duration ?? info?.duration ?? 0) || 0;
+    if (knownDuration > 0 && (resumeSec >= knownDuration - 30 || resumeSec >= knownDuration)) {
+      resumeSec = 0;
+    }
 
     // 直播（无 media_guid/duration）：直接 HLS
     const liveUrl = (info as any)?.live_url ?? (info as any)?.liveUrl;

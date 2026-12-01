@@ -78,6 +78,16 @@ enum Target {
     Local(String),
     /// [lc-2354] 画廊本地图片：任意绝对路径（由 gallery.rs::read_local_image 校验并读取）
     Gallery(String),
+    /// [lc-2604] Emby / Jellyfin 的图片：需要带 token 抓取，由本模块代发
+    Emby {
+        key: String,
+        account_id: String,
+        item_id: String,
+        /// `Primary` / `Backdrop/0`（Emby 的图片端点末段就是这样）
+        kind: String,
+        tag: String,
+        max_width: u32,
+    },
 }
 
 /// [lc-1569] BGM 图片的取图 URL：有镜像密钥 → 自建镜像 `/img/*`（签名轨，与 API 同密钥）；
@@ -133,6 +143,40 @@ fn percent_decode(s: &str) -> String {
 
 fn resolve_target(path: &str) -> Result<Target, (u16, String)> {    if path.is_empty() || path == "/" {
         return Err((400, "missing path".into()));
+    }
+    if let Some(rest) = path.strip_prefix("/__emby/") {
+        /* [lc-2604] Emby / Jellyfin 图片：`/__emby/<accountId>/<itemId>/<kind>/<tag>/<maxWidth>`
+           （kind 可能是 `Backdrop/0`，所以用定长切分：前两段 + 后两段，中间全部归 kind）。
+
+           为什么必须走本代理：取图要带 `X-Emby-Token`，`<img>` 无法加请求头（直连必 401），
+           而 token 拼进 URL 会进日志/截图/诊断包（与取流不用 api_key 同一个理由）。
+           落盘缓存沿用 disk_cache 的统一池，缓存键带 account+item+tag —— tag 变了就是新图。 */
+        let segs: Vec<&str> = rest.split('/').collect();
+        if segs.len() < 5 {
+            return Err((400, "bad emby img path".into()));
+        }
+        let n = segs.len();
+        let account_id = segs[0];
+        let item_id = segs[1];
+        let tag = segs[n - 2];
+        let max_width: u32 = segs[n - 1].parse().unwrap_or(400).min(3840);
+        let kind = segs[2..n - 2].join("/");
+        // 段合法性：与 emby_as_fn 的 guid 校验同口径（都是服务端 id）
+        let ok_seg = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !ok_seg(account_id) || !ok_seg(item_id) || !ok_seg(tag) {
+            return Err((400, "bad emby img id".into()));
+        }
+        if !matches!(kind.as_str(), "Primary" | "Backdrop" | "Thumb" | "Logo") && !kind.starts_with("Backdrop/") {
+            return Err((400, "bad emby img kind".into()));
+        }
+        return Ok(Target::Emby {
+            key: format!("img:emby:{account_id}:{item_id}:{kind}:{tag}:{max_width}"),
+            account_id: account_id.to_string(),
+            item_id: item_id.to_string(),
+            kind,
+            tag: tag.to_string(),
+            max_width,
+        });
     }
     if let Some(rest) = path.strip_prefix("/__dj/") {
         // [lc-2081] 短剧封面：任意 http(s) 图片 URL（base64url 编码进路径段）。
@@ -288,6 +332,81 @@ fn plain(status: u16, msg: &str) -> Response<Vec<u8>> {
         .status(status)
         .header("Content-Type", "text/plain")
         .body(msg.as_bytes().to_vec())
+        .unwrap_or_else(|_| Response::builder().status(500).body(Vec::new()).unwrap())
+}
+
+/// [lc-2604] Emby / Jellyfin 图片代理：内存 → 磁盘 → 带鉴权抓取，成功即落盘。
+///
+/// 取图端点（实测 `probe_emby_probe2.txt` §2 全部 200）：
+///   `GET {server}/Items/{itemId}/Images/{kind}?tag={tag}&maxWidth={w}&quality=90`
+/// 鉴权走 `X-Emby-Token`（与 `emby::stream_headers` 同一个理由：URL 里不放 token）。
+///
+/// 失败语义：账号不存在 / 上游 4xx / 空 body → **404 + 纯文本**。
+/// 不返回 500：一张海报取不到不该让前端看到「服务器错误」，`<img>` 对 404 也只是占位。
+async fn proxy_emby(
+    key: &str,
+    account_id: &str,
+    item_id: &str,
+    kind: &str,
+    tag: &str,
+    max_width: u32,
+) -> Response<Vec<u8>> {
+    if let Some((ct, bytes)) = disk_cache::get(key) {
+        return cached_response(&ct, bytes);
+    }
+    let Ok((acc, token)) = crate::emby::find_account(account_id) else {
+        return plain(404, "emby account not found");
+    };
+    let url = format!(
+        "{}/Items/{}/Images/{}?tag={}&maxWidth={}&quality=90",
+        acc.url, item_id, kind, tag, max_width
+    );
+    let mut rb = http_client()
+        .get(&url)
+        .header("Accept", "image/*,*/*");
+    for (k, v) in crate::emby::auth_headers(&token) {
+        rb = rb.header(k, v);
+    }
+    let resp = match rb.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            crate::libmpv::trace(&format!("[img] emby 拉取失败 {key}: {e}"));
+            return plain(404, "emby img upstream error");
+        }
+    };
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        crate::libmpv::trace(&format!("[img] emby 拉取失败 {key}: HTTP {status}"));
+        return plain(404, "emby img not found");
+    }
+    let ct = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .to_lowercase();
+    // 上游回 HTML/JSON（反代错误页 / 鉴权提示）不写盘、不缓存
+    if ct.contains("text/html") || ct.contains("application/json") {
+        return plain(404, "emby img non-image");
+    }
+    let bytes = resp.bytes().await.map(|b| b.to_vec()).unwrap_or_default();
+    if bytes.is_empty() {
+        return plain(404, "emby img empty");
+    }
+    // 魔数矫正：个别反代会把 Content-Type 抹成 octet-stream，WebView 会拒绝渲染
+    let ct = if !ct.starts_with("image/") {
+        sniff_image_ct(&bytes).unwrap_or("image/jpeg").to_string()
+    } else {
+        ct
+    };
+    disk_cache::put(key, &ct, &bytes);
+    Response::builder()
+        .status(200)
+        .header("Content-Type", ct)
+        .header("Cache-Control", "max-age=86400")
+        .header("Access-Control-Allow-Origin", "*")
+        .header("x-fntv-cache", "MISS")
+        .body(bytes)
         .unwrap_or_else(|_| Response::builder().status(500).body(Vec::new()).unwrap())
 }
 
@@ -465,6 +584,11 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
             };
         }
         Target::Nas(p) => (format!("img:nas:{p}"), p),
+        Target::Emby { key, account_id, item_id, kind, tag, max_width } => {
+            /* [lc-2604] Emby 图片：内存 → 磁盘 → 带 token 抓取。
+               失败一律降级成 404（前端走裂图占位），绝不让一张图把整页拖垮。 */
+            return proxy_emby(&key, &account_id, &item_id, &kind, &tag, max_width).await;
+        }
         Target::Gallery(abs) => {
             // [lc-2354] 画廊本地图片：直接读盘，不走 NAS / 不走网络。
             // 长缓存：用户库里的图不会变（路径作为 URL 的一部分，改了路径就是新 URL）。
@@ -736,5 +860,66 @@ mod tests {
             bgm_img_url("pic/x.jpg?r=1&hd=1", true),
             format!("{BGM_MIRROR_BASE}/img/pic/x.jpg?r=1&hd=1")
         );
+    }
+
+    /// [lc-2604] `/__emby/` 路由解析 —— 这是「Emby 海报能不能显示」的唯一入口。
+    ///
+    /// 两个必须锁住的点：
+    ///   ① `kind` 可能是 **两段**（`Backdrop/0`），不能按固定下标切；
+    ///   ② 非法段（空 / 含奇怪字符 / 未知 kind）必须被拒，否则会拼出打向
+    ///      Emby 的畸形路径（把 token 带到一个意外端点）。
+    #[test]
+    fn emby_route_parses_both_kinds() {
+        // Primary（四段 kind）
+        let path = "/__emby/ms-1a2186dbb89/2809/Primary/162eea8a698562b84101ab728930980d/400";
+        match resolve_target(path) {
+            Ok(super::Target::Emby { key, account_id, item_id, kind, tag, max_width }) => {
+                assert_eq!(account_id, "ms-1a2186dbb89");
+                assert_eq!(item_id, "2809");
+                assert_eq!(kind, "Primary");
+                assert_eq!(tag, "162eea8a698562b84101ab728930980d");
+                assert_eq!(max_width, 400);
+                assert!(key.starts_with("img:emby:"), "{key}");
+                // 缓存键必须把 tag 算进去：tag 变了就是新图，不能命中旧缓存
+                assert!(key.contains(&tag), "缓存键要含 tag: {key}");
+            }
+            other => panic!("Primary 应解析为 Emby，实际 {:?}", other.map(|_| ())),
+        }
+
+        // Backdrop/0（kind 本身含斜杠）—— 这是最容易解析错的一种
+        let path = "/__emby/ms-abc/28/Backdrop/0/f1d92913d00ff4eb9bb6005de1efdb6e/1280";
+        match resolve_target(path) {
+            Ok(super::Target::Emby { item_id, kind, tag, max_width, .. }) => {
+                assert_eq!(item_id, "28");
+                assert_eq!(kind, "Backdrop/0", "kind 必须保留中间的斜杠");
+                assert_eq!(tag, "f1d92913d00ff4eb9bb6005de1efdb6e");
+                assert_eq!(max_width, 1280);
+            }
+            _ => panic!("Backdrop/0 应解析为 Emby"),
+        }
+    }
+
+    /// [lc-2604] 非法/畸形路径必须被拒（不能拼出打向 Emby 的畸形端点）。
+    #[test]
+    fn emby_route_rejects_bad_paths() {
+        // 段数不足
+        assert!(resolve_target("/__emby/ms-1/2809/Primary").is_err());
+        assert!(resolve_target("/__emby/ms-1").is_err());
+        // 未知 kind
+        assert!(resolve_target("/__emby/ms-1/1/Hack/x/400").is_err());
+        // 非法 id 段（含点/空格）
+        assert!(resolve_target("/__emby/ms.1/1/Primary/x/400").is_err());
+        assert!(resolve_target("/__emby/ms 1/1/Primary/x/400").is_err());
+        assert!(resolve_target("/__emby/ms-1/1/Primary//400").is_err());
+        // maxWidth 非法 → 兜底 400（不报错，宽高不该拦图片）
+        match resolve_target("/__emby/ms-1/1/Primary/t/notanumber") {
+            Ok(super::Target::Emby { max_width, .. }) => assert_eq!(max_width, 400),
+            _ => panic!("非法宽度应兜底而非报错"),
+        }
+        // 过大宽度要夹到 3840（防上游生成超大图）
+        match resolve_target("/__emby/ms-1/1/Primary/t/99999") {
+            Ok(super::Target::Emby { max_width, .. }) => assert_eq!(max_width, 3840),
+            _ => panic!("超大宽度应被夹"),
+        }
     }
 }

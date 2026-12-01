@@ -75,6 +75,22 @@ pub async fn set_item_watched(
     if guid.is_empty() {
         return Err("缺少 guid".into());
     }
+    /* [lc-2604] 媒体服务器条目：改走 Emby 的 `PlayedItems`。
+       不这么做的话，海报卡的「眼睛」会调飞牛接口失败 → 静默降级成本地标记，
+       用户看到勾上了、Emby 里却是未看（下次进详情又变回未看）—— 典型的假成功。
+       失败仍走本地降级（与飞牛路径同一兜底），但把真实原因放进 error 里。 */
+    if let Some(crate::emby_as_fn::EmbyGuid::Show { account, item_id })
+    | Some(crate::emby_as_fn::EmbyGuid::File { account, item_id })
+    | Some(crate::emby_as_fn::EmbyGuid::Season { account, item_id }) = crate::emby_as_fn::parse(&guid)
+    {
+        return match crate::emby_as_fn::set_watched(&account, &item_id, watched).await {
+            Ok(()) => Ok(json!({ "watched": watched, "local": false })),
+            Err(e) => {
+                set_local(&app, &guid, watched)?;
+                Ok(json!({ "watched": watched, "local": true, "error": e }))
+            }
+        };
+    }
     let cfg = state.config.read().await.clone();
     let client = fnapi::new_client();
     let method = if watched { "POST" } else { "DELETE" };

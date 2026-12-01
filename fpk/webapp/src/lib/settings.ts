@@ -14,6 +14,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // [lc-2396] 详情页版式默认 original：原有版式（剧集两栏 / 电影 editorial|classic），
   //   polaris = 新增的 Polaris 全屏详情页，剧集与电影共用同一套，由用户切换。
   detailStyle: "original",
+  // [lc-2569] 网页端界面缩放默认 1.2：桌面版尺寸是给 Tauri 窗口（物理像素 ×0.75）
+  //   设计的，浏览器全屏在 2K/4K 屏下同一套 px 明显偏小（用户连续反馈「UI 太小」）。
+  //   与 63-large-screen.css 的 ≥1600px 断点叠加后：正文 17px×1.2≈20px、卡片 172×1.2≈206px。
+  uiScale: 1.2,
   launchPage: "home",
   autoLogin: false,
   // [lc-1561] 自建弹幕接口默认开启：地址留空即用随包内置源（本地 danmu_api）

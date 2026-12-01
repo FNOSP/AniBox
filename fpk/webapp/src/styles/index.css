@@ -95,3 +95,9 @@
 /* [polaris-tracking] Polaris 风格追剧页面 */
 @import "./59-polaris-tracking.css";
 @import "./60-player.css";
+
+/* [lc-2568] 同步桌面「苹果风三层材质 + 动态海报环境光」（影院详情页同步生效） */
+@import "./62-ambient-surface.css";
+
+/* [lc-2569] 大屏（≥1600px）布局适配：字号阶梯抬一档、侧栏与卡片放宽 */
+@import "./63-large-screen.css";

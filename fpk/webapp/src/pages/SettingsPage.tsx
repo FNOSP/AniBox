@@ -35,6 +35,46 @@ export function SettingsPage({
 
       <section className="settings-sec">
         <h3>外观</h3>
+        {/* [lc-2568] 详情页版式（剧集与电影共用；照桌面 SettingsPanel 同项文案与语义）：
+            original = 原版（剧集两栏、电影杂志风），polaris = 影院（全屏大图 + 玻璃控制台）。 */}
+        <label className="settings-row">
+          <span>详情页版式</span>
+          <select
+            value={settings.detailStyle === "polaris" ? "polaris" : "original"}
+            onChange={(e) => void patchSettings({ detailStyle: e.target.value as any })}
+          >
+            <option value="original">原版</option>
+            <option value="polaris">影院</option>
+          </select>
+        </label>
+        {/* 电影版式只对电影生效；详情页版式选了「影院」时由 polaris 接管，本项不生效。 */}
+        <label className="settings-row">
+          <span>电影详情页版式</span>
+          <select
+            value={settings.movieDetailStyle === "classic" ? "classic" : "editorial"}
+            disabled={settings.detailStyle === "polaris"}
+            onChange={(e) => void patchSettings({ movieDetailStyle: e.target.value as any })}
+          >
+            <option value="editorial">杂志</option>
+            <option value="classic">经典</option>
+          </select>
+        </label>
+        {/* [lc-2569] 界面缩放：桌面尺寸在浏览器全屏下偏小（2K 屏 1736 CSS px 宽），
+            用 CSS zoom 等比放大整站。100% 即桌面原始尺寸。 */}
+        <label className="settings-row">
+          <span>界面缩放</span>
+          <select
+            value={String(settings.uiScale ?? 1.2)}
+            onChange={(e) => void patchSettings({ uiScale: Number(e.target.value) })}
+          >
+            <option value="1">100%</option>
+            <option value="1.1">110%</option>
+            <option value="1.15">115%</option>
+            <option value="1.25">125%</option>
+            <option value="1.35">135%</option>
+            <option value="1.5">150%</option>
+          </select>
+        </label>
         <label className="settings-row">
           <span>轮播透明标题</span>
           <input

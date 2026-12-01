@@ -1,0 +1,160 @@
+/* ═══════════════════════════════════════════════════════════════
+   63-large-screen.css —— [lc-2569] 大屏（≥1600px CSS 宽）布局适配
+
+   背景：桌面版尺寸是给 Tauri 窗口设计的（主窗物理像素 ×0.75），网页端
+   全屏在 2K/4K 屏上（实测用户屏 1736 CSS px @ DPR 1.5 = 2604 物理像素）
+   同一套 px 会显得「稀疏、字小」：主区一行塞 12 张 148px 海报、详情页
+   左栏内容只占上部一半、侧栏 224px 相对整屏过窄。
+
+   本文件只做**大屏加成**：所有规则都包在 `@media (min-width: 1600px)` 里，
+   1600px 以下完全沿用原有尺寸，一行未改。
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── 全站字号阶梯抬一档（大屏观看距离更远） ──
+   只动 --fs-* 这 7 个 token：全站 888 处 font-size 走 token，一处改全站生效。
+   间距/圆角不动 —— 只抬字号不会让布局变形。 */
+@media (min-width: 1600px) {
+  :root,
+  [data-theme="light"],
+  [data-theme="dark"] {
+    --fs-cap: 13px;      /* 辅助（原 12） */
+    --fs-ctl: 14px;      /* 控件（原 13） */
+    --fs-body: 17px;     /* 正文（原 15） */
+    --fs-subtitle: 19px; /* 小标题（原 17） */
+    --fs-title: 23px;    /* 区块标题（原 20） */
+    --fs-page: 28px;     /* 页面标题（原 24） */
+    --fs-hero: 38px;     /* 展示（原 32） */
+  }
+}
+
+/* ── 侧栏：224 → 260px（大屏下 224 相对整屏过窄，条目挤在一起） ── */
+@media (min-width: 1600px) {
+  .sidebar {
+    width: 260px;
+  }
+}
+
+/* ── 首页横排卡片：148 → 172px ──
+   172px → 卡高约 332px（2:3 海报 + 元信息行），一行约 9~10 张，
+   比原来 12 张更松弛；一屏正好 2.5 行，不需要滚动太多。 */
+@media (min-width: 1600px) {
+  .hscroll .card,
+  .srow-track > .card {
+    min-width: 172px;
+    width: 172px;
+  }
+}
+
+/* ── 库页海报网格（.grid，07-poster-card.css）：148 → 172 ──
+   与横排同宽，视觉统一。 */
+@media (min-width: 1600px) {
+  .grid {
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  }
+}
+
+/* ── 发现页海报网格（.dpcgrid，19-discover.css）：140 → 164 ── */
+@media (min-width: 1600px) {
+  .dpcgrid {
+    grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  }
+}
+
+/* ── 详情页：右栏 420 → 480px（大屏下选集缩略图与标题有更多空间） ──
+   左栏继续 minmax(0,1fr) 自适应。 */
+@media (min-width: 1600px) {
+  .dv2-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 480px);
+  }
+}
+
+/* ── 详情页左栏标签页内容（.dv2-body）：加阅读宽度上限 ──
+   否则「更多」类长文本会一路拉到 1200px 宽，行长过宽难读。 */
+@media (min-width: 1600px) {
+  .dv2-body > * {
+    max-width: 1100px;
+  }
+}
+
+/* ── 设置页：920 → 1040px（大屏下设置项一行能放下更长的说明） ── */
+@media (min-width: 1600px) {
+  .settings-page {
+    max-width: 1040px;
+  }
+}
+
+/* ── 发现页 Polaris 书架卡片略放宽（pdisc-shelf） ── */
+@media (min-width: 1600px) {
+  .pdisc-shelf .card {
+    min-width: 172px;
+    width: 172px;
+  }
+}
+
+/* ── 详情页右栏选集缩略图：152 → 184px ──
+   右栏从 420 放宽到 480 后，152px 缩略图占比偏小（文字列被挤）；
+   184px 让封面:文字回到舒适的 4:5。 */
+@media (min-width: 1600px) {
+  .dv2e-thumb {
+    width: 184px;
+    min-width: 184px;
+  }
+}
+
+/* ── 首页 hero 轮播信息块（[lc-2570]）──
+   上一版这里写的是 `.mist-info { max-width: 780px }`，是个错误：桌面端
+   `.mist-info` 是 `position:absolute; inset:0`，**全宽、无任何宽度上限**
+   （12-carousel.css:75-98 逐字确认）。这条限宽把标题/简介的百分比基准从
+   1748px 压到 780px（×zoom1.2=936 实测），于是标题右侧还剩一半空位就被
+   `text-overflow: ellipsis` 打成「…」、简介被压成窄条 —— 用户反馈
+   「位置还有很多怎么直接截断」。**宽度上限整条删除，信息块回到全宽**，
+   只保留对「文本行长」的约束（p，行长过宽难读），其余与桌面端一致。 */
+@media (min-width: 1600px) {
+  .mist-meta {
+    /* 桌面上限 1rem → 1.15rem（根字号 14 ⇒ 16.1px，×zoom1.2 ≈ 19px 视觉） */
+    font-size: clamp(0.8rem, 0.5rem + 0.6vw, 1.15rem);
+    letter-spacing: 3px;
+  }
+  .mist-info h1 {
+    /* [lc-2570] 桌面端 `max-width: 80%` 是给窄窗口留右侧构图的；大屏下那 20%
+       是 350px 的纯空白，中文长标题（22 字）要 1456px 却只给 1124px —— 右侧还
+       空三分之一就打省略号，正是用户反馈的「位置还有很多怎么直接截断」。
+       大屏下：① max-width 放到 100%（用满 1405px 可用宽）；
+               ② 字号上限 4.7rem→4.8rem（67.2px，比桌面略大）；
+               ③ **允许折到 2 行**——桌面是 nowrap 单行，28 字以上的超长标题
+                  单行要 2300px、任何屏幕都放不下，只能打省略号；放开 2 行后
+                  两行容量 ≈41 字，站内最长标题也能完整显示，短标题仍单行。
+       1600px 以下这些全部不生效，桌面行为一字未改。 */
+    max-width: 100%;
+    font-size: clamp(2.8rem, -0.2rem + 6.3vw, 4.8rem);
+    line-height: 1.15;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    /* 大字压在亮海报上，桌面那 20% 透明度的阴影不够撑对比度 */
+    text-shadow: 0 3px 18px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+  .mist-info p {
+    /* 桌面 47% 是为右侧构图留白；大屏放宽到 min(56%, 860px)：行宽 42 字以内
+       （19.6px×42≈823px）读起来不累，又比原来多放三分之一内容。仍是 2 行截断
+       （-webkit-line-clamp: 2 沿用桌面端，不改成更多行以免顶掉按钮）。 */
+    max-width: min(56%, 860px);
+    font-size: clamp(1rem, 0.55rem + 1.1vw, 1.4rem);
+    line-height: 1.55;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+  }
+  .mist-play,
+  .mist-more {
+    /* 桌面上限 1.05rem → 1.15rem，按钮同步放宽以维持原 em 比例 */
+    font-size: clamp(0.85rem, 0.3rem + 1.4vw, 1.15rem);
+  }
+  .mist-play {
+    width: 9.2em;
+  }
+  .mist-more {
+    width: 6.4em;
+  }
+}

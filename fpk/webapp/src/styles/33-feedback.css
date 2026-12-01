@@ -1364,7 +1364,7 @@ a.fbx-btn {
 @media (max-width: 640px) {
   .fbx-card {
     width: 96vw;
-    max-height: calc(100vh - 84px); /* 扣掉 .ddet-mask 的上下内边距，窄窗口也不溢出 */
+    max-height: calc(var(--vh) - 84px); /* 扣掉 .ddet-mask 的上下内边距，窄窗口也不溢出 */
   }
   .fbx-hd {
     padding: var(--sp-4) var(--sp-4) var(--sp-3);

@@ -134,6 +134,44 @@
   }
 }
 
+/* ── [lc-2576] Polaris 首页 hero（spotlight）的 vw 字级收敛 ──
+   用户截图：「新版的这个样式不对」。症状是标题被撑成三行巨字、整块信息
+   贴在图中间，与桌面端的紧凑单行/两行完全不同。
+
+   根因是 **CSS zoom 与 vw 单位叠加放大**（本项目 zoom:1.2 方案的系统性问题）：
+     · `.polaris-hero-title` 原值 `font-size: clamp(46px, 4.2vw, 84px)`
+     · 1748 视口下 `4.2vw` = 73.4 CSS px，再乘 zoom 1.2 ⇒ 视觉 **88px**
+     · 桌面窗口约 960px 时 `4.2vw` = 40px，被下限 46px 兜住（视觉 46px）
+   同一套 clamp 在「窄窗口」靠下限兜底，到了宽屏反而顶到上限再被 zoom 放大
+   一次，于是标题字号相对画面放大了近一倍，35 字的长标题必然折成 3 行。
+
+   修法：大屏下把 hero 的**字号上限压低到桌面视觉等效值**（上限值本身会被
+   zoom 放大，所以按 ÷1.2 折算），其余沿用 54-polaris-hero.css 原规则。
+   vw 中项保留 —— 它负责中间尺寸的连续过渡，靠 clamp 上限封顶即可。 */
+@media (min-width: 1600px) {
+  .polaris-hero-title {
+    /* 桌面视觉 46~56px ⇒ CSS 上限 46px（×1.2 ≈ 55px 视觉），
+       比原来的 84→100.8 视觉小一半，长标题回到 2 行内。 */
+    font-size: clamp(46px, 3vw, 46px);
+    line-height: 1.02;
+  }
+  /* content 宽度：原 `min(780px, 60vw)` 在 1748 视口下只有 780 CSS（936 视觉），
+     占屏 54%；而桌面窗口 960 时 780 占 81% —— 同一比例在大屏下应为
+     ≈1420 CSS px。但过宽会让居中文案散开，折中取 1080（×1.2 = 1296 视觉，
+     占 74%）：配合上面收小的字号，35 字标题两行放得下，短标题仍单行居中。 */
+  .polaris-hero-content {
+    max-width: min(1080px, 78vw);
+  }
+  /* logo 同样有 vw 上限（clamp(220px,24vw,440px) → 视觉 528px 过高），
+     按桌面视觉折算到 360px（×1.2 = 432 视觉）。 */
+  .polaris-hero-logo {
+    max-width: clamp(220px, 20vw, 360px);
+    max-height: 12vh;
+  }
+  /* 简介/元信息原文上限 18px/16px，zoom 后 21.6/19.2 —— 属可接受范围，
+     不收；这里只压标题、宽度与 logo 三个最刺眼的。 */
+}
+
 /* ── 首页 hero 轮播信息块（[lc-2570]）──
    上一版这里写的是 `.mist-info { max-width: 780px }`，是个错误：桌面端
    `.mist-info` 是 `position:absolute; inset:0`，**全宽、无任何宽度上限**

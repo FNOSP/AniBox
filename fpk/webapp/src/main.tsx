@@ -4,6 +4,9 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { WebApp } from "./App";
 import "./styles/index.css";
+// [lc-2569] 大屏适配单独 import：CSS 规定 @import 必须在所有规则之前，
+// 从 index.css 长链末尾引入有被静默丢弃的先例（lc-2154），这里显式引入兜底。
+import "./styles/63-large-screen.css";
 
 const root = createRoot(document.getElementById("root")!);
 root.render(

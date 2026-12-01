@@ -42,6 +42,24 @@ export type WebView =
 
 export type DetailFrom = "lib" | "discover" | "home" | "history" | "person" | "fav" | "cat";
 
+/* [lc-2569] uiScale 迁移：这一项是后加的，老缓存/服务端 config 里可能没有或为 1。
+   没有「用户显式选过」的标记时，缺失或 1 一律升到默认 1.2（桌面尺寸在浏览器全屏下偏小
+   是普遍情况）；用户真在设置里改过就打标记，之后不再迁移。 */
+const UI_SCALE_PICKED_KEY = "fntv-ui-scale-picked";
+function migrateUiScale(s: Partial<AppSettings>): Partial<AppSettings> {
+  let picked = false;
+  try {
+    picked = localStorage.getItem(UI_SCALE_PICKED_KEY) === "1";
+  } catch {
+    /* ignore */
+  }
+  if (!picked && (s.uiScale === undefined || Number(s.uiScale) === 1)) {
+    return { ...s, uiScale: DEFAULT_SETTINGS.uiScale };
+  }
+  return s;
+}
+
+
 export function WebApp() {
   const [view, setView] = useState<WebView>("home");
   const [page, setPage] = useState<"home" | "discover">("home");
@@ -83,6 +101,7 @@ export function WebApp() {
     root.style.setProperty("--ui-sidebar-alpha", `${sidebar}%`);
   }, []);
 
+
   const [settings, setSettings] = useState<AppSettings>(() => {
     let cached: Partial<AppSettings> = {};
     try {
@@ -91,23 +110,66 @@ export function WebApp() {
     } catch {
       /* ignore */
     }
-    return { ...DEFAULT_SETTINGS, ...cached };
+    /* [lc-2569] 一次性迁移：uiScale 这项是后加的，早期缓存里没有（或被我测试时写成 1）。
+       没有「用户显式选过」的标记可依，所以按值判断 —— 缺失或 1 一律升到默认 1.2
+       （桌面尺寸在浏览器全屏下偏小是普遍情况）；用户真选了 100% 也能在设置里改回，
+       改回后 persisted 值仍是 1，下次启动会被再升一次，故用独立标记键记住用户的显式选择。 */
+    return { ...DEFAULT_SETTINGS, ...migrateUiScale(cached) };
   });
   useEffect(() => {
     invoke<AppSettings>("get_settings")
       .then((s) => {
         if (!s) return;
-        const next = { ...s, launchPage: s.launchPage === "discover" ? "discover" : "home" } as AppSettings;
+        const next = migrateUiScale({
+          ...s,
+          launchPage: s.launchPage === "discover" ? "discover" : "home",
+        }) as AppSettings;
         setSettings((prev) => ({ ...prev, ...next }));
         try {
           localStorage.setItem("fntv-settings", JSON.stringify(next));
         } catch {
           /* ignore */
         }
+        /* [lc-2569] 迁移结果回写服务端：否则下次拉 get_settings 又是旧值 1，
+           迁移每轮都白做（服务端 config 是权威源，本地只是镜像）。 */
+        if (next.uiScale !== s.uiScale) {
+          invoke("set_settings", { arg: { uiScale: next.uiScale } }).catch(() => {});
+        }
       })
       .catch(() => {});
   }, []);
+  /* [lc-2569] 网页端整体界面缩放：桌面版尺寸是给 Tauri 窗口（物理像素 ×0.75）设计的，
+     在浏览器全屏（2K 屏 1736 CSS px 宽）下同一套 px 显得稀疏、字小。
+     用 CSS zoom 等比放大（Chromium 原生支持，100vh / position:fixed 自动补偿），
+     不改任何组件的 px 值 —— 全站 5500+ 处裸 px 逐条改既不现实也易漏。
+     取值 1.0~1.5（设置页可调），默认 1.15。 */
+  const uiScale = settings.uiScale;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const z = Number(uiScale);
+    if (Number.isFinite(z) && z >= 1 && z <= 1.5) {
+      root.style.zoom = String(z);
+      /* [lc-2569] CSS zoom 与视口单位天然冲突：zoom:1.2 时 `100vh` 解析成
+         「视口高 × 1.2」（实测 innerHeight=978 → 100vh=1174），任何撑满屏幕的块
+         会溢出视口、把下方内容顶到可视区之外（首页 hero 就是这种：hero 高 1174，
+         「继续观看」被挤到 y=1210）。
+         这里把缩放系数暴露给 CSS，让需要满屏的元素用 `calc(100vh / var(--ui-zoom))`
+         拿回真实视口高。CSS 侧统一别名成 --vh。 */
+      root.style.setProperty("--ui-zoom", String(z));
+    } else {
+      root.style.removeProperty("zoom");
+      root.style.setProperty("--ui-zoom", "1");
+    }
+  }, [uiScale]);
   const patchSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    // [lc-2569] 用户显式选过缩放：记下来，之后不再被默认值迁移覆盖
+    if (patch.uiScale !== undefined) {
+      try {
+        localStorage.setItem("fntv-ui-scale-picked", "1");
+      } catch {
+        /* ignore */
+      }
+    }
     setSettings((prev) => ({ ...prev, ...patch }));
     try {
       const saved = await invoke<AppSettings>("set_settings", { arg: patch });
@@ -501,6 +563,11 @@ export function WebApp() {
         {view === "detail" && detailItemNonNull && (
           <DetailView
             base={detailItemNonNull as any}
+            /* [lc-2568] 详情页/电影详情页版式设置原样透传 —— 此前 DetailView 已实现
+               detailStyle(polaris 影院版式) 与 movieDetailStyle(杂志/经典)，但 App 一直
+               没传，两个版式在网页端永远进不去（用户报「缺少第二个样式」）。 */
+            detailStyle={settings.detailStyle === "polaris" ? "polaris" : "original"}
+            movieDetailStyle={settings.movieDetailStyle === "classic" ? "classic" : "editorial"}
             onBack={() => {
               setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : "home");
             }}

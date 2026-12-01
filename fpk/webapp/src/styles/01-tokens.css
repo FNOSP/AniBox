@@ -60,6 +60,12 @@
        32 = 展示（hero 标题、大数字）
      规则：**不许再写裸数字**。末端微调靠字重/颜色/间距，不靠 0.5px 差。
      低于 12px 的一律抬到 12（原 8/8.5/9/10/10.5/11/11.5 共 163 处）。 */
+  /* ── [lc-2569] 缩放感知的视口高 ──────────────────────────────────
+     CSS `zoom` 会让 `100vh` 解析成「视口高 × zoom」（zoom:1.2、innerHeight 978 → 100vh=1174），
+     撑满屏幕的块因此溢出、把下方内容顶出可视区。`--ui-zoom` 由 App.tsx 写入（无缩放时为 1），
+     需要用 100vh 高度的地方改用它 —— 无缩放时值与 100vh 完全相同，行为不变。 */
+  --vh: calc(100vh / var(--ui-zoom, 1));
+
   --fs-cap: 12px;
   --fs-ctl: 13px;
   --fs-body: 15px;
@@ -352,7 +358,7 @@ body,
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: var(--vh);
   /* 无描边：线条感来自本描边+Win11 系统窗口边框（后者已在 Rust 侧 DWMWA_BORDER_COLOR 关闭） */
   border: none;
   border-radius: 10px; /* 窗口形状由 DWM 系统圆角裁定(抗锯齿)；CSS 弧略大使其处于系统弧内侧 */

@@ -14,7 +14,7 @@
 }
 .hero-skel {
   width: 100%;
-  height: calc(100vh - 210px);
+  height: calc(var(--vh) - 210px);
   min-height: 300px;
   border-radius: 0;
 }

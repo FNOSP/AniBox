@@ -9,7 +9,7 @@
   margin-left: calc(-1 * var(--home-pad));
   margin-right: calc(-1 * var(--home-pad));
   width: calc(100% + 2 * var(--home-pad));
-  height: 100vh; /* 满屏高度：媒体库条浮在上面 */
+  height: var(--vh); /* 满屏高度：媒体库条浮在上面（缩放感知，见 --vh） */
   overflow: hidden;
   background: #0a0e14;
 }

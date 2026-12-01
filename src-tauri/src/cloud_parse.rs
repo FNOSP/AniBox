@@ -371,6 +371,34 @@ fn bracket_ep_marker(src: &str) -> Option<EpMarker> {
     None
 }
 
+/// 字幕组「破折号 + 纯数字」集号：`[Nekomoe kissaten&LoliHouse] LIAR GAME - 01 [WebRip 1080p].mkv`。
+///
+/// 这是中文番剧发布版最主流的命名之一，`- 01` 里既没有 S/E 也没有方括号包着，
+/// 前两个函数都认不出 → 整批剧集被当成电影平铺（用户实测报障的就是这个）。
+///
+/// 判定要求（宁缺毋滥，宁可识别不出也不要把电影名当集号）：
+///   · 必须是 ` - ` 或 ` – ` 分隔（前后各一个空格），或 `_ - ` 这类常见变体；
+///   · 数字 1~4 位、1..=1500、不是 19xx/20xx（年份）；
+///   · 数字后面紧跟分隔符/方括号/结尾（避免 `- 01v2` 之外的怪形态误判，
+///     `01v2` 允许 —— 番剧很常见）。
+fn dash_ep_marker(src: &str) -> Option<EpMarker> {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        // 前缀：空白 + 破折号 + 空白（也接受 空格-空格 的半角/全角破折号）
+        // 数字后：允许 vN（版本）、然后必须是分隔或结尾
+        regex::Regex::new(r"[ \t]+[-\u{2013}\u{2014}][ \t]+(\d{1,4})(?:v\d+)?(?:[ \t]|\[|\(|$)")
+            .expect("dash ep")
+    });
+    let caps = re.captures(src)?;
+    let g = caps.get(1)?;
+    let m = caps.get(0)?;
+    let n: u32 = g.as_str().parse().ok()?;
+    if (1900..=2099).contains(&n) || n == 0 || n > 1500 {
+        return None;
+    }
+    Some(EpMarker { start: m.start(), end: m.end(), season: None, episode: n, form: 4 })
+}
+
 /// 在字符串里找季号
 fn season_at(src: &str) -> Option<(usize, usize, u32)> {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
@@ -439,11 +467,18 @@ pub fn parse(raw: &str, folder_hint: Option<&str>) -> Parsed {
 
     // ② 季集。优先标准标记（SxxEyy / EPxx / 第x集）；认不出再试字幕组方括号形态。
     let mut season: u32 = 0;
-    let marker = ep_marker_at(&ep_src).or_else(|| {
-        // 方括号形态只在「标准标记完全没有」时兜底 —— 否则 `[组] 剧 S01E05` 里
-        // `[组]` 前几段纯数字可能抢走集号。且拆分行形态下只看右侧。
-        bracket_ep_marker(&ep_src)
-    });
+    let marker = ep_marker_at(&ep_src)
+        .or_else(|| {
+            // [lc-2584] 「破折号 + 纯数字」优先于方括号形态：`LIAR GAME - 01 [WebRip...]`
+            // 里 `- 01` 才是集号，而 `[WebRip 1080p]` 是标签（它不是纯数字，但
+            // 若先跑方括号形态，`[01]` 那种情况反而更少见）。
+            dash_ep_marker(&ep_src)
+        })
+        .or_else(|| {
+            // 方括号形态只在「S/E 与破折号形态都没有」时兜底 —— 否则
+            // `[组] 剧 S01E05` / `剧 - 05 [1080p]` 里的方括号段可能抢走集号。
+            bracket_ep_marker(&ep_src)
+        });
     if let Some(m) = marker {
         out.is_episode = true;
         out.episode = m.episode;
@@ -497,6 +532,16 @@ pub fn parse(raw: &str, folder_hint: Option<&str>) -> Parsed {
             }
         }
         title_src.truncate(cut);
+    }
+    // [lc-2584] 文件名里没年份时从文件夹名补（`Q 欺诈游戏（2026）全26集/...`）。
+    // 番剧发布版的文件名常只有剧名 + 集号，年份在目录上；不补的话 TMDB 只能无年搜，
+    // 很容易命中同名旧作（实测「LIAR GAME」无年搜出 5 条，2026 版只是恰好排第一）。
+    if out.year == 0 {
+        if let Some(f) = folder_hint {
+            if let Some((_, y)) = year_at(f) {
+                out.year = y;
+            }
+        }
     }
 
     // ⑤ 标题清洗
@@ -693,6 +738,52 @@ mod tests {
     fn search_titles_include_folder() {
         let r = parse("S01E05 1080p.mkv", Some("葬送的芙莉莲"));
         assert!(r.search_titles.iter().any(|t| t == "葬送的芙莉莲"), "{:?}", r.search_titles);
+    }
+
+    /// [lc-2584] 真机实测暴露：字幕组番剧命名 `[组] 剧名 - 01 [WebRip ...].mkv`
+    /// 必须识别成 episode，否则 26 集会变成「26 部电影」平铺（用户实测报障）。
+    /// [lc-2584] 用户实测报障的完整情形：26 集番剧必须解析成「1 部剧 + 26 集」，
+    /// 标题不能带方括号/技术标签，否则主页会显示成 26 部电影。
+    #[test]
+    fn real_liar_game_26_episodes() {
+        let folder = "[喵萌奶茶屋&LoliHouse][简繁日内封字幕]";
+        let mut titles = std::collections::BTreeSet::new();
+        for ep in 1..=26 {
+            let name = format!(
+                "[Nekomoe kissaten&LoliHouse] LIAR GAME - {ep:02} [WebRip 1080p HEVC-10bit AAC ASSx2].mkv"
+            );
+            let r = parse(&name, Some(folder));
+            assert!(r.is_episode, "E{ep} 必须识别为剧集，实际 title=「{}」", r.title);
+            assert_eq!(r.episode, ep, "E{ep} 集号错");
+            assert_eq!(r.season, 1, "E{ep} 季号应为 1");
+            assert!(!r.title.contains('['), "E{ep} 标题带方括号：{}", r.title);
+            assert!(!r.title.to_lowercase().contains("webrip"), "E{ep} 标题带技术标签：{}", r.title);
+            titles.insert(r.title);
+        }
+        assert_eq!(titles.len(), 1, "26 集的标题必须完全一致，实际：{:?}", titles);
+        let t = titles.into_iter().next().unwrap();
+        assert!(t.contains("LIAR GAME"), "标题应含剧名，实际：{t}");
+    }
+
+    #[test]
+    fn dash_episode_does_not_eat_movie_titles() {
+        // 电影名里有破折号 + 数字，但不是「空格-空格」分隔 → 不该当集号
+        let r = parse("Spider-Man.mkv", None);
+        assert!(!r.is_episode, "Spider-Man 不是剧集");
+        // 年份不能被当集号
+        let y = parse("[Group] Some Movie - 2024 [1080p].mkv", None);
+        assert!(!y.is_episode, "2024 不能当集号，实际 ep={}", y.episode);
+        assert_eq!(y.year, 2024);
+    }
+
+    #[test]
+    fn subtitle_group_dash_episode() {
+        let name = "[Nekomoe kissaten&LoliHouse] LIAR GAME - 01 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv";
+        let r = parse(name, Some("[喵萌奶茶屋&LoliHouse][简繁日内封字幕]"));
+        assert!(r.is_episode, "必须识别为剧集，实际 title=「{}」", r.title);
+        assert_eq!(r.episode, 1, "集号必须解析出来");
+        assert!(!r.title.contains('['), "标题不能带方括号：{}", r.title);
+        assert!(r.title.contains("LIAR GAME"), "标题要保留剧名：{}", r.title);
     }
 
     /// [lc-2583] 真机探针用例：本机 WebDAV 探针文件树里实际用的文件名。

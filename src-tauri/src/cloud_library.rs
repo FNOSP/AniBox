@@ -98,9 +98,34 @@ pub struct ScanPos {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
-struct CloudLibraryStore {
+pub struct CloudLibraryStore {
     #[serde(default)]
-    libs: Vec<CloudLib>,
+    pub libs: Vec<CloudLib>,
+}
+
+/* ───────────── [lc-2597] 暴露给 `cloud_as_fn` 的只读入口 ─────────────
+   为什么包一层而不是直接把 `load_store` 改 pub：
+   `load_store` 带副作用（解析器升级时就地重算并写盘），是本模块的内部维护行为；
+   外部模块只需要「读一份最新的索引」，不该关心写盘。包一层也让将来的缓存策略
+   只改这一处。 */
+/// 读一份最新索引（供 `cloud_as_fn` 把网盘库映射成飞牛形状）。
+pub fn load_index_for_as_fn() -> CloudLibraryStore {
+    load_store()
+}
+
+/// 读一份元数据表（同上）。
+pub fn load_meta_for_as_fn() -> std::collections::BTreeMap<String, CloudMeta> {
+    load_meta()
+}
+
+/// 标题归一化（与内部 `normalize_title_key` 同一实现）。
+pub fn normalize_title_key_pub(s: &str) -> String {
+    normalize_title_key(s)
+}
+
+/// 元数据表键（与内部 `meta_key` 同一实现）。
+pub fn meta_key_pub(title: &str, media: &str) -> String {
+    meta_key(title, media)
 }
 
 fn load_store() -> CloudLibraryStore {

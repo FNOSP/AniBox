@@ -24,6 +24,8 @@ mod cloud_parse;
 // 扫描器只认 SourceEntry，不再写死某一家（加新来源只补一个分派分支）。
 mod cloud_source;
 mod cloud_library;
+// [lc-2597] 网盘库冒充飞牛库：guid 分流 + 索引 → 飞牛形状（详见模块头注释）
+mod cloud_as_fn;
 mod jav_library;
 mod jav_dict;
 mod jav_settings;
@@ -697,9 +699,39 @@ async fn probe_session(state: State<'_, AppState>) -> Result<(), String> {
 async fn get_media_libs(state: State<'_, AppState>) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
     let client = fnapi::new_client();
-    client
+    let mut v = client
         .call(&cfg.server, "/v/api/v1/mediadb/list", "GET", &cfg.token, None)
-        .await
+        .await?;
+    /* [lc-2597] 网盘库追进同一份列表。
+       用户要求「媒体库显示和下面具体的媒体库卡片样式全部都和飞牛那样的」——
+       唯一能做到「卡片样式一模一样」的方式就是**真的放进同一个数组**：
+       首页媒体库条、库页、库横排全部走既有渲染，零分支。
+       失败/没有网盘时保持原样返回（不因为网盘侧异常把飞牛库一起拖垮）。 */
+    append_cloud_libs(&mut v);
+    Ok(v)
+}
+
+/// 把网盘库追加到飞牛 `mediadb/list` 的响应里。
+///
+/// `mediadb/list` 的 `data` 直接是库数组（`get_media_libs` 前端按 `Lib[]` 消费），
+/// 但个别版本会包成 `{list:[...]}` —— 两种形态都处理。
+fn append_cloud_libs(v: &mut Value) {
+    let clouds = cloud_as_fn::libs_as_json();
+    if clouds.is_empty() {
+        return;
+    }
+    let target = if v.get("data").map(|d| d.is_array()).unwrap_or(false) {
+        v.get_mut("data")
+    } else if v.get("list").map(|d| d.is_array()).unwrap_or(false) {
+        v.get_mut("list")
+    } else if v.is_array() {
+        Some(v)
+    } else {
+        None
+    };
+    if let Some(arr) = target.and_then(|t| t.as_array_mut()) {
+        arr.extend(clouds);
+    }
 }
 
 /// [lc-1727] item/list 单页条数：默认 60（历史值），上限 200。
@@ -768,6 +800,16 @@ async fn get_items(
     let browse_types = json!(["Movie", "TV", "Directory", "Video", "LiveChannel"]);
     let page = page.unwrap_or(1).max(1);
     let page_size = item_list_page_size(page_size);
+    /* [lc-2597] 网盘库分流：`fncloud:lib:<provider>` 走本地索引，不请求 NAS。
+       返回形状与飞牛 `item/list` 解包后的 `{list,total}` 完全一致 ——
+       `LibView` / `fetchLibPage` 一行不用改。
+       放在最前面：网盘库的 guid 不可能命中任何飞牛逻辑，早退也少一次无效请求。 */
+    if let Some(ancestor) = ancestor_guid.as_deref() {
+        if cloud_as_fn::is_lib_guid(ancestor) {
+            return Ok(cloud_as_fn::items_as_json(ancestor, page, page_size)
+                .unwrap_or_else(|| json!({ "list": [], "total": 0 })));
+        }
+    }
     // [lc-1805] 根层筛选维度透传（飞鲸口径；钻取分支不带）。
     // [lc-1805f] 白名单加 "type"：库页「影视类型」行选中即整体替换默认类型集
     // （飞鲸 _buildTags：types 默认全量，影视类型选中 → types=[value]）。
@@ -1031,6 +1073,18 @@ async fn get_seasons(
     guid: String,
     force: Option<bool>,
 ) -> Result<Value, String> {
+    /* [lc-2597] 网盘条目分流：季列表由本地索引现场算（有哪些季取决于实际入库了哪些集）。
+       不写 disk_cache —— 网盘库重扫/新集入库后，缓存的季列表会立刻过期。 */
+    if let Some(cloud_as_fn::CloudGuid::Show { provider, title }) = cloud_as_fn::parse(&guid) {
+        return cloud_as_fn::seasons_as_json(&provider, &title)
+            .ok_or_else(|| format!("网盘库里找不到「{title}」"));
+    }
+    if let Some(cloud_as_fn::CloudGuid::Season { provider, title, .. }) = cloud_as_fn::parse(&guid) {
+        // 季 guid 也能当入口（详情页拿到季 guid 时）。返回该剧的全部季，
+        // 让详情页的季列表照常渲染。
+        return cloud_as_fn::seasons_as_json(&provider, &title)
+            .ok_or_else(|| format!("网盘库里找不到「{title}」"));
+    }
     let cfg = state.config.read().await.clone();
     let key = format!("detail:seasons:{}", guid);
     if !force.unwrap_or(false) {
@@ -1058,6 +1112,20 @@ async fn get_episodes(
     force: Option<bool>,
     series_guid: Option<String>,
 ) -> Result<Value, String> {
+    /* [lc-2597] 网盘条目分流：集列表 = 该季下实际入库的文件。
+       入参 guid 是**季** guid（飞牛口径），所以从季 guid 里取 title/season。 */
+    if let Some(cloud_as_fn::CloudGuid::Season { provider, title, season }) =
+        cloud_as_fn::parse(&guid)
+    {
+        return cloud_as_fn::episodes_as_json(&provider, &title, season)
+            .ok_or_else(|| format!("网盘库里找不到「{title}」第 {season} 季"));
+    }
+    // 剧 guid 进来（部分调用点直接拿剧 guid 当季用）：返回第一季，避免空列表
+    if let Some(cloud_as_fn::CloudGuid::Show { provider, title }) = cloud_as_fn::parse(&guid) {
+        let first = cloud_as_fn::first_season(&provider, &title).unwrap_or(1);
+        return cloud_as_fn::episodes_as_json(&provider, &title, first)
+            .ok_or_else(|| format!("网盘库里找不到「{title}」"));
+    }
     let cfg = state.config.read().await.clone();
     let key = format!("detail:episodes:{}", guid);
     let mut v = if !force.unwrap_or(false) {
@@ -1650,6 +1718,23 @@ async fn get_item_detail(
     force: Option<bool>,
     series_guid: Option<String>,
 ) -> Result<Value, String> {
+    /* [lc-2597] 网盘条目分流：详情从本地索引 + TMDB 元数据现场拼，形状与飞牛
+       `item/{guid}` 一致 —— `DetailView` 的两套版式（original / polaris）直接复用。
+       **不写 disk_cache**：网盘元数据由 `cloud-metadata.json` 自己管 TTL（刮削/刷新
+       会更新它），再叠一层 120 天缓存只会让「刷新元数据」看起来没反应。 */
+    if let Some(g) = cloud_as_fn::parse(&guid) {
+        use cloud_as_fn::CloudGuid;
+        return match g {
+            CloudGuid::Show { provider, title } => cloud_as_fn::show_detail_json(&provider, &title)
+                .ok_or_else(|| format!("网盘库里找不到「{title}」")),
+            // 集条目被直接打开（外部跳转/收藏）：返回所属剧的详情，详情页据 tv_title 定位
+            CloudGuid::File { provider, file_id } => {
+                cloud_as_fn::detail_of_file(&provider, &file_id)
+                    .ok_or_else(|| format!("网盘库里找不到文件 {file_id}"))
+            }
+            other => Err(format!("该 guid 不是可打开的条目：{other:?}")),
+        };
+    }
     let cfg = state.config.read().await.clone();
     let key = format!("detail:item:{}", guid);
     let mut v = if !force.unwrap_or(false) {
@@ -1900,6 +1985,12 @@ async fn get_carousel_items(app: AppHandle, state: State<'_, AppState>) -> Resul
    本命令只读，不写任何服务端状态。 */
 #[tauri::command]
 async fn get_media_versions(state: State<'_, AppState>, guid: String) -> Result<Value, String> {
+    /* [lc-2597] 网盘条目分流：网盘侧没有「同一集多版本」这个模型（一个文件就是一条），
+       返回空版本列表 —— `DetailView` 对空列表的处理就是「不显示版本盒子、直接播」，
+       正是我们想要的。不返回错误，否则详情页会弹「版本加载失败」这种噪音。 */
+    if cloud_as_fn::parse(&guid).is_some() {
+        return Ok(json!({ "versions": [], "selected_media_guid": "" }));
+    }
     let cfg = state.config.read().await.clone();
     if cfg.token.is_empty() {
         return Err("未登录".into());
@@ -2863,6 +2954,34 @@ async fn play_item(
     guid: String,
     media_guid: Option<String>,
 ) -> Result<(), String> {
+    /* [lc-2597] 网盘条目分流：**播放走既有 `cloud_play`**，用户要求
+       「点击播放全部和现有的保持一致」—— 网盘播放本来就有三档画质决策
+       （直链续签代理 / 本地 remux / 服务端转码）与续签重连，全部在 cloud_play 里，
+       这里只把 guid 拆回 (provider, fileId) 转交。
+       剧/季 guid 进来（用户在详情页点「播放」但拿的是剧级 guid）→ 取第一集转交；
+       一集都没有则明确报错，不做静默失败。 */
+    if let Some(parsed) = cloud_as_fn::parse(&guid) {
+        use cloud_as_fn::CloudGuid;
+        let target = match parsed {
+            CloudGuid::File { provider, file_id } => (provider, file_id),
+            CloudGuid::Show { provider, title } | CloudGuid::Season { provider, title, .. } => {
+                cloud_as_fn::first_playable(&provider, &title)
+                    .ok_or_else(|| format!("「{title}」在网盘里没有可播文件"))?
+            }
+            CloudGuid::Lib { .. } => return Err("这是媒体库，不是可播放条目".into()),
+        };
+        let name = cloud_as_fn::file_name(&target.0, &target.1).unwrap_or_default();
+        return crate::cloud::cloud_play(
+            app,
+            state,
+            target.0,
+            target.1,
+            name,
+            None,
+        )
+        .await
+        .map(|_| ());
+    }
     let mut cfg = state.config.read().await.clone();
     if cfg.token.is_empty() {
         return Err("未登录".into());

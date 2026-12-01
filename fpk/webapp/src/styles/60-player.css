@@ -2,13 +2,13 @@
    颜色全部走 01-tokens.css 的 CSS 变量（Radix 口径）；动画遵循全局规范：
    进入 ease-out、退出 ease-in、hover/按压 120–180ms、布局变化无回弹。 */
 
-/* ── 播放页布局 ── */
+/* ── 播放页布局（[lc-2580] 改成 B站 网页版形态：左播放、右选集） ── */
 .player-page {
   display: flex;
   gap: 16px;
   height: 100%;
   min-height: 0;
-  /* [lc-2564] 顶部 12 → 52：顶栏是 absolute 浮层（40px），不加让位时播放器画面
+  /* 顶部 12 → 52：顶栏是 absolute 浮层（40px），不加让位时播放器画面
      和左上角返回键都被顶栏图标压住（真机截图确认）。52 = 40 + 12 的气口。 */
   padding: 52px 20px 16px;
   background: var(--bg-1);
@@ -18,19 +18,171 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  background: #000;
+  /* [lc-2580] 改成纵排 flex：画面区（stage）占满剩余高度，元信息条固定一行。
+     原来 stage 是 absolute inset:0 铺满整块，底部的 .wp-meta-bar 会被它盖住。 */
+  display: flex;
+  flex-direction: column;
+  background: transparent;
   border-radius: var(--r-lg, 16px);
   overflow: hidden;
 }
+/* 画面区：黑底 + 16:9 容器，圆角只加在这里（元信息条在它下方，不套黑底） */
 .player-stage {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-lg, 16px);
+  overflow: hidden;
+  background: #000;
 }
 .player-stage video.wp-video {
   width: 100%;
   height: 100%;
   object-fit: contain;
   background: #000;
+}
+
+/* ── 选集面板（右侧，B站 形态） ──
+   宽 240：B站 网页端右侧选集列表约 240~280，当前视口下留出足够的播放区。
+   头部固定、列表自滚（sticky 会与 .player-page 的 overflow 上下文打架，用 flex 分配）。 */
+.ep-panel {
+  width: 240px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 14px 4px 0 12px;
+  border-radius: var(--r-lg, 16px);
+  background: var(--bg-2);
+  border: 1px solid var(--line-1, rgb(255 255 255 / 8%));
+}
+.ep-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 8px 10px;
+}
+.ep-head-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.ep-head-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ep-subtitle {
+  padding: 0 8px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ep-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 8px 12px 4px;
+  scrollbar-width: thin;
+}
+.ep-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.ep-cell {
+  appearance: none;
+  aspect-ratio: 1 / 1;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm, 8px);
+  background: var(--bg-3, rgb(255 255 255 / 6%));
+  color: var(--text-2, #b8b8b8);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+.ep-cell:hover {
+  background: var(--bg-4, rgb(255 255 255 / 12%));
+  color: var(--text-strong, #fff);
+}
+/* 当前集：品牌色实心（B站 用主色高亮当前集） */
+.ep-cell.on {
+  background: var(--accent, #3b82f6);
+  border-color: var(--accent, #3b82f6);
+  color: #fff;
+  font-weight: 600;
+  cursor: default;
+}
+/* 看过的集：只把文字压暗，不做第二个高亮色（避免和当前集抢注意力） */
+.ep-cell.watched {
+  color: var(--text-muted, #8a8a8a);
+}
+
+/* ── 画面下方元信息条（标题 / 徽标 / 音轨 / 字幕） ── */
+.wp-meta-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 10px;
+  padding: 0 2px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.wp-meta-title {
+  min-width: 0;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.wp-meta-dot {
+  width: 3px;
+  height: 3px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--text-faint, rgb(255 255 255 / 26%));
+}
+.wp-meta-badge {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.wp-meta-dim {
+  flex: none;
+}
+.wp-meta-subs {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+.wp-sub-chip {
+  appearance: none;
+  border: 1px solid var(--line-1, rgb(255 255 255 / 14%));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2, #b8b8b8);
+  font-size: 12px;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.wp-sub-chip:hover {
+  background: var(--bg-3, rgb(255 255 255 / 8%));
+  color: var(--text-strong);
 }
 .wp-wasm-host {
   position: absolute;

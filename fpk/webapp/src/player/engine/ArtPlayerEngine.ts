@@ -87,7 +87,12 @@ export class ArtPlayerEngine implements MediaEngine {
       },
       // 起播位置（ArtPlayer 无原生 startSec 选项 → loadedmetadata 后 seek）
       autoplay: true,
-      autoSize: true,
+      /* [lc-2580] autoSize 必须关掉。
+         它会按视频宽高比反算播放器尺寸（1357 宽 → 763 高），而外框有 884，
+         于是画面被压在顶部、底下留 121px 黑边 —— 用户截图里那块「黑屏」有
+         一半是这个（另一半是续播位置已在片尾，见 PlayerPage 的 resume 钳制）。
+         关掉后容器撑满，视频用 object-fit: contain 居中，上下不出黑边空档。 */
+      autoSize: false,
       autoMini: true,
       setting: true,
       playbackRate: true,

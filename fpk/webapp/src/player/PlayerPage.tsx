@@ -12,6 +12,7 @@ import { DanmakuLayer } from "./danmaku/DanmakuLayer";
 import { DanmakuService } from "./danmaku/DanmakuService";
 import { attachJassub, type JassubHandle } from "./subtitles/JassubSubtitle";
 import { getEpisodesData } from "../api/detailData";
+import { EpisodeList, type EpisodeEntry } from "./EpisodeList";
 import { emitLocal } from "../platform/events";
 import type { PlayTarget } from "../types";
 
@@ -39,6 +40,9 @@ export function PlayerPage({
   const [dmOn, setDmOn] = useState(() => DanmakuService.loadEnabled());
   const [skip, setSkip] = useState<{ skipStart: number; skipEnd: number; source: string } | null>(null);
   const [nextEp, setNextEp] = useState<any | null>(null);
+  /* [lc-2580] 右侧选集面板（用户要求「网页B站那种样式，左边播放右边选集」）。
+     数据在下面的效果里随 target 变化拉取；单片/直播时为空 → 面板不渲染。 */
+  const [episodes, setEpisodes] = useState<EpisodeEntry[]>([]);
   const [error, setError] = useState("");
   const nextEpRef = useRef<any>(null);
   useEffect(() => {
@@ -232,10 +236,13 @@ export function PlayerPage({
     void (async () => {
       try {
         const info = await invoke<any>("play_info", { guid: target.guid });
-        const item = info?.data?.item ?? {};
+        const infoData = info?.data ?? info;
+        const item = infoData?.item ?? {};
         const parentGuid = String(item.parent_guid ?? "");
         if (parentGuid) {
           const eps = await getEpisodesData(parentGuid);
+          /* [lc-2580] 同一份季数据既供「下一集」也供右侧选集面板，不重复请求。 */
+          if (!dead) setEpisodes(eps as EpisodeEntry[]);
           const idx = eps.findIndex((e: any) => e?.guid === item.guid);
           const next = eps[idx + 1];
           if (next?.guid) setNextEp(next);
@@ -279,12 +286,16 @@ export function PlayerPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pos, duration]);
 
-  const badgeText =
-    snap?.badge.state === "native"
+  /* [lc-2580] 徽标文案。原来 snap 还没到（首帧）时会一路掉到默认值 "直播"，
+     实测用户看到播放页右上角写着「直播」而他明明在看番剧 —— 那是状态未就绪的
+     占位文案，必须区分开：没有 snap 时显示「加载中」。 */
+  const badgeText = !snap
+    ? "加载中"
+    : snap.badge.state === "native"
       ? "原画直连"
-      : snap?.badge.state === "transcode"
+      : snap.badge.state === "transcode"
         ? `转码${snap.badge.reason ? `（${snap.badge.reason}）` : ""}`
-        : snap?.badge.state === "wasm"
+        : snap.badge.state === "wasm"
           ? `直连软解${snap.badge.reason ? `（${snap.badge.reason}）` : ""}`
           : "直播";
 
@@ -343,31 +354,45 @@ export function PlayerPage({
             下一集
           </button>
         )}
+
+        {/* [lc-2580] 标题 + 徽标 + 字幕轨：原来在右栏，右栏改选集后收到播放器
+            底部一行（B站 也是这个层级：画面下方一行标题，不占侧栏）。 */}
+        <div className="wp-meta-bar">
+          <span className="wp-meta-title">{target.tvTitle || target.title || "播放"}</span>
+          <span className="wp-meta-dot" aria-hidden="true" />
+          <span className="wp-meta-badge">{badgeText}</span>
+          {snap?.audioTracks?.length ? <span className="wp-meta-dim">{snap.audioTracks.length} 音轨</span> : null}
+          {snap?.subtitleTracks?.length ? <span className="wp-meta-dim">{snap.subtitleTracks.length} 字幕</span> : null}
+          {snap?.subtitleTracks?.length ? (
+            <span className="wp-meta-subs">
+              {snap.subtitleTracks.map((t) => (
+                <button
+                  key={t.guid}
+                  type="button"
+                  className="wp-sub-chip"
+                  onClick={() => void jassubRef.current?.setTrack(`/v/api/v1/subtitle/${encodeURIComponent(t.guid)}`).catch(() => {})}
+                >
+                  {t.title || t.language || t.guid.slice(0, 6)}
+                </button>
+              ))}
+            </span>
+          ) : null}
+        </div>
       </div>
 
-      <div className="player-side">
-        <h3>{target.tvTitle || target.title || "播放"}</h3>
-        <div className="player-meta">
-          {badgeText}
-          {snap?.audioTracks?.length ? ` · ${snap.audioTracks.length} 音轨` : ""}
-          {snap?.subtitleTracks?.length ? ` · ${snap.subtitleTracks.length} 字幕` : ""}
-          {pos > 0 ? ` · ${Math.round((pos / Math.max(1, duration)) * 100)}%` : ""}
-        </div>
-        {snap?.subtitleTracks?.length ? (
-          <div className="player-subs">
-            {snap.subtitleTracks.map((t) => (
-              <button
-                key={t.guid}
-                type="button"
-                className="wp-menu-item"
-                onClick={() => void jassubRef.current?.setTrack(`/v/api/v1/subtitle/${encodeURIComponent(t.guid)}`).catch(() => {})}
-              >
-                {t.title || t.language || t.guid.slice(0, 8)}
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      {/* [lc-2580] 右栏 = 选集（B站网页版形态：左播放 / 右选集）。
+          原来的 .player-side 信息栏去掉 —— 标题/徽标/进度收到播放器下方一行，
+          主视觉留给选集列表。集数据为空（单片、直播）时 EpisodeList 自身返回 null，
+          外层宽度自然也收掉。 */}
+      <EpisodeList
+        episodes={episodes}
+        currentGuid={target.guid}
+        title={target.tvTitle || target.title}
+        onPick={(ep) => {
+          void mgrRef.current?.stop();
+          onOpenItem?.({ guid: ep.guid, title: ep.title ?? "", type: "Episode" });
+        }}
+      />
     </div>
   );
 }

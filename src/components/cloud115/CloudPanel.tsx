@@ -155,7 +155,16 @@ function CookieLogin({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-export function CloudPanel({ onBack }: { onBack: () => void }) {
+export function CloudPanel({
+  onBack,
+  onOpenLibrary,
+}: {
+  onBack: () => void;
+  /** [lc-2578] 打开「网盘媒体库」独立页（CloudLibraryView）。
+   *  传了就走独立页（有季集详情、搜索、刷新刮削）；没传则退回本页内联的简易视图，
+   *  保证既有调用点（若有）不至于白屏。 */
+  onOpenLibrary?: (provider: string, label: string) => void;
+}) {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [active, setActive] = useState("webdav"); // [lc-1983] 原生网盘登录入口移除，固定走 WebDAV
   const [crumbs, setCrumbs] = useState<Crumb[]>([{ fid: "", name: "根目录" }]);
@@ -191,6 +200,8 @@ export function CloudPanel({ onBack }: { onBack: () => void }) {
   const [libGroups, setLibGroups] = useState<LibGroup[] | null>(null);
   // [lc-1904] 扫描断点续扫；JAV 条目展示已移交侧边栏 JavHub 页（lc-1907）
   const [scanResumable, setScanResumable] = useState(false);
+  /** [lc-2580] 已收藏入库的目录集合（key = `${provider}|${fid}`），给按钮画星 */
+  const [favoritedFolders, setFavoritedFolders] = useState<Set<string>>(new Set());
   const alive = useRef(true);
   const cur = providers.find((p) => p.id === active);
   const isWebdav = active === "webdav";
@@ -546,8 +557,19 @@ export function CloudPanel({ onBack }: { onBack: () => void }) {
   };
 
   // [lc-1892] 拉取媒体库索引并按 (类型|标题) 分组；文件按 季/集 排序
+  // [lc-2578] 优先走独立页 CloudLibraryView（有季集、搜索、刷新刮削）；
+  // 没有回调时才退回本页内联的简易分组视图（只是保底，不再作为主路径）。
   const openLibView = useCallback(async () => {
     setErr("");
+    if (onOpenLibrary) {
+      // 用真实厂商名（`providers` 里带 label）；WebDAV 用账号名
+      const label =
+        providers.find((p) => p.id === active)?.label ||
+        wdAccounts.find((a) => a.id === active)?.name ||
+        active;
+      onOpenLibrary(active, label);
+      return;
+    }
     try {
       const r = await invoke<LibResp>("cloud_library_items", { provider: active });
       const meta = r.meta || {};
@@ -578,7 +600,7 @@ export function CloudPanel({ onBack }: { onBack: () => void }) {
     } catch (e) {
       setErr(String(e));
     }
-  }, [active]);
+  }, [active, onOpenLibrary, providers, wdAccounts]);
 
   const playLib = async (f: CloudLibItem) => {
     setErr("");
@@ -596,40 +618,83 @@ export function CloudPanel({ onBack }: { onBack: () => void }) {
   };
 
   // [lc-1890] 把当前所在目录加入媒体库并扫描（追加根，不覆盖已选根）
+  // [lc-2580] 语义升级为「收藏即入库」：走 cloud_library_favorite_folder，
+  //  一次调用完成「加根 + 扫描 + 增量刮削」；WebDAV 也放开了。
   const addRootAndScan = async () => {
     // 媒体服务器（lc-2345）没有 cloud_library 索引：它的媒体库由服务端提供，不参与我们扫描
-    if (isWebdav || isMediaServer || libBusy) return;
+    if (isMediaServer || libBusy) return;
     const last = crumbs[crumbs.length - 1];
+    if (!last?.fid) {
+      setErr("请先进入要收藏的目录（根目录不能直接收藏）");
+      return;
+    }
+    // WebDAV 的 provider 用 `webdav:<账号id>`（cloud_source 按前缀分派）
+    const providerId = isWebdav ? `webdav:${wdActive}` : active;
     setLibBusy(true);
     setLibNote("正在扫描入库…");
     setErr("");
     try {
-      await invoke("cloud_library_add_root", { provider: active, fid: last.fid || "", name: last.name });
-      const r = await invoke<ScanResp>("cloud_library_scan", { provider: active, resume: scanResumable });
-      setScanResumable(!!r.resumable);
-      // 扫完即刮削（增量：已有匹配的跳过）；失败不挡入库统计
-      let scrapeNote = "";
-      try {
-        const s = await invoke<{ matched: number; skipped: number; unmatched: string[] }>("cloud_library_scrape", {
-          provider: active,
-          force: false,
-        });
-        scrapeNote = `，TMDB 匹配 ${s.matched} 条${s.unmatched.length ? `（未匹配 ${s.unmatched.length}）` : ""}`;
-      } catch {
-        /* 刮削失败（如未配 TMDB 镜像）不影响入库 */
+      const r = await invoke<{
+        ok: boolean;
+        favorited: boolean;
+        scan?: ScanResp;
+        scrape?: { matched: number; unmatched: string[] } | null;
+      }>("cloud_library_favorite_folder", {
+        provider: providerId,
+        fid: last.fid,
+        name: last.name,
+        favorite: true,
+      });
+      if (alive.current) {
+        setFavoritedFolders((prev) => new Set(prev).add(`${providerId}|${last.fid}`));
       }
-      setLibNote(
-        `已入库 ${r.count} 项（电影 ${r.movies} / 剧集文件 ${r.episodes}）${scrapeNote}`
-          + (r.jav > 0 ? `，JAV 识别 ${r.jav} 条（侧边栏 JavHub 查看）` : "")
-          + (r.resumable ? "；没扫完，再点一次「继续扫描」接着跑" : ""),
-      );
+      const scan = r.scan;
+      if (scan) {
+        setScanResumable(!!scan.resumable);
+        const scrapeNote = r.scrape
+          ? `，TMDB 匹配 ${r.scrape.matched} 条${r.scrape.unmatched.length ? `（未匹配 ${r.scrape.unmatched.length}）` : ""}`
+          : "";
+        setLibNote(
+          `已入库 ${scan.count} 项（电影 ${scan.movies} / 剧集文件 ${scan.episodes}）${scrapeNote}`
+            + (scan.jav > 0 ? `，JAV 识别 ${scan.jav} 条（侧边栏 JavHub 查看）` : "")
+            + (scan.resumable ? "；没扫完，再点一次「继续扫描」接着跑" : ""),
+        );
+      } else {
+        setLibNote("已收藏入库");
+      }
     } catch (ex) {
       setLibNote("");
       setErr(String(ex));
     } finally {
-      setLibBusy(false);
+      if (alive.current) setLibBusy(false);
     }
   };
+
+  /** [lc-2580] 当前所在目录是否已收藏（按钮画 ★ 用）。
+   *  WebDAV 的 provider 前缀与网盘不同，这里统一算 key。 */
+  const curFolderFavorited = (() => {
+    const last = crumbs[crumbs.length - 1];
+    if (!last?.fid) return false;
+    const providerId = isWebdav ? `webdav:${wdActive}` : active;
+    return favoritedFolders.has(`${providerId}|${last.fid}`);
+  })();
+
+  /** [lc-2580] 载入已收藏目录（面板打开/切盘时刷新一次，给星标状态兜底） */
+  useEffect(() => {
+    if (isMediaServer) return;
+    let mine = true;
+    invoke<{ provider: string; fid: string; name: string }[]>("cloud_library_favorites")
+      .then((rows) => {
+        if (!mine) return;
+        setFavoritedFolders(new Set(rows.map((r) => `${r.provider}|${r.fid}`)));
+      })
+      .catch(() => {
+        /* 没收藏过 / 读取失败都不影响浏览 */
+      });
+    return () => {
+      mine = false;
+    };
+  }, [isMediaServer, active]);
 
   // [lc-2345] 媒体服务器不参与我们的转码档：取流是 static=true 原样发文件，
   // 服务端转码要走它们的 /Videos/{id}/master.m3u8，本版不做（如实不显示该档）。
@@ -749,21 +814,38 @@ export function CloudPanel({ onBack }: { onBack: () => void }) {
           )}
           {/* [lc-1890] 网盘媒体库：当前目录加入媒体库并扫描（识别标题/季集，为刮削与详情页打底）
               [lc-2345] 媒体服务器不参与：它自己的媒体库结构（库/剧/季/集）已经由服务端提供，
-              再走一遍我们的扫描+刮削只会做出第二份索引，与 Emby 数据打架。 */}
-          {!isWebdav && !isMediaServer && (
+              再走一遍我们的扫描+刮削只会做出第二份索引，与 Emby 数据打架。
+              [lc-2580] WebDAV 也放开了（走 cloud_source 统一入口）；按钮文案改成「收藏此目录」，
+              语义对齐「收藏 = 入库」（用户不再需要理解「加入媒体库」和「收藏」是两件事）。 */}
+          {!isMediaServer && (
             <button
-              className="c115-mini"
+              className={`c115-mini${curFolderFavorited ? " on" : ""}`}
               disabled={libBusy}
-              title="把当前目录加入媒体库并扫描：识别标题与季集，后续接入 TMDB 刮削与详情页"
+              title={
+                curFolderFavorited
+                  ? "已收藏入库 —— 再点是重新扫描这个目录"
+                  : "收藏这个目录并入库扫描：识别标题与季集，刮削 TMDB 元数据"
+              }
               onClick={() => void addRootAndScan()}
             >
-              {libBusy ? "扫描中…" : scanResumable ? "继续扫描" : "加入媒体库"}
+              {libBusy ? "扫描中…" : scanResumable ? "继续扫描" : curFolderFavorited ? "★ 已收藏" : "☆ 收藏并入库"}
             </button>
           )}
-          {!isWebdav && !isMediaServer && (
+          {!isMediaServer && (
             <button
               className="c115-mini"
-              title="按标题浏览已入库的影片（带 TMDB 海报），点击播第一集"
+              title="按标题浏览已入库的影片（带 TMDB 海报、季集结构），点海报进详情页"
+              onClick={() => (libView ? setLibView(false) : void openLibView())}
+            >
+              {libView ? "文件浏览" : "媒体库"}
+            </button>
+          )}
+          {/* [lc-2578] WebDAV 也能入库了（走 cloud_source 统一入口），
+              单独给一个媒体库入口 —— 以前这里被 `!isWebdav` 挡掉，用户扫完也不知道去哪看。 */}
+          {isWebdav && !isMediaServer && (
+            <button
+              className="c115-mini"
+              title="按标题浏览已入库的影片（带 TMDB 海报、季集结构）"
               onClick={() => (libView ? setLibView(false) : void openLibView())}
             >
               {libView ? "文件浏览" : "媒体库"}

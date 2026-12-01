@@ -98,3 +98,6 @@
 @import "./61-tg-channel.css";
 /* [ambient-surface] 苹果风三层材质体系 + 极微磨砂质感 + 动态海报环境光 */
 @import "./62-ambient-surface.css";
+
+/* [lc-2577] 网盘媒体库视图（选集网格/集条）：颜色全走 tokens，深浅主题自动跟随 */
+@import "./63-cloud-library.css";

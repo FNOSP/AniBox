@@ -26,6 +26,13 @@ import { LoginPage } from "./components/login/LoginPage";
 import { PersonPage } from "./components/person/PersonPage";
 // [lc-1810] 多云盘资源库面板（7 家网盘：扫码登录 + 文件浏览 + 直链播放；115 含服务端转码）
 import { CloudPanel } from "./components/cloud115/CloudPanel";
+// [lc-2578] 网盘媒体库：独立页（海报墙）+ 独立详情页（季集选择）
+import { CloudLibraryView } from "./components/library/CloudLibraryView";
+import { CloudTitleDetail } from "./components/library/CloudTitleDetail";
+// [lc-2578] 网盘条目 guid 判定（cloud:<provider>:<title>）
+import { parseCloudGuid } from "./lib/cloudAdapter";
+// [lc-2578] 网盘库后台自动重扫触发器
+import { autoScanTick, fetchOverview, type CloudLibOverview } from "./lib/cloudLibrary";
 import { JavHubPage } from "./components/javhub/JavHubPage";
 import { GalleryPage } from "./components/gallery/GalleryPage";
 import { FeedbackPanel } from "./components/feedback/FeedbackPanel";
@@ -76,7 +83,12 @@ function normalizeLaunchPage(v: unknown): AppSettings["launchPage"] {
 
 function App() {
   // [lc-1615] 新增 "history"（观影记录页；侧栏快捷操作卡入口）
-  const [view, setView] = useState<"login" | "home" | "discover" | "lib" | "detail" | "history" | "person" | "javhub" | "cloud115" | "gallery">("login");
+  // [lc-2578] 新增 "cloudlib"（网盘媒体库独立页：海报墙 + 搜索 + 详情季集）
+  const [view, setView] = useState<"login" | "home" | "discover" | "lib" | "detail" | "history" | "person" | "javhub" | "cloud115" | "cloudlib" | "gallery">("login");
+  /** [lc-2578] 当前打开的网盘媒体库（provider + 展示名） */
+  const [cloudLibTarget, setCloudLibTarget] = useState<{ provider: string; label: string } | null>(null);
+  /** [lc-2581] 已入库的网盘列表（首页横排用；随首页加载刷新） */
+  const [cloudLibs, setCloudLibs] = useState<CloudLibOverview[]>([]);
   // [lc-123] 「页」= 顶栏胶囊的两个面（首页/发现）。与 view 分开：在库里/详情页时胶囊仍要
   // 记住用户是从哪一页进去的（发现页点条目进 Bangumi 详情，左上角应仍显示「发现」）。
   const [page, setPage] = useState<"home" | "discover">("home");
@@ -644,6 +656,8 @@ function App() {
       //   否则同一 guid 重进时会短暂显示旧剧的状态/集数（数据面不串）
       setCarouselMeta({});
       setLibRows(libsArr.map((l) => ({ lib: l, items: [], total: 0 })));
+      // [lc-2581] 已入库的网盘也当库摆上首页。失败/没网盘不影响首页其余部分。
+      void fetchOverview().then(setCloudLibs).catch(() => setCloudLibs([]));
       setPage("home");
       setView("home");
 
@@ -1142,6 +1156,33 @@ function App() {
     // 只依赖 view/page：liquid.cancel 是稳定引用，故意不进依赖
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, page]);
+
+  /* [lc-2578] 网盘库后台自动重扫。
+     · 每 10 分钟问一次后端「有没有到期的盘」（cloud_library_auto_scan_tick 内部
+       再判一次 6 小时窗口 —— 前端定时器只是触发器，窗口判定以库文件里的时间戳为准，
+       所以窗口切后台被节流、或应用重启，都不会漏扫/重复扫）；
+     · 用户登录态且不在登录页时才跑（游客态没有网盘凭据，跑也扫不动）；
+     · 组件卸载清理定时器。 */
+  useEffect(() => {
+    if (guest || view === "login") return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      if (stopped) return;
+      try {
+        await autoScanTick();
+      } catch {
+        /* 后台任务失败不打扰用户：health 页会显示「上次扫描」时间，用户可手动重扫 */
+      }
+      if (!stopped) timer = setTimeout(tick, 10 * 60 * 1000);
+    };
+    // 启动后延迟 60 秒再跑第一次，避免与首屏加载抢网络
+    timer = setTimeout(tick, 60 * 1000);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [guest, view]);
 
   // 首页数据落盘（30 分钟 TTL）：重启/会话恢复时零请求直出；数据落定 1.5s 后快照
   useEffect(() => {
@@ -1687,6 +1728,11 @@ function App() {
                 // 启动落点改由 App 的 applyLaunchPage 直接切页，这里固定 home 以不改 HomeView。
                 launchPage="home"
                 libRows={libRows}
+                cloudLibs={cloudLibs}
+                onOpenCloudLib={(provider, label) => {
+                  setCloudLibTarget({ provider, label });
+                  setView("cloudlib");
+                }}
                 hiddenLibs={hiddenLibs}
                 onToggleHiddenLib={toggleHiddenLib}
                 onOpenLib={(l) => {
@@ -1767,7 +1813,25 @@ function App() {
           {/* [lc-1810] 多云盘资源库页：与观影记录同款条件挂载（view-in 转场），返回走 goHome。 */}
           {view === "cloud115" && (
             <div className="view-pane active view-in">
-              <CloudPanel onBack={goHome} />
+              <CloudPanel onBack={goHome} onOpenLibrary={(provider, label) => {
+                setCloudLibTarget({ provider, label });
+                setView("cloudlib");
+              }} />
+            </div>
+          )}
+          {/* [lc-2578] 网盘媒体库独立页：海报墙 + 搜索 + 刷新刮削（复用 PosterCard / .grid 骨架）。
+              返回回「网盘」页而不是首页 —— 用户在这里多半是继续换盘看。 */}
+          {view === "cloudlib" && cloudLibTarget && (
+            <div className="view-pane active view-in">
+              <CloudLibraryView
+                provider={cloudLibTarget.provider}
+                label={cloudLibTarget.label}
+                onBack={() => setView("cloud115")}
+                onOpenItem={(item) => {
+                  setDetailItem(item);
+                  setDetailFrom("home");
+                  setView("detail");
+                }}              />
             </div>
           )}
           {/* [lc-1513] 详情/库页：进入播 view-in；返回时（view 切走）先播 view-out
@@ -1775,7 +1839,20 @@ function App() {
               不会出现「返回后旧视图瞬间闪回、新视图硬切」。 */}
           {(view === "detail" || detailMounted) && detailItem && (
             <div className={`view-pane active${detailClosing ? " view-out" : " view-in"}${view !== "detail" ? " pane-exit" : ""}`}>
-              {/* [lc-1444] 返回目标按进详情的来源（detailFrom）决定，不用 view/activeLib 现猜 */}
+              {/* [lc-2579] 网盘条目走独立详情页（base.guid 形如 cloud:<provider>:<title>）。
+                  DetailView 深度耦合飞牛三条命令，网盘条目进去只会拿到一堆空响应；
+                  分流在这里做，两边各自干净。 */}
+              {parseCloudGuid(detailItem.guid) ? (
+                <CloudTitleDetail
+                  key={detailItem.guid}
+                  base={detailItem}
+                  onBack={() => {
+                    // 回到来源：从网盘库进来就回网盘库，否则回首页
+                    setView(cloudLibTarget ? "cloudlib" : "home");
+                  }}
+                />
+              ) : (
+              /* [lc-1444] 返回目标按进详情的来源（detailFrom）决定，不用 view/activeLib 现猜 */
               <DetailView
                 key={detailItem.guid}
                 base={detailItem}
@@ -1808,6 +1885,7 @@ function App() {
                   );
                 }}
               />
+              )}
             </div>
           )}
           {/* [lc-1700] 演员页：条件挂载 + 延迟卸载（与详情页同套 view-in/view-out 转场）。

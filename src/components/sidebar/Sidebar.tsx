@@ -144,13 +144,14 @@ export function Sidebar({
         JavHub
         <span className="side-devtag">开发中</span>
       </div>
-      {/* [lc-1779] 115 网盘：扫码登录后浏览/播放网盘媒体（直链或服务端转码） */}
+      {/* [lc-1779] 云盘接入：扫码登录后浏览/播放网盘媒体（直链或服务端转码）。
+          [lc-2577] 名称改「网盘」并去掉「开发中」标记 —— 网盘库现在已能入库成媒体库，
+          与 JavHub 那种半成品状态不同，再挂「开发中」会让用户以为不可用。 */}
       <div className={`side-item ${activeGuid === "_cloud115" ? "active" : ""}`} onClick={onOpenCloud115}>
         <span className="side-ico">
           <IcoCloudL size={15} strokeWidth={1.8} />
         </span>{" "}
-        云盘接入
-        <span className="side-devtag">开发中</span>
+        网盘
       </div>
       <div className="side-head">分类</div>
       {SIDEBAR_CATS.map((c) => {

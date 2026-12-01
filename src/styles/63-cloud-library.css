@@ -1,0 +1,198 @@
+/* [lc-2577] 网盘媒体库视图：选集网格 + 集条。
+ *
+ *  设计口径（遵循用户级 UI 规范）：
+ *    · 颜色全部走 tokens（--bg-* / --text-* / --brand），不写死色值，深浅主题自动跟随；
+ *    · 字号只用两个层级（集号 14px / 集名 12px），最小 12px；
+ *    · 圆角与既有卡片同心（--r-md），过渡用 --dur-tap（120–180ms 快速反馈）；
+ *    · 支持 prefers-reduced-motion。
+ */
+
+.cloud-ep-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cloud-ep-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 8px;
+}
+
+.cloud-ep {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  transition: background var(--dur-tap) ease, border-color var(--dur-tap) ease,
+    transform var(--dur-tap) ease;
+}
+
+.cloud-ep:hover {
+  background: var(--bg-3);
+  border-color: var(--border-strong);
+}
+
+.cloud-ep:active {
+  transform: scale(0.98);
+}
+
+.cloud-ep:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.cloud-ep-no {
+  flex: 0 0 auto;
+  min-width: 20px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.cloud-ep-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cloud-ep {
+    transition: none;
+  }
+  .cloud-ep:active {
+    transform: none;
+  }
+}
+
+/* ── [lc-2579] 网盘「剧」详情页 ─────────────────────────────────────────────
+   骨架与 DetailView 的 hero 区同构（左海报右信息），但样式前缀独立（.cloud-detail-*），
+   避免与既有 `.detail-full` 的 40+ 条后代规则互相污染。 */
+
+.cloud-detail-hero {
+  position: relative;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  margin-bottom: 24px;
+  background: var(--bg-2);
+}
+
+/* 背景横图：压暗 + 模糊，只当环境色用，不参与信息传达 */
+.cloud-detail-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(30px) brightness(0.45) saturate(1.2);
+  transform: scale(1.12);
+  pointer-events: none;
+}
+
+.cloud-detail-hero-inner {
+  position: relative;
+  display: flex;
+  gap: 24px;
+  padding: 28px;
+}
+
+.cloud-detail-poster {
+  flex: 0 0 168px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--bg-3);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.cloud-detail-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cloud-detail-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  justify-content: center;
+}
+
+.cloud-detail-title {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-strong);
+}
+
+.cloud-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.cloud-detail-overview {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: 1.7;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cloud-detail-play {
+  align-self: flex-start;
+}
+
+.cloud-detail-section {
+  margin-bottom: 24px;
+}
+
+.cloud-detail-section h4 {
+  margin: 0 0 12px;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.cloud-detail-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+}
+
+@media (max-width: 720px) {
+  .cloud-detail-hero-inner {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .cloud-detail-poster {
+    flex-basis: 140px;
+  }
+  .cloud-detail-info {
+    align-items: center;
+  }
+}

@@ -160,9 +160,10 @@ export function CloudPanel({
   onOpenLibrary,
 }: {
   onBack: () => void;
-  /** [lc-2578] 打开「网盘媒体库」独立页（CloudLibraryView）。
-   *  传了就走独立页（有季集详情、搜索、刷新刮削）；没传则退回本页内联的简易视图，
-   *  保证既有调用点（若有）不至于白屏。 */
+  /** [lc-2578] 打开「网盘媒体库」独立页。
+   *  [lc-2597] **该独立页已下线**：网盘库现在由后端映射成飞牛库形状，直接走首页媒体库条
+   *  → LibView → DetailView。本回调保留了签名（不删 API 面），但当前没有调用点传它；
+   *  没传时退回本页内联的简易分组视图（仅作保底）。 */
   onOpenLibrary?: (provider: string, label: string) => void;
 }) {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);

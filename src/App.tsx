@@ -29,15 +29,11 @@ import { PersonPage } from "./components/person/PersonPage";
 // 对齐用户给的参考截图。旧 CloudPanel 保留文件不删（它的转码档位/播放三档逻辑仍被
 // cloud_play 复用），但页面入口换成新实现。
 import { NetdiskPage } from "./features/netdisk/NetdiskPage";
-// [lc-2578] 网盘媒体库：独立页（海报墙）+ 独立详情页（季集选择）
-import { CloudLibraryView } from "./components/library/CloudLibraryView";
-import { CloudTitleDetail } from "./components/library/CloudTitleDetail";
-// [lc-2585] 未识别目录 → 原始文件列表页
-import { CloudFolderView } from "./components/library/CloudFolderView";
-// [lc-2578] 网盘条目 guid 判定（cloud:<provider>:<title>）
-import { parseCloudGuid, parseCloudFolderGuid } from "./lib/cloudAdapter";
-// [lc-2578] 网盘库后台自动重扫触发器
-import { autoScanTick, CLOUD_LIB_CHANGED, fetchOverview, type CloudLibOverview } from "./lib/cloudLibrary";
+/* [lc-2597] 网盘库不再是前端的一等公民：`fncloud:` guid 在后端就映射成飞牛形状，
+   首页库条 / LibView 海报墙 / DetailView 两套版式 / play_item 全部既有链路复用。
+   原先的三个自建组件（CloudLibraryView / CloudTitleDetail / CloudFolderView）
+   与 guid 判定 `parseCloudGuid` 一并下线。 */
+import { autoScanTick, CLOUD_LIB_CHANGED } from "./lib/cloudLibrary";
 import { JavHubPage } from "./components/javhub/JavHubPage";
 import { GalleryPage } from "./components/gallery/GalleryPage";
 import { FeedbackPanel } from "./components/feedback/FeedbackPanel";
@@ -88,17 +84,11 @@ function normalizeLaunchPage(v: unknown): AppSettings["launchPage"] {
 
 function App() {
   // [lc-1615] 新增 "history"（观影记录页；侧栏快捷操作卡入口）
-  // [lc-2578] 新增 "cloudlib"（网盘媒体库独立页：海报墙 + 搜索 + 详情季集）
-  const [view, setView] = useState<"login" | "home" | "discover" | "lib" | "detail" | "history" | "person" | "javhub" | "cloud115" | "cloudlib" | "gallery">("login");
-  /** [lc-2578] 当前打开的网盘媒体库（provider + 展示名）
-   *  [lc-2585] 加 rootName：一个媒体根 = 一个库，打开时要限定到该目录 */
-  const [cloudLibTarget, setCloudLibTarget] = useState<{
-    provider: string;
-    label: string;
-    rootName?: string;
-  } | null>(null);
-  /** [lc-2581] 已入库的网盘列表（首页横排用；随首页加载刷新） */
-  const [cloudLibs, setCloudLibs] = useState<CloudLibOverview[]>([]);
+  /* [lc-2597] 删除 "cloudlib"：网盘库现在**就是飞牛库**（后端 get_media_libs 合并、
+     get_items/get_item_detail/get_seasons/get_episodes 按 guid 前缀分流），
+     首页媒体库条 → LibView 海报墙 → DetailView 两套版式 → play_item 全部走既有链路，
+     不再有「网盘专属媒体库页」这个中间层。 */
+  const [view, setView] = useState<"login" | "home" | "discover" | "lib" | "detail" | "history" | "person" | "javhub" | "cloud115" | "gallery">("login");
   // [lc-123] 「页」= 顶栏胶囊的两个面（首页/发现）。与 view 分开：在库里/详情页时胶囊仍要
   // 记住用户是从哪一页进去的（发现页点条目进 Bangumi 详情，左上角应仍显示「发现」）。
   const [page, setPage] = useState<"home" | "discover">("home");
@@ -465,19 +455,6 @@ function App() {
     if (view === "home") void refreshFavTotal();
   }, [view, refreshFavTotal]);
 
-  /* [lc-2596] 切回首页时重拉网盘库卡片。
-     与上面的事件监听是双保险：事件覆盖「刮削完成就在本页广播」，
-     这里覆盖「用户从任何页面回到首页」——用户很可能在网盘页刮削完、
-     手动点侧栏回首页，此时若只依赖事件（例如事件在挂载前已发过）就会看不到新库。 */
-  useEffect(() => {
-    if (view !== "home") return;
-    void fetchOverview()
-      .then(setCloudLibs)
-      .catch(() => {
-        /* 失败保留旧列表 */
-      });
-  }, [view]);
-
   /* ── [lc-1710] 启动自动检查更新 + [lc-1787] 常驻 12 小时定时复查 ──
      进入主界面（非登录页、启动会话检查完成、免责声明已处理）后延迟 5 秒请求一次
      `update_check`，避开首屏加载抢资源；之后**每 12 小时复查一次**（应用挂后台/长驻
@@ -679,8 +656,6 @@ function App() {
       //   否则同一 guid 重进时会短暂显示旧剧的状态/集数（数据面不串）
       setCarouselMeta({});
       setLibRows(libsArr.map((l) => ({ lib: l, items: [], total: 0 })));
-      // [lc-2581] 已入库的网盘也当库摆上首页。失败/没网盘不影响首页其余部分。
-      void fetchOverview().then(setCloudLibs).catch(() => setCloudLibs([]));
       setPage("home");
       setView("home");
 
@@ -1207,22 +1182,19 @@ function App() {
     };
   }, [guest, view]);
 
-  /* [lc-2596] 网盘库内容变化时重拉首页卡片。
+  /* [lc-2597] 网盘库内容变化时重拉首页。
      · 触发源：网盘页「选中项目刮削成库」成功后广播 `CLOUD_LIB_CHANGED`；
-     · 为什么需要：`cloudLibs` 只在 `loadHome` 里拉一次，刮削完不重载首页
-       就一直显示旧状态 —— 用户报障「显示刮削了，怎么没有在媒体库这里显示」；
-     · 回到首页时也会重拉一次（见下面 view→home 的 effect），双保险。 */
+     · 为什么需要：网盘库现在并进 `get_media_libs`，刮削完不重拉就一直显示旧库列表；
+     · 回到首页时也会重拉（见上面 view→home 的 effect），双保险。 */
   useEffect(() => {
     const reload = () => {
-      void fetchOverview()
-        .then(setCloudLibs)
-        .catch(() => {
-          /* 拉失败保留旧列表，不要把用户的库清空 */
-        });
+      void loadHome().catch(() => {
+        /* 拉失败保留旧列表，不要把用户的库清空 */
+      });
     };
     window.addEventListener(CLOUD_LIB_CHANGED, reload);
     return () => window.removeEventListener(CLOUD_LIB_CHANGED, reload);
-  }, []);
+  }, [loadHome]);
 
     // 首页数据落盘（30 分钟 TTL）：重启/会话恢复时零请求直出；数据落定 1.5s 后快照
   useEffect(() => {
@@ -1768,11 +1740,6 @@ function App() {
                 // 启动落点改由 App 的 applyLaunchPage 直接切页，这里固定 home 以不改 HomeView。
                 launchPage="home"
                 libRows={libRows}
-                cloudLibs={cloudLibs}
-                onOpenCloudLib={(provider, label) => {
-                  setCloudLibTarget({ provider, label });
-                  setView("cloudlib");
-                }}
                 hiddenLibs={hiddenLibs}
                 onToggleHiddenLib={toggleHiddenLib}
                 onOpenLib={(l) => {
@@ -1858,51 +1825,17 @@ function App() {
               <NetdiskPage onBack={goHome} />
             </div>
           )}
-          {/* [lc-2578] 网盘媒体库独立页：海报墙 + 搜索 + 刷新刮削（复用 PosterCard / .grid 骨架）。
-              返回回「网盘」页而不是首页 —— 用户在这里多半是继续换盘看。 */}
-          {view === "cloudlib" && cloudLibTarget && (
-            <div className="view-pane active view-in">
-              <CloudLibraryView
-                provider={cloudLibTarget.provider}
-                label={cloudLibTarget.label}
-                rootName={cloudLibTarget.rootName}
-                onBack={() => setView("cloud115")}
-                onOpenItem={(item) => {
-                  setDetailItem(item);
-                  setDetailFrom("home");
-                  setView("detail");
-                }}
-              />
-            </div>
-          )}
           {/* [lc-1513] 详情/库页：进入播 view-in；返回时（view 切走）先播 view-out
               再延迟卸载；返回目标（home/discover/lib）同时补一次 view-in 淡入，
               不会出现「返回后旧视图瞬间闪回、新视图硬切」。 */}
           {(view === "detail" || detailMounted) && detailItem && (
             <div className={`view-pane active${detailClosing ? " view-out" : " view-in"}${view !== "detail" ? " pane-exit" : ""}`}>
-              {/* [lc-2579] 网盘条目走独立详情页（base.guid 形如 cloud:<provider>:<title>）。
-                  DetailView 深度耦合飞牛三条命令，网盘条目进去只会拿到一堆空响应；
-                  分流在这里做，两边各自干净。
-                  [lc-2585] 未识别的目录走 CloudFolderView（原始文件列表）。 */}
-              {parseCloudFolderGuid(detailItem.guid) ? (
-                <CloudFolderView
-                  key={detailItem.guid}
-                  base={detailItem}
-                  rootName={cloudLibTarget?.rootName}
-                  onBack={() => setView(cloudLibTarget ? "cloudlib" : "home")}
-                />
-              ) : parseCloudGuid(detailItem.guid) ? (
-                <CloudTitleDetail
-                  key={detailItem.guid}
-                  base={detailItem}
-                  rootName={cloudLibTarget?.rootName}
-                  onBack={() => {
-                    // 回到来源：从网盘库进来就回网盘库，否则回首页
-                    setView(cloudLibTarget ? "cloudlib" : "home");
-                  }}
-                />
-              ) : (
-              /* [lc-1444] 返回目标按进详情的来源（detailFrom）决定，不用 view/activeLib 现猜 */
+              {/* [lc-2597] 网盘条目**不再有专属详情页**：后端 `cloud_as_fn` 让
+                  `fncloud:` guid 在 get_item_detail / get_seasons / get_episodes 上返回
+                  飞牛同形状的数据，这里统一走 DetailView（original / polaris 两套版式
+                  都在它里面），播放也走同一个 play_item。用户要求「点击详情页全部走
+                  我们现有的两套详情页展示」，落到代码就是这一段——没有任何 if 分支。 */}
+              {/* [lc-2597] 网盘条目和飞牛条目走完全同一条链路（见上）。 */}
               <DetailView
                 key={detailItem.guid}
                 base={detailItem}
@@ -1935,7 +1868,6 @@ function App() {
                   );
                 }}
               />
-              )}
             </div>
           )}
           {/* [lc-1700] 演员页：条件挂载 + 延迟卸载（与详情页同套 view-in/view-out 转场）。

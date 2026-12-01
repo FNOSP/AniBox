@@ -10,9 +10,7 @@ import { PolarisHero } from "./PolarisHero";
 import { useHorizontalFade } from "../../hooks/useHorizontalFade";
 import { pick } from "../../lib/format";
 import type { HeroMeta } from "../../lib/heroMeta";
-import { imgUrl, pickLargestImg, tmdbImg } from "../../lib/images";
-// [lc-2581] 首页「网盘库」横排的数据形状
-import type { CloudLibOverview } from "../../lib/cloudLibrary";
+import { imgUrl, pickLargestImg } from "../../lib/images";
 import { loadCustomCovers, resetLibraryCover, resolveDefaultCover, uploadLibraryCover } from "../../lib/libCovers";
 import { ChromeTone, Lib, MediaItem, PlayItem, PlayTarget } from "../../types";
 
@@ -33,8 +31,6 @@ export function HomeView({
   carouselStyle,
   launchPage,
   libRows,
-  cloudLibs,
-  onOpenCloudLib,
   onOpenLib,
   onOpenFolder,
   onPlay,
@@ -62,10 +58,6 @@ export function HomeView({
   /** [lc-1439] 启动页设置：`"continue"` = 首页加载后自动滚到「继续观看」 */
   launchPage: "home" | "continue";
   libRows: { lib: Lib; items: MediaItem[]; total: number }[];
-  /** [lc-2581] 已入库的网盘库（[lc-2585] 一个媒体根 = 一个库，可能同盘多卡） */
-  cloudLibs: CloudLibOverview[];
-  /** [lc-2581] 打开某个网盘库的海报墙（[lc-2585] 带 rootName 精确定位到该库） */
-  onOpenCloudLib: (provider: string, label: string, rootName?: string) => void;
   onOpenLib: (lib: Lib) => void;
   /** [lc-1647] 首页横排里点到「未识别文件夹」→ 直接开库并钻到该层（个人视频/网盘库的根层就是文件夹） */
   onOpenFolder: (lib: Lib, folder: MediaItem) => void;
@@ -92,11 +84,11 @@ export function HomeView({
   // [lc-2047] 只有全屏 hero 的「裸首页」（游客态 / 一个库都没接）：没有下方任何横排时
   // 不该再留尾部空白、也不该能滚动 —— hero 本身就是 100vh，多出的 padding 会撑出
   // 一截可滚动的空白（用户反馈：未登录时首页还能滚，底部一片空）。
-  // [lc-2582] 有网盘库时也不算裸首页 —— 否则只有网盘的用户看不到自己的内容。
+  // [lc-2597] 网盘库现在**就是飞牛库**（后端 get_media_libs 直接并进同一份列表），
+  // 不再需要单独判断 cloudLibs —— libs 非空就说明有内容。
   const bareHome =
     libs.length === 0 &&
     continueList.length === 0 &&
-    cloudLibs.length === 0 &&
     !libRows.some((r) => r.items.length > 0);
   // [lc-1439] 启动页 = 继续观看：等「继续观看」区块渲染出来后把它滚到视口顶部。
   //   用 ref + scrollIntoView 而不是算像素：hero 是 100vh，偏移量随窗口高度变，
@@ -418,33 +410,8 @@ export function HomeView({
                 </div>
               );
             })}
-            {/* [lc-2582] 网盘库也进「媒体库」卡片条 —— 与飞牛库同一个视觉位置，
-                用户看到的就是一件事：这是我现在有的全部媒体库。
-                [lc-2595] 一张卡 = 一个网盘，标题用网盘名（用户要求
-                「对应媒体库名字改成对应网盘的名称」）。同一盘勾选的多个目录合并统计。 */}
-            {cloudLibs.filter((c) => c.titles > 0).map((c) => (
-              <div
-                key={`cloud:${c.provider}`}
-                className="lib-strip-card"
-                onClick={() => onOpenCloudLib(c.provider, c.label, c.rootName)}
-              >
-                <div className="lsc-bg">
-                  {c.poster ? (
-                    <img src={tmdbImg(c.poster, "w500")} loading="lazy" alt={c.label} />
-                  ) : (
-                    <div className="poster-empty"><IcoClapL size={22} strokeWidth={1.8} /></div>
-                  )}
-                </div>
-                <div className="lsc-shade" />
-                <div className="lsc-title">{c.label}</div>
-                <div className="lsc-cat">
-                  {c.titles} 部
-                  {c.rootNames && c.rootNames.length > 1 ? ` · ${c.rootNames.length} 个目录` : ""}
-                </div>
-              </div>
-            ))}
             <div
-              className={`lsc-manage ${shownLibs.length === 0 && cloudLibs.length === 0 ? "always" : ""}`}
+              className={`lsc-manage ${shownLibs.length === 0 ? "always" : ""}`}
               title="管理首页媒体库展示"
               onClick={() => setManageOpen((v) => !v)}
             >

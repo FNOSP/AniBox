@@ -301,24 +301,28 @@
   line-height: 1.5;
 }
 
-/* [lc-2603] 起播状态覆盖层。
-   原实现起播卡住时整页纯黑、无任何反馈，用户以为播放器坏了。
-   这里给出「正在起播 / 响应慢」+ 重试入口。 */
+/* [lc-2605] 起播状态提示 —— **不能遮挡控件条**。
+   用户明确要求：就算视频没就位，控件也必须能用、能调试。
+   所以这里只占屏幕中上部一块提示，不铺满、不加黑底遮罩，
+   底部 140px 完全留给播放器控件。 */
 .wp-boot-overlay {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
   z-index: 13;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 14px;
+  gap: 12px;
+  padding: 16px 22px;
+  border-radius: 14px;
+  background: rgb(0 0 0 / 46%);
   pointer-events: none;
-  background: #000;
 }
 .wp-boot-spinner {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border: 2px solid rgb(255 255 255 / 18%);
   border-top-color: rgb(255 255 255 / 72%);
   border-radius: 50%;
@@ -329,7 +333,8 @@
 }
 .wp-boot-text {
   font-size: 13px;
-  color: rgb(255 255 255 / 62%);
+  color: rgb(255 255 255 / 72%);
+  white-space: nowrap;
 }
 .wp-boot-retry {
   pointer-events: auto;

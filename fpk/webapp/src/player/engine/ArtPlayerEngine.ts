@@ -36,8 +36,22 @@ export class ArtPlayerEngine implements MediaEngine {
 
   async mount(container: HTMLDivElement): Promise<void> {
     this.container = container;
-    // ArtPlayer 实例在首次 open 时创建（构造要求 url）；mount 只留容器。
-    // 时间源：ArtPlayer 包装的 video 元素与原生事件一致。
+  }
+
+  /* [lc-2605] **先建播放器壳，再谈视频**。
+     用户要求：就算视频没就位，控件也必须全部可用、能调试。
+     原实现把 ArtPlayer 的创建推迟到 openDirect/openHls（因为构造要求 url），
+     于是起播链路（play_info → qualities → 转码会话）任何一步慢或卡住，
+     整个控件条就根本不存在 —— 界面只剩黑底，连播放/进度/音量都摸不到。
+
+     现在 mount() 用一个空 URL 先把 ArtPlayer 实例 + 全部控件建出来
+     （ArtPlayer 允许 url 为空，此时只有 poster/loading，不报错），
+     后续 open*() 只要 switchUrl 换源即可。
+     mount 是 PlaybackManager.start 的**第一件事**，早于所有网络请求。 */
+  async mountShell(container: HTMLElement): Promise<void> {
+    this.container = container as HTMLDivElement;
+    if (this.art) return;
+    await this.ensureArt("", false);
   }
 
   private async ensureArt(url: string, isHls: boolean): Promise<Artplayer> {

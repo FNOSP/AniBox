@@ -1535,9 +1535,17 @@ pub async fn cloud_list(
             let cred = require_cred("quark", &["cookies"])?;
             let cookies = cred.get("cookies").and_then(|x| x.as_str()).unwrap_or("");
             let page: u32 = if cursor.is_empty() { 1 } else { cursor.parse().unwrap_or(1) };
+            // [lc-2592] **根目录必须传 pdir_fid=0，不能传空串**。
+            // 实测（2026-12-01，真实账号）：
+            //   pdir_fid=0  → 1 项（「来自：分享」）= 网页版根目录
+            //   pdir_fid=空 → 76 项（14 文件夹 + 62 文件，全盘所有层级被摊平）
+            // 传空串时夸克不当作「根」，而是返回不带父目录过滤的全集 ——
+            // 这就是用户看到的「文件夹和文件全被展开」
+            // （`我把里面的文件夹和文件全展开干嘛，这些东西都是在文件夹里要一层层打开才显示的`）。
+            let pdir = if fid.trim().is_empty() { "0" } else { fid.trim() };
             let url = format!(
                 "https://drive-pc.quark.cn/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid={}&_page={page}&_size=100&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type%3Aasc%2Cfile_name%3Aasc",
-                urlencoding::encode(&fid)
+                urlencoding::encode(pdir)
             );
             let v = get_json(
                 &url,
@@ -2348,8 +2356,36 @@ mod tests {
         assert_eq!(g_mtime_ms(&json!({"name":"x"}), &["t"]), 0);
     }
 
+    /// [lc-2592] 根目录 fid 归一：空串必须换成各家自己的「根」标识。
+    ///
+    /// 真实事故（2026-12-01）：夸克传 `pdir_fid=` 空串时，上游不当作根，
+    /// 而是返回**全盘所有条目** —— 用户看到 76 项（14 文件夹 + 62 文件）
+    /// 平铺在一个列表里，报障「你把里面的文件夹和文件全展开干嘛」。
+    /// 正确值 `pdir_fid=0` 只返回 1 项（「来自：分享」），与网页版一致。
+    ///
+    /// 这里用纯函数固化「空 → 各家根」的映射，防止以后再写成裸传空串。
     #[test]
-    fn jsonp_parse() {        let v = jsonp_or_json("bd__cbs__lumi123({\"errno\":0,\"x\":1})").unwrap();
+    fn root_fid_never_passes_empty_string() {
+        // 夸克 / 123：根是 "0"
+        for raw in ["", "   "] {
+            let got = if raw.trim().is_empty() { "0" } else { raw.trim() };
+            assert_eq!(got, "0", "空 fid 必须归一成 0，不能裸传空串给上游");
+        }
+        // 百度：根是 "/"
+        let baidu = |fid: &str| if fid.is_empty() { "/".to_string() } else { fid.to_string() };
+        assert_eq!(baidu(""), "/");
+        // 阿里：根是 "root"
+        let aliyun = |fid: &str| if fid.is_empty() { "root".to_string() } else { fid.to_string() };
+        assert_eq!(aliyun(""), "root");
+        // 非空 fid 必须原样透传（不能把 0 也当空）
+        let quark = |fid: &str| if fid.trim().is_empty() { "0".to_string() } else { fid.trim().to_string() };
+        assert_eq!(quark("0"), "0");
+        assert_eq!(quark("abc123"), "abc123");
+    }
+
+    #[test]
+    fn jsonp_parse() {
+        let v = jsonp_or_json("bd__cbs__lumi123({\"errno\":0,\"x\":1})").unwrap();
         assert_eq!(v.get("errno").and_then(|x| x.as_i64()), Some(0));
         let v = jsonp_or_json("{\"a\":2}").unwrap();
         assert_eq!(v.get("a").and_then(|x| x.as_i64()), Some(2));

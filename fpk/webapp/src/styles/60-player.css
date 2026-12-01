@@ -289,6 +289,67 @@
   color: #f2b8b5;
   font-size: 13px;
 }
+/* [lc-2603] 错误框加重试按钮 */
+.player-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.wp-err-text {
+  line-height: 1.5;
+}
+
+/* [lc-2603] 起播状态覆盖层。
+   原实现起播卡住时整页纯黑、无任何反馈，用户以为播放器坏了。
+   这里给出「正在起播 / 响应慢」+ 重试入口。 */
+.wp-boot-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 13;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  pointer-events: none;
+  background: #000;
+}
+.wp-boot-spinner {
+  width: 34px;
+  height: 34px;
+  border: 2px solid rgb(255 255 255 / 18%);
+  border-top-color: rgb(255 255 255 / 72%);
+  border-radius: 50%;
+  animation: wp-boot-spin 900ms linear infinite;
+}
+@keyframes wp-boot-spin {
+  to { transform: rotate(360deg); }
+}
+.wp-boot-text {
+  font-size: 13px;
+  color: rgb(255 255 255 / 62%);
+}
+.wp-boot-retry {
+  pointer-events: auto;
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 999px;
+  padding: 6px 16px;
+  background: rgb(255 255 255 / 10%);
+  color: #fff;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.wp-boot-retry:hover {
+  background: rgb(255 255 255 / 18%);
+  border-color: rgb(255 255 255 / 34%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wp-boot-spinner { animation-duration: 3s; }
+}
 
 /* ── 弹幕面板（React 版，设置项语义照 danmakuWeb）── */
 .dm-panel {

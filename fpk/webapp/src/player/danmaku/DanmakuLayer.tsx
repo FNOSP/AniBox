@@ -17,6 +17,9 @@ export interface DanmakuLayerProps {
   onToggleEnabled?: () => void;
   /** 后端同屏上限（biliDanmakuMaxScreen）。 */
   maxScreen?: number;
+  /** [lc-2580] 设置面板开关（受控）。不传则用内部状态（默认收起）。 */
+  panelOpen?: boolean;
+  onPanelClose?: () => void;
 }
 
 const TYPE_LABELS: Record<number, string> = {
@@ -24,7 +27,7 @@ const TYPE_LABELS: Record<number, string> = {
   5: "顶部",
 };
 
-export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled, maxScreen = 0 }: DanmakuLayerProps) {
+export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled, maxScreen = 0, panelOpen: panelOpenProp, onPanelClose }: DanmakuLayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<DanmakuEngine | null>(null);
   const serviceRef = useRef<DanmakuService | null>(null);
@@ -35,8 +38,18 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
   const [meta, setMeta] = useState<any>(null);
   const [count, setCount] = useState(0);
   const [error, setError] = useState("");
-  // 面板随弹幕开关直接显示（danmakuWeb 原语义「点按钮即达样式面板」；可收起）
-  const [panelOpen, setPanelOpen] = useState(true);
+  /* [lc-2580] 面板默认**收起**。
+     原来默认展开（panelOpen 初值 true），进播放页就有一块 300×~400 的深色面板
+     压在画面右下角 —— 用户截图里那个大面板挡住小半个画面，第一观感就是
+     「播放器不对」。B站 也没有常驻设置面板：默认只有画面 + 控件条，
+     设置要点按钮才出来。这里保持一致：需要调弹幕时点底栏「弹幕」按钮。
+     受控模式下由 props.panelOpen 决定。 */
+  const [panelOpenLocal, setPanelOpenLocal] = useState(false);
+  const panelOpen = panelOpenProp ?? panelOpenLocal;
+  const closePanel = () => {
+    if (onPanelClose) onPanelClose();
+    else setPanelOpenLocal(false);
+  };
   const [offset, setOffset] = useState(() => serviceRef.current?.getOffset() ?? 0);
 
   /* [lc-2579] enabled 的最新值给挂载 effect 的 interval 用（那里是闭包，
@@ -163,7 +176,7 @@ export function DanmakuLayer({ stageRef, getTime, guid, enabled, onToggleEnabled
         <div className="dm-panel" onClick={(e) => e.stopPropagation()}>
           <div className="dm-row dm-switch-row">
             <span>弹幕设置</span>
-            <button type="button" className="dm-btn" style={{ marginLeft: "auto" }} onClick={() => setPanelOpen(false)}>
+            <button type="button" className="dm-btn" style={{ marginLeft: "auto" }} onClick={closePanel}>
               收起
             </button>
           </div>

@@ -16,6 +16,7 @@
 import { ArtPlayerEngine } from "./engine/ArtPlayerEngine";
 import { WasmEngine, probeWasmDecoder, hasSharedArrayBuffer } from "./engine/WasmEngine";
 import { canNativePlay, hasWebCodecsHevc, isHlsUrl, type MediaEngine, type MediaEngineEvents, type TrackDesc } from "./engine/MediaEngine";
+import { withTimeout } from "./withTimeout";
 import { fetchPlayInfo, fetchQualities } from "../api/detailData";
 import { switchQuality, normalizeTiers, type QualityTier } from "./quality";
 import { ProgressReporter } from "./progress";
@@ -71,8 +72,13 @@ export class PlaybackManager {
   /** 起播。engineHost = 引擎挂载容器；events = 转给引擎的事件。 */
   async start(target: PlayTarget, engineHost: HTMLElement, events: MediaEngineEvents): Promise<void> {
     this.target = target;
+    /* [lc-2603] 起播的每个网络步骤都加显式上限。
+       原实现从 fetchPlayInfo 到 requestTranscodeSession 全是裸 await，
+       一旦某一步挂住（DNS/连接池/代理握手/浏览器层挂起），这里就永远不返回：
+       底栏（由 ArtPlayer 提供）根本不会被创建，徽标停在「加载中」，
+       用户看到的就是一片纯黑、一个控件都没有。给上限至少能把原因显示出来。 */
     // ① play/info
-    const info = await fetchPlayInfo(target.guid);
+    const info = await withTimeout(fetchPlayInfo(target.guid), "播放信息");
     this.playInfo = info;
     const item = info?.item ?? {};
     const itemGuid = String(item.guid ?? target.guid);
@@ -96,7 +102,7 @@ export class PlaybackManager {
     let qs: any = null;
     let qualitiesErr = "";
     try {
-      qs = await fetchQualities(itemGuid);
+      qs = await withTimeout(fetchQualities(itemGuid), "媒体信息");
       this.qualities = qs;
       this.tiers = normalizeTiers(qs?.qualities ?? []);
       this.audioTracks = toTrackDescs(qs?.mediainfo?.audio_streams);
@@ -178,18 +184,22 @@ export class PlaybackManager {
       const srcH = Number(qs?.height ?? 0) || Number((qs?.mediainfo?.video_stream as any)?.height ?? 0);
       const fallbackRes = srcH >= 2160 ? "4K" : srcH >= 1440 ? "1440p" : srcH >= 1080 ? "1080p" : srcH >= 720 ? "720p" : "480p";
       const fallbackBitrate = Number(this.tiers[0]?.bitrate ?? 0) || Math.round(Number((qs?.mediainfo?.video_stream as any)?.bps ?? 0) / 1000) || 8000;
-      const r = await requestTranscodeSession({        itemGuid,
-        mediaGuid: mediaGuidFallback,
-        fileGuid,
-        videoGuid,
-        audioGuid,
-        subtitleGuid: String(item.subtitle_guid ?? ""),
-        codecName,
-        resolution: this.tiers[0]?.resolution ?? fallbackRes,
-        bitrate: Math.round(this.tiers[0]?.bitrate ?? fallbackBitrate),
-        startSeconds: Math.floor(resumeSec),
-        oldPlayLink: "", // 首建
-      });
+      const r = await withTimeout(
+        requestTranscodeSession({
+          itemGuid,
+          mediaGuid: mediaGuidFallback,
+          fileGuid,
+          videoGuid,
+          audioGuid,
+          subtitleGuid: String(item.subtitle_guid ?? ""),
+          codecName,
+          resolution: this.tiers[0]?.resolution ?? fallbackRes,
+          bitrate: Math.round(this.tiers[0]?.bitrate ?? fallbackBitrate),
+          startSeconds: Math.floor(resumeSec),
+          oldPlayLink: "", // 首建
+        }),
+        "创建转码会话",
+      );
       await this.startHls(r.playLink, engineHost, events, itemGuid, resumeSec, this.badge.reason || "转码");
       this.currentHeight = 0; // 首建按档位表最高档（服务端默认）
       /* [lc-2579] 转码已接管：清掉之前 WasmEngine 探测阶段发出的错误。

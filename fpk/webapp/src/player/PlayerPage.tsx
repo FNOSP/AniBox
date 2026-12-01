@@ -64,9 +64,29 @@ export function PlayerPage({
     snapRef.current = snap;
   }, [snap]);
 
+  /* [lc-2603] 起播阶段标识。
+     原实现点播放后如果起播卡住（无超时的 await 挂住），界面就是**纯黑 + 徽标
+     「加载中」**，底栏也不存在（它由 ArtPlayer 创建）——用户完全看不出发生了什么，
+     只能判定「播放器坏了」。这里把阶段显式渲染出来，并在超时后给出可读原因 + 重试。
+     booting：正在起播（还没拿到 snap）；stalled：起播耗时超过 10s 仍未就绪。 */
+  const [booting, setBooting] = useState(true);
+  const [stalled, setStalled] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+  useEffect(() => {
+    if (!booting) return;
+    const t = window.setTimeout(() => setStalled(true), 10000);
+    return () => window.clearTimeout(t);
+  }, [booting]);
+  useEffect(() => {
+    // snap 一到就说明起播流程走通了
+    if (snap) setBooting(false);
+  }, [snap]);
   // 起播（引擎挂载在 stage div；PlaybackManager 负责全部决策与会话）
   useEffect(() => {
     let dead = false;
+    setBooting(true);
+    setStalled(false);
+    setError("");
     const stage = stageRef.current;
     if (!stage) return;
     const mgr = new PlaybackManager(target.guid, {
@@ -144,7 +164,7 @@ export function PlayerPage({
       mgrRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target.guid]);
+  }, [target.guid, retryKey]);
 
   // ArtPlayer 业务控件：清晰度菜单（引擎就绪后挂）
   useEffect(() => {
@@ -323,18 +343,24 @@ export function PlayerPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pos, duration]);
 
-  /* [lc-2580] 徽标文案。原来 snap 还没到（首帧）时会一路掉到默认值 "直播"，
+  /* [lc-2603] 徽标文案。
+     [lc-2580] snap 还没到（首帧）时原来一路掉到默认值「直播」，
      实测用户看到播放页右上角写着「直播」而他明明在看番剧 —— 那是状态未就绪的
-     占位文案，必须区分开：没有 snap 时显示「加载中」。 */
-  const badgeText = !snap
-    ? "加载中"
-    : snap.badge.state === "native"
-      ? "原画直连"
-      : snap.badge.state === "transcode"
-        ? `转码${snap.badge.reason ? `（${snap.badge.reason}）` : ""}`
-        : snap.badge.state === "wasm"
-          ? `直连软解${snap.badge.reason ? `（${snap.badge.reason}）` : ""}`
-          : "直播";
+     占位文案。现在按起播阶段显示：起播中 → 「加载中」，超过 10s → 「响应慢」。
+     [lc-2603] 注意「加载中」必须能自己结束 —— 见上面的超时保护。 */
+  const badgeText = error
+    ? "出错"
+    : !snap
+      ? stalled
+        ? "响应慢…"
+        : "加载中"
+      : snap.badge.state === "native"
+        ? "原画直连"
+        : snap.badge.state === "transcode"
+          ? `转码${snap.badge.reason ? `（${snap.badge.reason}）` : ""}`
+          : snap.badge.state === "wasm"
+            ? `直连软解${snap.badge.reason ? `（${snap.badge.reason}）` : ""}`
+            : "直播";
 
   return (
     <div className="player-page">
@@ -366,7 +392,45 @@ export function PlayerPage({
           maxScreen={0}
         />
 
-        {error && <div className="player-error">{error}</div>}
+        {/* [lc-2603] 错误也要能重试 —— 原来只有一行红字，用户无处可点。 */}
+        {error && (
+          <div className="player-error">
+            <div className="wp-err-text">{error}</div>
+            <button
+              type="button"
+              className="wp-boot-retry"
+              onClick={() => {
+                setSnap(null);
+                setError("");
+                setRetryKey((k) => k + 1);
+              }}
+            >
+              重试
+            </button>
+          </div>
+        )}
+
+        {/* [lc-2603] 起播状态覆盖层：卡住时把「正在做什么 / 卡了多久」显示出来，
+            并提供重试。原来这里什么都没有 —— 起播挂住时整页纯黑，
+            用户只能判定「播放器坏了」。 */}
+        {booting && !error && (
+          <div className="wp-boot-overlay">
+            <div className="wp-boot-spinner" aria-hidden />
+            <div className="wp-boot-text">{stalled ? "起播响应较慢，仍在等待…" : "正在起播…"}</div>
+            {stalled && (
+              <button
+                type="button"
+                className="wp-boot-retry"
+                onClick={() => {
+                  setSnap(null);
+                  setRetryKey((k) => k + 1);
+                }}
+              >
+                重新加载
+              </button>
+            )}
+          </div>
+        )}
 
         {/* [lc-2586] 时间码分列进度条两端（modernz 口径，见 60-player.css 的
             .wp-time-pos/.wp-time-end）。ArtPlayer 的 time 控件已在上面的 effect 里移除。

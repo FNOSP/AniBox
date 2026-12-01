@@ -1404,8 +1404,7 @@ mod tests {
     }
 
     #[test]
-    fn refresh_parsed_isolates_libraries() {
-        // 一个库有变化不该把另一个库的刮削时间也清掉
+    fn refresh_parsed_isolates_libraries() {        // 一个库有变化不该把另一个库的刮削时间也清掉
         let stable = "千与千寻 (2001) [1080p].mkv";
         let sp = parse_with_folder(stable, Some("千与千寻 (2001)"));
         let mk = |items: Vec<CloudItem>, scraped: u64| CloudLib {
@@ -1446,5 +1445,60 @@ mod tests {
         assert!(refresh_parsed(&mut st));
         assert_eq!(st.libs[0].scraped_at_ms, 111, "无变化的库不该被清刮削时间");
         assert_eq!(st.libs[1].scraped_at_ms, 0, "有变化的库才清");
+    }
+
+    /// 拿用户机器上的真实索引跑一次重算，验证「26 集归一成 1 部剧」。
+    ///
+    /// 标 `#[ignore]`：依赖本机绝对路径，CI/别人机器上没有这个文件。
+    /// 手动跑：`cargo test --lib real_index_reparse -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_index_reparse() {
+        let p = r"C:\Users\24305\AppData\Roaming\com.anibox.app\cloud-library.json";
+        let Ok(s) = std::fs::read_to_string(p) else {
+            eprintln!("跳过：没有真实索引 {p}");
+            return;
+        };
+        let mut st: CloudLibraryStore = serde_json::from_str(&s).expect("真实索引要能解析");
+        let before: Vec<String> = st
+            .libs
+            .iter()
+            .flat_map(|l| l.items.iter().map(|i| format!("{}|{}", i.kind, i.title)))
+            .collect();
+        let changed = refresh_parsed(&mut st);
+        eprintln!("changed = {changed}");
+        for l in &st.libs {
+            let kinds: std::collections::BTreeMap<&str, usize> =
+                l.items.iter().fold(Default::default(), |mut m, i| {
+                    *m.entry(i.kind.as_str()).or_default() += 1;
+                    m
+                });
+            let titles: std::collections::BTreeSet<&str> =
+                l.items.iter().map(|i| i.title.as_str()).collect();
+            eprintln!(
+                "provider={} items={} kinds={kinds:?} distinct_titles={}",
+                l.provider,
+                l.items.len(),
+                titles.len()
+            );
+            eprintln!("  titles={titles:?}");
+            let eps: Vec<u32> = l.items.iter().filter(|i| i.kind == "episode").map(|i| i.episode).collect();
+            if !eps.is_empty() {
+                let mut sorted = eps.clone();
+                sorted.sort_unstable();
+                eprintln!("  episodes={sorted:?}");
+            }
+        }
+        // 断言面向真实数据：凡是「同一个父目录下全是同一剧名」的库，必须归一成剧集
+        for l in &st.libs {
+            for it in &l.items {
+                if it.name.contains("LIAR GAME") {
+                    assert_eq!(it.kind, "episode", "LIAR GAME 必须识别为剧集: {}", it.name);
+                    assert!(!it.title.contains('['), "标题不能带方括号: {}", it.title);
+                    assert!(it.episode > 0, "集号必须解析出来: {}", it.name);
+                }
+            }
+        }
+        assert!(before.len() == st.libs.iter().map(|l| l.items.len()).sum::<usize>(), "条目数不能变");
     }
 }

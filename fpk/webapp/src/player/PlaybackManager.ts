@@ -87,19 +87,32 @@ export class PlaybackManager {
 
     // ② qualities（mediainfo 全量）
     let qs: any = null;
+    let qualitiesErr = "";
     try {
       qs = await fetchQualities(itemGuid);
       this.qualities = qs;
       this.tiers = normalizeTiers(qs?.qualities ?? []);
       this.audioTracks = toTrackDescs(qs?.mediainfo?.audio_streams);
       this.subtitleTracks = toSubtitleDescs(qs?.mediainfo?.subtitle_streams);
-    } catch (e) {
+    } catch (e: any) {
+      qualitiesErr = String(e?.message ?? e);
       console.warn("[playback] qualities 获取失败（继续按转码走）:", e);
     }
 
     const fileGuid = String(qs?.fileGuid ?? "");
     const videoGuid = String(qs?.videoGuid ?? "");
     const audioGuid = String(qs?.audioGuid ?? "");
+    /* [lc-2579] qualities 拿不到时**不要**继续往转码分支冲：
+       下面 requestTranscodeSession 需要 fileGuid（FileStream.guid）等硬参数，
+       缺了服务端只会回「缺少必填参数 fileGuid="" ...」—— 用户看到的就是这条
+       天书般的错误，而真正原因是 qualities 请求本身失败了。这里提前把真实
+       原因曝出来，并让上层显示可读文案。 */
+    if (!fileGuid) {
+      const detail = qualitiesErr ? `（qualities: ${qualitiesErr}）` : "";
+      throw new Error(
+        `无法获取媒体信息${detail}。该条目可能没有可用视频流，或会话已过期——请刷新后重试。`,
+      );
+    }
     const codecName = String(qs?.codecName ?? "");
     const container = String((qs?.mediainfo?.file_stream as any)?.file_name ?? "").split(".").pop() ?? "";
     const vCodec = codecName || String((qs?.mediainfo?.video_stream as any)?.codec_name ?? "");
@@ -148,15 +161,25 @@ export class PlaybackManager {
 
     // ② 转码会话（默认路径）
     try {
+      /* [lc-2579] mediaGuid 同样是「顶层优先」：play/info 顶层才有 media_guid，
+         item 里没有；qualities 的 mediaGuid 就是 FileStream.guid（最可靠）。 */
+      const mediaGuidFallback =
+        String(this.playInfo?.media_guid ?? item.media_guid ?? qs?.mediaGuid ?? "").trim();
+      /* [lc-2579] 档位表可能为空（实测有条目 qualities:[]，但源分辨率/码率都在
+         mediainfo 里）。硬写 "1080p"/0 码率会被服务端按最低档处理甚至拒掉，
+         所以按源实际高度推一个合理档位。 */
+      const srcH = Number(qs?.height ?? 0) || Number((qs?.mediainfo?.video_stream as any)?.height ?? 0);
+      const fallbackRes = srcH >= 2160 ? "4K" : srcH >= 1440 ? "1440p" : srcH >= 1080 ? "1080p" : srcH >= 720 ? "720p" : "480p";
+      const fallbackBitrate = Number(this.tiers[0]?.bitrate ?? 0) || Math.round(Number((qs?.mediainfo?.video_stream as any)?.bps ?? 0) / 1000) || 8000;
       const r = await requestTranscodeSession({        itemGuid,
-        mediaGuid: String(item.media_guid ?? this.playInfo?.media_guid ?? ""),
+        mediaGuid: mediaGuidFallback,
         fileGuid,
         videoGuid,
         audioGuid,
         subtitleGuid: String(item.subtitle_guid ?? ""),
         codecName,
-        resolution: this.tiers[0]?.resolution ?? "1080p",
-        bitrate: Math.round(this.tiers[0]?.bitrate ?? 0),
+        resolution: this.tiers[0]?.resolution ?? fallbackRes,
+        bitrate: Math.round(this.tiers[0]?.bitrate ?? fallbackBitrate),
         startSeconds: Math.floor(resumeSec),
         oldPlayLink: "", // 首建
       });
@@ -210,14 +233,28 @@ export class PlaybackManager {
   }
 
   private startReporting(itemGuid: string, resumeSec: number): void {
+    /* [lc-2579] play/info 的 guid 字段在**响应顶层**，不在 item 里。
+       实测（item/list + play/info 原文）：顶层是
+         { audio_guid, guid, item: { ... }, media_guid?, video_guid?, subtitle_guid? }
+       而 item 只有 air_date/guid/title/... 这类展示字段 —— media_guid / video_guid /
+       audio_guid 一律读 item 会拿到 undefined，进度上报因此回
+       {"code":-1,"msg":"Invalid Params"}（飞牛要求三 guid 全量）。 */
     const item = this.playInfo?.item ?? {};
+    const root = this.playInfo ?? {};
+    const pickGuid = (...vals: any[]): string => {
+      for (const v of vals) {
+        const s = v == null ? "" : String(v).trim();
+        if (s) return s;
+      }
+      return "";
+    };
     this.reporter.start(
       {
         itemGuid,
-        mediaGuid: item.media_guid,
-        videoGuid: item.video_guid,
-        audioGuid: item.audio_guid,
-        subtitleGuid: item.subtitle_guid,
+        mediaGuid: pickGuid(root.media_guid, item.media_guid, this.qualities?.mediaGuid),
+        videoGuid: pickGuid(root.video_guid, item.video_guid, this.qualities?.videoGuid),
+        audioGuid: pickGuid(root.audio_guid, item.audio_guid, this.qualities?.audioGuid),
+        subtitleGuid: pickGuid(root.subtitle_guid, item.subtitle_guid),
         playLink: this.isTranscode ? this.currentLink : undefined,
         durationSec: this.engine?.duration ?? 0,
       },

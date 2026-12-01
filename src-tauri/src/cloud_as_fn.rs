@@ -233,24 +233,33 @@ pub fn libs_as_json() -> Vec<Value> {
 }
 
 /// 某盘的库封面：优先横图（backdrop），退海报。
+///
+/// [lc-2599] 首页库卡走 `HomeView` 的 `pickLargestImg(lib.backdrops)` → `imgUrl()`，
+/// 所以这里给的值必须是**完整代理 URL**（由调用方 `tmdb_url` 转换）。
+/// 查表用「索引原标题」算 key（meta 的 key 来源），并在 miss 时按 tmdbId 兜底 ——
+/// 索引条目自带 `tmdbId` 时（刮削回写过）不该因为标题变体而取不到封面。
 fn pick_lib_cover(
     provider: &str,
     items: &[CloudItem],
     meta: &std::collections::BTreeMap<String, CloudMeta>,
 ) -> (String, String) {
+    let _ = provider;
     for it in items {
         if it.title.trim().is_empty() {
             continue;
         }
         let media = if it.kind == "movie" { "movie" } else { "tv" };
-        let Some(m) = meta.get(&crate::cloud_library::meta_key_pub(&it.title, media)) else {
-            continue;
-        };
-        if !m.poster.is_empty() || !m.backdrop.is_empty() {
+        // ① 按索引原标题查（meta key 的天然来源）
+        let mut hit = meta.get(&crate::cloud_library::meta_key_pub(&it.title, media));
+        // ② 兜底：按条目上的 tmdbId 反查（重扫后标题可能被规范化成别的写法）
+        if hit.is_none() && it.tmdb_id > 0 {
+            hit = meta.values().find(|m| m.tmdb_id == it.tmdb_id);
+        }
+        let Some(m) = hit else { continue };
+        if !m.backdrop.is_empty() || !m.poster.is_empty() {
             return (m.poster.clone(), m.backdrop.clone());
         }
     }
-    let _ = provider;
     (String::new(), String::new())
 }
 
@@ -308,6 +317,11 @@ pub struct ShowGroup {
     /// 详情页的海报/背景/简介全空（真实数据探针实测复现）。
     /// 用它反查，展示用它 —— 两件事分开。
     pub source_title: String,
+    /// [lc-2599] 竖版海报（TMDB `file_path`，输出前过 `tmdb_url`）。
+    ///
+    /// 卡片必须能拿到图：`PosterCard` 读 `item.poster`，缺失就是一排灰块
+    /// （用户报障「网盘里也是为空」）。缺海报时退回横图（总比空白强）。
+    pub poster: String,
     pub year: u32,
     pub media_type: String,
     pub tmdb_id: i64,
@@ -372,6 +386,17 @@ pub fn group_items(
             // [lc-2597] 记下**索引里的原标题**：meta 的 key 由它算出，展示标题可能已被
             // meta.title 覆盖（LIAR GAME → 欺诈游戏），两者不能混用（见结构体注释）。
             source_title: it.title.clone(),
+            // [lc-2599] 卡片海报：优先竖版；没有就退回横图（横图在竖版框里会被裁，
+            // 但比一片灰块好）。都没有则空串，前端走 poster-empty 占位。
+            poster: m
+                .map(|x| {
+                    if !x.poster.is_empty() {
+                        x.poster.clone()
+                    } else {
+                        x.backdrop.clone()
+                    }
+                })
+                .unwrap_or_default(),
             year: m.map(|x| x.year).unwrap_or(0).max(it.year),
             media_type: media.to_string(),
             tmdb_id,
@@ -412,6 +437,15 @@ pub fn show_card_json(provider: &str, g: &ShowGroup) -> Value {
     });
     if is_tv {
         v["tv_title"] = json!(g.title);
+    }
+    /* [lc-2599] 卡片必须带 poster —— 上一版整个字段都没输出，于是库页海报墙
+       （`PosterCard` 读 `item.poster`）是一排**只有播放按钮的灰块**，
+       用户报障「网盘里也是为空」。
+       为什么是 poster 而不是 backdrop：`PosterCard` 是 2:3 竖版卡，飞牛库卡片也用
+       竖版海报；横图塞进竖版框会被裁得只剩中间一条。
+       值必须是完整代理 URL（`tmdb_url`），理由见该函数注释。 */
+    if !g.poster.is_empty() {
+        v["poster"] = json!(tmdb_url(&g.poster));
     }
     if g.year > 0 {
         v["release_date"] = json!(format!("{}-01-01", g.year));
@@ -808,6 +842,7 @@ mod tests {
         let g = ShowGroup {
             title: "正式名".into(),
             source_title: "索引里的旧标题".into(),
+            poster: String::new(),
             year: 2020,
             media_type: "tv".into(),
             tmdb_id: 999,
@@ -815,5 +850,70 @@ mod tests {
         };
         let m = meta_of(&meta_map, &g, "tv");
         assert_eq!(m.tmdb_id, 999);
+    }
+
+    /// [lc-2599] 卡片必须带 poster，且是完整代理 URL。
+    ///
+    /// 现场（用户截图）：库页海报墙只有一张「欺骗游戏」灰卡 —— 只有播放/已看/收藏/
+    /// 更多四个按钮，没有任何图片。根因是 `show_card_json` **整个 poster 字段都没输出**，
+    /// `PosterCard` 读 `item.poster` 拿到 undefined ⇒ 渲染成灰块。
+    #[test]
+    fn show_card_emits_full_poster_url() {
+        let g = ShowGroup {
+            title: "欺诈游戏".into(),
+            source_title: "LIAR GAME".into(),
+            poster: "/peH72SATb8AA9KIfufOCKvKFz7L.jpg".into(),
+            year: 2026,
+            media_type: "tv".into(),
+            tmdb_id: 300126,
+            files: vec![],
+        };
+        let card = show_card_json("quark", &g);
+        assert_eq!(
+            card.get("poster").and_then(|v| v.as_str()),
+            Some("http://fntvimg.localhost/__tmdb/t/p/w500/peH72SATb8AA9KIfufOCKvKFz7L.jpg"),
+            "卡片 poster 必须是完整代理 URL，否则 imgUrl 会拼成 NAS 路径 → 裂图/灰块"
+        );
+        // 没有海报的条目不该输出空串 poster（前端据此走 poster-empty 占位）
+        let no_poster = ShowGroup { poster: String::new(), ..g };
+        let card2 = show_card_json("quark", &no_poster);
+        assert!(card2.get("poster").is_none(), "无海报时不输出 poster 字段");
+    }
+
+    /// [lc-2599] 卡片海报优先竖版，缺失退回横图。
+    #[test]
+    fn card_poster_prefers_vertical_then_backdrop() {
+        use crate::cloud_library::meta_key_pub;
+        use std::collections::BTreeMap;
+        let mut meta_map: BTreeMap<String, CloudMeta> = BTreeMap::new();
+        meta_map.insert(
+            meta_key_pub("ONLY BACKDROP", "tv"),
+            CloudMeta {
+                tmdb_id: 1,
+                media_type: "tv".into(),
+                title: "只有横图".into(),
+                poster: String::new(),
+                backdrop: "/bd.jpg".into(),
+                ..Default::default()
+            },
+        );
+        let items = vec![CloudItem {
+            provider: "quark".into(),
+            file_id: "f".into(),
+            parent: "p".into(),
+            name: "x.mp4".into(),
+            size: 1,
+            kind: "episode".into(),
+            title: "ONLY BACKDROP".into(),
+            ep_title: String::new(),
+            year: 0,
+            season: 1,
+            episode: 1,
+            search_titles: vec![],
+            folder_path: String::new(),
+            tmdb_id: 0,
+        }];
+        let groups = group_items(&items, &meta_map);
+        assert_eq!(groups[0].poster, "/bd.jpg", "没有竖版海报时应退回横图");
     }
 }

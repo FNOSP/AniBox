@@ -129,7 +129,37 @@ function walk(dir, relBase, out) {
 }
 
 /** 计算本次应复制的源文件清单（同时作为 stamp 输入）。 */
+/** [lc-2604] 生成「思源黑体」族名的字体别名（字体名中英不匹配导致字幕巨大的治本修复）。
+ *
+ *  幂等：产物比源 TTC 新就跳过（脚本内部判断）。
+ *  失败只警告：这只是字幕字体回退的体验问题，不该阻断构建。 */
+function ensureSubFontAlias() {
+  const script = path.join(ROOT, 'tools', 'gen_sub_font_alias.py');
+  if (!fs.existsSync(script)) return;
+  const py = IS_WIN ? 'python' : 'python3';
+  try {
+    const out = execFileSync(py, [script], { encoding: 'utf8', stdio: 'pipe' });
+    if (out.trim()) console.log(`[stage-resources] ${out.trim()}`);
+  } catch (e) {
+    console.warn(
+      '[stage-resources] 生成字幕字体别名失败（缺 Python 或 fontTools）——' +
+        '中文族名（思源黑体等）的 ASS 会回退 Arial，表现为字幕偏大。' +
+        `\n  手动补：${py} tools/gen_sub_font_alias.py\n  ${String(e.message || e).split('\n')[0]}`,
+    );
+  }
+}
+
 function collect() {
+  /* [lc-2604] 先把「思源黑体」族名的字体别名生成出来，再收集文件。
+     为什么要有这一步：字幕组 ASS 里写的是中文族名「思源黑体」，而随包
+     NotoSansCJK-Bold.ttc 内部 10 个字重的族名全是英文（Noto Sans CJK SC…），
+     DirectWrite 不做中英互转 ⇒ libass 回退 ArialMT ⇒ 中文按西文度量渲染
+     ⇒ 用户看到的「字幕超级大 + 粗黑边」。
+     产物是 ~17MB 的 TTF，不适合进 git，所以由脚本在 staging 前生成（幂等）。
+     缺 Python / fontTools 时只警告不阻断 —— 缺这个字体只会让中文名 ASS 回退，
+     不影响构建与其它功能。 */
+  ensureSubFontAlias();
+
   if (!fs.existsSync(SRC_MPV) || !fs.existsSync(SRC_PROXY)) {
     if (OPTIONAL) {
       console.warn(

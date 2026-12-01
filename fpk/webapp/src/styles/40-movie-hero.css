@@ -472,7 +472,8 @@
   .mv-hero {
     /* [lc-1662] 顶部留白 = 40px 顶栏 + 返回键；头图仍铺满整屏 */
     padding: var(--sp-8) var(--sp-5) var(--sp-5);
-    min-height: 100dvh;
+    /* [lc-2577] 100dvh → 缩放感知值（zoom 会放大视口单位） */
+    min-height: calc(100dvh / var(--ui-zoom, 1));
   }
   .mv-title {
     font-size: var(--fs-hero);

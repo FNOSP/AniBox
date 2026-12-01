@@ -356,7 +356,8 @@
 .boot-splash {
   display: grid;
   place-items: center;
-  height: 100vh;
+  /* [lc-2577] 缩放感知（zoom 会放大视口单位，100vh 会高出视口） */
+  height: var(--vh);
   font-size: 18px;
   font-weight: 600;
   color: var(--text-muted);

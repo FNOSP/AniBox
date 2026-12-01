@@ -15,8 +15,11 @@
   /* 由组件注入：--polaris-bg-in / --polaris-copy-in / --polaris-copy-stagger /
      --polaris-cycle（见 PolarisHero.tsx 的 CSS_VARS） */
   position: relative;
-  /* Polaris #pwHomePage .pw-home-first-screen：满一屏，最小 720px（main.css:31787） */
-  height: 100vh;
+  /* Polaris #pwHomePage .pw-home-first-screen：满一屏，最小 720px（main.css:31787）
+     [lc-2577] 100vh → var(--vh)：CSS zoom 会让 100vh 解析成「视口高 × zoom」
+     （实测 978 → 1174），hero 被拉高 196px，内容块（bottom: clamp(240px,28vh,340px)）
+     随之整体下移，「继续观看」被顶出首屏。lc-2569 那轮换 9 个文件时漏了这一处。 */
+  height: var(--vh);
   min-height: 720px;
   overflow: hidden;
   background: #050505;
@@ -268,7 +271,8 @@
 
 /* 裸首页（游客态）：只有 hero，没有继续观看也没有媒体库 —— 保持原样不额外加高 */
 .home-spotlight.home-bare .polaris-hero {
-  min-height: 100vh;
+  /* [lc-2577] 同上：zoom 下 100vh 会被放大，用缩放感知的 --vh */
+  min-height: var(--vh);
 }
 
 /* ── 背景双层（交叉淡入）────────────────────────────────────────────────

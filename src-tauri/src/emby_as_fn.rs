@@ -1,4 +1,4 @@
-//! [lc-2604] 让 **Emby / Jellyfin 媒体服务器**也变成 AniBox 的「媒体库」：
+//! [lc-2614] 让 **Emby / Jellyfin 媒体服务器**也变成 AniBox 的「媒体库」：
 //! guid 前缀分流 + Emby API → 飞牛形状转换。
 //!
 //! ## 为什么需要这个模块
@@ -858,7 +858,7 @@ pub async fn first_playable(account_id: &str, item_id: &str) -> Option<String> {
     }
 }
 
-/// [lc-2604] 切换 Emby 条目的已看状态（海报卡的「眼睛」按钮）。
+/// [lc-2614] 切换 Emby 条目的已看状态（海报卡的「眼睛」按钮）。
 ///
 /// 端点（Emby / Jellyfin 同源）：
 ///   · 标记已看   `POST /Users/{uid}/PlayedItems/{itemId}`
@@ -887,7 +887,7 @@ pub async fn set_watched(account_id: &str, item_id: &str, watched: bool) -> Resu
     Ok(())
 }
 
-/// [lc-2604] 诊断：Emby 映射的运行时真相（用户报障「媒体库还是没有」时用）。
+/// [lc-2614] 诊断：Emby 映射的运行时真相（用户报障「媒体库还是没有」时用）。
 #[tauri::command]
 pub async fn emby_as_fn_debug() -> Value {
     let accounts: Vec<Value> = load_accounts()
@@ -1080,7 +1080,7 @@ mod tests {
         assert!(c.get("tv_title").is_none(), "电影不该有 tv_title");
     }
 
-    /// [lc-2604] 用**真实 Emby 响应**（本机 213 部剧里抽 40 条，见
+    /// [lc-2614] 用**真实 Emby 响应**（本机 213 部剧里抽 40 条，见
     /// `tests/artifacts/emby_real_sample.json`）跑一遍映射，断言输出能被前端消费。
     ///
     /// 这个测试的价值：单测里手造的 JSON 总是"刚好够用"，而真实响应里有

@@ -1059,13 +1059,30 @@
   padding: 6px !important;
   box-shadow: 0 12px 40px rgb(0 0 0 / 32%) !important;
   color: #10141c !important;
-  /* 与底栏保持间距，别贴着控件 */
-  bottom: calc(var(--art-control-height) + 10px) !important;
+  /* [lc-2612] 高度交给内容，别用 ArtPlayer 算出来的固定值。
+     ArtPlayer 的 setting.resize() 会往面板写内联
+       `height: <条目数 × SETTING_ITEM_HEIGHT>px`
+     （实测三项 = 105px，即 35/条）。我们加了 padding 6、条目改成 40 高之后，
+     内容需要 3×40+12 = 132，超过内联的 105 → 出现滚动条、第三项被截断
+     （用户截图：「缩成这样了」）。
+     这里强制 height:auto!important 覆盖内联值（内联样式不带 !important 时
+     样式表里的 !important 能盖住它），高度由内容与 max-height 决定。 */
+  height: auto !important;
+  max-height: min(360px, calc(var(--vh, 100vh) - 200px)) !important;
+  overflow-y: auto;
+  /* [lc-2612] 位置：抬到进度条之上，别压住它。
+     进度条中线距视口底约 86（见底栏那段注释），控件行再往上。
+     原来 bottom 只写了 control-height + 10，面板底部仍落在进度条附近。 */
+  bottom: 130px !important;
   right: 16px !important;
   scrollbar-width: thin;
 }
 .player-stage .art-settings .art-setting-panel .art-setting-item {
-  height: 40px !important;
+  /* [lc-2612] 条目高度必须回到 ArtPlayer 的 SETTING_ITEM_HEIGHT = 35。
+     它按「条目数 × 35」往面板写内联高度；我上一版改成 40 高，
+     面板内联高度就与实际内容对不上（3×35=105 vs 3×40=120），
+     于是出现滚动条 + 最后一项被截断。高度以 ArtPlayer 的基准为准。 */
+  height: 35px !important;
   padding: 0 10px !important;
   border-radius: 9px;
   color: #10141c !important;

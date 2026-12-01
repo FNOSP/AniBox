@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -411,6 +412,83 @@ var crewJobs = map[string][]string{
 	"designer": {"Character Designer", "Chief Animation Director", "Animation Director", "Color Designer", "Art Direction", "Production Design", "Art Department Coordinator", "Background Designer", "Set Decoration", "Costume Design", "VFX Supervisor", "3D Director", "CGI Director"},
 }
 
+/* [lc-2578] rankImagePaths：把 images.<kind> 按**面积降序**排成路径数组。
+   桌面 Rust tmdb.rs 的 `pool_paths()` 同口径（w*h 降序、跳过空 file_path）。
+   limit<=0 表示不限量。用于 artPool(backdrops) / posterPool(posters)。 */
+func rankImagePaths(images map[string]any, kind string, limit int) []string {
+	arr := jArr(images[kind])
+	type item struct {
+		area int
+		path string
+	}
+	items := make([]item, 0, len(arr))
+	for _, raw := range arr {
+		m := jMap(raw)
+		if m == nil {
+			continue
+		}
+		p := jStr(m, "file_path")
+		if p == "" {
+			continue
+		}
+		w := int(jNum(m, "width"))
+		h := int(jNum(m, "height"))
+		items = append(items, item{area: w * h, path: p})
+	}
+	// 面积降序（稳定排序保持同分原有顺序，与 Rust sort_by 一致）
+	sort.SliceStable(items, func(a, b int) bool { return items[a].area > items[b].area })
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.path)
+	}
+	return out
+}
+
+/* [lc-2578] rankLogoPaths：images.logos → `[{path, lang}]`。
+   桌面 Rust tmdb.rs:1520-1549 的排序规则：**zh 优先**，其次面积降序。
+   lang 供前端做中文优先标记（ArtworkRole=logo 的 title 提示）。 */
+func rankLogoPaths(images map[string]any, limit int) []map[string]any {
+	arr := jArr(images["logos"])
+	type item struct {
+		zh   bool
+		area int
+		path string
+		lang string
+	}
+	items := make([]item, 0, len(arr))
+	for _, raw := range arr {
+		m := jMap(raw)
+		if m == nil {
+			continue
+		}
+		p := jStr(m, "file_path")
+		if p == "" {
+			continue
+		}
+		lang := jStr(m, "iso_639_1")
+		w := int(jNum(m, "width"))
+		h := int(jNum(m, "height"))
+		items = append(items, item{zh: lang == "zh", area: w * h, path: p, lang: lang})
+	}
+	sort.SliceStable(items, func(a, b int) bool {
+		if items[a].zh != items[b].zh {
+			return items[a].zh // zh 排前面
+		}
+		return items[a].area > items[b].area
+	})
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		out = append(out, map[string]any{"path": it.path, "lang": it.lang})
+	}
+	return out
+}
+
 // normalizeShow 归一化详情 + append_to_response 各子响应（完整字段形状与桌面版一致）。
 func normalizeShow(d map[string]any, mt string, id int64, season any) map[string]any {
 	titleKey, origKey := "name", "original_name"
@@ -537,6 +615,23 @@ func normalizeShow(d map[string]any, mt string, id int64, season any) map[string
 		if len(backdrops) >= 6 {
 			break
 		}
+	}
+	/* [lc-2578] imagePools：Polaris 详情页「艺术图」选择器的候选池。
+	   桌面 Rust tmdb.rs:1470-1551 产出三个池，webapp 的 Go 侧此前**完全没有**这个字段
+	   ⇒ 前端 `buildPools()` 拿到空数组 ⇒ 海报/剧照/Logo 三个分类全空
+	   ⇒ 渲染 `.pdt-art-empty` 空态（用户截图：只有分类按钮、没有图）。
+
+	   与桌面端逐条对齐：
+	     · artPool    = images.backdrops，**按面积降序全量**（上限 30，防极端条目拖垮响应）
+	     · posterPool = images.posters，同上
+	     · logoPool   = images.logos，**zh 优先**再按面积降序，元素 {path, lang}
+	   注意 Desktop 的 artPool 不做 width<400 过滤（那个过滤只用于上面 6 张「详情页
+	   背景轮播」的精选池），两者语义不同，别混。
+	   —— 单元自检：全部空池时也输出三个键（前端靠「三池全空」判断隐藏整块）。 */
+	imagePools := map[string]any{
+		"artPool":    rankImagePaths(jMap(d["images"]), "backdrops", 30),
+		"posterPool": rankImagePaths(jMap(d["images"]), "posters", 30),
+		"logoPool":   rankLogoPaths(jMap(d["images"]), 30),
 	}
 	recRaw := jArr(jMap(d["recommendations"])["results"])
 	recommendations := []map[string]any{}
@@ -693,6 +788,8 @@ func normalizeShow(d map[string]any, mt string, id int64, season any) map[string
 		"trailerKey": trailerKey, "trailerName": trailerName,
 		"posterPath": jStr(d, "poster_path"), "backdropPath": backdropPath,
 		"backdrops": backdrops, "keywords": keywords, "aliases": aliases,
+		/* [lc-2578] 艺术图候选池（Polaris 详情页「艺术图」选择器数据源） */
+		"imagePools": imagePools,
 		"providers":       capSlice(providers, 8),
 		"recommendations": recommendations,
 		"lastEpisode":     epBrief(d["last_episode_to_air"]),

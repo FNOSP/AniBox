@@ -25,11 +25,14 @@ import { toMediaItem } from "../../lib/cloudAdapter";
 export function CloudLibraryView({
   provider,
   label,
+  rootName,
   onBack,
   onOpenItem,
 }: {
   provider: string;
   label: string;
+  /** [lc-2585] 这个库对应的媒体根目录名；只展示该目录下的内容 */
+  rootName?: string;
   onBack: () => void;
   /** 打开详情：传入适配后的 MediaItem（App 层据此走网盘详情分支） */
   onOpenItem: (item: MediaItem) => void;
@@ -65,7 +68,7 @@ export function CloudLibraryView({
             if (mine === seq.current) setScraping(false);
           }
         }
-        const data = await fetchLibrary(provider);
+        const data = await fetchLibrary(provider, rootName);
         if (mine !== seq.current) return;
         setCards(groupTitles(provider, data.items, data.meta));
       } catch (e) {
@@ -74,7 +77,7 @@ export function CloudLibraryView({
         if (mine === seq.current) setLoading(false);
       }
     },
-    [provider],
+    [provider, rootName],
   );
 
   useEffect(() => {

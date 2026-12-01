@@ -62,10 +62,10 @@ export function HomeView({
   /** [lc-1439] 启动页设置：`"continue"` = 首页加载后自动滚到「继续观看」 */
   launchPage: "home" | "continue";
   libRows: { lib: Lib; items: MediaItem[]; total: number }[];
-  /** [lc-2581] 已入库的网盘（每盘一行，首页横排直接可见） */
+  /** [lc-2581] 已入库的网盘库（[lc-2585] 一个媒体根 = 一个库，可能同盘多卡） */
   cloudLibs: CloudLibOverview[];
-  /** [lc-2581] 打开某盘的完整网盘库海报墙 */
-  onOpenCloudLib: (provider: string, label: string) => void;
+  /** [lc-2581] 打开某个网盘库的海报墙（[lc-2585] 带 rootName 精确定位到该库） */
+  onOpenCloudLib: (provider: string, label: string, rootName?: string) => void;
   onOpenLib: (lib: Lib) => void;
   /** [lc-1647] 首页横排里点到「未识别文件夹」→ 直接开库并钻到该层（个人视频/网盘库的根层就是文件夹） */
   onOpenFolder: (lib: Lib, folder: MediaItem) => void;
@@ -420,12 +420,12 @@ export function HomeView({
             })}
             {/* [lc-2582] 网盘库也进「媒体库」卡片条 —— 与飞牛库同一个视觉位置，
                 用户看到的就是一件事：这是我现在有的全部媒体库。
-                点进去打开该盘的完整海报墙（CloudLibraryView）。 */}
+                [lc-2585] 一个媒体根 = 一张卡（不再按盘汇总），点进去只显示该目录。 */}
             {cloudLibs.filter((c) => c.titles > 0).map((c) => (
               <div
-                key={`cloud:${c.provider}`}
+                key={`cloud:${c.provider}:${c.rootName}`}
                 className="lib-strip-card"
-                onClick={() => onOpenCloudLib(c.provider, c.label)}
+                onClick={() => onOpenCloudLib(c.provider, c.label, c.rootName)}
               >
                 <div className="lsc-bg">
                   {c.poster ? (
@@ -436,7 +436,7 @@ export function HomeView({
                 </div>
                 <div className="lsc-shade" />
                 <div className="lsc-title">{c.label}</div>
-                <div className="lsc-cat">网盘 {c.titles} 部</div>
+                <div className="lsc-cat">{c.providerLabel} {c.titles} 部</div>
               </div>
             ))}
             <div

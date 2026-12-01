@@ -15,11 +15,34 @@ import type { MediaItem } from "../types";
 import type { CloudTitle } from "../lib/cloudLibrary";
 import { tmdbImg } from "../lib/images";
 
-/** 网盘条目的 guid 前缀。带 provider，避免两个盘有同名剧时互相串。 */
+/** 网盘条目的 guid 前缀。带 provider + 媒体根，避免不同库/盘的同名内容互相串。 */
 export const CLOUD_GUID_PREFIX = "cloud:";
 
+/** 已识别作品的 guid：`cloud:<provider>:<title>`（root 由 App 的 cloudLibTarget 提供） */
 export function cloudGuid(provider: string, title: string): string {
   return `${CLOUD_GUID_PREFIX}${provider}:${encodeURIComponent(title)}`;
+}
+
+/** [lc-2585] 未识别文件夹的 guid：`cloudfolder:<provider>:<encodedPath>`。
+ *  与作品区分开，点进去是文件列表而不是详情页。 */
+export const CLOUD_FOLDER_PREFIX = "cloudfolder:";
+
+export function cloudFolderGuid(provider: string, folderPath: string): string {
+  return `${CLOUD_FOLDER_PREFIX}${provider}:${encodeURIComponent(folderPath)}`;
+}
+
+export function parseCloudFolderGuid(guid: string): { provider: string; folderPath: string } | null {
+  if (!guid.startsWith(CLOUD_FOLDER_PREFIX)) return null;
+  const rest = guid.slice(CLOUD_FOLDER_PREFIX.length);
+  const idx = rest.indexOf(":");
+  if (idx <= 0) return null;
+  const provider = rest.slice(0, idx);
+  const raw = rest.slice(idx + 1);
+  try {
+    return { provider, folderPath: decodeURIComponent(raw) };
+  } catch {
+    return { provider, folderPath: raw };
+  }
 }
 
 /** 判 + 拆：`cloud:115:xxx` → `{ provider:'115', title:'xxx' }`；非网盘条目返回 null。 */
@@ -42,6 +65,22 @@ export function toMediaItem(card: CloudTitle): MediaItem {
   const meta = card.meta;
   const isTv = card.mediaType === "tv";
   const first = card.files[0];
+
+  // [lc-2585] 未识别 → 当成「文件夹」条目（类型用飞牛的 Directory，
+  // 这样 PosterCard 不会给它播放/已看按钮，点进去是文件列表）
+  if (!card.recognized) {
+    return {
+      guid: cloudFolderGuid(card.provider, card.folderPath),
+      title: card.title,
+      type: "Directory",
+      poster: "",
+      vote_average: "",
+      release_date: "",
+      overview: "",
+      local_number_of_episodes: card.files.length,
+    } as MediaItem;
+  }
+
   return {
     guid: cloudGuid(card.provider, card.title),
     title: card.title,

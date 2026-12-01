@@ -29,8 +29,10 @@ import { CloudPanel } from "./components/cloud115/CloudPanel";
 // [lc-2578] 网盘媒体库：独立页（海报墙）+ 独立详情页（季集选择）
 import { CloudLibraryView } from "./components/library/CloudLibraryView";
 import { CloudTitleDetail } from "./components/library/CloudTitleDetail";
+// [lc-2585] 未识别目录 → 原始文件列表页
+import { CloudFolderView } from "./components/library/CloudFolderView";
 // [lc-2578] 网盘条目 guid 判定（cloud:<provider>:<title>）
-import { parseCloudGuid } from "./lib/cloudAdapter";
+import { parseCloudGuid, parseCloudFolderGuid } from "./lib/cloudAdapter";
 // [lc-2578] 网盘库后台自动重扫触发器
 import { autoScanTick, fetchOverview, type CloudLibOverview } from "./lib/cloudLibrary";
 import { JavHubPage } from "./components/javhub/JavHubPage";
@@ -85,8 +87,13 @@ function App() {
   // [lc-1615] 新增 "history"（观影记录页；侧栏快捷操作卡入口）
   // [lc-2578] 新增 "cloudlib"（网盘媒体库独立页：海报墙 + 搜索 + 详情季集）
   const [view, setView] = useState<"login" | "home" | "discover" | "lib" | "detail" | "history" | "person" | "javhub" | "cloud115" | "cloudlib" | "gallery">("login");
-  /** [lc-2578] 当前打开的网盘媒体库（provider + 展示名） */
-  const [cloudLibTarget, setCloudLibTarget] = useState<{ provider: string; label: string } | null>(null);
+  /** [lc-2578] 当前打开的网盘媒体库（provider + 展示名）
+   *  [lc-2585] 加 rootName：一个媒体根 = 一个库，打开时要限定到该目录 */
+  const [cloudLibTarget, setCloudLibTarget] = useState<{
+    provider: string;
+    label: string;
+    rootName?: string;
+  } | null>(null);
   /** [lc-2581] 已入库的网盘列表（首页横排用；随首页加载刷新） */
   const [cloudLibs, setCloudLibs] = useState<CloudLibOverview[]>([]);
   // [lc-123] 「页」= 顶栏胶囊的两个面（首页/发现）。与 view 分开：在库里/详情页时胶囊仍要
@@ -1826,12 +1833,14 @@ function App() {
               <CloudLibraryView
                 provider={cloudLibTarget.provider}
                 label={cloudLibTarget.label}
+                rootName={cloudLibTarget.rootName}
                 onBack={() => setView("cloud115")}
                 onOpenItem={(item) => {
                   setDetailItem(item);
                   setDetailFrom("home");
                   setView("detail");
-                }}              />
+                }}
+              />
             </div>
           )}
           {/* [lc-1513] 详情/库页：进入播 view-in；返回时（view 切走）先播 view-out
@@ -1841,11 +1850,20 @@ function App() {
             <div className={`view-pane active${detailClosing ? " view-out" : " view-in"}${view !== "detail" ? " pane-exit" : ""}`}>
               {/* [lc-2579] 网盘条目走独立详情页（base.guid 形如 cloud:<provider>:<title>）。
                   DetailView 深度耦合飞牛三条命令，网盘条目进去只会拿到一堆空响应；
-                  分流在这里做，两边各自干净。 */}
-              {parseCloudGuid(detailItem.guid) ? (
+                  分流在这里做，两边各自干净。
+                  [lc-2585] 未识别的目录走 CloudFolderView（原始文件列表）。 */}
+              {parseCloudFolderGuid(detailItem.guid) ? (
+                <CloudFolderView
+                  key={detailItem.guid}
+                  base={detailItem}
+                  rootName={cloudLibTarget?.rootName}
+                  onBack={() => setView(cloudLibTarget ? "cloudlib" : "home")}
+                />
+              ) : parseCloudGuid(detailItem.guid) ? (
                 <CloudTitleDetail
                   key={detailItem.guid}
                   base={detailItem}
+                  rootName={cloudLibTarget?.rootName}
                   onBack={() => {
                     // 回到来源：从网盘库进来就回网盘库，否则回首页
                     setView(cloudLibTarget ? "cloudlib" : "home");

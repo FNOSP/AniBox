@@ -78,7 +78,7 @@ enum Target {
     Local(String),
     /// [lc-2354] 画廊本地图片：任意绝对路径（由 gallery.rs::read_local_image 校验并读取）
     Gallery(String),
-    /// [lc-2604] Emby / Jellyfin 的图片：需要带 token 抓取，由本模块代发
+    /// [lc-2614] Emby / Jellyfin 的图片：需要带 token 抓取，由本模块代发
     Emby {
         key: String,
         account_id: String,
@@ -145,7 +145,7 @@ fn resolve_target(path: &str) -> Result<Target, (u16, String)> {    if path.is_e
         return Err((400, "missing path".into()));
     }
     if let Some(rest) = path.strip_prefix("/__emby/") {
-        /* [lc-2604] Emby / Jellyfin 图片：`/__emby/<accountId>/<itemId>/<kind>/<tag>/<maxWidth>`
+        /* [lc-2614] Emby / Jellyfin 图片：`/__emby/<accountId>/<itemId>/<kind>/<tag>/<maxWidth>`
            （kind 可能是 `Backdrop/0`，所以用定长切分：前两段 + 后两段，中间全部归 kind）。
 
            为什么必须走本代理：取图要带 `X-Emby-Token`，`<img>` 无法加请求头（直连必 401），
@@ -335,7 +335,7 @@ fn plain(status: u16, msg: &str) -> Response<Vec<u8>> {
         .unwrap_or_else(|_| Response::builder().status(500).body(Vec::new()).unwrap())
 }
 
-/// [lc-2604] Emby / Jellyfin 图片代理：内存 → 磁盘 → 带鉴权抓取，成功即落盘。
+/// [lc-2614] Emby / Jellyfin 图片代理：内存 → 磁盘 → 带鉴权抓取，成功即落盘。
 ///
 /// 取图端点（实测 `probe_emby_probe2.txt` §2 全部 200）：
 ///   `GET {server}/Items/{itemId}/Images/{kind}?tag={tag}&maxWidth={w}&quality=90`
@@ -585,7 +585,7 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
         }
         Target::Nas(p) => (format!("img:nas:{p}"), p),
         Target::Emby { key, account_id, item_id, kind, tag, max_width } => {
-            /* [lc-2604] Emby 图片：内存 → 磁盘 → 带 token 抓取。
+            /* [lc-2614] Emby 图片：内存 → 磁盘 → 带 token 抓取。
                失败一律降级成 404（前端走裂图占位），绝不让一张图把整页拖垮。 */
             return proxy_emby(&key, &account_id, &item_id, &kind, &tag, max_width).await;
         }
@@ -862,7 +862,7 @@ mod tests {
         );
     }
 
-    /// [lc-2604] `/__emby/` 路由解析 —— 这是「Emby 海报能不能显示」的唯一入口。
+    /// [lc-2614] `/__emby/` 路由解析 —— 这是「Emby 海报能不能显示」的唯一入口。
     ///
     /// 两个必须锁住的点：
     ///   ① `kind` 可能是 **两段**（`Backdrop/0`），不能按固定下标切；
@@ -899,7 +899,7 @@ mod tests {
         }
     }
 
-    /// [lc-2604] 非法/畸形路径必须被拒（不能拼出打向 Emby 的畸形端点）。
+    /// [lc-2614] 非法/畸形路径必须被拒（不能拼出打向 Emby 的畸形端点）。
     #[test]
     fn emby_route_rejects_bad_paths() {
         // 段数不足

@@ -40,7 +40,7 @@ fn kind_label(kind: &str) -> &'static str {
         .unwrap_or("媒体服务器")
 }
 
-/// [lc-2604] `pub(crate)`：`emby_as_fn` 拼账号显示名要用同一个口径。
+/// [lc-2614] `pub(crate)`：`emby_as_fn` 拼账号显示名要用同一个口径。
 pub(crate) fn kind_label_pub(kind: &str) -> &'static str {
     kind_label(kind)
 }
@@ -111,7 +111,7 @@ fn client() -> &'static reqwest::Client {
     })
 }
 
-/// [lc-2604] 复用同一个 HTTP 客户端（`emby_as_fn` 调 PlayedItems 等写接口时要它）。
+/// [lc-2614] 复用同一个 HTTP 客户端（`emby_as_fn` 调 PlayedItems 等写接口时要它）。
 pub(crate) fn shared_client() -> &'static reqwest::Client {
     client()
 }
@@ -142,7 +142,7 @@ pub(crate) fn normalize_url(raw: &str) -> String {
 /// 因此对 **API 请求**（reqwest，无逗号限制）用标准写法，
 /// 对 **mpv 取流** 只依赖 X-Emby-Token + 一条无逗号的 Authorization 变体。
 ///
-/// [lc-2604] `pub(crate)`：`emby_as_fn` / `imgproto` 抓图片与列条目要同一套头。
+/// [lc-2614] `pub(crate)`：`emby_as_fn` / `imgproto` 抓图片与列条目要同一套头。
 pub(crate) fn auth_headers(token: &str) -> Vec<(&'static str, String)> {
     vec![
         ("X-Emby-Token", token.to_string()),
@@ -343,7 +343,7 @@ pub async fn media_server_del(id: String) -> Result<(), String> {
 
 /// 取账号 + 解密 token（内部用）。
 ///
-/// [lc-2604] `pub(crate)`：`emby_as_fn` 要把 Emby 库映射成飞牛形状，
+/// [lc-2614] `pub(crate)`：`emby_as_fn` 要把 Emby 库映射成飞牛形状，
 /// 需要同一套「找账号 + 解 token + 401 自愈」能力，不重写第二份。
 pub(crate) fn find_account(id: &str) -> Result<(MediaServerAccount, String), String> {
     let acc = load_accounts()
@@ -393,7 +393,7 @@ async fn relogin(acc: &MediaServerAccount) -> Result<String, String> {
 
 /// 带自愈的 GET：401/403 时 relogin 一次再重试。
 ///
-/// [lc-2604] `pub(crate)`：`emby_as_fn` 复用（理由同 `find_account`）。
+/// [lc-2614] `pub(crate)`：`emby_as_fn` 复用（理由同 `find_account`）。
 pub(crate) async fn get_json_authed(acc: &MediaServerAccount, token: &str, url: &str) -> Result<Value, String> {
     match get_json(url, Some(token)).await {
         Err(e) if e.contains("鉴权失败") => {
@@ -558,7 +558,7 @@ pub async fn media_server_play(
     play_item_inner(&app, &state, &id, &item_id, &name).await
 }
 
-/// [lc-2604] 播放的实际实现（从 `media_server_play` 里抽出，供 `emby_as_fn` 复用）。
+/// [lc-2614] 播放的实际实现（从 `media_server_play` 里抽出，供 `emby_as_fn` 复用）。
 ///
 /// 抽出的原因：飞牛形状的播放入口（`play_item` 的 `fnemby:` 分支）需要
 /// **同一套**取流与 mpv 参数（auth 头、自签证书、static 直连），不能写第二份 ——
@@ -573,7 +573,7 @@ pub(crate) async fn play_item_inner(
     play_item_titled(app, state, id, item_id, name, None).await
 }
 
-/// [lc-2604] 同上，但允许调用方指定**展示标题**。
+/// [lc-2614] 同上，但允许调用方指定**展示标题**。
 ///
 /// 为什么需要：实测 Emby 里不少 Episode 的 `Name` 就是原始文件名
 /// （`[ANi] 尼爾：自動人形 Ver1.1a - 01 [1080P][Baha][WEB-DL][AAC AVC][CHT]`），
@@ -653,7 +653,7 @@ pub(crate) async fn play_item_titled(
     )
     .await?;
     crate::libmpv::trace(&format!(
-        "[lc-2604] media_server_play kind={} item={} title={title}",
+        "[lc-2614] media_server_play kind={} item={} title={title}",
         acc.kind, item_id
     ));
     Ok(json!({ "url": stream_url, "title": title }))

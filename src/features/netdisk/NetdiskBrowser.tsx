@@ -99,6 +99,10 @@ export function NetdiskBrowser({
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [mode, setMode] = useState<BrowseMode>("list");
+  /** [lc-2593] 键盘/鼠标手势：当前焦点行（方向键移动，Enter 进入，Backspace 返回） */
+  const [focusIdx, setFocusIdx] = useState(-1);
+  /** [lc-2593] 右键菜单：坐标 + 目标条目 */
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; entry: NetdiskEntry } | null>(null);
   // [lc-2590] 默认 native = 不重排，按网盘自己返回的顺序（用户要「原始目录树」）
   const [sort, setSort] = useState<SortState>({ key: "native", desc: false });
   const [filter, setFilter] = useState<TypeFilter>("all");
@@ -245,30 +249,31 @@ export function NetdiskBrowser({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeKey, side.length]);
 
-  const enter = (e: NetdiskEntry) => {
-    if (!active) return;
-    if (!e.isDir) {
-      void play(active.sourceId, e.fileId, e.name).catch((x) => setErr(String(x)));
-      return;
-    }
-    const cur = crumbs[crumbs.length - 1]?.fid ?? active.path;
-    // WebDAV 的 fileId 是完整 URL，目录下钻用 URL 本身；网盘用 fid
-    const next = e.fileId;
-    void load(active, next, true, e.name);
-    void cur;
-  };
+  /** 当前目录的 fid（唯一真相来源，避免各处重复读 crumbs 末尾）。 */
+  const curFid = crumbs.length ? crumbs[crumbs.length - 1].fid : (active?.path ?? "");
 
-  const goBack = () => {
+  const enter = useCallback(
+    (e: NetdiskEntry) => {
+      if (!active) return;
+      if (!e.isDir) {
+        void play(active.sourceId, e.fileId, e.name).catch((x) => setErr(String(x)));
+        return;
+      }
+      void load(active, e.fileId, true, e.name);
+    },
+    [active, load],
+  );
+
+  const goBack = useCallback(() => {
     if (!active || crumbs.length <= 1) return;
     const next = crumbs.slice(0, -1);
     setCrumbs(next);
     void load(active, next[next.length - 1]?.fid ?? active.path, false);
-  };
+  }, [active, crumbs, load]);
 
   const refresh = () => {
     if (!active) return;
-    const cur = crumbs[crumbs.length - 1]?.fid ?? active.path;
-    void load(active, cur, false);
+    void load(active, curFid, false);
   };
 
   const toggleStar = async () => {
@@ -303,6 +308,71 @@ export function NetdiskBrowser({
   const toggleSort = (key: SortState["key"]) => {
     setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: false }));
   };
+
+  // [lc-2593] 列表变化 / 切换目录时重置焦点，避免选中一条已不存在的行
+  useEffect(() => {
+    setFocusIdx(-1);
+  }, [curFid, activeKey, q, filter]);
+
+  /* [lc-2593] 手势层：键盘。
+     · ↑/↓（或 j/k）移动焦点
+     · Enter / 空格 进入目录或播放
+     · Backspace / ← 返回上一级（有面包屑时）
+     这些是文件管理器的标准手势，用户「我要带手势的操作」直接对应到这一组。 */
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      // 输入框里打字不抢键
+      const tgt = ev.target as HTMLElement | null;
+      if (tgt && /^(INPUT|TEXTAREA|SELECT)$/.test(tgt.tagName)) return;
+      if (ev.key === "Escape") {
+        setCtxMenu(null);
+        return;
+      }
+      if (!shown.length) return;
+      if (ev.key === "ArrowDown" || ev.key === "j") {
+        ev.preventDefault();
+        setFocusIdx((i) => Math.min(shown.length - 1, i + 1));
+      } else if (ev.key === "ArrowUp" || ev.key === "k") {
+        ev.preventDefault();
+        setFocusIdx((i) => Math.max(0, i - 1));
+      } else if (ev.key === "Enter") {
+        const row = shown[focusIdx >= 0 ? focusIdx : 0];
+        if (row) {
+          ev.preventDefault();
+          enter(row);
+        }
+      } else if (ev.key === "Backspace") {
+        if (crumbs.length > 1) {
+          ev.preventDefault();
+          goBack();
+        }
+      } else if (ev.key === "ArrowLeft" && crumbs.length > 1) {
+        ev.preventDefault();
+        goBack();
+      } else if (ev.key === "ArrowRight") {
+        const row = shown[focusIdx];
+        if (row?.isDir) {
+          ev.preventDefault();
+          enter(row);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shown, focusIdx, crumbs.length, enter, goBack]);
+
+  /* [lc-2593] 手势层：右键菜单。点空白处关闭。 */
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    // 捕获阶段监听，保证菜单外的任何点击都能关掉
+    window.addEventListener("click", close, true);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("click", close, true);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [ctxMenu]);
 
   if (!active) {
     return (
@@ -460,11 +530,22 @@ export function NetdiskBrowser({
         )}
 
         {mode === "list" &&
-          shown.map((e) => (
+          shown.map((e, idx) => (
             <div
               key={e.fileId}
-              className={`nd-row${e.isDir ? " nd-row-dir" : ""}`}
-              onDoubleClick={() => enter(e)}
+              className={`nd-row${e.isDir ? " nd-row-dir" : ""}${idx === focusIdx ? " nd-row-focus" : ""}`}
+              // [lc-2593] 手势：单击即进目录/播放。
+              // 上一版只绑 onDoubleClick —— 第一次点击没有任何反馈，体感就是「双击没反应」。
+              onClick={() => {
+                setFocusIdx(idx);
+                enter(e);
+              }}
+              onMouseEnter={() => setFocusIdx(idx)}
+              onContextMenu={(ev) => {
+                ev.preventDefault();
+                setFocusIdx(idx);
+                setCtxMenu({ x: ev.clientX, y: ev.clientY, entry: e });
+              }}
               title={e.name}
             >
               <span className="nd-row-icon">{iconFor(e)}</span>
@@ -479,7 +560,15 @@ export function NetdiskBrowser({
               {/* [lc-2591] 类型列：对齐网盘网页版（「文件夹 / 视频 / 音频」） */}
               <span className="nd-row-kind">{kindLabel(e.kind, e.isDir)}</span>
               <span className="nd-row-time">{fmtDateTime(e.mtimeMs)}</span>
-              <button className="nd-row-open" onClick={() => enter(e)}>
+              {/* 操作按钮：阻止冒泡，避免与整行点击双触发 */}
+              <button
+                className="nd-row-open"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  setFocusIdx(idx);
+                  enter(e);
+                }}
+              >
                 {e.isDir ? "打开" : "播放"}
               </button>
             </div>
@@ -504,6 +593,60 @@ export function NetdiskBrowser({
         </span>
         <span className="nd-dim">{active.subtitle}</span>
       </div>
+
+      {/* [lc-2593] 右键菜单：文件管理器标准手势 */}
+      {ctxMenu && (
+        <div
+          className="nd-ctx"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onClick={(ev) => ev.stopPropagation()}
+          role="menu"
+        >
+          <button
+            role="menuitem"
+            onClick={() => {
+              const en = ctxMenu.entry;
+              setCtxMenu(null);
+              enter(en);
+            }}
+          >
+            {ctxMenu.entry.isDir ? "打开" : "播放"}
+          </button>
+          {ctxMenu.entry.isDir && (
+            <button
+              role="menuitem"
+              onClick={() => {
+                const en = ctxMenu.entry;
+                setCtxMenu(null);
+                // 收藏这个目录并入库
+                void (async () => {
+                  try {
+                    await favoriteFolder(active.sourceId, en.fileId, en.name);
+                    reloadFavorites();
+                    onToast(`已收藏「${en.name}」并入库`);
+                  } catch (ex) {
+                    setErr(String(ex));
+                  }
+                })();
+              }}
+            >
+              收藏并入库
+            </button>
+          )}
+          <button
+            role="menuitem"
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText(ctxMenu.entry.name)
+                .then(() => onToast("已复制名称"))
+                .catch(() => {});
+              setCtxMenu(null);
+            }}
+          >
+            复制名称
+          </button>
+        </div>
+      )}
     </div>
   );
 }

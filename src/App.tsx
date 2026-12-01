@@ -855,6 +855,13 @@ function App() {
     setErr("");
     setHomeLoading(true);
     try {
+      /* [lc-2604] 游客态也要拉媒体库：网盘库与**媒体服务器库**都不依赖飞牛会话
+         （后端 `get_media_libs` 在飞牛失败时会单独返回它们，见 lib.rs 的降级分支）。
+         只用 Emby、没登录飞牛的用户，首页必须能看到自己的媒体库 —— 这正是用户报障
+         「登录了 emby 但没有变成媒体库在首页展示」的那一半。
+         飞牛侧未登录时 `get_media_libs` 可能整体 reject（一个来源都没有），
+         所以这里 catch 成空数组，不影响下方的 TMDB 游客轮播。 */
+      const mediaLibsP = invoke<Lib[]>("get_media_libs").catch(() => [] as Lib[]);
       const [animeRes, tvRes] = await Promise.allSettled([
         invoke<{ items?: TmdbDiscoverItem[] }>("tmdb_discover", {
           arg: { mode: "anime", mediaType: "tv", page: 1 },
@@ -927,6 +934,25 @@ function App() {
       setCarouselMeta(guestMeta);
       setLibRows([]);
       setSum({});
+      // [lc-2604] 媒体库（网盘/媒体服务器）：与登录态同一套渲染 —— 卡片墙 + 横排。
+      // 轮播仍是 TMDB 发现数据（游客没有飞牛库可做轮播），两者互不干扰。
+      const guestLibs = await mediaLibsP;
+      const guestLibArr = Array.isArray(guestLibs) ? guestLibs : [];
+      setLibs(guestLibArr);
+      setLibRows(guestLibArr.map((l) => ({ lib: l, items: [], total: 0 })));
+      guestLibArr.forEach((lib, idx) => {
+        fetchLibPage(lib.guid, null, 1)
+          .then(({ list, total }) => {
+            setLibRows((rows) => {
+              const next = [...rows];
+              if (next[idx]) next[idx] = { lib, items: list, total };
+              return next;
+            });
+          })
+          .catch(() => {
+            /* 单个库失败不影响整页（与登录态一样静默降级成空横排） */
+          });
+      });
       setPage("home");
       setView("home");
     } catch {
@@ -1231,9 +1257,15 @@ function App() {
 
   // [lc-118] 首页轮播的「开始播放」= **直接拉起独立 mpv 窗口**（与详情页同一个入口）。
   const [playMsg, setPlayMsg] = useState("");
+  /* [lc-2604] 网盘 / 媒体服务器的条目**不依赖飞牛会话**（数据在后端本地索引或 Emby 服务端，
+     取流走 cloud_play / emby::play_item_titled），所以游客态也能播。
+     原来的 `if (guest) 弹登录` 只对 `guest-tmdb-*` 这类发现页占位条目成立
+     （它们没有可播源）。这里按 guid 前缀区分：占位条目才拦。 */
+  const needsFnSession = (guid: string) =>
+    !guid.startsWith("fncloud:") && !guid.startsWith("fnemby:");
   const play = useCallback((t: PlayTarget) => {
     // [lc-1600] 游客：播放依赖飞牛会话（guest-* 伪条目也没有可播源）→ 弹登录引导，不出"播放失败"
-    if (guest) {
+    if (guest && needsFnSession(t.guid)) {
       setGuestAsk(true);
       return;
     }
@@ -1251,14 +1283,28 @@ function App() {
 
   const openItem = useCallback(
     (item: MediaItem) => {
-      // [lc-1600] 游客：不跳详情页，弹登录引导（轮播 MORE / 首页横排共用这条链路）
-      if (guest) {
+      /* [lc-2604] 游客态只拦「没有可播源、详情也取不到」的占位条目（`guest-tmdb-*` 之类）。
+         网盘库（`fncloud:`）与媒体服务器库（`fnemby:`）的详情由后端现场产出，
+         与飞牛会话无关 —— 只接了 Emby 没登录飞牛的用户点卡片必须能进详情页
+         （否则「登录了 emby 但点卡片就弹登录」）。 */
+      if (guest && !item.guid?.startsWith("fncloud:") && !item.guid?.startsWith("fnemby:")) {
         setGuestAsk(true);
         return;
       }
       // [lc-1774] 集/季条目 → 按剧名（tv_title）全局搜索导航（用户方案：卡片本来就
       // 带剧名，搜出来的剧条目天然是剧级 guid + TV 类型，绕开 parent_guid 季/剧层级
       // 的一切坑）。命中取第一条剧集类结果；搜不到回落原条目打开。
+      //
+      // [lc-2604] 网盘/媒体服务器的条目**不能走这条全局搜索**：那张搜索表只含飞牛库，
+      // 我们的条目必然搜不到，会 fallback 回原条目（看似没事），但多一次无效请求、
+      // 且一旦飞牛库里真有一部同名剧，就会把用户带到**别的条目**上。
+      // 它们的 guid 本身已是作品级，直接进详情。
+      if (item.guid?.startsWith("fncloud:") || item.guid?.startsWith("fnemby:")) {
+        setDetailItem(item);
+        setDetailFrom(view === "lib" ? "lib" : "home");
+        setView("detail");
+        return;
+      }
       const t = String((item as Record<string, unknown>).type ?? "");
       if (t === "Episode" || t === "Season") {
         const q = String(
@@ -1391,7 +1437,10 @@ function App() {
   //   返回目标沿用当前页（库/观影记录/发现）；已在详情页时不改，保持原返回目标。
   const openSearchItem = useCallback(
     (item: MediaItem) => {
-      if (guest) {
+      // [lc-2604] 网盘/媒体服务器条目的详情不依赖飞牛会话（同 openItem 的说明）
+      const ownSrc =
+        item.guid?.startsWith("fncloud:") || item.guid?.startsWith("fnemby:");
+      if (guest && !ownSrc) {
         setGuestAsk(true);
         return;
       }

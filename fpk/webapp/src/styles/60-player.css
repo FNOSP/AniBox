@@ -2,6 +2,21 @@
    颜色全部走 01-tokens.css 的 CSS 变量（Radix 口径）；动画遵循全局规范：
    进入 ease-out、退出 ease-in、hover/按压 120–180ms、布局变化无回弹。 */
 
+/* ── 播放页整屏壳（[lc-2584]）──
+   播放时 App 直接 return 这个壳，不再渲染 TitleBar / Sidebar：
+   飞牛原生播放页整页只有 video（实测 1749×980 = 视口、无其他可见节点）。
+   所以这里去掉 .app-shell 的圆角/缩放/内边距，纯黑铺满。 */
+.app-shell-player {
+  background: #000;
+  border-radius: 0;
+  animation: none;
+  transform: none;
+}
+/* 播放器内的 toast 仍然要能显示（错误提示用），但别带首页的底色观感 */
+.app-shell-player .app-toast-host {
+  z-index: 200;
+}
+
 /* ── 播放页布局：照飞牛原生播放器（xgplayer）形态 ──
    实测 2026-12-01 飞牛影视播放页（http://100.66.1.2:17777/v/）：
      · 整页只有 video，尺寸 = 视口（实测 1749×980，0 偏移）

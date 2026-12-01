@@ -451,6 +451,34 @@ export function WebApp() {
     return <LoginGate onSuccess={() => void probeSession()} />;
   }
 
+  /* [lc-2584] 播放页整屏接管：**不放** TitleBar / Sidebar / NavCapsule。
+     用户反馈「进入播放页面，怎么首页的那些组件还显示」—— 原来播放页只是
+     .view-stack 里的一块，顶栏（40px 浮层）和侧栏照旧渲染，于是播放器上方
+     挂着首页的导航、左上角压着汉堡键。飞牛原生播放页是整页只有 video
+     （实测 1749×980 = 视口、body 无其他可见节点），这里对齐同一形态。
+     退出播放靠播放器内顶部条的返回键。 */
+  if (view === "player" && (playTarget || livePlay)) {
+    return (
+      <div className="app-shell app-shell-player">
+        <PlayerPage
+          target={playTarget ?? ({ guid: "__iptv__", title: livePlay?.title ?? "直播" } as PlayTarget)}
+          liveUrl={livePlay?.url}
+          onBack={closePlayer}
+          reportErr={reportErr}
+          onOpenItem={(it) => openItem(it, detailFrom)}
+        />
+        {disclaimerOpen && (
+          <DisclaimerModal
+            variant="first"
+            onAgree={() => setDisclaimerOpen(false)}
+            onClose={() => setDisclaimerOpen(false)}
+          />
+        )}
+        <AppToastHost />
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <AppToastHost />
@@ -606,15 +634,6 @@ export function WebApp() {
             target={personTarget}
             onBack={() => setView("detail")}
             onOpenWork={(work: any) => openItem(work, "person")}
-          />
-        )}
-        {view === "player" && (playTarget || livePlay) && (
-          <PlayerPage
-            target={playTarget ?? ({ guid: "__iptv__", title: livePlay?.title ?? "直播" } as PlayTarget)}
-            liveUrl={livePlay?.url}
-            onBack={closePlayer}
-            reportErr={reportErr}
-            onOpenItem={(it) => openItem(it, detailFrom)}
           />
         )}
       </div>

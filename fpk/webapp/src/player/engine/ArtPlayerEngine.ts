@@ -107,6 +107,9 @@ export class ArtPlayerEngine implements MediaEngine {
       fullscreen: true,
       fullscreenWeb: false, // 网页全屏在 fpk 内嵌场景行为不稳，去掉
       miniProgressBar: false, // 迷你进度条会和主进度条打架
+      /* [lc-2586] airplay 关掉：桌面端 modernz 底栏没有投屏键（见 modernz.lua
+         的 left/center/right 三张按钮表），web 端也不该凭空多一颗。 */
+      airplay: false,
       mutex: true,
       backdrop: true,
       hotkey: true,

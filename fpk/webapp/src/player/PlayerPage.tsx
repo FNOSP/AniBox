@@ -11,6 +11,7 @@ import { PlaybackManager, type PlaybackSnapshot } from "./PlaybackManager";
 import { DanmakuLayer } from "./danmaku/DanmakuLayer";
 import { DanmakuService } from "./danmaku/DanmakuService";
 import { attachJassub, type JassubHandle } from "./subtitles/JassubSubtitle";
+import { formatTime } from "./formatTime";
 import { getEpisodesData } from "../api/detailData";
 import { emitLocal } from "../platform/events";
 import type { PlayTarget } from "../types";
@@ -221,6 +222,20 @@ export function PlayerPage({
     };
   }, [snap?.tiers.length, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /* [lc-2586] 移除 ArtPlayer 内置的 time 控件。
+     modernz 把时间码**分列在进度条两端**（当前时间纯白在左、总时长 muted 在右，
+     modernz.lua:5778-5789），而 ArtPlayer 的 time 是左组里一个
+     "当前 / 总长" 的元素 —— 结构对不上，只能自己画（见下方 .wp-time-* 覆盖层）。 */
+  useEffect(() => {
+    const art = (mgrRef.current?.engineRef as any)?.art as Artplayer | undefined;
+    if (!art) return;
+    try {
+      art.controls.remove("time");
+    } catch {
+      /* 首次无该控件 */
+    }
+  }, [playing]);
+
   /* [lc-2580] 底栏「弹幕」按钮 —— 设置面板默认收起了（见 DanmakuLayer），
      需要一个入口能把它叫出来（B站 也是底栏一个「弹」字按钮）。 */
   useEffect(() => {
@@ -352,6 +367,16 @@ export function PlayerPage({
         />
 
         {error && <div className="player-error">{error}</div>}
+
+        {/* [lc-2586] 时间码分列进度条两端（modernz 口径，见 60-player.css 的
+            .wp-time-pos/.wp-time-end）。ArtPlayer 的 time 控件已在上面的 effect 里移除。
+            只在有 duration 时显示（modernz: has_time = duration > 0）。 */}
+        {duration > 0 && (
+          <>
+            <span className="wp-time-pos">{formatTime(pos)}</span>
+            <span className="wp-time-end">{formatTime(duration)}</span>
+          </>
+        )}
 
         {/* [lc-2583] 顶部一条：返回 + 标题 + 徽标。飞牛原生播放器是纯全屏播放器
             （实测整页只有 video，宽高 1749×980 铺满、无任何侧栏/页面文字），

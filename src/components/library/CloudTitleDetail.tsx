@@ -25,9 +25,12 @@ import { CloudEpisodePicker } from "./CloudLibraryView";
 
 export function CloudTitleDetail({
   base,
+  rootName,
   onBack,
 }: {
   base: MediaItem;
+  /** [lc-2585] 当前媒体根：同名作品在不同库里可能都存在，取详情要限定目录 */
+  rootName?: string;
   onBack: () => void;
 }) {
   const parsed = useMemo(() => parseCloudGuid(base.guid), [base.guid]);
@@ -48,7 +51,7 @@ export function CloudTitleDetail({
     const mine = ++seq.current;
     setLoading(true);
     setErr("");
-    fetchTitle(parsed.provider, parsed.title, base.tmdb_id)
+    fetchTitle(parsed.provider, parsed.title, base.tmdb_id, rootName)
       .then((r) => {
         if (mine !== seq.current) return;
         setMeta(r.meta);
@@ -60,7 +63,7 @@ export function CloudTitleDetail({
       .finally(() => {
         if (mine === seq.current) setLoading(false);
       });
-  }, [parsed, base.tmdb_id]);
+  }, [parsed, base.tmdb_id, rootName]);
 
   const play = useCallback(
     async (f: CloudLibItem) => {

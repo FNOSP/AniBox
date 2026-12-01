@@ -196,3 +196,79 @@
     align-items: center;
   }
 }
+
+/* ── [lc-2585] 未识别文件夹的文件列表页（「否则按目录」那半） ────────────────
+   保持资源管理器观感：一行一个文件，名字左、大小中、播放右。
+   不做海报、不做归纳 —— 用户要的就是「原始目录长什么样」。 */
+
+.cloud-folder-path {
+  padding: 0 0 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  word-break: break-all;
+}
+
+.cloud-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 880px;
+}
+
+.cloud-folder-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  transition: background var(--dur-tap) ease;
+}
+
+.cloud-folder-row:hover {
+  background: var(--bg-2);
+}
+
+.cloud-folder-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+
+.cloud-folder-size {
+  font-size: 12px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.cloud-folder-play {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--dur-tap) ease, border-color var(--dur-tap) ease;
+}
+
+.cloud-folder-play:hover:not(:disabled) {
+  background: var(--bg-3);
+  border-color: var(--border-strong);
+}
+
+.cloud-folder-play:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cloud-folder-row,
+  .cloud-folder-play {
+    transition: none;
+  }
+}

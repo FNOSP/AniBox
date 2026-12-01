@@ -69,14 +69,23 @@ export type CloudMeta = {
   seasonsAtMs?: number;
 };
 
-/** 总览里的一项（对应 Rust `cloud_library_overview` 的一行） */
+/** 总览里的一项 = **一个网盘库**（对应一个媒体根目录）。
+ *  [lc-2585] 用户要求「选定的媒体文件夹 = 独立媒体库」，所以这里按 root 拆分，
+ *  不再是「一个盘一张卡」。 */
 export type CloudLibOverview = {
   provider: string;
+  /** 库名 = 目录名（与飞牛库标题同级） */
   label: string;
-  roots: { fid: string; name: string }[];
+  /** 厂商名（115 / 夸克…），卡片副标题用 */
+  providerLabel: string;
+  /** 媒体根目录名（与 label 通常相同，保留以便区分重名） */
+  rootName: string;
+  /** 媒体根 fid（打开库时精确定位） */
+  fid: string;
   count: number;
   titles: number;
   episodes: number;
+  films: number;
   poster: string;
   scannedAtMs: number;
   scrapedAtMs: number;
@@ -84,7 +93,7 @@ export type CloudLibOverview = {
 
 /** 按剧聚合出来的卡片（详情页与海报墙都用它） */
 export type CloudTitle = {
-  /** 稳定的分组键：`media|归一化标题`，与 Rust `meta_key` 同口径 */
+  /** 稳定的分组键：已识别=`media|tmdb:<id>`，未识别=`folder|<path>` */
   key: string;
   provider: string;
   title: string;
@@ -92,10 +101,14 @@ export type CloudTitle = {
   mediaType: "movie" | "tv";
   meta?: CloudMeta;
   files: CloudLibItem[];
-  /** 总集数（tv）或 1（movie） */
+  /** 总集数（tv）或文件数（未识别文件夹） */
   episodeCount: number;
   /** 已出现的季号（tv） */
   seasons: number[];
+  /** [lc-2585] 是否刮削到了 TMDB。false = 按目录展示的「文件夹」。 */
+  recognized: boolean;
+  /** 未识别文件夹的路径 */
+  folderPath: string;
 };
 
 /** 与 Rust `normalize_title_key` 同口径：去掉分隔符 + 小写。
@@ -110,7 +123,13 @@ export function metaKey(title: string, media: "movie" | "tv"): string {
   return `${media}|${normalizeTitleKey(title)}`;
 }
 
-/** 把某盘的条目 + 元数据表聚合成「按作品分组」的卡片列表。 */
+/** 把某盘的条目 + 元数据表聚合成「按作品分组」的卡片列表。
+ *
+ *  [lc-2585] 两类结果分开（用户要求「能识别就成剧，否则按目录」）：
+ *    · 已识别（刮削到了 TMDB）→ 按作品聚合，每部一张卡；
+ *    · 未识别（没刮到）→ 按**所在目录**聚合成「文件夹」卡，点进去看文件列表，
+ *      而不是把杂项文件一张张铺在墙上。
+ */
 export function groupTitles(
   provider: string,
   items: CloudLibItem[],
@@ -120,25 +139,28 @@ export function groupTitles(
   for (const it of items) {
     if (!it.title?.trim()) continue;
     const media: "movie" | "tv" = it.kind === "movie" ? "movie" : "tv";
-    // 有 tmdbId 时优先用它当键：同一部剧被解析出多个标题变体时不会被拆成两张卡
-    const key =
-      media === "tv" || media === "movie"
-        ? it.tmdbId && it.tmdbId > 0
-          ? `${media}|tmdb:${it.tmdbId}`
-          : metaKey(it.title, media)
-        : metaKey(it.title, media);
+    const m = meta[metaKey(it.title, media)];
+    // 只有刮到 TMDB id 才算「识别成功」
+    const recognized = !!(m && m.tmdbId > 0) || (it.tmdbId ?? 0) > 0;
+
+    const key = recognized
+      ? `${media}|tmdb:${m?.tmdbId || it.tmdbId}`
+      : // 未识别 → 按目录归组，用户看到的是「文件夹」
+        `folder|${it.folderPath || ""}`;
     let card = map.get(key);
     if (!card) {
       card = {
         key,
         provider,
-        title: it.title,
+        title: recognized ? it.title : folderLabel(it.folderPath, it.title),
         year: it.year,
         mediaType: media,
-        meta: meta[metaKey(it.title, media)],
+        meta: m,
         files: [],
         episodeCount: 0,
         seasons: [],
+        recognized,
+        folderPath: it.folderPath || "",
       };
       map.set(key, card);
     }
@@ -151,7 +173,8 @@ export function groupTitles(
   }
   for (const card of map.values()) {
     card.seasons.sort((a, b) => a - b);
-    if (card.mediaType === "movie") card.episodeCount = 1;
+    if (card.mediaType === "movie" && card.recognized) card.episodeCount = 1;
+    if (!card.recognized) card.episodeCount = card.files.length;
     // 用元数据里的正式标题/年份覆盖文件名解析结果（刮削过就以 TMDB 为准）
     if (card.meta?.title) card.title = card.meta.title;
     if (card.meta?.year) card.year = card.meta.year;
@@ -163,12 +186,27 @@ export function groupTitles(
     );
   }
   const out = [...map.values()];
-  out.sort((a, b) => a.title.localeCompare(b.title, "zh"));
+  // 已识别的作品排在前面（用户先看到能看的），文件夹垫后
+  out.sort((a, b) => {
+    if (a.recognized !== b.recognized) return a.recognized ? -1 : 1;
+    return a.title.localeCompare(b.title, "zh");
+  });
   return out;
 }
 
-/** 拉某盘的全部条目 + 元数据，前端本地聚合。 */
-export async function fetchLibrary(provider: string): Promise<{
+/** 未识别条目的文件夹名：取 folderPath 的最后一段；没有就用「未识别」。 */
+function folderLabel(folderPath: string | undefined, fallback: string): string {
+  const p = (folderPath ?? "").replace(/\/+$/, "");
+  const segs = p.split("/").filter(Boolean);
+  return segs[segs.length - 1] || fallback || "未识别";
+}
+
+/** 拉某盘的条目 + 元数据，前端本地聚合。
+ *  `rootName` 传了就只取该媒体根下的条目（一个 root = 一个库）。 */
+export async function fetchLibrary(
+  provider: string,
+  rootName?: string,
+): Promise<{
   items: CloudLibItem[];
   meta: Record<string, CloudMeta>;
   scannedAtMs: number;
@@ -181,7 +219,7 @@ export async function fetchLibrary(provider: string): Promise<{
     scannedAtMs: number;
     scrapedAtMs: number;
     roots: { fid: string; name: string }[];
-  }>("cloud_library_items", { provider });
+  }>("cloud_library_items", { provider, rootName: rootName ?? null });
   return {
     items: r.items ?? [],
     meta: r.meta ?? {},
@@ -204,6 +242,7 @@ export async function fetchTitle(
   provider: string,
   title: string,
   tmdbId?: number,
+  rootName?: string,
 ): Promise<{
   meta: CloudMeta | null;
   mediaType: "movie" | "tv";
@@ -213,7 +252,12 @@ export async function fetchTitle(
     meta: CloudMeta | null;
     mediaType: string;
     files: CloudLibItem[];
-  }>("cloud_library_title", { provider, title, tmdbId: tmdbId ?? null });
+  }>("cloud_library_title", {
+    provider,
+    title,
+    tmdbId: tmdbId ?? null,
+    rootName: rootName ?? null,
+  });
   return {
     meta: r.meta ?? null,
     mediaType: (r.mediaType === "movie" ? "movie" : "tv") as "movie" | "tv",

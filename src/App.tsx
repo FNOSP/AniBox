@@ -25,7 +25,10 @@ import { LoginPage } from "./components/login/LoginPage";
 // [lc-1700] 演员页（详情页演职人员点击进入）
 import { PersonPage } from "./components/person/PersonPage";
 // [lc-1810] 多云盘资源库面板（7 家网盘：扫码登录 + 文件浏览 + 直链播放；115 含服务端转码）
-import { CloudPanel } from "./components/cloud115/CloudPanel";
+// [lc-2588] 网盘页整体重做：文件管理器形态（左账号侧栏 + 工具栏 + 行式列表 + 登录弹窗），
+// 对齐用户给的参考截图。旧 CloudPanel 保留文件不删（它的转码档位/播放三档逻辑仍被
+// cloud_play 复用），但页面入口换成新实现。
+import { NetdiskPage } from "./features/netdisk/NetdiskPage";
 // [lc-2578] 网盘媒体库：独立页（海报墙）+ 独立详情页（季集选择）
 import { CloudLibraryView } from "./components/library/CloudLibraryView";
 import { CloudTitleDetail } from "./components/library/CloudTitleDetail";
@@ -1817,13 +1820,18 @@ function App() {
               <GalleryPage onBack={goHome} />
             </div>
           )}
-          {/* [lc-1810] 多云盘资源库页：与观影记录同款条件挂载（view-in 转场），返回走 goHome。 */}
+          {/* [lc-1810] 网盘页：与观影记录同款条件挂载（view-in 转场），返回走 goHome。
+              [lc-2588] 换成文件管理器形态（对照用户给的参考截图）：左账号侧栏 +
+              工具栏 + 行式列表（大小/日期两列）+ 网格切换 + 扫码登录弹窗。 */}
           {view === "cloud115" && (
             <div className="view-pane active view-in">
-              <CloudPanel onBack={goHome} onOpenLibrary={(provider, label) => {
-                setCloudLibTarget({ provider, label });
-                setView("cloudlib");
-              }} />
+              <NetdiskPage
+                onBack={goHome}
+                onOpenLibrary={(provider, label) => {
+                  setCloudLibTarget({ provider, label });
+                  setView("cloudlib");
+                }}
+              />
             </div>
           )}
           {/* [lc-2578] 网盘媒体库独立页：海报墙 + 搜索 + 刷新刮削（复用 PosterCard / .grid 骨架）。

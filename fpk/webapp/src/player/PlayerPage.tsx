@@ -12,9 +12,28 @@ import { DanmakuLayer } from "./danmaku/DanmakuLayer";
 import { DanmakuService } from "./danmaku/DanmakuService";
 import { attachJassub, type JassubHandle } from "./subtitles/JassubSubtitle";
 import { formatTime } from "./formatTime";
+import { EpisodePanel, type EpisodeItem, type EpisodeView } from "./EpisodePanel";
 import { getEpisodesData } from "../api/detailData";
 import { emitLocal } from "../platform/events";
 import type { PlayTarget } from "../types";
+
+/** [lc-2613] episode/list 的原始条目 → 选集面板需要的形状。
+ *  只挑用得到的字段，避免把整坨 mediainfo 塞进 state。 */
+function normalizeEpisodes(raw: any[]): EpisodeItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((e) => e && typeof e.guid === "string" && e.guid)
+    .map((e) => ({
+      guid: String(e.guid),
+      title: String(e.title ?? ""),
+      episode_number: Number(e.episode_number ?? 0) || undefined,
+      duration: Number(e.duration ?? e.runtime ?? 0) || undefined,
+      poster: typeof e.poster === "string" && e.poster ? e.poster : undefined,
+      watched: Number(e.watched ?? 0) || undefined,
+      ts: Number(e.ts ?? 0) || undefined,
+    }))
+    .sort((a, b) => (a.episode_number ?? 0) - (b.episode_number ?? 0));
+}
 
 export function PlayerPage({
   target,
@@ -43,6 +62,26 @@ export function PlayerPage({
   const [dmPanelOpen, setDmPanelOpen] = useState(false);
   const [skip, setSkip] = useState<{ skipStart: number; skipEnd: number; source: string } | null>(null);
   const [nextEp, setNextEp] = useState<any | null>(null);
+  /* [lc-2613] 选集面板（飞牛网页播放器有，我们也要有）。
+     episodes 是整季的集列表，currentEpGuid 用来高亮当前集。 */
+  const [episodes, setEpisodes] = useState<EpisodeItem[]>([]);
+  const [seasonTitle, setSeasonTitle] = useState("");
+  const [epPanelOpen, setEpPanelOpen] = useState(false);
+  const [epView, setEpView] = useState<EpisodeView>(() => {
+    try {
+      return localStorage.getItem("fntv:ep-view") === "grid" ? "grid" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const [currentEpGuid, setCurrentEpGuid] = useState("");
+  useEffect(() => {
+    try {
+      localStorage.setItem("fntv:ep-view", epView);
+    } catch {
+      /* 隐私模式忽略 */
+    }
+  }, [epView]);
   const [error, setError] = useState("");
   const nextEpRef = useRef<any>(null);
   useEffect(() => {
@@ -296,7 +335,77 @@ export function PlayerPage({
     });
   }, [snap, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // skip 数据 + 下一集
+  /* [lc-2613] 底栏「选集」按钮（飞牛同款）。
+     飞牛的底栏顺序是：倍速 / 选集 / 原画 / CC / ⚙ / 音量 / 全屏。
+     我们没有倍速和原画的独立按钮（倍速在齿轮、清晰度是「清晰度」文字键），
+     但「选集」必须是一等入口 —— 这是看剧最常用的动作。 */
+  useEffect(() => {
+    const art = (mgrRef.current?.engineRef as any)?.art as Artplayer | undefined;
+    if (!art) return;
+    try {
+      art.controls.remove("episodes");
+    } catch {
+      /* 首次无该控件 */
+    }
+    art.controls.add({
+      name: "episodes",
+      index: 3,
+      position: "right",
+      html: "选集",
+      mounted: (el: HTMLElement) => {
+        el.classList.add("art-ep-btn");
+        el.onclick = (e) => {
+          e.stopPropagation();
+          setEpPanelOpen((v) => !v);
+        };
+      },
+    });
+  }, [snap, playing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* [lc-2613] 底栏「CC」按钮：切字幕轨。
+     飞牛的 CC 是独立按钮。我们目前用顶栏的 .wp-sub-chip 选集字幕轨 ——
+     两者并存会重复，所以这里把 CC 做成「有字幕轨时才显示」的开关：
+     点一下在「关闭字幕」与「第 1 条字幕轨」之间切。 */
+  useEffect(() => {
+    const art = (mgrRef.current?.engineRef as any)?.art as Artplayer | undefined;
+    if (!art) return;
+    try {
+      art.controls.remove("cc");
+    } catch {
+      /* 首次无该控件 */
+    }
+    if (!snap?.subtitleTracks?.length) return;
+    art.controls.add({
+      name: "cc",
+      index: 4,
+      position: "right",
+      html: "CC",
+      mounted: (el: HTMLElement) => {
+        el.classList.add("art-cc-btn");
+        el.onclick = (e) => {
+          e.stopPropagation();
+          const h = jassubRef.current;
+          if (!h) return;
+          const wasOn = el.classList.contains("on");
+          if (wasOn) {
+            /* 关字幕：喂一份空 ASS 覆盖当前轨（JassubHandle 没有「临时关闭」的
+               接口，detach() 会整个卸载、再开得重新 attach，代价大）。
+               空 ASS 是零事件文件，渲染开销可忽略。 */
+            void h.setTrack("").catch(() => {});
+            el.classList.remove("on");
+          } else {
+            const sub = snapRef.current?.subtitleTracks?.[0];
+            if (sub) {
+              void h
+                .setTrack(`/v/api/v1/subtitle/${encodeURIComponent(sub.guid)}`)
+                .then(() => el.classList.add("on"))
+                .catch(() => {});
+            }
+          }
+        };
+      },
+    });
+  }, [snap?.subtitleTracks, playing]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let dead = false;
     invoke<any>("skip:fetch-and-fill", [{ guid: target.guid }])
@@ -312,10 +421,26 @@ export function PlayerPage({
         const info = await invoke<any>("play_info", { guid: target.guid });
         const infoData = info?.data ?? info;
         const item = infoData?.item ?? {};
+        // [lc-2613] play/info 的 guid 字段可能在顶层（见 lc-2579 结论），两处都取
+        const curGuid = String(item.guid ?? infoData?.item_guid ?? target.guid);
+        setCurrentEpGuid(curGuid);
         const parentGuid = String(item.parent_guid ?? "");
         if (parentGuid) {
           const eps = await getEpisodesData(parentGuid);
-          const idx = eps.findIndex((e: any) => e?.guid === item.guid);
+          if (dead) return;
+          setEpisodes(normalizeEpisodes(eps));
+          /* 季标题：飞牛是「剧名 - 第 N 季」。集数据的 parent_title 就是季名，
+             剧名用 target 的 tvTitle（列表页带过来的）。 */
+          const seasonName = String(eps?.[0]?.parent_title ?? "").trim();
+          const show = String(target.tvTitle || target.title || "").trim();
+          setSeasonTitle(
+            seasonName
+              ? show && !seasonName.startsWith(show)
+                ? `${show} - ${seasonName}`
+                : seasonName
+              : show,
+          );
+          const idx = eps.findIndex((e: any) => e?.guid === curGuid);
           const next = eps[idx + 1];
           if (next?.guid) setNextEp(next);
         }
@@ -447,6 +572,27 @@ export function PlayerPage({
               </button>
             )}
           </div>
+        )}
+
+        {/* [lc-2613] 选集面板（照飞牛网页播放器）：贴左侧的深色面板，
+            带缩略图列表 / 网格两种视图，点击切集。 */}
+        {epPanelOpen && episodes.length > 0 && (
+          <EpisodePanel
+            title={seasonTitle || "选集"}
+            episodes={episodes}
+            currentGuid={currentEpGuid}
+            view={epView}
+            onViewChange={setEpView}
+            onPick={(ep) => {
+              setEpPanelOpen(false);
+              if (ep.guid === currentEpGuid) return;
+              void (async () => {
+                await mgrRef.current?.stop();
+                onOpenItem?.({ guid: ep.guid, title: ep.title ?? "", type: "Episode" });
+              })();
+            }}
+            onClose={() => setEpPanelOpen(false)}
+          />
         )}
 
         {/* [lc-2586] 时间码分列进度条两端（modernz 口径，见 60-player.css 的

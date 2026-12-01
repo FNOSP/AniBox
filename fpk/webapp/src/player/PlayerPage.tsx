@@ -218,7 +218,20 @@ export function PlayerPage({
           for (const t of s?.tiers ?? []) {
             menu.appendChild(mk(t.resolution, t.height, s?.currentHeight === t.height));
           }
-          el.appendChild(menu);
+          /* [lc-2609] 菜单必须挂到**播放器容器**，不能 appendChild 到按钮里。
+             ArtPlayer 的控件是 36×36 / border-radius:50% 的图标按钮，
+             把绝对定位的菜单塞进去会被压成内容尺寸（实测整个菜单只有 31×16），
+             而且「原画」等条目完全没有内边距，看起来就是个错位的小方块。
+             改挂到 .player-stage（position:relative 的定位上下文），
+             按按钮的 rect 绝对定位到它正上方。 */
+          const host = stageRef.current;
+          if (!host) return;
+          const br = el.getBoundingClientRect();
+          const hr = host.getBoundingClientRect();
+          menu.style.left = "auto";
+          menu.style.right = `${Math.max(8, hr.right - br.right)}px`;
+          menu.style.bottom = `${Math.round(hr.bottom - br.top) + 8}px`;
+          host.appendChild(menu);
           qMenu = menu;
         };
       },

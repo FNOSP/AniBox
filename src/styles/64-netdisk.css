@@ -143,6 +143,47 @@
   cursor: pointer;
 }
 
+/* [lc-2590] 本平台已收藏的目录（依附在平台内部，只在根目录显示） */
+.nd-favbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.nd-favbar-label {
+  font-size: 12px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+.nd-favchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 160ms ease, color 160ms ease, background-color 160ms ease;
+}
+.nd-favchip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
 /* ── 面包屑 ── */
 .nd-crumbs {
   display: flex;
@@ -197,7 +238,7 @@
 /* 行（截图主形态） */
 .nd-row {
   display: grid;
-  grid-template-columns: 24px 22px minmax(0, 1fr) 96px 128px 56px;
+  grid-template-columns: 22px minmax(0, 1fr) 96px 128px 56px;
   align-items: center;
   gap: 10px;
   padding: 9px 20px;
@@ -206,13 +247,6 @@
 }
 .nd-row:hover {
   background: var(--bg-2);
-}
-.nd-row-check {
-  width: 13px;
-  height: 13px;
-  border: 1.5px solid var(--border);
-  border-radius: 4px;
-  opacity: 0.75;
 }
 .nd-row-icon {
   display: inline-flex;

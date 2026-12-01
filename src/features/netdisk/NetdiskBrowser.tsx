@@ -61,6 +61,7 @@ export function NetdiskBrowser({
   providers,
   webdav,
   mediaServers,
+  favorites: favoritesProp,
   onLogin,
   onOpenLibrary,
   onToast,
@@ -72,6 +73,8 @@ export function NetdiskBrowser({
   providers: ProviderInfo[];
   webdav: WebdavAccount[];
   mediaServers: MediaServerAccount[];
+  /** [lc-2590] 已收藏的目录（页面统一拉取；这里只用于「本平台已收藏」快捷条） */
+  favorites?: { provider: string; fid: string; name: string }[];
   /** 打开登录弹窗 */
   onLogin: () => void;
   /** 打开已入库的媒体库（保留既有能力） */
@@ -82,10 +85,12 @@ export function NetdiskBrowser({
   /** [lc-2588] 受控选中项：与页面 tab 共用一份状态（否则点 tab 右侧不跟） */
   externalActiveKey?: string;
   onActiveKey?: (key: string) => void;
-  /** 页面已算好的 tab 条目；传了就不在内部重复拉收藏 */
+  /** 页面已算好的 tab 条目；传了就不在内部重复推导 */
   externalSide?: SideEntry[];
 }) {
-  const [favorites, setFavorites] = useState<{ provider: string; fid: string; name: string }[]>([]);
+  const [innerFavorites, setInnerFavorites] = useState<{ provider: string; fid: string; name: string }[]>([]);
+  const favorites = favoritesProp ?? innerFavorites;
+  const setFavorites = setInnerFavorites;
   const [innerActiveKey, setInnerActiveKey] = useState("");
   const activeKey = externalActiveKey ?? innerActiveKey;
   const setActiveKey = onActiveKey ?? setInnerActiveKey;
@@ -94,7 +99,8 @@ export function NetdiskBrowser({
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [mode, setMode] = useState<BrowseMode>("list");
-  const [sort, setSort] = useState<SortState>({ key: "name", desc: false });
+  // [lc-2590] 默认 native = 不重排，按网盘自己返回的顺序（用户要「原始目录树」）
+  const [sort, setSort] = useState<SortState>({ key: "native", desc: false });
   const [filter, setFilter] = useState<TypeFilter>("all");
   const [q, setQ] = useState("");
   const [starred, setStarred] = useState(false);
@@ -112,7 +118,8 @@ export function NetdiskBrowser({
     reloadFavorites();
   }, [reloadFavorites]);
 
-  /** 侧栏全量条目：已登录的盘 + 收藏目录 + WebDAV/媒体服务器。 */
+  /** 侧栏条目。`externalSide` 传了就用页面的 tab（此时只有盘，无收藏）；
+   *  未传时内部自己拼（含收藏目录，供独立使用时用）。 */
   const side = useMemo<SideEntry[]>(() => {
     if (externalSide) return externalSide as SideEntry[];
     const out: SideEntry[] = [];
@@ -310,6 +317,9 @@ export function NetdiskBrowser({
 
   const isRoot = crumbs.length <= 1;
 
+  /** [lc-2590] 当前平台下已收藏的目录（收藏是平台内部的东西，不进顶部 tab 行）。 */
+  const driveFavorites = favorites.filter((f) => f.provider === active.sourceId);
+
   return (
     <div className="nd-main">
       {/* ── 工具栏：返回 / 刷新 / 收藏入库 / 排序 / 视图切换 ── */}
@@ -361,14 +371,32 @@ export function NetdiskBrowser({
             <option value="audio">音频</option>
             <option value="other">其它</option>
           </select>
-          <button
-            className="nd-icon-btn"
-            onClick={() => toggleSort(sort.key)}
-            title={`按${sortLabel(sort.key)}${sort.desc ? "降序" : "升序"}`}
+          {/* [lc-2590] 排序：默认「原始顺序」。用户明确要网盘自己的目录顺序，
+              所以不提供隐式排序；想看别的顺序得自己显式选。 */}
+          <select
+            className="nd-select"
+            value={sort.key}
+            onChange={(e) => {
+              const key = e.target.value as SortState["key"];
+              setSort({ key, desc: false });
+            }}
+            title="排序方式（默认保持网盘原始顺序）"
           >
-            {sortLabel(sort.key)}
-            <span className="nd-sort-arrow">{sort.desc ? "↓" : "↑"}</span>
-          </button>
+            <option value="native">原始顺序</option>
+            <option value="name">名称</option>
+            <option value="mtime">时间</option>
+            <option value="size">大小</option>
+            <option value="kind">类型</option>
+          </select>
+          {sort.key !== "native" && (
+            <button
+              className="nd-icon-btn"
+              onClick={() => toggleSort(sort.key)}
+              title={sort.desc ? "当前降序，点击切升序" : "当前升序，点击切降序"}
+            >
+              {sort.desc ? "↓" : "↑"}
+            </button>
+          )}
           <div className="nd-mode">
             <button
               className={`nd-icon-btn${mode === "list" ? " on" : ""}`}
@@ -387,6 +415,25 @@ export function NetdiskBrowser({
           </div>
         </div>
       </div>
+
+      {/* [lc-2590] 本平台已收藏的目录：依附在平台内部（收藏属于某个盘里的某个目录，
+          不能跟「平台」平级排在顶部 tab 行）。只在根目录显示，进到子目录后就收起，
+          避免在深层目录里还挂着快捷入口干扰「原始目录树」的阅读。 */}
+      {isRoot && driveFavorites.length > 0 && (
+        <div className="nd-favbar">
+          <span className="nd-favbar-label">已收藏</span>
+          {driveFavorites.map((f) => (
+            <button
+              key={f.fid}
+              className="nd-favchip"
+              onClick={() => void load(active, f.fid, true, f.name || f.fid)}
+              title={`跳到收藏的目录：${f.name || f.fid}`}
+            >
+              ★ {f.name || f.fid}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* ── 面包屑 ── */}
       <div className="nd-crumbs">
@@ -431,7 +478,6 @@ export function NetdiskBrowser({
               onDoubleClick={() => enter(e)}
               title={e.name}
             >
-              <span className="nd-row-check" />
               <span className="nd-row-icon">{iconFor(e)}</span>
               <span className="nd-row-name">{e.name}</span>
               <span className="nd-row-size">{fmtSize(e.size)}</span>
@@ -463,19 +509,6 @@ export function NetdiskBrowser({
       </div>
     </div>
   );
-}
-
-function sortLabel(k: SortState["key"]): string {
-  switch (k) {
-    case "mtime":
-      return "时间";
-    case "size":
-      return "大小";
-    case "kind":
-      return "类型";
-    default:
-      return "名称";
-  }
 }
 
 /** 条目图标：目录 / 视频 / 音频 / 其它。网格模式给大尺寸。 */

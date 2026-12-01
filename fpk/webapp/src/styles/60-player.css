@@ -681,7 +681,7 @@
   width: 28px !important;
   height: 28px !important;
 }
-/* 进度条行：中心距视口底 86 → 高 28（其上沿 = 控件行顶 72）
+/* 进度条：中心距视口底 86 → 高 28（其上沿 = 控件行顶 72）
    左右内缩 78 = pad_x(24) + 时间码宽(42) + 间隔(12) */
 .player-stage .art-bottom .art-progress {
   margin: 0 78px !important;
@@ -689,6 +689,27 @@
   padding: 0 !important;
   display: flex;
   align-items: center;
+}
+/* [lc-2602] ⚠ ArtPlayer 的进度容器**同时带 `art-control` 类**
+   （DOM: <div class="art-control art-control-progress">）。
+   上面那条 `.art-controls .art-control { min-width:36px; height:36px;
+   padding:0; display:inline-flex; border-radius:50% }` 会把整条进度条压成
+   一个 36×36 的圆形图标 —— inner 是 width:100%，于是宽度 = 36px，
+   轨道、已播放段全塌成 0 宽，界面上只剩一个孤零零的把手
+   （用户截图：底栏没有进度条，只有一个白点）。
+   这里把它还原成「横贯整行的条」：宽度由父级 flex 撑满、无最小宽、方形。 */
+.player-stage .art-bottom .art-progress .art-control-progress {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  width: auto !important;
+  height: var(--art-progress-height, 6px) !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border-radius: 3px !important;
+  background-color: transparent !important;
+  display: flex !important;
+  align-items: center !important;
+  cursor: pointer;
 }
 /* 轨道 6 高、圆角 3（modernz.lua:1033 large={radius=3,height=6}） */
 .player-stage .art-bottom .art-progress .art-control-progress {
@@ -719,10 +740,14 @@
   background-color: rgb(255 255 255 / 20%) !important;
 }
 /* 把手：直径 14.4（modernz.lua:213 seek_handle_size=0.8 × 18 高），常显白色
-   （slider_hover_size=100 → 悬停不缩放） */
+   （slider_hover_size=100 → 悬停不缩放）
+   [lc-2602] 同样要抵消 `.art-control` 那套图标规则（min-width/min-height 36）。 */
 .player-stage .art-bottom .art-progress .art-progress-indicator {
   width: 14px !important;
   height: 14px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
   background-color: #fff !important;
   border-radius: 50% !important;
   --art-indicator-size: 14px;
@@ -755,9 +780,18 @@
   right: 24px;
   color: #aeb7c4;
 }
-/* 控件条隐藏时时间码一起淡出（modernz 里它们同属 OSC，alpha 同步） */
-.player-stage-wrap:not(:hover) .wp-time-pos,
-.player-stage-wrap:not(:hover) .wp-time-end {
+/* 控件条隐藏时时间码一起淡出。
+   [lc-2602] 原来用 `.player-stage-wrap:not(:hover)` 隐藏，但触屏/程序化移入
+   都会让时间码单独消失、与底栏脱节。这里改为跟随 ArtPlayer 的显隐状态。
+   ⚠ DOM 层级：.wp-time-* 是 .player-stage 的子元素，.art-video-player 是
+   .player-stage 的**孙子** —— 两者不是兄弟，`~` 选择器跨不了层级。
+   所以用 :has() 向上判定（Chromium 105+ / WebView2 均支持）。 */
+.wp-time-pos,
+.wp-time-end {
+  transition: opacity 200ms ease-out;
+}
+.player-stage:not(:has(.art-video-player.art-control-show)):not(:has(.art-video-player.art-hover)) .wp-time-pos,
+.player-stage:not(:has(.art-video-player.art-control-show)):not(:has(.art-video-player.art-hover)) .wp-time-end {
   opacity: 0;
 }
 /* 业务按钮（清晰度 / 弹幕）：modernz 里是图标按钮，文字按钮保持白色 13px */

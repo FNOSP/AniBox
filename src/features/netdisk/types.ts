@@ -39,6 +39,14 @@ export type NetdiskEntry = {
   kind: string;
   /** 修改时间（毫秒）。0 = 上游没给。 */
   mtimeMs?: number;
+  /** [lc-2594] 创建时间（毫秒）。0 = 上游没给。 */
+  ctimeMs?: number;
+  /** [lc-2594] 文件夹内的项数（夸克 include_items）。0 = 未知。 */
+  itemCount?: number;
+  /** [lc-2594] 时长（秒），视频/音频用。0 = 未知。 */
+  durationSec?: number;
+  /** [lc-2594] 扩展名（小写，不含点） */
+  ext?: string;
   /** 媒体服务器专有 */
   itemType?: string;
   episodeLabel?: string;

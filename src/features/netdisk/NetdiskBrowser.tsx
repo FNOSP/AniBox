@@ -37,7 +37,7 @@ import {
   type WebdavAccount,
   type MediaServerAccount,
 } from "./api";
-import { fmtDateTime, fmtSize, kindLabel } from "./format";
+import { fmtDate, fmtDateTime, fmtSize, kindLabel } from "./format";
 import { presentEntries, summarize } from "./sorting";
 import type { Crumb, BrowseMode, NetdiskEntry, SortState, TypeFilter } from "./types";
 
@@ -534,8 +534,7 @@ export function NetdiskBrowser({
             <div
               key={e.fileId}
               className={`nd-row${e.isDir ? " nd-row-dir" : ""}${idx === focusIdx ? " nd-row-focus" : ""}`}
-              // [lc-2593] 手势：单击即进目录/播放。
-              // 上一版只绑 onDoubleClick —— 第一次点击没有任何反馈，体感就是「双击没反应」。
+              // [lc-2593] 单击即进目录/播放（上一版只绑 onDoubleClick，第一次点击无反馈）
               onClick={() => {
                 setFocusIdx(idx);
                 enter(e);
@@ -549,28 +548,20 @@ export function NetdiskBrowser({
               title={e.name}
             >
               <span className="nd-row-icon">{iconFor(e)}</span>
-              <span className="nd-row-name">
-                {e.name}
-                {/* [lc-2591] 已收藏的目录就在原位标一个星 —— 不另起一排胶囊 */}
-                <span className="nd-row-fav-hit" data-fav={favFids.has(e.fileId) ? "1" : undefined}>
-                  {favFids.has(e.fileId) ? "★" : ""}
+              {/* [lc-2594] 名称 + 一行副信息：能显示多少显示多少（项数 / 时长 / 扩展名） */}
+              <span className="nd-row-main">
+                <span className="nd-row-name">
+                  {e.name}
+                  {/* 已收藏的目录就在原位标一个星 */}
+                  <span className="nd-row-fav-hit" data-fav={favFids.has(e.fileId) ? "1" : undefined}>
+                    {favFids.has(e.fileId) ? "★" : ""}
+                  </span>
                 </span>
+                <span className="nd-row-sub">{subLine(e)}</span>
               </span>
-              <span className="nd-row-size">{fmtSize(e.size)}</span>
-              {/* [lc-2591] 类型列：对齐网盘网页版（「文件夹 / 视频 / 音频」） */}
+              <span className="nd-row-size">{e.isDir ? "" : fmtSize(e.size)}</span>
               <span className="nd-row-kind">{kindLabel(e.kind, e.isDir)}</span>
               <span className="nd-row-time">{fmtDateTime(e.mtimeMs)}</span>
-              {/* 操作按钮：阻止冒泡，避免与整行点击双触发 */}
-              <button
-                className="nd-row-open"
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  setFocusIdx(idx);
-                  enter(e);
-                }}
-              >
-                {e.isDir ? "打开" : "播放"}
-              </button>
             </div>
           ))}
 
@@ -649,6 +640,33 @@ export function NetdiskBrowser({
       )}
     </div>
   );
+}
+
+/** [lc-2594] 行的副信息：把上游真给了的字段都列出来，能显示多少显示多少。
+ *
+ *  「只显示大小和时间」是浪费 —— 夸克其实还给了目录内项数、时长、扩展名。
+ *  这里按优先级拼，没有的就不占位（不写「未知」这种噪声）。 */
+function subLine(e: NetdiskEntry): string {
+  const parts: string[] = [];
+  if (e.isDir) {
+    if (e.itemCount && e.itemCount > 0) parts.push(`${e.itemCount} 项`);
+  } else {
+    if (e.durationSec && e.durationSec > 0) parts.push(fmtDuration(e.durationSec));
+    if (e.ext) parts.push(`.${e.ext}`);
+  }
+  if (e.ctimeMs && e.ctimeMs > 0 && e.ctimeMs !== e.mtimeMs) {
+    parts.push(`创建 ${fmtDate(e.ctimeMs)}`);
+  }
+  return parts.join(" · ");
+}
+
+/** 秒 → `1:23:45` / `23:45` */
+function fmtDuration(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  const p2 = (n: number) => (n < 10 ? `0${n}` : String(n));
+  return h > 0 ? `${h}:${p2(m)}:${p2(s)}` : `${m}:${p2(s)}`;
 }
 
 /** 条目图标：目录 / 视频 / 音频 / 其它。网格模式给大尺寸。 */

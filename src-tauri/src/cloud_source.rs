@@ -90,6 +90,14 @@ pub struct SourceEntry {
     ///   · WebDAV    `getlastmodified` HTTP 日期
     /// 统一成毫秒后前端只做一次格式化，不再为每个源写一套。
     pub mtime_ms: u64,
+    /// [lc-2594] 创建时间（毫秒）。0 = 上游没给。
+    pub ctime_ms: u64,
+    /// [lc-2594] 文件夹内的项数（夸克 `include_items`）。0 = 未知。
+    pub item_count: u64,
+    /// [lc-2594] 时长（秒，视频/音频）。0 = 未知。
+    pub duration_sec: u64,
+    /// [lc-2594] 扩展名（已小写，不含点）。空 = 无扩展名。
+    pub ext: String,
 }
 
 impl SourceEntry {
@@ -109,6 +117,19 @@ impl SourceEntry {
         }
         if self.mtime_ms > 0 {
             row["mtimeMs"] = json!(self.mtime_ms);
+        }
+        // [lc-2594] 能显示多少显示多少 —— 只输出上游真给了的字段
+        if self.ctime_ms > 0 {
+            row["ctimeMs"] = json!(self.ctime_ms);
+        }
+        if self.item_count > 0 {
+            row["itemCount"] = json!(self.item_count);
+        }
+        if self.duration_sec > 0 {
+            row["durationSec"] = json!(self.duration_sec);
+        }
+        if !self.ext.is_empty() {
+            row["ext"] = json!(self.ext);
         }
         row
     }
@@ -148,6 +169,22 @@ impl SourceEntry {
                 .or_else(|| v.get("mtime_ms"))
                 .and_then(|x| x.as_u64())
                 .unwrap_or(0),
+            ctime_ms: v
+                .get("ctimeMs")
+                .or_else(|| v.get("ctime_ms"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0),
+            item_count: v
+                .get("itemCount")
+                .or_else(|| v.get("item_count"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0),
+            duration_sec: v
+                .get("durationSec")
+                .or_else(|| v.get("duration_sec"))
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0),
+            ext: v.get("ext").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         })
     }
 }
@@ -344,11 +381,55 @@ mod tests {
             item_type: String::new(),
             episode_label: String::new(),
             mtime_ms: 1704067200000,
+            ctime_ms: 0,
+            item_count: 0,
+            duration_sec: 0,
+            ext: String::new(),
         };
         assert_eq!(e.to_json()["mtimeMs"], 1704067200000u64);
 
         let unknown = SourceEntry { mtime_ms: 0, ..e };
         assert!(unknown.to_json().get("mtimeMs").is_none(), "0 不该出现在输出里");
+    }
+
+    /// [lc-2594] 能显示多少显示多少：上游真给了的字段必须出现在输出里，
+    /// 没给的字段不能凭空出现（不造数据）。
+    #[test]
+    fn to_json_emits_detail_fields_only_when_present() {
+        let base = SourceEntry {
+            file_id: "f".into(),
+            name: "n".into(),
+            is_dir: false,
+            size: 100,
+            kind: "video".into(),
+            item_type: String::new(),
+            episode_label: String::new(),
+            mtime_ms: 0,
+            ctime_ms: 0,
+            item_count: 0,
+            duration_sec: 0,
+            ext: String::new(),
+        };
+        let bare = base.clone().to_json();
+        for k in ["mtimeMs", "ctimeMs", "itemCount", "durationSec", "ext"] {
+            assert!(bare.get(k).is_none(), "缺字段时 {k} 不该出现");
+        }
+
+        let full = SourceEntry {
+            mtime_ms: 1_700_000_000_000,
+            ctime_ms: 1_600_000_000_000,
+            item_count: 3,
+            duration_sec: 1455,
+            ext: "mkv".into(),
+            is_dir: true,
+            ..base
+        }
+        .to_json();
+        assert_eq!(full["mtimeMs"], 1_700_000_000_000u64);
+        assert_eq!(full["ctimeMs"], 1_600_000_000_000u64);
+        assert_eq!(full["itemCount"], 3);
+        assert_eq!(full["durationSec"], 1455);
+        assert_eq!(full["ext"], "mkv");
     }
 
     #[test]

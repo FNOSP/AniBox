@@ -196,19 +196,40 @@
   font-size: 13px;
 }
 
-/* 行（截图主形态） */
+/* 行（列表主形态）
+   [lc-2594] 用户报障「选中的展示 UI 不行，怎么是方的」——
+   上一版用 inset box-shadow 画左侧竖条，进程里看起来就是个直角方块。
+   改成整行圆角高亮（与卡片同款 --r-md），选中态是一整块圆角底色 +
+   左侧细圆角指示条，符合项目「圆角同心」的规范。
+   [lc-2594] 「打开」按钮已删除（用户要求）—— 整行可点，不需要额外按钮。 */
 .nd-row {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 80px 52px 116px 64px;
+  grid-template-columns: 20px minmax(0, 1fr) 84px 52px 116px;
   align-items: center;
   gap: 10px;
-  padding: 7px 20px;
-  min-height: 42px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
+  /* 圆角高亮要留出左右气口，否则贴边看起来还是方的 */
+  margin: 1px 8px;
+  padding: 7px 12px;
+  min-height: 44px;
+  border-radius: var(--r-md);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 35%, transparent);
   transition: background-color 140ms ease;
+}
+/* 最后一行不要底部分隔线（列表收口更干净） */
+.nd-row:last-child {
+  border-bottom-color: transparent;
 }
 .nd-row:hover {
   background: var(--bg-2);
+  border-bottom-color: transparent;
+}
+/* 选中/焦点行：整行圆角底色（不是方块）。
+   左侧指示条改用内阴影 —— ::before 在带 margin 的 grid 行里定位会偏，
+   内阴影天然跟随 border-radius，圆角处不会被切角。 */
+.nd-row-focus {
+  background: var(--bg-3);
+  border-bottom-color: transparent;
+  box-shadow: inset 3px 0 0 -1px var(--accent);
 }
 .nd-row-icon {
   display: inline-flex;
@@ -217,6 +238,13 @@
 .nd-row-dir .nd-row-icon {
   color: var(--accent);
 }
+/* 名称 + 副信息两行结构 */
+.nd-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
 .nd-row-name {
   font-size: 14px;
   color: var(--text-strong);
@@ -224,13 +252,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* [lc-2591] 收藏标记：只在已收藏的目录名后加一个小星，未收藏不占位 */
+/* [lc-2594] 副信息：项数 / 时长 / 扩展名 / 创建时间，有才显示 */
+.nd-row-sub {
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nd-row-sub:empty {
+  display: none;
+}
+/* 收藏标记：只在已收藏的目录名后加一个小星 */
 .nd-row-fav-hit {
   color: var(--accent);
   font-size: 11px;
   margin-left: 6px;
 }
-/* [lc-2591] 类型列（文件夹 / 视频 / 音频），对齐网盘网页版 */
+/* 类型列（文件夹 / 视频 / 音频），对齐网盘网页版 */
 .nd-row-kind {
   font-size: 12px;
   color: var(--text-dim);
@@ -249,28 +288,6 @@
   line-height: 1.35;
   white-space: pre-line;
   font-variant-numeric: tabular-nums;
-}
-.nd-row-open {
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font-size: 12px;
-  font-family: inherit;
-  white-space: nowrap;   /* 「打开」不能被挤成竖排 */
-  cursor: pointer;
-  opacity: 0;
-  padding: 4px 0;
-  transition: opacity 140ms ease;
-}
-/* 悬停或键盘焦点行才显示操作按钮 */
-.nd-row:hover .nd-row-open,
-.nd-row-focus .nd-row-open {
-  opacity: 1;
-}
-/* [lc-2593] 键盘焦点行：与 hover 同权重，方向键移动时能看清当前选中 */
-.nd-row-focus {
-  background: var(--bg-2);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 /* [lc-2593] 右键菜单 */

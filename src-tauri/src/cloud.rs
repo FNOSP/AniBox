@@ -1912,8 +1912,10 @@ pub(crate) async fn resolve_play(
                     "/file/v2/play",
                     json!({
                         "fid": file_id,
-                        "resolutions": "normal,low,high,super,2k,4k",
-                        "supports": "fmp4,m3u8",
+                        // [lc-2601] 只请求真实存在的档位（实测 2k/4k 对普通账号无意义，
+                        // 传了也不返回；保留 high/super 是为了 SVIP 账号能拿到）。
+                        "resolutions": "normal,low,high,super",
+                        "supports": "fmp4,m3u8,mp4",
                     }),
                     &cookies,
                 )
@@ -1922,15 +1924,38 @@ pub(crate) async fn resolve_play(
                    `data.video_list[]` 每项 = `{resolution, trans_status, right,
                    member_right, accessable, supports_format, video_info{format,url,...}}`
                    实测一部普通剧的 3 档：
-                     super → right=svip  accessable=false  无 url
-                     high  → right=svip  accessable=false  无 url
-                     low   → format=mp4  video_info.url=520 字符 ✅
+                     super → right=svip        accessable=false  无 url
+                     high  → right=free_limit  accessable=false  无 url
+                     low   → right=normal      accessable=true   url=518 字符 ✅
                    **踩过的两个坑（旧代码据此永远取不到地址）**：
                      ① 字段名不是 `video_info.file_format` 而是 `video_info.format`，
                         且值通常是 **`mp4` 而不是 `m3u8`** —— 死等 m3u8 必空；
                      ② 高码率档对非 SVIP 账号**根本没有 url 字段**（不是空串，是键都不存在）。
                    所以正确策略是：**不挑格式，取第一个「status=success 且真有 url」的档**，
-                   从低到高扫（低档最先转好）。返回的可能是 mp4 直链，也能直接喂 mpv。 */
+                   从低到高扫（低档最先转好）。返回的可能是 mp4 直链，也能直接喂 mpv。
+
+                   [lc-2601] **画质真相（用户问「是不是没会员播放画质是什么」）**：
+                   同一响应的 `data.meta` 是**源文件**信息 —— 实测该剧
+                   `1920x1080 / hevc / 1742kbps / 311MB`；而 `data.default_resolution`
+                   服务端直接给 `"low"`，可播的 low 档是 `480x270 / 171kbps / 29MB`。
+                   即：**非会员（或免费额度用尽）夸克只给 480p 转码**，
+                   源码 1080p 拿不到。`high` 档的 `right=free_limit` 就是「免费额度用尽」，
+                   不是我们代码的问题，也不该伪装成高清。
+                   下面把这些信息记进 trace，用户追问时有数可查。 */
+                let src_meta = v.pointer("/data/meta");
+                crate::libmpv::trace(&format!(
+                    "[quark] 源档 {}x{} {} {}kbps size={}",
+                    src_meta.and_then(|m| m.get("width")).and_then(|x| x.as_u64()).unwrap_or(0),
+                    src_meta.and_then(|m| m.get("height")).and_then(|x| x.as_u64()).unwrap_or(0),
+                    src_meta.and_then(|m| m.get("codec")).and_then(|x| x.as_str()).unwrap_or("?"),
+                    src_meta.and_then(|m| m.get("bitrate")).and_then(|x| x.as_u64()).unwrap_or(0),
+                    src_meta.and_then(|m| m.get("size")).and_then(|x| x.as_u64()).unwrap_or(0),
+                ));
+                let default_res = v
+                    .pointer("/data/default_resolution")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 let mut best = String::new();
                 let mut best_res = String::new();
                 let mut states: Vec<String> = Vec::new();
@@ -1962,15 +1987,17 @@ pub(crate) async fn resolve_play(
                     {
                         "夸克正在转码，稍后再试".to_string()
                     } else if svip_only > 0 && svip_only == states.len() {
-                        // 全部档位都标记为 SVIP 专享：把真实原因说清楚（不是我们的 bug）
-                        "夸克该文件的高清档需要 SVIP，且低码率档暂未生成 —— 稍后重试".to_string()
+                        // [lc-2601] 全部档位都不可用：说清是**会员/额度**问题，不是我们的 bug。
+                        // 实测 high 档的 right=free_limit 就是「免费额度用尽」，
+                        // 不是「转码中」，也不该让用户反复重试。
+                        "夸克这部的可播档位需要 SVIP（或免费额度已用尽）—— 非会员只能看 480p，已在其它档位上被上游拦截".to_string()
                     } else {
                         "夸克未返回可播地址（该文件可能不支持在线预览）".to_string()
                     };
                     return Err(hint);
                 }
                 crate::libmpv::trace(&format!(
-                    "[quark] v2/play 命中 resolution={best_res} url_len={} states={:?}",
+                    "[quark] v2/play 命中 resolution={best_res} url_len={} default_res={default_res} states={:?}",
                     best.len(),
                     states
                 ));
@@ -2155,6 +2182,15 @@ pub async fn cloud_play(
     file_id: String,
     name: String,
     mode: Option<String>,
+    // [lc-2601] 展示标题（刮削后的「剧名 - S1E1: 集名」）。
+    //
+    // 不传时**后端自己从 `cloud_library` 索引反查**刮削好的标题（见下方 display_title）；
+    // 索引里没有（未入库的临时播放）才退回 `name`（原始文件名）。
+    // 用户报障：「播放的标题变成源文件名，改成我们刮削好的」——
+    // 原文件名是 `[Nekomoe kissaten&LoliHouse] LIAR GAME - 01 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv`
+    // 这种，直接当标题既难看也丢信息。
+    // （Rust 不允许在参数位置写 `///`，故这里用 `//`。）
+    title: Option<String>,
 ) -> Result<Value, String> {
     if file_id.trim().is_empty() {
         return Err("fileId 为空".into());
@@ -2208,12 +2244,42 @@ pub async fn cloud_play(
         }
     };
 
+    /* [lc-2601] 标题处理：把「展示标题」嵌进本地 m3u8 的 `#EXTINF`，
+       与飞牛链路（lib.rs::play_item 的 `#EXTM3U\n#EXTINF:-1,{display_title}`）同款。
+       为什么不能直接改 `player::launch` 的 title 参数：
+         mpv 的容器 Title tag 会顶掉 `force-media-title`（lib.rs:535 的老坑），
+         而 m3u8 的 `#EXTINF` 标题恰好能稳定胜出 —— 这是飞牛那条链路已经验证过的路径。
+       只包一层本地 m3u8 文件，URL 本身不变（mpv 会跟随并正常 seek）。
+
+       [lc-2601] 调用方（前端 NetdiskBrowser / CloudPanel / JavHub）不必逐个改传参：
+       `title` 缺省时**后端自己从 `cloud_library` 索引反查刮削好的标题**。
+       索引里没有（未入库的临时播放）才退回原始文件名。 */
+    let display_title = title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| crate::cloud_as_fn::play_display_title(&provider, file_id.trim()))
+        .unwrap_or_else(|| name.clone());
+    let play_url = if display_title != name {
+        match write_single_title_m3u8(&display_title, &url) {
+            Ok(p) => p,
+            Err(e) => {
+                // 包 m3u8 失败不该阻断播放：退回直连，标题退回文件名
+                crate::libmpv::trace(&format!("[cloud_play] 写标题用 m3u8 失败，退回直连: {e}"));
+                url.clone()
+            }
+        }
+    } else {
+        url.clone()
+    };
+
     crate::player::launch(
         &app,
         &state,
         &cfg,
-        &url,
-        &name,
+        &play_url,
+        &display_title,
         0.0,
         0.0,
         headers.as_ref(),
@@ -2222,7 +2288,20 @@ pub async fn cloud_play(
         true,
     )
     .await?;
-    Ok(json!({ "url": url, "mode": mode }))
+    Ok(json!({ "url": url, "mode": mode, "title": display_title }))
+}
+
+/// 写一个「单条目 + 指定标题」的本地 m3u8，返回文件路径。
+///
+/// [lc-2601] 与飞牛链路同款手法：mpv 对 m3u8 的 `#EXTINF` 标题优先于容器 Title tag，
+/// 是唯一稳定的「播放中显示我们想显示的名字」的方式。
+fn write_single_title_m3u8(title: &str, url: &str) -> Result<String, String> {
+    // 标题里的换行会破坏 m3u8 结构，直接替换成空格
+    let safe = title.replace(['\r', '\n'], " ");
+    let body = format!("#EXTM3U\n#EXTINF:-1,{safe}\n{url}\n");
+    let path = std::env::temp_dir().join("anibox-cloud-play.m3u8");
+    std::fs::write(&path, body).map_err(|e| format!("写播放列表失败: {e}"))?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 /// [lc-1811] 重命名（LumiPlayer rename 端点口径：夸克/阿里/115/百度/123；

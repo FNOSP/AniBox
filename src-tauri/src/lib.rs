@@ -2980,25 +2980,27 @@ async fn play_item(
        一集都没有则明确报错，不做静默失败。 */
     if let Some(parsed) = cloud_as_fn::parse(&guid) {
         use cloud_as_fn::CloudGuid;
-        let target = match parsed {
-            CloudGuid::File { provider, file_id } => (provider, file_id),
+        /* [lc-2601] 目标 = (provider, fileId)；同时带上**刮削好的展示标题**。
+           用户报障「播放的标题变成源文件名」—— 原始文件名长这样：
+             `[Nekomoe kissaten&LoliHouse] LIAR GAME - 01 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv`
+           要做的是把它换成「剧名 - S1E01: 集名」（与飞牛链路同口径）。 */
+        let (provider, file_id, display) = match parsed {
+            CloudGuid::File { provider, file_id } => {
+                let d = cloud_as_fn::play_display_title(&provider, &file_id);
+                (provider, file_id, d)
+            }
             CloudGuid::Show { provider, title } | CloudGuid::Season { provider, title, .. } => {
-                cloud_as_fn::first_playable(&provider, &title)
-                    .ok_or_else(|| format!("「{title}」在网盘里没有可播文件"))?
+                let (p, f) = cloud_as_fn::first_playable(&provider, &title)
+                    .ok_or_else(|| format!("「{title}」在网盘里没有可播文件"))?;
+                let d = cloud_as_fn::play_display_title(&p, &f);
+                (p, f, d)
             }
             CloudGuid::Lib { .. } => return Err("这是媒体库，不是可播放条目".into()),
         };
-        let name = cloud_as_fn::file_name(&target.0, &target.1).unwrap_or_default();
-        return crate::cloud::cloud_play(
-            app,
-            state,
-            target.0,
-            target.1,
-            name,
-            None,
-        )
-        .await
-        .map(|_| ());
+        let name = cloud_as_fn::file_name(&provider, &file_id).unwrap_or_default();
+        return crate::cloud::cloud_play(app, state, provider, file_id, name, None, display)
+            .await
+            .map(|_| ());
     }
     let mut cfg = state.config.read().await.clone();
     if cfg.token.is_empty() {

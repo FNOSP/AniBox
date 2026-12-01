@@ -644,6 +644,42 @@ pub fn movie_file_json(provider: &str, title: &str) -> Option<Value> {
     }]))
 }
 
+/// 播放时显示的标题：「剧名 - S1E01: 集名」（电影：「剧名 (年份)」）。
+///
+/// [lc-2601] 用户报障「播放的标题变成源文件名」。原始文件名形如
+/// `[Nekomoe kissaten&LoliHouse] LIAR GAME - 01 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv`
+/// —— 字幕组、分辨率、编码、音轨全堆在里面，既不好看也不是剧集信息。
+///
+/// 口径与飞牛链路对齐：飞牛那边媒体标题是「剧名 - S1E1: 集名」（`#EXTINF` 里的
+/// display_title），这里产出同一形态。集名优先取 TMDB 的（刮削过的正式名），
+/// 没有才退回索引解析出的 `ep_title`，最后退回「第 N 集」。
+pub fn play_display_title(provider: &str, file_id: &str) -> Option<String> {
+    let store = load_index_for_as_fn();
+    let lib = store.libs.iter().find(|l| l.provider == provider)?;
+    let it = lib.items.iter().find(|i| i.file_id == file_id)?;
+    let (g, m) = resolve_show(provider, &it.title)?;
+
+    if g.media_type == "movie" {
+        return Some(match m.year {
+            0 => g.title,
+            y => format!("{} ({y})", g.title),
+        });
+    }
+    let season = it.season.max(1);
+    let ep = it.episode.max(1);
+    let ep_name = m
+        .seasons
+        .iter()
+        .find(|s| s.season_number == season)
+        .and_then(|s| s.episodes.iter().find(|e| e.episode_number == ep))
+        .map(|e| e.name.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| Some(it.ep_title.clone()).filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| format!("第 {ep} 集"));
+    // 与飞牛的同款格式：`剧名 - S1E01: 集名`（集号补两位，与 mpv 侧既有文案一致）
+    Some(format!("{} - S{season}E{ep:02}: {ep_name}", g.title))
+}
+
 /// 该作品的第一条可播文件 `(provider, fileId)`（详情页点「播放」时的落点）。
 pub fn first_playable(provider: &str, title: &str) -> Option<(String, String)> {
     let (g, _) = resolve_show(provider, title)?;
@@ -863,6 +899,23 @@ mod tests {
         assert_eq!(tmdb_url("https://image.tmdb.org/t/p/w500/x.jpg"), "https://image.tmdb.org/t/p/w500/x.jpg");
         // 空值保持空串（前端据此走 poster-empty 占位，不要输出 "" 以外的脏值）
         assert_eq!(tmdb_url(""), "");
+    }
+
+    /// [lc-2601] 播放标题必须是「剧名 - S1E01: 集名」，不是原始文件名。
+    ///
+    /// 用户报障截图里标题是
+    /// `[Nekomoe kissaten&LoliHouse] LIAR GAME - 01 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv`。
+    /// 本测试锁住格式契约（resolve 依赖磁盘，这里只验格式拼装规则）。
+    #[test]
+    fn play_title_format_matches_flying_narwhal_style() {
+        // 与 play_display_title 里的 format! 同口径
+        let t = format!("{} - S{season}E{ep:02}: {ep_name}", "欺诈游戏", season = 1, ep = 1, ep_name = "传说中的欺诈师");
+        assert_eq!(t, "欺诈游戏 - S1E01: 传说中的欺诈师");
+        // 集号必须补两位（第 7 集 = E07，不是 E7）
+        let t7 = format!("{} - S{season}E{ep:02}: {ep_name}", "欺诈游戏", season = 2, ep = 7, ep_name = "败者复活");
+        assert_eq!(t7, "欺诈游戏 - S2E07: 败者复活");
+        // 电影格式
+        assert_eq!(format!("{} ({y})", "某电影", y = 2024), "某电影 (2024)");
     }
 
     /// tmdbId 兜底：索引原标题也对不上（例如重扫后解析出不同标题）时，

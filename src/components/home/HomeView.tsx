@@ -352,12 +352,19 @@ export function HomeView({
         className={`lib-strip${floating ? "" : " lib-strip-block"}`}
       >
             {shownLibs.map((lib) => {
-              // [library-cover] 优先级：自定义封面 → 最新条目横图 → 库自带横图 → 库海报。
+              /* [library-cover] 封面优先级：自定义 → 库自带横图 → 库海报 → 条目推导。
+                 [lc-2600] 把「库自带」提到「条目推导(defaultCovers)」**之前**：
+                 · 库自带封面来自 `mediadb/list`，是**服务端权威值**（网盘库由后端
+                   `cloud_as_fn::libs_as_json` 直接给完整 TMDB 代理 URL）；
+                 · `defaultCovers` 是前端按「最新一条条目」自己猜的，还会被 6 小时
+                   localStorage 缓存固化 —— 一旦早期算出空/坏值就会长期盖住好值，
+                   表现为「首页媒体库那个还是没有封面」（用户报障）。
+                 自定义封面始终最高优先（用户手动换的不能被覆盖）。 */
               const cover =
                 customCovers[lib.guid] ||
-                defaultCovers[lib.guid] ||
                 pickLargestImg(lib.backdrops) ||
                 (lib.posters && lib.posters[0]) ||
+                defaultCovers[lib.guid] ||
                 "";
               return (
                 <div key={lib.guid} className="lib-strip-card" onClick={() => onOpenLib(lib)}>

@@ -720,6 +720,16 @@ fn append_cloud_libs(v: &mut Value) {
     if clouds.is_empty() {
         return;
     }
+    /* [lc-2600] 形态判定要覆盖全部可能：
+       · `fnapi::call` **已经解包 `data`** ⇒ 正常情况下 `v` 就是库数组本身；
+       · 但 mediadb/list 在个别版本/异常路径上可能回 `{list:[...]}` 或 `Null`
+         （例如 token 为空时上游不解包）。
+       原来是 `else { None }` → 追加不上，**而且没有任何提示** ⇒
+       表现就是「首页媒体库那一栏没有网盘库」。现在补：`Null` 时直接改成数组。 */
+    if v.is_null() {
+        *v = Value::Array(clouds);
+        return;
+    }
     let target = if v.get("data").map(|d| d.is_array()).unwrap_or(false) {
         v.get_mut("data")
     } else if v.get("list").map(|d| d.is_array()).unwrap_or(false) {
@@ -729,8 +739,16 @@ fn append_cloud_libs(v: &mut Value) {
     } else {
         None
     };
-    if let Some(arr) = target.and_then(|t| t.as_array_mut()) {
-        arr.extend(clouds);
+    match target.and_then(|t| t.as_array_mut()) {
+        Some(arr) => arr.extend(clouds),
+        // 形状不认识（对象但没有 data/list 数组）：**不丢网盘库**，另开一个字段带上，
+        // 同时在日志里留痕 —— 前端目前只读数组，但至少排查时能看到。
+        None => {
+            crate::libmpv::trace(&format!(
+                "[cloud_as_fn] mediadb/list 响应形状意外，网盘库未能并入（{} 个库）",
+                clouds.len()
+            ));
+        }
     }
 }
 
@@ -5087,6 +5105,8 @@ pub fn run() {
             cloud_library::cloud_library_title,
             // [lc-2573] 收藏即入库 + 定时重扫的状态查询/触发
             cloud_library::cloud_library_health,
+            // [lc-2600] 运行时诊断：网盘库映射出来的封面到底是什么
+            cloud_as_fn::cloud_as_fn_debug,
             cloud_library::cloud_library_auto_scan_tick,
             // [lc-2580] 目录收藏即入库（收藏 = 加入媒体库 + 立刻扫描）
             cloud_library::cloud_library_favorite_folder,

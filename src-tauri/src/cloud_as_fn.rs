@@ -678,6 +678,42 @@ pub fn detail_of_file(provider: &str, file_id: &str) -> Option<Value> {
     show_detail_json(provider, &it.title)
 }
 
+/// [lc-2600] 诊断：网盘库映射的**运行时**真相（用户报障「首页媒体库还是没有封面」时用）。
+///
+/// 为什么需要它：`libs_as_json` 依赖 `APP_DATA_DIR`（运行期才设置），
+/// 单元测试与离线探针都**拿不到真实索引**，只能验证纯函数。真机排查必须能在
+/// app 进程内问一句「你到底算出了什么」。
+///
+/// 返回：每个网盘库的 guid/title、封面两个字段的**最终值**（已过 `tmdb_url`）、
+/// 以及 `pick_lib_cover` 是否命中元数据 —— 一眼能看出是「没查到」还是「拼错了」。
+#[tauri::command]
+pub fn cloud_as_fn_debug() -> Value {
+    let store = load_index_for_as_fn();
+    let meta = load_meta_for_as_fn();
+    let mut libs = Vec::new();
+    for lib in &store.libs {
+        let (poster, backdrop) = pick_lib_cover(lib.provider.as_str(), &lib.items, &meta);
+        let groups = group_items(&lib.items, &meta);
+        libs.push(json!({
+            "provider": lib.provider,
+            "items": lib.items.len(),
+            "groups": groups.len(),
+            "metaKeys": meta.keys().cloned().collect::<Vec<_>>(),
+            "rawPoster": poster,
+            "rawBackdrop": backdrop,
+            "finalPosters": if poster.is_empty() { json!([]) } else { json!([tmdb_url(&poster)]) },
+            "finalBackdrops": if backdrop.is_empty() { json!([]) } else { json!([tmdb_url(&backdrop)]) },
+            "firstGroupTitle": groups.first().map(|g| g.title.clone()).unwrap_or_default(),
+            "firstGroupPoster": groups.first().map(|g| tmdb_url(&g.poster)).unwrap_or_default(),
+        }));
+    }
+    json!({
+        "libCount": libs.len(),
+        "libEntries": libs_as_json(),
+        "detail": libs,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

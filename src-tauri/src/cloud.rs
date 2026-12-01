@@ -1918,44 +1918,71 @@ pub(crate) async fn resolve_play(
                     &cookies,
                 )
                 .await?;
+                /* [lc-2600] 真实响应形状（2026-12-02 实测，见 tests/probe_quark_play_2600.cjs）：
+                   `data.video_list[]` 每项 = `{resolution, trans_status, right,
+                   member_right, accessable, supports_format, video_info{format,url,...}}`
+                   实测一部普通剧的 3 档：
+                     super → right=svip  accessable=false  无 url
+                     high  → right=svip  accessable=false  无 url
+                     low   → format=mp4  video_info.url=520 字符 ✅
+                   **踩过的两个坑（旧代码据此永远取不到地址）**：
+                     ① 字段名不是 `video_info.file_format` 而是 `video_info.format`，
+                        且值通常是 **`mp4` 而不是 `m3u8`** —— 死等 m3u8 必空；
+                     ② 高码率档对非 SVIP 账号**根本没有 url 字段**（不是空串，是键都不存在）。
+                   所以正确策略是：**不挑格式，取第一个「status=success 且真有 url」的档**，
+                   从低到高扫（低档最先转好）。返回的可能是 mp4 直链，也能直接喂 mpv。 */
                 let mut best = String::new();
+                let mut best_res = String::new();
+                let mut states: Vec<String> = Vec::new();
+                let mut svip_only = 0usize;
                 if let Some(list) = v.pointer("/data/video_list").and_then(|x| x.as_array()) {
                     for it in list {
                         let status = it.get("trans_status").and_then(|x| x.as_str()).unwrap_or("");
-                        let format = it
-                            .pointer("/video_info/file_format")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("");
+                        states.push(status.to_string());
+                        let accessible = it.get("accessable").and_then(|x| x.as_bool()).unwrap_or(true);
+                        if !accessible {
+                            svip_only += 1;
+                        }
                         let u = g_str(it, &["/video_info/url", "/url"], &["url"]);
-                        if status == "success" && format == "m3u8" && !u.is_empty() {
+                        if status == "success" && !u.is_empty() {
+                            // 已被后一档覆盖也没关系：都可用时取最后出现的（通常码率更高），
+                            // 但**绝不因为格式不是 m3u8 就丢弃**
                             best = u;
+                            best_res = it
+                                .get("resolution")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string();
                         }
                     }
                 }
                 if best.is_empty() {
                     // 转码中/不可预览：把上游的转码状态原样带出来，别让用户以为是会员问题
-                    let states: Vec<String> = v
-                        .pointer("/data/video_list")
-                        .and_then(|x| x.as_array())
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|it| it.get("trans_status").and_then(|x| x.as_str()))
-                                .map(|s| s.to_string())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let hint = if states.iter().any(|s| s == "transcoding" || s == "waiting" || s == "pending") {
-                        "夸克正在转码，稍后再试（或先用「直链」档）"
+                    let hint = if states.iter().any(|s| s == "transcoding" || s == "waiting" || s == "pending")
+                    {
+                        "夸克正在转码，稍后再试".to_string()
+                    } else if svip_only > 0 && svip_only == states.len() {
+                        // 全部档位都标记为 SVIP 专享：把真实原因说清楚（不是我们的 bug）
+                        "夸克该文件的高清档需要 SVIP，且低码率档暂未生成 —— 稍后重试".to_string()
                     } else {
-                        "夸克未返回可播的转码 HLS（该文件可能不支持在线预览）"
+                        "夸克未返回可播地址（该文件可能不支持在线预览）".to_string()
                     };
-                    return Err(hint.to_string());
+                    return Err(hint);
                 }
-                // [lc-2230] 夸克转码 HLS **必须带账号 Cookie**，缺了上游回 412。
+                crate::libmpv::trace(&format!(
+                    "[quark] v2/play 命中 resolution={best_res} url_len={} states={:?}",
+                    best.len(),
+                    states
+                ));
+                // [lc-2600] `is_hls` 按**实际地址**判，不再无条件 true：
+                //   v2/play 现在多数字幕返回的是 mp4 直链（见上面注释），
+                //   标成 HLS 会让下游误按 m3u8 处理。
+                let is_hls = best.contains(".m3u8");
+                // [lc-2230] 夸克转码地址除签名外还要求账号 Cookie，缺了上游回 412。
                 // mpv 拿不到我们的 Cookie 会话，所以把它作为额外头下发。
                 return Ok((
                     best,
-                    true,
+                    is_hls,
                     "https://pan.quark.cn/".into(),
                     UA_CHROME.into(),
                 ));
@@ -2133,6 +2160,19 @@ pub async fn cloud_play(
         return Err("fileId 为空".into());
     }
     let mode = mode.unwrap_or_default();
+    /* [lc-2600] **夸克的默认档不能是直链**。
+       实测（tests/probe_quark_play_2600.cjs）：
+         POST /file/download → HTTP 400 `23018 download file size limit`
+         POST /file/v2/play  → HTTP 200 code=0，low 档有可播地址
+       夸克对 `/file/download` 设了文件体积上限，普通账号的大剧集一律被拒；
+       而 `/file/v2/play` 本来就是给在线播放用的，没有这条限制。
+       所以「没传 mode」时，夸克默认走 server（转码）档 —— 用户点播放就能播，
+       不用先手动切档位。显式传 "local"（本地 ffmpeg remux）仍然尊重用户选择。 */
+    let mode = if mode.is_empty() && provider == "quark" {
+        "server".to_string()
+    } else {
+        mode
+    };
     let _ = app.emit("mpv-load", json!({ "phase": "start" }));
     let cfg = state.config.read().await.clone();
     crate::fnos_progress::begin("", "");
@@ -2161,6 +2201,7 @@ pub async fn cloud_play(
             (u, None)
         }
         // 默认直链：续签代理（TTL 提前续 + 403 强制重签 = 播放中途换链）
+        // [lc-2600] 夸克不会走到这里：入口处已把「未指定 mode」归一成 "server"（原因见那里）。
         _ => {
             let u = crate::cloud_proxy::register_direct(&provider, file_id.trim(), &name).await?;
             (u, None)

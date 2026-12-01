@@ -5,7 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>AniBox</title>
-    <link rel="icon" type="image/png" href="/app/fntvplus/qrcode.png" />
+    <!-- [lc-2572] 标签页图标改用品牌 logo。原来指向 /app/fntvplus/qrcode.png——
+         那是访问门禁页的**二维码**，浏览器标签上显示的是一卷二维码、与 AniBox 无关。
+         改为 public/anibox-logo.png（与桌面端 src/components/sidebar/Sidebar.tsx:180
+         同图）。用相对路径 ./anibox-logo.png：fpk 挂在 /app/fntvplus/web/ 前缀下，
+         写绝对路径 /anibox-logo.png 会 404。 -->
+    <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./favicon-180.png" />
     <style>
       /* 首帧前按存储值预置主题，避免刷新闪错主题（对齐桌面 main.tsx） */
       html[data-theme="dark"] { background: #141516; }
@@ -25,10 +31,10 @@
         document.documentElement.setAttribute("data-theme", "light");
       }
     </script>
-    <script type="module" crossorigin src="/app/fntvplus/web/assets/index-DtJM7KXe.js"></script>
+    <script type="module" crossorigin src="/app/fntvplus/web/assets/index-C4iEGsnu.js"></script>
     <link rel="modulepreload" crossorigin href="/app/fntvplus/web/assets/vendor-nf7bT_Uh.js">
     <link rel="modulepreload" crossorigin href="/app/fntvplus/web/assets/player-BNRcJj07.js">
-    <link rel="stylesheet" crossorigin href="/app/fntvplus/web/assets/index-BVen2isr.css">
+    <link rel="stylesheet" crossorigin href="/app/fntvplus/web/assets/index-BvD1hUck.css">
   </head>
   <body>
     <div id="root"></div>

@@ -176,7 +176,11 @@ export function Sidebar({
           }
         }}
       >
-        <img className="side-avatar" src="/anibox-logo.png" alt="AniBox" />
+        {/* [lc-2572] 侧栏品牌 logo。原来指向 anibox-logo.png —— webapp/public 里
+            根本没有这个文件（只有 avatars/），一直 404，浏览器只显示 alt 文字。
+            改用 anibox-logo-128.png（128px/9.5KB；原图 2048px/249KB 缩进 32px 槽位
+            纯属浪费带宽）。与桌面端 Sidebar.tsx:180 用的是同一张图。 */}
+        <img className="side-avatar" src={`${import.meta.env.BASE_URL}anibox-logo-128.png`} alt="AniBox" />
         <div className="side-usermeta">
           <div className="side-user-name">{username || "未登录"}</div>
           {/* 未登录（游客态）时不展示上一次登录残留的服务器地址，避免误导 */}

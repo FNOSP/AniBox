@@ -77,7 +77,13 @@ export function NetdiskPage({
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  /** 横向 tab 列表：先盘（已登录的），再收藏目录。 */
+  /** 横向 tab = **只有已登录的来源**（用户明确要求：「这一条是用来显示已经登录的对应平台的」）。
+   *
+   *  [lc-2590] 收藏目录**不能**进这条 tab 行 —— 上一版把「安装教程」「Q 欺诈游戏（2026）全26集」
+   *  也塞进来，两个后果：① 这一行的语义从「已登录平台」变成了「一切可浏览的东西」；
+   *  ② 收藏是「某个平台里的某个目录」，跟平台不是同一层级，摆在一排就是层级错乱。
+   *  收藏目录改为在对应平台的浏览区内展示（见 NetdiskBrowser 的收藏标记），不进这里。
+   */
   const tabs: NetdiskTab[] = (() => {
     const out: NetdiskTab[] = [];
     for (const p of providers) {
@@ -112,19 +118,6 @@ export function NetdiskPage({
         path: "",
         kind: "drive",
         provider: m.kind,
-      });
-    }
-    for (const f of favorites) {
-      const base = out.find((t) => t.sourceId === f.provider);
-      out.push({
-        key: `fav:${f.provider}:${f.fid}`,
-        title: f.name || f.fid,
-        subtitle: base?.title ?? f.provider,
-        sourceId: f.provider,
-        path: f.fid,
-        kind: "favorite",
-        provider: f.provider,
-        fid: f.fid,
       });
     }
     return out;
@@ -195,6 +188,7 @@ export function NetdiskPage({
 
       {tabs.length > 0 && (
         <NetdiskBrowser
+          favorites={favorites}
           providers={providers}
           webdav={webdav}
           mediaServers={mediaServers}

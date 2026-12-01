@@ -52,12 +52,13 @@ export type NetdiskPage = {
 /** 列表 / 网格 */
 export type BrowseMode = "list" | "grid";
 
-/** 排序键。对齐截图里的「名称·升序」下拉：名称 / 时间 / 大小 / 类型。 */
-export type SortKey = "name" | "mtime" | "size" | "kind";
+/** 排序键。`native` = 不排序，完全按上游返回的顺序（网盘自己的目录顺序）。
+ *  [lc-2590] 默认必须是 `native` —— 用户要的是「原始目录树」，不是我们重排过的。 */
+export type SortKey = "native" | "name" | "mtime" | "size" | "kind";
 
 export type SortState = {
   key: SortKey;
-  /** true = 降序 */
+  /** true = 降序（native 下无意义） */
   desc: boolean;
 };
 

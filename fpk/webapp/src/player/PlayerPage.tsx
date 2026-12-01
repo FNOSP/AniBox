@@ -12,7 +12,6 @@ import { DanmakuLayer } from "./danmaku/DanmakuLayer";
 import { DanmakuService } from "./danmaku/DanmakuService";
 import { attachJassub, type JassubHandle } from "./subtitles/JassubSubtitle";
 import { getEpisodesData } from "../api/detailData";
-import { EpisodeList, type EpisodeEntry } from "./EpisodeList";
 import { emitLocal } from "../platform/events";
 import type { PlayTarget } from "../types";
 
@@ -43,9 +42,6 @@ export function PlayerPage({
   const [dmPanelOpen, setDmPanelOpen] = useState(false);
   const [skip, setSkip] = useState<{ skipStart: number; skipEnd: number; source: string } | null>(null);
   const [nextEp, setNextEp] = useState<any | null>(null);
-  /* [lc-2580] 右侧选集面板（用户要求「网页B站那种样式，左边播放右边选集」）。
-     数据在下面的效果里随 target 变化拉取；单片/直播时为空 → 面板不渲染。 */
-  const [episodes, setEpisodes] = useState<EpisodeEntry[]>([]);
   const [error, setError] = useState("");
   const nextEpRef = useRef<any>(null);
   useEffect(() => {
@@ -269,8 +265,6 @@ export function PlayerPage({
         const parentGuid = String(item.parent_guid ?? "");
         if (parentGuid) {
           const eps = await getEpisodesData(parentGuid);
-          /* [lc-2580] 同一份季数据既供「下一集」也供右侧选集面板，不重复请求。 */
-          if (!dead) setEpisodes(eps as EpisodeEntry[]);
           const idx = eps.findIndex((e: any) => e?.guid === item.guid);
           const next = eps[idx + 1];
           if (next?.guid) setNextEp(next);
@@ -359,9 +353,30 @@ export function PlayerPage({
 
         {error && <div className="player-error">{error}</div>}
 
-        <button type="button" className="wp-back" onClick={onBack} title="返回">
-          ‹
-        </button>
+        {/* [lc-2583] 顶部一条：返回 + 标题 + 徽标。飞牛原生播放器是纯全屏播放器
+            （实测整页只有 video，宽高 1749×980 铺满、无任何侧栏/页面文字），
+            所以标题与状态也收进播放器内部，页面不再有播放器之外的装饰。 */}
+        <div className="wp-top-bar">
+          <button type="button" className="wp-back" onClick={onBack} title="返回">
+            ‹
+          </button>
+          <span className="wp-top-title">{target.tvTitle || target.title || "播放"}</span>
+          <span className="wp-top-badge">{badgeText}</span>
+          {snap?.subtitleTracks?.length ? (
+            <span className="wp-top-subs">
+              {snap.subtitleTracks.map((t) => (
+                <button
+                  key={t.guid}
+                  type="button"
+                  className="wp-sub-chip"
+                  onClick={() => void jassubRef.current?.setTrack(`/v/api/v1/subtitle/${encodeURIComponent(t.guid)}`).catch(() => {})}
+                >
+                  {t.title || t.language || t.guid.slice(0, 6)}
+                </button>
+              ))}
+            </span>
+          ) : null}
+        </div>
 
         {skip && skip.skipStart > 0 && pos > 3 && pos < skip.skipStart + 15 && (
           <button
@@ -385,44 +400,7 @@ export function PlayerPage({
           </button>
         )}
 
-        {/* [lc-2580] 标题 + 徽标 + 字幕轨：原来在右栏，右栏改选集后收到播放器
-            底部一行（B站 也是这个层级：画面下方一行标题，不占侧栏）。 */}
-        <div className="wp-meta-bar">
-          <span className="wp-meta-title">{target.tvTitle || target.title || "播放"}</span>
-          <span className="wp-meta-dot" aria-hidden="true" />
-          <span className="wp-meta-badge">{badgeText}</span>
-          {snap?.audioTracks?.length ? <span className="wp-meta-dim">{snap.audioTracks.length} 音轨</span> : null}
-          {snap?.subtitleTracks?.length ? <span className="wp-meta-dim">{snap.subtitleTracks.length} 字幕</span> : null}
-          {snap?.subtitleTracks?.length ? (
-            <span className="wp-meta-subs">
-              {snap.subtitleTracks.map((t) => (
-                <button
-                  key={t.guid}
-                  type="button"
-                  className="wp-sub-chip"
-                  onClick={() => void jassubRef.current?.setTrack(`/v/api/v1/subtitle/${encodeURIComponent(t.guid)}`).catch(() => {})}
-                >
-                  {t.title || t.language || t.guid.slice(0, 6)}
-                </button>
-              ))}
-            </span>
-          ) : null}
-        </div>
       </div>
-
-      {/* [lc-2580] 右栏 = 选集（B站网页版形态：左播放 / 右选集）。
-          原来的 .player-side 信息栏去掉 —— 标题/徽标/进度收到播放器下方一行，
-          主视觉留给选集列表。集数据为空（单片、直播）时 EpisodeList 自身返回 null，
-          外层宽度自然也收掉。 */}
-      <EpisodeList
-        episodes={episodes}
-        currentGuid={target.guid}
-        title={target.tvTitle || target.title}
-        onPick={(ep) => {
-          void mgrRef.current?.stop();
-          onOpenItem?.({ guid: ep.guid, title: ep.title ?? "", type: "Episode" });
-        }}
-      />
     </div>
   );
 }

@@ -94,17 +94,23 @@ export class ArtPlayerEngine implements MediaEngine {
          关掉后容器撑满，视频用 object-fit: contain 居中，上下不出黑边空档。 */
       autoSize: false,
       autoMini: true,
+      /* [lc-2583] 控件按飞牛原生播放器（xgplayer）精简。
+         实测飞牛播放页控件条只有：播放/暂停、音量、时间、进度、清晰度、全屏。
+         原来默认还开着 setting/aspectRatio/flip/pip/fullscreenWeb，右侧堆到 6 个
+         按钮（弹幕/清晰度/显示设置/画中画/网页全屏/全屏），用户反馈「按钮都不知道
+         飞到哪里去了」—— 不是消失，是挤成一排看不清。这里只留必需的；
+         倍速/字幕等收进 setting 面板（飞牛也是这个组织方式）。 */
       setting: true,
-      playbackRate: true,
-      aspectRatio: true,
-      flip: true,
+      playbackRate: false, // 倍速进 setting，不占底栏
+      aspectRatio: false,  // 画面比例 / 镜像：飞牛没有这两个按钮
+      flip: false,
       fullscreen: true,
-      fullscreenWeb: true,
-      miniProgressBar: true,
+      fullscreenWeb: false, // 网页全屏在 fpk 内嵌场景行为不稳，去掉
+      miniProgressBar: false, // 迷你进度条会和主进度条打架
       mutex: true,
       backdrop: true,
       hotkey: true,
-      pip: true,
+      pip: false, // 画中画飞牛没有
       screenshot: false, // 直链跨域 canvas 污染，关闭截屏避免报错
       moreVideoAttr: {
         playsInline: true,

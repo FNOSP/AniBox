@@ -40,6 +40,11 @@ fn kind_label(kind: &str) -> &'static str {
         .unwrap_or("媒体服务器")
 }
 
+/// [lc-2604] `pub(crate)`：`emby_as_fn` 拼账号显示名要用同一个口径。
+pub(crate) fn kind_label_pub(kind: &str) -> &'static str {
+    kind_label(kind)
+}
+
 /// 视频容器扩展名（与 WebDAV 同一口径，另加 Emby 常见的 m4v/3gp）。
 const VIDEO_EXTS: &[&str] = &[
     "mkv", "mp4", "avi", "wmv", "flv", "mov", "iso", "m2ts", "webm", "ts", "rmvb", "mpg",
@@ -106,6 +111,11 @@ fn client() -> &'static reqwest::Client {
     })
 }
 
+/// [lc-2604] 复用同一个 HTTP 客户端（`emby_as_fn` 调 PlayedItems 等写接口时要它）。
+pub(crate) fn shared_client() -> &'static reqwest::Client {
+    client()
+}
+
 /// 归一化用户填的地址：补协议、去尾斜杠；`host:8096` 这种裸写法补 http。
 pub(crate) fn normalize_url(raw: &str) -> String {
     let mut u = raw.trim().to_string();
@@ -131,7 +141,9 @@ pub(crate) fn normalize_url(raw: &str) -> String {
 /// 把 Client/Device/DeviceId/Version/Token 用逗号拼进一个不加引号的紧凑串是不行的，
 /// 因此对 **API 请求**（reqwest，无逗号限制）用标准写法，
 /// 对 **mpv 取流** 只依赖 X-Emby-Token + 一条无逗号的 Authorization 变体。
-fn auth_headers(token: &str) -> Vec<(&'static str, String)> {
+///
+/// [lc-2604] `pub(crate)`：`emby_as_fn` / `imgproto` 抓图片与列条目要同一套头。
+pub(crate) fn auth_headers(token: &str) -> Vec<(&'static str, String)> {
     vec![
         ("X-Emby-Token", token.to_string()),
         (
@@ -330,7 +342,10 @@ pub async fn media_server_del(id: String) -> Result<(), String> {
 }
 
 /// 取账号 + 解密 token（内部用）。
-fn find_account(id: &str) -> Result<(MediaServerAccount, String), String> {
+///
+/// [lc-2604] `pub(crate)`：`emby_as_fn` 要把 Emby 库映射成飞牛形状，
+/// 需要同一套「找账号 + 解 token + 401 自愈」能力，不重写第二份。
+pub(crate) fn find_account(id: &str) -> Result<(MediaServerAccount, String), String> {
     let acc = load_accounts()
         .into_iter()
         .find(|a| a.id == id)
@@ -377,7 +392,9 @@ async fn relogin(acc: &MediaServerAccount) -> Result<String, String> {
 }
 
 /// 带自愈的 GET：401/403 时 relogin 一次再重试。
-async fn get_json_authed(acc: &MediaServerAccount, token: &str, url: &str) -> Result<Value, String> {
+///
+/// [lc-2604] `pub(crate)`：`emby_as_fn` 复用（理由同 `find_account`）。
+pub(crate) async fn get_json_authed(acc: &MediaServerAccount, token: &str, url: &str) -> Result<Value, String> {
     match get_json(url, Some(token)).await {
         Err(e) if e.contains("鉴权失败") => {
             let fresh = relogin(acc).await?;
@@ -538,7 +555,39 @@ pub async fn media_server_play(
     item_id: String,
     name: String,
 ) -> Result<Value, String> {
-    let (acc, token) = find_account(&id)?;
+    play_item_inner(&app, &state, &id, &item_id, &name).await
+}
+
+/// [lc-2604] 播放的实际实现（从 `media_server_play` 里抽出，供 `emby_as_fn` 复用）。
+///
+/// 抽出的原因：飞牛形状的播放入口（`play_item` 的 `fnemby:` 分支）需要
+/// **同一套**取流与 mpv 参数（auth 头、自签证书、static 直连），不能写第二份 ——
+/// 两份实现必然在某次改动后漂移，表现为「网盘页能播、媒体库卡片不能播」。
+pub(crate) async fn play_item_inner(
+    app: &AppHandle,
+    state: &tauri::State<'_, crate::AppState>,
+    id: &str,
+    item_id: &str,
+    name: &str,
+) -> Result<Value, String> {
+    play_item_titled(app, state, id, item_id, name, None).await
+}
+
+/// [lc-2604] 同上，但允许调用方指定**展示标题**。
+///
+/// 为什么需要：实测 Emby 里不少 Episode 的 `Name` 就是原始文件名
+/// （`[ANi] 尼爾：自動人形 Ver1.1a - 01 [1080P][Baha][WEB-DL][AAC AVC][CHT]`），
+/// 直接拿来当播放器标题和网盘库曾经的 bug 一模一样。媒体库链路（`emby_as_fn`）
+/// 会传「剧名 - S1E05: 集名」，这里优先用它；没传才退回 Emby 的 Name。
+pub(crate) async fn play_item_titled(
+    app: &AppHandle,
+    state: &tauri::State<'_, crate::AppState>,
+    id: &str,
+    item_id: &str,
+    name: &str,
+    display_title: Option<&str>,
+) -> Result<Value, String> {
+    let (acc, token) = find_account(id)?;
     if item_id.trim().is_empty() {
         return Err("itemId 为空".into());
     }
@@ -549,12 +598,18 @@ pub async fn media_server_play(
     );
     let detail = get_json_authed(&acc, &token, &detail_url).await?;
     // relogin 后 token 可能已换新；这里重新取一次，保证取流用的是当前有效 token
-    let (_, token) = find_account(&id)?;
-    let title = detail
-        .get("Name")
-        .and_then(|x| x.as_str())
-        .unwrap_or(&name)
-        .to_string();
+    let (_, token) = find_account(id)?;
+    let title = display_title
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            detail
+                .get("Name")
+                .and_then(|x| x.as_str())
+                .unwrap_or(name)
+                .to_string()
+        });
 
     // [lc-2345] 取流方式：**用请求头而不是 URL 里的 api_key**。
     // api_key 会进 mpv 日志、我们的 trace、以及用户截图里的诊断包 —— 而它等价于
@@ -584,8 +639,8 @@ pub async fn media_server_play(
     // 我们给的正是不经代理的 /Videos/{id}/stream。顺带拿到 demuxer 层的断线重连
     // 参数（媒体服务器偶尔重启/换网时会用到）。WebDAV 播放走的也是 true。
     crate::player::launch(
-        &app,
-        &state,
+        app,
+        state,
         &cfg,
         &stream_url,
         &title,
@@ -598,7 +653,7 @@ pub async fn media_server_play(
     )
     .await?;
     crate::libmpv::trace(&format!(
-        "[lc-2345] media_server_play kind={} item={} title={title}",
+        "[lc-2604] media_server_play kind={} item={} title={title}",
         acc.kind, item_id
     ));
     Ok(json!({ "url": stream_url, "title": title }))

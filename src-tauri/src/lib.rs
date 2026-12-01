@@ -37,6 +37,9 @@ mod duanju_danmaku;
 mod webdav;
 // [lc-2345] Emby / Jellyfin 媒体服务器（API 同源，一份实现两种服务）
 mod emby;
+// [lc-2604] 媒体服务器冒充飞牛库：Emby API 现场映射成飞牛形状（不落本地索引）。
+// 与 cloud_as_fn 并列 —— 网盘靠「扫描 + 刮削」，媒体服务器靠「服务端元数据直读」。
+mod emby_as_fn;
 // [lc-1820] AI 增强可选组件（RIFE Vulkan 运行时：软件内下载/状态/删除）
 mod enhance;
 mod rtx;
@@ -699,35 +702,67 @@ async fn probe_session(state: State<'_, AppState>) -> Result<(), String> {
 async fn get_media_libs(state: State<'_, AppState>) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
     let client = fnapi::new_client();
-    let mut v = client
-        .call(&cfg.server, "/v/api/v1/mediadb/list", "GET", &cfg.token, None)
-        .await?;
+    let fnos = if cfg.token.is_empty() {
+        // [lc-2604] 未登录飞牛但接了 Emby：仍要能列出媒体库，不能因为飞牛侧失败整条空掉。
+        Err("未登录飞牛".to_string())
+    } else {
+        client
+            .call(&cfg.server, "/v/api/v1/mediadb/list", "GET", &cfg.token, None)
+            .await
+    };
     /* [lc-2597] 网盘库追进同一份列表。
        用户要求「媒体库显示和下面具体的媒体库卡片样式全部都和飞牛那样的」——
        唯一能做到「卡片样式一模一样」的方式就是**真的放进同一个数组**：
        首页媒体库条、库页、库横排全部走既有渲染，零分支。
        失败/没有网盘时保持原样返回（不因为网盘侧异常把飞牛库一起拖垮）。 */
+    let mut v = match fnos {
+        Ok(v) => v,
+        Err(e) => {
+            /* [lc-2604] 飞牛侧不可用（未登录 / 会话失效 / NAS 不通）时：
+               **只要还有媒体服务器（或网盘）能出库，就返回它们的库**，
+               而不是把错误抛给前端把整个首页打成错误态。
+               用户报障「登录了 emby 但没有变成媒体库在首页展示」里就有一半是这个：
+               仅靠 Emby 时 get_media_libs 直接 reject，首页一个字都不显示。
+
+               一个来源都没有 → 原样把飞牛的错误抛上去（这才是真的没内容可看）。 */
+            let mut only: Vec<Value> = Vec::new();
+            only.extend(emby_as_fn::libs_as_json().await);
+            only.extend(cloud_as_fn::libs_as_json());
+            if only.is_empty() {
+                return Err(e);
+            }
+            crate::libmpv::trace(&format!(
+                "[lc-2604] 飞牛 mediadb/list 失败（{e}），仅返回媒体服务器/网盘库 {} 个",
+                only.len()
+            ));
+            Value::Array(only)
+        }
+    };
     append_cloud_libs(&mut v);
+    // [lc-2604] Emby/Jellyfin 库（与网盘库一样并进同一数组，前端零分支）
+    append_emby_libs(&mut v).await;
     Ok(v)
 }
 
-/// 把网盘库追加到飞牛 `mediadb/list` 的响应里。
-///
-/// `mediadb/list` 的 `data` 直接是库数组（`get_media_libs` 前端按 `Lib[]` 消费），
-/// 但个别版本会包成 `{list:[...]}` —— 两种形态都处理。
-fn append_cloud_libs(v: &mut Value) {
-    let clouds = cloud_as_fn::libs_as_json();
-    if clouds.is_empty() {
+/// [lc-2604] 把媒体服务器库追加到同一份库数组里（与 `append_cloud_libs` 同形状、同兜错）。
+async fn append_emby_libs(v: &mut Value) {
+    let libs = emby_as_fn::libs_as_json().await;
+    if libs.is_empty() {
         return;
     }
-    /* [lc-2600] 形态判定要覆盖全部可能：
-       · `fnapi::call` **已经解包 `data`** ⇒ 正常情况下 `v` 就是库数组本身；
-       · 但 mediadb/list 在个别版本/异常路径上可能回 `{list:[...]}` 或 `Null`
-         （例如 token 为空时上游不解包）。
-       原来是 `else { None }` → 追加不上，**而且没有任何提示** ⇒
-       表现就是「首页媒体库那一栏没有网盘库」。现在补：`Null` 时直接改成数组。 */
+    merge_libs(v, libs, "emby_as_fn");
+}
+
+/// 把一批库条目并进「库数组」形态的响应（含 `null` / `{data:[]}` / `{list:[]}` 三种兜底）。
+///
+/// [lc-2604] 从 `append_cloud_libs` 里抽出 —— 网盘与媒体服务器走**同一套**合并逻辑，
+/// 形状判定只维护一处（上一版 `cloud_as_fn` 就因为形状判定漏了 `Null` 而静默丢失）。
+fn merge_libs(v: &mut Value, libs: Vec<Value>, who: &str) {
+    if libs.is_empty() {
+        return;
+    }
     if v.is_null() {
-        *v = Value::Array(clouds);
+        *v = Value::Array(libs);
         return;
     }
     let target = if v.get("data").map(|d| d.is_array()).unwrap_or(false) {
@@ -740,16 +775,24 @@ fn append_cloud_libs(v: &mut Value) {
         None
     };
     match target.and_then(|t| t.as_array_mut()) {
-        Some(arr) => arr.extend(clouds),
-        // 形状不认识（对象但没有 data/list 数组）：**不丢网盘库**，另开一个字段带上，
-        // 同时在日志里留痕 —— 前端目前只读数组，但至少排查时能看到。
+        Some(arr) => arr.extend(libs),
         None => {
             crate::libmpv::trace(&format!(
-                "[cloud_as_fn] mediadb/list 响应形状意外，网盘库未能并入（{} 个库）",
-                clouds.len()
+                "[{who}] mediadb/list 响应形状意外，{} 个库未能并入",
+                libs.len()
             ));
         }
     }
+}
+
+/// 把网盘库追加到飞牛 `mediadb/list` 的响应里。
+///
+/// `mediadb/list` 的 `data` 直接是库数组（`get_media_libs` 前端按 `Lib[]` 消费），
+/// 但个别版本会包成 `{list:[...]}` —— 两种形态都处理（判定见 `merge_libs`）。
+fn append_cloud_libs(v: &mut Value) {
+    // [lc-2600] 形态判定要覆盖全部可能（`Null` / `{data}` / `{list}` / 数组本身）——
+    // 上一版 `else { None }` 会让库静默丢失，表现就是「首页媒体库那一栏没有网盘库」。
+    merge_libs(v, cloud_as_fn::libs_as_json(), "cloud_as_fn");
 }
 
 /// [lc-1727] item/list 单页条数：默认 60（历史值），上限 200。
@@ -826,6 +869,27 @@ async fn get_items(
         if cloud_as_fn::is_lib_guid(ancestor) {
             return Ok(cloud_as_fn::items_as_json(ancestor, page, page_size)
                 .unwrap_or_else(|| json!({ "list": [], "total": 0 })));
+        }
+        /* [lc-2604] 媒体服务器库同理：`fnemby:lib:<account>:<view>` 走 Emby API。
+           返回形状与飞牛 `item/list` 解包后的 `{list,total}` 一致 —— LibView 零改动。 */
+        if let Some(emby_as_fn::EmbyGuid::Lib { account, view_id }) = emby_as_fn::parse(ancestor) {
+            return Ok(emby_as_fn::items_as_json(&account, &view_id, page, page_size)
+                .await
+                .unwrap_or_else(|| json!({ "list": [], "total": 0 })));
+        }
+    }
+    /* [lc-2604] 防御闸门：网盘/媒体服务器的 guid 绝不能落到飞牛 `item/list`。
+       当前 UI 只在 `type === "Directory"` 时下钻，而这两类来源给卡片的是 TV/Movie
+       （不是 Directory），所以正常路径到不了这里。但一旦将来有人补了「按文件夹浏览」
+       或外部入口直接把某个 `fn*:` guid 当 parent 传进来，飞牛会拿一个不存在的
+       ancestor/parent 回一堆看不懂的错误 —— 不如在这里明确说清。
+       （`fncloud:` 的 items_as_json 只接受库 guid，同理不支持目录下钻。） */
+    if let Some(parent) = parent_guid.as_deref() {
+        if cloud_as_fn::parse(parent).is_some() || emby_as_fn::parse(parent).is_some() {
+            crate::libmpv::trace(&format!(
+                "[lc-2604] 拒绝把网盘/媒体服务器 guid 当飞牛 parent 下钻: {parent}"
+            ));
+            return Ok(json!({ "list": [], "total": 0 }));
         }
     }
     // [lc-1805] 根层筛选维度透传（飞鲸口径；钻取分支不带）。
@@ -1103,6 +1167,17 @@ async fn get_seasons(
         return cloud_as_fn::seasons_as_json(&provider, &title)
             .ok_or_else(|| format!("网盘库里找不到「{title}」"));
     }
+    /* [lc-2604] 媒体服务器条目：季列表直接问 Emby（`Shows/{id}/Seasons`）。
+       剧 guid 与季 guid 都接受 —— 详情页两种都可能传进来。 */
+    match emby_as_fn::parse(&guid) {
+        Some(emby_as_fn::EmbyGuid::Show { account, item_id })
+        | Some(emby_as_fn::EmbyGuid::Season { account, item_id }) => {
+            return emby_as_fn::seasons_as_json(&account, &item_id)
+                .await
+                .ok_or_else(|| "媒体服务器上找不到该作品的季".to_string());
+        }
+        _ => {}
+    }
     let cfg = state.config.read().await.clone();
     let key = format!("detail:seasons:{}", guid);
     if !force.unwrap_or(false) {
@@ -1143,6 +1218,24 @@ async fn get_episodes(
         let first = cloud_as_fn::first_season(&provider, &title).unwrap_or(1);
         return cloud_as_fn::episodes_as_json(&provider, &title, first)
             .ok_or_else(|| format!("网盘库里找不到「{title}」"));
+    }
+    /* [lc-2604] 媒体服务器：集列表 = 该季下的 Episode（`Items?ParentId=季id`）。
+       剧 guid 进来时先取第一季（与网盘侧同口径，避免空列表）。 */
+    match emby_as_fn::parse(&guid) {
+        Some(emby_as_fn::EmbyGuid::Season { account, item_id }) => {
+            return emby_as_fn::episodes_as_json(&account, &item_id)
+                .await
+                .ok_or_else(|| "媒体服务器上找不到该季的集".to_string());
+        }
+        Some(emby_as_fn::EmbyGuid::Show { account, item_id }) => {
+            return match emby_as_fn::first_season_id(&account, &item_id).await {
+                Some(sid) => Ok(emby_as_fn::episodes_as_json(&account, &sid)
+                    .await
+                    .unwrap_or_else(|| json!([]))),
+                None => Ok(json!([])),
+            };
+        }
+        _ => {}
     }
     let cfg = state.config.read().await.clone();
     let key = format!("detail:episodes:{}", guid);
@@ -1753,6 +1846,28 @@ async fn get_item_detail(
             other => Err(format!("该 guid 不是可打开的条目：{other:?}")),
         };
     }
+    /* [lc-2604] 媒体服务器：详情直接从 Emby 取（`/Items/{id}`），
+       形状与飞牛 `item/{guid}` 一致 —— `DetailView` 的两套版式（original / polaris）直接复用。
+       集 guid 进来时升级成剧级详情（详情页本来就按剧展示，选集区自己定位当前集）。 */
+    match emby_as_fn::parse(&guid) {
+        Some(emby_as_fn::EmbyGuid::Show { account, item_id }) => {
+            return emby_as_fn::show_detail_json(&account, &item_id)
+                .await
+                .ok_or_else(|| "媒体服务器上找不到该作品".to_string());
+        }
+        Some(emby_as_fn::EmbyGuid::File { account, item_id }) => {
+            return emby_as_fn::detail_of_file(&account, &item_id)
+                .await
+                .ok_or_else(|| "媒体服务器上找不到该集".to_string());
+        }
+        Some(emby_as_fn::EmbyGuid::Season { account, item_id }) => {
+            // 季 guid 当入口：返回季对象本身（前端会据 season_number 定位）
+            return emby_as_fn::show_detail_json(&account, &item_id)
+                .await
+                .ok_or_else(|| "媒体服务器上找不到该季".to_string());
+        }
+        _ => {}
+    }
     let cfg = state.config.read().await.clone();
     let key = format!("detail:item:{}", guid);
     let mut v = if !force.unwrap_or(false) {
@@ -2007,6 +2122,11 @@ async fn get_media_versions(state: State<'_, AppState>, guid: String) -> Result<
        返回空版本列表 —— `DetailView` 对空列表的处理就是「不显示版本盒子、直接播」，
        正是我们想要的。不返回错误，否则详情页会弹「版本加载失败」这种噪音。 */
     if cloud_as_fn::parse(&guid).is_some() {
+        return Ok(json!({ "versions": [], "selected_media_guid": "" }));
+    }
+    /* [lc-2604] 媒体服务器同样没有「同一集多版本」模型（一个 Episode 就是一个文件），
+       返回空版本列表 → `DetailView` 不显示版本盒子、直接播。 */
+    if emby_as_fn::parse(&guid).is_some() {
         return Ok(json!({ "versions": [], "selected_media_guid": "" }));
     }
     let cfg = state.config.read().await.clone();
@@ -3001,6 +3121,38 @@ async fn play_item(
         return crate::cloud::cloud_play(app, state, provider, file_id, name, None, display)
             .await
             .map(|_| ());
+    }
+    /* [lc-2604] 媒体服务器条目：走 `emby::play_item_titled`（与网盘页同一套取流实现，
+       static 直连原文件 + X-Emby-Token 头 + 自签证书开关）。
+       剧/季/电影 guid 进来时先取第一集；标题用「剧名 - S1E05: 集名」，
+       不用 Emby 的 Episode.Name（实测常是原始文件名）。 */
+    if let Some(parsed) = emby_as_fn::parse(&guid) {
+        use emby_as_fn::EmbyGuid;
+        let (account, file_id, display) = match parsed {
+            EmbyGuid::File { account, item_id } => {
+                let d = emby_as_fn::play_display_title(&account, &item_id).await;
+                (account, item_id, d)
+            }
+            EmbyGuid::Show { account, item_id } | EmbyGuid::Season { account, item_id } => {
+                let f = emby_as_fn::first_playable(&account, &item_id)
+                    .await
+                    .ok_or_else(|| "该作品在媒体服务器上没有可播文件".to_string())?;
+                let d = emby_as_fn::play_display_title(&account, &f).await;
+                (account, f, d)
+            }
+            EmbyGuid::Lib { .. } => return Err("这是媒体库，不是可播放条目".into()),
+        };
+        let name = emby_as_fn::file_name(&account, &file_id).await.unwrap_or_default();
+        return crate::emby::play_item_titled(
+            &app,
+            &state,
+            &account,
+            &file_id,
+            &name,
+            display.as_deref(),
+        )
+        .await
+        .map(|_| ());
     }
     let mut cfg = state.config.read().await.clone();
     if cfg.token.is_empty() {
@@ -5109,6 +5261,8 @@ pub fn run() {
             cloud_library::cloud_library_health,
             // [lc-2600] 运行时诊断：网盘库映射出来的封面到底是什么
             cloud_as_fn::cloud_as_fn_debug,
+            // [lc-2604] 运行时诊断：媒体服务器（Emby/Jellyfin）映射出来的库/账号是什么
+            emby_as_fn::emby_as_fn_debug,
             cloud_library::cloud_library_auto_scan_tick,
             // [lc-2580] 目录收藏即入库（收藏 = 加入媒体库 + 立刻扫描）
             cloud_library::cloud_library_favorite_folder,
@@ -5772,5 +5926,50 @@ mod tests {
             let empty = super::build_skip_metadata(bad, "g", 1, 1, &[]);
             assert_eq!(empty.as_object().map(|o| o.len()), Some(0), "{bad:?}");
         }
+    }
+
+    /// [lc-2604] `merge_libs` 必须覆盖飞牛 `mediadb/list` 的**全部**响应形态。
+    ///
+    /// 这是真实事故的回归锁：`cloud_as_fn` 上一版写的是 `else { None }`，
+    /// `Null` 形态（token 为空时上游不解包）直接静默丢弃 —— 表现就是
+    /// 「首页媒体库那一栏没有网盘库」，且日志里一个字都没有。
+    /// 现在网盘与媒体服务器共用这一个函数，任何一条形态漏掉都会同时打坏两者。
+    #[test]
+    fn merge_libs_handles_every_response_shape() {
+        use serde_json::{json, Value};
+        let libs = || vec![json!({"guid": "fnemby:lib:ms-1:3", "title": "番剧"})];
+
+        // ① 裸数组（fnapi 正常解包后的形态）
+        let mut v = json!([{"guid": "fnos-1", "title": "飞牛库"}]);
+        super::merge_libs(&mut v, libs(), "test");
+        assert_eq!(v.as_array().map(|a| a.len()), Some(2), "裸数组要追加");
+        assert_eq!(v[1]["guid"], "fnemby:lib:ms-1:3");
+
+        // ② Null（token 为空 / 上游不解包）—— 上一版就是在这里丢库的
+        let mut v = Value::Null;
+        super::merge_libs(&mut v, libs(), "test");
+        assert_eq!(v.as_array().map(|a| a.len()), Some(1), "Null 必须被改成数组，不能丢库");
+        assert_eq!(v[0]["title"], "番剧");
+
+        // ③ {data: [...]}
+        let mut v = json!({"code": 0, "data": [{"guid": "fnos-1", "title": "飞牛库"}]});
+        super::merge_libs(&mut v, libs(), "test");
+        assert_eq!(v.pointer("/data").and_then(|d| d.as_array()).map(|a| a.len()), Some(2));
+
+        // ④ {list: [...]}
+        let mut v = json!({"list": [{"guid": "fnos-1", "title": "飞牛库"}]});
+        super::merge_libs(&mut v, libs(), "test");
+        assert_eq!(v.pointer("/list").and_then(|d| d.as_array()).map(|a| a.len()), Some(2));
+
+        // ⑤ 空批次：不改变任何形态（避免空数组把 Null 变成 []，那会让前端以为「有响应但没库」）
+        let mut v = Value::Null;
+        super::merge_libs(&mut v, vec![], "test");
+        assert!(v.is_null(), "空批次不该动响应");
+
+        // ⑥ 不认识的形状：不 panic、不丢原响应（只打日志）
+        let mut v = json!({"unexpected": true});
+        super::merge_libs(&mut v, libs(), "test");
+        assert_eq!(v["unexpected"], true, "不认识时保持原响应");
+        assert!(v.get("data").is_none());
     }
 }

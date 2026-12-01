@@ -64,11 +64,10 @@ export function PlayerPage({
     snapRef.current = snap;
   }, [snap]);
 
-  /* [lc-2603] 起播阶段标识。
-     原实现点播放后如果起播卡住（无超时的 await 挂住），界面就是**纯黑 + 徽标
-     「加载中」**，底栏也不存在（它由 ArtPlayer 创建）——用户完全看不出发生了什么，
-     只能判定「播放器坏了」。这里把阶段显式渲染出来，并在超时后给出可读原因 + 重试。
-     booting：正在起播（还没拿到 snap）；stalled：起播耗时超过 10s 仍未就绪。 */
+  /* [lc-2605] 起播阶段标识。
+     [lc-2603] 建立了「能显示卡在哪」的机制，但当时壳还没建，覆盖层一铺满屏就
+     连控件都盖掉了。lc-2605 把播放器壳提到起播之前，所以这里只做**不遮挡**提示。
+     ready 由 onEngineReady 置真（那才是真正拿到播放源）；在那之前算起播中。 */
   const [booting, setBooting] = useState(true);
   const [stalled, setStalled] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
@@ -77,10 +76,6 @@ export function PlayerPage({
     const t = window.setTimeout(() => setStalled(true), 10000);
     return () => window.clearTimeout(t);
   }, [booting]);
-  useEffect(() => {
-    // snap 一到就说明起播流程走通了
-    if (snap) setBooting(false);
-  }, [snap]);
   // 起播（引擎挂载在 stage div；PlaybackManager 负责全部决策与会话）
   useEffect(() => {
     let dead = false;
@@ -95,7 +90,9 @@ export function PlayerPage({
          WasmEngine 未实现时会先 onError 再抛，回退转码成功后那条错误若不清，
          画面在播、底下却常驻「NOT IMPLEMENTED：libmedia 直连软解…」。 */
       onEngineReady: () => {
-        if (!dead) setError("");
+        if (dead) return;
+        setError("");
+        setBooting(false); // [lc-2605] 真正拿到播放源才算起播结束
       },
       onError: (e) => {
         if (dead) return;
@@ -240,12 +237,17 @@ export function PlayerPage({
       document.removeEventListener("click", closeMenu, true);
       qMenu?.remove();
     };
-  }, [snap?.tiers.length, playing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [snap?.tiers.length, snap, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* [lc-2586] 移除 ArtPlayer 内置的 time 控件。
      modernz 把时间码**分列在进度条两端**（当前时间纯白在左、总时长 muted 在右，
      modernz.lua:5778-5789），而 ArtPlayer 的 time 是左组里一个
      "当前 / 总长" 的元素 —— 结构对不上，只能自己画（见下方 .wp-time-* 覆盖层）。 */
+  /* [lc-2605] 依赖从 `playing` 改成 `snap`。
+     壳现在在起播**之前**就建好了（见 PlaybackManager.start 的 mountShell），
+     而 PlaybackManager 建壳后立刻发一次 snapshot。若仍依赖 playing，
+     起播卡住时 playing 永远为 false → 这个 effect 不跑 → 内置 time 控件残留，
+     底栏会多出一个「当前 / 总长」元素，和下面的 .wp-time-* 两端时间码重复。 */
   useEffect(() => {
     const art = (mgrRef.current?.engineRef as any)?.art as Artplayer | undefined;
     if (!art) return;
@@ -254,7 +256,7 @@ export function PlayerPage({
     } catch {
       /* 首次无该控件 */
     }
-  }, [playing]);
+  }, [snap, playing]);
 
   /* [lc-2580] 底栏「弹幕」按钮 —— 设置面板默认收起了（见 DanmakuLayer），
      需要一个入口能把它叫出来（B站 也是底栏一个「弹」字按钮）。 */
@@ -279,7 +281,7 @@ export function PlayerPage({
         };
       },
     });
-  }, [playing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [snap, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // skip 数据 + 下一集
   useEffect(() => {

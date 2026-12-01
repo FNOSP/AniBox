@@ -72,6 +72,19 @@ export class PlaybackManager {
   /** 起播。engineHost = 引擎挂载容器；events = 转给引擎的事件。 */
   async start(target: PlayTarget, engineHost: HTMLElement, events: MediaEngineEvents): Promise<void> {
     this.target = target;
+    /* [lc-2605] **先建播放器壳，再走网络**（用户明确要求：
+       「就算视频没就位，控件全部正常调试的」）。
+       原顺序是先 play_info → qualities → 转码会话，全部成功后才 new ArtPlayerEngine
+       并创建 ArtPlayer —— 而 ArtPlayer 就是控件条本身。于是任何一个请求慢/卡，
+       用户看到的就是纯黑 + 没有任何控件，连播放键都摸不到。
+       现在第一步就把带全套控件的播放器建出来，后续起播只负责换源；
+       即使起播失败，控件依然在，可以调音量/拖进度/看时间。 */
+    const shell = new ArtPlayerEngine(events);
+    await shell.mountShell(engineHost);
+    this.engine = shell;
+    this.badge = { state: "transcode", reason: "正在起播" };
+    this.emitSnapshot();
+
     /* [lc-2603] 起播的每个网络步骤都加显式上限。
        原实现从 fetchPlayInfo 到 requestTranscodeSession 全是裸 await，
        一旦某一步挂住（DNS/连接池/代理握手/浏览器层挂起），这里就永远不返回：
@@ -137,9 +150,9 @@ export class PlaybackManager {
 
     if (decision.mode === "native") {
       // ① 原生直连：video.src = webapp/stream/direct（Range 透传）
+      // [lc-2605] 壳已建好，直接换源，不要再 new 一个引擎（那会销毁控件条）
       const url = directUrl(itemGuid);
-      await this.startEngine(new ArtPlayerEngine(events), engineHost);
-      await this.engine.openDirect(url, { startSec: resumeSec });
+      await this.engine!.openDirect(url, { startSec: resumeSec });
       this.currentLink = url;
       this.isTranscode = false;
       this.currentHeight = 0;
@@ -165,10 +178,17 @@ export class PlaybackManager {
            所以不会再建，直接把 m3u8 交给 WasmEngine.openHls()，它无条件抛
            「WasmEngine 不承载 HLS」⇒ 整条播放链路失败（用户报「点击播放不了」）。
            destroy() 后 this.engine 置 null（见 startEngine/destroy），转码分支
-           会正常新建 ArtPlayerEngine。 */
+           会正常新建 ArtPlayerEngine。
+           [lc-2605] 回退时**立刻把控件壳建回来** —— 否则从「销毁 WasmEngine」
+           到「startHls 建新引擎」之间有一段没有控件条的窗口，若期间再失败，
+           用户就只剩黑屏。 */
         this.engine?.destroy();
         this.engine = null;
         this.badge = { state: "transcode", reason: "直连软解不可用，已回退转码" };
+        const shell = new ArtPlayerEngine(events);
+        await shell.mountShell(engineHost);
+        this.engine = shell;
+        this.emitSnapshot();
       }
     }
 

@@ -157,6 +157,7 @@ function buildMediaCardMarkup(entry: BlindBoxCardEntry): string {
     `<div class="bbox-art-window">${posterHtml}<i class="bbox-art-vignette"></i></div>` +
     `<i class="bbox-foil-holo"></i>` +
     `<i class="bbox-foil-glare"></i>` +
+    `<i class="bbox-fx-layer"></i>` +
     `<div class="bbox-card-plaque">` +
     `<div class="bbox-card-head-row">` +
     `<b class="bbox-card-title" title="${title}">${title}</b>` +

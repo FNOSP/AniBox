@@ -1954,6 +1954,17 @@ button.bbox-grab-zone:active {
   to { background-position: -90% 50%; }
 }
 
+/* 档位待机特效层的通用定位（官网 box.css:1942）。
+   六个档位规则只改背景/动画，位置、圆角、层级全在这里统一给；
+   少了这一块，各档位的特效层会退化成 static 元素挤在文档流里。 */
+.bbox-fx-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bbox-tile,
   .bbox-mini-pack,

@@ -6,7 +6,45 @@
 import { imgUrl, tmdbImg } from "./images";
 import type { MediaItem, TmdbDiscoverItem } from "../types";
 
-export type BlindBoxRarity = "common" | "rare" | "holo" | "ultra" | "secret";
+/* 六档稀有度（与官网 /box 同一套规格）。
+   旧的五档（common/rare/holo/ultra/secret）是按真实评分反推档位；
+   现在改成抽卡游戏口径：**档位由单抽概率抽出，卡面分数落在该档区间内**，
+   跟作品真实评分脱钩（真实评分仍保留在 entry.rating 里供详情展示）。
+
+   概率合计 100%：N 10 / R 17 / SR 20 / SSR 22 / UR 19 / 隐藏款 12。 */
+export type BlindBoxRarity = "n" | "r" | "sr" | "ssr" | "ur" | "hidden";
+
+const RARITY_ORDER: BlindBoxRarity[] = ["n", "r", "sr", "ssr", "ur", "hidden"];
+
+/** 档位规格：rank 排序 / 标签 / 概率权重 / 卡面分数区间 */
+export const RARITY_SPEC: Record<
+  BlindBoxRarity,
+  { rank: number; label: string; mark: string; weight: number; score: [number, number] }
+> = {
+  n: { rank: 1, label: "N", mark: "", weight: 10, score: [1, 3] },
+  r: { rank: 2, label: "R", mark: "", weight: 17, score: [3.5, 5] },
+  sr: { rank: 3, label: "SR", mark: "", weight: 20, score: [5.5, 7] },
+  ssr: { rank: 4, label: "SSR", mark: "", weight: 22, score: [7.5, 8.5] },
+  ur: { rank: 5, label: "UR", mark: "", weight: 19, score: [9, 9.5] },
+  hidden: { rank: 6, label: "隐藏款", mark: "", weight: 12, score: [9.6, 9.9] },
+};
+
+/** 按权重抽一个档位（纯函数，可注入 random 便于测试） */
+export function rollRarity(random: () => number = Math.random): BlindBoxRarity {
+  const total = RARITY_ORDER.reduce((s, k) => s + RARITY_SPEC[k].weight, 0);
+  let acc = random() * total;
+  for (const k of RARITY_ORDER) {
+    acc -= RARITY_SPEC[k].weight;
+    if (acc <= 0) return k;
+  }
+  return "n";
+}
+
+/** 在档位分区间内抽卡面分数（一位小数） */
+export function rollCardScore(rarity: BlindBoxRarity, random: () => number = Math.random): number {
+  const [lo, hi] = RARITY_SPEC[rarity].score;
+  return Math.round((lo + random() * (hi - lo)) * 10) / 10;
+}
 
 export type BlindBoxFoilVariant = {
   key: "reverse" | "prism";
@@ -61,11 +99,12 @@ export const RARITY_RANK_MAP: Record<
   BlindBoxRarity,
   { rank: number; mark: string; label: string }
 > = {
-  common: { rank: 1, mark: "◆", label: "COMMON" },
-  rare: { rank: 2, mark: "◆◆", label: "RARE" },
-  holo: { rank: 3, mark: "◆◆◆", label: "HOLO RARE" },
-  ultra: { rank: 4, mark: "★★★", label: "ULTRA RARE" },
-  secret: { rank: 5, mark: "✦✦✦", label: "SECRET RARE" },
+  n: { rank: 1, mark: "", label: "N" },
+  r: { rank: 2, mark: "", label: "R" },
+  sr: { rank: 3, mark: "", label: "SR" },
+  ssr: { rank: 4, mark: "", label: "SSR" },
+  ur: { rank: 5, mark: "", label: "UR" },
+  hidden: { rank: 6, mark: "", label: "隐藏款" },
 };
 
 /** 判定库内条目是否已看（飞牛服务端 watched 字段 ∪ 本地降级标记） */
@@ -92,18 +131,6 @@ export function parseRating(item: MediaItem): number | null {
   const n = Number(item.vote_average ?? item.series_rating);
   if (!Number.isFinite(n) || n <= 0) return null;
   return Math.round(n * 10) / 10;
-}
-
-function ratingToRarity(rating: number | null, fav: boolean, unwatchedBonus: boolean): BlindBoxRarity {
-  if (rating !== null) {
-    if (rating >= 8.6 || (fav && rating >= 8.2)) return "secret";
-    if (rating >= 8.0 || (fav && rating >= 7.5)) return "ultra";
-    if (rating >= 7.3) return "holo";
-    if (rating >= 6.5) return "rare";
-    return "common";
-  }
-  if (fav) return "holo";
-  return unwatchedBonus ? "rare" : "common";
 }
 
 function buildLibraryMetaLine(item: MediaItem, kind: "movie" | "tv", year: string): string {
@@ -146,11 +173,12 @@ function makeLibraryEntry(item: MediaItem, watchedOverrides: Set<string>): Blind
   const watched = isMediaWatched(item, watchedOverrides);
   const mediaKind = resolveMediaKind(item);
   const year = extractYear(item);
+  /* 真实评分：仅作详情/排序参考，不再决定档位 */
   const rating = parseRating(item);
-  const fav = Boolean(item.is_favorite && item.is_favorite > 0);
-  const rarity = ratingToRarity(rating, fav, !watched);
+  /* 档位按概率抽（抽卡游戏口径），与作品真实评分无关 */
+  const rarity = rollRarity();
   const meta = RARITY_RANK_MAP[rarity];
-  const foilChance = rarity === "secret" || rarity === "ultra" ? 0.55 : 0.22;
+  const foilChance = rarity === "hidden" || rarity === "ur" ? 0.55 : 0.22;
   const foilVariant =
     Math.random() < foilChance
       ? FOIL_VARIANTS[Math.floor(Math.random() * FOIL_VARIANTS.length)]
@@ -181,9 +209,9 @@ function makeTrendingEntry(cand: BlindBoxTrendingCandidate): BlindBoxCardEntry {
     typeof item.rating === "number" && Number.isFinite(item.rating) && item.rating > 0
       ? Math.round(item.rating * 10) / 10
       : null;
-  const rarity = ratingToRarity(rating, false, true);
+  const rarity = rollRarity();
   const meta = RARITY_RANK_MAP[rarity];
-  const foilChance = rarity === "secret" || rarity === "ultra" ? 0.55 : 0.26;
+  const foilChance = rarity === "hidden" || rarity === "ur" ? 0.55 : 0.26;
   const foilVariant =
     Math.random() < foilChance
       ? FOIL_VARIANTS[Math.floor(Math.random() * FOIL_VARIANTS.length)]
@@ -355,7 +383,7 @@ export function drawBlindBoxPack(
       entries: [],
       isGodPack: false,
       maxRank: 1,
-      topRarity: "common",
+      topRarity: "n",
       unwatchedPoolSize: unwatchedPool.length,
       totalLibrarySize: libPool.length,
       trendingPoolSize: trendPool.length,
@@ -373,7 +401,7 @@ export function drawBlindBoxPack(
   }
 
   let maxRank = 1;
-  let topRarity: BlindBoxRarity = "common";
+  let topRarity: BlindBoxRarity = "n";
   let highCount = 0;
   for (const e of sorted) {
     if (e.rarityRank > maxRank) {

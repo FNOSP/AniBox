@@ -737,6 +737,48 @@ pub(crate) fn qr_svg_data_uri(text: &str) -> Result<String, String> {
     Ok(format!("data:image/svg+xml;base64,{}", STANDARD.encode(s.as_bytes())))
 }
 
+/// [lc-2627] 把**上游给的二维码图片 URL** 拉下来转成 data URI。
+///
+/// 为什么需要：百度 `device/code` 返回的 `qrcode_url` 指向**一张现成的 PNG**
+/// （实测 1205 字节、`\x89PNG` 开头），它的**内容不是可再编码的文本**。
+/// 早期实现把 `qrcode_url` 当文本又喂给 `qr_svg_data_uri`，
+/// 于是生成了一张「内容是这串 URL」的二维码 —— 手机扫出来是一段网址，
+/// 而不是登录确认（用户实测报障）。
+///
+/// 正确做法有两条，按顺序尝试：
+///   ① 直接下载 qrcode_url 作为图片（百度就是这条路）；
+///   ② 上游没给图、只给了「验证页 + 用户码」时，才用 `qr_svg_data_uri` 自绘
+///      （下游 115 走的是这条，它的 `qrcode` 字段是可编码文本）。
+pub(crate) async fn qr_image_url_to_data_uri(url: &str) -> Result<String, String> {
+    let resp = client()
+        .get(url)
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+        .send()
+        .await
+        .map_err(|e| format!("下载二维码图片失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("下载二维码图片失败: 上游 HTTP {}", resp.status().as_u16()));
+    }
+    // 按魔数判定图片类型，不信 Content-Type（各家不规范）
+    let bytes = resp.bytes().await.map_err(|e| format!("读取二维码图片失败: {e}"))?;
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8") {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() > 4 && &bytes[0..4] == b"<svg" || bytes.starts_with(b"<?xml") {
+        // 少数上游直接回 SVG
+        return Ok(format!("data:image/svg+xml;base64,{}", STANDARD.encode(&bytes)));
+    } else {
+        return Err(format!(
+            "上游返回的不是图片（前 8 字节 {:?}）",
+            &bytes[..bytes.len().min(8)]
+        ));
+    };
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
+}
+
 use base64::engine::general_purpose::STANDARD;
 
 fn now_ms() -> u64 {

@@ -15,6 +15,10 @@ mod cloud;
 //   cloud_guangya —— 光鸭（OAuth 设备码登录 + 列表 + 取链 + token 续期）
 mod cloud_123;
 mod cloud_guangya;
+// [lc-2616] 阿里云盘桌面 OAuth + secp256k1 设备签名（网页扫码通道 2024 后已失效）
+mod aliyun_oauth;
+// [lc-2616] 网盘开放平台登录：115 设备码 + 百度/123 OAuth 授权码（构建期注入应用凭据）
+mod cloud_oauth;
 // [lc-1811] 云盘直链本地续签代理 + ffmpeg HLS 本地转码（播放中途换链）
 mod cloud_proxy;
 // [lc-2568] 网盘文件名解析器：多候选标题 + 文件夹兜底 + 技术标签剔除（思路借鉴 boxplayer
@@ -5254,6 +5258,14 @@ pub fn run() {
             cloud::cloud_sources_status,
             cloud::cloud_qr_start,
             cloud::cloud_qr_poll,
+            // [lc-2616] 阿里云盘：桌面 OAuth 登录（内嵌 webview + secp256k1 设备签名）。
+            // 网页扫码通道已失效，这是阿里唯一可用的登录路径。
+            aliyun_oauth::aliyun_oauth_login,
+            // [lc-2616] 开放平台登录：115 设备码 + 百度/123 浏览器授权码
+            cloud_oauth::cloud_oauth_start_115,
+            cloud_oauth::cloud_oauth_poll_115,
+            cloud_oauth::cloud_oauth_login_baidu,
+            cloud_oauth::cloud_oauth_login_123,
             cloud::cloud_logout,
             // [lc-2232] Cookie 手工登录（百度扫码在本机实测被上游回通用 310005，改走可验证路径）
             cloud::cloud_login_cookie,

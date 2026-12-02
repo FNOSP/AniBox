@@ -240,41 +240,73 @@ async fn qr_poll_core(
     if status != 2 {
         return Ok((status, None));
     }
-    // 已确认：换 Cookie
+    /* [lc-2616] 换 Cookie 必须按 115 的**真实跳转链**来，这是「扫码成功但登录失败」的最后一个失败点：
+       ① `passportapi.115.com/app/1.0/web/1.0/login/qrcode` 通常**先回 302**，
+          真正的 UID/CID/SEID 在后续跳（`115.com/?ct=login&ac=ajax&is_ssl=1`）才下发；
+       ② 旧实现用 `client_noredir()` 不跟重定向 → 只看第一跳的响应，三个 Cookie 全空
+          → 报「换取登录 Cookie 失败（UID/CID/SEID 不全）」。用户看到的正是这句报错。
+
+       所以手动跟最多 5 跳、**逐跳累积** Set-Cookie（后出现的覆盖先出现的）。
+       必须带 Referer：115 登录接口校验来源，缺了回 `参数错误`（实测 40100000）。 */
     let login_url = format!(
         "https://passportapi.115.com/app/1.0/web/1.0/login/qrcode?account={uid}&app=web&v=1.0&time={time}&sign={sign}"
     );
-    let resp = client_noredir()
-        .get(&login_url)
-        .send()
-        .await
-        .map_err(|e| format!("登录请求失败: {e}"))?;
-    let (mut uid_c, mut cid_c, mut seid_c) = (String::new(), String::new(), String::new());
-    for val in resp.headers().get_all(reqwest::header::SET_COOKIE) {
-        let s = val.to_str().unwrap_or("");
-        let mut it = s.split(';');
-        let pair = it.next().unwrap_or("");
-        let mut kv = pair.splitn(2, '=');
-        let name = kv.next().unwrap_or("").trim();
-        let value = kv.next().unwrap_or("").trim();
-        match name {
-            "UID" => uid_c = value.to_string(),
-            "CID" => cid_c = value.to_string(),
-            "SEID" => seid_c = value.to_string(),
-            _ => {}
+    let mut cookies: std::collections::HashMap<String, String> = Default::default();
+    let mut body_text = String::new();
+    let mut last_status = 0u16;
+    let mut cur = login_url;
+    for hop in 0..5 {
+        let resp = client_noredir()
+            .get(&cur)
+            .header("Referer", "https://115.com/")
+            .header("User-Agent", UA_115)
+            .send()
+            .await
+            .map_err(|e| format!("登录请求失败: {e}"))?;
+        last_status = resp.status().as_u16();
+        for val in resp.headers().get_all(reqwest::header::SET_COOKIE) {
+            let s = val.to_str().unwrap_or("");
+            if let Some((name, value)) = cookie_pair(s) {
+                cookies.insert(name, value); // 逐跳覆盖：后下发的才是最终有效值
+            }
         }
+        if resp.status().is_redirection() {
+            let Some(loc) = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|h| h.to_str().ok())
+                .map(str::to_string)
+            else {
+                break;
+            };
+            cur = resolve_location(&cur, &loc);
+            crate::libmpv::trace(&format!(
+                "[lc-2616] 115 登录第 {} 跳 → {}",
+                hop + 1,
+                cur.split('?').next().unwrap_or("")
+            ));
+            continue;
+        }
+        body_text = resp.text().await.unwrap_or_default();
+        break;
     }
+    let (uid_c, cid_c, seid_c) = (
+        cookies.get("UID").cloned().unwrap_or_default(),
+        cookies.get("CID").cloned().unwrap_or_default(),
+        cookies.get("SEID").cloned().unwrap_or_default(),
+    );
     if uid_c.is_empty() || cid_c.is_empty() || seid_c.is_empty() {
         crate::libmpv::trace(&format!(
-            "[lc-1903] 115 login/qrcode Cookie 不全（UID={} CID={} SEID={}，HTTP {}）",
+            "[lc-2616] 115 login/qrcode Cookie 不全（UID={} CID={} SEID={}，末跳 HTTP {last_status}，累计 Cookie {} 条: {}）",
             !uid_c.is_empty(),
             !cid_c.is_empty(),
             !seid_c.is_empty(),
-            resp.status().as_u16()
+            cookies.len(),
+            cookies.keys().cloned().collect::<Vec<_>>().join(",")
         ));
         return Err("115 已确认，但换取登录 Cookie 失败（UID/CID/SEID 不全），请重新扫码".into());
     }
-    let body = resp.text().await.unwrap_or_default();
+    let body = body_text;
     let user_name = serde_json::from_str::<Value>(&body)
         .ok()
         .and_then(|b| {
@@ -284,6 +316,46 @@ async fn qr_poll_core(
         })
         .unwrap_or_default();
     Ok((2, Some((uid_c, cid_c, seid_c, user_name))))
+}
+
+/// [lc-2616] 从一条 `Set-Cookie` 头里取出 `name=value`。
+///
+/// 只取分号前的部分（属性 Path/HttpOnly/Secure 一律丢掉）—— CookieJar 只认 name=value。
+fn cookie_pair(raw: &str) -> Option<(String, String)> {
+    let pair = raw.split(';').next().unwrap_or("").trim();
+    let (name, value) = pair.split_once('=')?;
+    let name = name.trim();
+    let value = value.trim();
+    if name.is_empty() || value.is_empty() {
+        None
+    } else {
+        Some((name.to_string(), value.to_string()))
+    }
+}
+
+/// [lc-2616] 把相对 `Location` 补成绝对 URL。
+///
+/// 115 的登录跳转实测三种形态：绝对（`https://115.com/...`）、根相对（`/?ct=login`）、
+/// 路径相对（`login/xxx`）。拼错域名会让下一跳 404，拿不到 Cookie。
+fn resolve_location(base: &str, loc: &str) -> String {
+    if loc.starts_with("http://") || loc.starts_with("https://") {
+        loc.to_string()
+    } else if loc.starts_with('/') {
+        // 取 base 的 scheme+host
+        if let Some(idx) = base.find("://") {
+            let rest = &base[idx + 3..];
+            let host_end = rest.find('/').map(|i| idx + 3 + i).unwrap_or(base.len());
+            format!("{}{}", &base[..host_end], loc)
+        } else {
+            loc.to_string()
+        }
+    } else {
+        // 路径相对：取 base 到最后一个 '/'
+        match base.rfind('/') {
+            Some(i) => format!("{}/{}", &base[..i], loc),
+            None => loc.to_string(),
+        }
+    }
 }
 
 /// 登录状态（不打网络，只看本地 Cookie + 名称）。
@@ -621,6 +693,48 @@ mod tests {
             let is_video = name != "noext" && VIDEO_EXTS.contains(&ext.as_str());
             assert_eq!(is_video, video, "{name}");
         }
+    }
+
+    /// [lc-2616] `Set-Cookie` 解析：只取 name=value，属性丢掉。
+    ///
+    /// 这条锁的是「扫码成功但拿不到 UID/CID/SEID」的根因之一 ——
+    /// 旧实现手写 split(';') 后直接匹配名字，遇到 `SEID=abc; Path=/; HttpOnly` 没问题，
+    /// 但遇到带引号值或空值会把脏数据写进 Cookie。这里统一走纯函数。
+    #[test]
+    fn cookie_pair_strips_attributes() {
+        assert_eq!(
+            cookie_pair("SEID=abc123; Path=/; HttpOnly; Secure"),
+            Some(("SEID".into(), "abc123".into()))
+        );
+        // 无属性
+        assert_eq!(cookie_pair("UID=12345"), Some(("UID".into(), "12345".into())));
+        // 空值 / 无等号 / 空名 → 都不要（脏数据写进 Cookie 会让后续请求 400）
+        assert_eq!(cookie_pair("CID=; Path=/"), None);
+        assert_eq!(cookie_pair("nonsense"), None);
+        assert_eq!(cookie_pair("=v; Path=/"), None);
+        assert_eq!(cookie_pair(""), None);
+    }
+
+    /// [lc-2616] `Location` 补全三种形态。
+    ///
+    /// 115 登录是**多跳**：`passportapi.../login/qrcode` → 302 → `115.com/?ct=login...`。
+    /// 拼错 host 会让下一跳 404，直接把「最后一跳才下发的 UID/CID/SEID」丢掉。
+    #[test]
+    fn resolve_location_handles_three_shapes() {
+        let base = "https://passportapi.115.com/app/1.0/web/1.0/login/qrcode?account=x";
+        // 绝对
+        assert_eq!(
+            resolve_location(base, "https://115.com/?ct=login&ac=ajax&is_ssl=1"),
+            "https://115.com/?ct=login&ac=ajax&is_ssl=1"
+        );
+        // 根相对：换 host 保留当前 host 的 scheme+host
+        assert_eq!(resolve_location(base, "/app/1.0/web/1.0/next"), "https://passportapi.115.com/app/1.0/web/1.0/next");
+        // 路径相对：替换**路径最后一段**（RFC 3986：base 的目录 + loc）
+        // base 是 .../login/qrcode，所以 "next" → .../login/next
+        assert_eq!(
+            resolve_location(base, "next"),
+            "https://passportapi.115.com/app/1.0/web/1.0/login/next"
+        );
     }
 }
 

@@ -21,8 +21,71 @@ const KEYS: &[(&str, &str)] = &[
 fn main() {
     emit_authx_materials();
     emit_opensub_key();
+    emit_cloud_app_credentials();
     emit_common_controls_dependency();
     tauri_build::build()
+}
+
+/// [lc-2616] 注入网盘**开放平台**应用凭据（115 / 百度 / 123）。
+///
+/// 为什么需要：网页扫码通道 2024 后风控收紧（出码正常、扫码确认也成功，但换不到凭据）。
+/// 官方通道（115 `open/authDeviceCode`、百度 `openapi.baidu.com/oauth/2.0`、
+/// 123 `open-api.123pan.com/api/v1/oauth2`）**必须带自建应用的 client_id** ——
+/// 实测空 client_id 直接回 `{"code":40140106,"message":"App ID 无效"}`。
+///
+/// 来源：`<repo>/secrets/cloud-apps.local`（gitignore 覆盖），`KEY=value` 每行一项：
+///
+/// ```text
+/// DRIVE115_CLIENT_ID=...
+/// DRIVE115_CLIENT_SECRET=...
+/// BAIDU_APP_ID=...
+/// BAIDU_APP_SECRET=...
+/// CLOUD123_CLIENT_ID=...
+/// CLOUD123_CLIENT_SECRET=...
+/// ```
+///
+/// 缺失时**不中断构建**，只 warn：对应网盘的登录会明确提示「需配置应用凭据」，
+/// 阿里（内置桌面 client）与夸克不受影响。
+fn emit_cloud_app_credentials() {
+    const KEYS: &[(&str, &str)] = &[
+        ("DRIVE115_CLIENT_ID", "ANIBOX_115_CLIENT_ID"),
+        ("DRIVE115_CLIENT_SECRET", "ANIBOX_115_CLIENT_SECRET"),
+        ("BAIDU_APP_ID", "ANIBOX_BAIDU_APP_ID"),
+        ("BAIDU_APP_SECRET", "ANIBOX_BAIDU_APP_SECRET"),
+        ("CLOUD123_CLIENT_ID", "ANIBOX_123_CLIENT_ID"),
+        ("CLOUD123_CLIENT_SECRET", "ANIBOX_123_CLIENT_SECRET"),
+    ];
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let repo_root = manifest.parent().map(Path::to_path_buf).unwrap_or(manifest);
+    let file = repo_root.join("secrets").join("cloud-apps.local");
+    if file.is_file() {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+    let parsed = std::fs::read_to_string(&file).ok().map(|b| parse(&b));
+    let mut missing: Vec<&str> = Vec::new();
+    for (src_key, env_key) in KEYS {
+        // 文件 → 构建进程环境变量（同名）→ 空
+        let from_file = parsed.as_ref().and_then(|m| {
+            m.iter()
+                .find(|(k, _)| k == src_key)
+                .map(|(_, v)| v.clone())
+        });
+        let value = from_file
+            .or_else(|| std::env::var(env_key).ok())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        match value {
+            Some(v) => println!("cargo:rustc-env={env_key}={v}"),
+            None => missing.push(src_key),
+        }
+    }
+    if !missing.is_empty() {
+        println!(
+            "cargo:warning=未注入网盘开放平台凭据 {:?}（secrets/cloud-apps.local 缺失或缺该字段）：\
+             对应网盘将无法登录（阿里/夸克不受影响）",
+            missing
+        );
+    }
 }
 
 /// [lc-1749] 给链接器补 Common-Controls v6 清单依赖（Windows/MSVC）。

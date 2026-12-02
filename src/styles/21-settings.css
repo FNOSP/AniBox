@@ -1347,3 +1347,41 @@
 @media (prefers-reduced-motion: reduce) {
   .mesh-swatch { transition: none; }
 }
+
+/* ── [mesh-bg] 设置页里的动态底色预览 ──
+   尺寸：宽 100% × 高 96px，圆角跟 .set-range 一档（--r-md），保持设置面板内的控件一致性。
+   内部结构与主背景同构（canvas 层 + 主题薄纱层），薄纱 alpha 由 JS 按 veil.ts 的常数算出，
+   所以「预览里看到的浓度」= 实际生效的浓度（不是另调的一套）。 */
+.mesh-preview {
+  position: relative;
+  width: 100%;
+  height: 96px;
+  overflow: hidden;
+  border-radius: var(--r-md);
+  /* 无彩描边：深浅主题下都能圈出预览边界，不引色相 */
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  isolation: isolate;
+}
+.mesh-preview-canvas {
+  position: absolute;
+  inset: 0;
+}
+.mesh-preview-veil {
+  position: absolute;
+  inset: 0;
+  /* 背景色由组件内联（按主题与可见度实时算），这里只留过渡让滑杆拖动更顺 */
+  transition: background var(--dur-tap) linear;
+}
+.mesh-preview-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  background: var(--bg-1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mesh-preview-veil { transition: none; }
+}

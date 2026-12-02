@@ -37,8 +37,9 @@ import {
   setAdultSourcesEnabled,
 } from "../../lib/adultSources";
 import { DUR } from "../../lib/motion";
-// [mesh-bg] 动态底色：预设色表（托盘选项/默认值来源）
-import { MESH_DEFAULT_COLORS, MESH_DEFAULT_PRESET, MESH_PRESETS } from "../background/palette";
+// [mesh-bg] 动态底色：预设色表（托盘选项/默认值来源）+ 设置页实时预览
+import { MESH_DEFAULT_COLORS, MESH_DEFAULT_PRESET, MESH_PRESETS, resolveMeshPalette } from "../background/palette";
+import { MeshPreview } from "../background/MeshPreview";
 import {
   AppInfo,
   AppSettings,
@@ -386,6 +387,7 @@ export function SettingsPanel({
   settings,
   onSettings,
   initialTab,
+  theme,
 }: {
   onClose: () => void;
   /** [lc-1886] 打开时默认选中的标签（如从侧栏用户行点进来直接落在「账号」）。 */
@@ -400,7 +402,18 @@ export function SettingsPanel({
   /** 设置项（App 持有：轮播 Logo / 性能模式都要在面板外生效） */
   settings: AppSettings;
   onSettings: (patch: Partial<AppSettings>) => void | Promise<void>;
+  /** [mesh-bg] 当前主题：动态底色预览要按主题选色板（与主背景同源，不能各算一套） */
+  theme?: "light" | "dark";
 }) {
+  /* [mesh-bg] 预览用的配色：与主背景共用 resolveMeshPalette（同源，避免预览与实际不一致）。
+     theme 缺省时回落到 DOM 上的真实主题 —— 面板可能被独立渲染（如测试/未来复用到别处）。 */
+  const meshTheme: "light" | "dark" =
+    theme ?? (typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light");
+  const previewPalette = resolveMeshPalette(
+    settings.meshBgPreset ?? MESH_DEFAULT_PRESET,
+    meshTheme,
+    settings.meshBgColors ?? MESH_DEFAULT_COLORS,
+  );
   type Stats = { bytes: number; files: number; limitMb: number; dir: string };
   const [stats, setStats] = useState<Stats | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2076,6 +2089,23 @@ export function SettingsPanel({
                   </div>
                   {settings.meshBgEnabled && (
                     <>
+                      {/* [mesh-bg] 实时预览：用户还没开开关也能先看效果；改配色/速度/浓度即时反映。
+                          刻意不跟「动态底色」开关联动 —— 预览的意义就是帮用户决定要不要开。 */}
+                      <div className="set-row set-row-col">
+                        <span className="set-k">预览</span>
+                        <MeshPreview
+                          colors={previewPalette.colors}
+                          distortion={previewPalette.distortion}
+                          swirl={previewPalette.swirl}
+                          speed={(settings.meshBgSpeed ?? 0.6) === 0 ? 0 : Math.max(0.35, settings.meshBgSpeed ?? 0.6)}
+                          opacity={settings.meshBgOpacity ?? 35}
+                          theme={meshTheme}
+                          disabled={settings.perfMode}
+                        />
+                        <div className="set-desc">
+                          预览按缩略尺寸渲染，实际背景铺满整个窗口，色斑位置会不同
+                        </div>
+                      </div>
                       <div className="set-row">
                         <div>
                           <span className="set-k">配色</span>

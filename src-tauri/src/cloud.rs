@@ -68,6 +68,12 @@ fn load_auth() -> serde_json::Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// [lc-2616] 读某家已落盘的凭据（不存在 → None）。供 `aliyun_oauth` 恢复设备身份用：
+/// 同一账号重复登录要复用原来的 secp256k1 密钥，换新密钥上游会判成新设备。
+pub(crate) fn load_provider_auth(provider: &str) -> Option<Value> {
+    load_auth().get(provider).cloned()
+}
+
 pub(crate) fn save_provider_auth(provider: &str, cred: Value) -> Result<(), String> {
     let p = auth_path().ok_or("app_data_dir 未初始化")?;
     if let Some(dir) = p.parent() {
@@ -132,6 +138,25 @@ fn client_noredir() -> &'static reqwest::Client {
     })
 }
 
+/// [lc-2616] 供 `aliyun_oauth` 等子模块复用的 POST JSON（实现与 `post_json` 同一套，
+/// 只是暴露成 `pub(crate)` —— 阿里桌面 OAuth 的 `/token/get` 与 `/token/refresh`
+/// 必须带设备签名头，不能另写一份 HTTP 逻辑）。
+pub(crate) async fn post_json_pub(
+    url: &str,
+    body: Value,
+    hdrs: &[(String, String)],
+) -> Result<Value, String> {
+    post_json(url, body, hdrs).await
+}
+
+/// [lc-2616] 供子模块复用的 GET（同上）。
+pub(crate) async fn get_json_with_headers_pub(
+    url: &str,
+    hdrs: &[(String, String)],
+) -> Result<Value, String> {
+    get_json(url, hdrs).await
+}
+
 async fn get_json(url: &str, hdrs: &[(String, String)]) -> Result<Value, String> {
     let mut req = client().get(url);
     for (k, v) in hdrs {
@@ -190,6 +215,16 @@ async fn post_json(url: &str, body: Value, hdrs: &[(String, String)]) -> Result<
     serde_json::from_str(&text).map_err(|_| {
         format!("返回非 JSON：{}", text.chars().take(120).collect::<String>())
     })
+}
+
+/// [lc-2616] 供 `cloud_oauth` 复用（百度/123/115 的开放平台换 token 都是表单 POST）。
+/// 丢掉第二个返回值（Set-Cookie 列表）：开放平台通道不靠 Cookie 鉴权。
+pub(crate) async fn post_form_pub(
+    url: &str,
+    form: &[(String, String)],
+    hdrs: &[(String, String)],
+) -> Result<Value, String> {
+    post_form(url, form, hdrs).await.map(|(v, _)| v)
 }
 
 async fn post_form(url: &str, form: &[(String, String)], hdrs: &[(String, String)]) -> Result<(Value, Vec<String>), String> {
@@ -1003,37 +1038,17 @@ pub async fn cloud_qr_start(provider: String) -> Result<Value, String> {
                 "打开百度网盘 App 扫一扫登录".to_string(),
             )
         }
-        // 阿里：newlogin/qrcode/generate.do → codeContent（二维码内容文本，本地渲）
-        // 实测响应 content.data = {t, codeContent, ck, resultCode, processFinished}
+        /* [lc-2616] 阿里**不再走网页扫码**。
+           `passport.aliyundrive.com/newlogin/qrcode/` 这条通道 2024 后风控收紧：
+           出码正常、手机确认也成功，但换凭据（bizExt）被拒 —— 用户看到的就是「扫完报错」。
+           现在改走桌面客户端 OAuth（`aliyun_oauth.rs`，内嵌 webview + secp256k1 设备签名），
+           入口是 `aliyun_oauth_login` 命令，**不经过这里**。
+           保留这条分支只为给旧前端一个明确的错误，而不是静默失败。 */
         "aliyun" => {
-            let v = get_json(
-                "https://passport.aliyundrive.com/newlogin/qrcode/generate.do?appName=aliyun_drive&fromSite=52&appEntrance=request",
-                &[("Referer".into(), "https://www.alipan.com/".into())],
-            )
-            .await?;
-            let url = g_str(&v, &["/content/data/codeContent", "/content/data/qrCodeUrl"], &["codeContent", "qrCodeUrl"]);
-            let t = g_str(&v, &["/content/data/t"], &["t"]);
-            let ck = g_str(&v, &["/content/data/ck"], &["ck"]);
-            if url.is_empty() || t.is_empty() {
-                return Err(format!("阿里云盘二维码获取失败: {v}"));
-            }
-            // [lc-2232] 诊断：阿里「刚出码就过期」的历史排查里，日志缺了最关键的一环 ——
-            // 取码到底成没成功、t/ck 有没有拿到。这里记长度与指纹（不落原值）：
-            //   · t 是**数字**（如 1795009644916），长度 13；拿到 0 长度说明字段层级变了；
-            //   · ck 是 32 位 hex。
-            crate::libmpv::trace(&format!(
-                "[lc-2232] aliyun qr_start: t={}位 ck={}位 codeContent={} status={} resultCode={}",
-                t.len(),
-                ck.len(),
-                if url.contains("qrcodeCheck") { "qrcodeCheck" } else { "其它" },
-                v.pointer("/content/status").and_then(|x| x.as_i64()).map(|x| x.to_string()).unwrap_or("-".into()),
-                v.pointer("/content/data/resultCode").and_then(|x| x.as_i64()).map(|x| x.to_string()).unwrap_or("-".into()),
-            ));
-            (
-                json!({ "t": t, "ck": ck }),
-                qr_svg_data_uri(&url)?,
-                "打开阿里云盘 App 扫一扫登录".to_string(),
-            )
+            return Err(
+                "阿里云盘已改用「浏览器授权」登录，请点弹窗里的对应按钮（网页扫码通道已失效）"
+                    .into(),
+            );
         }
         // 123：qr-code/generate → {url, uniID}（实测 2026-10）；二维码内容 = url?uniID=
         "123" => {
@@ -1332,103 +1347,10 @@ async fn poll_provider(
             let cred = json!({ "cookies": cookies, "user_name": "百度网盘", "saved_at_ms": now_ms() });
             Ok((2, Some("百度网盘".into()), Some(cred)))
         }
-        // 阿里：query.do → qrCodeStatus NEW/SCANED/CONFIRMED/EXPIRED；CONFIRMED 解 bizExt → refresh_token → token/refresh
-        "aliyun" => {
-            let t = g_str(d, &["/t"], &["t"]);
-            let ck = g_str(d, &["/ck"], &["ck"]);
-            // [lc-1902] **必须 POST + 表单体**（t/ck 放 body）。实测把 t/ck 拼在 query 上走 GET，
-            // 上游一律秒回 `{"qrCodeStatus":"EXPIRED","status":-1}` —— 这就是用户看到的
-            // 「二维码刚出来就过期」：不是有效期短，而是查询姿势不对。
-            // [lc-2232] **真凶**：`appName/fromSite/appEntrance` 必须出现在 **POST body** 里。
-            // 只用 query 传（旧做法）上游一律秒回 `qrCodeStatus=EXPIRED` —— 用户看到的就是
-            // 「二维码刚出来就过期」。实测五组对照（2026-11-18）：
-            //   GET+query            → EXPIRED
-            //   POST 表单（仅 t/ck）  → EXPIRED
-            //   POST 表单 + 带 cookie → EXPIRED
-            //   POST 表单 + appName 等进 body → **NEW** ✅
-            let (v, _) = post_form(
-                "https://passport.aliyundrive.com/newlogin/qrcode/query.do",
-                &[
-                    ("t".into(), t),
-                    ("ck".into(), ck),
-                    ("appName".into(), "aliyun_drive".into()),
-                    ("fromSite".into(), "52".into()),
-                    ("appEntrance".into(), "request".into()),
-                ],
-                &[("Referer".into(), "https://www.alipan.com/".into())],
-            )
-            .await?;
-            let status = g_str(&v, &["/content/data/qrCodeStatus"], &["qrCodeStatus"]);
-            // [lc-2232] 诊断：以前这一支只在 status!=0 时打一行「status=3」，看不出上游到底回了什么。
-            // 现在把原始判定依据打出来（不含凭据）：状态、status/-1 码、ck 是否轮换。
-            // 注意：`hasError`/content.status 是上游给出的失败依据，排查「刚出码就过期」时必须看。
-            if status != "NEW" {
-                crate::libmpv::trace(&format!(
-                    "[lc-2232] aliyun poll: qrCodeStatus={status} content.status={} hasError={} processFinished={}",
-                    v.pointer("/content/status").and_then(|x| x.as_i64()).map(|x| x.to_string()).unwrap_or("-".into()),
-                    v.get("hasError").and_then(|x| x.as_bool()).map(|x| x.to_string()).unwrap_or("-".into()),
-                    v.pointer("/content/data/processFinished").and_then(|x| x.as_bool()).map(|x| x.to_string()).unwrap_or("-".into()),
-                ));
-            }
-            match status.as_str() {
-                "CONFIRMED" => {}
-                "SCANED" => return Ok((1, None, None)),
-                // 上游确实说过期：按 status=3 交给前端自动换码（不是错误）。
-                // [lc-2232] 若这里频繁出现而用户还没扫，多半是 t/ck 与生成时不是一对
-                // （见 start 分支的 trace：t 若为空/被当成字符串会直接换码失败）。
-                "EXPIRED" => return Ok((QR_EXPIRED, None, None)),
-                _ => return Ok((0, None, None)),
-            }
-            let biz = v.pointer("/content/data/bizExt").and_then(|x| x.as_str()).unwrap_or("");
-            if biz.is_empty() {
-                crate::libmpv::trace("[lc-1903] aliyun CONFIRMED 但响应里没有 bizExt");
-                return Err("阿里云盘已确认，但上游未返回登录凭据（bizExt 缺失），请重新扫码".into());
-            }
-            let decoded = STANDARD
-                .decode(biz.trim())
-                .map_err(|e| format!("bizExt 解码失败: {e}"))?;
-            let bv: Value = serde_json::from_slice(&decoded).map_err(|e| format!("bizExt 解析失败: {e}"))?;
-            // [lc-1903] bizExt 解出来是 `pds_login_result`：正常给 refreshToken，部分版本/灰度
-            // 直接给 accessToken + defaultDriveId（camelCase 与 snake_case 都出现过）。
-            // 旧代码只认 `/pds_login_result/refreshToken`，字段一变就 Err → 前端显示「网络不稳定」。
-            let pick = |camel: &str, snake: &str| -> String {
-                let p1 = format!("/pds_login_result/{camel}");
-                let p2 = format!("/pds_login_result/{snake}");
-                g_str(&bv, &[p1.as_str(), p2.as_str()], &[camel, snake])
-            };
-            let refresh_token = pick("refreshToken", "refresh_token");
-            let access_token = pick("accessToken", "access_token");
-            let drive_id = pick("defaultDriveId", "default_drive_id");
-            let nick = pick("nickName", "nick_name");
-            let user_name = pick("userName", "user_name");
-            let cred = if !access_token.is_empty() && !drive_id.is_empty() {
-                // 上游已经把可用凭据直接给了，省掉一次 token/refresh（少一个失败点）
-                crate::libmpv::trace("[lc-1903] aliyun CONFIRMED：bizExt 直接带 accessToken，跳过 token/refresh");
-                json!({
-                    "access_token": access_token,
-                    "refresh_token": refresh_token,
-                    "drive_id": drive_id,
-                    "user_name": if !nick.is_empty() { nick } else if !user_name.is_empty() { user_name } else { "阿里云盘".to_string() },
-                    "saved_at_ms": now_ms(),
-                })
-            } else if !refresh_token.is_empty() {
-                crate::libmpv::trace("[lc-1903] aliyun CONFIRMED：bizExt 只带 refreshToken，走 token/refresh");
-                aliyun_refresh(&refresh_token).await?
-            } else {
-                crate::libmpv::trace(&format!(
-                    "[lc-1903] aliyun bizExt 无 access/refresh token（keys: {}）",
-                    bv.pointer("/pds_login_result")
-                        .and_then(|x| x.as_object())
-                        .map(|o| o.keys().cloned().collect::<Vec<_>>().join(","))
-                        .unwrap_or_default()
-                ));
-                return Err("阿里云盘已确认，但凭据里没有可用 token，请重新扫码".into());
-            };
-            let user_name = cred.get("user_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            Ok((2, Some(user_name), Some(cred)))
-        }
-        // 123：qr-code/result?uniID=（实测轮询端点在；data.loginStatus 判态，
-        // 确认时响应携带 Set-Cookie）
+        /* [lc-2616] 阿里的网页扫码轮询已废弃（通道失效，见 qr_start 的说明）。
+           现在登录走 `aliyun_oauth_login`（桌面 OAuth + 设备签名）。
+           保留分支只为明确报错，避免前端拿到含糊的「不支持的网盘」。 */
+        "aliyun" => Err("阿里云盘已改用「浏览器授权」登录（网页扫码通道已失效）".into()),
         "123" => {
             let uni_id = g_str(d, &["/uniID", "/gid"], &["uniID"]);
             let url = format!("https://user.123pan.cn/api/user/qr-code/result?uniID={}", urlencoding::encode(&uni_id));
@@ -1571,11 +1493,79 @@ pub async fn cloud_list(
             };
             Ok(json!({ "items": quark_items(&list), "nextCursor": next_cursor }))
         }
-        // 百度：api/list（dir = 路径；cursor = 页号）
+        // 百度：**两条通道**（[lc-2616] 开放平台 OAuth 账号 / 老网页 Cookie 账号）
         "baidu" => {
-            let cred = require_cred("baidu", &["cookies"])?;
-            let cookies = cred.get("cookies").and_then(|x| x.as_str()).unwrap_or("");
+            let cred = load_provider_auth("baidu").ok_or("未登录百度网盘（请先登录）")?;
             let page: u32 = if cursor.is_empty() { 1 } else { cursor.parse().unwrap_or(1) };
+            // ① 开放平台通道：`oauth_access_token` → `xpan/file`（dir 参数 = 绝对路径）
+            if let Some(tok) = cred
+                .get("oauth_access_token")
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                /* [lc-2616] 开放平台按**路径**寻址（`dir=`），所以：
+                   · 下钻可能收到「父层给的路径」（以 `/` 开头）→ 直接用；
+                   · 也可能收到 fs_id（老索引里的 fid）→ 无法反查路径，明确报错而不是静默列空表。
+                   为了让下钻永远传路径，下面输出时把 `fileId` 也设成路径（与网页版区分：
+                   网页版 fileId 是纯数字 fs_id）。取流链路另有 `fsId` 字段兜底。 */
+                let dir_owned;
+                let dir = if fid.is_empty() {
+                    "/"
+                } else if fid.starts_with('/') {
+                    fid.as_str()
+                } else {
+                    // 拿 fs_id 来当 dir 是无效的：xpan 会回 errno=2（目录不存在）
+                    return Err(
+                        "百度目录标识无效（该条目来自旧索引，请刷新媒体库后重试）".into(),
+                    );
+                };
+                dir_owned = dir.to_string();
+                let url = format!(
+                    "https://pan.baidu.com/rest/2.0/xpan/file?method=list&access_token={}&dir={}&start={}&limit=100&order=name&web=1",
+                    urlencoding::encode(tok),
+                    urlencoding::encode(&dir_owned),
+                    (page.saturating_sub(1)) * 100
+                );
+                let v = get_json(
+                    &url,
+                    &[
+                        ("User-Agent".into(), "pan.baidu.com".into()),
+                        ("Referer".into(), "https://pan.baidu.com/".into()),
+                    ],
+                )
+                .await?;
+                let errno = v.get("errno").and_then(|x| x.as_i64()).unwrap_or(-1);
+                if errno == -6 || errno == 111 {
+                    return Err("百度授权已过期，请重新登录".into());
+                }
+                if errno != 0 {
+                    let msg = v.get("errmsg").and_then(|x| x.as_str()).unwrap_or("未知错误");
+                    return Err(format!("百度列目录失败 errno={errno}（{msg}）"));
+                }
+                let list = v.get("list").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+                /* xpan 条目与网页版同形，复用 `baidu_items`（fs_id→fileId、path→navId）。
+                   开放平台下钻要路径：把它同时写进 fileId，并把 fs_id 另存 `fsId`
+                   供取流链路使用。 */
+                let mut out = baidu_items(&list);
+                for (row, it) in out.iter_mut().zip(list.iter()) {
+                    let path = g_str(it, &["/path"], &["path"]);
+                    let fs_id = g_str(it, &["/fs_id"], &["fs_id"]);
+                    if !fs_id.is_empty() {
+                        row["fsId"] = json!(fs_id);
+                    }
+                    if !path.is_empty() {
+                        row["fileId"] = json!(path.clone());
+                        row["navId"] = json!(path);
+                    }
+                }
+                let next_cursor = if list.len() >= 100 { (page + 1).to_string() } else { String::new() };
+                return Ok(json!({ "items": out, "nextCursor": next_cursor }));
+            }
+            // ② 老网页 Cookie 通道（保持原样，只把凭据获取换成不 panic 的读法）
+            let cookies = cred.get("cookies").and_then(|x| x.as_str()).unwrap_or("");
+            if cookies.is_empty() {
+                return Err("未登录百度网盘（请先登录）".into());
+            }
             let dir = if fid.is_empty() { "/" } else { fid.as_str() };
             let url = format!(
                 "https://pan.baidu.com/api/list?order=desc&showemptynum=1&channel=chunlei&clienttype=web&app_id=250528&web=1&dir={}&page={page}&num=100",
@@ -1591,7 +1581,7 @@ pub async fn cloud_list(
             .await?;
             let errno = v.get("errno").and_then(|x| x.as_i64()).unwrap_or(-1);
             if errno == -6 {
-                return Err("百度登录已过期，请重新扫码".into());
+                return Err("百度登录已过期，请重新登录".into());
             }
             if errno != 0 {
                 return Err(format!("百度列目录失败 errno={errno}"));
@@ -1793,8 +1783,38 @@ fn baidu_items(list: &[Value]) -> Vec<Value> {
 
 // ───────────────────────── 阿里 token 续期 ─────────────────────────
 
-/// refresh_token → 新 access_token（api.aliyundrive.com/token/refresh，LumiPlayer 口径）。
-async fn aliyun_refresh(refresh_token: &str) -> Result<Value, String> {
+/// refresh_token → 新 access_token（`api.aliyundrive.com/token/refresh`）。
+///
+/// [lc-2616] 桌面 OAuth 账号的刷新走 `aliyun_oauth::refresh`（要带设备签名）；
+/// 这里保留网页版老凭据的刷新路径（无签名），两条路按凭据里有没有设备材料自动选。
+async fn aliyun_refresh(refresh_token: &str, user_id: &str) -> Result<Value, String> {
+    // 有设备材料 → 走签名版刷新（保证 device_id 不变，刷新后仍是同一台设备）
+    if let Some(cred) = load_provider_auth("aliyun") {
+        if let Some(device) = crate::aliyun_oauth::Device::from_json(&cred) {
+            match crate::aliyun_oauth::refresh(refresh_token, &device, user_id).await {
+                Ok(mut c) => {
+                    // 上游刷新响应可能不带 drive_id/昵称，从旧凭据补
+                    if c.get("drive_id").and_then(|x| x.as_str()).unwrap_or("").is_empty() {
+                        if let Some(d) = cred.get("drive_id").and_then(|x| x.as_str()) {
+                            c["drive_id"] = json!(d);
+                        }
+                    }
+                    if c.get("user_name").and_then(|x| x.as_str()).unwrap_or("") == "阿里云盘" {
+                        if let Some(n) = cred.get("user_name").and_then(|x| x.as_str()) {
+                            c["user_name"] = json!(n);
+                        }
+                    }
+                    crate::libmpv::trace("[lc-2616] aliyun 刷新走设备签名通道");
+                    return Ok(c);
+                }
+                Err(e) => {
+                    crate::libmpv::trace(&format!(
+                        "[lc-2616] aliyun 签名刷新失败，回退网页版: {e}"
+                    ));
+                }
+            }
+        }
+    }
     let v = post_json(
         "https://api.aliyundrive.com/token/refresh",
         json!({ "refresh_token": refresh_token }),
@@ -1822,17 +1842,25 @@ async fn aliyun_refresh(refresh_token: &str) -> Result<Value, String> {
 
 /// 阿里带鉴权调用：invalid access_token 时用凭据仓里的 refresh_token 续期重试一次，
 /// 成功后把新凭据写回（下次调用直接用新 token）。
+///
+/// [lc-2616] **必须带设备签名**（`x-device-id` + `x-signature`）：桌面 OAuth 登录的账号，
+/// 阿里对 open API 一律校验设备签名；缺了会被判「非法客户端」而不是普通的 401。
 async fn aliyun_list_call(
     token: &str,
     body: Value,
 ) -> Result<(Value, String), String> {
+    let cred = load_provider_auth("aliyun").unwrap_or(Value::Null);
+    let user_id = cred.get("user_id").and_then(|x| x.as_str()).unwrap_or("");
+    let sig = crate::aliyun_oauth::sign_headers(&cred, user_id);
     let hdrs = |t: &str| -> Vec<(String, String)> {
-        vec![
+        let mut h = vec![
             ("Authorization".into(), format!("Bearer {t}")),
             ("X-Canary".into(), ALI_CANARY.into()),
             ("Content-Type".into(), "application/json".into()),
             ("Referer".into(), "https://www.alipan.com/".into()),
-        ]
+        ];
+        h.extend(sig.clone());
+        h
     };
     match post_json("https://openapi.alipan.com/adrive/v1.0/openFile/list", body.clone(), &hdrs(token)).await {
         Ok(v) => Ok((v, token.to_string())),
@@ -1846,7 +1874,7 @@ async fn aliyun_list_call(
             if rt.is_empty() {
                 return Err(e);
             }
-            let cred = aliyun_refresh(&rt).await?;
+            let cred = aliyun_refresh(&rt, user_id).await?;
             let new_token = cred.get("access_token").and_then(|x| x.as_str()).unwrap_or("").to_string();
             if new_token.is_empty() {
                 return Err(e);
@@ -2030,23 +2058,51 @@ pub(crate) async fn resolve_play(
         }
         // 百度：xpan/multimedia filemetas → dlink（mpv 侧需带同款 UA + Referer）
         "baidu" => {
-            let cred = require_cred("baidu", &["cookies"])?;
+            let cred = load_provider_auth("baidu").ok_or("未登录百度网盘（请先登录）")?;
+            /* [lc-2616] 两条通道都能取流，区别只在鉴权方式：
+               · 开放平台（OAuth）：`access_token` 拼 query；
+               · 网页 Cookie：Cookie 头。
+               `filemaes?fsids=[...]` 两边都要 **fs_id**（不是路径）——
+               开放平台列表里我们把路径写进了 fileId，所以这里要剥一层：
+               传进来的是路径 → 无 fs_id 可用，明确报错（提示从文件列表点播）。 */
+            let token = cred
+                .get("oauth_access_token")
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty());
             let cookies = cred.get("cookies").and_then(|x| x.as_str()).unwrap_or("");
-            let url = format!(
-                "https://pan.baidu.com/rest/2.0/xpan/multimedia?method=filemetas&fsids=[{}]&thumb=0&extra=1&app_id=250528",
-                file_id
-            );
-            let v = get_json(
-                &url,
-                &[
+            if token.is_none() && cookies.is_empty() {
+                return Err("未登录百度网盘（请先登录）".into());
+            }
+            let fsid = file_id.trim();
+            if fsid.is_empty() || fsid.starts_with('/') {
+                return Err("百度取流需要文件 fs_id（当前是路径），请从文件列表点播".into());
+            }
+            let url = match token {
+                Some(t) => format!(
+                    "https://pan.baidu.com/rest/2.0/xpan/multimedia?method=filemetas&access_token={}&fsids=[{}]&thumb=0&extra=1",
+                    urlencoding::encode(t),
+                    fsid
+                ),
+                None => format!(
+                    "https://pan.baidu.com/rest/2.0/xpan/multimedia?method=filemetas&fsids=[{}]&thumb=0&extra=1&app_id=250528",
+                    fsid
+                ),
+            };
+            let hdrs: Vec<(String, String)> = if token.is_some() {
+                vec![
+                    ("User-Agent".into(), "pan.baidu.com".into()),
+                    ("Referer".into(), "https://pan.baidu.com/".into()),
+                ]
+            } else {
+                vec![
                     ("Cookie".into(), cookies.to_string()),
                     ("Referer".into(), "https://pan.baidu.com/disk/main".into()),
-                ],
-            )
-            .await?;
+                ]
+            };
+            let v = get_json(&url, &hdrs).await?;
             let errno = v.get("errno").and_then(|x| x.as_i64()).unwrap_or(-1);
-            if errno == -6 {
-                return Err("百度登录已过期，请重新扫码".into());
+            if errno == -6 || errno == 111 {
+                return Err("百度登录/授权已过期，请重新登录".into());
             }
             if errno != 0 {
                 return Err(format!("百度文件元数据被拒 errno={errno}"));
@@ -2059,6 +2115,7 @@ pub(crate) async fn resolve_play(
             if dlink.is_empty() {
                 return Err("百度未返回 dlink".into());
             }
+            // dlink 是真实文件地址，但 mpv 请求时必须带同款 UA + Referer（百度校验）
             Ok((dlink, false, "https://pan.baidu.com/".into(), UA_CHROME.into()))
         }
         // 阿里：直链 openFile/getDownloadUrl → cdn_url；prefer_hls → get_video_preview_play_info
@@ -2379,18 +2436,38 @@ pub async fn cloud_rename(provider: String, file_id: String, new_name: String) -
         }
         // 百度：filemanager?method=rename（path + newname）
         "baidu" => {
-            let cred = require_cred("baidu", &["cookies"])?;
+            let cred = load_provider_auth("baidu").ok_or("未登录百度网盘（请先登录）")?;
+            /* [lc-2616] 两条通道都能改名：开放平台把 token 拼 query，网页版用 Cookie。 */
+            let token = cred
+                .get("oauth_access_token")
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty());
             let cookies = cred.get("cookies").and_then(|x| x.as_str()).unwrap_or("");
+            if token.is_none() && cookies.is_empty() {
+                return Err("未登录百度网盘（请先登录）".into());
+            }
+            let auth_q = match token {
+                Some(t) => format!("&access_token={}", urlencoding::encode(t)),
+                None => String::new(),
+            };
+            let hdrs: Vec<(String, String)> = if token.is_some() {
+                vec![
+                    ("User-Agent".into(), "pan.baidu.com".into()),
+                    ("Referer".into(), "https://pan.baidu.com/".into()),
+                ]
+            } else {
+                vec![
+                    ("Cookie".into(), cookies.to_string()),
+                    ("Referer".into(), "https://pan.baidu.com/disk/main".into()),
+                ]
+            };
             let v = get_json(
                 &format!(
-                    "https://pan.baidu.com/api/filemanager?method=rename&app_id=250528&opera=rename&path={}&newname={}",
+                    "https://pan.baidu.com/api/filemanager?method=rename&app_id=250528&opera=rename&path={}&newname={}{auth_q}",
                     urlencoding::encode(&file_id),
                     urlencoding::encode(&new_name)
                 ),
-                &[
-                    ("Cookie".into(), cookies.to_string()),
-                    ("Referer".into(), "https://pan.baidu.com/disk/main".into()),
-                ],
+                &hdrs,
             )
             .await?;
             let errno = v.get("errno").and_then(|x| x.as_i64()).unwrap_or(-1);

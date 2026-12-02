@@ -101,6 +101,43 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
     try {
       let resp: StartResp;
       let poll: () => Promise<PollResp>;
+      /* [lc-2616] 登录通道按「该家还有没有可用的网页扫码」分流：
+         · 阿里 —— 网页扫码 2024 后已废弃（出码正常但换不到凭据），走桌面 OAuth
+           （`aliyun_oauth_login`：内嵌 webview + secp256k1 设备签名）。
+         · 百度 / 123 —— 走开放平台浏览器授权（`cloud_oauth_login_*`）。
+         · 115 —— 网页扫码通道**仍存活**（实测换 Cookie 端点 HTTP 200），
+           失败原因是旧实现不跟 302 重定向拿不到 UID/CID/SEID（后端已修）。
+           开放平台设备码需自备 App ID 且**不能取流**，故不作默认路径。
+         · 夸克 / 光鸭 —— 原扫码通道可用。 */
+      if (prov === "aliyun" || prov === "baidu" || prov === "123") {
+        // 这三家是「开窗授权」而不是「扫码轮询」：整条流程在一次 invoke 里跑完
+        setMessage("正在打开授权窗口…");
+        setPhase("scanned");
+        const fn =
+          prov === "aliyun"
+            ? "aliyun_oauth_login"
+            : prov === "baidu"
+              ? "cloud_oauth_login_baidu"
+              : "cloud_oauth_login_123";
+        try {
+          const r = await invoke<{ ok?: boolean; userName?: string }>(fn);
+          if (!aliveRef.current || gen !== genRef.current) return;
+          setPhase("success");
+          setMessage(r?.userName ? `登录成功：${r.userName}` : "登录成功");
+          setSecondsLeft(0);
+          try {
+            await successRef.current(prov);
+          } catch {
+            /* ignore */
+          }
+        } catch (e) {
+          if (!aliveRef.current || gen !== genRef.current) return;
+          const { kind, detail } = classifyPollError(e);
+          setPhase("error");
+          setMessage(failText(kind, detail));
+        }
+        return;
+      }
       if (prov === "115") {
         const r = await invoke<StartResp>("cloud115_qr_start");
         resp = r;

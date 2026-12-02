@@ -1,6 +1,6 @@
 [package]
 name = "anibox"
-version = "4.5.0"
+version = "4.6.0"
 description = "AniBox —— 飞牛影视（fnOS）桌面客户端"
 authors = ["AniBox"]
 edition = "2024"
@@ -54,6 +54,11 @@ aes-gcm = "0.10"
 aes = "0.8"
 # [lc-2109] 剧果等站源封面是 AES-128-CBC / XOR 混淆的二进制，解码需 CBC 模式包装
 cbc = { version = "0.1", features = ["alloc"] }
+# [lc-2616] 阿里云盘桌面 OAuth 的**设备签名**：open API 请求必须带
+# `x-device-id` + `x-signature`（secp256k1 预哈希签名 + "01" 后缀）。这是 2024 后
+# 网页扫码通道（passport.aliyundrive.com 那套）失效后唯一可用的登录/取流路径。
+# 纯 Rust 实现，无 C 依赖（ecdsa feature 提供 SigningKey / sign_prehash）。
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 # [lc-1500] 在线资源（Kazumi 规则源）：HTML 解析 + URL 拼接 + 直链正则
 scraper = "0.23"
 ego-tree = "0.10"
@@ -109,3 +114,4 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+

@@ -151,6 +151,14 @@ function QrLoginPane({
     onDone();
   });
   const [started, setStarted] = useState(false);
+  /* [lc-2616] 阿里 / 百度 / 123 已改走「浏览器授权」（弹一个登录窗口），不是扫码 ——
+     按钮与说明文案要跟着变，否则用户会一直等一个不会出现的二维码。 */
+  const webAuth = provider === "aliyun" || provider === "baidu" || provider === "123";
+  const startWord = webAuth ? "开始授权" : "开始扫码";
+  const redoWord = webAuth ? "重新授权" : "重新扫码";
+  const desc = webAuth
+    ? "会打开一个登录窗口，在窗口里完成授权即可（凭据只保存在本机）"
+    : "用手机 App 扫码登录，凭据只保存在本机";
 
   // 切到别的 provider 时把上一次的扫码状态清掉，避免残留二维码
   useEffect(() => {
@@ -181,7 +189,7 @@ function QrLoginPane({
               void login.start(provider);
             }}
           >
-            重新扫码
+            {redoWord}
           </button>
         </div>
       </div>
@@ -193,7 +201,7 @@ function QrLoginPane({
       <p className="nd-pane-title">{label}</p>
       {!started && (
         <>
-          <p className="nd-dim">用手机 App 扫码登录，凭据只保存在本机</p>
+          <p className="nd-dim">{desc}</p>
           <button
             className="nd-btn nd-btn-primary"
             onClick={() => {
@@ -201,14 +209,14 @@ function QrLoginPane({
               void login.start(provider);
             }}
           >
-            开始扫码
+            {startWord}
           </button>
         </>
       )}
       {started && (
         <>
           <div className="nd-qr-box">
-            {login.phase === "loading" && <span className="nd-dim">二维码获取中…</span>}
+            {!webAuth && login.phase === "loading" && <span className="nd-dim">二维码获取中…</span>}
             {login.image && (
               <img
                 src={login.image}
@@ -225,7 +233,7 @@ function QrLoginPane({
           </p>
           <div className="nd-pane-actions">
             <button className="nd-btn" onClick={() => void login.start(provider)}>
-              刷新二维码
+              {webAuth ? "重新打开授权窗口" : "刷新二维码"}
             </button>
           </div>
         </>

@@ -119,10 +119,17 @@ async fn get_json_with_cookie(url: &str, jar: &CookieJar) -> Result<Value, Strin
 /// 开始扫码：返回二维码图片 URL（前端 <img> 直显）+ 轮询三元组。
 /// 实测（2026-10）：必须 **GET**（POST 一律 302 到 www.115.com）；响应 data 里
 /// 直接带 qrcode 图片地址；time 是数字（str/i64 两种都兼容）。
+///
+/// [lc-2619] **URL 必须带尾部斜杠**：`/api/1.0/web/1.0/token/`。
+/// 不带斜杠虽然也回 200，但和原项目（boxplayer `pan115-qrcode-login.ts`，
+/// 开源生态 AList/115driver/p115client 同口径）走的是不同路由分支。
+/// 统一到有斜杠的形态，避免上游哪天把无斜杠那条关掉。
 #[tauri::command]
 pub async fn cloud115_qr_start() -> Result<Value, String> {
     let resp = client()
-        .get("https://qrcodeapi.115.com/api/1.0/web/1.0/token")
+        .get("https://qrcodeapi.115.com/api/1.0/web/1.0/token/")
+        .header("Referer", "https://115.com/")
+        .header("Accept", "application/json, text/plain, */*")
         .send()
         .await
         .map_err(|e| format!("获取二维码 token 失败: {e}"))?;
@@ -143,12 +150,21 @@ pub async fn cloud115_qr_start() -> Result<Value, String> {
     if uid.is_empty() || time.is_empty() || sign.is_empty() {
         return Err(format!("token 响应字段不齐: {v}"));
     }
-    // 二维码图片 = qrcode 端点**直接返回 PNG 二进制**（实测 2026-10），前端 <img> 直指即可；
-    // token 响应里的 `qrcode` 字段是扫码链接（115.com/scan/…）不是图片，不要用。
-    let png = format!("https://qrcodeapi.115.com/api/1.0/web/1.0/qrcode?uid={uid}");
+    /* 二维码：优先用上游给的 `qrcode` 内容（`https://115.com/scan/dg-<uid>`）本地渲染 SVG。
+       [lc-2619] 旧实现让前端 `<img>` 直指 `qrcodeapi.../qrcode?uid=` 拿 PNG，
+       多一个上游依赖；原项目是拿内容本地渲染，少一次网络往返、也不会被图片端点限流。 */
+    let content = {
+        let c = field("qrcode");
+        if c.is_empty() {
+            format!("https://115.com/scan/dg-{uid}")
+        } else {
+            c
+        }
+    };
     let exp_ms = now_ms() + crate::cloud::QR_TTL_MS;
     Ok(json!({
-        "qrcode": png,
+        "qrcode": crate::cloud::qr_svg_data_uri(&content)?,
+        "content": content,
         "uid": uid,
         "time": time,
         "sign": sign,
@@ -192,46 +208,82 @@ pub async fn cloud115_qr_poll(
 
 /// 115 status 响应 → 内部状态：0=待扫码 1=已扫待确认 2=已确认 3=已过期。
 ///
-/// 实测（2026-10）：
-///   · 未扫码：`{state:false, code:90038, message:"请扫描二维码"}`（无 data.status）
-///   · 已过期：`{state:false, code:90033, message:"二维码已过期 请刷新重新获取二维码"}`
-///   · 已扫/已确认：`state:true` 且带 `data.status`
+/// ## [lc-2619] 两个端点响应形态不同，都要认
+///
+/// `/get/status/`（原项目口径，现在的主路径）：
+///   · 未扫码：`{"state":1,"code":0,"data":{}}` —— **`data.status` 缺省就是待扫码**
+///   · 已扫码：`data.status=1`；已确认：`data.status=2`；过期：`data.status` 为负
+///
+/// `/api/1.0/web/1.0/status`（旧端点，保留兼容）：
+///   · 未扫码 `code=90038`；过期 `code=90033`；确认时带 `data.status`
+///
+/// **关键**：不能把「`data.status` 缺省 + `state:true`」当已确认 ——
+/// `/get/status/` 在**待扫码**时就回 `state:1, data:{}`。旧实现那句
+/// `if state == true { 2 }` 会让待扫码立刻变成「已确认」，然后去换 Cookie
+/// 必然失败（→ 用户看到的各种奇怪的换取失败）。
 ///
 /// [lc-1902] 旧逻辑只认 90038，把 90033 误判成「待扫码」—— 码过期后界面一直停在
-/// 「等待扫码」，用户怎么扫都没反应（表现为「登录不上账号」）。抽成纯函数便于单测。
+/// 「等待扫码」，用户怎么扫都没反应。抽成纯函数便于单测。
 fn map_status(v: &Value) -> i64 {
-    if let Some(s) = v
-        .pointer("/data/status")
-        .and_then(|x| x.as_i64())
-        .or_else(|| v.get("status").and_then(|x| x.as_i64()))
-    {
+    // ① 有 data.status 就是最权威的信号
+    if let Some(s) = v.pointer("/data/status").and_then(|x| x.as_i64()) {
+        // 负数是上游明确说的过期/取消
+        if s < 0 {
+            return crate::cloud::QR_EXPIRED;
+        }
         return s;
     }
     let code = v.get("code").and_then(|c| c.as_i64()).unwrap_or(0);
     let msg = v.get("message").and_then(|m| m.as_str()).unwrap_or("");
-    if v.get("state").and_then(|s| s.as_bool()) == Some(true) {
-        2
-    } else if code == 90033 || msg.contains("过期") {
+    if code == 90033 || msg.contains("过期") {
         crate::cloud::QR_EXPIRED
     } else if code == 90038 {
-        0
+        0 // 旧端点：请扫描二维码
     } else if msg.contains("确认") || msg.contains("已扫") {
         1
     } else {
+        /* 走到这里：没有 data.status、没有明确的 code/message。
+           `/get/status/` 待扫码时正是这个形态（`state:1, code:0, data:{}`）
+           ⇒ **返回 0（待扫码）**，绝不能因为 state:true 就判成已确认。 */
         0
     }
 }
 
 /// 轮询核心（不碰 AppHandle，便于实测）：status==2 时四元组 Some((UID, CID, SEID, user_name))。
+///
+/// ## [lc-2619] 三处端点口径按原项目对齐（旧实现全错）
+///
+/// 对照 boxplayer `upstream/pan115-qrcode-login.ts`（注释写明口径来自开源生态
+/// AList / 115driver / p115client，无需应用密钥）：
+///
+/// | 步骤 | 旧实现（错） | 正解 |
+/// |---|---|---|
+/// | 状态查询 | `qrcodeapi.115.com/api/1.0/web/1.0/status?...` | **`qrcodeapi.115.com/get/status/?...`** |
+/// | 换 Cookie | `GET passportapi.../app/1.0/web/1.0/login/qrcode?query` 读 Set-Cookie | **`POST /app/1.0/{app}/1.0/login/qrcode/`**，body=`account=&app=`，读 **JSON 的 `data.cookie`** |
+/// | app | `web`（会踢掉用户浏览器会话） | **`alipaymini`**（小程序型长期有效、不与浏览器会话冲突） |
+///
+/// 实测证据（`tests/probe_115_boxplayer_flow.py`）：
+/// · `/get/status/` 未扫码 → `{"state":1,"data":{}}`（`data.status` 缺省 = 待扫码）
+/// · 旧 `/api/1.0/web/1.0/status` → `{"state":false,"code":90038}`（也能用，但口径不同）
+/// · `POST .../login/qrcode/` 假 uid → `{"errno":40101017,"error":"老乡验证失败！"}`
+///   —— 证明**端点存在且真校验**，且响应是 JSON 而不是 Set-Cookie。
+///
+/// 旧实现读 Set-Cookie 只能拿到 WAF 的 `acw_tc` / `USERSESSIONID`（日志实证：
+/// 「累计 Cookie 2 条: USERSESSIONID,acw_tc」），UID/CID/SEID 永远为空 ——
+/// 这就是用户看到的「115 已确认扫码，但上游未下发登录 Cookie」。
 async fn qr_poll_core(
     uid: &str,
     time: &str,
     sign: &str,
 ) -> Result<(i64, Option<(String, String, String, String)>), String> {
+    // ① 状态查询：`/get/status/`（不是 /api/1.0/web/1.0/status）
+    let q = format!("uid={uid}&time={time}&sign={sign}&_={}", now_ms());
     let resp = client()
-        .get(format!(
-            "https://qrcodeapi.115.com/api/1.0/web/1.0/status?uid={uid}&time={time}&sign={sign}"
-        ))
+        .get(format!("https://qrcodeapi.115.com/get/status/?{q}"))
+        .header("Referer", "https://115.com/")
+        .header("Accept", "application/json, text/plain, */*")
+        // 该端点会挂起约 30s（长轮询），默认超时不够
+        .timeout(Duration::from_secs(35))
         .send()
         .await
         .map_err(|e| format!("查询扫码状态失败: {e}"))?;
@@ -240,133 +292,77 @@ async fn qr_poll_core(
     if status != 2 {
         return Ok((status, None));
     }
-    /* [lc-2616] 换 Cookie 必须按 115 的**真实跳转链**来，这是「扫码成功但登录失败」的最后一个失败点：
-       ① `passportapi.115.com/app/1.0/web/1.0/login/qrcode` 通常**先回 302**，
-          真正的 UID/CID/SEID 在后续跳（`115.com/?ct=login&ac=ajax&is_ssl=1`）才下发；
-       ② 旧实现用 `client_noredir()` 不跟重定向 → 只看第一跳的响应，三个 Cookie 全空
-          → 报「换取登录 Cookie 失败（UID/CID/SEID 不全）」。用户看到的正是这句报错。
 
-       所以手动跟最多 5 跳、**逐跳累积** Set-Cookie（后出现的覆盖先出现的）。
-       必须带 Referer：115 登录接口校验来源，缺了回 `参数错误`（实测 40100000）。 */
-    let login_url = format!(
-        "https://passportapi.115.com/app/1.0/web/1.0/login/qrcode?account={uid}&app=web&v=1.0&time={time}&sign={sign}"
-    );
-    let mut cookies: std::collections::HashMap<String, String> = Default::default();
-    let mut body_text = String::new();
-    let mut last_status = 0u16;
-    let mut cur = login_url;
-    for hop in 0..5 {
-        let resp = client_noredir()
-            .get(&cur)
-            .header("Referer", "https://115.com/")
-            .header("User-Agent", UA_115)
-            .send()
-            .await
-            .map_err(|e| format!("登录请求失败: {e}"))?;
-        last_status = resp.status().as_u16();
-        for val in resp.headers().get_all(reqwest::header::SET_COOKIE) {
-            let s = val.to_str().unwrap_or("");
-            if let Some((name, value)) = cookie_pair(s) {
-                cookies.insert(name, value); // 逐跳覆盖：后下发的才是最终有效值
-            }
-        }
-        if resp.status().is_redirection() {
-            let Some(loc) = resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|h| h.to_str().ok())
-                .map(str::to_string)
-            else {
-                break;
-            };
-            cur = resolve_location(&cur, &loc);
-            crate::libmpv::trace(&format!(
-                "[lc-2616] 115 登录第 {} 跳 → {}",
-                hop + 1,
-                cur.split('?').next().unwrap_or("")
-            ));
-            continue;
-        }
-        body_text = resp.text().await.unwrap_or_default();
-        break;
-    }
-    let (uid_c, cid_c, seid_c) = (
-        cookies.get("UID").cloned().unwrap_or_default(),
-        cookies.get("CID").cloned().unwrap_or_default(),
-        cookies.get("SEID").cloned().unwrap_or_default(),
-    );
+    /* ② 换 Cookie：**POST**，读 JSON 的 `data.cookie` 对象。
+       旧实现读 Set-Cookie，只能拿到 WAF 的两个临时 Cookie（见上方说明）。 */
+    let app = "alipaymini";
+    let resp = client()
+        .post(format!(
+            "https://passportapi.115.com/app/1.0/{app}/1.0/login/qrcode/"
+        ))
+        .header("Referer", "https://115.com/")
+        .header("Accept", "application/json, text/plain, */*")
+        .header("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+        .body(format!(
+            "account={}&app={}",
+            urlencoding::encode(uid),
+            urlencoding::encode(app)
+        ))
+        .send()
+        .await
+        .map_err(|e| format!("登录请求失败: {e}"))?;
+    let v: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析登录响应失败: {e}"))?;
+
+    // `data.cookie` 是对象：{UID, CID, SEID, KID}
+    let cookie_obj = v.pointer("/data/cookie");
+    let pick = |k: &str| -> String {
+        cookie_obj
+            .and_then(|c| c.get(k))
+            .map(|x| {
+                x.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| x.to_string())
+            })
+            .unwrap_or_default()
+    };
+    let (uid_c, cid_c, seid_c) = (pick("UID"), pick("CID"), pick("SEID"));
     if uid_c.is_empty() || cid_c.is_empty() || seid_c.is_empty() {
+        let code = v.get("code").and_then(|x| x.as_i64()).unwrap_or(0);
+        let msg = v
+            .get("message")
+            .or_else(|| v.get("error"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
         crate::libmpv::trace(&format!(
-            "[lc-2616] 115 login/qrcode Cookie 不全（UID={} CID={} SEID={}，末跳 HTTP {last_status}，累计 Cookie {} 条: {}）",
-            !uid_c.is_empty(),
-            !cid_c.is_empty(),
-            !seid_c.is_empty(),
-            cookies.len(),
-            cookies.keys().cloned().collect::<Vec<_>>().join(",")
+            "[lc-2619] 115 换 Cookie 失败：code={code} msg={msg} data.cookie 键={:?}",
+            cookie_obj
+                .and_then(|c| c.as_object())
+                .map(|o| o.keys().cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
         ));
-        /* 到这里说明**扫码确实成功了**（status=2），但 115 没下发登录 Cookie。
-           实测该端点在未扫码时也会回 200 + 1 个 Set-Cookie，所以「Cookie 全空」
-           只可能是上游按风控拒发（账号新设备、异地、并发登录）。
-           给可执行的下一步，而不是只说「请重新扫码」——
-           用户重扫十次也是一样的结果。 */
-        return Err(
-            "115 已确认扫码，但上游未下发登录 Cookie（多为风控拦截：新设备/异地/并发登录）。\
-             请先在 115 官网用浏览器登录一次「信任此设备」，再回来扫码；\
-             若持续失败，可改用官方开放平台登录（需在 secrets/cloud-apps.local \
-             配置 DRIVE115_CLIENT_ID，注意该通道只支持浏览不支持播放）。"
-                .into(),
-        );
+        // 40101017 = 老乡验证失败（uid 无效/已被用过）；其余按上游原文回显
+        let hint = match code {
+            40101017 => "（验证失败：二维码已失效或已被使用，请刷新后重扫）",
+            _ => "",
+        };
+        return Err(format!(
+            "115 扫码已确认，但换取登录凭据失败{hint}{}",
+            if msg.is_empty() {
+                String::new()
+            } else {
+                format!("：{msg}")
+            }
+        ));
     }
-    let body = body_text;
-    let user_name = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|b| {
-            b.pointer("/data/user_name")
-                .and_then(|x| x.as_str())
-                .map(|s| s.to_string())
-        })
-        .unwrap_or_default();
+    let user_name = v
+        .pointer("/data/user_name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     Ok((2, Some((uid_c, cid_c, seid_c, user_name))))
-}
-
-/// [lc-2616] 从一条 `Set-Cookie` 头里取出 `name=value`。
-///
-/// 只取分号前的部分（属性 Path/HttpOnly/Secure 一律丢掉）—— CookieJar 只认 name=value。
-fn cookie_pair(raw: &str) -> Option<(String, String)> {
-    let pair = raw.split(';').next().unwrap_or("").trim();
-    let (name, value) = pair.split_once('=')?;
-    let name = name.trim();
-    let value = value.trim();
-    if name.is_empty() || value.is_empty() {
-        None
-    } else {
-        Some((name.to_string(), value.to_string()))
-    }
-}
-
-/// [lc-2616] 把相对 `Location` 补成绝对 URL。
-///
-/// 115 的登录跳转实测三种形态：绝对（`https://115.com/...`）、根相对（`/?ct=login`）、
-/// 路径相对（`login/xxx`）。拼错域名会让下一跳 404，拿不到 Cookie。
-fn resolve_location(base: &str, loc: &str) -> String {
-    if loc.starts_with("http://") || loc.starts_with("https://") {
-        loc.to_string()
-    } else if loc.starts_with('/') {
-        // 取 base 的 scheme+host
-        if let Some(idx) = base.find("://") {
-            let rest = &base[idx + 3..];
-            let host_end = rest.find('/').map(|i| idx + 3 + i).unwrap_or(base.len());
-            format!("{}{}", &base[..host_end], loc)
-        } else {
-            loc.to_string()
-        }
-    } else {
-        // 路径相对：取 base 到最后一个 '/'
-        match base.rfind('/') {
-            Some(i) => format!("{}/{}", &base[..i], loc),
-            None => loc.to_string(),
-        }
-    }
 }
 
 /// 登录状态（不打网络，只看本地 Cookie + 名称）。
@@ -658,10 +654,9 @@ fn ts() -> u64 {
 mod tests {
     use super::*;
 
-    /// Set-Cookie 多值解析：只取 UID/CID/SEID 的第一段 pair，忽略属性。
+    /// Cookie 串与落盘往返。
     #[test]
-    fn cookie_shape_parsing_would_pick_three() {
-        // 直接验证 jar 往返（网络部分无法单测，登录链路靠qr_start/qr_poll 实测）
+    fn cookie_jar_roundtrip() {
         let jar = CookieJar {
             uid: "u1".into(),
             cid: "c1".into(),
@@ -675,19 +670,43 @@ mod tests {
         assert_eq!(back.user_name, "测试");
     }
 
-    /// [lc-1902] 90033（已过期）必须映射成 status=3，不能被当成「待扫码」空转。
+    /// [lc-2619] 状态映射必须同时认 `/get/status/` 与旧 `/api/1.0/web/1.0/status`。
+    ///
+    /// **最要紧的一条**：`/get/status/` 在**待扫码**时回 `{"state":1,"code":0,"data":{}}`
+    /// —— 没有 data.status。旧实现把 `state:true` 判成「已确认」，于是待扫码阶段
+    /// 就去换 Cookie，必然失败。这条断言把那个错误形态锁死。
     #[test]
-    fn status_mapping_covers_expiry() {
-        let cases = [
-            (json!({"state": false, "code": 90038, "message": "请扫描二维码"}), 0),
-            (json!({"state": false, "code": 90033, "message": "二维码已过期 请刷新重新获取二维码"}), 3),
-            (json!({"state": false, "message": "二维码已过期"}), 3),
-            (json!({"state": true, "data": {"status": 1}}), 1),
-            (json!({"state": true, "data": {"status": 2}}), 2),
-            (json!({"state": true}), 2),
+    fn status_mapping_covers_both_endpoints() {
+        let cases: Vec<(Value, i64, &str)> = vec![
+            // ── /get/status/（主路径）──
+            (json!({"state":1,"code":0,"data":{}}), 0, "待扫码：data.status 缺省"),
+            (json!({"state":1,"code":0,"data":{"status":0}}), 0, "待扫码（显式 0）"),
+            (json!({"state":1,"code":0,"data":{"status":1}}), 1, "已扫待确认"),
+            (json!({"state":1,"code":0,"data":{"status":2}}), 2, "已确认"),
+            (json!({"state":1,"code":0,"data":{"status":-1}}), 3, "过期（负数）"),
+            (json!({"state":1,"code":0,"data":{"status":-2}}), 3, "已取消（负数）"),
+            // ── 旧 /api/1.0/web/1.0/status ──
+            (json!({"state":false,"code":90038,"message":"请扫描二维码"}), 0, "旧端点待扫码"),
+            (json!({"state":false,"code":90033,"message":"二维码已过期 请刷新"}), 3, "旧端点过期"),
+            (json!({"state":false,"message":"二维码已过期"}), 3, "过期（仅中文文案）"),
         ];
-        for (v, want) in cases {
-            assert_eq!(map_status(&v), want, "{v}");
+        for (v, want, why) in cases {
+            assert_eq!(map_status(&v), want, "{why}: {v}");
+        }
+
+        /* 回归锁：**任何**没有 data.status 的响应都不能被判成「已确认」。
+           这是 lc-2619 修掉的真实 bug（旧 `if state == true { 2 }`）。 */
+        for v in [
+            json!({"state":true}),
+            json!({"state":true,"code":0}),
+            json!({"state":true,"data":{}}),
+            json!({"state":1,"code":0}),
+        ] {
+            assert_ne!(
+                map_status(&v),
+                2,
+                "没有 data.status 的响应绝不能判为已确认（会让待扫码阶段就去换 Cookie）: {v}"
+            );
         }
     }
 
@@ -704,48 +723,6 @@ mod tests {
             let is_video = name != "noext" && VIDEO_EXTS.contains(&ext.as_str());
             assert_eq!(is_video, video, "{name}");
         }
-    }
-
-    /// [lc-2616] `Set-Cookie` 解析：只取 name=value，属性丢掉。
-    ///
-    /// 这条锁的是「扫码成功但拿不到 UID/CID/SEID」的根因之一 ——
-    /// 旧实现手写 split(';') 后直接匹配名字，遇到 `SEID=abc; Path=/; HttpOnly` 没问题，
-    /// 但遇到带引号值或空值会把脏数据写进 Cookie。这里统一走纯函数。
-    #[test]
-    fn cookie_pair_strips_attributes() {
-        assert_eq!(
-            cookie_pair("SEID=abc123; Path=/; HttpOnly; Secure"),
-            Some(("SEID".into(), "abc123".into()))
-        );
-        // 无属性
-        assert_eq!(cookie_pair("UID=12345"), Some(("UID".into(), "12345".into())));
-        // 空值 / 无等号 / 空名 → 都不要（脏数据写进 Cookie 会让后续请求 400）
-        assert_eq!(cookie_pair("CID=; Path=/"), None);
-        assert_eq!(cookie_pair("nonsense"), None);
-        assert_eq!(cookie_pair("=v; Path=/"), None);
-        assert_eq!(cookie_pair(""), None);
-    }
-
-    /// [lc-2616] `Location` 补全三种形态。
-    ///
-    /// 115 登录是**多跳**：`passportapi.../login/qrcode` → 302 → `115.com/?ct=login...`。
-    /// 拼错 host 会让下一跳 404，直接把「最后一跳才下发的 UID/CID/SEID」丢掉。
-    #[test]
-    fn resolve_location_handles_three_shapes() {
-        let base = "https://passportapi.115.com/app/1.0/web/1.0/login/qrcode?account=x";
-        // 绝对
-        assert_eq!(
-            resolve_location(base, "https://115.com/?ct=login&ac=ajax&is_ssl=1"),
-            "https://115.com/?ct=login&ac=ajax&is_ssl=1"
-        );
-        // 根相对：换 host 保留当前 host 的 scheme+host
-        assert_eq!(resolve_location(base, "/app/1.0/web/1.0/next"), "https://passportapi.115.com/app/1.0/web/1.0/next");
-        // 路径相对：替换**路径最后一段**（RFC 3986：base 的目录 + loc）
-        // base 是 .../login/qrcode，所以 "next" → .../login/next
-        assert_eq!(
-            resolve_location(base, "next"),
-            "https://passportapi.115.com/app/1.0/web/1.0/login/next"
-        );
     }
 }
 

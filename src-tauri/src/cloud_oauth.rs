@@ -368,7 +368,12 @@ async fn webview_oauth_code(
     let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed))
         .title(title)
         .inner_size(520.0, 720.0)
-        .incognito(true)
+        /* [lc-2619] **不要用 incognito(true)**：Windows 上创建 InPrivate WebView2 会
+           报 HRESULT(0x8007139F) ERROR_INVALID_STATE（用户实测「打开登录窗口失败」）。
+           这与 WebView2 运行时版本/用户数据目录配置有关，不是我们传参的错 ——
+           但既然非隐私模式完全够用（授权页只服务这一次登录，窗口用完即销毁，
+           且我们显式只放行目标域），就不能为了「更干净」把功能做坏。
+           项目里其它登录窗口（pixiv / fnid）也都没用 incognito，同一套模式。 */
         .on_navigation(move |u| {
             if let Some(result) = callback_code(u.as_str(), &nav_state, &nav_host) {
                 if let Some(s) = nav_tx.lock().unwrap().take() {

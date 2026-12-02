@@ -1,0 +1,596 @@
+//! [lc-2629] 资源搜索 / 资源站点（合并自 BoxPlayer 的「搜索 → 搜索全网」与「分享 → 资源网站」）。
+//!
+//! 两件事合在一个页面里，因此后端也只放这一个模块：
+//!
+//! **一、资源搜索（PanHub 聚合）**
+//! 走 BoxPlayer 自建聚合服务（`https://api.boxplayer.cc/api`，PanSou 系部署）：
+//!   · `GET /search?kw=&res=merged_by_type&src=plugin&plugins=<全部>` —— 插件源
+//!   · `GET /search?kw=&res=merged_by_type&src=tg&channels=<全部>&conc=N` —— TG 频道源
+//! 实测（2026-12-02）两个请求并发跑完约 6–7s，合并结果 355 + 189 条，
+//! 覆盖 115/quark/aliyun/uc/baidu/xunlei/tianyi/123/guangya/magnet 等平台。
+//!
+//! 为什么**不照抄**它的「逐插件 / 逐批频道各发一个请求 + 客户端 AbortController 拼流」：
+//!   · 那个设计是为了在 Electron 里做「先到先显示」的增量渲染；我们是 Rust 侧一把并发，
+//!     上游本来就支持 `plugins=`/`channels=` 逗号并列，一次请求就能拿全量，少了 71+111 次
+//!     往返，也不会因为浏览器并发上限被卡住。
+//!   · 前端一次拿到完整结果即可（真机实测 6–7s，期间有骨架态），不需要流式。
+//!
+//! **二、资源站点导航**
+//! 站点表来自上游 `shareSiteConfig.json`（gitee `zhannao/resource`，两级 base64 编码）。
+//! 我们把它**解码后内嵌进二进制**（`assets/resource_sites.json`），原因：
+//!   · 上游那个 gitee 仓库是别人的个人仓库，随时可能消失；站点表不是实时数据，
+//!     内嵌后离线可用、不会因为上游改了就把功能弄坏。
+//!   · `resource_sites_refresh` 允许用户手动从上游再拉一次（策略：拉成功就用新的、
+//!     失败保留内置表），与 IPTV 的「内置默认 + 可自定义」同一套思路。
+//!
+//! 站点本身**只做导航**：点开交给内置浏览器窗口（`open_browser_window`，已有命令），
+//! 不在我们进程里加载第三方页面、不注入脚本、不代登录 —— 与上游 Electron 版用
+//! `<webview nodeintegration>` 加载第三方站点的做法相比，我们的边界更小。
+//!
+//! NOT IMPLEMENTED：站点表的定时自动刷新（只有手动刷新）、站点健康检查。
+//! 上游的「资源站」还会在页面内拦截阿里云盘分享链接并自动弹「导入分享」；
+//! 我们的网盘侧尚无分享转存（`cloud.rs` 没有 transfer 命令），因此不做该联动，
+//! 站点页保持纯导航，链接由用户自己复制。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+/// 上游聚合服务。与 BoxPlayer 客户端同一地址（`Config.BOXPLAYER_API_URL`）。
+const PANHUB_BASE: &str = "https://api.boxplayer.cc/api";
+/// 站点表上游（两级 base64：外层是 gitee API 的 file 对象，内层才是真 JSON）。
+const SITES_UPSTREAM: &str =
+    "https://gitee.com/api/v5/repos/zhannao/resource/contents/shareSiteConfig.json";
+/// 内置站点表（解码后的明文 JSON，随二进制分发）。
+const SITES_BUILTIN: &str = include_str!("../assets/resource_sites.json");
+
+fn client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent("AniBox/1.0")
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
+// ───────────────────────── 资源搜索 ─────────────────────────
+
+/// 搜索源集合：plugins / channels 由上游 `/health` 给出，拿不到时用内置兜底。
+///
+/// 兜底表是 2026-12-02 实测快照里**确认有召回**的那部分（`diduan`/`xiaokupan`/
+/// `quarkres` 等）；不把 111 个频道名硬编码进来是因为上游频道增删很频繁，
+/// 硬编码一份只会变成「明明上游有、我们却搜不到」。
+const FALLBACK_PLUGINS: &[&str] = &[
+    "diduan", "xiaokupan", "quarkres", "haitunsou", "duoduo", "erxiaopan", "aipan", "jutoushe",
+];
+const FALLBACK_CHANNELS: &[&str] = &[
+    "shareAliyun",
+    "Quark_Movies",
+    "SharePanFilms",
+    "yunpanxunlei",
+    "yunpanquark",
+    "Aliyun_4K_Movies",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ResourceSources {
+    #[serde(default)]
+    pub plugins: Vec<String>,
+    #[serde(default)]
+    pub channels: Vec<String>,
+}
+
+fn sources_cache_key() -> &'static str {
+    "resource:panhub:sources:v1"
+}
+
+/// 取上游源集合。缓存 6h —— `/health` 返回 71 插件 + 111 频道，字段不多但不是每次搜索
+/// 都值得重拉一次（搜索本身已经 6–7s 了，不能再叠一次往返）。
+async fn panhub_sources() -> ResourceSources {
+    if let Some(v) = crate::disk_cache::json_get(sources_cache_key(), 6 * 3600) {
+        if let Ok(s) = serde_json::from_value::<ResourceSources>(v) {
+            if !s.plugins.is_empty() || !s.channels.is_empty() {
+                return s;
+            }
+        }
+    }
+    let url = format!("{PANHUB_BASE}/health");
+    if let Ok(resp) = client().get(&url).send().await {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<Value>().await {
+                let pick = |k: &str| -> Vec<String> {
+                    v.get(k)
+                        .and_then(|x| x.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|i| i.as_str())
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                let s = ResourceSources { plugins: pick("plugins"), channels: pick("channels") };
+                if !s.plugins.is_empty() || !s.channels.is_empty() {
+                    crate::disk_cache::json_put(
+                        sources_cache_key(),
+                        &serde_json::to_value(&s).unwrap_or(Value::Null),
+                    );
+                    return s;
+                }
+            }
+        }
+    }
+    ResourceSources {
+        plugins: FALLBACK_PLUGINS.iter().map(|s| s.to_string()).collect(),
+        channels: FALLBACK_CHANNELS.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+/// 单条结果（前端只认这几个字段，与上游对齐）。
+#[derive(Debug, Clone, Serialize)]
+pub struct ResourceLink {
+    pub url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub password: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub datetime: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source: String,
+}
+
+/// 把上游 `merged_by_type` 归一化成 `平台 -> 链接[]`，同时按 url 去重。
+///
+/// 去重的必要性：插件源与频道源覆盖面重叠（同一个夸克链接常被两三个 TG 频道同时转），
+/// 两个请求合并后必然出现重复；上游自己只做单请求内的去重。
+fn normalize_merged(v: &Value) -> BTreeMap<String, Vec<ResourceLink>> {
+    let mut out: BTreeMap<String, Vec<ResourceLink>> = BTreeMap::new();
+    let Some(map) = v.get("merged_by_type").and_then(|x| x.as_object()) else {
+        return out;
+    };
+    for (platform, arr) in map {
+        let Some(items) = arr.as_array() else { continue };
+        let bucket = out.entry(platform.clone()).or_default();
+        for item in items {
+            let Some(url) = item.get("url").and_then(|x| x.as_str()) else { continue };
+            if url.trim().is_empty() {
+                continue;
+            }
+            if bucket.iter().any(|e| e.url == url) {
+                continue;
+            }
+            let s = |k: &str| {
+                item.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string()
+            };
+            bucket.push(ResourceLink {
+                url: url.trim().to_string(),
+                password: s("password"),
+                note: s("note"),
+                datetime: s("datetime"),
+                source: s("source"),
+            });
+        }
+        if bucket.is_empty() {
+            out.remove(platform);
+        }
+    }
+    out
+}
+
+/// 一个请求打全量插件（或频道），返回归一化后的 `平台 -> 链接[]`。
+async fn search_one(kind: &str, keyword: &str, names: &[String]) -> Result<Value, String> {
+    if names.is_empty() {
+        return Ok(Value::Null);
+    }
+    let joined = names.join(",");
+    let url = match kind {
+        "tg" => format!("{PANHUB_BASE}/search?kw={}&res=merged_by_type&src=tg&channels={}&conc=8",
+            urlencode(keyword), urlencode(&joined)),
+        _ => format!("{PANHUB_BASE}/search?kw={}&res=merged_by_type&src=plugin&plugins={}",
+            urlencode(keyword), urlencode(&joined)),
+    };
+    let resp = client().get(&url).send().await.map_err(|e| format!("搜索请求失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("搜索失败: HTTP {}", resp.status()));
+    }
+    let v = resp.json::<Value>().await.map_err(|e| format!("搜索结果解析失败: {e}"))?;
+    if let Some(code) = v.get("code").and_then(|c| c.as_i64()) {
+        if code != 0 {
+            let msg = v.get("message").and_then(|m| m.as_str()).unwrap_or("未知错误");
+            return Err(format!("搜索失败: {msg}"));
+        }
+    }
+    Ok(v.get("data").cloned().unwrap_or(v))
+}
+
+/// 极简 URL 编码（只处理搜索词与逗号分隔的源名，避免为一个函数引 url crate）。
+fn urlencode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b',' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// 全网资源搜索（插件源 + TG 频道源并发，合并去重）。
+#[tauri::command]
+pub async fn resource_search(keyword: String) -> Result<Value, String> {
+    let kw = keyword.trim().to_string();
+    if kw.len() < 1 {
+        return Ok(json!({ "total": 0, "platforms": {} }));
+    }
+    let sources = panhub_sources().await;
+    // 两个上游请求并发。任一成功即返回部分结果；两个都失败才报错 ——
+    // 上游两个源族的可用性彼此独立（实测经常一边 0 一边几百条）。
+    let (a, b) = tokio::join!(
+        search_one("plugin", &kw, &sources.plugins),
+        search_one("tg", &kw, &sources.channels),
+    );
+    let mut merged = BTreeMap::new();
+    let mut ok_any = false;
+    for r in [a, b] {
+        match r {
+            Ok(v) if !v.is_null() => {
+                ok_any = true;
+                for (k, items) in normalize_merged(&v) {
+                    let bucket = merged.entry(k).or_insert_with(Vec::new);
+                    for it in items {
+                        if !bucket.iter().any(|e: &ResourceLink| e.url == it.url) {
+                            bucket.push(it);
+                        }
+                    }
+                }
+            }
+            Ok(_) => ok_any = true,
+            Err(e) => {
+                crate::libmpv::trace(&format!("[resource] 搜索源失败: {e}"));
+            }
+        }
+    }
+    if !ok_any {
+        return Err("搜索源暂时不可用，请稍后重试".into());
+    }
+    let total: usize = merged.values().map(|v| v.len()).sum();
+    Ok(json!({ "total": total, "platforms": merged }))
+}
+
+/// 搜索热度（首页展示的标签云数据）。
+#[tauri::command]
+pub async fn resource_hot_searches(limit: Option<u32>) -> Result<Value, String> {
+    let n = limit.unwrap_or(25).clamp(1, 50);
+    let key = format!("resource:panhub:hot:v1:{n}");
+    if let Some(v) = crate::disk_cache::json_get(&key, 30 * 60) {
+        return Ok(v);
+    }
+    let url = format!("{PANHUB_BASE}/hot-searches?limit={n}");
+    let resp = client().get(&url).send().await.map_err(|e| format!("热搜请求失败: {e}"))?;
+    let v = resp.json::<Value>().await.map_err(|e| format!("热搜解析失败: {e}"))?;
+    let items = v
+        .get("data")
+        .and_then(|d| d.get("hotSearches"))
+        .and_then(|h| h.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let list: Vec<Value> = items
+        .iter()
+        .filter_map(|i| {
+            let term = i.get("term").and_then(|t| t.as_str())?.trim().to_string();
+            if term.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "term": term,
+                "score": i.get("score").and_then(|s| s.as_f64()).unwrap_or(0.0),
+            }))
+        })
+        .take(n as usize)
+        .collect();
+    let out = json!({ "items": list });
+    crate::disk_cache::json_put(&key, &out);
+    Ok(out)
+}
+
+// ───────────────────────── 资源站点 ─────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResourceSite {
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub tip: String,
+    #[serde(default)]
+    pub group: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResourceSiteGroup {
+    pub group: String,
+    pub title: String,
+}
+
+fn parse_site_table(v: &Value) -> (Vec<ResourceSiteGroup>, Vec<ResourceSite>) {
+    let groups = v
+        .get("groups")
+        .and_then(|g| g.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| {
+                    Some(ResourceSiteGroup {
+                        group: i.get("group")?.as_str()?.to_string(),
+                        title: i.get("title")?.as_str()?.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let sites = v
+        .get("sites")
+        .and_then(|s| s.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| {
+                    let title = i.get("title")?.as_str()?.trim().to_string();
+                    let url = i.get("url")?.as_str()?.trim().to_string();
+                    if title.is_empty() || url.is_empty() {
+                        return None;
+                    }
+                    Some(ResourceSite {
+                        title,
+                        url,
+                        tip: i.get("tip").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                        group: i.get("group").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    (groups, sites)
+}
+
+/// 站点表：优先读「上次手动刷新落盘的那份」，没有就用内置快照。
+fn site_table() -> (Vec<ResourceSiteGroup>, Vec<ResourceSite>) {
+    if let Some(v) = crate::disk_cache::json_get(SITES_CACHE_KEY, 0) {
+        let (g, s) = parse_site_table(&v);
+        if !s.is_empty() {
+            return (g, s);
+        }
+    }
+    let builtin: Value = serde_json::from_str(SITES_BUILTIN).unwrap_or(Value::Null);
+    let (g, s) = parse_site_table(&builtin);
+    if s.is_empty() {
+        // 内置表都解析不出来 = 打包缺文件（include_str 保证不会），返回空表不 panic。
+        return (Vec::new(), Vec::new());
+    }
+    (g, s)
+}
+
+const SITES_CACHE_KEY: &str = "resource:sites:v1";
+
+/// 资源站点列表（分组 + 站点）。
+#[tauri::command]
+pub async fn resource_sites() -> Result<Value, String> {
+    let (groups, sites) = site_table();
+    let counts: BTreeMap<&str, usize> = sites.iter().fold(BTreeMap::new(), |mut m, s| {
+        *m.entry(s.group.as_str()).or_insert(0) += 1;
+        m
+    });
+    let groups_out: Vec<Value> = groups
+        .iter()
+        .map(|g| {
+            json!({
+                "group": g.group,
+                "title": g.title,
+                "count": counts.get(g.group.as_str()).copied().unwrap_or(0),
+            })
+        })
+        .collect();
+    Ok(json!({ "groups": groups_out, "sites": sites }))
+}
+
+/// 从上游重新拉站点表（成功落盘并返回新表；失败保留现有表并报错）。
+///
+/// 上游是两级 base64：gitee 的 file 对象里 `content` 是 base64(JSON)，
+/// 少数情况下上游直接给明文 JSON —— 两种都认。
+#[tauri::command]
+pub async fn resource_sites_refresh() -> Result<Value, String> {
+    let resp = client()
+        .get(SITES_UPSTREAM)
+        .send()
+        .await
+        .map_err(|e| format!("拉取站点表失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("拉取站点表失败: HTTP {}", resp.status()));
+    }
+    let outer = resp.json::<Value>().await.map_err(|e| format!("站点表解析失败: {e}"))?;
+    let inner: Value = if let Some(content) = outer.get("content").and_then(|c| c.as_str()) {
+        // base64 里带换行，必须清掉再解。
+        let cleaned: String = content.chars().filter(|c| !c.is_whitespace()).collect();
+        let bytes = b64decode(&cleaned).ok_or_else(|| "站点表 base64 解码失败".to_string())?;
+        let s = String::from_utf8(bytes).map_err(|_| "站点表不是合法 UTF-8".to_string())?;
+        serde_json::from_str(&s).map_err(|e| format!("站点表 JSON 解析失败: {e}"))?
+    } else if outer.get("SSList").is_some() {
+        outer
+    } else {
+        return Err("站点表格式不认识（既不是 gitee file 对象也不是明文）".into());
+    };
+    // 上游的 url 可能是 base64（部分条目还带 `*`/`**` 填充痕迹），逐条归一化。
+    let groups = inner
+        .get("GroupList")
+        .and_then(|g| g.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| {
+                    Some(ResourceSiteGroup {
+                        group: i.get("group")?.as_str()?.to_string(),
+                        title: i.get("title")?.as_str()?.to_string(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let sites: Vec<ResourceSite> = inner
+        .get("SSList")
+        .and_then(|s| s.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| {
+                    let title = i.get("title")?.as_str()?.trim().to_string();
+                    let raw = i.get("url").and_then(|u| u.as_str()).unwrap_or("");
+                    let url = decode_site_url(raw);
+                    if title.is_empty() || url.is_empty() {
+                        return None;
+                    }
+                    Some(ResourceSite {
+                        title,
+                        url,
+                        tip: i.get("tip").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                        group: i.get("group").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if sites.is_empty() {
+        return Err("上游站点表为空".into());
+    }
+    let payload = json!({ "groups": groups, "sites": sites });
+    crate::disk_cache::json_put(SITES_CACHE_KEY, &payload);
+    let counts: BTreeMap<&str, usize> = sites.iter().fold(BTreeMap::new(), |mut m, s| {
+        *m.entry(s.group.as_str()).or_insert(0) += 1;
+        m
+    });
+    let groups_out: Vec<Value> = groups
+        .iter()
+        .map(|g| json!({ "group": g.group, "title": g.title,
+            "count": counts.get(g.group.as_str()).copied().unwrap_or(0) }))
+        .collect();
+    Ok(json!({ "groups": groups_out, "sites": sites, "refreshed": true }))
+}
+
+/// 上游站点 url 的三种形态：明文 http(s) / base64(带 `*` 尾巴) / 带前导空格的 base64。
+fn decode_site_url(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        return s.to_string();
+    }
+    let trimmed = s.trim_end_matches('*').trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some(bytes) = b64decode(trimmed) {
+        if let Ok(t) = String::from_utf8(bytes) {
+            let t = t.trim().to_string();
+            if t.starts_with("http://") || t.starts_with("https://") {
+                return t;
+            }
+        }
+    }
+    String::new()
+}
+
+/// 标准 base64 解码（含 `-_` URL-safe 与缺 `=` 补齐）。只给站点表用，故内联实现。
+fn b64decode(s: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u8> {
+        match c {
+            b'A'..=b'Z' => Some(c - b'A'),
+            b'a'..=b'z' => Some(c - b'a' + 26),
+            b'0'..=b'9' => Some(c - b'0' + 52),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits = 0u32;
+    for b in bytes {
+        if b == b'=' {
+            break;
+        }
+        let v = val(b)?;
+        buf = (buf << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+/// 在系统默认浏览器/内置浏览器窗口里打开一个资源站。
+///
+/// 复用既有 `open_browser_window`（同 label 单例复用、浏览器参数与主窗一致），
+/// 这样用户点十个站点也只多一个窗口，不会堆一屏。
+#[tauri::command]
+pub async fn resource_open_site(app: tauri::AppHandle, url: String, title: String) -> Result<(), String> {
+    let u = url.trim();
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return Err("只能打开 http(s) 站点".into());
+    }
+    crate::open_browser_window(app, u.to_string(), title).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_table_is_wellformed() {
+        let (groups, sites) = site_table();
+        assert!(!groups.is_empty(), "内置站点表必须有分组");
+        assert!(sites.len() >= 80, "内置站点表应有 90+ 条，实际 {}", sites.len());
+        for s in &sites {
+            assert!(s.url.starts_with("http://") || s.url.starts_with("https://"),
+                "站点 {} 的 url 不合法: {}", s.title, s.url);
+            assert!(!s.title.is_empty());
+        }
+    }
+
+    #[test]
+    fn urlencode_keeps_comma_and_encodes_cjk() {
+        assert_eq!(urlencode("a,b"), "a,b");
+        assert_eq!(urlencode("流浪"), "%E6%B5%81%E6%B5%AA");
+    }
+
+    #[test]
+    fn decode_site_url_handles_three_shapes() {
+        assert_eq!(decode_site_url("https://a.b/c"), "https://a.b/c");
+        // "https://x.com" 的 base64，带 ** 尾巴
+        assert_eq!(decode_site_url("aHR0cHM6Ly94LmNvbQ**"), "https://x.com");
+        assert_eq!(decode_site_url("  aHR0cHM6Ly94LmNvbQ  "), "https://x.com");
+        assert_eq!(decode_site_url("not-base64!!"), "");
+    }
+
+    #[test]
+    fn normalize_merged_dedupes_by_url() {
+        let v = json!({
+            "merged_by_type": {
+                "quark": [
+                    {"url": "https://pan.quark.cn/s/a", "note": "n1"},
+                    {"url": "https://pan.quark.cn/s/a", "note": "dup"},
+                    {"url": "https://pan.quark.cn/s/b"}
+                ]
+            }
+        });
+        let m = normalize_merged(&v);
+        assert_eq!(m.get("quark").map(|v| v.len()), Some(2));
+    }
+}

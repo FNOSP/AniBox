@@ -45,10 +45,16 @@ impl AppCreds {
     }
 
     /// 未配置时的统一错误文案（前端直接展示）。
+    ///
+    /// [lc-2618] 必须给出**可执行**的下一步。原始文案只说「请在 secrets/...
+    /// 配置 BAIDU_APP_ID 后重新构建」—— 对普通用户是无解的（他没有源码、不会构建）。
+    /// 百度/夸克另有 Cookie 登录兜底（后端 `cloud_login_cookie`），所以文案里要指过去。
     fn missing(&self, provider: &str, key: &str) -> String {
-        format!(
-            "{provider} 需要开放平台应用凭据：请在 secrets/cloud-apps.local 配置 {key} 后重新构建"
-        )
+        let fallback = match provider {
+            "百度网盘" => "也可以点「改用 Cookie 登录」，粘贴浏览器里的 Cookie（无需申请应用）",
+            _ => "需要开发者配置应用凭据",
+        };
+        format!("{provider} 的浏览器授权需要开放平台应用（{key}）。{fallback}")
     }
 }
 
@@ -692,7 +698,12 @@ mod tests {
         let empty = AppCreds::default();
         assert!(!empty.is_configured());
         let msg = empty.missing("115", "DRIVE115_CLIENT_ID");
-        assert!(msg.contains("cloud-apps.local"), "{msg}");
-        assert!(msg.contains("DRIVE115_CLIENT_ID"), "{msg}");
+        assert!(msg.contains("DRIVE115_CLIENT_ID"), "必须点名缺哪个键: {msg}");
+
+        /* [lc-2618] 百度/夸克没配应用时，文案必须指出 Cookie 兜底 ——
+           只说「去 secrets 里配」对普通用户是无解的（他没源码、不会构建）。 */
+        let bd = empty.missing("百度网盘", "BAIDU_APP_ID");
+        assert!(bd.contains("BAIDU_APP_ID"), "{bd}");
+        assert!(bd.contains("Cookie"), "必须指出可改用 Cookie 登录: {bd}");
     }
 }

@@ -39,7 +39,16 @@
    既消掉延迟感，也不牺牲位移的从容。
    另补 will-change：首页有几十个 backdrop-filter 徽标（评分/集数角标/已看标记），
    整页 opacity 变化会让它们逐帧重采样背景。给动画中的 pane 提合成层后，
-   backdrop-filter 的采样基准变成 pane 自身，不再随页面帧帧重算。 */
+   backdrop-filter 的采样基准变成 pane 自身，不再随页面帧帧重算。
+
+   [lc-2637] 上面只修了**进入侧**，退场侧仍是「从 1 一路淡到 0 跑满 285ms」——
+   而退场层是绝对定位**叠在进入侧上方**的，它没退干净，进入侧早到 opacity:1 也看不见。
+   实测推导：退场层 ease-out 在 71ms 还有 ≈0.75 不透明度，新页只能透出 25%，
+   观感就是「点了以后页面还糊着旧内容一两百毫秒」。
+   修法与进入侧对齐：退场侧 opacity 在 35% 处（约 100ms）就到 0.06（几乎看不见），
+   位移继续跑完 —— 新页 ~100ms 起就是主角，旧页只在头 100ms 里做个淡出的"交接"。
+   顺带的好处：退场层里的 hero 带一堆 backdrop-filter，opacity 尽快归零后
+   浏览器不再逐帧重采样它的背景，切换那一瞬间的掉帧也一起少了。 */
 .view-pane.leaving {
   position: absolute;
   inset: 0;
@@ -64,23 +73,31 @@
 .view-pane.leaving.anim-to-home {
   animation: paneOutRight var(--dur-page) ease-out both;
 }
+/* [lc-2637] 退场：opacity 在 35% 处就到 0.06（约 100ms，与进入侧 15%/43ms 的
+   "先显形"接得上，让新页尽快成为主角）；位移继续跑完全程做交接。 */
 @keyframes paneOutLeft {
   from {
     opacity: 1;
     transform: translateX(0);
+  }
+  35% {
+    opacity: 0.06;
   }
   to {
     opacity: 0;
     transform: translateX(-22px);
   }
 }
-/* 进入：opacity 在 25% 处已到 1（内容先清晰），位移继续走完全程（落位） */
+/* 进入：opacity 在 15% 处已到 1（约 43ms，内容先清晰），位移继续走完全程（落位）。
+   [lc-2637] 原来停在 25%（71ms）。现在退场层 35% 就淡到 0.06，两侧叠在一起时
+   新页前 100ms 是最关键的"交接窗口" —— 进入侧再早一点（43ms）显形，
+   点击到下个画面可读的间隔就压到一帧左右，点按反馈彻底不延迟。 */
 @keyframes paneInFromRight {
   from {
     opacity: 0;
     transform: translateX(22px);
   }
-  25% {
+  15% {
     opacity: 1;
   }
   to {
@@ -88,10 +105,14 @@
     transform: translateX(0);
   }
 }
+/* [lc-2637] 退场：同 paneOutLeft，opacity 在 35% 处就到 0.06，位移继续跑完全程。 */
 @keyframes paneOutRight {
   from {
     opacity: 1;
     transform: translateX(0);
+  }
+  35% {
+    opacity: 0.06;
   }
   to {
     opacity: 0;
@@ -103,7 +124,7 @@
     opacity: 0;
     transform: translateX(-22px);
   }
-  25% {
+  15% {
     opacity: 1;
   }
   to {

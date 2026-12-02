@@ -1026,11 +1026,11 @@ button.bbox-grab-zone:active {
 .bbox-card-back-top { top: 11.5%; }
 .bbox-card-back-sub { bottom: 11.5%; }
 
-.bbox-card.settled.unrevealed:not(.rarity-common) .bbox-card-back {
+.bbox-card.settled.unrevealed:not(.rarity-n) .bbox-card-back {
   border-color: var(--aura-color);
   box-shadow: 0 0 0 1px var(--aura-color), 0 0 26px 3px var(--aura-color), 0 26px 42px -14px rgba(0, 0, 0, 0.72);
 }
-.bbox-card.settled.unrevealed.rarity-secret .bbox-card-back {
+.bbox-card.settled.unrevealed.rarity-hidden .bbox-card-back {
   animation: bboxSecretPulse 1.5s linear infinite;
 }
 @keyframes bboxSecretPulse {
@@ -1143,21 +1143,53 @@ button.bbox-grab-zone:active {
   font-variant-numeric: tabular-nums;
 }
 
+/* 文字区：浅底玻璃遮罩浮在封面下半部（与官网 /box 一致）。
+   原来是一块不透明的深色牌板（--card-plaque-bg），把封面下半截完全盖住；
+   改成半透明玻璃后封面完整可见，文字靠模糊 + 薄白底保证可读。
+   高度固定占卡片底部 20%：卡高是宽的 1.4 倍（桌面端比例），
+   所以 20% = 宽 × 0.28 = 28cqw；border-box 必须显式写，
+   否则 padding 会把它撑到 22.4%（踩过）。 */
 .bbox-card-plaque {
   position: absolute;
-  left: 6.4%;
-  right: 6.4%;
-  top: 67%;
-  bottom: 4.8%;
+  left: 3.2%;
+  right: 3.2%;
+  bottom: 3.2%;
+  height: 28cqw;
+  box-sizing: border-box;
   z-index: 3;
-  padding: 3.2cqw 4cqw 2.8cqw;
-  border-radius: 3cqw;
+  padding: 1.7cqw 3.4cqw 1.5cqw;
+  border-radius: 0 0 3.4cqw 3.4cqw;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  background: var(--card-plaque-bg, rgba(20, 20, 28, 0.94));
-  border: 1px solid color-mix(in srgb, currentColor 18%, rgba(255, 255, 255, 0.32));
-  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  justify-content: flex-end;
+  gap: 0.55cqw;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(248, 251, 255, 0.14) 30%,
+    rgba(234, 242, 255, 0.2) 100%
+  );
+  backdrop-filter: blur(10px) saturate(1.7) brightness(1.06);
+  -webkit-backdrop-filter: blur(10px) saturate(1.7) brightness(1.06);
+  border-top: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.2);
+  /* 玻璃是浅的，文字一律白 + 描边阴影，避免糊进封面暗部 */
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(8, 14, 30, 0.55), 0 0 12px rgba(8, 14, 30, 0.28);
+}
+
+/* 玻璃边缘向封面的过渡：一条自上而下的极淡渐隐，避免硬切 */
+.bbox-card-plaque::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -12%;
+  height: 12%;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.14));
+  pointer-events: none;
 }
 
 .bbox-card-head-row {
@@ -1215,8 +1247,8 @@ button.bbox-grab-zone:active {
 .bbox-rarity-gems {
   color: color-mix(in srgb, currentColor 70%, #d99b26);
 }
-.bbox-card.rarity-ultra .bbox-rarity-gems,
-.bbox-card.rarity-secret .bbox-rarity-gems {
+.bbox-card.rarity-ur .bbox-rarity-gems,
+.bbox-card.rarity-hidden .bbox-rarity-gems {
   color: #e09f1f;
 }
 
@@ -1269,17 +1301,17 @@ button.bbox-grab-zone:active {
     inset 0 -2px 4px rgba(0, 0, 0, 0.22);
 }
 
-.bbox-card.rarity-common:not(.variant-reverse) .bbox-foil-holo {
+.bbox-card.rarity-n:not(.variant-reverse) .bbox-foil-holo {
   inset: 4.8% 6.4% 34.7%;
   border-radius: 3.2cqw;
   mask: var(--holo-glitter) 0 0 / 112px 112px;
   opacity: calc(0.36 + var(--hyp) * 0.38);
 }
-.bbox-card.rarity-common:not(.variant-reverse) .bbox-foil-holo::after {
+.bbox-card.rarity-n:not(.variant-reverse) .bbox-foil-holo::after {
   display: none;
 }
 
-.bbox-card.rarity-ultra .bbox-foil-holo {
+.bbox-card.rarity-ur .bbox-foil-holo {
   mix-blend-mode: overlay;
   opacity: calc(0.5 + var(--hyp) * 0.42);
   background:
@@ -1287,10 +1319,10 @@ button.bbox-grab-zone:active {
     var(--holo-rainbow) calc(var(--px) * 1%) calc(var(--py) * 1%) / 400% 400%;
 }
 
-.bbox-card.rarity-secret .bbox-card-face {
+.bbox-card.rarity-hidden .bbox-card-face {
   box-shadow: inset 0 0 0 1.5px rgba(255, 214, 122, 0.72);
 }
-.bbox-card.rarity-secret .bbox-foil-holo {
+.bbox-card.rarity-hidden .bbox-foil-holo {
   mix-blend-mode: color-dodge;
   opacity: calc(0.52 + var(--hyp) * 0.4);
   filter: brightness(0.86) contrast(1.52) saturate(1.65);
@@ -1429,6 +1461,499 @@ button.bbox-grab-zone:active {
   }
 }
 
+/* ── 卡包中心活体角色（移植自官网 .bbox-orb，7 层 webp） ───────── */
+.bbox-orb {
+  position: absolute;
+  inset: 0;
+  transition: scale 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.bbox-orb-body-wrap {
+  position: absolute;
+  inset: 0;
+}
+
+/* 底部投影：同图涂黑 + 模糊 + 下移 */
+.bbox-orb-shade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  translate: 0 3.5%;
+  filter: brightness(0) blur(6px);
+  opacity: 0.34;
+}
+
+/* 本体：随卡片倾角做色相偏移（对应源站 --sh hue-rotate） */
+.bbox-orb-body {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: hue-rotate(calc(var(--bbox-sh, 0) * 1deg));
+}
+
+.bbox-orb-eye {
+  position: absolute;
+  display: block;
+  aspect-ratio: 62 / 81;   /* 源图 62×81 */
+  transition: opacity 0.09s, scale 0.14s ease-out;
+  transform-origin: center;
+}
+
+.bbox-orb-pupil {
+  display: block;
+  width: 100%;
+  height: auto;
+  transition: scale 0.2s ease-out;
+  will-change: transform;
+}
+
+.bbox-orb-smile {
+  position: absolute;
+  height: auto;
+  transition: opacity 0.08s, scale 0.2s ease-out;
+}
+
+.bbox-orb-ouch {
+  position: absolute;
+  height: auto;
+  opacity: 0;
+  scale: 0.6;
+  transition: opacity 0.08s, scale 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.bbox-orb-drip {
+  position: absolute;
+  height: auto;
+  opacity: 0;
+  scale: 0.7;
+  translate: 0 -45%;
+  transition: opacity 0.18s, scale 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), translate 0.5s ease-out;
+}
+
+/* 被抓住/撕扯时：压扁 + 抖动 + 换成哭脸 */
+.bbox-pack.held .bbox-orb {
+  scale: 1.06 0.92;
+  animation: bboxOrbTremble 90ms steps(2) infinite;
+}
+.bbox-pack.held .bbox-orb-eye { scale: 1 0; }
+.bbox-pack.held .bbox-orb-smile { opacity: 0; scale: 0.3; }
+.bbox-pack.held .bbox-orb-ouch { opacity: 1; scale: 1; }
+.bbox-pack.held .bbox-orb-drip { opacity: 1; scale: 1; translate: 0 0; }
+
+@keyframes bboxOrbTremble {
+  50% { translate: 1.2px -0.8px; }
+}
+
+/* 拖动但还没开始撕：只是被拉长，不疼 */
+.bbox-pack.tugging .bbox-orb { scale: 0.95 1.07; }
+
+@media (hover: hover) and (pointer: fine) {
+  .bbox-pack:hover .bbox-orb-pupil { scale: 1.06; }
+  .bbox-pack:hover .bbox-orb-smile { scale: 1.1; }
+}
+
+/* 隐藏款流光边框需要可插值角度变量（官网同名实现） */
+@property --bbox-flow-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+/* ── 六档卡面规格（按用户规格表逐档实现） ──────────────────────
+   每一档要同时表达四件事：卡框、卡名、卡图、动态特效。
+   卡框结构统一用 .bbox-card-inner-bevel（描边）+ .bbox-card-face 的 box-shadow（内发光），
+   卡名统一 .bbox-card-title 的 background-clip 渐变字，
+   卡图特效统一 .bbox-foil-holo（闪膜）与 .bbox-fx-layer（待机特效层）。
+   分档差异只在配色、粗细、动画曲线。 */
+
+/* N：灰白细边框，无内发光；纯白普通字体；无闪膜 —— 全部保持默认。
+   闪膜层必须彻底关掉：默认 .bbox-foil-holo 是 color-dodge + 24%~80% 不透明度，
+   只写 display:none 会被后面它们自己的规则盖回 block，这里用 !important 兜住。 */
+.bbox-card.rarity-n .bbox-foil-holo,
+.bbox-card.rarity-n .bbox-foil-holo::after,
+.bbox-card.rarity-n .bbox-foil-glare,
+.bbox-card.rarity-n .bbox-fx-layer {
+  display: none !important;
+}
+.bbox-card.rarity-n .bbox-card-inner-bevel {
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: none;
+}
+.bbox-card.rarity-n .bbox-card-title {
+  color: #ffffff;
+}
+
+/* R：银色细边框 + 内侧一道浅银描边；银色渐变字；低透明银闪；外沿银色细线缓慢流动 */
+.bbox-card.rarity-r .bbox-card-inner-bevel {
+  border-color: rgba(222, 232, 244, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+.bbox-card.rarity-r .bbox-card-title {
+  background: linear-gradient(180deg, #ffffff 0%, #cfd9e6 48%, #98a6b8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+.bbox-card.rarity-r .bbox-foil-holo {
+  inset: 3.2% 3.2% 40%;
+  border-radius: 3.4cqw;
+  mask: none;
+  opacity: calc(0.1 + var(--hyp) * 0.18);
+  mix-blend-mode: soft-light;
+  background: linear-gradient(108deg, transparent 34%, rgba(226, 236, 248, 0.9) 50%, transparent 66%);
+  background-size: 260% 100%;
+  animation: bboxRSheen 7.5s linear infinite;
+}
+.bbox-card.rarity-r .bbox-foil-holo::after {
+  display: none;
+}
+.bbox-card.rarity-r .bbox-fx-layer {
+  inset: 3.2%;
+  border-radius: 3.4cqw;
+  background: linear-gradient(100deg, transparent 40%, rgba(226, 238, 252, 0.75) 50%, transparent 60%);
+  background-size: 300% 100%;
+  mask: linear-gradient(#000, #000) content-box, linear-gradient(#000, #000);
+  -webkit-mask: linear-gradient(#000, #000) content-box, linear-gradient(#000, #000);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+  padding: 1.2px;
+  opacity: 0.85;
+  animation: bboxRSheen 6s linear infinite;
+}
+@keyframes bboxRSheen {
+  from { background-position: 200% 50%; }
+  to { background-position: -60% 50%; }
+}
+
+/* SR：蓝紫渐变边框 + 内发光；浅蓝渐变字带光晕；卡图细密闪烁颗粒；边缘周期亮起蓝紫光晕 */
+.bbox-card.rarity-sr .bbox-card-inner-bevel {
+  border-color: rgba(150, 160, 255, 0.7);
+  box-shadow:
+    inset 0 0 0 1px rgba(140, 150, 255, 0.45),
+    inset 0 0 14px -4px rgba(120, 130, 255, 0.65);
+  background: linear-gradient(150deg, rgba(120, 130, 255, 0.16), transparent 55%, rgba(90, 100, 230, 0.16));
+}
+.bbox-card.rarity-sr .bbox-card-title {
+  background: linear-gradient(180deg, #eaf2ff 0%, #b9cdff 52%, #8fa8ee 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: drop-shadow(0 0 5px rgba(140, 165, 255, 0.55));
+}
+.bbox-card.rarity-sr .bbox-foil-holo {
+  inset: 3.2% 3.2% 40%;
+  border-radius: 3.4cqw;
+  opacity: calc(0.3 + var(--hyp) * 0.3);
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(circle at 30% 30%, rgba(160, 180, 255, 0.5), transparent 42%),
+    radial-gradient(circle at 70% 62%, rgba(130, 150, 250, 0.42), transparent 44%);
+  mask: var(--holo-glitter) 0 0 / 96px 96px;
+  animation: bboxSrGrain 9s linear infinite;
+}
+.bbox-card.rarity-sr .bbox-foil-holo::after {
+  display: none;
+}
+@keyframes bboxSrGrain {
+  from { mask-position: 0 0; }
+  to { mask-position: 96px 96px; }
+}
+.bbox-card.rarity-sr .bbox-fx-layer {
+  inset: 3.2%;
+  border-radius: 3.4cqw;
+  box-shadow: 0 0 0 1.5px rgba(130, 145, 255, 0.9), 0 0 20px 2px rgba(110, 125, 255, 0.55);
+  opacity: 0.35;
+  animation: bboxSrHalo 3.4s ease-in-out infinite;
+}
+@keyframes bboxSrHalo {
+  0%, 100% { opacity: 0.18; }
+  50% { opacity: 0.62; }
+}
+
+/* SSR：金色粗边框 + 双层描边；金色烫金字持续高光；金色闪膜高光随角度滑动；金色粒子上浮 */
+.bbox-card.rarity-ssr .bbox-card-inner-bevel {
+  border-width: 2px;
+  border-color: rgba(255, 214, 110, 0.92);
+  box-shadow:
+    inset 0 0 0 2.4px rgba(190, 132, 30, 0.55),
+    inset 0 0 16px -4px rgba(255, 200, 90, 0.7),
+    0 0 18px -4px rgba(255, 190, 60, 0.6);
+}
+.bbox-card.rarity-ssr .bbox-card-title {
+  background: linear-gradient(180deg, #fff8dc 0%, #ffd873 38%, #b8802a 62%, #ffe9a8 100%);
+  background-size: 100% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: drop-shadow(0 1px 2px rgba(120, 70, 0, 0.55));
+  animation: bboxSsrGoldShift 4.5s ease-in-out infinite;
+}
+@keyframes bboxSsrGoldShift {
+  0%, 100% { background-position: 50% 0%; }
+  50% { background-position: 50% 100%; }
+}
+.bbox-card.rarity-ssr .bbox-foil-holo {
+  mix-blend-mode: overlay;
+  opacity: calc(0.4 + var(--hyp) * 0.34);
+  background-image:
+    linear-gradient(
+      104deg,
+      transparent 36%,
+      rgba(255, 236, 170, 0.85) 47%,
+      rgba(255, 255, 255, 0.55) 50%,
+      rgba(255, 226, 140, 0.8) 53%,
+      transparent 64%
+    ),
+    var(--holo-rainbow);
+  background-size: 240% 100%, 400% 400%;
+  background-repeat: no-repeat, repeat;
+  animation: bboxSsrSlide 5.2s linear infinite;
+}
+@keyframes bboxSsrSlide {
+  from { background-position: 220% 50%, calc(var(--px) * 1%) calc(var(--py) * 1%); }
+  to { background-position: -80% 50%, calc(var(--px) * 1%) calc(var(--py) * 1%); }
+}
+.bbox-card.rarity-ssr .bbox-fx-layer {
+  inset: 0;
+  border-radius: inherit;
+  background-image:
+    radial-gradient(circle, rgba(255, 224, 140, 0.95) 0 1.4px, transparent 1.8px),
+    radial-gradient(circle, rgba(255, 244, 200, 0.8) 0 1px, transparent 1.4px);
+  background-size: 44px 60px, 30px 46px;
+  background-position: 0 100%, 16px 60%;
+  opacity: 0.6;
+  animation: bboxSsrParticles 6.5s linear infinite;
+}
+@keyframes bboxSsrParticles {
+  from { background-position: 0 120%, 16px 140%; }
+  to { background-position: 0 -40%, 16px -60%; }
+}
+
+/* UR：全卡闪膜 + 彩虹渐变边框；彩虹渐变字高光流动；卡图全息闪膜带彩虹色偏移；
+   全卡彩虹扫光循环 + 边框呼吸发光 */
+.bbox-card.rarity-ur .bbox-card-inner-bevel {
+  border-color: transparent;
+  background:
+    linear-gradient(#0000, #0000) padding-box,
+    var(--holo-rainbow) border-box;
+  border-image: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.5),
+    inset 0 0 20px -6px rgba(255, 150, 240, 0.6),
+    0 0 22px -4px rgba(200, 140, 255, 0.6);
+  animation: bboxUrBreath 3.2s ease-in-out infinite;
+}
+@keyframes bboxUrBreath {
+  0%, 100% { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.42), inset 0 0 16px -6px rgba(255,150,240,0.45), 0 0 16px -6px rgba(200,140,255,0.45); }
+  50% { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.7), inset 0 0 26px -4px rgba(255,150,240,0.85), 0 0 30px -2px rgba(200,140,255,0.85); }
+}
+.bbox-card.rarity-ur .bbox-card-title {
+  background: linear-gradient(
+    100deg,
+    #ff8fd8 0%, #ffd166 18%, #9eff87 34%, #6ee7ff 50%, #a78bfa 68%, #ff8fd8 86%
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: drop-shadow(0 0 6px rgba(255, 180, 240, 0.6));
+  animation: bboxUrRainbow 4.6s linear infinite;
+}
+@keyframes bboxUrRainbow {
+  from { background-position: 0% 50%; }
+  to { background-position: 200% 50%; }
+}
+.bbox-card.rarity-ur .bbox-foil-holo {
+  /* color-dodge 在高光背景上会直接烧成白色。
+     这里降到 overlay + 较低不透明度，保留虹彩偏移又不会糊住封面。
+     背景拆成 background-image + size/position 三段写，避免简写里
+     var(--holo-rainbow) 与斜杠简写混排被整条丢弃。 */
+  mix-blend-mode: overlay;
+  opacity: calc(0.24 + var(--hyp) * 0.28);
+  filter: brightness(0.95) contrast(1.3) saturate(1.5);
+  background-image:
+    repeating-conic-gradient(from calc(var(--px) * 1.2deg) at 50% 34%, rgba(255, 120, 220, 0.3) 0deg, rgba(255, 120, 220, 0.3) 4deg, transparent 4deg, transparent 12deg, rgba(92, 230, 255, 0.28) 12deg, rgba(92, 230, 255, 0.28) 16deg, transparent 16deg, transparent 24deg),
+    repeating-conic-gradient(from calc((100 - var(--py)) * 1.2deg) at 50% 58%, rgba(255, 216, 102, 0.26) 0deg, rgba(255, 216, 102, 0.26) 3deg, transparent 3deg, transparent 15deg),
+    var(--holo-rainbow);
+  background-size: auto, auto, 320% 320%;
+  background-position: 0 0, 0 0, calc(var(--px) * 1%) calc(var(--py) * 1%);
+}
+.bbox-card.rarity-ur .bbox-fx-layer {
+  inset: 0;
+  border-radius: inherit;
+  /* 待机扫光：细窄的一条斜光，普通混合、低不透明度。
+     这里不能用 screen + 50% 白 —— 会把整张卡冲成一片白，看不清封面与卡名。 */
+  background: linear-gradient(
+    102deg,
+    transparent 42%,
+    rgba(255, 255, 255, 0.28) 49%,
+    rgba(255, 210, 250, 0.2) 52%,
+    transparent 58%
+  );
+  background-size: 320% 100%;
+  opacity: 0.85;
+  animation: bboxUrSweep 4.2s linear infinite;
+}
+@keyframes bboxUrSweep {
+  from { background-position: 220% 50%; }
+  to { background-position: -80% 50%; }
+}
+
+/* 隐藏款：真正的流光边框。
+   旧实现只有 hue-rotate 色相旋转 —— 那是整体偏色，不是「光沿边缘跑」，
+   而且橙色旋转后会脏成橄榄绿/浊蓝，观感廉价。
+
+   实现要点（两个坑）：
+     1) 不能旋转伪元素本身 —— mask 的边框圈会跟着斜，边线跑出卡面。
+        必须只转 conic-gradient 的起始角，所以用 @property 把角度注册成
+        可动画的 <angle>（Chrome 85+ / Safari 16.4+ / Firefox 128+）。
+     2) mask 用 content-box 与整体两层做 exclude，才能挖空内部只留一圈。 */
+@property --bbox-flow-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.bbox-card.rarity-hidden .bbox-card-face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border-radius: inherit;
+  padding: 1.6px; /* 光带宽度 */
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--bbox-flow-angle),
+    #ff3d6e 0deg,
+    #ff9a3d 52deg,
+    #ffe07a 104deg,
+    #7dffb0 168deg,
+    #6ee7ff 232deg,
+    #b98bff 292deg,
+    #ff6ec7 336deg,
+    #ff3d6e 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  filter: saturate(1.25) brightness(1.12);
+  opacity: 0.95;
+  /* 外发光让边缘有「溢出来」的辉光感 */
+  box-shadow:
+    0 0 14px -2px rgba(255, 154, 61, 0.62),
+    0 0 30px -8px rgba(185, 139, 255, 0.5);
+  animation: bboxHiddenFlow 4.6s linear infinite;
+}
+
+/* 只转渐变起始角 ⇒ 光带沿边框循环流动，元素与 mask 完全不动 */
+@keyframes bboxHiddenFlow {
+  to {
+    --bbox-flow-angle: 360deg;
+  }
+}
+
+/* 内圈再压一道暗金实线边，给流光一个"嵌在金属框里"的实体感，
+   否则纯发光边框会显得飘、廉价。 */
+.bbox-card.rarity-hidden .bbox-card-inner-bevel {
+  border-width: 1.5px;
+  border-color: rgba(255, 216, 150, 0.92);
+  box-shadow:
+    inset 0 0 0 1px rgba(120, 70, 20, 0.55),
+    inset 0 0 26px -8px rgba(255, 170, 80, 0.6),
+    inset 0 1px 0 rgba(255, 240, 200, 0.5),
+    0 0 20px -6px rgba(255, 160, 70, 0.55);
+  /* 不再整体转色相 —— 那会把金橙转成脏绿 */
+}
+.bbox-card.rarity-hidden .bbox-card-title {
+  /* 香槟金 → 白金 → 浅香槟，低饱和高亮度：贵气来自「克制」而非大红大金。
+     原来 #ff4d4d（正红）配 #ffd166 是喜庆配色，在深色卡上像标签贴纸。 */
+  background: linear-gradient(
+    100deg,
+    #fff4d8 0%,
+    #ffd98a 18%,
+    #fffbe8 34%,
+    #e8c08a 52%,
+    #fff4d8 70%,
+    #ffd98a 86%,
+    #fff4d8 100%
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  /* 双层阴影：一层近距提亮，一层远距暖光，字才有「浮雕在金属上」的厚度 */
+  filter: drop-shadow(0 1px 0 rgba(90, 55, 10, 0.55)) drop-shadow(0 0 9px rgba(255, 200, 120, 0.55));
+  animation: bboxHiddenText 6.5s linear infinite;
+}
+@keyframes bboxHiddenText {
+  from { background-position: 0% 50%; }
+  to { background-position: 200% 50%; }
+}
+.bbox-card.rarity-hidden .bbox-foil-holo {
+  /* 质感关键：不要粗斜条纹。
+     原来 74deg 的 repeating-linear-gradient（2%/5% 宽的实色带）视觉上是
+     「警示胶带」，正是廉价感的直接来源 —— 换成两道极细的 conic 光栅
+     （周期 1.5°，肉眼只见柔和的光晕纹路，像母贝/镭射膜）。
+     混合仍用 overlay：color-dodge 会烧白（踩过）。 */
+  mix-blend-mode: overlay;
+  opacity: calc(0.22 + var(--hyp) * 0.26);
+  filter: brightness(1.02) contrast(1.18) saturate(1.5);
+  background-image:
+    repeating-conic-gradient(
+      from calc(var(--px) * 0.6deg) at 26% 22%,
+      rgba(255, 214, 150, 0.2) 0deg,
+      rgba(255, 214, 150, 0.2) 1.5deg,
+      transparent 1.5deg,
+      transparent 7deg
+    ),
+    repeating-conic-gradient(
+      from calc((100 - var(--py)) * 0.6deg) at 74% 78%,
+      rgba(168, 214, 255, 0.16) 0deg,
+      rgba(168, 214, 255, 0.16) 1.2deg,
+      transparent 1.2deg,
+      transparent 9deg
+    ),
+    var(--holo-rainbow);
+  background-size: auto, auto, 320% 320%;
+  background-position: 0 0, 0 0, calc(var(--px) * 1%) calc(var(--py) * 1%);
+  animation: bboxHiddenHolo 9s linear infinite;
+}
+@keyframes bboxHiddenHolo {
+  from { background-position: 0 0, 0 0, 0% 50%; }
+  to { background-position: 0 0, 0 0, 200% 50%; }
+}
+.bbox-card.rarity-hidden .bbox-fx-layer {
+  inset: 0;
+  border-radius: inherit;
+  /* 同 UR：待机扫光必须普通混合、低强度，否则整卡发白 */
+  background: linear-gradient(
+    98deg,
+    transparent 44%,
+    rgba(255, 236, 180, 0.3) 50%,
+    rgba(255, 170, 90, 0.18) 53%,
+    transparent 60%
+  );
+  background-size: 330% 100%;
+  opacity: 0.8;
+  animation: bboxHiddenSweep 5s linear infinite;
+}
+@keyframes bboxHiddenSweep {
+  from { background-position: 230% 50%; }
+  to { background-position: -90% 50%; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bbox-tile,
   .bbox-mini-pack,
@@ -1437,4 +1962,22 @@ button.bbox-grab-zone:active {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ── Mesh Gradient 背景层（WebGL2，逻辑在 meshGradient.ts） ──────────
+   移植自 https://shaders.paper.design/mesh-gradient
+   四个颜色点沿李萨如轨迹游走，按距离 3.5 次幂加权混合。
+   这里只负责定位与合成；z-index:0 保证在舞台之下。 */
+.bbox-fluid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.bbox-fluid-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }

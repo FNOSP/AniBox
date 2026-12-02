@@ -1005,7 +1005,7 @@ export class BlindBoxStageEngine {
     );
     const baseRadius = this.packWidth * 0.34 * persp;
 
-    if (rarity === "secret") {
+    if (rarity === "hidden") {
       ["#ff5cd6", "#ffd454", "#5ce6ff"].forEach((col, i) => {
         this.shockRings.push({
           x: sx,
@@ -1029,7 +1029,7 @@ export class BlindBoxStageEngine {
         scaleMin: 0.8,
         scaleMax: 1.65,
       });
-    } else if (rarity === "ultra") {
+    } else if (rarity === "ur") {
       ["#ffd454", "#ffffff"].forEach((col, i) => {
         this.shockRings.push({
           x: sx,
@@ -1066,7 +1066,7 @@ export class BlindBoxStageEngine {
         width: 3,
       });
       this.emitScreenSparks(sx, sy, {
-        count: rarity === "holo" ? 22 : 14,
+        count: rarity === "sr" || rarity === "ssr" ? 22 : 14,
         colors: [col, "#ffffff"],
         speedMin: 120,
         speedMax: 400,
@@ -1082,7 +1082,7 @@ export class BlindBoxStageEngine {
   private triggerStageImpact(rarity: string) {
     if (this.prefersReducedMotion) return;
     const cls =
-      rarity === "secret" ? "impact-secret" : rarity === "ultra" ? "impact-ultra" : "";
+      rarity === "hidden" ? "impact-secret" : rarity === "ur" ? "impact-ultra" : "";
     if (!cls) return;
     this.els.stageEl.classList.remove("impact-ultra", "impact-secret");
     void this.els.stageEl.offsetWidth;
@@ -1362,7 +1362,7 @@ export class BlindBoxStageEngine {
         scaleMin: 0.75,
         scaleMax: 1.5,
       });
-      this.triggerStageImpact(isGod ? "secret" : "ultra");
+      this.triggerStageImpact(isGod ? "hidden" : "ur");
     }
 
     this.spawnPackCards();
@@ -1443,8 +1443,8 @@ export class BlindBoxStageEngine {
 
     if (rank >= 4) {
       this.showBanner(
-        entry.rarity === "secret" ? "SECRET RARE HIT" : "ULTRA RARE HIT",
-        `${entry.rarity === "secret" ? "殿堂高分" : "口碑佳作"} · ${entry.title}`,
+        entry.rarity === "hidden" ? "HIDDEN RARE HIT" : "UR RARE HIT",
+        `${entry.rarity === "hidden" ? "秘藏编号款" : "全息虹彩"} · ${entry.title}`,
       );
     }
 
@@ -1465,8 +1465,7 @@ export class BlindBoxStageEngine {
       const el = document.createElement("div");
       el.className = `bbox-card rarity-${entry.rarity} unrevealed${entry.foilVariant ? ` variant-${entry.foilVariant.key}` : ""}`;
       el.style.setProperty("--card-frame-bg", vis.frameBg);
-      el.style.setProperty("--card-plaque-bg", vis.plaqueBg);
-      el.style.setProperty("--card-edge-color", vis.edgeColor);
+        el.style.setProperty("--card-edge-color", vis.edgeColor);
       el.style.setProperty("--card-text-color", vis.textColor);
       el.style.setProperty("--card-window-bg", vis.windowBg);
       el.style.setProperty("--aura-color", vis.aura);

@@ -1050,29 +1050,20 @@ pub async fn cloud_qr_start(provider: String) -> Result<Value, String> {
                     .into(),
             );
         }
-        // 123：qr-code/generate → {url, uniID}（实测 2026-10）；二维码内容 = url?uniID=
+        /* [lc-2619] 123 **不再提供网页扫码**。
+           实测（tests/probe_123_login.py）：出码与状态查询都正常（HTTP 200），
+           但扫码确认后只下发 Cookie，而 123 的全部业务 API（`p123_post_signed`）
+           只认 `Authorization: Bearer <access_token>` —— 那个 token 只有开放平台
+           OAuth 才发。⇒ 扫码这条路对 123 从根上不可用，给二维码只会让用户白扫。
+           明确指向唯一可用通道（开放平台应用 + 浏览器授权）。 */
         "123" => {
-            let mut hdrs: Vec<(String, String)> = headers_123()
-                .into_iter()
-                .map(|(k, v)| (k.to_string(), v))
-                .collect();
-            hdrs.push(("Referer".into(), "https://user.123pan.cn/centerlogin".into()));
-            let v = get_json("https://user.123pan.cn/api/user/qr-code/generate", &hdrs).await?;
-            let uni_id = g_str(&v, &["/data/uniID", "/data/gid"], &["uniID", "gid"]);
-            if uni_id.is_empty() {
-                return Err(format!("123 云盘二维码获取失败: {v}"));
-            }
-            let page = g_str(&v, &["/data/url"], &["url"]);
-            let content = if page.starts_with("http") {
-                format!("{page}?uniID={uni_id}")
-            } else {
-                format!("https://yun.123pan.cn/wx-app-login.html?uniID={uni_id}")
-            };
-            (
-                json!({ "uniID": uni_id }),
-                qr_svg_data_uri(&content)?,
-                "打开 123 云盘 App 扫一扫登录".to_string(),
-            )
+            return Err(
+                "123 云盘的网页扫码无法用于本应用（它只发 Cookie，而接口要开放平台令牌）。\
+                 请在 123 开放平台（123pan.com/developer）创建应用，把 Client ID / Secret \
+                 填进 secrets/cloud-apps.local 的 CLOUD123_CLIENT_ID / CLOUD123_CLIENT_SECRET，\
+                 然后重新构建并用「浏览器授权」登录。"
+                    .into(),
+            );
         }
         _ => return Err(format!("不支持的网盘: {provider}")),
     };
@@ -1375,23 +1366,34 @@ async fn poll_provider(
                 .unwrap_or_else(|_| json!({ "raw": text.chars().take(120).collect::<String>() }));
             let cookies = cookie_str(&setc, None);
             let status = v.pointer("/data/loginStatus").and_then(|x| x.as_i64()).unwrap_or(0);
-            if !cookies.is_empty() && status == 3 {
-                let user = g_str(&v, &["/data/userInfo/nickname", "/data/nickname"], &[]);
-                let cred = json!({ "cookies": cookies, "user_name": if user.is_empty() { "123 云盘".to_string() } else { user }, "saved_at_ms": now_ms() });
-                crate::libmpv::trace("[lc-1903] 123 已确认并拿到 Cookie");
-                return Ok((2, Some(cred.get("user_name").and_then(|x| x.as_str()).unwrap_or("123 云盘").to_string()), Some(cred)));
-            }
-            // [lc-1903] 已确认但本次没带 Cookie：旧代码会落到 status=0（待扫码），界面就一直
-            // 停在等待、什么都不发生。打点保留现场，并至少按「已扫待确认」上报。
             if status == 3 {
-                crate::libmpv::trace("[lc-1903] 123 loginStatus=3 但本次响应无 Set-Cookie");
-                return Ok((1, None, None));
+                /* [lc-2619] 123 的网页扫码**不能用于本应用**，必须诚实告知。
+                   实测（tests/probe_123_login.py + cloud_123.rs 代码）：
+                   · 扫码结果只下发 **Cookie**（还混着 WAF 的 `aliyungf_tc`）；
+                   · 而 123 的全部业务 API（`p123_post_signed` 列目录/取流/改名）
+                     **只认 `Authorization: Bearer <access_token>`** —— 那是开放平台
+                     OAuth 才发的 token，网页扫码拿不到。
+                   ⇒ 扫码「成功」后下一步列目录必然报未登录。旧实现把 Cookie 存成
+                     `{"cookies":...}` 骗用户「登录成功」，然后在库页一头雾水。
+                   这里直接回错误，把用户导向唯一可用的通道。 */
+                crate::libmpv::trace(&format!(
+                    "[lc-2619] 123 扫码确认但通道不适用（拿到 {} 条 Cookie，业务 API 需要 Bearer token）",
+                    setc.len()
+                ));
+                return Err(
+                    "123 云盘网页扫码只发 Cookie，而它的接口只认开放平台令牌，扫码无法用于本应用。\
+                     请在 123 开放平台（123pan.com/developer）创建应用，把 Client ID/Secret \
+                     填进 secrets/cloud-apps.local 的 CLOUD123_CLIENT_ID / CLOUD123_CLIENT_SECRET，\
+                     然后改用「浏览器授权」登录。"
+                        .into(),
+                );
             }
-            // loginStatus：实测假 uniID = 4（无效/过期）；1=待扫 2=已扫待确认（按业界惯例）
             // [lc-1902] 4 是上游明确说的「无效/过期」，按 status=3 换码，别再当待扫码空转。
             if status == 4 {
                 return Ok((QR_EXPIRED, None, None));
             }
+            // loginStatus：1=待扫 2=已扫待确认（按业界惯例）
+            let _ = cookies;
             Ok((if status == 2 { 1 } else { 0 }, None, None))
         }
         _ => Err(format!("不支持的网盘: {provider}")),

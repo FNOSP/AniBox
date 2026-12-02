@@ -204,11 +204,18 @@ fn emit_opensub_key() {
 /// 解析 `KEY=value` 行；忽略空行与 `#` 注释；值两侧引号会被去掉。
 ///
 /// 返回 **(源键名, 值)** —— 必须用源键名（`BAIDU_APP_ID`），不能换成目标环境变量名
-/// （`ANIBOX_BAIDU_APP_ID`）：`emit_cloud_app_credentials` 是按 `src_key` 从结果里查的。
+/// （`ANIBOX_BAIDU_APP_ID`）：两个调用方都按源键名从结果里查。
 ///
-/// [lc-2624] 这里曾经返回 `target`，而调用方按 `src_key` 找 ⇒ **永远查不到**，
-/// 六个凭据全部「未注入」。表现为：填好了 `secrets/cloud-apps.local`，
-/// 构建日志却一直 warn「未注入网盘开放平台凭据」，界面上点百度登录报错。
+/// ## 这个函数是两处共用的，别再收窄它
+///
+/// · `emit_authx_materials()`（飞牛签名）读 `secrets/fn-authx.local`，
+///   查的是 `ANIBOX_FN_AUTHX_KEY` / `ANIBOX_FN_AUTHX_SECRET` 以及短名 `KEY` / `SECRET`；
+/// · `emit_cloud_app_credentials()`（网盘开放平台）读 `secrets/cloud-apps.local`，
+///   查的是 `BAIDU_APP_ID` 等六个源键名。
+///
+/// [lc-2624] 曾经把这里收窄成「只认网盘键」，结果飞牛的 `KEY=` / `SECRET=` 被整行过滤，
+/// 构建日志刷屏「未注入飞牛签名材料」—— **收窄本函数会静默打断另一条注入链路**。
+/// 所以这里放行两张表的并集；具体某个文件用不用得到某个键，由调用方自己判断。
 fn parse(body: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for raw in body.lines() {
@@ -220,7 +227,8 @@ fn parse(body: &str) -> Vec<(String, String)> {
             continue;
         };
         let k = k.trim();
-        if CLOUD_APP_KEYS.iter().any(|(name, _)| name.eq_ignore_ascii_case(k)) {
+        let known = KEYS.iter().chain(CLOUD_APP_KEYS.iter()).any(|(name, _)| name.eq_ignore_ascii_case(k));
+        if known {
             let v = v.trim().trim_matches('"').trim_matches('\'').trim();
             out.push((k.to_string(), v.to_string()));
         }

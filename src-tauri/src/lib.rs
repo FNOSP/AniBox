@@ -5092,6 +5092,11 @@ pub fn run() {
             resource_search::resource_sites,
             resource_search::resource_sites_refresh,
             resource_search::resource_open_site,
+            // [lc-2631] 资源站点**软件内**打开：Tauri 原生子 webview（add_child）
+            resource_search::resource_site_open,
+            resource_search::resource_site_bounds,
+            resource_search::resource_site_close,
+            resource_search::resource_site_nav,
             // [lc-1582] AniList 官方 API：当日放送表（补 BGM 缺的「几点更新」→ 右栏行的「第 N 话 · HH:MM」）
             anilist::anilist_day_schedule,
             // [lc-1589] AniList：往季番表（「总表查询」弹窗：选年份+季度看该季列表）

@@ -1,8 +1,16 @@
 /* [lc-2629] 资源页（资源搜索 + 资源站点）。
  *
- * 视觉基线：与网盘页（64-netdisk.css）同一套语言 —— 颜色只走 tokens（深浅主题自动跟随），
- * 字号只有 3 级（14 标题 / 13 主体 / 12 辅助），最小 12px，圆角同心，支持 reduced-motion。
+ * [lc-2632] 视觉基线**完全对齐项目既有页面**（JavHub / 媒体库 / 网盘页）：
+ *   · 第一行页头用 `.page-head`（06-content.css 里那份，圆返回 + h3）；
+ *   · 页面切换用 `.libf-bar` + `.libf-open` 胶囊（47-libfilters.css）—— 与库页/JavHub
+ *     的「筛选 / 最近添加」同一套，不再自造圆角底容器；
+ *   · 工具按钮用 `.nd-icon-btn`（64-netdisk.css）—— 32px、1px 线、无外框。
+ * 颜色只走 tokens（深浅主题自动跟随）；字号 3 级（14/13/12），最小 12px；支持 reduced-motion。
  * 唯一允许的硬编码色是平台品牌色，由 JS 以 `--pc` 变量注入（分组色条 / 卡片顶条 / 胶囊圆点）。
+ *
+ * ⚠ 本文件**不能**给 `.rs-page` 设 `overflow-y: auto`：页头的返回键与胶囊行必须固定，
+ *   只有内容区（`.rs-body` / `.rss-body`）滚动；否则整页滚起来头也跑掉，
+ *   与媒体库/JavHub 的观感不一致（用户实机反馈过）。
  */
 
 .rs-page {
@@ -10,49 +18,47 @@
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  /* [lc-2629] 平台品牌色由 JS 以行内 style 注入成 `--pc`。这里给整页兜一个默认值，
-     保证注入缺失时（分组为空 / 未来新增页面壳）不会出现「var(--pc) 无效 ⇒ 属性整条丢」。
-     与使用处的 `var(--pc, fallback)` 是两层保险。 */
+  /* 平台品牌色由 JS 以行内 style 注入成 `--pc`。这里给整页兜一个默认值，
+     保证注入缺失时（分组为空 / 未来新增页面壳）不会出现「var(--pc) 无效 ⇒ 属性整条丢」。 */
   --pc: var(--accent);
+  /* [lc-2632] **关掉 .content 自带的外层滚动**：`.content` 默认 `overflow-y:auto`
+     + 上下 padding，整页滚起来时页头的返回键/胶囊会跟着跑掉，且外层滚动条会压在
+     内容右侧（用户实机反馈「那个滚动条也不对啊」）。
+     改成：页头固定、只有内容区（.rs-body / .rss-body）自己滚 —— 与媒体库/JavHub 同构。 */
+  overflow: hidden;
 }
 
-/* ── 页头：标题 + 分段控件 ── */
-.rs-head {
-  align-items: center;
-  gap: 16px;
+/* 页面级切换：用 `.dseg`/`.dseg-btn` 的**视觉语言**（下划线 + 主色），但**不用**它的
+   sticky 通栏玻璃条形态（`.dseg` 原版是 `position:sticky; margin:0 -26px`，那是详情页
+   盖在 hero 上的做法，放这里会多出一条横贯全宽的玻璃带）。
+   与下面的分组筛选胶囊（`.libf-open`）形成两级：下划线=换页，胶囊=筛选。 */
+.rs-seg {
+  position: static;
+  justify-content: flex-start;
+  gap: 2px;
+  margin: 0 0 12px;
+  padding: 0;
+  background: none;
+  backdrop-filter: none;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
 }
-.rs-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px;
-  margin-left: auto;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg-2);
-}
-.rs-tab {
+.rs-seg .dseg-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-2);
+  padding: 6px 12px 11px;
   font-size: 13px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: color 160ms ease, background 160ms ease;
+  font-weight: 600;
 }
-.rs-tab:hover {
-  color: var(--text-strong);
+/* 首项左 padding 归零 + 下划线左端归零：让 tab 文字与页头圆形返回键、下方分组胶囊
+   落在同一条左基线上（.dseg-btn 原版左右各 14/12px 是给通栏居中 tab 用的，
+   放在这里不归零就会整条缩进一截，与页面其它元素错位）。 */
+.rs-seg .dseg-btn:first-child {
+  padding-left: 0;
 }
-.rs-tab.on {
-  background: var(--bg-1);
-  color: var(--text-strong);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+.rs-seg .dseg-btn:first-child::after {
+  left: 0;
 }
 
 /* ── 搜索 pane ── */
@@ -65,7 +71,7 @@
 
 .rs-hero {
   flex-shrink: 0;
-  padding: 16px 24px 10px;
+  padding: 0 0 10px;
 }
 .rs-searchrow {
   position: relative;
@@ -173,7 +179,7 @@
   align-items: center;
   gap: 12px;
   flex-shrink: 0;
-  padding: 6px 24px 10px;
+  padding: 6px 0 10px;
   flex-wrap: wrap;
 }
 .rs-filters {
@@ -248,7 +254,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 24px 28px;
+  padding: 0 0 28px;
 }
 
 .rs-loading {
@@ -484,13 +490,15 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  /* 站点卡片的左侧分组色条由 JS 注入 --sg；这里兜默认，防注入缺失导致阴影整条失效 */
+  --sg: var(--accent);
 }
 .rss-bar {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-shrink: 0;
-  padding: 14px 24px 10px;
+  padding: 0 0 10px;
   flex-wrap: wrap;
 }
 .rss-filters {
@@ -549,7 +557,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 24px 28px;
+  padding: 0 0 28px;
 }
 .rss-group {
   margin-bottom: 24px;
@@ -582,21 +590,27 @@
 .rss-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 13px;
+  gap: 5px;
+  padding: 11px 13px 12px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--r-md);
   background: var(--bg-2);
   color: inherit;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 160ms ease, transform 160ms ease, background 160ms ease;
+  /* 左侧 2px 分组色条：用 inset 阴影而不是 border-left，避免影响圆角与布局宽度 */
+  box-shadow: inset 2px 0 0 var(--sg, var(--accent));
+  transition: border-color 160ms ease, transform 160ms ease, background 160ms ease,
+    box-shadow 160ms ease;
 }
 .rss-card:hover {
   transform: translateY(-1px);
   border-color: var(--accent);
   background: var(--bg-1);
+  box-shadow:
+    inset 2px 0 0 var(--sg, var(--accent)),
+    0 6px 18px rgba(0, 0, 0, 0.08);
 }
 .rss-card-top {
   display: flex;
@@ -634,6 +648,73 @@
 }
 .rss-card-host {
   opacity: 0.7;
+}
+
+/* ── [lc-2631/2632] 内嵌站点视图（软件内打开，不用新窗口） ──
+ *
+ * 结构：`.rss-viewing`（占满 pane）→ `.rss-viewbar`（工具条，复用 `.nd-icon-btn`）
+ *       + `.rss-view-slot`（**空占位盒**，原生子 webview 由 OS 绘制在它上面）。
+ *
+ * 关键约束：
+ *   · `.rss-view-slot` 里**不能**放任何需要显示的内容 —— 子 webview 会整个盖住它；
+ *   · 占位盒的 rect 由 JS 读出来交给 Rust 定位，所以不能给它 padding/margin
+ *     （否则 rect 与实际绘制区错位）；也不要给它边框/底色 —— 子 webview 一出现就盖住，
+ *     只剩 1–2 帧的「白框闪一下」，观感比空着更差；
+ *   · 子 webview 绘制在 WebView2 之上，**浮层（toast/弹窗）不能压在它上面**。
+ */
+.rss-viewing {
+  gap: 10px;
+  min-height: 0;
+}
+.rss-viewbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.rss-vnav,
+.rss-vend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.rss-vend {
+  margin-left: auto;
+}
+.rss-vmeta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 2px;
+}
+.rss-vmeta strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+.rss-vmeta span {
+  flex-shrink: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  opacity: 0.8;
+}
+.nd-icon-btn.rss-vclose:hover:not(:disabled) {
+  border-color: #ef4444;
+  color: #ef4444;
+}
+.rss-view-slot {
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-md);
+  /* 不给 border/background：子 webview 立刻盖住它，留色反而闪一下 */
+  background: var(--bg-2);
 }
 
 /* 旋转图标 */

@@ -20,7 +20,12 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # [lc-1435] tray-icon：系统托盘（隐藏到托盘 / 托盘退出）
-tauri = { version = "2", features = ["tray-icon"] }
+# [lc-2631] unstable：`Window::add_child` 原生子 webview —— 资源页站点要在**软件内**打开
+#   （用户明确要求「不要开新窗口」）。这是 Tauri 里唯一能做到「内嵌第三方站点」的能力，
+#   等价于 Electron 的 `<webview>`（BoxPlayer 的 ShareSiteRight.vue 就用那个）。
+#   iframe 走不通：实测 93 个站点里 3 个带 X-Frame-Options/CSP frame-ancestors 硬禁，
+#   且 36 个站点在 curl 下失败但 WebView2 里能正常加载（WAF 只挡非浏览器 UA）。
+tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 # [lc-2151] 单实例：Windows 命名互斥体 + WM_COPYDATA 唤起已运行的窗口。

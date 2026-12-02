@@ -662,9 +662,13 @@
  *     只剩 1–2 帧的「白框闪一下」，观感比空着更差；
  *   · 子 webview 绘制在 WebView2 之上，**浮层（toast/弹窗）不能压在它上面**。
  */
+/* 独立组件（InlineSiteView）的根节点，所以自己也要撑满 pane（不能依赖 .rss-pane） */
 .rss-viewing {
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   min-height: 0;
+  gap: 10px;
 }
 .rss-viewbar {
   display: flex;

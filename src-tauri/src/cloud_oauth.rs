@@ -67,8 +67,38 @@ impl AppCreds {
             "百度网盘" => "也可以点「改用 Cookie 登录」，粘贴浏览器里的 Cookie（无需申请应用）",
             _ => "需要开发者配置应用凭据",
         };
-        format!("{provider} 的浏览器授权需要开放平台应用（{key}）。{fallback}")
+        /* [lc-2624] 区分「没配」和「配了但没编进去」—— 两种情况处理动作完全不同：
+           · 没配 → 去 secrets/cloud-apps.local 填；
+           · 配了但没编进去 → build.rs 没重跑（rustc-env 只在构建脚本重跑时更新），
+             必须 touch build.rs 再编。用户上一轮正是卡在第二种：
+             文件填好了、界面仍报「少东西」。 */
+        let injected_hint = if key_in_secrets_file(key) {
+            "\n⚠️ 检测到 secrets/cloud-apps.local 里已有该键 —— 说明不是没配，\
+             而是**构建期没注入**。请 touch src-tauri/build.rs 后重新编译（增量编译不会更新 rustc-env）。"
+        } else {
+            ""
+        };
+        format!("{provider} 的浏览器授权需要开放平台应用（{key}）。{fallback}{injected_hint}")
     }
+}
+
+/// 检查 `secrets/cloud-apps.local` 里是否已有某个键（只看**键名**，不读值）。
+///
+/// [lc-2624] 用途只有一个：区分「没配」与「配了但构建期没注入」，好给出正确的修复动作。
+/// 找不到文件就返回 false（那就按「没配」处理）。
+fn key_in_secrets_file(key: &str) -> bool {
+    // 兼容两种工作目录：cargo 在 src-tauri/ 下跑，或从仓库根跑
+    for p in ["../secrets/cloud-apps.local", "secrets/cloud-apps.local"].map(std::path::Path::new) {
+        let Ok(body) = std::fs::read_to_string(p) else { continue };
+        return body.lines().any(|l| {
+            let l = l.trim();
+            !l.starts_with('#')
+                && l.split_once('=')
+                    .map(|(k, v)| k.trim() == key && !v.trim().is_empty())
+                    .unwrap_or(false)
+        });
+    }
+    false
 }
 
 macro_rules! env_creds {
@@ -945,6 +975,34 @@ mod tests {
         let bd = empty.missing("百度网盘", "BAIDU_APP_ID");
         assert!(bd.contains("BAIDU_APP_ID"), "{bd}");
         assert!(bd.contains("Cookie"), "必须指出可改用 Cookie 登录: {bd}");
+    }
+
+    /// [lc-2624] **构建期注入的自检**。
+    ///
+    /// 这个测试的存在意义：`build.rs` 曾因键名不匹配（`parse()` 返回目标环境变量名，
+    /// 调用方却按源键名查）导致六个凭据全部静默失败 —— 构建只 warn 一行，
+    /// 界面表现为「点百度登录说少东西」，而 `secrets/cloud-apps.local` 明明填好了。
+    ///
+    /// 断言方式：**不打印明文**，只校验长度与首尾特征。凭据文件里没填时，
+    /// 这里会失败并明确告诉你是「没配」还是「没注入」。
+    #[test]
+    fn baidu_creds_injected_at_build_time() {
+        let c = creds_baidu();
+        // 允许开发者本机没配（CI / 干净 clone），但一旦 secrets 文件里有值，
+        // 就必须已经在编译期注入 —— 否则就是 build.rs 坏了。
+        if !key_in_secrets_file("BAIDU_APP_ID") {
+            eprintln!("跳过：secrets/cloud-apps.local 里没有 BAIDU_APP_ID（本机未配置）");
+            return;
+        }
+        assert!(
+            c.is_configured(),
+            "secrets/cloud-apps.local 有 BAIDU_APP_ID，但编译期没注入 —— \
+             build.rs 的 parse/emit 键名不一致，或增量编译没重跑构建脚本"
+        );
+        assert_eq!(c.client_id.len(), 32, "百度 AppKey 是 32 位");
+        assert!(c.client_id.starts_with("o1xs"), "前缀不对：{}", &c.client_id[..4.min(c.client_id.len())]);
+        assert!(!c.client_secret.is_empty(), "SecretKey 也必须注入");
+        assert_eq!(c.client_secret.len(), 32, "百度 SecretKey 是 32 位");
     }
 
     /// [lc-2621] 百度设备码解析：真实响应形状必须能完整取出四个关键字段。

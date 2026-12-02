@@ -18,6 +18,21 @@ const KEYS: &[(&str, &str)] = &[
     ("ANIBOX_FN_AUTHX_SECRET", "ANIBOX_FN_AUTHX_SECRET"),
 ];
 
+/// [lc-2616] 网盘**开放平台**应用凭据的（源键名 → 目标环境变量名）。
+///
+/// [lc-2624] 必须是**全局**常量：`parse()` 要用它判断某行是否属于网盘凭据，
+/// 而 `emit_cloud_app_credentials()` 要用它遍历。曾经这个表只定义在后者内部，
+/// 导致 `parse()` 匹配到的是上面那份飞牛 authx 的 `KEYS` —— 网盘六个键
+/// 一个都匹配不上，于是永远「未注入」。
+const CLOUD_APP_KEYS: &[(&str, &str)] = &[
+    ("DRIVE115_CLIENT_ID", "ANIBOX_115_CLIENT_ID"),
+    ("DRIVE115_CLIENT_SECRET", "ANIBOX_115_CLIENT_SECRET"),
+    ("BAIDU_APP_ID", "ANIBOX_BAIDU_APP_ID"),
+    ("BAIDU_APP_SECRET", "ANIBOX_BAIDU_APP_SECRET"),
+    ("CLOUD123_CLIENT_ID", "ANIBOX_123_CLIENT_ID"),
+    ("CLOUD123_CLIENT_SECRET", "ANIBOX_123_CLIENT_SECRET"),
+];
+
 fn main() {
     emit_authx_materials();
     emit_opensub_key();
@@ -47,14 +62,6 @@ fn main() {
 /// 缺失时**不中断构建**，只 warn：对应网盘的登录会明确提示「需配置应用凭据」，
 /// 阿里（内置桌面 client）与夸克不受影响。
 fn emit_cloud_app_credentials() {
-    const KEYS: &[(&str, &str)] = &[
-        ("DRIVE115_CLIENT_ID", "ANIBOX_115_CLIENT_ID"),
-        ("DRIVE115_CLIENT_SECRET", "ANIBOX_115_CLIENT_SECRET"),
-        ("BAIDU_APP_ID", "ANIBOX_BAIDU_APP_ID"),
-        ("BAIDU_APP_SECRET", "ANIBOX_BAIDU_APP_SECRET"),
-        ("CLOUD123_CLIENT_ID", "ANIBOX_123_CLIENT_ID"),
-        ("CLOUD123_CLIENT_SECRET", "ANIBOX_123_CLIENT_SECRET"),
-    ];
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let repo_root = manifest.parent().map(Path::to_path_buf).unwrap_or(manifest);
     let file = repo_root.join("secrets").join("cloud-apps.local");
@@ -63,7 +70,7 @@ fn emit_cloud_app_credentials() {
     }
     let parsed = std::fs::read_to_string(&file).ok().map(|b| parse(&b));
     let mut missing: Vec<&str> = Vec::new();
-    for (src_key, env_key) in KEYS {
+    for (src_key, env_key) in CLOUD_APP_KEYS {
         // 文件 → 构建进程环境变量（同名）→ 空
         let from_file = parsed.as_ref().and_then(|m| {
             m.iter()
@@ -195,7 +202,13 @@ fn emit_opensub_key() {
 }
 
 /// 解析 `KEY=value` 行；忽略空行与 `#` 注释；值两侧引号会被去掉。
-/// 返回 (目标环境变量名, 值) 列表。
+///
+/// 返回 **(源键名, 值)** —— 必须用源键名（`BAIDU_APP_ID`），不能换成目标环境变量名
+/// （`ANIBOX_BAIDU_APP_ID`）：`emit_cloud_app_credentials` 是按 `src_key` 从结果里查的。
+///
+/// [lc-2624] 这里曾经返回 `target`，而调用方按 `src_key` 找 ⇒ **永远查不到**，
+/// 六个凭据全部「未注入」。表现为：填好了 `secrets/cloud-apps.local`，
+/// 构建日志却一直 warn「未注入网盘开放平台凭据」，界面上点百度登录报错。
 fn parse(body: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for raw in body.lines() {
@@ -207,9 +220,9 @@ fn parse(body: &str) -> Vec<(String, String)> {
             continue;
         };
         let k = k.trim();
-        if let Some((_, target)) = KEYS.iter().find(|(name, _)| name.eq_ignore_ascii_case(k)) {
+        if CLOUD_APP_KEYS.iter().any(|(name, _)| name.eq_ignore_ascii_case(k)) {
             let v = v.trim().trim_matches('"').trim_matches('\'').trim();
-            out.push((target.to_string(), v.to_string()));
+            out.push((k.to_string(), v.to_string()));
         }
     }
     out

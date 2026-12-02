@@ -45,6 +45,10 @@ const SITES_UPSTREAM: &str =
 /// 内置站点表（解码后的明文 JSON，随二进制分发）。
 const SITES_BUILTIN: &str = include_str!("../assets/resource_sites.json");
 
+/// [lc-2635] 上游源内并发数（实测最优点，见 `search_one` 注释）。
+const TG_CONC: usize = 16;
+const PLUGIN_CONC: usize = 4;
+
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -87,9 +91,27 @@ fn sources_cache_key() -> &'static str {
     "resource:panhub:sources:v1"
 }
 
+/// [lc-2635] single-flight：`/health` 实测 0.8–1.3s，且它**没法与搜索请求并发**
+/// （得先拿到 plugins/channels 列表才能发搜索）。所以：
+///   · 资源页一挂载就调 `resource_hot_searches`，那里顺带后台预热一次源列表；
+///   · 本锁保证「预热」与「用户此刻正好点了搜索」不会重复打同一个请求。
+fn sources_lock() -> &'static tokio::sync::Mutex<()> {
+    static L: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    L.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
 /// 取上游源集合。缓存 6h —— `/health` 返回 71 插件 + 111 频道，字段不多但不是每次搜索
-/// 都值得重拉一次（搜索本身已经 6–7s 了，不能再叠一次往返）。
+/// 都值得重拉一次（搜索本身已经几秒了，不能再叠一次往返）。
 async fn panhub_sources() -> ResourceSources {
+    if let Some(v) = crate::disk_cache::json_get(sources_cache_key(), 6 * 3600) {
+        if let Ok(s) = serde_json::from_value::<ResourceSources>(v) {
+            if !s.plugins.is_empty() || !s.channels.is_empty() {
+                return s;
+            }
+        }
+    }
+    // 到这里说明缓存没有/过期。拿锁再查一次缓存（等锁期间别的请求可能已经填好了）。
+    let _guard = sources_lock().lock().await;
     if let Some(v) = crate::disk_cache::json_get(sources_cache_key(), 6 * 3600) {
         if let Ok(s) = serde_json::from_value::<ResourceSources>(v) {
             if !s.plugins.is_empty() || !s.channels.is_empty() {
@@ -183,15 +205,21 @@ fn normalize_merged(v: &Value) -> BTreeMap<String, Vec<ResourceLink>> {
 }
 
 /// 一个请求打全量插件（或频道），返回归一化后的 `平台 -> 链接[]`。
+///
+/// [lc-2635] `conc` = 上游的**源内并发数**（同时打几个插件/频道）。实测同一份关键词、
+/// 同一批源，只调这个参数就差一倍：
+///   · tg：conc=8 → 1687ms；conc=16 → 1033ms；conc=32/64 → 反而回升到 1.3s
+///   · plugin：conc=4 → 941ms；conc=8/16 → 1.9–2.1s（插件源本身慢，加了没用）
+/// 所以两个源族分别取值，不搞「一个大值通吃」。
 async fn search_one(kind: &str, keyword: &str, names: &[String]) -> Result<Value, String> {
     if names.is_empty() {
         return Ok(Value::Null);
     }
     let joined = names.join(",");
     let url = match kind {
-        "tg" => format!("{PANHUB_BASE}/search?kw={}&res=merged_by_type&src=tg&channels={}&conc=8",
+        "tg" => format!("{PANHUB_BASE}/search?kw={}&res=merged_by_type&src=tg&channels={}&conc={TG_CONC}",
             urlencode(keyword), urlencode(&joined)),
-        _ => format!("{PANHUB_BASE}/search?kw={}&res=merged_by_type&src=plugin&plugins={}",
+        _ => format!("{PANHUB_BASE}/search?kw={}&res=merged_by_type&src=plugin&plugins={}&conc={PLUGIN_CONC}",
             urlencode(keyword), urlencode(&joined)),
     };
     let resp = client().get(&url).send().await.map_err(|e| format!("搜索请求失败: {e}"))?;
@@ -260,8 +288,129 @@ pub async fn resource_search(keyword: String) -> Result<Value, String> {
     if !ok_any {
         return Err("搜索源暂时不可用，请稍后重试".into());
     }
+    // [lc-2635] 每个平台内按发布时间**降序**（新的在前）。上游两个源族各自按自己的顺序返回，
+    // 合并后是乱的；用户要的是「先看新的」，所以排序必须在后端定一次，前端不再重排。
+    // 上游 datetime 实测全部是 RFC3339（`2026-03-28T12:01:01Z`），423 条里 0 条不可解析；
+    // 但仍有极老的脏值（`0001-01-01`），以及空串 —— 统一当「无时间」排到**最后**，
+    // 而不是当成 1970 年最早。同时间戳的保持原有相对顺序（稳定排序）。
+    for bucket in merged.values_mut() {
+        bucket.sort_by(|a, b| {
+            match (parse_dt(&a.datetime), parse_dt(&b.datetime)) {
+                (Some(x), Some(y)) => y.cmp(&x),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+        });
+    }
     let total: usize = merged.values().map(|v| v.len()).sum();
     Ok(json!({ "total": total, "platforms": merged }))
+}
+
+/// 解析上游 `datetime` 成可比较的「秒级时间戳」（UTC）。
+///
+/// 实测上游混用三种格式（同一次请求里同时出现，2026-12-02 采样 468 条）：
+///   · `2020-11-17T02:43:25Z`                         302 条（UTC，秒级）
+///   · `2026-12-02T20:48:23+08:00`                    123 条（东八区，秒级）
+///   · `2026-12-02T20:48:29.397226665+08:00`           43 条（东八区 + 纳秒）
+/// 只认 `Z` 会把后两种当「不可解析」→ 全部垫底，排序静默失效（真机验证抓到的 bug）。
+/// 因此必须：数字小数秒截断、`±HH:MM` 时区换算到 UTC。
+///
+/// 不引 chrono（项目零新增依赖），手写够用；解析失败返回 None。
+fn parse_dt(s: &str) -> Option<i64> {
+    let b = s.trim().as_bytes();
+    // 最短形如 1970-01-01T00:00:00（19 字节；时区后缀可选）
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
+        return None;
+    }
+    let num = |from: usize, len: usize| -> Option<i64> {
+        let mut v: i64 = 0;
+        for i in from..from + len {
+            let c = *b.get(i)?;
+            if !c.is_ascii_digit() {
+                return None;
+            }
+            v = v * 10 + (c - b'0') as i64;
+        }
+        Some(v)
+    };
+    let (y, mo, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
+    let (h, mi, sec) = (num(11, 2)?, num(14, 2)?, num(17, 2)?);
+    if !(1..=12).contains(&mo) || h > 23 || mi > 59 || sec > 60 {
+        return None;
+    }
+    // 按真实月份天数校验（漏了这条 2023-02-29 会被算成 3-01，静默错一天）。
+    // 秒=60（闰秒）也算合法，只做上限约束。
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let dim: i64 = match mo {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+    };
+    if !(1..=dim).contains(&d) {
+        return None;
+    }
+
+    // 时区：从第 19 字节往后看。`Z`/空 = UTC；`±HH:MM` 换算成偏移秒。
+    let mut off_sec: i64 = 0;
+    let mut i = 19;
+    if i < b.len() && b[i] == b'.' {
+        // 跳过小数秒（可能是纳秒，9 位）——我们只要秒级精度
+        i += 1;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    if i < b.len() {
+        match b[i] {
+            b'Z' | b'z' => {}
+            b'+' | b'-' => {
+                let sign: i64 = if b[i] == b'-' { -1 } else { 1 };
+                i += 1;
+                // `+08:00` / `+0800` / `+08`
+                let oh = num(i, 2)?;
+                i += 2;
+                if i < b.len() && b[i] == b':' {
+                    i += 1;
+                }
+                let om = if i + 2 <= b.len() { num(i, 2)? } else { 0 };
+                if oh > 23 || om > 59 {
+                    return None;
+                }
+                off_sec = sign * (oh * 3600 + om * 60);
+            }
+            _ => return None,
+        }
+    }
+    Some(days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + sec - off_sec)
+}
+
+/// 公历年月日 → 1970-01-01 起的天数（Howard Hinnant 的 days_from_civil 算法）。
+/// 用整数运算避免手写闰年分支写错 —— 这段算法的正确性有成熟出处。
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400; // [0, 399]
+    let mp = (m + 9) % 12; // 3 月 -> 0
+    let doy = (153 * mp + 2) / 5 + d - 1; // [0, 365]
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
+    era * 146_097 + doe - 719_468
+}
+
+/// [lc-2635] 预热源列表（`/health`）。前端资源页一挂载就调，把 0.8–1.3s 的冷启动
+/// 挪到用户还在看热搜/输入关键词的时候，搜索时直接用缓存。
+///
+/// 不阻塞 UI：即使失败也只是退化成「搜索时现取」，不影响功能。
+#[tauri::command]
+pub async fn resource_prewarm_sources() -> Result<(), String> {
+    let _ = panhub_sources().await;
+    Ok(())
 }
 
 /// 搜索热度（首页展示的标签云数据）。
@@ -774,6 +923,79 @@ mod tests {
         assert_eq!(urlencode("流浪"), "%E6%B5%81%E6%B5%AA");
     }
 
+    /// [lc-2635] `parse_dt` 是手写算法（不引 chrono），必须有用例钉住：
+    /// 闰年、月末、跨年、以及上游的脏值形态。
+    #[test]
+    fn parse_dt_matches_known_timestamps() {
+        // 纪元基准
+        assert_eq!(parse_dt("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_dt("1970-01-02T00:00:00Z"), Some(86_400));
+        // 实测上游真实值：2026-03-28T12:01:01Z
+        assert_eq!(parse_dt("2026-03-28T12:01:01Z"), Some(1_774_699_261));
+        // 闰年：2024-02-29 存在，2023-02-29 不存在
+        assert_eq!(parse_dt("2024-02-29T00:00:00Z"), Some(1_709_164_800));
+        assert_eq!(parse_dt("2023-02-29T00:00:00Z"), None, "非闰年 2-29 必须拒绝");
+        // 跨年边界（含 2000 年「百年闰」规则）
+        assert_eq!(parse_dt("2000-01-01T00:00:00Z"), Some(946_684_800));
+        assert_eq!(parse_dt("1999-12-31T23:59:59Z"), Some(946_684_799));
+        // 上游脏值：Go 的零值时间，解析成很负的数 → 排序时自然落到最后
+        let zero = parse_dt("0001-01-01T00:00:00Z").expect("零值时间本身格式合法");
+        assert!(zero < 0);
+        // 其它形态：空格分隔（部分源）、带毫秒（截断到秒）、纯日期（缺时间→拒绝）
+        assert_eq!(parse_dt("2026-03-28 12:01:01"), parse_dt("2026-03-28T12:01:01Z"));
+        assert_eq!(parse_dt("2026-03-28T12:01:01.123Z"), parse_dt("2026-03-28T12:01:01Z"));
+        assert_eq!(parse_dt("2026-03-28"), None);
+        // [lc-2635 真机 bug] 上游混用三种格式，带时区的必须能解析且与 Z 等价换算：
+        //   `2026-12-02T20:48:23+08:00` == `2026-12-02T12:48:23Z`
+        assert_eq!(
+            parse_dt("2026-12-02T20:48:23+08:00"),
+            parse_dt("2026-12-02T12:48:23Z"),
+            "东八区时间必须换算成 UTC 后再比较"
+        );
+        // 纳秒精度（9 位小数）也要能解析，截断到秒
+        assert_eq!(
+            parse_dt("2026-12-02T20:48:29.397226665+08:00"),
+            parse_dt("2026-12-02T12:48:29Z"),
+            "纳秒级小数秒要截断，不能当非法"
+        );
+        // 负偏移（西半球）方向不能反
+        assert_eq!(parse_dt("2026-12-02T04:48:23-08:00"), parse_dt("2026-12-02T12:48:23Z"));
+        // 无冒号偏移也接受
+        assert_eq!(parse_dt("2026-12-02T20:48:23+0800"), parse_dt("2026-12-02T12:48:23Z"));
+        // 越界偏移必须拒绝
+        assert_eq!(parse_dt("2026-12-02T20:48:23+25:00"), None);
+        // 垃圾输入不能 panic
+        for bad in ["", "x", "2026/03/28", "2026-13-01T00:00:00Z", "2026-01-32T00:00:00Z", "2026-01-01T25:00:00Z"] {
+            assert_eq!(parse_dt(bad), None, "应拒绝: {bad:?}");
+        }
+    }
+
+    /// [lc-2635] 排序规则：新的在前、无时间/脏值垫底、稳定。
+    #[test]
+    fn sort_orders_newest_first_with_unknown_last() {
+        let mut v: Vec<ResourceLink> = ["", "2024-01-01T00:00:00Z", "0001-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]
+            .iter()
+            .map(|dt| ResourceLink {
+                url: format!("u{dt}"),
+                password: String::new(),
+                note: String::new(),
+                datetime: dt.to_string(),
+                source: String::new(),
+            })
+            .collect();
+        v.sort_by(|a, b| match (parse_dt(&a.datetime), parse_dt(&b.datetime)) {
+            (Some(x), Some(y)) => y.cmp(&x),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        });
+        assert_eq!(v[0].datetime, "2026-01-01T00:00:00Z");
+        assert_eq!(v[1].datetime, "2024-01-01T00:00:00Z");
+        // 0001（Go 零值）与空串都在尾部，二者内部相对顺序不重要
+        assert!(v[2].datetime == "0001-01-01T00:00:00Z" || v[2].datetime.is_empty());
+        assert!(v[3].datetime == "0001-01-01T00:00:00Z" || v[3].datetime.is_empty());
+    }
+
     #[test]
     fn decode_site_url_handles_three_shapes() {
         assert_eq!(decode_site_url("https://a.b/c"), "https://a.b/c");
@@ -826,6 +1048,19 @@ mod tests {
             }
         }
         println!("[live] total={total} platforms={}", platforms.len());
+        // [lc-2635] 每个平台内必须是「新的在前」——否则前端展示的顺序就是错的
+        for (k, arr) in platforms {
+            let list = arr.as_array().unwrap();
+            let mut prev = i64::MAX;
+            for it in list {
+                let dt = it.get("datetime").and_then(|x| x.as_str()).unwrap_or("");
+                if let Some(ts) = parse_dt(dt) {
+                    assert!(ts <= prev, "平台 {k} 排序错误：{dt} 排在了更新的条目之后");
+                    prev = ts;
+                }
+            }
+        }
+        println!("[live] 各平台内降序（新优先）✓");
     }
 
     #[tokio::test]

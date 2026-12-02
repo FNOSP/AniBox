@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
-import { Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Settings as IcoGearL } from "lucide-react";
+import { Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL } from "lucide-react";
 
 
 export const SIDEBAR_CATS = [
@@ -31,6 +31,7 @@ export function Sidebar({
   onOpenCat,
   onOpenJavHub,
   onOpenCloud115,
+  onOpenResource,
   onOpenGallery,
   onHome,
   onOpenSettings,
@@ -56,6 +57,8 @@ export function Sidebar({
   onOpenGallery: () => void;
   /** [lc-1779] 打开 115 网盘页（扫码登录 + 文件浏览 + 直链/转码播放） */
   onOpenCloud115: () => void;
+  /** [lc-2629] 打开资源页（PanHub 全网资源搜索 + 资源站点导航） */
+  onOpenResource: () => void;
   onHome: () => void;
   /** [lc-128] 打开设置面板（缓存上限 / 占用 / 清理 + 关于） */
   onOpenSettings: () => void;
@@ -152,6 +155,15 @@ export function Sidebar({
           <IcoCloudL size={15} strokeWidth={1.8} />
         </span>{" "}
         网盘
+      </div>
+      {/* [lc-2629] 资源页（入口紧贴「网盘」下面）：PanHub 聚合搜索 + 93 个资源站点导航，
+          合并自 BoxPlayer 的「搜索 → 搜索全网」与「分享 → 资源网站」两块（见
+          src-tauri/src/resource_search.rs 头注释）。 */}
+      <div className={`side-item ${activeGuid === "_resource" ? "active" : ""}`} onClick={onOpenResource}>
+        <span className="side-ico">
+          <IcoSearchL size={15} strokeWidth={1.8} />
+        </span>{" "}
+        资源
       </div>
       <div className="side-head">分类</div>
       {SIDEBAR_CATS.map((c) => {

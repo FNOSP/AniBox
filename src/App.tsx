@@ -29,6 +29,8 @@ import { PersonPage } from "./components/person/PersonPage";
 // 对齐用户给的参考截图。旧 CloudPanel 保留文件不删（它的转码档位/播放三档逻辑仍被
 // cloud_play 复用），但页面入口换成新实现。
 import { NetdiskPage } from "./features/netdisk/NetdiskPage";
+// [lc-2629] 资源页：PanHub 聚合搜索 + 资源站点导航（合并自 BoxPlayer 的「搜索全网」与「资源网站」）
+import { ResourcePage } from "./features/resource/ResourcePage";
 /* [lc-2597] 网盘库不再是前端的一等公民：`fncloud:` guid 在后端就映射成飞牛形状，
    首页库条 / LibView 海报墙 / DetailView 两套版式 / play_item 全部既有链路复用。
    原先的三个自建组件（CloudLibraryView / CloudTitleDetail / CloudFolderView）
@@ -88,7 +90,7 @@ function App() {
      get_items/get_item_detail/get_seasons/get_episodes 按 guid 前缀分流），
      首页媒体库条 → LibView 海报墙 → DetailView 两套版式 → play_item 全部走既有链路，
      不再有「网盘专属媒体库页」这个中间层。 */
-  const [view, setView] = useState<"login" | "home" | "discover" | "lib" | "detail" | "history" | "person" | "javhub" | "cloud115" | "gallery">("login");
+  const [view, setView] = useState<"login" | "home" | "discover" | "lib" | "detail" | "history" | "person" | "javhub" | "cloud115" | "gallery" | "resource">("login");
   // [lc-123] 「页」= 顶栏胶囊的两个面（首页/发现）。与 view 分开：在库里/详情页时胶囊仍要
   // 记住用户是从哪一页进去的（发现页点条目进 Bangumi 详情，左上角应仍显示「发现」）。
   const [page, setPage] = useState<"home" | "discover">("home");
@@ -1728,9 +1730,11 @@ function App() {
                   ? "_javhub"
                   : view === "cloud115"
                     ? "_cloud115"
-                    : view === "gallery"
-                      ? "_gallery"
-                      : activeLib?.guid ?? null
+                    : view === "resource"
+                      ? "_resource"
+                      : view === "gallery"
+                        ? "_gallery"
+                        : activeLib?.guid ?? null
           }
           collapsed={!sidebarOpen}
           // [lc-1623] 游客态（飞牛未登录/已退出）不显示飞牛用户名 —— 底栏如实显示「未登录」，
@@ -1780,6 +1784,10 @@ function App() {
           onOpenCloud115={() => {
             closeSidebar();
             setView("cloud115");
+          }}
+          onOpenResource={() => {
+            closeSidebar();
+            setView("resource");
           }}
           onOpenGallery={() => {
             closeSidebar();
@@ -1902,6 +1910,13 @@ function App() {
           {view === "cloud115" && (
             <div className="view-pane active view-in">
               <NetdiskPage onBack={goHome} />
+            </div>
+          )}
+          {/* [lc-2629] 资源页：PanHub 全网资源搜索 + 资源站点导航（两 tab 一页）。
+              入口在侧栏「网盘」下面；与网盘页同款条件挂载 + view-in 转场。 */}
+          {view === "resource" && (
+            <div className="view-pane active view-in">
+              <ResourcePage onBack={goHome} />
             </div>
           )}
           {/* [lc-1513] 详情/库页：进入播 view-in；返回时（view 切走）先播 view-out

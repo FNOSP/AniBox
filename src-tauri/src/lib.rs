@@ -5266,6 +5266,9 @@ pub fn run() {
             cloud_oauth::cloud_oauth_poll_115,
             cloud_oauth::cloud_oauth_login_baidu,
             cloud_oauth::cloud_oauth_login_123,
+            // [lc-2621] 百度设备码模式（不需要回调地址，桌面/无浏览器场景首选）
+            cloud_oauth::cloud_baidu_device_start,
+            cloud_oauth::cloud_baidu_device_poll,
             cloud::cloud_logout,
             // [lc-2232] Cookie 手工登录（百度扫码在本机实测被上游回通用 310005，改走可验证路径）
             cloud::cloud_login_cookie,

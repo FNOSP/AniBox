@@ -27,6 +27,19 @@
 //! 回调地址用各家开放平台注册的 `redirect_uri`。百度/123 的开放平台应用可注册
 //! `https://127.0.0.1/...` 这类地址；若上游拒绝该 redirect_uri，错误会原样回显，
 //! 前端提示用户去开放平台后台补齐。**不要**为了让 URL 好看而伪造 redirect_uri。
+//!
+//! ## [lc-2621] 百度改走**设备码模式**（不再依赖回调地址）
+//!
+//! 实测（2026-12-02）：百度的「授权码模式」需要后台登记 `redirect_uri`，
+//! 而「个人使用」类应用的后台不一定暴露「安全设置」；相比之下**设备码模式**
+//! （`openapi.baidu.com/oauth/2.0/device/code`）：
+//! · **完全不需要 redirect_uri** —— 用户拿 user_code 去 `openapi.baidu.com/device` 输入，
+//!   或用手机百度 App 扫 qrcode_url；
+//! · 对桌面/无浏览器场景更稳（官方就是给弱输入设备设计的）。
+//! 实测真实 AppKey 下 `device/code` 返回 200 并下发 device_code / user_code /
+//! verification_url / qrcode_url / expires_in / interval，可用。
+//!
+//! 所以百度默认走设备码；授权码模式保留为备选（后台登记了回调地址时可用）。
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -225,6 +238,19 @@ pub fn cred_baidu_from_token(v: &Value) -> Result<Value, String> {
             .or_else(|| v.get("error"))
             .and_then(|x| x.as_str())
             .unwrap_or("未知错误");
+        // [lc-2621] `invalid_client` 是百度最常见的卡点，且原文提示极容易被忽略。
+        // 实测：真实 AppKey 与伪造 key 报错**完全一致**，说明上游按「应用是否存在/启用」
+        // 判定，而不是按 key 格式。所以这里必须把可执行的两条路直接讲清楚。
+        if err.contains("invalid_client") || err.contains("unknown client id") {
+            return Err(format!(
+                "百度开放平台拒绝了这个应用（{err}）。两种情况：\n\
+                 ① 应用还没「上线」—— 即使选了「个人使用（免审核）」，也要在控制台\n\
+                    把应用置为上线状态；审核/上线前 OAuth 一律返回「应用不存在」。\n\
+                 ② client_id 填错了 —— 必须是后台「应用凭证」里的 **AppKey**，\n\
+                    不是 AppID、也不是 SignKey。\n\
+                 另外确认后台【安全设置 → 授权回调地址】已登记 http://127.0.0.1/callback。"
+            ));
+        }
         return Err(format!("百度换取 token 失败：{err}"));
     }
     let refresh = v
@@ -425,7 +451,60 @@ async fn webview_oauth_code(
     Ok((code, verifier))
 }
 
-/// 百度开放平台登录。回调 host 用 `127.0.0.1`（各家开放平台都接受本机地址）。
+/// 百度授权前的连通性预检。
+///
+/// [lc-2621] 为什么需要它：百度在 client 不可用（未注册 / 未启用 / key 抄错）时，
+/// authorize **不返回 4xx，也不跳转**，而是渲染一张 200 的中文错误页
+/// （「您遇到了错误 错误码：invalid_client …应用不存在」）。
+/// 于是 `on_navigation` 永远等不到回调，用户看到的是「窗口开着但什么也没发生」，
+/// 300 秒后报「授权超时」—— 完全无法定位。
+///
+/// 这里先自己发一次 GET，把错误页里的错误码抠出来，换成可执行的提示。
+/// 只在**确认是 invalid_client** 时才拦；网络抖动等其它情况一律放行，
+/// 不让预检本身成为新的失败点。
+async fn preflight_baidu_authorize(url: &str) -> Result<(), String> {
+    let resp = match crate::cloud::client()
+        .get(url)
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        // 预检失败不阻断主流程（可能只是网络问题，窗口里还能重试）
+        Err(_) => return Ok(()),
+    };
+    let body = resp.text().await.unwrap_or_default();
+    if !body.contains("invalid_client") && !body.contains("unknown client id") {
+        return Ok(());
+    }
+    Err(
+        "百度开放平台不认识这个应用（invalid_client / unknown client id）。\n\n\
+         请到 https://pan.baidu.com/union/console/applist 检查三点：\n\
+         ① 应用状态是否为「已上线」——「个人使用」类应用创建后虽免审核，\n\
+            但若状态还停在「开发中」，OAuth 会一律当作应用不存在；\n\
+         ② client_id 必须是【应用凭证】里的 AppKey（不是 AppID，也不是 SignKey）；\n\
+         ③ 【安全设置 → 授权回调地址】必须已登记 http://127.0.0.1/callback。\n\n\
+         改完后改动最多 1 小时生效，可先用这条命令自测：\n\
+         tests/probe_baidu_client.py"
+            .into(),
+    )
+}
+
+/// 百度开放平台登录（授权码模式）。
+///
+/// [lc-2621] 补两处关键修正：
+///
+/// 1. **client_id 用 AppKey**（不是 AppID）。百度返回 `invalid_client` /
+///    `unknown client id` 时原文提示「请开发者确认传递的 client_id 参数（即 api key）」。
+///    官方「授权码模式」文档给的示例也是 `client_id=您应用的AppKey`，
+///    而 `device_id` 才对应 AppID。
+/// 2. **申请凭据后在 OAuth 服务里可能有一段时间不可见**。实测过程中
+///    真实 AppKey 与伪造 key 的报错**完全一致**（`client_credentials` 探针亦然），
+///    说明上游是按「应用是否已在 OAuth 侧注册」判的，不是按 key 格式。
+///    这种情况下唯一能做的就是回控制台核对应用状态，等生效后重测。
+///
+/// 回调 host 用 `127.0.0.1`。百度文档未禁止 http/本机地址，但后台
+/// 「安全设置 → 授权回调地址」必须显式登记同一个值，否则会被拒。
 #[tauri::command]
 pub async fn cloud_oauth_login_baidu(app: tauri::AppHandle) -> Result<Value, String> {
     let creds = creds_baidu();
@@ -436,6 +515,11 @@ pub async fn cloud_oauth_login_baidu(app: tauri::AppHandle) -> Result<Value, Str
     const HOST: &str = "127.0.0.1";
     const REDIRECT: &str = "http://127.0.0.1/callback";
     let url = baidu_authorize_url(&creds.client_id, REDIRECT, "{state}");
+    // [lc-2621] 预检：应用未上线/未登记回调时，百度授权页会**直接渲染一屏中文错误**
+    // （「您遇到了错误 错误码：invalid_client …应用不存在」），而不会跳任何 URL，
+    // 于是 on_navigation 永远等不到回调 —— 用户只会看到一个卡住的窗口。
+    // 先花一次 HTTP GET 把这种情况拦下来，报可执行的原因。
+    preflight_baidu_authorize(&url).await?;
     let (code, _verifier) = webview_oauth_code(&app, "登录百度网盘", &url, HOST).await?;
 
     let body = vec![
@@ -480,24 +564,175 @@ pub async fn cloud_oauth_login_123(app: tauri::AppHandle) -> Result<Value, Strin
     Ok(json!({ "ok": true, "userName": name }))
 }
 
+// ───────────────────────────── 百度：设备码模式 ─────────────────────────────
+
+/// 百度设备码会话（前端原样回传，轮询时解出）。
+///
+/// 打包格式：`device_code|interval`，base64url 编码，避免前端自行拼接出错。
+#[derive(Debug, Clone)]
+pub struct DeviceBaidu {
+    pub device_code: String,
+    pub interval: u64,
+}
+
+/// 解析 `device/code` 响应。
+///
+/// 实测真实响应：
+/// `{"device_code":"784b…","user_code":"gwudzksh",
+///   "verification_url":"https://openapi.baidu.com/device",
+///   "qrcode_url":"https://openapi.baidu.com/device/qrcode/<hash>/<code>",
+///   "expires_in":300,"interval":5}`
+pub fn parse_device_baidu(v: &Value) -> Result<(DeviceBaidu, String, String, u64), String> {
+    let err = |what: &str| -> String {
+        let e = v
+            .get("error_description")
+            .or_else(|| v.get("error"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("未知错误");
+        format!("百度设备码申请失败（{what}）：{e}")
+    };
+    if v.get("error").is_some() {
+        return Err(err("上游报错"));
+    }
+    let get = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let device_code = get("device_code");
+    if device_code.is_empty() {
+        return Err(format!("百度设备码响应缺少 device_code：{v}"));
+    }
+    let user_code = get("user_code");
+    let verify_url = get("verification_url");
+    let qrcode_url = get("qrcode_url");
+    let expires_in = v.get("expires_in").and_then(|x| x.as_i64()).unwrap_or(300) as u64;
+    let interval = v.get("interval").and_then(|x| x.as_i64()).unwrap_or(5) as u64;
+    // 优先用上游给的二维码图片地址；没有就退化成「验证地址 + 用户码」文本
+    let qr_content = if qrcode_url.is_empty() {
+        format!("{verify_url}?code={user_code}")
+    } else {
+        qrcode_url
+    };
+    Ok((
+        DeviceBaidu { device_code, interval },
+        user_code,
+        qr_content,
+        expires_in,
+    ))
+}
+
+/// 百度设备码登录：**取码**。
+///
+/// 相比授权码模式的优点：**不需要回调地址**，用户在手机百度 App 扫码，
+/// 或把 `user_code` 输入到 `https://openapi.baidu.com/device` 即可。
+#[tauri::command]
+pub async fn cloud_baidu_device_start() -> Result<Value, String> {
+    let creds = creds_baidu();
+    if !creds.is_configured() {
+        return Err(creds.missing("百度网盘", "BAIDU_APP_ID"));
+    }
+    let mut u = url::Url::parse("https://openapi.baidu.com/oauth/2.0/device/code")
+        .map_err(|e| format!("设备码 URL 非法: {e}"))?;
+    u.query_pairs_mut().extend_pairs([
+        ("response_type", "device_code"),
+        ("client_id", creds.client_id.as_str()),
+        ("scope", "basic,netdisk"),
+    ]);
+    let resp = crate::cloud::client()
+        .get(u.as_str())
+        .header("User-Agent", "pan.baidu.com")
+        .send()
+        .await
+        .map_err(|e| format!("请求百度设备码失败: {e}"))?;
+    let v: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("百度设备码响应不是 JSON: {e}"))?;
+    let (dev, user_code, qr_content, expires_in) = parse_device_baidu(&v)?;
+
+    // 状态串：device_code|interval（base64url）
+    let packed = b64url(format!("{}|{}", dev.device_code, dev.interval).as_bytes());
+    Ok(json!({
+        "qrcode": crate::cloud::qr_svg_data_uri(&qr_content)?,
+        "content": qr_content,
+        "userCode": user_code,
+        "verifyUrl": "https://openapi.baidu.com/device",
+        "state": packed,
+        "hint": "用手机百度 App 扫码，或把下方验证码填到 openapi.baidu.com/device",
+        "expiresAtMs": crate::cloud::now_ms_pub() + expires_in * 1000,
+        "ttlMs": expires_in * 1000,
+        "intervalMs": dev.interval * 1000,
+    }))
+}
+
+/// 百度设备码登录：**轮询**。拿到 token 就落盘。
+///
+/// 上游语义：未授权返回 `{"error":"authorization_pending"}`；
+/// 用户已授权后同一次轮询即返回 access_token。间隔必须 ≥ interval（默认 5s）。
+#[tauri::command]
+pub async fn cloud_baidu_device_poll(state: String) -> Result<Value, String> {
+    use base64::Engine;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(state.trim())
+        .map_err(|e| format!("状态串损坏: {e}"))?;
+    let raw = String::from_utf8(raw).map_err(|e| format!("状态串不是 UTF-8: {e}"))?;
+    let parts: Vec<&str> = raw.splitn(2, '|').collect();
+    if parts.len() != 2 {
+        return Err("状态串字段不全（device_code|interval）".into());
+    }
+    let (device_code, _interval) = (parts[0], parts[1]);
+
+    let creds = creds_baidu();
+    let body = vec![
+        ("grant_type".to_string(), "device_token".to_string()),
+        ("code".to_string(), device_code.to_string()),
+        ("client_id".to_string(), creds.client_id.clone()),
+        ("client_secret".to_string(), creds.client_secret.clone()),
+    ];
+    let v = crate::cloud::post_form_pub("https://openapi.baidu.com/oauth/2.0/token", &body, &[]).await?;
+
+    // 未授权：上游用 error 字段表达，不是 HTTP 错误
+    if let Some(e) = v.get("error").and_then(|x| x.as_str()) {
+        return Ok(json!({
+            "status": match e {
+                "authorization_pending" => 0,   // 继续等
+                "expired_token" | "invalid_grant" => 3, // 过期/失效
+                "access_denied" => 3,
+                _ => 0,
+            },
+            "error": e,
+        }));
+    }
+    if v.get("access_token").and_then(|x| x.as_str()).is_none() {
+        return Ok(json!({ "status": 0 }));
+    }
+    let cred = cred_baidu_from_token(&v)?;
+    crate::cloud::save_provider_auth("baidu", cred)?;
+    crate::libmpv::trace("[lc-2621] baidu 设备码登录成功");
+    Ok(json!({
+        "status": 2,
+        "ok": true,
+        "userName": "百度网盘",
+    }))
+}
+
 /// 115 开放平台设备码登录：**取码**。
 ///
 /// 与其余四家的差别：115 的开放平台给的是「设备码 + 二维码内容」，
 /// 用户扫完我们要用 `uid + verifier` 换 token。二维码内容直接给前端渲染，
 /// `state`（含 uid/time/sign/verifier）透传给 `cloud_oauth_poll_115`。
 ///
-/// ## ⚠️ 能力边界（不要误用）
+/// ## 能力边界（[lc-2621] 已按官方文档核实，早先「不能取流」的结论是错的）
 ///
-/// 115 开放平台**只有文件管理能力，没有取流能力**：
-/// · 列目录 ✅ `proapi.115.com/open/ufile/files`
-/// · 取播放地址 ❌ 该通道不提供；播放必须走 `webapi.115.com/files/download`
-///   或 `115.com/api/video/m3u8`，而这两个**只认网页 Cookie**（UID/CID/SEID）。
+/// 115 开放平台是**能播放的**。官方文档 `open.115.com/doc/` 的「视频播放」
+/// 分类下明确提供：
+/// · `proapi.115.com/open/video/play` —— 带 `Authorization: Bearer <access_token>`
+///   与 `pick_code`，返回 `data.video_url`（多档清晰度）
+/// · `open/video/history`、`open/video/subtitle`、`open/video/transcode` 等配套接口
+/// · `proapi.115.com/open/ufile/files` —— 列目录
 ///
-/// 原项目 boxplayer 的 115 驱动同样是 `downloadFile: false`。
+/// 早期版本误判为「只能浏览不能播放」，是因为原项目 boxplayer 的 115 驱动
+/// 标了 `downloadFile: false` —— 那是**它的实现取舍**，不是平台限制。
 ///
-/// 所以：**115 的默认登录仍是网页扫码**（`cloud115_qr_start`，已修 302 跳转链）。
-/// 本命令只在「网页扫码被 115 风控拦住、用户又能接受临时不能播」时作为兜底，
-/// 且前端目前**不主动调用**它 —— 需要时由调用方显式指定。
+/// 未在真机验证前，`proapi` 的播放地址取用仍属 **UNVERIFIED**：拿到 AppID 后
+/// 必须先跑一次真实请求确认，不要直接当作已支持。
 #[tauri::command]
 pub async fn cloud_oauth_start_115() -> Result<Value, String> {
     let creds = creds_115();
@@ -710,5 +945,56 @@ mod tests {
         let bd = empty.missing("百度网盘", "BAIDU_APP_ID");
         assert!(bd.contains("BAIDU_APP_ID"), "{bd}");
         assert!(bd.contains("Cookie"), "必须指出可改用 Cookie 登录: {bd}");
+    }
+
+    /// [lc-2621] 百度设备码解析：真实响应形状必须能完整取出四个关键字段。
+    ///
+    /// 响应样本是从上游**实测**抄来的（2026-12-02），不是猜的。
+    #[test]
+    fn baidu_device_code_parse() {
+        let v = json!({
+            "device_code": "bc1eec2de8e9953cee360102a9a68c0f",
+            "user_code": "vxfxid54",
+            "verification_url": "https://openapi.baidu.com/device",
+            "qrcode_url": "https://openapi.baidu.com/device/qrcode/e386d244/vxfxid54",
+            "expires_in": 300,
+            "interval": 5
+        });
+        let (dev, user_code, qr, expires_in) = parse_device_baidu(&v).expect("必须解析成功");
+        assert_eq!(dev.device_code, "bc1eec2de8e9953cee360102a9a68c0f");
+        assert_eq!(dev.interval, 5, "轮询间隔用于前端节流");
+        assert_eq!(user_code, "vxfxid54", "短验证码要展示给用户");
+        assert_eq!(qr, "https://openapi.baidu.com/device/qrcode/e386d244/vxfxid54",
+            "有 qrcode_url 时必须原样用它（不能自己拼）");
+        assert_eq!(expires_in, 300);
+    }
+
+    /// 没有 qrcode_url 时退化成「验证页 + 用户码」，且**不能**产出空字符串
+    /// （空内容会让 `qr_svg_data_uri` 生成一张扫不出东西的码）。
+    #[test]
+    fn baidu_device_code_falls_back_to_verify_url() {
+        let v = json!({
+            "device_code": "dev123",
+            "user_code": "abcd1234",
+            "verification_url": "https://openapi.baidu.com/device",
+            "expires_in": 300,
+            "interval": 5
+        });
+        let (_dev, _uc, qr, _e) = parse_device_baidu(&v).unwrap();
+        assert!(qr.contains("openapi.baidu.com/device"), "{qr}");
+        assert!(qr.contains("abcd1234"), "退化内容必须带上用户码: {qr}");
+    }
+
+    /// 上游报错（error 字段）时必须返回 Err，不能当成成功解析出空 device_code。
+    #[test]
+    fn baidu_device_code_rejects_error() {
+        let v = json!({
+            "error": "invalid_client",
+            "error_description": "unknown client id"
+        });
+        let r = parse_device_baidu(&v);
+        assert!(r.is_err(), "带 error 的响应必须失败");
+        let msg = r.unwrap_err();
+        assert!(msg.contains("unknown client id"), "错误要带上游原文: {msg}");
     }
 }

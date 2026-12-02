@@ -160,14 +160,18 @@ function QrLoginPane({
   const [cookieText, setCookieText] = useState("");
   const [cookieBusy, setCookieBusy] = useState(false);
   const [cookieErr, setCookieErr] = useState("");
-  /* [lc-2616] 阿里 / 百度 / 123 已改走「浏览器授权」（弹一个登录窗口），不是扫码 ——
-     按钮与说明文案要跟着变，否则用户会一直等一个不会出现的二维码。 */
-  const webAuth = provider === "aliyun" || provider === "baidu" || provider === "123";
+  /* [lc-2616] 阿里 / 123 已改走「浏览器授权」（弹一个登录窗口），不是扫码 ——
+     按钮与说明文案要跟着变，否则用户会一直等一个不会出现的二维码。
+     [lc-2621] 百度改走开放平台**设备码**：会出二维码 + 一串短验证码，
+     所以它重新回到「扫码」文案，但提示要说明还能手输验证码。 */
+  const webAuth = provider === "aliyun" || provider === "123";
   const startWord = webAuth ? "开始授权" : "开始扫码";
   const redoWord = webAuth ? "重新授权" : "重新扫码";
   const desc = webAuth
     ? "会打开一个登录窗口，在窗口里完成授权即可（凭据只保存在本机）"
-    : "用手机 App 扫码登录，凭据只保存在本机";
+    : provider === "baidu"
+      ? "用手机百度 App 扫码，或把下方验证码填到 openapi.baidu.com/device"
+      : "用手机 App 扫码登录，凭据只保存在本机";
 
   const submitCookie = async () => {
     if (cookieBusy || !cookieText.trim()) return;
@@ -294,6 +298,12 @@ function QrLoginPane({
             {login.message || "请扫码登录"}
             {login.secondsLeft > 0 ? ` · ${login.secondsLeft}s` : ""}
           </p>
+          {/* [lc-2621] 百度设备码：扫码不便时把这串短码手输到 openapi.baidu.com/device */}
+          {login.userCode && (
+            <p className="nd-user-code">
+              验证码 <b>{login.userCode}</b>
+            </p>
+          )}
           <div className="nd-pane-actions">
             <button className="nd-btn" onClick={() => void login.start(provider)}>
               {webAuth ? "重新打开授权窗口" : "刷新二维码"}

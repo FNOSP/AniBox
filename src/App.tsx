@@ -108,6 +108,12 @@ function App() {
   // [lc-123] 「页」= 顶栏胶囊的两个面（首页/发现）。与 view 分开：在库里/详情页时胶囊仍要
   // 记住用户是从哪一页进去的（发现页点条目进 Bangumi 详情，左上角应仍显示「发现」）。
   const [page, setPage] = useState<"home" | "discover">("home");
+  /* [lc-2637] view 的实时镜像：首页取数是异步的（loadHome / loadGuestHome / 启动落点），
+     回来时要判断「用户现在停在哪一页」才决定要不要把页面落到 home。
+     state 在回调闭包里拿到的是旧值，所以用 ref 读最新值（与 toastRef 同一套用法，
+     render 期直接赋值，无额外渲染）。 */
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [libs, setLibs] = useState<Lib[]>([]);
   const [continueList, setContinueList] = useState<PlayItem[]>([]);
   const [carousel, setCarousel] = useState<MediaItem[]>([]);
@@ -244,9 +250,23 @@ function App() {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+  /* [lc-2637] 「用户显式切页」单调序号：只在用户真的动了导航（点胶囊 / 手柄 LB·RB）时自增。
+     为什么需要：首页取数是异步的（loadHome / loadGuestHome），它在完成时会无条件
+     `setPage("home") + setView("home")` 把页面拉回首页。软件刚打开时数据还在飞，
+     用户这期间点「发现」→ 页面先切过去、几十~几百毫秒后被取数回调**拉回首页**，
+     体感就是「第一次点没反应，得再点一次」，而且第二次点（数据已就绪）才稳定生效。
+     loadHome/loadGuestHome 在**开始**时记下当时的序号，回来时若序号已变 = 用户已经自己
+     切走了 → 不再抢落点。启动页落点（applyLaunchPage）同理，见其 seq0 参数。 */
+  const navSeqRef = useRef(0);
   /** 按「启动页」设置落点：登录成功/启动会话恢复/游客进首页后调用。
-   *  注意必须等首页数据加载完成后再调（loadHome/loadGuestHome 内部会 setPage("home")）。 */
-  const applyLaunchPage = useCallback(() => {
+   *  注意必须等首页数据加载完成后再调（loadHome/loadGuestHome 内部已按同样条件决定是否落页）。
+   *  [lc-2637] seq0：调用方把「取数开始时的 navSeqRef」传进来；若期间用户自己切过页
+   *  （序号变了），就放弃这次启动落点 —— 否则会把用户刚切到的发现页又拽回启动页。
+   *  同理，用户已经进到库里/详情页（不是主页两个面）时也不覆盖。 */
+  const applyLaunchPage = useCallback((seq0?: number) => {
+    if (seq0 !== undefined && navSeqRef.current !== seq0) return;
+    if (viewRef.current !== "home" && viewRef.current !== "discover" && viewRef.current !== "login")
+      return;
     const target = normalizeLaunchPage(settingsRef.current.launchPage);
     setPage(target);
     setView(target);
@@ -658,6 +678,9 @@ function App() {
     setGuest(false);
     setErr("");
     setHomeLoading(true);
+    /* [lc-2637] 记下取数开始时的用户导航序号（见 navSeqRef 的说明）：
+       回来时序号变了 = 用户等不及已经自己切到别的页，这里就只回填数据、不抢页面。 */
+    const seq0 = navSeqRef.current;
     try {
       const [libData, cont, car, sumData, favData] = await Promise.all([
         invoke<Lib[]>("get_media_libs"),
@@ -695,8 +718,15 @@ function App() {
       //   否则同一 guid 重进时会短暂显示旧剧的状态/集数（数据面不串）
       setCarouselMeta({});
       setLibRows(libsArr.map((l) => ({ lib: l, items: [], total: 0 })));
-      setPage("home");
-      setView("home");
+      /* [lc-2637] 只在「落点场景」改页面：用户还在登录页（启动/登录后的首次取数）或本就在
+         首页，才把他落到首页。用户已经在发现页 / 库里 / 详情页时**只回填数据** ——
+         此前这里无条件 setPage("home")+setView("home")，把异步回来时的当前页强行拽回首页，
+         正是「首次点击切页要点两次」的根因；后台重载（网盘刮削广播、自动扫描）也会这样
+         把用户从发现页拽走。 */
+      if (navSeqRef.current === seq0 && (viewRef.current === "login" || viewRef.current === "home")) {
+        setPage("home");
+        setView("home");
+      }
 
       // 轮播条目详情补齐（缓存到 App 层，只拉一次）：横版主图 + 简介/评分/年份回填
       Promise.allSettled(
@@ -846,7 +876,9 @@ function App() {
       });
     } catch (e) {
       reportErr(e);
-      setView("home");
+      // [lc-2637] 失败兜底也只在「用户还在登录页/首页」时才落 home ——
+      // 后台重载失败不该把人从发现页/库里拽回来。
+      if (viewRef.current === "login" || viewRef.current === "home") setView("home");
     } finally {
       setHomeLoading(false);
     }
@@ -909,6 +941,8 @@ function App() {
   const loadGuestHome = useCallback(async () => {
     setErr("");
     setHomeLoading(true);
+    /* [lc-2637] 同 loadHome：记下开始时的导航序号，回来时用户已自己切走就不抢页面。 */
+    const seq0 = navSeqRef.current;
     try {
       /* [lc-2614] 游客态也要拉媒体库：网盘库与**媒体服务器库**都不依赖飞牛会话
          （后端 `get_media_libs` 在飞牛失败时会单独返回它们，见 lib.rs 的降级分支）。
@@ -1008,8 +1042,11 @@ function App() {
             /* 单个库失败不影响整页（与登录态一样静默降级成空横排） */
           });
       });
-      setPage("home");
-      setView("home");
+      // [lc-2637] 同 loadHome：用户取数期间已自己切走（或本来就在别的页）就不抢页面
+      if (navSeqRef.current === seq0 && (viewRef.current === "login" || viewRef.current === "home")) {
+        setPage("home");
+        setView("home");
+      }
     } catch {
       /* 兜底：取数异常也绝不把游客首页打成错误态 */
     } finally {
@@ -1111,22 +1148,34 @@ function App() {
     setPage("home");
     setView("home");
     // 启动页设置对游客同样生效：等游客首页数据就绪后再落点（loadGuestHome 会 setPage("home")）
-    if (!carousel.length) void loadGuestHome().then(applyLaunchPage);
-    else applyLaunchPage();
+    // [lc-2637] 带上取数开始时的导航序号：用户在等待期间自己切到发现页就不再被拽回启动页
+    if (!carousel.length) {
+      const s0 = navSeqRef.current;
+      void loadGuestHome().then(() => applyLaunchPage(s0));
+    } else applyLaunchPage();
   }, [carousel.length, loadGuestHome, applyLaunchPage]);
 
   // 回首页：数据还在内存就直接切视图（进详情/库再回来不重拉），否则完整加载
   const goHome = useCallback(() => {
+    // [lc-2637] 用户显式点「首页」= 导航意图：序号自增（正在飞的取数回来后不得再抢落点）
+    navSeqRef.current += 1;
+    const wasHome = viewRef.current === "home";
     setPage("home");
-    if (view === "home") return;
-    if (carousel.length > 0) setView("home");
-    else if (guest) loadGuestHome();
-    else loadHome();
-  }, [view, carousel.length, loadHome, loadGuestHome, guest]);
+    // 切视图**立即**发生（有数据直接显示，没数据由 homeLoading 渲染骨架屏）——
+    // 不再依赖 loadHome 在末尾 setView("home")：那条路径现在只在「登录页→首页」时才动视图，
+    // 否则后台取数回来会把用户从发现页/库里拽走。
+    setView("home");
+    // 已经在首页就不用重拉（首次进首页的取数已经/正在跑，重复调用会并发两轮）
+    if (wasHome || carousel.length > 0) return;
+    if (guest) void loadGuestHome();
+    else void loadHome();
+  }, [carousel.length, loadHome, loadGuestHome, guest]);
 
   // [lc-123] 去发现页：**不预取**（DiscoverView 的首拉闸门是 active=view==="discover"），
   // 首页数据原样留在内存（切回来不重拉）
   const goDiscover = useCallback(() => {
+    // [lc-2637] 用户显式切页 = 导航意图（同 goHome）
+    navSeqRef.current += 1;
     setPage("discover");
     setView("discover");
   }, []);
@@ -1158,6 +1207,12 @@ function App() {
   }, []);
   const onNav = useCallback(
     (p: "home" | "discover") => {
+      /* [lc-2637] 先判「是不是真的在切页」：点当前所在那一格（首页按钮点首页）什么也不做 ——
+         不要自增序号、不要重播动画、不要重拉数据。旧代码里点「首页」时也会走 goHome，
+         在首次加载中（carousel 还空）会再发一次 loadHome，两轮取数回来互相覆盖。
+         导航序号的自增在 goHome / goDiscover 里（所有用户切页路径都经过它们，
+         含顶栏页名、库页返回、手柄 LB/RB），这里不重复。 */
+      if (p === page && viewRef.current === p) return;
       if (p !== page) {
         if (prefersReducedMotion()) {
           clearPaneAnim(); // 少动效：瞬时切换
@@ -1553,7 +1608,9 @@ function App() {
       setPage("home");
       setView("home");
       setBooting(false);
-      void loadGuestHome().then(applyLaunchPage);
+      // [lc-2637] 带 seq0：等待期间用户自己切页成功，就不再被启动落点拽回来
+      const s0 = navSeqRef.current;
+      void loadGuestHome().then(() => applyLaunchPage(s0));
       return;
     }
     invoke("check_session")
@@ -1614,8 +1671,10 @@ function App() {
         } catch {
           /* 缓存损坏 → 走完整加载 */
         }
-        if (!restored) void loadHome().then(applyLaunchPage);
-        else applyLaunchPage();
+        if (!restored) {
+          const s0 = navSeqRef.current;
+          void loadHome().then(() => applyLaunchPage(s0));
+        } else applyLaunchPage();
         setBooting(false);
       })
       .catch(() => {
@@ -1647,7 +1706,8 @@ function App() {
               try { localStorage.setItem("anibox-guest", "1"); } catch { /* ignore */ }
               setPage("home");
               setView("home");
-              void loadGuestHome().then(applyLaunchPage);
+              const s0 = navSeqRef.current;
+              void loadGuestHome().then(() => applyLaunchPage(s0));
             }
           })
           .catch(() => setView("login"))
@@ -1681,7 +1741,9 @@ function App() {
         onDone={() => {
           setLoginNotice("");
           // 登录成功后按「启动页」落点（首页/发现页）
-          void loadHome().then(applyLaunchPage);
+          // [lc-2637] 带 seq0：登录取数期间用户自己切页成功就不再被拽回启动页
+          const s0 = navSeqRef.current;
+          void loadHome().then(() => applyLaunchPage(s0));
         }}
         onGuest={enterGuest}
       />

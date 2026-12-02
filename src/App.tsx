@@ -2094,6 +2094,8 @@ function App() {
           initialTab={settingsTab}
           settings={settings}
           onSettings={(patch) => patchSettings(patch)}
+          // [mesh-bg] 动态底色预览要按当前主题选色板
+          theme={theme}
           // [lc-1623] 飞牛未登录（游客态）时设置面板给「登录飞牛」入口 —— 退出/失效后进的是
           //   游客态而非登录页，这里是回到飞牛登录的唯一常规入口（BGM 与它无关，不受影响）。
           loggedIn={!guest}

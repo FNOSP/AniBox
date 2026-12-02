@@ -1,0 +1,80 @@
+/* ══════════════════════════════════════════════════════════════════════════
+   [mesh-bg] Mesh Gradient 动态底色（shaders.paper.design/mesh-gradient）
+   ──────────────────────────────────────────────────────────────────────────
+   结构（都挂在 .app-shell 里，位于 .main-row 之前）：
+     .mesh-bg          绝对定位铺满，z-index 0，pointer-events none
+       └ .mesh-bg-canvas   着色器 canvas 宿主（官方运行时往里 prepend canvas）
+       └ .mesh-bg-veil     主题薄纱：控制色斑可见度，保证文字对比度
+   内容（.main-row）与侧栏自带 z-index 1/45，天然压在它上面。
+
+   可见度模型（滑杆 5..100 → --mesh-strength 0.05..1）：
+     浅色：白纱 alpha = 1 - 0.75 * s   → s=0.35 时约 74% 白，色斑只当底色氛围
+     深色：黑纱 alpha = 1 - 0.85 * s   → 色斑在深色下更亮，需要更厚的纱压住
+   为什么用「主题色薄纱 + 低 alpha」而不是直接给 canvas 加 opacity：
+     直接透明会让色斑与底层微光叠加出脏色（尤其深色下蓝紫混成灰紫），
+     压一层同色系薄纱相当于统一了底色的「白点/黑点」，观感更接近 Apple 的风化玻璃。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.mesh-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* 圆角跟随外壳（Win11 由 DWM 裁切，这里给 Win10 的 CSS 圆角兜底） */
+  border-radius: inherit;
+  /* 淡入：只在首次挂载/开启时出现，避免设置面板里切开关时突兀 */
+  animation: meshBgIn var(--dur-page, 285ms) var(--ease-enter, ease-out);
+}
+
+.mesh-bg-canvas {
+  position: absolute;
+  inset: 0;
+  /* 官方运行时会把 canvas 绝对定位铺满宿主，这里只需要保证宿主是定位上下文 */
+}
+
+.mesh-bg-veil {
+  position: absolute;
+  inset: 0;
+  background: rgb(238 240 245 / calc(1 - 0.75 * var(--mesh-strength, 0.35)));
+}
+
+[data-theme="dark"] .mesh-bg-veil {
+  background: rgb(18 20 26 / calc(1 - 0.85 * var(--mesh-strength, 0.35)));
+}
+
+/* 深色下的底部/顶部各加一层极淡的同色渐隐：纯色纱会让色斑边缘出现硬边 */
+.mesh-bg-veil::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgb(238 240 245 / 0.35), transparent 42%),
+    linear-gradient(0deg, rgb(238 240 245 / 0.5), transparent 46%);
+}
+
+[data-theme="dark"] .mesh-bg-veil::after {
+  background:
+    linear-gradient(180deg, rgb(18 20 26 / 0.4), transparent 42%),
+    linear-gradient(0deg, rgb(18 20 26 / 0.55), transparent 46%);
+}
+
+@keyframes meshBgIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 性能模式：App 已经不给它 enabled，这条是 CLI/直改 class 的兜底 */
+html.perf .mesh-bg {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mesh-bg {
+    animation: none;
+  }
+}

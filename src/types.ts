@@ -1,5 +1,8 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 
+// [mesh-bg] 配色预设 id：类型放在组件模块里（含预设色表），这里只做引用，避免两处定义漂移
+import type { MeshPresetId } from "./components/background/palette";
+
 
 export type Config = {
   server: string;
@@ -709,4 +712,18 @@ export type AppSettings = {
   themeSound?: boolean;
   /** [liquid-theme] 主题切换音效音量 0..1，默认 0.45 */
   themeSoundVolume?: number;
+  /* ── [mesh-bg] Mesh Gradient 动态底色（shaders.paper.design/mesh-gradient）──
+     与 themeSound 同口径：**纯前端外观偏好**，不入 Rust config（后端不消费它，
+     白名单也没有这些键，走 IPC 会被回滚）。持久化在 localStorage（lib/meshBackground.ts）。
+     参数刻意做少：开关 / 配色 / 速度 / 浓度，够用且不把设置面板变成调试台。 */
+  /** 动态底色开关（默认关闭：不改变任何老用户画面，也不额外开 WebGL 上下文） */
+  meshBgEnabled?: boolean;
+  /** 配色预设 id（表见 components/background/palette.ts 的 MESH_PRESETS） */
+  meshBgPreset?: MeshPresetId;
+  /** 「自定义颜色」的 4 个色斑（#rrggbb）；预设模式下不参与渲染 */
+  meshBgColors?: string[];
+  /** 流动速度 0..2（0 = 静止；默认 0.6） */
+  meshBgSpeed?: number;
+  /** 色斑可见度百分比 5..100（默认 35） */
+  meshBgOpacity?: number;
 };

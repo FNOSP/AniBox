@@ -1306,3 +1306,44 @@
 @media (prefers-reduced-motion: reduce) {
   .sg-overlay, .sg-box { animation: none; }
 }
+
+/* ── [mesh-bg] 动态底色的自定义色块 ──
+   原生 <input type="color"> 的默认外观在不同 WebView2 版本差异很大（有的带白框、
+   有的带内阴影），这里把它做成不可见的拾取器，外观由外层 span 的实色圆块表达。
+   尺寸 28px：与 .set-btn 视觉重量接近，4 个一排不挤。 */
+.mesh-swatches {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+}
+.mesh-swatch {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-full);
+  cursor: pointer;
+  /* 无彩中性描边：浅色下能看出白色色块的边界，深色下也一样 */
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  transition: transform var(--dur-tap) ease;
+}
+.mesh-swatch:hover { transform: scale(1.08); }
+.mesh-swatch:active { transform: scale(0.96); }
+.mesh-swatch > span {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+/* 原生颜色选择器：透明覆盖整个色块，点哪里都打开取色面板 */
+.mesh-swatch > input[type="color"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  opacity: 0;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mesh-swatch { transition: none; }
+}

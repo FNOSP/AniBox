@@ -70,6 +70,20 @@ import { tmdbHeroMeta, MAX_GENRES, type HeroMeta } from "./lib/heroMeta";
 import { bgmImg, pickImgStr, pickLargestImg, tmdbImg } from "./lib/images";
 import { DUR, prefersReducedMotion } from "./lib/motion";
 import { DEFAULT_SETTINGS, readThemeSoundPrefs, writeThemeSoundPrefs } from "./lib/settings";
+// [mesh-bg] Mesh Gradient 动态底色：纯前端外观偏好（存 localStorage，不进 Rust config）
+import {
+  MeshBackdrop,
+  MESH_DEFAULT_PRESET,
+  MESH_DEFAULT_COLORS,
+} from "./components/background";
+import {
+  loadMeshBgPrefs,
+  mergeMeshBgPrefs,
+  prefsToSettingsPatch,
+  saveMeshBgPrefs,
+  stripMeshBgKeys,
+  isMeshBgPatch,
+} from "./lib/meshBackground";
 import { applyThemeToDocument, readStoredTheme, THEME_STORAGE_KEY } from "./lib/theme";
 import { applyAmbientTintToDocument, sampleAmbientRgb } from "./lib/ambientTint";
 // [liquid-theme] 液体主题切换：揭示层内是新主题作用域的视觉快照，液体经过处即换主题
@@ -221,6 +235,8 @@ function App() {
       launchPage: normalizeLaunchPage(cached.launchPage),
       // [liquid-theme] 主题音效偏好单独存 localStorage（Rust 白名单没有这两键）
       ...readThemeSoundPrefs(),
+      // [mesh-bg] 动态底色偏好同样只存 localStorage（纯前端外观项）
+      ...prefsToSettingsPatch(loadMeshBgPrefs()),
     };
   });
   // applyLaunchPage 在异步加载回调里读取最新值（不能闭包捕获旧 settings）
@@ -298,6 +314,13 @@ function App() {
       const rest = { ...patch };
       delete rest.themeSound;
       delete rest.themeSoundVolume;
+      if (!Object.keys(rest).length) return;
+      patch = rest;
+    }
+    // [mesh-bg] 动态底色同理：只写 localStorage，剩下的键照常发给 Rust
+    if (isMeshBgPatch(patch)) {
+      saveMeshBgPrefs(mergeMeshBgPrefs(loadMeshBgPrefs(), patch));
+      const rest = stripMeshBgKeys(patch);
       if (!Object.keys(rest).length) return;
       patch = rest;
     }
@@ -1980,6 +2003,17 @@ function App() {
 
   return (
     <div className={`app-shell${appExiting ? " app-exit" : ""}`}>
+      {/* [mesh-bg] 动态底色层：铺在外壳微光之上、所有内容之下（z-index 0）。
+          开关关闭/性能模式返回 null，不创建 WebGL 上下文。 */}
+      <MeshBackdrop
+        enabled={!!settings.meshBgEnabled}
+        preset={settings.meshBgPreset ?? MESH_DEFAULT_PRESET}
+        customColors={settings.meshBgColors ?? [...MESH_DEFAULT_COLORS]}
+        speed={settings.meshBgSpeed ?? 0.6}
+        opacity={settings.meshBgOpacity ?? 35}
+        theme={theme}
+        disabled={settings.perfMode}
+      />
       {/* [lc-118] 播放反馈浮标：轮播/首页没有 err 区域，播放失败必须有可见反馈 */}
       {playMsg && (
         <div

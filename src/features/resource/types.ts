@@ -125,3 +125,19 @@ export function sortPlatformKeys(keys: string[]): string[] {
 export function totalLinks(platforms: ResourcePlatforms): number {
   return Object.values(platforms).reduce((n, arr) => n + (arr?.length ?? 0), 0);
 }
+
+/** 链接归属（卡片上那行小字）：磁力/电驴写中文，其余取域名去掉 www。 */
+export function linkHost(url: string): string {
+  if (/^magnet:/i.test(url)) return "磁力下载";
+  if (/^ed2k:/i.test(url)) return "电驴链接";
+  try {
+    return new URL(url).host.replace(/^www\./, "");
+  } catch {
+    return url.split("/")[0] || "分享链接";
+  }
+}
+
+/** 是否能在软件内嵌视图（子 webview）里打开 —— 只有 http(s) 是网页。 */
+export function isWebUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}

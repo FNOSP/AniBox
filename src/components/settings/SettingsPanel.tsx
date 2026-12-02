@@ -37,6 +37,8 @@ import {
   setAdultSourcesEnabled,
 } from "../../lib/adultSources";
 import { DUR } from "../../lib/motion";
+// [mesh-bg] 动态底色：预设色表（托盘选项/默认值来源）
+import { MESH_DEFAULT_COLORS, MESH_DEFAULT_PRESET, MESH_PRESETS } from "../background/palette";
 import {
   AppInfo,
   AppSettings,
@@ -2054,6 +2056,112 @@ export function SettingsPanel({
               {tab === "general" && (
                 <>
                   <div className="set-sec">界面</div>
+                  {/* ── [mesh-bg] 动态底色（shaders.paper.design/mesh-gradient）──
+                      四项：开关 / 配色 / 速度 / 浓度。默认关闭 = 老用户画面零变化。
+                      「自定义颜色」选中后才出现 4 个色块，避免常驻占位。 */}
+                  <div className="set-row">
+                    <div>
+                      <span className="set-k">动态底色</span>
+                      <div className="set-desc">
+                        可流动的网点渐变作为软件背景，配色跟随深浅主题
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`set-sw${settings.meshBgEnabled ? " on" : ""}`}
+                      aria-pressed={!!settings.meshBgEnabled}
+                      aria-label="动态底色"
+                      onClick={() => onSettings({ meshBgEnabled: !settings.meshBgEnabled })}
+                    />
+                  </div>
+                  {settings.meshBgEnabled && (
+                    <>
+                      <div className="set-row">
+                        <div>
+                          <span className="set-k">配色</span>
+                          <div className="set-desc">切换底色色板；深浅主题各有一套配比</div>
+                        </div>
+                        <SetSelect
+                          label="底色配色"
+                          value={settings.meshBgPreset ?? MESH_DEFAULT_PRESET}
+                          disabled={busy}
+                          options={MESH_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+                          onChange={(v) =>
+                            onSettings({ meshBgPreset: v as AppSettings["meshBgPreset"] })
+                          }
+                        />
+                      </div>
+                      {(settings.meshBgPreset ?? MESH_DEFAULT_PRESET) === "custom" && (
+                        <div className="set-row set-row-col">
+                          <span className="set-k">自定义颜色</span>
+                          <div className="mesh-swatches">
+                            {(settings.meshBgColors ?? MESH_DEFAULT_COLORS).map((c, i) => (
+                              <label className="mesh-swatch" key={i}>
+                                <input
+                                  type="color"
+                                  value={c}
+                                  aria-label={`第 ${i + 1} 个色斑颜色`}
+                                  onChange={(e) => {
+                                    const next = [...(settings.meshBgColors ?? MESH_DEFAULT_COLORS)];
+                                    next[i] = e.target.value;
+                                    onSettings({ meshBgColors: next });
+                                  }}
+                                />
+                                <span style={{ background: c }} />
+                              </label>
+                            ))}
+                          </div>
+                          <div className="set-desc">色斑随动画缓慢流动；四种颜色按各自轨迹漂移</div>
+                        </div>
+                      )}
+                      <div className={`set-row set-slider-row${settings.perfMode ? " set-row-dim" : ""}`}>
+                        <div>
+                          <span className="set-k">流动速度</span>
+                          <div className="set-desc">
+                            {settings.perfMode ? "性能模式下动态底色不渲染" : "0 为静止"}
+                          </div>
+                        </div>
+                        <div className="set-range-wrap">
+                          <input
+                            type="range"
+                            className="set-range"
+                            min={0}
+                            max={2}
+                            step={0.1}
+                            value={settings.meshBgSpeed ?? 0.6}
+                            disabled={busy || settings.perfMode}
+                            aria-label="流动速度"
+                            onChange={(e) => onSettings({ meshBgSpeed: Number(e.target.value) })}
+                          />
+                          <span className="set-range-val">
+                            {(settings.meshBgSpeed ?? 0.6) === 0
+                              ? "静止"
+                              : `${(settings.meshBgSpeed ?? 0.6).toFixed(1)}×`}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="set-row set-slider-row">
+                        <div>
+                          <span className="set-k">可见度</span>
+                          <div className="set-desc">越高色斑越明显；过高会让文字对比度下降</div>
+                        </div>
+                        <div className="set-range-wrap">
+                          <input
+                            type="range"
+                            className="set-range"
+                            min={5}
+                            max={100}
+                            step={5}
+                            value={settings.meshBgOpacity ?? 35}
+                            disabled={busy}
+                            aria-label="底色可见度"
+                            onChange={(e) => onSettings({ meshBgOpacity: Number(e.target.value) })}
+                          />
+                          <span className="set-range-val">{settings.meshBgOpacity ?? 35}%</span>
+                        </div>
+                      </div>
+                    </>
+                  )}
                   {/* [lc-2396] 详情页版式（剧集与电影共用）：original = 原有版式（默认，行为不变），
                       polaris = 复刻 Polaris Player 5.2.8 全屏详情页。 */}
                   <div className="set-row">

@@ -107,3 +107,6 @@
 
 /* [lc-2629] 资源页：PanHub 聚合搜索 + 资源站点导航（合并自 BoxPlayer 的搜索/分享两块） */
 @import "./65-resource.css";
+
+/* [mesh-bg] Mesh Gradient 动态底色（设置项 meshBg* 驱动；关闭时组件返回 null） */
+@import "./66-mesh-bg.css";

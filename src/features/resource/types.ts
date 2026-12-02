@@ -77,6 +77,24 @@ export function platformColor(key: string): string {
   return PLATFORM_INFO[key]?.color ?? PLATFORM_INFO.others.color;
 }
 
+/** 站点分组色（资源站点页专用）。
+ *
+ *  分组是「搜索/论坛/影视/磁力/导航/文档」这类**功能分类**，与网盘平台的品牌色是两套
+ *  语义，所以单独一张表。未知分组（上游新增）回落成中性灰，不会丢站点。
+ */
+const SITE_GROUP_COLOR: Record<string, string> = {
+  search: "#6366f1",
+  bbs: "#0ea5e9",
+  video: "#f59e0b",
+  magnet: "#64748b",
+  nav: "#10b981",
+  doc: "#8b5cf6",
+};
+
+export function siteGroupColor(group?: string): string {
+  return SITE_GROUP_COLOR[group ?? ""] ?? "#94a3b8";
+}
+
 /** 平台排序：常见网盘在前，磁力/其他在后。上游返回的 key 顺序不稳定，必须自己定。 */
 const PLATFORM_ORDER = [
   "aliyun",

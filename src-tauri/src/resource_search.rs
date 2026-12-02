@@ -548,6 +548,210 @@ pub async fn resource_open_site(app: tauri::AppHandle, url: String, title: Strin
     crate::open_browser_window(app, u.to_string(), title).await
 }
 
+// ───────────────────────── 内嵌站点（软件内打开） ─────────────────────────
+//
+// [lc-2631] 用户明确要求「资源那块都在软件内打开，不要开新窗口」。
+//
+// 为什么用 `Window::add_child` 而不是 `<iframe>`：
+//   · 实测 93 个站点里 **3 个硬禁嵌入**（panyq.com CSP `frame-ancestors 'none'`、
+//     pan.qianfan.app `X-Frame-Options: deny`、4kvm.net `SAMEORIGIN`）—— iframe 必然白屏；
+//   · 另有 36 个站点在 curl 下请求失败但**浏览器能正常打开**（WAF 按 UA/JS 挑战拦），
+//     这类站点 iframe 也大概率失败。
+//   · `add_child` 是 Tauri 2 的原生子 webview：独立 WebView2 实例、独立进程/渲染，
+//     站点自己认为自己在一个正常浏览器窗口里（可过大多数 UA/JS 挑战），
+//     等价于 Electron 的 `<webview>`（BoxPlayer 的 ShareSiteRight.vue 正是用那个）。
+//
+// 坐标约定：前端传入的是**相对主窗客户区**的 CSS 像素矩形（x/y/w/h），
+//   Tauri 的 `LogicalPosition/LogicalSize` 会按窗口 DPI 缩放 —— 用户屏幕 150% 缩放下
+//   这个换算由框架负责，我们不做手写像素（详见记忆 user-screen-high-dpi）。
+//
+// 生命周期：整个 App 生命周期内只存在**一个**站点子 webview（label 固定）。
+//   再次打开 = 复用同一个实例、导航到新 URL；关闭 = 缩到 1×1 并导航 about:blank 释放页面；
+//   离开资源页 = 前端调 `resource_site_close`。
+//   为什么不销毁重建：WebView2 反复建/销是已知脆弱路径（0x8007139F，见 webrs_webview.rs
+//   头注释里 lc-1613 的血训），复用单例最稳。
+
+/// 站点子 webview 的固定 label（单例）。
+const SITE_VIEW_LABEL: &str = "resource-site";
+/// 站点子 webview 的初始化脚本（每个文档创建时自动重放）：
+///   1. **隐藏滚动条** —— 主窗全局 `scrollbar-width:none`（11-controls.css）只作用于
+///      我们自己的文档；子 webview 是**独立文档**，站点自己的滚动条会露出来，与整窗
+///      「无滚动条」的观感割裂（用户实机反馈「那个滚动条也不对啊」）。滚轮/触摸板不受影响。
+///   2. **target=_blank 收到同窗** —— 否则站点里点外链会弹新窗口（用户明确不要新窗口）。
+///
+/// 注入方式说明（实测踩过）：单靠「插一个 <style> 到 head」不够稳 —— 不少站点是 SPA，
+/// 会在挂载后整体替换 `<head>` 或 `<body>` 的内容，把我们的 style 节点带走（实测
+/// wogg.net 上 `#__anibox_noscroll` 就查不到了，虽然 CSSOM 里规则还在）。
+/// 因此这里**双保险**：
+///   · 插 `<style>` 节点（正常路径，优先级最高、可被站点 CSS 覆盖时也能压住）；
+///   · 同时用 **CSSStyleSheet.insertRule** 建一张独立 stylesheet 挂到 document.adoptedStyleSheets
+///     —— 它不依赖 DOM 节点，站点替换 head/body 也带不走。
+const SITE_VIEW_INIT_SCRIPT: &str = r#"
+(function(){
+  // ── 隐藏滚动条（与主窗同一观感；滚动能力保留）──
+  var RULES = [
+    'html,body,*{scrollbar-width:none!important;-ms-overflow-style:none!important}',
+    '::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}',
+    '::-webkit-scrollbar-thumb,::-webkit-scrollbar-track,::-webkit-scrollbar-corner{display:none!important}'
+  ];
+  try {
+    // 路径 A：独立 stylesheet（不受 DOM 替换影响）
+    if (!window.__aniboxSheet) {
+      var sheet = new CSSStyleSheet();
+      for (var i = 0; i < RULES.length; i++) sheet.insertRule(RULES[i], sheet.cssRules.length);
+      window.__aniboxSheet = sheet;
+    }
+    var adopted = document.adoptedStyleSheets || [];
+    if (adopted.indexOf(window.__aniboxSheet) < 0) {
+      document.adoptedStyleSheets = adopted.concat([window.__aniboxSheet]);
+    }
+  } catch (e) {}
+  try {
+    // 路径 B：<style> 节点（老内核/站点清空 adoptedStyleSheets 时兜底）
+    var add = function(){
+      if (document.getElementById('__anibox_noscroll')) return;
+      var s = document.createElement('style');
+      s.id = '__anibox_noscroll';
+      s.textContent = RULES.join('');
+      (document.head || document.documentElement).appendChild(s);
+    };
+    add();
+    document.addEventListener('DOMContentLoaded', add, { once: true });
+    setTimeout(add, 800);
+    setTimeout(add, 2500);
+  } catch (e) {}
+  // ── 所有 target=_blank 都在同一实例里打开 ──
+  try {
+    if (window.__aniboxResourceSite) return;
+    window.__aniboxResourceSite = true;
+    document.addEventListener('click', function(e){
+      var a = e.target && e.target.closest && e.target.closest('a[target]');
+      if (a && a.target && a.target !== '_self') { a.target = '_self'; }
+    }, true);
+  } catch (e) {}
+})();
+"#;
+
+fn site_view_position(x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64) {
+    // 负尺寸会让 wry 报错；给个最小 1px 的兜底（调用方在关闭时也走这条）。
+    (x.max(0.0), y.max(0.0), w.max(1.0), h.max(1.0))
+}
+
+/// 打开（或复用）站点子 webview 并定位到给定矩形。
+///
+/// 参数全部是**相对主窗客户区的逻辑像素**，由前端用 `getBoundingClientRect()` 直接给出。
+#[tauri::command]
+pub async fn resource_site_open(
+    app: tauri::AppHandle,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let u = url.trim().to_string();
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return Err("只能打开 http(s) 站点".into());
+    }
+    let parsed = u.parse().map_err(|e| format!("URL 非法: {e}"))?;
+    let (px, py, pw, ph) = site_view_position(x, y, width, height);
+
+    // 已有实例：直接导航 + 重设位置（复用，不重建）。
+    if let Some(view) = app.get_webview(SITE_VIEW_LABEL) {
+        crate::libmpv::trace(&format!("[resource] 复用站点视图 → {u} @ ({px},{py}) {pw}x{ph}"));
+        view.navigate(parsed).map_err(|e| format!("站点导航失败: {e}"))?;
+        view.set_position(tauri::LogicalPosition::new(px, py)).map_err(|e| format!("定位失败: {e}"))?;
+        view.set_size(tauri::LogicalSize::new(pw, ph)).map_err(|e| format!("改尺寸失败: {e}"))?;
+        let _ = view.set_focus();
+        return Ok(());
+    }
+
+    // 首次：建在**主窗**里（不是新开顶层窗口）。
+    crate::libmpv::trace(&format!("[resource] 新建站点视图 → {u} @ ({px},{py}) {pw}x{ph}"));
+    let main = app
+        .get_window("main")
+        .ok_or_else(|| "找不到主窗口，无法内嵌站点".to_string())?;
+    let mut builder = tauri::webview::WebviewBuilder::new(SITE_VIEW_LABEL, tauri::WebviewUrl::External(parsed))
+        .auto_resize()
+        .zoom_hotkeys_enabled(true)
+        .initialization_script_for_all_frames(SITE_VIEW_INIT_SCRIPT);
+    // 与主窗一致的浏览器参数（同一 user data folder 下 Environment 选项必须一致，
+    // 否则 CreateCoreWebView2EnvironmentWithOptions 直接 0x8007139F —— 见
+    // webrs_webview.rs 头注释那条红线）。
+    if let Some(args) = crate::webrs_webview::main_window_browser_args(&app) {
+        builder = builder.additional_browser_args(&args);
+    }
+    main.add_child(
+        builder,
+        tauri::LogicalPosition::new(px, py),
+        tauri::LogicalSize::new(pw, ph),
+    )
+    .map_err(|e| {
+        let msg = crate::webrs_webview::describe_webview_error(&e);
+        crate::libmpv::trace(&format!("[resource] 建站点视图失败: {msg}"));
+        format!("内嵌站点失败: {msg}")
+    })?;
+    crate::libmpv::trace("[resource] 站点视图已创建");
+    Ok(())
+}
+
+/// 只改内嵌站点 webview 的位置/尺寸（窗口 resize、页面切 tab 时用）。
+#[tauri::command]
+pub async fn resource_site_bounds(
+    app: tauri::AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let Some(view) = app.get_webview(SITE_VIEW_LABEL) else {
+        return Ok(());
+    };
+    let (px, py, pw, ph) = site_view_position(x, y, width, height);
+    crate::libmpv::trace(&format!("[resource] 同步站点视图位置 → ({px},{py}) {pw}x{ph}"));
+    view.set_position(tauri::LogicalPosition::new(px, py)).map_err(|e| format!("定位失败: {e}"))?;
+    view.set_size(tauri::LogicalSize::new(pw, ph)).map_err(|e| format!("改尺寸失败: {e}"))?;
+    Ok(())
+}
+
+/// 关闭内嵌站点（导航 about:blank 释放页面 + 缩到 1×1 藏起来）。
+///
+/// 不销毁实例：复用一个常驻子 webview 比反复建/销稳（0x8007139F 血训）。
+#[tauri::command]
+pub async fn resource_site_close(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let Some(view) = app.get_webview(SITE_VIEW_LABEL) else {
+        return Ok(());
+    };
+    // 缩到 1×1 挪到角落 —— 隐藏 API 在子 webview 上不保证生效，改尺寸是最可靠的手段。
+    let _ = view.set_size(tauri::LogicalSize::new(1.0, 1.0));
+    let _ = view.set_position(tauri::LogicalPosition::new(-2.0, -2.0));
+    if let Ok(blank) = "about:blank".parse() {
+        let _ = view.navigate(blank);
+    }
+    Ok(())
+}
+
+/// 内嵌站点后退/前进/刷新（子 webview 自己不带 UI，按钮由我们画）。
+#[tauri::command]
+pub async fn resource_site_nav(app: tauri::AppHandle, action: String) -> Result<(), String> {
+    use tauri::Manager;
+    let Some(view) = app.get_webview(SITE_VIEW_LABEL) else {
+        return Ok(());
+    };
+    // Tauri 2 的 Webview 没有暴露 history API，用 JS 走浏览器历史栈。
+    let script = match action.as_str() {
+        "back" => "history.back()",
+        "forward" => "history.forward()",
+        "reload" => "location.reload()",
+        other => return Err(format!("未知导航动作: {other}")),
+    };
+    view.eval(script).map_err(|e| format!("执行导航失败: {e}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -40,7 +40,53 @@ export async function refreshSites(): Promise<ResourceSitesPayload> {
   return invoke<ResourceSitesPayload>("resource_sites_refresh");
 }
 
-/** 打开一个资源站（走既有内置浏览器窗口，同 label 单例复用）。 */
+/** [lc-2630] 在独立窗口打开站点（旧行为，保留作降级路径）。 */
 export async function openSite(url: string, title: string): Promise<void> {
   await invoke("resource_open_site", { url, title });
+}
+
+// ── [lc-2631] 软件内嵌站点（用户明确要求「不要开新窗口」）──
+//
+// 契约：Rust 侧在主窗里 `add_child` 一个原生子 webview（单例），位置/尺寸由
+// **前端算好逻辑像素矩形**传下去。前端只负责给一个占位盒子（`.rss-view-slot`），
+// 把它的 `getBoundingClientRect()` 交出去 —— 子 webview 由 OS 绘制在 WebView2 之上，
+// 所以占位盒子上不能有任何需要显示的内容（我们画的内容会被盖住）。
+
+/** 打开（或复用）内嵌站点视图并定位。`rect` 是相对窗口客户区的逻辑像素。 */
+export async function openSiteInline(
+  url: string,
+  rect: { x: number; y: number; width: number; height: number },
+): Promise<void> {
+  await invoke("resource_site_open", {
+    url,
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  });
+}
+
+/** 只同步位置/尺寸（窗口 resize / 布局变化时调）。 */
+export async function syncSiteBounds(rect: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): Promise<void> {
+  await invoke("resource_site_bounds", {
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  });
+}
+
+/** 关闭内嵌站点视图。 */
+export async function closeSiteInline(): Promise<void> {
+  await invoke("resource_site_close");
+}
+
+/** 内嵌站点的后退 / 前进 / 刷新。 */
+export async function siteNav(action: "back" | "forward" | "reload"): Promise<void> {
+  await invoke("resource_site_nav", { action });
 }

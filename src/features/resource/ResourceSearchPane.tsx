@@ -198,7 +198,9 @@ export function ResourceSearchPane({ initialQuery = "", onToast }: Props) {
           </button>
         </div>
 
-        {hot.length > 0 && (
+        {/* 热门标签只在「还没搜过」时展示：搜出结果后它只是占一整行空间，
+            且用户此刻要的是结果，不是发现新词（用 × 清空后才回来）。 */}
+        {hot.length > 0 && !searched && (
           <div className="rs-hot">
             <span className="rs-hot-head">
               <Flame size={13} strokeWidth={1.9} />

@@ -38,7 +38,26 @@ fn main() {
     emit_opensub_key();
     emit_cloud_app_credentials();
     emit_common_controls_dependency();
+    emit_build_epoch();
     tauri_build::build()
+}
+
+/// [lc-2635] 注入**本次构建的 UNIX 秒**（`cargo:rustc-env=ANIBOX_BUILD_EPOCH`）。
+///
+/// 语义（别改成"运行时取当前时间"）：取的是 build script 执行时刻 = 这个二进制被编译
+/// 出来的时间。cargo 只在 build.rs 自身或它声明的 rerun-if-changed 变化时才重跑本脚本，
+/// 所以增量构建下它保持不变 —— 这正是「安装包构建时间」应有的行为。
+/// 若在运行时取 `now()`，显示的会是「打开设置页的时刻」，毫无意义。
+///
+/// **只注入 UTC 秒，不在这里做时区换算**：build 脚本做 Windows 时区 FFI 风险高、
+/// 且项目里已有验证过的本地方案（`history.rs` 的 `SystemTimeToTzSpecificLocalTime`）。
+/// 换算放到运行时，见 `update::app_info`。
+fn emit_build_epoch() {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    println!("cargo:rustc-env=ANIBOX_BUILD_EPOCH={secs}");
 }
 
 /// [lc-2616] 注入网盘**开放平台**应用凭据（115 / 百度 / 123）。

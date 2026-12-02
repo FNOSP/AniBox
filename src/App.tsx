@@ -646,7 +646,21 @@ function App() {
       ]);
       setSum(sumData ?? {});
       setFavTotal(typeof favData?.total === "number" ? favData.total : 0);
-      const libsArr = Array.isArray(libData) ? libData : [];
+      /* [lc-2615] `get_media_libs` 的**真实返回形态不止一种**（后端 `merge_libs` 就为
+         `Null` / `{data:[]}` / `{list:[]}` / 裸数组四种都做了兼容）。
+         前端这里原来只认裸数组，形状一变就整体 `[]` —— 表现就是「后台明明算出了库，
+         首页却一张都没有」，而且日志里毫无痕迹（后端是成功的）。
+         现在按后端同一套口径取：裸数组 → `data` → `list`，都没有才空。 */
+      const libsArr = (() => {
+        const raw = libData as unknown;
+        if (Array.isArray(raw)) return raw as Lib[];
+        if (raw && typeof raw === "object") {
+          const o = raw as { data?: unknown; list?: unknown };
+          if (Array.isArray(o.data)) return o.data as Lib[];
+          if (Array.isArray(o.list)) return o.list as Lib[];
+        }
+        return [] as Lib[];
+      })();
       const carList = (car?.list ?? []).filter((it) => it && it.guid && it.title).slice(0, 8);
       const contArr = Array.isArray(cont) ? cont : [];
       setLibs(libsArr);

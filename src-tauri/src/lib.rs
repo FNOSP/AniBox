@@ -747,6 +747,18 @@ async fn get_media_libs(state: State<'_, AppState>) -> Result<Value, String> {
 /// [lc-2614] 把媒体服务器库追加到同一份库数组里（与 `append_cloud_libs` 同形状、同兜错）。
 async fn append_emby_libs(v: &mut Value) {
     let libs = emby_as_fn::libs_as_json().await;
+    /* [lc-2615] 无条件留痕：这里为空就意味着首页媒体库条不会有媒体服务器卡，
+       而线上排查只能看到「首页什么都没有」。日志里必须能区分三种情况 ——
+       ① 没配账号；② 配了但连不上（libs_as_json 内部已单独打点）；③ 算出来了但没并进响应。 */
+    crate::libmpv::trace(&format!(
+        "[lc-2615] append_emby_libs: 算出 {} 个库；响应形状 {}",
+        libs.len(),
+        match v {
+            Value::Array(_) => "数组",
+            Value::Null => "null",
+            _ => "对象",
+        }
+    ));
     if libs.is_empty() {
         return;
     }
@@ -5971,5 +5983,63 @@ mod tests {
         super::merge_libs(&mut v, libs(), "test");
         assert_eq!(v["unexpected"], true, "不认识时保持原响应");
         assert!(v.get("data").is_none());
+    }
+
+    /// [lc-2615] 前端取库的口径必须与 `merge_libs` 完全对称。
+    ///
+    /// **这条是用户「登录了 Emby 首页还是没有媒体库」的另一半真因**：
+    /// 后端 `merge_libs` 会为四种响应形态都正确并进库，但前端 `loadHome` 原来写的是
+    /// `Array.isArray(libData) ? libData : []` —— 只要后端因飞牛响应形状把库并进
+    /// `{data:[]}` 或 `{list:[]}`，前端就整体丢弃成空数组，**且日志里毫无痕迹**
+    /// （后端全部成功，前端静默丢）。
+    ///
+    /// 这里锁住前端那段提取逻辑（与 App.tsx 同实现）。
+    #[test]
+    fn frontend_extracts_libs_from_every_shape() {
+        use serde_json::{json, Value};
+        // 与 src/App.tsx 的 libsArr 提取逻辑同口径的 Rust 版
+        fn extract(raw: &Value) -> Vec<String> {
+            if let Some(a) = raw.as_array() {
+                return a.iter().filter_map(|x| x.get("title").and_then(|t| t.as_str()).map(|s| s.to_string())).collect();
+            }
+            if let Some(o) = raw.as_object() {
+                for key in ["data", "list"] {
+                    if let Some(a) = o.get(key).and_then(|d| d.as_array()) {
+                        return a.iter().filter_map(|x| x.get("title").and_then(|t| t.as_str()).map(|s| s.to_string())).collect();
+                    }
+                }
+            }
+            Vec::new()
+        }
+
+        // 后端 merge_libs 在每种形态下的最终输出，前端都必须能取到库
+        let en = json!([{"title": "番剧"}]);
+        // ① Null 被改成数组
+        let mut v = Value::Null;
+        super::merge_libs(&mut v, serde_json::from_value::<Vec<Value>>(en.clone()).unwrap(), "test");
+        assert_eq!(extract(&v), vec!["番剧"], "① Null→数组 后前端必须取到");
+        // ② 裸数组
+        let mut v: Value = serde_json::from_value(json!([{"title": "飞牛库"}])).unwrap();
+        super::merge_libs(&mut v, serde_json::from_value::<Vec<Value>>(en.clone()).unwrap(), "test");
+        assert_eq!(extract(&v), vec!["飞牛库", "番剧"], "② 裸数组 后前端必须取到两者");
+        // ③ {data:[]}
+        let mut v = json!({"data": [{"title": "飞牛库"}]});
+        super::merge_libs(&mut v, serde_json::from_value::<Vec<Value>>(en.clone()).unwrap(), "test");
+        assert_eq!(extract(&v), vec!["飞牛库", "番剧"], "③ data 形态 后前端必须取到两者");
+        // ④ {list:[]}
+        let mut v = json!({"list": [{"title": "飞牛库"}]});
+        super::merge_libs(&mut v, serde_json::from_value::<Vec<Value>>(en.clone()).unwrap(), "test");
+        assert_eq!(extract(&v), vec!["飞牛库", "番剧"], "④ list 形态 后前端必须取到两者");
+
+        // 反例：旧前端写法（只认裸数组）在 ③④ 下必然丢掉全部 —— 锁住「不能退回旧写法」
+        let old_frontend = |raw: &Value| -> Vec<String> {
+            match raw.as_array() {
+                Some(a) => a.iter().filter_map(|x| x.get("title").and_then(|t| t.as_str()).map(|s| s.to_string())).collect(),
+                None => Vec::new(), // ← 旧写法的病根
+            }
+        };
+        let v = json!({"data": [{"title": "飞牛库"}, {"title": "番剧"}]});
+        assert!(old_frontend(&v).is_empty(), "旧写法确实会丢掉全部（这就是原 bug）");
+        assert_eq!(extract(&v).len(), 2, "新写法必须能取到");
     }
 }

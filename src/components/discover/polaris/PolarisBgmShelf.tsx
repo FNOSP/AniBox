@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { CalendarDays as IcoCal, ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm } from "lucide-react";
 import { bgmImg } from "../../../lib/images";
 import { readPersist, writePersist } from "../../../lib/discoverCache";
+import { useCapsuleLens } from "../../../lib/liquid/useCapsuleLens";
 import { useHorizontalFade } from "../../../hooks/useHorizontalFade";
 import { libHasTitle, normTitle, resolveLibItem, type LibIndex } from "../../../hooks/useLibIndex";
 import type { BgmCalendarDay, BgmCalendarItem, MediaItem } from "../../../types";
@@ -33,6 +34,9 @@ export function PolarisBgmShelf({
   );
   const [arcOpen, setArcOpen] = useState(false);
   const shelfRef = useRef<HTMLDivElement | null>(null);
+  /* [lc-2641] 星期胶囊的玻璃透镜（按自身尺寸注册，见 useCapsuleLens） */
+  const weekSegRef = useRef<HTMLDivElement | null>(null);
+  const weekLens = useCapsuleLens(weekSegRef);
 
   const loadCal = (force = false) => {
     if (!force) {
@@ -145,10 +149,10 @@ export function PolarisBgmShelf({
     <section className="pdisc-mod">
       <div className="pdisc-head">
         <h3 className="pdisc-title">每日新番放送</h3>
-        <div className="dwseg pdisc-bgm-seg">
+        <div ref={weekSegRef} className={`dwseg pdisc-bgm-seg ${weekLens.cls}`} style={weekLens.style}>
           <div className="dwseg-group">
             <span
-              className="dwseg-ind"
+              className="dwseg-ind ctab-ind"
               aria-hidden="true"
               style={{ transform: `translateX(${wdIdx * 100}%)` }}
             >
@@ -162,7 +166,7 @@ export function PolarisBgmShelf({
                 <button
                   key={w.id}
                   type="button"
-                  className={`dwseg-btn${on ? " on" : ""}${today ? " today" : ""}`}
+                  className={`dwseg-btn ctab-btn${on ? " on" : ""}${today ? " today" : ""}`}
                   onClick={() => setWd(w.id)}
                 >
                   {today && <span className="dwseg-dot" aria-hidden="true" />}

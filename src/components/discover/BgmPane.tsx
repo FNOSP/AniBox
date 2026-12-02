@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CalendarDays as IcoCalL } from "lucide-react";
+import { useCapsuleLens } from "../../lib/liquid/useCapsuleLens";
 import { BgmAccountCard } from "./BgmAccountCard";
 import { BgmCalRow } from "./BgmCalRow";
 import { SeasonArchive } from "./SeasonArchive";
@@ -14,6 +15,9 @@ import { BgmCalendarDay, BgmCalendarItem, MediaItem } from "../../types";
 
 export function BgmPane({ active, onOpen, onOpenLib }: { active: boolean; onOpen: (it: BgmCalendarItem) => void; onOpenLib: (item: MediaItem) => void }) {
   const todayId = localWeekdayId();
+  /* [lc-2641] 星期胶囊的玻璃透镜（按自身尺寸注册，见 useCapsuleLens） */
+  const weekSegRef = useRef<HTMLDivElement | null>(null);
+  const weekLens = useCapsuleLens(weekSegRef);
   const [days, setDays] = useState<BgmCalendarDay[]>(
     () => readPersist<BgmCalendarDay[]>("bgm.calendar").data ?? [],
   );
@@ -272,12 +276,13 @@ export function BgmPane({ active, onOpen, onOpenLib }: { active: boolean; onOpen
       <BgmAccountCard onOpen={openBgm} />
       {/* [lc-2203] 星期行改成**胶囊分段控件**（7 段等宽 + 滑动指示器，动效照顶栏「首页|发现」胶囊）。 */}
       <div className="dweeks">
-        <div className="dwseg">
+        {/* [lc-2641] 玻璃底换成通用「环境融合胶囊」：与首页浮层胶囊同一套透色折射玻璃 */}
+        <div ref={weekSegRef} className={`dwseg ${weekLens.cls}`} style={weekLens.style}>
           {/* [lc-2207] 7 段 + 指示器装在内层 .dwseg-group 里（指示器槽宽按这一组算），
               往季表是**同一条胶囊里的第 8 段**，与左栏「标签 | 竖分隔 | 搜索」同一套结构 */}
           <div className="dwseg-group">
             <span
-              className="dwseg-ind"
+              className="dwseg-ind ctab-ind"
               aria-hidden="true"
               style={{ transform: `translateX(${wdIdx * 100}%)` }}
             >
@@ -291,7 +296,7 @@ export function BgmPane({ active, onOpen, onOpenLib }: { active: boolean; onOpen
               return (
                 <button
                   key={w.id}
-                  className={`dwseg-btn${on ? " on" : ""}${today ? " today" : ""}`}
+                  className={`dwseg-btn ctab-btn${on ? " on" : ""}${today ? " today" : ""}`}
                   onClick={() => setWd(w.id)}
                   title={g ? `${w.cn}共 ${g.count} 部` : w.cn}
                   aria-pressed={on}

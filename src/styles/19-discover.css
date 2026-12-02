@@ -517,9 +517,12 @@
   gap: var(--sp-1);
   padding: var(--sp-1);
   border-radius: var(--r-full);
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  backdrop-filter: blur(14px);
+  /* [lc-2641] 玻璃底交给通用 .ctab（67-capsule-glass.css）：与首页浮层胶囊同一套
+     透色折射玻璃。原来那层不透明 --glass-bg + blur(14px) 会把环境底色盖住。 */
+  background: transparent;
+  border: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* 7 天分组：指示器的定位基座（宽度 = 7 槽，往季表不参与） */
@@ -553,13 +556,14 @@
   will-change: transform;
 }
 
+/* [lc-2641] 选中块外观由通用 .ctab-ind i 给（半透明白药丸 + 内高光，不叠外投影）。
+   这里**不能**再写 background —— 本文件先加载、特异性又相同 (0,2,1)，写在这里的
+   --sel-bg 不透明底会残留，胶囊就又不透了。只保留「水滴」挤压动画。 */
 .dwseg-ind i {
   display: block;
   width: 100%;
   height: 100%;
   border-radius: var(--r-full);
-  /* 与左栏标签选中 chip 同一档灰度（不引入色相） */
-  background: var(--sel-bg);
   animation: dwsegBlob var(--dur-tap) ease-out;
 }
 

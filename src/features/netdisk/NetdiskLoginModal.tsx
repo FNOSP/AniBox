@@ -151,6 +151,15 @@ function QrLoginPane({
     onDone();
   });
   const [started, setStarted] = useState(false);
+  /* [lc-2618] Cookie 兜底登录：百度/夸克的开放平台授权需要自建应用，
+     用户没配 BAIDU_APP_ID 时授权必然失败。后端 `cloud_login_cookie` 支持这两家
+     （会先打 uinfo/user 接口验一次 Cookie 真伪再落盘），这里把它做成显式入口，
+     而不是让用户卡在「需要开放平台应用凭据」这种对普通用户无解的提示上。 */
+  const cookieOk = provider === "baidu" || provider === "quark";
+  const [cookieOpen, setCookieOpen] = useState(false);
+  const [cookieText, setCookieText] = useState("");
+  const [cookieBusy, setCookieBusy] = useState(false);
+  const [cookieErr, setCookieErr] = useState("");
   /* [lc-2616] 阿里 / 百度 / 123 已改走「浏览器授权」（弹一个登录窗口），不是扫码 ——
      按钮与说明文案要跟着变，否则用户会一直等一个不会出现的二维码。 */
   const webAuth = provider === "aliyun" || provider === "baidu" || provider === "123";
@@ -159,6 +168,26 @@ function QrLoginPane({
   const desc = webAuth
     ? "会打开一个登录窗口，在窗口里完成授权即可（凭据只保存在本机）"
     : "用手机 App 扫码登录，凭据只保存在本机";
+
+  const submitCookie = async () => {
+    if (cookieBusy || !cookieText.trim()) return;
+    setCookieBusy(true);
+    setCookieErr("");
+    try {
+      const r = await invoke<{ ok: boolean; userName: string }>("cloud_login_cookie", {
+        provider,
+        cookies: cookieText,
+      });
+      setCookieText("");
+      setCookieOpen(false);
+      void r;
+      onDone();
+    } catch (e) {
+      setCookieErr(String(e));
+    } finally {
+      setCookieBusy(false);
+    }
+  };
 
   // 切到别的 provider 时把上一次的扫码状态清掉，避免残留二维码
   useEffect(() => {
@@ -202,15 +231,49 @@ function QrLoginPane({
       {!started && (
         <>
           <p className="nd-dim">{desc}</p>
-          <button
-            className="nd-btn nd-btn-primary"
-            onClick={() => {
-              setStarted(true);
-              void login.start(provider);
-            }}
-          >
-            {startWord}
-          </button>
+          <div className="nd-pane-actions">
+            <button
+              className="nd-btn nd-btn-primary"
+              onClick={() => {
+                setStarted(true);
+                void login.start(provider);
+              }}
+            >
+              {startWord}
+            </button>
+            {cookieOk && (
+              <button className="nd-btn" onClick={() => setCookieOpen((v) => !v)}>
+                {cookieOpen ? "取消" : "改用 Cookie 登录"}
+              </button>
+            )}
+          </div>
+          {cookieOpen && (
+            <div className="nd-form">
+              <p className="nd-dim">
+                打开 {provider === "baidu" ? "pan.baidu.com" : "pan.quark.cn"} 登录后，
+                按 F12 打开开发者工具 → Network → 任选一个请求 → 复制请求头里完整的 Cookie 值
+              </p>
+              <textarea
+                className="set-input"
+                style={{ minHeight: 76, resize: "vertical", fontFamily: "monospace", fontSize: 12 }}
+                placeholder={
+                  provider === "baidu"
+                    ? "BDUSS=xxxx; STOKEN=yyyy; ..."
+                    : "__pus=xxxx; __puus=yyyy; ..."
+                }
+                value={cookieText}
+                onChange={(e) => setCookieText(e.target.value)}
+              />
+              {cookieErr && <p className="nd-err">{cookieErr}</p>}
+              <button
+                className="nd-btn nd-btn-primary"
+                disabled={cookieBusy || !cookieText.trim()}
+                onClick={() => void submitCookie()}
+              >
+                {cookieBusy ? "校验中…" : "登录"}
+              </button>
+            </div>
+          )}
         </>
       )}
       {started && (

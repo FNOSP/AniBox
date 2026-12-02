@@ -27,7 +27,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { hotSearches, searchResources } from "./api";
+import { hotSearches, prewarmSources, searchResources } from "./api";
 import { InlineSiteView } from "./InlineSiteView";
 import {
   isWebUrl,
@@ -41,11 +41,19 @@ import {
   type ResourcePlatforms,
 } from "./types";
 
-/** 相对时间（上游 datetime 常见「今天/昨天/N 天前」，卡片上比绝对日期好读）。 */
+/** 早于这个时间的一律当「无时间」：上游偶有 Go 零值时间（`0001-01-01T00:00:00Z`）
+ *  这类占位脏值，不拦的话会被格式化成「1-01」这种看不懂的文字。 */
+const MIN_PLAUSIBLE_MS = Date.UTC(1980, 0, 1);
+
+/** 相对时间（上游 datetime 常见「今天/昨天/N 天前」，卡片上比绝对日期好读）。
+ *
+ *  [lc-2635] 排序改由后端做（每个平台内按时间降序），前端只负责显示，不重排。
+ */
 function relativeDate(iso?: string): string {
   if (!iso) return "";
   const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return iso;
+  if (!Number.isFinite(t)) return "";
+  if (t < MIN_PLAUSIBLE_MS) return "";
   const days = Math.floor((Date.now() - t) / 86_400_000);
   if (days <= 0) return "今天";
   if (days === 1) return "昨天";
@@ -92,6 +100,10 @@ export function ResourceSearchPane({ initialQuery = "", onToast }: Props) {
 
   useEffect(() => {
     void hotSearches(25).then(setHot);
+    // [lc-2635] 与热搜并行预热源列表：`/health` 的 0.8–1.3s 不能与搜索并发
+    // （得先有源列表才能发搜索），只能串在搜索前面。放在这里就等于把它挪到
+    // 「用户还在读热搜 / 打字」的空档里。
+    void prewarmSources();
   }, []);
 
   useEffect(() => {

@@ -1569,28 +1569,64 @@ pub async fn cloud_list(
                 return Err("未登录百度网盘（请先登录）".into());
             }
             let dir = if fid.is_empty() { "/" } else { fid.as_str() };
+            /* [lc-2623] **必须走 xpan，不能用老的 `pan.baidu.com/api/list`。**
+               实测（2026-12-02，用用户真实 Cookie）：
+                 · `/api/list?…&dir=/`       → `{"errno":2}`（用户报的「列目录失败 errno=2」）
+                 · `/api/gettemplatevariable` 取 bdstoken → `{"errno":-6}`
+                 · `/rest/2.0/xpan/file?method=list` → `errno:0` + 真实文件列表 ✅
+               根因不是缺 bdstoken，而是**这个 Cookie 不是完整浏览器登录态**：
+               用户手工粘贴的 Cookie 通常只有 `BDUSS` + `BAIDUID`，
+               没有 `STOKEN` / `PTOKEN` / `SAPTOKEN` —— 而老网页端 `/api/list`
+               需要完整会话。xpan 只要 BDUSS 就够，且它本来就是我们取流用的通道
+               （`filemetas`），列表和取流用同一套凭据语义，更不容易错。
+               `app_id=250528` 是「百度网盘」这个第三方应用的固定编号，xpan 也认。 */
             let url = format!(
-                "https://pan.baidu.com/api/list?order=desc&showemptynum=1&channel=chunlei&clienttype=web&app_id=250528&web=1&dir={}&page={page}&num=100",
-                urlencoding::encode(dir)
+                "https://pan.baidu.com/rest/2.0/xpan/file?method=list&dir={}&start={}&limit=100&order=name&web=1&app_id=250528",
+                urlencoding::encode(dir),
+                (page.saturating_sub(1)) * 100
             );
             let v = get_json(
                 &url,
                 &[
                     ("Cookie".into(), cookies.to_string()),
-                    ("Referer".into(), "https://pan.baidu.com/disk/main".into()),
+                    ("User-Agent".into(), "pan.baidu.com".into()),
+                    ("Referer".into(), "https://pan.baidu.com/".into()),
                 ],
             )
             .await?;
             let errno = v.get("errno").and_then(|x| x.as_i64()).unwrap_or(-1);
-            if errno == -6 {
+            if errno == -6 || errno == 111 {
                 return Err("百度登录已过期，请重新登录".into());
             }
+            if errno == 2 {
+                /* [lc-2623] errno=2 = 目录不存在。常见于下钻时传了旧的 fs_id 当路径
+                   （Cookie 通道的 fileId 是 fs_id，不是路径），或用户删了那个目录。 */
+                return Err(format!(
+                    "百度目录不存在（errno=2，dir={dir}）。若刚从旧索引下钻，请刷新媒体库后重试"
+                ));
+            }
             if errno != 0 {
-                return Err(format!("百度列目录失败 errno={errno}"));
+                let msg = v.get("errmsg").and_then(|x| x.as_str()).unwrap_or("");
+                return Err(format!("百度列目录失败 errno={errno}（{msg}）"));
             }
             let list = v.get("list").and_then(|x| x.as_array()).cloned().unwrap_or_default();
             let next_cursor = if list.len() >= 100 { (page + 1).to_string() } else { String::new() };
-            Ok(json!({ "items": baidu_items(&list), "nextCursor": next_cursor }))
+            /* xpan 条目里 `isdir` 是数字、`path` 是绝对路径。`baidu_items` 已按网页版
+               字段做过兼容，这里补两点：把 path 写进 fileId（Cookie 通道下钻也用路径，
+               xpan 的 dir= 需要路径而不是 fs_id），并把 fs_id 另存供取流用。 */
+            let mut out = baidu_items(&list);
+            for (row, it) in out.iter_mut().zip(list.iter()) {
+                let path = g_str(it, &["/path"], &["path"]);
+                let fs_id = g_str(it, &["/fs_id"], &["fs_id"]);
+                if !fs_id.is_empty() {
+                    row["fsId"] = json!(fs_id);
+                }
+                if !path.is_empty() {
+                    row["fileId"] = json!(path.clone());
+                    row["navId"] = json!(path);
+                }
+            }
+            Ok(json!({ "items": out, "nextCursor": next_cursor }))
         }
         // 阿里：openFile/list（cursor = next_marker）
         "aliyun" => {
@@ -2436,10 +2472,18 @@ pub async fn cloud_rename(provider: String, file_id: String, new_name: String) -
             }
             Ok(())
         }
-        // 百度：filemanager?method=rename（path + newname）
+        /* 百度：xpan `filemanager`（[lc-2623] 换掉老的 `/api/filemanager`）
+           ------------------------------------------------
+           实测（2026-12-02，用户真实 Cookie）：
+             · 老 `pan.baidu.com/api/filemanager?method=rename` → `errno:-6`
+               （身份验证失败）—— 与列目录 errno=2 同源：手工粘贴的 Cookie
+               只有 BDUSS/BAIDUID，没有 STOKEN，老网页端接口不认；
+             · `rest/2.0/xpan/file?method=filemanager&opera=rename` → `errno:0` ✅
+           所以两条通道统一走 xpan：Cookie 放头里，OAuth 的 token 拼 query。
+           参数格式：body 里 `filelist=[{path,newname}]`（不是旧的
+           `files_new_name[0]=path|name`，那是 115 的格式）。 */
         "baidu" => {
             let cred = load_provider_auth("baidu").ok_or("未登录百度网盘（请先登录）")?;
-            /* [lc-2616] 两条通道都能改名：开放平台把 token 拼 query，网页版用 Cookie。 */
             let token = cred
                 .get("oauth_access_token")
                 .and_then(|x| x.as_str())
@@ -2449,32 +2493,47 @@ pub async fn cloud_rename(provider: String, file_id: String, new_name: String) -
                 return Err("未登录百度网盘（请先登录）".into());
             }
             let auth_q = match token {
-                Some(t) => format!("&access_token={}", urlencoding::encode(t)),
+                Some(t) => format!("access_token={}&", urlencoding::encode(t)),
                 None => String::new(),
             };
-            let hdrs: Vec<(String, String)> = if token.is_some() {
-                vec![
-                    ("User-Agent".into(), "pan.baidu.com".into()),
-                    ("Referer".into(), "https://pan.baidu.com/".into()),
-                ]
+            let mut hdrs: Vec<(String, String)> = vec![
+                ("User-Agent".into(), "pan.baidu.com".into()),
+                ("Referer".into(), "https://pan.baidu.com/".into()),
+                ("Content-Type".into(), "application/x-www-form-urlencoded".into()),
+            ];
+            if let Some(_t) = token {
+                // OAuth 通道：token 已在 query，不需要 Cookie
             } else {
-                vec![
-                    ("Cookie".into(), cookies.to_string()),
-                    ("Referer".into(), "https://pan.baidu.com/disk/main".into()),
-                ]
-            };
-            let v = get_json(
-                &format!(
-                    "https://pan.baidu.com/api/filemanager?method=rename&app_id=250528&opera=rename&path={}&newname={}{auth_q}",
-                    urlencoding::encode(&file_id),
-                    urlencoding::encode(&new_name)
-                ),
-                &hdrs,
-            )
-            .await?;
+                hdrs.push(("Cookie".into(), cookies.to_string()));
+            }
+            let body = format!(
+                "filelist={}",
+                urlencoding::encode(&json!([{ "path": file_id, "newname": new_name }]).to_string())
+            );
+            let url = format!(
+                "https://pan.baidu.com/rest/2.0/xpan/file?{auth_q}method=filemanager&app_id=250528&opera=rename&async=2&onnest=fail"
+            );
+            let resp = client()
+                .post(&url)
+                .headers(reqwest::header::HeaderMap::from_iter(
+                    hdrs.iter().filter_map(|(k, v)| {
+                        let name = reqwest::header::HeaderName::from_bytes(k.as_bytes()).ok()?;
+                        let value = reqwest::header::HeaderValue::from_str(v).ok()?;
+                        Some((name, value))
+                    }),
+                ))
+                .body(body)
+                .send()
+                .await
+                .map_err(|e| format!("百度改名请求失败: {e}"))?;
+            let v: Value = resp.json().await.map_err(|e| format!("百度改名响应解析失败: {e}"))?;
             let errno = v.get("errno").and_then(|x| x.as_i64()).unwrap_or(-1);
+            if errno == -6 || errno == 111 {
+                return Err("百度登录已过期，请重新登录".into());
+            }
             if errno != 0 {
-                return Err(format!("百度改名被拒 errno={errno}"));
+                let msg = v.get("errmsg").and_then(|x| x.as_str()).unwrap_or("");
+                return Err(format!("百度改名被拒 errno={errno}（{msg}）"));
             }
             Ok(())
         }

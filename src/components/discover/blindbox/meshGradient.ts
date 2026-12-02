@@ -26,9 +26,9 @@
 const MAX_COLORS = 4;
 
 /** 用户链接里的四个色（hex → 0..1 的 rgb） */
-const PALETTE = ["#afabe8", "#82debe", "#f7b1cd", "#d6b6ec"].map((hex) => {
+const PALETTE: [number, number, number][] = ["#afabe8", "#82debe", "#f7b1cd", "#d6b6ec"].map((hex) => {
   const n = parseInt(hex.slice(1), 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] as [number, number, number];
 });
 
 const VERT = `#version 300 es
@@ -154,9 +154,19 @@ void main() {
 
 export type MeshGradientLayer = {
   destroy: () => void;
+  /** 运行中换色板（入口卡片按主题色动态取色用）。传 null 恢复默认四色。 */
+  setPalette: (hexes: string[] | null) => void;
   /** 测试用：读回中心像素，确认真的画出了东西 */
   sample: () => { r: number; g: number; b: number } | null;
 };
+
+/** hex → 0..1 的 rgb 三元组 */
+function hexToRgb(hex: string): [number, number, number] | null {
+  const m = /^#?([\da-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
 
 /* 参数（与用户链接一致） */
 const SPEED = 0.96;
@@ -170,7 +180,17 @@ const MAX_DPR = 1.25;
 /** 30fps 足够（颜色点移动很慢），与 240Hz 的拆包舞台错开 */
 const FRAME_MS = 1000 / 30;
 
-export function createMeshGradient(canvas: HTMLCanvasElement): MeshGradientLayer {
+export function createMeshGradient(
+  canvas: HTMLCanvasElement,
+  paletteHexes?: string[],
+): MeshGradientLayer {
+  /* 调用方给的色板（入口卡片按主题色动态取色）。不足 4 色就循环补齐，
+     非法 hex 直接丢弃；全部非法则退回默认四色。 */
+  const custom = (paletteHexes ?? [])
+    .map(hexToRgb)
+    .filter((c): c is [number, number, number] => c !== null);
+  const palette = custom.length > 0 ? custom : PALETTE;
+
   const gl = canvas.getContext("webgl2", {
     alpha: false,
     antialias: false,
@@ -182,15 +202,16 @@ export function createMeshGradient(canvas: HTMLCanvasElement): MeshGradientLayer
     // 没有 WebGL2 时退回一个静态渐变底，页面不至于白屏
     const c2 = canvas.getContext("2d");
     if (c2) {
+      const toCss = (c: [number, number, number]) =>
+        `rgb(${Math.round(c[0] * 255)} ${Math.round(c[1] * 255)} ${Math.round(c[2] * 255)})`;
       const g = c2.createLinearGradient(0, 0, canvas.width, canvas.height);
-      g.addColorStop(0, "#afabe8");
-      g.addColorStop(0.34, "#82debe");
-      g.addColorStop(0.67, "#f7b1cd");
-      g.addColorStop(1, "#d6b6ec");
+      for (let i = 0; i < 4; i++) {
+        g.addColorStop(i / 3, toCss(palette[i % palette.length]));
+      }
       c2.fillStyle = g;
       c2.fillRect(0, 0, canvas.width, canvas.height);
     }
-    return { destroy() {}, sample: () => null };
+    return { destroy() {}, setPalette() {}, sample: () => null };
   }
 
   /* ------------------------------------------------------------ 编译 shader -- */
@@ -209,16 +230,16 @@ export function createMeshGradient(canvas: HTMLCanvasElement): MeshGradientLayer
 
   const vs = compile(gl.VERTEX_SHADER, VERT);
   const fs = compile(gl.FRAGMENT_SHADER, FRAG);
-  if (!vs || !fs) return { destroy() {}, sample: () => null };
+  if (!vs || !fs) return { destroy() {}, setPalette() {}, sample: () => null };
 
   const prog = gl.createProgram();
-  if (!prog) return { destroy() {}, sample: () => null };
+  if (!prog) return { destroy() {}, setPalette() {}, sample: () => null };
   gl.attachShader(prog, vs);
   gl.attachShader(prog, fs);
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
     console.error("[mesh] program link failed:", gl.getProgramInfoLog(prog));
-    return { destroy() {}, sample: () => null };
+    return { destroy() {}, setPalette() {}, sample: () => null };
   }
   gl.useProgram(prog);
 
@@ -247,14 +268,17 @@ export function createMeshGradient(canvas: HTMLCanvasElement): MeshGradientLayer
 
   // 颜色以 vec4(r,g,b,a) 上传；源站用 alpha 做权重，这里全部给 1
   const colorData = new Float32Array(MAX_COLORS * 4);
-  for (let i = 0; i < MAX_COLORS; i++) {
-    const c = PALETTE[i % PALETTE.length];
-    colorData[i * 4] = c[0];
-    colorData[i * 4 + 1] = c[1];
-    colorData[i * 4 + 2] = c[2];
-    colorData[i * 4 + 3] = 1;
-  }
-  gl.uniform4fv(uColors, colorData);
+  const uploadPalette = (colors: [number, number, number][]) => {
+    for (let i = 0; i < MAX_COLORS; i++) {
+      const c = colors[i % colors.length];
+      colorData[i * 4] = c[0];
+      colorData[i * 4 + 1] = c[1];
+      colorData[i * 4 + 2] = c[2];
+      colorData[i * 4 + 3] = 1;
+    }
+    gl!.uniform4fv(uColors, colorData);
+  };
+  uploadPalette(palette);
   gl.uniform1f(uColorsCount, MAX_COLORS);
   gl.uniform1f(uDistortion, DISTORTION);
   gl.uniform1f(uSwirl, SWIRL);
@@ -330,6 +354,13 @@ export function createMeshGradient(canvas: HTMLCanvasElement): MeshGradientLayer
       gl.deleteShader(vs);
       gl.deleteShader(fs);
       gl.deleteBuffer(vbo);
+    },
+    setPalette(hexes) {
+      if (destroyed) return;
+      const next = (hexes ?? []).map(hexToRgb).filter((c): c is [number, number, number] => c !== null);
+      uploadPalette(next.length > 0 ? next : PALETTE);
+      // 立即重画一帧，否则 reduced-motion 下要等下次 resize 才看到新色
+      drawAt(elapsedMs / 1000 || 12.7);
     },
     sample() {
       if (destroyed || !w || !h) return null;

@@ -144,14 +144,23 @@
 }
 
 /* ── 面包屑 ── */
+/* [lc-2600] 面包屑行：外层负责底边框/内边距/高度，左侧路径区自己横滚，
+   右侧「选中项目刮削成库」固定贴边（原按钮在工具栏，用户要求挪到这里）。 */
+.nd-crumb-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
 .nd-crumbs {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 8px 20px;
   font-size: 12px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
   white-space: nowrap;
 }
@@ -194,7 +203,8 @@
    [lc-2594] 「打开」按钮已删除（用户要求）—— 整行可点，不需要额外按钮。 */
 .nd-row {
   display: grid;
-  grid-template-columns: 22px 20px minmax(0, 1fr) 84px 52px 116px;
+  /* [lc-2600] 首列 18px 贴合 16px 复选框，减少方框在行内偏右的观感 */
+  grid-template-columns: 18px 20px minmax(0, 1fr) 84px 52px 116px;
   align-items: center;
   gap: 10px;
   /* 圆角高亮要留出左右气口，否则贴边看起来还是方的 */
@@ -232,13 +242,15 @@
 .nd-check-box {
   display: inline-grid;
   place-items: center;
-  width: 15px;
-  height: 15px;
-  border: 1.5px solid var(--border);
+  width: 16px;
+  height: 16px;
+  /* 未选中态用 --line-strong 而不是 --line：浅色页底上 --line 只有 8% 黑，
+     16px 的小方框会被背景吃掉；这一档 14% 才能稳定看见轮廓。 */
+  border: 1.5px solid var(--line-strong);
   border-radius: 4px;
   background: transparent;
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
@@ -431,6 +443,10 @@
 }
 .nd-scrape-btn.ready:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 88%, #000);
+}
+/* [lc-2600] 挪到面包屑行右端后：不许被左侧横滚挤变形，也不换行 */
+.nd-scrape-btn-end {
+  flex: 0 0 auto;
 }
 .nd-scrape-btn:disabled {
   opacity: 0.45;
@@ -654,6 +670,22 @@
   height: 180px;
   cursor: pointer;
   image-rendering: pixelated;
+}
+/* [lc-2621] 设备码短验证码（百度：扫码不便时手输到 openapi.baidu.com/device） */
+.nd-user-code {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+  letter-spacing: 0.02em;
+}
+.nd-user-code b {
+  margin-left: 4px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--text-strong);
+  user-select: all;
 }
 .nd-form {
   display: flex;

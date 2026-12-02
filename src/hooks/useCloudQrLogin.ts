@@ -28,6 +28,10 @@ type StartResp = {
   time?: string;
   sign?: string;
   expiresAtMs?: number;
+  /** [lc-2621] 设备码模式的短验证码（百度等），扫码不便时手输 */
+  userCode?: string;
+  /** 设备码模式的验证页地址 */
+  verifyUrl?: string;
 };
 type PollResp = { status: number; ok: boolean; userName?: string; expired?: boolean };
 
@@ -65,6 +69,8 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
   const [message, setMessage] = useState("");
   const [phase, setPhase] = useState<CloudQrPhase>("idle");
   const [secondsLeft, setSecondsLeft] = useState(0);
+  /** [lc-2621] 设备码短验证码（百度扫码不便时手输），空串表示该源没有 */
+  const [userCode, setUserCode] = useState("");
 
   /** 代际号：每次 start/stop 自增，旧循环看到号变了立刻退出（不用手动清 timer） */
   const genRef = useRef(0);
@@ -104,21 +110,23 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
       /* [lc-2616] 登录通道按「该家还有没有可用的网页扫码」分流：
          · 阿里 —— 网页扫码 2024 后已废弃（出码正常但换不到凭据），走桌面 OAuth
            （`aliyun_oauth_login`：内嵌 webview + secp256k1 设备签名）。
-         · 百度 / 123 —— 走开放平台浏览器授权（`cloud_oauth_login_*`）。
+         · 123 —— 走开放平台浏览器授权（`cloud_oauth_login_123`）。
+         · 百度 —— [lc-2621] 改走**开放平台设备码**（`cloud_baidu_device_*`）：
+           `device/code` 出码 → 手机百度 App 扫码或到 openapi.baidu.com/device
+           输验证码 → 轮询换 token。**不需要回调地址**，比授权码模式少一个
+           后台登记项，也不会出现「授权页打不开/窗口干等」。
+           实测：出码 200、qrcode_url 是真 PNG、未授权轮询回 authorization_pending。
          · 115 —— 网页扫码通道**仍存活**（实测换 Cookie 端点 HTTP 200），
            失败原因是旧实现不跟 302 重定向拿不到 UID/CID/SEID（后端已修）。
-           开放平台设备码需自备 App ID 且**不能取流**，故不作默认路径。
+           [lc-2621] 更正：开放平台通道**能播放**（官方 `open/video/play`
+           返回 `video_url`），早先「不能取流」的说法是错的；但它仍需自备
+           AppID 且要过开发者审核，故默认路径不变（网页扫码优先）。
          · 夸克 / 光鸭 —— 原扫码通道可用。 */
-      if (prov === "aliyun" || prov === "baidu" || prov === "123") {
-        // 这三家是「开窗授权」而不是「扫码轮询」：整条流程在一次 invoke 里跑完
+      if (prov === "aliyun" || prov === "123") {
+        // 这两家是「开窗授权」而不是「扫码轮询」：整条流程在一次 invoke 里跑完
         setMessage("正在打开授权窗口…");
         setPhase("scanned");
-        const fn =
-          prov === "aliyun"
-            ? "aliyun_oauth_login"
-            : prov === "baidu"
-              ? "cloud_oauth_login_baidu"
-              : "cloud_oauth_login_123";
+        const fn = prov === "aliyun" ? "aliyun_oauth_login" : "cloud_oauth_login_123";
         try {
           const r = await invoke<{ ok?: boolean; userName?: string }>(fn);
           if (!aliveRef.current || gen !== genRef.current) return;
@@ -143,6 +151,11 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
         resp = r;
         poll = () =>
           invoke<PollResp>("cloud115_qr_poll", { uid: r.uid, time: r.time, sign: r.sign });
+      } else if (prov === "baidu") {
+        // [lc-2621] 百度开放平台设备码：不需要回调地址，轮询语义与其它家一致
+        const r = await invoke<StartResp>("cloud_baidu_device_start");
+        resp = r;
+        poll = () => invoke<PollResp>("cloud_baidu_device_poll", { state: r.state });
       } else {
         const r = await invoke<StartResp>("cloud_qr_start", { provider: prov });
         resp = r;
@@ -161,6 +174,7 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
         ? "打开 115 生活 App（或 115 App）扫一扫登录"
         : resp.hint || "打开对应网盘 App 扫一扫登录";
       setImage(resp.qrcode);
+      setUserCode(resp.userCode ?? "");
       setPhase("waiting");
       setMessage(hintRef.current);
 
@@ -275,6 +289,8 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
     message,
     phase,
     secondsLeft,
+    /** [lc-2621] 设备码短验证码；空串 = 该源不需要手输 */
+    userCode,
     start,
     stop,
     /** 正在取码/轮询中（success/expired/error 即为已停） */

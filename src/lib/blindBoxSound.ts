@@ -464,7 +464,7 @@ export function createBlindBoxSound(): BlindBoxSoundController {
             panEnd: pan,
           });
 
-          if (rarity === "common") {
+          if (rarity === "n") {
             playToneContour(
               520,
               [
@@ -473,10 +473,10 @@ export function createBlindBoxSound(): BlindBoxSoundController {
               ],
               { at: t + 0.03, gain: 0.032, pan, wave: "sine" },
             );
-          } else if (rarity === "rare") {
+          } else if (rarity === "r") {
             playBell(pentatonicFreq(5), { at: t + 0.04, gain: 0.05, dur: 0.4, send: 0.6, pan });
             playBell(pentatonicFreq(7), { at: t + 0.1, gain: 0.045, dur: 0.45, send: 0.65, pan });
-          } else if (rarity === "holo") {
+          } else if (rarity === "sr") {
             [5, 7, 9].forEach((st, idx) => {
               playBell(pentatonicFreq(st), {
                 at: t + 0.03 + idx * 0.055,
@@ -486,7 +486,7 @@ export function createBlindBoxSound(): BlindBoxSoundController {
                 pan,
               });
             });
-          } else if (rarity === "ultra") {
+          } else if (rarity === "ur") {
             playToneContour(
               196,
               [
@@ -504,7 +504,7 @@ export function createBlindBoxSound(): BlindBoxSoundController {
                 pan,
               });
             });
-          } else if (rarity === "secret") {
+          } else if (rarity === "hidden") {
             playToneContour(
               164.8,
               [

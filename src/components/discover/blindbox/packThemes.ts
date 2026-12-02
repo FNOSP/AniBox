@@ -24,67 +24,76 @@ export type RarityVisual = {
   shockColor: string;
   peekName: string;
   frameBg: string;
-  plaqueBg: string;
   edgeColor: string;
   textColor: string;
   windowBg: string;
 };
 
 export const RARITY_VISUALS: Record<BlindBoxRarity, RarityVisual> = {
-  common: {
+  n: {
     rank: 1,
-    aura: "rgba(180, 195, 220, 0.32)",
-    shockColor: "#dce6f5",
-    peekName: "片库常规盲盒",
-    frameBg: "linear-gradient(155deg, #dde7f2 0%, #b3c7de 48%, #7891ad 100%)",
-    plaqueBg: "linear-gradient(180deg, rgba(245, 249, 254, 0.95), rgba(225, 234, 245, 0.97))",
-    edgeColor: "#647d99",
-    textColor: "#14202e",
-    windowBg: "linear-gradient(175deg, #273447 0%, #151d2a 100%)",
+    aura: "rgba(206, 214, 226, 0.34)",
+    shockColor: "#e8edf5",
+    peekName: "片库常规",
+    frameBg: "linear-gradient(155deg, #e6eaf0 0%, #c8d0da 48%, #9aa6b4 100%)",
+    edgeColor: "#8b96a4",
+    textColor: "#ffffff",
+    windowBg: "linear-gradient(175deg, #2a3038 0%, #171b21 100%)",
   },
-  rare: {
+  r: {
     rank: 2,
-    aura: "#7c6bff",
-    shockColor: "#9b8cff",
-    peekName: "口碑佳作微光",
-    frameBg: "linear-gradient(155deg, #372975 0%, #1b1440 50%, #0e0a24 100%)",
-    plaqueBg: "linear-gradient(180deg, rgba(27, 20, 58, 0.94), rgba(15, 11, 34, 0.97))",
-    edgeColor: "#110c2b",
-    textColor: "#f2efff",
-    windowBg: "linear-gradient(175deg, #2d1b70 0%, #12092e 100%)",
+    aura: "#cfd8e4",
+    shockColor: "#dbe4f0",
+    peekName: "银闪",
+    frameBg: "linear-gradient(155deg, #dfe6ef 0%, #aab6c6 46%, #7d8a9c 100%)",
+    edgeColor: "#6f7d90",
+    textColor: "#ffffff",
+    windowBg: "linear-gradient(175deg, #262c36 0%, #14181f 100%)",
   },
-  holo: {
+  sr: {
     rank: 3,
-    aura: "#3ad8ff",
-    shockColor: "#5ce6ff",
-    peekName: "高分全息虹彩",
-    frameBg: "linear-gradient(155deg, #2b3f8c 0%, #152052 48%, #0b102e 100%)",
-    plaqueBg: "linear-gradient(180deg, rgba(18, 28, 68, 0.94), rgba(10, 16, 42, 0.97))",
-    edgeColor: "#0c1336",
-    textColor: "#edf3ff",
-    windowBg: "linear-gradient(170deg, #0b133b 0%, #162b78 55%, #070b24 100%)",
+    aura: "#6f7bff",
+    shockColor: "#8f9bff",
+    peekName: "蓝紫微光",
+    frameBg: "linear-gradient(155deg, #4a4fd8 0%, #2b2a86 48%, #14123f 100%)",
+    edgeColor: "#1b1660",
+    textColor: "#ffffff",
+    windowBg: "linear-gradient(175deg, #1a1d5c 0%, #0a0a28 100%)",
   },
-  ultra: {
+  ssr: {
     rank: 4,
-    aura: "#ffbe2e",
+    aura: "#ffc02e",
     shockColor: "#ffd454",
-    peekName: "神作金光闪耀",
-    frameBg: "linear-gradient(135deg, #fff0ba 0%, #d9a136 28%, #fff7d6 50%, #bd821c 74%, #f5d67f 100%)",
-    plaqueBg: "linear-gradient(180deg, rgba(255, 249, 232, 0.95), rgba(244, 228, 188, 0.98))",
+    peekName: "金色烫印",
+    frameBg:
+      "linear-gradient(155deg, #ffe9a8 0%, #e0a83a 30%, #fff3cc 52%, #c98a22 76%, #f2ce78 100%)",
     edgeColor: "#8c5e14",
-    textColor: "#2e1c00",
-    windowBg: "linear-gradient(165deg, #4b2314 0%, #1f0e08 100%)",
+    textColor: "#fff6d8",
+    windowBg: "linear-gradient(165deg, #3f2410 0%, #1c0e06 100%)",
   },
-  secret: {
+  ur: {
     rank: 5,
     aura: "#ff5cd6",
     shockColor: "#ff7ae6",
-    peekName: "殿堂秘藏幻彩",
-    frameBg: "linear-gradient(135deg, #242033 0%, #40325e 28%, #14121f 52%, #2d3c59 76%, #181526 100%)",
-    plaqueBg: "linear-gradient(180deg, rgba(24, 21, 36, 0.95), rgba(14, 12, 23, 0.98))",
+    peekName: "全息虹彩",
+    frameBg:
+      "linear-gradient(135deg, #2a2440 0%, #4b3a78 26%, #1d1a30 50%, #36517a 74%, #191627 100%)",
     edgeColor: "#d4af5a",
     textColor: "#fff5d6",
-    windowBg: "linear-gradient(165deg, #0d0b18 0%, #22163d 52%, #090812 100%)",
+    windowBg: "linear-gradient(165deg, #12101f 0%, #2a1d48 52%, #0a0812 100%)",
+  },
+  hidden: {
+    rank: 6,
+    /* 隐藏款：玄黑底 + 香槟金点缀。棕色皮革底（旧的 #2b1a12 → #7a4020）
+       是暖浊色，与边框彩虹流光互相削弱，观感廉价；玄黑才让流光「亮得出来」。 */
+    aura: "#ffb347",
+    shockColor: "#ffd27a",
+    peekName: "秘藏编号款",
+    frameBg:
+      "linear-gradient(148deg, #17151c 0%, #2b2733 22%, #0c0b10 46%, #332c26 68%, #12100f 100%)",
+    edgeColor: "#d9a95c",
+    textColor: "#ffe9c4",
+    windowBg: "linear-gradient(168deg, #0e0d12 0%, #241f1c 54%, #08070a 100%)",
   },
 };
 

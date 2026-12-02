@@ -35,6 +35,20 @@ export async function loadSites(): Promise<ResourceSitesPayload> {
   return { groups: r?.groups ?? [], sites: r?.sites ?? [] };
 }
 
+/** [lc-2635] 预热上游源列表（`/health`，实测 0.8–1.3s）。
+ *
+ *  为什么要它：源列表拿不到就发不出搜索请求，所以它**无法与搜索本身并发**，
+ *  只能串在前面 —— 用户看到的就是「点了搜索还要多等一秒」。
+ *  资源页一挂载就调这个，把这段挪到用户还在读热搜/打字的时候。
+ *  故意吞掉异常：预热失败等价于没预热，搜索路径上有现取兜底。 */
+export async function prewarmSources(): Promise<void> {
+  try {
+    await invoke("resource_prewarm_sources");
+  } catch {
+    /* 失败无所谓 */
+  }
+}
+
 /** 从上游重新拉站点表（失败保留现有表，错误信息交给调用方展示）。 */
 export async function refreshSites(): Promise<ResourceSitesPayload> {
   return invoke<ResourceSitesPayload>("resource_sites_refresh");

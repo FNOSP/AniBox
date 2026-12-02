@@ -829,15 +829,31 @@ function App() {
 
   /* [lc-1993] 会话失效处理链：先静默探活（单接口/网络偶发抖动 → 重拉首页）；
      确实失效才跳登录页（登录页会按记住的密码再静默重登一次）。
-     并发去重由 `notifyAuthExpired` 保证：同时过期的多个请求只走这一条。 */
+     并发去重由 `notifyAuthExpired` 保证：同时过期的多个请求只走这一条。
+
+     [lc-2625] **必须限次，否则会打爆栈**：`probe_session` 成功但首页的其它请求
+     持续报「会话失效」时（例如服务端某些接口已失效而 user/info 还能通），
+     本处理器会 `loadHome()` → 再次失败 → `reportErr` → `notifyAuthExpired`
+     → 又进这里，形成 10ms 量级的自激循环。实测几十万轮后
+     `0xc00000fd`（栈溢出）直接崩掉进程。
+     去重器有 `authCooldownMs`，但 `await loadHome()` 本身要跨多个 tick，
+     每个 tick 都可能重新触发，冷却挡不住。
+     所以：**探活成功后的「静默重拉」只允许一次**，第二次仍失败就按会话真失效处理。 */
+  const silentReloadUsed = useRef(false);
   useEffect(() => {
     return setAuthExpiredHandler(async () => {
       try {
         await invoke("probe_session");
-        void invoke("lat_trace", { msg: "[lc-1993] 动作=探活通过 → 静默重拉首页" }).catch(() => {});
-        setErr("");
-        await loadHome();
-        return;
+        if (!silentReloadUsed.current) {
+          silentReloadUsed.current = true;
+          void invoke("lat_trace", { msg: "[lc-1993] 动作=探活通过 → 静默重拉首页（一次性）" }).catch(() => {});
+          setErr("");
+          await loadHome();
+          return;
+        }
+        void invoke("lat_trace", {
+          msg: "[lc-2625] 动作=探活通过但已用过静默重拉 → 判定会话实际不可用，转登录页",
+        }).catch(() => {});
       } catch {
         /* 探活失败 = 会话确实失效 */
       }

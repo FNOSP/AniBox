@@ -9,7 +9,7 @@
  * 生命周期统一走 useMeshLayer（与设置页预览共用）。
  */
 
-import type { CSSProperties } from "react";
+import { useEffect, type CSSProperties } from "react";
 import { useMeshLayer } from "./useMeshLayer";
 import { resolveMeshPalette, type MeshPresetId } from "./palette";
 
@@ -44,6 +44,23 @@ export function MeshBackdrop({
     swirl: palette.swirl,
     speed,
   });
+
+  /* [lc-2643] 在 <html> 上挂 `data-mesh-bg="on"`：CSS 侧据此把「浮在色斑之上的卡片」
+     从实心板降成透色玻璃（与顶部胶囊同一族）。放在 html 而不是 .app-shell 上，
+     是因为卡片在 .main-row 里，且液体主题的克隆宿主（.lt-host）也会继承这一属性 ——
+     快照里同样要玻璃，否则揭示动画经过时卡片会跳成实心白。
+     判定与 .mesh-bg 挂载完全同源（enabled && !disabled），避免「背景没渲染但卡片透色」。 */
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!enabled || disabled) {
+      delete root.dataset.meshBg;
+      return;
+    }
+    root.dataset.meshBg = "on";
+    return () => {
+      delete root.dataset.meshBg;
+    };
+  }, [enabled, disabled]);
 
   if (!enabled || disabled) return null;
 

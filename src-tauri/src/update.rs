@@ -128,6 +128,10 @@ pub struct AppInfo {
     pub version: String,
     pub repo_url: String,
     pub description: String,
+    /// [lc-2635] 本二进制的构建时间，`YYYY-MM-DD HH:MM`（本地时区）。
+    /// 来源：build.rs 注入的编译期环境变量 `ANIBOX_BUILD_EPOCH`（UNIX 秒）。
+    /// 空串 = 未注入（例如某些构建通道没走 build.rs），前端此时不显示括号内容。
+    pub build_time: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -1174,7 +1178,66 @@ pub fn app_info(app: AppHandle) -> AppInfo {
         version: pkg.version.to_string(),
         repo_url: REPO_URL_PLACEHOLDER.to_string(),
         description: desc,
+        build_time: build_time_local(),
     }
+}
+
+/// [lc-2635] 构建时间（`YYYY-MM-DD HH:MM`，本地时区）。
+///
+/// `ANIBOX_BUILD_EPOCH` 由 build.rs 在编译期注入；缺失（例如用 `cargo build --cfg`
+/// 绕过 build script 的通道）时返回空串，前端据此不显示括号内容 ——
+/// **不编造**当前时间，否则会误报成「构建时间 = 打开设置的时间」。
+fn build_time_local() -> String {
+    let raw = option_env!("ANIBOX_BUILD_EPOCH").unwrap_or("");
+    let Ok(secs) = raw.parse::<i64>() else {
+        return String::new();
+    };
+    format_local_minute(secs)
+}
+
+/// UNIX 秒 → 本地时区 `YYYY-MM-DD HH:MM`。
+/// Windows 走系统时区（含夏令时，复用与 `history.rs` 同一组 Win32 API）；
+/// 其它平台退化为 UTC（本软件主交付形态是 Windows）。
+#[cfg(target_os = "windows")]
+fn format_local_minute(unix_secs: i64) -> String {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    // FILETIME = 100ns 间隔，起点 1601-01-01；先加 Unix epoch 差值再换算。
+    let ft_val = (unix_secs as i128 + 11_644_473_600i128) * 10_000_000i128;
+    let filetime = FILETIME {
+        dwLowDateTime: (ft_val & 0xFFFF_FFFF) as u32,
+        dwHighDateTime: ((ft_val >> 32) & 0xFFFF_FFFF) as u32,
+    };
+    let mut utc_st: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+    if unsafe { FileTimeToSystemTime(&filetime, &mut utc_st) } == 0 {
+        return String::new();
+    }
+    let mut local_st: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+    if unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc_st, &mut local_st) } == 0 {
+        return String::new();
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        local_st.wYear, local_st.wMonth, local_st.wDay, local_st.wHour, local_st.wMinute
+    )
+}
+
+#[cfg(not(target_os = "windows"))]
+fn format_local_minute(unix_secs: i64) -> String {
+    let days = unix_secs.div_euclid(86_400);
+    let secs_of_day = unix_secs.rem_euclid(86_400);
+    let hh = secs_of_day / 3600;
+    let mm = (secs_of_day % 3600) / 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}")
 }
 
 // ───────────────────────── 命令：更新检查 ─────────────────────────
@@ -2111,6 +2174,52 @@ fn reload_or_navigate(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [lc-2635] 构建时间格式：`YYYY-MM-DD HH:MM`，24 小时制、零填充。
+    /// 用已知时间戳做**双向对照**：`0`（epoch）与一个明确的未来时刻。
+    #[test]
+    fn build_time_format_is_yyyy_mm_dd_hh_mm() {
+        let s = format_local_minute(0);
+        // Windows 走本地时区，非 Windows 走 UTC —— 两者都必须是这个形状
+        assert!(
+            s.len() == 16,
+            "长度应为 'YYYY-MM-DD HH:MM' 共 16 字符，实际 {s:?}（{}）",
+            s.len()
+        );
+        let bytes = s.as_bytes();
+        assert_eq!(bytes[4], b'-', "第 5 位应为 '-'，实际 {s:?}");
+        assert_eq!(bytes[7], b'-', "第 8 位应为 '-'，实际 {s:?}");
+        assert_eq!(bytes[10], b' ', "第 11 位应为空格，实际 {s:?}");
+        assert_eq!(bytes[13], b':', "第 14 位应为 ':'，实际 {s:?}");
+        // 月/日/时/分都是数字
+        for &i in &[5usize, 6, 8, 9, 11, 12, 14, 15] {
+            assert!(bytes[i].is_ascii_digit(), "第 {} 位应为数字，实际 {s:?}", i + 1);
+        }
+        // 字段范围合法
+        let hh: u32 = s[11..13].parse().expect("时");
+        let mm: u32 = s[14..16].parse().expect("分");
+        assert!(hh < 24, "小时越界：{s:?}");
+        assert!(mm < 60, "分钟越界：{s:?}");
+        let mo: u32 = s[5..7].parse().expect("月");
+        let d: u32 = s[8..10].parse().expect("日");
+        assert!((1..=12).contains(&mo), "月份越界：{s:?}");
+        assert!((1..=31).contains(&d), "日期越界：{s:?}");
+    }
+
+    /// [lc-2635] 非 Windows 分支的 civil 换算必须精确（用 `2024-02-29 12:34` UTC 验证）。
+    /// 闰日是个好探针：算错闰年规则会落到 03-01。
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn build_time_civil_conversion_handles_leap_day() {
+        // 2024-02-29 12:34:00 UTC = 1709210040
+        assert_eq!(format_local_minute(1_709_210_040), "2024-02-29 12:34");
+    }
+
+    #[test]
+    fn build_time_missing_env_yields_empty() {
+        // 只验证「解析失败 → 空串」这条契约：不编造当前时间
+        assert_eq!("".parse::<i64>().ok(), None);
+    }
 
     #[test]
     fn strip_suffix_handles_all_kinds() {

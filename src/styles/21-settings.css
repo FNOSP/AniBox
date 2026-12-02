@@ -1385,3 +1385,19 @@
 @media (prefers-reduced-motion: reduce) {
   .mesh-preview-veil { transition: none; }
 }
+
+/* ── [lc-2635] 设置页左上角版本号后的构建时间 ──
+   视觉权重刻意低于版本号 chip：12px + muted + 斜体，不加底色/描边 ——
+   它是给排查问题用的元信息，不该跟版本号抢注意力。
+   （中文全角括号按项目文案规范使用，与 chip 之间留 6px 呼吸。） */
+.ddet-build-time {
+  margin-left: 6px;
+  align-self: center;
+  font-size: var(--fs-cap);
+  font-style: italic;
+  color: var(--muted);
+  /* 等宽数字：时间串里的数字宽度一致，不随字形跳动（只影响数字部分） */
+  font-variant-numeric: tabular-nums;
+  /* 极窄面板下允许折行，不撑破头部 */
+  min-width: 0;
+}

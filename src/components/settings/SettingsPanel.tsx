@@ -1606,6 +1606,8 @@ export function SettingsPanel({
   const showProgress = !!progress && (downloading || applying || !!downloaded);
   const projectUrl = appMeta?.repoUrl?.trim() || PROJECT_URL;
   const softwareDesc = appMeta?.description?.trim() || SOFTWARE_DESC;
+  /* [lc-2635] 构建时间（版本号后括号浅字斜体）。空串 = 后端未注入，不显示。 */
+  const buildTime = (appMeta?.buildTime ?? "").trim();
 
   return (
     <div className={`ddet-mask${closing ? " set-mask-closing" : ""}`} onClick={requestClose}>
@@ -1618,6 +1620,9 @@ export function SettingsPanel({
             <h2>设置</h2>
             <div className="ddet-meta">
               <span className="ddet-chip dim">v{ver}</span>
+              {/* [lc-2635] 构建时间：版本号后括号浅字斜体。
+                  空串（后端未注入）时不渲染 —— 不显示「()」这样的空壳。 */}
+              {buildTime && <span className="ddet-build-time">（{buildTime}）</span>}
             </div>
           </div>
         </header>

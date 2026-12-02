@@ -521,6 +521,9 @@ export type AppInfo = {
   version: string;
   repoUrl: string;
   description: string;
+  /** [lc-2635] 本安装包构建时间 `YYYY-MM-DD HH:MM`（本地时区）。
+   *  空串/缺省 = 后端未注入（例如非标准构建通道），此时不显示。 */
+  buildTime?: string;
 };
 
 /** [webview2] 后端 `check_webview2()` 的返回（camelCase）。

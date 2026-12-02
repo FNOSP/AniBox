@@ -47,18 +47,20 @@ button.bbox-tile {
     1.195, 1.167, 1.13, 1.089, 1.05, 1.016, 0.99, 0.972, 0.961, 0.958,
     0.96, 0.965, 0.973, 0.981, 0.989, 0.996, 1.002, 1.006, 1.008, 1
   );
-  /* 浅色模式默认：柔和白昼光学展台，衬托中央镀铝金属卡包 */
+  /* 浅色模式默认：柔和白昼光学展台，衬托中央镀铝金属卡包。
+     底色现在由 .bbox-tile-fluid 的 WebGL 流动背景接管（按主题色动态取色），
+     这里只留一层透明到底的兜底层：WebGL2 不可用时 canvas 内部自己退 2D 渐变。 */
   --bbox-tile-bg:
     radial-gradient(88% 68% at 50% 42%, color-mix(in srgb, var(--pack-highlight) 18%, transparent), transparent 72%),
-    linear-gradient(165deg, #f7f8fb 0%, #eef0f6 58%, #e6e9f2 100%);
+    linear-gradient(165deg, color-mix(in srgb, var(--pack-color) 8%, #f7f8fb) 0%, color-mix(in srgb, var(--pack-color) 14%, #e6e9f2) 100%);
   --bbox-tile-border: rgba(15, 23, 42, 0.09);
   --bbox-tile-border-hover: color-mix(in srgb, var(--pack-color) 34%, rgba(15, 23, 42, 0.16));
   --bbox-tile-ink: #1d1d1f;
   --bbox-tile-pill-bg: rgba(255, 255, 255, 0.78);
   --bbox-tile-pill-border: rgba(15, 23, 42, 0.08);
   --bbox-tile-pill-ink: #3a3a40;
-  --bbox-tile-cta-bg: #1d1d1f;
-  --bbox-tile-cta-bg-hover: #000000;
+  --bbox-tile-cta-bg: color-mix(in srgb, var(--pack-color) 88%, #1d1d1f);
+  --bbox-tile-cta-bg-hover: var(--pack-color);
   --bbox-tile-cta-ink: #ffffff;
   --bbox-tile-shadow-hover:
     0 18px 38px -14px rgba(15, 23, 42, 0.18),
@@ -87,15 +89,15 @@ button.bbox-tile {
 [data-theme="dark"] button.bbox-tile {
   --bbox-tile-bg:
     radial-gradient(85% 65% at 50% 42%, color-mix(in srgb, var(--pack-highlight) 22%, transparent), transparent 72%),
-    linear-gradient(160deg, #161b2a 0%, #0e121c 56%, #131826 100%);
+    linear-gradient(160deg, color-mix(in srgb, var(--pack-color) 18%, #161b2a) 0%, color-mix(in srgb, var(--pack-color) 10%, #131826) 100%);
   --bbox-tile-border: rgba(255, 255, 255, 0.1);
   --bbox-tile-border-hover: color-mix(in srgb, var(--pack-highlight) 48%, rgba(255, 255, 255, 0.2));
   --bbox-tile-ink: rgba(255, 255, 255, 0.9);
   --bbox-tile-pill-bg: rgba(255, 255, 255, 0.1);
   --bbox-tile-pill-border: rgba(255, 255, 255, 0.14);
   --bbox-tile-pill-ink: rgba(255, 255, 255, 0.86);
-  --bbox-tile-cta-bg: rgba(255, 255, 255, 0.92);
-  --bbox-tile-cta-bg-hover: #ffffff;
+  --bbox-tile-cta-bg: color-mix(in srgb, var(--pack-highlight) 82%, #ffffff);
+  --bbox-tile-cta-bg-hover: var(--pack-highlight);
   --bbox-tile-cta-ink: #111111;
   --bbox-tile-shadow-hover:
     0 20px 44px -14px rgba(0, 0, 0, 0.56),
@@ -117,6 +119,31 @@ button.bbox-tile:active {
 button.bbox-tile:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* 入口卡片底层的主题色流动背景（逻辑在 meshGradient.ts，色板按 theme 动态取色）。
+   压在画布最底层，z-index:0；卡片内容都在 z-index ≥2 之上。 */
+.bbox-tile-fluid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  /* 让流动色只做氛围，不抢卡包主体 */
+  opacity: 0.9;
+}
+
+.bbox-tile-fluid-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+[data-theme="dark"] .bbox-tile-fluid {
+  opacity: 0.55;
+  /* 深色主题下把浅色流动色再压暗一档，避免整块卡片发亮 */
+  filter: brightness(0.62) saturate(1.15);
 }
 
 .bbox-tile-aura {
@@ -378,15 +405,8 @@ button.bbox-tile:hover .bbox-tile-cta {
   width: 44%;
   aspect-ratio: 1;
   translate: -50% -50%;
-  display: grid;
-  place-items: center;
   color: #ffffff;
   filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.38));
-}
-
-.bbox-pouch-emblem svg {
-  width: 100%;
-  height: 100%;
 }
 
 .bbox-pouch-footer {
@@ -438,6 +458,20 @@ button.bbox-tile:hover .bbox-tile-cta {
   --card-h: calc(var(--card-w) * 1.4);
   --crimp-h: calc(var(--pack-h) * 0.068);
   --pack-depth: 16px;
+  /* 外壳玻璃体系（照抄官网 box.css:266 那组 --box-*）。
+     之前外壳是写死的深色（rgba(16,20,30,.78) / rgba(6,8,14,.92)），
+     在浅色画布上像贴了一块黑胶布；换成随背景取色的半透明白玻璃。 */
+  --box-ink: #0a1f44;
+  --box-ink-2: #4e6a8f;
+  --box-glass: rgba(255, 255, 255, 0.58);
+  --box-glass-strong: rgba(255, 255, 255, 0.76);
+  --box-glass-line: rgba(255, 255, 255, 0.85);
+  --box-shadow-s: 0 4px 16px rgba(31, 80, 160, 0.1);
+  --box-shadow: 0 10px 34px rgba(31, 80, 160, 0.13);
+  --box-hl: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --box-accent: #0090ff;
+  --box-accent-d: #0d74ce;
+  --box-accent-l: #1573c4;
   --holo-rainbow: repeating-linear-gradient(
     112deg,
     #ff75a8 0%,
@@ -452,12 +486,10 @@ button.bbox-tile:hover .bbox-tile-cta {
   inset: 0;
   z-index: 1200;
   overflow: hidden;
-  background:
-    radial-gradient(64% 54% at 50% 44%, rgba(36, 48, 86, 0.38) 0%, rgba(7, 10, 16, 0.94) 100%),
-    rgba(6, 8, 14, 0.92);
-  -webkit-backdrop-filter: blur(22px);
-  backdrop-filter: blur(22px);
-  color: #f4f5f7;
+  /* 浅蓝液态静态底（照抄官网 box.css:295）：流动的液态交给 .bbox-fluid 里的
+     WebGL mesh gradient，这层只负责基色与冷暖过渡。 */
+  background: linear-gradient(168deg, #eef4ff 0%, #e6efff 52%, #dfeaff 100%);
+  color: var(--box-ink);
   animation: bboxModalIn 250ms var(--ease-out);
 }
 
@@ -490,10 +522,11 @@ button.bbox-tile:hover .bbox-tile-cta {
   gap: 6px;
   padding: 4px;
   border-radius: 999px;
-  background: rgba(16, 20, 30, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 16px 36px -12px rgba(0, 0, 0, 0.6);
+  background: var(--box-glass);
+  border: 1px solid var(--box-glass-line);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: var(--box-shadow-s), var(--box-hl);
 }
 
 .bbox-top-btn {
@@ -506,7 +539,7 @@ button.bbox-tile:hover .bbox-tile-cta {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: rgba(244, 245, 247, 0.78);
+  color: var(--box-ink-2);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -515,13 +548,16 @@ button.bbox-tile:hover .bbox-tile-cta {
 }
 
 .bbox-top-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--box-ink);
 }
 
+/* 选中态：照抄官网用「强调色渐变 + 蓝光晕」，
+   不再用白色半透明块（浅色玻璃底上白块几乎看不见选中）。 */
 .bbox-top-btn.on {
-  background: rgba(255, 255, 255, 0.16);
+  background: linear-gradient(140deg, var(--box-accent-l), var(--box-accent-d));
   color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 144, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
 .bbox-top-btn:disabled {
@@ -548,11 +584,13 @@ button.bbox-tile:hover .bbox-tile-cta {
   max-width: calc(100vw - 32px);
   padding: 8px 22px 10px;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(16, 22, 30, 0.94), rgba(9, 13, 18, 0.96));
-  border: 1px solid rgba(236, 198, 108, 0.55);
-  color: #fff6dc;
+  background: var(--box-glass-strong);
+  border: 1px solid rgba(236, 198, 108, 0.78);
+  color: #6b4a10;
   white-space: nowrap;
-  box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.65), 0 0 28px -6px rgba(255, 198, 76, 0.35);
+  box-shadow: 0 18px 40px -10px rgba(31, 80, 160, 0.22), 0 0 28px -6px rgba(255, 198, 76, 0.45), var(--box-hl);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
   pointer-events: none;
   animation: bboxBannerPop 380ms var(--spring-css);
 }
@@ -561,7 +599,7 @@ button.bbox-tile:hover .bbox-tile-cta {
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.18em;
-  color: #f5ca69;
+  color: #a97a12;
 }
 
 .bbox-banner-title {
@@ -1357,11 +1395,11 @@ button.bbox-grab-zone:active {
 
 .bbox-hint {
   margin: 0;
-  color: rgba(235, 240, 248, 0.72);
+  color: var(--box-ink-2);
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.04em;
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.7);
 }
 
 .bbox-dock {
@@ -1371,10 +1409,11 @@ button.bbox-grab-zone:active {
   gap: 8px;
   padding: 6px 8px;
   border-radius: 999px;
-  background: rgba(14, 18, 28, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(18px);
-  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  background: var(--box-glass);
+  border: 1px solid var(--box-glass-line);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: var(--box-shadow), var(--box-hl);
 }
 
 .bbox-dock-btn {
@@ -1396,23 +1435,25 @@ button.bbox-grab-zone:active {
 }
 
 .bbox-dock-btn.primary {
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: #ffffff;
-  color: #111318;
+  border: 1px solid var(--box-accent-d);
+  background: linear-gradient(140deg, var(--box-accent-l), var(--box-accent-d));
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(0, 144, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
 .bbox-dock-btn.primary:hover {
-  background: #f0f4ff;
+  filter: brightness(1.08);
 }
 
 .bbox-dock-btn.secondary {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f4f5f7;
+  border: 1px solid var(--box-glass-line);
+  background: var(--box-glass-strong);
+  color: var(--box-ink);
+  box-shadow: var(--box-shadow-s), var(--box-hl);
 }
 
 .bbox-dock-btn.secondary:hover {
-  background: rgba(255, 255, 255, 0.15);
+  background: #ffffff;
 }
 
 .bbox-empty-box {
@@ -1423,8 +1464,11 @@ button.bbox-grab-zone:active {
   width: min(380px, calc(100vw - 40px));
   padding: 28px 24px;
   border-radius: 20px;
-  background: rgba(18, 22, 34, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--box-glass-strong);
+  border: 1px solid var(--box-glass-line);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: var(--box-shadow), var(--box-hl);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -1436,14 +1480,14 @@ button.bbox-grab-zone:active {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: #fff;
+  color: var(--box-ink);
 }
 
 .bbox-empty-sub {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
-  color: rgba(230, 235, 245, 0.72);
+  color: var(--box-ink-2);
 }
 
 /* ── 响应式适配 ──────────────────────────────────────────────── */

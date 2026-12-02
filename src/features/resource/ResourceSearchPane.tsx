@@ -7,14 +7,18 @@
  *   · **保留热搜标签云的位置**，但用普通标签行渲染（上游那个 3D 球要引第三方
  *     TagCloud 库，且中文标签在小球里挤成一坨）。
  *   · **结果按平台分组 + 卡片网格**：与上游一致（分组色条 + 标题 + 时间 + 提取码 +
- *     复制/浏览器打开）。上游的「保存到网盘」按钮我们不做 —— 网盘侧没有转存命令，
+ *     复制/打开）。上游的「保存到网盘」按钮我们不做 —— 网盘侧没有转存命令，
  *     摆个假按钮不如不摆（NOT IMPLEMENTED，见后端模块头）。
+ *
+ *  [lc-2633] **点开分享页走软件内嵌视图**（用户明确要求「搜索出来也能在软件浏览器里打开，
+ *  不要弹外置浏览器」）：复用 `InlineSiteView`（就是「资源站点」tab 用的那个原生子
+ *  webview）。`magnet:` / `ed2k:` 不是网页，仍按原样交给系统协议处理（磁力客户端）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUpRight,
   Check,
   Copy,
-  ExternalLink,
   Flame,
   Link2,
   Loader2,
@@ -24,7 +28,10 @@ import {
   X,
 } from "lucide-react";
 import { hotSearches, searchResources } from "./api";
+import { InlineSiteView } from "./InlineSiteView";
 import {
+  isWebUrl,
+  linkHost,
   platformColor,
   platformName,
   sortPlatformKeys,
@@ -48,17 +55,6 @@ function relativeDate(iso?: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-/** 链接归属平台（用于卡片上那行小字）：磁力直接写「磁力下载」，否则取域名。 */
-function hostOf(url: string): string {
-  if (/^magnet:/i.test(url)) return "磁力下载";
-  if (/^ed2k:/i.test(url)) return "电驴链接";
-  try {
-    return new URL(url).host.replace(/^www\./, "");
-  } catch {
-    return url.split("/")[0] || "分享链接";
-  }
-}
-
 function isMagnet(url: string): boolean {
   return /^magnet:/i.test(url);
 }
@@ -76,6 +72,9 @@ type Props = {
   onToast: (msg: string) => void;
 };
 
+/** 正在内嵌查看的分享页。 */
+type Viewing = { title: string; url: string };
+
 export function ResourceSearchPane({ initialQuery = "", onToast }: Props) {
   const [keyword, setKeyword] = useState(initialQuery);
   const [committed, setCommitted] = useState(initialQuery.trim());
@@ -87,6 +86,8 @@ export function ResourceSearchPane({ initialQuery = "", onToast }: Props) {
   const [hot, setHot] = useState<HotSearch[]>([]);
   const [copied, setCopied] = useState("");
   const [activePlatform, setActivePlatform] = useState("all");
+  /** [lc-2633] 内嵌查看中的分享页（用户要求「不要弹外置浏览器」）。 */
+  const [viewing, setViewing] = useState<Viewing | null>(null);
   const abortRef = useRef(0);
 
   useEffect(() => {
@@ -169,6 +170,23 @@ export function ResourceSearchPane({ initialQuery = "", onToast }: Props) {
     setError("");
     setLoading(false);
     setActivePlatform("all");
+  }
+
+  // ── 内嵌查看分享页（子 webview 由 InlineSiteView 建/复用）──
+  // 早返回而不是叠在结果上：子 webview 画在 WebView2 之上，会整块盖住结果区，
+  // 留个「看不见的列表」在下面既费渲染又容易让人误以为还能点。搜索结果状态保留在
+  // 本组件的 state 里，关闭视图即原样回到结果列表。
+  if (viewing) {
+    return (
+      <div className="rs-pane">
+        <InlineSiteView
+          title={viewing.title}
+          url={viewing.url}
+          onClose={() => setViewing(null)}
+          onToast={onToast}
+        />
+      </div>
+    );
   }
 
   return (
@@ -316,16 +334,31 @@ export function ResourceSearchPane({ initialQuery = "", onToast }: Props) {
                         <a
                           className="rs-card-main"
                           href={item.url}
+                          /* [lc-2633] 分享页走**软件内嵌视图**（用户要求「不要弹外置浏览器」）。
+                             仍保留 href 以便右键「复制链接地址」、中键/悬停看状态栏；
+                             普通左键一律 preventDefault 后委托给内嵌视图。
+                              `target` 必须保留 `_blank`：一旦去掉，Ctrl/中键点击会让
+                             **主窗整页跳走**（应用 UI 被外部页面替换）；保留则走系统浏览器，
+                             正好是「用户主动要求外链」时的合理出口。
+                              磁力/电驴不是网页，进不了子 webview —— 保持原样交给系统协议。 */
                           target="_blank"
                           rel="noreferrer noopener nofollow"
+                          onClick={(e) => {
+                            if (!isWebUrl(item.url)) return;
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                            e.preventDefault();
+                            setViewing({ title: item.note || linkHost(item.url), url: item.url });
+                          }}
                           title={item.url}
                         >
-                          <span className="rs-card-host">{hostOf(item.url)}</span>
+                          <span className="rs-card-host">{linkHost(item.url)}</span>
                           <span className="rs-card-title">{item.note || item.url}</span>
+                          {/* [lc-2633] 图标语义要跟实际行为一致：网页走软件内嵌打开，
+                              不再是「外链」；磁力保持 Link2（不是网页）。 */}
                           {isMagnet(item.url) ? (
                             <Link2 size={13} className="rs-card-ico" />
                           ) : (
-                            <ExternalLink size={13} className="rs-card-ico" />
+                            <ArrowUpRight size={13} className="rs-card-ico" />
                           )}
                         </a>
                         <footer className="rs-card-foot">

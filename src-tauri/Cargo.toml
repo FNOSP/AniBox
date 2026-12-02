@@ -36,7 +36,9 @@ tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "fs"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "multipart"] }
+# [lc-2634] gzip/brotli：资源搜索的上游响应 76KB → 压缩后 14KB，实测 5.3s → 2.0s
+# （api.boxplayer.cc 返回 Content-Encoding: br，reqwest 不带这两个 feature 就不解压也不协商）
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "multipart", "gzip", "brotli"] }
 # [lc-1811] 云盘续签代理：bytes_stream 流式转发（futures-util 是 reqwest stream 的传递依赖，显式声明零新增）
 futures-util = { version = "0.3", default-features = false }
 md5 = "0.7"

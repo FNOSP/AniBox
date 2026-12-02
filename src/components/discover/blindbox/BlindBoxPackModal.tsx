@@ -18,6 +18,16 @@ import {
   type BlindBoxFilterMode,
   type BlindBoxTrendingCandidate,
 } from "../../../lib/blindBoxDraw";
+import { createOrbFace } from "./orbFace";
+import { createMeshGradient } from "./meshGradient";
+/* 卡包中心活体角色的 7 层素材（与官网 /box 同一套）。
+   走 Vite 资源导入：构建期会被 hash 化并进 bundle，桌面端离线可用。 */
+import orbBodySrc from "../../../assets/box-emblem/body.webp";
+import orbEye0Src from "../../../assets/box-emblem/eye0.webp";
+import orbEye1Src from "../../../assets/box-emblem/eye1.webp";
+import orbMouthSrc from "../../../assets/box-emblem/mouth.webp";
+import orbOuchSrc from "../../../assets/box-emblem/ouch.webp";
+import orbSweatSrc from "../../../assets/box-emblem/sweat.webp";
 import { createBlindBoxSound, type BlindBoxSoundController } from "../../../lib/blindBoxSound";
 import type { MediaItem, TmdbDiscoverItem } from "../../../types";
 import { BlindBoxStageEngine, type StageUiSnapshot } from "./BlindBoxStageEngine";
@@ -48,6 +58,8 @@ export function BlindBoxPackModal({
 }) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<HTMLDivElement | null>(null);
+  /* 网格渐变背景画布（WebGL2，逻辑在 meshGradient.ts） */
+  const fluidCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const packRef = useRef<HTMLDivElement | null>(null);
   const auraRef = useRef<HTMLElement | null>(null);
   const tearFlapRef = useRef<HTMLDivElement | null>(null);
@@ -180,13 +192,30 @@ export function BlindBoxPackModal({
     );
     engineRef.current = eng;
 
+    /* 卡包中心角色的活表情（眨眼 / 瞳孔跟随 / 被抓住时闭眼流汗）。
+       只在有 orb 元素时启用；引擎只管 3D 舞台，表情时序独立在外面驱动。 */
+    const orbEl = packRef.current?.querySelector<HTMLElement>(".bbox-orb");
+    const orbFace =
+      orbEl && packRef.current
+        ? createOrbFace(orbEl, packRef.current, {
+            reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+          })
+        : null;
+
     // 默认优先抽片库未看（若片库为空则自动抽不在库热门新剧）
     const startMode: BlindBoxFilterMode =
       effectiveLib.length > 0 ? mode : trendingItems.length > 0 ? "trending" : mode;
     if (startMode !== mode) setMode(startMode);
     dealNextPack(startMode, initialTheme);
 
+    /* 网格渐变背景：与官网同一套 shader。
+       失败时 meshGradient 内部会退到 2D canvas，不影响主流程。 */
+    const mesh =
+      fluidCanvasRef.current ? createMeshGradient(fluidCanvasRef.current) : null;
+
     return () => {
+      mesh?.destroy();
+      orbFace?.destroy();
       eng.destroy();
       engineRef.current = null;
       sound.destroy();
@@ -251,6 +280,13 @@ export function BlindBoxPackModal({
       aria-modal="true"
       aria-label="片库盲盒拆包舞台"
     >
+      {/* WebGL2 网格渐变背景（与官网 /box 同一套 shader）。
+          纯装饰层：取不到 WebGL2 时 meshGradient 内部退回 2D canvas，
+          再不行就留一层静态渐变兜底，不会影响拆包交互。 */}
+      <div className="bbox-fluid" aria-hidden="true">
+        <canvas className="bbox-fluid-canvas" ref={fluidCanvasRef} />
+      </div>
+
       {/* 顶部工具条 */}
       <header className="bbox-topbar">
         <div className="bbox-top-pill" role="group" aria-label="盲盒抽取范围">
@@ -353,27 +389,43 @@ export function BlindBoxPackModal({
                       </span>
                     </div>
                     <i className="bbox-pouch-halo-ring" />
+                    {/* 卡包中心活体角色（对应官网 .bbox-orb）。
+                        body 与 shade 同图叠放做体积感；两只眼睛的瞳孔是独立层，
+                        由 orbFace.ts 驱动跟随鼠标；ouch/ drip 在被抓住时显形。 */}
                     <div className="bbox-pouch-emblem">
-                      <svg viewBox="0 0 80 80" fill="none" aria-hidden="true">
-                        <circle
-                          cx="40"
-                          cy="40"
-                          r="30"
-                          stroke="currentColor"
-                          strokeOpacity="0.28"
-                          strokeWidth="1.2"
-                          strokeDasharray="3 3"
+                      <div className="bbox-orb">
+                        <div className="bbox-orb-body-wrap">
+                          <img className="bbox-orb-shade" src={orbBodySrc} alt="" aria-hidden="true" />
+                          <img className="bbox-orb-body" src={orbBodySrc} alt="" aria-hidden="true" />
+                        </div>
+                        <i className="bbox-orb-eye" style={{ left: "33.05%", top: "45.52%", width: "13.91%" }}>
+                          <img className="bbox-orb-pupil" src={orbEye0Src} alt="" aria-hidden="true" />
+                        </i>
+                        <i className="bbox-orb-eye" style={{ left: "52.94%", top: "42.95%", width: "14.37%" }}>
+                          <img className="bbox-orb-pupil" src={orbEye1Src} alt="" aria-hidden="true" />
+                        </i>
+                        <img
+                          className="bbox-orb-smile"
+                          style={{ left: "45.79%", top: "55.74%", width: "10%" }}
+                          src={orbMouthSrc}
+                          alt=""
+                          aria-hidden="true"
                         />
-                        <path
-                          d="M40 12 L46.5 33.5 L68 40 L46.5 46.5 L40 68 L33.5 46.5 L12 40 L33.5 33.5 Z"
-                          fill="currentColor"
-                          fillOpacity="0.2"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinejoin="round"
+                        <img
+                          className="bbox-orb-ouch"
+                          style={{ left: "34.01%", top: "44.62%", width: "32.03%" }}
+                          src={orbOuchSrc}
+                          alt=""
+                          aria-hidden="true"
                         />
-                        <circle cx="40" cy="40" r="7" fill="currentColor" fillOpacity="0.92" />
-                      </svg>
+                        <img
+                          className="bbox-orb-drip"
+                          style={{ left: "60.12%", top: "29.9%", width: "14.84%" }}
+                          src={orbSweatSrc}
+                          alt=""
+                          aria-hidden="true"
+                        />
+                      </div>
                     </div>
                   </div>
 

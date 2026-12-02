@@ -612,7 +612,9 @@ pub struct DeviceBaidu {
 ///   "verification_url":"https://openapi.baidu.com/device",
 ///   "qrcode_url":"https://openapi.baidu.com/device/qrcode/<hash>/<code>",
 ///   "expires_in":300,"interval":5}`
-pub fn parse_device_baidu(v: &Value) -> Result<(DeviceBaidu, String, String, u64), String> {
+pub fn parse_device_baidu(
+    v: &Value,
+) -> Result<(DeviceBaidu, String, String, String, u64), String> {
     let err = |what: &str| -> String {
         let e = v
             .get("error_description")
@@ -634,16 +636,23 @@ pub fn parse_device_baidu(v: &Value) -> Result<(DeviceBaidu, String, String, u64
     let qrcode_url = get("qrcode_url");
     let expires_in = v.get("expires_in").and_then(|x| x.as_i64()).unwrap_or(300) as u64;
     let interval = v.get("interval").and_then(|x| x.as_i64()).unwrap_or(5) as u64;
-    // 优先用上游给的二维码图片地址；没有就退化成「验证地址 + 用户码」文本
-    let qr_content = if qrcode_url.is_empty() {
-        format!("{verify_url}?code={user_code}")
+    /* [lc-2627] **不要**把 qrcode_url 当文本再编码成二维码。
+       百度的 `qrcode_url` 指向一张现成的 PNG（实测 1205 字节、\x89PNG 开头），
+       它的内容不是可编码文本。早期实现把 URL 文本喂给 `qr_svg_data_uri`，
+       生成出「内容是一段网址」的二维码 —— 用户扫出来是网址、不是登录确认。
+       这里把「是否有图片 URL」这个事实原样带出去，由调用方决定怎么取图。 */
+    let qr_image_url = if qrcode_url.is_empty() {
+        String::new()
     } else {
-        qrcode_url
+        qrcode_url.clone()
     };
+    // 仅在没有图片 URL 时，才退化成「验证页 + 用户码」这类**可编码文本**
+    let qr_text = format!("{verify_url}?code={user_code}");
     Ok((
         DeviceBaidu { device_code, interval },
         user_code,
-        qr_content,
+        qr_image_url,
+        qr_text,
         expires_in,
     ))
 }
@@ -675,13 +684,29 @@ pub async fn cloud_baidu_device_start() -> Result<Value, String> {
         .json()
         .await
         .map_err(|e| format!("百度设备码响应不是 JSON: {e}"))?;
-    let (dev, user_code, qr_content, expires_in) = parse_device_baidu(&v)?;
+    let (dev, user_code, qr_image_url, qr_text, expires_in) = parse_device_baidu(&v)?;
+
+    /* [lc-2627] 二维码来源分两种，不能混：
+       · 百度给了 qrcode_url（**一张现成 PNG 的地址**）→ 把它下载下来直接用；
+         绝不能把 URL 文本当内容再编码一次（那会扫出网址）。
+       · 万一只给了 verification_url → 才用可编码文本自绘。 */
+    let (qrcode, content) = if !qr_image_url.is_empty() {
+        (
+            crate::cloud::qr_image_url_to_data_uri(&qr_image_url).await?,
+            qr_image_url,
+        )
+    } else {
+        (
+            crate::cloud::qr_svg_data_uri(&qr_text)?,
+            qr_text,
+        )
+    };
 
     // 状态串：device_code|interval（base64url）
     let packed = b64url(format!("{}|{}", dev.device_code, dev.interval).as_bytes());
     Ok(json!({
-        "qrcode": crate::cloud::qr_svg_data_uri(&qr_content)?,
-        "content": qr_content,
+        "qrcode": qrcode,
+        "content": content,
         "userCode": user_code,
         "verifyUrl": "https://openapi.baidu.com/device",
         "state": packed,
@@ -1016,7 +1041,7 @@ mod tests {
         assert_eq!(c.client_secret.len(), 32, "百度 SecretKey 是 32 位");
     }
 
-    /// [lc-2621] 百度设备码解析：真实响应形状必须能完整取出四个关键字段。
+    /// [lc-2621] 百度设备码解析：真实响应形状必须能完整取出关键字段。
     ///
     /// 响应样本是从上游**实测**抄来的（2026-12-02），不是猜的。
     #[test]
@@ -1029,16 +1054,23 @@ mod tests {
             "expires_in": 300,
             "interval": 5
         });
-        let (dev, user_code, qr, expires_in) = parse_device_baidu(&v).expect("必须解析成功");
+        let (dev, user_code, img_url, _text, expires_in) =
+            parse_device_baidu(&v).expect("必须解析成功");
         assert_eq!(dev.device_code, "bc1eec2de8e9953cee360102a9a68c0f");
         assert_eq!(dev.interval, 5, "轮询间隔用于前端节流");
         assert_eq!(user_code, "vxfxid54", "短验证码要展示给用户");
-        assert_eq!(qr, "https://openapi.baidu.com/device/qrcode/e386d244/vxfxid54",
-            "有 qrcode_url 时必须原样用它（不能自己拼）");
+        /* [lc-2627] **这条断言是 bug 的回归锁**：
+           qrcode_url 是「一张现成 PNG 的地址」，必须原样作为**图片 URL** 带出去。
+           早期实现把它当文本喂给 qr_svg_data_uri，生成出「内容是一段网址」的二维码，
+           用户扫出来是网址而不是登录确认。 */
+        assert_eq!(
+            img_url, "https://openapi.baidu.com/device/qrcode/e386d244/vxfxid54",
+            "有 qrcode_url 时必须原样作为图片地址用（不能当文本再编码）"
+        );
         assert_eq!(expires_in, 300);
     }
 
-    /// 没有 qrcode_url 时退化成「验证页 + 用户码」，且**不能**产出空字符串
+    /// 没有 qrcode_url 时才退化成「验证页 + 用户码」文本，且**不能**是空的
     /// （空内容会让 `qr_svg_data_uri` 生成一张扫不出东西的码）。
     #[test]
     fn baidu_device_code_falls_back_to_verify_url() {
@@ -1049,9 +1081,10 @@ mod tests {
             "expires_in": 300,
             "interval": 5
         });
-        let (_dev, _uc, qr, _e) = parse_device_baidu(&v).unwrap();
-        assert!(qr.contains("openapi.baidu.com/device"), "{qr}");
-        assert!(qr.contains("abcd1234"), "退化内容必须带上用户码: {qr}");
+        let (_dev, _uc, img_url, text, _e) = parse_device_baidu(&v).unwrap();
+        assert!(img_url.is_empty(), "没有 qrcode_url 时图片地址必须为空（让调用方走自绘）");
+        assert!(text.contains("openapi.baidu.com/device"), "{text}");
+        assert!(text.contains("abcd1234"), "退化文本必须带上用户码: {text}");
     }
 
     /// 上游报错（error 字段）时必须返回 Err，不能当成成功解析出空 device_code。

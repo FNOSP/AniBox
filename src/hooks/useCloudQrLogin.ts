@@ -36,6 +36,9 @@ type StartResp = {
 type PollResp = { status: number; ok: boolean; userName?: string; expired?: boolean };
 
 const POLL_INTERVAL_MS = 2000;
+/** [lc-2626] 百度设备码要求轮询间隔 ≥ 上游给的 interval（实测 5 秒）。
+    按 2 秒打会被判定为过于频繁，也有被限流的风险。 */
+const DEVICE_POLL_INTERVAL_MS = 5000;
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 /** [lc-1903] 本地 TTL 到点后的宽限窗（继续问上游，避免把「刚确认」的码刷掉） */
 const QR_GRACE_MS = 90 * 1000;
@@ -163,6 +166,10 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
       }
       if (!aliveRef.current || gen !== genRef.current) return;
 
+      /* [lc-2626] 轮询节奏按源区分：百度设备码上游明确要求 >= interval（5s），
+         其余源沿用 2s。之前统一 2s 对百度属于超频调用。 */
+      const pollMs = prov === "baidu" ? DEVICE_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+
       // 与后端 QrState 的 TTL 同源；后端没给就退回 5 分钟
       deadlineRef.current = resp.expiresAtMs ?? Date.now() + DEFAULT_TTL_MS;
       // [lc-2230] 宽限窗按 TTL 缩放：光鸭是 OAuth 设备码，上游只给 120s，
@@ -209,7 +216,7 @@ export function useCloudQrLogin(onSuccess: (provider: string) => void | Promise<
           return;
         }
         const left = deadlineRef.current - now;
-        const wait = left > 0 ? Math.min(POLL_INTERVAL_MS, left) : POLL_INTERVAL_MS;
+        const wait = left > 0 ? Math.min(pollMs, left) : pollMs;
         // 没有宽限窗的源（短 TTL 设备码）到点直接换码，别报「正在确认」再问一个作废的码
         if (left <= 0 && !graceNoted && graceMsRef.current > 0) {
           graceNoted = true;

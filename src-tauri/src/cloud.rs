@@ -227,6 +227,48 @@ pub(crate) async fn post_form_pub(
     post_form(url, form, hdrs).await.map(|(v, _)| v)
 }
 
+/// [lc-2626] 同 `post_form_pub`，但**非 2xx 也解析响应体**。
+///
+/// 为什么需要：百度设备码轮询用 HTTP 状态码表达业务语义 ——
+/// 未授权时上游回 `400 {"error":"authorization_pending"}`，
+/// 过期/无效回 `400 {"error":"invalid_grant"}`。
+/// 普通版在 `!status.is_success()` 时直接返回 `Err("上游 HTTP 400")`，
+/// 响应体被丢掉，调用方就永远看不到 `authorization_pending`，
+/// 于是「用户还没扫码」被当成「请求失败」报给用户（实测踩到）。
+///
+/// 本函数只在**确实拿不到 JSON**时才报错；带 error 字段的 JSON 原样返回，
+/// 由调用方按自己的语义解释。
+pub(crate) async fn post_form_keep_body_pub(
+    url: &str,
+    form: &[(String, String)],
+    hdrs: &[(String, String)],
+) -> Result<Value, String> {
+    let mut req = client()
+        .post(url)
+        .header("Content-Type", "application/x-www-form-urlencoded");
+    for (k, v) in hdrs {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    let body: Vec<String> = form
+        .iter()
+        .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
+        .collect();
+    let resp = req
+        .body(body.join("&"))
+        .send()
+        .await
+        .map_err(|e| format!("请求失败: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| format!("响应读取失败: {e}"))?;
+    jsonp_or_json(&text).map_err(|e| {
+        format!(
+            "上游 HTTP {} 且响应不是 JSON（{e}）：{}",
+            status.as_u16(),
+            text.chars().take(160).collect::<String>()
+        )
+    })
+}
+
 async fn post_form(url: &str, form: &[(String, String)], hdrs: &[(String, String)]) -> Result<(Value, Vec<String>), String> {
     let mut req = client().post(url).header("Content-Type", "application/x-www-form-urlencoded");
     for (k, v) in hdrs {

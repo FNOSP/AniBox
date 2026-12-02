@@ -716,9 +716,20 @@ pub async fn cloud_baidu_device_poll(state: String) -> Result<Value, String> {
         ("client_id".to_string(), creds.client_id.clone()),
         ("client_secret".to_string(), creds.client_secret.clone()),
     ];
-    let v = crate::cloud::post_form_pub("https://openapi.baidu.com/oauth/2.0/token", &body, &[]).await?;
+    /* [lc-2626] **必须用 keep_body 版本**：百度未授权时回的是
+       `400 {"error":"authorization_pending"}` —— 非 2xx 但带业务语义。
+       普通 `post_form_pub` 会直接抛 `Err("上游 HTTP 400")`，
+       响应体丢掉后下面这段 error 判断永远走不到，
+       用户看到的就是「查询扫码状态失败（授权）：上游 HTTP 400」——
+       明明只是「你还没扫码」。 */
+    let v = crate::cloud::post_form_keep_body_pub(
+        "https://openapi.baidu.com/oauth/2.0/token",
+        &body,
+        &[],
+    )
+    .await?;
 
-    // 未授权：上游用 error 字段表达，不是 HTTP 错误
+    // 未授权：上游用 error 字段表达，不是 HTTP 错误（状态码是 400）
     if let Some(e) = v.get("error").and_then(|x| x.as_str()) {
         return Ok(json!({
             "status": match e {

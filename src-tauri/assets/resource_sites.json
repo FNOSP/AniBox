@@ -1,0 +1,775 @@
+{
+ "source": "boxplayer shareSiteConfig.json (gitee zhannao/resource)",
+ "groups": [
+  {
+   "group": "search",
+   "title": "搜索"
+  },
+  {
+   "group": "bbs",
+   "title": "论坛"
+  },
+  {
+   "group": "video",
+   "title": "影视"
+  },
+  {
+   "group": "magnet",
+   "title": "磁力"
+  },
+  {
+   "group": "nav",
+   "title": "导航"
+  },
+  {
+   "group": "doc",
+   "title": "文档"
+  }
+ ],
+ "sites": [
+  {
+   "title": "锦技社",
+   "url": "https://link3.cc/jinjishe",
+   "tip": "资源收集",
+   "group": "doc",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "此间微凉",
+   "url": "https://docs.qq.com/doc/DYVJKbUhEQXdWbHhC",
+   "tip": "在线文档",
+   "group": "doc",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "资源文档1",
+   "url": "https://docs.qq.com/doc/DRHhIUkFqeWhGYmpT",
+   "tip": "在线文档",
+   "group": "doc",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "资源文档2",
+   "url": "https://docs.qq.com/sheet/DVXp5Q2dRTVRXb2VS",
+   "tip": "在线文档",
+   "group": "doc",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "资源文档3",
+   "url": "https://www.kdocs.cn/l/cfzhxRXkaxx3",
+   "tip": "在线文档",
+   "group": "doc",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "资源文档4",
+   "url": "https://docs.qq.com/doc/DS3F5bFpDbU1WT013",
+   "tip": "在线文档",
+   "group": "doc",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "玩偶哥哥",
+   "url": "https://www.wogg.net",
+   "tip": "推荐",
+   "group": "search",
+   "color": "red",
+   "external": false
+  },
+  {
+   "title": "聚合搜索",
+   "url": "https://so.lzpanx.com",
+   "tip": "推荐",
+   "group": "search",
+   "color": "red",
+   "external": false
+  },
+  {
+   "title": "云盘频道",
+   "url": "https://app.shokichan.com/c/tg/Aliyundrive_Share_Channel",
+   "tip": "配合梯子",
+   "group": "search",
+   "color": "#3f8daa",
+   "external": false
+  },
+  {
+   "title": "混合盘",
+   "url": "https://hunhepan.com/search?q=&type=&time=&exact=false&page=1&uid=0",
+   "tip": "推荐",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "小纸条",
+   "url": "https://ali.gitcafe.ink",
+   "tip": "推荐",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "云盘4K",
+   "url": "https://www.codelicence.cn",
+   "tip": "推荐",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "快搜",
+   "url": "https://news.bqrdh.com/wp",
+   "tip": "推荐",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "皮卡搜索",
+   "url": "https://www.pikaso.top",
+   "tip": "推荐",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "影搜",
+   "url": "https://yingso.fun",
+   "tip": "推荐",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "懒盘搜索",
+   "url": "https://www.lzpanx.com",
+   "tip": "推荐",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "秒搜",
+   "url": "https://miaosou.fun",
+   "tip": "推荐",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "盘友圈",
+   "url": "https://panyq.com",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "咔帕搜索",
+   "url": "https://www.cuppaso.com",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "SearchGo",
+   "url": "https://ssgo.app",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "小力盘",
+   "url": "https://www.xiaolipan.com",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "小云搜索",
+   "url": "https://www.yunso.net",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "小马盘",
+   "url": "https://www.xiaomapan.com/#/main/search?restype=0",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "云易搜",
+   "url": "https://so.yuneu.com",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "盘搜",
+   "url": "https://www.pansearch.me",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "不求人",
+   "url": "https://bookmark.bqrdh.com/fs/wp",
+   "tip": "聚合搜索",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "毕方铺",
+   "url": "https://www.iizhi.cn",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "熊崩搜索",
+   "url": "https://xiongbeng.com",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "易搜",
+   "url": "https://yiso.fun/",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "海搜",
+   "url": "https://haisou.cc",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "YaPan",
+   "url": "https://pan.ccof.cc/",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "UP云搜",
+   "url": "https://www.upyunso.com/",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "搜索聚合",
+   "url": "https://iui.su/3700",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "学霸盘",
+   "url": "https://www.xuebapan.com",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "趣盘搜",
+   "url": "https://pan.funletu.com",
+   "tip": "搜索引擎",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "喵狸盘搜",
+   "url": "https://www.alipansou.com",
+   "tip": "搜索引擎[登录]",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "大盘搜",
+   "url": "https://dapanso.com",
+   "tip": "搜索引擎[登录]",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "奈斯搜索",
+   "url": "https://www.niceso.net",
+   "tip": "搜索引擎[登录]",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "千帆搜索",
+   "url": "https://pan.qianfan.app/",
+   "tip": "搜索引擎[登录]",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "专属搜盘",
+   "url": "https://sourl.cn/dT2FJp",
+   "tip": "私域资源",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "数据搜索",
+   "url": "http://ej666.com/app/index.html?id=221010nn",
+   "tip": "影视搜索",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "西瓜搜搜",
+   "url": "http://www.xgsoso.com",
+   "tip": "百度网盘",
+   "group": "search",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "E站",
+   "url": "https://www.ezdmw.site/",
+   "tip": "动漫网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "AnFuns",
+   "url": "https://www.anfuns.cc",
+   "tip": "动漫网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "巴哈姆特",
+   "url": "https://ani.gamer.com.tw",
+   "tip": "动漫网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "日本动漫",
+   "url": "https://myself-bbs.com/portal.php",
+   "tip": "动漫网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "咕咕番",
+   "url": "https://gugufan.com",
+   "tip": "动漫网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "哈哩哈哩",
+   "url": "http://halihali2.site",
+   "tip": "动漫网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "动漫花园",
+   "url": "https://www.dongmanhuayuan.com",
+   "tip": "动漫网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "MX动漫",
+   "url": "https://www.mxdm9.com",
+   "tip": "动漫网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "影视网站",
+   "url": "https://iui.su/531/",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "美柏影视",
+   "url": "https://www.mp4br.com",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "影巢",
+   "url": "https://www.hdhive.org",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "皮皮虾",
+   "url": "https://ppxzy.net",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "茶杯狐",
+   "url": "https://cupfox.love/",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "星视界",
+   "url": "https://www.histar.tv",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "蚂蚁4K",
+   "url": "https://www.mayi4k.com",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "高清电影",
+   "url": "https://www.hdchina.net",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "4K影视",
+   "url": "https://www.4kvm.net",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "音范丝",
+   "url": "https://www.yinfans.me",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "4K范",
+   "url": "https://www.4kfang.com",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "4K影视小站",
+   "url": "https://4kysxz.top",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "Hao4K",
+   "url": "https://www.hao4k.cn",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "人人电影",
+   "url": "https://www.rrdynb.com",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "蓝光电影",
+   "url": "http://www.languangdy.com",
+   "tip": "视频网站",
+   "group": "video",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "磁力神器",
+   "url": "https://cilishenqi.cc",
+   "tip": "磁力导航",
+   "group": "magnet",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "Yiove磁力",
+   "url": "https://bt.pyth.onl",
+   "tip": "磁力引擎",
+   "group": "magnet",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "影视森林",
+   "url": "https://www.549.tv",
+   "tip": "影视导航",
+   "group": "nav",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "ACG导航",
+   "url": "https://clicli.com.cn",
+   "tip": "影视导航",
+   "group": "nav",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "哆啦A梦",
+   "url": "https://baozangku.cn",
+   "tip": "影视导航",
+   "group": "nav",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "万人迷吧",
+   "url": "http://www.wanrenmi8.com/",
+   "tip": "云盘导航",
+   "group": "nav",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "熊猫搜索",
+   "url": "https://xmsoushu.com",
+   "tip": "云盘导航",
+   "group": "nav",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "影视收藏夹",
+   "url": "https://ysscj.com",
+   "tip": "影视导航",
+   "group": "nav",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "云易优",
+   "url": "https://hao.yuneu.com",
+   "tip": "影视导航",
+   "group": "nav",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "漫资源",
+   "url": "https://www.anwenye.com/655.html",
+   "tip": "资源分享",
+   "group": "nav",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "云上资源",
+   "url": "http://rjdq.huofh.club/",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "51影源网",
+   "url": "https://51vde.com",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "资源潭",
+   "url": "https://ziyuantan.com",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "柒月吧",
+   "url": "https://www.qiyueba.com",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "爱分享",
+   "url": "https://suenen.com",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "网盘库",
+   "url": "https://www.wpzyk.cn",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "阿里云盘吧",
+   "url": "https://www.aliyunpanba.com/",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "KK小站",
+   "url": "https://kkxz.vip",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "次元狗",
+   "url": "https://www.acgndog.com",
+   "tip": "动漫资源",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "我的小站",
+   "url": "https://pan666.net/",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "云盘社区",
+   "url": "https://yunpan1.com/",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "AQ社区",
+   "url": "https://wpzy.xyz",
+   "tip": "资源论坛",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "盘友社区",
+   "url": "https://www.panyoubbs.com/",
+   "tip": "登录可见",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "奈斯搜索",
+   "url": "https://www.niceso.fun/",
+   "tip": "登录可见",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "网盘资源社",
+   "url": "https://www.wpzysq.com",
+   "tip": "回复可见",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "云盘资源",
+   "url": "https://www.yunpanziyuan.com/",
+   "tip": "回复可见",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "网盘小站",
+   "url": "https://wpxz.org/",
+   "tip": "邀请注册",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  },
+  {
+   "title": "阿里盘盘",
+   "url": "https://www.panpanr.com/",
+   "tip": "10元邀请码",
+   "group": "bbs",
+   "color": "",
+   "external": false
+  }
+ ]
+}

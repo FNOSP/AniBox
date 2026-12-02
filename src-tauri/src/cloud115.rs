@@ -304,7 +304,18 @@ async fn qr_poll_core(
             cookies.len(),
             cookies.keys().cloned().collect::<Vec<_>>().join(",")
         ));
-        return Err("115 已确认，但换取登录 Cookie 失败（UID/CID/SEID 不全），请重新扫码".into());
+        /* 到这里说明**扫码确实成功了**（status=2），但 115 没下发登录 Cookie。
+           实测该端点在未扫码时也会回 200 + 1 个 Set-Cookie，所以「Cookie 全空」
+           只可能是上游按风控拒发（账号新设备、异地、并发登录）。
+           给可执行的下一步，而不是只说「请重新扫码」——
+           用户重扫十次也是一样的结果。 */
+        return Err(
+            "115 已确认扫码，但上游未下发登录 Cookie（多为风控拦截：新设备/异地/并发登录）。\
+             请先在 115 官网用浏览器登录一次「信任此设备」，再回来扫码；\
+             若持续失败，可改用官方开放平台登录（需在 secrets/cloud-apps.local \
+             配置 DRIVE115_CLIENT_ID，注意该通道只支持浏览不支持播放）。"
+                .into(),
+        );
     }
     let body = body_text;
     let user_name = serde_json::from_str::<Value>(&body)

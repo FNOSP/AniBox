@@ -254,7 +254,11 @@ pub fn c123_authorize_url(client_id: &str, redirect_uri: &str, state: &str) -> S
     u.to_string()
 }
 
-/// 123 token 响应 → 凭据。认证是 `Bearer` + `Platform: open_platform`。
+/// 123 token 响应 → 凭据。
+///
+/// [lc-2616] 键名必须是 **`access_token`** —— 既有 `cloud_123.rs:102` 与
+/// `cloud.rs` 的列目录/取流都按这个键读。写成 `token` 会「登录成功但列目录报未登录」
+/// （被 `cred_123_from_token_shapes` 以外的接口契约约束，这里以端到端一致性为准）。
 pub fn cred_123_from_token(v: &Value) -> Result<Value, String> {
     // 123 把 token 放在 data 里（`{"code":0,"data":{"access_token":…}}`）
     let d = v.get("data").unwrap_or(v);
@@ -275,7 +279,7 @@ pub fn cred_123_from_token(v: &Value) -> Result<Value, String> {
         .unwrap_or("");
     let expires_in = d.get("expires_in").and_then(|x| x.as_i64()).unwrap_or(0);
     Ok(json!({
-        "token": access,
+        "access_token": access,
         "refresh_token": refresh,
         "expires_in": expires_in,
         "expires_at_ms": if expires_in > 0 {
@@ -470,6 +474,19 @@ pub async fn cloud_oauth_login_123(app: tauri::AppHandle) -> Result<Value, Strin
 /// 与其余四家的差别：115 的开放平台给的是「设备码 + 二维码内容」，
 /// 用户扫完我们要用 `uid + verifier` 换 token。二维码内容直接给前端渲染，
 /// `state`（含 uid/time/sign/verifier）透传给 `cloud_oauth_poll_115`。
+///
+/// ## ⚠️ 能力边界（不要误用）
+///
+/// 115 开放平台**只有文件管理能力，没有取流能力**：
+/// · 列目录 ✅ `proapi.115.com/open/ufile/files`
+/// · 取播放地址 ❌ 该通道不提供；播放必须走 `webapi.115.com/files/download`
+///   或 `115.com/api/video/m3u8`，而这两个**只认网页 Cookie**（UID/CID/SEID）。
+///
+/// 原项目 boxplayer 的 115 驱动同样是 `downloadFile: false`。
+///
+/// 所以：**115 的默认登录仍是网页扫码**（`cloud115_qr_start`，已修 302 跳转链）。
+/// 本命令只在「网页扫码被 115 风控拦住、用户又能接受临时不能播」时作为兜底，
+/// 且前端目前**不主动调用**它 —— 需要时由调用方显式指定。
 #[tauri::command]
 pub async fn cloud_oauth_start_115() -> Result<Value, String> {
     let creds = creds_115();
@@ -634,11 +651,12 @@ mod tests {
         assert!(e.contains("app 未审核"), "{e}");
     }
 
-    /// 123 token → 凭据：键名是 `token`（既有 cloud_123 模块读的就是这个）。
+    /// 123 token → 凭据：键名必须是 `access_token`（`cloud_123.rs` 与 `cloud.rs`
+    /// 的列目录/取流都按这个键读；写成 `token` 会导致「登录成功但列目录报未登录」）。
     #[test]
     fn cred_123_from_token_shapes() {
         let c = cred_123_from_token(&json!({"code":0,"data":{"access_token":"A","refresh_token":"R","expires_in":7200}})).unwrap();
-        assert_eq!(c["token"], "A", "cloud_123 读的是 token 键");
+        assert_eq!(c["access_token"], "A", "cloud_123 读的是 access_token 键");
         assert_eq!(c["auth_mode"], "openapi");
         assert!(cred_123_from_token(&json!({"code":400,"message":"invalid client"})).is_err());
     }

@@ -19,18 +19,11 @@
  *  占位盒内部的一切。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, Loader2, RefreshCw, RotateCw, X } from "lucide-react";
-import {
-  closeSiteInline,
-  loadSites,
-  openSite,
-  openSiteInline,
-  refreshSites,
-  siteNav,
-  syncSiteBounds,
-} from "./api";
+import { ExternalLink, Loader2, RotateCw } from "lucide-react";
+import { loadSites, refreshSites } from "./api";
+import { InlineSiteView } from "./InlineSiteView";
 import type { ResourceSite, ResourceSiteGroup } from "./types";
-import { siteGroupColor } from "./types";
+import { linkHost, siteGroupColor } from "./types";
 
 type Props = {
   onToast: (msg: string) => void;
@@ -47,15 +40,9 @@ export function ResourceSitesPane({ onToast }: Props) {
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("");
   const [viewing, setViewing] = useState<ActiveSite | null>(null);
-  const [navBusy, setNavBusy] = useState(false);
-
-  /** 子 webview 的占位盒：它的 rect 就是子 webview 的位置（见文件头注释）。 */
-  const slotRef = useRef<HTMLDivElement | null>(null);
 
   /** [lc-2631] onToast 用 ref 存：它是父组件每渲染都新建的函数，直接进 effect 依赖
-   *  会让「打开站点」的 effect 在父组件任何重渲染时重跑 —— 表现是站点被反复 navigate
-   *  （用户正在站点里滚动/输入就被打断），StrictMode 下更会双发。
-   *  这条必须声明在所有用到它的 effect/callback 之前。 */
+   *  会让 init effect 在父组件任何重渲染时重跑。 */
   const toastRef = useRef(onToast);
   toastRef.current = onToast;
 
@@ -119,114 +106,10 @@ export function ResourceSitesPane({ onToast }: Props) {
   const titleOf = (groupKey: string) =>
     groups.find((g) => g.group === groupKey)?.title ?? groupKey ?? "未分组";
 
-  /** 把占位盒的当前 rect 同步给子 webview（不存在则忽略）。 */
-  const syncBounds = useCallback(async () => {
-    const el = slotRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    try {
-      await syncSiteBounds({ x: r.left, y: r.top, width: r.width, height: r.height });
-    } catch {
-      /* 视图已关闭时忽略 */
-    }
+  /** 打开站点（软件内，`InlineSiteView` 负责建/复用子 webview）。 */
+  const open = useCallback(async (site: ResourceSite) => {
+    setViewing({ title: site.title, url: site.url });
   }, []);
-
-  /** 打开站点（软件内）。 */
-  const open = useCallback(
-    async (site: ResourceSite) => {
-      setViewing({ title: site.title, url: site.url });
-    },
-    [],
-  );
-
-  // viewing 变化 → 等占位盒渲染出来后再让 Rust 建/挪子 webview
-  // 依赖只有 viewing?.url：同一站点重渲染不重开；换站点才重新定位/导航。
-  const viewingUrl = viewing?.url ?? "";
-  useEffect(() => {
-    if (!viewingUrl) return;
-    let cancelled = false;
-    // 两帧：第一帧占位盒完成布局，第二帧 rect 才是最终值（侧栏转场会改宽度）
-    const raf1 = requestAnimationFrame(() => {
-      const raf2 = requestAnimationFrame(async () => {
-        if (cancelled) return;
-        const el = slotRef.current;
-        if (!el) return;
-        const r = el.getBoundingClientRect();
-        try {
-          await openSiteInline(viewingUrl, { x: r.left, y: r.top, width: r.width, height: r.height });
-        } catch (e) {
-          if (cancelled) return;
-          toastRef.current(`内嵌打开失败：${String(e).replace(/^Error:\s*/, "")}`);
-          // 降级：至少让用户能打开（独立窗口），而不是点了没反应
-          try {
-            await openSite(viewingUrl, viewing?.title ?? viewingUrl);
-          } catch {
-            /* 两条路都失败就只留 toast */
-          }
-        }
-      });
-      void raf2;
-    });
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(raf1);
-    };
-  }, [viewingUrl, viewing?.title]);
-
-  // 窗口 resize / 侧栏折叠 / 布局变化 → 同步位置。
-  // 依赖 viewingUrl 而不是 viewing 对象（对象每次渲染都是新引用）。
-  useEffect(() => {
-    if (!viewingUrl) return;
-    const el = slotRef.current;
-    if (!el) return;
-    let pending = false;
-    const flush = () => {
-      // 一帧合并：resize 事件密集触发时不要每次都发 IPC
-      if (pending) return;
-      pending = true;
-      requestAnimationFrame(() => {
-        pending = false;
-        void syncBounds();
-      });
-    };
-    const ro = new ResizeObserver(flush);
-    ro.observe(el);
-    window.addEventListener("resize", flush);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", flush);
-    };
-  }, [viewingUrl, syncBounds]);
-
-  const close = useCallback(async () => {
-    setViewing(null);
-    try {
-      await closeSiteInline();
-    } catch {
-      /* 忽略：已经没了 */
-    }
-  }, []);
-
-  // 组件卸载（切 tab / 离开页面）→ 关掉子 webview，否则它会一直浮在界面上
-  useEffect(() => {
-    return () => {
-      void closeSiteInline().catch(() => {});
-    };
-  }, []);
-
-  const doNav = useCallback(
-    async (action: "back" | "forward" | "reload") => {
-      setNavBusy(true);
-      try {
-        await siteNav(action);
-      } catch (e) {
-        toastRef.current(String(e).replace(/^Error:\s*/, "") || "导航失败");
-      } finally {
-        window.setTimeout(() => setNavBusy(false), 400);
-      }
-    },
-    [],
-  );
 
   if (loading) {
     return (
@@ -240,41 +123,13 @@ export function ResourceSitesPane({ onToast }: Props) {
   // ── 内嵌视图 ──
   if (viewing) {
     return (
-      <div className="rss-pane rss-viewing">
-        {/* [lc-2632] 工具条与网盘页 `.nd-toolbar` / 详情页 `.dseg` 同一套规格：
-            32px 圆形/方形按钮、1px 线、无外框；当前站点名走主色文字而不是胶囊标签。 */}
-        <div className="rss-viewbar">
-          <div className="rss-vnav">
-            <button type="button" className="nd-icon-btn" title="后退" onClick={() => void doNav("back")} disabled={navBusy}>
-              <ArrowLeft size={15} strokeWidth={2} />
-            </button>
-            <button type="button" className="nd-icon-btn" title="前进" onClick={() => void doNav("forward")} disabled={navBusy}>
-              <ArrowRight size={15} strokeWidth={2} />
-            </button>
-            <button type="button" className="nd-icon-btn" title="刷新" onClick={() => void doNav("reload")} disabled={navBusy}>
-              <RefreshCw size={14} strokeWidth={2} />
-            </button>
-          </div>
-          <div className="rss-vmeta">
-            <strong title={viewing.title}>{viewing.title}</strong>
-            <span title={viewing.url}>{hostOf(viewing.url)}</span>
-          </div>
-          <div className="rss-vend">
-            <button
-              type="button"
-              className="nd-icon-btn"
-              title="在系统浏览器打开"
-              onClick={() => void openSite(viewing.url, viewing.title).catch(() => toastRef.current("打开失败"))}
-            >
-              <ExternalLink size={14} strokeWidth={1.9} />
-            </button>
-            <button type="button" className="nd-icon-btn rss-vclose" title="关闭" onClick={() => void close()}>
-              <X size={15} strokeWidth={2.2} />
-            </button>
-          </div>
-        </div>
-        {/* 空占位盒：子 webview 由 OS 画在它上面（内部不能放可见内容） */}
-        <div className="rss-view-slot" ref={slotRef} aria-hidden="true" />
+      <div className="rss-pane">
+        <InlineSiteView
+          title={viewing.title}
+          url={viewing.url}
+          onClose={() => setViewing(null)}
+          onToast={onToast}
+        />
       </div>
     );
   }
@@ -348,7 +203,7 @@ export function ResourceSitesPane({ onToast }: Props) {
                     <strong>{s.title}</strong>
                     <ExternalLink size={13} strokeWidth={1.9} className="rss-card-ico" />
                   </span>
-                  {s.tip ? <span className="rss-card-tip">{s.tip}</span> : <span className="rss-card-tip rss-card-host">{hostOf(s.url)}</span>}
+                  {s.tip ? <span className="rss-card-tip">{s.tip}</span> : <span className="rss-card-tip rss-card-host">{linkHost(s.url)}</span>}
                 </button>
               ))}
             </div>
@@ -357,12 +212,4 @@ export function ResourceSitesPane({ onToast }: Props) {
       </div>
     </div>
   );
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
 }

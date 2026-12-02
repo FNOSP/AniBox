@@ -5089,6 +5089,8 @@ pub fn run() {
             // [lc-2629] 资源搜索（PanHub 聚合）+ 资源站点导航
             resource_search::resource_search,
             resource_search::resource_hot_searches,
+            // [lc-2634] 预热 /health 源列表，把冷启动挪出搜索路径
+            resource_search::resource_prewarm_sources,
             resource_search::resource_sites,
             resource_search::resource_sites_refresh,
             resource_search::resource_open_site,

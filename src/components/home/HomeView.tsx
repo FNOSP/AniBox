@@ -7,7 +7,6 @@ import { PlayGlyph } from "../common/PlayGlyph";
 import { ScrollRow } from "../common/ScrollRow";
 import { CarouselView } from "./CarouselView";
 import { PolarisHero } from "./PolarisHero";
-import { useHorizontalFade } from "../../hooks/useHorizontalFade";
 import { pick } from "../../lib/format";
 import type { HeroMeta } from "../../lib/heroMeta";
 import { imgUrl, pickLargestImg } from "../../lib/images";
@@ -78,9 +77,9 @@ export function HomeView({
   const [coverBusy, setCoverBusy] = useState<string | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const coverTargetLib = useRef<string | null>(null);
-  const libStripRef = useRef<HTMLDivElement | null>(null);
   const shownLibs = libs.filter((l) => !hiddenLibs.includes(l.guid));
-  const libStripFade = useHorizontalFade(libStripRef, [shownLibs.length, carouselStyle]);
+  /* [lc-2628] 媒体库条的边缘渐隐改由 `ScrollRow` 的 `data-fade` 负责
+     （它按真实滚动位置算四态），原来的 `useHorizontalFade` 在这里已无消费者。 */
   // [lc-2047] 只有全屏 hero 的「裸首页」（游客态 / 一个库都没接）：没有下方任何横排时
   // 不该再留尾部空白、也不该能滚动 —— hero 本身就是 100vh，多出的 padding 会撑出
   // 一截可滚动的空白（用户反馈：未登录时首页还能滚，底部一片空）。
@@ -345,12 +344,20 @@ export function HomeView({
    */
   const libStrip = (floating = true) => {
     if (libs.length === 0) return null;
-    const strip = (
-      <div
-        ref={libStripRef}
-        data-hfade={libStripFade}
-        className={`lib-strip${floating ? "" : " lib-strip-block"}`}
-      >
+    /* [lc-2628] 媒体库条改用 ScrollRow 包裹 —— 用户报「媒体库缺少右滑按钮」。
+       原来 `.lib-strip` 是裸的 `overflow-x: auto`，而本项目全局隐藏了滚动条
+       （`* { scrollbar-width: none }`）、滚轮又只滚纵向 ⇒ **库一多，右边那几个
+       库根本点不到**（实测用户有 8 个库：番剧 / 百度云 / OnlyFans / Tv /
+       夸克网盘 / 百度网盘 / 番剧 / 管理）。
+       复用 `ScrollRow`（首页继续观看、媒体库海报横排、剧照行都用它）：
+       自带左右雪佛龙、到端自动淡出、Hover 才显形，不重复造轮子。
+       · `imgSel=".lsc-bg"`：箭头按**封面高度**垂直居中（默认找 `.poster-box`，
+         媒体库卡片没有那个类）。
+       · `inSec`：这条在大区块里，箭头内收到 14px 不压卡片边框。
+       · **不要**传 `center`：筛选条应当从左边开始排，居中会在库少时把
+         「管理」按钮推到屏幕中间。 */
+    const stripBody = (
+      <>
             {shownLibs.map((lib) => {
               /* [library-cover] 封面优先级：自定义 → 库自带横图 → 库海报 → 条目推导。
                  [lc-2600] 把「库自带」提到「条目推导(defaultCovers)」**之前**：
@@ -424,6 +431,16 @@ export function HomeView({
             >
               <IcoGearL size={15} strokeWidth={1.8} /> 管理
             </div>
+      </>
+    );
+    /* ScrollRow 的 `.hscroll` 承载横向滚动，所以内层不再需要 `.lib-strip` 的
+       `overflow-x`；但**保留 `.lib-strip` 这个类名**，因为卡片样式
+       （`.lib-strip-card` 等）与 Polaris 覆盖都挂在它下面。 */
+    const strip = (
+      <div className={`lib-strip${floating ? "" : " lib-strip-block"}`}>
+        <ScrollRow imgSel=".lsc-bg" inSec boxClass="lib-strip-row">
+          {stripBody}
+        </ScrollRow>
       </div>
     );
     // [lc-2387] 新样式：外面只包一层薄壳（带「媒体库」标题 + 吸附点），

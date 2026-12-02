@@ -30,8 +30,30 @@
   z-index: 20;
   display: flex;
   gap: var(--sp-3);
-  overflow-x: auto;
+  /* [lc-2628] **不再自己横向滚动** —— 横向滚动交给内层 ScrollRow 的 `.hscroll`
+     （它带左右雪佛龙）。这里必须保持 visible，否则箭头会被裁掉。 */
+  overflow: visible;
   padding-bottom: 4px;
+}
+/* [lc-2628] 包在 ScrollRow 里的媒体库条。
+   结构：`.lib-strip`（flex 容器）→ `.srow`（ScrollRow 外壳）→ `.hscroll`（滚动层）
+   ⚠️ **约束必须落在 `.srow` 上**：它是 `.lib-strip` 的 flex 项，默认 `min-width:auto`
+   会按内容宽度撑开（实测撑到 1702px，视口才 900）⇒ `.hscroll` 的 scrollWidth
+   永远等于 clientWidth ⇒ maxScroll=0 ⇒ **箭头不出现、右侧也不渐隐**（用户实测现象）。
+   把 `flex: 1 1 0%` + `min-width: 0` 给 `.srow`，它才会收缩到可用宽度，
+   `.hscroll` 作为其普通块级子元素才会形成真正的滚动容器。
+   我第一版把这两条写在 `.hscroll` 上 —— 那层父元素是 `.srow`（不是 flex 容器），
+   规则完全没生效，纯属无效修复。 */
+.lib-strip .srow {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.lib-strip .hscroll.lib-strip-row {
+  gap: var(--sp-3);
+  padding-bottom: 0;
+}
+.lib-strip .hscroll.lib-strip-row .lib-strip-card {
+  flex: 0 0 auto;
 }
 .lib-strip::-webkit-scrollbar {
   height: 6px;

@@ -1,8 +1,9 @@
 /* [discover-hub] 发现页：
    · 顶层三页签：发现（默认 Polaris 发现流，支持一键切回经典检索双栏）| 追剧（Trakt 追剧模式 + BGM）| 社区（强绑定个人数据面板）
    · 每个页签首次激活才拉取数据，并记住上次选中的页签与发现模式。 */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { LayoutGrid as IcoClassic, Sparkles as IcoSparkles } from "lucide-react";
+import { useCapsuleLens } from "../../lib/liquid/useCapsuleLens";
 import { BgmPane } from "./BgmPane";
 import { DiscoverTabs, type DiscoverTabKey } from "./DiscoverTabs";
 import { SourcePane } from "./SourcePane";
@@ -55,6 +56,9 @@ export function DiscoverView({
 }) {
   const [tab, setTab] = useState<DiscoverTabKey>(readInitialTab);
   const [mode, setMode] = useState<DiscoverMode>(readInitialMode);
+  /* [lc-2641] 视图模式切换胶囊的玻璃透镜（按自身尺寸注册，见 useCapsuleLens） */
+  const modeSwRef = useRef<HTMLDivElement | null>(null);
+  const modeLens = useCapsuleLens(modeSwRef);
   const [visited, setVisited] = useState<Record<DiscoverTabKey, boolean>>(() => ({
     discover: true,
     tracking: tab === "tracking",
@@ -85,10 +89,18 @@ export function DiscoverView({
       <div className="dhub-topbar">
         <DiscoverTabs tab={tab} onChange={switchTab} communityUnread={guest ? 0 : communityUnread} />
         {tab === "discover" && (
-          <div className="dhub-mode-sw" role="group" aria-label="发现页视图模式">
+          /* [lc-2641] 视图模式切换也用「环境融合胶囊」玻璃（与 TopTab 同一套）。
+             它没有滑动指示器，选中块直接落在按钮上（.ctab-on）。 */
+          <div
+            ref={modeSwRef}
+            className={`dhub-mode-sw ${modeLens.cls}`}
+            style={modeLens.style}
+            role="group"
+            aria-label="发现页视图模式"
+          >
             <button
               type="button"
-              className={`dhub-mode-btn${mode === "polaris" ? " on" : ""}`}
+              className={`dhub-mode-btn ctab-btn${mode === "polaris" ? " on ctab-on" : ""}`}
               onClick={() => switchMode("polaris")}
               title="Polaris 沉浸发现流"
             >
@@ -97,7 +109,7 @@ export function DiscoverView({
             </button>
             <button
               type="button"
-              className={`dhub-mode-btn${mode === "classic" ? " on" : ""}`}
+              className={`dhub-mode-btn ctab-btn${mode === "classic" ? " on ctab-on" : ""}`}
               onClick={() => switchMode("classic")}
               title="高级检索、IPTV 与短剧源"
             >

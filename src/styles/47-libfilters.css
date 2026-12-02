@@ -131,23 +131,65 @@ button.libf-toggle[style],
 }
 
 /* [lc-1805b] 收起态的展开按钮（普通静态胶囊，不用 absolute——之前复用 libf-toggle 被
-   面板内 absolute 定位带到页面角落外，表现为「收起后按钮消失」） */
+   面板内 absolute 定位带到页面角落外，表现为「收起后按钮消失」）
+   [lc-2641] 也是"胶囊按钮"：改全圆角 + 半透明玻璃（对齐首页浮层胶囊的透色观感）。
+   它们是一排并列的独立按钮、没有共同容器，所以不挂 .ctab 的折射层（没有统一矩形可
+   做透镜）；用同款中性玻璃底 + 高光内描边，视觉上和折射胶囊是同一族。
+   顺带修掉一个既有 bug：原来写的 `var(--glass)` 全仓**从未定义**，整条 background
+   声明一直是失效的（回退成 transparent）—— 这就是这些按钮"没有底、只有一圈描边"的原因。 */
 .libf-open {
   box-sizing: border-box;
   height: 28px;
   margin: 8px 0 0;
   padding: 0 var(--sp-4);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-lg);
-  background: var(--glass);
-  color: var(--ink);
+  border: 0;
+  border-radius: var(--r-full);
+  background: rgba(18, 18, 18, 0.4);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  /* [lc-2641] 文字色**不用 --ink**：全仓从未定义过该变量（20 处引用全失效），
+     这里的玻璃底是半透明深色，文字必须走二值口径（深底白、浅底黑），
+     与 .nav-cap-l / .ctab-btn 一致。 */
+  color: rgba(255, 255, 255, 0.92);
   font-size: var(--fs-ctl);
   font-family: inherit;
   cursor: pointer;
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  transition: background var(--dur-tap) ease, box-shadow var(--dur-tap) ease;
+}
+
+[data-theme="light"] .libf-open {
+  background: rgba(236, 236, 240, 0.34);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.05);
+  color: rgba(0, 0, 0, 0.7);
 }
 
 .libf-open:hover {
-  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* 选中态：半透明白药丸 + 内高光（与 .ctab-on 同一档），不叠不透明底 */
+.libf-open.on {
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+[data-theme="light"] .libf-open.on {
+  background: rgba(0, 0, 0, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  color: #000;
+}
+
+/* 性能模式：模糊被全局关掉，补实底避免直接透出桌面 */
+.perf .libf-open {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* [lc-1805c] 工具行：筛选切换 + 服务端排序 + 重置 */
@@ -165,10 +207,14 @@ button.libf-toggle[style],
   gap: var(--sp-2);
 }
 
+/* [lc-2641] 原 `.libf-open.on { border-color: accent; color: accent }` 已并入上方
+   同名的玻璃选中态规则（同文件里两条 .libf-open.on 会互相打架 —— 后一条的
+   border-color 在没有 border 的胶囊上完全不生效，却会把上面那条的 color 覆盖回强调蓝）。
+   现在选中 = 半透明白药丸 + 在内描边里带一点强调色，保持"已生效"的语义。 */
 .libf-open.on {
-  border-color: var(--accent);
-  color: var(--accent);
-  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 0 0 1px rgb(var(--accent-rgb) / 0.5);
 }
 
 .libf-open.ghost {

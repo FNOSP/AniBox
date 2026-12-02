@@ -15,6 +15,7 @@ import {
   X as IcoX,
 } from "lucide-react";
 import { tmdbImg } from "../../../lib/images";
+import { useCapsuleLens } from "../../../lib/liquid/useCapsuleLens";
 import { invalidatePersistPrefix, readPersist, writePersist } from "../../../lib/discoverCache";
 import {
   fetchTraktCalendarWeek,
@@ -103,6 +104,11 @@ export function TrackingPane({
   onOpenLib: (item: MediaItem) => void;
 }) {
   const lib = useLibIndex(active);
+  /* [lc-2641] 周导航 / 视图切换两处胶囊的玻璃透镜（各按自身尺寸注册） */
+  const weekNavRef = useRef<HTMLDivElement | null>(null);
+  const weekNavLens = useCapsuleLens(weekNavRef);
+  const viewSwRef = useRef<HTMLDivElement | null>(null);
+  const viewSwLens = useCapsuleLens(viewSwRef);
   const initWeek = useMemo(() => mondayOf(new Date()), []);
   const initWeekStr = toYmd(initWeek);
   const initBase = useMemo(() => readPersist<TrackBasePersist>("track.base.v2").data, []);
@@ -572,10 +578,12 @@ export function TrackingPane({
                   </button>
                 )}
 
-                <div className="tcal-week-nav">
+                {/* [lc-2641] 周导航 / 视图切换 = 胶囊分段控件：玻璃底换成通用
+                    「环境融合胶囊」，与首页浮层胶囊同一套透色折射玻璃。 */}
+                <div ref={weekNavRef} className={`tcal-week-nav ${weekNavLens.cls}`} style={weekNavLens.style}>
                   <button
                     type="button"
-                    className="tcal-mini-btn"
+                    className="tcal-mini-btn ctab-btn"
                     onClick={() => shiftWeek(-1)}
                     aria-label="上一周"
                   >
@@ -583,14 +591,14 @@ export function TrackingPane({
                   </button>
                   <button
                     type="button"
-                    className="tcal-today-btn"
+                    className="tcal-today-btn ctab-btn"
                     onClick={() => setWeekStart(mondayOf(new Date()))}
                   >
                     本周
                   </button>
                   <button
                     type="button"
-                    className="tcal-mini-btn"
+                    className="tcal-mini-btn ctab-btn"
                     onClick={() => shiftWeek(1)}
                     aria-label="下一周"
                   >
@@ -598,10 +606,10 @@ export function TrackingPane({
                   </button>
                 </div>
 
-                <div className="tcal-view-sw" role="group" aria-label="日历视图">
+                <div ref={viewSwRef} className={`tcal-view-sw ${viewSwLens.cls}`} style={viewSwLens.style} role="group" aria-label="日历视图">
                   <button
                     type="button"
-                    className={viewMode === "week" ? "on" : ""}
+                    className={`ctab-btn${viewMode === "week" ? " on ctab-on" : ""}`}
                     onClick={() => setViewMode("week")}
                     title="周网格"
                   >
@@ -609,7 +617,7 @@ export function TrackingPane({
                   </button>
                   <button
                     type="button"
-                    className={viewMode === "list" ? "on" : ""}
+                    className={`ctab-btn${viewMode === "list" ? " on ctab-on" : ""}`}
                     onClick={() => setViewMode("list")}
                     title="列表"
                   >

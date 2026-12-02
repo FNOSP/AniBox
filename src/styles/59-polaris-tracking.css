@@ -71,8 +71,10 @@
   gap: 2px;
   padding: 2px;
   border-radius: var(--r-full);
-  background: var(--bg-2);
-  border: 1px solid var(--line);
+  /* [lc-2641] 玻璃底交给通用 .ctab（67-capsule-glass.css）：与首页浮层胶囊同款透色折射玻璃。
+     原来是不透明的 --bg-2，压在页面上是一块实心灰砖。这里只留几何。 */
+  background: transparent;
+  border: 0;
 }
 
 .tcal-mini-btn {
@@ -116,8 +118,9 @@
   display: inline-flex;
   padding: 2px;
   border-radius: var(--r-full);
-  background: var(--bg-2);
-  border: 1px solid var(--line);
+  /* [lc-2641] 同 .tcal-week-nav：底交给通用 .ctab */
+  background: transparent;
+  border: 0;
   gap: 2px;
 }
 
@@ -135,10 +138,15 @@
   transition: background 140ms ease, color 140ms ease;
 }
 
+/* [lc-2641] 选中块外观由 .ctab-on 给（半透明白药丸 + 内高光，不叠实底/外投影）。
+   这里**不能**再写 background/box-shadow：`.tcal-view-sw button.on` 的特异性是 (0,2,1)，
+   会压过 .ctab-on 的 (0,1,0) 把药丸底清空。只留文字/图标颜色（半透明底上的二值口径）。 */
 .tcal-view-sw button.on {
-  background: var(--bg-3);
-  color: var(--text-strong);
-  box-shadow: var(--shadow-card);
+  color: #fff;
+}
+
+[data-theme="light"] .tcal-view-sw button.on {
+  color: #000;
 }
 
 .tcal-need-trakt {

@@ -321,20 +321,23 @@
   height: 30px;
   padding: 3px;
   border-radius: var(--r-full);
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  /* [lc-2641] 玻璃底交给通用 .ctab（67-capsule-glass.css）：与首页浮层胶囊同一套
+     透色折射玻璃。原来那层不透明 --glass-bg + blur(16px) 会在浅色页面上
+     表现为一块实心白板，和周边环境割裂。 */
+  background: transparent;
+  border: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
+/* [lc-2641] 滑块几何留在这里（宽度/位移由 JS 量出来后内联写），
+   本体外观由 .ctab-ind i 给（半透明白药丸 + 内高光，不叠外投影）。 */
 .pdisc-seg-thumb {
   position: absolute;
   top: 3px;
   left: 3px;
   height: 22px;
   border-radius: var(--r-full);
-  background: var(--bg-3);
-  box-shadow: var(--shadow-card);
   opacity: 0;
   pointer-events: none;
   transition: transform 0.42s var(--pdisc-spring), width 0.42s var(--pdisc-spring), opacity 0.18s ease;

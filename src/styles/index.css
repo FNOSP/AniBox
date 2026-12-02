@@ -110,3 +110,7 @@
 
 /* [mesh-bg] Mesh Gradient 动态底色（设置项 meshBg* 驱动；关闭时组件返回 null） */
 @import "./66-mesh-bg.css";
+
+/* [lc-2641] 通用「环境融合胶囊」：全站分段/胶囊控件统一透色玻璃（对齐首页浮层胶囊）。
+   必须靠后导入 —— 它要覆盖各控件文件里原先的不透明药丸底（--bg-3 / --sel-bg）。 */
+@import "./67-capsule-glass.css";

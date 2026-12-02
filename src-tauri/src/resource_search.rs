@@ -593,4 +593,56 @@ mod tests {
         let m = normalize_merged(&v);
         assert_eq!(m.get("quark").map(|v| v.len()), Some(2));
     }
+
+    // ── 真实网络集成测试（`cargo test -- --ignored` 才跑）──
+    //
+    // 为什么单独标 `#[ignore]`：它打真实上游（6–8s，且依赖外网），不该污染
+    // 常规 `cargo test` 的确定性。要跑端到端验证时显式指定。
+    //
+    // 这条测试覆盖的是「Rust 侧真正发请求 → 解析 → 归一化」这一整段，
+    // 而不是像 tests/*.cjs 那样用 Node 等价实现 —— 两者一起才能证明
+    // 「后端逻辑 + 上游契约」都对。
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_search_against_real_upstream() {
+        let r = resource_search("庆余年".into()).await.expect("真实搜索不应失败");
+        let total = r.get("total").and_then(|t| t.as_u64()).unwrap_or(0);
+        assert!(total > 0, "真实搜索「庆余年」应有结果，实际 {total}");
+        let platforms = r.get("platforms").and_then(|p| p.as_object()).expect("必须有 platforms");
+        assert!(!platforms.is_empty(), "必须有平台分组");
+        // 每条结果都必须有非空 url
+        for (k, arr) in platforms {
+            let list = arr.as_array().expect("每组必须是数组");
+            assert!(!list.is_empty(), "平台 {k} 不该是空数组（应被移除）");
+            for it in list {
+                let u = it.get("url").and_then(|x| x.as_str()).unwrap_or("");
+                assert!(u.starts_with("http") || u.starts_with("magnet:") || u.starts_with("ed2k:"),
+                    "平台 {k} 的 url 不合法: {u}");
+            }
+        }
+        println!("[live] total={total} platforms={}", platforms.len());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_sources_refresh_against_real_upstream() {
+        let r = resource_sites_refresh().await.expect("真实刷新不应失败");
+        let sites = r.get("sites").and_then(|s| s.as_array()).expect("必须有 sites");
+        assert!(sites.len() >= 90, "上游站点应 90+，实际 {}", sites.len());
+        println!("[live] refreshed sites={}", sites.len());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_hot_searches_against_real_upstream() {
+        let r = resource_hot_searches(Some(5)).await.expect("真实热搜不应失败");
+        let items = r.get("items").and_then(|i| i.as_array()).expect("必须有 items");
+        assert!(!items.is_empty(), "热搜不该为空");
+        for it in items {
+            let term = it.get("term").and_then(|t| t.as_str()).unwrap_or("");
+            assert!(!term.is_empty(), "热搜词不能为空");
+        }
+        println!("[live] hot={}", items.len());
+    }
 }

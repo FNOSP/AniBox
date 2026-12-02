@@ -35,7 +35,7 @@ export async function loadSites(): Promise<ResourceSitesPayload> {
   return { groups: r?.groups ?? [], sites: r?.sites ?? [] };
 }
 
-/** [lc-2635] 预热上游源列表（`/health`，实测 0.8–1.3s）。
+/** [lc-2636] 预热上游源列表（`/health`，实测 0.8–1.3s）。
  *
  *  为什么要它：源列表拿不到就发不出搜索请求，所以它**无法与搜索本身并发**，
  *  只能串在前面 —— 用户看到的就是「点了搜索还要多等一秒」。

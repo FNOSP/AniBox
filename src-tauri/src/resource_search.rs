@@ -45,7 +45,7 @@ const SITES_UPSTREAM: &str =
 /// 内置站点表（解码后的明文 JSON，随二进制分发）。
 const SITES_BUILTIN: &str = include_str!("../assets/resource_sites.json");
 
-/// [lc-2635] 上游源内并发数（实测最优点，见 `search_one` 注释）。
+/// [lc-2636] 上游源内并发数（实测最优点，见 `search_one` 注释）。
 const TG_CONC: usize = 16;
 const PLUGIN_CONC: usize = 4;
 
@@ -91,7 +91,7 @@ fn sources_cache_key() -> &'static str {
     "resource:panhub:sources:v1"
 }
 
-/// [lc-2635] single-flight：`/health` 实测 0.8–1.3s，且它**没法与搜索请求并发**
+/// [lc-2636] single-flight：`/health` 实测 0.8–1.3s，且它**没法与搜索请求并发**
 /// （得先拿到 plugins/channels 列表才能发搜索）。所以：
 ///   · 资源页一挂载就调 `resource_hot_searches`，那里顺带后台预热一次源列表；
 ///   · 本锁保证「预热」与「用户此刻正好点了搜索」不会重复打同一个请求。
@@ -206,7 +206,7 @@ fn normalize_merged(v: &Value) -> BTreeMap<String, Vec<ResourceLink>> {
 
 /// 一个请求打全量插件（或频道），返回归一化后的 `平台 -> 链接[]`。
 ///
-/// [lc-2635] `conc` = 上游的**源内并发数**（同时打几个插件/频道）。实测同一份关键词、
+/// [lc-2636] `conc` = 上游的**源内并发数**（同时打几个插件/频道）。实测同一份关键词、
 /// 同一批源，只调这个参数就差一倍：
 ///   · tg：conc=8 → 1687ms；conc=16 → 1033ms；conc=32/64 → 反而回升到 1.3s
 ///   · plugin：conc=4 → 941ms；conc=8/16 → 1.9–2.1s（插件源本身慢，加了没用）
@@ -288,7 +288,7 @@ pub async fn resource_search(keyword: String) -> Result<Value, String> {
     if !ok_any {
         return Err("搜索源暂时不可用，请稍后重试".into());
     }
-    // [lc-2635] 每个平台内按发布时间**降序**（新的在前）。上游两个源族各自按自己的顺序返回，
+    // [lc-2636] 每个平台内按发布时间**降序**（新的在前）。上游两个源族各自按自己的顺序返回，
     // 合并后是乱的；用户要的是「先看新的」，所以排序必须在后端定一次，前端不再重排。
     // 上游 datetime 实测全部是 RFC3339（`2026-03-28T12:01:01Z`），423 条里 0 条不可解析；
     // 但仍有极老的脏值（`0001-01-01`），以及空串 —— 统一当「无时间」排到**最后**，
@@ -403,7 +403,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// [lc-2635] 预热源列表（`/health`）。前端资源页一挂载就调，把 0.8–1.3s 的冷启动
+/// [lc-2636] 预热源列表（`/health`）。前端资源页一挂载就调，把 0.8–1.3s 的冷启动
 /// 挪到用户还在看热搜/输入关键词的时候，搜索时直接用缓存。
 ///
 /// 不阻塞 UI：即使失败也只是退化成「搜索时现取」，不影响功能。
@@ -923,7 +923,7 @@ mod tests {
         assert_eq!(urlencode("流浪"), "%E6%B5%81%E6%B5%AA");
     }
 
-    /// [lc-2635] `parse_dt` 是手写算法（不引 chrono），必须有用例钉住：
+    /// [lc-2636] `parse_dt` 是手写算法（不引 chrono），必须有用例钉住：
     /// 闰年、月末、跨年、以及上游的脏值形态。
     #[test]
     fn parse_dt_matches_known_timestamps() {
@@ -945,7 +945,7 @@ mod tests {
         assert_eq!(parse_dt("2026-03-28 12:01:01"), parse_dt("2026-03-28T12:01:01Z"));
         assert_eq!(parse_dt("2026-03-28T12:01:01.123Z"), parse_dt("2026-03-28T12:01:01Z"));
         assert_eq!(parse_dt("2026-03-28"), None);
-        // [lc-2635 真机 bug] 上游混用三种格式，带时区的必须能解析且与 Z 等价换算：
+        // [lc-2636 真机 bug] 上游混用三种格式，带时区的必须能解析且与 Z 等价换算：
         //   `2026-12-02T20:48:23+08:00` == `2026-12-02T12:48:23Z`
         assert_eq!(
             parse_dt("2026-12-02T20:48:23+08:00"),
@@ -970,7 +970,7 @@ mod tests {
         }
     }
 
-    /// [lc-2635] 排序规则：新的在前、无时间/脏值垫底、稳定。
+    /// [lc-2636] 排序规则：新的在前、无时间/脏值垫底、稳定。
     #[test]
     fn sort_orders_newest_first_with_unknown_last() {
         let mut v: Vec<ResourceLink> = ["", "2024-01-01T00:00:00Z", "0001-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]
@@ -1048,7 +1048,7 @@ mod tests {
             }
         }
         println!("[live] total={total} platforms={}", platforms.len());
-        // [lc-2635] 每个平台内必须是「新的在前」——否则前端展示的顺序就是错的
+        // [lc-2636] 每个平台内必须是「新的在前」——否则前端展示的顺序就是错的
         for (k, arr) in platforms {
             let list = arr.as_array().unwrap();
             let mut prev = i64::MAX;

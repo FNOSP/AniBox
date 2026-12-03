@@ -40,16 +40,22 @@
     max-width: min(44%, 760px);
   }
 
-  /* ── 首页：Spotlight 放映厅轮播与右侧片单浮板 ── */
+  /* ── 首页：Spotlight 影院暗房悬浮画廊与右侧片单浮板 ── */
   .sphot-info-shell {
-    max-width: min(740px, 52vw);
+    max-width: min(800px, 56vw);
   }
-  .sphot-btn-play,
-  .sphot-btn-detail {
-    height: 54px;
+  .sphot-overview {
+    max-width: min(540px, 48ch);
+  }
+  .sphot-stage-card {
+    gap: 28px;
+    padding: 26px 30px;
+  }
+  .sphot-poster-card {
+    flex: 0 0 clamp(152px, 10vw, 180px);
   }
   .sphot-popover {
-    width: 208px;
+    width: 210px;
   }
   .home-spotlight .home-sec-hero .hscroll .card,
   .home-spotlight .home-sec-hero .hscroll .continue-card {

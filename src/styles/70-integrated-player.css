@@ -1,8 +1,11 @@
 /* ══════════════════════════════════════════════════════════════════════════════
-   播放器进出双向电影级过渡动画：
-     - 进入播放器（entering）：底层主界面景深微缩柔暗 + 纯黑影院幕平滑熄灯 + 中心加载弹簧浮现；
-     - 播放待命 / 退播承接（playing / exiting）：零动画纯黑承接幕，主窗回归首帧 0ms 零白闪；
-     - 退出播放器（returned）：影院黑幕柔和淡出揭幕 + 主界面物理弹簧舒展弹回（播完自动释放 transform）。
+   播放器进出双向「毛玻璃景深推拉 + 物理弹簧合焦」过渡动画（不做黑屏转场）
+
+   - 进入播放器（entering）：主视图微幅推镜放大并柔焦（透出原页面剧照与环境光色彩），
+     上层铺通透磨砂玻璃纱，中心悬浮一枚 Apple 风格磨砂玻璃加载胶囊轻弹浮现；
+   - 播放待命 / 退播承接（playing / exiting）：保持无黑屏的轻柔失焦预备态，零动画零开销；
+   - 退出播放器（returned）：回到软件首帧即透见原界面色彩，玻璃薄纱丝滑散去，
+     主视图迅速清晰合焦并以二阶欠阻尼物理弹簧从景深轻轻回拉落稳（backwards 释放 transform）。
    ══════════════════════════════════════════════════════════════════════════════ */
 
 :root {
@@ -21,67 +24,60 @@
   }
 }
 
-/* 经历过一次进出过渡后关闭 .app-shell 初始 appIn，防止揭幕结束移除属性时意外重放启动动画 */
-html[data-intp-settled="1"] .app-shell:not(.app-exit) {
-  animation: none;
-}
-
-/* ── 主界面 .app-shell 双向景深联动 ──────────────────────────────────────── */
-@keyframes intpShellEnter {
+/* ── 主视口 .main-row 景深推镜与弹簧合焦（不碰 .app-shell 外框，窗口圆角零形变） ── */
+@keyframes intpRowEnter {
   from {
-    opacity: 1;
     transform: scale(1);
-    filter: blur(0px);
+    filter: blur(0px) brightness(1);
   }
   to {
-    opacity: 0.66;
-    transform: scale(0.964);
-    filter: blur(6px);
+    transform: scale(1.038);
+    filter: blur(10px) brightness(0.78);
   }
 }
 
-@keyframes intpShellReturnAlpha {
+@keyframes intpRowFocusIn {
   from {
-    opacity: 0.72;
+    filter: blur(10px) brightness(0.84);
   }
   to {
-    opacity: 1;
+    filter: blur(0px) brightness(1);
   }
 }
 
-@keyframes intpShellReturnSpring {
+@keyframes intpRowReturnSpring {
   from {
-    transform: scale(0.962);
+    transform: scale(1.036);
   }
   to {
     transform: scale(1);
   }
 }
 
-html[data-intp-phase="entering"] .app-shell:not(.app-exit) {
+html[data-intp-phase="entering"] .app-shell > .main-row {
   transform-origin: center center;
-  will-change: transform, opacity, filter;
-  animation: intpShellEnter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, filter;
+  animation: intpRowEnter 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-html[data-intp-phase="playing"] .app-shell:not(.app-exit),
-html[data-intp-phase="exiting"] .app-shell:not(.app-exit) {
+html[data-intp-phase="playing"] .app-shell > .main-row,
+html[data-intp-phase="exiting"] .app-shell > .main-row {
   transform-origin: center center;
-  opacity: 0.72;
-  transform: scale(0.962);
+  transform: scale(1.036);
+  filter: blur(10px) brightness(0.84);
 }
 
-/* 退播回归：透明度独立 240ms 快亮、空间缩放 460ms 物理弹簧舒展（backwards 播完立刻释放 transform） */
-html[data-intp-phase="returned"] .app-shell:not(.app-exit) {
+/* 退播回归：清晰合焦独立走 260ms ease-out（先清），空间回拉走 460ms 物理弹簧（后稳），backwards 自动释放 */
+html[data-intp-phase="returned"] .app-shell > .main-row {
   transform-origin: center center;
-  will-change: transform, opacity;
+  will-change: transform, filter;
   animation:
-    intpShellReturnAlpha 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
-    intpShellReturnSpring 460ms var(--intp-spring) backwards;
+    intpRowFocusIn 260ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
+    intpRowReturnSpring 460ms var(--intp-spring) backwards;
 }
 
-/* ── 全屏影院过渡幕 ──────────────────────────────────────────────────────── */
-@keyframes intpCurtainIn {
+/* ── 通透毛玻璃过渡纱（彻底告别死黑屏，深浅主题自适应） ──────────────────── */
+@keyframes intpVeilIn {
   from {
     opacity: 0;
   }
@@ -90,7 +86,7 @@ html[data-intp-phase="returned"] .app-shell:not(.app-exit) {
   }
 }
 
-@keyframes intpCurtainOut {
+@keyframes intpVeilOut {
   from {
     opacity: 1;
   }
@@ -99,9 +95,9 @@ html[data-intp-phase="returned"] .app-shell:not(.app-exit) {
   }
 }
 
-@keyframes intpCenterSpringIn {
+@keyframes intpPillSpringIn {
   from {
-    transform: translate3d(0, 12px, 0) scale(0.92);
+    transform: translate3d(0, 12px, 0) scale(0.9);
   }
   to {
     transform: translate3d(0, 0, 0) scale(1);
@@ -120,27 +116,49 @@ html[data-intp-phase="returned"] .app-shell:not(.app-exit) {
   z-index: 9500;
   display: flex;
   flex-direction: column;
-  background:
-    radial-gradient(64% 56% at 50% 46%, rgba(255, 255, 255, 0.035) 0%, transparent 72%),
-    #08080a;
-  color: rgba(255, 255, 255, 0.92);
+  background: rgba(12, 14, 20, 0.24);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
+  color: rgba(255, 255, 255, 0.94);
   user-select: none;
 }
 
+/* 浅色主题：采用清透霜白磨砂玻璃，彻底不砸黑屏 */
+[data-theme="light"] .intp-curtain {
+  background: rgba(244, 245, 248, 0.32);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  color: #16181f;
+}
+
 .intp-curtain.is-entering {
-  animation: intpCurtainIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: intpVeilIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .intp-curtain.is-playing,
 .intp-curtain.is-exiting {
   opacity: 1;
-  background: #08080a;
+  background: rgba(12, 14, 20, 0.14);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
 }
 
-/* 退播揭幕期间 pointer-events: none，不拦截用户回到软件后的第一时间点击 */
+[data-theme="light"] .intp-curtain.is-playing,
+[data-theme="light"] .intp-curtain.is-exiting {
+  background: rgba(244, 245, 248, 0.2);
+}
+
+/* 退播揭幕期间 pointer-events: none，回到软件第一时间即可交互 */
 .intp-curtain.is-returned {
   pointer-events: none;
-  animation: intpCurtainOut 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  background: rgba(12, 14, 20, 0.14);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  backdrop-filter: blur(12px) saturate(135%);
+  animation: intpVeilOut 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-theme="light"] .intp-curtain.is-returned {
+  background: rgba(244, 245, 248, 0.2);
 }
 
 html[data-sys-round="0"]:not([data-maximized="1"]) .intp-curtain {
@@ -164,86 +182,161 @@ html[data-sys-round="0"]:not([data-maximized="1"]) .intp-curtain {
   margin: 0;
   padding: 0;
   background: transparent;
-  color: rgba(255, 255, 255, 0.86);
+  color: inherit;
+  opacity: 0.86;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color 140ms ease-out, color 140ms ease-out;
+  transition: background-color 140ms ease-out, color 140ms ease-out, opacity 140ms ease-out;
 }
 
 .intp-close:hover {
   background: #e5484d;
   color: #ffffff;
+  opacity: 1;
 }
 
 .intp-close:active {
   background: #cd2b31;
   color: #ffffff;
+  opacity: 1;
 }
 
 .intp-center {
   flex: 1;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
   padding: 0 32px 40px;
+}
+
+/* 居中 Apple 风格悬浮磨砂玻璃加载胶囊 */
+.intp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(520px, 78vw);
+  padding: 12px 22px 12px 16px;
+  border-radius: var(--r-full, 999px);
+  background: rgba(20, 22, 30, 0.56);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 18px 42px rgba(0, 0, 0, 0.36);
   animation:
-    intpCurtainIn 200ms ease-out 40ms backwards,
-    intpCenterSpringIn 400ms var(--intp-spring) 40ms backwards;
+    intpVeilIn 200ms ease-out 30ms backwards,
+    intpPillSpringIn 400ms var(--intp-spring) 30ms backwards;
+}
+
+[data-theme="light"] .intp-pill {
+  background: rgba(255, 255, 255, 0.76);
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 16px 38px rgba(15, 23, 42, 0.14);
 }
 
 .intp-spinner {
-  width: 26px;
-  height: 26px;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
   border-radius: 999px;
-  border: 2px solid rgba(255, 255, 255, 0.16);
-  border-top-color: rgba(255, 255, 255, 0.9);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  border-top-color: rgba(255, 255, 255, 0.94);
   animation: intpSpin 720ms linear infinite;
 }
 
+[data-theme="light"] .intp-spinner {
+  border-color: rgba(15, 23, 42, 0.14);
+  border-top-color: #16181f;
+}
+
 .intp-title {
-  max-width: min(560px, 78vw);
-  font-size: 15px;
+  min-width: 0;
+  font-size: 14px;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.35;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.9);
+  color: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-align: center;
 }
 
-/* ── 性能模式降级（剔除 blur 滤镜，仅保留纯 GPU opacity + transform） ────── */
-@keyframes intpPerfShellEnter {
+/* ── 性能模式降级（剔除 blur / backdrop-filter，仍保持透出底面不砸黑屏） ── */
+@keyframes intpPerfRowEnter {
   from {
-    opacity: 1;
     transform: scale(1);
+    opacity: 1;
   }
   to {
-    opacity: 0.66;
-    transform: scale(0.964);
+    transform: scale(1.032);
+    opacity: 0.78;
   }
 }
 
-html.perf[data-intp-phase="entering"] .app-shell:not(.app-exit) {
+@keyframes intpPerfRowAlpha {
+  from {
+    opacity: 0.8;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+html.perf[data-intp-phase="entering"] .app-shell > .main-row {
   filter: none;
-  animation: intpPerfShellEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: intpPerfRowEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html.perf[data-intp-phase="playing"] .app-shell > .main-row,
+html.perf[data-intp-phase="exiting"] .app-shell > .main-row {
+  filter: none;
+  opacity: 0.8;
+}
+
+html.perf[data-intp-phase="returned"] .app-shell > .main-row {
+  filter: none;
+  animation:
+    intpPerfRowAlpha 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards,
+    intpRowReturnSpring 460ms var(--intp-spring) backwards;
+}
+
+html.perf .intp-curtain,
+html.perf .intp-pill {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html.perf .intp-curtain {
+  background: rgba(12, 14, 20, 0.32);
+}
+
+html.perf[data-theme="light"] .intp-curtain {
+  background: rgba(244, 245, 248, 0.48);
+}
+
+html.perf .intp-pill {
+  background: rgba(22, 24, 32, 0.88);
+}
+
+html.perf[data-theme="light"] .intp-pill {
+  background: rgba(255, 255, 255, 0.94);
 }
 
 /* ── 无障碍：减弱动态效果守卫 ────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
-  html[data-intp-phase] .app-shell:not(.app-exit) {
+  html[data-intp-phase] .app-shell > .main-row {
     animation: none;
     transform: none;
     filter: none;
     opacity: 1;
   }
   .intp-curtain,
-  .intp-center {
+  .intp-pill {
     animation: none;
   }
   .intp-curtain.is-returned {

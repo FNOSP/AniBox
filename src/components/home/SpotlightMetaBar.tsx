@@ -22,8 +22,16 @@ export function SpotlightMetaBar({
         if (chip.role === "rating") {
           return (
             <span key={chip.key} className="sphot-chip sphot-chip-rating" title={`评分 ${chip.text}`}>
-              <Star size={11} strokeWidth={2.2} className="sphot-star" aria-hidden="true" />
+              <Star size={13} strokeWidth={2.2} className="sphot-star" aria-hidden="true" />
               <span className="sphot-num">{chip.text}</span>
+            </span>
+          );
+        }
+        if (chip.role === "status-live" || chip.role === "status-done") {
+          return (
+            <span key={chip.key} className={`sphot-chip sphot-chip-${chip.role}`}>
+              <span className="sphot-status-dot" aria-hidden="true" />
+              <span>{chip.text}</span>
             </span>
           );
         }

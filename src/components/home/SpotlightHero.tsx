@@ -3,9 +3,9 @@
  *
  * 原创非对称剧场布局：
  *   - 全幅电影背景（双缓冲柔和淡入 + 多维景深暗幕，保留中右上画面呼吸感）
- *   - 左下影片信息区：透明 Logo / 无衬线标题（直达详情）+ 分层微玻璃元信息条 + 简介 + 玻璃行动按钮
+ *   - 左下影片主视觉信息区：大气透明 Logo / 无衬线标题（直达详情）+ 分层微玻璃元信息条 + 简介 + 玻璃行动按钮
  *   - 右侧极简竖排点点导航（SpotlightDock）：默认贴边纤细进度点，悬停平直展开磨砂玻璃片单浮板
- *   - 完整支持顶栏亮度采样（onTone）、动态环境光上报（onActiveSrc）与减弱动态效果（prefersReducedMotion）
+ *   - 单源轮播时钟（spotlightTimer）+ document.visibilitychange 联动暂停，确保右侧进度条 100% 走满再切下一部
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -17,9 +17,15 @@ import { sampleChromeTone } from "../../lib/chrome";
 import { heroMetaSegments, resolveHeroMeta, type HeroMeta } from "../../lib/heroMeta";
 import { imgUrl } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";
+import {
+  createCycleClock,
+  pauseCycleClock,
+  startCycleClock,
+  syncCycleClock,
+} from "../../lib/spotlightTimer";
 import type { ChromeTone, MediaItem, PlayTarget } from "../../types";
 
-/** 自动轮播单张停留时长（ms） */
+/** 自动轮播单张停留时长（ms），与 CSS --sphot-cycle 严格同源 */
 const AUTO_MS = 7000;
 /** 背景双层淡入时长（ms） */
 const BG_FADE_MS = 820;
@@ -61,12 +67,22 @@ export function SpotlightHero({
   const [copyKey, setCopyKey] = useState(0);
   const [infoHover, setInfoHover] = useState(false);
   const [dockHover, setDockHover] = useState(false);
+  const [docHidden, setDocHidden] = useState(
+    () => typeof document !== "undefined" && document.hidden,
+  );
 
-  const paused = infoHover || dockHover;
+  // 窗口隐藏时与悬停一并暂停，避免后台 CSS 动画被节流而 JS 定时器先行触发导致进度条失步
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
 
-  // 悬停暂停时记录剩余时间，恢复后与 CSS animation-play-state 保持同步
-  const remainingRef = useRef(AUTO_MS);
-  const startedAtRef = useRef(0);
+  const paused = infoHover || dockHover || docHidden;
+
+  // 单源轮播时钟状态（按 copyKey 隔离周期，彻底杜绝旧 cleanup 误扣新页时长）
+  const clockRef = useRef(createCycleClock(0, AUTO_MS));
 
   const activeItem = items[idx];
 
@@ -80,7 +96,6 @@ export function SpotlightHero({
       if (n < 2) return;
       const target = ((next % n) + n) % n;
       if (target === idx) return;
-      remainingRef.current = AUTO_MS;
       setIdx(target);
       const src = backdropOf(items[target]);
       const back = front === "A" ? "B" : "A";
@@ -93,12 +108,16 @@ export function SpotlightHero({
 
   const step = useCallback((delta: -1 | 1) => goTo(idx + delta), [goTo, idx]);
 
-  // 条目数变化（首次加载或列表刷新）重置回第一张
+  // 用 ref 持有最新步进函数，避免 bds/items 异步刷新引起自动轮播 effect 反复卸载重跑
+  const advanceRef = useRef<() => void>(() => {});
+  advanceRef.current = () => goTo(idx + 1);
+
+  // 条目数变化（首次加载或列表刷新）重置回第一张，并同步递增 copyKey 让 CSS 进度条与时钟同帧起步
   useEffect(() => {
-    remainingRef.current = AUTO_MS;
     setIdx(0);
     setFront("A");
     setLayerSrc({ A: backdropOf(items[0]), B: "" });
+    setCopyKey((k) => k + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n]);
 
@@ -109,27 +128,29 @@ export function SpotlightHero({
     setLayerSrc((prev) => (prev[front] === activeSrc ? prev : { ...prev, [front]: activeSrc }));
   }, [activeSrc, front]);
 
-  // 自动轮播（支持悬停暂停与切回前台防连跳）
+  // 自动轮播：只依赖 (n, copyKey, paused)，完全与 CSS 进度条动画严丝合缝
   useEffect(() => {
     if (n < 2) return;
+    clockRef.current = syncCycleClock(clockRef.current, copyKey, AUTO_MS);
     if (paused) return;
 
-    startedAtRef.current = Date.now();
-    const wait = Math.max(200, remainingRef.current);
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const { next, waitMs } = startCycleClock(clockRef.current, now);
+    clockRef.current = next;
+    const myKey = copyKey;
+
     const timer = window.setTimeout(() => {
-      if (!document.hidden) {
-        goTo(idx + 1);
-      } else {
-        remainingRef.current = AUTO_MS;
+      if (clockRef.current.cycleKey === myKey) {
+        advanceRef.current();
       }
-    }, wait);
+    }, waitMs);
 
     return () => {
       window.clearTimeout(timer);
-      const elapsed = Date.now() - startedAtRef.current;
-      remainingRef.current = Math.max(200, remainingRef.current - elapsed);
+      const endNow = typeof performance !== "undefined" ? performance.now() : Date.now();
+      clockRef.current = pauseCycleClock(clockRef.current, myKey, endNow);
     };
-  }, [n, idx, paused, goTo]);
+  }, [n, copyKey, paused]);
 
   // 上报环境光主图与顶栏亮度反色采样
   useEffect(() => {
@@ -182,53 +203,54 @@ export function SpotlightHero({
       {/* 左下影片主视觉信息区，左边缘与下方继续观看严格对齐 */}
       <div className="sphot-deck">
         <div
-          className="sphot-info"
-          key={copyKey}
+          className="sphot-info-shell"
           onMouseEnter={() => setInfoHover(true)}
           onMouseLeave={() => setInfoHover(false)}
         >
-          <button
-            type="button"
-            className={`sphot-title-btn${logoSrc ? " has-logo" : ""}`}
-            title="查看详情"
-            aria-label={`查看「${activeItem.title}」详情`}
-            onClick={() => onDetail(activeItem)}
-          >
-            {logoSrc ? (
-              <img
-                className="sphot-logo"
-                src={logoSrc}
-                alt={activeItem.title}
-                draggable={false}
-              />
-            ) : (
-              <h1 className="sphot-title">{activeItem.title}</h1>
-            )}
-          </button>
-
-          <SpotlightMetaBar meta={resolvedMeta} segments={segments} />
-
-          {activeItem.overview ? (
-            <p className="sphot-overview">{activeItem.overview}</p>
-          ) : null}
-
-          <div className="sphot-actions">
+          <div className="sphot-info" key={copyKey}>
             <button
               type="button"
-              className="sphot-btn-play"
-              onClick={() => onPlay({ guid: activeItem.guid, title: activeItem.title })}
-            >
-              <PlayGlyph size={15} />
-              <span>播放</span>
-            </button>
-            <button
-              type="button"
-              className="sphot-btn-detail"
+              className={`sphot-title-btn${logoSrc ? " has-logo" : ""}`}
+              title="查看详情"
+              aria-label={`查看「${activeItem.title}」详情`}
               onClick={() => onDetail(activeItem)}
             >
-              <Info size={16} strokeWidth={2} aria-hidden="true" />
-              <span>详情</span>
+              {logoSrc ? (
+                <img
+                  className="sphot-logo"
+                  src={logoSrc}
+                  alt={activeItem.title}
+                  draggable={false}
+                />
+              ) : (
+                <h1 className="sphot-title">{activeItem.title}</h1>
+              )}
             </button>
+
+            <SpotlightMetaBar meta={resolvedMeta} segments={segments} />
+
+            {activeItem.overview ? (
+              <p className="sphot-overview">{activeItem.overview}</p>
+            ) : null}
+
+            <div className="sphot-actions">
+              <button
+                type="button"
+                className="sphot-btn-play"
+                onClick={() => onPlay({ guid: activeItem.guid, title: activeItem.title })}
+              >
+                <PlayGlyph size={17} />
+                <span>播放</span>
+              </button>
+              <button
+                type="button"
+                className="sphot-btn-detail"
+                onClick={() => onDetail(activeItem)}
+              >
+                <Info size={18} strokeWidth={2} aria-hidden="true" />
+                <span>详情</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

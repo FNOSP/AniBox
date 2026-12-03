@@ -14,9 +14,11 @@
     --home-pad: clamp(32px, 2.3vw, 48px);
   }
 
-  /* ── 全局外壳、内容区内边距与侧边栏 ── */
-  .content {
-    padding: var(--sp-8) clamp(28px, 2.3vw, 44px) var(--sp-7);
+  /* ── 全局外壳、内容区左右留白与侧边栏 ──
+     ⚠ 绝不写 padding 简写覆写 .content：首页 (.home-full) 与全出血详情页依赖
+       各自 padding-top: 0 贴顶全屏显示；这里只调常规页的 padding-inline。 */
+  .content:not(.home-full):not(.mv-detail):not(.mved-detail):not(.pdt-detail) {
+    padding-inline: clamp(28px, 2.3vw, 44px);
   }
   .sidebar {
     width: 244px;
@@ -54,9 +56,14 @@
   .hscroll.srow-center .srow-track {
     gap: 20px;
   }
-  .hscroll .card {
+  /* 仅作用于竖版海报卡，避免覆盖 23-scroll-arrows.css 中横版 .continue-card (236px) */
+  .hscroll .card:not(.continue-card) {
     width: 172px;
     min-width: 172px;
+  }
+  .hscroll .continue-card {
+    width: 264px;
+    min-width: 264px;
   }
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
@@ -199,9 +206,13 @@
     width: 256px;
   }
 
-  .hscroll .card {
+  .hscroll .card:not(.continue-card) {
     width: 188px;
     min-width: 188px;
+  }
+  .hscroll .continue-card {
+    width: 288px;
+    min-width: 288px;
   }
   .grid,
   .dpcgrid,

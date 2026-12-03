@@ -55,6 +55,36 @@ const MAX_SRC_OWNERS = 300;
 /** 内存版本表：同名 <role>.webp 覆盖写入后递增版本，避免 WebView2/浏览器命中旧图缓存。 */
 const artworkRevMap = new Map<string, number>();
 
+/** 进程级 LRU 偏好路径缓存：owner → ArtworkPicks（含空对象 `{}` 表示已确认磁盘无偏好）。
+ *  首页批量读（readDetailArtworkBatch）与详情页单读/保存共用同一缓存，进详情页 0ms 同步命中。 */
+const MAX_PICKS_CACHE = 300;
+const artworkPicksCache = new Map<string, ArtworkPicks>();
+
+function setArtworkPicksCache(owner: string, picks: ArtworkPicks): void {
+  if (!owner) return;
+  artworkPicksCache.delete(owner);
+  artworkPicksCache.set(owner, { ...picks });
+  if (artworkPicksCache.size > MAX_PICKS_CACHE) {
+    const oldest = artworkPicksCache.keys().next().value;
+    if (oldest !== undefined) artworkPicksCache.delete(oldest);
+  }
+}
+
+/** 同步读取内存缓存中的偏好（未读过返回 `undefined`，已读过但无偏好返回 `{}`）。 */
+export function getCachedDetailArtwork(owner: string): ArtworkPicks | undefined {
+  if (!owner) return undefined;
+  const hit = artworkPicksCache.get(owner);
+  if (!hit) return undefined;
+  setArtworkPicksCache(owner, hit);
+  return { ...hit };
+}
+
+/** 强制刷新时清理指定 owner（或全部）的内存偏好缓存。 */
+export function invalidateDetailArtworkCache(owner?: string): void {
+  if (owner) artworkPicksCache.delete(owner);
+  else artworkPicksCache.clear();
+}
+
 function normLocalPath(localPath: string): string {
   return String(localPath ?? "").trim().replace(/\\/g, "/").toLowerCase();
 }
@@ -155,6 +185,7 @@ export async function readDetailArtwork(owner: string): Promise<ArtworkPicks> {
     const p = raw?.[role];
     if (p) out[role] = p;
   }
+  setArtworkPicksCache(owner, out);
   return out;
 }
 
@@ -166,12 +197,16 @@ export async function setDetailArtwork(
   src: string | null,
 ): Promise<string> {
   const localPath = await invoke<string>("set_detail_artwork", { owner, role, src });
+  const next: ArtworkPicks = { ...(artworkPicksCache.get(owner) ?? {}) };
   if (localPath) {
     bumpArtworkRev(localPath);
     writeArtworkSource(owner, role, src);
+    next[role] = localPath;
   } else {
     writeArtworkSource(owner, role, null);
+    delete next[role];
   }
+  setArtworkPicksCache(owner, next);
   return localPath;
 }
 
@@ -193,6 +228,10 @@ export async function readDetailArtworkBatch(
       if (p) m[role] = p;
     }
     if (Object.keys(m).length > 0) out[owner] = m;
+  }
+  // 将本次批量查询涉及的全部 owner 同步入缓存（含无偏好项 `{}`），详情页 0ms 命中
+  for (const owner of owners) {
+    if (owner) setArtworkPicksCache(owner, out[owner] ?? {});
   }
   return out;
 }

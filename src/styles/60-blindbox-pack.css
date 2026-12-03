@@ -1102,12 +1102,12 @@ button.bbox-grab-zone:active {
 
 .bbox-art-window {
   position: absolute;
-  left: 6.4%;
-  right: 6.4%;
-  top: 4.8%;
-  height: 60.5%;
+  left: 3.2%;
+  right: 3.2%;
+  top: 3.2%;
+  bottom: 3.2%;
   z-index: 1;
-  border-radius: 3.2cqw;
+  border-radius: 3.4cqw;
   overflow: hidden;
   background: var(--card-window-bg);
   border: 1.2px solid rgba(255, 255, 255, 0.42);

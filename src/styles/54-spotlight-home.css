@@ -3,7 +3,8 @@
 
    启用条件：设置项 `carouselStyle = "spotlight"`（默认 "misty" 横滑老样式不受影响）。
    设计原则：
-     1. 非对称剧场构图：左下影片主视觉信息 + 右下暗透磨砂玻璃剧目放映坞，留出中右上通透画面；
+     1. 非对称剧场构图：左下影片主视觉信息 + 右侧极简竖排进度点（悬停平直展开磨砂玻璃片单浮板），
+        最大程度留出中右上通透画幅；
      2. 严守全站设计令牌与视觉语言：现代无衬线字体、同心圆圆角、≤4 档字号（下限 12px）、
         中性灰阶 + 系统蓝 + 暖金评分 + 柔和状态微色，零中点/圆点分隔；
      3. 满幅定位基座 `.hero-stage` 统一承载主舞台与首屏「继续观看」，左右边缘 0px 偏差，
@@ -138,18 +139,16 @@
   );
 }
 
-/* ── 3. 主舞台双栏（左：影片主视觉信息 / 右：片单放映坞） ─────────────────── */
+/* ── 3. 左下影片主视觉信息区 ──────────────────────────────────────────────── */
 .sphot-deck {
   position: absolute;
   left: var(--sphot-pad-x);
-  right: var(--sphot-pad-x);
+  right: calc(var(--sphot-pad-x) + 40px);
   /* 无「继续观看」时稳落在首屏下缘黄金位置 */
   bottom: clamp(44px, 6.5vh, 76px);
   z-index: 12;
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: clamp(24px, 3vw, 48px);
   pointer-events: none;
 }
 
@@ -162,7 +161,7 @@
 .sphot-info {
   flex: 1 1 auto;
   min-width: 0;
-  max-width: min(560px, 50vw);
+  max-width: min(600px, 56vw);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -448,34 +447,179 @@
   outline-offset: 2px;
 }
 
-/* ── 4. 右下：玻璃剧目放映坞（SpotlightDock） ─────────────────────────────── */
-.sphot-dock {
-  flex: 0 0 auto;
+/* ── 4. 右侧：极简竖排进度点 + 悬停暗透磨砂玻璃片单浮板 ───────────────────── */
+.sphot-rail-zone {
+  position: absolute;
+  right: var(--sphot-pad-x);
+  /* 无继续观看时居于整屏视觉中心；有继续观看时自动居中于可视海报画幅中线 */
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 16;
+  pointer-events: none;
+}
+
+.sphot-hero.has-continue .sphot-rail-zone {
+  top: calc((100% - var(--sphot-cont-bottom) - var(--sphot-cont-h, 212px) + 40px) / 2);
+}
+
+/* 默认态：纤细竖排点点（按钮热区 20px，视觉点芯 7px，右偏 -6px 使点芯右缘对齐网格基线） */
+.sphot-dots {
+  position: relative;
+  right: -6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 0;
   pointer-events: auto;
-  width: fit-content;
-  max-width: min(468px, 42vw);
+  transition: opacity 200ms var(--ease-exit), transform 200ms var(--ease-exit);
+}
+
+.sphot-dots.is-hidden {
+  opacity: 0;
+  transform: translateX(4px);
+}
+
+button.sphot-dot {
+  position: relative;
+  width: 20px;
+  padding: 4px 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.sphot-dot:hover,
+button.sphot-dot:active {
+  background: transparent;
+  transform: none;
+}
+
+button.sphot-dot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--r-full);
+}
+
+.sphot-dot-core {
+  position: relative;
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.38);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+  transition:
+    height 250ms var(--ease-enter),
+    background 165ms ease,
+    transform 165ms ease,
+    box-shadow 180ms ease;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  .sphot-dot-core {
+    transition:
+      height 260ms linear(0, 0.52 26%, 1.04 70%, 1),
+      background 165ms ease,
+      transform 165ms ease,
+      box-shadow 180ms ease;
+  }
+}
+
+button.sphot-dot:hover .sphot-dot-core {
+  background: rgba(255, 255, 255, 0.8);
+  transform: scale(1.22);
+}
+
+button.sphot-dot.is-active .sphot-dot-core {
+  width: 7px;
+  height: 28px;
+  background: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 2px 8px rgba(0, 0, 0, 0.45);
+  transform: none;
+}
+
+/* 竖排激活点内平滑自上而下的进度流淌 */
+.sphot-dot-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, 0.96);
+  transform-origin: center top;
+  transform: scaleY(0);
+  animation: sphotDotCycle var(--sphot-cycle, 7s) linear forwards;
+}
+
+@keyframes sphotDotCycle {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* 悬停态：暗透磨砂玻璃竖排片单浮板（平直正视角入场，零 3D 歪斜） */
+.sphot-popover {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 192px;
   padding: 8px;
   border-radius: 16px;
-  background: rgba(14, 16, 22, 0.48);
+  background: rgba(14, 16, 22, 0.56);
   -webkit-backdrop-filter: blur(24px) saturate(1.55);
   backdrop-filter: blur(24px) saturate(1.55);
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 16px 38px rgba(0, 0, 0, 0.38);
+    0 18px 42px rgba(0, 0, 0, 0.45);
   display: flex;
   flex-direction: column;
   gap: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) translateX(10px) scale(0.97);
+  transform-origin: right center;
+  transition:
+    opacity 200ms var(--ease-exit),
+    transform 200ms var(--ease-exit);
 }
 
-.sphot-dock-head {
+.sphot-popover.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) translateX(0) scale(1);
+  transition:
+    opacity 240ms var(--ease-enter),
+    transform 250ms var(--ease-enter);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  .sphot-popover.is-open {
+    transition:
+      opacity 220ms ease-out,
+      transform 260ms linear(0, 0.52 26%, 1.03 70%, 1);
+  }
+}
+
+.sphot-pop-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 2px;
 }
 
-.sphot-dock-counter {
+.sphot-pop-counter {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
@@ -485,24 +629,24 @@
   user-select: none;
 }
 
-.sphot-dock-cur {
+.sphot-pop-cur {
   color: rgba(255, 255, 255, 0.94);
   font-weight: 600;
 }
 
-.sphot-dock-sep,
-.sphot-dock-total {
+.sphot-pop-sep,
+.sphot-pop-total {
   color: rgba(255, 255, 255, 0.46);
   font-weight: 500;
 }
 
-.sphot-dock-nav {
+.sphot-pop-nav {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
-.sphot-dock-arrow {
+.sphot-pop-arrow {
   width: 24px;
   height: 24px;
   padding: 0;
@@ -517,48 +661,48 @@
   transition: background 150ms ease, border-color 150ms ease, color 150ms ease, transform 140ms ease;
 }
 
-.sphot-dock-arrow:hover {
+.sphot-pop-arrow:hover {
   background: rgba(255, 255, 255, 0.18);
   border-color: rgba(255, 255, 255, 0.26);
   color: #ffffff;
 }
 
-.sphot-dock-arrow:active {
+.sphot-pop-arrow:active {
   transform: scale(0.92);
 }
 
-.sphot-dock-arrow:focus-visible {
+.sphot-pop-arrow:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
-/* 缩略图胶片轨（同心圆圆角：外框 16px - padding 8px = 8px）
-   106px × 4 + 8px × 3 + 2px = 450px，恰好完整容纳 4 张缩略卡不出现硬切 */
-.sphot-dock-rail {
+/* 浮板内竖排缩略图列表（同心圆圆角：外框 16px - padding 8px = 8px） */
+.sphot-pop-list {
   display: flex;
-  align-items: stretch;
+  flex-direction: column;
   gap: 8px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  max-height: min(44vh, 380px);
+  overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: none;
-  padding: 1px;
 }
 
-.sphot-dock-rail::-webkit-scrollbar {
+.sphot-pop-list::-webkit-scrollbar {
   display: none;
 }
 
 .sphot-thumb {
   position: relative;
-  flex: 0 0 106px;
-  aspect-ratio: 16 / 10;
+  width: 100%;
+  flex: 0 0 auto;
+  aspect-ratio: 16 / 9;
   padding: 0;
   border: 0;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.06);
   cursor: pointer;
   overflow: hidden;
-  opacity: 0.62;
+  opacity: 0.64;
   transition:
     opacity 165ms ease,
     transform 180ms var(--ease),
@@ -567,8 +711,7 @@
 
 .sphot-thumb:hover {
   background: rgba(255, 255, 255, 0.08);
-  opacity: 0.94;
-  transform: translateY(-1px);
+  opacity: 0.96;
 }
 
 .sphot-thumb.is-active {
@@ -576,7 +719,7 @@
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
 }
 
-/* 激活卡均匀内描边：覆盖在图片之上，永不被滚动轨道边界裁切 */
+/* 激活卡均匀内描边：覆盖在图片之上，永不被滚动列表边界裁切 */
 .sphot-thumb.is-active::after {
   content: "";
   position: absolute;
@@ -635,9 +778,9 @@
 
 .sphot-thumb-title {
   position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 6px;
+  left: 8px;
+  right: 8px;
+  bottom: 7px;
   font-size: var(--fs-cap);
   font-weight: 500;
   line-height: 1.2;
@@ -647,22 +790,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
-  opacity: 0;
-  transform: translateY(3px);
-  transition: opacity 165ms ease, transform 165ms var(--ease);
-}
-
-.sphot-thumb:hover .sphot-thumb-title,
-.sphot-thumb.is-active .sphot-thumb-title {
-  opacity: 1;
-  transform: translateY(0);
 }
 
 /* 激活卡底部内嵌平滑进度细条 */
 .sphot-thumb-bar {
   position: absolute;
-  left: 6px;
-  right: 6px;
+  left: 8px;
+  right: 8px;
   bottom: 4px;
   height: 2px;
   border-radius: var(--r-full);
@@ -674,8 +808,7 @@
   bottom: 10px;
 }
 
-.sphot-thumb-fill,
-.sphot-seg-fill {
+.sphot-thumb-fill {
   display: block;
   width: 100%;
   height: 100%;
@@ -686,8 +819,8 @@
   animation: sphotCycleFill var(--sphot-cycle, 7s) linear forwards;
 }
 
-.sphot-dock.is-paused .sphot-thumb-fill,
-.sphot-dock.is-paused .sphot-seg-fill {
+.sphot-rail-zone.is-paused .sphot-dot-fill,
+.sphot-rail-zone.is-paused .sphot-thumb-fill {
   animation-play-state: paused;
 }
 
@@ -697,48 +830,6 @@
   }
   to {
     transform: scaleX(1);
-  }
-}
-
-/* 窄窗口紧凑进度槽：默认隐藏，<=1120px 接管 */
-.sphot-dock-compact {
-  display: none;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 2px 1px;
-}
-
-.sphot-seg {
-  position: relative;
-  width: 18px;
-  height: 3px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-full);
-  background: rgba(255, 255, 255, 0.24);
-  overflow: hidden;
-  cursor: pointer;
-  transition: width 220ms var(--ease), background 165ms ease;
-}
-
-.sphot-seg:hover {
-  background: rgba(255, 255, 255, 0.45);
-}
-
-.sphot-seg.is-active {
-  width: 34px;
-  background: rgba(255, 255, 255, 0.26);
-}
-
-@media (max-width: 1120px) {
-  .sphot-dock {
-    max-width: 240px;
-  }
-  .sphot-dock-rail {
-    display: none;
-  }
-  .sphot-dock-compact {
-    display: flex;
   }
 }
 
@@ -1024,7 +1115,7 @@ html.perf .sphot-chip-status-live,
 html.perf .sphot-chip-status-done,
 html.perf .sphot-chip-rating,
 html.perf .sphot-btn-detail,
-html.perf .sphot-dock,
+html.perf .sphot-popover,
 html.perf .home-spotlight .home-sec-hero .continue-card .ep-badge,
 html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
   -webkit-backdrop-filter: none;
@@ -1032,8 +1123,8 @@ html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
 }
 
 html.perf .sphot-btn-detail,
-html.perf .sphot-dock {
-  background: rgba(18, 20, 26, 0.88);
+html.perf .sphot-popover {
+  background: rgba(18, 20, 26, 0.9);
 }
 
 html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
@@ -1044,8 +1135,8 @@ html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
 .sphot-hero.no-motion .sphot-bg[data-front="1"],
 .sphot-hero.no-motion .sphot-bg[data-front="0"]:not(.is-empty),
 .sphot-hero.no-motion .sphot-info > *,
-.sphot-hero.no-motion .sphot-thumb-fill,
-.sphot-hero.no-motion .sphot-seg-fill {
+.sphot-hero.no-motion .sphot-dot-fill,
+.sphot-hero.no-motion .sphot-thumb-fill {
   animation: none;
 }
 
@@ -1053,32 +1144,44 @@ html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
   opacity: 1;
 }
 
-.sphot-hero.no-motion .sphot-thumb-fill,
-.sphot-hero.no-motion .sphot-seg-fill {
+.sphot-hero.no-motion .sphot-dot-fill {
+  transform: scaleY(1);
+}
+
+.sphot-hero.no-motion .sphot-thumb-fill {
   transform: scaleX(1);
+}
+
+.sphot-hero.no-motion .sphot-popover {
+  transition: opacity 150ms linear;
+  transform: translateY(-50%);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .sphot-bg[data-front="1"],
   .sphot-bg[data-front="0"]:not(.is-empty),
   .sphot-info > *,
-  .sphot-thumb-fill,
-  .sphot-seg-fill {
+  .sphot-dot-fill,
+  .sphot-thumb-fill {
     animation: none;
   }
   .sphot-bg[data-front="1"] {
     opacity: 1;
   }
-  .sphot-thumb-fill,
-  .sphot-seg-fill {
+  .sphot-dot-fill {
+    transform: scaleY(1);
+  }
+  .sphot-thumb-fill {
     transform: scaleX(1);
   }
   .sphot-btn-play,
   .sphot-btn-detail,
   .sphot-title-btn,
+  .sphot-dots,
+  .sphot-dot-core,
+  .sphot-popover,
   .sphot-thumb,
   .sphot-thumb-media img,
-  .sphot-thumb-title,
   .home-spotlight .home-sec-hero .continue-card,
   .home-spotlight .home-sec-hero .continue-card .poster-box img {
     transition: none;

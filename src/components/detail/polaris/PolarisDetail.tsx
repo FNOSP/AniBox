@@ -47,26 +47,21 @@ export function PolarisDetail({
 }: {
   m: PolarisModel;
 }) {
-  /** 背景图淡入：图 onLoad 后才加 .is-loaded（Polaris 同款，避免半透明底图闪一下）。
-   *
-   *  ⚠ 不能用 `useEffect(() => setBgLoaded(false), [src])` 来重置 —— 那是个真 bug：
-   *  本项目图片走 `fntvimg` 自定义协议且**拉了即落盘**，命中磁盘缓存时图片解码极快，
-   *  `onLoad` 可能在 effect 执行**之前**就触发；随后 effect 把标记重置成 false，
-   *  而 `onLoad` 不会再触发第二次 → 图片永久停在 `opacity: 0`（表现为「详情页封面没了」，
-   *  只剩黑底 + 文字）。
-   *
-   *  改法：状态里记住「哪个 src 已经加载完成」。src 变化时状态自然不再匹配 → 自动回到
-   *  未加载态（效果与重置相同，但没有竞态）；并且用 ref 回调在**挂载那一刻**补一次
-   *  `img.complete` 检查，兜住「节点复用 + 图片已在缓存里」的情况。 */
-  const [loadedSrc, setLoadedSrc] = useState("");
-  const bgLoaded = !!m.backdrop && loadedSrc === m.backdrop;
-  /** 挂载/换 src 时立刻检查一次是否已经加载完成（缓存命中时 onLoad 可能早于 effect）。 */
-  const bgRefCb = useCallback(
+  /** 背景图无缝加载与预解码切换：
+   *    · 首图进入：保持 `opacity: 0` 直到解码完成，再加 `.is-loaded` 淡入（避免未就绪闪烁，
+   *      并用 ref 回调检查 `el.complete` 兜住磁盘缓存极快命中的竞态）；
+   *    · 换图（慢网兜底后升级或用户手动切换艺术图偏好）：已显示的 `shownSrc` 留在底层垫底，
+   *      新图 `m.backdrop` 在上层静默预解码完成后再原子接棒，全程零闪黑。 */
+  const [shownSrc, setShownSrc] = useState("");
+  const visibleSrc = m.backdrop ? shownSrc : "";
+  const bgLoaded = !!m.backdrop && shownSrc === m.backdrop;
+  const incomingSrc = m.backdrop && m.backdrop !== shownSrc ? m.backdrop : "";
+  const incomingRefCb = useCallback(
     (el: HTMLImageElement | null) => {
-      if (!el) return;
-      if (el.complete && el.naturalWidth > 0 && m.backdrop) setLoadedSrc(m.backdrop);
+      if (!el || !incomingSrc) return;
+      if (el.complete && el.naturalWidth > 0) setShownSrc(incomingSrc);
     },
-    [m.backdrop],
+    [incomingSrc],
   );
 
   /** 滚动时暂停 Ken Burns（Polaris `.is-detail-scrolling`）：省 GPU，也避免 transform 与滚动合成打架 */
@@ -103,15 +98,28 @@ export function PolarisDetail({
     >
       {/* ── 背景层：固定不滚（inset 0 + position absolute），Ken Burns 呼吸 —— */}
       <div className="pdt-backdrop" aria-hidden="true">
-        {m.backdrop && (
+        {visibleSrc && (
           <img
-            className={`pdt-backdrop-img${bgLoaded ? " is-loaded" : ""}`}
-            ref={bgRefCb}
-            src={m.backdrop}
+            key={visibleSrc}
+            className="pdt-backdrop-img is-loaded"
+            src={visibleSrc}
             alt=""
             decoding="async"
-            onLoad={() => setLoadedSrc(m.backdrop)}
-            onError={() => setLoadedSrc("")}
+            draggable={false}
+          />
+        )}
+        {incomingSrc && (
+          <img
+            key={incomingSrc}
+            className="pdt-backdrop-img"
+            ref={incomingRefCb}
+            src={incomingSrc}
+            alt=""
+            decoding="async"
+            onLoad={() => setShownSrc(incomingSrc)}
+            onError={() => {
+              if (!shownSrc) setShownSrc("");
+            }}
             draggable={false}
           />
         )}

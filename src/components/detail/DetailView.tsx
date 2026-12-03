@@ -55,12 +55,22 @@ import { DUR, prefersReducedMotion } from "../../lib/motion";
 import {
   artworkOwner,
   artworkUrl,
+  getCachedDetailArtwork,
+  invalidateDetailArtworkCache,
   readArtworkSources,
   readDetailArtwork,
   setDetailArtwork,
   type ArtworkRole,
   type ArtworkSources,
 } from "../../lib/detailArtwork";
+import {
+  clearCachedTmdb,
+  getCachedTmdb,
+  getCachedTmdbId,
+  rememberTmdbId,
+  resolveStableVisual,
+  setCachedTmdb,
+} from "./detailVisualCache";
 import { useRefresh } from "../../hooks/useRefresh";
 import { BgmCharacter, BgmComment, BgmEpisodeRow, BgmMatch, BgmPerson, BgmRelated, BgmReview, BgmTag, Episode, MediaItem, MediaSpecs, MediaVersion, PersonTarget, PlayItem, Season, TmdbCreditPerson, TmdbCredits } from "../../types";
 
@@ -553,11 +563,18 @@ export function DetailView({
   const seasonInitRef = useRef("");
   // [lc-1597] 播放结束后是否要跑一次「BGM 分集看过」同步（见下方 syncBgmRef 的 effect）
   const syncBgmRef = useRef(false);
-  // TMDB 完整详情（剧照/相似/更多）：「详情」「更多」两个标签页的 TMDB 侧数据源
-  const [tmdb, setTmdb] = useState<Record<string, unknown> | null>(null);
+  // TMDB 完整详情（剧照/相似/更多）：挂载首帧先查进程内缓存，二次进详情页 0ms 拿到最终高清图，绝不闪旧海报
+  const [tmdb, setTmdb] = useState<Record<string, unknown> | null>(() => getCachedTmdb(base.guid));
   // [lc-1507] TMDB 请求是否已 settle（成败都置位）：区分「加载中」（骨架）与「已失败」
   // （不再转骨架，改显示 Bangumi 简介兜底 / 空态）—— 否则失败后骨架永远转
-  const [tmdbDone, setTmdbDone] = useState(false);
+  const [tmdbDone, setTmdbDone] = useState<boolean>(() => Boolean(getCachedTmdb(base.guid)));
+  // 首屏防闪切兜底窗口：首次进入冷启且未命中缓存时，最多等 450ms 待 TMDB/本地偏好到位后再放行飞牛旧图
+  const [visualFallbackReady, setVisualFallbackReady] = useState(false);
+  useEffect(() => {
+    setVisualFallbackReady(false);
+    const t = window.setTimeout(() => setVisualFallbackReady(true), 450);
+    return () => window.clearTimeout(t);
+  }, [base.guid]);
   const [err, setErr] = useState("");
   // [lc-118] 详情页分段栏当前项
   const [tab, setTab] = useState("overview");
@@ -930,6 +947,8 @@ export function DetailView({
     syncBgmRef.current = true;
     setProgTick((n) => n + 1);
     /* [lc-2286] TMDB 数据面强制回源：credits 懒加载门控重开 + force 传给 Rust 跳过落盘缓存 */
+    clearCachedTmdb(base.guid);
+    invalidateDetailArtworkCache();
     creditsLoadedRef.current = false;
     creditsForceRef.current = true;
     tmdbForceRef.current = true;
@@ -937,7 +956,8 @@ export function DetailView({
     stillReqRef.current.clear();
     setCreditsNonce((n) => n + 1);
     setTmdbTick((n) => n + 1);
-  }, []);
+    setArtworkTick((n) => n + 1);
+  }, [base.guid]);
 
   /* ── [lc-1640] 顶栏 ⟳：复用 refreshAll（带 force 重取条目详情/季/集，跳过 120 天/10 分钟缓存）──
      完成信号：详情主体请求会把 data（先被清空、再回填）——用 dataReady 的 false→true 收尾；
@@ -1181,20 +1201,37 @@ export function DetailView({
   //   bgmSub，晚于 data 到达）—— lc-1507 把它加进依赖后，bgmSub 一到就会重跑本段；若每次都
   //   setTmdb(null)，已渲染的 TMDB 海报会被先清后取：封面在「TMDB 图 → 飞牛图 → TMDB 图」
   //   之间连跳（用户反馈「进入详情页后封面会跳动一下」的根因）。用 ref 认条目 guid。
-  const tmdbGuidRef = useRef("");
+  // 记住飞牛条目解析出的 TMDB id，下次进入同一条目可在第 0ms 并行读取艺术图偏好与 TMDB 详情
+  useEffect(() => {
+    const id = Number(tmdbAnchor.tmdbId || base.tmdb_id || 0) || 0;
+    if (id > 0) rememberTmdbId(base.guid, id);
+  }, [base.guid, base.tmdb_id, tmdbAnchor.tmdbId]);
+
+  const tmdbGuidRef = useRef(base.guid);
   useEffect(() => {
     if (tmdbGuidRef.current !== base.guid) {
       tmdbGuidRef.current = base.guid;
-      setTmdb(null);
-      setTmdbDone(false);
+      const cached = getCachedTmdb(base.guid);
+      setTmdb(cached);
+      setTmdbDone(Boolean(cached));
     }
-    // 等条目详情到位再发：锚点（trim_id 等）就来自它，先发一次纯标题搜索再重发纯属浪费。
-    // [lc-1444] 发现页条目例外：条目自带 tmdb_id，直接精确定位，不等（也没有）飞牛详情。
-    if (!dataReady || !tmdbTitle) return;
+    const forceDetails = tmdbForceRef.current;
+    const earlyTmdbId = Number(base.tmdb_id || 0) || getCachedTmdbId(base.guid) || 0;
+    // 有已知 TMDB id 时第 0ms 即与飞牛详情并行发起；否则等飞牛详情返回锚点后再发，避免浪费纯标题搜
+    if ((!dataReady && earlyTmdbId <= 0) || !tmdbTitle) return;
+    // 已命中进程内缓存且非顶栏强制刷新：无需重复清空或重打一次请求
+    if (!forceDetails && getCachedTmdb(base.guid)) {
+      setTmdbDone(true);
+      return;
+    }
     let alive = true;
     // [lc-2286] 顶栏 ⟳ 强制回源（一次性标志：effect 因 tmdbTick 重跑时取走并复位）
-    const forceDetails = tmdbForceRef.current;
     tmdbForceRef.current = false;
+    const resolvedTmdbIdStr = noFnOS
+      ? base.tmdb_id
+        ? String(base.tmdb_id)
+        : undefined
+      : tmdbAnchor.tmdbId || (earlyTmdbId > 0 ? String(earlyTmdbId) : undefined);
     const fetchDetails = (title: string, year: string) =>
       invoke<Record<string, unknown>>("tmdb_show_details", {
         arg: {
@@ -1203,11 +1240,7 @@ export function DetailView({
           force: forceDetails || undefined,
           mediaType: base.type === "Movie" ? "movie" : "tv",
           trimId: tmdbAnchor.trimId || undefined,
-          tmdbId: noFnOS
-            ? base.tmdb_id
-              ? String(base.tmdb_id)
-              : undefined // 右栏新番条目没有 TMDB id → 走标题搜索
-            : tmdbAnchor.tmdbId || undefined,
+          tmdbId: resolvedTmdbIdStr,
           imdbId: tmdbAnchor.imdbId || undefined,
         },
       });
@@ -1230,7 +1263,10 @@ export function DetailView({
         }
       }
       if (!alive) return;
-      if (d) setTmdb(d);
+      if (d) {
+        setCachedTmdb(base.guid, d);
+        setTmdb(d);
+      }
       setTmdbDone(true);
     })();
     return () => {
@@ -2313,41 +2349,75 @@ export function DetailView({
   const [mediaSpecs, setMediaSpecs] = useState<MediaSpecs | null>(null);
 
   /* [lc-2417] 图片偏好（艺术图选择器）——照 WWPlayer 的 detailArtworkStore。
-     owner 串由 tmdbId + 媒体类型组成（源实现用 sourceServerId/libraryId/embyId，
-     本项目没有那套概念，用 TMDB 身份最稳定：同一部剧的所有集共用一个 owner）。
-     picks 存的是本地文件绝对路径（后端已按 role 落成 webp）。 */
-  const [artworkPicks, setArtworkPicks] = useState<Partial<Record<ArtworkRole, string>>>({});
+     owner 串由 tmdbId + 媒体类型组成（同剧共用一个 owner）。
+     提前用 tmdb / tmdbAnchor / base.tmdb_id / 进程缓存 解析 owner 并同步读内存缓存，
+     与飞牛详情、TMDB 详情三路并行，彻底消除「先画旧图再切偏好图」的串联闪烁。 */
+  const resolvedArtworkTmdbId =
+    Number((tmdb ?? {}).tmdbId ?? 0) ||
+    Number(tmdbAnchor.tmdbId || 0) ||
+    Number(base.tmdb_id || 0) ||
+    getCachedTmdbId(base.guid) ||
+    0;
+  const artworkOwnerStr = resolvedArtworkTmdbId
+    ? artworkOwner(resolvedArtworkTmdbId, isSeries ? "tv" : "movie")
+    : "";
+  const [artworkPicks, setArtworkPicks] = useState<Partial<Record<ArtworkRole, string>>>(() =>
+    artworkOwnerStr ? getCachedDetailArtwork(artworkOwnerStr) ?? {} : {},
+  );
+  /** 已完成偏好读取的 owner（命中缓存时挂载首帧即等于 artworkOwnerStr，零等待） */
+  const [artworkSettledOwner, setArtworkSettledOwner] = useState<string>(() =>
+    artworkOwnerStr && getCachedDetailArtwork(artworkOwnerStr) !== undefined ? artworkOwnerStr : "",
+  );
   /** 已存偏好对应的 TMDB 源路径映射（用于艺术图列表去重，避免保存后重复显示） */
-  const [artworkSources, setArtworkSources] = useState<ArtworkSources>({});
+  const [artworkSources, setArtworkSources] = useState<ArtworkSources>(() =>
+    artworkOwnerStr ? readArtworkSources(artworkOwnerStr) : {},
+  );
   /** 重读偏好用的计数器（保存失败/外部改动时 bump 一次即可重新拉） */
   const [artworkTick, setArtworkTick] = useState(0);
   /** 偏好变化后真正生效的图（供首屏背景/海报/Logo 使用）；null = 用默认 */
   const [artworkApplied, setArtworkApplied] = useState<Partial<Record<ArtworkRole, string | null>>>({});
-  const artworkOwnerStr = (() => {
-    const id = Number((tmdb ?? {}).tmdbId ?? 0) || 0;
-    if (!id) return "";
-    return artworkOwner(id, isSeries ? "tv" : "movie");
-  })();
+  const lastArtworkOwnerRef = useRef(artworkOwnerStr);
   useEffect(() => {
-    setArtworkApplied({});
-    if (!artworkOwnerStr) {
-      setArtworkPicks({});
-      setArtworkSources({});
-      return;
+    if (lastArtworkOwnerRef.current !== artworkOwnerStr) {
+      lastArtworkOwnerRef.current = artworkOwnerStr;
+      setArtworkApplied({});
+      if (!artworkOwnerStr) {
+        setArtworkPicks({});
+        setArtworkSources({});
+        setArtworkSettledOwner("");
+        return;
+      }
+      const cached = getCachedDetailArtwork(artworkOwnerStr);
+      if (cached !== undefined) {
+        setArtworkPicks(cached);
+        setArtworkSettledOwner(artworkOwnerStr);
+      } else {
+        setArtworkPicks({});
+        setArtworkSettledOwner("");
+      }
+      setArtworkSources(readArtworkSources(artworkOwnerStr));
     }
-    setArtworkSources(readArtworkSources(artworkOwnerStr));
   }, [artworkOwnerStr]);
   useEffect(() => {
     if (!artworkOwnerStr) return;
+    // 命中内存缓存且非显式重读（artworkTick === 0）：首帧已拿到最新偏好，跳过冗余磁盘读
+    if (artworkTick === 0 && getCachedDetailArtwork(artworkOwnerStr) !== undefined) {
+      setArtworkSettledOwner(artworkOwnerStr);
+      return;
+    }
     let alive = true;
     readDetailArtwork(artworkOwnerStr)
       .then((p) => {
-        if (alive) setArtworkPicks(p);
+        if (!alive) return;
+        setArtworkPicks(p);
+        setArtworkSettledOwner(artworkOwnerStr);
       })
       .catch((e) => {
         // 读不到偏好不影响详情页可用性（默认图照常显示），只记日志
         console.warn("[detail:artwork:preferences]", e);
-        if (alive) setArtworkPicks({});
+        if (!alive) return;
+        setArtworkPicks({});
+        setArtworkSettledOwner(artworkOwnerStr);
       });
     return () => {
       alive = false;
@@ -2942,10 +3012,53 @@ export function DetailView({
     artworkApplied.logo !== undefined ? artworkApplied.logo : artworkPicks.logo,
   );
 
+  // 首屏主图防闪切闸门：避免进入详情页先展示飞牛旧海报，过几十~几百毫秒再被 TMDB / 偏好图切掉
+  const artworkSettled = !artworkOwnerStr || artworkSettledOwner === artworkOwnerStr;
+  const tmdbBackdropImg = (() => {
+    const tb = String((tmdb ?? {}).heroBackdrop ?? "");
+    return tb ? tmdbImg(tb, "original") : "";
+  })();
+  const tmdbPosterImg = tmdbHeroPoster ? tmdbImg(tmdbHeroPoster, "w500") : "";
+  const seasonOwnPoster =
+    isSeries && seasons.length > 1 && seasonPosterPath ? imgUrl(seasonPosterPath) : "";
+  const stableBackdrop = resolveStableVisual({
+    preferred: prefBackdrop,
+    tmdbImage: tmdbBackdropImg,
+    fallbackImage: movieBackdrop,
+    artworkSettled,
+    tmdbDone,
+    fallbackTimedOut: visualFallbackReady,
+  });
+  const stablePoster = resolveStableVisual({
+    preferred: prefPoster,
+    priorityFallback: seasonOwnPoster,
+    tmdbImage: tmdbPosterImg,
+    fallbackImage: poster,
+    artworkSettled,
+    tmdbDone,
+    fallbackTimedOut: visualFallbackReady,
+  });
+  const stableLogoLight = resolveStableVisual({
+    preferred: prefLogo,
+    tmdbImage: tmdbHeroLogoLight,
+    fallbackImage: "",
+    artworkSettled,
+    tmdbDone,
+    fallbackTimedOut: visualFallbackReady,
+  });
+  const stableLogoDark = resolveStableVisual({
+    preferred: prefLogo,
+    tmdbImage: tmdbHeroLogoDark,
+    fallbackImage: "",
+    artworkSettled,
+    tmdbDone,
+    fallbackTimedOut: visualFallbackReady,
+  });
+
   // [ambient-tint] 影院版式（polaris）时上报当前主图供动态海报环境光采样
   const ambientTargetSrc =
     detailStyle === "polaris" && dataReady
-      ? prefBackdrop || movieBackdrop || prefPoster || poster || null
+      ? stableBackdrop || stablePoster || null
       : null;
   useEffect(() => {
     onAmbientSrc?.(ambientTargetSrc);
@@ -3052,11 +3165,11 @@ export function DetailView({
             isSeries,
             isMovie,
             noFnOS,
-            /* [lc-2417] 偏好优先（源实现 `t.backdrop || e.detailBackdrop || e.backdrop`） */
-            backdrop: prefBackdrop || movieBackdrop,
-            poster: prefPoster || poster,
-            logoLight: prefLogo || tmdbHeroLogoLight,
-            logoDark: prefLogo || tmdbHeroLogoDark,
+            /* [lc-2417] 偏好优先（经防闪切闸门稳定输出，避免先闪飞牛旧图再切 TMDB/偏好图） */
+            backdrop: stableBackdrop,
+            poster: stablePoster,
+            logoLight: stableLogoLight,
+            logoDark: stableLogoDark,
             rating: ratingScore,
             ratingSource,
             bgmRank: bgmMeta?.rank ?? (bgmRank > 0 ? bgmRank : null),
@@ -3196,8 +3309,8 @@ export function DetailView({
         <MovieHeroEditorial
           title={title}
           originalTitle={originalTitle}
-          backdrop={prefBackdrop || movieBackdrop}
-          poster={prefPoster || poster}
+          backdrop={stableBackdrop}
+          poster={stablePoster}
           rating={ratingScore}
           votes={ratingTotal}
           year={String(pick(tmdb ?? {}, ["year"]) ?? "").trim()}
@@ -3267,8 +3380,8 @@ export function DetailView({
         <MovieHero
           title={title}
           originalTitle={originalTitle}
-          backdrop={prefBackdrop || movieBackdrop}
-          poster={prefPoster || poster}
+          backdrop={stableBackdrop}
+          poster={stablePoster}
           rating={ratingScore}
           votes={ratingTotal}
           year={String(pick(tmdb ?? {}, ["year"]) ?? "").trim()}
@@ -3328,8 +3441,8 @@ export function DetailView({
           {/* 竖版封面 + 标题（海报来自本机条目，无则用 Bangumi 的） */}
           <div className="dv2-top" style={isMovie ? { display: "none" } : undefined}>
             <div className="dv2-poster">
-              {prefPoster || poster || bgmCover ? (
-                <img src={prefPoster || (poster ? imgUrl(poster) : bgmCover)} alt={title} draggable={false} />
+              {stablePoster || (tmdbDone && bgmCover) ? (
+                <img src={stablePoster ? imgUrl(stablePoster) : bgmCover} alt={title} draggable={false} />
               ) : (
                 <div className="poster-empty"><IcoFilmL size={22} strokeWidth={1.8} /></div>
               )}

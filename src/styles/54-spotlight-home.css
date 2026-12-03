@@ -1306,90 +1306,139 @@ button.sphot-dot.is-active .sphot-dot-core {
 
 .home-spotlight .home-sec-hero .continue-card {
   position: relative;
-  display: block;
-  border-radius: 14px;
-  overflow: hidden;
-  background: #14161c;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.11),
-    0 12px 28px rgba(0, 0, 0, 0.42);
-  transition:
-    transform 400ms var(--sphot-spring-ui),
-    box-shadow 180ms ease;
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+  transition: transform 400ms var(--sphot-spring-ui);
 }
 
 .home-spotlight .home-sec-hero .continue-card:hover {
   transform: translateY(-3px);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
-    0 16px 34px rgba(0, 0, 0, 0.52);
 }
 
+/* 纯净 16:9 剧照封面：圆角、影院浮影与微高光只属于图块本身，绝不在无底文字下方留暗框 */
 .home-spotlight .home-sec-hero .continue-card .poster-box {
+  position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: inherit;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #14161c;
   border: none;
-  box-shadow: none;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.28),
+    0 10px 24px rgba(0, 0, 0, 0.42);
   transform: none;
+  transition: box-shadow 200ms ease;
+}
+
+/* 顶层极细玻璃内描边 + 底部 36% 极柔暗渐隐（轻托悬浮白光进度条，上半 64% 画幅 100% 原始透亮） */
+.home-spotlight .home-sec-hero .continue-card .poster-box::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(6, 8, 12, 0.62) 0%,
+    rgba(6, 8, 12, 0.22) 18%,
+    rgba(6, 8, 12, 0) 38%
+  );
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  transition: box-shadow 200ms ease;
 }
 
 .home-spotlight .home-sec-hero .continue-card:hover .poster-box {
   transform: none;
   border-color: transparent;
-  box-shadow: none;
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.34),
+    0 16px 32px rgba(0, 0, 0, 0.54);
+}
+
+.home-spotlight .home-sec-hero .continue-card:hover .poster-box::after {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.32);
 }
 
 .home-spotlight .home-sec-hero .continue-card .poster-box img {
-  transition: transform 220ms var(--ease);
+  transition: transform 280ms var(--ease);
 }
 
 .home-spotlight .home-sec-hero .continue-card:hover .poster-box img {
-  transform: scale(1.03);
+  transform: scale(1.04);
 }
 
+/* 封面完整露出后，播放圆钮回到真正几何正中心 */
 .home-spotlight .home-sec-hero .continue-card .continue-play {
-  top: 38%;
+  top: 50%;
+  z-index: 4;
 }
 
-/* 右上角同心圆集数胶囊（z-index 压过 .poster-box > img 的 1） */
+/* 右上角同心圆集数胶囊（外 14px - 间距 8px = 内 6px；z-index 压过 img 与暗角） */
 .home-spotlight .home-sec-hero .continue-card .ep-badge {
   top: 8px;
   right: 8px;
   left: auto;
   bottom: auto;
-  z-index: 3;
-  padding: 3px 7px;
+  z-index: 4;
+  padding: 3px 8px;
   border-radius: 6px;
   font-size: var(--fs-cap);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  background: rgba(14, 16, 22, 0.62);
+  background: rgba(12, 14, 20, 0.58);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.94);
   -webkit-backdrop-filter: blur(10px) saturate(1.4);
   backdrop-filter: blur(10px) saturate(1.4);
 }
 
+/* 封面底缘悬浮微胶囊进度条（Apple TV+ 影院白光风格，亮暗画面皆清晰） */
 .home-spotlight .home-sec-hero .continue-card .poster-box > .progress {
-  display: none;
+  display: block;
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 9px;
+  z-index: 4;
+  height: 4px;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 1px 4px rgba(0, 0, 0, 0.42);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  transform-origin: center bottom;
+  transition: transform 280ms var(--sphot-spring-ui), background 180ms ease;
 }
 
-/* 底部悬浮玻璃信息带 */
+.home-spotlight .home-sec-hero .continue-card:hover .poster-box > .progress {
+  transform: scaleY(1.28);
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.home-spotlight .home-sec-hero .continue-card .poster-box > .progress > div {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.82) 0%, #ffffff 100%);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.4);
+}
+
+/* 图外无底透明文字区：彻底去掉背景块、磨砂条与顶部分割线，与新版详情页剧集卡统一 */
 .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 3;
-  padding: 8px 12px 9px;
-  background: linear-gradient(
-    180deg,
-    rgba(16, 18, 24, 0.56) 0%,
-    rgba(12, 14, 19, 0.82) 100%
-  );
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  backdrop-filter: blur(14px) saturate(1.4);
-  border-top: 1px solid rgba(255, 255, 255, 0.11);
+  position: static;
+  padding: 9px 2px 0;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: none;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -1402,8 +1451,9 @@ button.sphot-dot.is-active .sphot-dot-core {
   text-align: left;
   font-size: 14px;
   font-weight: 600;
-  line-height: 1.25;
-  color: rgba(255, 255, 255, 0.95);
+  line-height: 1.28;
+  color: rgba(255, 255, 255, 0.96);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
   display: block;
   white-space: nowrap;
   overflow: hidden;
@@ -1417,7 +1467,8 @@ button.sphot-dot.is-active .sphot-dot-core {
   gap: 8px;
   min-width: 0;
   font-size: var(--fs-cap);
-  line-height: 1.25;
+  line-height: 1.28;
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.42);
 }
 
 .home-spotlight .home-sec-hero .continue-card .sphot-cont-ep {
@@ -1432,24 +1483,8 @@ button.sphot-dot.is-active .sphot-dot-core {
 .home-spotlight .home-sec-hero .continue-card .sphot-cont-rem {
   flex: 0 0 auto;
   font-variant-numeric: tabular-nums;
-  color: rgba(235, 240, 248, 0.56);
+  color: rgba(235, 240, 248, 0.54);
   white-space: nowrap;
-}
-
-.home-spotlight .home-sec-hero .continue-card .sphot-cont-prog {
-  margin-top: 4px;
-  width: 100%;
-  height: 3px;
-  border-radius: var(--r-full);
-  background: rgba(255, 255, 255, 0.16);
-  overflow: hidden;
-}
-
-.home-spotlight .home-sec-hero .continue-card .sphot-cont-prog > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent-solid), var(--accent-2));
 }
 
 /* ── 6. 首屏之后的「媒体库」流式区块（兼容浅色/深色与 Mesh 动态底色） ──────── */
@@ -1495,7 +1530,7 @@ html.perf .sphot-detail-pill,
 html.perf .sphot-popover,
 html.perf .home-spotlight .home-sec-hero::before,
 html.perf .home-spotlight .home-sec-hero .continue-card .ep-badge,
-html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
+html.perf .home-spotlight .home-sec-hero .continue-card .poster-box > .progress {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -1513,8 +1548,8 @@ html.perf .home-spotlight .home-sec-hero::before {
   background: rgba(10, 10, 14, 0.88);
 }
 
-html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
-  background: rgba(14, 16, 22, 0.92);
+html.perf .home-spotlight .home-sec-hero .continue-card .poster-box > .progress {
+  background: rgba(12, 14, 18, 0.62);
 }
 
 html.perf .sphot-ambient-glow {
@@ -1625,6 +1660,9 @@ html.perf .sphot-bg[data-anim="exit"] {
   .sphot-thumb,
   .sphot-thumb-media img,
   .home-spotlight .home-sec-hero .continue-card,
+  .home-spotlight .home-sec-hero .continue-card .poster-box,
+  .home-spotlight .home-sec-hero .continue-card .poster-box::after,
+  .home-spotlight .home-sec-hero .continue-card .poster-box > .progress,
   .home-spotlight .home-sec-hero .continue-card .poster-box img {
     transition: none;
   }

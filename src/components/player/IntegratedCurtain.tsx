@@ -2,15 +2,15 @@ import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X as IcoClose } from "lucide-react";
 
-/** 播放器进出过渡阶段：
- *  - idle:     常态无过渡幕
- *  - entering: 进入播放器（底层界面景深微缩柔暗 + 纯黑影院幕丝滑熄灯 + 中心加载弹入）
- *  - playing:  一体播放中主窗隐藏态（静止纯黑承接幕，零动画零开销，确保退播现身首帧零闪白）
- *  - exiting:  准备退回主窗（纯黑承接帧 + 主界面预置微缩蓄势）
- *  - returned: 已稳居前台（影院黑幕淡出揭幕 + 主界面物理弹簧舒展弹回，播完自动回落 idle） */
+/** 播放器进出过渡阶段（无黑屏毛玻璃景深方案）：
+ *  - idle:     常态无过渡层
+ *  - entering: 进入播放器（主视图景深推近柔焦 + 通透毛玻璃层 + 居中磨砂胶囊弹簧浮现）
+ *  - playing:  一体播放中主窗隐藏态（静止轻柔虚化待命，零动画零开销，回到软件首帧即透出界面色彩）
+ *  - exiting:  准备退回主窗（轻柔失焦预备帧，绝不盖死黑屏）
+ *  - returned: 已稳居前台（轻玻璃纱散去 + 主视图清晰合焦并以物理弹簧回拉落稳，播完自动回落 idle） */
 export type IntegratedCurtainPhase = "idle" | "entering" | "playing" | "exiting" | "returned";
 
-/** 退出播放器回归动画完整时长（略大于 CSS 460ms 弹簧落位，避免提早卸载闪烁） */
+/** 退出播放器回归动画完整时长（略大于 CSS 460ms 弹簧回拉，避免提早卸载闪烁） */
 const RETURN_FINISH_MS = 490;
 
 export type IntegratedCurtainProps = {
@@ -21,9 +21,9 @@ export type IntegratedCurtainProps = {
 };
 
 /**
- * 播放器进出双向电影级过渡幕：
- *   - 进入播放器：影院熄灯聚焦（主窗景深退让 + 纯黑影院幕淡入 + 标题微弹浮现）；
- *   - 退出播放器：先以纯黑幕无缝承接暗色播映画面，待主窗真前台盖稳后淡出揭幕并由物理弹簧舒展回归。
+ * 播放器进出双向毛玻璃景深过渡层（不做黑屏转场）：
+ *   - 进入播放器：保留原界面剧照与色彩透出，镜头微幅推近柔焦 + 悬浮磨砂玻璃加载胶囊；
+ *   - 退出播放器：一回到软件即透见原界面色彩轮廓，随后柔焦锐利合焦并由物理弹簧回拉落位。
  */
 export function IntegratedCurtain({
   phase,
@@ -31,14 +31,13 @@ export function IntegratedCurtain({
   onCancel,
   onReturnComplete,
 }: IntegratedCurtainProps) {
-  // 同步阶段属性到 <html> 驱动 .app-shell 景深缩放过渡；一旦经历过过渡即标 settled 防止撤属性时重放启动 appIn
+  // 同步阶段属性到 <html> 驱动 .app-shell > .main-row 景深推拉与合焦（不触碰 .app-shell 外壳圆角）
   useEffect(() => {
     const root = document.documentElement;
     if (phase === "idle") {
       delete root.dataset.intpPhase;
       return;
     }
-    root.dataset.intpSettled = "1";
     root.dataset.intpPhase = phase;
     return () => {
       delete root.dataset.intpPhase;
@@ -58,7 +57,7 @@ export function IntegratedCurtain({
     return () => window.removeEventListener("keydown", onKey);
   }, [phase, onCancel]);
 
-  // returned 揭幕动画播完后自动收尾回落 idle，释放全部过渡样式与 DOM
+  // returned 回归动画播完后自动收尾回落 idle，释放全部过渡样式与 DOM
   useEffect(() => {
     if (phase !== "returned") return;
     const reduced =
@@ -95,8 +94,10 @@ export function IntegratedCurtain({
             </button>
           </div>
           <div className="intp-center" data-tauri-drag-region>
-            <span className="intp-spinner" aria-hidden="true" />
-            {title ? <div className="intp-title">{title}</div> : null}
+            <div className="intp-pill">
+              <span className="intp-spinner" aria-hidden="true" />
+              {title ? <div className="intp-title">{title}</div> : null}
+            </div>
           </div>
         </>
       )}

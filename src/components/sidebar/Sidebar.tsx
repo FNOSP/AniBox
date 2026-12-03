@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
-import { Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL } from "lucide-react";
+import { ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL } from "lucide-react";
 
 /** 侧边栏单条导航项：统一处理选中态、无障碍角色与键盘回车/空格触发。 */
 function SideNavItem({
@@ -258,7 +258,7 @@ export function Sidebar({
               )}
             </button>
             <button type="button" className="sa-ico sa-expand" title="展开快捷操作" onClick={() => setFold(false)}>
-              ∧
+              <IcoChevronUpL size={15} strokeWidth={1.8} />
             </button>
           </div>
         ) : (

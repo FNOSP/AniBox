@@ -392,8 +392,40 @@ html.perf .sidebar,
 }
 
 .sidebar .sa-icons {
-  padding: var(--sp-2) var(--sp-3);
-  gap: var(--sp-2);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  padding: 6px;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.sidebar .sa-icons .sa-ico {
+  width: 100%;
+  height: 36px;
+  border-radius: calc(var(--r-lg) - 6px);
+  box-shadow: none;
+}
+
+.sidebar .sa-icons .sa-ico::after {
+  border-radius: calc(var(--r-lg) - 4px);
+}
+
+.sidebar .sa-icons .sa-expand {
+  border-style: solid;
+  border-color: transparent;
+  background: rgba(15, 23, 42, 0.04);
+  color: var(--muted);
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .sa-icons .sa-expand {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--glass-text-2);
+}
+
+.sidebar .sa-icons .sa-expand:hover {
+  background: var(--glass-btn-bg);
+  color: var(--glass-text);
 }
 
 /* ── 6. 性能模式 & 减少动效无障碍守卫 ──────────────────────────────────── */

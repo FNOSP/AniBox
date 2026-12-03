@@ -3745,12 +3745,14 @@ async fn player_stop(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
     Ok(())
 }
 
-/// 软件内一体模式起播过渡幕点击右上角 ✕ 取消起播：中止交接、停播并撤幕。
+/// 软件内一体模式起播过渡幕点击右上角 ✕ 取消起播：中止交接、彻底关闭 mpv 进程并撤幕。
 #[tauri::command]
 async fn mpv_integrated_cancel(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     mpv_integrated::abort_enter(&app, None, "user-cancel");
-    if let Some(m) = state.mpv.lock().await.as_ref().cloned() {
-        m.command_no_reply(json!(["stop"])).await;
+    if let Some(m) = state.mpv.lock().await.take() {
+        tauri::async_runtime::spawn(async move {
+            m.shutdown().await;
+        });
     }
     Ok(())
 }
@@ -5020,6 +5022,8 @@ pub fn run() {
             //   关掉它即可判定：椭圆消失 ⇒ 就是亚克力；仍在 ⇒ 另有来源（那就要 DevTools 点选确认）。
             #[cfg(target_os = "windows")]
             if let Some(win) = app.get_webview_window("main") {
+                // 启动时将主窗设为标准 16:9 比例、占整个屏幕 75%、工作区居中（visible:false 下静默落位）
+                mpv_integrated::apply_startup_16_9_geometry(&win);
                 use std::sync::atomic::Ordering;
                 use winvisual::{hwnd_isize_wv, set_backdrop, set_system_round_corner};
                 if let Some(hwnd) = hwnd_isize_wv(&win) {

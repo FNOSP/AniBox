@@ -1,8 +1,43 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
 import { Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL } from "lucide-react";
+
+/** 侧边栏单条导航项：统一处理选中态、无障碍角色与键盘回车/空格触发。 */
+function SideNavItem({
+  active,
+  icon,
+  label,
+  trailing,
+  onSelect,
+}: {
+  active: boolean;
+  icon: ReactNode;
+  label: string;
+  trailing?: ReactNode;
+  onSelect: () => void;
+}) {
+  return (
+    <div
+      className={`side-item ${active ? "active" : ""}`}
+      role="button"
+      tabIndex={0}
+      aria-current={active ? "page" : undefined}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+    >
+      <span className="side-ico">{icon}</span>
+      <span className="side-label">{label}</span>
+      {trailing}
+    </div>
+  );
+}
 
 
 export const SIDEBAR_CATS = [
@@ -111,19 +146,14 @@ export function Sidebar({
   }, [cardFold]);
   return (
     <aside ref={rootRef} className={`sidebar ${collapsed ? "collapsed" : ""}`}>
-      <div className={`side-item ${activeGuid === null ? "active" : ""}`} onClick={onHome}>
-        <span className="side-ico">
-          <IcoHome />
-        </span>{" "}
-        首页
-      </div>
-      <div className={`side-item ${activeGuid === "_fav" ? "active" : ""}`} onClick={onOpenFav}>
-        <span className="side-ico">
-          <IcoStar />
-        </span>{" "}
-        收藏
-        <span className="side-count">{favTotal ?? ""}</span>
-      </div>
+      <SideNavItem active={activeGuid === null} icon={<IcoHome />} label="首页" onSelect={onHome} />
+      <SideNavItem
+        active={activeGuid === "_fav"}
+        icon={<IcoStar />}
+        label="收藏"
+        trailing={favTotal != null ? <span className="side-count">{favTotal}</span> : undefined}
+        onSelect={onOpenFav}
+      />
       {/* [lc-2364] Pixiv 图库入口**已隐藏**（用户要求搁置）。
           搁置原因（实测，不是猜测）：本机到 www.pixiv.net 的 TCP 443 在 TLS 握手
           阶段被 RST、QUIC 也 ERR_QUIC_PROTOCOL_ERROR（Chrome 验证），
@@ -132,49 +162,54 @@ export function Sidebar({
           要恢复只需把下面这段的 `false &&` 去掉。
           图片走自建镜像本是通的（200/761KB 真 JPEG），卡的是 API。 */}
       {false && (
-        <div className={`side-item ${activeGuid === "_gallery" ? "active" : ""}`} onClick={onOpenGallery}>
-          <span className="side-ico">
-            <IcoImageL size={15} strokeWidth={1.8} />
-          </span>{" "}
-          Pixiv
-        </div>
+        <SideNavItem
+          active={activeGuid === "_gallery"}
+          icon={<IcoImageL size={15} strokeWidth={1.8} />}
+          label="Pixiv"
+          onSelect={onOpenGallery}
+        />
       )}
       {/* [lc-1907] JavHub：番号识别 + 番号刮削的条目页（扫描分流结果都在这） */}
-      <div className={`side-item ${activeGuid === "_javhub" ? "active" : ""}`} onClick={onOpenJavHub}>
-        <span className="side-ico">
-          <IcoJavHubL size={15} strokeWidth={1.8} />
-        </span>{" "}
-        JavHub
-        <span className="side-devtag">开发中</span>
-      </div>
+      <SideNavItem
+        active={activeGuid === "_javhub"}
+        icon={<IcoJavHubL size={15} strokeWidth={1.8} />}
+        label="JavHub"
+        trailing={<span className="side-devtag">开发中</span>}
+        onSelect={onOpenJavHub}
+      />
       {/* [lc-1779] 云盘接入：扫码登录后浏览/播放网盘媒体（直链或服务端转码）。
           [lc-2577] 名称改「网盘」并去掉「开发中」标记 —— 网盘库现在已能入库成媒体库，
           与 JavHub 那种半成品状态不同，再挂「开发中」会让用户以为不可用。
           [lc-2644] 用户要求把「开发中」加回来（网盘接入仍未收敛完）。 */}
-      <div className={`side-item ${activeGuid === "_cloud115" ? "active" : ""}`} onClick={onOpenCloud115}>
-        <span className="side-ico">
-          <IcoCloudL size={15} strokeWidth={1.8} />
-        </span>{" "}
-        网盘
-        <span className="side-devtag">开发中</span>
-      </div>
+      <SideNavItem
+        active={activeGuid === "_cloud115"}
+        icon={<IcoCloudL size={15} strokeWidth={1.8} />}
+        label="网盘"
+        trailing={<span className="side-devtag">开发中</span>}
+        onSelect={onOpenCloud115}
+      />
       {/* [lc-2629] 资源页（入口紧贴「网盘」下面）：PanHub 聚合搜索 + 93 个资源站点导航，
           合并自 BoxPlayer 的「搜索 → 搜索全网」与「分享 → 资源网站」两块（见
           src-tauri/src/resource_search.rs 头注释）。 */}
-      <div className={`side-item ${activeGuid === "_resource" ? "active" : ""}`} onClick={onOpenResource}>
-        <span className="side-ico">
-          <IcoSearchL size={15} strokeWidth={1.8} />
-        </span>{" "}
-        资源
-      </div>
+      <SideNavItem
+        active={activeGuid === "_resource"}
+        icon={<IcoSearchL size={15} strokeWidth={1.8} />}
+        label="资源"
+        onSelect={onOpenResource}
+      />
       <div className="side-head">分类</div>
       {SIDEBAR_CATS.map((c) => {
         const cnt = sum[c.sumKey];
+        const catGuid = `_cat:${c.types.join(",")}`;
         return (
-          <div key={c.key} className="side-item" onClick={() => onOpenCat(c)}>
-            <span className="side-ico">{c.ico}</span> {c.key}
-            <span className="side-count">{typeof cnt === "number" ? cnt : ""}</span>
-          </div>
+          <SideNavItem
+            key={c.key}
+            active={activeGuid === catGuid}
+            icon={c.ico}
+            label={c.key}
+            trailing={typeof cnt === "number" ? <span className="side-count">{cnt}</span> : undefined}
+            onSelect={() => onOpenCat(c)}
+          />
         );
       })}
       {/* 底部：用户行 + 快捷操作卡 —— 结构与样式逐行复刻主仓库 embyWall.ts injectSettingsUI */}

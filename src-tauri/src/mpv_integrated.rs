@@ -147,6 +147,8 @@ enum Phase {
 struct IntegratedState {
     phase: Phase,
     seq: u64,
+    /// 进入播放过渡开始时刻：确保本地秒开时前端影院熄灯动画也至少播完 250ms 不突兀跳帧。
+    entered_at: Option<std::time::Instant>,
     /// 当前这次进播是否已收到 `file-loaded`（避免比 `reveal_impl` 抢先到达时白等超时）。
     file_loaded: bool,
     mpv_pid: Option<u32>,
@@ -418,6 +420,7 @@ pub fn begin_enter(app: &AppHandle, title: &str) -> (u64, Option<WindowSnapshot>
         let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
         g.seq = g.seq.wrapping_add(1);
         g.phase = Phase::Entering;
+        g.entered_at = Some(std::time::Instant::now());
         g.file_loaded = false;
         g.fullscreen = false;
         g.parked = false;
@@ -461,13 +464,14 @@ pub fn abort_enter(app: &AppHandle, expected_seq: Option<u64>, reason: &str) {
         }
         g.seq = g.seq.wrapping_add(1);
         g.phase = Phase::Idle;
+        g.entered_at = None;
         true
     };
     if should_emit {
-        ensure_main_visible_fallback(app);
+        bring_main_to_front(app);
         let _ = app.emit(
             "mpv-integrated-phase",
-            json!({ "phase": "idle", "reason": reason }),
+            json!({ "phase": "returned", "reason": reason }),
         );
         crate::libmpv::trace(&format!("[mpv/integrated] abort_enter reason={reason}"));
     }
@@ -608,6 +612,25 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
         // 给 mpv 原生 keepaspect-window 一帧时间按真实视频宽高比（如 21:9 / 4:3）收齐尺寸
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
+        // 保证前端「影院熄灯聚焦」进入过渡至少完成 250ms，避免高速本地源 60ms 闪切缺少过渡感
+        const ENTER_MIN_MS: u64 = 250;
+        let entered_at = {
+            let g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+            if g.seq != seq {
+                win32::hide_window(mpv_hwnd);
+                win32::set_dwm_cloak(mpv_hwnd, false);
+                return;
+            }
+            g.entered_at
+        };
+        if let Some(t0) = entered_at {
+            let elapsed = t0.elapsed();
+            let min_dur = std::time::Duration::from_millis(ENTER_MIN_MS);
+            if elapsed < min_dur {
+                tokio::time::sleep(min_dur - elapsed).await;
+            }
+        }
+
         if current_seq() != seq {
             win32::hide_window(mpv_hwnd);
             win32::set_dwm_cloak(mpv_hwnd, false);
@@ -651,9 +674,10 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
             win32::sync_round_corner(mpv_hwnd, false);
         }
 
-        // 5) 解除 cloak + 置前盖稳主窗 → 25ms 让 DWM 合成完新帧 → 彻底隐藏主窗（屏幕与任务栏只剩单窗）
+        // 5) 授权子进程前台权 + 解除 cloak + 置前盖稳主窗 → 25ms 让 DWM 合成完新帧 → 隐藏主窗
+        win32::allow_set_foreground(pid);
         win32::set_dwm_cloak(mpv_hwnd, false);
-        win32::bring_to_front_clean(mpv_hwnd);
+        let _ = win32::bring_to_front_reliable(mpv_hwnd);
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
 
         if current_seq() != seq {
@@ -693,12 +717,15 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
 }
 
 /// 用户在一体模式下点击右上角 ✕ / 按 `q` 退出播放：
-/// 0ms 零闪桌面原位切回主窗（主窗先无动画盖稳 → 立刻 Cloak+Hide 双重隐形 mpv 杜绝 idle 画面诈尸
-/// → 后台干净 `shutdown()` 彻底退出 mpv 进程，释放全部显存与内存）。
+/// 1) 先通知前端切入纯黑承接幕 `exiting`（无缝承接暗色播映界面，零硬切白闪）；
+/// 2) 在主窗 UI 线程原子对齐坐标 + `show()` + `AttachThreadInput` 真前台激活（把前台权从 mpv 合法过户给主窗）；
+/// 3) Cloak+Hide 隐形 mpv 后立即复核前台，向前端发射 `returned` 触发「影院亮灯揭幕 + 主界面物理弹簧舒展」；
+/// 4) 后台干净 `shutdown()` 退出 mpv 进程，并在进程销毁后的 450ms 安全窗口内守护前台防被系统压到底层。
 pub async fn exit_to_main(app: AppHandle, reason: &str) {
     #[cfg(target_os = "windows")]
     {
         let (
+            exit_seq,
             mpv_hwnd,
             is_fs,
             tracked_rect,
@@ -712,7 +739,9 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
                 return;
             }
             g.seq = g.seq.wrapping_add(1);
+            let exit_seq = g.seq;
             g.phase = Phase::Idle;
+            g.entered_at = None;
             g.parked = false;
             g.mpv_pid = None;
             let hwnd = g.mpv_hwnd.take().filter(|&h| win32::is_valid_window(h));
@@ -720,6 +749,7 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             let was_fs = g.fullscreen;
             g.fullscreen = false;
             (
+                exit_seq,
                 hwnd,
                 was_fs,
                 g.last_rect,
@@ -759,24 +789,17 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             "[mpv/integrated] exit_to_main reason={reason} fs={is_fs} live={live_rect:?} max={live_max} -> target={target:?}"
         ));
 
-        // 2) 通知前端立刻撤掉过渡幕，确保主窗露出来时直接是干净的详情页/首页
+        // 2) 先通知前端预置纯黑承接幕与主壳微缩预备帧（此时 mpv 仍在最顶层，用户零闪白）
         let _ = app.emit(
             "mpv-integrated-phase",
-            json!({ "phase": "idle", "reason": reason }),
+            json!({ "phase": "exiting", "reason": reason }),
         );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
-        // 3) 先把主窗无动画对齐到 mpv 的最终位置并置前显形（此时 mpv 仍在下方垫底，绝不闪桌面！）
-        if let Some(main_hwnd) = main_hwnd_of(&app) {
-            win32::set_dwm_transitions_disabled(main_hwnd, true);
-            win32::apply_restore_target(main_hwnd, target);
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-            }
-            win32::bring_to_front_clean(main_hwnd);
-            // 等 25ms 让 DWM 把主窗盖在最前面后再隐藏 mpv
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            win32::set_dwm_transitions_disabled(main_hwnd, false);
-        }
+        // 3) 在主窗 UI 线程原子对齐 + show + AttachThreadInput 真前台激活，先把前台焦点合法接管过来
+        let fg_ok_1 = restore_main_on_ui_thread(&app, Some(target), true).await;
+        // 等 25ms 让 DWM 把主窗黑幕稳稳合成到最前，再隐藏 mpv
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
 
         // 4) 立刻对 mpv 施加 DWMWA_CLOAK=1 + SW_HIDE 双重隐形：
         //    即使 mpv 在退出/切 idle 瞬间调 ShowWindow 重绘「拖放到此处播放」，屏幕也绝对不可见！
@@ -786,13 +809,28 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             win32::hide_window(h);
         }
 
-        // 5) 立即从 AppState.mpv 摘除槽位并在后台彻底退出 mpv 进程（释放全部显存/内存/音频句柄）
+        // 5) 隐藏 mpv 后立刻在主线程复核前台并恢复主窗正常 DWM 过渡，防系统趁 mpv 隐藏时切走焦点
+        let fg_ok_2 = ensure_main_foreground_on_ui_thread(&app, true).await;
+        crate::libmpv::trace(&format!(
+            "[mpv/integrated] exit_to_main 前台交接 fg_before_hide={fg_ok_1} fg_after_hide={fg_ok_2}"
+        ));
+
+        // 6) 通知前端主窗已稳居最前 → 启动「影院黑幕淡出揭幕 + 主界面物理弹簧舒展回归」过渡动画
+        let _ = app.emit(
+            "mpv-integrated-phase",
+            json!({ "phase": "returned", "reason": reason }),
+        );
+
+        // 7) 后台彻底退出 mpv 进程，并在进程销毁后的短暂窗口内守护前台不被系统重算压到底层
         let sess = app.state::<crate::AppState>().mpv.lock().await.take();
-        if let Some(m) = sess {
-            tauri::async_runtime::spawn(async move {
+        let app_guard = app.clone();
+        let exit_t0 = std::time::Instant::now();
+        tauri::async_runtime::spawn(async move {
+            if let Some(m) = sess {
                 m.shutdown().await;
-            });
-        }
+            }
+            guard_foreground_after_exit(app_guard, Some(exit_seq), exit_t0).await;
+        });
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -801,15 +839,17 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
     }
 }
 
-/// 兜底：当 mpv 进程意外退出（Alt+F4 / 外部强杀 / 崩溃）时，用最后记录的几何把主窗恢复出来。
+/// 兜底：当 mpv 进程意外退出（Alt+F4 / 外部强杀 / 崩溃）时，用最后记录的几何把主窗真前台恢复出来并播放揭幕过渡。
 pub fn on_mpv_died(app: &AppHandle) {
     #[cfg(target_os = "windows")]
     {
-        let (was_active, tracked_rect, tracked_normal, tracked_max, enter_main_size) = {
+        let (was_active, exit_seq, tracked_rect, tracked_normal, tracked_max, enter_main_size) = {
             let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
             let active = matches!(g.phase, Phase::Entering | Phase::Playing);
             g.seq = g.seq.wrapping_add(1);
+            let exit_seq = g.seq;
             g.phase = Phase::Idle;
+            g.entered_at = None;
             g.mpv_pid = None;
             g.mpv_hwnd = None;
             g.rgn_state = None;
@@ -817,6 +857,7 @@ pub fn on_mpv_died(app: &AppHandle) {
             g.parked = false;
             (
                 active,
+                exit_seq,
                 g.last_rect,
                 g.last_normal_rect,
                 g.last_maximized,
@@ -842,16 +883,23 @@ pub fn on_mpv_died(app: &AppHandle) {
         crate::libmpv::trace(&format!(
             "[mpv/integrated] mpv 进程退出兜底恢复主窗 target={target:?}"
         ));
-        let _ = app.emit(
-            "mpv-integrated-phase",
-            json!({ "phase": "idle", "reason": "mpv-died" }),
-        );
-        if let Some(main_hwnd) = main_hwnd_of(app) {
-            win32::set_dwm_transitions_disabled(main_hwnd, true);
-            win32::apply_restore_target(main_hwnd, target);
-            win32::bring_to_front_clean(main_hwnd);
-            win32::set_dwm_transitions_disabled(main_hwnd, false);
-        }
+        let app2 = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let exit_t0 = std::time::Instant::now();
+            let _ = app2.emit(
+                "mpv-integrated-phase",
+                json!({ "phase": "exiting", "reason": "mpv-died" }),
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(18)).await;
+            let fg_ok = restore_main_on_ui_thread(&app2, Some(target), true).await;
+            let _ = ensure_main_foreground_on_ui_thread(&app2, true).await;
+            crate::libmpv::trace(&format!("[mpv/integrated] on_mpv_died fg_ok={fg_ok}"));
+            let _ = app2.emit(
+                "mpv-integrated-phase",
+                json!({ "phase": "returned", "reason": "mpv-died" }),
+            );
+            guard_foreground_after_exit(app2, Some(exit_seq), exit_t0).await;
+        });
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -875,7 +923,7 @@ pub fn focus_active_player() -> bool {
             if win32::is_iconic(h) {
                 win32::restore_window(h);
             }
-            win32::bring_to_front_clean(h);
+            let _ = win32::bring_to_front_reliable(h);
             return true;
         }
         false
@@ -883,6 +931,211 @@ pub fn focus_active_player() -> bool {
     #[cfg(not(target_os = "windows"))]
     {
         false
+    }
+}
+
+/// 统一真前台唤起主窗口（托盘左键 / 重复启动 / 取消起播共用），绝不使用会反噬掉底的定时置顶。
+pub fn bring_main_to_front(app: &AppHandle) {
+    if !is_active() {
+        let _ = app.emit(
+            "mpv-integrated-phase",
+            json!({ "phase": "returned", "reason": "manual-show" }),
+        );
+    }
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = app2.get_webview_window("main") {
+            let _ = w.show();
+            let _ = w.unminimize();
+            #[cfg(target_os = "windows")]
+            if let Ok(hwnd) = w.hwnd() {
+                let _ = win32::bring_to_front_reliable(hwnd.0 as isize);
+                return;
+            }
+            let _ = w.set_focus();
+        }
+    });
+}
+
+/// 独立窗口 +「播放时隐藏主窗」模式：先播 220ms 影院熄灯过渡再隐藏主窗，避免突兀瞬间消失。
+pub async fn hide_main_with_transition(app: &AppHandle, title: &str) {
+    let _ = app.emit(
+        "mpv-integrated-phase",
+        json!({ "phase": "entering", "title": title }),
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(220)).await;
+    let app2 = app.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = app2.get_webview_window("main") {
+            #[cfg(target_os = "windows")]
+            let hwnd = w.hwnd().ok().map(|h| h.0 as isize);
+            #[cfg(target_os = "windows")]
+            if let Some(h) = hwnd {
+                win32::set_dwm_transitions_disabled(h, true);
+            }
+            if let Err(e) = w.hide() {
+                crate::libmpv::trace(&format!("[lc-2057] 隐藏主窗失败（不影响播放）: {e}"));
+            } else {
+                crate::libmpv::trace("[lc-2057] 已隐藏主窗，等播放器关闭后恢复");
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(h) = hwnd {
+                win32::set_dwm_transitions_disabled(h, false);
+            }
+        }
+        let _ = tx.send(());
+    });
+    let _ = rx.await;
+    // 隐藏完成后释放过渡态，避免用户播放期间手动点托盘恢复主窗时被黑幕挡住
+    let _ = app.emit(
+        "mpv-integrated-phase",
+        json!({ "phase": "idle", "reason": "hidden" }),
+    );
+}
+
+/// 独立窗口 +「播放时隐藏主窗」模式退出恢复：
+/// 彻底移除旧版会 1.2s 后反噬掉底的 `set_always_on_top(true/false)`，
+/// 改为在主窗 UI 线程执行 `AttachThreadInput` 真前台激活 + 影院揭幕物理弹簧过渡 + 进程退出前台守护。
+pub fn restore_hidden_main_with_transition(app: AppHandle) {
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
+    if w.is_visible().unwrap_or(false) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let exit_t0 = std::time::Instant::now();
+        let _ = app.emit(
+            "mpv-integrated-phase",
+            json!({ "phase": "exiting", "reason": "player-closed" }),
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(18)).await;
+        let fg_ok = restore_main_on_ui_thread(&app, None, true).await;
+        let _ = ensure_main_foreground_on_ui_thread(&app, true).await;
+        crate::libmpv::trace(&format!(
+            "[lc-2057] 播放器已关闭 → 主线程真前台恢复主窗 fg_ok={fg_ok}"
+        ));
+        let _ = app.emit(
+            "mpv-integrated-phase",
+            json!({ "phase": "returned", "reason": "player-closed" }),
+        );
+        #[cfg(target_os = "windows")]
+        guard_foreground_after_exit(app, None, exit_t0).await;
+    });
+}
+
+/// 在主窗 UI 线程内原子执行「关 DWM 动画 → 对齐几何(可选) → show/unminimize → 真前台激活」。
+async fn restore_main_on_ui_thread(
+    app: &AppHandle,
+    target: Option<RestoreTarget>,
+    disable_dwm: bool,
+) -> bool {
+    let app2 = app.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+    let dispatched = app.run_on_main_thread(move || {
+        let mut ok = false;
+        if let Some(w) = app2.get_webview_window("main") {
+            #[cfg(target_os = "windows")]
+            if let Ok(hwnd) = w.hwnd() {
+                let h = hwnd.0 as isize;
+                if disable_dwm {
+                    win32::set_dwm_transitions_disabled(h, true);
+                }
+                if let Some(t) = target {
+                    win32::apply_restore_target(h, t);
+                }
+                let _ = w.show();
+                let _ = w.unminimize();
+                ok = win32::bring_to_front_reliable(h);
+            } else {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = (target, disable_dwm);
+                let _ = w.show();
+                let _ = w.unminimize();
+                ok = w.set_focus().is_ok();
+            }
+        }
+        let _ = tx.send(ok);
+    });
+    if dispatched.is_err() {
+        return false;
+    }
+    rx.await.unwrap_or(false)
+}
+
+/// 在主窗 UI 线程复核主窗是否为前台并可选恢复正常 DWM 过渡动画。
+async fn ensure_main_foreground_on_ui_thread(app: &AppHandle, reenable_dwm: bool) -> bool {
+    let app2 = app.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+    let dispatched = app.run_on_main_thread(move || {
+        let mut ok = false;
+        if let Some(w) = app2.get_webview_window("main") {
+            #[cfg(target_os = "windows")]
+            if let Ok(hwnd) = w.hwnd() {
+                let h = hwnd.0 as isize;
+                ok = if win32::is_foreground(h) {
+                    true
+                } else {
+                    win32::bring_to_front_reliable(h)
+                };
+                if reenable_dwm {
+                    win32::set_dwm_transitions_disabled(h, false);
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = reenable_dwm;
+                ok = w.set_focus().is_ok();
+            }
+        }
+        let _ = tx.send(ok);
+    });
+    if dispatched.is_err() {
+        return false;
+    }
+    rx.await.unwrap_or(false)
+}
+
+/// 退播后的短暂前台守护（仅在 550ms 安全窗口内、且 `seq` 未变、主窗可见未最小化时生效）：
+/// 防止 `mpv.exe` 销毁窗口/释放 DXGI SwapChain 瞬间 Windows 把焦点错交给桌面上排在后面的其他软件。
+#[cfg(target_os = "windows")]
+async fn guard_foreground_after_exit(
+    app: AppHandle,
+    expected_seq: Option<u64>,
+    exit_t0: std::time::Instant,
+) {
+    for wait_ms in [0u64, 70, 140] {
+        if wait_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+        }
+        if exit_t0.elapsed() > std::time::Duration::from_millis(550) {
+            return;
+        }
+        if let Some(es) = expected_seq {
+            if current_seq() != es {
+                return;
+            }
+        }
+        let Some(main_hwnd) = main_hwnd_of(&app) else {
+            return;
+        };
+        if !win32::is_window_visible(main_hwnd) || win32::is_iconic(main_hwnd) {
+            return;
+        }
+        if !win32::is_foreground(main_hwnd) {
+            let fg_before = win32::foreground_hwnd();
+            let recovered = ensure_main_foreground_on_ui_thread(&app, false).await;
+            crate::libmpv::trace(&format!(
+                "[mpv/integrated] 退播前台守护触发(+{}ms) fg_before={fg_before} main={main_hwnd} recovered={recovered}",
+                exit_t0.elapsed().as_millis()
+            ));
+        }
     }
 }
 
@@ -964,14 +1217,6 @@ fn capture_main_snapshot(app: &AppHandle) -> Option<WindowSnapshot> {
     }
 }
 
-fn ensure_main_visible_fallback(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
-}
-
 // ───────────────────────── Windows 底层实现 ─────────────────────────
 
 #[cfg(target_os = "windows")]
@@ -983,17 +1228,19 @@ mod win32 {
         CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromWindow, SetWindowRgn,
         MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetMessageW, GetWindowPlacement, GetWindowRect,
+        AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetClassNameW,
+        GetForegroundWindow, GetMessageW, GetWindowPlacement, GetWindowRect,
         GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
         PostThreadMessageW, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow,
-        EVENT_OBJECT_LOCATIONCHANGE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, MSG, OBJID_WINDOW,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE,
-        SW_SHOWMAXIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT, WINEVENT_OUTOFCONTEXT,
-        WINEVENT_SKIPOWNPROCESS, WM_QUIT,
+        ASFW_ANY, EVENT_OBJECT_LOCATIONCHANGE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, MSG,
+        OBJID_WINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT,
+        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_QUIT,
     };
 
     const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
@@ -1005,6 +1252,24 @@ mod win32 {
 
     pub fn is_valid_window(hwnd: isize) -> bool {
         hwnd != 0 && unsafe { IsWindow(hwnd as _) != 0 }
+    }
+
+    pub fn is_window_visible(hwnd: isize) -> bool {
+        hwnd != 0 && unsafe { IsWindowVisible(hwnd as _) != 0 }
+    }
+
+    pub fn foreground_hwnd() -> isize {
+        unsafe { GetForegroundWindow() as isize }
+    }
+
+    pub fn is_foreground(hwnd: isize) -> bool {
+        hwnd != 0 && foreground_hwnd() == hwnd
+    }
+
+    pub fn allow_set_foreground(pid: u32) {
+        unsafe {
+            let _ = AllowSetForegroundWindow(pid);
+        }
     }
 
     pub fn is_zoomed(hwnd: isize) -> bool {
@@ -1219,28 +1484,102 @@ mod win32 {
         }
     }
 
-    /// 无常驻置顶副作用的强力置前：先 TOPMOST 压到旧窗正上方，激活焦点后立刻降回 NOTOPMOST。
-    pub fn bring_to_front_clean(hwnd: isize) {
+    /// 真正夺取 Windows 前台焦点的强力置前（根治关播放器后主窗被压到桌面软件最底下）：
+    ///   1. 通过 `AttachThreadInput` 短暂附着当前前台窗口线程与目标窗口线程，合法跨过 Foreground Lock；
+    ///   2. 配合 `AllowSetForegroundWindow(ASFW_ANY)` + `BringWindowToTop` + `SetWindowPos(HWND_TOP)`
+    ///      + `SetForegroundWindow`（若已在目标 UI 线程再补 `SetActiveWindow` + `SetFocus`）；
+    ///   3. 仅当首次仍未夺焦时再走 `TOPMOST → SetForegroundWindow → NOTOPMOST → HWND_TOP` 兜底，
+    ///      确保摘掉置顶后紧补 `HWND_TOP`，绝不被系统甩到普通层窗口队列底端。
+    pub fn bring_to_front_reliable(hwnd: isize) -> bool {
+        if !is_valid_window(hwnd) {
+            return false;
+        }
         unsafe {
+            if is_iconic(hwnd) {
+                ShowWindow(hwnd as _, SW_RESTORE);
+            } else if IsWindowVisible(hwnd as _) == 0 {
+                ShowWindow(hwnd as _, SW_SHOW);
+            }
+
+            let cur_tid = GetCurrentThreadId();
+            let target_tid = GetWindowThreadProcessId(hwnd as _, std::ptr::null_mut());
+            let fg_hwnd = GetForegroundWindow();
+            let fg_tid = if !fg_hwnd.is_null() {
+                GetWindowThreadProcessId(fg_hwnd, std::ptr::null_mut())
+            } else {
+                0
+            };
+
+            let attached_fg = fg_tid != 0
+                && fg_tid != cur_tid
+                && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
+            let attached_target = target_tid != 0
+                && target_tid != cur_tid
+                && target_tid != fg_tid
+                && AttachThreadInput(cur_tid, target_tid, 1) != 0;
+
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            BringWindowToTop(hwnd as _);
             SetWindowPos(
                 hwnd as _,
-                HWND_TOPMOST,
+                HWND_TOP,
                 0,
                 0,
                 0,
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
             );
-            SetForegroundWindow(hwnd as _);
-            SetWindowPos(
-                hwnd as _,
-                HWND_NOTOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE,
-            );
+            let mut ok = SetForegroundWindow(hwnd as _) != 0;
+            if cur_tid == target_tid {
+                let _ = SetActiveWindow(hwnd as _);
+                let _ = SetFocus(hwnd as _);
+            }
+
+            if !ok || GetForegroundWindow() != (hwnd as _) {
+                SetWindowPos(
+                    hwnd as _,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
+                ok = SetForegroundWindow(hwnd as _) != 0;
+                BringWindowToTop(hwnd as _);
+                if cur_tid == target_tid {
+                    let _ = SetActiveWindow(hwnd as _);
+                    let _ = SetFocus(hwnd as _);
+                }
+                SetWindowPos(
+                    hwnd as _,
+                    HWND_NOTOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+                // 关键：摘掉 NOTOPMOST 后显式补一次 HWND_TOP，绝不让 Windows 把它落回普通层最底端
+                SetWindowPos(
+                    hwnd as _,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+
+            if attached_target {
+                AttachThreadInput(cur_tid, target_tid, 0);
+            }
+            if attached_fg {
+                AttachThreadInput(cur_tid, fg_tid, 0);
+            }
+
+            ok || GetForegroundWindow() == (hwnd as _)
         }
     }
 

@@ -4687,12 +4687,7 @@ fn show_main_window(app: &tauri::AppHandle) {
     if mpv_integrated::focus_active_player() {
         return;
     }
-    use tauri::Manager;
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
+    mpv_integrated::bring_main_to_front(app);
 }
 
 /// [lc-1435] 系统托盘：左键点击显示主窗口；右键菜单「显示主窗口 / 退出」。

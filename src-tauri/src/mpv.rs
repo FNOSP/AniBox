@@ -180,7 +180,7 @@ impl<S: GatePeek> Iterator for GatedLines<S> {
 }
 
 /// 观察 id ↔ 属性名（前端 switch 依赖这些 id；6=fullscreen 只用于镜像到 Tauri 窗口）
-const OBSERVED: [(u64, &str); 15] = [
+const OBSERVED: [(u64, &str); 16] = [
     (1, "time-pos"),
     (2, "duration"),
     (3, "pause"),
@@ -211,11 +211,15 @@ const OBSERVED: [(u64, &str); 15] = [
     // [lc-2301] 短剧清晰度切换请求（modernz 底栏菜单写入，Rust 转成事件给前端重播）。
     // 独立 id：不并进上面的 match 分支，读一次就清空（见下面的处理块）。
     (15, "user-data/anibox/quality-request"),
+    // 软件内一体模式：右上角 ✕ / q 触发原地退播回主窗（不杀进程，热驻留）。
+    (16, "user-data/anibox/integrated-exit"),
 ];
 
 /// [lc-2301] 「短剧清晰度切换请求」的观察 id（与 OBSERVED 里的条目对应）。
 /// 单独抽成常量：处理块在 match 之外（读一次就清空，避免属性回抛重复触发）。
 const QUALITY_REQUEST_ID: u64 = 15;
+/// 软件内一体模式退播请求观察 id（读一次就清空）。
+const INTEGRATED_EXIT_ID: u64 = 16;
 
 /// [lc-2125] 对外暴露观察表：复用会话时要重注册（mpv 常驻，升级后旧会话缺新属性）。
 pub fn observed_properties() -> &'static [(u64, &'static str)] {
@@ -247,6 +251,8 @@ pub struct MpvSession {
     /// [lc-2108] 期望的窗口标题：file-loaded 时 mpv 会把 `title` 重置成文件名
     /// （单条 loadfile = URL 末段 hash），事件循环用这个值重设。
     title_hint: Arc<Mutex<Option<String>>>,
+    /// 本会话是否以「软件内一体模式」启动（与独立窗口/短剧会话隔离，切换时自动重建）。
+    integrated: bool,
 }
 
 unsafe impl Send for MpvSession {}
@@ -685,6 +691,11 @@ impl MpvSession {
         self.vertical.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    /// 当前会话是否为软件内一体模式。
+    pub fn is_integrated(&self) -> bool {
+        self.integrated
+    }
+
     /// 拉起独立 mpv 进程并连上 IPC（幂等：实例常驻，播放/停止只切播放状态）
     ///
     /// `initial_url`：启动即加载的播放列表/直链（None = idle 启动，等 loadfile）。
@@ -703,6 +714,8 @@ impl MpvSession {
         extra_args: Vec<String>,
         // [lc-2101] 竖屏（短剧）：窗口按 --autofit 高度自适应，宽度跟随视频真实比例（零黑边）
         vertical: bool,
+        integrated: bool,
+        integrated_snap: Option<crate::mpv_integrated::WindowSnapshot>,
     ) -> Result<Arc<MpvSession>, String> {
         let name = format!("anibox-mpv-{}", std::process::id());
         let path = pipe_path(&name);
@@ -786,7 +799,10 @@ impl MpvSession {
         }
         // [lc-2053] 启动窗口 = 主窗物理宽度 × 16:9 反推高度：和软件差不多大，
         // 且 16:9 片源正好铺满不留上下黑边。装不进工作区时 window_size_for 收边。
-        if let Some(geo) = startup_geometry(&app, vertical) {
+        // 软件内一体模式改为直接对齐主窗真实矩形 + 最大化态 + 禁自动改窗比例（原独立模式不动）。
+        if integrated {
+            args.extend(crate::mpv_integrated::mpv_startup_args(integrated_snap));
+        } else if let Some(geo) = startup_geometry(&app, vertical) {
             args.push(geo);
         }
         // [lc-2075] 玻璃模糊关：modernz 不再挂载玻璃 shader（发蓝机器的自救开关；
@@ -923,7 +939,7 @@ impl MpvSession {
         // 但任务栏纹丝不动。图标改由构建期 tools/patch-mpv-icon.mjs 写进 mpv.exe
         // 自身资源，运行时无需任何动作。
         #[cfg(target_os = "windows")]
-        {
+        if !integrated {
             let app2 = app.clone();
             tauri::async_runtime::spawn(async move {
                 if let Some(pid) = pid {
@@ -946,6 +962,7 @@ impl MpvSession {
             fs_expect: fs_expect.clone(),
             vertical: vertical_flag.clone(),
             title_hint: title_hint.clone(),
+            integrated,
         });
 
         // ── 3) 读线程：事件 → tauri emit；回包 → 唤醒等待者
@@ -1104,6 +1121,9 @@ impl MpvSession {
                                     .unwrap_or(0);
                                 crate::libmpv::trace(&format!("mpv file-loaded（媒体就绪，加载耗时 {took}ms）"));
                                 let _ = app2.emit("mpv-load", json!({ "phase": "loaded" }));
+                                if integrated {
+                                    crate::mpv_integrated::notify_file_loaded();
+                                }
                                 // [lc-2108] 窗口标题兜底重设：mpv 在 file-loaded 时会把
                                 // `title` 属性重置回文件名（单条 loadfile 时即 URL 末段 hash）。
                                 // loadfile 前设一次、这里再设一次，才能保证标题栏不闪成数字。
@@ -1174,6 +1194,10 @@ impl MpvSession {
                                     } else {
                                         format!("播放失败：{err}")
                                     };
+                                    // 一体模式下若尚未切给 mpv（仍在主窗过渡幕），立即撤幕让主窗展示失败提示
+                                    if integrated {
+                                        crate::mpv_integrated::abort_enter(&app2, None, "load-error");
+                                    }
                                     // ① 抛给页面（内嵌形态能看到 HTML 提示）
                                     let _ = app2.emit("mpv-end", json!({ "reason": reason, "error": err }));
                                     // ② 同时用 mpv 自己的 OSD 显示 —— 全页/全屏时「挖洞 = 整窗」，
@@ -1448,6 +1472,28 @@ impl MpvSession {
                             write_from_reader(&tx, &line);
                         }
                     }
+                    // 软件内一体模式：右上角 ✕ / q 写入退播请求 → 异步原位切回主窗（绝不在读线程阻塞）
+                    if id == INTEGRATED_EXIT_ID {
+                        if let Some(raw) = v.get("data").and_then(|x| x.as_str()) {
+                            let s = raw.trim().trim_matches('"');
+                            if !s.is_empty() {
+                                let line = json!({
+                                    "command": ["set_property", "user-data/anibox/integrated-exit", ""],
+                                })
+                                .to_string()
+                                    + "\n";
+                                write_from_reader(&tx, &line);
+                                if integrated {
+                                    let app3 = app2.clone();
+                                    let reason = s.to_string();
+                                    tauri::async_runtime::spawn(async move {
+                                        crate::mpv_integrated::exit_to_main(app3, &reason).await;
+                                    });
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if id == 6 {
                         // [lc-093] fullscreen 现在承载两件事：① App 形态（内嵌/全页）的镜像；
                         // ② uosc 底栏双形态的判据（uosc 用 mp.get_property_bool('fullscreen')
@@ -1455,6 +1501,9 @@ impl MpvSession {
                         // 嵌入窗（--wid）下 mpv 的 update_fullscreen_state 会 early-return，
                         // 所以改这个属性只是状态标记，不会动窗口几何（已实测：几何不变）。
                         let on = v.get("data").and_then(|d| d.as_bool()).unwrap_or(false);
+                        if integrated {
+                            crate::mpv_integrated::set_fullscreen(on);
+                        }
                         let mirrored = {
                             let mut g = fs_expect2.lock().unwrap();
                             let hit = *g == Some(on);
@@ -1490,6 +1539,10 @@ impl MpvSession {
                 crate::fnos_progress::flush_on_exit(app2.clone());
                 // [speed] mpv 退出：把最后一次调速立即落盘（防抖线程可能被进程一起带走）。
                 crate::playback_speed::flush(&app2);
+                // 一体模式兜底：mpv 被 Alt+F4 / 外部结束时，把隐藏中的主窗按最后坐标恢复出来。
+                if integrated {
+                    crate::mpv_integrated::on_mpv_died(&app2);
+                }
                 let _ = app2.emit(
                     "mpv-load",
                     json!({ "phase": "ended", "reason": "ipc-closed" }),

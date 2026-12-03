@@ -264,7 +264,9 @@ pub async fn stop_potplayer(app: &AppHandle, state: &AppState, emit_end: bool) {
 
 /// 清理全部播放器（退出 / player_stop 共用）。
 pub async fn stop_all(app: &AppHandle, state: &AppState, emit_end: bool) {
-    if let Some(m) = state.mpv.lock().await.as_ref() {
+    if crate::mpv_integrated::is_active() {
+        crate::mpv_integrated::exit_to_main(app.clone(), "stop-all").await;
+    } else if let Some(m) = state.mpv.lock().await.as_ref() {
         let _ = m.stop().await;
     }
     stop_potplayer(app, state, emit_end).await;
@@ -368,23 +370,80 @@ pub async fn launch(
     ));
     match kind.as_str() {
         "mpv" => {
-            let r = launch_mpv(
-                app, state, cfg, url, title, resume_secs, duration_secs, headers, playlist_start,
-                direct,
-            )
-            .await;
-            // [lc-2057] 起播成功后才隐藏主窗（失败要让用户看见错误），并盯进程退出恢复。
-            if r.is_ok() && cfg.hide_main_on_play {
-                hide_main_window(app);
-                let pid = state
-                    .mpv
-                    .lock()
-                    .await
-                    .as_ref()
-                    .and_then(|m| *m.pid.lock().unwrap());
-                spawn_exit_watcher(app.clone(), pid);
+            // 软件内一体模式：仅自带 mpv + 开关打开 + 非短剧竖屏片源（短剧与原有独立窗口完全不动）
+            let is_vertical = headers.map(|h| h.vertical).unwrap_or(false);
+            let use_integrated = cfg!(target_os = "windows")
+                && cfg.player_integrated
+                && !cfg.player_kind.trim().eq_ignore_ascii_case("mpv-local")
+                && !is_vertical;
+
+            if use_integrated {
+                let (seq, snap) = crate::mpv_integrated::begin_enter(app, title);
+                let r = launch_mpv(
+                    app,
+                    state,
+                    cfg,
+                    url,
+                    title,
+                    resume_secs,
+                    duration_secs,
+                    headers,
+                    playlist_start,
+                    direct,
+                    true,
+                    snap,
+                )
+                .await;
+                match r {
+                    Ok(is_reuse) => {
+                        let pid = state
+                            .mpv
+                            .lock()
+                            .await
+                            .as_ref()
+                            .and_then(|m| *m.pid.lock().unwrap());
+                        if let Some(pid) = pid {
+                            crate::mpv_integrated::spawn_reveal(app.clone(), pid, seq, is_reuse);
+                        } else {
+                            crate::mpv_integrated::abort_enter(app, Some(seq), "missing-pid");
+                        }
+                        Ok(())
+                    }
+                    Err(e) => {
+                        crate::mpv_integrated::abort_enter(app, Some(seq), "launch-failed");
+                        Err(e)
+                    }
+                }
+            } else {
+                let r = launch_mpv(
+                    app,
+                    state,
+                    cfg,
+                    url,
+                    title,
+                    resume_secs,
+                    duration_secs,
+                    headers,
+                    playlist_start,
+                    direct,
+                    false,
+                    None,
+                )
+                .await
+                .map(|_| ());
+                // [lc-2057] 起播成功后才隐藏主窗（失败要让用户看见错误），并盯进程退出恢复。
+                if r.is_ok() && cfg.hide_main_on_play {
+                    hide_main_window(app);
+                    let pid = state
+                        .mpv
+                        .lock()
+                        .await
+                        .as_ref()
+                        .and_then(|m| *m.pid.lock().unwrap());
+                    spawn_exit_watcher(app.clone(), pid);
+                }
+                r
             }
-            r
         }
         "potplayer" => {
             // [lc-2057] PotPlayer 不参与「隐藏主窗」：只做自带 mpv 这一支（用户明确要求）。
@@ -418,7 +477,9 @@ async fn launch_mpv(
     headers: Option<&HttpHeaders>,
     playlist_start: Option<usize>,
     direct: bool,
-) -> Result<(), String> {
+    integrated: bool,
+    integrated_snap: Option<crate::mpv_integrated::WindowSnapshot>,
+) -> Result<bool, String> {
     // [lc-2123] 非短剧车道起播：清掉短剧会话（队列 + 活跃标记）。
     // 判据用 `headers.vertical`（只有短剧会置 true，见 duanju::play_impl）——
     // **不能无条件清**：短剧连播/切集也走 launch，无条件清会把连播链打断。
@@ -518,19 +579,46 @@ async fn launch_mpv(
     }
     let mut slot = state.mpv.lock().await;
     let existing = match slot.as_ref() {
-        Some(m) if !m.is_dead().await => Some(m.clone()),
+        Some(m) if !m.is_dead().await => {
+            // 模式切换（一体 ↔ 独立/短剧）：两者启动参数与窗口策略不同，先收掉旧会话再按新模式重建
+            if m.is_integrated() != integrated {
+                crate::libmpv::trace(&format!(
+                    "[player] 会话模式变化 ({} -> {})，重建 mpv 会话",
+                    m.is_integrated(),
+                    integrated
+                ));
+                if m.is_integrated() {
+                    crate::mpv_integrated::reset_and_stop_hook();
+                }
+                m.shutdown().await;
+                *slot = None;
+                None
+            } else {
+                Some(m.clone())
+            }
+        }
         Some(m) => {
+            if m.is_integrated() {
+                crate::mpv_integrated::reset_and_stop_hook();
+            }
             m.shutdown().await;
+            *slot = None;
             None
         }
         None => None,
     };
+    let is_reuse = existing.is_some();
     // [lc-2137] **取到 session 后立刻释放 AppState.mpv 锁**：原实现整个复用分支都持锁，
     // 连播时后台的竖屏调窗任务（state.mpv.lock）与下一次 play 都会阻塞在这把锁上，
     // 表现为 launch 花 15s 返回（实际 IPC 都是即时的）。锁只需保护「取/建会话」这一步。
     drop(slot);
     let s = match existing {
         Some(m) => {
+            // 软件内一体模式复用热驻留会话：清掉可能残留的全屏/暂停态，确保进播与主窗精确对齐并自动起播
+            if integrated {
+                let _ = m.command_no_reply(json!(["set", "fullscreen", "no"])).await;
+                let _ = m.command_no_reply(json!(["set", "pause", "no"])).await;
+            }
             // 复用会话：mpv 已过启动期，IPC 不卡。标题先于 loadfile。
             // 多条目播放列表也先写「起播集」标题：容器 Title tag 会顶掉 #EXTINF，
             // 留空会让首集退化成容器标题（只剩剧名）。后续每一集由 mpv.rs 的
@@ -728,6 +816,8 @@ async fn launch_mpv(
                 Some(title.to_string()),
                 extra,
                 headers.map(|h| h.vertical).unwrap_or(false),
+                integrated,
+                integrated_snap,
             )
             .await?
         }
@@ -744,7 +834,7 @@ async fn launch_mpv(
     // [lc-2137] 写回会话时**重新短暂加锁**（不在整个分支里持有）。
     // 复用分支下 s 就是原会话，写回是幂等的；新建分支在这里落库。
     *state.mpv.lock().await = Some(s);
-    Ok(())
+    Ok(is_reuse)
 }
 
 /// [lc-2304] 起播后查询「这条目有几档清晰度」，多档才推给 mpv 底栏按钮。

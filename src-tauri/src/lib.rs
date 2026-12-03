@@ -124,6 +124,8 @@ mod winshutdown;
 // [lc-1907] mpv 窗口 owner 收编（原型 v1）：挂 owner + 跟随主窗口移动 + DWM 圆角
 #[cfg(target_os = "windows")]
 mod mpvwin;
+// 软件内一体播放窗口引擎（路线 A：整窗 1:1 原位无缝交接 + 原生单窗拖动 + 热驻留）
+mod mpv_integrated;
 // [speed] 按剧集（item guid）持久化 mpv 播放速度（app_data_dir/playback-speed.json）
 mod playback_speed;
 // [player] 统一播放启动封装（mpv / 本机 PotPlayer）+ 本地 HTTP relay
@@ -300,6 +302,8 @@ async fn save_config(app: AppHandle, state: State<'_, AppState>, config: Config)
         config.mpv_window_owner = cur.mpv_window_owner;
         // [lc-1909] 播放打开方式只由 set_settings 修改（登录页整份快照不含该键）
         config.player_open_mode = cur.player_open_mode.clone();
+        // 软件内一体播放开关同样只由 set_settings 修改（防登录页快照覆写）
+        config.player_integrated = cur.player_integrated;
         // mpv_path：mpv-local 模式的自定义路径由设置面板维护；登录页高级项不再回写
         //（随包/自动探测路径在启动时由 resolve_bundled_paths 重算，保护现值无副作用）
         config.mpv_path = cur.mpv_path.clone();
@@ -3741,6 +3745,16 @@ async fn player_stop(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
     Ok(())
 }
 
+/// 软件内一体模式起播过渡幕点击右上角 ✕ 取消起播：中止交接、停播并撤幕。
+#[tauri::command]
+async fn mpv_integrated_cancel(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    mpv_integrated::abort_enter(&app, None, "user-cancel");
+    if let Some(m) = state.mpv.lock().await.as_ref().cloned() {
+        m.command_no_reply(json!(["stop"])).await;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn mpv_toggle_pause(state: State<'_, AppState>) -> Result<(), String> {
     let slot = state.mpv.lock().await;
@@ -3967,6 +3981,8 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
         "playerGlassBlur": cfg.player_glass_blur,
         // [lc-2057] 播放时自动隐藏主窗（播放器关闭后再显示）
         "hideMainOnPlay": cfg.hide_main_on_play,
+        // 软件内一体播放开关（仅自带 mpv 非短剧生效，默认 false 保留原独立窗口）
+        "playerIntegrated": cfg.player_integrated,
         // [lc-2090] 更新提醒关闭（true = 完全停止检测更新；关闭动作前端有二次确认）
         "updateRemindOff": cfg.update_remind_off,
         // [lc-2190] 发现页 IPTV 直播源（空 = 内置公共聚合源；iptvDefaultSources 仅供占位提示）
@@ -3985,6 +4001,9 @@ async fn set_settings(
 ) -> Result<Value, String> {
     let old_engine = crate::danmaku::resolve_engine(&*state.config.read().await).to_string();
     let mut cfg = state.config.read().await.clone();
+    let old_integrated = cfg.player_integrated;
+    let old_skin = cfg.player_skin.clone();
+    let old_glass_blur = cfg.player_glass_blur;
     if let Some(v) = arg.get("exitMode") {
         let s = v.as_str().unwrap_or("");
         if !matches!(s, "exit" | "tray" | "ask") {
@@ -4196,6 +4215,10 @@ async fn set_settings(
     if let Some(v) = arg.get("hideMainOnPlay") {
         cfg.hide_main_on_play = v.as_bool().ok_or("hideMainOnPlay 必须是布尔值")?;
     }
+    // 软件内一体播放开关（默认 false 保持原独立窗口；切开关时清理后台热驻留会话使下次立生效）
+    if let Some(v) = arg.get("playerIntegrated") {
+        cfg.player_integrated = v.as_bool().ok_or("playerIntegrated 必须是布尔值")?;
+    }
     // [lc-2090] 更新提醒关闭（前端关闭动作自带二次确认；后端只存布尔）。
     if let Some(v) = arg.get("updateRemindOff") {
         cfg.update_remind_off = v.as_bool().ok_or("updateRemindOff 必须是布尔值")?;
@@ -4227,6 +4250,20 @@ async fn set_settings(
     }
     // [gamepad] 热更新后台轮询线程的阈值/开关（无需重启）
     gamepad::update_settings(&cfg);
+    // 切换一体模式 / 皮肤 / 玻璃模糊时，若后台存在停车的隐藏一体会话则顺手收掉，让下次起播立刻应用新参数
+    let player_visual_changed = old_integrated != cfg.player_integrated
+        || old_skin != cfg.player_skin
+        || old_glass_blur != cfg.player_glass_blur;
+    if player_visual_changed && !mpv_integrated::is_active() && mpv_integrated::has_session() {
+        let mut slot = state.mpv.lock().await;
+        if let Some(m) = slot.as_ref() {
+            if m.is_integrated() {
+                mpv_integrated::reset_and_stop_hook();
+                m.shutdown().await;
+                *slot = None;
+            }
+        }
+    }
     Ok(json!({
         "exitMode": cfg.exit_mode,
         "perfMode": cfg.perf_mode,
@@ -4261,6 +4298,8 @@ async fn set_settings(
         "playerGlassBlur": cfg.player_glass_blur,
         // [lc-2057] 播放时自动隐藏主窗（播放器关闭后再显示）
         "hideMainOnPlay": cfg.hide_main_on_play,
+        // 软件内一体播放开关（仅自带 mpv 非短剧生效，默认 false 保留原独立窗口）
+        "playerIntegrated": cfg.player_integrated,
         // [lc-2090] 更新提醒关闭
         "updateRemindOff": cfg.update_remind_off,
         // [lc-2190] 发现页 IPTV 直播源
@@ -4642,6 +4681,10 @@ async fn resolve_close(app: AppHandle, action: String) -> Result<(), String> {
 /// 为什么单独抽出来：`show()` 单独用不够 —— 窗口可能处于**最小化**（`show` 不会还原）
 /// 或被播放器隐藏（lc-2057 隐藏主窗），还可能压在别的窗口下面。三步齐全才叫"叫出来了"。
 fn show_main_window(app: &tauri::AppHandle) {
+    // 一体播放期托盘/单实例唤起：直接把正在播放的 mpv 窗拉回前台，不把隐藏主窗叠出来串层
+    if mpv_integrated::focus_active_player() {
+        return;
+    }
     use tauri::Manager;
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -5467,6 +5510,7 @@ pub fn run() {
             subtitle_sources::subtitle_download,
             open_browser_window,
             player_stop,
+            mpv_integrated_cancel,
             // [lc-2305] 切清晰度（前端收到 anibox-quality-switch 事件后调）
             apply_quality_switch,
             // [lc-1909] 软件内播放（内嵌模式）：enter / 矩形钉位 / leave（Windows 专属实现，
@@ -5577,6 +5621,8 @@ pub fn run() {
                 let st = app_handle.state::<AppState>();
                 // [gamepad] 停止手柄轮询线程（≤8ms 自行退出）
                 gamepad::stop();
+                // 停止一体播放窗口钩子线程
+                mpv_integrated::reset_and_stop_hook();
                 if let Ok(mut slot) = st.mpv.try_lock() {
                     if let Some(m) = slot.as_ref() {
                         let _ = tauri::async_runtime::block_on(m.shutdown());

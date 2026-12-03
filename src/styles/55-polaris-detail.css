@@ -1669,29 +1669,30 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   justify-content: center;
   gap: 8px;
   padding: 24px 28px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.5);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow:
-    inset 0 0.7px 0 rgba(255, 255, 255, 0.9),
-    inset 0 0 0 0.7px rgba(0, 0, 0, 0.1),
-    0 14px 30px rgba(0, 0, 0, 0.18);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 42px rgba(0, 0, 0, 0.3);
   /* [lc-2413] 顺序不能反：压缩器去重时保留「同名属性的最后一条」，
      `-webkit-` 必须写在标准属性**前面**，否则标准那条被吃掉、只剩前缀版
      （Chrome/WebView2 不认 `-webkit-backdrop-filter`，computed 直接是 none）。
      `brightness(1)` 也删掉：恒等变换无作用，但会被压成非法的 `brightness()`。 */
-  -webkit-backdrop-filter: blur(20px) saturate(1.7);
-  backdrop-filter: blur(20px) saturate(1.7);
-  transition: transform 0.2s cubic-bezier(0.25, 1, 0.5, 1), background 0.2s;
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  transition: transform 0.2s cubic-bezier(0.25, 1, 0.5, 1), background 0.2s, border-color 0.2s;
 }
 .pdt-spec-group:hover {
-  background: rgba(255, 255, 255, 0.58);
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.16);
   transform: translateY(-2px);
 }
-/* 组头（Polaris @6912）：13px / 700 / 大写 / 1px 字距 / 黑 55% */
+/* 组头：对齐 .pdt-bgm-coll-k（rgba(255,255,255,0.48)） */
 .pdt-spec-head {
   font-size: 13px;
   font-weight: 700;
-  color: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.48);
   text-transform: uppercase;
   letter-spacing: 1px;
   margin-bottom: 6px;
@@ -1699,29 +1700,30 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   align-items: center;
   gap: 8px;
 }
-/* 值（Polaris @6924）：20px / 600 / 黑 88% / 0.2px 字距 */
+/* 值：对齐 .pdt-bgm-coll-v（rgba(255,255,255,0.92)） */
 .pdt-spec-val {
   font-size: 20px;
   font-weight: 600;
-  color: rgba(0, 0, 0, 0.88);
+  color: rgba(255, 255, 255, 0.92);
   letter-spacing: 0.2px;
   line-height: 1.2;
 }
-/* 标签（Polaris @6932）：13px / 500 / 黑 55% */
+/* 标签：对齐 .pdt-bgm-coll-k（rgba(255,255,255,0.48)） */
 .pdt-spec-lbl {
   font-size: 13px;
   font-weight: 500;
-  color: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.48);
 }
-/* 技术徽标（Polaris @6940）：10px / 700 / 黑 75% / 黑 10% 底 / radius 4 */
+/* 技术徽标：对齐 .pdt-bgm-tag（白 84% / 白 6% 底 / 白 9% 边） */
 .pdt-tech-badge {
   display: inline-block;
   font-size: 10px;
   font-weight: 700;
-  color: rgba(0, 0, 0, 0.75);
-  background: rgba(0, 0, 0, 0.1);
+  color: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 5px;
   margin-top: 4px;
   align-self: flex-start;
 }
@@ -1744,17 +1746,17 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.48);
   cursor: pointer;
   transition: color 0.15s ease, background 0.15s ease;
 }
 .pdt-dm-refresh:hover:not(:disabled) {
-  color: rgba(0, 0, 0, 0.85);
-  background: rgba(0, 0, 0, 0.08);
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
 }
 .pdt-dm-refresh:disabled {
   cursor: default;
-  opacity: 0.65;
+  opacity: 0.5;
 }
 .pdt-dm-refresh.is-spinning svg {
   animation: pdt-dm-spin 0.85s linear infinite;
@@ -1779,41 +1781,33 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   line-height: 1.3;
   padding: 2px 7px;
   border-radius: 5px;
+  border: 1px solid transparent;
   white-space: nowrap;
   letter-spacing: 0.1px;
 }
 .pdt-dm-pill.is-hit {
-  color: #166534;
-  background: rgba(22, 163, 74, 0.16);
+  color: #7ee0a8;
+  background: rgba(52, 199, 120, 0.16);
+  border-color: rgba(52, 199, 120, 0.3);
 }
 .pdt-dm-pill.is-mapped {
-  color: #1e40af;
-  background: rgba(37, 99, 235, 0.14);
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.3);
 }
 .pdt-dm-pill.is-ready {
-  color: rgba(0, 0, 0, 0.72);
-  background: rgba(0, 0, 0, 0.09);
+  color: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.09);
 }
 .pdt-dm-pill.is-muted {
-  color: rgba(0, 0, 0, 0.46);
-  background: rgba(0, 0, 0, 0.05);
+  color: rgba(255, 255, 255, 0.44);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
 }
 
 /* ── [lc-2406] 资源详情行（完整路径）────────────────────────────────────────
-   位置：原来展开按钮的地方（规格网格下方）。
-   对照用户给的第二张图：标签与路径同一行、**完整路径**、行尾一个 ›。
-
-   [lc-2407] 用户纠正：「那个长条底加回来」—— 上一版我把玻璃底去掉了（读图二时
-   判断成裸文字行），实际用户要的是**保留原来的玻璃长条底色**，只是内容换成完整路径。
-   所以这里加回与四个规格方块同一套玻璃板配方（`main.css:7005`）：
-   50% 白底 + inset 0.7px 高光 + inset 0.7px 黑 10% 描边 + 0 14px 30px 投影
-   + blur(20px) saturate(1.7)，圆角 14、内边距与 .pdt-spec-group 同档（24px 28px）。
-   这样它和上面四个方块读起来是同一组玻璃元素，而不是一块"掉在地上的裸字"。
-
-   排版：标签与路径同一行（baseline 对齐），行尾一个 › 指向右侧。
-   路径按 `/` 拆段渲染（.pdt-path-seg），段整体不可拆、换行只发生在段间 ——
-   与 `.mved-file-path`（lc-2275/2276）同一套做法，理由写在 PolarisFilePath.tsx 里。
-   最多两行，超出省略；完整路径始终在 title 里，悬停可看。 */
+   暗透液态玻璃表面 1:1 对齐下方 .pdt-bgm-card（.pdt-bgm-empty-bar 圆角 14px）。 */
 .pdt-filepath-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -1824,32 +1818,31 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   min-width: 0;
   box-sizing: border-box;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow:
-    inset 0 0.7px 0 rgba(255, 255, 255, 0.9),
-    inset 0 0 0 0.7px rgba(0, 0, 0, 0.1),
-    0 14px 30px rgba(0, 0, 0, 0.18);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 42px rgba(0, 0, 0, 0.3);
   /* [lc-2413] 顺序不能反：压缩器去重时保留「同名属性的最后一条」，
      `-webkit-` 必须写在标准属性**前面**，否则标准那条被吃掉、只剩前缀版
      （Chrome/WebView2 不认 `-webkit-backdrop-filter`，computed 直接是 none）。
      `brightness(1)` 也删掉：恒等变换无作用，但会被压成非法的 `brightness()`。 */
-  -webkit-backdrop-filter: blur(20px) saturate(1.7);
-  backdrop-filter: blur(20px) saturate(1.7);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
 }
-/* 标签：13px / 600 / **黑 55%**（[lc-2407] 玻璃底是半透明白，深色字才读得清；
-   原来写白 55% 是给"深底裸文字"配的，加到玻璃上会淡到看不见） */
+/* 标签：对齐 .pdt-bgm-coll-k（rgba(255,255,255,0.48)） */
 .pdt-filepath-row-k {
   font-size: 13px;
   font-weight: 600;
-  color: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.48);
   letter-spacing: 0.6px;
   white-space: nowrap;
 }
-/* 路径主体：13px / 等宽 / **黑 88%**（同上，玻璃底上要用深色字）；两行封顶、段间换行 */
+/* 路径主体：对齐 .pdt-bgm-v（rgba(255,255,255,0.9)）；两行封顶、段间换行 */
 .pdt-filepath-row-v {
   font-size: 13px;
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  color: rgba(0, 0, 0, 0.88);
+  color: rgba(255, 255, 255, 0.9);
   line-height: 1.5;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1865,13 +1858,12 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
      多一个空格会让路径看起来有间隙 */
   margin: 0;
 }
-/* 行尾 › ：纯装饰（图二里有），比路径再弱一档
-   [lc-2407] 玻璃底上是深色字，所以这里也用黑（原 白 30% 在白底上等于消失） */
+/* 行尾 › ：纯装饰，弱一档透白 */
 .pdt-filepath-row-chev {
   display: flex;
   align-items: center;
   align-self: center;
-  color: rgba(0, 0, 0, 0.3);
+  color: rgba(255, 255, 255, 0.38);
 }
 .pdt-filepath-row-chev svg {
   width: 14px;
@@ -2955,7 +2947,7 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   .pdt-specs-grid.has-danmaku { grid-template-columns: 1fr; }
   .pdt-specs-grid.has-danmaku .pdt-spec-danmaku { grid-column: auto; }
   .pdt-spec-group,
-  .pdt-specs-grid.has-danmaku .pdt-spec-group { padding: 18px 20px; }
+  .pdt-specs-grid.has-danmaku .pdt-spec-group { padding: 18px 20px; border-radius: 16px; }
   .pdt-logo { max-width: 260px; max-height: 90px; }
   .pdt-episodes-scroller { padding: 20px 8px 40px; margin: 0 -8px -20px; }
   /* [lc-2401] 网格横向内边距本来就是 0（对齐 scroller 的净偏移），窄屏不用改；
@@ -3027,6 +3019,7 @@ html.perf .pdt-console::after {
 }
 html.perf .pdt-icon-btn,
 html.perf .pdt-spec-group,
+html.perf .pdt-filepath-row,
 html.perf .pdt-source-card,
 html.perf .pdt-bgm-card,
 html.perf .pdt-tabs-seg,

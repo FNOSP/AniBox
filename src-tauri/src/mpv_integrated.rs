@@ -181,21 +181,22 @@ fn loaded_notify() -> &'static Notify {
     N.get_or_init(Notify::new)
 }
 
-/// 纯函数：计算应用主窗口启动时的目标物理矩形——**标准 16:9 比例、占整个屏幕 75%、屏幕居中**。
+/// 纯函数：计算应用主窗口启动时的目标物理矩形——**标准 16:9 比例、占整个屏幕 60%、屏幕居中**。
 ///
-/// 这样主窗本身就与标准 16:9 影视内容同比例：
-///   · 4K 屏 (3840×2160) → 2880×1620（逻辑 1920×1080 @150% DPI）居中；
-///   · 2K 屏 (2560×1440) → 1920×1080 居中；
-///   · 1080p 屏 (1920×1080) → 1440×810 居中；
-///   · 非 16:9 屏（如 16:10 / 21:9）在屏幕 75% 包围盒内严格内切 16:9，且不超过工作区 94%。
+/// 这样主窗既与标准 16:9 影视内容 1:1 同比例（进退播放零上下黑边、外框零跳动），又保持紧凑精致的桌面画框比例：
+///   · 4K 屏 (3840×2160) → 2304×1296（逻辑 1536×864 @150% DPI）居中；
+///   · 2K 屏 (2560×1440) → 1536×864 居中；
+///   · 1080p 屏 (1920×1080) → 保底 1280×720（720p 舒适阅读下限，不超过工作区 90%）居中；
+///   · 非 16:9 屏（如 16:10 / 21:9）在屏幕 60% 包围盒内严格内切 16:9，且不超过工作区 90%。
 pub fn compute_startup_window_rect(monitor_size: (i32, i32), work_area: WinRect) -> WinRect {
     const ASPECT: f64 = 16.0 / 9.0;
-    const SCREEN_RATIO: f64 = 0.75;
-    const WORK_MAX_RATIO: f64 = 0.94;
+    const SCREEN_RATIO: f64 = 0.60;
+    const WORK_MAX_RATIO: f64 = 0.90;
+    const MIN_COMFORT_W: f64 = 1280.0;
 
     let (mw, mh) = (monitor_size.0.max(640), monitor_size.1.max(360));
-    let mut box_w = mw as f64 * SCREEN_RATIO;
-    let mut box_h = mh as f64 * SCREEN_RATIO;
+    let mut box_w = (mw as f64 * SCREEN_RATIO).max(MIN_COMFORT_W);
+    let mut box_h = (mh as f64 * SCREEN_RATIO).max(MIN_COMFORT_W / ASPECT);
     if work_area.width() >= 640 && work_area.height() >= 360 {
         box_w = box_w.min(work_area.width() as f64 * WORK_MAX_RATIO);
         box_h = box_h.min(work_area.height() as f64 * WORK_MAX_RATIO);
@@ -223,7 +224,7 @@ pub fn compute_startup_window_rect(monitor_size: (i32, i32), work_area: WinRect)
     WinRect::centered_at(cx, cy, pw, ph, Some(work_area))
 }
 
-/// 启动阶段（窗口 `visible: false` 尚未 show 前）将主窗口调整为标准 16:9、占屏幕 75%、工作区居中。
+/// 启动阶段（窗口 `visible: false` 尚未 show 前）将主窗口调整为标准 16:9、占屏幕 60%、工作区居中。
 pub fn apply_startup_16_9_geometry(win: &tauri::WebviewWindow) {
     #[cfg(target_os = "windows")]
     {
@@ -235,7 +236,7 @@ pub fn apply_startup_16_9_geometry(win: &tauri::WebviewWindow) {
         let target = compute_startup_window_rect(mon_size, work_area);
         win32::place_hidden_window(h, target);
         crate::libmpv::trace(&format!(
-            "[mpv/integrated] 主窗初始化 16:9 75% 居中：{}x{}+{}+{}（屏幕 {}x{}，工作区 {}x{}）",
+            "[mpv/integrated] 主窗初始化 16:9 60% 居中：{}x{}+{}+{}（屏幕 {}x{}，工作区 {}x{}）",
             target.width(),
             target.height(),
             target.left,
@@ -1808,8 +1809,8 @@ mod tests {
     }
 
     #[test]
-    fn startup_window_rect_is_16_9_and_75_percent_centered() {
-        // 4K 屏 (3840x2160, 任务栏 72px) → 2880x1620 严格 16:9，居中于工作区
+    fn startup_window_rect_is_16_9_and_60_percent_centered() {
+        // 4K 屏 (3840x2160, 任务栏 72px) → 2304x1296（逻辑 1536x864 @150%）严格 16:9，居中于工作区
         let wa_4k = WinRect {
             left: 0,
             top: 0,
@@ -1817,11 +1818,23 @@ mod tests {
             bottom: 2088,
         };
         let r4k = compute_startup_window_rect((3840, 2160), wa_4k);
-        assert_eq!(r4k.width(), 2880);
-        assert_eq!(r4k.height(), 1620);
+        assert_eq!(r4k.width(), 2304);
+        assert_eq!(r4k.height(), 1296);
         assert_eq!(r4k.center(), wa_4k.center());
 
-        // 1080p 屏 (1920x1080, 任务栏 40px) → 1440x810 严格 16:9，居中于工作区
+        // 2K 屏 (2560x1440, 任务栏 48px) → 1536x864 严格 16:9，居中于工作区
+        let wa_2k = WinRect {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1392,
+        };
+        let r2k = compute_startup_window_rect((2560, 1440), wa_2k);
+        assert_eq!(r2k.width(), 1536);
+        assert_eq!(r2k.height(), 864);
+        assert_eq!(r2k.center(), wa_2k.center());
+
+        // 1080p 屏 (1920x1080, 任务栏 40px) → 保底 1280x720 严格 16:9，居中于工作区
         let wa_1080 = WinRect {
             left: 0,
             top: 0,
@@ -1829,11 +1842,11 @@ mod tests {
             bottom: 1040,
         };
         let r1080 = compute_startup_window_rect((1920, 1080), wa_1080);
-        assert_eq!(r1080.width(), 1440);
-        assert_eq!(r1080.height(), 810);
+        assert_eq!(r1080.width(), 1280);
+        assert_eq!(r1080.height(), 720);
         assert_eq!(r1080.center(), wa_1080.center());
 
-        // 21:9 带鱼屏 (3440x1440) → 受 75% 高度 1080 约束，内切严格 16:9 = 1920x1080
+        // 21:9 带鱼屏 (3440x1440) → 受 60% 高度 864 约束，内切严格 16:9 = 1536x864
         let wa_uw = WinRect {
             left: 0,
             top: 0,
@@ -1841,11 +1854,11 @@ mod tests {
             bottom: 1400,
         };
         let ruw = compute_startup_window_rect((3440, 1440), wa_uw);
-        assert_eq!(ruw.width(), 1920);
-        assert_eq!(ruw.height(), 1080);
+        assert_eq!(ruw.width(), 1536);
+        assert_eq!(ruw.height(), 864);
         assert_eq!(ruw.center(), wa_uw.center());
 
-        // 16:10 屏 (2560x1600) → 宽 75% = 1920，严格 16:9 = 1920x1080
+        // 16:10 屏 (2560x1600) → 宽 60% = 1536，严格 16:9 = 1536x864
         let wa_1610 = WinRect {
             left: 0,
             top: 0,
@@ -1853,8 +1866,8 @@ mod tests {
             bottom: 1540,
         };
         let r1610 = compute_startup_window_rect((2560, 1600), wa_1610);
-        assert_eq!(r1610.width(), 1920);
-        assert_eq!(r1610.height(), 1080);
+        assert_eq!(r1610.width(), 1536);
+        assert_eq!(r1610.height(), 864);
         assert_eq!(r1610.center(), wa_1610.center());
     }
 }

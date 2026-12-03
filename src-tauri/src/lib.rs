@@ -5022,7 +5022,7 @@ pub fn run() {
             //   关掉它即可判定：椭圆消失 ⇒ 就是亚克力；仍在 ⇒ 另有来源（那就要 DevTools 点选确认）。
             #[cfg(target_os = "windows")]
             if let Some(win) = app.get_webview_window("main") {
-                // 启动时将主窗设为标准 16:9 比例、占整个屏幕 75%、工作区居中（visible:false 下静默落位）
+                // 启动时将主窗设为标准 16:9 比例、占整个屏幕 60%（小屏保底 1280×720）、工作区居中（visible:false 下静默落位）
                 mpv_integrated::apply_startup_16_9_geometry(&win);
                 use std::sync::atomic::Ordering;
                 use winvisual::{hwnd_isize_wv, set_backdrop, set_system_round_corner};

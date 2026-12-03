@@ -77,3 +77,14 @@ export function pauseCycleClock(
     startedAt: null,
   };
 }
+
+/**
+ * 计算轮播切换的视觉运镜方向（+1 = 顺向进场 / -1 = 逆向回切）。
+ * 首尾循环（末张→首张视为顺向 +1，首张→末张视为逆向 -1）符合直觉。
+ */
+export function resolveSlideDir(fromIdx: number, toIdx: number, total: number): 1 | -1 {
+  if (total <= 1 || fromIdx === toIdx) return 1;
+  if (toIdx === (fromIdx + 1) % total) return 1;
+  if (toIdx === (fromIdx - 1 + total) % total) return -1;
+  return toIdx > fromIdx ? 1 : -1;
+}

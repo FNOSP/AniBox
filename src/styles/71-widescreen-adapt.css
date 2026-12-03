@@ -1,0 +1,266 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   宽屏响应式适配层（16:9 屏幕 75% 大窗 / 1600px+ & 1840px+ 渐进增强）
+
+   设计原则：
+     1. 仅作用于 >=1600px 与 >=1840px 两档宽屏视口，1080p (1440×810) 及更窄窗口
+        100% 保持原有像素级排版，零回归；
+     2. 统一放宽过窄的居中容器上限、按比例舒展海报卡与左右分栏、放大全局弹层；
+     3. 复用既有设计令牌（--sp-* / --fs-* / --r-*），保持克制的文字层级与舒适阅读行宽。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ───────────────────────── 第一档：中宽屏（1600px 及以上）───────────────────────── */
+@media (min-width: 1600px) {
+  :root {
+    --home-pad: clamp(32px, 2.3vw, 48px);
+  }
+
+  /* ── 全局外壳、内容区内边距与侧边栏 ── */
+  .content {
+    padding: var(--sp-8) clamp(28px, 2.3vw, 44px) var(--sp-7);
+  }
+  .sidebar {
+    width: 244px;
+  }
+
+  /* ── 首页：Misty 横滑轮播 + 底部媒体库条 ── */
+  .lib-strip-card {
+    width: clamp(240px, 14vw, 286px);
+    min-width: clamp(240px, 14vw, 286px);
+  }
+  .mist-info {
+    /* 同步跟随媒体库条放大后的 16:9 高度，保持 40px 清晰隔离带不压卡 */
+    padding-bottom: calc(clamp(240px, 14vw, 286px) * 9 / 16 + 40px);
+  }
+  .mist-logo {
+    max-width: min(58%, 740px);
+  }
+  .mist-info p {
+    max-width: min(44%, 760px);
+  }
+
+  /* ── 首页：Polaris Spotlight 放映厅轮播 ── */
+  .polaris-hero-content {
+    max-width: min(860px, 56vw);
+  }
+  .home-spotlight .home-sec-hero .hscroll .card,
+  .home-spotlight .home-sec-hero .hscroll .continue-card {
+    max-width: 400px;
+  }
+
+  /* ── 首页横排卡片行 & 媒体库海报墙 ── */
+  .hscroll {
+    gap: 20px;
+  }
+  .hscroll.srow-center .srow-track {
+    gap: 20px;
+  }
+  .hscroll .card {
+    width: 172px;
+    min-width: 172px;
+  }
+  .grid {
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    gap: 20px;
+  }
+
+  /* ── 原版剧集详情页（左右两栏均衡 + 防正文单行过宽）── */
+  .dv2 {
+    max-width: 1720px;
+    margin-inline: auto;
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 470px);
+    gap: var(--sp-6);
+  }
+  .dv2-poster {
+    width: 152px;
+    min-width: 152px;
+  }
+
+  /* ── 电影详情页（杂志风 & 经典版）── */
+  .mved-inner {
+    max-width: 1680px;
+  }
+  .mved-header {
+    grid-template-columns: minmax(0, 1.12fr) minmax(420px, 0.88fr);
+    min-height: clamp(600px, 64vh, 780px);
+  }
+  .mv-hero-body {
+    max-width: min(1180px, 68vw);
+  }
+
+  /* ── Polaris 影院详情页 ── */
+  .pdt-logo {
+    max-width: 420px;
+    max-height: 140px;
+  }
+
+  /* ── Polaris 发现流 ── */
+  .pdisc-flow {
+    max-width: 1720px;
+    --pdisc-cw: clamp(260px, 18.5vw, 372px);
+    --pdisc-pw: clamp(160px, 10.8vw, 212px);
+  }
+  .pdisc-mq {
+    height: clamp(340px, 26vw, 490px);
+  }
+  button.bbox-tile {
+    /* 与左侧 .pdisc-mq 保持严格等高，避免宽屏下发现页顶部双栏错落 */
+    flex: 0 0 clamp(286px, 21vw, 368px);
+    height: clamp(340px, 26vw, 490px);
+  }
+
+  /* ── 发现页聚合壳：追剧 / 社区 / 个人数据面板 ── */
+  .dhub-track-wrap {
+    max-width: 1520px;
+  }
+  .dhub-cm-feed,
+  .dhub-me {
+    max-width: 1480px;
+  }
+
+  /* ── 追剧周日历 ── */
+  .tcal-layout {
+    grid-template-columns: minmax(0, 1fr) 296px;
+    gap: var(--sp-6);
+  }
+  .tcal-grid {
+    gap: 12px;
+  }
+
+  /* ── Telegram 风格社区交流频道 ── */
+  .tg-shell {
+    grid-template-columns: minmax(0, 1fr) 336px;
+  }
+  .tg-channel-stream {
+    max-width: 860px;
+  }
+  .tg-msg-col {
+    max-width: min(760px, calc(100% - 46px));
+  }
+
+  /* ── 发现页经典网格 / 观影记录 / 演员页 / 网盘 / 资源搜索 ── */
+  .dpcgrid,
+  .pp-grid,
+  .pp-skel-grid,
+  .nd-files-grid {
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    gap: 20px;
+  }
+  .dlib-gv {
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 20px;
+  }
+  .pp-avatar,
+  .pp-skel-avatar {
+    width: 180px;
+  }
+  .hist-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 20px 16px;
+  }
+  .hist-detail {
+    width: min(1180px, 88vw);
+  }
+  .rs-grid {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 16px;
+  }
+  .rss-grid {
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 14px;
+  }
+
+  /* ── 全局弹层（设置 / 聚合搜索 / Bangumi 详情 / 着色器向导）── */
+  .ddet {
+    width: min(1040px, 86vw);
+    max-height: min(84vh, 840px);
+  }
+  .set-card {
+    width: min(920px, 86vw);
+  }
+  .set-tabs {
+    width: 178px;
+  }
+  .search-panel {
+    width: min(860px, 86vw);
+    max-height: min(76vh, 740px);
+  }
+  .sg-box {
+    width: min(1060px, calc(100vw - 64px));
+    height: min(80vh, 780px);
+  }
+  .bbox-modal {
+    --pack-h: min(460px, 52vh, 108vw);
+  }
+}
+
+/* ───────────────────────── 第二档：宽屏 1920+（4K/2K 75% 与最大化）───────────────────────── */
+@media (min-width: 1840px) {
+  .sidebar {
+    width: 256px;
+  }
+
+  .hscroll .card {
+    width: 188px;
+    min-width: 188px;
+  }
+  .grid,
+  .dpcgrid,
+  .pp-grid,
+  .pp-skel-grid,
+  .nd-files-grid {
+    grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+  }
+  .hist-grid {
+    grid-template-columns: repeat(auto-fill, minmax(166px, 1fr));
+  }
+
+  /* 剧集/电影详情页在 1920+ 上进一步平衡双栏视觉重心 */
+  .dv2 {
+    max-width: 1820px;
+    grid-template-columns: minmax(0, 1fr) minmax(420px, 520px);
+  }
+  .dv2-poster {
+    width: 164px;
+    min-width: 164px;
+  }
+  .mved-inner {
+    max-width: 1780px;
+  }
+
+  /* 发现流、追剧与社区面板在 1920+ 下舒展铺开 */
+  .pdisc-flow {
+    max-width: 1820px;
+    --pdisc-cw: clamp(280px, 18.5vw, 396px);
+    --pdisc-pw: clamp(172px, 10.6vw, 224px);
+  }
+  .dhub-track-wrap {
+    max-width: 1680px;
+  }
+  .dhub-cm-feed,
+  .dhub-me {
+    max-width: 1620px;
+  }
+  .tcal-layout {
+    grid-template-columns: minmax(0, 1fr) 316px;
+  }
+  .tg-shell {
+    grid-template-columns: minmax(0, 1fr) 356px;
+  }
+  .tg-channel-stream {
+    max-width: 920px;
+  }
+
+  /* 弹层在 1920+ 大窗上舒展居中 */
+  .ddet {
+    width: min(1120px, 82vw);
+  }
+  .set-card {
+    width: min(980px, 82vw);
+  }
+  .search-panel {
+    width: min(920px, 82vw);
+  }
+  .bbox-modal {
+    --pack-h: min(490px, 54vh, 108vw);
+  }
+}

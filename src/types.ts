@@ -639,6 +639,8 @@ export type AppSettings = {
   playerOpenMode?: "app" | "window";
   /** [lc-2057] 调起播放器后自动隐藏主窗口，播放器关闭后再显示。默认关闭。 */
   hideMainOnPlay?: boolean;
+  /** 软件内一体播放：在主窗口原位无缝切换至完整 mpv 播放，右上角关闭返回主界面（仅自带 mpv 非短剧生效）。默认关闭。 */
+  playerIntegrated?: boolean;
   /** [lc-2002/lc-2178] 播放器皮肤：uosc（原生）/ glass（ModernGlass 液态玻璃）/
    *  clear（透明悬浮：同款布局交互，去玻璃底板与模糊） */
   playerSkin?: "uosc" | "glass" | "clear";

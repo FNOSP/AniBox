@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Lock as IcoLock } from "lucide-react";
 import { DetailView } from "./components/detail/DetailView";
-// [lc-1909] 软件内播放（内嵌播放页）：mpv 窗口由 Rust 侧钉到视频容器矩形
+import { IntegratedCurtain } from "./components/player/IntegratedCurtain";
 // [lc-1654] 海报卡「⋯ → 编辑元数据」复用详情页同一套弹层
 import { MetaEditModal, type MetaTarget } from "./components/detail/MetaEditModal";
 // [lc-1720] 海报卡「⋯ → 刷新元数据」改为手动获取（TMDB/BGM 镜像搜索 + 本地覆盖）
@@ -307,6 +307,37 @@ function App() {
     return () => {
       alive = false;
     };
+  }, []);
+  // 软件内一体播放过渡幕状态（由 Rust 侧 mpv-integrated-phase 事件驱动）
+  const [integratedCurtain, setIntegratedCurtain] = useState<{ visible: boolean; title: string }>({
+    visible: false,
+    title: "",
+  });
+  useEffect(() => {
+    let alive = true;
+    let un: (() => void) | undefined;
+    listen<{ phase?: string; title?: string }>("mpv-integrated-phase", (ev) => {
+      if (!alive) return;
+      const phase = ev.payload?.phase;
+      if (phase === "entering") {
+        setIntegratedCurtain({ visible: true, title: String(ev.payload?.title ?? "") });
+      } else {
+        setIntegratedCurtain({ visible: false, title: "" });
+      }
+    })
+      .then((f) => {
+        if (alive) un = f;
+        else f();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      un?.();
+    };
+  }, []);
+  const cancelIntegratedEnter = useCallback(() => {
+    setIntegratedCurtain({ visible: false, title: "" });
+    invoke("mpv_integrated_cancel").catch(() => {});
   }, []);
   // 启动时拉一次真实配置（校正本地镜像；失败就继续用本地值）
   useEffect(() => {
@@ -2326,6 +2357,12 @@ function App() {
       {/* [lc-2064] 版本更新说明：每个版本只弹一次（不依赖联网，热补丁/安装包都覆盖）。
           挂在最末 = 层级高于其它浮层；自身 portal 到 body。 */}
       <ChangelogPrompt />
+      {/* 软件内一体播放起播过渡幕（仅进入播放期间显示，mpv 就绪接管后由后端撤幕） */}
+      <IntegratedCurtain
+        visible={integratedCurtain.visible}
+        title={integratedCurtain.title}
+        onCancel={cancelIntegratedEnter}
+      />
     </div>
   );
 }

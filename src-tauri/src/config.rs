@@ -414,17 +414,16 @@ fn default_movie_detail_style() -> String {
     "editorial".into()
 }
 
-/// [lc-2372] 首页轮播样式默认值 = "misty"。
-/// 它是加入本设置项之前的唯一形态，保持默认即"老用户升级后画面零变化"。
+/// 首页轮播样式默认值 = "spotlight"（放映厅：无框柔糊浅底画廊 + 物理弹簧切换）。
+/// 已显式保存 "misty" 的老配置不受影响。
 fn default_carousel_style() -> String {
-    "misty".into()
+    "spotlight".into()
 }
 
-/// [lc-2396] 详情页版式默认值 = "original"。
-/// 与 lc-2372 同口径：新样式是**并列新增**，默认仍走原有版式，
-/// 老用户升级后详情页一行像素都不变。
+/// 详情页版式默认值 = "polaris"（影院版式，剧集与电影共用）。
+/// 已显式保存 "original" 的老配置不受影响。
 fn default_detail_style() -> String {
-    "original".into()
+    "polaris".into()
 }
 
 fn default_true() -> bool {
@@ -1356,31 +1355,36 @@ mod tests {
         assert_eq!(default_movie_detail_style(), "editorial");
     }
 
-    /// [lc-2372] 默认首页轮播样式 = misty：新增 spotlight 不改变老用户画面。
+    /// 默认首页轮播样式 = spotlight（放映厅）。
     #[test]
-    fn default_carousel_style_is_misty() {
-        assert_eq!(default_carousel_style(), "misty");
+    fn default_carousel_style_is_spotlight() {
+        assert_eq!(default_carousel_style(), "spotlight");
     }
 
-    /// [lc-2396] 默认详情页版式 = original：新增 polaris 不改变老用户画面。
+    /// 默认详情页版式 = polaris（影院）。
     #[test]
-    fn default_detail_style_is_original() {
-        assert_eq!(default_detail_style(), "original");
+    fn default_detail_style_is_polaris() {
+        assert_eq!(default_detail_style(), "polaris");
     }
 
-    /// [lc-2372] 老 config.json 没有 carouselStyle 键时必须能反序列化成默认值
-    /// （serde default 生效），否则升级后读配置直接失败。
+    /// 缺省 carouselStyle 键时反序列化为默认 spotlight，显式指定 misty 则保持不变。
     #[test]
     fn carousel_style_defaults_when_missing() {
         let cfg: Config = serde_json::from_str("{}").expect("空对象应能反序列化");
-        assert_eq!(cfg.carousel_style, "misty");
+        assert_eq!(cfg.carousel_style, "spotlight");
+        let kept: Config =
+            serde_json::from_str(r#"{"carousel_style":"misty"}"#).expect("应保留显式旧值");
+        assert_eq!(kept.carousel_style, "misty");
     }
 
-    /// [lc-2396] 老 config.json 没有 detailStyle 键时必须能反序列化成 original。
+    /// 缺省 detailStyle 键时反序列化为默认 polaris，显式指定 original 则保持不变。
     #[test]
     fn detail_style_defaults_when_missing() {
         let cfg: Config = serde_json::from_str("{}").expect("空对象应能反序列化");
-        assert_eq!(cfg.detail_style, "original");
+        assert_eq!(cfg.detail_style, "polaris");
+        let kept: Config =
+            serde_json::from_str(r#"{"detail_style":"original"}"#).expect("应保留显式旧值");
+        assert_eq!(kept.detail_style, "original");
     }
 
     /// [lc-2178] 皮肤值归一：clear 保留，其余非法值回落 uosc。

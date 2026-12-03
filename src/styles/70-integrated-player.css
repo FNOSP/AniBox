@@ -1,0 +1,108 @@
+/* 软件内一体播放：主窗起播过渡幕（纯黑影院底 + 顶部拖拽区 + 光学对齐关闭键） */
+
+@keyframes intpFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes intpSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.intp-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: flex;
+  flex-direction: column;
+  background: #08080a;
+  color: rgba(255, 255, 255, 0.92);
+  user-select: none;
+  animation: intpFadeIn 200ms ease-out both;
+}
+
+html[data-sys-round="0"] .intp-curtain {
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.intp-topbar {
+  height: 40px;
+  min-height: 40px;
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.intp-close {
+  width: 46px;
+  height: 40px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+
+.intp-close:hover {
+  background: #e5484d;
+  color: #ffffff;
+}
+
+.intp-close:active {
+  background: #cd2b31;
+  color: #ffffff;
+}
+
+.intp-center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 32px 40px;
+}
+
+.intp-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.88);
+  animation: intpSpin 720ms linear infinite;
+}
+
+.intp-title {
+  max-width: min(560px, 78vw);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intp-curtain {
+    animation: none;
+  }
+  .intp-spinner {
+    animation-duration: 1.6s;
+  }
+}

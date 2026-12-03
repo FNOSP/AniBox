@@ -614,10 +614,19 @@ async fn launch_mpv(
     drop(slot);
     let s = match existing {
         Some(m) => {
-            // 软件内一体模式复用热驻留会话：清掉可能残留的全屏/暂停态，确保进播与主窗精确对齐并自动起播
+            // 软件内一体模式复用热驻留会话：清掉可能残留的全屏/暂停态，并按当前主窗预置 16:9 居中播放框
+            //（避免上一部 21:9 电影或旧位置残留；loadfile 后由 mpv 原生 keepaspect-window 按新片精准收齐零黑边）
             if integrated {
                 let _ = m.command_no_reply(json!(["set", "fullscreen", "no"])).await;
                 let _ = m.command_no_reply(json!(["set", "pause", "no"])).await;
+                if let Some(s) = integrated_snap {
+                    if !s.maximized && s.rect.is_valid() {
+                        let play = crate::mpv_integrated::compute_play_rect(s.rect, s.work_area);
+                        let _ = m
+                            .command_no_reply(json!(["set", "geometry", play.to_mpv_geometry()]))
+                            .await;
+                    }
+                }
             }
             // 复用会话：mpv 已过启动期，IPC 不卡。标题先于 loadfile。
             // 多条目播放列表也先写「起播集」标题：容器 Title tag 会顶掉 #EXTINF，

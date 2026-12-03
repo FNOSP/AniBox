@@ -8,7 +8,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Lock as IcoLock } from "lucide-react";
 import { DetailView } from "./components/detail/DetailView";
-import { IntegratedCurtain } from "./components/player/IntegratedCurtain";
+import {
+  IntegratedCurtain,
+  type IntegratedCurtainPhase,
+} from "./components/player/IntegratedCurtain";
 // [lc-1654] 海报卡「⋯ → 编辑元数据」复用详情页同一套弹层
 import { MetaEditModal, type MetaTarget } from "./components/detail/MetaEditModal";
 // [lc-1720] 海报卡「⋯ → 刷新元数据」改为手动获取（TMDB/BGM 镜像搜索 + 本地覆盖）
@@ -308,9 +311,12 @@ function App() {
       alive = false;
     };
   }, []);
-  // 软件内一体播放过渡幕状态（由 Rust 侧 mpv-integrated-phase 事件驱动）
-  const [integratedCurtain, setIntegratedCurtain] = useState<{ visible: boolean; title: string }>({
-    visible: false,
+  // 播放器进出双向过渡幕状态（由 Rust 侧 mpv-integrated-phase 事件驱动）
+  const [integratedCurtain, setIntegratedCurtain] = useState<{
+    phase: IntegratedCurtainPhase;
+    title: string;
+  }>({
+    phase: "idle",
     title: "",
   });
   useEffect(() => {
@@ -320,9 +326,17 @@ function App() {
       if (!alive) return;
       const phase = ev.payload?.phase;
       if (phase === "entering") {
-        setIntegratedCurtain({ visible: true, title: String(ev.payload?.title ?? "") });
+        setIntegratedCurtain({ phase: "entering", title: String(ev.payload?.title ?? "") });
+      } else if (phase === "playing") {
+        setIntegratedCurtain({ phase: "playing", title: "" });
+      } else if (phase === "exiting") {
+        setIntegratedCurtain({ phase: "exiting", title: "" });
+      } else if (phase === "returned") {
+        setIntegratedCurtain((prev) =>
+          prev.phase === "idle" ? prev : { phase: "returned", title: "" },
+        );
       } else {
-        setIntegratedCurtain({ visible: false, title: "" });
+        setIntegratedCurtain({ phase: "idle", title: "" });
       }
     })
       .then((f) => {
@@ -336,8 +350,15 @@ function App() {
     };
   }, []);
   const cancelIntegratedEnter = useCallback(() => {
-    setIntegratedCurtain({ visible: false, title: "" });
+    setIntegratedCurtain((prev) =>
+      prev.phase === "idle" ? prev : { phase: "returned", title: "" },
+    );
     invoke("mpv_integrated_cancel").catch(() => {});
+  }, []);
+  const finishIntegratedReturn = useCallback(() => {
+    setIntegratedCurtain((prev) =>
+      prev.phase === "returned" ? { phase: "idle", title: "" } : prev,
+    );
   }, []);
   // 启动时拉一次真实配置（校正本地镜像；失败就继续用本地值）
   useEffect(() => {
@@ -2359,9 +2380,10 @@ function App() {
       <ChangelogPrompt />
       {/* 软件内一体播放起播过渡幕（仅进入播放期间显示，mpv 就绪接管后由后端撤幕） */}
       <IntegratedCurtain
-        visible={integratedCurtain.visible}
+        phase={integratedCurtain.phase}
         title={integratedCurtain.title}
         onCancel={cancelIntegratedEnter}
+        onReturnComplete={finishIntegratedReturn}
       />
     </div>
   );

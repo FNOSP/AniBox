@@ -364,11 +364,6 @@ export function HomeView({
                           {remainLabel && <span className="sphot-cont-rem">{remainLabel}</span>}
                         </div>
                       )}
-                      {progress > 0 && (
-                        <div className="sphot-cont-prog" aria-hidden="true">
-                          <span style={{ width: `${progress}%` }} />
-                        </div>
-                      )}
                     </div>
                   ) : (
                     <>

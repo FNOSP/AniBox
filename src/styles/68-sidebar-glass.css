@@ -10,7 +10,7 @@
         沿圆角框缓慢巡游；浅色采用冰蓝高光流光，深色采用粉紫冷白流光。
      4. 选中态高对比胶囊 + 表面斜向流光（::before）：
         · 深色：柔亮冰紫白实心玻璃块 + 深墨文字（对标 Fortnite 社交浮层选中块）
-        · 浅色：深曜石冷蓝墨块 + 纯白文字（与深色模式镜像对称，保证强对比）
+        · 浅色：清透高光白玻璃胶囊（微冷冰蓝底晕）+ 深墨字 + 系统蓝图标
         切入选中态时触发一道斜向玻璃反光扫过（不使用 overflow:hidden，不裁切外框）。
      5. 完整兜底：尊重 html.perf（性能模式退回实底、关动画）、@supports 无模糊兜底、
         prefers-reduced-motion 无障碍守卫，以及液体主题揭示隔离选择器。
@@ -262,28 +262,33 @@ html.perf .sidebar,
 /* ── 4. 选中态高对比胶囊 + 表面斜向流光（::before） ─────────────────────── */
 .sidebar .side-item.active,
 .sidebar .side-item.active:hover {
-  /* 浅色模式：深曜石冷蓝墨胶囊 + 纯白文字（与深色镜像对称） */
+  /* 浅色模式：清透高光白玻璃胶囊（微冷冰蓝底晕）+ 深墨字 + 系统蓝图标，轻盈不压重 */
   background: linear-gradient(
     135deg,
-    rgb(24 28 42 / 0.92) 0%,
-    rgb(38 44 64 / 0.88) 100%
+    rgb(255 255 255 / 0.94) 0%,
+    rgb(238 245 255 / 0.88) 100%
   );
-  color: #ffffff;
+  color: var(--text-strong);
   font-weight: 600;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
-    0 6px 18px rgba(15, 23, 42, 0.2);
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 0 0 1px rgb(var(--accent-rgb) / 0.16),
+    0 4px 14px rgba(15, 23, 42, 0.08),
+    0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.sidebar .side-item.active .side-ico {
+  color: var(--accent);
 }
 
 .sidebar .side-item.active .side-count,
 .sidebar .side-item.active .side-devtag {
-  color: rgba(255, 255, 255, 0.84);
+  color: var(--text-2);
 }
 
 .sidebar .side-item.active .side-devtag {
-  border-color: rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.1);
+  border-color: rgb(var(--accent-rgb) / 0.22);
+  background: rgb(var(--accent-rgb) / 0.07);
 }
 
 [data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item.active,
@@ -300,6 +305,10 @@ html.perf .sidebar,
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
     0 6px 18px rgba(0, 0, 0, 0.32),
     0 0 18px rgb(228 214 255 / 0.24);
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item.active .side-ico {
+  color: #141522;
 }
 
 [data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item.active .side-count,
@@ -321,9 +330,9 @@ html.perf .sidebar,
   background-image: linear-gradient(
     112deg,
     transparent 24%,
-    rgba(255, 255, 255, 0.26) 46%,
-    rgba(255, 255, 255, 0.42) 50%,
-    rgba(255, 255, 255, 0.22) 54%,
+    rgb(var(--accent-rgb) / 0.12) 45%,
+    rgba(255, 255, 255, 0.78) 50%,
+    rgb(var(--accent-rgb) / 0.1) 55%,
     transparent 76%
   );
   background-size: 260% 100%;

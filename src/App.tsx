@@ -481,7 +481,7 @@ function App() {
   const onHomeHeroSrc = useCallback((src: string | null) => setHomeHeroSrc(src), []);
   const onDetailAmbientSrc = useCallback((src: string | null) => setDetailHeroSrc(src), []);
   useEffect(() => {
-    const enabled = settings.detailStyle === "polaris" && !settings.perfMode;
+    const enabled = (settings.detailStyle ?? "polaris") === "polaris" && !settings.perfMode;
     if (!enabled) {
       applyAmbientTintToDocument(null);
       return;
@@ -1959,7 +1959,7 @@ function App() {
                 carouselMeta={carouselMeta}
                 carouselLogoOn={settings.carouselLogo}
                 // [lc-2372] 首页轮播样式：misty（原有横滑，默认）/ spotlight（Polaris 放映厅）
-                carouselStyle={settings.carouselStyle ?? "misty"}
+                carouselStyle={settings.carouselStyle ?? "spotlight"}
                 // 旧 HomeView 的 launchPage 只用于「继续观看」自动滚动，该选项已移除；
                 // 启动落点改由 App 的 applyLaunchPage 直接切页，这里固定 home 以不改 HomeView。
                 launchPage="home"
@@ -2074,7 +2074,7 @@ function App() {
                 webrsOn={!!settings.webrsPanelEnabled}
                 movieDetailStyle={settings.movieDetailStyle ?? "editorial"}
                 /* [lc-2396] 详情页版式（剧集/电影共用）：original（原有，默认）| polaris（Polaris 全屏详情页） */
-                detailStyle={settings.detailStyle ?? "original"}
+                detailStyle={settings.detailStyle ?? "polaris"}
                 onAmbientSrc={onDetailAmbientSrc}
                 onOpenTmdb={openTmdbRecommendation}
                 onOpenPerson={openPerson}

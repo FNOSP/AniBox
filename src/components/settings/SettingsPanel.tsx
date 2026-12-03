@@ -2224,16 +2224,16 @@ export function SettingsPanel({
                     <div>
                       <span className="set-k">详情页版式</span>
                       <div className="set-desc">
-                        原版：现有剧集两栏、电影杂志风。影院：全屏背景大图配玻璃控制台，并同步启用动态海报环境光。
+                        影院：全屏背景大图配玻璃控制台，并同步启用动态海报环境光。原版：原有剧集两栏与电影杂志风。
                       </div>
                     </div>
                     <SetSelect
                       label="详情页版式"
-                      value={settings.detailStyle ?? "original"}
+                      value={settings.detailStyle ?? "polaris"}
                       disabled={busy}
                       options={[
-                        { value: "original", label: "原版（默认）" },
-                        { value: "polaris", label: "影院" },
+                        { value: "polaris", label: "影院（默认）" },
+                        { value: "original", label: "原版" },
                       ]}
                       onChange={(v) => onSettings({ detailStyle: v as AppSettings["detailStyle"] })}
                     />
@@ -2244,7 +2244,7 @@ export function SettingsPanel({
                     <div>
                       <span className="set-k">电影详情页版式</span>
                       <div className="set-desc">
-                        {settings.detailStyle === "polaris"
+                        {(settings.detailStyle ?? "polaris") === "polaris"
                           ? "当前由「详情页版式 · 影院」接管，本项不生效。"
                           : "杂志：左标题右海报双栏，标题为艺术字。经典：满幅头图铺满首屏。"}
                       </div>
@@ -2252,7 +2252,7 @@ export function SettingsPanel({
                     <SetSelect
                       label="电影详情页版式"
                       value={settings.movieDetailStyle ?? "editorial"}
-                      disabled={busy || settings.detailStyle === "polaris"}
+                      disabled={busy || (settings.detailStyle ?? "polaris") === "polaris"}
                       options={[
                         { value: "editorial", label: "杂志（双栏，默认）" },
                         { value: "classic", label: "经典（满幅头图）" },
@@ -2266,16 +2266,16 @@ export function SettingsPanel({
                     <div>
                       <span className="set-k">首页轮播样式</span>
                       <div className="set-desc">
-                        横滑：整屏海报左右滑动。放映厅：无框柔糊浅底画廊（海报立卡与双行药丸播放）搭配非线性弹簧视差切换与右侧进度点，与影院详情页统一。
+                        放映厅：无框柔糊浅底画廊（海报立卡与双行药丸播放）搭配非线性弹簧视差切换与右侧进度点，与影院详情页统一。横滑：整屏海报左右滑动。
                       </div>
                     </div>
                     <SetSelect
                       label="首页轮播样式"
-                      value={settings.carouselStyle ?? "misty"}
+                      value={settings.carouselStyle ?? "spotlight"}
                       disabled={busy}
                       options={[
-                        { value: "misty", label: "横滑（默认）" },
-                        { value: "spotlight", label: "放映厅" },
+                        { value: "spotlight", label: "放映厅（默认）" },
+                        { value: "misty", label: "横滑" },
                       ]}
                       onChange={(v) =>
                         onSettings({ carouselStyle: v as AppSettings["carouselStyle"] })

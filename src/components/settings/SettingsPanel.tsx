@@ -1813,8 +1813,8 @@ export function SettingsPanel({
                       <div>
                         <span className="set-k">播放器皮肤</span>
                         <div className="set-desc">
-                          液态玻璃是独立的一套控件条（带新的右键菜单与缩略图预览）；
-                          透明悬浮的控制条无底板，弹窗改浅色半透纱底、文字仍为白色。
+                          液态玻璃带独立控件栏、右键菜单与缩略图预览；
+                          透明悬浮去掉玻璃底板，改用轻柔上下渐隐暗角衬托控件。
                           切换在下次播放时生效。
                         </div>
                       </div>

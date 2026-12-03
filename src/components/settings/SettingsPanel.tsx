@@ -1784,6 +1784,27 @@ export function SettingsPanel({
                       onChange={choosePlayer}
                     />
                   </div>
+                  {/* 软件内一体播放（仅自带 mpv 非短剧生效；保留原独立窗口为默认） */}
+                  {playerKind === "mpv" && (
+                    <div className="set-row">
+                      <div>
+                        <span className="set-k">播放窗口模式</span>
+                        <div className="set-desc">
+                          软件内一体在主窗口原位无缝切换至播放界面，完整保留 mpv 功能与控件，点右上角关闭返回主界面（短剧仍保持独立竖屏窗口）。
+                        </div>
+                      </div>
+                      <SetSelect
+                        label="播放窗口模式"
+                        value={settings.playerIntegrated ? "integrated" : "window"}
+                        disabled={busy}
+                        options={[
+                          { value: "window", label: "独立窗口（默认）" },
+                          { value: "integrated", label: "软件内一体" },
+                        ]}
+                        onChange={(v) => onSettings({ playerIntegrated: v === "integrated" })}
+                      />
+                    </div>
+                  )}
                   {/* [lc-2002/lc-2186] 播放器皮肤（仅自带 mpv 生效）：原生 uosc /
                       液态玻璃 ModernGlass / 透明悬浮（控制条无底板，弹窗改浅色半透纱底）。
                       几套 OSC 物理互斥，切换在下一次起播生效。 */}

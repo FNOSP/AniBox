@@ -113,16 +113,16 @@
   z-index: 4;
   background:
     radial-gradient(
-      ellipse 72% 76% at 14% 78%,
-      rgba(9, 10, 14, 0.72) 0%,
-      rgba(9, 10, 14, 0.44) 44%,
-      rgba(9, 10, 14, 0) 76%
+      ellipse 76% 80% at 16% 76%,
+      rgba(9, 10, 14, 0.76) 0%,
+      rgba(9, 10, 14, 0.48) 46%,
+      rgba(9, 10, 14, 0) 78%
     ),
     linear-gradient(
       to right,
-      rgba(9, 10, 14, 0.42) 0%,
-      rgba(9, 10, 14, 0.16) 28%,
-      rgba(9, 10, 14, 0) 54%
+      rgba(9, 10, 14, 0.46) 0%,
+      rgba(9, 10, 14, 0.18) 30%,
+      rgba(9, 10, 14, 0) 56%
     );
 }
 
@@ -157,16 +157,20 @@
   bottom: calc(var(--sphot-cont-bottom) + var(--sphot-cont-h, 212px) + clamp(22px, 3vh, 38px));
 }
 
-/* ── 左侧：影片信息区 ─────────────────────────────────────────────────────── */
-.sphot-info {
+/* ── 左侧：影片信息区（放大电影海报主视觉分量，稳定外壳承接悬停避免重挂载丢事件） ── */
+.sphot-info-shell {
   flex: 1 1 auto;
   min-width: 0;
-  max-width: min(600px, 56vw);
+  max-width: min(680px, 58vw);
+  pointer-events: auto;
+}
+
+.sphot-info {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   text-align: left;
-  pointer-events: auto;
 }
 
 /* 切页时克制轻盈的逐块浮现（250ms ease-out，错峰 45ms，不拖沓） */
@@ -202,7 +206,7 @@
   display: inline-flex;
   align-items: flex-end;
   max-width: 100%;
-  margin: 0 0 14px;
+  margin: 0 0 18px;
   padding: 0;
   border: none;
   background: transparent;
@@ -232,12 +236,12 @@
 .sphot-title {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: clamp(30px, 3vw, 46px);
+  font-size: clamp(38px, 3.8vw, 58px);
   font-weight: 800;
-  line-height: 1.12;
+  line-height: 1.1;
   letter-spacing: -0.025em;
   color: rgba(255, 255, 255, 0.96);
-  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.58);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -246,31 +250,31 @@
 
 .sphot-logo {
   display: block;
-  max-width: clamp(200px, 23vw, 380px);
-  max-height: clamp(64px, 11vh, 112px);
+  max-width: clamp(260px, 28vw, 480px);
+  max-height: clamp(96px, 16.5vh, 172px);
   width: auto;
   height: auto;
   object-fit: contain;
   object-position: left bottom;
-  filter: drop-shadow(0 6px 20px rgba(0, 0, 0, 0.58));
+  filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.62));
   user-select: none;
 }
 
-/* 元信息分层条（统一 12px --fs-cap，零中点与圆点分隔符） */
+/* 元信息分层条（14px 清爽放大型，零中点与圆点分隔符） */
 .sphot-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 10px;
+  margin-bottom: 16px;
   max-width: 100%;
 }
 
 .sphot-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: var(--fs-cap);
+  gap: 6px;
+  font-size: 14px;
   line-height: 1;
   font-weight: 500;
   white-space: nowrap;
@@ -278,60 +282,78 @@
 }
 
 .sphot-chip-year {
-  color: rgba(244, 246, 252, 0.92);
-  font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
-  padding: 5px 0;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  padding: 6px 2px 6px 0;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.58);
 }
 
 .sphot-chip-episodes {
-  color: rgba(235, 239, 248, 0.84);
+  color: rgba(242, 245, 252, 0.9);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  padding: 5px 0;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  padding: 6px 2px;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.58);
 }
 
 .sphot-chip-genre {
-  padding: 5px 9px;
-  border-radius: var(--r-sm);
-  color: rgba(245, 247, 252, 0.88);
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  -webkit-backdrop-filter: blur(12px) saturate(1.3);
-  backdrop-filter: blur(12px) saturate(1.3);
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: rgba(246, 248, 253, 0.92);
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.35);
+  backdrop-filter: blur(14px) saturate(1.35);
 }
 
 .sphot-chip-status-live {
-  padding: 5px 9px;
-  border-radius: var(--r-sm);
-  color: #7ee8ab;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: #84eeae;
   font-weight: 600;
   background: rgba(48, 209, 88, 0.16);
-  border: 1px solid rgba(82, 224, 130, 0.28);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  border: 1px solid rgba(88, 228, 138, 0.24);
+  box-shadow: inset 0 1px 0 rgba(164, 255, 198, 0.16);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
 .sphot-chip-status-done {
-  padding: 5px 9px;
-  border-radius: var(--r-sm);
-  color: rgba(235, 240, 248, 0.86);
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: rgba(240, 244, 252, 0.9);
   background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.sphot-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(235, 240, 248, 0.72);
+}
+
+.sphot-chip-status-live .sphot-status-dot {
+  background: #5ae896;
+  box-shadow: 0 0 8px rgba(90, 232, 150, 0.75);
 }
 
 .sphot-chip-rating {
-  padding: 5px 9px;
-  border-radius: var(--r-sm);
+  padding: 6px 12px;
+  border-radius: 8px;
   color: var(--gold);
   font-weight: 600;
-  background: rgba(255, 204, 92, 0.14);
-  border: 1px solid rgba(255, 212, 121, 0.28);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  background: rgba(255, 204, 92, 0.15);
+  border: 1px solid rgba(255, 212, 121, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 168, 0.18);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
 .sphot-star {
@@ -343,39 +365,39 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 简介正文（14px，克制行宽 52ch，最多两行） */
+/* 简介正文（16px 舒展电影画册感，最多两行） */
 .sphot-overview {
-  margin: 0 0 18px;
-  max-width: 52ch;
-  font-size: 14px;
-  line-height: 1.55;
-  color: rgba(240, 243, 250, 0.8);
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.62);
+  margin: 0 0 24px;
+  max-width: min(660px, 54ch);
+  font-size: 16px;
+  line-height: 1.62;
+  color: rgba(244, 247, 252, 0.86);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-/* 操作按钮行：与全站玻璃质感与圆角体系一致 */
+/* 操作按钮行：52px 大气剧场级按钮 + 14px 圆角 + 全站玻璃切面高光 */
 .sphot-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 
 .sphot-btn-play,
 .sphot-btn-detail {
-  height: 44px;
-  border-radius: 12px;
+  height: 52px;
+  border-radius: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 9px;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.015em;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition:
@@ -397,21 +419,23 @@
 }
 
 .sphot-btn-play {
-  padding: 0 22px;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(241, 244, 249, 0.92));
-  color: #111318;
+  min-width: 138px;
+  padding: 0 30px;
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(240, 244, 250, 0.94));
+  color: #101318;
   box-shadow:
     inset 0 1px 0 #ffffff,
-    0 6px 20px rgba(0, 0, 0, 0.32);
+    0 8px 24px rgba(0, 0, 0, 0.34);
 }
 
 .sphot-btn-play:hover {
   background: #ffffff;
-  transform: translateY(-1px);
+  transform: translateY(-1.5px);
   box-shadow:
     inset 0 1px 0 #ffffff,
-    0 10px 26px rgba(0, 0, 0, 0.38);
+    0 12px 28px rgba(0, 0, 0, 0.42),
+    0 0 22px rgba(255, 255, 255, 0.2);
 }
 
 .sphot-btn-play:active {
@@ -419,22 +443,23 @@
 }
 
 .sphot-btn-detail {
-  padding: 0 18px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(18, 20, 26, 0.48);
-  color: rgba(255, 255, 255, 0.92);
-  -webkit-backdrop-filter: blur(20px) saturate(1.5);
-  backdrop-filter: blur(20px) saturate(1.5);
+  min-width: 118px;
+  padding: 0 26px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(18, 20, 28, 0.5);
+  color: rgba(255, 255, 255, 0.94);
+  -webkit-backdrop-filter: blur(22px) saturate(1.55);
+  backdrop-filter: blur(22px) saturate(1.55);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 6px 18px rgba(0, 0, 0, 0.26);
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 8px 22px rgba(0, 0, 0, 0.28);
 }
 
 .sphot-btn-detail:hover {
-  background: rgba(28, 31, 40, 0.62);
-  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(28, 32, 44, 0.64);
+  border-color: rgba(255, 255, 255, 0.32);
   color: #ffffff;
-  transform: translateY(-1px);
+  transform: translateY(-1.5px);
 }
 
 .sphot-btn-detail:active {
@@ -861,9 +886,9 @@ button.sphot-dot.is-active .sphot-dot-core {
   gap: 8px;
 }
 
+/* 区块标题直接继承全站 h3 字号阶梯（--fs-subtitle 17px），与下方媒体库标题统一 */
 .home-spotlight .home-sec-hero .section-head h3 {
   margin: 0;
-  font-size: 18px;
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.01em;

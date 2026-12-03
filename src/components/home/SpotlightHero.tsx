@@ -1,15 +1,18 @@
 /**
- * AniBox 首页「放映厅（Spotlight）」首屏主舞台。
+ * AniBox 首页「放映厅（Spotlight）」首屏主舞台 —— 与新版影院详情页（`.pdt`）深度统一。
  *
- * 原创非对称剧场布局：
- *   - 全幅电影背景（双缓冲柔和淡入 + 多维景深暗幕，保留中右上画面呼吸感）
- *   - 左下影片主视觉信息区：大气透明 Logo / 无衬线标题（直达详情）+ 分层微玻璃元信息条 + 简介 + 玻璃行动按钮
- *   - 右侧极简竖排点点导航（SpotlightDock）：默认贴边纤细进度点，悬停平直展开磨砂玻璃片单浮板
- *   - 单源轮播时钟（spotlightTimer）+ document.visibilitychange 联动暂停，确保右侧进度条 100% 走满再切下一部
+ * 原创「影院暗房悬浮画廊」架构（与老版横滑 `misty` 彻底拉开代差）：
+ *   1. 银幕背景层：全幅双缓冲平滑淡入 + 新详情页同源 Ken Burns 极微呼吸 + 十段式柔和暗雾 + 动态环境光晕染；
+ *   2. 前景悬浮暗透磨砂玻璃展台（`.sphot-stage-card`）：
+ *      - 左侧立式 `2:3` 悬浮高清海报立卡（含玻璃高光切边与右下暖金评分标，点击直达详情）；
+ *      - 右侧影片主视觉编排：透明 Logo / 新详情页同款渐变柔光大标题 + 去噪无框元信息行与 `pdt-state` 状态胶囊
+ *        + 舒展简介 + 新详情页同源双行药丸主播放键（带集数/年份副标）+ 通透玻璃胶囊「查看详情」按钮；
+ *   3. 右侧极简竖排点点导航（SpotlightDock）：默认贴边纤细进度点，悬停平直展开暗透磨砂玻璃片单浮板；
+ *   4. 单源轮播时钟（spotlightTimer）+ `visibilitychange` 后台同步冻结，进度条 100% 走满再切下一部。
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { Info } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { PlayGlyph } from "../common/PlayGlyph";
 import { SpotlightDock } from "./SpotlightDock";
 import { SpotlightMetaBar } from "./SpotlightMetaBar";
@@ -28,7 +31,7 @@ import type { ChromeTone, MediaItem, PlayTarget } from "../../types";
 /** 自动轮播单张停留时长（ms），与 CSS --sphot-cycle 严格同源 */
 const AUTO_MS = 7000;
 /** 背景双层淡入时长（ms） */
-const BG_FADE_MS = 820;
+const BG_FADE_MS = 860;
 
 const HERO_STYLE_VARS = {
   "--sphot-bg-fade": `${BG_FADE_MS}ms`,
@@ -177,14 +180,20 @@ export function SpotlightHero({
   const resolvedMeta = resolveHeroMeta(activeItem, meta?.[activeItem.guid]);
   const segments = heroMetaSegments(resolvedMeta);
   const logoSrc = logos[activeItem.guid] ? imgUrl(logos[activeItem.guid]) : "";
+  const posterSrc = activeItem.poster ? imgUrl(activeItem.poster) : "";
   const reduced = prefersReducedMotion();
+
+  // 双行药丸播放按钮副文案：优先集数（清理中点为空格），其次年份与类型，呼应新详情页 `.pdt-play-sub`
+  const playSub = resolvedMeta.episodes
+    ? resolvedMeta.episodes.replace(/\s*·\s*/g, " ")
+    : [resolvedMeta.year, resolvedMeta.kind].filter(Boolean).join(" ");
 
   return (
     <div
       className={`sphot-hero${hasContinue ? " has-continue" : ""}${reduced ? " no-motion" : ""}`}
       style={HERO_STYLE_VARS}
     >
-      {/* 双缓冲电影背景层 */}
+      {/* 1. 双缓冲电影银幕背景 + 新详情页同源 Ken Burns 微呼吸 */}
       {(["A", "B"] as const).map((slot) => (
         <div
           key={slot}
@@ -195,67 +204,88 @@ export function SpotlightHero({
         />
       ))}
 
-      {/* 分层景深暗幕：保护顶栏、左下影片文字与底部继续观看条的可读性，留出中右上通透画面 */}
+      {/* 2. 新详情页同源十段式暗雾 + 顶部保护与动态环境光晕染 */}
       <div className="sphot-scrim-top" aria-hidden="true" />
-      <div className="sphot-scrim-radial" aria-hidden="true" />
-      <div className="sphot-scrim-bottom" aria-hidden="true" />
+      <div className="sphot-scrim-cinema" aria-hidden="true" />
+      <div className="sphot-ambient-glow" aria-hidden="true" />
 
-      {/* 左下影片主视觉信息区，左边缘与下方继续观看严格对齐 */}
+      {/* 3. 原创悬浮暗透磨砂玻璃展台（2:3 海报立卡 + 影院主视觉信息） */}
       <div className="sphot-deck">
         <div
           className="sphot-info-shell"
           onMouseEnter={() => setInfoHover(true)}
           onMouseLeave={() => setInfoHover(false)}
         >
-          <div className="sphot-info" key={copyKey}>
-            <button
-              type="button"
-              className={`sphot-title-btn${logoSrc ? " has-logo" : ""}`}
-              title="查看详情"
-              aria-label={`查看「${activeItem.title}」详情`}
-              onClick={() => onDetail(activeItem)}
-            >
-              {logoSrc ? (
-                <img
-                  className="sphot-logo"
-                  src={logoSrc}
-                  alt={activeItem.title}
-                  draggable={false}
-                />
-              ) : (
-                <h1 className="sphot-title">{activeItem.title}</h1>
-              )}
-            </button>
-
-            <SpotlightMetaBar meta={resolvedMeta} segments={segments} />
-
-            {activeItem.overview ? (
-              <p className="sphot-overview">{activeItem.overview}</p>
-            ) : null}
-
-            <div className="sphot-actions">
+          <article className={`sphot-stage-card${posterSrc ? " has-poster" : ""}`} key={copyKey}>
+            {posterSrc && (
               <button
                 type="button"
-                className="sphot-btn-play"
-                onClick={() => onPlay({ guid: activeItem.guid, title: activeItem.title })}
-              >
-                <PlayGlyph size={17} />
-                <span>播放</span>
-              </button>
-              <button
-                type="button"
-                className="sphot-btn-detail"
+                className="sphot-poster-card"
+                title="查看详情"
+                aria-label={`打开「${activeItem.title}」详情`}
                 onClick={() => onDetail(activeItem)}
               >
-                <Info size={18} strokeWidth={2} aria-hidden="true" />
-                <span>详情</span>
+                <img src={posterSrc} alt={activeItem.title} draggable={false} />
               </button>
+            )}
+
+            <div className="sphot-info">
+              <button
+                type="button"
+                className={`sphot-title-btn${logoSrc ? " has-logo" : ""}`}
+                title="查看详情"
+                aria-label={`查看「${activeItem.title}」详情`}
+                onClick={() => onDetail(activeItem)}
+              >
+                {logoSrc ? (
+                  <img
+                    className="sphot-logo"
+                    src={logoSrc}
+                    alt={activeItem.title}
+                    draggable={false}
+                  />
+                ) : (
+                  <h1 className="sphot-title">{activeItem.title}</h1>
+                )}
+              </button>
+
+              <SpotlightMetaBar meta={resolvedMeta} segments={segments} />
+
+              {activeItem.overview ? (
+                <p className="sphot-overview">{activeItem.overview}</p>
+              ) : null}
+
+              <div className="sphot-actions">
+                {/* 与新版影院详情页 `.pdt-play` 同源的双行圆角药丸播放键 */}
+                <button
+                  type="button"
+                  className="sphot-play-pill"
+                  onClick={() => onPlay({ guid: activeItem.guid, title: activeItem.title })}
+                >
+                  <span className="sphot-play-circle" aria-hidden="true">
+                    <PlayGlyph size={16} />
+                  </span>
+                  <span className="sphot-play-stack">
+                    <span className="sphot-play-title">播放</span>
+                    {playSub && <span className="sphot-play-sub">{playSub}</span>}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="sphot-detail-pill"
+                  onClick={() => onDetail(activeItem)}
+                >
+                  <span>详情</span>
+                  <ArrowUpRight size={16} strokeWidth={2.2} aria-hidden="true" />
+                </button>
+              </div>
             </div>
-          </div>
+          </article>
         </div>
       </div>
 
-      {/* 右侧极简竖排进度点 + 悬停磨砂玻璃片单浮板 */}
+      {/* 4. 右侧极简竖排进度点 + 悬停暗透磨砂玻璃片单浮板 */}
       <SpotlightDock
         items={items}
         activeIdx={idx}

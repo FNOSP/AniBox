@@ -41,8 +41,12 @@
   }
 
   /* ── 首页：Spotlight 放映厅轮播与右侧片单浮板 ── */
-  .sphot-info {
-    max-width: min(680px, 50vw);
+  .sphot-info-shell {
+    max-width: min(740px, 52vw);
+  }
+  .sphot-btn-play,
+  .sphot-btn-detail {
+    height: 54px;
   }
   .sphot-popover {
     width: 208px;

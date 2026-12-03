@@ -438,7 +438,7 @@ export function DetailView({
   continueList = [],
   webrsOn = false,
   movieDetailStyle = "editorial",
-  detailStyle = "original",
+  detailStyle = "polaris",
   onAmbientSrc,
 }: {
   base: MediaItem;

@@ -55,6 +55,46 @@ impl WinRect {
             && self.top > -20_000
     }
 
+    /// 中心点物理坐标。
+    pub fn center(&self) -> (i32, i32) {
+        (
+            self.left + self.width() / 2,
+            self.top + self.height() / 2,
+        )
+    }
+
+    /// 以 `(cx, cy)` 为中心构造给定宽高的矩形，并在给定工作区内做安全钳制（防顶出屏幕）。
+    pub fn centered_at(
+        cx: i32,
+        cy: i32,
+        width: i32,
+        height: i32,
+        clamp_area: Option<WinRect>,
+    ) -> Self {
+        let w = width.max(200);
+        let h = height.max(160);
+        let mut left = cx - w / 2;
+        let mut top = cy - h / 2;
+        if let Some(area) = clamp_area.filter(|a| a.width() >= 200 && a.height() >= 160) {
+            if w <= area.width() {
+                left = left.clamp(area.left, area.right - w);
+            } else {
+                left = area.left;
+            }
+            if h <= area.height() {
+                top = top.clamp(area.top, area.bottom - h);
+            } else {
+                top = area.top;
+            }
+        }
+        Self {
+            left,
+            top,
+            right: left + w,
+            bottom: top + h,
+        }
+    }
+
     /// 转为 mpv `--geometry=WxH+X+Y` 字符串（正确处理副屏负坐标）。
     pub fn to_mpv_geometry(&self) -> String {
         let sx = if self.left >= 0 {
@@ -76,6 +116,7 @@ impl WinRect {
 pub struct WindowSnapshot {
     pub rect: WinRect,
     pub normal_rect: Option<WinRect>,
+    pub work_area: Option<WinRect>,
     pub maximized: bool,
 }
 
@@ -114,6 +155,10 @@ struct IntegratedState {
     last_rect: Option<WinRect>,
     last_normal_rect: Option<WinRect>,
     last_maximized: bool,
+    /// 进入播放前主窗（非最大化态）的原始宽高：退出时保住主窗尺寸，避免被 16:9 / 21:9 视频窗压扁。
+    enter_main_size: Option<(i32, i32)>,
+    /// 上一次施加圆角裁剪的缓存 `(hwnd, width, height, radius)`；`None` 表示当前无圆角裁剪。
+    rgn_state: Option<(isize, i32, i32, i32)>,
     /// 当前是否处于热驻留隐藏态（mpv 进程活着但窗口已 `SW_HIDE`）。
     parked: bool,
     /// WinEventHook 线程 ID，用于干净退出消息循环。
@@ -136,16 +181,46 @@ fn loaded_notify() -> &'static Notify {
     N.get_or_init(Notify::new)
 }
 
+/// 纯函数：由主窗矩形推算无上下黑边的 16:9 起播窗口矩形（与主窗同宽同中心）。
+///
+/// 原因：AniBox 主窗默认 1440×900（16:10），直接按 16:10 锁定 mpv 会让 16:9 影片
+/// 上下各多出 ~45px 黑边。按主窗物理宽度 × 16:9 反推高度并居中于主窗原位（超工作区 94%
+/// 时等比收边），16:9 片源零黑边；再配合 mpv 原生 `keepaspect-window=yes`，21:9 电影与
+/// 4:3 老番也会自动贴合真实比例、零黑边。
+pub fn compute_play_rect(main_rect: WinRect, work_area: Option<WinRect>) -> WinRect {
+    const ASPECT: f64 = 16.0 / 9.0;
+    const AREA_USE: f64 = 0.94;
+    let mut w = main_rect.width().max(320) as f64;
+    let mut h = w / ASPECT;
+    if let Some(area) = work_area.filter(|a| a.width() >= 320 && a.height() >= 200) {
+        let max_w = area.width() as f64 * AREA_USE;
+        let max_h = area.height() as f64 * AREA_USE;
+        if w > max_w {
+            w = max_w;
+            h = w / ASPECT;
+        }
+        if h > max_h {
+            h = max_h;
+            w = h * ASPECT;
+        }
+    }
+    let (cx, cy) = main_rect.center();
+    WinRect::centered_at(
+        cx,
+        cy,
+        (w.round() as i32).max(320),
+        (h.round() as i32).max(180),
+        work_area,
+    )
+}
+
 /// 纯函数：根据主窗快照构造一体模式专属的 mpv 启动参数。
 ///
-/// - 始终带 `--no-keepaspect-window`：防止宽银幕/4:3 片源擅自改变窗口形状，
-///   保证进播→换集→退播全程外框纹丝不动。
+/// - 不传 `--no-keepaspect-window`（保留 mpv 原生 `keepaspect-window=yes`）：
+///   窗口化起播按主窗宽度 × 16:9 居中打开，16:9 / 21:9 / 4:3 片源均严丝合缝零黑边。
 /// - 始终带 `--script-opts-append=anibox_integrated-enabled=yes`：激活右上角 ✕ 原位退播。
 pub fn mpv_startup_args(snap: Option<WindowSnapshot>) -> Vec<String> {
-    let mut args = vec![
-        "--no-keepaspect-window".to_string(),
-        "--script-opts-append=anibox_integrated-enabled=yes".to_string(),
-    ];
+    let mut args = vec!["--script-opts-append=anibox_integrated-enabled=yes".to_string()];
     if let Some(s) = snap {
         if s.maximized {
             // 先给定锚点坐标（优先当前工作区矩形），保证 mpv 出生在主窗所在的同一个显示器。
@@ -156,7 +231,8 @@ pub fn mpv_startup_args(snap: Option<WindowSnapshot>) -> Vec<String> {
             }
             args.push("--window-maximized=yes".to_string());
         } else if s.rect.is_valid() {
-            args.push(format!("--geometry={}", s.rect.to_mpv_geometry()));
+            let play = compute_play_rect(s.rect, s.work_area);
+            args.push(format!("--geometry={}", play.to_mpv_geometry()));
         }
     }
     args
@@ -167,7 +243,11 @@ pub fn mpv_startup_args(snap: Option<WindowSnapshot>) -> Vec<String> {
 /// 核心不变量：
 ///   · 正常窗口化/最大化态下，优先采用退出那一刻实测的 `live_rect` / `live_maximized`；
 ///   · **全屏或最小化态下，绝不采用 `live_rect`**（全屏矩形会盖住任务栏，最小化是 -32000 假坐标），
-///     而是回退到进入全屏/最小化前追踪记录的 `tracked_*`。
+///     而是回退到进入全屏/最小化前追踪记录的 `tracked_*`；
+///   · 当提供了 `enter_main_size`（进入播放前主窗原始宽高）时，普通窗口还原会以 mpv 此刻中心点
+///     为中心、保持主窗原本宽高（并钳制在工作区内），既跟随用户拖动/跨屏位置，又绝不把主窗压成
+///     16:9 / 21:9 扁条。
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_restore_target(
     live_rect: Option<WinRect>,
     live_maximized: bool,
@@ -176,30 +256,42 @@ pub fn resolve_restore_target(
     tracked_rect: Option<WinRect>,
     tracked_normal: Option<WinRect>,
     tracked_maximized: bool,
+    enter_main_size: Option<(i32, i32)>,
+    restore_work_area: Option<WinRect>,
 ) -> RestoreTarget {
     let valid_live = live_rect.filter(|r| r.is_valid());
     let valid_tracked = tracked_rect.filter(|r| r.is_valid());
     let valid_normal = tracked_normal.filter(|r| r.is_valid());
+    let main_sz = enter_main_size.filter(|&(w, h)| w >= 320 && h >= 240);
+
+    let fit_main = |anchor: WinRect| -> WinRect {
+        if let Some((mw, mh)) = main_sz {
+            let (cx, cy) = anchor.center();
+            WinRect::centered_at(cx, cy, mw, mh, restore_work_area)
+        } else {
+            anchor
+        }
+    };
 
     if !is_fullscreen && !live_minimized {
         if live_maximized {
             return RestoreTarget::Maximized {
                 anchor_rect: valid_live.or(valid_tracked),
-                normal_rect: valid_normal,
+                normal_rect: valid_normal.map(fit_main),
             };
         }
         if let Some(r) = valid_live {
-            return RestoreTarget::Normal(r);
+            return RestoreTarget::Normal(fit_main(r));
         }
     }
 
     if tracked_maximized {
         RestoreTarget::Maximized {
             anchor_rect: valid_tracked.or(valid_live),
-            normal_rect: valid_normal,
+            normal_rect: valid_normal.map(fit_main),
         }
     } else if let Some(r) = valid_normal.or(valid_tracked) {
-        RestoreTarget::Normal(r)
+        RestoreTarget::Normal(fit_main(r))
     } else {
         RestoreTarget::KeepCurrent
     }
@@ -226,13 +318,24 @@ pub fn notify_file_loaded() {
     loaded_notify().notify_waiters();
 }
 
-/// `mpv.rs` 在 `id=6 (fullscreen)` 变化时调用：同步全屏标记，避免全屏矩形污染还原坐标。
+/// `mpv.rs` 在 `id=6 (fullscreen)` 变化时调用：同步全屏标记，并即时切换/撤销窗口圆角裁剪。
 pub fn set_fullscreen(on: bool) {
-    let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
-    let prev = g.fullscreen;
-    g.fullscreen = on;
-    if prev != on && matches!(g.phase, Phase::Playing | Phase::Entering) {
+    let (prev, active, hwnd) = {
+        let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+        let prev = g.fullscreen;
+        g.fullscreen = on;
+        (
+            prev,
+            matches!(g.phase, Phase::Playing | Phase::Entering),
+            g.mpv_hwnd,
+        )
+    };
+    if prev != on && active {
         crate::libmpv::trace(&format!("[integrated] fullscreen={on}"));
+        #[cfg(target_os = "windows")]
+        if let Some(h) = hwnd.filter(|&h| win32::is_valid_window(h)) {
+            win32::sync_round_corner(h, on);
+        }
     }
 }
 
@@ -252,8 +355,10 @@ pub fn begin_enter(app: &AppHandle, title: &str) -> (u64, Option<WindowSnapshot>
             }
             if let Some(nr) = s.normal_rect.filter(|r| r.is_valid()) {
                 g.last_normal_rect = Some(nr);
+                g.enter_main_size = Some((nr.width(), nr.height()));
             } else if !s.maximized && s.rect.is_valid() {
                 g.last_normal_rect = Some(s.rect);
+                g.enter_main_size = Some((s.rect.width(), s.rect.height()));
             }
             g.last_maximized = s.maximized;
         }
@@ -335,14 +440,16 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
             return;
         };
 
-        // 2) 立刻关掉 DWM 动画 + Cloak 隐身 + 设 Win11 原生圆角 + 预对齐到主窗
+        // 2) 立刻关掉 DWM 动画 + Cloak 隐身 + 暗色属性 + 预对齐到 16:9 居中播放框（或同屏最大化）
         win32::set_dwm_transitions_disabled(mpv_hwnd, true);
         win32::set_dwm_cloak(mpv_hwnd, true);
-        crate::winvisual::set_system_round_corner(mpv_hwnd);
+        win32::set_dwm_dark_mode(mpv_hwnd);
+        crate::winvisual::disable_dwm_border(mpv_hwnd);
 
         let snap_pre = capture_main_snapshot(&app);
         if let Some(s) = snap_pre {
-            win32::align_window_to_snapshot(mpv_hwnd, s, false);
+            win32::align_window_to_play_snapshot(mpv_hwnd, s, false);
+            win32::sync_round_corner(mpv_hwnd, s.maximized);
         }
 
         // 登记句柄与 PID，并启动 WinEventHook 追踪（若未针对此 PID 启动）
@@ -375,6 +482,8 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
         if !already_loaded {
             let _ = tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), notified).await;
         }
+        // 给 mpv 原生 keepaspect-window 一帧时间按真实视频宽高比（如 21:9 / 4:3）收齐尺寸
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
         if current_seq() != seq {
             win32::hide_window(mpv_hwnd);
@@ -382,23 +491,41 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
             return;
         }
 
-        // 4) 交接瞬间重新采样主窗最新矩形（防加载这半秒内用户拖过主窗！）
+        // 4) 交接瞬间重新采样主窗最新中心（防加载期间拖窗），保持 mpv 贴合视频比例的真实宽高（不拉回 16:10）
         let final_snap = capture_main_snapshot(&app).or(snap_pre);
         if let Some(s) = final_snap {
             let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
-            if s.rect.is_valid() {
-                g.last_rect = Some(s.rect);
-            }
             if let Some(nr) = s.normal_rect.filter(|r| r.is_valid()) {
-                g.last_normal_rect = Some(nr);
+                g.enter_main_size = Some((nr.width(), nr.height()));
             } else if !s.maximized && s.rect.is_valid() {
-                g.last_normal_rect = Some(s.rect);
+                g.enter_main_size = Some((s.rect.width(), s.rect.height()));
             }
             g.last_maximized = s.maximized;
             drop(g);
-            win32::align_window_to_snapshot(mpv_hwnd, s, true);
+
+            if s.maximized {
+                win32::align_window_to_play_snapshot(mpv_hwnd, s, true);
+                win32::sync_round_corner(mpv_hwnd, true);
+            } else {
+                // 取 mpv 此刻已被 keepaspect-window 贴合好的真实宽高，仅按主窗最新中心做对称居中
+                let live_mpv = win32::get_window_rect(mpv_hwnd).filter(|r| r.is_valid());
+                let fallback = compute_play_rect(s.rect, s.work_area);
+                let (w, h) = match live_mpv {
+                    Some(r) => (r.width(), r.height()),
+                    None => (fallback.width(), fallback.height()),
+                };
+                let (cx, cy) = s.rect.center();
+                let target = WinRect::centered_at(cx, cy, w, h, s.work_area);
+                win32::place_normal_window(mpv_hwnd, target, true);
+                // 解除 cloak 之前先裁出精准圆角 + 关 DWM 边框，确保首帧即是柔和圆角无白边
+                win32::sync_round_corner(mpv_hwnd, false);
+                let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+                g.last_rect = Some(target);
+                g.last_normal_rect = Some(target);
+            }
         } else {
             win32::show_normal(mpv_hwnd);
+            win32::sync_round_corner(mpv_hwnd, false);
         }
 
         // 5) 解除 cloak + 置前盖稳主窗 → 35ms 让 DWM 合成完新帧 → 隐藏主窗（零闪桌面！）
@@ -439,11 +566,19 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
 }
 
 /// 用户在一体模式下点击右上角 ✕ / 按 `q` 退出播放：
-/// 0ms 零闪桌面原位切回主窗（精确同步最新位置/尺寸/最大化态），mpv 停止解码并隐藏热驻留。
+/// 0ms 零闪桌面原位切回主窗（按 mpv 中心点保持主窗原宽高或最大化态），mpv 停止解码并隐藏热驻留。
 pub async fn exit_to_main(app: AppHandle, reason: &str) {
     #[cfg(target_os = "windows")]
     {
-        let (mpv_hwnd, is_fs, tracked_rect, tracked_normal, tracked_max, should_run) = {
+        let (
+            mpv_hwnd,
+            is_fs,
+            tracked_rect,
+            tracked_normal,
+            tracked_max,
+            enter_main_size,
+            should_run,
+        ) = {
             let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
             if g.phase == Phase::Idle {
                 return;
@@ -459,6 +594,7 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
                 g.last_rect,
                 g.last_normal_rect,
                 g.last_maximized,
+                g.enter_main_size,
                 true,
             )
         };
@@ -466,14 +602,15 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             return;
         }
 
-        // 1) 在隐藏 mpv 之前立刻采样此刻真实的窗口位置/最大化态（零延迟、零漂移）
-        let (live_rect, live_max, live_min) = match mpv_hwnd {
+        // 1) 在隐藏 mpv 之前立刻采样此刻真实的窗口位置/最大化态与所在显示器工作区（零延迟、零漂移）
+        let (live_rect, live_max, live_min, work_area) = match mpv_hwnd {
             Some(h) => (
                 win32::get_window_rect(h),
                 win32::is_zoomed(h),
                 win32::is_iconic(h),
+                win32::get_monitor_work_area(h),
             ),
-            None => (None, false, false),
+            None => (None, false, false, None),
         };
         let target = resolve_restore_target(
             live_rect,
@@ -483,6 +620,8 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             tracked_rect,
             tracked_normal,
             tracked_max,
+            enter_main_size,
+            work_area,
         );
         crate::libmpv::trace(&format!(
             "[integrated] exit_to_main reason={reason} fs={is_fs} live={live_rect:?} max={live_max} -> target={target:?}"
@@ -530,21 +669,29 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
 pub fn on_mpv_died(app: &AppHandle) {
     #[cfg(target_os = "windows")]
     {
-        let (was_active, tracked_rect, tracked_normal, tracked_max) = {
+        let (was_active, tracked_rect, tracked_normal, tracked_max, enter_main_size) = {
             let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
             let active = matches!(g.phase, Phase::Entering | Phase::Playing);
             g.seq = g.seq.wrapping_add(1);
             g.phase = Phase::Idle;
             g.mpv_pid = None;
             g.mpv_hwnd = None;
+            g.rgn_state = None;
             g.fullscreen = false;
             g.parked = false;
-            (active, g.last_rect, g.last_normal_rect, g.last_maximized)
+            (
+                active,
+                g.last_rect,
+                g.last_normal_rect,
+                g.last_maximized,
+                g.enter_main_size,
+            )
         };
         win32::stop_location_hook();
         if !was_active {
             return;
         }
+        let main_work_area = main_hwnd_of(app).and_then(win32::get_monitor_work_area);
         let target = resolve_restore_target(
             None,
             false,
@@ -553,6 +700,8 @@ pub fn on_mpv_died(app: &AppHandle) {
             tracked_rect,
             tracked_normal,
             tracked_max,
+            enter_main_size,
+            main_work_area,
         );
         crate::libmpv::trace(&format!(
             "[integrated] mpv 进程退出兜底恢复主窗 target={target:?}"
@@ -610,6 +759,7 @@ pub fn reset_and_stop_hook() {
         g.file_loaded = false;
         g.mpv_pid = None;
         g.mpv_hwnd = None;
+        g.rgn_state = None;
         g.fullscreen = false;
         g.parked = false;
     }
@@ -648,9 +798,11 @@ fn capture_main_snapshot(app: &AppHandle) -> Option<WindowSnapshot> {
         } else {
             Some(rect)
         };
+        let work_area = win32::get_monitor_work_area(hwnd);
         Some(WindowSnapshot {
             rect,
             normal_rect,
+            work_area,
             maximized,
         })
     }
@@ -673,11 +825,16 @@ fn ensure_main_visible_fallback(app: &AppHandle) {
 
 #[cfg(target_os = "windows")]
 mod win32 {
-    use super::{state_cell, RestoreTarget, WinRect, WindowSnapshot};
+    use super::{compute_play_rect, state_cell, RestoreTarget, WinRect, WindowSnapshot};
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromWindow, SetWindowRgn,
+        MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetMessageW, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId,
         IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostThreadMessageW, SetForegroundWindow,
@@ -689,6 +846,10 @@ mod win32 {
 
     const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
     const DWMWA_CLOAK: u32 = 13;
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    /// 无边框 mpv 普通窗口态圆角半径（CSS 像素，按实时显示器 DPI 换算物理像素）。
+    /// 对齐主窗圆角视觉（10-12px），避免无边框 WS_POPUP 窗口四角锐利变尖。
+    const ROUND_RADIUS_CSS_PX: f64 = 12.0;
 
     pub fn is_valid_window(hwnd: isize) -> bool {
         hwnd != 0 && unsafe { IsWindow(hwnd as _) != 0 }
@@ -718,6 +879,33 @@ mod win32 {
             right: rc.right,
             bottom: rc.bottom,
         })
+    }
+
+    /// 取窗口所在显示器的工作区物理矩形（不含任务栏，支持多屏负坐标）。
+    pub fn get_monitor_work_area(hwnd: isize) -> Option<WinRect> {
+        unsafe {
+            let hmon = MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST);
+            if hmon.is_null() {
+                return None;
+            }
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(hmon, &mut mi) == 0 {
+                return None;
+            }
+            let r = mi.rcWork;
+            let wr = WinRect {
+                left: r.left,
+                top: r.top,
+                right: r.right,
+                bottom: r.bottom,
+            };
+            if wr.is_valid() {
+                Some(wr)
+            } else {
+                None
+            }
+        }
     }
 
     /// 取窗口非最大化时的普通还原矩形（屏幕工作区坐标）。
@@ -765,6 +953,79 @@ mod win32 {
         }
     }
 
+    pub fn set_dwm_dark_mode(hwnd: isize) {
+        let val: i32 = 1;
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd as _,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &val as *const i32 as *const core::ffi::c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+
+    /// 同步无边框 mpv 窗口的真圆角裁剪（Win11 DWM 会忽略纯 WS_POPUP 窗口的 DWMWCP_ROUND，
+    /// 必须由 `CreateRoundRectRgn + SetWindowRgn` 裁出圆角，并同步关 DWM 边框防 1px 白线）。
+    ///
+    /// - 全屏或最大化态：`SetWindowRgn(hwnd, NULL, TRUE)` 清除裁剪（四角填满 + MPO/HDR 零干扰）。
+    /// - 普通窗口态：按当前物理尺寸与显示器 DPI 计算圆角，带缓存去重（纯平移拖动 0 次重绘）。
+    pub fn sync_round_corner(hwnd: isize, force_disable: bool) {
+        if !is_valid_window(hwnd) {
+            return;
+        }
+        let disable = force_disable || is_zoomed(hwnd) || is_iconic(hwnd);
+        if disable {
+            let need_clear = {
+                let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+                let prev = g.rgn_state;
+                g.rgn_state = None;
+                prev.is_some()
+            };
+            if need_clear {
+                unsafe {
+                    SetWindowRgn(hwnd as _, std::ptr::null_mut(), 1);
+                }
+            }
+            return;
+        }
+
+        let Some(rc) = get_window_rect(hwnd).filter(|r| r.is_valid()) else {
+            return;
+        };
+        let w = rc.width();
+        let h = rc.height();
+        let dpi = unsafe { GetDpiForWindow(hwnd as _) };
+        let scale = if dpi > 0 { dpi as f64 / 96.0 } else { 1.0 };
+        let radius = ((ROUND_RADIUS_CSS_PX * scale).round() as i32).clamp(8, 36);
+
+        let key = (hwnd, w, h, radius);
+        let unchanged = {
+            let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+            if g.rgn_state == Some(key) {
+                true
+            } else {
+                g.rgn_state = Some(key);
+                false
+            }
+        };
+        if unchanged {
+            return;
+        }
+
+        unsafe {
+            let diam = radius * 2;
+            // Win32 GDI CreateRoundRectRgn 右/下界不包含且弧度对称需 +1
+            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, diam, diam);
+            if !rgn.is_null() {
+                if SetWindowRgn(hwnd as _, rgn, 1) == 0 {
+                    DeleteObject(rgn);
+                }
+            }
+        }
+        crate::winvisual::disable_dwm_border(hwnd);
+    }
+
     pub fn hide_window(hwnd: isize) {
         unsafe {
             ShowWindow(hwnd as _, SW_HIDE);
@@ -808,8 +1069,34 @@ mod win32 {
         }
     }
 
-    /// 把窗口精确对齐到主窗快照（用于进入播放时的 mpv 窗口落位）。
-    pub fn align_window_to_snapshot(hwnd: isize, snap: WindowSnapshot, show: bool) {
+    /// 把普通窗口精确放到指定矩形（不拉回 16:10，支持只居中不改宽高）。
+    pub fn place_normal_window(hwnd: isize, r: WinRect, show: bool) {
+        unsafe {
+            if is_zoomed(hwnd) || is_iconic(hwnd) {
+                ShowWindow(hwnd as _, SW_RESTORE);
+            }
+            let flags = if show {
+                SWP_SHOWWINDOW
+            } else {
+                SWP_NOACTIVATE | SWP_NOZORDER
+            };
+            SetWindowPos(
+                hwnd as _,
+                HWND_TOP,
+                r.left,
+                r.top,
+                r.width(),
+                r.height(),
+                flags,
+            );
+            if show {
+                ShowWindow(hwnd as _, SW_SHOWNORMAL);
+            }
+        }
+    }
+
+    /// 把 mpv 窗口预对齐到起播目标形态（最大化态保持同屏最大化；普通态按 16:9 居中于主窗原位）。
+    pub fn align_window_to_play_snapshot(hwnd: isize, snap: WindowSnapshot, show: bool) {
         unsafe {
             if snap.maximized {
                 // 先在目标显示器放好锚点位置，再 SW_SHOWMAXIMIZED，确保落在同一个显示器。
@@ -828,14 +1115,15 @@ mod win32 {
                     );
                 }
                 if let Some(nr) = snap.normal_rect.filter(|r| r.is_valid()) {
+                    let play_nr = compute_play_rect(nr, snap.work_area);
                     let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
                     wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
                     if GetWindowPlacement(hwnd as _, &mut wp) != 0 {
                         wp.rcNormalPosition = RECT {
-                            left: nr.left,
-                            top: nr.top,
-                            right: nr.right,
-                            bottom: nr.bottom,
+                            left: play_nr.left,
+                            top: play_nr.top,
+                            right: play_nr.right,
+                            bottom: play_nr.bottom,
                         };
                         wp.showCmd = if show {
                             SW_SHOWMAXIMIZED as u32
@@ -849,26 +1137,8 @@ mod win32 {
                     ShowWindow(hwnd as _, SW_SHOWMAXIMIZED);
                 }
             } else if snap.rect.is_valid() {
-                if is_zoomed(hwnd) || is_iconic(hwnd) {
-                    ShowWindow(hwnd as _, SW_RESTORE);
-                }
-                let flags = if show {
-                    SWP_SHOWWINDOW
-                } else {
-                    SWP_NOACTIVATE | SWP_NOZORDER
-                };
-                SetWindowPos(
-                    hwnd as _,
-                    HWND_TOP,
-                    snap.rect.left,
-                    snap.rect.top,
-                    snap.rect.width(),
-                    snap.rect.height(),
-                    flags,
-                );
-                if show {
-                    ShowWindow(hwnd as _, SW_SHOWNORMAL);
-                }
+                let play = compute_play_rect(snap.rect, snap.work_area);
+                place_normal_window(hwnd, play, show);
             }
         }
     }
@@ -974,7 +1244,8 @@ mod win32 {
         ctx.found
     }
 
-    /// WinEventHook 回调：mpv 移动/缩放/最大化时实时刷新 `last_rect` / `last_maximized`。
+    /// WinEventHook 回调：mpv 移动/缩放/最大化时实时刷新 `last_rect` / `last_maximized`，
+    /// 并在尺寸、DPI 或最大化态变化时增量维护圆角裁剪（纯平移拖窗零重绘）。
     unsafe extern "system" fn win_event_proc(
         _hook: HWINEVENTHOOK,
         event: u32,
@@ -988,23 +1259,31 @@ mod win32 {
             return;
         }
         let h = hwnd as isize;
-        let Ok(mut g) = state_cell().try_lock() else {
-            return;
-        };
-        if g.mpv_hwnd != Some(h) || g.fullscreen || g.parked {
-            return;
-        }
-        if unsafe { IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 } {
-            return;
-        }
-        if let Some(rc) = get_window_rect(h).filter(|r| r.is_valid()) {
-            let zoomed = is_zoomed(h);
-            g.last_rect = Some(rc);
-            g.last_maximized = zoomed;
-            if !zoomed {
-                g.last_normal_rect = Some(rc);
+        let is_fs = {
+            let Ok(mut g) = state_cell().try_lock() else {
+                return;
+            };
+            if g.mpv_hwnd != Some(h) || g.parked {
+                return;
             }
-        }
+            if unsafe { IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 } {
+                return;
+            }
+            let fs = g.fullscreen;
+            if !fs {
+                if let Some(rc) = get_window_rect(h).filter(|r| r.is_valid()) {
+                    let zoomed = is_zoomed(h);
+                    g.last_rect = Some(rc);
+                    g.last_maximized = zoomed;
+                    if !zoomed {
+                        g.last_normal_rect = Some(rc);
+                    }
+                }
+            }
+            fs
+        };
+        // 必须在释放 state_cell 锁之后再同步圆角区域，避免 SetWindowRgn 触发重入死锁
+        sync_round_corner(h, is_fs);
     }
 
     pub fn stop_location_hook() {
@@ -1105,7 +1384,30 @@ mod tests {
     }
 
     #[test]
-    fn startup_args_include_no_keepaspect_and_exact_geometry() {
+    fn compute_play_rect_matches_16_9_and_centers_on_main_window() {
+        // 默认主窗 1440x900 (16:10) → 播放窗同宽 1440x810 (16:9)，上下对称缩进 45px 零黑边
+        let main = WinRect {
+            left: 240,
+            top: 90,
+            right: 1680,
+            bottom: 990,
+        };
+        let wa = WinRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let play = compute_play_rect(main, Some(wa));
+        assert_eq!(play.width(), 1440);
+        assert_eq!(play.height(), 810);
+        assert_eq!(play.left, 240);
+        assert_eq!(play.top, 135);
+        assert_eq!(play.center(), main.center());
+    }
+
+    #[test]
+    fn startup_args_use_16_9_geometry_and_keep_native_keepaspect() {
         let snap = WindowSnapshot {
             rect: WinRect {
                 left: 100,
@@ -1114,12 +1416,18 @@ mod tests {
                 bottom: 960,
             },
             normal_rect: None,
+            work_area: Some(WinRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1040,
+            }),
             maximized: false,
         };
         let args = mpv_startup_args(Some(snap));
-        assert!(args.contains(&"--no-keepaspect-window".to_string()));
+        assert!(!args.iter().any(|a| a.contains("no-keepaspect-window")));
         assert!(args.contains(&"--script-opts-append=anibox_integrated-enabled=yes".to_string()));
-        assert!(args.contains(&"--geometry=1440x900+100+60".to_string()));
+        assert!(args.contains(&"--geometry=1440x810+100+105".to_string()));
         assert!(!args.iter().any(|a| a.contains("window-maximized")));
     }
 
@@ -1138,6 +1446,12 @@ mod tests {
                 right: 3440,
                 bottom: 980,
             }),
+            work_area: Some(WinRect {
+                left: 1920,
+                top: 0,
+                right: 3840,
+                bottom: 1040,
+            }),
             maximized: true,
         };
         let args = mpv_startup_args(Some(snap));
@@ -1146,18 +1460,25 @@ mod tests {
     }
 
     #[test]
-    fn restore_uses_live_dragged_rect_in_normal_mode() {
+    fn restore_centers_original_main_size_at_dragged_mpv_position() {
+        // 播放窗（如 21:9 电影 1440x600）被拖到新中心 (1220, 600)
         let dragged = WinRect {
             left: 500,
-            top: 200,
+            top: 300,
             right: 1940,
-            bottom: 1100,
+            bottom: 900,
         };
         let old = WinRect {
             left: 100,
             top: 100,
             right: 1540,
             bottom: 1000,
+        };
+        let wa = WinRect {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1400,
         };
         let target = resolve_restore_target(
             Some(dragged),
@@ -1167,8 +1488,19 @@ mod tests {
             Some(old),
             Some(old),
             false,
+            Some((1440, 900)),
+            Some(wa),
         );
-        assert_eq!(target, RestoreTarget::Normal(dragged));
+        // 恢复主窗应维持 1440x900 原始舒适比例，且居中于拖动后的新位置 (1220, 600)
+        assert_eq!(
+            target,
+            RestoreTarget::Normal(WinRect {
+                left: 500,
+                top: 150,
+                right: 1940,
+                bottom: 1050,
+            })
+        );
     }
 
     #[test]
@@ -1183,7 +1515,13 @@ mod tests {
             left: 240,
             top: 120,
             right: 1680,
-            bottom: 1020,
+            bottom: 930,
+        };
+        let wa = WinRect {
+            left: 0,
+            top: 0,
+            right: 3840,
+            bottom: 2100,
         };
         let target = resolve_restore_target(
             Some(fullscreen_rect),
@@ -1193,8 +1531,18 @@ mod tests {
             Some(pre_fs),
             Some(pre_fs),
             false,
+            Some((1440, 900)),
+            Some(wa),
         );
-        assert_eq!(target, RestoreTarget::Normal(pre_fs));
+        assert_eq!(
+            target,
+            RestoreTarget::Normal(WinRect {
+                left: 240,
+                top: 75,
+                right: 1680,
+                bottom: 975,
+            })
+        );
 
         // 若进入全屏前是最大化态，退播应恢复最大化而非普通窗
         let target_max = resolve_restore_target(
@@ -1205,12 +1553,19 @@ mod tests {
             Some(pre_fs),
             Some(pre_fs),
             true,
+            Some((1440, 900)),
+            Some(wa),
         );
         assert_eq!(
             target_max,
             RestoreTarget::Maximized {
                 anchor_rect: Some(pre_fs),
-                normal_rect: Some(pre_fs),
+                normal_rect: Some(WinRect {
+                    left: 240,
+                    top: 75,
+                    right: 1680,
+                    bottom: 975,
+                }),
             }
         );
     }
@@ -1237,6 +1592,8 @@ mod tests {
             Some(tracked),
             Some(tracked),
             false,
+            None,
+            None,
         );
         assert_eq!(target, RestoreTarget::Normal(tracked));
     }

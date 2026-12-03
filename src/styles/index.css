@@ -123,3 +123,6 @@
 
 /* 软件内一体播放：主窗起播过渡幕 */
 @import "./70-integrated-player.css";
+
+/* 宽屏响应式适配层（16:9 屏幕 75% 大窗 / 1600px+ & 1840px+ 渐进增强，必须靠后导入） */
+@import "./71-widescreen-adapt.css";

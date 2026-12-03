@@ -120,3 +120,6 @@
 
 /* [global-typography] 全站现代无衬线字体与抗锯齿排版统一 */
 @import "./69-global-typography.css";
+
+/* 软件内一体播放：主窗起播过渡幕 */
+@import "./70-integrated-player.css";

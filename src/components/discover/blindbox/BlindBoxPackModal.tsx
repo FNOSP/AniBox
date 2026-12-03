@@ -84,7 +84,7 @@ export function BlindBoxPackModal({
     return fallbackLib;
   }, [items, fallbackLib]);
 
-  const [mode, setMode] = useState<BlindBoxFilterMode>("mixed");
+  const [mode, setMode] = useState<BlindBoxFilterMode>("unwatched");
   const [muted, setMuted] = useState(false);
   const [ui, setUi] = useState<StageUiSnapshot>({
     phase: "enter",

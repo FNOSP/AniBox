@@ -215,6 +215,8 @@ function collect() {
     'patch-modernz-contrast.mjs',
     // [lc-2659] 透明悬浮皮肤上下柔糊渐隐暗角（解决纯白控件在亮画面下看不清）
     'patch-modernz-scrim.mjs',
+    // [lc-2660] smart_skip 片头片尾识别到直接自动跳过设置
+    'patch-smart-skip-auto.mjs',
     // [lc-2341/2338] 处理顺序流（modernz 详情弹窗一行）+ 插帧 ResumePrime
     'patch-anibox-mpv.mjs',
   ];

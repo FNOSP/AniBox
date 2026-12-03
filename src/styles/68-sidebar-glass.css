@@ -51,7 +51,7 @@
 
 /* ── 1. 侧边栏容器：高透光磨砂玻璃（浅色默认 + 深色覆盖） ────────────────── */
 .sidebar {
-  font-family: "Segoe UI Variable Text", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   /* 浅色：冷雾透白微渐变，保留高透光感同时保证深色文字清晰 */
   background: linear-gradient(

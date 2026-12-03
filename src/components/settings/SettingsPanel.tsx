@@ -2266,7 +2266,7 @@ export function SettingsPanel({
                     <div>
                       <span className="set-k">首页轮播样式</span>
                       <div className="set-desc">
-                        横滑：整屏海报左右滑动。放映厅：悬浮暗透玻璃展台（海报立卡与双行药丸播放）搭配右侧进度点与渐进磨砂继续观看，与影院详情页统一。
+                        横滑：整屏海报左右滑动。放映厅：无框柔糊浅底画廊（海报立卡与双行药丸播放）搭配景深融画切换与右侧进度点，与影院详情页统一。
                       </div>
                     </div>
                     <SetSelect

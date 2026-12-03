@@ -1,14 +1,15 @@
 /**
- * AniBox 首页「放映厅（Spotlight）」首屏主舞台 —— 与新版影院详情页（`.pdt`）深度统一。
+ * AniBox 首页「放映厅（Spotlight）」首屏主舞台 —— 无框柔糊浅底衬托 + Apple 级电影轮播运镜。
  *
- * 原创「影院暗房悬浮画廊」架构（与老版横滑 `misty` 彻底拉开代差）：
- *   1. 银幕背景层：全幅双缓冲平滑淡入 + 新详情页同源 Ken Burns 极微呼吸 + 十段式柔和暗雾 + 动态环境光晕染；
- *   2. 前景悬浮暗透磨砂玻璃展台（`.sphot-stage-card`）：
- *      - 左侧立式 `2:3` 悬浮高清海报立卡（含玻璃高光切边与右下暖金评分标，点击直达详情）；
- *      - 右侧影片主视觉编排：透明 Logo / 新详情页同款渐变柔光大标题 + 去噪无框元信息行与 `pdt-state` 状态胶囊
- *        + 舒展简介 + 新详情页同源双行药丸主播放键（带集数/年份副标）+ 通透玻璃胶囊「查看详情」按钮；
- *   3. 右侧极简竖排点点导航（SpotlightDock）：默认贴边纤细进度点，悬停平直展开暗透磨砂玻璃片单浮板；
- *   4. 单源轮播时钟（spotlightTimer）+ `visibilitychange` 后台同步冻结，进度条 100% 走满再切下一部。
+ * 视觉与动效体系：
+ *   1. 银幕背景层：方向感知的 Apple 景深交叉融画（微柔焦对焦 + 方向微推 + 双缓冲叠化）+ Ken Burns 缓呼吸
+ *      + 十段式平滑影院暗雾 + `--ambient-rgb` 动态海报环境光；
+ *   2. 无框浅底柔糊主舞台：去掉生硬矩形边框与卡片壳，采用与 mpv 透明悬浮上下控件（clear 皮肤）
+ *      同款的无边界高斯柔糊浅底衬托，自然托起 2:3 悬浮海报立卡 + 透明 Logo / 渐变大标题
+ *      + 新详情页同源无框元信息与双行药丸播放键；
+ *   3. 苹果电影级前景交接：切页时旧前景顺向微虚化轻滑淡出（300ms 幽灵层自动回收），
+ *      新前景带方向视差按海报 → 标题 → 元信息 → 简介 → 按钮逐层优雅对焦落位；
+ *   4. 右侧极简竖排点点导航（SpotlightDock）+ 单源轮播时钟（spotlightTimer），进度走满精准切换。
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -17,12 +18,18 @@ import { PlayGlyph } from "../common/PlayGlyph";
 import { SpotlightDock } from "./SpotlightDock";
 import { SpotlightMetaBar } from "./SpotlightMetaBar";
 import { sampleChromeTone } from "../../lib/chrome";
-import { heroMetaSegments, resolveHeroMeta, type HeroMeta } from "../../lib/heroMeta";
+import {
+  heroMetaSegments,
+  resolveHeroMeta,
+  type HeroMeta,
+  type HeroMetaSegment,
+} from "../../lib/heroMeta";
 import { imgUrl } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";
 import {
   createCycleClock,
   pauseCycleClock,
+  resolveSlideDir,
   startCycleClock,
   syncCycleClock,
 } from "../../lib/spotlightTimer";
@@ -30,13 +37,47 @@ import type { ChromeTone, MediaItem, PlayTarget } from "../../types";
 
 /** 自动轮播单张停留时长（ms），与 CSS --sphot-cycle 严格同源 */
 const AUTO_MS = 7000;
-/** 背景双层淡入时长（ms） */
-const BG_FADE_MS = 860;
+/** 背景 Apple 景深融画进场时长（ms） */
+const BG_FADE_MS = 920;
+/** 旧前景幽灵退场回收时长（ms，略大于 260ms 退场动画，防中途闪烁） */
+const EXIT_GHOST_MS = 320;
 
-const HERO_STYLE_VARS = {
-  "--sphot-bg-fade": `${BG_FADE_MS}ms`,
-  "--sphot-cycle": `${AUTO_MS}ms`,
-} as CSSProperties;
+type StageSnapshot = {
+  key: number;
+  dir: 1 | -1;
+  item: MediaItem;
+  meta: HeroMeta;
+  segments: HeroMetaSegment[];
+  logoSrc: string;
+  posterSrc: string;
+  playSub: string;
+};
+
+function buildSnapshot(
+  key: number,
+  dir: 1 | -1,
+  item: MediaItem,
+  logos: Record<string, string>,
+  metaMap?: Record<string, HeroMeta>,
+): StageSnapshot {
+  const resolvedMeta = resolveHeroMeta(item, metaMap?.[item.guid]);
+  const segments = heroMetaSegments(resolvedMeta);
+  const logoSrc = logos[item.guid] ? imgUrl(logos[item.guid]) : "";
+  const posterSrc = item.poster ? imgUrl(item.poster) : "";
+  const playSub = resolvedMeta.episodes
+    ? resolvedMeta.episodes.replace(/\s*·\s*/g, " ")
+    : [resolvedMeta.year, resolvedMeta.kind].filter(Boolean).join(" ");
+  return {
+    key,
+    dir,
+    item,
+    meta: resolvedMeta,
+    segments,
+    logoSrc,
+    posterSrc,
+    playSub,
+  };
+}
 
 export function SpotlightHero({
   items,
@@ -68,11 +109,17 @@ export function SpotlightHero({
   const [front, setFront] = useState<"A" | "B">("A");
   const [layerSrc, setLayerSrc] = useState<{ A: string; B: string }>({ A: "", B: "" });
   const [copyKey, setCopyKey] = useState(0);
+  const [slideDir, setSlideDir] = useState<1 | -1>(1);
+  // 切换瞬间保留一份旧前景快照，顺向微虚化滑出形成苹果电影级无缝交接
+  const [exiting, setExiting] = useState<StageSnapshot | null>(null);
+  const exitTimerRef = useRef<number | null>(null);
   const [infoHover, setInfoHover] = useState(false);
   const [dockHover, setDockHover] = useState(false);
   const [docHidden, setDocHidden] = useState(
     () => typeof document !== "undefined" && document.hidden,
   );
+
+  const reduced = prefersReducedMotion();
 
   // 窗口隐藏时与悬停一并暂停，避免后台 CSS 动画被节流而 JS 定时器先行触发导致进度条失步
   useEffect(() => {
@@ -81,6 +128,13 @@ export function SpotlightHero({
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
+
+  useEffect(
+    () => () => {
+      if (exitTimerRef.current != null) window.clearTimeout(exitTimerRef.current);
+    },
+    [],
+  );
 
   const paused = infoHover || dockHover || docHidden;
 
@@ -95,10 +149,27 @@ export function SpotlightHero({
   );
 
   const goTo = useCallback(
-    (next: number) => {
+    (next: number, explicitDir?: 1 | -1) => {
       if (n < 2) return;
       const target = ((next % n) + n) % n;
       if (target === idx) return;
+
+      const dir = explicitDir ?? resolveSlideDir(idx, target, n);
+      setSlideDir(dir);
+
+      // 非减弱动效模式下，生成旧前景幽灵层做 260ms 顺向平滑退场
+      if (!reduced && items[idx]) {
+        const ghost = buildSnapshot(copyKey, dir, items[idx], logos, meta);
+        setExiting(ghost);
+        if (exitTimerRef.current != null) window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = window.setTimeout(() => {
+          setExiting(null);
+          exitTimerRef.current = null;
+        }, EXIT_GHOST_MS);
+      } else {
+        setExiting(null);
+      }
+
       setIdx(target);
       const src = backdropOf(items[target]);
       const back = front === "A" ? "B" : "A";
@@ -106,17 +177,19 @@ export function SpotlightHero({
       setFront(back);
       setCopyKey((k) => k + 1);
     },
-    [idx, n, front, items, backdropOf],
+    [idx, n, front, items, logos, meta, copyKey, reduced, backdropOf],
   );
 
-  const step = useCallback((delta: -1 | 1) => goTo(idx + delta), [goTo, idx]);
+  const step = useCallback((delta: -1 | 1) => goTo(idx + delta, delta), [goTo, idx]);
 
   // 用 ref 持有最新步进函数，避免 bds/items 异步刷新引起自动轮播 effect 反复卸载重跑
   const advanceRef = useRef<() => void>(() => {});
-  advanceRef.current = () => goTo(idx + 1);
+  advanceRef.current = () => goTo(idx + 1, 1);
 
   // 条目数变化（首次加载或列表刷新）重置回第一张，并同步递增 copyKey 让 CSS 进度条与时钟同帧起步
   useEffect(() => {
+    setExiting(null);
+    setSlideDir(1);
     setIdx(0);
     setFront("A");
     setLayerSrc({ A: backdropOf(items[0]), B: "" });
@@ -177,23 +250,101 @@ export function SpotlightHero({
 
   if (n === 0 || !activeItem) return null;
 
-  const resolvedMeta = resolveHeroMeta(activeItem, meta?.[activeItem.guid]);
-  const segments = heroMetaSegments(resolvedMeta);
-  const logoSrc = logos[activeItem.guid] ? imgUrl(logos[activeItem.guid]) : "";
-  const posterSrc = activeItem.poster ? imgUrl(activeItem.poster) : "";
-  const reduced = prefersReducedMotion();
+  const currentSnap = buildSnapshot(copyKey, slideDir, activeItem, logos, meta);
+  const heroVars = {
+    "--sphot-bg-fade": `${BG_FADE_MS}ms`,
+    "--sphot-cycle": `${AUTO_MS}ms`,
+    "--sphot-dir": slideDir,
+  } as CSSProperties;
 
-  // 双行药丸播放按钮副文案：优先集数（清理中点为空格），其次年份与类型，呼应新详情页 `.pdt-play-sub`
-  const playSub = resolvedMeta.episodes
-    ? resolvedMeta.episodes.replace(/\s*·\s*/g, " ")
-    : [resolvedMeta.year, resolvedMeta.kind].filter(Boolean).join(" ");
+  const renderStageBody = (snap: StageSnapshot, isGhost: boolean) => (
+    <article
+      key={`${isGhost ? "ghost" : "cur"}-${snap.key}`}
+      className={`sphot-stage-card${snap.posterSrc ? " has-poster" : ""}${
+        isGhost ? " is-exiting" : copyKey > 1 ? " is-entering" : " is-initial"
+      }`}
+      aria-hidden={isGhost || undefined}
+    >
+      {snap.posterSrc && (
+        <button
+          type="button"
+          className="sphot-poster-card"
+          title={isGhost ? undefined : "查看详情"}
+          aria-label={isGhost ? undefined : `打开「${snap.item.title}」详情`}
+          tabIndex={isGhost ? -1 : 0}
+          onClick={isGhost ? undefined : () => onDetail(snap.item)}
+        >
+          <img src={snap.posterSrc} alt={isGhost ? "" : snap.item.title} draggable={false} />
+        </button>
+      )}
+
+      <div className="sphot-info">
+        <button
+          type="button"
+          className={`sphot-title-btn${snap.logoSrc ? " has-logo" : ""}`}
+          title={isGhost ? undefined : "查看详情"}
+          aria-label={isGhost ? undefined : `查看「${snap.item.title}」详情`}
+          tabIndex={isGhost ? -1 : 0}
+          onClick={isGhost ? undefined : () => onDetail(snap.item)}
+        >
+          {snap.logoSrc ? (
+            <img
+              className="sphot-logo"
+              src={snap.logoSrc}
+              alt={isGhost ? "" : snap.item.title}
+              draggable={false}
+            />
+          ) : (
+            <h1 className="sphot-title">{snap.item.title}</h1>
+          )}
+        </button>
+
+        <SpotlightMetaBar meta={snap.meta} segments={snap.segments} />
+
+        {snap.item.overview ? (
+          <p className="sphot-overview">{snap.item.overview}</p>
+        ) : null}
+
+        <div className="sphot-actions">
+          <button
+            type="button"
+            className="sphot-play-pill"
+            tabIndex={isGhost ? -1 : 0}
+            onClick={
+              isGhost
+                ? undefined
+                : () => onPlay({ guid: snap.item.guid, title: snap.item.title })
+            }
+          >
+            <span className="sphot-play-circle" aria-hidden="true">
+              <PlayGlyph size={16} />
+            </span>
+            <span className="sphot-play-stack">
+              <span className="sphot-play-title">播放</span>
+              {snap.playSub && <span className="sphot-play-sub">{snap.playSub}</span>}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="sphot-detail-pill"
+            tabIndex={isGhost ? -1 : 0}
+            onClick={isGhost ? undefined : () => onDetail(snap.item)}
+          >
+            <span>详情</span>
+            <ArrowUpRight size={16} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
 
   return (
     <div
       className={`sphot-hero${hasContinue ? " has-continue" : ""}${reduced ? " no-motion" : ""}`}
-      style={HERO_STYLE_VARS}
+      style={heroVars}
     >
-      {/* 1. 双缓冲电影银幕背景 + 新详情页同源 Ken Burns 微呼吸 */}
+      {/* 1. 双缓冲电影银幕背景 + Apple 景深交叉融画 + Ken Burns 微呼吸 */}
       {(["A", "B"] as const).map((slot) => (
         <div
           key={slot}
@@ -204,84 +355,22 @@ export function SpotlightHero({
         />
       ))}
 
-      {/* 2. 新详情页同源十段式暗雾 + 顶部保护与动态环境光晕染 */}
+      {/* 2. mpv clear 同款柔糊渐隐暗角 + 动态环境光晕染 */}
       <div className="sphot-scrim-top" aria-hidden="true" />
       <div className="sphot-scrim-cinema" aria-hidden="true" />
       <div className="sphot-ambient-glow" aria-hidden="true" />
 
-      {/* 3. 原创悬浮暗透磨砂玻璃展台（2:3 海报立卡 + 影院主视觉信息） */}
+      {/* 3. 无框柔糊浅底主舞台：底层柔糊浅托纹丝不动，前景新旧作品如苹果 TV 般方向视差交接 */}
       <div className="sphot-deck">
         <div
           className="sphot-info-shell"
           onMouseEnter={() => setInfoHover(true)}
           onMouseLeave={() => setInfoHover(false)}
         >
-          <article className={`sphot-stage-card${posterSrc ? " has-poster" : ""}`} key={copyKey}>
-            {posterSrc && (
-              <button
-                type="button"
-                className="sphot-poster-card"
-                title="查看详情"
-                aria-label={`打开「${activeItem.title}」详情`}
-                onClick={() => onDetail(activeItem)}
-              >
-                <img src={posterSrc} alt={activeItem.title} draggable={false} />
-              </button>
-            )}
-
-            <div className="sphot-info">
-              <button
-                type="button"
-                className={`sphot-title-btn${logoSrc ? " has-logo" : ""}`}
-                title="查看详情"
-                aria-label={`查看「${activeItem.title}」详情`}
-                onClick={() => onDetail(activeItem)}
-              >
-                {logoSrc ? (
-                  <img
-                    className="sphot-logo"
-                    src={logoSrc}
-                    alt={activeItem.title}
-                    draggable={false}
-                  />
-                ) : (
-                  <h1 className="sphot-title">{activeItem.title}</h1>
-                )}
-              </button>
-
-              <SpotlightMetaBar meta={resolvedMeta} segments={segments} />
-
-              {activeItem.overview ? (
-                <p className="sphot-overview">{activeItem.overview}</p>
-              ) : null}
-
-              <div className="sphot-actions">
-                {/* 与新版影院详情页 `.pdt-play` 同源的双行圆角药丸播放键 */}
-                <button
-                  type="button"
-                  className="sphot-play-pill"
-                  onClick={() => onPlay({ guid: activeItem.guid, title: activeItem.title })}
-                >
-                  <span className="sphot-play-circle" aria-hidden="true">
-                    <PlayGlyph size={16} />
-                  </span>
-                  <span className="sphot-play-stack">
-                    <span className="sphot-play-title">播放</span>
-                    {playSub && <span className="sphot-play-sub">{playSub}</span>}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="sphot-detail-pill"
-                  onClick={() => onDetail(activeItem)}
-                >
-                  <span>详情</span>
-                  <ArrowUpRight size={16} strokeWidth={2.2} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </article>
+          <div className="sphot-stage-stack">
+            {exiting && renderStageBody(exiting, true)}
+            {renderStageBody(currentSnap, false)}
+          </div>
         </div>
       </div>
 
@@ -292,7 +381,7 @@ export function SpotlightHero({
         paused={paused}
         cycleKey={copyKey}
         backdropOf={backdropOf}
-        onSelect={goTo}
+        onSelect={(targetIdx) => goTo(targetIdx)}
         onStep={step}
         onPauseChange={setDockHover}
       />

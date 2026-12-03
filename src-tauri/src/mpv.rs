@@ -896,6 +896,10 @@ impl MpvSession {
         if let Some(pid) = pid {
             crate::winproc::track(pid);
             crate::winproc::assign_kill_on_close_job(pid);
+            // 一体模式：拿到 pid 的第 0ms 立即启动抢先 cloak 探窗，在 mpv 窗口首次 ShowWindow 上屏前罩住它
+            if integrated {
+                crate::mpv_integrated::spawn_pre_cloak(pid);
+            }
         }
 
         // ── 2) 连 IPC（mpv 起得要一会儿，重试 ~20s）

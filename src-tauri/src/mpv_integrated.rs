@@ -331,7 +331,7 @@ pub fn set_fullscreen(on: bool) {
         )
     };
     if prev != on && active {
-        crate::libmpv::trace(&format!("[integrated] fullscreen={on}"));
+        crate::libmpv::trace(&format!("[mpv/integrated] fullscreen={on}"));
         #[cfg(target_os = "windows")]
         if let Some(h) = hwnd.filter(|&h| win32::is_valid_window(h)) {
             win32::sync_round_corner(h, on);
@@ -369,7 +369,7 @@ pub fn begin_enter(app: &AppHandle, title: &str) -> (u64, Option<WindowSnapshot>
         json!({ "phase": "entering", "title": title }),
     );
     crate::libmpv::trace(&format!(
-        "[integrated] begin_enter seq={seq} snap={snap:?} title={title}"
+        "[mpv/integrated] begin_enter seq={seq} snap={snap:?} title={title}"
     ));
     (seq, snap)
 }
@@ -397,7 +397,54 @@ pub fn abort_enter(app: &AppHandle, expected_seq: Option<u64>, reason: &str) {
             "mpv-integrated-phase",
             json!({ "phase": "idle", "reason": reason }),
         );
-        crate::libmpv::trace(&format!("[integrated] abort_enter reason={reason}"));
+        crate::libmpv::trace(&format!("[mpv/integrated] abort_enter reason={reason}"));
+    }
+}
+
+/// 在 `mpv.exe` 刚刚 spawn 拿到 `pid` 的第 0ms 立即启动抢先隐身探测：
+/// 5ms 高频枚举类名 `"mpv"` 的窗口（含尚未 `ShowWindow` 的新建句柄），在它第一次上屏前就施加
+/// `DWMWA_CLOAK = 1`、关闭 DWM 动画与暗色无边框属性，彻底消灭冷启 200ms 闪出第二个窗口的现象。
+pub fn spawn_pre_cloak(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let seq = {
+            let g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+            if g.phase != Phase::Entering {
+                return;
+            }
+            g.seq
+        };
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..600u32 {
+                if current_seq() != seq {
+                    return;
+                }
+                if let Some(h) = win32::find_mpv_hwnd_any(pid) {
+                    win32::set_dwm_transitions_disabled(h, true);
+                    win32::set_dwm_cloak(h, true);
+                    win32::set_dwm_dark_mode(h);
+                    crate::winvisual::disable_dwm_border(h);
+                    let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+                    if g.seq == seq {
+                        g.mpv_pid = Some(pid);
+                        g.mpv_hwnd = Some(h);
+                        crate::libmpv::trace(&format!(
+                            "[mpv/integrated] pre_cloak 命中 seq={seq} pid={pid} hwnd={h}"
+                        ));
+                    } else {
+                        drop(g);
+                        win32::hide_window(h);
+                        win32::set_dwm_cloak(h, false);
+                    }
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = pid;
     }
 }
 
@@ -411,17 +458,21 @@ pub fn spawn_reveal(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
 async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
     #[cfg(target_os = "windows")]
     {
-        // 1) 找到 mpv 顶层窗口（热复用可能直接命中缓存句柄；冷启高频探测 15ms 步进，上限 5s）
+        // 1) 找到 mpv 顶层窗口（热复用或 pre_cloak 可能已命中缓存句柄；否则 10ms 步进探窗，上限 5s）
         let mut hwnd = {
             let g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
             if g.seq != seq {
+                crate::libmpv::trace(&format!(
+                    "[mpv/integrated] reveal_impl seq 过期提前返回 want={seq} cur={}",
+                    g.seq
+                ));
                 return;
             }
             g.mpv_hwnd
                 .filter(|&h| g.mpv_pid == Some(pid) && win32::is_valid_window(h))
         };
         if hwnd.is_none() {
-            for _ in 0..330u32 {
+            for _ in 0..500u32 {
                 if current_seq() != seq {
                     return;
                 }
@@ -429,12 +480,12 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
                     hwnd = Some(h);
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         }
         let Some(mpv_hwnd) = hwnd else {
             crate::libmpv::trace(&format!(
-                "[integrated] 5s 内未找到 mpv 窗口 pid={pid}，放弃无缝交接"
+                "[mpv/integrated] 5s 内未找到 mpv 窗口 pid={pid}，放弃无缝交接"
             ));
             abort_enter(&app, Some(seq), "window-not-found");
             return;
@@ -528,10 +579,10 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
             win32::sync_round_corner(mpv_hwnd, false);
         }
 
-        // 5) 解除 cloak + 置前盖稳主窗 → 35ms 让 DWM 合成完新帧 → 隐藏主窗（零闪桌面！）
+        // 5) 解除 cloak + 置前盖稳主窗 → 25ms 让 DWM 合成完新帧 → 彻底隐藏主窗（屏幕与任务栏只剩单窗）
         win32::set_dwm_cloak(mpv_hwnd, false);
         win32::bring_to_front_clean(mpv_hwnd);
-        tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
 
         if current_seq() != seq {
             return;
@@ -539,6 +590,10 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
 
         if let Some(main_hwnd) = main_hwnd_of(&app) {
             win32::set_dwm_transitions_disabled(main_hwnd, true);
+            // 同步通过 Tauri WebviewWindow::hide() 与 Win32 SW_HIDE 隐藏主窗，确保内部可见态一致
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.hide();
+            }
             win32::hide_window(main_hwnd);
             win32::set_dwm_transitions_disabled(main_hwnd, false);
         }
@@ -555,7 +610,7 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
         }
         let _ = app.emit("mpv-integrated-phase", json!({ "phase": "playing" }));
         crate::libmpv::trace(&format!(
-            "[integrated] 原位交接完成 seq={seq} pid={pid} hwnd={mpv_hwnd} reuse={is_reuse}"
+            "[mpv/integrated] 原位交接完成 seq={seq} pid={pid} hwnd={mpv_hwnd} reuse={is_reuse}"
         ));
     }
 
@@ -624,7 +679,7 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             work_area,
         );
         crate::libmpv::trace(&format!(
-            "[integrated] exit_to_main reason={reason} fs={is_fs} live={live_rect:?} max={live_max} -> target={target:?}"
+            "[mpv/integrated] exit_to_main reason={reason} fs={is_fs} live={live_rect:?} max={live_max} -> target={target:?}"
         ));
 
         // 2) 通知前端立刻撤掉过渡幕，确保主窗露出来时直接是干净的详情页/首页
@@ -645,9 +700,12 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
         if let Some(main_hwnd) = main_hwnd_of(&app) {
             win32::set_dwm_transitions_disabled(main_hwnd, true);
             win32::apply_restore_target(main_hwnd, target);
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+            }
             win32::bring_to_front_clean(main_hwnd);
-            // 等 35ms 让 DWM 把主窗盖在最前面后再隐藏 mpv
-            tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+            // 等 25ms 让 DWM 把主窗盖在最前面后再隐藏 mpv
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             win32::set_dwm_transitions_disabled(main_hwnd, false);
         }
 
@@ -704,7 +762,7 @@ pub fn on_mpv_died(app: &AppHandle) {
             main_work_area,
         );
         crate::libmpv::trace(&format!(
-            "[integrated] mpv 进程退出兜底恢复主窗 target={target:?}"
+            "[mpv/integrated] mpv 进程退出兜底恢复主窗 target={target:?}"
         ));
         let _ = app.emit(
             "mpv-integrated-phase",
@@ -748,6 +806,21 @@ pub fn focus_active_player() -> bool {
     {
         false
     }
+}
+
+/// 清理失效/已死的旧一体 mpv 句柄并停止旧钩子，但**绝不破坏当前正在进行的 `Entering` 事务**
+///（保留 `seq` 与 `phase`，防止 `launch_mpv` 重建死会话时误杀本轮 `reveal_impl` 导致主窗不隐藏）。
+pub fn clear_stale_session() {
+    {
+        let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+        g.mpv_pid = None;
+        g.mpv_hwnd = None;
+        g.rgn_state = None;
+        g.fullscreen = false;
+        g.parked = false;
+    }
+    #[cfg(target_os = "windows")]
+    win32::stop_location_hook();
 }
 
 /// 切换回独立窗口 / 播放短剧 / 应用退出时的彻底清理（停钩子 + 重置状态）。
@@ -836,12 +909,13 @@ mod win32 {
     use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetMessageW, GetWindowPlacement, GetWindowRect, GetWindowThreadProcessId,
-        IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostThreadMessageW, SetForegroundWindow,
-        SetWindowPlacement, SetWindowPos, ShowWindow, EVENT_OBJECT_LOCATIONCHANGE, HWND_NOTOPMOST,
-        HWND_TOP, HWND_TOPMOST, MSG, OBJID_WINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOWMAXIMIZED, SW_SHOWNORMAL,
-        WINDOWPLACEMENT, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_QUIT,
+        EnumWindows, GetClassNameW, GetMessageW, GetWindowPlacement, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+        PostThreadMessageW, SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow,
+        EVENT_OBJECT_LOCATIONCHANGE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, MSG, OBJID_WINDOW,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE,
+        SW_SHOWMAXIMIZED, SW_SHOWNORMAL, WINDOWPLACEMENT, WINEVENT_OUTOFCONTEXT,
+        WINEVENT_SKIPOWNPROCESS, WM_QUIT,
     };
 
     const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
@@ -1210,26 +1284,35 @@ mod win32 {
 
     struct FindCtx {
         pid: u32,
-        found: Option<isize>,
+        /// 第一优先：类名严格等于 `"mpv"` 的窗口（不要求已可见，便于 `ShowWindow` 前抢先 cloak）。
+        by_class: Option<isize>,
+        /// 兜底：同 PID 且可见、宽度 ≥ 100 的顶层窗口。
+        by_visible: Option<isize>,
     }
 
-    /// 按 PID 找 mpv 顶层窗口（复用已存在 `mpvwin` 语义，优先选可见的 mpv 主窗）。
+    /// 按 PID 找 mpv 主窗口：优先认类名 `"mpv"`（可在 mpv 首次上屏前抓到并 cloak），再兜底可见窗口。
     unsafe extern "system" fn enum_mpv_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let ctx = unsafe { &mut *(lparam as *mut FindCtx) };
         let mut proc_id: u32 = 0;
         unsafe {
             GetWindowThreadProcessId(hwnd, &mut proc_id);
-            if proc_id == ctx.pid && IsWindowVisible(hwnd) != 0 {
-                // 过滤 0×0 隐藏辅助消息窗，只认真正的视频主窗
-                let mut rc = RECT {
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                };
-                if GetWindowRect(hwnd, &mut rc) != 0 && (rc.right - rc.left) >= 100 {
-                    ctx.found = Some(hwnd as isize);
+            if proc_id == ctx.pid {
+                let mut cls = [0u16; 32];
+                let len = GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32);
+                if len == 3 && cls[0] == b'm' as u16 && cls[1] == b'p' as u16 && cls[2] == b'v' as u16 {
+                    ctx.by_class = Some(hwnd as isize);
                     return 0;
+                }
+                if ctx.by_visible.is_none() && IsWindowVisible(hwnd) != 0 {
+                    let mut rc = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
+                    if GetWindowRect(hwnd, &mut rc) != 0 && (rc.right - rc.left) >= 100 {
+                        ctx.by_visible = Some(hwnd as isize);
+                    }
                 }
             }
         }
@@ -1237,11 +1320,15 @@ mod win32 {
     }
 
     pub fn find_mpv_hwnd_any(pid: u32) -> Option<isize> {
-        let mut ctx = FindCtx { pid, found: None };
+        let mut ctx = FindCtx {
+            pid,
+            by_class: None,
+            by_visible: None,
+        };
         unsafe {
             EnumWindows(Some(enum_mpv_proc), &mut ctx as *mut FindCtx as LPARAM);
         }
-        ctx.found
+        ctx.by_class.or(ctx.by_visible)
     }
 
     /// WinEventHook 回调：mpv 移动/缩放/最大化时实时刷新 `last_rect` / `last_maximized`，
@@ -1321,7 +1408,7 @@ mod win32 {
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             );
             if hook.is_null() {
-                crate::libmpv::trace("[integrated] SetWinEventHook 安装失败（退化为退出时现场采样）");
+                crate::libmpv::trace("[mpv/integrated] SetWinEventHook 安装失败（退化为退出时现场采样）");
                 let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
                 if g.hook_thread_id == Some(tid) {
                     g.hook_thread_id = None;
@@ -1596,5 +1683,27 @@ mod tests {
             None,
         );
         assert_eq!(target, RestoreTarget::Normal(tracked));
+    }
+
+    #[test]
+    fn clear_stale_session_preserves_entering_seq_and_phase() {
+        // 回归测试：第二次起播时若旧一体会话已死，launch_mpv 清理旧句柄绝不能破坏本轮 begin_enter 的 seq/phase
+        let saved_seq = {
+            let mut g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+            g.seq = g.seq.wrapping_add(1);
+            g.phase = Phase::Entering;
+            g.mpv_pid = Some(99999);
+            g.mpv_hwnd = Some(12345);
+            g.seq
+        };
+        clear_stale_session();
+        {
+            let g = state_cell().lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(g.seq, saved_seq);
+            assert_eq!(g.phase, Phase::Entering);
+            assert_eq!(g.mpv_pid, None);
+            assert_eq!(g.mpv_hwnd, None);
+        }
+        reset_and_stop_hook();
     }
 }

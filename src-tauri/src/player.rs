@@ -588,7 +588,11 @@ async fn launch_mpv(
                     integrated
                 ));
                 if m.is_integrated() {
-                    crate::mpv_integrated::reset_and_stop_hook();
+                    if integrated {
+                        crate::mpv_integrated::clear_stale_session();
+                    } else {
+                        crate::mpv_integrated::reset_and_stop_hook();
+                    }
                 }
                 m.shutdown().await;
                 *slot = None;
@@ -599,7 +603,13 @@ async fn launch_mpv(
         }
         Some(m) => {
             if m.is_integrated() {
-                crate::mpv_integrated::reset_and_stop_hook();
+                // 关键：本次若正处于一体模式的 begin_enter → launch_mpv 流程中，只清失效句柄与旧钩子，
+                // 绝不调用 reset_and_stop_hook() 覆盖本轮的 seq 与 Entering 状态（否则 reveal_impl 早退留双窗！）
+                if integrated {
+                    crate::mpv_integrated::clear_stale_session();
+                } else {
+                    crate::mpv_integrated::reset_and_stop_hook();
+                }
             }
             m.shutdown().await;
             *slot = None;

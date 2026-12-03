@@ -387,6 +387,12 @@ pub struct Config {
        true 仅供实验；软件内播放（内嵌）走 player_embed_* 命令的独立路径，不看这个开关。 */
     #[serde(default)]
     pub mpv_window_owner: bool,
+
+    /// 软件内一体播放开关（仅自带 mpv 非短剧片源生效）：
+    /// true = 点播原位无缝交接为无边框圆角单窗（拖动原生流畅，点右上角 ✕ 原位退回主窗）；
+    /// false = 保持原有独立 mpv 窗口形态（默认 false，老配置行为零变化）。
+    #[serde(default)]
+    pub player_integrated: bool,
 }
 
 fn default_cache_limit_mb() -> u64 {
@@ -561,6 +567,7 @@ impl Default for Config {
             update_remind_off: false,
             iptv_sources: Vec::new(),
             mpv_window_owner: false,
+            player_integrated: false,
         }
     }
 }

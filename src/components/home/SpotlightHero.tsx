@@ -1,15 +1,16 @@
 /**
- * AniBox 首页「放映厅（Spotlight）」首屏主舞台 —— 无框柔糊浅底衬托 + Apple 级电影轮播运镜。
+ * AniBox 首页「放映厅（Spotlight）」首屏主舞台 —— 无框柔糊浅底 + 物理弹簧非线性轮播。
  *
  * 视觉与动效体系：
- *   1. 银幕背景层：方向感知的 Apple 景深交叉融画（微柔焦对焦 + 方向微推 + 双缓冲叠化）+ Ken Burns 缓呼吸
- *      + 十段式平滑影院暗雾 + `--ambient-rgb` 动态海报环境光；
- *   2. 无框浅底柔糊主舞台：去掉生硬矩形边框与卡片壳，采用与 mpv 透明悬浮上下控件（clear 皮肤）
- *      同款的无边界高斯柔糊浅底衬托，自然托起 2:3 悬浮海报立卡 + 透明 Logo / 渐变大标题
+ *   1. 银幕背景层：二阶欠阻尼物理弹簧（linear() Spring）视差推镜，新银幕整幅带方向弹性推入
+ *      并轻微过冲回弹停稳，旧银幕同步反向视差退缩压暗；双槽独立 gen 键控确保快速连切零闪烁，
+ *      外层滑轨与内层 Ken Burns 呼吸完全解耦；
+ *   2. 无框柔糊浅底主舞台：去掉硬边框与圆角卡片壳，采用与 mpv 透明悬浮上下控件（clear 皮肤）
+ *      同款的大半径高斯柔糊无边浅底衬托，托起 2:3 悬浮海报立卡 + 透明 Logo / 渐变大标题
  *      + 新详情页同源无框元信息与双行药丸播放键；
- *   3. 苹果电影级前景交接：切页时旧前景顺向微虚化轻滑淡出（300ms 幽灵层自动回收），
- *      新前景带方向视差按海报 → 标题 → 元信息 → 简介 → 按钮逐层优雅对焦落位；
- *   4. 右侧极简竖排点点导航（SpotlightDock）+ 单源轮播时钟（spotlightTimer），进度走满精准切换。
+ *   3. 物理弹簧前景交接：旧前景顺切换方向干脆抽离（幽灵快照层 320ms 自动回收），
+ *      新海报立卡与四层信息以透明度独立快显 + 欠阻尼弹簧位移/缩放错峰弹入缓冲落位；
+ *   4. 右侧极简竖排进度点（SpotlightDock）+ 单源轮播时钟（spotlightTimer），进度走满精准切换。
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
@@ -37,9 +38,9 @@ import type { ChromeTone, MediaItem, PlayTarget } from "../../types";
 
 /** 自动轮播单张停留时长（ms），与 CSS --sphot-cycle 严格同源 */
 const AUTO_MS = 7000;
-/** 背景 Apple 景深融画进场时长（ms） */
-const BG_FADE_MS = 920;
-/** 旧前景幽灵退场回收时长（ms，略大于 260ms 退场动画，防中途闪烁） */
+/** 银幕背景物理弹簧推镜时长（ms） */
+const BG_SPRING_MS = 960;
+/** 旧前景幽灵退场回收时长（ms，略大于 280ms 抽离动画，防中途闪烁） */
 const EXIT_GHOST_MS = 320;
 
 type StageSnapshot = {
@@ -108,9 +109,13 @@ export function SpotlightHero({
   const [idx, setIdx] = useState(0);
   const [front, setFront] = useState<"A" | "B">("A");
   const [layerSrc, setLayerSrc] = useState<{ A: string; B: string }>({ A: "", B: "" });
+  // 双槽独立代次：切换时仅递增进入槽，使新背景从 0 帧完整起跳、旧背景原位无缝退缩
+  const [layerGen, setLayerGen] = useState<{ A: number; B: number }>({ A: 1, B: 0 });
   const [copyKey, setCopyKey] = useState(0);
+  // 区分「首次加载安静渐显」与「真正切页弹性推镜」，列表刷新重置后绝不误播横扫
+  const [hasSwapped, setHasSwapped] = useState(false);
   const [slideDir, setSlideDir] = useState<1 | -1>(1);
-  // 切换瞬间保留一份旧前景快照，顺向微虚化滑出形成苹果电影级无缝交接
+  // 切换瞬间保留一份旧前景快照，顺切换方向利落抽离与新前景弹簧入场形成无缝交接
   const [exiting, setExiting] = useState<StageSnapshot | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const [infoHover, setInfoHover] = useState(false);
@@ -156,8 +161,9 @@ export function SpotlightHero({
 
       const dir = explicitDir ?? resolveSlideDir(idx, target, n);
       setSlideDir(dir);
+      setHasSwapped(true);
 
-      // 非减弱动效模式下，生成旧前景幽灵层做 260ms 顺向平滑退场
+      // 非减弱动效模式下，生成旧前景幽灵层顺向抽离
       if (!reduced && items[idx]) {
         const ghost = buildSnapshot(copyKey, dir, items[idx], logos, meta);
         setExiting(ghost);
@@ -173,9 +179,11 @@ export function SpotlightHero({
       setIdx(target);
       const src = backdropOf(items[target]);
       const back = front === "A" ? "B" : "A";
+      const nextKey = copyKey + 1;
       setLayerSrc((prev) => ({ ...prev, [back]: src }));
+      setLayerGen((prev) => ({ ...prev, [back]: nextKey + 1 }));
       setFront(back);
-      setCopyKey((k) => k + 1);
+      setCopyKey(nextKey);
     },
     [idx, n, front, items, logos, meta, copyKey, reduced, backdropOf],
   );
@@ -189,10 +197,12 @@ export function SpotlightHero({
   // 条目数变化（首次加载或列表刷新）重置回第一张，并同步递增 copyKey 让 CSS 进度条与时钟同帧起步
   useEffect(() => {
     setExiting(null);
+    setHasSwapped(false);
     setSlideDir(1);
     setIdx(0);
     setFront("A");
     setLayerSrc({ A: backdropOf(items[0]), B: "" });
+    setLayerGen({ A: 1, B: 0 });
     setCopyKey((k) => k + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n]);
@@ -252,7 +262,7 @@ export function SpotlightHero({
 
   const currentSnap = buildSnapshot(copyKey, slideDir, activeItem, logos, meta);
   const heroVars = {
-    "--sphot-bg-fade": `${BG_FADE_MS}ms`,
+    "--sphot-bg-fade": `${BG_SPRING_MS}ms`,
     "--sphot-cycle": `${AUTO_MS}ms`,
     "--sphot-dir": slideDir,
   } as CSSProperties;
@@ -261,8 +271,9 @@ export function SpotlightHero({
     <article
       key={`${isGhost ? "ghost" : "cur"}-${snap.key}`}
       className={`sphot-stage-card${snap.posterSrc ? " has-poster" : ""}${
-        isGhost ? " is-exiting" : copyKey > 1 ? " is-entering" : " is-initial"
+        isGhost ? " is-exiting" : hasSwapped ? " is-entering" : " is-initial"
       }`}
+      style={{ "--sphot-dir": snap.dir } as CSSProperties}
       aria-hidden={isGhost || undefined}
     >
       {snap.posterSrc && (
@@ -342,25 +353,42 @@ export function SpotlightHero({
   return (
     <div
       className={`sphot-hero${hasContinue ? " has-continue" : ""}${reduced ? " no-motion" : ""}`}
+      data-dir={slideDir}
       style={heroVars}
     >
-      {/* 1. 双缓冲电影银幕背景 + Apple 景深交叉融画 + Ken Burns 微呼吸 */}
-      {(["A", "B"] as const).map((slot) => (
-        <div
-          key={slot}
-          className={`sphot-bg sphot-bg-${slot}${layerSrc[slot] ? "" : " is-empty"}`}
-          style={layerSrc[slot] ? { backgroundImage: `url('${layerSrc[slot]}')` } : undefined}
-          data-front={front === slot ? "1" : "0"}
-          aria-hidden="true"
-        />
-      ))}
+      {/* 1. 双缓冲电影银幕背景：外层走物理弹簧视差推镜，内层独立运行景深微缩与 Ken Burns 缓呼吸 */}
+      {(["A", "B"] as const).map((slot) => {
+        const isFront = front === slot;
+        const hasImg = !!layerSrc[slot];
+        const animMode = !hasImg
+          ? "empty"
+          : isFront
+            ? hasSwapped
+              ? "enter"
+              : "init"
+            : "exit";
+        return (
+          <div
+            key={`${slot}-${layerGen[slot]}`}
+            className={`sphot-bg sphot-bg-${slot}${hasImg ? "" : " is-empty"}`}
+            data-front={isFront ? "1" : "0"}
+            data-anim={animMode}
+            aria-hidden="true"
+          >
+            <div
+              className="sphot-bg-media"
+              style={hasImg ? { backgroundImage: `url('${layerSrc[slot]}')` } : undefined}
+            />
+          </div>
+        );
+      })}
 
       {/* 2. mpv clear 同款柔糊渐隐暗角 + 动态环境光晕染 */}
       <div className="sphot-scrim-top" aria-hidden="true" />
       <div className="sphot-scrim-cinema" aria-hidden="true" />
       <div className="sphot-ambient-glow" aria-hidden="true" />
 
-      {/* 3. 无框柔糊浅底主舞台：底层柔糊浅托纹丝不动，前景新旧作品如苹果 TV 般方向视差交接 */}
+      {/* 3. 无框柔糊浅底主舞台：底层柔糊浅托纹丝不动，前景新旧作品物理弹簧错峰弹入交接 */}
       <div className="sphot-deck">
         <div
           className="sphot-info-shell"

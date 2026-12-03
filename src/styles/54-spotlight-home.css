@@ -1,27 +1,29 @@
 /* ══════════════════════════════════════════════════════════════════════════════
-   AniBox 首页「放映厅（Spotlight）」原创视觉样式
+   AniBox 首页「放映厅（Spotlight）」—— 影院暗房悬浮画廊 + 渐进磨砂控制台
 
    启用条件：设置项 `carouselStyle = "spotlight"`（默认 "misty" 横滑老样式不受影响）。
-   设计原则：
-     1. 非对称剧场构图：左下影片主视觉信息 + 右侧极简竖排进度点（悬停平直展开磨砂玻璃片单浮板），
-        最大程度留出中右上通透画幅；
-     2. 严守全站设计令牌与视觉语言：现代无衬线字体、同心圆圆角、≤4 档字号（下限 12px）、
-        中性灰阶 + 系统蓝 + 暖金评分 + 柔和状态微色，零中点/圆点分隔；
-     3. 满幅定位基座 `.hero-stage` 统一承载主舞台与首屏「继续观看」，左右边缘 0px 偏差，
-        并通过动态 `--sphot-cont-h` 保持恒定呼吸带，彻底避免重叠或悬空；
-     4. 完整兼容深/浅双主题、Mesh 动态底色、性能模式（html.perf）与减弱动态效果。
+   与新版影院详情页（`.pdt` + `62-ambient-surface.css`）深度统一的设计语言：
+     1. 银幕背景层：全幅双缓冲平滑淡入 + Ken Burns 极微呼吸 + 十段式柔和暗雾 + `--ambient-rgb` 环境光晕染；
+     2. 原创悬浮暗透磨砂玻璃主展台（`.sphot-stage-card`）：
+        · 左侧 `2:3` 悬浮高清海报立卡（玻璃切边高光 + 暖金角标，与老版裸字贴图彻底拉开代差）；
+        · 右侧透明 Logo / 渐变柔光大标题 + 新详情页同源无框元信息与 `pdt-state` 胶囊 + 舒展简介
+          + 同源双行圆角药丸播放键 + 通透玻璃详情胶囊；
+     3. 右侧极简竖排进度点（悬停平直展开暗透磨砂玻璃片单浮板，零 3D 歪斜）；
+     4. 底部渐进磨砂玻璃继续观看控制台（顶部平滑淡入无硬边 + 16:9 玻璃信息卡 + 胶囊进度槽）；
+     5. 严守 ≤4 档字号（下限 12px）、同心圆圆角、`html.perf` 性能降级与 `prefers-reduced-motion` 无障碍守卫。
    ══════════════════════════════════════════════════════════════════════════════ */
 
 /* ── 首屏舞台基座：统一拉齐满幅坐标系 ─────────────────────────────────────── */
 .home-spotlight .hero-stage {
   --sphot-pad-x: clamp(var(--home-pad), 2.8vw, 48px);
-  --sphot-cont-bottom: clamp(22px, 3vh, 36px);
+  --sphot-cont-bottom: clamp(22px, 2.8vh, 34px);
   position: relative;
   margin-left: calc(-1 * var(--home-pad));
   margin-right: calc(-1 * var(--home-pad));
   width: calc(100% + 2 * var(--home-pad));
-  background: #0b0c10;
+  background: #0a0a0e;
   overflow: visible;
+  color-scheme: dark;
 }
 
 .sphot-hero {
@@ -30,7 +32,7 @@
   height: 100vh;
   min-height: 700px;
   overflow: hidden;
-  background: #0b0c10;
+  background: #0a0a0e;
   isolation: isolate;
 }
 
@@ -39,7 +41,7 @@
   min-height: 100vh;
 }
 
-/* ── 1. 双缓冲电影背景层 ──────────────────────────────────────────────────── */
+/* ── 1. 双缓冲电影银幕背景 + 新详情页同源 Ken Burns 微呼吸 ────────────────── */
 .sphot-bg {
   position: absolute;
   inset: 0;
@@ -48,7 +50,8 @@
   background-position: center 22%;
   background-repeat: no-repeat;
   opacity: 0;
-  transform: scale(1);
+  transform: scale(1.03);
+  filter: saturate(1.06) contrast(1.02);
   will-change: opacity, transform;
 }
 
@@ -58,142 +61,166 @@
 
 .sphot-bg[data-front="1"] {
   z-index: 2;
-  animation: sphotBgEnter var(--sphot-bg-fade, 820ms) var(--ease-enter) both;
+  animation:
+    sphotBgEnter var(--sphot-bg-fade, 860ms) var(--ease-enter) both,
+    sphotKenBurns 34s ease-in-out var(--sphot-bg-fade, 860ms) infinite alternate;
 }
 
 .sphot-bg[data-front="0"]:not(.is-empty) {
   z-index: 1;
-  animation: sphotBgExit 560ms var(--ease-exit) both;
+  animation: sphotBgExit 580ms var(--ease-exit) both;
 }
 
 @keyframes sphotBgEnter {
   from {
     opacity: 0;
-    transform: scale(1.032);
+    transform: scale(1.065);
   }
   to {
-    opacity: 1;
-    transform: scale(1);
+    opacity: 0.88;
+    transform: scale(1.02);
+  }
+}
+
+@keyframes sphotKenBurns {
+  0% {
+    transform: scale(1.02) translate(0%, 0%);
+  }
+  100% {
+    transform: scale(1.065) translate(-1%, -0.8%);
   }
 }
 
 @keyframes sphotBgExit {
   from {
-    opacity: 1;
-    transform: scale(1);
+    opacity: 0.88;
+    transform: scale(1.02);
   }
   to {
     opacity: 0;
-    transform: scale(1.012);
+    transform: scale(1.035);
   }
 }
 
-/* ── 2. 分层景深暗幕：保护顶栏、左下文字与底缘，保留中右上通透插画 ──────────── */
+/* ── 2. 十段式影院暗雾 + 顶部保护 + 动态海报环境光晕染 ──────────────────────── */
 .sphot-scrim-top,
-.sphot-scrim-radial,
-.sphot-scrim-bottom {
+.sphot-scrim-cinema,
+.sphot-ambient-glow {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
-/* 顶部极柔暗角：确保 40px 标题栏与顶部中央液态胶囊对比度稳定 */
+/* 顶部极柔暗角：确保 40px 标题栏与中央液态导航胶囊在任何画幅下清晰稳定 */
 .sphot-scrim-top {
   z-index: 3;
   background: linear-gradient(
     to bottom,
-    rgba(9, 10, 14, 0.52) 0%,
-    rgba(9, 10, 14, 0.16) 14%,
-    rgba(9, 10, 14, 0) 28%
+    rgba(10, 10, 14, 0.56) 0%,
+    rgba(10, 10, 14, 0.2) 12%,
+    rgba(10, 10, 14, 0) 26%
   );
 }
 
-/* 左下局部径向景深暗幕：柔和衬托左侧片名与简介，避免大面积压黑画面 */
-.sphot-scrim-radial {
+/* 与新版详情页 `.pdt-backdrop-gradient` 同源的十段式柔和暗雾，无色带自然过渡到 #0a0a0e */
+.sphot-scrim-cinema {
   z-index: 4;
   background:
-    radial-gradient(
-      ellipse 76% 80% at 16% 76%,
-      rgba(9, 10, 14, 0.76) 0%,
-      rgba(9, 10, 14, 0.48) 46%,
-      rgba(9, 10, 14, 0) 78%
-    ),
     linear-gradient(
-      to right,
-      rgba(9, 10, 14, 0.46) 0%,
-      rgba(9, 10, 14, 0.18) 30%,
-      rgba(9, 10, 14, 0) 56%
+      to bottom,
+      rgba(10, 10, 14, 0) 0%,
+      rgba(10, 10, 14, 0) 36%,
+      rgba(10, 10, 14, 0.1) 46%,
+      rgba(10, 10, 14, 0.22) 55%,
+      rgba(10, 10, 14, 0.38) 64%,
+      rgba(10, 10, 14, 0.56) 73%,
+      rgba(10, 10, 14, 0.74) 82%,
+      rgba(10, 10, 14, 0.88) 91%,
+      rgba(10, 10, 14, 0.96) 96%,
+      rgba(10, 10, 14, 1) 100%
+    ),
+    radial-gradient(
+      ellipse 72% 76% at 14% 72%,
+      rgba(10, 10, 14, 0.42) 0%,
+      rgba(10, 10, 14, 0.16) 50%,
+      rgba(10, 10, 14, 0) 82%
     );
 }
 
-/* 底部自然沉降暗幕：托起继续观看区与放映坞，并平稳衔接下方内容区 */
-.sphot-scrim-bottom {
+/* 联动 62-ambient-surface.css 的动态海报主色氛围晕染（底缘与展台后方微光） */
+.sphot-ambient-glow {
   z-index: 5;
-  background: linear-gradient(
-    to top,
-    rgba(11, 12, 16, 0.94) 0%,
-    rgba(11, 12, 16, 0.72) 18%,
-    rgba(11, 12, 16, 0.34) 36%,
-    rgba(11, 12, 16, 0.08) 52%,
-    rgba(11, 12, 16, 0) 66%
-  );
+  opacity: 0;
+  background:
+    radial-gradient(980px 520px at 26% 88%, rgb(var(--ambient-rgb) / 0.2), transparent 68%),
+    radial-gradient(760px 440px at 84% 24%, rgb(var(--ambient-rgb) / 0.12), transparent 72%);
+  transition: opacity var(--dur-hero, 650ms) var(--ease-enter);
 }
 
-/* ── 3. 左下影片主视觉信息区 ──────────────────────────────────────────────── */
+html[data-ambient="on"] .sphot-ambient-glow {
+  opacity: 1;
+}
+
+/* ── 3. 原创悬浮暗透磨砂玻璃主展台（海报立卡 + 影片信息） ─────────────────── */
 .sphot-deck {
   position: absolute;
   left: var(--sphot-pad-x);
-  right: calc(var(--sphot-pad-x) + 40px);
-  /* 无「继续观看」时稳落在首屏下缘黄金位置 */
-  bottom: clamp(44px, 6.5vh, 76px);
+  right: calc(var(--sphot-pad-x) + 42px);
+  bottom: clamp(44px, 6.2vh, 74px);
   z-index: 12;
   display: flex;
   align-items: flex-end;
   pointer-events: none;
 }
 
-/* 存在「继续观看」时，按其实测高度实时让位，确保永不重叠且呼吸带恒定 */
+/* 存在「继续观看」时，按其完整贴底实测高度实时让位（.home-sec-hero 已含顶底内边距），零重叠不虚高 */
 .sphot-hero.has-continue .sphot-deck {
-  bottom: calc(var(--sphot-cont-bottom) + var(--sphot-cont-h, 212px) + clamp(22px, 3vh, 38px));
+  bottom: calc(var(--sphot-cont-h, 236px) + clamp(10px, 1.4vh, 20px));
 }
 
-/* ── 左侧：影片信息区（放大电影海报主视觉分量，稳定外壳承接悬停避免重挂载丢事件） ── */
+/* 稳定外壳承接悬停，绝不随 copyKey 卸载而丢失 onMouseLeave；按内容紧致收边，不留空玻璃尾巴 */
 .sphot-info-shell {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  width: fit-content;
+  max-width: min(720px, 64vw);
   min-width: 0;
-  max-width: min(680px, 58vw);
   pointer-events: auto;
 }
 
-.sphot-info {
-  width: 100%;
+/* 暗透磨砂玻璃展台：沿用新详情页 Bangumi / Specs 同款玻璃配方 + 极微颗粒材质 */
+.sphot-stage-card {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
+  align-items: stretch;
+  gap: 24px;
+  padding: 22px 26px;
+  border-radius: 22px;
+  background: linear-gradient(
+    135deg,
+    rgba(18, 20, 28, 0.56) 0%,
+    rgba(12, 13, 19, 0.44) 100%
+  );
+  background-image:
+    linear-gradient(
+      135deg,
+      rgba(18, 20, 28, 0.56) 0%,
+      rgba(12, 13, 19, 0.44) 100%
+    ),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.016 0'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)'/%3E%3C/svg%3E");
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.04),
+    0 24px 56px rgba(0, 0, 0, 0.46);
+  animation: sphotStageEnter 280ms var(--ease-enter) both;
 }
 
-/* 切页时克制轻盈的逐块浮现（250ms ease-out，错峰 45ms，不拖沓） */
-.sphot-info > * {
-  animation: sphotCopyIn 250ms var(--ease-enter) both;
-}
-.sphot-info > *:nth-child(1) {
-  animation-delay: 40ms;
-}
-.sphot-info > *:nth-child(2) {
-  animation-delay: 85ms;
-}
-.sphot-info > *:nth-child(3) {
-  animation-delay: 130ms;
-}
-.sphot-info > *:nth-child(4) {
-  animation-delay: 175ms;
-}
-
-@keyframes sphotCopyIn {
+@keyframes sphotStageEnter {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(14px);
   }
   to {
     opacity: 1;
@@ -201,12 +228,78 @@
   }
 }
 
-/* 标题 / 透明 Logo 可点击按钮（兼容键盘与手柄焦点导航） */
+/* 左侧立式 2:3 高清海报立卡（同心圆呼应：外 22px，内 12px） */
+.sphot-poster-card {
+  position: relative;
+  flex: 0 0 clamp(134px, 10.6vw, 166px);
+  aspect-ratio: 2 / 3;
+  align-self: center;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    0 14px 32px rgba(0, 0, 0, 0.48);
+  transition: transform 200ms var(--ease), box-shadow 200ms var(--ease);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  .sphot-poster-card {
+    transition:
+      transform 260ms linear(0, 0.5 25%, 1.04 68%, 1),
+      box-shadow 200ms ease;
+  }
+}
+
+.sphot-poster-card:hover {
+  background: rgba(255, 255, 255, 0.06);
+  transform: translateY(-3px) scale(1.015);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.34),
+    0 20px 38px rgba(0, 0, 0, 0.58);
+}
+
+.sphot-poster-card:active {
+  transform: scale(0.98);
+}
+
+.sphot-poster-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sphot-poster-card img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 260ms var(--ease);
+}
+
+.sphot-poster-card:hover img {
+  transform: scale(1.04);
+}
+
+/* 右侧影片主信息列 */
+.sphot-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  text-align: left;
+}
+
+/* 标题 / 透明 Logo（可点击直达详情） */
 .sphot-title-btn {
   display: inline-flex;
   align-items: flex-end;
   max-width: 100%;
-  margin: 0 0 18px;
+  margin: 0 0 12px;
   padding: 0;
   border: none;
   background: transparent;
@@ -221,11 +314,11 @@
 
 .sphot-title-btn:hover {
   background: transparent;
-  transform: translateY(-2px);
+  transform: translateY(-1.5px);
 }
 
 .sphot-title-btn:active {
-  transform: translateY(0) scale(0.99);
+  transform: scale(0.99);
 }
 
 .sphot-title-btn:focus-visible {
@@ -233,15 +326,19 @@
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
 }
 
+/* 与新版详情页 `.pdt-title` 同源的渐变柔光大标题 */
 .sphot-title {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: clamp(38px, 3.8vw, 58px);
-  font-weight: 800;
-  line-height: 1.1;
-  letter-spacing: -0.025em;
-  color: rgba(255, 255, 255, 0.96);
-  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.58);
+  font-size: clamp(32px, 3vw, 48px);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  background: linear-gradient(to bottom right, #ffffff 32%, rgba(255, 255, 255, 0.74));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.45));
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -250,110 +347,47 @@
 
 .sphot-logo {
   display: block;
-  max-width: clamp(260px, 28vw, 480px);
-  max-height: clamp(96px, 16.5vh, 172px);
+  max-width: clamp(220px, 24vw, 390px);
+  max-height: clamp(76px, 12.5vh, 136px);
   width: auto;
   height: auto;
   object-fit: contain;
   object-position: left bottom;
-  filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.62));
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
   user-select: none;
 }
 
-/* 元信息分层条（14px 清爽放大型，零中点与圆点分隔符） */
+/* 元信息行：与新版详情页 `.pdt-meta` 同一视觉语言（去碎方框，仅留状态圆胶囊） */
 .sphot-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
+  gap: 14px;
+  row-gap: 8px;
+  margin-bottom: 14px;
+  font-size: 14px;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.68);
   max-width: 100%;
 }
 
-.sphot-chip {
+.sphot-meta-rating {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  line-height: 1;
-  font-weight: 500;
-  white-space: nowrap;
-  letter-spacing: 0.01em;
-}
-
-.sphot-chip-year {
-  color: rgba(255, 255, 255, 0.95);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  padding: 6px 2px 6px 0;
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.58);
-}
-
-.sphot-chip-episodes {
-  color: rgba(242, 245, 252, 0.9);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  padding: 6px 2px;
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.58);
-}
-
-.sphot-chip-genre {
-  padding: 6px 12px;
-  border-radius: 8px;
-  color: rgba(246, 248, 253, 0.92);
-  background: rgba(255, 255, 255, 0.11);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
-  -webkit-backdrop-filter: blur(14px) saturate(1.35);
-  backdrop-filter: blur(14px) saturate(1.35);
-}
-
-.sphot-chip-status-live {
-  padding: 6px 12px;
-  border-radius: 8px;
-  color: #84eeae;
-  font-weight: 600;
-  background: rgba(48, 209, 88, 0.16);
-  border: 1px solid rgba(88, 228, 138, 0.24);
-  box-shadow: inset 0 1px 0 rgba(164, 255, 198, 0.16);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-}
-
-.sphot-chip-status-done {
-  padding: 6px 12px;
-  border-radius: 8px;
-  color: rgba(240, 244, 252, 0.9);
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-}
-
-.sphot-status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: rgba(235, 240, 248, 0.72);
-}
-
-.sphot-chip-status-live .sphot-status-dot {
-  background: #5ae896;
-  box-shadow: 0 0 8px rgba(90, 232, 150, 0.75);
-}
-
-.sphot-chip-rating {
-  padding: 6px 12px;
-  border-radius: 8px;
+  gap: 5px;
   color: var(--gold);
-  font-weight: 600;
-  background: rgba(255, 204, 92, 0.15);
-  border: 1px solid rgba(255, 212, 121, 0.26);
-  box-shadow: inset 0 1px 0 rgba(255, 232, 168, 0.18);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+}
+
+.sphot-score {
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.sphot-meta-item {
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
 }
 
 .sphot-star {
@@ -365,118 +399,226 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 简介正文（16px 舒展电影画册感，最多两行） */
+/* 状态圆胶囊：与新版详情页 `.pdt-state.airing` 逐色统一 */
+.sphot-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.sphot-state.is-live {
+  color: #7ee0a8;
+  background: rgba(52, 199, 120, 0.16);
+  border-color: rgba(52, 199, 120, 0.3);
+}
+
+.sphot-state.is-done {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.sphot-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.sphot-state.is-live .sphot-status-dot {
+  background: #5ce696;
+  box-shadow: 0 0 8px rgba(92, 230, 150, 0.75);
+}
+
+/* 简介正文（16px 舒展通透，最多两行，行宽紧贴展台不留尾空） */
 .sphot-overview {
-  margin: 0 0 24px;
-  max-width: min(660px, 54ch);
+  margin: 0 0 20px;
+  max-width: min(480px, 44ch);
   font-size: 16px;
   line-height: 1.62;
-  color: rgba(244, 247, 252, 0.86);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
+  color: rgba(244, 247, 252, 0.84);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-/* 操作按钮行：52px 大气剧场级按钮 + 14px 圆角 + 全站玻璃切面高光 */
+/* 操作区：与新版影院详情页 `.pdt-play` 同源的双行圆角药丸播放键 + 通透玻璃详情胶囊 */
 .sphot-actions {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
-.sphot-btn-play,
-.sphot-btn-detail {
-  height: 52px;
-  border-radius: 14px;
+.sphot-play-pill {
+  position: relative;
+  height: 54px;
+  padding: 7px 28px 7px 10px;
+  border: none;
+  border-radius: var(--r-full);
+  background: #f4f5f7;
+  color: #0e1015;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 9px;
+  gap: 12px;
   font-family: inherit;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0.015em;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 8px 24px rgba(0, 0, 0, 0.34);
   transition:
-    transform 160ms var(--ease),
-    background 160ms var(--ease),
-    border-color 160ms var(--ease),
-    box-shadow 180ms var(--ease);
+    transform 180ms var(--ease),
+    background 160ms ease,
+    box-shadow 180ms ease;
 }
 
 @supports (transition-timing-function: linear(0, 1)) {
-  .sphot-btn-play,
-  .sphot-btn-detail {
+  .sphot-play-pill {
     transition:
-      transform 220ms linear(0, 0.52 26%, 1.04 70%, 1),
+      transform 240ms linear(0, 0.52 26%, 1.04 70%, 1),
       background 160ms ease,
-      border-color 160ms ease,
       box-shadow 180ms ease;
   }
 }
 
-.sphot-btn-play {
-  min-width: 138px;
-  padding: 0 30px;
-  border: 1px solid rgba(255, 255, 255, 0.94);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(240, 244, 250, 0.94));
-  color: #101318;
-  box-shadow:
-    inset 0 1px 0 #ffffff,
-    0 8px 24px rgba(0, 0, 0, 0.34);
-}
-
-.sphot-btn-play:hover {
+.sphot-play-pill:hover {
   background: #ffffff;
-  transform: translateY(-1.5px);
+  transform: scale(1.03);
   box-shadow:
     inset 0 1px 0 #ffffff,
-    0 12px 28px rgba(0, 0, 0, 0.42),
-    0 0 22px rgba(255, 255, 255, 0.2);
+    0 12px 28px rgba(0, 0, 0, 0.42);
 }
 
-.sphot-btn-play:active {
+.sphot-play-pill:active {
   transform: scale(0.97);
 }
 
-.sphot-btn-detail {
-  min-width: 118px;
-  padding: 0 26px;
+.sphot-play-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(14, 16, 21, 0.08);
+  color: #0e1015;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sphot-play-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sphot-play-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: #0e1015;
+}
+
+.sphot-play-sub {
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  line-height: 1.15;
+  color: rgba(14, 16, 21, 0.58);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sphot-detail-pill {
+  height: 54px;
+  padding: 0 24px;
+  border-radius: var(--r-full);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(18, 20, 28, 0.5);
+  background: rgba(255, 255, 255, 0.1);
   color: rgba(255, 255, 255, 0.94);
-  -webkit-backdrop-filter: blur(22px) saturate(1.55);
-  backdrop-filter: blur(22px) saturate(1.55);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 8px 22px rgba(0, 0, 0, 0.28);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition:
+    transform 180ms var(--ease),
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
 }
 
-.sphot-btn-detail:hover {
-  background: rgba(28, 32, 44, 0.64);
-  border-color: rgba(255, 255, 255, 0.32);
+@supports (transition-timing-function: linear(0, 1)) {
+  .sphot-detail-pill {
+    transition:
+      transform 240ms linear(0, 0.52 26%, 1.04 70%, 1),
+      background 160ms ease,
+      border-color 160ms ease,
+      color 160ms ease;
+  }
+}
+
+.sphot-detail-pill:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.34);
   color: #ffffff;
-  transform: translateY(-1.5px);
+  transform: scale(1.03);
 }
 
-.sphot-btn-detail:active {
+.sphot-detail-pill:active {
   transform: scale(0.97);
 }
 
-.sphot-btn-play:focus-visible,
-.sphot-btn-detail:focus-visible {
+.sphot-detail-pill svg {
+  transition: transform 165ms var(--ease);
+}
+
+.sphot-detail-pill:hover svg {
+  transform: translate(2px, -2px);
+}
+
+.sphot-play-pill:focus-visible,
+.sphot-detail-pill:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* 窄窗口自适：<= 920px 隐藏海报立卡，玻璃展台自然收紧不拥挤 */
+@media (max-width: 920px) {
+  .sphot-info-shell {
+    width: min(620px, 84vw);
+  }
+  .sphot-stage-card {
+    padding: 18px 20px;
+    border-radius: 18px;
+  }
+  .sphot-poster-card {
+    display: none;
+  }
 }
 
 /* ── 4. 右侧：极简竖排进度点 + 悬停暗透磨砂玻璃片单浮板 ───────────────────── */
 .sphot-rail-zone {
   position: absolute;
   right: var(--sphot-pad-x);
-  /* 无继续观看时居于整屏视觉中心；有继续观看时自动居中于可视海报画幅中线 */
   top: 50%;
   transform: translateY(-50%);
   z-index: 16;
@@ -484,10 +626,10 @@
 }
 
 .sphot-hero.has-continue .sphot-rail-zone {
-  top: calc((100% - var(--sphot-cont-bottom) - var(--sphot-cont-h, 212px) + 40px) / 2);
+  top: calc((100% - var(--sphot-cont-h, 236px) + 40px) / 2);
 }
 
-/* 默认态：纤细竖排点点（按钮热区 20px，视觉点芯 7px，右偏 -6px 使点芯右缘对齐网格基线） */
+/* 默认态：纤细竖排点点（按钮热区 20px，视觉点芯 7px，右偏 -6px 对齐网格基线） */
 .sphot-dots {
   position: relative;
   right: -6px;
@@ -572,7 +714,6 @@ button.sphot-dot.is-active .sphot-dot-core {
   transform: none;
 }
 
-/* 竖排激活点内平滑自上而下的进度流淌 */
 .sphot-dot-fill {
   display: block;
   width: 100%;
@@ -593,21 +734,21 @@ button.sphot-dot.is-active .sphot-dot-core {
   }
 }
 
-/* 悬停态：暗透磨砂玻璃竖排片单浮板（平直正视角入场，零 3D 歪斜） */
+/* 悬停态：与新详情页统一配方的暗透磨砂玻璃竖排片单浮板（平直入场，零 3D 歪斜） */
 .sphot-popover {
   position: absolute;
   right: 0;
   top: 50%;
-  width: 192px;
+  width: 196px;
   padding: 8px;
-  border-radius: 16px;
-  background: rgba(14, 16, 22, 0.56);
-  -webkit-backdrop-filter: blur(24px) saturate(1.55);
-  backdrop-filter: blur(24px) saturate(1.55);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  background: rgba(16, 18, 24, 0.54);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 18px 42px rgba(0, 0, 0, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 18px 42px rgba(0, 0, 0, 0.44);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -701,7 +842,7 @@ button.sphot-dot.is-active .sphot-dot-core {
   outline-offset: 1px;
 }
 
-/* 浮板内竖排缩略图列表（同心圆圆角：外框 16px - padding 8px = 8px） */
+/* 浮板内竖排缩略图列表（同心圆圆角：外框 18px - padding 8px = 10px） */
 .sphot-pop-list {
   display: flex;
   flex-direction: column;
@@ -723,7 +864,7 @@ button.sphot-dot.is-active .sphot-dot-core {
   aspect-ratio: 16 / 9;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
   cursor: pointer;
   overflow: hidden;
@@ -744,7 +885,6 @@ button.sphot-dot.is-active .sphot-dot-core {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
 }
 
-/* 激活卡均匀内描边：覆盖在图片之上，永不被滚动列表边界裁切 */
 .sphot-thumb.is-active::after {
   content: "";
   position: absolute;
@@ -817,7 +957,6 @@ button.sphot-dot.is-active .sphot-dot-core {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
 }
 
-/* 激活卡底部内嵌平滑进度细条 */
 .sphot-thumb-bar {
   position: absolute;
   left: 8px;
@@ -858,21 +997,56 @@ button.sphot-dot.is-active .sphot-dot-core {
   }
 }
 
-/* ── 5. 首屏底部「继续观看」区（AniBox 玻璃剧场卡） ───────────────────────── */
+/* ── 5. 首屏底部「渐进磨砂继续观看控制台」（呼应新详情页 `.pdt-console`） ── */
 .home-spotlight .home-sec-hero {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: var(--sphot-cont-bottom);
+  bottom: 0;
   z-index: 30;
   margin: 0;
-  padding: 0 var(--sphot-pad-x);
+  padding: 24px var(--sphot-pad-x) var(--sphot-cont-bottom);
   background: transparent;
   overflow: visible;
   pointer-events: none;
 }
 
+/* 顶部无缝渐入的渐进磨砂暗透玻璃台座（呼应新详情页玻璃控制台，绝无生硬横线） */
+.home-spotlight .home-sec-hero::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -18px;
+  bottom: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: rgba(10, 10, 14, 0.44);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0.14) 16px,
+    rgba(0, 0, 0, 0.48) 32px,
+    rgba(0, 0, 0, 0.86) 48px,
+    rgba(0, 0, 0, 1) 64px,
+    rgba(0, 0, 0, 1) 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0.14) 16px,
+    rgba(0, 0, 0, 0.48) 32px,
+    rgba(0, 0, 0, 0.86) 48px,
+    rgba(0, 0, 0, 1) 64px,
+    rgba(0, 0, 0, 1) 100%
+  );
+}
+
 .home-spotlight .home-sec-hero > * {
+  position: relative;
+  z-index: 2;
   pointer-events: auto;
 }
 
@@ -886,27 +1060,28 @@ button.sphot-dot.is-active .sphot-dot-core {
   gap: 8px;
 }
 
-/* 区块标题直接继承全站 h3 字号阶梯（--fs-subtitle 17px），与下方媒体库标题统一 */
+/* 区块标题沿用全站 h3（--fs-subtitle），字距微舒呼应新详情页 `.pdt-heading` */
 .home-spotlight .home-sec-hero .section-head h3 {
   margin: 0;
   font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.01em;
-  color: rgba(255, 255, 255, 0.94);
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
 .home-spotlight .home-sec-hero .sphot-sec-count {
   font-size: var(--fs-cap);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.54);
-  padding: 2px 7px;
+  color: rgba(255, 255, 255, 0.56);
+  padding: 2px 8px;
   border-radius: var(--r-full);
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-/* 轨道与五卡铺排：刚好 5 张时左右对齐，少于 5 张左对齐不拉伸，多于 5 张自然横滑 */
+/* 轨道与五卡铺排 */
 .home-spotlight .home-sec-hero .srow,
 .home-spotlight .home-sec-hero .hscroll {
   padding-bottom: 0;
@@ -945,7 +1120,7 @@ button.sphot-dot.is-active .sphot-dot-core {
   overflow: hidden;
   background: #14161c;
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.11),
     0 12px 28px rgba(0, 0, 0, 0.42);
   transition:
     transform 180ms var(--ease),
@@ -989,12 +1164,11 @@ button.sphot-dot.is-active .sphot-dot-core {
   transform: scale(1.03);
 }
 
-/* 中央续播键略上移至画面视觉重心，避开底部磨砂信息带 */
 .home-spotlight .home-sec-hero .continue-card .continue-play {
   top: 38%;
 }
 
-/* 右上角同心圆集数胶囊（外圆角 14px - 8px 边距 = 6px；z-index 压过 .poster-box > img 的 1） */
+/* 右上角同心圆集数胶囊（z-index 压过 .poster-box > img 的 1） */
 .home-spotlight .home-sec-hero .continue-card .ep-badge {
   top: 8px;
   right: 8px;
@@ -1013,12 +1187,11 @@ button.sphot-dot.is-active .sphot-dot-core {
   backdrop-filter: blur(10px) saturate(1.4);
 }
 
-/* 原生贴底直线进度条在放映厅模式由底部玻璃信息带内的胶囊进度槽接管 */
 .home-spotlight .home-sec-hero .continue-card .poster-box > .progress {
   display: none;
 }
 
-/* 底部悬浮玻璃信息带（脱离黑底贴字：顶部 1px 玻璃切面 + 紧凑磨砂区 + 同心圆内嵌进度槽） */
+/* 底部悬浮玻璃信息带 */
 .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
   position: absolute;
   left: 0;
@@ -1028,7 +1201,7 @@ button.sphot-dot.is-active .sphot-dot-core {
   padding: 8px 12px 9px;
   background: linear-gradient(
     180deg,
-    rgba(16, 18, 24, 0.58) 0%,
+    rgba(16, 18, 24, 0.56) 0%,
     rgba(12, 14, 19, 0.82) 100%
   );
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
@@ -1080,7 +1253,6 @@ button.sphot-dot.is-active .sphot-dot-core {
   white-space: nowrap;
 }
 
-/* 同心圆胶囊进度槽（内嵌在玻璃信息带内，左右留白对齐） */
 .home-spotlight .home-sec-hero .continue-card .sphot-cont-prog {
   margin-top: 4px;
   width: 100%;
@@ -1134,39 +1306,49 @@ button.sphot-dot.is-active .sphot-dot-core {
   border-color: rgb(var(--accent-rgb) / 0.45);
 }
 
-/* ── 7. 性能模式降级（关闭 backdrop-filter，保证文本清晰对比度） ──────────── */
-html.perf .sphot-chip-genre,
-html.perf .sphot-chip-status-live,
-html.perf .sphot-chip-status-done,
-html.perf .sphot-chip-rating,
-html.perf .sphot-btn-detail,
+/* ── 7. 性能模式降级（关闭 backdrop-filter、Ken Burns 与环境光） ────────────── */
+html.perf .sphot-stage-card,
 html.perf .sphot-popover,
+html.perf .home-spotlight .home-sec-hero::before,
 html.perf .home-spotlight .home-sec-hero .continue-card .ep-badge,
 html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
-html.perf .sphot-btn-detail,
+html.perf .sphot-stage-card,
 html.perf .sphot-popover {
-  background: rgba(18, 20, 26, 0.9);
+  background: rgba(16, 18, 24, 0.9);
+}
+
+html.perf .home-spotlight .home-sec-hero::before {
+  background: rgba(10, 10, 14, 0.88);
 }
 
 html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
   background: rgba(14, 16, 22, 0.92);
 }
 
+html.perf .sphot-ambient-glow {
+  display: none;
+}
+
+html.perf .sphot-bg[data-front="1"] {
+  animation: sphotBgEnter var(--sphot-bg-fade, 860ms) var(--ease-enter) both;
+}
+
 /* ── 8. 无障碍：减弱动态效果守卫 ──────────────────────────────────────────── */
 .sphot-hero.no-motion .sphot-bg[data-front="1"],
 .sphot-hero.no-motion .sphot-bg[data-front="0"]:not(.is-empty),
-.sphot-hero.no-motion .sphot-info > *,
+.sphot-hero.no-motion .sphot-stage-card,
 .sphot-hero.no-motion .sphot-dot-fill,
 .sphot-hero.no-motion .sphot-thumb-fill {
   animation: none;
 }
 
 .sphot-hero.no-motion .sphot-bg[data-front="1"] {
-  opacity: 1;
+  opacity: 0.88;
+  transform: scale(1.02);
 }
 
 .sphot-hero.no-motion .sphot-dot-fill {
@@ -1185,13 +1367,14 @@ html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
 @media (prefers-reduced-motion: reduce) {
   .sphot-bg[data-front="1"],
   .sphot-bg[data-front="0"]:not(.is-empty),
-  .sphot-info > *,
+  .sphot-stage-card,
   .sphot-dot-fill,
   .sphot-thumb-fill {
     animation: none;
   }
   .sphot-bg[data-front="1"] {
-    opacity: 1;
+    opacity: 0.88;
+    transform: scale(1.02);
   }
   .sphot-dot-fill {
     transform: scaleY(1);
@@ -1199,8 +1382,11 @@ html.perf .home-spotlight .home-sec-hero .continue-card .sphot-cont-dock {
   .sphot-thumb-fill {
     transform: scaleX(1);
   }
-  .sphot-btn-play,
-  .sphot-btn-detail,
+  .sphot-poster-card,
+  .sphot-poster-card img,
+  .sphot-play-pill,
+  .sphot-detail-pill,
+  .sphot-detail-pill svg,
   .sphot-title-btn,
   .sphot-dots,
   .sphot-dot-core,

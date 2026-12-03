@@ -1,0 +1,437 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [sidebar-glass] 侧边栏透光玻璃材质 + 双模（浅色/深色）流光外框与选中扫光
+   ──────────────────────────────────────────────────────────────────────────────
+   设计要点：
+     1. 透光玻璃体：降低侧栏底色不透明度 + 高强度 backdrop-filter(blur + saturate)，
+        让首页海报与 Mesh 动态背景色自然透出；边缘增加 1px 玻璃切面高光。
+     2. 现代排版：Segoe UI Variable / Inter / Noto Sans SC 字体栈，等宽数字计数，
+        控制字号与字重对比，维持左侧导航高可读性。
+     3. 悬停/焦点外扩流光框（::after）：外扩 2px 同心圆轮廓，使用 conic-gradient
+        沿圆角框缓慢巡游；浅色采用冰蓝高光流光，深色采用粉紫冷白流光。
+     4. 选中态高对比胶囊 + 表面斜向流光（::before）：
+        · 深色：柔亮冰紫白实心玻璃块 + 深墨文字（对标 Fortnite 社交浮层选中块）
+        · 浅色：深曜石冷蓝墨块 + 纯白文字（与深色模式镜像对称，保证强对比）
+        切入选中态时触发一道斜向玻璃反光扫过（不使用 overflow:hidden，不裁切外框）。
+     5. 完整兜底：尊重 html.perf（性能模式退回实底、关动画）、@supports 无模糊兜底、
+        prefers-reduced-motion 无障碍守卫，以及液体主题揭示隔离选择器。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+@property --sb-glow-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+:root {
+  --sb-glow-angle: 0deg;
+}
+
+@keyframes sbBorderSpin {
+  to {
+    --sb-glow-angle: 360deg;
+  }
+}
+
+@keyframes sbActiveSheen {
+  0% {
+    opacity: 0;
+    background-position: 145% 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    background-position: -95% 0;
+  }
+}
+
+/* ── 1. 侧边栏容器：高透光磨砂玻璃（浅色默认 + 深色覆盖） ────────────────── */
+.sidebar {
+  font-family: "Segoe UI Variable Text", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  /* 浅色：冷雾透白微渐变，保留高透光感同时保证深色文字清晰 */
+  background: linear-gradient(
+    180deg,
+    rgb(248 250 255 / 0.62) 0%,
+    rgb(238 242 250 / 0.72) 55%,
+    rgb(234 238 248 / 0.76) 100%
+  );
+  -webkit-backdrop-filter: blur(28px) saturate(1.55);
+  backdrop-filter: blur(28px) saturate(1.55);
+  border-right: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    10px 0 36px rgba(15, 23, 42, 0.12);
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
+  /* 深色：Fortnite 风格微紫岩黑透光玻璃，背景海报与色彩柔和透出 */
+  background: linear-gradient(
+    180deg,
+    rgb(28 28 42 / 0.56) 0%,
+    rgb(19 20 30 / 0.66) 58%,
+    rgb(15 16 24 / 0.72) 100%
+  );
+  -webkit-backdrop-filter: blur(28px) saturate(1.65);
+  backdrop-filter: blur(28px) saturate(1.65);
+  border-right: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset -1px 0 0 rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    12px 0 42px rgba(0, 0, 0, 0.45);
+}
+
+/* 无磨砂支持 / 性能模式兜底：退回实底面板色，不透桌面 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .sidebar {
+    background: var(--panel);
+  }
+  [data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
+    background: var(--panel);
+  }
+}
+
+html.perf .sidebar,
+[data-theme="dark"] html.perf .sidebar:not([data-theme="dark"] [data-theme="light"] *) {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 极细玻璃滚动条 */
+.sidebar::-webkit-scrollbar {
+  width: 4px;
+}
+.sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar::-webkit-scrollbar-thumb {
+  border-radius: var(--r-full);
+  background: rgba(15, 23, 42, 0.14);
+}
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *)::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* ── 2. 分组头与行内文字排版 ─────────────────────────────────────────────── */
+.sidebar .side-head {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  padding: var(--sp-3) var(--sp-3) var(--sp-1);
+  margin-top: var(--sp-1);
+}
+
+.sidebar .side-item {
+  position: relative;
+  isolation: isolate;
+  padding: 10px var(--sp-3);
+  border-radius: var(--r-md);
+  font-size: var(--fs-ctl);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  outline: none;
+  transition:
+    background var(--dur-tap) var(--ease),
+    color var(--dur-tap) var(--ease),
+    transform var(--dur-tap) var(--ease),
+    box-shadow var(--dur-tap) var(--ease);
+}
+
+.sidebar .side-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar .side-count {
+  margin-left: auto;
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  transition: color var(--dur-tap) var(--ease);
+}
+
+.sidebar .side-item:hover {
+  background: rgba(15, 23, 42, 0.055);
+  color: var(--text-strong);
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.sidebar .side-item:active {
+  transform: scale(0.975);
+}
+
+/* ── 3. 悬停 / 键盘聚焦：外扩流光外框（::after） ────────────────────────── */
+.sidebar .side-item::after,
+.sidebar .side-userrow-btn::after,
+.sidebar .sa-btn::after,
+.sidebar .sa-ico::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: calc(var(--r-md) + 2px);
+  padding: 1.5px;
+  /* 浅色模式：清透系统冰蓝 + 纯白高光段 */
+  background: conic-gradient(
+    from var(--sb-glow-angle),
+    rgb(var(--accent-rgb) / 0.16) 0deg,
+    rgb(var(--accent-rgb) / 0.92) 56deg,
+    rgb(112 184 255 / 0.95) 114deg,
+    rgb(var(--accent-rgb) / 0.14) 202deg,
+    rgb(var(--accent-rgb) / 0.85) 298deg,
+    rgb(var(--accent-rgb) / 0.16) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  filter: drop-shadow(0 0 6px rgb(var(--accent-rgb) / 0.28));
+  opacity: 0;
+  transform: scale(0.965);
+  transition:
+    opacity var(--dur-tap) ease-out,
+    transform var(--dur-move) var(--ease-spring);
+  pointer-events: none;
+  z-index: 2;
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item::after,
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-userrow-btn::after,
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .sa-btn::after,
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .sa-ico::after {
+  /* 深色模式：Fortnite 同款冷白 + 淡粉紫光晕旋转外框 */
+  background: conic-gradient(
+    from var(--sb-glow-angle),
+    rgb(255 255 255 / 0.2) 0deg,
+    rgb(255 255 255 / 0.98) 54deg,
+    rgb(234 196 255 / 0.9) 114deg,
+    rgb(255 255 255 / 0.16) 202deg,
+    rgb(255 238 250 / 0.92) 300deg,
+    rgb(255 255 255 / 0.2) 360deg
+  );
+  filter: drop-shadow(0 0 8px rgb(236 202 255 / 0.48));
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  .sidebar .side-item::after,
+  .sidebar .side-userrow-btn::after,
+  .sidebar .sa-btn::after,
+  .sidebar .sa-ico::after {
+    transition:
+      opacity var(--dur-tap) ease-out,
+      transform 240ms linear(0, 0.48 24%, 1.05 68%, 1);
+  }
+}
+
+.sidebar .side-item:hover::after,
+.sidebar .side-item:focus-visible::after,
+.sidebar .side-userrow-btn:hover::after,
+.sidebar .side-userrow-btn:focus-visible::after,
+.sidebar .sa-btn:hover::after,
+.sidebar .sa-btn:focus-visible::after,
+.sidebar .sa-ico:hover::after,
+.sidebar .sa-ico:focus-visible::after {
+  opacity: 1;
+  transform: scale(1);
+  animation: sbBorderSpin 2.6s linear infinite;
+}
+
+/* 用流光框替代默认浏览器 outline，避免双层框 */
+.sidebar .side-userrow-btn:focus-visible,
+.sidebar .sa-btn:focus-visible,
+.sidebar .sa-ico:focus-visible {
+  outline: none;
+}
+
+/* ── 4. 选中态高对比胶囊 + 表面斜向流光（::before） ─────────────────────── */
+.sidebar .side-item.active,
+.sidebar .side-item.active:hover {
+  /* 浅色模式：深曜石冷蓝墨胶囊 + 纯白文字（与深色镜像对称） */
+  background: linear-gradient(
+    135deg,
+    rgb(24 28 42 / 0.92) 0%,
+    rgb(38 44 64 / 0.88) 100%
+  );
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 6px 18px rgba(15, 23, 42, 0.2);
+}
+
+.sidebar .side-item.active .side-count,
+.sidebar .side-item.active .side-devtag {
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.sidebar .side-item.active .side-devtag {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item.active,
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item.active:hover {
+  /* 深色模式：Fortnite 标志性柔亮冰紫白胶囊 + 深墨文字 */
+  background: linear-gradient(
+    135deg,
+    rgb(243 240 255 / 0.95) 0%,
+    rgb(225 222 246 / 0.89) 100%
+  );
+  color: #141522;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 6px 18px rgba(0, 0, 0, 0.32),
+    0 0 18px rgb(228 214 255 / 0.24);
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item.active .side-count,
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item.active .side-devtag {
+  color: rgba(20, 21, 34, 0.72);
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item.active .side-devtag {
+  border-color: rgba(20, 21, 34, 0.18);
+  background: rgba(20, 21, 34, 0.06);
+}
+
+/* 选中瞬间斜向玻璃流光扫过（限定在按钮内部圆角内，不溢出） */
+.sidebar .side-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: linear-gradient(
+    112deg,
+    transparent 24%,
+    rgba(255, 255, 255, 0.26) 46%,
+    rgba(255, 255, 255, 0.42) 50%,
+    rgba(255, 255, 255, 0.22) 54%,
+    transparent 76%
+  );
+  background-size: 260% 100%;
+  background-position: 145% 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-item::before {
+  background-image: linear-gradient(
+    112deg,
+    transparent 24%,
+    rgba(255, 255, 255, 0.52) 46%,
+    rgba(255, 255, 255, 0.88) 50%,
+    rgba(235, 215, 255, 0.5) 54%,
+    transparent 76%
+  );
+}
+
+.sidebar .side-item.active::before {
+  animation: sbActiveSheen 720ms var(--ease-enter) 1 forwards;
+}
+
+/* ── 5. 底部用户行与快捷操作卡同步玻璃质感 ──────────────────────────────── */
+.sidebar .side-userrow-btn {
+  position: relative;
+  isolation: isolate;
+  padding: var(--sp-2);
+  margin-bottom: var(--sp-2);
+  border-radius: var(--r-md);
+}
+
+.sidebar .side-actions {
+  border-radius: var(--r-lg);
+  background: rgba(255, 255, 255, 0.48);
+  -webkit-backdrop-filter: blur(18px) saturate(1.45);
+  backdrop-filter: blur(18px) saturate(1.45);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    0 6px 20px rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="dark"] .sidebar:not([data-theme="dark"] [data-theme="light"] *) .side-actions {
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.sidebar .sa-btn,
+.sidebar .sa-ico {
+  isolation: isolate;
+}
+
+.sidebar .sa-btn:hover,
+.sidebar .sa-ico:hover {
+  transform: none;
+}
+
+.sidebar .sa-btn:active,
+.sidebar .sa-ico:active {
+  transform: scale(0.97);
+}
+
+.sidebar .sa-icons {
+  padding: var(--sp-2) var(--sp-3);
+  gap: var(--sp-2);
+}
+
+/* ── 6. 性能模式 & 减少动效无障碍守卫 ──────────────────────────────────── */
+html.perf .sidebar .side-actions {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html.perf .sidebar .side-item::before,
+html.perf .sidebar .side-item:hover::after,
+html.perf .sidebar .side-item:focus-visible::after,
+html.perf .sidebar .side-userrow-btn:hover::after,
+html.perf .sidebar .side-userrow-btn:focus-visible::after,
+html.perf .sidebar .sa-btn:hover::after,
+html.perf .sidebar .sa-btn:focus-visible::after,
+html.perf .sidebar .sa-ico:hover::after,
+html.perf .sidebar .sa-ico:focus-visible::after {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .side-item,
+  .sidebar .side-item::after,
+  .sidebar .side-userrow-btn::after,
+  .sidebar .sa-btn::after,
+  .sidebar .sa-ico::after {
+    transition: none;
+  }
+  .sidebar .side-item.active::before,
+  .sidebar .side-item:hover::after,
+  .sidebar .side-item:focus-visible::after,
+  .sidebar .side-userrow-btn:hover::after,
+  .sidebar .side-userrow-btn:focus-visible::after,
+  .sidebar .sa-btn:hover::after,
+  .sidebar .sa-btn:focus-visible::after,
+  .sidebar .sa-ico:hover::after,
+  .sidebar .sa-ico:focus-visible::after {
+    animation: none;
+  }
+}

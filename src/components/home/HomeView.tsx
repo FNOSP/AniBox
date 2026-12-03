@@ -513,7 +513,7 @@ export function HomeView({
       {/* 全屏 hero 轮播 + 底部媒体库条（Emby 布局） */}
       <div className="hero-zone">
         {/* 两套轮播样式二选一：misty = 原有横滑（默认，行为不变），
-            spotlight = 原创放映厅样式（左下影片信息 + 右下玻璃剧目轨 + 首屏底部继续观看）。 */}
+            spotlight = 原创放映厅样式（左下影片信息 + 右侧竖排进度点与玻璃浮板 + 首屏底部继续观看）。 */}
         {carouselStyle === "spotlight" ? (
           <div className="hero-stage" ref={heroStageRef}>
             <SpotlightHero

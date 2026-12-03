@@ -4,7 +4,7 @@
  * 原创非对称剧场布局：
  *   - 全幅电影背景（双缓冲柔和淡入 + 多维景深暗幕，保留中右上画面呼吸感）
  *   - 左下影片信息区：透明 Logo / 无衬线标题（直达详情）+ 分层微玻璃元信息条 + 简介 + 玻璃行动按钮
- *   - 右下片单放映坞（SpotlightDock）：磨砂玻璃胶片缩略轨 + 等宽序号与微翻页 + 悬停同步暂停进度
+ *   - 右侧极简竖排点点导航（SpotlightDock）：默认贴边纤细进度点，悬停平直展开磨砂玻璃片单浮板
  *   - 完整支持顶栏亮度采样（onTone）、动态环境光上报（onActiveSrc）与减弱动态效果（prefersReducedMotion）
  */
 
@@ -179,7 +179,7 @@ export function SpotlightHero({
       <div className="sphot-scrim-radial" aria-hidden="true" />
       <div className="sphot-scrim-bottom" aria-hidden="true" />
 
-      {/* 主舞台：左下影片信息 + 右下片单放映坞，左右边缘与下方继续观看严格对齐 */}
+      {/* 左下影片主视觉信息区，左边缘与下方继续观看严格对齐 */}
       <div className="sphot-deck">
         <div
           className="sphot-info"
@@ -231,18 +231,19 @@ export function SpotlightHero({
             </button>
           </div>
         </div>
-
-        <SpotlightDock
-          items={items}
-          activeIdx={idx}
-          paused={paused}
-          cycleKey={copyKey}
-          backdropOf={backdropOf}
-          onSelect={goTo}
-          onStep={step}
-          onPauseChange={setDockHover}
-        />
       </div>
+
+      {/* 右侧极简竖排进度点 + 悬停磨砂玻璃片单浮板 */}
+      <SpotlightDock
+        items={items}
+        activeIdx={idx}
+        paused={paused}
+        cycleKey={copyKey}
+        backdropOf={backdropOf}
+        onSelect={goTo}
+        onStep={step}
+        onPauseChange={setDockHover}
+      />
     </div>
   );
 }

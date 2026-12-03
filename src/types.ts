@@ -621,7 +621,7 @@ export type AppSettings = {
    *  只对电影生效，剧集详情页不受影响。 */
   movieDetailStyle?: "classic" | "editorial";
   /** 首页轮播样式："misty"（横滑满屏海报，原有，默认）| "spotlight"（无框柔糊浅底画廊：
-   *  mpv 同款无边柔糊浅底衬托 + 2:3 海报立卡 + 双行药丸播放 + Apple 景深融画切换与右侧进度点）。 */
+   *  mpv 同款无边柔糊浅底衬托 + 2:3 海报立卡 + 双行药丸播放 + 物理弹簧非线性视差切换与右侧进度点）。 */
   carouselStyle?: "misty" | "spotlight";
   /** [lc-2396] 详情页版式（**剧集与电影共用**）："original"（原有版式，默认，行为一字未改）|
    *  "polaris"（全屏遮罩 + Ken Burns 背景 + 玻璃控制台；复刻 Polaris Player 5.2.8 详情页）。

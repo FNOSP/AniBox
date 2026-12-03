@@ -77,10 +77,10 @@ function splitColumns<T>(items: T[], cols: number, ratioOf: (it: T) => number): 
   return buckets;
 }
 
-/** 列数按宽度算：原版是 `ceil(width/300)` 且至少 2 列；桌面端 5 列对应 ~1000 逻辑宽。 */
+/** 列数按宽度算：1080p 及以下按 199px 目标卡宽；1600px+ 宽屏适当放宽至 228px 避免画作过碎。 */
 function columnCount(containerWidth: number): number {
-  // 卡片目标宽度 192px（截图实测），列数 = 可用宽 / (卡片宽 + 间距)
-  return Math.max(2, Math.floor(containerWidth / 199));
+  const targetColW = containerWidth >= 1600 ? 228 : 199;
+  return Math.max(2, Math.floor(containerWidth / targetColW));
 }
 
 export function GalleryPage({ onBack }: { onBack: () => void }) {

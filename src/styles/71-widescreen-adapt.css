@@ -40,15 +40,12 @@
     max-width: min(44%, 760px);
   }
 
-  /* ── 首页：Spotlight 放映厅轮播与剧目放映坞 ── */
+  /* ── 首页：Spotlight 放映厅轮播与右侧片单浮板 ── */
   .sphot-info {
-    max-width: min(620px, 46vw);
+    max-width: min(680px, 50vw);
   }
-  .sphot-dock {
-    max-width: min(534px, 42vw);
-  }
-  .sphot-thumb {
-    flex: 0 0 122px;
+  .sphot-popover {
+    width: 208px;
   }
   .home-spotlight .home-sec-hero .hscroll .card,
   .home-spotlight .home-sec-hero .hscroll .continue-card {

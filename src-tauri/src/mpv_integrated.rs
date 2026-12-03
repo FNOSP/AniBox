@@ -181,6 +181,77 @@ fn loaded_notify() -> &'static Notify {
     N.get_or_init(Notify::new)
 }
 
+/// 纯函数：计算应用主窗口启动时的目标物理矩形——**标准 16:9 比例、占整个屏幕 75%、屏幕居中**。
+///
+/// 这样主窗本身就与标准 16:9 影视内容同比例：
+///   · 4K 屏 (3840×2160) → 2880×1620（逻辑 1920×1080 @150% DPI）居中；
+///   · 2K 屏 (2560×1440) → 1920×1080 居中；
+///   · 1080p 屏 (1920×1080) → 1440×810 居中；
+///   · 非 16:9 屏（如 16:10 / 21:9）在屏幕 75% 包围盒内严格内切 16:9，且不超过工作区 94%。
+pub fn compute_startup_window_rect(monitor_size: (i32, i32), work_area: WinRect) -> WinRect {
+    const ASPECT: f64 = 16.0 / 9.0;
+    const SCREEN_RATIO: f64 = 0.75;
+    const WORK_MAX_RATIO: f64 = 0.94;
+
+    let (mw, mh) = (monitor_size.0.max(640), monitor_size.1.max(360));
+    let mut box_w = mw as f64 * SCREEN_RATIO;
+    let mut box_h = mh as f64 * SCREEN_RATIO;
+    if work_area.width() >= 640 && work_area.height() >= 360 {
+        box_w = box_w.min(work_area.width() as f64 * WORK_MAX_RATIO);
+        box_h = box_h.min(work_area.height() as f64 * WORK_MAX_RATIO);
+    }
+
+    let mut w = box_w;
+    let mut h = w / ASPECT;
+    if h > box_h {
+        h = box_h;
+        w = h * ASPECT;
+    }
+
+    // 尽量对齐偶数像素，保证 16:9 比例与高清渲染最工整
+    let mut pw = (w.round() as i32).max(960);
+    let mut ph = ((pw as f64 / ASPECT).round() as i32).max(540);
+    if pw % 2 != 0 {
+        pw -= 1;
+        ph = ((pw as f64 / ASPECT).round() as i32).max(540);
+    }
+    if ph % 2 != 0 {
+        ph -= 1;
+    }
+
+    let (cx, cy) = work_area.center();
+    WinRect::centered_at(cx, cy, pw, ph, Some(work_area))
+}
+
+/// 启动阶段（窗口 `visible: false` 尚未 show 前）将主窗口调整为标准 16:9、占屏幕 75%、工作区居中。
+pub fn apply_startup_16_9_geometry(win: &tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        let Ok(hwnd) = win.hwnd() else { return };
+        let h = hwnd.0 as isize;
+        let Some((mon_size, work_area)) = win32::get_monitor_metrics(h) else {
+            return;
+        };
+        let target = compute_startup_window_rect(mon_size, work_area);
+        win32::place_hidden_window(h, target);
+        crate::libmpv::trace(&format!(
+            "[mpv/integrated] 主窗初始化 16:9 75% 居中：{}x{}+{}+{}（屏幕 {}x{}，工作区 {}x{}）",
+            target.width(),
+            target.height(),
+            target.left,
+            target.top,
+            mon_size.0,
+            mon_size.1,
+            work_area.width(),
+            work_area.height()
+        ));
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = win;
+    }
+}
+
 /// 纯函数：由主窗矩形推算无上下黑边的 16:9 起播窗口矩形（与主窗同宽同中心）。
 ///
 /// 原因：AniBox 主窗默认 1440×900（16:10），直接按 16:10 锁定 mpv 会让 16:9 影片
@@ -621,7 +692,8 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
 }
 
 /// 用户在一体模式下点击右上角 ✕ / 按 `q` 退出播放：
-/// 0ms 零闪桌面原位切回主窗（按 mpv 中心点保持主窗原宽高或最大化态），mpv 停止解码并隐藏热驻留。
+/// 0ms 零闪桌面原位切回主窗（主窗先无动画盖稳 → 立刻 Cloak+Hide 双重隐形 mpv 杜绝 idle 画面诈尸
+/// → 后台干净 `shutdown()` 彻底退出 mpv 进程，释放全部显存与内存）。
 pub async fn exit_to_main(app: AppHandle, reason: &str) {
     #[cfg(target_os = "windows")]
     {
@@ -640,11 +712,14 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             }
             g.seq = g.seq.wrapping_add(1);
             g.phase = Phase::Idle;
-            g.parked = true;
+            g.parked = false;
+            g.mpv_pid = None;
+            let hwnd = g.mpv_hwnd.take().filter(|&h| win32::is_valid_window(h));
+            g.rgn_state = None;
             let was_fs = g.fullscreen;
             g.fullscreen = false;
             (
-                g.mpv_hwnd.filter(|&h| win32::is_valid_window(h)),
+                hwnd,
                 was_fs,
                 g.last_rect,
                 g.last_normal_rect,
@@ -656,6 +731,7 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
         if !should_run {
             return;
         }
+        win32::stop_location_hook();
 
         // 1) 在隐藏 mpv 之前立刻采样此刻真实的窗口位置/最大化态与所在显示器工作区（零延迟、零漂移）
         let (live_rect, live_max, live_min, work_area) = match mpv_hwnd {
@@ -688,15 +764,7 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             json!({ "phase": "idle", "reason": reason }),
         );
 
-        // 3) 先让 mpv 停播（触发进度结算 & 倍速落盘）；若在全屏态则一并退出全屏以免残留状态
-        if let Some(sess) = app.state::<crate::AppState>().mpv.lock().await.clone() {
-            if is_fs {
-                sess.command_no_reply(json!(["set", "fullscreen", "no"])).await;
-            }
-            sess.command_no_reply(json!(["stop"])).await;
-        }
-
-        // 4) 主窗无动画对齐到 mpv 的最终位置并置前显形（此时 mpv 仍在下方垫底，绝不闪桌面！）
+        // 3) 先把主窗无动画对齐到 mpv 的最终位置并置前显形（此时 mpv 仍在下方垫底，绝不闪桌面！）
         if let Some(main_hwnd) = main_hwnd_of(&app) {
             win32::set_dwm_transitions_disabled(main_hwnd, true);
             win32::apply_restore_target(main_hwnd, target);
@@ -709,11 +777,20 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             win32::set_dwm_transitions_disabled(main_hwnd, false);
         }
 
-        // 5) 隐藏 mpv 窗口进入热驻留（关动画防止关闭残影）
+        // 4) 立刻对 mpv 施加 DWMWA_CLOAK=1 + SW_HIDE 双重隐形：
+        //    即使 mpv 在退出/切 idle 瞬间调 ShowWindow 重绘「拖放到此处播放」，屏幕也绝对不可见！
         if let Some(h) = mpv_hwnd {
             win32::set_dwm_transitions_disabled(h, true);
+            win32::set_dwm_cloak(h, true);
             win32::hide_window(h);
-            win32::set_dwm_transitions_disabled(h, false);
+        }
+
+        // 5) 立即从 AppState.mpv 摘除槽位并在后台彻底退出 mpv 进程（释放全部显存/内存/音频句柄）
+        let sess = app.state::<crate::AppState>().mpv.lock().await.take();
+        if let Some(m) = sess {
+            tauri::async_runtime::spawn(async move {
+                m.shutdown().await;
+            });
         }
     }
 
@@ -922,8 +999,8 @@ mod win32 {
     const DWMWA_CLOAK: u32 = 13;
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     /// 无边框 mpv 普通窗口态圆角半径（CSS 像素，按实时显示器 DPI 换算物理像素）。
-    /// 对齐主窗圆角视觉（10-12px），避免无边框 WS_POPUP 窗口四角锐利变尖。
-    const ROUND_RADIUS_CSS_PX: f64 = 12.0;
+    /// 对齐主窗 `.app-shell` 的 10px 圆角弧度，切换时四角视觉一致。
+    const ROUND_RADIUS_CSS_PX: f64 = 10.0;
 
     pub fn is_valid_window(hwnd: isize) -> bool {
         hwnd != 0 && unsafe { IsWindow(hwnd as _) != 0 }
@@ -955,8 +1032,8 @@ mod win32 {
         })
     }
 
-    /// 取窗口所在显示器的工作区物理矩形（不含任务栏，支持多屏负坐标）。
-    pub fn get_monitor_work_area(hwnd: isize) -> Option<WinRect> {
+    /// 取窗口所在显示器的完整物理分辨率与工作区物理矩形（不含任务栏，支持多屏负坐标）。
+    pub fn get_monitor_metrics(hwnd: isize) -> Option<((i32, i32), WinRect)> {
         unsafe {
             let hmon = MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST);
             if hmon.is_null() {
@@ -967,6 +1044,9 @@ mod win32 {
             if GetMonitorInfoW(hmon, &mut mi) == 0 {
                 return None;
             }
+            let mon = mi.rcMonitor;
+            let mw = mon.right - mon.left;
+            let mh = mon.bottom - mon.top;
             let r = mi.rcWork;
             let wr = WinRect {
                 left: r.left,
@@ -974,11 +1054,31 @@ mod win32 {
                 right: r.right,
                 bottom: r.bottom,
             };
-            if wr.is_valid() {
-                Some(wr)
+            if mw >= 640 && mh >= 360 && wr.is_valid() {
+                Some(((mw, mh), wr))
             } else {
                 None
             }
+        }
+    }
+
+    /// 取窗口所在显示器的工作区物理矩形（不含任务栏，支持多屏负坐标）。
+    pub fn get_monitor_work_area(hwnd: isize) -> Option<WinRect> {
+        get_monitor_metrics(hwnd).map(|(_, wa)| wa)
+    }
+
+    /// 在窗口尚未显示（`visible: false`）时静默设置启动位置与尺寸，不触发显示与焦点抢夺。
+    pub fn place_hidden_window(hwnd: isize, r: WinRect) {
+        unsafe {
+            SetWindowPos(
+                hwnd as _,
+                HWND_TOP,
+                r.left,
+                r.top,
+                r.width(),
+                r.height(),
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
         }
     }
 
@@ -1705,5 +1805,56 @@ mod tests {
             assert_eq!(g.mpv_hwnd, None);
         }
         reset_and_stop_hook();
+    }
+
+    #[test]
+    fn startup_window_rect_is_16_9_and_75_percent_centered() {
+        // 4K 屏 (3840x2160, 任务栏 72px) → 2880x1620 严格 16:9，居中于工作区
+        let wa_4k = WinRect {
+            left: 0,
+            top: 0,
+            right: 3840,
+            bottom: 2088,
+        };
+        let r4k = compute_startup_window_rect((3840, 2160), wa_4k);
+        assert_eq!(r4k.width(), 2880);
+        assert_eq!(r4k.height(), 1620);
+        assert_eq!(r4k.center(), wa_4k.center());
+
+        // 1080p 屏 (1920x1080, 任务栏 40px) → 1440x810 严格 16:9，居中于工作区
+        let wa_1080 = WinRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let r1080 = compute_startup_window_rect((1920, 1080), wa_1080);
+        assert_eq!(r1080.width(), 1440);
+        assert_eq!(r1080.height(), 810);
+        assert_eq!(r1080.center(), wa_1080.center());
+
+        // 21:9 带鱼屏 (3440x1440) → 受 75% 高度 1080 约束，内切严格 16:9 = 1920x1080
+        let wa_uw = WinRect {
+            left: 0,
+            top: 0,
+            right: 3440,
+            bottom: 1400,
+        };
+        let ruw = compute_startup_window_rect((3440, 1440), wa_uw);
+        assert_eq!(ruw.width(), 1920);
+        assert_eq!(ruw.height(), 1080);
+        assert_eq!(ruw.center(), wa_uw.center());
+
+        // 16:10 屏 (2560x1600) → 宽 75% = 1920，严格 16:9 = 1920x1080
+        let wa_1610 = WinRect {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1540,
+        };
+        let r1610 = compute_startup_window_rect((2560, 1600), wa_1610);
+        assert_eq!(r1610.width(), 1920);
+        assert_eq!(r1610.height(), 1080);
+        assert_eq!(r1610.center(), wa_1610.center());
     }
 }

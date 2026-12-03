@@ -344,7 +344,7 @@ export function HomeView({
                         续播
                       </span>
                     </div>
-                    {progress > 0 && (
+                    {!heroMode && progress > 0 && (
                       <div className="progress">
                         <div style={{ width: `${progress}%` }} />
                       </div>

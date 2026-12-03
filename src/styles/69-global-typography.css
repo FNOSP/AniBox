@@ -1,0 +1,59 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [global-typography] 全站现代无衬线字体体系（对齐侧边栏 Fortnite 风排版质感）
+   ──────────────────────────────────────────────────────────────────────────────
+   设计要点：
+     1. 统一 --font-sans：优先现代几何无衬线（Inter / 思源黑体 / 鸿蒙黑体），
+        在 Win11/macOS 上无缝回退到 Segoe UI Variable Text / PingFang SC /
+        Microsoft YaHei UI，兼顾中英文混排比例与高分屏清晰度。
+     2. 开启抗锯齿平滑渲染（-webkit-font-smoothing: antialiased）与字距优化
+        （text-rendering: optimizeLegibility），让深浅双色玻璃底上的文字更润泽锐利。
+     3. 兜底原生控件（button / input / textarea / select）继承字体；
+        保留品牌字标（Baloo 2）、代码等宽字体（monospace）与杂志风手写标题不受影响。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+:root,
+[data-theme="light"],
+[data-theme="dark"] {
+  --font-sans:
+    "Inter",
+    "Noto Sans SC",
+    "Source Han Sans SC",
+    "HarmonyOS Sans SC",
+    "Segoe UI Variable Text",
+    "PingFang SC",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    sans-serif;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-family: var(--font-sans);
+  letter-spacing: 0.01em;
+}
+
+/* 兜底未显式写 font-family: inherit 的原生表单/按钮，避免回落成默认系统字体 */
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+/* 标题统一略收紧字距，保持现代无衬线标题的紧凑重心 */
+h1,
+h2,
+h3,
+h4 {
+  letter-spacing: -0.01em;
+}
+
+/* 同步 Polaris 详情页中写死旧字体栈的三个正文容器 */
+.pdt-title,
+.pdt-overview,
+.pdt-body {
+  font-family: var(--font-sans);
+}

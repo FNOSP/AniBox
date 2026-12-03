@@ -117,3 +117,6 @@
 
 /* [sidebar-glass] 侧边栏透光玻璃 + 双模流光外框与选中扫光 */
 @import "./68-sidebar-glass.css";
+
+/* [global-typography] 全站现代无衬线字体与抗锯齿排版统一 */
+@import "./69-global-typography.css";

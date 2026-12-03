@@ -277,41 +277,16 @@ pub async fn stop_all(app: &AppHandle, state: &AppState, emit_end: bool) {
 
 // ───────────────────── [lc-2057] 播放时自动隐藏主窗口（仅自带 mpv）─────────────────────
 
-/// [lc-2057] 隐藏主窗口（整个软件窗口收起来，任务栏/托盘可再叫出来）。
-fn hide_main_window(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        if let Err(e) = w.hide() {
-            crate::libmpv::trace(&format!("[lc-2057] 隐藏主窗失败（不影响播放）: {e}"));
-        } else {
-            crate::libmpv::trace("[lc-2057] 已隐藏主窗，等播放器关闭后恢复");
-        }
-    }
+/// [lc-2057] 隐藏主窗口前先播放影院熄灯过渡，随后收起主窗（任务栏/托盘可再叫出来）。
+async fn hide_main_window(app: &AppHandle, title: &str) {
+    crate::mpv_integrated::hide_main_with_transition(app, title).await;
 }
 
-/// [lc-2058] 显示后**临时置顶**再取消：隐藏期间用户切到了别的窗口（浏览器/聊天软件），
-/// 只 `show()` 的话主窗虽然被激活，但会被那个前台窗口重新盖住 —— 表现就是用户说的
-/// 「静默在后台」，还得自己去任务栏找。临时置顶能保证它一定出现在最前面；
-/// 1.2s 后摘掉是必须的 —— 常驻置顶会一直压在别人窗口上，用户明确不要。
+/// 播放器关闭后恢复主窗：
+/// 彻底废除旧版会 1.2s 后反噬掉到桌面最底下的 `set_always_on_top(true/false)`，
+/// 统一走主窗 UI 线程 `AttachThreadInput` 真前台激活 + 影院揭幕物理弹簧过渡 + 退播前台守护。
 fn restore_main_window(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else {
-        return;
-    };
-    if w.is_visible().unwrap_or(false) {
-        return;
-    }
-    let _ = w.show();
-    let _ = w.unminimize();
-    let _ = w.set_focus();
-    if let Err(e) = w.set_always_on_top(true) {
-        crate::libmpv::trace(&format!("[lc-2058] 临时置顶失败（不影响显示）: {e}"));
-    } else {
-        let w2 = w.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
-            let _ = w2.set_always_on_top(false);
-        });
-    }
-    crate::libmpv::trace("[lc-2057] 播放器已关闭 → 恢复主窗显示（临时置顶 1.2s）");
+    crate::mpv_integrated::restore_hidden_main_with_transition(app.clone());
 }
 
 /// [lc-2057] 等 mpv 进程退出后恢复主窗（仅自带 mpv 这一支；PotPlayer 不参与）。
@@ -433,7 +408,7 @@ pub async fn launch(
                 .map(|_| ());
                 // [lc-2057] 起播成功后才隐藏主窗（失败要让用户看见错误），并盯进程退出恢复。
                 if r.is_ok() && cfg.hide_main_on_play {
-                    hide_main_window(app);
+                    hide_main_window(app, title).await;
                     let pid = state
                         .mpv
                         .lock()

@@ -662,7 +662,11 @@ export function TrackingPane({
                 <button
                   type="button"
                   className="pdisc-arrow"
-                  onClick={() => wlShelfRef.current?.scrollBy({ left: -600, behavior: "smooth" })}
+                  onClick={() => {
+                    const el = wlShelfRef.current;
+                    if (!el) return;
+                    el.scrollBy({ left: -Math.max(320, Math.round(el.clientWidth * 0.78)), behavior: "smooth" });
+                  }}
                   aria-label="向左滚动"
                 >
                   <IcoLeft size={16} />
@@ -670,7 +674,11 @@ export function TrackingPane({
                 <button
                   type="button"
                   className="pdisc-arrow"
-                  onClick={() => wlShelfRef.current?.scrollBy({ left: 600, behavior: "smooth" })}
+                  onClick={() => {
+                    const el = wlShelfRef.current;
+                    if (!el) return;
+                    el.scrollBy({ left: Math.max(320, Math.round(el.clientWidth * 0.78)), behavior: "smooth" });
+                  }}
                   aria-label="向右滚动"
                 >
                   <IcoRight size={16} />

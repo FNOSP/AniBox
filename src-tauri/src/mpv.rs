@@ -724,22 +724,12 @@ impl MpvSession {
         let title_hint: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         crate::libmpv::trace_reset(&format!("launch(mpv.exe) pid={}", std::process::id()));
 
-        // [lc-2002] 播放器皮肤互斥：mpv 只加载 scripts/ 下的 OSC，起播前把选中的那套搬进去。
-        {
-            let skin = app
-                .state::<crate::AppState>()
-                .config
-                .read()
-                .await
-                .clone()
-                .player_skin;
-            crate::config::apply_player_skin(&app, &skin);
-        }
-        // [lc-2008/lc-2178] ModernGlass 家族（glass / clear）：uosc 仍要加载
-        // （uosc_danmaku 的搜索/源管理菜单走它的 menu API），但全部可视元素禁用 ——
-        // modernz 画底栏，uosc 只当菜单服务。clear 只是去掉了玻璃底板。
+        // 播放器皮肤已强制锁定为透明悬浮（clear），起播前同步写入 anibox_skin.conf 覆盖任何老残余
+        crate::config::apply_player_skin(&app, crate::config::PLAYER_SKIN_LOCKED);
+        // [lc-2008/lc-2178] clear 属于 ModernGlass 家族：uosc 仍加载供 uosc_danmaku 菜单服务使用，
+        // 但全部可视元素禁用，由 modernz 以透明悬浮形态绘制控件。
         let cfg_now = app.state::<crate::AppState>().config.read().await.clone();
-        let modernz_skin = matches!(cfg_now.player_skin.as_str(), "glass" | "clear");
+        let modernz_skin = true;
         // [lc-2075] 玻璃模糊逃生开关：玻璃 shader 挂在 OUTPUT 上会引入全尺寸中间
         // pass，个别显卡/驱动呈现偏色（外部用户「画面发蓝」，uosc 皮肤不挂此
         // shader、无此现象，本机亦无法复现）。关掉即不挂载，渲染路径与 uosc 一致。

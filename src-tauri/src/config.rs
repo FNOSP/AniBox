@@ -338,10 +338,8 @@ pub struct Config {
        老 config.json 无此键 → 默认 "app"（本版默认点播放就走软件内），不需要迁移脚本。 */
     #[serde(default = "default_player_open_mode")]
     pub player_open_mode: String,
-    /// [lc-2002] 播放器皮肤："clear"（透明悬浮，默认）/ "glass"（ModernGlass 液态玻璃）/
-    /// "uosc"（原生）。clear 与 glass 逐项同款，只去掉玻璃底板、描边、投影与模糊 shader。
-    /// 皮肤脚本按需搬进/搬出 portable_config/scripts（mpv 自动加载该目录），
-    /// 切换在下一次起播生效。
+    /// 播放器皮肤：强制锁定为 `"clear"`（透明悬浮）；
+    /// 原 `uosc` / `glass` 已在设置页隐藏，老用户磁盘配置会在 `from_disk()` 与 `for_disk()` 中统一迁移为 `"clear"`。
     #[serde(default = "default_player_skin")]
     pub player_skin: String,
     /// [lc-2075] 玻璃模糊（modernz glass_blur）开关，默认 true（玻璃质感的一部分）。
@@ -452,10 +450,11 @@ fn default_player_open_mode() -> String {
     "app".into()
 }
 
+/// 播放器皮肤强制锁定值：统一使用「透明悬浮」（clear），另两套（uosc / glass）隐藏且老配置自动迁移。
+pub const PLAYER_SKIN_LOCKED: &str = "clear";
+
 fn default_player_skin() -> String {
-    // [lc-2220] 默认「透明悬浮」（clear）：控制条无底板、弹窗浅色半透纱底，
-    // 是目前最克制的一套（lc-2048 时期默认液态玻璃）。老配置里的显式值不受影响。
-    "clear".into()
+    PLAYER_SKIN_LOCKED.into()
 }
 
 fn default_proxy() -> String {
@@ -711,13 +710,9 @@ pub fn apply_player_skin(app: &tauri::AppHandle, skin: &str) {
     crate::libmpv::trace(&format!("[lc-2003] 播放器皮肤 = {want}（下一次起播生效）"));
 }
 
-/// [lc-2178] 皮肤值归一：只认 `clear` / `glass`，其余（含 `uosc` 与非法值）一律回落 uosc。
-fn skin_conf_value(skin: &str) -> &'static str {
-    match skin {
-        "glass" => "glass",
-        "clear" => "clear",
-        _ => "uosc",
-    }
+/// 皮肤值归一：已隐藏 uosc 与 glass，任何入参一律强制锁定为 `clear`（透明悬浮）。
+fn skin_conf_value(_skin: &str) -> &'static str {
+    PLAYER_SKIN_LOCKED
 }
 
 /// [lc-2003] 写皮肤开关（幂等的单次覆盖写）。抽出来便于单测双向锚定。
@@ -987,6 +982,8 @@ pub async fn load(app: &tauri::AppHandle) -> Config {
     let mut cfg = load_raw(app).await;
     resolve_bundled_paths(app, &mut cfg);
     ensure_portable_config(app, &cfg);
+    // 启动即把老用户磁盘上旧的 anibox_skin.conf（uosc/glass）同步改写为 skin=clear
+    apply_player_skin(app, PLAYER_SKIN_LOCKED);
     cfg
 }
 
@@ -1031,14 +1028,17 @@ fn for_disk(cfg: &Config) -> Config {
         disk.bgm_token.clear();
     }
     disk.access_code = encrypt_access_code(&disk.access_code);
+    disk.player_skin = PLAYER_SKIN_LOCKED.to_string();
     disk
 }
 
-/// 磁盘 → 内存：解密 access_code（旧明文原样保留），其余字段不变。
-/// [ui-opacity] 界面透明度锁死 85：磁盘里残留的 60/100 等旧值一律规整，保证持久化一致。
+/// 磁盘 → 内存：解密 access_code（旧明文原样保留），其余字段按现行锁定规则规整。
+/// - [ui-opacity] 界面透明度锁死 85；
+/// - 播放器皮肤强制迁移为 `clear`（无论老用户之前保存的是 `uosc` 还是 `glass`）。
 fn from_disk(mut cfg: Config) -> Config {
     cfg.access_code = decrypt_access_code(&cfg.access_code);
     cfg.ui_opacity = UI_OPACITY_LOCKED;
+    cfg.player_skin = PLAYER_SKIN_LOCKED.to_string();
     cfg
 }
 
@@ -1398,12 +1398,26 @@ mod tests {
         assert!(!kept.player_integrated);
     }
 
-    /// [lc-2178] 皮肤值归一：clear 保留，其余非法值回落 uosc。
+    /// 皮肤值归一：已隐藏 uosc 与 glass，任何皮肤入参一律锁定为 clear。
     #[test]
-    fn skin_conf_value_keeps_clear() {
-        assert_eq!(skin_conf_value("glass"), "glass");
+    fn skin_conf_value_locks_to_clear() {
+        assert_eq!(skin_conf_value("glass"), "clear");
         assert_eq!(skin_conf_value("clear"), "clear");
-        assert_eq!(skin_conf_value("uosc"), "uosc");
-        assert_eq!(skin_conf_value("bogus"), "uosc");
+        assert_eq!(skin_conf_value("uosc"), "clear");
+        assert_eq!(skin_conf_value("bogus"), "clear");
+    }
+
+    /// 老用户磁盘配置无论是 uosc / glass / 缺省，读盘与落盘一律强制迁移为 clear。
+    #[test]
+    fn player_skin_migrates_legacy_values_to_clear_on_load() {
+        for legacy in ["uosc", "glass", "clear", "unknown"] {
+            let mut c = Config::default();
+            c.player_skin = legacy.to_string();
+            let loaded = from_disk(c);
+            assert_eq!(loaded.player_skin, PLAYER_SKIN_LOCKED);
+            assert_eq!(for_disk(&loaded).player_skin, PLAYER_SKIN_LOCKED);
+        }
+        let raw: Config = serde_json::from_str(r#"{"player_skin":"uosc"}"#).expect("应能反序列化");
+        assert_eq!(from_disk(raw).player_skin, "clear");
     }
 }

@@ -4201,14 +4201,9 @@ async fn set_settings(
         }
         cfg.player_open_mode = s.to_string();
     }
-    // [lc-2002/lc-2178] 播放器皮肤：uosc（原生）/ glass（ModernGlass 液态玻璃）/
-    // clear（透明悬浮，同款去玻璃底板），下一次起播生效。
-    if let Some(v) = arg.get("playerSkin") {
-        let s = v.as_str().unwrap_or("");
-        if !matches!(s, "uosc" | "glass" | "clear") {
-            return Err(format!("playerSkin 非法：{s}（只允许 uosc/glass/clear）"));
-        }
-        cfg.player_skin = s.to_string();
+    // 播放器皮肤已强制锁定为 clear（透明悬浮），兼容老调用方传入但不允许切回 uosc/glass
+    if arg.get("playerSkin").is_some() {
+        cfg.player_skin = config::PLAYER_SKIN_LOCKED.to_string();
     }
     // [lc-2075] 玻璃模糊开关：默认 true；个别显卡/驱动上玻璃 shader 呈现偏色时可关
     if let Some(v) = arg.get("playerGlassBlur") {

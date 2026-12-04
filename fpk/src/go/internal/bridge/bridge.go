@@ -81,6 +81,8 @@ var proxyAllowSuffix = []string{
 type Bridge struct {
 	cfg      *config.Config
 	upstream string
+	varDir   string
+	version  string
 	client   *http.Client
 }
 
@@ -91,6 +93,15 @@ func New(cfg *config.Config, upstream string) *Bridge {
 		upstream: strings.TrimRight(upstream, "/"),
 		client:   &http.Client{Timeout: 20 * time.Second},
 	}
+}
+
+// SetRuntimeInfo 注入运行时日志目录与真实应用版本号（供反馈日志附带与诊断信息使用）。
+func (b *Bridge) SetRuntimeInfo(varDir, version string) {
+	if b == nil {
+		return
+	}
+	b.varDir = strings.TrimSpace(varDir)
+	b.version = strings.TrimSpace(version)
 }
 
 // Mount 注册全部 bridge 路由。
@@ -1594,11 +1605,15 @@ type fnOSCall struct {
 // browserFnOSCall 从入站请求构建 fnOSCall：优先浏览器自动附带的全量 Cookie 头
 // （含 HttpOnly 门禁/会话 Cookie），缺失时回落 body 里带来的 cookie（老 payload 兼容）。
 func browserFnOSCall(r *http.Request, fallbackCookie string) fnOSCall {
-	c := r.Header.Get("Cookie")
+	c, host := "", ""
+	if r != nil { // 后台任务（无入站请求）会传 nil，必须容忍
+		c = r.Header.Get("Cookie")
+		host = r.Host
+	}
 	if c == "" {
 		c = fallbackCookie
 	}
-	return fnOSCall{Cookie: c, Host: r.Host}
+	return fnOSCall{Cookie: c, Host: host}
 }
 
 func (b *Bridge) callFnOSJSON(method, path string, body json.RawMessage, call fnOSCall) (map[string]any, error) {

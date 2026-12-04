@@ -67,6 +67,7 @@ func NewServer(d Deps) *Server {
 	// 1c) 服务桥：账号同步/外部 API 的后端网络层（fnOS 签名桥/白名单代理/Trakt/TMDB/Bangumi/豆瓣）。
 	//     这些接口由增强页面调用；端口直连模式下与页面同源，不再单独做身份校验。
 	br := bridge.New(d.Config, d.Upstream.String())
+	br.SetRuntimeInfo(d.VarDir, d.Version)
 	mux.Handle("/app/fntvplus/api/bridge/", br.MuxHandler())
 
 	// 2) 管理页 + 设置/状态/日志 API（管理页 GET 只读；设置/日志可写入）。

@@ -35,7 +35,13 @@ export interface MediaSourceStats {
   sourceWidth: number;
   sourceHeight: number;
   videoBitrate: number;
+  videoFps: number;
+  colorTransfer: string;
+  colorPrimaries: string;
+  colorRangeType: string;
+  bitDepth: number;
   audioCodec: string;
+  audioBitrate: number;
   audioChannels: number;
   audioLanguage: string;
   fileName: string;
@@ -67,7 +73,13 @@ const EMPTY_META: MediaSourceStats = {
   sourceWidth: 0,
   sourceHeight: 0,
   videoBitrate: 0,
+  videoFps: 0,
+  colorTransfer: "",
+  colorPrimaries: "",
+  colorRangeType: "",
+  bitDepth: 0,
   audioCodec: "",
+  audioBitrate: 0,
   audioChannels: 0,
   audioLanguage: "",
   fileName: "",
@@ -165,6 +177,7 @@ export class PlaybackManager {
     const vCodec = String(qs?.codecName ?? vStream.codec_name ?? "");
     const aCodec = String(aStream?.codec_name ?? "aac");
 
+    const rawFps = Number(vStream.avg_frame_rate_num ?? vStream.fps ?? 0) || parseFrameRate(vStream.avg_frame_rate ?? vStream.r_frame_rate);
     this.sourceMeta = {
       container: container.toUpperCase(),
       videoCodec: vCodec.toUpperCase(),
@@ -172,7 +185,13 @@ export class PlaybackManager {
       sourceWidth: Number(qs?.width ?? vStream.width ?? 0) || 0,
       sourceHeight: Number(qs?.height ?? vStream.height ?? 0) || 0,
       videoBitrate: Number(vStream.bps ?? this.tiers[0]?.bitrate ?? 0) || 0,
+      videoFps: rawFps,
+      colorTransfer: String(vStream.color_transfer ?? ""),
+      colorPrimaries: String(vStream.color_primaries ?? ""),
+      colorRangeType: String(vStream.color_range_type ?? vStream.video_range ?? ""),
+      bitDepth: Number(vStream.bit_depth ?? vStream.bits_per_raw_sample ?? 0) || 0,
       audioCodec: aCodec.toUpperCase(),
+      audioBitrate: Number(aStream?.bps ?? aStream?.bit_rate ?? 0) || 0,
       audioChannels: Number(aStream?.channels ?? 0) || 0,
       audioLanguage: String(aStream?.language ?? aStream?.title ?? ""),
       fileName,
@@ -628,6 +647,18 @@ function toSubtitleDescs(list: any): TrackDesc[] {
     isDefault: Number(s?.is_default) === 1,
     isExternal: Number(s?.extra_file ?? s?.is_external ?? 0) === 1,
   }));
+}
+
+function parseFrameRate(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
+  const s = String(raw ?? "").trim();
+  if (!s) return 0;
+  if (s.includes("/")) {
+    const [a, b] = s.split("/").map(Number);
+    if (Number.isFinite(a) && Number.isFinite(b) && b > 0) return a / b;
+  }
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 function isIOS(): boolean {

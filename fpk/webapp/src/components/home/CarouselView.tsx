@@ -11,17 +11,26 @@ export function CarouselView({
   items,
   bds,
   logos,
+  visualReady = true,
+  active = true,
   onPlay,
   onDetail,
   onTone,
+  onActiveSrc,
 }: {
   items: MediaItem[];
   bds: Record<string, string>;
   logos: Record<string, string>;
+  /** 首屏视觉资源是否已就绪（未就绪前不拿竖版 poster 提前撑满横屏背景造成切图） */
+  visualReady?: boolean;
+  /** 是否正处于首页视图（切进详情页时暂停自动轮播） */
+  active?: boolean;
   onPlay: (t: PlayTarget) => void;
   onDetail: (item: MediaItem) => void;
   /** [lc-123-rev4] 上报"当前这张 hero 图的顶栏 chrome 色"（App 透传给 TitleBar；仅首页用） */
   onTone?: (t: ChromeTone) => void;
+  /** [ambient-tint] 上报当前轮播大图地址，供影院模式动态海报环境光采样 */
+  onActiveSrc?: (src: string | null) => void;
 }) {
   // [lc-1523] 真无限轮播：轨道 = [最后一张克隆, ...items, 第一张克隆]，
   //   pos 是**轨道下标**（1..n 为真实位；0 / n+1 为首尾克隆位）。
@@ -126,17 +135,17 @@ export function CarouselView({
     return () => clearTimeout(t);
   }, []);
 
-  // 8s 自动轮播（emby-crx 同款节奏；页面隐藏时不切，避免回前台跳帧）
+  // 8s 自动轮播（emby-crx 同款节奏；页面隐藏或切离首页时不切，避免回前台跳帧）
   // [lc-117] 依赖当前片（pos）而不是常驻 interval：手动点箭头后重新起算 8s，
   // 否则刚点过去就被自动轮播顶走，看着像「点了没反应」。
   useEffect(() => {
-    if (n < 2) return;
+    if (n < 2 || !active) return;
     const t = setTimeout(() => {
-      if (!document.hidden) go(1);
+      if (!document.hidden && active) go(1);
     }, 8000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [n, pos]);
+  }, [n, pos, active]);
 
   // [lc-123-rev4] 顶栏自适应反色：把**当前这一张** hero 图的 URL 采样成 chrome 色上报。
   // 换片（pos 变）才重采；同一张图有 URL 级缓存（sampleChromeTone 内部）。采样失败 → "fallback"。
@@ -145,10 +154,14 @@ export function CarouselView({
   const activeSrc = activeItem
     ? bds[activeItem.guid]
       ? imgUrl(bds[activeItem.guid])
-      : activeItem.poster
+      : visualReady && activeItem.poster
         ? imgUrl(activeItem.poster)
         : null
     : null;
+  useEffect(() => {
+    onActiveSrc?.(activeSrc);
+  }, [activeSrc, onActiveSrc]);
+
   useEffect(() => {
     if (!onTone) return;
     if (!activeSrc) {
@@ -206,7 +219,7 @@ export function CarouselView({
                 <div
                   className="mist-cover mist-cover-fallback"
                   style={
-                    it.poster
+                    visualReady && it.poster
                       ? { backgroundImage: `url(${imgUrl(it.poster)})` }
                       : undefined
                   }

@@ -1,0 +1,458 @@
+/**
+ * AniBox 首页「放映厅（Spotlight）」首屏主舞台 —— 无框柔糊浅底 + 物理弹簧非线性轮播。
+ *
+ * 视觉与动效体系：
+ *   1. 银幕背景层：二阶欠阻尼物理弹簧（linear() Spring）视差推镜，新银幕整幅带方向弹性推入
+ *      并轻微过冲回弹停稳，旧银幕同步反向视差退缩压暗；双槽独立 gen 键控确保快速连切零闪烁，
+ *      外层滑轨与内层 Ken Burns 呼吸完全解耦；
+ *   2. 无框柔糊浅底主舞台：去掉硬边框与圆角卡片壳，采用与 mpv 透明悬浮上下控件（clear 皮肤）
+ *      同款的大半径高斯柔糊无边浅底衬托，托起 2:3 悬浮海报立卡 + 透明 Logo / 渐变大标题
+ *      + 新详情页同源无框元信息与双行药丸播放键；
+ *   3. 物理弹簧前景交接：旧前景顺切换方向干脆抽离（幽灵快照层 320ms 自动回收），
+ *      新海报立卡与四层信息以透明度独立快显 + 欠阻尼弹簧位移/缩放错峰弹入缓冲落位；
+ *   4. 右侧极简竖排进度点（SpotlightDock）+ 单源轮播时钟（spotlightTimer），进度走满精准切换。
+ */
+
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { PlayGlyph } from "../common/PlayGlyph";
+import { SpotlightDock } from "./SpotlightDock";
+import { SpotlightMetaBar } from "./SpotlightMetaBar";
+import { sampleChromeTone } from "../../lib/chrome";
+import {
+  heroMetaSegments,
+  resolveHeroMeta,
+  type HeroMeta,
+  type HeroMetaSegment,
+} from "../../lib/heroMeta";
+import { imgUrl } from "../../lib/images";
+import { prefersReducedMotion } from "../../lib/motion";
+import {
+  createCycleClock,
+  pauseCycleClock,
+  resolveSlideDir,
+  startCycleClock,
+  syncCycleClock,
+} from "../../lib/spotlightTimer";
+import type { ChromeTone, MediaItem, PlayTarget } from "../../types";
+
+/** 自动轮播单张停留时长（ms），与 CSS --sphot-cycle 严格同源 */
+const AUTO_MS = 7000;
+/** 银幕背景物理弹簧推镜时长（ms） */
+const BG_SPRING_MS = 960;
+/** 旧前景幽灵退场回收时长（ms，略大于 280ms 抽离动画，防中途闪烁） */
+const EXIT_GHOST_MS = 320;
+
+type StageSnapshot = {
+  key: number;
+  dir: 1 | -1;
+  item: MediaItem;
+  meta: HeroMeta;
+  segments: HeroMetaSegment[];
+  logoSrc: string;
+  posterSrc: string;
+  playSub: string;
+};
+
+function buildSnapshot(
+  key: number,
+  dir: 1 | -1,
+  item: MediaItem,
+  logos: Record<string, string>,
+  posters?: Record<string, string>,
+  metaMap?: Record<string, HeroMeta>,
+  visualReady = true,
+): StageSnapshot {
+  const resolvedMeta = resolveHeroMeta(item, metaMap?.[item.guid]);
+  const segments = heroMetaSegments(resolvedMeta);
+  const logoSrc = logos[item.guid] ? imgUrl(logos[item.guid]) : "";
+  // 海报立卡优先使用用户偏好海报 / TMDB 首张海报；全新未缓存条目在等待首帧就绪窗口内
+  // 不先塞飞牛旧海报以免闪烁，就绪后若仍无 TMDB 海报再回落飞牛海报。
+  const rawPoster = posters?.[item.guid] || (visualReady ? item.poster || "" : "");
+  const posterSrc = rawPoster ? imgUrl(rawPoster) : "";
+  const playSub = resolvedMeta.episodes
+    ? resolvedMeta.episodes.replace(/\s*·\s*/g, " ")
+    : [resolvedMeta.year, resolvedMeta.kind].filter(Boolean).join(" ");
+  return {
+    key,
+    dir,
+    item,
+    meta: resolvedMeta,
+    segments,
+    logoSrc,
+    posterSrc,
+    playSub,
+  };
+}
+
+export function SpotlightHero({
+  items,
+  bds,
+  posters,
+  logos,
+  meta,
+  visualReady = true,
+  active = true,
+  hasContinue = false,
+  onPlay,
+  onDetail,
+  onTone,
+  onActiveSrc,
+}: {
+  items: MediaItem[];
+  bds: Record<string, string>;
+  /** 竖版海报映射（用户偏好海报 → TMDB 首张海报 → 条目原海报兜底） */
+  posters?: Record<string, string>;
+  logos: Record<string, string>;
+  /** 标签行的 TMDB 补充数据（题材 / 状态 / 集数 / 评分） */
+  meta?: Record<string, HeroMeta>;
+  /** 首屏视觉资源（本地缓存 / TMDB / 偏好图）是否已就绪；未就绪前不拿竖版兜底图填满横屏背景 */
+  visualReady?: boolean;
+  /** 当前是否正处于首页视图：切进详情页/其它页时暂停自动轮播，返回后原位继续 */
+  active?: boolean;
+  /** 首屏底部是否存在「继续观看」区块：无时主舞台自然下沉至黄金底缘 */
+  hasContinue?: boolean;
+  onPlay: (t: PlayTarget) => void;
+  onDetail: (item: MediaItem) => void;
+  /** 顶栏自适应反色采样回调 */
+  onTone?: (t: ChromeTone) => void;
+  /** 动态海报环境光主图上报 */
+  onActiveSrc?: (src: string | null) => void;
+}) {
+  const n = items.length;
+  const [idx, setIdx] = useState(0);
+  const [front, setFront] = useState<"A" | "B">("A");
+  const [layerSrc, setLayerSrc] = useState<{ A: string; B: string }>({ A: "", B: "" });
+  // 双槽独立代次：切换时仅递增进入槽，使新背景从 0 帧完整起跳、旧背景原位无缝退缩
+  const [layerGen, setLayerGen] = useState<{ A: number; B: number }>({ A: 1, B: 0 });
+  const [copyKey, setCopyKey] = useState(0);
+  // 区分「首次加载安静渐显」与「真正切页弹性推镜」，列表刷新重置后绝不误播横扫
+  const [hasSwapped, setHasSwapped] = useState(false);
+  const [slideDir, setSlideDir] = useState<1 | -1>(1);
+  // 切换瞬间保留一份旧前景快照，顺切换方向利落抽离与新前景弹簧入场形成无缝交接
+  const [exiting, setExiting] = useState<StageSnapshot | null>(null);
+  const exitTimerRef = useRef<number | null>(null);
+  const [infoHover, setInfoHover] = useState(false);
+  const [dockHover, setDockHover] = useState(false);
+  const [docHidden, setDocHidden] = useState(
+    () => typeof document !== "undefined" && document.hidden,
+  );
+
+  const reduced = prefersReducedMotion();
+
+  // 窗口隐藏时与悬停一并暂停，避免后台 CSS 动画被节流而 JS 定时器先行触发导致进度条失步
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (exitTimerRef.current != null) window.clearTimeout(exitTimerRef.current);
+    },
+    [],
+  );
+
+  const paused = infoHover || dockHover || docHidden || !active;
+
+  // 单源轮播时钟状态（按 copyKey 隔离周期，彻底杜绝旧 cleanup 误扣新页时长）
+  const clockRef = useRef(createCycleClock(0, AUTO_MS));
+
+  const activeItem = items[idx];
+
+  const backdropOf = useCallback(
+    (it?: MediaItem) => {
+      if (!it) return "";
+      const bd = bds[it.guid];
+      if (bd) return imgUrl(bd);
+      // 尚未完成首屏视觉解析前不把竖版 poster 拉伸充当横屏背景，避免加载瞬间多次切图
+      if (!visualReady) return "";
+      return it.poster ? imgUrl(it.poster) : "";
+    },
+    [bds, visualReady],
+  );
+
+  const goTo = useCallback(
+    (next: number, explicitDir?: 1 | -1) => {
+      if (n < 2) return;
+      const target = ((next % n) + n) % n;
+      if (target === idx) return;
+
+      const dir = explicitDir ?? resolveSlideDir(idx, target, n);
+      setSlideDir(dir);
+      setHasSwapped(true);
+
+      // 非减弱动效模式下，生成旧前景幽灵层顺向抽离
+      if (!reduced && items[idx]) {
+        const ghost = buildSnapshot(copyKey, dir, items[idx], logos, posters, meta, visualReady);
+        setExiting(ghost);
+        if (exitTimerRef.current != null) window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = window.setTimeout(() => {
+          setExiting(null);
+          exitTimerRef.current = null;
+        }, EXIT_GHOST_MS);
+      } else {
+        setExiting(null);
+      }
+
+      setIdx(target);
+      const src = backdropOf(items[target]);
+      const back = front === "A" ? "B" : "A";
+      const nextKey = copyKey + 1;
+      setLayerSrc((prev) => ({ ...prev, [back]: src }));
+      setLayerGen((prev) => ({ ...prev, [back]: nextKey + 1 }));
+      setFront(back);
+      setCopyKey(nextKey);
+    },
+    [idx, n, front, items, logos, posters, meta, visualReady, copyKey, reduced, backdropOf],
+  );
+
+  const step = useCallback((delta: -1 | 1) => goTo(idx + delta, delta), [goTo, idx]);
+
+  // 用 ref 持有最新步进函数，避免 bds/items 异步刷新引起自动轮播 effect 反复卸载重跑
+  const advanceRef = useRef<() => void>(() => {});
+  advanceRef.current = () => goTo(idx + 1, 1);
+
+  // 条目数变化（首次加载或列表刷新）重置回第一张，并同步递增 copyKey 让 CSS 进度条与时钟同帧起步
+  useEffect(() => {
+    setExiting(null);
+    setHasSwapped(false);
+    setSlideDir(1);
+    setIdx(0);
+    setFront("A");
+    setLayerSrc({ A: backdropOf(items[0]), B: "" });
+    setLayerGen({ A: 1, B: 0 });
+    setCopyKey((k) => k + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n]);
+
+  // 当前项背景图更新（首次异步到位或详情页替换艺术图后）：
+  // · 若前台槽当前为空 → 直接上屏；
+  // · 若前台槽已有旧图 → 先静默预解码新图再原地替换，彻底消除切换瞬间闪黑。
+  const activeSrc = activeItem ? backdropOf(activeItem) : "";
+  const frontSrc = layerSrc[front];
+  useEffect(() => {
+    if (frontSrc === activeSrc) return;
+    if (!activeSrc || !frontSrc || typeof Image === "undefined") {
+      setLayerSrc((prev) => (prev[front] === activeSrc ? prev : { ...prev, [front]: activeSrc }));
+      return;
+    }
+    let alive = true;
+    const img = new Image();
+    const commit = () => {
+      if (!alive) return;
+      setLayerSrc((prev) => (prev[front] === activeSrc ? prev : { ...prev, [front]: activeSrc }));
+    };
+    img.onload = commit;
+    img.onerror = commit;
+    img.src = activeSrc;
+    if (img.complete && img.naturalWidth > 0) commit();
+    return () => {
+      alive = false;
+    };
+  }, [activeSrc, front, frontSrc]);
+
+  // 自动轮播：只依赖 (n, copyKey, paused)，完全与 CSS 进度条动画严丝合缝
+  useEffect(() => {
+    if (n < 2) return;
+    clockRef.current = syncCycleClock(clockRef.current, copyKey, AUTO_MS);
+    if (paused) return;
+
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const { next, waitMs } = startCycleClock(clockRef.current, now);
+    clockRef.current = next;
+    const myKey = copyKey;
+
+    const timer = window.setTimeout(() => {
+      if (clockRef.current.cycleKey === myKey) {
+        advanceRef.current();
+      }
+    }, waitMs);
+
+    return () => {
+      window.clearTimeout(timer);
+      const endNow = typeof performance !== "undefined" ? performance.now() : Date.now();
+      clockRef.current = pauseCycleClock(clockRef.current, myKey, endNow);
+    };
+  }, [n, copyKey, paused]);
+
+  // 上报环境光主图与顶栏亮度反色采样
+  useEffect(() => {
+    onActiveSrc?.(activeSrc || null);
+  }, [activeSrc, onActiveSrc]);
+
+  useEffect(() => {
+    if (!onTone) return;
+    if (!activeSrc) {
+      onTone("auto");
+      return;
+    }
+    let alive = true;
+    sampleChromeTone(activeSrc).then((tone) => {
+      if (alive) onTone(tone ?? "fallback");
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeSrc, onTone]);
+
+  if (n === 0 || !activeItem) return null;
+
+  const currentSnap = buildSnapshot(copyKey, slideDir, activeItem, logos, posters, meta, visualReady);
+  const heroVars = {
+    "--sphot-bg-fade": `${BG_SPRING_MS}ms`,
+    "--sphot-cycle": `${AUTO_MS}ms`,
+    "--sphot-dir": slideDir,
+  } as CSSProperties;
+
+  const renderStageBody = (snap: StageSnapshot, isGhost: boolean) => (
+    <article
+      key={`${isGhost ? "ghost" : "cur"}-${snap.key}`}
+      className={`sphot-stage-card${snap.posterSrc ? " has-poster" : ""}${
+        isGhost ? " is-exiting" : hasSwapped ? " is-entering" : " is-initial"
+      }`}
+      style={{ "--sphot-dir": snap.dir } as CSSProperties}
+      aria-hidden={isGhost || undefined}
+    >
+      {snap.posterSrc && (
+        <button
+          type="button"
+          className="sphot-poster-card"
+          title={isGhost ? undefined : "查看详情"}
+          aria-label={isGhost ? undefined : `打开「${snap.item.title}」详情`}
+          tabIndex={isGhost ? -1 : 0}
+          onClick={isGhost ? undefined : () => onDetail(snap.item)}
+        >
+          <img src={snap.posterSrc} alt={isGhost ? "" : snap.item.title} draggable={false} />
+        </button>
+      )}
+
+      <div className="sphot-info">
+        <button
+          type="button"
+          className={`sphot-title-btn${snap.logoSrc ? " has-logo" : ""}`}
+          title={isGhost ? undefined : "查看详情"}
+          aria-label={isGhost ? undefined : `查看「${snap.item.title}」详情`}
+          tabIndex={isGhost ? -1 : 0}
+          onClick={isGhost ? undefined : () => onDetail(snap.item)}
+        >
+          {snap.logoSrc ? (
+            <img
+              className="sphot-logo"
+              src={snap.logoSrc}
+              alt={isGhost ? "" : snap.item.title}
+              draggable={false}
+            />
+          ) : (
+            <h1 className="sphot-title">{snap.item.title}</h1>
+          )}
+        </button>
+
+        <SpotlightMetaBar meta={snap.meta} segments={snap.segments} />
+
+        {snap.item.overview ? (
+          <p className="sphot-overview">{snap.item.overview}</p>
+        ) : null}
+
+        <div className="sphot-actions">
+          <button
+            type="button"
+            className="sphot-play-pill"
+            tabIndex={isGhost ? -1 : 0}
+            onClick={
+              isGhost
+                ? undefined
+                : () => onPlay({ guid: snap.item.guid, title: snap.item.title })
+            }
+          >
+            <span className="sphot-play-circle" aria-hidden="true">
+              <PlayGlyph size={16} />
+            </span>
+            <span className="sphot-play-stack">
+              <span className="sphot-play-title">播放</span>
+              {snap.playSub && <span className="sphot-play-sub">{snap.playSub}</span>}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="sphot-detail-pill"
+            tabIndex={isGhost ? -1 : 0}
+            onClick={isGhost ? undefined : () => onDetail(snap.item)}
+          >
+            <span>详情</span>
+            <ArrowUpRight size={16} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+
+  return (
+    <div
+      className={`sphot-hero${hasContinue ? " has-continue" : ""}${reduced ? " no-motion" : ""}`}
+      data-dir={slideDir}
+      style={heroVars}
+    >
+      {/* 1. 双缓冲电影银幕背景：外层走物理弹簧视差推镜，内层独立运行景深微缩与 Ken Burns 缓呼吸 */}
+      {(["A", "B"] as const).map((slot) => {
+        const isFront = front === slot;
+        const hasImg = !!layerSrc[slot];
+        const animMode = !hasImg
+          ? "empty"
+          : isFront
+            ? hasSwapped
+              ? "enter"
+              : "init"
+            : "exit";
+        return (
+          <div
+            key={`${slot}-${layerGen[slot]}`}
+            className={`sphot-bg sphot-bg-${slot}${hasImg ? "" : " is-empty"}`}
+            data-front={isFront ? "1" : "0"}
+            data-anim={animMode}
+            aria-hidden="true"
+          >
+            <div
+              className="sphot-bg-media"
+              style={hasImg ? { backgroundImage: `url('${layerSrc[slot]}')` } : undefined}
+            />
+          </div>
+        );
+      })}
+
+      {/* 2. mpv clear 同款柔糊渐隐暗角 + 动态环境光晕染 */}
+      <div className="sphot-scrim-top" aria-hidden="true" />
+      <div className="sphot-scrim-cinema" aria-hidden="true" />
+      <div className="sphot-ambient-glow" aria-hidden="true" />
+
+      {/* 3. 无框柔糊浅底主舞台：底层柔糊浅托纹丝不动，前景新旧作品物理弹簧错峰弹入交接 */}
+      <div className="sphot-deck">
+        <div
+          className="sphot-info-shell"
+          onMouseEnter={() => setInfoHover(true)}
+          onMouseLeave={() => setInfoHover(false)}
+        >
+          <div className="sphot-stage-stack">
+            {exiting && renderStageBody(exiting, true)}
+            {renderStageBody(currentSnap, false)}
+          </div>
+        </div>
+      </div>
+
+      {/* 4. 右侧极简竖排进度点 + 悬停暗透磨砂玻璃片单浮板 */}
+      <SpotlightDock
+        items={items}
+        activeIdx={idx}
+        paused={paused}
+        cycleKey={copyKey}
+        backdropOf={backdropOf}
+        onSelect={(targetIdx) => goTo(targetIdx)}
+        onStep={step}
+        onPauseChange={setDockHover}
+      />
+    </div>
+  );
+}

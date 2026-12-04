@@ -47,11 +47,11 @@ export function SettingsPage({
         <label className="settings-row">
           <span>详情页版式</span>
           <select
-            value={settings.detailStyle === "polaris" ? "polaris" : "original"}
+            value={settings.detailStyle ?? "polaris"}
             onChange={(e) => void patchSettings({ detailStyle: e.target.value as any })}
           >
+            <option value="polaris">影院（默认）</option>
             <option value="original">原版</option>
-            <option value="polaris">影院</option>
           </select>
         </label>
         {/* 电影版式只对电影生效；详情页版式选了「影院」时由 polaris 接管，本项不生效。 */}
@@ -59,7 +59,7 @@ export function SettingsPage({
           <span>电影详情页版式</span>
           <select
             value={settings.movieDetailStyle === "classic" ? "classic" : "editorial"}
-            disabled={settings.detailStyle === "polaris"}
+            disabled={(settings.detailStyle ?? "polaris") === "polaris"}
             onChange={(e) => void patchSettings({ movieDetailStyle: e.target.value as any })}
           >
             <option value="editorial">杂志</option>
@@ -77,6 +77,7 @@ export function SettingsPage({
             <option value="1">100%</option>
             <option value="1.1">110%</option>
             <option value="1.15">115%</option>
+            <option value="1.2">120%</option>
             <option value="1.25">125%</option>
             <option value="1.35">135%</option>
             <option value="1.5">150%</option>
@@ -93,11 +94,11 @@ export function SettingsPage({
         <label className="settings-row">
           <span>首页轮播样式</span>
           <select
-            value={settings.carouselStyle === "spotlight" ? "spotlight" : "misty"}
+            value={settings.carouselStyle ?? "spotlight"}
             onChange={(e) => void patchSettings({ carouselStyle: e.target.value as any })}
           >
+            <option value="spotlight">放映厅（默认）</option>
             <option value="misty">横滑</option>
-            <option value="spotlight">放映厅</option>
           </select>
         </label>
         <label className="settings-row">

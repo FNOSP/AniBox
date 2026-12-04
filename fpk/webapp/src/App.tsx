@@ -31,6 +31,7 @@ import { useDelayedUnmount } from "./hooks/useDelayedUnmount";
 import { classifyError, isAuthExpired, userFacingError } from "./lib/errors";
 import { computeUiAlpha } from "./lib/uiOpacity";
 import { applyThemeToDocument, readStoredTheme, THEME_STORAGE_KEY } from "./lib/theme";
+import { applyAmbientTintToDocument, sampleAmbientRgb } from "./lib/ambientTint";
 import { DEFAULT_SETTINGS } from "./lib/settings";
 import type { AppSettings, Lib, MediaItem, PersonTarget, PlayTarget } from "./types";
 import "./styles/index.css";
@@ -117,6 +118,30 @@ export function WebApp() {
        改回后 persisted 值仍是 1，下次启动会被再升一次，故用独立标记键记住用户的显式选择。 */
     return { ...DEFAULT_SETTINGS, ...migrateUiScale(cached) };
   });
+  // [ambient-tint] 动态海报环境光：对齐桌面 App.tsx:499-522（影院版式且非性能模式时生效）
+  const [homeHeroSrc, setHomeHeroSrc] = useState<string | null>(null);
+  const [detailHeroSrc, setDetailHeroSrc] = useState<string | null>(null);
+  const onHomeHeroSrc = useCallback((src: string | null) => setHomeHeroSrc(src), []);
+  const onDetailAmbientSrc = useCallback((src: string | null) => setDetailHeroSrc(src), []);
+  useEffect(() => {
+    const enabled = (settings.detailStyle ?? "polaris") === "polaris" && !settings.perfMode;
+    if (!enabled) {
+      applyAmbientTintToDocument(null);
+      return;
+    }
+    const targetSrc = view === "detail" ? detailHeroSrc : view === "home" ? homeHeroSrc : null;
+    if (!targetSrc) {
+      applyAmbientTintToDocument(null);
+      return;
+    }
+    let alive = true;
+    void sampleAmbientRgb(targetSrc).then((rgb) => {
+      if (alive) applyAmbientTintToDocument(rgb);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [settings.detailStyle, settings.perfMode, view, homeHeroSrc, detailHeroSrc]);
   useEffect(() => {
     invoke<AppSettings>("get_settings")
       .then((s) => {
@@ -627,18 +652,22 @@ export function WebApp() {
             <NavCapsule page={page} onNav={navTo} />
           </div>
         )}
-        {view === "home" && (
-          <HomePage
-            libs={libs}
-            settings={settings}
-            reportErr={reportErr}
-            onOpenItem={openItem}
-            onOpenLib={openLib}
-            onPlay={openPlayer}
-            onOpenPerson={openPerson}
-            onOpenSettings={() => setView("settings")}
-            onLoadLibs={loadLibs}
-          />
+        {sessionOk && (
+          <div className={`view-pane${view === "home" ? " active" : ""}`}>
+            <HomePage
+              active={view === "home"}
+              libs={libs}
+              settings={settings}
+              reportErr={reportErr}
+              onOpenItem={openItem}
+              onOpenLib={openLib}
+              onPlay={openPlayer}
+              onOpenPerson={openPerson}
+              onOpenSettings={() => setView("settings")}
+              onLoadLibs={loadLibs}
+              onHeroSrc={onHomeHeroSrc}
+            />
+          </div>
         )}
         {view === "lib" && (
           <LibraryPage
@@ -657,12 +686,11 @@ export function WebApp() {
         )}
         {view === "detail" && detailItemNonNull && (
           <DetailView
+            key={detailItemNonNull.guid}
             base={detailItemNonNull as any}
-            /* [lc-2568] 详情页/电影详情页版式设置原样透传 —— 此前 DetailView 已实现
-               detailStyle(polaris 影院版式) 与 movieDetailStyle(杂志/经典)，但 App 一直
-               没传，两个版式在网页端永远进不去（用户报「缺少第二个样式」）。 */
-            detailStyle={settings.detailStyle === "polaris" ? "polaris" : "original"}
+            detailStyle={settings.detailStyle ?? "polaris"}
             movieDetailStyle={settings.movieDetailStyle === "classic" ? "classic" : "editorial"}
+            onAmbientSrc={onDetailAmbientSrc}
             onBack={() => {
               setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : "home");
             }}

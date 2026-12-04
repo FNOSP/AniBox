@@ -611,6 +611,8 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     "danmaku_detail_summary",
     // [lc-2568] Bangumi 手动纠正匹配（详情页「纠正匹配」弹窗）
     "bgm_search", "bgm_match_override", "bgm_match_clear",
+    // [lc-2681] 详情页与首页轮播艺术图偏好服务端持久化（Go bridge/desktop_artwork.go）
+    "read_detail_artwork", "read_detail_artwork_batch", "set_detail_artwork",
   ];
   const DESKTOP_ARG_WRAP = ["tmdb_credits"]; // 桌面 Tauri { arg: {...} } 包裹族
   if (

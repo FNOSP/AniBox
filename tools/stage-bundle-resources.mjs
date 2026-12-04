@@ -128,11 +128,10 @@ function walk(dir, relBase, out) {
   }
 }
 
-/** 计算本次应复制的源文件清单（同时作为 stamp 输入）。 */
-/** [lc-2604] 生成「思源黑体」族名的字体别名（字体名中英不匹配导致字幕巨大的治本修复）。
+/** [lc-2604] 生成瘦身版单份共享字形多族名 TTC（AniBox-CJK-Bold.ttc，~5.3 MB，替代 19MB+16MB 两份全量字体）。
  *
  *  幂等：产物比源 TTC 新就跳过（脚本内部判断）。
- *  失败只警告：这只是字幕字体回退的体验问题，不该阻断构建。 */
+ *  失败只警告：若产物未生成，collect() 会自动回退保留原 NotoSansCJK-Bold.ttc，不阻断构建。 */
 function ensureSubFontAlias() {
   const script = path.join(ROOT, 'tools', 'gen_sub_font_alias.py');
   if (!fs.existsSync(script)) return;
@@ -142,23 +141,23 @@ function ensureSubFontAlias() {
     if (out.trim()) console.log(`[stage-resources] ${out.trim()}`);
   } catch (e) {
     console.warn(
-      '[stage-resources] 生成字幕字体别名失败（缺 Python 或 fontTools）——' +
-        '中文族名（思源黑体等）的 ASS 会回退 Arial，表现为字幕偏大。' +
+      '[stage-resources] 生成瘦身字幕字体失败（缺 Python 或 fontTools）——将回退打包原始全量字体。' +
         `\n  手动补：${py} tools/gen_sub_font_alias.py\n  ${String(e.message || e).split('\n')[0]}`,
     );
   }
 }
 
 function collect() {
-  /* [lc-2604] 先把「思源黑体」族名的字体别名生成出来，再收集文件。
-     为什么要有这一步：字幕组 ASS 里写的是中文族名「思源黑体」，而随包
-     NotoSansCJK-Bold.ttc 内部 10 个字重的族名全是英文（Noto Sans CJK SC…），
-     DirectWrite 不做中英互转 ⇒ libass 回退 ArialMT ⇒ 中文按西文度量渲染
-     ⇒ 用户看到的「字幕超级大 + 粗黑边」。
-     产物是 ~17MB 的 TTF，不适合进 git，所以由脚本在 staging 前生成（幂等）。
-     缺 Python / fontTools 时只警告不阻断 —— 缺这个字体只会让中文名 ASS 回退，
-     不影响构建与其它功能。 */
+  /* 先生成单份子集共享表多族名 TTC（AniBox-CJK-Bold.ttc，覆盖 Noto Sans CJK SC /
+     Noto Sans Mono CJK SC / 思源黑体 / Source Han Sans SC 四族名），成功时打包自动跳过
+     19MB 原始全量 NotoSansCJK-Bold.ttc 与 16MB 旧别名 SourceHanSansSC-Bold-alias.ttf，
+     安装包净减 ~30 MB；若构建机缺 fontTools 未产出，则自动回退保留原字体。 */
   ensureSubFontAlias();
+  const slimFontReady = fs.existsSync(path.join(PC, 'fonts', 'AniBox-CJK-Bold.ttc'));
+  const LEGACY_CJK_FONTS = new Set([
+    'NotoSansCJK-Bold.ttc',
+    'SourceHanSansSC-Bold-alias.ttf',
+  ]);
 
   if (!fs.existsSync(SRC_MPV) || !fs.existsSync(SRC_PROXY)) {
     if (OPTIONAL) {
@@ -256,7 +255,12 @@ function collect() {
     } else if (ent.isDirectory() && PC_DIRS.has(ent.name)) {
       const nested = [];
       walk(abs, rel, nested);
-      items.push(...nested);
+      for (const item of nested) {
+        if (slimFontReady && ent.name === 'fonts' && LEGACY_CJK_FONTS.has(path.basename(item.abs))) {
+          continue;
+        }
+        items.push(item);
+      }
     }
   }
 

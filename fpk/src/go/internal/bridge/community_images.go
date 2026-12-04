@@ -34,7 +34,8 @@ func (b *Bridge) communityImageUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s := b.communitySessionGet()
+	scope, allowLegacy := communityReqScope(r)
+	s := b.communitySessionGetFor(scope, allowLegacy)
 	if s == nil {
 		writeErr(w, http.StatusOK, "未登录")
 		return
@@ -92,7 +93,7 @@ func (b *Bridge) communityImageUpload(w http.ResponseWriter, r *http.Request) {
 		if m, ok := data.(map[string]any); ok {
 			key = strOf(m["avatarKey"])
 		}
-		sess, err := b.updateSessionAvatar(key)
+		sess, err := b.updateSessionAvatarFor(scope, allowLegacy, key)
 		if err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 			return
@@ -136,13 +137,14 @@ func (b *Bridge) communityImageUpload(w http.ResponseWriter, r *http.Request) {
 
 // communityImageData 反馈私有图 → base64 data URL（Rust community_images.rs:537 同口径）。
 func (b *Bridge) communityImageData(w http.ResponseWriter, r *http.Request) {
-	s := b.communitySessionGet()
+	scope, allowLegacy := communityReqScope(r)
+	s := b.communitySessionGetFor(scope, allowLegacy)
 	if s == nil {
 		writeErr(w, http.StatusOK, "未登录")
 		return
 	}
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	if !strings.HasPrefix(id, "img_") {
+	if !strings.HasPrefix(id, "img_") || len(id) > 64 || !isProfileID(id) {
 		writeErr(w, http.StatusBadRequest, "图片 id 不合法")
 		return
 	}

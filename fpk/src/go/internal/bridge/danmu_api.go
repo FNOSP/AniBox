@@ -306,12 +306,38 @@ func (b *Bridge) danmuAutoFetch(title string, ep int64, season int64) ([]map[str
 	return nil, "自建源候选均无弹幕", d
 }
 
-// danmuCandidates 自建源候选（bvid 位为 dmapi:<episodeId> 伪 id）。未启用/未命中返回 nil → 降级 B站。
+// danmuCandidates 自建源手动搜索候选（bvid 位为 dmapi:<episodeId> 伪 id）。
+// 手动搜索放宽规则：先按精确匹配，若用户输入简称/别名导致精确命中为空，则回退展示上游搜到的前 5 条；
+// 若 ep<=0 但条目含分集，手动搜索回退展示首集（自动匹配仍保持严格防挂错集）。
 func (b *Bridge) danmuCandidates(title string, ep int64, season int64) []map[string]any {
 	if !b.danmuIsActive() {
 		return nil
 	}
 	hits := b.danmuSearchAnimes(title, season)
+	if len(hits) == 0 {
+		// 手动搜索简称兜底：直读一次上游原始搜索列表
+		base := b.danmuBase()
+		for _, keyword := range danmuKeywordCandidates(title) {
+			_, j, err := b.danmakuGetJSON(base + "/api/v2/search/anime?keyword=" + url.QueryEscape(keyword))
+			if err != nil || j == nil {
+				continue
+			}
+			if succ, ok := j["success"].(bool); ok && !succ {
+				break
+			}
+			for _, v := range jArr(j["animes"]) {
+				if a, ok := v.(map[string]any); ok && jsNum(a["animeId"]) > 0 {
+					hits = append(hits, a)
+					if len(hits) >= 5 {
+						break
+					}
+				}
+			}
+			if len(hits) > 0 {
+				break
+			}
+		}
+	}
 	out := []map[string]any{}
 	tries := 5
 	for _, hit := range hits {
@@ -320,6 +346,11 @@ func (b *Bridge) danmuCandidates(title string, ep int64, season int64) []map[str
 		}
 		tries--
 		e := b.danmuPickEpisode(hit, ep)
+		if e == nil && ep <= 0 {
+			if eps := b.danmuEpisodesOf(jsNum(hit["animeId"])); len(eps) > 0 {
+				e = eps[0]
+			}
+		}
 		if e == nil {
 			continue
 		}
@@ -330,7 +361,7 @@ func (b *Bridge) danmuCandidates(title string, ep int64, season int64) []map[str
 		epTitle := jsStr(e["episodeTitle"])
 		full := jsStr(hit["animeTitle"])
 		if epTitle != "" {
-			full += " · " + epTitle
+			full += " " + epTitle
 		}
 		// [v1.4.5] ⚠ 必须整数化字符串：%v 对 float64 走 %g，id≥1e7 时输出科学计数法
 		// （如 "1.2345678e+07"）→ pick 端解析必败报「自建源候选 id 无效」（用户实测踩过）。

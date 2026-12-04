@@ -630,9 +630,16 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     emitLocal("webapp-play-live", { title: String(args?.title ?? "直播"), url: picked });
     return undefined as T;
   }
+  const COMMUNITY_V1_CMDS = [
+    "community_status",
+    "community_list",
+    "community_post",
+    "community_delete",
+    "community_mine",
+  ];
   if (
     typeof cmd === "string" &&
-    (cmd.startsWith("community_v2_") || cmd.startsWith("community_admin_"))
+    (cmd.startsWith("community_v2_") || cmd.startsWith("community_admin_") || COMMUNITY_V1_CMDS.includes(cmd))
   ) {
     const r = await apiPost("/app/fntvplus/api/bridge/webapp/community/invoke", { cmd, args: args ?? {} });
     if (r && r.ok === false && r.error) throw new Error(String(r.error));

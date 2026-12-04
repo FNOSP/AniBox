@@ -13,6 +13,7 @@ import {
 } from "../../lib/community";
 import { CommunityAvatar } from "./CommunityAvatar";
 import { ReportDialog } from "./ReportDialog";
+import { RichEmojiText } from "./RichEmojiText";
 import { UserProfilePopover, type UserCardSeed } from "./UserProfilePopover";
 
 function fmtRelTime(ms: number): string {
@@ -233,7 +234,11 @@ export function PostReplyThread({
             )}
           </div>
           <div className="cv2-rbody">
-            {c.deleted ? <span className="cv2-cm-deleted">该条回复已删除</span> : c.body}
+            {c.deleted ? (
+              <span className="cv2-cm-deleted">该条回复已删除</span>
+            ) : (
+              <RichEmojiText text={c.body ?? ""} allowSticker={false} />
+            )}
           </div>
           {!isSub && c.replies && c.replies.length > 0 && (
             <div className="cv2-rsubs">

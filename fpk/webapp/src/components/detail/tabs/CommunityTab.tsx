@@ -24,7 +24,7 @@ import {
   type CommunityWorkAgg,
 } from "../../../lib/community";
 import type { BgmComment } from "../../../types";
-import { PostCard } from "../../community/PostCard";
+import { TgChannelPost } from "../../community/TgChannelPost";
 import { CommentsTab } from "./CommentsTab";
 
 type Reply = {
@@ -525,18 +525,20 @@ export function CommunityTab({
             社区影评动态
             <span className="cmsec-hint">点击「回帖交流」可直接与作者互动</span>
           </h3>
-          <div className="cv2-post-list">
-            {(workAgg?.posts ?? []).map((p) => (
-              <PostCard
-                key={p.id}
-                post={p}
-                canWrite={!banned}
-                canReport={!p.mine}
-                isAdmin={!!isAdmin}
-                onDelete={p.mine ? (x) => void handleDeletePost(x) : undefined}
-                onChanged={() => void loadWorkAgg()}
-              />
-            ))}
+          <div className="tg-channel-canvas compact">
+            <div className="tg-channel-stream">
+              {(workAgg?.posts ?? []).map((p) => (
+                <TgChannelPost
+                  key={p.id}
+                  post={p}
+                  canWrite={!banned}
+                  canReport={!p.mine}
+                  isAdmin={!!isAdmin}
+                  onDelete={p.mine ? (x) => void handleDeletePost(x) : undefined}
+                  onChanged={() => void loadWorkAgg()}
+                />
+              ))}
+            </div>
           </div>
         </section>
       )}

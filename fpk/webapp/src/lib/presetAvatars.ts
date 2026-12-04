@@ -18,8 +18,12 @@ export const PRESET_AVATAR_GROUPS: string[] = Array.from(
   new Set(PRESET_AVATARS.map((item) => item.zh).filter(Boolean)),
 );
 
+/* [lc-2568] 用 Vite base 前缀：生产挂在 /app/fntvplus/web/ 下，
+   写死 `/avatars/...`（根路径）在生产环境 404（实测）。 */
+const AVATAR_BASE = `${import.meta.env.BASE_URL}avatars/fluent3d/`;
+
 export function presetAvatarUrl(key: string): string {
-  return `/avatars/fluent3d/${key}.webp`;
+  return `${AVATAR_BASE}${key}.webp`;
 }
 
 /** 将服务端返回的 avatarKey（形如 "preset:robot"）解析为本地内置图片 URL；非内置或非法返回空串。 */

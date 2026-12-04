@@ -55,7 +55,9 @@ import { DUR, prefersReducedMotion } from "../../lib/motion";
 import {
   artworkOwner,
   artworkUrl,
+  getArtworkRev,
   getCachedDetailArtwork,
+  getPersistedDetailArtwork,
   invalidateDetailArtworkCache,
   readArtworkSources,
   readDetailArtwork,
@@ -67,6 +69,7 @@ import {
   clearCachedTmdb,
   getCachedTmdb,
   getCachedTmdbId,
+  getCachedVisualSummary,
   rememberTmdbId,
   resolveStableVisual,
   setCachedTmdb,
@@ -1845,7 +1848,8 @@ export function DetailView({
   //   → 飞牛 posters（数组取最大 / 字符串直取）→ 列表页带来的 base.poster → 空（再兜 BGM 封面）。
   //   为什么换源：飞牛的 posters 常是**单个字符串**（它自己抓的小 webp），选无可选、放大必糊。
   //   图片仍走 fntvimg 代理，**拉了即落盘**，不会因为换档位而重复下载。
-  const tmdbHeroPoster = String((tmdb ?? {}).heroPoster ?? "");
+  const persistedVisual = getCachedVisualSummary(base.guid);
+  const tmdbHeroPoster = String((tmdb ?? {}).heroPoster ?? persistedVisual?.heroPoster ?? "");
   // 档位选 w500 而不是 original：本海报的**显示尺寸只有 132×198**（.dv2-poster），
   //   w500 已是 3.8 倍密度、放大到极限也看不出差别，而 original（2000×3000，实测 ~260KB）
   //   纯属浪费 —— 多出的解码时间与内存都花在把 2000px 缩到 132px 上。
@@ -1928,14 +1932,14 @@ export function DetailView({
      「中文优先 + 面积最大」挑好）：primary 给深色主题（白字）、alt 给浅色主题（深字）。
      与 MovieHeroEditorial 的 pickLogos 同口径 —— 取不到就是空串，组件回退文字标题。 */
   const tmdbHeroLogoLight = (() => {
-    const a = String(tmdb?.titleLogoAlt ?? "").trim();
-    const p = String(tmdb?.titleLogo ?? "").trim();
+    const a = String(tmdb?.titleLogoAlt ?? persistedVisual?.titleLogoAlt ?? "").trim();
+    const p = String(tmdb?.titleLogo ?? persistedVisual?.titleLogo ?? "").trim();
     const pick1 = a.startsWith("/") ? a : p.startsWith("/") ? p : "";
     return pick1 ? tmdbImg(pick1, "w500") : "";
   })();
   const tmdbHeroLogoDark = (() => {
-    const a = String(tmdb?.titleLogoAlt ?? "").trim();
-    const p = String(tmdb?.titleLogo ?? "").trim();
+    const a = String(tmdb?.titleLogoAlt ?? persistedVisual?.titleLogoAlt ?? "").trim();
+    const p = String(tmdb?.titleLogo ?? persistedVisual?.titleLogo ?? "").trim();
     const pick1 = p.startsWith("/") ? p : a.startsWith("/") ? a : "";
     return pick1 ? tmdbImg(pick1, "w500") : "";
   })();
@@ -2356,17 +2360,18 @@ export function DetailView({
     Number((tmdb ?? {}).tmdbId ?? 0) ||
     Number(tmdbAnchor.tmdbId || 0) ||
     Number(base.tmdb_id || 0) ||
+    Number(persistedVisual?.tmdbId || 0) ||
     getCachedTmdbId(base.guid) ||
     0;
   const artworkOwnerStr = resolvedArtworkTmdbId
     ? artworkOwner(resolvedArtworkTmdbId, isSeries ? "tv" : "movie")
     : "";
   const [artworkPicks, setArtworkPicks] = useState<Partial<Record<ArtworkRole, string>>>(() =>
-    artworkOwnerStr ? getCachedDetailArtwork(artworkOwnerStr) ?? {} : {},
+    artworkOwnerStr ? getPersistedDetailArtwork(artworkOwnerStr) ?? {} : {},
   );
-  /** 已完成偏好读取的 owner（命中缓存时挂载首帧即等于 artworkOwnerStr，零等待） */
+  /** 已完成偏好读取的 owner（命中本会话或跨重启持久化镜像时挂载首帧即等于 artworkOwnerStr，零等待零闪切） */
   const [artworkSettledOwner, setArtworkSettledOwner] = useState<string>(() =>
-    artworkOwnerStr && getCachedDetailArtwork(artworkOwnerStr) !== undefined ? artworkOwnerStr : "",
+    artworkOwnerStr && getPersistedDetailArtwork(artworkOwnerStr) !== undefined ? artworkOwnerStr : "",
   );
   /** 已存偏好对应的 TMDB 源路径映射（用于艺术图列表去重，避免保存后重复显示） */
   const [artworkSources, setArtworkSources] = useState<ArtworkSources>(() =>
@@ -2387,9 +2392,9 @@ export function DetailView({
         setArtworkSettledOwner("");
         return;
       }
-      const cached = getCachedDetailArtwork(artworkOwnerStr);
-      if (cached !== undefined) {
-        setArtworkPicks(cached);
+      const persisted = getPersistedDetailArtwork(artworkOwnerStr);
+      if (persisted !== undefined) {
+        setArtworkPicks(persisted);
         setArtworkSettledOwner(artworkOwnerStr);
       } else {
         setArtworkPicks({});
@@ -2400,7 +2405,9 @@ export function DetailView({
   }, [artworkOwnerStr]);
   useEffect(() => {
     if (!artworkOwnerStr) return;
-    // 命中内存缓存且非显式重读（artworkTick === 0）：首帧已拿到最新偏好，跳过冗余磁盘读
+    // 本会话已与磁盘核对过且非显式重读（artworkTick === 0）：首帧已拿到最新偏好，跳过冗余磁盘读；
+    // 若仅命中跨重启持久化镜像（getCachedDetailArtwork === undefined），首帧已无闪烁展示，
+    // 这里仍在后台静默向磁盘核对一次真源，内容一致则保持原引用零重绘。
     if (artworkTick === 0 && getCachedDetailArtwork(artworkOwnerStr) !== undefined) {
       setArtworkSettledOwner(artworkOwnerStr);
       return;
@@ -2409,14 +2416,19 @@ export function DetailView({
     readDetailArtwork(artworkOwnerStr)
       .then((p) => {
         if (!alive) return;
-        setArtworkPicks(p);
+        setArtworkPicks((prev) =>
+          (prev.poster ?? "") === (p.poster ?? "") &&
+          (prev.backdrop ?? "") === (p.backdrop ?? "") &&
+          (prev.logo ?? "") === (p.logo ?? "")
+            ? prev
+            : p,
+        );
         setArtworkSettledOwner(artworkOwnerStr);
       })
       .catch((e) => {
         // 读不到偏好不影响详情页可用性（默认图照常显示），只记日志
         console.warn("[detail:artwork:preferences]", e);
         if (!alive) return;
-        setArtworkPicks({});
         setArtworkSettledOwner(artworkOwnerStr);
       });
     return () => {
@@ -2439,16 +2451,21 @@ export function DetailView({
       setArtworkSources(readArtworkSources(artworkOwnerStr));
       // 让加载 effect 重跑一次：以磁盘为准再校一遍（保存与读取口径必须一致）
       setArtworkTick((t) => t + 1);
-      /* [lc-2420] 广播一次：首页轮播也要跟着换图。
-         用户报「首页轮播图都设置成新的，怎么打开还是旧的，要手动再切换一次」——
-         首页的偏好是 App 层单独读的（按 owner 批量），详情页改完必须通知它重读，
-         否则要等下一次 carousel 变化才生效。 */
-      void emit("artwork://prefs-changed", { owner: artworkOwnerStr, role, path: localPath });
+      /* [lc-2420] 广播一次：首页轮播也要同步替换（携带 rev/guid/tmdbId/mediaType 供 0ms 原地生效）。 */
+      void emit("artwork://prefs-changed", {
+        owner: artworkOwnerStr,
+        role,
+        path: localPath || null,
+        rev: localPath ? getArtworkRev(localPath) : 0,
+        guid: base.guid,
+        tmdbId: resolvedArtworkTmdbId,
+        mediaType: isSeries ? "tv" : "movie",
+      });
       /* [lc-2419] 返回**本地文件路径**：调用方要用它做展示源。
          返回 src（TMDB 路径）会让 <img src="/abc.jpg"> 解析成应用自身地址 → 裂图。 */
       return localPath;
     },
-    [artworkOwnerStr],
+    [artworkOwnerStr, base.guid, resolvedArtworkTmdbId, isSeries],
   );
   const fetchMediaVersions = useCallback(async (guid: string) => {
     const cached = versionCacheRef.current.get(guid);
@@ -3012,10 +3029,11 @@ export function DetailView({
     artworkApplied.logo !== undefined ? artworkApplied.logo : artworkPicks.logo,
   );
 
-  // 首屏主图防闪切闸门：避免进入详情页先展示飞牛旧海报，过几十~几百毫秒再被 TMDB / 偏好图切掉
-  const artworkSettled = !artworkOwnerStr || artworkSettledOwner === artworkOwnerStr;
+  // 首屏主图防闪切闸门：避免进入详情页先展示飞牛旧海报，过几十~几百毫秒再被 TMDB / 偏好图切掉。
+  // 当 owner 尚未解析出来且 TMDB 仍在请求中时，不提前视为 artworkSettled（超过 450ms 兜底仍放行）。
+  const artworkSettled = artworkOwnerStr ? artworkSettledOwner === artworkOwnerStr : tmdbDone;
   const tmdbBackdropImg = (() => {
-    const tb = String((tmdb ?? {}).heroBackdrop ?? "");
+    const tb = String((tmdb ?? {}).heroBackdrop ?? persistedVisual?.heroBackdrop ?? "");
     return tb ? tmdbImg(tb, "original") : "";
   })();
   const tmdbPosterImg = tmdbHeroPoster ? tmdbImg(tmdbHeroPoster, "w500") : "";

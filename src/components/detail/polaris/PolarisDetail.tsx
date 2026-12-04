@@ -52,16 +52,22 @@ export function PolarisDetail({
    *      并用 ref 回调检查 `el.complete` 兜住磁盘缓存极快命中的竞态）；
    *    · 换图（慢网兜底后升级或用户手动切换艺术图偏好）：已显示的 `shownSrc` 留在底层垫底，
    *      新图 `m.backdrop` 在上层静默预解码完成后再原子接棒，全程零闪黑。 */
-  const [shownSrc, setShownSrc] = useState("");
+  const [shownEntry, setShownEntry] = useState<{ guid: string; src: string }>({
+    guid: m.base.guid,
+    src: "",
+  });
+  const shownSrc = shownEntry.guid === m.base.guid ? shownEntry.src : "";
   const visibleSrc = m.backdrop ? shownSrc : "";
   const bgLoaded = !!m.backdrop && shownSrc === m.backdrop;
   const incomingSrc = m.backdrop && m.backdrop !== shownSrc ? m.backdrop : "";
   const incomingRefCb = useCallback(
     (el: HTMLImageElement | null) => {
       if (!el || !incomingSrc) return;
-      if (el.complete && el.naturalWidth > 0) setShownSrc(incomingSrc);
+      if (el.complete && el.naturalWidth > 0) {
+        setShownEntry({ guid: m.base.guid, src: incomingSrc });
+      }
     },
-    [incomingSrc],
+    [incomingSrc, m.base.guid],
   );
 
   /** 滚动时暂停 Ken Burns（Polaris `.is-detail-scrolling`）：省 GPU，也避免 transform 与滚动合成打架 */
@@ -116,9 +122,9 @@ export function PolarisDetail({
             src={incomingSrc}
             alt=""
             decoding="async"
-            onLoad={() => setShownSrc(incomingSrc)}
+            onLoad={() => setShownEntry({ guid: m.base.guid, src: incomingSrc })}
             onError={() => {
-              if (!shownSrc) setShownSrc("");
+              if (!shownSrc) setShownEntry({ guid: m.base.guid, src: "" });
             }}
             draggable={false}
           />

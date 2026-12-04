@@ -242,6 +242,8 @@ function App() {
       ...cached,
       // 老缓存里可能是 "continue"：统一归一，避免选择器显示空值
       launchPage: normalizeLaunchPage(cached.launchPage),
+      // 播放器皮肤已强制锁定为 clear（透明悬浮），忽略老缓存中的 uosc / glass
+      playerSkin: "clear",
       // [liquid-theme] 主题音效偏好单独存 localStorage（Rust 白名单没有这两键）
       ...readThemeSoundPrefs(),
       // [mesh-bg] 动态底色偏好同样只存 localStorage（纯前端外观项）

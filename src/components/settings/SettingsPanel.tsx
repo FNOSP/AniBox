@@ -1805,37 +1805,11 @@ export function SettingsPanel({
                       />
                     </div>
                   )}
-                  {/* [lc-2002/lc-2186] 播放器皮肤（仅自带 mpv 生效）：原生 uosc /
-                      液态玻璃 ModernGlass / 透明悬浮（控制条无底板，弹窗改浅色半透纱底）。
-                      几套 OSC 物理互斥，切换在下一次起播生效。 */}
-                  {playerKind === "mpv" && (
-                    <div className="set-row">
-                      <div>
-                        <span className="set-k">播放器皮肤</span>
-                        <div className="set-desc">
-                          液态玻璃带独立控件栏、右键菜单与缩略图预览；
-                          透明悬浮去掉玻璃底板，改用轻柔上下渐隐暗角衬托控件。
-                          切换在下次播放时生效。
-                        </div>
-                      </div>
-                      <SetSelect
-                        label="播放器皮肤"
-                        value={settings.playerSkin ?? "clear"}
-                        disabled={busy}
-                        options={[
-                          { value: "clear", label: "透明悬浮（默认）" },
-                          { value: "glass", label: "液态玻璃" },
-                          { value: "uosc", label: "原生（uosc）" },
-                        ]}
-                        onChange={(v) => onSettings({ playerSkin: v as "uosc" | "glass" | "clear" })}
-                      />
-                    </div>
-                  )}
+                  {/* 播放器皮肤已统一强制锁定为「透明悬浮（clear）」，原三选一下拉（uosc/glass/clear）已隐藏 */}
                   {/* [lc-2075/lc-2182] 玻璃模糊：个别显卡/驱动上该 shader 的输出中间 pass 会把画面整体染偏
-                      （用户反馈「画面发蓝」，原生皮肤无此现象）。关掉后玻璃面板失去磨砂质感，
-                      渲染路径与原生皮肤完全一致。透明悬浮的弹窗菜单仍是玻璃，同样受此开关控制。 */}
+                      （用户反馈「画面发蓝」）。透明悬浮的弹窗菜单仍是玻璃，同样受此开关控制。 */}
                   <div className="set-sec">画面</div>
-                  {playerKind === "mpv" && ["glass", "clear"].includes(settings.playerSkin ?? "clear") && (
+                  {playerKind === "mpv" && (
                     <div className="set-row">
                       <div>
                         <span className="set-k">玻璃模糊</span>

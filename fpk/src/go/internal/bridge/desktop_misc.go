@@ -1,5 +1,5 @@
-// desktop_misc.go —— [lc-2548] 杂项桌面命令网页版：feedback_list / iptv_sources_test /
-// bgm_person / bgm_person_works。
+// desktop_misc.go —— [lc-2548] 杂项桌面命令网页版：iptv_sources_test /
+// bgm_person / bgm_person_works（feedback_* 已独立拆至 desktop_feedback.go）。
 package bridge
 
 import (
@@ -8,73 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 )
-
-// ───────────────────────── feedback_list（feedback.rs 照抄） ─────────────────────────
-
-const feedbackBase = "https://stats.690075.xyz"
-
-func (b *Bridge) handleFeedbackList() (any, error) {
-	// 本地索引（config 键 feedback_index；桌面 app_data_dir/feedback.json）
-	raw := getSetting(b.cfg, "feedback_index")
-	var local []map[string]any
-	if raw != "" {
-		_ = json.Unmarshal([]byte(raw), &local)
-	}
-	if len(local) == 0 {
-		return []any{}, nil
-	}
-	// 前 20 条查远端（网络失败整体忽略）
-	ids := []string{}
-	for i, it := range local {
-		if i >= 20 {
-			break
-		}
-		ids = append(ids, url.QueryEscape(strOf(it["id"])))
-	}
-	remote := map[string]map[string]any{}
-	if len(ids) > 0 {
-		req, _ := http.NewRequest(http.MethodGet, feedbackBase+"/feedback/mine?ids="+strings.Join(ids, ","), nil)
-		req.Header.Set("User-Agent", "AniBox/0.1")
-		client := &http.Client{Timeout: 15 * time.Second}
-		if resp, err := client.Do(req); err == nil {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-			_ = resp.Body.Close()
-			var v struct {
-				OK    bool             `json:"ok"`
-				Items []map[string]any `json:"items"`
-			}
-			if json.Unmarshal(body, &v) == nil && v.OK {
-				for _, it := range v.Items {
-					remote[strOf(it["id"])] = it
-				}
-			}
-		}
-	}
-	out := []map[string]any{}
-	for _, it := range local {
-		id := strOf(it["id"])
-		row := map[string]any{
-			"id": id, "ts": it["ts"], "title": it["title"],
-			"status": "unknown", "updated": nil, "lastRole": nil, "lastTs": nil,
-		}
-		if r, ok := remote[id]; ok {
-			if s := strOr(r["status"], ""); s != "" {
-				row["status"] = s
-			}
-			row["updated"] = r["updated"]
-			row["lastRole"] = r["lastRole"]
-			row["lastTs"] = r["lastTs"]
-		}
-		out = append(out, row)
-	}
-	return out, nil
-}
 
 // ───────────────────────── iptv_sources_test（iptv.rs 照抄） ─────────────────────────
 

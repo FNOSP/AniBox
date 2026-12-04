@@ -59,7 +59,7 @@ func (b *Bridge) desktopInvoke(w http.ResponseWriter, r *http.Request) {
 		return b.callFnOSJSON(http.MethodPost, path, json.RawMessage(raw), call)
 	}
 
-	data, err := b.desktopDispatch(body.Cmd, args, fnPost)
+	data, err := b.desktopDispatch(r, body.Cmd, args, fnPost)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -67,7 +67,7 @@ func (b *Bridge) desktopInvoke(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, data)
 }
 
-func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFunc) (any, error) {
+func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, fnPost fnOSPostFunc) (any, error) {
 	switch cmd {
 	/* ── trakt（desktop_trakt.go）── */
 	case "trakt_status":
@@ -210,9 +210,33 @@ func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFu
 	case "subtitle_source_login":
 		return b.handleSubtitleSourceLogin(a)
 
-	/* ── [lc-2548] 反馈工单列表（stats.690075.xyz + 本地索引）── */
+	/* ── 反馈工单与诊断（官网后台 v1 stats.690075.xyz + 社区 v2 inbox.690075.xyz）── */
+	case "feedback_submit":
+		return b.handleFeedbackSubmit(r, a)
 	case "feedback_list":
-		return b.handleFeedbackList()
+		return b.handleFeedbackList(r)
+	case "feedback_thread":
+		return b.handleFeedbackThread(a)
+	case "feedback_reply":
+		return b.handleFeedbackReply(a)
+	case "feedback_submit_v2":
+		return b.handleFeedbackSubmitV2(a)
+	case "feedback_mine_v2":
+		return b.handleFeedbackMineV2()
+	case "feedback_thread_v2":
+		return b.handleFeedbackThreadV2(a)
+	case "feedback_reply_v2":
+		return b.handleFeedbackReplyV2(a)
+	case "feedback_log_info":
+		return b.handleFeedbackLogInfo(r)
+	case "feedback_read_log":
+		return b.handleFeedbackReadLog(r, a)
+	case "feedback_diagnostics":
+		return b.handleFeedbackDiagnostics(r)
+	case "usage_stats_get":
+		return b.handleUsageStatsGet()
+	case "usage_stats_set":
+		return b.handleUsageStatsSet(r, a)
 
 	/* ── trakt_scrobble_guid（播放页打点：play/info 解析 → scrobble；桌面 trakt_sync.rs:1564）── */
 	case "trakt_scrobble_guid":

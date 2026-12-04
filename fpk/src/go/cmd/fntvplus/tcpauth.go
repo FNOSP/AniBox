@@ -19,24 +19,33 @@ import (
 	"html"
 	"net/http"
 	"strings"
+	"sync"
 
 	"fntvplus/internal/config"
 )
 
-// initPath 设置密码 API（TCP 未设密码时可免闸访问，否则引导页无法提交）。
+// initPath 设置密码 API（仅当尚未设置密码时放行；已设密码后严禁免鉴权覆盖）。
 const tcpInitPath = "/app/fntvplus/api/security/init"
+
+var tcpInitMu sync.Mutex
 
 // tcpAuthGate TCP 入口的强制鉴权闸。
 func tcpAuthGate(next http.Handler, cfg *config.Config) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 设置密码 API：未设密码时唯一放行路径（防引导页死循环）
-		if r.URL.Path == tcpInitPath {
-			handleSecurityInit(w, r, cfg)
+		// 门禁已就绪（已启用且密码非空）：
+		//   · 明确拒绝未认证的 /api/security/init 重复初始化（防止越权重置密码接管服务）；
+		//   · 其余请求全部交给 srv 内部 security.Gate 校验密码会话。
+		if gateReady(cfg) {
+			if r.URL.Path == tcpInitPath {
+				writeInitErr(w, http.StatusForbidden, "访问密码已设置，禁止重复初始化；如需修改请通过管理员设置操作")
+				return
+			}
+			next.ServeHTTP(w, r)
 			return
 		}
-		// 门禁已就绪（启用+密码非空）→ srv 内部 Gate.Wrap 已处理密码页/会话
-		if gateReady(cfg) {
-			next.ServeHTTP(w, r)
+		// 尚未设置密码：仅放行首次密码初始化端点
+		if r.URL.Path == tcpInitPath {
+			handleSecurityInit(w, r, cfg)
 			return
 		}
 		// 未设密码：HTML 请求给引导页；API 请求给结构化错误
@@ -96,6 +105,12 @@ func handleSecurityInit(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	}
 	if pw2 != "" && subtle.ConstantTimeCompare([]byte(pw), []byte(pw2)) != 1 {
 		writeInitErr(w, http.StatusBadRequest, "两次输入不一致")
+		return
+	}
+	tcpInitMu.Lock()
+	defer tcpInitMu.Unlock()
+	if gateReady(cfg) {
+		writeInitErr(w, http.StatusForbidden, "访问密码已设置，禁止重复初始化")
 		return
 	}
 	if err := cfg.Update(map[string]any{"securityEnabled": "1", "securityPassword": pw}); err != nil {

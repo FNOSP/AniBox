@@ -19,6 +19,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -27,9 +28,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"fntvplus/internal/config"
@@ -41,7 +44,8 @@ import (
 )
 
 func main() {
-	port := flag.String("port", envOr("TRIM_SERVICE_PORT", "22350"), "监听端口（全部网卡，浏览器直连入口）")
+	// 纯统一网关合规模式：默认不监听独立 TCP 端口（仅在显式传入 --port 或设置 TRIM_SERVICE_PORT 时启用调试/兼容 TCP）。
+	port := flag.String("port", envOr("TRIM_SERVICE_PORT", ""), "可选调试 TCP 端口（留空=纯统一网关 Unix Socket 模式，不暴露独立端口）")
 	sock := flag.String("socket", "", "飞牛网关 Unix socket 文件名（置于 destDir 下；空则从 ui/config 的 gatewaySocket 读取）")
 	etcDir := flag.String("etc", envOr("TRIM_PKGETC", "."), "配置目录（config.json 所在）")
 	varDir := flag.String("var", envOr("TRIM_PKGVAR", "."), "运行时数据目录")
@@ -115,27 +119,105 @@ func main() {
 		Version:  appVersion,
 	})
 
-	// 双入口并存（统一网关优先 + 可选 TCP 端口直连）：
+	// 纯统一网关主模式（fnOS 上架合规口径）：
 	//   ① 飞牛统一网关 Unix socket（主入口）：fnOS 校验 NAS 登录态并注入 X-Trim-Userid /
 	//      X-Trim-Isadmin / X-Trim-Username 后转发到 ${TRIM_APPDEST}/fntvplus.sock。
 	//      由 gateway.EntryMiddleware 通过私有 context key 绑定可信身份，豁免 TCP 访问密码门禁。
-	//   ② TCP 端口（可选局域网直连，全部网卡）：强制经 gateway.StripMiddleware 剥除任何客户端
-	//      伪造的 X-Trim-* 头，再经 tcpAuthGate + security.Gate 独立访问密码鉴权。
-	if *sock != "" {
-		sockPath := filepath.Join(*destDir, *sock)
-		if err := serveSocket(sockPath, gateway.EntryMiddleware(srv)); err != nil {
-			log.Printf("[fntvplus] WARN: gateway socket %s 不可用: %v（TCP 端口入口不受影响）", sockPath, err)
+	//   ② 可选 TCP 端口（仅在显式传入非空 --port 且非 "0" 时启用，供本地开发调试）：
+	//      强制经 gateway.StripMiddleware 剥除任何伪造 X-Trim-* 头，再经 tcpAuthGate 强制鉴权。
+	tcpPort := strings.TrimSpace(*port)
+	if tcpPort == "0" {
+		tcpPort = ""
+	}
+	sockName := strings.TrimSpace(*sock)
+	if sockName == "" && tcpPort == "" {
+		// 两者都未指定时兜底回退本地调试端口（如 Windows 本地裸跑无 ui/config）
+		tcpPort = "22350"
+	}
+
+	var (
+		sockPath string
+		sockSrv  *http.Server
+		sockLn   net.Listener
+	)
+	if sockName != "" {
+		sockPath = filepath.Join(*destDir, filepath.Base(sockName))
+		ln, s, err := listenSocket(sockPath, gateway.EntryMiddleware(srv))
+		if err != nil {
+			if tcpPort == "" {
+				log.Fatalf("[fntvplus] 统一网关 socket %s 启动失败: %v", sockPath, err)
+			}
+			log.Printf("[fntvplus] WARN: gateway socket %s 不可用: %v（回落调试 TCP 端口）", sockPath, err)
 		} else {
-			log.Printf("[fntvplus] gateway socket ready: %s", sockPath)
+			sockLn = ln
+			sockSrv = s
+			log.Printf("[fntvplus] gateway socket ready: %s (mode=0660)", sockPath)
 		}
 	}
 
-	addr := ":" + *port
+	// 优雅退出信号（SIGTERM / SIGINT）：关闭服务并清理 Unix Socket 文件，防止死 inode 残留。
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+
+	if tcpPort == "" {
+		// 纯统一网关模式：不监听任何 TCP 端口，仅通过 Unix Socket 对飞牛网关提供服务。
+		log.Printf("[fntvplus] v%s running in pure unified-gateway mode (socket=%s etc=%s var=%s dest=%s)", appVersion, sockPath, *etcDir, *varDir, *destDir)
+		serveErr := make(chan error, 1)
+		go func() {
+			err := sockSrv.Serve(sockLn)
+			if err != nil && err != http.ErrServerClosed {
+				serveErr <- err
+			}
+			close(serveErr)
+		}()
+		select {
+		case err := <-serveErr:
+			_ = os.Remove(sockPath)
+			if err != nil {
+				log.Fatalf("[fntvplus] gateway socket server exited: %v", err)
+			}
+		case sig := <-sigCh:
+			log.Printf("[fntvplus] 收到退出信号 %v，优雅关闭统一网关服务…", sig)
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			_ = sockSrv.Shutdown(ctx)
+			cancel()
+			_ = os.Remove(sockPath)
+		}
+		return
+	}
+
+	// 兼容/本地调试模式：启用 TCP 端口（若同时有 socket 则后台并发服务）。
+	if sockSrv != nil && sockLn != nil {
+		go func() {
+			if err := sockSrv.Serve(sockLn); err != nil && err != http.ErrServerClosed {
+				log.Printf("[fntvplus] gateway socket server exited: %v", err)
+			}
+		}()
+	}
+
+	addr := ":" + tcpPort
+	tcpSrv := &http.Server{
+		Addr:    addr,
+		Handler: gateway.StripMiddleware(tcpAuthGate(srv, cfg)),
+	}
+	go func() {
+		sig := <-sigCh
+		log.Printf("[fntvplus] 收到退出信号 %v，优雅关闭服务…", sig)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		_ = tcpSrv.Shutdown(ctx)
+		if sockSrv != nil {
+			_ = sockSrv.Shutdown(ctx)
+		}
+		cancel()
+		if sockPath != "" {
+			_ = os.Remove(sockPath)
+		}
+	}()
 	log.Printf("[fntvplus] v%s listening on %s (etc=%s var=%s dest=%s)", appVersion, addr, *etcDir, *varDir, *destDir)
 	if gate.Enabled() {
 		log.Printf("[fntvplus] TCP 访问密码门禁已开启（未验证的端口直连请求将看到密码页；统一网关入口免输）")
 	}
-	if err := http.ListenAndServe(addr, gateway.StripMiddleware(tcpAuthGate(srv, cfg))); err != nil {
+	if err := tcpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("listen %s: %v", addr, err)
 	}
 }
@@ -195,28 +277,19 @@ func readManifestField(destDir, key string) string {
 	return strings.TrimSpace(m[1])
 }
 
-// serveSocket 在 sockPath 创建并监听 Unix socket，随后在后台 goroutine 常驻服务。
-// fnOS 网关按 gatewaySocket 约定把 /app/<appname>/* 请求转发到该 socket。
-func serveSocket(sockPath string, h http.Handler) error {
+// listenSocket 在 sockPath 创建并监听 Unix socket，权限收敛为 0660（禁止 0666 全局可写，符合最小权限红线）。
+func listenSocket(sockPath string, h http.Handler) (net.Listener, *http.Server, error) {
 	if err := os.Remove(sockPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove stale socket: %w", err)
+		return nil, nil, fmt.Errorf("remove stale socket: %w", err)
 	}
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	// 应用以 package 用户运行时，显式放宽 socket 权限确保 fnOS 统一网关进程可连接读写。
 	if err := os.Chmod(sockPath, 0o660); err != nil {
 		log.Printf("[fntvplus] WARN: chmod 0660 %s: %v", sockPath, err)
-	} else if err2 := os.Chmod(sockPath, 0o666); err2 != nil {
-		log.Printf("[fntvplus] WARN: chmod 0666 %s: %v", sockPath, err2)
 	}
-	go func() {
-		if err := http.Serve(ln, h); err != nil && err != http.ErrServerClosed {
-			log.Printf("[fntvplus] gateway socket server exited: %v", err)
-		}
-	}()
-	return nil
+	return ln, &http.Server{Handler: h}, nil
 }
 
 // resolveUpstream 推导回环上游地址：候选按优先级排列，做 TCP 活性探测择优。

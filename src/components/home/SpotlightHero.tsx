@@ -59,12 +59,17 @@ function buildSnapshot(
   dir: 1 | -1,
   item: MediaItem,
   logos: Record<string, string>,
+  posters?: Record<string, string>,
   metaMap?: Record<string, HeroMeta>,
+  visualReady = true,
 ): StageSnapshot {
   const resolvedMeta = resolveHeroMeta(item, metaMap?.[item.guid]);
   const segments = heroMetaSegments(resolvedMeta);
   const logoSrc = logos[item.guid] ? imgUrl(logos[item.guid]) : "";
-  const posterSrc = item.poster ? imgUrl(item.poster) : "";
+  // 海报立卡优先使用用户偏好海报 / TMDB 首张海报；全新未缓存条目在等待首帧就绪窗口内
+  // 不先塞飞牛旧海报以免闪烁，就绪后若仍无 TMDB 海报再回落飞牛海报。
+  const rawPoster = posters?.[item.guid] || (visualReady ? item.poster || "" : "");
+  const posterSrc = rawPoster ? imgUrl(rawPoster) : "";
   const playSub = resolvedMeta.episodes
     ? resolvedMeta.episodes.replace(/\s*·\s*/g, " ")
     : [resolvedMeta.year, resolvedMeta.kind].filter(Boolean).join(" ");
@@ -83,8 +88,11 @@ function buildSnapshot(
 export function SpotlightHero({
   items,
   bds,
+  posters,
   logos,
   meta,
+  visualReady = true,
+  active = true,
   hasContinue = false,
   onPlay,
   onDetail,
@@ -93,9 +101,15 @@ export function SpotlightHero({
 }: {
   items: MediaItem[];
   bds: Record<string, string>;
+  /** 竖版海报映射（用户偏好海报 → TMDB 首张海报 → 条目原海报兜底） */
+  posters?: Record<string, string>;
   logos: Record<string, string>;
   /** 标签行的 TMDB 补充数据（题材 / 状态 / 集数 / 评分） */
   meta?: Record<string, HeroMeta>;
+  /** 首屏视觉资源（本地缓存 / TMDB / 偏好图）是否已就绪；未就绪前不拿竖版兜底图填满横屏背景 */
+  visualReady?: boolean;
+  /** 当前是否正处于首页视图：切进详情页/其它页时暂停自动轮播，返回后原位继续 */
+  active?: boolean;
   /** 首屏底部是否存在「继续观看」区块：无时主舞台自然下沉至黄金底缘 */
   hasContinue?: boolean;
   onPlay: (t: PlayTarget) => void;
@@ -141,7 +155,7 @@ export function SpotlightHero({
     [],
   );
 
-  const paused = infoHover || dockHover || docHidden;
+  const paused = infoHover || dockHover || docHidden || !active;
 
   // 单源轮播时钟状态（按 copyKey 隔离周期，彻底杜绝旧 cleanup 误扣新页时长）
   const clockRef = useRef(createCycleClock(0, AUTO_MS));
@@ -149,8 +163,15 @@ export function SpotlightHero({
   const activeItem = items[idx];
 
   const backdropOf = useCallback(
-    (it?: MediaItem) => (it ? imgUrl(bds[it.guid] || it.poster || "") : ""),
-    [bds],
+    (it?: MediaItem) => {
+      if (!it) return "";
+      const bd = bds[it.guid];
+      if (bd) return imgUrl(bd);
+      // 尚未完成首屏视觉解析前不把竖版 poster 拉伸充当横屏背景，避免加载瞬间多次切图
+      if (!visualReady) return "";
+      return it.poster ? imgUrl(it.poster) : "";
+    },
+    [bds, visualReady],
   );
 
   const goTo = useCallback(
@@ -165,7 +186,7 @@ export function SpotlightHero({
 
       // 非减弱动效模式下，生成旧前景幽灵层顺向抽离
       if (!reduced && items[idx]) {
-        const ghost = buildSnapshot(copyKey, dir, items[idx], logos, meta);
+        const ghost = buildSnapshot(copyKey, dir, items[idx], logos, posters, meta, visualReady);
         setExiting(ghost);
         if (exitTimerRef.current != null) window.clearTimeout(exitTimerRef.current);
         exitTimerRef.current = window.setTimeout(() => {
@@ -185,7 +206,7 @@ export function SpotlightHero({
       setFront(back);
       setCopyKey(nextKey);
     },
-    [idx, n, front, items, logos, meta, copyKey, reduced, backdropOf],
+    [idx, n, front, items, logos, posters, meta, visualReady, copyKey, reduced, backdropOf],
   );
 
   const step = useCallback((delta: -1 | 1) => goTo(idx + delta, delta), [goTo, idx]);
@@ -207,12 +228,31 @@ export function SpotlightHero({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n]);
 
-  // 当前项高清横图异步到达后，静默刷新前台背景层，避免停留在低清兜底图
+  // 当前项背景图更新（首次异步到位或详情页替换艺术图后）：
+  // · 若前台槽当前为空 → 直接上屏；
+  // · 若前台槽已有旧图 → 先静默预解码新图再原地替换，彻底消除切换瞬间闪黑。
   const activeSrc = activeItem ? backdropOf(activeItem) : "";
+  const frontSrc = layerSrc[front];
   useEffect(() => {
-    if (!activeSrc) return;
-    setLayerSrc((prev) => (prev[front] === activeSrc ? prev : { ...prev, [front]: activeSrc }));
-  }, [activeSrc, front]);
+    if (frontSrc === activeSrc) return;
+    if (!activeSrc || !frontSrc || typeof Image === "undefined") {
+      setLayerSrc((prev) => (prev[front] === activeSrc ? prev : { ...prev, [front]: activeSrc }));
+      return;
+    }
+    let alive = true;
+    const img = new Image();
+    const commit = () => {
+      if (!alive) return;
+      setLayerSrc((prev) => (prev[front] === activeSrc ? prev : { ...prev, [front]: activeSrc }));
+    };
+    img.onload = commit;
+    img.onerror = commit;
+    img.src = activeSrc;
+    if (img.complete && img.naturalWidth > 0) commit();
+    return () => {
+      alive = false;
+    };
+  }, [activeSrc, front, frontSrc]);
 
   // 自动轮播：只依赖 (n, copyKey, paused)，完全与 CSS 进度条动画严丝合缝
   useEffect(() => {
@@ -260,7 +300,7 @@ export function SpotlightHero({
 
   if (n === 0 || !activeItem) return null;
 
-  const currentSnap = buildSnapshot(copyKey, slideDir, activeItem, logos, meta);
+  const currentSnap = buildSnapshot(copyKey, slideDir, activeItem, logos, posters, meta, visualReady);
   const heroVars = {
     "--sphot-bg-fade": `${BG_SPRING_MS}ms`,
     "--sphot-cycle": `${AUTO_MS}ms`,

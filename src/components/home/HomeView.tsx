@@ -24,8 +24,11 @@ export function HomeView({
   continueList,
   carousel,
   carouselBds,
+  carouselPosters,
   carouselLogos,
   carouselMeta,
+  carouselVisualReady = true,
+  homeActive = true,
   carouselLogoOn,
   carouselStyle,
   launchPage,
@@ -45,10 +48,16 @@ export function HomeView({
   continueList: PlayItem[];
   carousel: MediaItem[];
   carouselBds: Record<string, string>;
+  /** 首页轮播竖版海报（用户偏好海报 → TMDB 首张海报 → 条目海报兜底） */
+  carouselPosters?: Record<string, string>;
   carouselLogos: Record<string, string>;
   /** [lc-2390] hero 标签行的 TMDB 补充数据（guid → 题材/状态/集数/评分）。
    *  缺项 = 该项不显示；飞牛条目本体的年份/评分始终兜底。 */
   carouselMeta: Record<string, HeroMeta>;
+  /** 轮播首屏视觉是否已就绪（防冷启动未缓存瞬间先拿竖版兜底图填满背景） */
+  carouselVisualReady?: boolean;
+  /** 首页当前是否处于前台激活态（切进详情页时暂停自动轮播，返回后停在原位） */
+  homeActive?: boolean;
   /** [lc-1438] 「轮播透明标题」开关：关时传空表让 CarouselView 走文字标题。
    *  不在这里过滤数据（数据留着，下次打开开关无需重拉）。 */
   carouselLogoOn: boolean;
@@ -514,8 +523,11 @@ export function HomeView({
             <SpotlightHero
               items={carousel}
               bds={carouselBds}
+              posters={carouselPosters}
               logos={carouselLogos}
               meta={carouselMeta}
+              visualReady={carouselVisualReady}
+              active={homeActive}
               hasContinue={hasContinue}
               onPlay={onPlay}
               onDetail={onOpenItem}
@@ -529,6 +541,8 @@ export function HomeView({
             items={carousel}
             bds={carouselBds}
             logos={carouselLogoOn ? carouselLogos : {}}
+            visualReady={carouselVisualReady}
+            active={homeActive}
             onPlay={onPlay}
             onDetail={onOpenItem}
             onTone={onHeroTone}

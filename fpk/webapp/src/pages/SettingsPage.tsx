@@ -2,6 +2,7 @@
 // 职责：管理分类导航、拉取服务端运行状态，组合四个独立设置分区组件。
 import { useEffect, useState } from "react";
 import {
+  ChevronLeft as IcoBack,
   HardDrive as IcoCache,
   Palette as IcoPalette,
   PlayCircle as IcoPlay,
@@ -43,6 +44,7 @@ export function SettingsPage({
   gatewayUser,
   mediaUsername,
   onLogout,
+  onBack,
 }: {
   theme: "light" | "dark";
   onChangeTheme: (next: "light" | "dark") => void;
@@ -51,6 +53,7 @@ export function SettingsPage({
   gatewayUser?: GatewayIdentity | null;
   mediaUsername?: string;
   onLogout?: () => void;
+  onBack?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTabKey>(readInitialTab);
   const [serverInfo, setServerInfo] = useState<ServerStatusInfo & { gateway?: GatewayIdentity }>({});
@@ -84,7 +87,21 @@ export function SettingsPage({
     <div className="spg-scroll">
       <div className="settings-page spg-shell">
         <aside className="spg-nav" aria-label="设置分类">
-          <h2 className="spg-page-title">设置</h2>
+          <div className="spg-nav-head">
+            {onBack && (
+              <button
+                type="button"
+                className="spg-back-btn"
+                onClick={onBack}
+                title="返回上一页 (Esc)"
+                aria-label="返回上一页"
+              >
+                <IcoBack size={16} strokeWidth={2.2} aria-hidden="true" />
+                <span>返回</span>
+              </button>
+            )}
+            <h2 className="spg-page-title">设置</h2>
+          </div>
           <nav className="spg-nav-list" role="tablist" aria-orientation="vertical">
             {TABS.map((item) => {
               const Icon = item.icon;

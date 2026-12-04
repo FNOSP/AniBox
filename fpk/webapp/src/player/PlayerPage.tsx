@@ -17,7 +17,7 @@ import { DanmakuService } from "./danmaku/DanmakuService";
 import { attachJassub, subtitleProxyUrl, type JassubHandle } from "./subtitles/JassubSubtitle";
 import { isAssSubtitle, parseTextSubtitles, type SubtitleCue } from "./subtitles/subtitleParser";
 import { TextSubtitleOverlay } from "./subtitles/TextSubtitleOverlay";
-import { padEp, type EpisodeItem, type SeasonOption } from "./EpisodePanel";
+import { padEp, type EpisodeItem, type SeasonOption } from "./episodeTypes";
 import { MpvTopBar } from "./components/MpvTopBar";
 import { MpvBottomBar } from "./components/MpvBottomBar";
 import { MpvMenuPopup } from "./components/MpvMenuPopup";

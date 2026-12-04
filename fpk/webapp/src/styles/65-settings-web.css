@@ -42,6 +42,51 @@
   gap: var(--sp-3);
 }
 
+.spg-nav-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+button.spg-back-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 13px 0 8px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--bg-2);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+button.spg-back-btn:hover {
+  background: var(--hover-strong);
+  border-color: var(--line-strong);
+}
+
+button.spg-back-btn:active {
+  transform: scale(0.97);
+}
+
+html.perf button.spg-back-btn {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .spg-page-title {
   margin: 0;
   padding-left: 12px;
@@ -640,8 +685,18 @@ button.spg-link-btn:hover {
     gap: var(--sp-2);
   }
 
+  .spg-nav-head {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+
+  button.spg-back-btn {
+    height: 34px;
+  }
+
   .spg-page-title {
-    padding-left: 2px;
+    padding-left: 0;
   }
 
   .spg-nav-list {
@@ -714,6 +769,7 @@ button.spg-link-btn:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .spg-main,
+  button.spg-back-btn,
   button.spg-nav-item::before,
   .spg-switch-knob,
   .spg-seg-thumb {

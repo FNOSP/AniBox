@@ -3,7 +3,7 @@
 import type { MpvIconName } from "../icons/mpvIcons";
 import type { MpvMenuKind } from "../hooks/useHoverMenu";
 import type { PlaybackSnapshot } from "../PlaybackManager";
-import type { EpisodeItem, SeasonOption } from "../EpisodePanel";
+import type { EpisodeItem, SeasonOption } from "../episodeTypes";
 import type { DanmakuController } from "../danmaku/DanmakuLayer";
 import type { ChapterMark } from "./MpvSeekBar";
 import {
@@ -14,7 +14,7 @@ import {
   type VideoVisualState,
 } from "./VideoFilterStyle";
 import { formatBitrate, formatChannels, formatShortTs, formatTime } from "../formatTime";
-import { padEp } from "../EpisodePanel";
+import { padEp } from "../episodeTypes";
 import { imgUrl } from "../../lib/images";
 import { DEFAULT_DANMAKU_STYLE } from "../danmaku/DanmakuEngine";
 

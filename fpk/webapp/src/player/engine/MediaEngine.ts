@@ -1,6 +1,26 @@
 // player/engine/MediaEngine.ts —— 播放引擎统一接口。
 // 引擎无关：Emby 风格播放页 UI 只面对本接口。
 
+import {
+  canDirectPlayNative,
+  detectBrowserCapabilities,
+  pickTranscodeChannels,
+  pickTranscodeVideoEncoder,
+  shouldForceSdr,
+  type BrowserMediaCapabilities,
+  type DirectPlayProbeInput,
+} from "./browserCapabilities";
+
+export {
+  canDirectPlayNative,
+  detectBrowserCapabilities,
+  pickTranscodeChannels,
+  pickTranscodeVideoEncoder,
+  shouldForceSdr,
+  type BrowserMediaCapabilities,
+  type DirectPlayProbeInput,
+};
+
 export type EngineKind = "native" | "hls" | "wasm";
 
 /** 引擎事件（驱动 OSD、弹幕、缓冲条、音量/倍速与连播）。 */
@@ -22,6 +42,8 @@ export interface MediaEngineEvents {
 /** 音轨/字幕轨描述（来自 mediainfo 全量字段）。 */
 export interface TrackDesc {
   guid: string;
+  /** 飞牛音频/字幕流序号（media.resetAudio 必传 audioIndex） */
+  index?: number;
   title: string;
   language: string;
   codec: string;
@@ -63,17 +85,21 @@ export function isHlsUrl(url: string): boolean {
   return /\.m3u8(\?|$)/i.test(url) || url.includes("preset.m3u8");
 }
 
-/** 浏览器原生解码能力探测（容器 + 视频/音频编码校验）。 */
-export function canNativePlay(container: string, videoCodec: string, audioCodec: string): boolean {
-  const v = document.createElement("video");
-  const mime = (c: string, a: string) => `video/mp4; codecs="${c}, ${a}"`;
-  const vc = videoCodec.toLowerCase();
-  const ac = audioCodec.toLowerCase();
-  const c = container.toLowerCase();
-  if (!(c.includes("mp4") || c.includes("mov") || c.includes("m4v"))) return false;
-  if (!(vc.includes("avc") || vc.includes("h264") || vc.includes("h.264"))) return false;
-  if (!(ac.includes("aac") || ac.includes("mp3"))) return false;
-  return v.canPlayType(mime("avc1.640028", "mp4a.40.2")) !== "";
+/** 浏览器原生解码能力探测（兼容旧签名，内部走飞牛同源 canDirectPlayNative）。 */
+export function canNativePlay(
+  container: string,
+  videoCodec: string,
+  audioCodec: string,
+  opts?: { wrapper?: string; videoProfile?: string; isDefaultAudio?: boolean },
+): boolean {
+  return canDirectPlayNative({
+    wrapper: opts?.wrapper,
+    container,
+    videoCodec,
+    videoProfile: opts?.videoProfile,
+    audioCodec,
+    isDefaultAudio: opts?.isDefaultAudio,
+  }).supported;
 }
 
 /** WebCodecs 硬解探测（同步检测 API 存在性）。 */

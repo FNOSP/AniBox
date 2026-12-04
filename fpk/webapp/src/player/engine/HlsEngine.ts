@@ -131,6 +131,12 @@ export class HlsEngine implements MediaEngine {
     if (!this.video) return;
     this.teardownHls();
     this.clearPendingMeta();
+    // 清理上一轮直连残留 src（如直连格式报错自动回退 HLS 转码时），防止残留错误态
+    this.currentUrl = "";
+    if (this.video.getAttribute("src")) {
+      this.video.removeAttribute("src");
+      this.video.load();
+    }
     this.currentUrl = url;
     if (Hls.isSupported()) {
       const hls = new Hls({

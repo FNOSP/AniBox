@@ -37,6 +37,7 @@ export interface MpvBottomBarProps {
   chapters: ChapterMark[];
   hasMultiQuality: boolean;
   currentQualityHeight: number;
+  currentQualityLabel?: string;
   subLabel: string;
   audioLabel: string;
   playlistPosText: string;
@@ -178,6 +179,7 @@ export function MpvBottomBar(props: MpvBottomBarProps) {
     chapters,
     hasMultiQuality,
     currentQualityHeight,
+    currentQualityLabel,
     subLabel,
     audioLabel,
     playlistPosText,
@@ -277,7 +279,11 @@ export function MpvBottomBar(props: MpvBottomBarProps) {
 
   const playIcon: MpvIconName = eofReached ? "replay" : playing ? "pause" : "play";
   const speedText = `倍速 ${rate % 1 === 0 ? rate.toFixed(1) : Number(rate.toFixed(2))}×`;
-  const qualityTip = currentQualityHeight > 0 ? `清晰度 ${currentQualityHeight}p` : "清晰度 原画";
+  const qualityTip = currentQualityLabel
+    ? `清晰度 ${currentQualityLabel}`
+    : currentQualityHeight > 0
+      ? `清晰度 ${currentQualityHeight}p`
+      : "清晰度 原画";
 
   const setVolFromClientX = (clientX: number) => {
     const el = volTrackRef.current;

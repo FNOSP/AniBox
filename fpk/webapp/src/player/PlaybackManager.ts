@@ -1,24 +1,45 @@
-// player/PlaybackManager.ts —— Emby 风格网页播放器编排核心。
+// player/PlaybackManager.ts —— 网页播放器编排核心（1:1 对齐飞牛官方原生网页播放链路）。
 //
-// 职责：
-//   1. 起播链路：play/info → qualities (mediainfo 全量) → 原生直连 / 飞牛转码 HLS / 直播 HLS；
-//   2. 音轨切换（switchAudioTrack）：安全停旧会话并按新音轨续播；
-//   3. 清晰度三分支切换（switchTo）：直连保活 / resetQuality 原地换档 / 重建转码；
-//   4. 进度双向同步（10s 自动 + 事件即时 + 停止显式释放转码会话）；
-//   5. Emby 招牌「媒体统计信息 (Stats for Nerds)」实时快照生成。
+// 核心链路：
+//   1. 起播：play/info(guid, mediaGuid) → qualities(guid, mediaGuid) 拿完整流信息与原样清晰度档位；
+//   2. 流决策（对齐飞牛官方 k2/RawFile）：
+//      · 浏览器可原生直连（MP4/MOV/MKV/WebM + H.264/HEVC/AV1/VP9 + AAC/MP3/FLAC/Opus 等）→
+//        直接走 /app/fntvplus/api/bridge/webapp/stream/direct/{guid}?mediaGuid=...&ext=... 无损原画直连；
+//      · 原画直连起播阶段若遇浏览器解封装/解码异常 → 自动静默无感回退飞牛原画最高码率 HLS 转码；
+//      · 不支持直连时直接走飞牛高码率转码（原样 resolution + 严格 bps bitrate + 按浏览器能力选编码/声道/HDR映射）；
+//   3. 清晰度切换：原画直连 / media.resetQuality 原地换档 / 新建转码会话（精确支持同分辨率多码率）；
+//   4. 音轨切换：转码态优先 media.resetAudio 原地切轨，切回默认音轨且原画可直连时自动恢复无损直连；
+//   5. 进度双向同步（10s 自动 + 事件即时 + 显式 media.quit 释放会话）。
 
 import { HlsEngine } from "./engine/HlsEngine";
 import { WasmEngine, probeWasmDecoder, hasSharedArrayBuffer } from "./engine/WasmEngine";
 import {
-  canNativePlay,
+  canDirectPlayNative,
   hasWebCodecsHevc,
+  pickTranscodeChannels,
+  pickTranscodeVideoEncoder,
+  shouldForceSdr,
   type MediaEngine,
   type MediaEngineEvents,
   type TrackDesc,
 } from "./engine/MediaEngine";
 import { withTimeout } from "./withTimeout";
-import { fetchPlayInfo, fetchQualities, stopStream } from "../api/detailData";
-import { switchQuality, normalizeTiers, type QualityTier } from "./quality";
+import {
+  fetchPlayInfo,
+  fetchQualities,
+  requestResetAudio,
+  requestTranscode,
+  stopStream,
+} from "../api/detailData";
+import {
+  ensureBps,
+  fnResolutionForHeight,
+  formatResolutionLabel,
+  normalizeTiers,
+  switchQuality,
+  tierKey,
+  type QualityTier,
+} from "./quality";
 import { ProgressReporter } from "./progress";
 import type { PlayTarget } from "../types";
 
@@ -30,11 +51,15 @@ export type PlayBadge =
 
 export interface MediaSourceStats {
   container: string;
+  wrapper: string;
   videoCodec: string;
   videoProfile: string;
   sourceWidth: number;
   sourceHeight: number;
+  /** 片源原始视频码率（bps） */
   videoBitrate: number;
+  /** 当前实际播放通道码率（bps：直连=片源码率，转码=所选档位码率） */
+  activeBitrate: number;
   videoFps: number;
   colorTransfer: string;
   colorPrimaries: string;
@@ -51,6 +76,9 @@ export interface PlaybackSnapshot {
   badge: PlayBadge;
   tiers: QualityTier[];
   currentHeight: number;
+  currentTierKey: string;
+  currentTierLabel: string;
+  canDirectOriginal: boolean;
   currentAudioGuid: string;
   audioTracks: TrackDesc[];
   subtitleTracks: TrackDesc[];
@@ -68,11 +96,13 @@ export interface PlaybackManagerEvents {
 
 const EMPTY_META: MediaSourceStats = {
   container: "",
+  wrapper: "",
   videoCodec: "",
   videoProfile: "",
   sourceWidth: 0,
   sourceHeight: 0,
   videoBitrate: 0,
+  activeBitrate: 0,
   videoFps: 0,
   colorTransfer: "",
   colorPrimaries: "",
@@ -94,17 +124,23 @@ export class PlaybackManager {
   private qualities: any = null;
   private tiers: QualityTier[] = [];
   private currentHeight = 0;
+  private currentTierKey = "original";
   private currentAudioGuid = "";
   private currentLink = "";
   private isTranscode = false;
   private isLive = false;
+  private canDirectOriginal = false;
+  private directFallbackArmed = false;
+  private directFallbackUsed = false;
+  private directStable = false;
+  private directFallbackFn: ((err: Error) => Promise<void>) | null = null;
   private badge: PlayBadge = { state: "native", reason: "" };
   private audioTracks: TrackDesc[] = [];
   private subtitleTracks: TrackDesc[] = [];
   private sourceMeta: MediaSourceStats = { ...EMPTY_META };
   private destroyed = false;
   private localKey: string;
-  /** 直连软解开关（WasmEngine 待 libmedia 资产就位后开放，默认直接走原生直连或飞牛转码）。 */
+  /** 直连软解开关（WasmEngine 留作扩展，默认走原生无损直连或飞牛高码率转码）。 */
   directMode: "smart" | "force" | "off" = "off";
 
   constructor(localKey: string, events: PlaybackManagerEvents = {}) {
@@ -113,22 +149,61 @@ export class PlaybackManager {
     this.reporter = new ProgressReporter(localKey);
   }
 
-  /** 起播：先挂干净的 HlsEngine <video>，再走网络决策与加载。 */
+  /** 起播：先挂干净的 HlsEngine <video>，再走飞牛官方同源流决策与加载。 */
   async start(target: PlayTarget, engineHost: HTMLElement, events: MediaEngineEvents): Promise<void> {
     this.target = target;
     this.isLive = false;
+    this.canDirectOriginal = false;
+    this.directFallbackArmed = false;
+    this.directFallbackUsed = false;
+    this.directStable = false;
+    this.directFallbackFn = null;
 
-    const eng = new HlsEngine(events);
+    // 包装引擎事件：原画直连起播阶段一旦出现解码/解封装不兼容，立即自动无感切换飞牛原画最高码率转码
+    const wrappedEvents: MediaEngineEvents = {
+      ...events,
+      onPlaying: () => {
+        if (!this.isTranscode) {
+          this.directStable = true;
+          this.directFallbackArmed = false;
+        }
+        events.onPlaying?.();
+      },
+      onError: (err: Error) => {
+        if (
+          !this.destroyed &&
+          !this.isTranscode &&
+          this.directFallbackArmed &&
+          !this.directFallbackUsed &&
+          !this.directStable &&
+          this.directFallbackFn
+        ) {
+          this.directFallbackArmed = false;
+          this.directFallbackUsed = true;
+          console.warn("[playback] 原画直连起播受限，自动无缝切换飞牛原画高码率转码:", err);
+          void this.directFallbackFn(err).catch((fallbackErr) => {
+            if (!this.destroyed) {
+              events.onError?.(fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr)));
+            }
+          });
+          return;
+        }
+        events.onError?.(err);
+      },
+    };
+
+    const eng = new HlsEngine(wrappedEvents);
     await this.startEngine(eng, engineHost);
     this.badge = { state: "transcode", reason: "正在起播" };
     this.emitSnapshot();
 
-    // ① play/info
-    const info = await withTimeout(fetchPlayInfo(target.guid), "播放信息");
+    // ① play/info（透传可选 mediaGuid，支持多版本精确起播）
+    const info = await withTimeout(fetchPlayInfo(target.guid, target.mediaGuid), "播放信息");
     if (this.destroyed) return;
     this.playInfo = info;
     const item = info?.item ?? {};
     const itemGuid = String(item.guid ?? target.guid);
+    const preferredMediaGuid = String(target.mediaGuid ?? info?.media_guid ?? item.media_guid ?? "").trim();
     let resumeSec = Number(info?.ts ?? item.ts ?? 0) || 0;
     const knownDuration = Number(item.duration ?? info?.duration ?? 0) || 0;
     if (knownDuration > 0 && (resumeSec >= knownDuration - 30 || resumeSec >= knownDuration)) {
@@ -139,16 +214,19 @@ export class PlaybackManager {
     const liveUrl = (info as any)?.live_url ?? (info as any)?.liveUrl;
     if (liveUrl) {
       this.isLive = true;
-      await this.startHls(liveUrl, engineHost, events, itemGuid, 0, "直播");
+      await this.startHls(liveUrl, engineHost, wrappedEvents, itemGuid, 0, "直播");
       this.engine?.play();
       return;
     }
 
-    // ② qualities（mediainfo 全量）
+    // ② qualities（mediainfo 全量，精确匹配 mediaGuid）
     let qs: any = null;
     let qualitiesErr = "";
     try {
-      qs = await withTimeout(fetchQualities(itemGuid), "媒体信息");
+      qs = await withTimeout(
+        fetchQualities(itemGuid, preferredMediaGuid ? { mediaGuid: preferredMediaGuid } : { sourceIndex: 0 }),
+        "媒体信息",
+      );
       if (this.destroyed) return;
       this.qualities = qs;
       this.tiers = normalizeTiers(qs?.qualities ?? []);
@@ -160,8 +238,16 @@ export class PlaybackManager {
     }
 
     const fileGuid = String(qs?.fileGuid ?? "");
+    const mediaGuid = String(qs?.mediaGuid ?? preferredMediaGuid ?? "").trim();
     const videoGuid = String(qs?.videoGuid ?? "");
-    const audioGuid = String(qs?.audioGuid ?? this.audioTracks.find((a) => a.isDefault)?.guid ?? this.audioTracks[0]?.guid ?? "");
+    const preferredAudio = String(info?.audio_guid ?? "").trim();
+    const audioGuid = String(
+      (preferredAudio && this.audioTracks.some((a) => a.guid === preferredAudio) ? preferredAudio : "") ||
+        qs?.audioGuid ||
+        this.audioTracks.find((a) => a.isDefault)?.guid ||
+        this.audioTracks[0]?.guid ||
+        "",
+    );
     this.currentAudioGuid = audioGuid;
 
     if (!fileGuid) {
@@ -170,99 +256,83 @@ export class PlaybackManager {
     }
 
     const fileName = String((qs?.mediainfo?.file_stream as any)?.file_name ?? "");
-    const container = fileName.includes(".") ? fileName.split(".").pop() ?? "" : "";
+    const ext = fileName.includes(".") ? (fileName.split(".").pop() ?? "").trim() : "";
     const vStream = (qs?.mediainfo?.video_stream as any) ?? {};
-    const aStream =
-      (qs?.mediainfo?.audio_streams_full ?? qs?.mediainfo?.audio_streams ?? [])[0] ?? {};
-    const vCodec = String(qs?.codecName ?? vStream.codec_name ?? "");
-    const aCodec = String(aStream?.codec_name ?? "aac");
+    const wrapper = String(qs?.wrapper ?? vStream.wrapper ?? "").trim();
+    const rawAudioList = qs?.mediainfo?.audio_streams_full ?? qs?.mediainfo?.audio_streams ?? [];
+    const selectedAudioRaw =
+      (Array.isArray(rawAudioList) ? rawAudioList.find((a: any) => String(a?.guid ?? "") === audioGuid) : null) ??
+      (Array.isArray(rawAudioList) ? rawAudioList[0] : null) ??
+      {};
+    const selectedAudioDesc = this.audioTracks.find((a) => a.guid === audioGuid) ?? this.audioTracks[0];
+    const isDefaultAudio =
+      this.audioTracks.length <= 1 ? true : selectedAudioDesc ? selectedAudioDesc.isDefault : true;
 
-    const rawFps = Number(vStream.avg_frame_rate_num ?? vStream.fps ?? 0) || parseFrameRate(vStream.avg_frame_rate ?? vStream.r_frame_rate);
+    const vCodec = String(qs?.codecName ?? vStream.codec_name ?? "");
+    const vProfile = String(qs?.profile ?? vStream.profile ?? "");
+    const aCodec = String(selectedAudioRaw?.codec_name ?? selectedAudioDesc?.codec ?? "aac");
+    const rawFps =
+      Number(vStream.avg_frame_rate_num ?? vStream.fps ?? 0) ||
+      parseFrameRate(vStream.avg_frame_rate ?? vStream.r_frame_rate);
+    const srcBitrate = Number(vStream.bps ?? this.tiers[0]?.bitrate ?? 0) || 0;
+
     this.sourceMeta = {
-      container: container.toUpperCase(),
+      container: ext.toUpperCase() || wrapper.toUpperCase(),
+      wrapper,
       videoCodec: vCodec.toUpperCase(),
-      videoProfile: String(qs?.profile ?? vStream.profile ?? ""),
+      videoProfile: vProfile,
       sourceWidth: Number(qs?.width ?? vStream.width ?? 0) || 0,
       sourceHeight: Number(qs?.height ?? vStream.height ?? 0) || 0,
-      videoBitrate: Number(vStream.bps ?? this.tiers[0]?.bitrate ?? 0) || 0,
+      videoBitrate: srcBitrate,
+      activeBitrate: srcBitrate,
       videoFps: rawFps,
       colorTransfer: String(vStream.color_transfer ?? ""),
       colorPrimaries: String(vStream.color_primaries ?? ""),
       colorRangeType: String(vStream.color_range_type ?? vStream.video_range ?? ""),
       bitDepth: Number(vStream.bit_depth ?? vStream.bits_per_raw_sample ?? 0) || 0,
       audioCodec: aCodec.toUpperCase(),
-      audioBitrate: Number(aStream?.bps ?? aStream?.bit_rate ?? 0) || 0,
-      audioChannels: Number(aStream?.channels ?? 0) || 0,
-      audioLanguage: String(aStream?.language ?? aStream?.title ?? ""),
+      audioBitrate: Number(selectedAudioRaw?.bps ?? selectedAudioRaw?.bit_rate ?? 0) || 0,
+      audioChannels: Number(selectedAudioRaw?.channels ?? selectedAudioDesc?.channels ?? 0) || 0,
+      audioLanguage: String(selectedAudioRaw?.language ?? selectedAudioRaw?.title ?? ""),
       fileName,
     };
 
-    // ③ 四态决策
-    const decision = this.decide(container, vCodec, aCodec, this.subtitleTracks.length);
-    this.badge = decision.badge;
+    // ③ 飞牛同源流决策：判断当前片源 + 浏览器能否走原画无损直连
+    const directProbe = canDirectPlayNative({
+      wrapper,
+      container: ext,
+      videoCodec: vCodec,
+      videoProfile: vProfile,
+      audioCodec: aCodec,
+      isDefaultAudio,
+    });
+    this.canDirectOriginal = directProbe.supported;
 
-    if (decision.mode === "native") {
-      // ① 原生直连（修复旧版漏 return 导致重复建转码会话的问题！）
-      const url = directUrl(itemGuid);
-      await this.engine!.openDirect(url, { startSec: resumeSec });
-      this.currentLink = url;
-      this.isTranscode = false;
-      this.currentHeight = 0;
-      this.startReporting(itemGuid, resumeSec);
+    const startOriginalTranscode = async (reason: string, atSec: number) => {
+      const remuxTier = this.tiers[0];
+      const srcH = this.sourceMeta.sourceHeight || 1080;
+      const resolution = remuxTier?.resolution || fnResolutionForHeight(srcH);
+      const bitrate = ensureBps(remuxTier?.bitrate || this.sourceMeta.videoBitrate, remuxTier?.height || srcH);
+      const channels = pickTranscodeChannels(this.sourceMeta.audioChannels);
+      const forcedSdr = shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType) ? 1 : 0;
+
+      this.badge = { state: "transcode", reason };
       this.emitSnapshot();
-      this.ev.onEngineReady?.(this.engine!);
-      this.engine?.play();
-      return;
-    }
 
-    if (decision.mode === "wasm") {
-      try {
-        const probe = await probeWasmDecoder();
-        if (!probe || !hasSharedArrayBuffer()) {
-          throw new Error(`wasm 环境不可用 (decoder=${probe} sab=${hasSharedArrayBuffer()})`);
-        }
-        await this.startEngine(new WasmEngine(events), engineHost);
-        await (this.engine as WasmEngine).openDirect(directUrl(itemGuid), { startSec: resumeSec });
-        this.currentLink = directUrl(itemGuid);
-        this.isTranscode = false;
-        this.currentHeight = 0;
-        this.startReporting(itemGuid, resumeSec);
-        this.emitSnapshot();
-        this.ev.onEngineReady?.(this.engine!);
-        this.engine?.play();
-        return;
-      } catch (e) {
-        console.warn("[playback] wasm 直连不可用，自动回退转码:", e);
-        this.badge = { state: "transcode", reason: "浏览器需转码" };
-        await this.startEngine(new HlsEngine(events), engineHost);
-        this.emitSnapshot();
-      }
-    }
-
-    // ② 转码会话（主路径）
-    try {
-      const mediaGuidFallback = String(
-        this.playInfo?.media_guid ?? item.media_guid ?? qs?.mediaGuid ?? "",
-      ).trim();
-      const srcH = this.sourceMeta.sourceHeight;
-      const fallbackRes =
-        srcH >= 2160 ? "4K" : srcH >= 1440 ? "1440p" : srcH >= 1080 ? "1080p" : srcH >= 720 ? "720p" : "480p";
-      const fallbackBitrate =
-        Number(this.tiers[0]?.bitrate ?? 0) ||
-        Math.round(this.sourceMeta.videoBitrate / 1000) ||
-        8000;
       const r = await withTimeout(
-        requestTranscodeSession({
+        requestTranscode({
           itemGuid,
-          mediaGuid: mediaGuidFallback,
+          mediaGuid,
           fileGuid,
           videoGuid,
-          audioGuid,
-          subtitleGuid: "", // 字幕走前端 JASSUB / 文本层独立渲染，不强烧录
-          codecName: vCodec,
-          resolution: this.tiers[0]?.resolution ?? fallbackRes,
-          bitrate: Math.round(this.tiers[0]?.bitrate ?? fallbackBitrate),
-          startSeconds: Math.floor(resumeSec),
+          audioGuid: this.currentAudioGuid || audioGuid,
+          subtitleGuid: "", // 字幕走前端 JASSUB / 文本层独立渲染，不强烧录画质
+          videoEncoder: pickTranscodeVideoEncoder(vCodec, vProfile),
+          resolution,
+          bitrate,
+          channels,
+          forcedSdr,
+          startSeconds: Math.floor(atSec),
           oldPlayLink: "",
         }),
         "创建转码会话",
@@ -271,11 +341,63 @@ export class PlaybackManager {
         void stopStream(r.playLink);
         return;
       }
-      await this.startHls(r.playLink, engineHost, events, itemGuid, resumeSec, this.badge.reason || "转码");
       this.currentHeight = 0;
+      this.currentTierKey = remuxTier ? tierKey(remuxTier) : "original";
+      this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
+      await this.startHls(r.playLink, engineHost, wrappedEvents, itemGuid, atSec, reason);
+      this.engine?.play();
+    };
+
+    if (directProbe.supported) {
+      // ① 原画无损直连（与飞牛官方网页 RawFile 同源，挂载自动高码率转码回退）
+      const url = directUrl(itemGuid, mediaGuid, ext || wrapper);
+      this.badge = { state: "native", reason: "" };
+      this.currentLink = url;
+      this.isTranscode = false;
+      this.currentHeight = 0;
+      this.currentTierKey = this.tiers[0] ? tierKey(this.tiers[0]) : "original";
+      this.directStable = false;
+      this.directFallbackArmed = true;
+      this.directFallbackFn = async () => {
+        this.canDirectOriginal = false;
+        await startOriginalTranscode("自动兼容转码", resumeSec);
+      };
+      await this.engine!.openDirect(url, { startSec: resumeSec });
+      this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();
       this.ev.onEngineReady?.(this.engine!);
       this.engine?.play();
+      return;
+    }
+
+    if (this.shouldTryWasm()) {
+      try {
+        const probe = await probeWasmDecoder();
+        if (!probe || !hasSharedArrayBuffer()) {
+          throw new Error(`wasm 环境不可用 (decoder=${probe} sab=${hasSharedArrayBuffer()})`);
+        }
+        const url = directUrl(itemGuid, mediaGuid, ext || wrapper);
+        await this.startEngine(new WasmEngine(wrappedEvents), engineHost);
+        await (this.engine as WasmEngine).openDirect(url, { startSec: resumeSec });
+        this.currentLink = url;
+        this.isTranscode = false;
+        this.currentHeight = 0;
+        this.currentTierKey = this.tiers[0] ? tierKey(this.tiers[0]) : "original";
+        this.badge = { state: "wasm", reason: hasWebCodecsHevc() ? "WebCodecs 硬解" : "软解" };
+        this.startReporting(itemGuid, resumeSec);
+        this.emitSnapshot();
+        this.ev.onEngineReady?.(this.engine!);
+        this.engine?.play();
+        return;
+      } catch (e) {
+        console.warn("[playback] wasm 直连不可用，自动回退转码:", e);
+        await this.startEngine(new HlsEngine(wrappedEvents), engineHost);
+      }
+    }
+
+    // ② 原画高码率 HLS 转码（使用飞牛原样 resolution + 严格 bps 满码率）
+    try {
+      await startOriginalTranscode(directProbe.reason || "原画转码", resumeSec);
     } catch (e: any) {
       this.ev.onError?.(new Error(`转码会话创建失败: ${e?.message ?? e}`));
       throw e;
@@ -353,96 +475,203 @@ export class PlaybackManager {
     this.reporter.current = { position: positionSec, duration: durationSec };
   }
 
-  /** 切清晰度（原画直连 / resetQuality 原地换档 / 重建转码）。 */
-  async switchTo(height: number): Promise<void> {
+  /** 切清晰度（支持传 0 表示原画，或精确传 QualityTier 区分同分辨率不同码率）。 */
+  async switchTo(heightOrTier: number | QualityTier): Promise<void> {
     if (!this.target || !this.qualities || !this.engine) return;
     const itemGuid = String(this.playInfo?.item?.guid ?? this.target.guid);
+    const mediaGuid = String(this.qualities?.mediaGuid ?? "");
     const pos = this.engine.position;
+    const targetTier = typeof heightOrTier === "object" ? heightOrTier : undefined;
+    const height = typeof heightOrTier === "number" ? heightOrTier : heightOrTier.isRemux ? 0 : heightOrTier.height;
+    const channels = pickTranscodeChannels(this.sourceMeta.audioChannels);
+    const forcedSdr = shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType) ? 1 : 0;
+
     const r = await switchQuality({
       itemGuid,
       height,
+      targetTier,
       tiers: this.tiers,
-      mediaGuid: String(this.qualities?.mediaGuid ?? ""),
+      canDirectOriginal: this.canDirectOriginal,
+      mediaGuid,
       fileGuid: String(this.qualities?.fileGuid ?? ""),
       videoGuid: String(this.qualities?.videoGuid ?? ""),
       audioGuid: this.currentAudioGuid || String(this.qualities?.audioGuid ?? ""),
       subtitleGuid: "",
       codecName: String(this.qualities?.codecName ?? ""),
+      codecProfile: this.sourceMeta.videoProfile,
+      channels,
+      forcedSdr,
+      sourceHeight: this.sourceMeta.sourceHeight,
+      sourceBitrate: this.sourceMeta.videoBitrate,
       currentTranscodeLink: this.isTranscode ? this.currentLink : "",
       isDirect: !this.isTranscode,
       startSeconds: pos,
     });
+
+    const nextKey = r.tier ? tierKey(r.tier) : "original";
+    const isOrigTarget = height <= 0 || !!targetTier?.isRemux;
+
     if (!r.needReload) {
-      this.currentHeight = r.mode === "direct" ? 0 : height;
+      this.currentHeight = isOrigTarget ? 0 : r.tier?.height || height;
+      this.currentTierKey = nextKey;
+      if (r.bitrate > 0) {
+        this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate };
+      }
+      if (r.mode === "transcode") {
+        const lbl = r.tier ? formatResolutionLabel(r.tier.resolution, r.tier.height) : `${height}p`;
+        this.badge = { state: "transcode", reason: isOrigTarget ? "原画转码" : lbl };
+      }
       this.emitSnapshot();
       return;
     }
+
     this.reporter.immediate(pos, this.engine.duration);
     const wasPlaying = !this.engine.paused;
     if (r.mode === "direct") {
       if (this.isTranscode && this.currentLink) {
         void stopStream(this.currentLink);
       }
-      const url = directUrl(itemGuid);
+      const ext = this.sourceMeta.fileName.includes(".")
+        ? this.sourceMeta.fileName.split(".").pop() ?? ""
+        : this.sourceMeta.wrapper;
+      const url = directUrl(itemGuid, mediaGuid, ext);
+      this.directStable = false;
+      this.directFallbackUsed = false;
+      this.directFallbackArmed = true;
+      this.directFallbackFn = async () => {
+        this.canDirectOriginal = false;
+        await this.switchTo(0);
+      };
       await this.engine.openDirect(url, { startSec: pos });
       this.currentLink = url;
       this.isTranscode = false;
       this.currentHeight = 0;
+      this.currentTierKey = nextKey;
+      this.sourceMeta = { ...this.sourceMeta, activeBitrate: this.sourceMeta.videoBitrate };
       this.badge = { state: "native", reason: "" };
     } else {
+      this.directFallbackArmed = false;
       await this.engine.openHls(r.playLink!, { startSec: pos });
       this.currentLink = r.playLink!;
       this.isTranscode = true;
-      this.currentHeight = height;
-      this.badge = { state: "transcode", reason: `${height}p` };
+      this.currentHeight = isOrigTarget ? 0 : r.tier?.height || height;
+      this.currentTierKey = nextKey;
+      this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || this.sourceMeta.activeBitrate };
+      const lbl = r.tier ? formatResolutionLabel(r.tier.resolution, r.tier.height) : `${height}p`;
+      this.badge = { state: "transcode", reason: isOrigTarget ? "原画转码" : lbl };
     }
     if (wasPlaying) this.engine.play();
     this.emitSnapshot();
   }
 
-  /** Emby 音轨切换：以新音轨重建转码会话并在当前位置无缝续播。 */
+  /** 音轨切换：转码态优先飞牛 media.resetAudio 原地切轨；切回默认音轨且原画支持直连时直接恢复无损直连。 */
   async switchAudioTrack(audioGuid: string): Promise<void> {
     if (!audioGuid || audioGuid === this.currentAudioGuid || !this.target || !this.qualities || !this.engine) {
       return;
     }
     const itemGuid = String(this.playInfo?.item?.guid ?? this.target.guid);
+    const mediaGuid = String(this.qualities?.mediaGuid ?? "");
     const pos = this.engine.position;
     const wasPlaying = !this.engine.paused;
     const prevLink = this.isTranscode ? this.currentLink : "";
+    const picked = this.audioTracks.find((a) => a.guid === audioGuid);
+    const nextAudioCodec = picked?.codec || this.sourceMeta.audioCodec;
+    const nextChannels = pickTranscodeChannels(picked?.channels ?? this.sourceMeta.audioChannels);
 
-    const tier =
-      this.tiers.find((t) => t.height === this.currentHeight) ?? this.tiers[0];
-    const srcH = this.sourceMeta.sourceHeight;
-    const fallbackRes =
-      srcH >= 2160 ? "4K" : srcH >= 1440 ? "1440p" : srcH >= 1080 ? "1080p" : srcH >= 720 ? "720p" : "480p";
+    const ext = this.sourceMeta.fileName.includes(".")
+      ? this.sourceMeta.fileName.split(".").pop() ?? ""
+      : this.sourceMeta.wrapper;
+    const nextDirectProbe = canDirectPlayNative({
+      wrapper: this.sourceMeta.wrapper,
+      container: ext,
+      videoCodec: this.sourceMeta.videoCodec,
+      videoProfile: this.sourceMeta.videoProfile,
+      audioCodec: nextAudioCodec,
+      isDefaultAudio: this.audioTracks.length <= 1 ? true : !!picked?.isDefault,
+    });
+
+    // ① 若切回默认音轨且当前在原画档且浏览器可直连 → 直接无损切回原画直连
+    if (nextDirectProbe.supported && this.currentHeight === 0 && !this.directFallbackUsed) {
+      if (prevLink) void stopStream(prevLink);
+      this.canDirectOriginal = true;
+      this.currentAudioGuid = audioGuid;
+      this.applyPickedAudioMeta(picked);
+      const url = directUrl(itemGuid, mediaGuid, ext);
+      await this.engine.openDirect(url, { startSec: pos });
+      this.currentLink = url;
+      this.isTranscode = false;
+      this.badge = { state: "native", reason: "" };
+      this.sourceMeta = { ...this.sourceMeta, activeBitrate: this.sourceMeta.videoBitrate };
+      this.reporter.immediate(pos, this.engine.duration);
+      if (wasPlaying) this.engine.play();
+      this.emitSnapshot();
+      return;
+    }
+
+    this.canDirectOriginal = nextDirectProbe.supported;
+
+    // ② 转码中优先调飞牛 media.resetAudio 原地切换音轨（零新建会话开销）
+    if (this.isTranscode && prevLink && typeof picked?.index === "number") {
+      try {
+        await withTimeout(
+          requestResetAudio({
+            playLink: prevLink,
+            audioIndex: picked.index,
+            audioEncoder: "aac",
+            channels: nextChannels,
+            startSeconds: Math.floor(pos),
+          }),
+          "原地切换音轨",
+        );
+        this.currentAudioGuid = audioGuid;
+        this.applyPickedAudioMeta(picked);
+        // 重新拉取当前位置 HLS 刷新音频缓冲
+        await this.engine.openHls(prevLink, { startSec: pos });
+        this.reporter.immediate(pos, this.engine.duration);
+        if (wasPlaying) this.engine.play();
+        this.emitSnapshot();
+        return;
+      } catch (e) {
+        console.warn("[playback] media.resetAudio 失败，改用重建转码会话切轨:", e);
+      }
+    }
+
+    // ③ 重建高码率转码会话（严格使用当前清晰度真实 bps 码率，绝不传 8000）
+    const activeTier = this.resolveCurrentTier();
+    const srcH = this.sourceMeta.sourceHeight || 1080;
+    const resolution = activeTier?.resolution || fnResolutionForHeight(this.currentHeight || srcH);
+    const bitrate = ensureBps(
+      activeTier?.bitrate || (this.currentHeight === 0 ? this.sourceMeta.videoBitrate : 0),
+      activeTier?.height || this.currentHeight || srcH,
+    );
+    const forcedSdr = shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType) ? 1 : 0;
+
     const r = await withTimeout(
-      requestTranscodeSession({
+      requestTranscode({
         itemGuid,
-        mediaGuid: String(this.qualities?.mediaGuid ?? ""),
+        mediaGuid,
         fileGuid: String(this.qualities?.fileGuid ?? ""),
         videoGuid: String(this.qualities?.videoGuid ?? ""),
         audioGuid,
         subtitleGuid: "",
-        codecName: String(this.qualities?.codecName ?? ""),
-        resolution: tier?.resolution ?? fallbackRes,
-        bitrate: Math.round(tier?.bitrate ?? 8000),
+        videoEncoder: pickTranscodeVideoEncoder(
+          String(this.qualities?.codecName ?? this.sourceMeta.videoCodec),
+          this.sourceMeta.videoProfile,
+        ),
+        resolution,
+        bitrate,
+        channels: nextChannels,
+        forcedSdr,
         startSeconds: Math.floor(pos),
-        oldPlayLink: "", // 切换音轨需新建会话生效
+        oldPlayLink: "",
       }),
       "切换音轨",
     );
     if (prevLink) void stopStream(prevLink);
 
     this.currentAudioGuid = audioGuid;
-    const picked = this.audioTracks.find((a) => a.guid === audioGuid);
-    if (picked) {
-      this.sourceMeta = {
-        ...this.sourceMeta,
-        audioCodec: picked.codec.toUpperCase() || this.sourceMeta.audioCodec,
-        audioChannels: picked.channels ?? this.sourceMeta.audioChannels,
-        audioLanguage: picked.language || picked.title,
-      };
-    }
+    this.applyPickedAudioMeta(picked);
+    this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
     await this.engine.openHls(r.playLink, { startSec: pos });
     this.currentLink = r.playLink;
     this.isTranscode = true;
@@ -452,11 +681,48 @@ export class PlaybackManager {
     this.emitSnapshot();
   }
 
+  private applyPickedAudioMeta(picked?: TrackDesc): void {
+    if (!picked) return;
+    this.sourceMeta = {
+      ...this.sourceMeta,
+      audioCodec: picked.codec.toUpperCase() || this.sourceMeta.audioCodec,
+      audioChannels: picked.channels ?? this.sourceMeta.audioChannels,
+      audioLanguage: picked.language || picked.title,
+    };
+  }
+
+  private resolveCurrentTier(): QualityTier | undefined {
+    return (
+      this.tiers.find((t) => tierKey(t) === this.currentTierKey) ??
+      (this.currentHeight > 0 ? this.tiers.find((t) => t.height === this.currentHeight) : undefined) ??
+      this.tiers[0]
+    );
+  }
+
+  private computeCurrentTierLabel(): string {
+    if (this.currentHeight === 0) {
+      const remux = this.tiers[0];
+      if (remux) {
+        return `原画 ${formatResolutionLabel(remux.resolution, remux.height)}`;
+      }
+      if (this.sourceMeta.sourceHeight > 0) {
+        return `原画 ${formatResolutionLabel("", this.sourceMeta.sourceHeight)}`;
+      }
+      return "原画";
+    }
+    const active = this.resolveCurrentTier();
+    if (active) return formatResolutionLabel(active.resolution, active.height);
+    return `${this.currentHeight}p`;
+  }
+
   snapshot(): PlaybackSnapshot {
     return {
       badge: this.badge,
       tiers: this.tiers,
       currentHeight: this.currentHeight,
+      currentTierKey: this.currentTierKey,
+      currentTierLabel: this.computeCurrentTierLabel(),
+      canDirectOriginal: this.canDirectOriginal,
       currentAudioGuid: this.currentAudioGuid,
       audioTracks: this.audioTracks,
       subtitleTracks: this.subtitleTracks,
@@ -471,28 +737,11 @@ export class PlaybackManager {
     this.ev.onSnapshot?.(this.snapshot());
   }
 
-  private decide(container: string, vCodec: string, aCodec: string, _subCount: number): {
-    mode: "native" | "transcode" | "wasm";
-    badge: PlayBadge;
-  } {
-    if (canNativePlay(container, vCodec, aCodec)) {
-      return { mode: "native", badge: { state: "native", reason: "" } };
-    }
+  private shouldTryWasm(): boolean {
     const wantDirect =
       this.directMode === "force" || (this.directMode === "smart" && this.canSmartDirect());
-    if (wantDirect && !isIOS()) {
-      const webcodecs = hasWebCodecsHevc();
-      const small = Number(this.qualities?.height ?? 0) <= 1080;
-      if (webcodecs || small) {
-        return {
-          mode: "wasm",
-          badge: { state: "wasm", reason: webcodecs ? "WebCodecs 硬解" : "软解 ≤1080p" },
-        };
-      }
-    }
-    const reasons: string[] = [];
-    if (!canNativePlay(container, vCodec, aCodec)) reasons.push("容器/编码不兼容直连");
-    return { mode: "transcode", badge: { state: "transcode", reason: reasons.join(" ") || "转码" } };
+    if (!wantDirect || isIOS()) return false;
+    return hasWebCodecsHevc() || Number(this.qualities?.height ?? 0) <= 1080;
   }
 
   private canSmartDirect(): boolean {
@@ -510,19 +759,30 @@ export class PlaybackManager {
     const after = this.engine.position;
     if (Math.abs(after - sec) > 5 && Math.abs(after - before) < 1 && this.isTranscode) {
       const itemGuid = String(this.playInfo?.item?.guid ?? this.target?.guid ?? "");
-      const tier = this.tiers.find((t) => t.height === this.currentHeight) ?? this.tiers[0];
-      if (tier && this.qualities) {
+      const tier = this.resolveCurrentTier();
+      if (this.qualities) {
+        const srcH = this.sourceMeta.sourceHeight || 1080;
+        const resolution = tier?.resolution || fnResolutionForHeight(this.currentHeight || srcH);
+        const bitrate = ensureBps(
+          tier?.bitrate || this.sourceMeta.activeBitrate || this.sourceMeta.videoBitrate,
+          tier?.height || srcH,
+        );
         try {
-          const r = await requestTranscodeSession({
+          const r = await requestTranscode({
             itemGuid,
             mediaGuid: String(this.qualities.mediaGuid ?? ""),
             fileGuid: String(this.qualities.fileGuid ?? ""),
             videoGuid: String(this.qualities.videoGuid ?? ""),
             audioGuid: this.currentAudioGuid || String(this.qualities.audioGuid ?? ""),
             subtitleGuid: "",
-            codecName: String(this.qualities.codecName ?? ""),
-            resolution: tier.resolution,
-            bitrate: tier.bitrate,
+            videoEncoder: pickTranscodeVideoEncoder(
+              String(this.qualities.codecName ?? this.sourceMeta.videoCodec),
+              this.sourceMeta.videoProfile,
+            ),
+            resolution,
+            bitrate,
+            channels: pickTranscodeChannels(this.sourceMeta.audioChannels),
+            forcedSdr: shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType) ? 1 : 0,
             startSeconds: Math.floor(sec),
             oldPlayLink: this.currentLink,
           });
@@ -574,6 +834,8 @@ export class PlaybackManager {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.directFallbackArmed = false;
+    this.directFallbackFn = null;
     void this.reporter.stop(this.engine?.position ?? 0, this.engine?.duration ?? 0);
     this.reporter.destroy();
     this.engine?.destroy();
@@ -589,46 +851,19 @@ export class PlaybackManager {
   }
 }
 
-function requestTranscodeSession(body: {
-  itemGuid: string;
-  mediaGuid: string;
-  fileGuid: string;
-  videoGuid: string;
-  audioGuid: string;
-  subtitleGuid: string;
-  codecName: string;
-  resolution: string;
-  bitrate: number;
-  startSeconds: number;
-  oldPlayLink?: string;
-}): Promise<{ playLink: string; inPlace: boolean }> {
-  return import("../api/detailData").then((m) =>
-    m.requestTranscode({
-      itemGuid: body.itemGuid,
-      mediaGuid: body.mediaGuid,
-      fileGuid: body.fileGuid,
-      videoGuid: body.videoGuid,
-      audioGuid: body.audioGuid,
-      subtitleGuid: body.subtitleGuid,
-      videoEncoder:
-        body.codecName && ["hevc", "h265", "av1", "vp8", "vp9"].includes(body.codecName.toLowerCase())
-          ? "hevc"
-          : "h264",
-      resolution: body.resolution,
-      bitrate: body.bitrate,
-      startSeconds: body.startSeconds,
-      oldPlayLink: body.oldPlayLink,
-    }),
-  );
-}
-
-function directUrl(guid: string): string {
-  return `/app/fntvplus/api/bridge/webapp/stream/direct/${encodeURIComponent(guid)}`;
+function directUrl(guid: string, mediaGuid?: string, ext?: string): string {
+  const params = new URLSearchParams();
+  if (mediaGuid) params.set("mediaGuid", mediaGuid);
+  const cleanExt = (ext || "").toLowerCase().trim().split(",")[0];
+  if (cleanExt) params.set("ext", cleanExt);
+  const qs = params.toString();
+  return `/app/fntvplus/api/bridge/webapp/stream/direct/${encodeURIComponent(guid)}${qs ? `?${qs}` : ""}`;
 }
 
 function toTrackDescs(list: any): TrackDesc[] {
   return (Array.isArray(list) ? list : []).map((a: any, idx: number) => ({
     guid: String(a?.guid ?? ""),
+    index: typeof a?.index === "number" ? a.index : idx,
     title: String(a?.title || a?.language || `音轨 ${idx + 1}`),
     language: String(a?.language ?? ""),
     codec: String(a?.codec_name ?? ""),
@@ -640,6 +875,7 @@ function toTrackDescs(list: any): TrackDesc[] {
 function toSubtitleDescs(list: any): TrackDesc[] {
   return (Array.isArray(list) ? list : []).map((s: any, idx: number) => ({
     guid: String(s?.guid ?? ""),
+    index: typeof s?.index === "number" ? s.index : idx,
     title: String(s?.title || s?.language || `字幕 ${idx + 1}`),
     language: String(s?.language ?? ""),
     codec: String(s?.codec_name ?? s?.format ?? ""),

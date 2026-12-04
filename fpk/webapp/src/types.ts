@@ -320,7 +320,7 @@ export type BgmComment = {
 };
 
 
-export type PlayTarget = { guid: string; title: string; tvTitle?: string };
+export type PlayTarget = { guid: string; title: string; tvTitle?: string; mediaGuid?: string };
 
 /** Bangumi 角色（/v0/subjects/{id}/characters，裸数组）：relation=主角/配角/客串；type=分类；
  *  actors=声优列表（取首位展示）；images 与吐槽头像同形（large/grid/medium/small，可相对路径）。 */

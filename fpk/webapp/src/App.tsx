@@ -419,6 +419,7 @@ export function WebApp() {
         guid: e.payload?.guid ?? "",
         title: tvTitle || title || "播放",
         tvTitle: tvTitle || undefined,
+        mediaGuid: e.payload?.mediaGuid || undefined,
       } as PlayTarget);
       setView("player");
     });

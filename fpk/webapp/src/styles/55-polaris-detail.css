@@ -201,8 +201,8 @@ html:not(.perf) .pdt-close {
    `calc(100vh - 180px)` 的 180px 是「让玻璃控制台露一小截」，提示还有内容可滚 ——
    这是很关键的排版决定，不能改。 */
 .pdt-hero {
-  min-height: calc(100vh - 220px);
-  min-height: calc(100vh - 180px - 40px);
+  min-height: calc(var(--vh) - 220px);
+  min-height: calc(var(--vh) - 180px - 40px);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -573,8 +573,8 @@ html:not(.perf) .pdt-close {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
-  backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
   white-space: nowrap;
 }
 
@@ -1656,35 +1656,43 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   gap: 20px;
   align-items: stretch;
 }
+.pdt-specs-grid.has-danmaku {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+}
+.pdt-specs-grid.has-danmaku .pdt-spec-group {
+  padding: 22px 20px;
+}
 .pdt-spec-group {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 8px;
   padding: 24px 28px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.5);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow:
-    inset 0 0.7px 0 rgba(255, 255, 255, 0.9),
-    inset 0 0 0 0.7px rgba(0, 0, 0, 0.1),
-    0 14px 30px rgba(0, 0, 0, 0.18);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 42px rgba(0, 0, 0, 0.3);
   /* [lc-2413] 顺序不能反：压缩器去重时保留「同名属性的最后一条」，
      `-webkit-` 必须写在标准属性**前面**，否则标准那条被吃掉、只剩前缀版
      （Chrome/WebView2 不认 `-webkit-backdrop-filter`，computed 直接是 none）。
      `brightness(1)` 也删掉：恒等变换无作用，但会被压成非法的 `brightness()`。 */
-  -webkit-backdrop-filter: blur(20px) saturate(1.7);
-  backdrop-filter: blur(20px) saturate(1.7);
-  transition: transform 0.2s cubic-bezier(0.25, 1, 0.5, 1), background 0.2s;
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  transition: transform 0.2s cubic-bezier(0.25, 1, 0.5, 1), background 0.2s, border-color 0.2s;
 }
 .pdt-spec-group:hover {
-  background: rgba(255, 255, 255, 0.58);
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.16);
   transform: translateY(-2px);
 }
-/* 组头（Polaris @6912）：13px / 700 / 大写 / 1px 字距 / 黑 55% */
+/* 组头：对齐 .pdt-bgm-coll-k（rgba(255,255,255,0.48)） */
 .pdt-spec-head {
   font-size: 13px;
   font-weight: 700;
-  color: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.48);
   text-transform: uppercase;
   letter-spacing: 1px;
   margin-bottom: 6px;
@@ -1692,29 +1700,30 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   align-items: center;
   gap: 8px;
 }
-/* 值（Polaris @6924）：20px / 600 / 黑 88% / 0.2px 字距 */
+/* 值：对齐 .pdt-bgm-coll-v（rgba(255,255,255,0.92)） */
 .pdt-spec-val {
   font-size: 20px;
   font-weight: 600;
-  color: rgba(0, 0, 0, 0.88);
+  color: rgba(255, 255, 255, 0.92);
   letter-spacing: 0.2px;
   line-height: 1.2;
 }
-/* 标签（Polaris @6932）：13px / 500 / 黑 55% */
+/* 标签：对齐 .pdt-bgm-coll-k（rgba(255,255,255,0.48)） */
 .pdt-spec-lbl {
   font-size: 13px;
   font-weight: 500;
-  color: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.48);
 }
-/* 技术徽标（Polaris @6940）：10px / 700 / 黑 75% / 黑 10% 底 / radius 4 */
+/* 技术徽标：对齐 .pdt-bgm-tag（白 84% / 白 6% 底 / 白 9% 边） */
 .pdt-tech-badge {
   display: inline-block;
   font-size: 10px;
   font-weight: 700;
-  color: rgba(0, 0, 0, 0.75);
-  background: rgba(0, 0, 0, 0.1);
+  color: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 5px;
   margin-top: 4px;
   align-self: flex-start;
 }
@@ -1723,22 +1732,82 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   flex-direction: column;
   gap: 2px;
 }
+/* ── 技术规格 · 第 5 张卡（弹幕三源摘要）──────────────────────────────────── */
+.pdt-dm-head {
+  justify-content: space-between;
+}
+.pdt-dm-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.48);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.pdt-dm-refresh:hover:not(:disabled) {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+.pdt-dm-refresh:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.pdt-dm-refresh.is-spinning svg {
+  animation: pdt-dm-spin 0.85s linear infinite;
+}
+@keyframes pdt-dm-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pdt-dm-refresh.is-spinning svg { animation: none; }
+}
+.pdt-dm-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+.pdt-dm-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  letter-spacing: 0.1px;
+}
+.pdt-dm-pill.is-hit {
+  color: #7ee0a8;
+  background: rgba(52, 199, 120, 0.16);
+  border-color: rgba(52, 199, 120, 0.3);
+}
+.pdt-dm-pill.is-mapped {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.3);
+}
+.pdt-dm-pill.is-ready {
+  color: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+.pdt-dm-pill.is-muted {
+  color: rgba(255, 255, 255, 0.44);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+}
 
 /* ── [lc-2406] 资源详情行（完整路径）────────────────────────────────────────
-   位置：原来展开按钮的地方（规格网格下方）。
-   对照用户给的第二张图：标签与路径同一行、**完整路径**、行尾一个 ›。
-
-   [lc-2407] 用户纠正：「那个长条底加回来」—— 上一版我把玻璃底去掉了（读图二时
-   判断成裸文字行），实际用户要的是**保留原来的玻璃长条底色**，只是内容换成完整路径。
-   所以这里加回与四个规格方块同一套玻璃板配方（`main.css:7005`）：
-   50% 白底 + inset 0.7px 高光 + inset 0.7px 黑 10% 描边 + 0 14px 30px 投影
-   + blur(20px) saturate(1.7)，圆角 14、内边距与 .pdt-spec-group 同档（24px 28px）。
-   这样它和上面四个方块读起来是同一组玻璃元素，而不是一块"掉在地上的裸字"。
-
-   排版：标签与路径同一行（baseline 对齐），行尾一个 › 指向右侧。
-   路径按 `/` 拆段渲染（.pdt-path-seg），段整体不可拆、换行只发生在段间 ——
-   与 `.mved-file-path`（lc-2275/2276）同一套做法，理由写在 PolarisFilePath.tsx 里。
-   最多两行，超出省略；完整路径始终在 title 里，悬停可看。 */
+   暗透液态玻璃表面 1:1 对齐下方 .pdt-bgm-card（.pdt-bgm-empty-bar 圆角 14px）。 */
 .pdt-filepath-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -1749,32 +1818,31 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   min-width: 0;
   box-sizing: border-box;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow:
-    inset 0 0.7px 0 rgba(255, 255, 255, 0.9),
-    inset 0 0 0 0.7px rgba(0, 0, 0, 0.1),
-    0 14px 30px rgba(0, 0, 0, 0.18);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 42px rgba(0, 0, 0, 0.3);
   /* [lc-2413] 顺序不能反：压缩器去重时保留「同名属性的最后一条」，
      `-webkit-` 必须写在标准属性**前面**，否则标准那条被吃掉、只剩前缀版
      （Chrome/WebView2 不认 `-webkit-backdrop-filter`，computed 直接是 none）。
      `brightness(1)` 也删掉：恒等变换无作用，但会被压成非法的 `brightness()`。 */
-  -webkit-backdrop-filter: blur(20px) saturate(1.7);
-  backdrop-filter: blur(20px) saturate(1.7);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
 }
-/* 标签：13px / 600 / **黑 55%**（[lc-2407] 玻璃底是半透明白，深色字才读得清；
-   原来写白 55% 是给"深底裸文字"配的，加到玻璃上会淡到看不见） */
+/* 标签：对齐 .pdt-bgm-coll-k（rgba(255,255,255,0.48)） */
 .pdt-filepath-row-k {
   font-size: 13px;
   font-weight: 600;
-  color: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.48);
   letter-spacing: 0.6px;
   white-space: nowrap;
 }
-/* 路径主体：13px / 等宽 / **黑 88%**（同上，玻璃底上要用深色字）；两行封顶、段间换行 */
+/* 路径主体：对齐 .pdt-bgm-v（rgba(255,255,255,0.9)）；两行封顶、段间换行 */
 .pdt-filepath-row-v {
   font-size: 13px;
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  color: rgba(0, 0, 0, 0.88);
+  color: rgba(255, 255, 255, 0.9);
   line-height: 1.5;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1790,13 +1858,12 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
      多一个空格会让路径看起来有间隙 */
   margin: 0;
 }
-/* 行尾 › ：纯装饰（图二里有），比路径再弱一档
-   [lc-2407] 玻璃底上是深色字，所以这里也用黑（原 白 30% 在白底上等于消失） */
+/* 行尾 › ：纯装饰，弱一档透白 */
 .pdt-filepath-row-chev {
   display: flex;
   align-items: center;
   align-self: center;
-  color: rgba(0, 0, 0, 0.3);
+  color: rgba(255, 255, 255, 0.38);
 }
 .pdt-filepath-row-chev svg {
   width: 14px;
@@ -2083,168 +2150,367 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   color: rgba(255, 255, 255, 0.62);
 }
 
-/* ══════════ 详情标签页（复用 DetailView 的七个面板）══════════════════════
-   这里只把原有 `.dseg.dv2-seg` / `.dbody.dv2-body` 的浅色外观改成
-   Polaris 玻璃控制台的深色语言（**不改结构与行为**：面板本身一行不动）。
-   参考 Polaris 的 `.pw-detail-section-header` 与玻璃胶囊。 */
+/* ══════════ Bangumi 资料区（新版暗色液态玻璃统一风格）══════════════════════
+   与下方 .pdt-tabs-body 共享同一套暗色液态玻璃表面、18px 外圆角、12px 内子卡同心圆圆角。 */
+.pdt-bgm {
+  margin-top: 48px;
+}
+.pdt-bgm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.pdt-bgm-head-l,
+.pdt-bgm-head-r {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pdt-bgm-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pdt-bgm-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+.pdt-bgm-pill.is-rank {
+  border-color: rgba(251, 191, 36, 0.28);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+  font-weight: 600;
+}
+.pdt-bgm-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.84);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.pdt-bgm-action:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #fff;
+}
+.pdt-bgm-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pdt-bgm-empty-bar {
+  padding: 16px 22px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 13px;
+}
+
+.pdt-bgm-card {
+  padding: 24px 28px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 42px rgba(0, 0, 0, 0.3);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 24px 28px;
+}
+.pdt-bgm-card.has-two-cols {
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr);
+  align-items: start;
+}
+.pdt-bgm-left,
+.pdt-bgm-right {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.pdt-bgm-staff {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px 20px;
+}
+.pdt-bgm-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pdt-bgm-k {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.46);
+  line-height: 1.3;
+}
+.pdt-bgm-v {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.9);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.pdt-bgm-names {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.pdt-bgm-name-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+.pdt-bgm-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.pdt-bgm-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 12px;
+  line-height: 1;
+}
+.pdt-bgm-tag-n {
+  color: rgba(255, 255, 255, 0.44);
+  font-variant-numeric: tabular-nums;
+}
+
+.pdt-bgm-scorebox {
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pdt-bgm-score-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pdt-bgm-score-num {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.pdt-bgm-score-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.56);
+  font-variant-numeric: tabular-nums;
+}
+.pdt-bgm-score-rank {
+  color: #fbbf24;
+  font-weight: 600;
+}
+.pdt-bgm-hist {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+}
+.pdt-bgm-hist-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.pdt-bgm-hist-track {
+  width: 100%;
+  height: 58px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+.pdt-bgm-hist-bar {
+  display: block;
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(180deg, #fbbf24, #f59e0b);
+  transition: height 0.25s ease-out;
+}
+.pdt-bgm-hist-lbl {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.44);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.pdt-bgm-coll {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
+  gap: 8px;
+}
+.pdt-bgm-coll-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.pdt-bgm-coll-v {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.pdt-bgm-coll-k {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.48);
+  line-height: 1.2;
+}
+
+/* ══════════ 详情标签页（新版暗色液态玻璃重制）══════════════════════════════
+   适配 Polaris 影院暗色毛玻璃控制台，作用域严格限定在 `.pdt-tabs` 内，
+   不影响经典版 / 杂志版详情页。
+   · 导航：多页签为左对齐紧凑圆角胶囊分段条，单页签直接复刻 .pdt-section-head
+   · 容器：取消固定大高度空洞，改为内容自适应 + max-height 平滑滚动
+   · 表面：深色通透液态玻璃（低透明度白膜 + 细白高光边 + 柔和大阴影） */
 .pdt-tabs {
   margin-top: 48px;
 }
-.pdt-tabs .dv2-seg {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 14px;
+.pdt-tabs-single-head {
+  margin-bottom: 18px;
+}
+.pdt-tabs-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 18px;
+}
+.pdt-tabs-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
 }
-.pdt-tabs .dv2-seg .dseg-btn {
-  color: rgba(255, 255, 255, 0.62);
+.pdt-tabs-btn {
+  height: 34px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
   background: transparent;
-  border-radius: 10px;
-  transition: background 0.2s, color 0.2s;
+  color: rgba(255, 255, 255, 0.68);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
-.pdt-tabs .dv2-seg .dseg-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.9);
+.pdt-tabs-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.94);
 }
-/* 选中态：Polaris 的 `.pw-server-pill.active` 是白底黑字（不用彩色填充） */
-.pdt-tabs .dv2-seg .dseg-btn.active {
-  background: rgba(255, 255, 255, 0.95);
-  color: #000;
+.pdt-tabs-btn:active {
+  transform: scale(0.97);
+}
+.pdt-tabs-btn.active {
+  background: rgba(255, 255, 255, 0.94);
+  color: #090a0d;
   font-weight: 600;
-}
-.pdt-tabs .dv2-seg .dseg-btn::after { display: none; }
-/* Switch 键：与其它标签同尺寸，选中时用系统蓝提示"右列已切在线搜索" */
-.pdt-tabs .dv2-seg .dv2-switch.switch-on {
-  background: rgba(10, 132, 255, 0.9);
-  color: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
 }
 
-/* ── [lc-2413] 影院版式标签体的玻璃容器包裹 ──────────────────────────────────
-   用户给的第二个参考图：内容不是裸压在玻璃控制台上，而是**每块都躺在一张
-   圆角半透明白底的卡片里**（与上面四个规格方块、资源详情行同一套玻璃语言）。
-
-   结构（由 TSX 的 renderPdtTabsBody 给出）：
-     .pdt-tabs-body      外层，负责高度与滚动（不画底）
-       └ .pdt-tabs-card  玻璃板：50% 白底 + inset 高光 + 双层投影 + blur/saturate
-           └ .dv2-body   面板内容（沿用 renderEditorialTabsBody）
-
-   为什么滚动放在外层而不是卡片上：卡片要能"包住"内容并留内边距，
-   滚动条若在卡片内会切掉内边距的右侧视觉；放外层则卡片整体随内容滚动，
-   滚动条贴在卡片外沿，与下方规格区的滚动手感一致。 */
+/* 容器：内容自适应高度，仅在长列表时启用内部滚动，避免大片空白 */
 .pdt-tabs-body {
-  margin-top: 14px;
-  height: min(560px, 62vh);
+  max-height: min(680px, 72vh);
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable;
-  /* 给滚动条留出空间，不让它压住卡片右边缘 */
-  padding-right: 8px;
-  margin-right: -8px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 42px rgba(0, 0, 0, 0.3);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
 }
-.pdt-tabs-body::-webkit-scrollbar { width: 8px; }
+.pdt-tabs-body::-webkit-scrollbar { width: 6px; }
 .pdt-tabs-body::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 999px;
+}
+.pdt-tabs-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
 }
 .pdt-tabs-body::-webkit-scrollbar-track { background: transparent; }
 
 .pdt-tabs-card {
   padding: 24px 28px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.5);
-  box-shadow:
-    inset 0 0.7px 0 rgba(255, 255, 255, 0.9),
-    inset 0 0 0 0.7px rgba(0, 0, 0, 0.1),
-    0 14px 30px rgba(0, 0, 0, 0.18);
-  /* [lc-2413] 不写 `brightness(1)`：它是恒等变换、无视觉作用，但**压缩器会把它
-     优化成 `brightness()`**（空参数），那是无效语法 —— 整条 backdrop-filter
-     会被浏览器丢弃，实测 computed 值变成 `none`，卡片就没有背景模糊了。
-     这类"语义等价但语法非法"的压缩结果不会报错，只能靠 computed 值发现。 */
-  -webkit-backdrop-filter: blur(20px) saturate(1.7);
-  backdrop-filter: blur(20px) saturate(1.7);
-  /* 卡片自己不再滚（滚动在外层），高度由内容决定 */
-  min-height: 100%;
   box-sizing: border-box;
 }
-
-/* 标签体：Polaris 控制台里没有卡片底（内容直接压在玻璃上），
-   高 560px 给一个稳定视口（比经典版矮 —— 它在长页里只是中段一块）。
-   [lc-2413] **这段原来整套是"白字压在深底"的配色**；现在影院版式的标签体已经
-   包进半透明白玻璃卡片（.pdt-tabs-card），白字在那上面等于消失。
-   整套改成深色口径，与 .pdt-spec-group / .pdt-filepath-row 同一套。
-   仍然保留"是否在卡片内"的区分：直接挂在 .pdt-tabs 下（无卡片）时用旧的白字，
-   嵌在 .pdt-tabs-card 里时用深色 —— 这样两条路径都对。 */
-.pdt-tabs .dv2-body {
-  margin-top: 14px;
-  height: min(560px, 62vh);
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding-right: 8px;
-  margin-right: -8px;
-  scrollbar-gutter: stable;
-  color: rgba(255, 255, 255, 0.85);
-}
-.pdt-tabs .dv2-body::-webkit-scrollbar { width: 8px; }
-.pdt-tabs .dv2-body::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.18);
-  border-radius: 999px;
-}
-.pdt-tabs .dv2-body::-webkit-scrollbar-track { background: transparent; }
-
-/* 面板内的深色化（`.dpanel` / `.tmdb-sec` / `.dsec` 等在经典版是浅色卡片）。
-   只在本容器内生效 —— 作用域限制在 `.pdt-tabs`，绝不会溢出到别的页面。 */
-.pdt-tabs .dpanel,
-.pdt-tabs .dpanel-single,
-.pdt-tabs .tmdb-sec,
-.pdt-tabs .dmore {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-}
-.pdt-tabs .tmdb-sec-t,
-.pdt-tabs .dsec-t,
-.pdt-tabs .mved-ov-t {
-  color: rgba(255, 255, 255, 0.5);
-}
-.pdt-tabs .dfold,
-.pdt-tabs .mved-lead,
-.pdt-tabs .dtext {
-  color: rgba(255, 255, 255, 0.82);
-}
-.pdt-tabs .dtag,
-.pdt-tabs .mved-tag {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.78);
-}
-.pdt-tabs .empty {
-  color: rgba(255, 255, 255, 0.4);
-}
-/* 「更多」里的技术行（键值对）与展开区同一套深色语义 */
-.pdt-tabs .dextra-row {
-  border-bottom-color: rgba(255, 255, 255, 0.08);
-}
-.pdt-tabs .dextra-k {
-  color: rgba(255, 255, 255, 0.45);
-}
-.pdt-tabs .dextra-v {
-  color: rgba(255, 255, 255, 0.8);
-}
-
-/* ── [lc-2413] 卡片内的深色覆盖（必须写在上面那一组**之后**）───────────────
-   上面那组白字规则的选择器是 `.pdt-tabs X`（特异性 0,2,0/0,2,1），
-   而卡片内的元素同时命中 `.pdt-tabs .pdt-tabs-card X`（0,3,x）——
-   特异性更高，所以只要写在后面就一定能盖住，不需要 !important。
-   **顺序是关键**：把这段写在白字那组前面会被反盖回去（第一次就踩了这个坑，
-   实测文字仍是白 0.82、面板仍叠着白 0.06 的底）。 */
 .pdt-tabs .pdt-tabs-card .dv2-body {
   height: auto;
   margin-top: 0;
   overflow: visible;
   padding-right: 0;
   margin-right: 0;
-  color: rgba(0, 0, 0, 0.85);
+  color: rgba(255, 255, 255, 0.88);
 }
+
+/* 去掉旧版面板自带的外框，由 .pdt-tabs-body 统一承托 */
 .pdt-tabs .pdt-tabs-card .dpanel,
 .pdt-tabs .pdt-tabs-card .dpanel-single,
 .pdt-tabs .pdt-tabs-card .tmdb-sec,
@@ -2252,94 +2518,408 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   background: transparent;
   border: none;
   border-radius: 0;
+  padding: 0;
+  box-shadow: none;
 }
-.pdt-tabs .pdt-tabs-card .tmdb-sec-t,
-.pdt-tabs .pdt-tabs-card .dsec-t,
-.pdt-tabs .pdt-tabs-card .mved-ov-t {
-  color: rgba(0, 0, 0, 0.5);
-}
-.pdt-tabs .pdt-tabs-card .dfold,
-.pdt-tabs .pdt-tabs-card .mved-lead,
-.pdt-tabs .pdt-tabs-card .dtext {
-  color: rgba(0, 0, 0, 0.82);
-}
-.pdt-tabs .pdt-tabs-card .dtag,
-.pdt-tabs .pdt-tabs-card .mved-tag {
-  background: rgba(0, 0, 0, 0.06);
-  border-color: rgba(0, 0, 0, 0.1);
-  color: rgba(0, 0, 0, 0.72);
-}
+
+/* 通用文字 / 空态 / 加载更多 / 错误重试 */
 .pdt-tabs .pdt-tabs-card .empty,
 .pdt-tabs .pdt-tabs-card .dempty {
-  color: rgba(0, 0, 0, 0.45);
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.48);
 }
-.pdt-tabs .pdt-tabs-card .dextra-row {
-  border-bottom-color: rgba(0, 0, 0, 0.08);
+.pdt-tabs .pdt-tabs-card .bgmc-more {
+  padding: 14px 0 4px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.42);
 }
-.pdt-tabs .pdt-tabs-card .dextra-k {
-  color: rgba(0, 0, 0, 0.45);
+.pdt-tabs .pdt-tabs-card .bgmc-state {
+  padding: 28px 16px;
+  text-align: center;
 }
-.pdt-tabs .pdt-tabs-card .dextra-v {
-  color: rgba(0, 0, 0, 0.8);
+.pdt-tabs .pdt-tabs-card .bgmc-state-t {
+  color: rgba(255, 255, 255, 0.9);
+  font-weight: 600;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-state-d {
+  color: rgba(255, 255, 255, 0.56);
+}
+.pdt-tabs .pdt-tabs-card .bgmc-retry {
+  margin-top: 12px;
+  height: 32px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-retry:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
-/* ── [lc-2416] 关联条目：封面框**跟着图片自身比例走**（不锁死竖版）──────────────
-   用户：「封面是横的就弄横着的，不锁死竖的样式」。
+/* ── 讨论面板（CommunityTab）暗色液态玻璃适配 ── */
+.pdt-tabs .pdt-tabs-card .cv2-work-panel {
+  gap: 22px;
+}
+.pdt-tabs .pdt-tabs-card .cv2-work-topgrid {
+  gap: 16px;
+}
+.pdt-tabs .pdt-tabs-card .cv2-rate-box,
+.pdt-tabs .pdt-tabs-card .cv2-agg-box {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 18px 20px;
+}
+.pdt-tabs .pdt-tabs-card .cv2-rate-boxhd h3,
+.pdt-tabs .pdt-tabs-card .cv2-agg-box h4,
+.pdt-tabs .pdt-tabs-card .cmsec-t {
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 14px;
+  font-weight: 600;
+}
+.pdt-tabs .pdt-tabs-card .cv2-post-time,
+.pdt-tabs .pdt-tabs-card .cv2-rate-label,
+.pdt-tabs .pdt-tabs-card .cv2-composer-starh,
+.pdt-tabs .pdt-tabs-card .cmsec-hint,
+.pdt-tabs .pdt-tabs-card .cmcount,
+.pdt-tabs .pdt-tabs-card .cmtime,
+.pdt-tabs .pdt-tabs-card .cmcounter,
+.pdt-tabs .pdt-tabs-card .cmreplyto {
+  color: rgba(255, 255, 255, 0.5);
+}
+.pdt-tabs .pdt-tabs-card .cv2-star {
+  color: rgba(255, 255, 255, 0.26);
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+.pdt-tabs .pdt-tabs-card .cv2-star:hover {
+  transform: scale(1.1);
+}
+.pdt-tabs .pdt-tabs-card .cv2-star.on {
+  color: #fbbf24;
+}
+.pdt-tabs .pdt-tabs-card .cv2-input,
+.pdt-tabs .pdt-tabs-card .cminput {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.92);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+.pdt-tabs .pdt-tabs-card .cv2-input::placeholder,
+.pdt-tabs .pdt-tabs-card .cminput::placeholder {
+  color: rgba(255, 255, 255, 0.36);
+}
+.pdt-tabs .pdt-tabs-card .cv2-input:focus,
+.pdt-tabs .pdt-tabs-card .cminput:focus {
+  background: rgba(0, 0, 0, 0.38);
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+}
+.pdt-tabs .pdt-tabs-card .cv2-btn-ghost,
+.pdt-tabs .pdt-tabs-card .cmmore {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 13px;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.pdt-tabs .pdt-tabs-card .cv2-btn-ghost:hover:not(:disabled),
+.pdt-tabs .pdt-tabs-card .cmmore:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+.pdt-tabs .pdt-tabs-card .pl-solid {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.94);
+  color: #090a0d;
+  font-weight: 600;
+  transition: background 0.16s ease, transform 0.16s ease, opacity 0.16s ease;
+}
+.pdt-tabs .pdt-tabs-card .pl-solid:hover:not(:disabled) {
+  background: #fff;
+}
+.pdt-tabs .pdt-tabs-card .pl-solid:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.pdt-tabs .pdt-tabs-card .pl-solid:disabled {
+  opacity: 0.42;
+}
+.pdt-tabs .pdt-tabs-card .cv2-agg-big b {
+  color: #fff;
+}
+.pdt-tabs .pdt-tabs-card .cv2-agg-big span,
+.pdt-tabs .pdt-tabs-card .dhub-bar-star,
+.pdt-tabs .pdt-tabs-card .dhub-bar-cnt {
+  color: rgba(255, 255, 255, 0.6);
+}
+.pdt-tabs .pdt-tabs-card .dhub-bar-track {
+  background: rgba(255, 255, 255, 0.08);
+}
+.pdt-tabs .pdt-tabs-card .dhub-bar-track > span {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+.pdt-tabs .pdt-tabs-card .cv2-agg-empty {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.48);
+}
+.pdt-tabs .pdt-tabs-card .cmsec + .cmsec,
+.pdt-tabs .pdt-tabs-card .cmcompose {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+.pdt-tabs .pdt-tabs-card .cmnick,
+.pdt-tabs .pdt-tabs-card .cmreplyto b {
+  color: rgba(255, 255, 255, 0.94);
+}
+.pdt-tabs .pdt-tabs-card .cmtext {
+  color: rgba(255, 255, 255, 0.8);
+}
+.pdt-tabs .pdt-tabs-card .cmitem.cmreply {
+  border-left-color: rgba(255, 255, 255, 0.12);
+}
+.pdt-tabs .pdt-tabs-card .cmmine {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.92);
+}
+.pdt-tabs .pdt-tabs-card .cmops button {
+  color: rgba(255, 255, 255, 0.48);
+}
+.pdt-tabs .pdt-tabs-card .cmops button:hover:not(:disabled) {
+  color: rgba(255, 255, 255, 0.92);
+}
+.pdt-tabs .pdt-tabs-card .cmops button.cmdel:hover:not(:disabled) {
+  color: #f87171;
+}
+.pdt-tabs .pdt-tabs-card .cmreplyto button {
+  color: rgba(255, 255, 255, 0.78);
+}
 
-   上一轮（lc-2414）的做法是框保持 2/3、图片 contain，结果方图上下留白、
-   横图更惨（框里只剩一条）。留白是"不裁切"的妥协，但用户要的不是不裁切，
-   是**框形跟内容一致**。
+/* ── 评论面板（ReviewsTab）暗色液态玻璃适配 ── */
+.pdt-tabs .pdt-tabs-card .dvrev-item {
+  padding: 16px 14px;
+  margin: 0 -14px;
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+  transition: background 0.16s ease;
+}
+.pdt-tabs .pdt-tabs-card .dvrev-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+.pdt-tabs .pdt-tabs-card .dvrev-cv {
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+.pdt-tabs .pdt-tabs-card .dvrev-cv-ph {
+  color: rgba(255, 255, 255, 0.42);
+}
+.pdt-tabs .pdt-tabs-card .dvrev-t {
+  color: rgba(255, 255, 255, 0.94);
+  font-weight: 600;
+}
+.pdt-tabs .pdt-tabs-card .dvrev-sum {
+  color: rgba(255, 255, 255, 0.68);
+}
+.pdt-tabs .pdt-tabs-card .dvrev-meta {
+  color: rgba(255, 255, 255, 0.44);
+}
+.pdt-tabs .pdt-tabs-card .dvrev-user {
+  color: rgba(255, 255, 255, 0.78);
+}
+.pdt-tabs .pdt-tabs-card .dvrev-more {
+  color: rgba(255, 255, 255, 0.78);
+}
+.pdt-tabs .pdt-tabs-card .dvrev-more:hover {
+  color: #fff;
+}
 
-   现在：`.drel-cv` 取消固定比例，高度由 `<img>` 撑开（width:100% + height:auto），
-   图片多高的比例、框就是什么比例。竖版海报仍是 132×198 的观感（图片自己就是 2:3），
-   方图变成 132×132，横图变成 132×74 —— 都不裁、不留白。
-   代价是一列里卡片高度不再整齐，这是"不锁死"的必然结果，用户明确要这个。
+/* ── 吐槽面板（CommentsTab）暗色液态玻璃适配 ── */
+.pdt-tabs .pdt-tabs-card .dvtc-ava {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+}
+.pdt-tabs .pdt-tabs-card .dvtc-nick {
+  color: rgba(255, 255, 255, 0.92);
+}
+.pdt-tabs .pdt-tabs-card .dvtc-time {
+  color: rgba(255, 255, 255, 0.44);
+}
+.pdt-tabs .pdt-tabs-card .dvtc-stars {
+  color: #fbbf24;
+}
+.pdt-tabs .pdt-tabs-card .dvtc-stars .rating-ico:not(.fill) {
+  color: rgba(255, 255, 255, 0.2);
+}
+.pdt-tabs .pdt-tabs-card .dvtc-bubble {
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.pdt-tabs .pdt-tabs-card .dvtc-bubble::before {
+  display: none;
+}
+.pdt-tabs .pdt-tabs-card .dvtc-text {
+  color: rgba(255, 255, 255, 0.84);
+}
+.pdt-tabs .pdt-tabs-card .dvtc-like {
+  color: rgba(255, 255, 255, 0.36);
+}
+.pdt-tabs .pdt-tabs-card .dvtc-like.on {
+  color: #fb7185;
+}
 
-   `:not(:has(img))` 那条是兜底：没封面时（渲染 .poster-empty 占位）没有图片可跟随，
-   仍给 2:3 竖版占位，免得高度塌成 0。`:has` 在 WebView2（Chromium 105+）可用；
-   万一不支持，退化成"占位块高度 0"，不影响有封面的正常路径。
-
-   只在影院版式的玻璃卡里生效，经典版式保持原样（那边仍是 2/3 + cover）。 */
+/* ── 关联面板（RelatedTab，仅 Bangumi 关联条目）暗色液态玻璃适配 ──
+   保留 [lc-2416] 封面框按图片自身比例自适应，不锁死竖版；无图时 2:3 占位。 */
+.pdt-tabs .pdt-tabs-card .drel-col {
+  border-right-color: rgba(255, 255, 255, 0.08);
+}
+.pdt-tabs .pdt-tabs-card .drel-col-h {
+  color: rgba(255, 255, 255, 0.92);
+}
+.pdt-tabs .pdt-tabs-card .drel-col-n {
+  color: rgba(255, 255, 255, 0.46);
+}
 .pdt-tabs .pdt-tabs-card .drel-cv {
   aspect-ratio: auto;
-  background: rgba(0, 0, 0, 0.06);
-  border-color: rgba(0, 0, 0, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 .pdt-tabs .pdt-tabs-card .drel-cv:not(:has(img)) {
   aspect-ratio: 2 / 3;
 }
 .pdt-tabs .pdt-tabs-card .drel-cv img {
   width: 100%;
-  height: auto; /* 高度由图片自身比例决定 —— 这就是"不锁死"的实现方式 */
-  object-fit: contain; /* 框与图同比例时它等于铺满；保留是为了异常尺寸下仍不裁切 */
+  height: auto;
+  object-fit: contain;
   display: block;
 }
-/* 列头与卡名原来是 `var(--text-strong)` / `var(--text-2)`，跟应用主题走：
-   深色主题下等于**白字压在白色玻璃卡上**，一个字都看不见。改用深色口径。 */
-.pdt-tabs .pdt-tabs-card .drel-col-h {
-  color: rgba(0, 0, 0, 0.85);
-}
-.pdt-tabs .pdt-tabs-card .drel-col-n {
-  color: rgba(0, 0, 0, 0.42);
+.pdt-tabs .pdt-tabs-card .drel-card:hover .drel-cv {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
 }
 .pdt-tabs .pdt-tabs-card .drel-nm {
-  color: rgba(0, 0, 0, 0.7);
+  color: rgba(255, 255, 255, 0.8);
 }
-/* 封面框的底与描边同样跟主题（--ph-bg / --line），在白卡上会发灰发白。
-   换成中性深色。（底/描边的具体值已并入上面 lc-2416 那条 .drel-cv 规则） */
-.pdt-tabs .pdt-tabs-card .drel-col {
-  border-right-color: rgba(0, 0, 0, 0.1);
+
+/* ── 角色与制作人员面板（CastTab · Bangumi 角色/CV + 制作人员）暗色液态玻璃网格 ── */
+.pdt-tabs .pdt-tabs-card .dmore {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
 }
-.pdt-tabs .pdt-tabs-card .drel-card:hover .drel-cv {
-  border-color: rgba(0, 0, 0, 0.26);
+.pdt-tabs .pdt-tabs-card .dsec {
+  margin: 0;
 }
-/* TMDB 兜底卡片（横版 16:9）同理：标题颜色也是主题变量 */
-.pdt-tabs .pdt-tabs-card .drel-tmdb-nm {
-  color: rgba(0, 0, 0, 0.85);
+.pdt-tabs .pdt-tabs-card .dsec-t {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
 }
-.pdt-tabs .pdt-tabs-card .drel-tmdb-cv {
-  background: rgba(0, 0, 0, 0.06);
-  border-color: rgba(0, 0, 0, 0.1);
+.pdt-tabs .pdt-tabs-card .dsec-src {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 12px;
+  font-weight: 500;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-item.clickable {
+  cursor: pointer;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-item.clickable:hover {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.18);
+  transform: translateY(-1px);
+}
+.pdt-tabs .pdt-tabs-card .bgmc-avatar {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center top;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+}
+.pdt-tabs .pdt-tabs-card .bgmc-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-nick {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-role {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.pdt-tabs .pdt-tabs-card .bgmc-sub {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.52);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ══════════ 响应式（对齐 Polaris 自己的断点）══════════════════════════════
@@ -2347,7 +2927,9 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
    展开区 900px 单列（@7115）。这里再补一条全局的栅格降级。 */
 @media (max-width: 1400px) {
   .pdt-console { padding: 40px 60px; }
-  .pdt-specs-grid { grid-template-columns: repeat(2, 1fr); }
+  .pdt-specs-grid,
+  .pdt-specs-grid.has-danmaku { grid-template-columns: repeat(2, 1fr); }
+  .pdt-specs-grid.has-danmaku .pdt-spec-danmaku { grid-column: 1 / -1; }
 }
 @media (max-width: 1100px) {
   .pdt-console { padding: 32px 40px; }
@@ -2361,8 +2943,11 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   }
   .pdt-console { padding: 24px 24px 40px; }
   .pdt-title { font-size: clamp(32px, 8vw, 48px); letter-spacing: 1px; }
-  .pdt-specs-grid { grid-template-columns: 1fr; }
-  .pdt-spec-group { padding: 18px 20px; }
+  .pdt-specs-grid,
+  .pdt-specs-grid.has-danmaku { grid-template-columns: 1fr; }
+  .pdt-specs-grid.has-danmaku .pdt-spec-danmaku { grid-column: auto; }
+  .pdt-spec-group,
+  .pdt-specs-grid.has-danmaku .pdt-spec-group { padding: 18px 20px; border-radius: 16px; }
   .pdt-logo { max-width: 260px; max-height: 90px; }
   .pdt-episodes-scroller { padding: 20px 8px 40px; margin: 0 -8px -20px; }
   /* [lc-2401] 网格横向内边距本来就是 0（对齐 scroller 的净偏移），窄屏不用改；
@@ -2376,7 +2961,10 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   .pdt-rail-arrow.right { right: 0; }
   .pdt-source-scroller { padding: 16px 8px 32px; margin: -16px -8px 0; }
   .pdt-close { top: 50px; left: 20px; }
-  .pdt-tabs .dv2-body { height: min(480px, 58vh); }
+  .pdt-bgm-card { padding: 18px 20px; border-radius: 16px; }
+  .pdt-bgm-card.has-two-cols { grid-template-columns: 1fr; }
+  .pdt-tabs-body { max-height: min(540px, 64vh); border-radius: 16px; }
+  .pdt-tabs-card { padding: 18px 20px; }
 }
 @media (max-width: 640px) {
   .pdt-actions { gap: 10px; }
@@ -2404,11 +2992,18 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   .pdt-ep-cell-meta,
   .pdt-rec-img,
   .pdt-c-unit,
-  .pdt-still-card {
+  .pdt-still-card,
+  .pdt-bgm-action,
+  .pdt-bgm-hist-bar,
+  .pdt-tabs-btn,
+  .pdt-tabs .pdt-tabs-card .bgmc-item,
+  .pdt-tabs .pdt-tabs-card .drel-cv {
     transition: none;
   }
   .pdt-ep-card:hover .pdt-ep-img,
-  .pdt-rec-card:hover .pdt-rec-img { transform: none; }
+  .pdt-rec-card:hover .pdt-rec-img,
+  .pdt-tabs .pdt-tabs-card .bgmc-item.clickable:hover,
+  .pdt-tabs .pdt-tabs-card .drel-card:hover .drel-cv { transform: none; }
 }
 /* 性能模式（html.perf）：关掉所有口糊滤镜与 Ken Burns —— 与 Polaris 的
    `body.ui-mode-performance` 同语义，也与本项目 lc-1437 的降级口径一致。 */
@@ -2424,7 +3019,11 @@ html.perf .pdt-console::after {
 }
 html.perf .pdt-icon-btn,
 html.perf .pdt-spec-group,
-html.perf .pdt-source-card {
+html.perf .pdt-filepath-row,
+html.perf .pdt-source-card,
+html.perf .pdt-bgm-card,
+html.perf .pdt-tabs-seg,
+html.perf .pdt-tabs-body {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -2512,9 +3111,17 @@ html.perf .pdt-c-unit.clickable:hover {
   padding-top: 0;
 }
 .pdt-art-rail::-webkit-scrollbar { display: none; }
+.pdt-art-empty {
+  display: flex;
+  align-items: center;
+  min-height: 72px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.56);
+}
 
 /* 卡片（源 .art-card） */
 .pdt-art-card {
+  position: relative;
   flex: 0 0 300px;
   padding: 0;
   border: 0;
@@ -2530,6 +3137,7 @@ html.perf .pdt-c-unit.clickable:hover {
   /* 源：aspect-ratio 16/9 + object-fit cover（剧照/艺术图是横图） */
   aspect-ratio: 16 / 9;
   object-fit: cover;
+  background: rgba(255, 255, 255, 0.06);
   border-radius: 12px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   transition: transform 0.22s cubic-bezier(0.25, 1, 0.5, 1), box-shadow 0.22s ease;
@@ -2540,27 +3148,63 @@ html.perf .pdt-c-unit.clickable:hover {
   transform: translateY(-2px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
 }
-/* 源 .art-card-poster → flex-basis 112px；img 2/3 + contain */
+/* 海报卡：统一 2/3 比例 + object-fit: cover，避免非标准 2:3 海报出现上下留白与直角边 */
 .pdt-art-card-poster { flex-basis: 112px; }
 .pdt-art-card-poster img {
   aspect-ratio: 2 / 3;
-  object-fit: contain;
+  object-fit: cover;
 }
 /* 源 .art-card-logo img → contain（横长条 logo，留白即可） */
 .pdt-art-card-logo img {
-  aspect-ratio: auto;
+  aspect-ratio: 16 / 9;
   object-fit: contain;
+  padding: 12px;
+  box-sizing: border-box;
   background: rgba(255, 255, 255, 0.06);
   min-height: 64px;
   max-height: 112px;
 }
-/* 源 .art-card[aria-pressed=true] → outline 2px, offset -2px */
+/* 选中态：当前默认（用户自选）强高亮，系统默认次级描边 */
 .pdt-art-card[aria-pressed="true"] img {
-  outline: 2px solid rgba(255, 255, 255, 0.9);
+  outline: 2px solid rgba(255, 255, 255, 0.72);
   outline-offset: -2px;
   border-radius: 12px;
 }
+.pdt-art-card.is-picked img {
+  outline: 2px solid rgba(255, 255, 255, 0.96);
+  outline-offset: -2px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
 .pdt-art-card:focus-visible { outline: none; }
+
+/* 卡片角标：区分「当前（用户设为默认）」与「默认（系统默认）」 */
+.pdt-art-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.pdt-art-badge.is-picked {
+  color: #0b0d12;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+.pdt-art-badge.is-default {
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(15, 18, 26, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
 
 /* ── 全屏查看器（源 .modal-backdrop.artwork-viewer-backdrop） ── */
 .pdt-artwork-backdrop {
@@ -2681,9 +3325,244 @@ html.perf .pdt-c-unit.clickable:hover {
   .pdt-art-card { flex-basis: 240px; }
   .pdt-art-card-poster { flex-basis: 96px; }
 }
+
+/* ── 旧版详情页艺术图模块主题适配（.pdt-artwork.is-classic） ─────────────────── */
+.pdt-artwork.is-classic {
+  margin-top: 0;
+}
+.pdt-artwork.is-classic .pdt-artwork-toolbar {
+  margin-bottom: 12px;
+  gap: 10px;
+}
+.pdt-artwork.is-classic .pdt-heading {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--tx-2);
+}
+.pdt-artwork.is-classic .pdt-artwork-cmd {
+  font-size: 12px;
+  padding: 4px 11px;
+  color: var(--tx-2);
+  background: var(--bg-2);
+  border-color: var(--line);
+}
+.pdt-artwork.is-classic .pdt-artwork-cmd:hover {
+  color: var(--tx);
+  background: var(--bg-3);
+}
+.pdt-artwork.is-classic .pdt-artwork-cmd[aria-pressed="true"] {
+  color: #fff;
+  background: var(--accent, #0a84ff);
+  border-color: transparent;
+}
+.pdt-artwork.is-classic .pdt-ep-nav-btn {
+  width: 28px;
+  height: 28px;
+  color: var(--tx-2);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+.pdt-artwork.is-classic .pdt-ep-nav-btn:hover:not(:disabled) {
+  color: var(--tx);
+  background: var(--bg-3);
+}
+.pdt-artwork.is-classic .pdt-art-rail {
+  gap: 12px;
+  padding: 4px 0 6px;
+  margin: 0;
+}
+.pdt-artwork.is-classic .pdt-art-empty {
+  min-height: 56px;
+  color: var(--tx-3);
+}
+.pdt-artwork.is-classic .pdt-art-card {
+  flex-basis: 210px;
+  border-radius: 10px;
+}
+.pdt-artwork.is-classic .pdt-art-card img {
+  border-radius: 10px;
+  background: var(--bg-2);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+}
+.pdt-artwork.is-classic .pdt-art-card-poster {
+  flex-basis: 92px;
+}
+.pdt-artwork.is-classic .pdt-art-card-logo img {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+.pdt-artwork.is-classic .pdt-art-card[aria-pressed="true"] img {
+  outline: 2px solid var(--accent, #0a84ff);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+.pdt-artwork.is-classic .pdt-art-badge.is-picked {
+  color: #fff;
+  background: var(--accent, #0a84ff);
+}
+.pdt-artwork.is-classic .pdt-sk {
+  background: linear-gradient(
+    100deg,
+    var(--skel-base, rgba(128, 128, 128, 0.14)) 35%,
+    var(--skel-shine, rgba(128, 128, 128, 0.24)) 50%,
+    var(--skel-base, rgba(128, 128, 128, 0.14)) 65%
+  );
+  background-size: 240% 100%;
+}
+
+/* ── 新版详情页（Polaris）骨架屏与分块加载占位 ────────────────────────────── */
+@keyframes pdtSkShimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+.pdt-sk {
+  display: block;
+  border-radius: 10px;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.07) 35%,
+    rgba(255, 255, 255, 0.15) 50%,
+    rgba(255, 255, 255, 0.07) 65%
+  );
+  background-size: 240% 100%;
+  animation: pdtSkShimmer 1.4s infinite linear;
+}
+.pdt-skeleton .pdt-hero-lockup,
+.pdt-skeleton .pdt-console-inner {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+.pdt-sk-hero-info {
+  width: min(680px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.pdt-sk-title {
+  width: 58%;
+  height: 52px;
+  border-radius: 14px;
+}
+.pdt-sk-meta-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.pdt-sk-meta {
+  width: 96px;
+  height: 20px;
+  border-radius: 999px;
+}
+.pdt-sk-meta.short { width: 64px; }
+.pdt-sk-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 620px;
+}
+.pdt-sk-line {
+  width: 100%;
+  height: 15px;
+  border-radius: 6px;
+}
+.pdt-sk-line.short { width: 68%; }
+.pdt-sk-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 6px;
+}
+.pdt-sk-play {
+  width: 156px;
+  height: 48px;
+  border-radius: 999px;
+}
+.pdt-sk-icon {
+  width: 56px;
+  height: 44px;
+  border-radius: 999px;
+}
+.pdt-sk-heading {
+  width: 84px;
+  height: 20px;
+  border-radius: 6px;
+}
+.pdt-sk-pill {
+  width: 54px;
+  height: 30px;
+  border-radius: 999px;
+}
+
+/* 技术规格分块骨架 */
+.pdt-spec-group.is-sk {
+  min-height: 126px;
+  pointer-events: none;
+}
+.pdt-sk-spec-head {
+  width: 56px;
+  height: 13px;
+  border-radius: 4px;
+}
+.pdt-sk-spec-val {
+  width: 68%;
+  height: 22px;
+  border-radius: 6px;
+}
+.pdt-sk-spec-lbl {
+  width: 44%;
+  height: 13px;
+  border-radius: 4px;
+}
+.pdt-sk-filepath {
+  margin-top: 14px;
+  width: 100%;
+  height: 42px;
+  border-radius: 14px;
+}
+
+/* 艺术图分块骨架 */
+.pdt-art-card-sk {
+  pointer-events: none;
+}
+.pdt-art-sk-box {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+}
+
+/* 主演分块骨架 */
+.pdt-c-unit-sk {
+  pointer-events: none;
+}
+.pdt-c-img-sk {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+}
+.pdt-c-name-sk {
+  width: 56px;
+  height: 12px;
+  border-radius: 4px;
+  margin-top: 8px;
+}
+
+/* 相关推荐分块骨架 */
+.pdt-rec-card-sk {
+  pointer-events: none;
+}
+.pdt-rec-sk-box {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pdt-artwork-backdrop,
   .pdt-artwork-backdrop.is-closing { animation-duration: 1ms; }
   .pdt-art-card,
   .pdt-art-card img { transition: none; }
+  .pdt-sk { animation: none; }
 }

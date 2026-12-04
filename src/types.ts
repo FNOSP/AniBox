@@ -641,8 +641,7 @@ export type AppSettings = {
   hideMainOnPlay?: boolean;
   /** 软件内一体播放：在主窗口原位无缝切换至完整 mpv 播放，右上角关闭返回主界面（仅自带 mpv 非短剧生效）。默认开启。 */
   playerIntegrated?: boolean;
-  /** [lc-2002/lc-2178] 播放器皮肤：uosc（原生）/ glass（ModernGlass 液态玻璃）/
-   *  clear（透明悬浮：同款布局交互，去玻璃底板与模糊） */
+  /** 播放器皮肤：已强制锁定为 clear（透明悬浮），另两套（uosc / glass）隐藏且老配置自动迁移。 */
   playerSkin?: "uosc" | "glass" | "clear";
   /** [lc-2075] 玻璃模糊：玻璃面板后面视频的磨砂模糊（glass_blur）。个别显卡/驱动上
    *  该 shader 的输出中间 pass 会整体偏色（画面发蓝），关掉即恢复与原生皮肤相同的渲染路径。 */

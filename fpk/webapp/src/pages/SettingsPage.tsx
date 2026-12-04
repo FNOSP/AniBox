@@ -1,25 +1,29 @@
 // pages/SettingsPage.tsx —— 网页端设置中心（Apple macOS 分组双栏风格）。
-// 职责：管理分类导航、拉取服务端运行状态，组合四个独立设置分区组件。
-import { useEffect, useState } from "react";
+// 职责：管理分类导航、响应顶栏刷新、拉取服务端运行状态，组合五个独立设置分区组件。
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft as IcoBack,
   HardDrive as IcoCache,
+  MessageSquare as IcoDanmaku,
   Palette as IcoPalette,
   PlayCircle as IcoPlay,
   UserCheck as IcoUser,
 } from "lucide-react";
 import type { GatewayIdentity } from "../components/shell/LoginGate";
 import type { AppSettings } from "../types";
+import { useRefresh } from "../hooks/useRefresh";
 import { AppearanceSection } from "../components/settings/AppearanceSection";
 import { PlaybackSection } from "../components/settings/PlaybackSection";
+import { DanmakuSection } from "../components/settings/DanmakuSection";
 import { AccountSourcesSection } from "../components/settings/AccountSourcesSection";
 import { SystemAboutSection, type ServerStatusInfo } from "../components/settings/SystemAboutSection";
 
-type SettingsTabKey = "appearance" | "playback" | "account" | "system";
+type SettingsTabKey = "appearance" | "playback" | "danmaku" | "account" | "system";
 
 const TABS: { key: SettingsTabKey; label: string; icon: typeof IcoPalette }[] = [
   { key: "appearance", label: "外观与布局", icon: IcoPalette },
   { key: "playback", label: "播放与字幕", icon: IcoPlay },
+  { key: "danmaku", label: "弹幕", icon: IcoDanmaku },
   { key: "account", label: "账号与数据源", icon: IcoUser },
   { key: "system", label: "缓存与关于", icon: IcoCache },
 ];
@@ -29,7 +33,7 @@ const TAB_STORE_KEY = "anibox.web.settings.tab";
 function readInitialTab(): SettingsTabKey {
   try {
     const v = sessionStorage.getItem(TAB_STORE_KEY);
-    if (v === "appearance" || v === "playback" || v === "account" || v === "system") return v;
+    if (v === "appearance" || v === "playback" || v === "danmaku" || v === "account" || v === "system") return v;
   } catch {
     /* ignore */
   }
@@ -57,19 +61,31 @@ export function SettingsPage({
 }) {
   const [tab, setTab] = useState<SettingsTabKey>(readInitialTab);
   const [serverInfo, setServerInfo] = useState<ServerStatusInfo & { gateway?: GatewayIdentity }>({});
+  const [refreshSeq, setRefreshSeq] = useState(0);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const r = await fetch("/app/fntvplus/api/status", { credentials: "include" });
+      const d = await r.json();
+      if (d && typeof d === "object") setServerInfo(d);
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
-    let alive = true;
-    fetch("/app/fntvplus/api/status", { credentials: "include" })
-      .then((r) => r.json())
-      .then((d) => {
-        if (alive && d && typeof d === "object") setServerInfo(d);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+    void loadStatus();
+  }, [loadStatus]);
+
+  const { tick: refreshTick, reportBusy } = useRefresh();
+  const lastRefreshTick = useRef(refreshTick);
+  useEffect(() => {
+    if (refreshTick === lastRefreshTick.current) return;
+    lastRefreshTick.current = refreshTick;
+    setRefreshSeq((n) => n + 1);
+    reportBusy("settings", true);
+    void loadStatus().finally(() => reportBusy("settings", false));
+  }, [refreshTick, loadStatus, reportBusy]);
 
   const switchTab = (next: SettingsTabKey) => {
     setTab(next);
@@ -82,6 +98,7 @@ export function SettingsPage({
 
   const effectiveGateway = gatewayUser ?? serverInfo.gateway ?? null;
   const isAdmin = !!effectiveGateway?.isAdmin;
+  const canEditSources = !effectiveGateway?.viaGateway || isAdmin;
 
   return (
     <div className="spg-scroll">
@@ -133,6 +150,9 @@ export function SettingsPage({
             />
           )}
           {tab === "playback" && <PlaybackSection />}
+          {tab === "danmaku" && (
+            <DanmakuSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+          )}
           {tab === "account" && (
             <AccountSourcesSection
               gateway={effectiveGateway}

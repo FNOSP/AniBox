@@ -10,13 +10,11 @@ import {
   writePrefNum,
   type PlayerWebPrefs,
 } from "../../lib/playerPrefs";
-import { DanmakuService } from "../../player/danmaku/DanmakuService";
 import { showAppToast } from "../../lib/metaApply";
 import { SettingsGroup, SettingsRow, SettingsSlider, SettingsSwitch } from "./SettingsControls";
 
 export function PlaybackSection() {
   const [prefs, setPrefs] = useState<PlayerWebPrefs>(loadPlayerWebPrefs);
-  const [dmOn, setDmOn] = useState<boolean>(() => DanmakuService.loadEnabled());
 
   const setBool = (key: keyof Pick<PlayerWebPrefs, "autoNext" | "skipEnabled" | "autoSkip" | "formatBadge">, val: boolean) => {
     writePrefBool(PLAYER_PREF_KEYS[key], val);
@@ -42,9 +40,7 @@ export function PlaybackSection() {
     writePrefBool(PLAYER_PREF_KEYS.formatBadge, true);
     writePrefNum(PLAYER_PREF_KEYS.subScale, PLAYER_PREF_BOUNDS.subScale.def, PLAYER_PREF_BOUNDS.subScale.min, PLAYER_PREF_BOUNDS.subScale.max);
     writePrefNum(PLAYER_PREF_KEYS.subBottom, PLAYER_PREF_BOUNDS.subBottom.def, PLAYER_PREF_BOUNDS.subBottom.min, PLAYER_PREF_BOUNDS.subBottom.max);
-    DanmakuService.saveEnabled(true);
     setPrefs(loadPlayerWebPrefs());
-    setDmOn(true);
     showAppToast("已恢复播放与字幕默认设置");
   };
 
@@ -103,20 +99,7 @@ export function PlaybackSection() {
         />
       </SettingsGroup>
 
-      <SettingsGroup title="弹幕与字幕">
-        <SettingsRow
-          label="默认开启弹幕"
-          control={
-            <SettingsSwitch
-              ariaLabel="默认开启弹幕"
-              checked={dmOn}
-              onChange={(v) => {
-                DanmakuService.saveEnabled(v);
-                setDmOn(v);
-              }}
-            />
-          }
-        />
+      <SettingsGroup title="字幕">
         <SettingsRow
           label="字幕字号缩放"
           stack

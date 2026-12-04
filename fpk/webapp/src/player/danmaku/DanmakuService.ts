@@ -89,16 +89,42 @@ export class DanmakuService {
   onError?: (e: string) => void;
 
   constructor() {
+    this.filter = DanmakuService.loadFilter();
+    try {
+      const off = localStorage.getItem(LS_OFFSET_KEY);
+      if (off) this.offsetSec = Number(off) || 0;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /* ── 过滤配置单源持久化（设置页与播放页共享同一份 localStorage 键）── */
+  static loadFilter(): FilterConfig {
+    const out: FilterConfig = { blacklist: [], blockTypes: [], blockColor: false };
     try {
       const raw = localStorage.getItem(LS_FILTER_KEY);
       if (raw) {
         const f = JSON.parse(raw);
-        if (Array.isArray(f.blacklist)) this.filter.blacklist = f.blacklist;
-        if (Array.isArray(f.blockTypes)) this.filter.blockTypes = f.blockTypes;
-        if (typeof f.blockColor === "boolean") this.filter.blockColor = f.blockColor;
+        if (Array.isArray(f.blacklist)) out.blacklist = f.blacklist.map(String).filter(Boolean);
+        if (Array.isArray(f.blockTypes)) out.blockTypes = f.blockTypes.map(Number).filter(Number.isFinite);
+        if (typeof f.blockColor === "boolean") out.blockColor = f.blockColor;
       }
-      const off = localStorage.getItem(LS_OFFSET_KEY);
-      if (off) this.offsetSec = Number(off) || 0;
+    } catch {
+      /* ignore */
+    }
+    return out;
+  }
+
+  static saveFilter(filter: FilterConfig): void {
+    try {
+      localStorage.setItem(
+        LS_FILTER_KEY,
+        JSON.stringify({
+          blacklist: Array.isArray(filter.blacklist) ? filter.blacklist : [],
+          blockTypes: Array.isArray(filter.blockTypes) ? filter.blockTypes : [],
+          blockColor: !!filter.blockColor,
+        }),
+      );
     } catch {
       /* ignore */
     }
@@ -133,11 +159,7 @@ export class DanmakuService {
   /* ── 屏蔽词（§8.4：即时生效）── */
   setFilter(blacklist: string[], blockTypes: number[], blockColor = this.filter.blockColor): void {
     this.filter = { blacklist, blockTypes, blockColor: !!blockColor };
-    try {
-      localStorage.setItem(LS_FILTER_KEY, JSON.stringify(this.filter));
-    } catch {
-      /* ignore */
-    }
+    DanmakuService.saveFilter(this.filter);
   }
   getFilter(): FilterConfig {
     return {

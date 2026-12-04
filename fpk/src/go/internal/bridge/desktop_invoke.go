@@ -85,7 +85,7 @@ func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, 
 	case "trakt_discover":
 		return b.traktCmdDiscover(a)
 	case "trakt_calendar_week":
-		return b.traktCmdCalendarWeek(a, fnPost)
+		return b.traktCmdCalendarWeek(a, fnPost, r)
 	case "trakt_toggle_watch":
 		return b.traktCmdToggleWatch(a)
 	case "trakt_dismiss_continue":
@@ -99,7 +99,7 @@ func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, 
 	case "trakt_sync_history":
 		return b.traktCmdSyncHistory(fnPost)
 	case "trakt_tracking_overview":
-		return b.traktCmdTrackingOverview(a)
+		return b.traktCmdTrackingOverview(a, fnPost, r)
 
 	/* ── bgm（desktop_bgm.go）── */
 	case "bgm_calendar":

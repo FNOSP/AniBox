@@ -485,7 +485,7 @@ func calendarEntry(obj map[string]any, meta map[string]map[string]any, mt string
 	}
 }
 
-func (b *Bridge) traktCmdCalendarWeek(a map[string]any) (any, error) {
+func (b *Bridge) traktCmdCalendarWeek(a map[string]any, fnPost fnOSPostFunc, r *http.Request) (any, error) {
 	start := strOf(a["startDate"])
 	if len(start) != 10 {
 		return nil, errors.New("startDate 需 YYYY-MM-DD")
@@ -497,17 +497,25 @@ func (b *Bridge) traktCmdCalendarWeek(a map[string]any) (any, error) {
 	if days > 31 {
 		days = 31
 	}
+	endDate := addDaysYMD(start, int(days)-1)
+	if endDate == "" {
+		return nil, errors.New("startDate 格式无效")
+	}
 	force := boolOf(a["force"])
 	slug := b.traktUserSlug()
-	cacheKey := fmt.Sprintf("json:trakt:cal:v4:%s:%s:%d", slug, start, days)
+	scope := watchScopeFromRequest(r)
+	cacheKey := fmt.Sprintf("json:trakt:cal:v5:%s:%s:%s:%d", scope, slug, start, days)
 	if !force {
-		if c := traktMemCache.get(cacheKey, traktCalTTL); c != nil {
+		if c := traktMemCache.get(cacheKey, 4*time.Hour); c != nil {
 			return c, nil
 		}
 	}
+
 	items := []map[string]any{}
 	covered := map[int64]bool{}
-	var pairs [][2]any
+	var wlExtraTVIDs []int64
+	seenWlExtra := map[int64]bool{}
+
 	if b.traktConnected() {
 		st, calRaw, calErr := b.traktReqRaw(http.MethodGet, "/calendars/my/shows/"+start+"/"+fmt.Sprint(days), "")
 		if calErr != nil {
@@ -516,14 +524,13 @@ func (b *Bridge) traktCmdCalendarWeek(a map[string]any) (any, error) {
 		if st >= 400 {
 			return nil, fmt.Errorf("Trakt 请求失败（HTTP %d）", st)
 		}
-		_, wlRaw, wlErr := b.traktReqRaw(http.MethodGet, "/sync/watchlist/shows/added/asc?limit=40", "")
-		_ = wlErr
+		_, wlRaw, _ := b.traktReqRaw(http.MethodGet, "/sync/watchlist/shows/added/asc?limit=40", "")
 		var calArr []any
 		_ = json.Unmarshal(calRaw, &calArr)
-		var wl struct {
-			Show []any `json:"show"`
-		}
-		_ = json.Unmarshal(wlRaw, &wl)
+		var wlArr []any
+		_ = json.Unmarshal(wlRaw, &wlArr)
+
+		var pairs [][2]any
 		for _, e := range calArr {
 			if m, ok := e.(map[string]any); ok {
 				if sm, ok := m["show"].(map[string]any); ok {
@@ -532,15 +539,6 @@ func (b *Bridge) traktCmdCalendarWeek(a map[string]any) (any, error) {
 							covered[tid] = true
 							pairs = append(pairs, [2]any{"tv", tid})
 						}
-					}
-				}
-			}
-		}
-		for _, e := range wl.Show {
-			if sm, ok := e.(map[string]any); ok {
-				if ids, ok := sm["ids"].(map[string]any); ok {
-					if tid := int64Of(ids["tmdb"]); tid > 0 {
-						pairs = append(pairs, [2]any{"tv", tid})
 					}
 				}
 			}
@@ -557,33 +555,79 @@ func (b *Bridge) traktCmdCalendarWeek(a map[string]any) (any, error) {
 				}
 			}
 		}
+		// Trakt Watchlist 里未出现在 /calendars/my/shows 的剧集，同样用 TMDB 真实排期检查本周是否有更新
+		for _, e := range wlArr {
+			if m, ok := e.(map[string]any); ok {
+				if sm, ok := m["show"].(map[string]any); ok {
+					if ids, ok := sm["ids"].(map[string]any); ok {
+						if tid := int64Of(ids["tmdb"]); tid > 0 && !covered[tid] && !seenWlExtra[tid] {
+							seenWlExtra[tid] = true
+							wlExtraTVIDs = append(wlExtraTVIDs, tid)
+						}
+					}
+				}
+			}
+		}
 	}
 
-	var subsPairs [][2]any
+	// 本地追剧订阅：走真实 TMDB 本周分集排期（不再错填首播日期）
+	var subTVIDs []int64
+	var subMovieIDs []int64
 	for _, sub := range b.traktSubsGet() {
 		tid := int64Of(sub["tmdb_id"])
 		mt := strOr(sub["media_type"], "tv")
-		if tid > 0 && !covered[tid] {
+		if tid <= 0 || covered[tid] {
+			continue
+		}
+		if mt == "movie" {
+			subMovieIDs = append(subMovieIDs, tid)
+		} else if !seenWlExtra[tid] {
+			seenWlExtra[tid] = true
+			subTVIDs = append(subTVIDs, tid)
+		}
+	}
+	subAndWlIDs := append(wlExtraTVIDs, subTVIDs...)
+	for _, it := range b.buildScheduleCalendarEntries(subAndWlIDs, start, endDate, false) {
+		if tid := int64Of(it["tmdbId"]); tid > 0 {
 			covered[tid] = true
-			subsPairs = append(subsPairs, [2]any{mt, tid})
+		}
+		items = append(items, it)
+	}
+	if len(subMovieIDs) > 0 {
+		var mPairs [][2]any
+		for _, tid := range subMovieIDs {
+			mPairs = append(mPairs, [2]any{"movie", tid})
+		}
+		mSched := b.schedBatch(mPairs)
+		for _, tid := range subMovieIDs {
+			if sc := mSched[fmt.Sprintf("movie:%d", tid)]; sc != nil {
+				rd := strings.TrimSpace(strOf(sc["releaseDate"]))
+				if len(rd) >= 10 && rd[:10] >= start && rd[:10] <= endDate {
+					covered[tid] = true
+					items = append(items, map[string]any{
+						"traktId": 0, "tmdbId": tid, "mediaType": "movie",
+						"title": strOf(sc["title"]), "originalTitle": strOf(sc["originalTitle"]),
+						"rawTitle": strOf(sc["originalTitle"]), "poster": strOf(sc["poster"]),
+						"backdropPath": strOf(sc["backdropPath"]), "firstAired": rd[:10],
+						"season": 0, "episode": 0, "episodeTitle": "电影上映", "fromLibrary": false,
+					})
+				}
+			}
 		}
 	}
-	meta := b.miniBatch(subsPairs)
-	for _, sub := range b.traktSubsGet() {
-		tid := int64Of(sub["tmdb_id"])
-		mt := strOr(sub["media_type"], "tv")
-		if m := meta[fmt.Sprintf("%s:%d", mt, tid)]; m != nil {
-			items = append(items, map[string]any{
-				"traktId": 0, "tmdbId": tid, "mediaType": mt,
-				"title": strOr(m["title"], ""), "originalTitle": strOr(m["originalTitle"], ""),
-				"rawTitle": strOr(m["originalTitle"], ""), "poster": strOr(m["poster"], ""),
-				"backdropPath": strOr(m["backdropPath"], ""), "firstAired": strOr(m["date"], ""),
-				"season": 0, "episode": 0, "episodeTitle": "", "fromLibrary": true,
-			})
+
+	// 飞牛媒体库在更剧集自动上追剧日历（不绑定 Trakt/Bangumi 亦默认生效）
+	for _, it := range b.libraryCalendarEntries(scope, start, endDate, force, fnPost) {
+		if tid := int64Of(it["tmdbId"]); tid > 0 && covered[tid] {
+			continue
 		}
+		items = append(items, it)
 	}
+
 	out := map[string]any{"startDate": start, "days": int(days), "items": items}
-	traktMemCache.put(cacheKey, out)
+	if len(items) > 0 {
+		traktMemCache.put(cacheKey, out)
+	}
 	return out, nil
 }
 

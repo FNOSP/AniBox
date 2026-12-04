@@ -456,6 +456,25 @@ export class PlaybackManager {
       }
       return "";
     };
+    const pickImgVal = (v: any): string => {
+      if (typeof v === "string") return v.trim();
+      if (Array.isArray(v) && v.length > 0) return pickImgVal(v[0]);
+      if (v && typeof v === "object") {
+        return pickGuid(v.file_path, v.url, v.path, v.image, v.src);
+      }
+      return "";
+    };
+    const knownDuration = Number(this.engine?.duration || item.duration || root.duration || 0) || 0;
+    const seasonNumber = Number(item.season_number ?? item.seasonNumber ?? 0) || 0;
+    const episodeNumber = Number(item.episode_number ?? item.episodeNumber ?? 0) || 0;
+    const tvTitle = pickGuid(item.tv_title, item.tvTitle, this.target?.tvTitle);
+    const title = pickGuid(item.title, this.target?.title, tvTitle);
+    const poster = pickGuid(
+      pickImgVal(item.series_poster),
+      pickImgVal(item.posters),
+      pickImgVal(item.poster),
+      pickImgVal(root.poster),
+    );
     this.reporter.start(
       {
         itemGuid,
@@ -464,10 +483,21 @@ export class PlaybackManager {
         audioGuid: pickGuid(this.currentAudioGuid, root.audio_guid, item.audio_guid, this.qualities?.audioGuid),
         subtitleGuid: pickGuid(root.subtitle_guid, item.subtitle_guid),
         playLink: this.isTranscode ? this.currentLink : undefined,
-        durationSec: this.engine?.duration ?? 0,
+        durationSec: knownDuration,
+        meta: {
+          title,
+          tvTitle: tvTitle || undefined,
+          poster: poster || undefined,
+          type: pickGuid(item.type, root.type),
+          parentGuid: pickGuid(item.parent_guid, item.parentGuid, root.parent_guid),
+          seriesGuid: pickGuid(item.series_guid, item.seriesGuid, item.tv_guid, root.series_guid),
+          seasonNumber: seasonNumber || undefined,
+          episodeNumber: episodeNumber || undefined,
+          trimId: pickGuid(item.trim_id, item.trimId, root.trim_id),
+        },
       },
       resumeSec,
-      this.engine?.duration ?? 0,
+      knownDuration,
     );
   }
 

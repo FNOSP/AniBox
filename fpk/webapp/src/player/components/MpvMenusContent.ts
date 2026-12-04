@@ -14,6 +14,7 @@ import {
   type VideoVisualState,
 } from "./VideoFilterStyle";
 import { formatBitrate, formatChannels, formatShortTs, formatTime } from "../formatTime";
+import { formatResolutionLabel, tierKey, type QualityTier } from "../quality";
 import { padEp } from "../episodeTypes";
 import { imgUrl } from "../../lib/images";
 import { DEFAULT_DANMAKU_STYLE } from "../danmaku/DanmakuEngine";
@@ -106,7 +107,7 @@ export interface MenuBuildContext {
   onResetEqualizer: () => void;
   onResetTransform: () => void;
   onSetRate: (rate: number) => void;
-  onSelectQuality: (height: number) => void;
+  onSelectQuality: (target: number | QualityTier) => void;
   onSeek: (sec: number) => void;
   onSelectEpisode: (ep: EpisodeItem) => void;
   onSelectSeason: (seasonGuid: string) => void;
@@ -318,28 +319,38 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
     return { title: "音频", items };
   }
 
-  // ── 3. 清晰度菜单（对齐 modernz.lua:3841-3863）──
+  // ── 3. 清晰度菜单（对齐飞牛原生清晰度档位 + modernz 布局）──
   if (kind === "quality") {
     const tiers = ctx.snap?.tiers ?? [];
-    const cur = ctx.snap?.currentHeight ?? 0;
-    const items: MpvMenuItem[] =
-      tiers.length === 0
-        ? [{ id: "q-none", label: "当前片源无清晰度档位", disabled: true }]
-        : [
-            {
-              id: "q-orig",
-              label: "原画（最高）",
-              active: cur === 0,
-              action: () => ctx.onSelectQuality(0),
-            },
-            ...tiers.map((t) => ({
-              id: `q-${t.height}`,
-              label: `${t.height}p`,
-              meta: formatBitrate((t.bitrate ?? 0) * 1000) || undefined,
-              active: cur === t.height,
-              action: () => ctx.onSelectQuality(t.height),
-            })),
-          ];
+    const curHeight = ctx.snap?.currentHeight ?? 0;
+    const curKey = ctx.snap?.currentTierKey ?? "original";
+    const canDirect = !!ctx.snap?.canDirectOriginal;
+    const remuxTier = tiers.find((t) => t.isRemux) ?? tiers[0];
+    const origRes = remuxTier
+      ? formatResolutionLabel(remuxTier.resolution, remuxTier.height)
+      : ctx.snap?.sourceMeta.sourceHeight
+        ? formatResolutionLabel("", ctx.snap.sourceMeta.sourceHeight)
+        : "";
+    const origBitrate = remuxTier?.bitrate || ctx.snap?.sourceMeta.videoBitrate || 0;
+    const origMetaParts = [canDirect ? "直连" : "原画转码", formatBitrate(origBitrate)].filter(Boolean);
+    const transcodeTiers = tiers.filter((t) => t !== remuxTier);
+
+    const items: MpvMenuItem[] = [
+      {
+        id: "q-orig",
+        label: origRes ? `原画 ${origRes}` : "原画",
+        meta: origMetaParts.join(" ") || undefined,
+        active: curHeight === 0,
+        action: () => ctx.onSelectQuality(0),
+      },
+      ...transcodeTiers.map((t, idx) => ({
+        id: `q-${idx}-${tierKey(t)}`,
+        label: formatResolutionLabel(t.resolution, t.height),
+        meta: formatBitrate(t.bitrate) || undefined,
+        active: curHeight !== 0 && curKey === tierKey(t),
+        action: () => ctx.onSelectQuality(t),
+      })),
+    ];
     return { title: "清晰度", items };
   }
 
@@ -954,15 +965,15 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
     if (meta?.videoFps) vParts.push(`${meta.videoFps.toFixed(2)}fps`);
     row("video", "视频", vParts.join(" · "));
 
-    // 播放通道 / 解码方式（网页端替代 mpv hwdec-current）
+    // 播放通道 / 解码方式（清晰区分无损原画直连与飞牛 HLS 转码）
     const badge = ctx.snap?.badge;
     const modeDesc = !badge
       ? ""
       : badge.state === "native"
-        ? "原生直连（硬件加速）"
+        ? "原画直连（零转码）"
         : badge.state === "direct-proxy"
           ? "直连 HLS"
-          : `转码 HLS${badge.reason ? `（${badge.reason}）` : ""}`;
+          : `飞牛 HLS 转码${badge.reason ? `（${badge.reason}）` : ""}`;
     row("decode", "通道", modeDesc);
 
     // 输出尺寸（仅在放大时展示，对齐 modernz.lua:3926-3928 lc-2371）
@@ -983,11 +994,17 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
     if (meta?.bitDepth) cParts.push(`${meta.bitDepth} bit`);
     row("color", "色彩", cParts.join(" · "));
 
-    // 码率（modernz.lua:3953-3959）
+    // 码率（片源码率 + 当前播放通道码率）
     const bp: string[] = [];
-    if (meta?.videoBitrate) bp.push(formatBitrate(meta.videoBitrate));
-    if (meta?.audioBitrate) bp.push(formatBitrate(meta.audioBitrate));
-    row("bitrate", "码率", bp.join(" · "));
+    const activeBr = meta?.activeBitrate || 0;
+    const srcBr = meta?.videoBitrate || 0;
+    if (badge?.state === "transcode" && activeBr > 0 && srcBr > 0 && Math.abs(activeBr - srcBr) > 100_000) {
+      bp.push(`当前 ${formatBitrate(activeBr)} / 片源 ${formatBitrate(srcBr)}`);
+    } else if (activeBr > 0 || srcBr > 0) {
+      bp.push(formatBitrate(activeBr || srcBr));
+    }
+    if (meta?.audioBitrate) bp.push(`音频 ${formatBitrate(meta.audioBitrate)}`);
+    row("bitrate", "码率", bp.join("  "));
 
     // 音频（modernz.lua:3961-3967）
     const curAudio = ctx.snap?.audioTracks.find((a) => a.guid === ctx.snap?.currentAudioGuid);
@@ -1159,12 +1176,12 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
       meta: speedLabel(ctx.rate),
       submenu: "speed-slider",
     });
-    if ((ctx.snap?.tiers.length ?? 0) > 1) {
+    if ((ctx.snap?.tiers.length ?? 0) > 0) {
       add({
         id: "ctx-quality",
         icon: "quality",
         label: "清晰度",
-        meta: ctx.snap?.currentHeight ? `${ctx.snap.currentHeight}p` : "原画",
+        meta: ctx.snap?.currentTierLabel || (ctx.snap?.currentHeight ? `${ctx.snap.currentHeight}p` : "原画"),
         submenu: "quality",
       });
     }

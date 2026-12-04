@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../platform";
 import { getEpisodesData, getSeasonsData } from "../api/detailData";
 import { PlaybackManager, type PlaybackSnapshot } from "./PlaybackManager";
+import { formatResolutionLabel, type QualityTier } from "./quality";
 import { DanmakuLayer, type DanmakuController } from "./danmaku/DanmakuLayer";
 import { DanmakuService } from "./danmaku/DanmakuService";
 import { attachJassub, subtitleProxyUrl, type JassubHandle } from "./subtitles/JassubSubtitle";
@@ -1037,12 +1038,20 @@ export function PlayerPage({
   );
 
   const handleSelectQuality = useCallback(
-    (height: number) => {
+    (target: number | QualityTier) => {
       hoverMenu.lockQualityMenu(1500);
-      showOsdText(height === 0 ? "切换清晰度：原画" : `切换清晰度：${height}p`);
+      const label =
+        typeof target === "number"
+          ? target === 0
+            ? "原画"
+            : `${target}p`
+          : target.isRemux
+            ? `原画 ${formatResolutionLabel(target.resolution, target.height)}`
+            : formatResolutionLabel(target.resolution, target.height);
+      showOsdText(`切换清晰度：${label}`);
       void mgrRef.current
-        ?.switchTo(height)
-        .then(() => showOsdText(height === 0 ? "清晰度：原画" : `清晰度：${height}p`))
+        ?.switchTo(target)
+        .then(() => showOsdText(`清晰度：${label}`))
         .catch((e) => showOsdText(`切换清晰度失败：${e?.message ?? e}`));
     },
     [hoverMenu, showOsdText],
@@ -1555,8 +1564,9 @@ export function PlayerPage({
         hasNext={!!nextEp}
         hasChapters={false}
         chapters={[]}
-        hasMultiQuality={(snap?.tiers.length ?? 0) > 1}
+        hasMultiQuality={(snap?.tiers.length ?? 0) > 0}
         currentQualityHeight={snap?.currentHeight ?? 0}
+        currentQualityLabel={snap?.currentTierLabel}
         subLabel={curSubTrack?.title || curSubTrack?.language || (localSubName || "关闭")}
         audioLabel={curAudioTrack?.title || curAudioTrack?.language || "默认"}
         playlistPosText={epIndex >= 0 ? `[${epIndex + 1}/${episodes.length}]` : ""}

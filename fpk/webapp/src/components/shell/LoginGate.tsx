@@ -30,7 +30,7 @@ export function LoginGate({
 }) {
   const [username, setUsername] = useState(gateway?.username ?? "");
   const [password, setPassword] = useState("");
-  const [showPwdForm, setShowPwdForm] = useState(!gateway?.viaGateway);
+  const [showPwdForm, setShowPwdForm] = useState(false);
   const [state, setState] = useState<LoginState>(initialError ? "err" : "idle");
   const [errMsg, setErrMsg] = useState(initialError ?? "");
 
@@ -161,6 +161,7 @@ export function LoginGate({
         color: "#fff",
         background: "var(--accent-solid, #0071e3)",
         opacity: state === "busy" ? 0.6 : 1,
+        transition: "opacity 150ms ease, filter 150ms ease",
       },
       ghost: {
         appearance: "none" as const,
@@ -197,13 +198,8 @@ export function LoginGate({
             {gateway?.isAdmin ? <span>管理员</span> : null}
           </div>
         )}
-        <div style={style.title}>{isGateway ? "授权访问飞牛影视" : "登录飞牛影视"}</div>
-        <div style={style.desc}>
-          {detail ||
-            (isGateway
-              ? "已验证飞牛系统会话，完成一次飞牛影视授权即可载入媒体库。"
-              : "推荐使用飞牛账号一键授权，也可使用影视账号密码登录。")}
-        </div>
+        <div style={style.title}>授权登录飞牛影视</div>
+        {detail ? <div style={style.desc}>{detail}</div> : null}
         {state === "err" && errMsg ? <div style={style.err}>{errMsg}</div> : null}
         <button
           type="button"
@@ -216,7 +212,7 @@ export function LoginGate({
 
         {!showPwdForm ? (
           <button type="button" style={style.toggleLink} onClick={() => setShowPwdForm(true)}>
-            改用影视账号密码登录
+            使用影视账号密码登录
           </button>
         ) : (
           <>
@@ -240,8 +236,8 @@ export function LoginGate({
               <button type="submit" style={style.primary} disabled={state === "busy"}>
                 {state === "busy" ? "登录中…" : "账号登录"}
               </button>
-              <button type="button" style={style.ghost} onClick={() => onSuccess()}>
-                重试
+              <button type="button" style={style.ghost} onClick={() => setShowPwdForm(false)}>
+                收起
               </button>
             </div>
           </>

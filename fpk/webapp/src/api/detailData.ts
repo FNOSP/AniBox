@@ -42,9 +42,21 @@ export async function fetchPlayInfo(guid: string, mediaGuid?: string): Promise<a
 }
 
 /** 清晰度档位 + mediainfo 全量（Go webapp stream/qualities）。 */
-export async function fetchQualities(guid: string, sourceIndex = 0): Promise<any> {
+export async function fetchQualities(
+  guid: string,
+  opts?: number | { sourceIndex?: number; mediaGuid?: string },
+): Promise<any> {
+  const params = new URLSearchParams();
+  if (typeof opts === "number") {
+    params.set("sourceIndex", String(opts));
+  } else if (opts && typeof opts === "object") {
+    if (opts.mediaGuid) params.set("mediaGuid", opts.mediaGuid);
+    if (typeof opts.sourceIndex === "number") params.set("sourceIndex", String(opts.sourceIndex));
+  } else {
+    params.set("sourceIndex", "0");
+  }
   const r = await fetch(
-    `/app/fntvplus/api/bridge/webapp/stream/qualities/${encodeURIComponent(guid)}?sourceIndex=${sourceIndex}`,
+    `/app/fntvplus/api/bridge/webapp/stream/qualities/${encodeURIComponent(guid)}?${params.toString()}`,
     { credentials: "include" },
   );
   if (!r.ok) {
@@ -71,9 +83,11 @@ export async function requestTranscode(body: {
   videoEncoder?: string;
   resolution: string;
   bitrate: number;
+  channels?: number;
+  forcedSdr?: number;
   startSeconds: number;
   oldPlayLink?: string;
-}): Promise<{ playLink: string; inPlace: boolean; encoder?: string }> {
+}): Promise<{ playLink: string; inPlace: boolean; encoder?: string; bitrate?: number }> {
   const r = await fetch("/app/fntvplus/api/bridge/webapp/stream/transcode", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -84,7 +98,28 @@ export async function requestTranscode(body: {
   if (!r.ok || !j?.ok || !j?.playLink) {
     throw new Error(String(j?.error ?? `HTTP ${r.status}`));
   }
-  return { playLink: j.playLink, inPlace: !!j.inPlace, encoder: j.encoder };
+  return { playLink: j.playLink, inPlace: !!j.inPlace, encoder: j.encoder, bitrate: j.bitrate };
+}
+
+/** 原地切换转码音轨（Go webapp stream/reset-audio → 飞牛 media.resetAudio）。 */
+export async function requestResetAudio(body: {
+  playLink: string;
+  audioIndex: number;
+  audioEncoder?: string;
+  channels?: number;
+  startSeconds: number;
+}): Promise<{ ok: boolean; inPlace: boolean }> {
+  const r = await fetch("/app/fntvplus/api/bridge/webapp/stream/reset-audio", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j?.ok) {
+    throw new Error(String(j?.error ?? `HTTP ${r.status}`));
+  }
+  return { ok: true, inPlace: !!j.inPlace };
 }
 
 /** 显式停止（释放转码会话；§6.3 停止必须显式上报）。 */

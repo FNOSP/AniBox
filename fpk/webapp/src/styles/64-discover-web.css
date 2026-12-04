@@ -1,0 +1,454 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   64-discover-web.css —— 发现页网页端全屏段适配层（宽屏铺满对齐 + 窄屏/移动端响应）
+
+   解决的问题：
+     1. 宽屏网页割裂：原 .pdisc-flow 硬锁 1460px、追剧 1180px、社区 1120px，两侧留出
+        大片空白，而右上角「精选流 | 检索与源」贴视口右缘导致与下方内容严重错位；
+     2. 顶栏高度与中线偏差：.dhub-mode-sw 原高 28px 且 top:0 偏上，对齐 .dhub-seg(30px)
+        并严格沿内容盒垂直居中，中屏 ≤960px 提前流式折行防碰撞；
+     3. 每日新番星期胶囊拉伸失衡：在全宽页下收紧为紧凑等宽 7 槽 + 往季表，与「热门排行」
+        分段胶囊高度、材质和视觉节奏统一；
+     4. 全屏段比例与子视图适配：同步覆盖精选流、检索与源经典双栏、追剧周日历、社区四视图，
+        在 1920+/1600+ 舒展铺满，在平板/窄窗/手机端平滑降级无溢出。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 统一发现页水平网格变量（顶栏与四套子视图左右边缘 100% 对齐） ── */
+.dhub-root {
+  --disc-pad: var(--sp-5);
+  --disc-max: 2160px;
+}
+
+.dhub-topbar {
+  width: 100%;
+  max-width: calc(var(--disc-max) + var(--disc-pad) * 2);
+  margin-inline: auto;
+  padding: 0 var(--disc-pad) var(--sp-2);
+}
+
+/* 右上角「精选流 | 检索与源」：与中间三页签严格同高(36px)并沿内容盒垂直居中 */
+.dhub-mode-sw {
+  right: var(--disc-pad);
+  top: 0;
+  bottom: var(--sp-2);
+  margin-top: auto;
+  margin-bottom: auto;
+  height: fit-content;
+}
+
+.dhub-mode-btn {
+  height: 30px;
+  padding: 0 12px;
+}
+
+.dhub-scroll {
+  padding: var(--sp-2) var(--disc-pad) var(--sp-6);
+}
+
+/* 解除过窄的桌面固定宽度锁，与全站首页/详情页铺满口径统一，并在超宽带鱼屏保持与顶栏同宽 */
+.pdisc-flow,
+.dhub-track-wrap,
+.dhub-cm-feed,
+.dhub-me {
+  width: 100%;
+  max-width: var(--disc-max);
+  margin-inline: auto;
+}
+
+/* ── Polaris 精选流基础网页打磨 ────────────────────────────────────────── */
+.pdisc-mq {
+  height: clamp(300px, 24vw, 450px);
+  max-height: calc(var(--vh, 100vh) * 0.52);
+}
+
+.pdisc-mq-title {
+  font-size: clamp(24px, 2vw, 36px);
+}
+
+.pdisc-seg-thumb {
+  left: 0;
+}
+
+/* 热门排行左缘与标题/Banner 光学对齐；新番书架补足顶部 6px 防止 hover 上浮被横滚容器裁边 */
+.pdisc-shelf--rank {
+  padding: 6px 4px 12px 2px;
+}
+
+.pdisc-shelf--bgm {
+  padding: 6px 2px 10px;
+}
+
+/* 每日新番星期胶囊：不再随全宽无限拉长成稀疏空条，保持紧凑精致并与热门排行胶囊统一高度与材质 */
+.pdisc-head .dwseg.pdisc-bgm-seg {
+  flex: 0 1 auto;
+  width: fit-content;
+  max-width: 100%;
+  height: 32px;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--r-full);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+.pdisc-head .dwseg.pdisc-bgm-seg .dwseg-group {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(66px, 1fr));
+  align-items: center;
+}
+
+.pdisc-head .dwseg.pdisc-bgm-seg .dwseg-ind i {
+  background: var(--bg-3);
+  box-shadow: var(--shadow-card);
+}
+
+.pdisc-head .dwseg.pdisc-bgm-seg .dwseg-btn {
+  padding: 0 8px;
+  font-size: var(--fs-cap);
+  gap: 4px;
+}
+
+.pdisc-head .dwseg.pdisc-bgm-seg .dwseg-div {
+  height: 14px;
+}
+
+.pdisc-head .dwseg.pdisc-bgm-seg .darc-btn {
+  padding: 0 10px;
+  font-size: var(--fs-cap);
+  gap: 5px;
+}
+
+/* 检索与源经典双栏：左右外缘与 --disc-pad 保持一致 */
+.dhub-pane > .discover {
+  width: 100%;
+  max-width: calc(var(--disc-max) + var(--disc-pad) * 2);
+  margin-inline: auto;
+}
+
+.dhub-pane > .discover .dlib-pane .dpane-hd,
+.dhub-pane > .discover .dlib-pane .dscroll.dlib-scroll {
+  padding-left: var(--disc-pad);
+}
+
+.dhub-pane > .discover .bgm-pane .dpane-hd,
+.dhub-pane > .discover .bgm-pane .dweeks,
+.dhub-pane > .discover .bgm-pane .dscroll {
+  padding-right: var(--disc-pad);
+}
+
+/* ═══════════════════════════ 宽屏网页增强（≥1600px）═══════════════════════════ */
+@media (min-width: 1600px) {
+  .dhub-root {
+    --disc-pad: clamp(28px, 2.2vw, 44px);
+  }
+
+  .pdisc-flow {
+    --pdisc-cw: clamp(260px, 16.8vw, 356px);
+    --pdisc-pw: clamp(160px, 9.8vw, 200px);
+    gap: var(--sp-6);
+  }
+
+  .pdisc-mq {
+    height: clamp(340px, 23vw, 480px);
+    max-height: calc(var(--vh, 100vh) * 0.54);
+  }
+
+  .pdisc-mq-text {
+    left: 40px;
+    bottom: 36px;
+    width: min(50%, 680px);
+  }
+
+  .pdisc-mq-thumbs {
+    right: 32px;
+    bottom: 30px;
+    gap: 12px;
+  }
+
+  .pdisc-mq-th {
+    width: 62px;
+  }
+
+  .pdisc-head .dwseg.pdisc-bgm-seg .dwseg-group {
+    grid-template-columns: repeat(7, minmax(74px, 1fr));
+  }
+
+  .pdisc-chart-hd {
+    height: 122px;
+  }
+
+  .pdisc-cr {
+    height: 66px;
+  }
+
+  .tcal-layout {
+    grid-template-columns: minmax(0, 1fr) 288px;
+    gap: var(--sp-6);
+  }
+
+  .tcal-grid {
+    gap: 12px;
+  }
+
+  .tg-shell {
+    grid-template-columns: minmax(0, 1fr) 336px;
+  }
+
+  .tg-channel-stream {
+    max-width: 860px;
+  }
+
+  .dlib-gv {
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 18px;
+  }
+}
+
+/* ═══════════════════════════ 超宽屏增强（≥1920px）═══════════════════════════ */
+@media (min-width: 1920px) {
+  .pdisc-flow {
+    --pdisc-cw: clamp(280px, 16vw, 380px);
+    --pdisc-pw: clamp(172px, 9.6vw, 212px);
+  }
+
+  .pdisc-mq {
+    height: clamp(380px, 22vw, 520px);
+    max-height: calc(var(--vh, 100vh) * 0.55);
+  }
+
+  .tcal-layout {
+    grid-template-columns: minmax(0, 1fr) 308px;
+  }
+
+  .tg-shell {
+    grid-template-columns: minmax(0, 1fr) 356px;
+  }
+}
+
+/* ═══════════════════════════ 中屏网页降级（≤1160px）═══════════════════════════ */
+@media (max-width: 1160px) {
+  .tcal-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .tcal-side {
+    position: static;
+  }
+}
+
+@media (max-width: 1080px) {
+  .pdisc-charts {
+    grid-template-columns: 1fr;
+  }
+
+  /* 检索与源经典双栏在中窄屏下转为纵向单栏滚动，避免左右各 50% 严重挤压 */
+  .dhub-pane > .discover {
+    flex-direction: column;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .dhub-pane > .discover > .dpane {
+    flex: 0 0 auto;
+  }
+
+  .dhub-pane > .discover > .bgm-pane {
+    border-top: 1px solid var(--line);
+    margin-top: var(--sp-3);
+    padding-top: var(--sp-2);
+  }
+
+  .dhub-pane > .discover .dscroll {
+    overflow: visible;
+    padding-left: var(--disc-pad);
+    padding-right: var(--disc-pad);
+  }
+
+  .dhub-pane > .discover .dlib-pane .dpane-hd,
+  .dhub-pane > .discover .bgm-pane .dpane-hd,
+  .dhub-pane > .discover .bgm-pane .dweeks {
+    padding-left: var(--disc-pad);
+    padding-right: var(--disc-pad);
+  }
+
+  .dhub-pane > .discover .bgm-pane .bgmac {
+    margin-left: var(--disc-pad);
+    margin-right: var(--disc-pad);
+  }
+}
+
+/* ═══════════════════════════ 平板 / 窄窗口（≤960px）═══════════════════════════ */
+@media (max-width: 960px) {
+  .dhub-topbar {
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+
+  .dhub-mode-sw {
+    position: static;
+    margin: 0;
+  }
+
+  .pdisc-mq-text {
+    left: 24px;
+    bottom: 24px;
+    width: min(58%, 520px);
+  }
+
+  .pdisc-mq-thumbs {
+    right: 20px;
+    bottom: 20px;
+    gap: 8px;
+  }
+
+  .pdisc-mq-th {
+    width: 46px;
+  }
+
+  .pdisc-head .dwseg.pdisc-bgm-seg {
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .pdisc-head .dwseg.pdisc-bgm-seg::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dhub-dash-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dhub-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .tg-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .tg-chan-aside {
+    display: none;
+  }
+}
+
+/* ═══════════════════════════ 小窗 / 竖屏平板（≤768px）═══════════════════════════ */
+@media (max-width: 768px) {
+  .dhub-root {
+    --disc-pad: 14px;
+    padding-top: 86px;
+  }
+
+  .dhub-seg {
+    grid-template-columns: repeat(3, minmax(84px, 1fr));
+  }
+
+  .pdisc-flow {
+    gap: var(--sp-5);
+  }
+
+  .pdisc-mq {
+    height: clamp(280px, 50vw, 350px);
+    max-height: none;
+  }
+
+  .pdisc-mq-text {
+    left: 18px;
+    right: 18px;
+    width: auto;
+    bottom: 84px;
+  }
+
+  .pdisc-mq-thumbs {
+    left: 18px;
+    right: 18px;
+    bottom: 16px;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  .pdisc-mq-th {
+    width: 38px;
+  }
+
+  .pdisc-head {
+    gap: var(--sp-2);
+  }
+
+  .pdisc-seg {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .pdisc-seg::-webkit-scrollbar {
+    display: none;
+  }
+
+  .pdisc-arrows {
+    display: none;
+  }
+
+  .pdisc-amb {
+    padding: 14px 0 6px;
+  }
+
+  .pdisc-amb > .pdisc-head {
+    padding: 0 14px 10px;
+  }
+
+  .pdisc-shelf--poster {
+    padding: 6px 14px 14px;
+  }
+
+  .tcal-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ═══════════════════════════ 手机竖屏网页（≤560px）═══════════════════════════ */
+@media (max-width: 560px) {
+  .dhub-root {
+    --disc-pad: 10px;
+  }
+
+  .pdisc-flow {
+    --pdisc-cw: clamp(204px, 72vw, 256px);
+    --pdisc-pw: clamp(122px, 34vw, 146px);
+  }
+
+  .pdisc-rk-n {
+    font-size: clamp(56px, 15vw, 72px);
+    margin-right: -10px;
+  }
+
+  .pdisc-mq-ov {
+    display: none;
+  }
+
+  .pdisc-mq-act {
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+
+  .pdisc-chart-list {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    grid-auto-flow: row;
+  }
+
+  .dhub-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tcal-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tg-search-box input {
+    width: 112px;
+  }
+}

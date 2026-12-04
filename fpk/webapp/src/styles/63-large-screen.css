@@ -122,13 +122,7 @@
   }
 }
 
-/* ── 发现页 Polaris 书架卡片略放宽（pdisc-shelf） ── */
-@media (min-width: 1600px) {
-  .pdisc-shelf .card {
-    min-width: 172px;
-    width: 172px;
-  }
-}
+/* ── 发现页网页适配已拆分至 64-discover-web.css（含 ≥1600px / ≥1920px 宽屏与中窄屏规则） ── */
 
 /* ── 详情页右栏选集缩略图：152 → 184px ──
    右栏从 420 放宽到 480 后，152px 缩略图占比偏小（文字列被挤）；

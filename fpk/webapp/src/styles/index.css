@@ -104,3 +104,6 @@
 
 /* 发现页网页端全屏段适配（宽屏铺满对齐、分段胶囊与星期条优化、平板/手机响应） */
 @import "./64-discover-web.css";
+
+/* 网页端设置中心（Apple macOS 分组双栏风格） */
+@import "./65-settings-web.css";

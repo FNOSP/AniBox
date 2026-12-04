@@ -28,6 +28,7 @@ import { FavPage, CatPage } from "./pages/BrowsePage";
 import { AppToastHost } from "./components/common/AppToastHost";
 import { showAppToast } from "./lib/metaApply";
 import { useDelayedUnmount } from "./hooks/useDelayedUnmount";
+import { RefreshContext, type RefreshBusyReporter } from "./hooks/useRefresh";
 import { classifyError, isAuthExpired, userFacingError } from "./lib/errors";
 import { computeUiAlpha } from "./lib/uiOpacity";
 import { applyThemeToDocument, readStoredTheme, THEME_STORAGE_KEY } from "./lib/theme";
@@ -534,15 +535,78 @@ export function WebApp() {
     return null;
   }, [view, activeLib]);
 
-  // 顶栏刷新（桌面 ⟳ 语义：页面域监听 anibox-page-refresh 自刷）
-  const [refreshing] = useState(false);
+  // 顶栏刷新（桌面 ⟳ 语义：通过 RefreshContext 驱动当前页强制刷新 + 汇总 spinning 旋转态）
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshBusyIds = useRef<Set<string>>(new Set());
+  const refreshPulseTimer = useRef<number | null>(null);
+  const refreshGuardTimer = useRef<number | null>(null);
+  const refreshPulseOn = useRef(false);
+
+  const syncRefreshingState = useCallback(() => {
+    setRefreshing(refreshBusyIds.current.size > 0 || refreshPulseOn.current);
+  }, []);
+
+  const reportRefreshBusy = useCallback<RefreshBusyReporter>(
+    (id, busy) => {
+      if (busy) refreshBusyIds.current.add(id);
+      else refreshBusyIds.current.delete(id);
+      syncRefreshingState();
+    },
+    [syncRefreshingState],
+  );
+
+  // 切换主视图时清空旧视图可能残留的 busy 标记，避免切页后顶栏按钮卡死在旋转态
+  useEffect(() => {
+    refreshBusyIds.current.clear();
+    syncRefreshingState();
+  }, [view, syncRefreshingState]);
+
+  useEffect(
+    () => () => {
+      if (refreshPulseTimer.current) window.clearTimeout(refreshPulseTimer.current);
+      if (refreshGuardTimer.current) window.clearTimeout(refreshGuardTimer.current);
+    },
+    [],
+  );
+
+  const refreshCtx = useMemo(
+    () => ({ tick: refreshTick, reportBusy: reportRefreshBusy }),
+    [refreshTick, reportRefreshBusy],
+  );
+
   const onRefresh = useCallback(() => {
+    setRefreshTick((t) => t + 1);
+    // 短暂脉冲保证秒返页面也有清晰旋转反馈（≥360ms），并设 12s 兜底防止异常滞留
+    refreshPulseOn.current = true;
+    syncRefreshingState();
+    if (refreshPulseTimer.current) window.clearTimeout(refreshPulseTimer.current);
+    refreshPulseTimer.current = window.setTimeout(() => {
+      refreshPulseOn.current = false;
+      syncRefreshingState();
+    }, 360);
+    if (refreshGuardTimer.current) window.clearTimeout(refreshGuardTimer.current);
+    refreshGuardTimer.current = window.setTimeout(() => {
+      refreshBusyIds.current.clear();
+      refreshPulseOn.current = false;
+      setRefreshing(false);
+    }, 12000);
+    // 同步刷新侧边栏计数（分类总数 + 收藏总数）
+    if (sessionOk) {
+      invoke<any>("get_media_sum")
+        .then((v) => {
+          const d = v?.data ?? v;
+          if (d && typeof d === "object") setSum(d);
+        })
+        .catch(() => {});
+      refreshFavTotal();
+    }
     try {
       window.dispatchEvent(new CustomEvent("anibox-page-refresh"));
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [sessionOk, refreshFavTotal, syncRefreshingState]);
 
   const detailItemNonNull = detailItem as MediaItem | null;
 
@@ -598,6 +662,7 @@ export function WebApp() {
   }
 
   return (
+    <RefreshContext.Provider value={refreshCtx}>
     <div className="app-shell">
       <AppToastHost />
       <TitleBar
@@ -777,5 +842,6 @@ export function WebApp() {
         />
       )}
     </div>
+    </RefreshContext.Provider>
   );
 }

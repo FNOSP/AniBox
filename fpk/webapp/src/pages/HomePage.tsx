@@ -3,6 +3,7 @@
 // 飞牛详情兜底 + TMDB 首张高清图（横图/竖版海报/Logo/标签行）聚合 /
 // 艺术图偏好批量校对与 artwork://prefs-changed 实时同步 / 动态海报环境光上报。
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRefresh } from "../hooks/useRefresh";
 import { invoke } from "../platform";
 import { listen } from "../platform/events";
 import { HomeView } from "../components/home/HomeView";
@@ -354,13 +355,16 @@ export function HomePage({
     void loadHome();
   }, [loadHome]);
 
-  // 顶栏刷新事件（anibox-page-refresh）
+  // 顶栏刷新通道（RefreshContext）：仅在首页处于激活态时强制重拉，并回报 busy 驱动顶栏旋转
+  const { tick: refreshTick, reportBusy } = useRefresh();
+  const lastRefreshTick = useRef(refreshTick);
   useEffect(() => {
+    if (refreshTick === lastRefreshTick.current) return;
+    lastRefreshTick.current = refreshTick;
     if (!active) return;
-    const onRefresh = () => void loadHome();
-    window.addEventListener("anibox-page-refresh", onRefresh);
-    return () => window.removeEventListener("anibox-page-refresh", onRefresh);
-  }, [active, loadHome]);
+    reportBusy("home", true);
+    void loadHome().finally(() => reportBusy("home", false));
+  }, [refreshTick, active, loadHome, reportBusy]);
 
   // 首页图片偏好后台校对（与桌面 App.tsx:1254 同口径）
   useEffect(() => {

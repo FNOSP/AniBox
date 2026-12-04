@@ -272,6 +272,7 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 		Data struct {
 			NasOauth struct {
 				AppID string `json:"app_id"`
+				URL   string `json:"url"`
 			} `json:"nas_oauth"`
 		} `json:"data"`
 	}
@@ -285,10 +286,18 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	origin := resolvePublicOrigin(r)
+	signinBase := origin
+	// 对齐飞牛官方 OAuth：仅当 nas_oauth.url 为合法 http(s)://host 时才优先采用，过滤掉 "://" 等无效占位
+	if rawBase := strings.TrimSpace(out.Data.NasOauth.URL); rawBase != "" {
+		if u2, perr := url.Parse(rawBase); perr == nil && (u2.Scheme == "http" || u2.Scheme == "https") && u2.Host != "" {
+			signinBase = strings.TrimRight(u2.Scheme+"://"+u2.Host+u2.Path, "/")
+		}
+	}
 	state := issueOAuthState(u.ScopeKey())
 	callback := origin + "/app/fntvplus/oauth/result?state=" + url.QueryEscape(state)
-	signin := origin + "/signin?client_id=" + url.QueryEscape(appID) +
-		"&redirect_uri=" + url.QueryEscape(callback)
+	signin := signinBase + "/signin?client_id=" + url.QueryEscape(appID) +
+		"&redirect_uri=" + url.QueryEscape(callback) +
+		"&app_name=" + url.QueryEscape("AniBox")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"app_id":     appID,

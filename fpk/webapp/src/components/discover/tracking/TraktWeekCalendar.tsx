@@ -37,7 +37,7 @@ function SafePosterImg({ src, fallbackSrc }: { src: string; fallbackSrc?: string
 
 export type WeekCalendarEntry = {
   key: string;
-  source: "trakt" | "bgm";
+  source: "library" | "trakt" | "bgm";
   tmdbId?: number;
   bgmId?: number;
   title: string;
@@ -51,6 +51,15 @@ export type WeekCalendarEntry = {
   inLib: boolean;
   raw?: unknown;
 };
+
+function resolveEntryPoster(it: WeekCalendarEntry): { img: string; fb: string } {
+  const p = (it.poster || "").trim();
+  if (!p) return { img: "", fb: "" };
+  if (it.source === "bgm" || /^https?:\/\//i.test(p)) {
+    return { img: bgmImg(p), fb: "" };
+  }
+  return { img: tmdbImg(p, "w500"), fb: tmdbImg(p, "w342") };
+}
 
 const WD_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 const CN_MONTHS = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"];
@@ -128,8 +137,7 @@ export function TraktWeekCalendar({
             </div>
             <div className="ptrack-cal-grid">
               {d.items.map((it) => {
-                const img = it.source === "bgm" ? bgmImg(it.poster) : tmdbImg(it.poster, "w500");
-                const fb = it.source === "trakt" && it.poster ? tmdbImg(it.poster, "w342") : "";
+                const { img, fb } = resolveEntryPoster(it);
                 return (
                   <div
                     key={it.key}
@@ -185,8 +193,7 @@ export function TraktWeekCalendar({
 
             <div className="tcal-col-cards">
               {d.items.map((it, idx) => {
-                const img = it.source === "bgm" ? bgmImg(it.poster) : tmdbImg(it.poster, "w500");
-                const fb = it.source === "trakt" && it.poster ? tmdbImg(it.poster, "w342") : "";
+                const { img, fb } = resolveEntryPoster(it);
                 return (
                   <div key={it.key} className="tcal-card-slot">
                     {d.isToday && idx === nextIdx && (
@@ -210,7 +217,8 @@ export function TraktWeekCalendar({
                     >
                       <div className="tcal-poster">
                         <SafePosterImg src={img} fallbackSrc={fb} />
-                        {(it.timeLabel || it.source === "trakt") && (
+                        {it.inLib && <span className="pdisc-lib-tag">已在库</span>}
+                        {(it.timeLabel || it.source === "trakt" || it.source === "library") && (
                           <span className="tcal-time-pill">
                             <span>{it.timeLabel || "已更新"}</span>
                             <i className="tcal-pill-dot" aria-hidden="true" />

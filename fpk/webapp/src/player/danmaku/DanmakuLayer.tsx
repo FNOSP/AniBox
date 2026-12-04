@@ -24,6 +24,7 @@ export interface DanmakuControllerState {
   candidates: DanmakuCandidate[];
   searching: boolean;
   searchKeyword: string;
+  searchError: string;
 }
 
 export interface DanmakuControllerActions {
@@ -47,6 +48,12 @@ export interface DanmakuLayerProps {
   guid: string;
   enabled: boolean;
   maxScreen?: number;
+  mediaMeta?: {
+    title?: string;
+    ep?: number;
+    season?: number;
+    isMovie?: boolean;
+  };
   onControllerChange?: (ctrl: DanmakuController) => void;
 }
 
@@ -55,6 +62,7 @@ export function DanmakuLayer({
   guid,
   enabled,
   maxScreen = 0,
+  mediaMeta,
   onControllerChange,
 }: DanmakuLayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -73,6 +81,7 @@ export function DanmakuLayer({
   const [candidates, setCandidates] = useState<DanmakuCandidate[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchKeyword, setSearchKeyword] = useState("");
+  const [searchError, setSearchError] = useState("");
 
   const enabledRef = useRef(enabled);
   useEffect(() => {
@@ -88,6 +97,11 @@ export function DanmakuLayer({
     setCount(0);
     setError("");
     setCandidates([]);
+    setSearchKeyword("");
+    setSearchError("");
+    if (mediaMeta) {
+      svc.setContextMeta(mediaMeta);
+    }
 
     svc.onLoaded = (items, m) => {
       setMeta(m);
@@ -120,13 +134,15 @@ export function DanmakuLayer({
     const stage = stageRef.current;
     const canvas = canvasRef.current;
     if (!stage || !canvas) return;
+    let attachedVideo: HTMLVideoElement | null = null;
     const tryAttach = () => {
       const video =
         stage.querySelector("video") ??
         (stage.querySelector("canvas.wp-wasm-host canvas") as HTMLVideoElement | null);
-      if (video) {
+      if (video && video !== attachedVideo) {
         const eng = engineRef.current;
         if (!eng) return true;
+        attachedVideo = video;
         eng.attach(canvas, video);
         eng.setEnabled(enabledRef.current);
         const svc = serviceRef.current;
@@ -134,15 +150,33 @@ export function DanmakuLayer({
         eng.setTimeOffset(svc?.getOffset() ?? 0);
         return true;
       }
-      return false;
+      return !!attachedVideo && attachedVideo.isConnected;
     };
-    if (!tryAttach()) {
-      const iv = window.setInterval(() => {
-        if (tryAttach()) window.clearInterval(iv);
-      }, 250);
-      return () => window.clearInterval(iv);
+    tryAttach();
+    const iv = window.setInterval(() => {
+      if (tryAttach()) window.clearInterval(iv);
+    }, 250);
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined") {
+      mo = new MutationObserver(() => {
+        if (!attachedVideo || !attachedVideo.isConnected) {
+          attachedVideo = null;
+          tryAttach();
+        }
+      });
+      mo.observe(stage, { childList: true, subtree: true });
     }
+    return () => {
+      window.clearInterval(iv);
+      mo?.disconnect();
+    };
   }, [stageRef, guid]);
+
+  useEffect(() => {
+    if (mediaMeta) {
+      serviceRef.current?.setContextMeta(mediaMeta);
+    }
+  }, [mediaMeta?.title, mediaMeta?.ep, mediaMeta?.season, mediaMeta?.isMovie]);
 
   useEffect(() => {
     if (!guid || !enabled) return;
@@ -220,6 +254,7 @@ export function DanmakuLayer({
     search: async (keyword) => {
       const q = keyword.trim();
       setSearchKeyword(q);
+      setSearchError("");
       if (!q || !serviceRef.current) {
         setCandidates([]);
         return;
@@ -228,14 +263,21 @@ export function DanmakuLayer({
       try {
         const list = await serviceRef.current.searchCandidates(q);
         setCandidates(
-          list.slice(0, 18).map((c: any) => ({
-            title: String(c?.title ?? c?.name ?? c?.bvid ?? ""),
-            bvid: String(c?.bvid ?? c?.id ?? ""),
-            author: c?.author ? String(c.author) : undefined,
-            duration: c?.duration ? String(c.duration) : undefined,
-            source: c?.source ? String(c.source) : undefined,
-          })),
+          list.slice(0, 18).map((c: any) => {
+            const rawSrc = c?.source ? String(c.source) : "";
+            const source = rawSrc === "video" ? "B站" : rawSrc || undefined;
+            return {
+              title: String(c?.title ?? c?.name ?? c?.bvid ?? ""),
+              bvid: String(c?.bvid ?? c?.id ?? ""),
+              author: c?.author ? String(c.author) : undefined,
+              duration: c?.duration ? String(c.duration) : undefined,
+              source,
+            };
+          }),
         );
+      } catch (e: any) {
+        setCandidates([]);
+        setSearchError(String(e?.message ?? e));
       } finally {
         setSearching(false);
       }
@@ -253,10 +295,10 @@ export function DanmakuLayer({
 
   useEffect(() => {
     onControllerChange?.({
-      state: { style, filter, offsetSec, count, meta, error, loading, candidates, searching, searchKeyword },
+      state: { style, filter, offsetSec, count, meta, error, loading, candidates, searching, searchKeyword, searchError },
       actions: actionsRef.current,
     });
-  }, [style, filter, offsetSec, count, meta, error, loading, candidates, searching, searchKeyword, onControllerChange]);
+  }, [style, filter, offsetSec, count, meta, error, loading, candidates, searching, searchKeyword, searchError, onControllerChange]);
 
   return (
     <canvas

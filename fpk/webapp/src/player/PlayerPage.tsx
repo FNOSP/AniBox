@@ -1477,6 +1477,12 @@ export function PlayerPage({
           stageRef={stageRef}
           guid={activeTarget.guid}
           enabled={dmOn}
+          mediaMeta={{
+            title: epMeta.showTitle || activeTarget.tvTitle || activeTarget.title || "",
+            ep: epMeta.epNo || 0,
+            season: epMeta.seasonNo || 0,
+            isMovie: !epMeta.epNo && episodes.length === 0,
+          }}
           onControllerChange={setDanmakuCtrl}
         />
       )}
@@ -1530,7 +1536,13 @@ export function PlayerPage({
           containerW={boxSize.w}
           containerH={boxSize.h}
           currentSpeed={rate}
-          searchDefaultText={epMeta.showTitle || activeTarget.tvTitle || activeTarget.title || ""}
+          searchDefaultText={
+            danmakuCtrl?.state.meta?.searchTitle ||
+            epMeta.showTitle ||
+            activeTarget.tvTitle ||
+            activeTarget.title ||
+            ""
+          }
           onChangeSpeed={handleSetRate}
           onSearchDanmaku={(kw) => void danmakuCtrl?.actions.search(kw)}
           onPushSubmenu={hoverMenu.pushSubmenu}

@@ -192,6 +192,16 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, v)
 	case "get_continue_watching": // GET /v/api/v1/play/list → 剧级改写（见 continue_watching.go）
 		b.webappCallFn(w, func() (map[string]any, error) { return b.handleContinueWatching(fnGet) })
+	case "get_watch_history": // 飞牛 play/list ∪ 服务端多用户台账 → 季/剧富化与作品级聚合（见 watch_history.go）
+		writeJSON(w, http.StatusOK, b.handleWatchHistory(r, args, fnGet))
+	case "get_watch_report": // 年度观影报告数据源（服务端多用户台账 + 日级热力图台账，不触网）
+		writeJSON(w, http.StatusOK, b.handleGetWatchReport(r, args))
+	case "record_watch_session": // 播放结束回填真实观看时长/进度/完成态
+		writeJSON(w, http.StatusOK, b.handleRecordWatchSession(r, args))
+	case "get_my_rating": // 读取当前用户对作品的个人评分与评语
+		writeJSON(w, http.StatusOK, b.handleGetMyRating(r, args))
+	case "set_my_rating": // 持久化当前用户对作品的个人评分与评语
+		writeJSON(w, http.StatusOK, b.handleSetMyRating(r, args))
 
 	/* ── 播放元信息 / 版本（lib.rs:1889）── */
 	case "get_media_versions", "get_stream_list": // GET /v/api/v1/stream/list/{guid}（mediainfo 全量字段：video_streams/audio_streams/subtitle_streams/files/file_stream 原样透传）
@@ -268,6 +278,12 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "缺少 payload（play/record 请求体）")
 			return
 		}
+		var meta map[string]any
+		if len(args.raw("meta")) > 0 {
+			_ = json.Unmarshal(args.raw("meta"), &meta)
+		}
+		// 同步落盘本用户服务端观影台账与日级热力图（不把 meta 发往飞牛，仅透传飞牛要求的 payload）
+		b.recordWatchProgressFromReport(r, payload, meta)
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/play/record", payload) })
 
 	/* ── 元数据编辑 / 刮削（lib.rs:1077 起的写接口组）── */

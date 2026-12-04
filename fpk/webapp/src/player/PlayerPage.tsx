@@ -43,41 +43,24 @@ import { useOsdVisibility } from "./hooks/useOsdVisibility";
 import { useHoverMenu, type MpvMenuButtonId } from "./hooks/useHoverMenu";
 import { usePlayerHotkeys } from "./hooks/usePlayerHotkeys";
 import { formatShortTs } from "./formatTime";
+import {
+  PLAYER_PREF_KEYS,
+  readPrefBool as readBool,
+  readPrefNum as readNum,
+  writePref as writeLS,
+} from "../lib/playerPrefs";
 import type { PlayTarget } from "../types";
 
-const LS_AUTO_NEXT = "fntv:player-auto-next";
-const LS_SKIP_ENABLED = "fntv:player-skip-enabled";
-const LS_AUTO_SKIP = "fntv:player-auto-skip";
-const LS_SKIP_LEAD = "fntv:player-skip-lead";
-const LS_SKIP_INTRO_WIN = "fntv:player-skip-intro-win";
-const LS_SKIP_OUTRO_WIN = "fntv:player-skip-outro-win";
-const LS_SKIP_MANUAL_DUR = "fntv:player-skip-manual-dur";
-const LS_SUB_SCALE = "fntv:player-sub-scale";
-const LS_SUB_BOTTOM = "fntv:player-sub-bottom";
-const LS_FORMAT_BADGE = "fntv:player-format-badge";
-
-function readBool(key: string, def: boolean): boolean {
-  try {
-    const v = localStorage.getItem(key);
-    if (v === "1") return true;
-    if (v === "0") return false;
-  } catch { /* ignore */ }
-  return def;
-}
-
-function readNum(key: string, def: number, min: number, max: number): number {
-  try {
-    const v = Number(localStorage.getItem(key));
-    if (Number.isFinite(v) && v >= min && v <= max) return v;
-  } catch { /* ignore */ }
-  return def;
-}
-
-function writeLS(key: string, val: string): void {
-  try {
-    localStorage.setItem(key, val);
-  } catch { /* ignore */ }
-}
+const LS_AUTO_NEXT = PLAYER_PREF_KEYS.autoNext;
+const LS_SKIP_ENABLED = PLAYER_PREF_KEYS.skipEnabled;
+const LS_AUTO_SKIP = PLAYER_PREF_KEYS.autoSkip;
+const LS_SKIP_LEAD = PLAYER_PREF_KEYS.skipLead;
+const LS_SKIP_INTRO_WIN = PLAYER_PREF_KEYS.skipIntroWin;
+const LS_SKIP_OUTRO_WIN = PLAYER_PREF_KEYS.skipOutroWin;
+const LS_SKIP_MANUAL_DUR = PLAYER_PREF_KEYS.skipManualDur;
+const LS_SUB_SCALE = PLAYER_PREF_KEYS.subScale;
+const LS_SUB_BOTTOM = PLAYER_PREF_KEYS.subBottom;
+const LS_FORMAT_BADGE = PLAYER_PREF_KEYS.formatBadge;
 
 function normalizeEpisodes(raw: any[]): EpisodeItem[] {
   if (!Array.isArray(raw)) return [];

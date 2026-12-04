@@ -6,6 +6,7 @@
 //   · 登录复用 fpk 代理现有机制（Cookie 落 IP + 访问密码门禁，§4.3）；
 //   · 桌面壳专属（窗口控制键/拖拽热区）经 platform/window shim 自动 no-op。
 import { useCommunityUnread } from "./hooks/useCommunityUnread";
+import { useFeedbackUnread } from "./hooks/useFeedbackUnread";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "./platform";
 import { listen } from "./platform/events";
@@ -18,6 +19,7 @@ import { DiscoverView } from "./components/discover/DiscoverView";
 import { WatchHistoryView } from "./components/history/WatchHistoryView";
 import { PersonPage } from "./components/person/PersonPage";
 import { DisclaimerModal } from "./components/disclaimer/DisclaimerModal";
+import { FeedbackPanel } from "./components/feedback/FeedbackPanel";
 import { DISCLAIMER_ACK_KEY } from "./components/disclaimer/DisclaimerText";
 import { PlayerPage } from "./player/PlayerPage";
 import { HomePage } from "./pages/HomePage";
@@ -75,6 +77,11 @@ export function WebApp() {
   const [err, setErr] = useState("");
   const [booting, setBooting] = useState(true);
   const cUnread = useCommunityUnread(); // [lc-2535] 社区通知未读角标（未登录社区时 hook 内部自会回落 0）
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const fbUnread = useFeedbackUnread(feedbackOpen);
+  useEffect(() => {
+    if (fbUnread.toast) showAppToast(fbUnread.toast);
+  }, [fbUnread.toast]);
   const [sessionOk, setSessionOk] = useState(false);
   const [needLogin, setNeedLogin] = useState(false);
   const [gatewayUser, setGatewayUser] = useState<GatewayIdentity | null>(null);
@@ -694,7 +701,7 @@ export function WebApp() {
         server={server}
         sum={sum}
         favTotal={favTotal}
-        feedbackUnread={0}
+        feedbackUnread={fbUnread.badge}
         onOpenFav={() => {
           closeSidebar();
           openFav();
@@ -717,7 +724,8 @@ export function WebApp() {
         }}
         onOpenFeedback={() => {
           closeSidebar();
-          showAppToast("反馈请到桌面端或 GitHub 仓库提交");
+          setFeedbackOpen(true);
+          fbUnread.ackPanel();
         }}
         onOpenHistory={() => {
           closeSidebar();
@@ -839,6 +847,17 @@ export function WebApp() {
           variant="first"
           onAgree={() => setDisclaimerOpen(false)}
           onClose={() => setDisclaimerOpen(false)}
+        />
+      )}
+      {feedbackOpen && (
+        <FeedbackPanel
+          onClose={() => setFeedbackOpen(false)}
+          page={view}
+          items={fbUnread.items}
+          listErr={fbUnread.listErr}
+          refreshList={fbUnread.refresh}
+          unread={fbUnread.unread}
+          onTicketRead={fbUnread.markTicketRead}
         />
       )}
     </div>

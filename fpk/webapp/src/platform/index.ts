@@ -589,7 +589,12 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
      Go bridge/webapp/desktop/invoke。iptv_play 例外：Go 探速择优后改派本地事件
      （网页播放器 startLive 直播 HLS）。 */
   const DESKTOP_CMDS = [
-    "iptv_channels_get", "iptv_sources_test", "feedback_list",
+    "iptv_channels_get", "iptv_sources_test",
+    // 应用内反馈（官网后台 v1 stats.690075.xyz + 社区 v2 inbox.690075.xyz + 日志/诊断/匿名统计）
+    "feedback_submit", "feedback_list", "feedback_thread", "feedback_reply",
+    "feedback_submit_v2", "feedback_mine_v2", "feedback_thread_v2", "feedback_reply_v2",
+    "feedback_log_info", "feedback_read_log", "feedback_diagnostics",
+    "usage_stats_get", "usage_stats_set",
     "tmdb_credits", "tmdb_season_stills", "tmdb_rating_details",
     "metadata_search", "metadata_get_override", "metadata_set_override", "metadata_clear_override",
     "subtitle_search", "subtitle_download",

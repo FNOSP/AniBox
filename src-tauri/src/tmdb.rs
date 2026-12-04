@@ -1242,33 +1242,79 @@ fn videos_of(d: &Value) -> Vec<Value> {
 
 /// [lc-1433] 从 TMDB 详情响应里挑**面积最大**的一张图（横图/竖图通用）。
 /// 取值顺序：`images.<list>` 里 w*h 最大 → 主图字段 `images.<list>` 之外的单值字段 → 空串。
+/// 从 TMDB 详情中选取默认主图（剧照 / 海报）。
 ///
-/// 为什么要挑最大而不是取首位（实测数据，样本 `json:show:tv:316694`）：
-///   · `images.backdrops` 首位 /3pEV… 是 3840×2160，但**主图 `backdrop_path` 只有 1920×1080**；
-///   · `images.posters` 最大是 2000×3000，而 `poster_path` 压根不在这个列表里；
-///   · 列表顺序由 TMDB 的 vote_average 决定，**与尺寸无关** —— 取首位纯属运气。
-/// 前端把它拼成 `t/p/original{path}`（走 fntvimg 代理落盘），所以挑错一张就是整屏糊。
-///
-/// 抽成独立函数是为了能**离线单测**：这条规则错了只会表现为"图糊"（不报错、不崩），
-/// 而真机验证要联网 + 密钥，所以必须有确定性测试钉住它。
+/// 规则（默认为 TMDB 首张图片，与官网及 discover/trending 保持完全一致）：
+///   1. 优先取顶层主图字段（`backdrop_path` / `poster_path`）—— 这是 TMDB 官方默认首图；
+///   2. 顶层主图为空时，按 TMDB 原始排序取 `/images/{list_key}` 的第一张非空 `file_path`；
+///   3. 均为空则返回 `""`（前端据此回退飞牛自带图）。
 fn pick_hero_path(d: &Value, list_key: &str, single_key: &str) -> String {
-    let s = |k: &str| d.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let primary = d
+        .get(single_key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
+    if let Some(p) = primary {
+        return p.to_string();
+    }
     d.pointer(&format!("/images/{list_key}"))
         .and_then(|b| b.as_array())
         .and_then(|arr| {
-            arr.iter()
-                .filter_map(|b| {
-                    let p = b.get("file_path").and_then(|v| v.as_str()).filter(|p| !p.is_empty())?;
-                    let w = b.get("width").and_then(|v| v.as_i64()).unwrap_or(0);
-                    let h = b.get("height").and_then(|v| v.as_i64()).unwrap_or(0);
-                    Some((w * h, p.to_string()))
-                })
-                // max_by_key 在并列时返回**最后一个**最大项；并列（如同为 3840×2160）取哪张都行
-                .max_by_key(|(area, _)| *area)
-                .map(|(_, p)| p)
+            arr.iter().find_map(|b| {
+                b.get("file_path")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string)
+            })
         })
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| s(single_key))
+        .unwrap_or_default()
+}
+
+/// 构造艺术图候选池（保留 TMDB 原始顺序并确保默认首图位于第 0 位、去重不漏图）。
+///
+/// 以前 `backdrops` 曾过滤掉 `backdrop_path` 且 `posters` 按面积重排，导致：
+///   · 只有 1 张背景图的作品艺术图列表为空；
+///   · 默认图与候选池首张对不上。
+/// 现在统一把 `primary` 置顶首位，再按 TMDB 原序追加其余有效图片。
+fn build_image_pool(
+    d: &Value,
+    list_key: &str,
+    primary: &str,
+    min_width: Option<i64>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let p0 = primary.trim();
+    if !p0.is_empty() && seen.insert(p0.to_string()) {
+        out.push(p0.to_string());
+    }
+    if let Some(arr) = d.pointer(&format!("/images/{list_key}")).and_then(|v| v.as_array()) {
+        for item in arr {
+            let Some(p) = item
+                .get("file_path")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if let Some(mw) = min_width {
+                let width_ok = item
+                    .get("width")
+                    .and_then(|w| w.as_i64())
+                    .map(|w| w >= mw)
+                    .unwrap_or(true);
+                if !width_ok {
+                    continue;
+                }
+            }
+            if seen.insert(p.to_string()) {
+                out.push(p.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// [lc-2390] **已播出集数**（整部剧累计）—— 首页 hero 标签「更新至 N 集」用。
@@ -1396,38 +1442,13 @@ pub async fn tmdb_show_details(arg: Value) -> Result<Value, String> {
     // 这里保留一份是为了 credits 命令失败时仍有兜底数据（同一次 append，零额外请求）。
     let (cast, crew) = normalize_credits(&d);
 
-    let backdrops: Vec<String> = d
-        .pointer("/images/backdrops")
-        .and_then(|b| b.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter(|b| {
-                    let p = b.get("file_path").and_then(|v| v.as_str()).unwrap_or("");
-                    !p.is_empty()
-                        && p != s("backdrop_path")
-                        && b.get("width").and_then(|w| w.as_i64()).map(|w| w >= 400).unwrap_or(true)
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default()
-        .iter()
-        .cloned()
-        .collect::<Vec<Value>>()
-        .into_iter()
-        .map(|b| b.get("file_path").and_then(|v| v.as_str()).unwrap_or("").to_string())
-        .collect();
-
-    // [lc-1433] 高清横图（轮播 hero 用）：**按面积挑最大的**，优先 3840×2160 这类原图。
-    //   为什么单列一个字段：前端轮播要的是"一张尽量大的横图"，而 `backdrops` 是**有序列表**
-    //   （主仓库按 vote_average 排），首位常常不是最大的那张；飞牛自带的 backdrops 更是**单个
-    //   字符串**（实测缓存里大量 507×338 的小 webp）⇒ 整屏拉伸必糊。
-    //   取值顺序：images.backdrops 里面积最大的 → 主图 backdrop_path → 空串（前端回退飞牛）。
+    // 默认横图与竖版海报：严格取 TMDB 首张图片（顶层主图优先，缺失则取 images 列表首张），
+    // 确保首页轮播、详情页与艺术图列表首张完全一致，不再因面积并列取到末尾冷门图。
     let hero_backdrop = pick_hero_path(&d, "backdrops", "backdrop_path");
-
-    // [lc-1433] 高清竖版海报（详情页封面用）：同一套"按面积挑最大"逻辑，取值顺序
-    //   images.posters 面积最大 → 主图 poster_path → 空串（前端回退 Bangumi 封面 / 飞牛）。
     let hero_poster = pick_hero_path(&d, "posters", "poster_path");
+
+    // 艺术图候选池与剧照列表：以默认首图置顶，保留 TMDB 原始顺序去重（不再剔除 backdrop_path）。
+    let backdrops: Vec<String> = build_image_pool(&d, "backdrops", &hero_backdrop, Some(400));
 
     // [lc-2247] 作品标题 logo（电影详情页「杂志风」版式用）：从 images.logos 里挑**两张**——
     //   · 中文优先（观众看得懂），同语种取面积最大；
@@ -1481,36 +1502,12 @@ pub async fn tmdb_show_details(arg: Value) -> Result<Value, String> {
         .collect();
 
     // [lc-2417] 「图片偏好」候选池：艺术图 / 海报 / Logo 三套**全量** file_path。
-    //   起因（用户要求）：剧照区升级为可切换的艺术图选择器，三套资源都要能逐张点选、
-    //   点中后「设为偏好」替换对应模块。原来只给前端 `heroPoster`（一张）与
-    //   `titleLogo`/`titleLogoAlt`（两张），没法做多选一。
-    //   排序：面积降序（大图优先，用户先看到最好的）；语种信息留给前端做 Logo 标记。
-    //   `logos` 带 `iso_639_1`：中文（zh）优先排前面，与 pick_title_logos 的口径一致。
-    let pool_paths = |key: &str| -> Vec<Value> {
-        let mut ranked: Vec<(i64, String)> = d
-            .pointer(&format!("/images/{key}"))
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|it| {
-                        let p = it
-                            .get("file_path")
-                            .and_then(|v| v.as_str())
-                            .filter(|p| !p.is_empty())?;
-                        let w = it.get("width").and_then(|v| v.as_i64()).unwrap_or(0);
-                        let h = it.get("height").and_then(|v| v.as_i64()).unwrap_or(0);
-                        Some((w * h, p.to_string()))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        ranked.sort_by(|a, b| b.0.cmp(&a.0));
-        ranked
-            .into_iter()
-            .map(|(_, p)| Value::String(p))
-            .collect::<Vec<Value>>()
-    };
-    let poster_pool = pool_paths("posters");
+    //   海报与剧照均以 TMDB 默认首图置顶，其余按 TMDB 原序去重保留，
+    //   确保「默认」与列表第 1 张严格一致。
+    let poster_pool: Vec<Value> = build_image_pool(&d, "posters", &hero_poster, None)
+        .into_iter()
+        .map(Value::String)
+        .collect();
     // Logo 需要语种：单独处理（zh 优先 → 面积降序），输出 {path, lang} 供前端筛选/标记
     let mut logo_ranked: Vec<(bool, i64, String, String)> = d
         .pointer("/images/logos")
@@ -2815,46 +2812,71 @@ fn parse_ymd(s: &str) -> Option<(i64, u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        aired_episodes, auth_params, get_json, pick_hero_path, pick_title_logos, quarter_bounds, today_ymd,
-        DEFAULT_ENDPOINTS,
+        aired_episodes, auth_params, build_image_pool, get_json, pick_hero_path, pick_title_logos,
+        quarter_bounds, today_ymd, DEFAULT_ENDPOINTS,
     };
     use serde_json::json;
 
-    /// [lc-1433] 高清图挑选规则（**离线、零网络**）：必须按**面积**挑最大，而不是取首位。
-    /// 数据是**真机抓下来的 TMDB 响应**（`json:show:tv:316694`，落盘缓存里那份）：
-    ///   images.backdrops = [3840×2160, 3840×2160, 1920×1080]，而 backdrop_path = 1920×1080
-    ///   images.posters   = [2000×3000, 1920×2711, 1920×2700]，而 poster_path **不在列表里**
-    /// 这条规则错了只会表现为"图糊"（不报错、不崩），真机验证又要联网+密钥，
-    /// 所以必须在这里钉死：主图字段（backdrop_path/poster_path）恰恰**常常不是最大的那张**。
+    /// 默认主图挑选规则（离线、零网络）：默认为 TMDB 首张图片。
+    /// 优先取顶层主图字段（backdrop_path / poster_path）；顶层缺失时取 images 列表首张非空项，
+    /// 避免因面积并列取到列表末尾的冷门图。
     #[test]
-    fn hero_path_picks_largest_by_area_not_first() {
-        // ⚠ 夹具刻意让**最大的那张不在首位**：TMDB 的列表顺序由 vote_average 决定、
-        //   与尺寸无关，所以"取首位"是真实存在过的错误实现（lc-1430 前就是那样）。
-        //   夹具若把最大项放在首位，这条测试对"取首位"的错误实现**无感**（会假通过）。
+    fn hero_path_picks_tmdb_primary_first_then_list_first() {
         let d = json!({
-            "backdrop_path": "/small-1920x1080.jpg",
-            "poster_path": "/not-in-list.jpg",
+            "backdrop_path": "/primary-bd.jpg",
+            "poster_path": "/primary-poster.jpg",
             "images": {
                 "backdrops": [
-                    {"file_path": "/mid-1920x1080.jpg", "width": 1920, "height": 1080},
-                    {"file_path": "/tiny-1280x720.jpg", "width": 1280, "height": 720},
+                    {"file_path": "/first-bd.jpg", "width": 1920, "height": 1080},
                     {"file_path": "/big-3840x2160.jpg", "width": 3840, "height": 2160}
                 ],
                 "posters": [
-                    {"file_path": "/p-1000x1500.jpg", "width": 1000, "height": 1500},
-                    {"file_path": "/p-2000x3000.jpg", "width": 2000, "height": 3000}
+                    {"file_path": "/p-first.jpg", "width": 1000, "height": 1500},
+                    {"file_path": "/p-last.jpg", "width": 2000, "height": 3000}
                 ]
             }
         });
-        assert_eq!(pick_hero_path(&d, "backdrops", "backdrop_path"), "/big-3840x2160.jpg");
-        assert_eq!(pick_hero_path(&d, "posters", "poster_path"), "/p-2000x3000.jpg");
+        assert_eq!(pick_hero_path(&d, "backdrops", "backdrop_path"), "/primary-bd.jpg");
+        assert_eq!(pick_hero_path(&d, "posters", "poster_path"), "/primary-poster.jpg");
+        assert_ne!(pick_hero_path(&d, "backdrops", "backdrop_path"), "/primary-poster.jpg");
 
-        // 横图必须用 backdrops 那份（不能串到 posters）
-        assert_ne!(pick_hero_path(&d, "backdrops", "backdrop_path"), "/p-2000x3000.jpg");
+        // 顶层缺失时取 images 首张非空图（绝不取末尾图）
+        let no_primary = json!({
+            "images": {
+                "backdrops": [
+                    {"file_path": "", "width": 3840, "height": 2160},
+                    {"file_path": "/first-valid.jpg", "width": 1920, "height": 1080},
+                    {"file_path": "/last-valid.jpg", "width": 3840, "height": 2160}
+                ],
+                "posters": [
+                    {"file_path": "/p-1.jpg", "width": 1000, "height": 1500},
+                    {"file_path": "/p-2.jpg", "width": 2000, "height": 3000}
+                ]
+            }
+        });
+        assert_eq!(pick_hero_path(&no_primary, "backdrops", "backdrop_path"), "/first-valid.jpg");
+        assert_eq!(pick_hero_path(&no_primary, "posters", "poster_path"), "/p-1.jpg");
     }
 
-    /// 回退链：images 列表缺失/空/全是空 file_path 时 → 用主图字段；主图也空 → 空串
-    /// （空串是**约定**：前端据此回退飞牛自带图，绝不能给个假路径）。
+    /// 艺术图候选池：默认首图置顶且不去重丢失，其余保留 TMDB 原序并过滤极小宽图。
+    #[test]
+    fn image_pool_keeps_primary_first_and_dedupes() {
+        let d = json!({
+            "backdrop_path": "/main.jpg",
+            "images": {
+                "backdrops": [
+                    {"file_path": "/alt1.jpg", "width": 3840, "height": 2160},
+                    {"file_path": "/main.jpg", "width": 1920, "height": 1080},
+                    {"file_path": "/tiny.jpg", "width": 200, "height": 112},
+                    {"file_path": "/alt2.jpg", "width": 1920, "height": 1080}
+                ]
+            }
+        });
+        let pool = build_image_pool(&d, "backdrops", "/main.jpg", Some(400));
+        assert_eq!(pool, vec!["/main.jpg", "/alt1.jpg", "/alt2.jpg"]);
+    }
+
+    /// 回退链：顶层主图存在 → 直接返回；顶层缺失且列表空/全空 → 返回空串（前端回退飞牛）。
     #[test]
     fn hero_path_falls_back_to_single_then_empty() {
         // ① 没有 images → 用主图字段
@@ -2877,16 +2899,6 @@ mod tests {
         assert_eq!(pick_hero_path(&d, "backdrops", "backdrop_path"), "");
         let d = json!({"images": {"backdrops": []}});
         assert_eq!(pick_hero_path(&d, "backdrops", "backdrop_path"), "");
-
-        // ⑤ 没有 width/height 的项按面积 0 算，输给有尺寸的（同样把"有尺寸的"放在后面，
-        //    这样"取首位"的错误实现也会在这条上失败）
-        let d = json!({
-            "images": {"backdrops": [
-                {"file_path": "/no-dims.jpg"},
-                {"file_path": "/has-dims.jpg", "width": 10, "height": 10}
-            ]}
-        });
-        assert_eq!(pick_hero_path(&d, "backdrops", "backdrop_path"), "/has-dims.jpg");
     }
 
     /// [lc-2385] 标题 Logo 挑选：**至少要有，不能为空**（用户明确要求）。

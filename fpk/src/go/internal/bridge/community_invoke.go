@@ -22,21 +22,40 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/gateway"
 )
 
 // ───────────────────────── 常量与 HTTP 核心 ─────────────────────────
 
-const communityBase = "https://inbox.690075.xyz"
+var communityBase = "https://inbox.690075.xyz"
 
 const (
 	communityReadTimeout  = 20 * time.Second
 	communityWriteTimeout = 25 * time.Second
 )
 
-// communitySession config 里持久化的服务端会话（含 token；绝不下发浏览器）。
+var communityStoreMu sync.Mutex
+
+// communityReqScope 提取当前请求的多用户隔离作用域及是否允许读取旧全局迁移槽位。
+// 统一网关模式下按 X-Trim-Userid 严格分用户存储；仅 TCP 模式或网关管理员首次升级允许迁移旧全局键。
+func communityReqScope(r *http.Request) (scope string, allowLegacy bool) {
+	if r == nil {
+		return "tcp", true
+	}
+	u := gateway.FromContext(r.Context())
+	if !u.ViaGateway {
+		return "tcp", true
+	}
+	return u.ScopeKey(), u.IsAdmin
+}
+
+// communitySession 服务端按用户隔离持久化的社区会话（含 token；绝不下发浏览器）。
 type communitySession struct {
 	AccountID  string `json:"accountId"`
 	Email      string `json:"email"`
@@ -49,62 +68,128 @@ type communitySession struct {
 	Token      string `json:"token"`
 }
 
-func (b *Bridge) communitySessionGet() *communitySession {
-	raw := getSetting(b.cfg, "webapp_community_session")
-	if raw == "" {
-		return nil
+func (b *Bridge) communityUserDir(scope string) string {
+	if b == nil || b.cfg == nil {
+		return ""
 	}
-	var s communitySession
-	if err := json.Unmarshal([]byte(raw), &s); err != nil || s.Token == "" {
-		return nil
+	base := strings.TrimSpace(b.cfg.Dir())
+	if base == "" {
+		return ""
 	}
-	return &s
+	dir := filepath.Join(base, "community", sanitizeWatchScope(scope))
+	_ = os.MkdirAll(dir, 0o700)
+	return dir
 }
 
-func (b *Bridge) communitySessionSave(s *communitySession) {
+func (b *Bridge) communitySessionGetFor(scope string, allowLegacy bool) *communitySession {
+	communityStoreMu.Lock()
+	defer communityStoreMu.Unlock()
+
+	dir := b.communityUserDir(scope)
+	if dir != "" {
+		if raw, err := os.ReadFile(filepath.Join(dir, "session.json")); err == nil && len(raw) > 2 {
+			var s communitySession
+			if json.Unmarshal(raw, &s) == nil && s.Token != "" {
+				return &s
+			}
+		}
+	}
+	// 仅 TCP 模式或管理员首次升级迁移读取旧全局键，普通网关用户绝不越权读他人会话
+	if allowLegacy {
+		raw := getSetting(b.cfg, "webapp_community_session")
+		if raw != "" {
+			var s communitySession
+			if json.Unmarshal([]byte(raw), &s) == nil && s.Token != "" {
+				if dir != "" {
+					_ = os.WriteFile(filepath.Join(dir, "session.json"), []byte(raw), 0o600)
+				}
+				return &s
+			}
+		}
+	}
+	return nil
+}
+
+func (b *Bridge) communitySessionSaveFor(scope string, s *communitySession) {
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return
 	}
+	communityStoreMu.Lock()
+	defer communityStoreMu.Unlock()
+	if dir := b.communityUserDir(scope); dir != "" {
+		tmp := filepath.Join(dir, "session.json.tmp")
+		dst := filepath.Join(dir, "session.json")
+		if os.WriteFile(tmp, raw, 0o600) == nil {
+			_ = os.Rename(tmp, dst)
+			return
+		}
+	}
 	_ = b.cfg.SetSetting("webapp_community_session", string(raw))
 }
 
-func (b *Bridge) communitySessionClear() {
-	_ = b.cfg.SetSetting("webapp_community_session", "")
+func (b *Bridge) communitySessionClearFor(scope string, allowLegacy bool) {
+	communityStoreMu.Lock()
+	defer communityStoreMu.Unlock()
+	if dir := b.communityUserDir(scope); dir != "" {
+		_ = os.Remove(filepath.Join(dir, "session.json"))
+	}
+	if allowLegacy {
+		_ = b.cfg.SetSetting("webapp_community_session", "")
+	}
 }
 
 // publicSession 前端可见会话（community_auth.rs::public_session 同口径：绝无 token）。
 func publicSession(s *communitySession) map[string]any {
 	return map[string]any{
-		"accountId": s.AccountID,
-		"email":     s.Email,
-		"nick":      s.Nick,
+		"accountId":  s.AccountID,
+		"email":      s.Email,
+		"nick":       s.Nick,
 		"nickSuffix": s.NickSuffix,
-		"badge":     s.Badge,
-		"role":      s.Role,
-		"avatarKey": s.AvatarKey,
-		"deviceId":  s.DeviceID,
+		"badge":      s.Badge,
+		"role":       s.Role,
+		"avatarKey":  s.AvatarKey,
+		"deviceId":   s.DeviceID,
 	}
 }
 
-// communityDeviceCode 设备码：32hex。首次生成随机值后持久化（桌面端是
-// sha256(盐+机器标识)，网页端没有机器标识可算，随机持久化等价——一台 NAS 一个身份）。
-func (b *Bridge) communityDeviceCode() string {
-	if v := getSetting(b.cfg, "webapp_community_device"); len(v) == 32 {
-		return v
+// communityDeviceCodeFor 设备码：32hex，按统一网关用户分目录持久化。
+func (b *Bridge) communityDeviceCodeFor(scope string, allowLegacy bool) string {
+	communityStoreMu.Lock()
+	defer communityStoreMu.Unlock()
+
+	dir := b.communityUserDir(scope)
+	if dir != "" {
+		if raw, err := os.ReadFile(filepath.Join(dir, "device.txt")); err == nil {
+			v := strings.TrimSpace(string(raw))
+			if len(v) == 32 {
+				return v
+			}
+		}
+	}
+	if allowLegacy {
+		if v := strings.TrimSpace(getSetting(b.cfg, "webapp_community_device")); len(v) == 32 {
+			if dir != "" {
+				_ = os.WriteFile(filepath.Join(dir, "device.txt"), []byte(v), 0o600)
+			}
+			return v
+		}
 	}
 	raw := make([]byte, 16)
 	_, _ = rand.Read(raw)
 	code := hex.EncodeToString(raw)
-	_ = b.cfg.SetSetting("webapp_community_device", code)
+	if dir != "" {
+		_ = os.WriteFile(filepath.Join(dir, "device.txt"), []byte(code), 0o600)
+	} else {
+		_ = b.cfg.SetSetting("webapp_community_device", code)
+	}
 	return code
 }
 
-// communityDevicePayload 登录/验证时的 device 结构（community_auth.rs::device_payload）。
-// os 标 Web 以便设备管理页能区分网页端登录；screen/scale 用兜底值（Worker 校验 scale 50–500）。
-func (b *Bridge) communityDevicePayload() map[string]any {
+// communityDevicePayloadFor 登录/验证时的 device 结构（community_auth.rs::device_payload）。
+func (b *Bridge) communityDevicePayloadFor(scope string, allowLegacy bool) map[string]any {
 	return map[string]any{
-		"code":   b.communityDeviceCode(),
+		"code":   b.communityDeviceCodeFor(scope, allowLegacy),
 		"os":     "Web",
 		"screen": "unknown",
 		"scale":  100,
@@ -131,9 +216,8 @@ type netErrorKind struct{ timeout, connect bool }
 
 func (e *netErrorKind) Error() string { return "community http error" }
 
-// communityRequest 一次 Worker 调用。authed=true 时带 Bearer（未登录报错）。
-// 返回 parse_v2 结果：成功取 data（可能是对象或数组）；失败取 error.message。
-func (b *Bridge) communityRequest(method, path string, body any, authed bool) (any, error) {
+// communityRequestFor 一次 Worker 调用（按当前请求用户 scope 取 token）。
+func (b *Bridge) communityRequestFor(scope string, allowLegacy bool, method, path string, body any, authed bool) (any, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -150,7 +234,7 @@ func (b *Bridge) communityRequest(method, path string, body any, authed bool) (a
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if authed {
-		s := b.communitySessionGet()
+		s := b.communitySessionGetFor(scope, allowLegacy)
 		if s == nil {
 			return nil, errors.New("未登录")
 		}
@@ -166,6 +250,11 @@ func (b *Bridge) communityRequest(method, path string, body any, authed bool) (a
 		return nil, communityNetErr(classifyHTTPErr(err))
 	}
 	return communityParseV2(resp)
+}
+
+func (b *Bridge) communityRequestWithReq(r *http.Request, method, path string, body any, authed bool) (any, error) {
+	scope, allowLegacy := communityReqScope(r)
+	return b.communityRequestFor(scope, allowLegacy, method, path, body, authed)
 }
 
 func classifyHTTPErr(err error) error {
@@ -200,30 +289,27 @@ func communityParseV2(resp *http.Response) (any, error) {
 	return v["data"], nil
 }
 
-// communityGet / communityPost 三个薄壳（Rust get_authed / post_authed 同名语义）。
-func (b *Bridge) communityGet(path string) (any, error) { return b.communityRequest(http.MethodGet, path, nil, true) }
-
-func (b *Bridge) communityPost(path string, payload any) (any, error) {
-	return b.communityRequest(http.MethodPost, path, payload, true)
+// communityGetFor / communityPostFor 隔离态薄壳。
+func (b *Bridge) communityGetFor(scope string, allowLegacy bool, path string) (any, error) {
+	return b.communityRequestFor(scope, allowLegacy, http.MethodGet, path, nil, true)
 }
 
-func (b *Bridge) communityPatch(path string, payload any) (any, error) {
-	return b.communityRequest(http.MethodPatch, path, payload, true)
+func (b *Bridge) communityPostFor(scope string, allowLegacy bool, path string, payload any) (any, error) {
+	return b.communityRequestFor(scope, allowLegacy, http.MethodPost, path, payload, true)
 }
 
-func (b *Bridge) communityPut(path string, payload any) (any, error) {
-	return b.communityRequest(http.MethodPut, path, payload, true)
+func (b *Bridge) communityPatchFor(scope string, allowLegacy bool, path string, payload any) (any, error) {
+	return b.communityRequestFor(scope, allowLegacy, http.MethodPatch, path, payload, true)
 }
 
-func (b *Bridge) communityDelete(path string, payload any) (any, error) {
-	return b.communityRequest(http.MethodDelete, path, payload, true)
+func (b *Bridge) communityPutFor(scope string, allowLegacy bool, path string, payload any) (any, error) {
+	return b.communityRequestFor(scope, allowLegacy, http.MethodPut, path, payload, true)
 }
 
 // ───────────────────────── 会话存取辅助 ─────────────────────────
 
-// storeSession 登录/验证成功 → 存会话 + 顺手补打码邮箱与本设备 id
-// （community_auth.rs::store_session 同口径：best effort，失败不挡登录）。
-func (b *Bridge) communityStoreSession(data map[string]any) (any, error) {
+// communityStoreSessionFor 登录/验证成功 → 先存会话以供后续带 token 请求 → 再补全打码邮箱、徽章、头像与当前设备 id。
+func (b *Bridge) communityStoreSessionFor(scope string, allowLegacy bool, data map[string]any) (any, error) {
 	accountID, _ := data["accountId"].(string)
 	if accountID == "" {
 		return nil, errors.New("服务端未返回账号")
@@ -238,14 +324,20 @@ func (b *Bridge) communityStoreSession(data map[string]any) (any, error) {
 		Nick:       strOf(data["nick"]),
 		NickSuffix: strOf(data["nickSuffix"]),
 		Role:       strOr(data["role"], "user"),
-		Badge:      strOr(data["role"], "user"),
+		Badge:      strOr(data["badge"], strOr(data["role"], "user")),
 		AvatarKey:  strOf(data["avatarKey"]),
 	}
-	if me, err := b.communityRequest(http.MethodGet, "/v2/account/me", nil, true); err == nil {
+	// 先落盘再发鉴权请求，修复此前未保存前调 /v2/account/me 与 /v2/devices 必定报“未登录”的缺陷
+	b.communitySessionSaveFor(scope, s)
+
+	if me, err := b.communityRequestFor(scope, allowLegacy, http.MethodGet, "/v2/account/me", nil, true); err == nil {
 		if m, ok := me.(map[string]any); ok {
 			s.Email = strOf(m["email"])
 			if badge, ok := m["badge"].(string); ok && badge != "" {
 				s.Badge = badge
+			}
+			if role, ok := m["role"].(string); ok && role != "" {
+				s.Role = role
 			}
 			if ak, ok := m["avatarKey"].(string); ok && ak != "" {
 				s.AvatarKey = ak
@@ -255,7 +347,7 @@ func (b *Bridge) communityStoreSession(data map[string]any) (any, error) {
 			}
 		}
 	}
-	if devs, err := b.communityRequest(http.MethodGet, "/v2/devices", nil, true); err == nil {
+	if devs, err := b.communityRequestFor(scope, allowLegacy, http.MethodGet, "/v2/devices", nil, true); err == nil {
 		if arr, ok := devs.([]any); ok {
 			for _, d := range arr {
 				if dm, ok := d.(map[string]any); ok {
@@ -266,19 +358,18 @@ func (b *Bridge) communityStoreSession(data map[string]any) (any, error) {
 			}
 		}
 	}
-	b.communitySessionSave(s)
+	b.communitySessionSaveFor(scope, s)
 	return publicSession(s), nil
 }
 
-// updateSessionAvatar 更新会话头像 key 并返回前端可见会话
-// （community_auth.rs::update_session_avatar）。
-func (b *Bridge) updateSessionAvatar(avatarKey string) (any, error) {
-	s := b.communitySessionGet()
+// updateSessionAvatarFor 更新当前用户会话头像 key 并返回前端可见会话。
+func (b *Bridge) updateSessionAvatarFor(scope string, allowLegacy bool, avatarKey string) (any, error) {
+	s := b.communitySessionGetFor(scope, allowLegacy)
 	if s == nil {
 		return nil, errors.New("未登录")
 	}
 	s.AvatarKey = avatarKey
-	b.communitySessionSave(s)
+	b.communitySessionSaveFor(scope, s)
 	return publicSession(s), nil
 }
 
@@ -351,7 +442,8 @@ func (b *Bridge) communityInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	data, err := b.communityDispatch(body.Cmd, args)
+	scope, allowLegacy := communityReqScope(r)
+	data, err := b.communityDispatch(scope, allowLegacy, body.Cmd, args)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -359,47 +451,54 @@ func (b *Bridge) communityInvoke(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, data)
 }
 
-// communityDispatch 命令 → 方法/路径/请求体（各 case 注释给 Rust 出处）。
-// auth 组在 community_invoke.go；content 组在 community_content.go；图片在 community_images.go。
-func (b *Bridge) communityDispatch(cmd string, a webappArgs) (any, error) {
+// communityDispatch 命令 → 方法/路径/请求体（按统一网关用户 scope 隔离会话与设备码）。
+func (b *Bridge) communityDispatch(scope string, allowLegacy bool, cmd string, a webappArgs) (any, error) {
 	switch cmd {
 	/* ── 认证（community_auth.rs）── */
 	case "community_v2_register": // :285 POST /v2/auth/register
-		return b.communityRequest(http.MethodPost, "/v2/auth/register", map[string]any{
+		return b.communityRequestFor(scope, allowLegacy, http.MethodPost, "/v2/auth/register", map[string]any{
 			"email":    strings.TrimSpace(a.str("email")),
 			"password": a.str("password"),
 			"nick":     strings.TrimSpace(a.str("nick")),
 		}, false)
 	case "community_v2_resend": // :296
-		return b.communityRequest(http.MethodPost, "/v2/auth/resend", map[string]any{
+		return b.communityRequestFor(scope, allowLegacy, http.MethodPost, "/v2/auth/resend", map[string]any{
 			"pendingId": strings.TrimSpace(a.str("pendingId")),
 		}, false)
 	case "community_v2_verify": // :302 成功即建号并签发本设备会话
-		data, err := b.communityRequest(http.MethodPost, "/v2/auth/verify", map[string]any{
+		data, err := b.communityRequestFor(scope, allowLegacy, http.MethodPost, "/v2/auth/verify", map[string]any{
 			"pendingId": strings.TrimSpace(a.str("pendingId")),
 			"code":      strings.TrimSpace(a.str("code")),
-			"device":    b.communityDevicePayload(),
+			"device":    b.communityDevicePayloadFor(scope, allowLegacy),
 		}, false)
 		if err != nil {
 			return nil, err
 		}
-		return b.communityStoreSession(data.(map[string]any))
+		m, ok := data.(map[string]any)
+		if !ok {
+			return nil, errors.New("社区服务返回异常")
+		}
+		return b.communityStoreSessionFor(scope, allowLegacy, m)
 	case "community_v2_login": // :314 同 device_code 复用设备行并刷新 token
-		data, err := b.communityRequest(http.MethodPost, "/v2/auth/login", map[string]any{
+		data, err := b.communityRequestFor(scope, allowLegacy, http.MethodPost, "/v2/auth/login", map[string]any{
 			"email":    strings.ToLower(strings.TrimSpace(a.str("email"))),
 			"password": a.str("password"),
-			"device":   b.communityDevicePayload(),
+			"device":   b.communityDevicePayloadFor(scope, allowLegacy),
 		}, false)
 		if err != nil {
 			return nil, err
 		}
-		return b.communityStoreSession(data.(map[string]any))
+		m, ok := data.(map[string]any)
+		if !ok {
+			return nil, errors.New("社区服务返回异常")
+		}
+		return b.communityStoreSessionFor(scope, allowLegacy, m)
 	case "community_v2_logout": // :327 服务端撤销 best effort，本地必清
-		_, remoteErr := b.communityRequest(http.MethodPost, "/v2/auth/logout", map[string]any{}, true)
-		b.communitySessionClear()
+		_, remoteErr := b.communityRequestFor(scope, allowLegacy, http.MethodPost, "/v2/auth/logout", map[string]any{}, true)
+		b.communitySessionClearFor(scope, allowLegacy)
 		return map[string]any{"ok": true, "remoteRevoked": remoteErr == nil}, nil
 	case "community_v2_session": // :338 未登录返回 null
-		if s := b.communitySessionGet(); s != nil {
+		if s := b.communitySessionGetFor(scope, allowLegacy); s != nil {
 			return publicSession(s), nil
 		}
 		return nil, nil
@@ -408,11 +507,11 @@ func (b *Bridge) communityDispatch(cmd string, a webappArgs) (any, error) {
 		if n := len([]rune(nick)); n == 0 || n > 7 {
 			return nil, errors.New("昵称需 1–7 个字")
 		}
-		data, err := b.communityPatch("/v2/account", map[string]any{"nick": nick})
+		data, err := b.communityPatchFor(scope, allowLegacy, "/v2/account", map[string]any{"nick": nick})
 		if err != nil {
 			return nil, err
 		}
-		s := b.communitySessionGet()
+		s := b.communitySessionGetFor(scope, allowLegacy)
 		if s == nil {
 			return nil, errors.New("未登录")
 		}
@@ -421,14 +520,14 @@ func (b *Bridge) communityDispatch(cmd string, a webappArgs) (any, error) {
 				s.Nick = n
 			}
 		}
-		b.communitySessionSave(s)
+		b.communitySessionSaveFor(scope, s)
 		return publicSession(s), nil
 	case "community_v2_set_preset_avatar": // :361 内置头像（空串恢复默认）
 		preset := strings.TrimSpace(a.str("preset"))
 		if preset != "" && (len(preset) > 64 || !isPresetKey(preset)) {
 			return nil, errors.New("内置头像标识不合法")
 		}
-		data, err := b.communityPut("/v2/account/avatar/preset", map[string]any{"preset": preset})
+		data, err := b.communityPutFor(scope, allowLegacy, "/v2/account/avatar/preset", map[string]any{"preset": preset})
 		if err != nil {
 			return nil, err
 		}
@@ -436,45 +535,45 @@ func (b *Bridge) communityDispatch(cmd string, a webappArgs) (any, error) {
 		if m, ok := data.(map[string]any); ok {
 			key = strOf(m["avatarKey"])
 		}
-		return b.updateSessionAvatar(key)
+		return b.updateSessionAvatarFor(scope, allowLegacy, key)
 	case "community_v2_clear_avatar": // :381
-		if _, err := b.communityRequest(http.MethodDelete, "/v2/account/avatar", nil, true); err != nil {
+		if _, err := b.communityRequestFor(scope, allowLegacy, http.MethodDelete, "/v2/account/avatar", nil, true); err != nil {
 			return nil, err
 		}
-		return b.updateSessionAvatar("")
+		return b.updateSessionAvatarFor(scope, allowLegacy, "")
 	case "community_v2_devices": // :388
-		return b.communityGet("/v2/devices")
+		return b.communityGetFor(scope, allowLegacy, "/v2/devices")
 	case "community_v2_revoke_device": // :394
 		id := strings.TrimSpace(a.str("id"))
-		if id == "" {
-			return nil, errors.New("缺少设备 id")
+		if id == "" || !isProfileID(id) {
+			return nil, errors.New("缺少或无效设备 id")
 		}
-		return b.communityRequest(http.MethodDelete, "/v2/devices/"+id, nil, true)
+		return b.communityRequestFor(scope, allowLegacy, http.MethodDelete, "/v2/devices/"+id, nil, true)
 	case "community_v2_revoke_others": // :404
-		return b.communityPost("/v2/devices/revoke-others", map[string]any{})
+		return b.communityPostFor(scope, allowLegacy, "/v2/devices/revoke-others", map[string]any{})
 	case "community_v2_change_password": // :410
 		revoke := true
 		if raw, ok := a["revokeOthers"]; ok && len(raw) > 0 {
 			_ = json.Unmarshal(raw, &revoke)
 		}
-		return b.communityPost("/v2/account/password", map[string]any{
+		return b.communityPostFor(scope, allowLegacy, "/v2/account/password", map[string]any{
 			"currentPassword": a.str("currentPassword"),
 			"newPassword":     a.str("newPassword"),
 			"revokeOthers":    revoke,
 		})
 	case "community_v2_delete_account": // :431 成功后清本地会话
-		res, err := b.communityPost("/v2/account/delete", map[string]any{"password": a.str("password")})
+		res, err := b.communityPostFor(scope, allowLegacy, "/v2/account/delete", map[string]any{"password": a.str("password")})
 		if err != nil {
 			return nil, err
 		}
-		b.communitySessionClear()
+		b.communitySessionClearFor(scope, allowLegacy)
 		return res, nil
 	case "community_v2_reset_request": // :445
-		return b.communityRequest(http.MethodPost, "/v2/auth/reset-request", map[string]any{
+		return b.communityRequestFor(scope, allowLegacy, http.MethodPost, "/v2/auth/reset-request", map[string]any{
 			"email": strings.ToLower(strings.TrimSpace(a.str("email"))),
 		}, false)
 	case "community_v2_reset_confirm": // :456
-		return b.communityRequest(http.MethodPost, "/v2/auth/reset-confirm", map[string]any{
+		return b.communityRequestFor(scope, allowLegacy, http.MethodPost, "/v2/auth/reset-confirm", map[string]any{
 			"email":       strings.ToLower(strings.TrimSpace(a.str("email"))),
 			"code":        strings.TrimSpace(a.str("code")),
 			"newPassword": a.str("newPassword"),
@@ -484,7 +583,7 @@ func (b *Bridge) communityDispatch(cmd string, a webappArgs) (any, error) {
 		if id == "" || len(id) > 64 || !isProfileID(id) {
 			return nil, errors.New("无效的账号 ID")
 		}
-		return b.communityGet("/v2/accounts/" + id + "/profile")
+		return b.communityGetFor(scope, allowLegacy, "/v2/accounts/"+id+"/profile")
 
 	/* ── 举报与管理（community_admin.rs）── */
 	case "community_v2_report": // :44
@@ -496,7 +595,7 @@ func (b *Bridge) communityDispatch(cmd string, a webappArgs) (any, error) {
 		if refID == "" || len(refID) > 64 {
 			return nil, errors.New("目标 id 不合法")
 		}
-		return b.communityPost("/v2/reports", map[string]any{
+		return b.communityPostFor(scope, allowLegacy, "/v2/reports", map[string]any{
 			"kind":   strings.TrimSpace(a.str("kind")),
 			"refId":  refID,
 			"reason": reason,
@@ -504,39 +603,39 @@ func (b *Bridge) communityDispatch(cmd string, a webappArgs) (any, error) {
 		})
 	case "community_admin_reports": // :71
 		cursor := intMax0(a.integer("cursor", 0))
-		return b.communityGet(fmt.Sprintf("/v2/admin/reports?status=%s&cursor=%d&limit=20", strings.TrimSpace(a.str("status")), cursor))
+		return b.communityGetFor(scope, allowLegacy, fmt.Sprintf("/v2/admin/reports?status=%s&cursor=%d&limit=20", queryEscape(strings.TrimSpace(a.str("status"))), cursor))
 	case "community_admin_report_handle": // :82
 		action := strings.TrimSpace(a.str("action"))
 		if action != "resolve" && action != "reject" {
 			return nil, errors.New("action 需 resolve|reject")
 		}
-		return b.communityPost("/v2/admin/reports/"+strings.TrimSpace(a.str("id"))+"/handle", map[string]any{
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/reports/"+queryEscape(strings.TrimSpace(a.str("id")))+"/handle", map[string]any{
 			"action": action,
 			"note":   strings.TrimSpace(a.str("note")),
 		})
 	case "community_admin_retract_post": // :98
-		return b.communityPost("/v2/admin/posts/"+strings.TrimSpace(a.str("id"))+"/retract", planReasonBody(a))
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/posts/"+queryEscape(strings.TrimSpace(a.str("id")))+"/retract", planReasonBody(a))
 	case "community_admin_unretract_post": // :114
-		return b.communityPost("/v2/admin/posts/"+strings.TrimSpace(a.str("id"))+"/unretract", map[string]any{})
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/posts/"+queryEscape(strings.TrimSpace(a.str("id")))+"/unretract", map[string]any{})
 	case "community_admin_delete_post": // :119
-		return b.communityPost("/v2/admin/posts/"+strings.TrimSpace(a.str("id"))+"/delete", planReasonBody(a))
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/posts/"+queryEscape(strings.TrimSpace(a.str("id")))+"/delete", planReasonBody(a))
 	case "community_admin_retract_comment": // :134
-		return b.communityPost("/v2/admin/comments/"+strings.TrimSpace(a.str("id"))+"/retract", planReasonBody(a))
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/comments/"+queryEscape(strings.TrimSpace(a.str("id")))+"/retract", planReasonBody(a))
 	case "community_admin_delete_comment": // :149
-		return b.communityPost("/v2/admin/comments/"+strings.TrimSpace(a.str("id"))+"/delete", planReasonBody(a))
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/comments/"+queryEscape(strings.TrimSpace(a.str("id")))+"/delete", planReasonBody(a))
 	case "community_admin_delete_image": // :164
-		return b.communityPost("/v2/admin/images/"+strings.TrimSpace(a.str("id"))+"/delete", planReasonBody(a))
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/images/"+queryEscape(strings.TrimSpace(a.str("id")))+"/delete", planReasonBody(a))
 	case "community_admin_ban_account": // :179
-		return b.communityPost("/v2/admin/accounts/"+strings.TrimSpace(a.str("id"))+"/ban", planReasonBody(a))
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/accounts/"+queryEscape(strings.TrimSpace(a.str("id")))+"/ban", planReasonBody(a))
 	case "community_admin_unban_account": // :194
-		return b.communityPost("/v2/admin/accounts/"+strings.TrimSpace(a.str("id"))+"/unban", map[string]any{})
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/accounts/"+queryEscape(strings.TrimSpace(a.str("id")))+"/unban", map[string]any{})
 	case "community_admin_mute_account": // :200
-		return b.communityPost("/v2/admin/accounts/"+strings.TrimSpace(a.str("id"))+"/mute", map[string]any{
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/accounts/"+queryEscape(strings.TrimSpace(a.str("id")))+"/mute", map[string]any{
 			"minutes": a.integer("minutes", 0),
 			"reason":  strings.TrimSpace(a.str("reason")),
 		})
 	case "community_admin_ban_device": // :216
-		return b.communityPost("/v2/admin/devices/ban-code", map[string]any{
+		return b.communityPostFor(scope, allowLegacy, "/v2/admin/devices/ban-code", map[string]any{
 			"deviceCode": strings.TrimSpace(a.str("deviceCode")),
 			"reason":     strings.TrimSpace(a.str("reason")),
 		})
@@ -552,21 +651,21 @@ func (b *Bridge) communityDispatch(cmd string, a webappArgs) (any, error) {
 		if v := strings.TrimSpace(a.str("action")); v != "" {
 			qs += "&action=" + queryEscape(v)
 		}
-		return b.communityGet("/v2/admin/audit?" + qs)
+		return b.communityGetFor(scope, allowLegacy, "/v2/admin/audit?"+qs)
 	case "community_admin_stats": // :257
-		return b.communityGet("/v2/admin/stats")
+		return b.communityGetFor(scope, allowLegacy, "/v2/admin/stats")
 	case "community_admin_set_plan": // community_admin.rs:263 实时计划状态指令
-		return b.communityAdminSetPlan(a)
+		return b.communityAdminSetPlan(scope, allowLegacy, a)
 	}
 
-	return b.communityDispatchContent(cmd, a)
+	return b.communityDispatchContent(scope, allowLegacy, cmd, a)
 }
 
 func planReasonBody(a webappArgs) map[string]any {
 	return map[string]any{"reason": strings.TrimSpace(a.str("reason"))}
 }
 
-func (b *Bridge) communityAdminSetPlan(a webappArgs) (any, error) {
+func (b *Bridge) communityAdminSetPlan(scope string, allowLegacy bool, a webappArgs) (any, error) {
 	pid := strings.TrimSpace(a.str("postId"))
 	if pid == "" {
 		return nil, errors.New("缺少 postId")
@@ -575,7 +674,7 @@ func (b *Bridge) communityAdminSetPlan(a webappArgs) (any, error) {
 	if !communityPlanStatuses[st] {
 		return nil, errors.New("计划状态不合法")
 	}
-	me, err := b.communityGet("/v2/account/me")
+	me, err := b.communityGetFor(scope, allowLegacy, "/v2/account/me")
 	if err != nil {
 		return nil, err
 	}
@@ -605,7 +704,7 @@ func (b *Bridge) communityAdminSetPlan(a webappArgs) (any, error) {
 		"body":            marker,
 		"clientRequestId": communityUUIDv4(),
 	}
-	if _, err := b.communityPost("/v2/comments", payload); err != nil {
+	if _, err := b.communityPostFor(scope, allowLegacy, "/v2/comments", payload); err != nil {
 		return nil, err
 	}
 	communityCachePut("json:cm:plan:v1:"+pid, planObj)

@@ -220,13 +220,13 @@ func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, 
 	case "feedback_reply":
 		return b.handleFeedbackReply(a)
 	case "feedback_submit_v2":
-		return b.handleFeedbackSubmitV2(a)
+		return b.handleFeedbackSubmitV2(r, a)
 	case "feedback_mine_v2":
-		return b.handleFeedbackMineV2()
+		return b.handleFeedbackMineV2(r)
 	case "feedback_thread_v2":
-		return b.handleFeedbackThreadV2(a)
+		return b.handleFeedbackThreadV2(r, a)
 	case "feedback_reply_v2":
-		return b.handleFeedbackReplyV2(a)
+		return b.handleFeedbackReplyV2(r, a)
 	case "feedback_log_info":
 		return b.handleFeedbackLogInfo(r)
 	case "feedback_read_log":

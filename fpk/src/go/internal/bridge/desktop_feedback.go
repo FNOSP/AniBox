@@ -531,7 +531,7 @@ func isValidV2FeedbackID(id string) bool {
 	return true
 }
 
-func (b *Bridge) handleFeedbackSubmitV2(a map[string]any) (any, error) {
+func (b *Bridge) handleFeedbackSubmitV2(r *http.Request, a map[string]any) (any, error) {
 	msg := strings.TrimSpace(strOf(a["message"]))
 	if msg == "" {
 		return nil, errors.New("反馈内容不能为空")
@@ -568,22 +568,22 @@ func (b *Bridge) handleFeedbackSubmitV2(a map[string]any) (any, error) {
 			body["imageIds"] = ids
 		}
 	}
-	return b.communityRequest(http.MethodPost, "/v2/feedback", body, true)
+	return b.communityRequestWithReq(r, http.MethodPost, "/v2/feedback", body, true)
 }
 
-func (b *Bridge) handleFeedbackMineV2() (any, error) {
-	return b.communityRequest(http.MethodGet, "/v2/feedback/mine", nil, true)
+func (b *Bridge) handleFeedbackMineV2(r *http.Request) (any, error) {
+	return b.communityRequestWithReq(r, http.MethodGet, "/v2/feedback/mine", nil, true)
 }
 
-func (b *Bridge) handleFeedbackThreadV2(a map[string]any) (any, error) {
+func (b *Bridge) handleFeedbackThreadV2(r *http.Request, a map[string]any) (any, error) {
 	id := strings.TrimSpace(strOf(a["id"]))
 	if !isValidV2FeedbackID(id) {
 		return nil, errors.New("工单号不合法")
 	}
-	return b.communityRequest(http.MethodGet, "/v2/feedback/"+id, nil, true)
+	return b.communityRequestWithReq(r, http.MethodGet, "/v2/feedback/"+id, nil, true)
 }
 
-func (b *Bridge) handleFeedbackReplyV2(a map[string]any) (any, error) {
+func (b *Bridge) handleFeedbackReplyV2(r *http.Request, a map[string]any) (any, error) {
 	id := strings.TrimSpace(strOf(a["id"]))
 	if !isValidV2FeedbackID(id) {
 		return nil, errors.New("工单号不合法")
@@ -592,7 +592,7 @@ func (b *Bridge) handleFeedbackReplyV2(a map[string]any) (any, error) {
 	if text == "" {
 		return nil, errors.New("回复内容不能为空")
 	}
-	return b.communityRequest(http.MethodPost, "/v2/feedback/"+id+"/reply", map[string]any{"text": text}, true)
+	return b.communityRequestWithReq(r, http.MethodPost, "/v2/feedback/"+id+"/reply", map[string]any{"text": text}, true)
 }
 
 // ───────────────────────── 日志信息 / 脱敏读取 / 诊断文本 / 匿名统计 ─────────────────────────

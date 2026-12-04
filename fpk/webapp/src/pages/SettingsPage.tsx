@@ -3,6 +3,7 @@
 // 网页端第一版保留：外观（主题/轮播样式/轮播 Logo）、数据源（TMDB/Bangumi/Trakt/豆瓣）状态展示。
 import { useEffect, useState } from "react";
 import { invoke } from "../platform";
+import type { GatewayIdentity } from "../components/shell/LoginGate";
 import type { AppSettings } from "../types";
 
 type TraktStatus = { connected?: boolean; clientSource?: string; expiresAt?: number };
@@ -10,12 +11,18 @@ type TraktStatus = { connected?: boolean; clientSource?: string; expiresAt?: num
 export function SettingsPage({
   settings,
   patchSettings,
+  gatewayUser,
+  mediaUsername,
+  onLogout,
 }: {
   settings: AppSettings;
   patchSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  gatewayUser?: GatewayIdentity | null;
+  mediaUsername?: string;
+  onLogout?: () => void;
 }) {
   const [trakt, setTrakt] = useState<TraktStatus | null>(null);
-  const [serverInfo, setServerInfo] = useState<{ version?: string; upstream?: string }>({});
+  const [serverInfo, setServerInfo] = useState<{ version?: string; upstream?: string; gateway?: GatewayIdentity }>({});
 
   useEffect(() => {
     invoke<TraktStatus>("trakt:get-status").then(setTrakt).catch(() => {});
@@ -106,6 +113,41 @@ export function SettingsPage({
       </section>
 
       <section className="settings-sec">
+        <h3>账号与接入</h3>
+        <div className="settings-row-static">
+          <span>接入模式</span>
+          <span className="muted">
+            {(gatewayUser ?? serverInfo.gateway)?.viaGateway ? "飞牛统一网关" : "局域网直连"}
+          </span>
+        </div>
+        {(gatewayUser ?? serverInfo.gateway)?.viaGateway && (
+          <div className="settings-row-static">
+            <span>飞牛系统账号</span>
+            <span className="muted">
+              {(gatewayUser ?? serverInfo.gateway)?.username || "已验证"}
+              {(gatewayUser ?? serverInfo.gateway)?.isAdmin ? "（管理员）" : "（普通用户）"}
+            </span>
+          </div>
+        )}
+        <div className="settings-row-static">
+          <span>飞牛影视账号</span>
+          <span className="muted">{mediaUsername || "已授权"}</span>
+        </div>
+        {onLogout && (
+          <div className="settings-row-static">
+            <span>影视会话</span>
+            <button
+              type="button"
+              className="settings-action-btn"
+              onClick={() => onLogout()}
+            >
+              重新授权 / 退出
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="settings-sec">
         <h3>数据源</h3>
         <div className="settings-row-static">
           <span>Trakt</span>
@@ -117,7 +159,7 @@ export function SettingsPage({
           <span>服务端</span>
           <span className="muted">
             {serverInfo.version ? `AniBox fpk ${serverInfo.version}` : "…"}
-            {serverInfo.upstream ? ` · 影视上游 ${serverInfo.upstream}` : ""}
+            {serverInfo.upstream ? `  上游 ${serverInfo.upstream}` : ""}
           </span>
         </div>
       </section>

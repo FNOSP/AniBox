@@ -294,9 +294,16 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     return r as T;
   }
 
-  /* 0.45) [lc-2518] 飞牛 OAuth 授权登录第一步（取 app_id + 拼授权页 URL） */
+  /* 0.45) 飞牛 OAuth 授权登录第一步（携带当前真实 origin，兼容 HTTPS 统一网关与 FN Connect） */
   if (cmd === "webapp_oauth_start") {
-    return (await apiGet("/app/fntvplus/api/bridge/webapp/oauth/start")) as T;
+    const origin = typeof location !== "undefined" ? location.origin : "";
+    const qs = origin ? `?origin=${encodeURIComponent(origin)}` : "";
+    return (await apiGet(`/app/fntvplus/api/bridge/webapp/oauth/start${qs}`)) as T;
+  }
+
+  /* 0.48) 退出当前用户的飞牛影视授权（清除服务端隔离 token 与同源 Cookie） */
+  if (cmd === "webapp_logout") {
+    return (await apiPost("/app/fntvplus/api/bridge/webapp/logout", {})) as T;
   }
 
   /* 0.5) [lc-2509] 账号密码登录桥（独立端点：响应带 Set-Cookie，不走 invoke 通道） */
@@ -491,10 +498,17 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     // DanmakuService.load 调 invoke("danmaku:prepare-web", [guid]) 传字符串数组 → a0 是字符串本体
     const guid = String(typeof a0 === "string" ? a0 : (a0?.guid ?? ""));
     if (!guid) return { ok: false, error: "缺少 guid" } as T;
-    const info = await invoke<any>("play_info", { guid }).catch(() => null);
-    const item = info && info.data && info.data.item;
+    /* [lc-2579] play_info 走上面的 WEBAPP_CMDS 分支时已经**解包过 {code,data}**
+       （platform/index.ts 的「纯 fnOS 包裹」判断），返回的就是 data 本体：
+       `{ audio_guid, item: {...}, ... }`。
+       原代码写的是 `info.data.item`，解包后 info.data 恒为 undefined
+       ⇒ 弹幕链路每次都卡在「获取播放信息失败」（实测 dmDebug 就是这个错误，
+       弹幕一条都拉不到）。这里兼容两种形状，避免再次错位。 */
+    const info: any = await invoke<any>("play_info", { guid }).catch(() => null);
+    const item = info?.item ?? info?.data?.item;
     if (!item) return { ok: false, error: "获取播放信息失败" } as T;
-    const type = String((info.data.type || item.type || "")).toLowerCase();
+    const infoData = info?.data ?? info;
+    const type = String((infoData.type || item.type || "")).toLowerCase();
     const isMovie = type === "movie";
     const title = String(item.tv_title || item.title || "").trim();
     if (!title) return { ok: false, error: "无法解析标题（tv_title 为空）" } as T;

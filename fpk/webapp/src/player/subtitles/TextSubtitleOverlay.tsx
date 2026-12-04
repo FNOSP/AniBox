@@ -1,42 +1,42 @@
-// player/subtitles/TextSubtitleOverlay.tsx —— SRT / WebVTT 影院级字幕覆盖层。
-// 支持字号缩放、底部位置微调、时间轴偏移，以及 OSD 展开时平滑抬升防遮挡。
+// player/subtitles/TextSubtitleOverlay.tsx —— SRT / WebVTT 字幕覆盖层。
+// 对齐 mpv sub_margins=yes / dynamic_margins=yes（modernz.conf:114-118）：底栏展开时平滑抬升防遮挡。
 
 import { useMemo } from "react";
 import { findActiveCues, type SubtitleCue } from "./subtitleParser";
 
 export function TextSubtitleOverlay({
   cues,
-  positionSec,
+  currentSec,
   offsetSec,
   fontScale,
   bottomPct,
-  osdVisible,
+  osdRaised,
 }: {
   cues: SubtitleCue[];
-  positionSec: number;
+  currentSec: number;
   offsetSec: number;
   fontScale: number;
   bottomPct: number;
-  osdVisible: boolean;
+  osdRaised: boolean;
 }) {
   const active = useMemo(
-    () => findActiveCues(cues, positionSec, offsetSec),
-    [cues, positionSec, offsetSec],
+    () => findActiveCues(cues, currentSec, offsetSec),
+    [cues, currentSec, offsetSec],
   );
 
   if (active.length === 0) return null;
 
   return (
     <div
-      className={`emby-sub-overlay${osdVisible ? " osd-up" : ""}`}
+      className={`mpv-sub-overlay${osdRaised ? " osd-up" : ""}`}
       style={{
-        bottom: `${Math.max(4, Math.min(35, bottomPct))}%`,
+        bottom: `${Math.max(3, Math.min(35, bottomPct))}%`,
         fontSize: `${Math.round(24 * fontScale)}px`,
       }}
       aria-live="off"
     >
       {active.map((c, idx) => (
-        <div key={`${c.start}-${idx}`} className="emby-sub-line">
+        <div key={`${c.start}-${idx}`} className="mpv-sub-line">
           {c.text.split("\n").map((line, li) => (
             <div key={li}>{line}</div>
           ))}

@@ -48,10 +48,11 @@ export interface DanmakuMeta {
   sources?: DanmakuSourceDetail[];
 }
 
-/** 屏蔽词/类型过滤（继承 fpk 网页端语义）。 */
-interface FilterConfig {
+/** 屏蔽词/类型过滤（继承 fpk 网页端语义，补齐 mpv danmaku-block 彩色弹幕开关）。 */
+export interface FilterConfig {
   blacklist: string[]; // 屏蔽词（子串匹配，大小写不敏感）
-  blockTypes: number[]; // 类型屏蔽（4=底部 5=顶部；滚动 1/2/3）
+  blockTypes: number[]; // 类型屏蔽（1/2/3=滚动 4=底部 5=顶部）
+  blockColor?: boolean; // 屏蔽非白色彩色弹幕（对齐 modernz.lua:4349）
 }
 
 const LS_FILTER_KEY = "fntv:webapp-danmaku-filter";
@@ -86,6 +87,7 @@ export class DanmakuService {
         const f = JSON.parse(raw);
         if (Array.isArray(f.blacklist)) this.filter.blacklist = f.blacklist;
         if (Array.isArray(f.blockTypes)) this.filter.blockTypes = f.blockTypes;
+        if (typeof f.blockColor === "boolean") this.filter.blockColor = f.blockColor;
       }
       const off = localStorage.getItem(LS_OFFSET_KEY);
       if (off) this.offsetSec = Number(off) || 0;
@@ -121,8 +123,8 @@ export class DanmakuService {
   }
 
   /* ── 屏蔽词（§8.4：即时生效）── */
-  setFilter(blacklist: string[], blockTypes: number[]): void {
-    this.filter = { blacklist, blockTypes };
+  setFilter(blacklist: string[], blockTypes: number[], blockColor = this.filter.blockColor): void {
+    this.filter = { blacklist, blockTypes, blockColor: !!blockColor };
     try {
       localStorage.setItem(LS_FILTER_KEY, JSON.stringify(this.filter));
     } catch {
@@ -130,7 +132,11 @@ export class DanmakuService {
     }
   }
   getFilter(): FilterConfig {
-    return { ...this.filter, blacklist: this.filter.blacklist.slice(), blockTypes: this.filter.blockTypes.slice() };
+    return {
+      blacklist: this.filter.blacklist.slice(),
+      blockTypes: this.filter.blockTypes.slice(),
+      blockColor: !!this.filter.blockColor,
+    };
   }
 
   /* ── 时间轴校正 ── */
@@ -226,8 +232,10 @@ export class DanmakuService {
   private filterItems(items: DanmakuItem[]): DanmakuItem[] {
     const bl = this.filter.blacklist.map((s) => s.toLowerCase());
     const bt = new Set(this.filter.blockTypes);
+    const blockColor = !!this.filter.blockColor;
     return items.filter((d) => {
       if (bt.has(d.type)) return false;
+      if (blockColor && (d.color & 0xffffff) !== 0xffffff) return false;
       if (bl.length > 0) {
         const t = d.text.toLowerCase();
         for (const w of bl) {

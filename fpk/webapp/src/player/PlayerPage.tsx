@@ -1,44 +1,66 @@
-// player/PlayerPage.tsx —— Emby 风格全屏影院网页播放器。
+// player/PlayerPage.tsx —— 1:1 复刻桌面端 mpv (ModernZ skin=clear 透明悬浮) 网页播放器。
 //
-// 架构（高内聚模块化编排）：
-//   · 底层引擎：HlsEngine (原生 <video> + hls.js) + PlaybackManager，彻底脱离第三方 UI 劫持；
-//   · 顶部/底部 OSD：PlayerTopBar + PlayerBottomBar + PlayerSeekBar（3s 无操作自动隐藏 + 隐藏指针）；
-//   · 统一弹层：PlayerMenus（音轨 / 字幕+样式 / Emby 多级设置）+ DanmakuLayer + EpisodePanel（支持切季）；
-//   · 贴心增强：Stats for Nerds 统计浮窗、预计结束时间、跳过片头、UpNext 下一集倒计时卡片、全套快捷键。
+// 架构（高内聚低耦合）：
+//   · 底层引擎：HlsEngine (原生 <video> + hls.js) + PlaybackManager，保留原有直连/转码/音轨/双轨字幕/弹幕全部底层能力；
+//   · 顶栏与底栏：MpvTopBar + MpvBottomBar + MpvSeekBar（透明悬浮无底板 + 上下渐隐柔糊暗角 + 1.5s 自动隐藏）；
+//   · 弹窗体系：useHoverMenu (悬停即弹 + 300ms 连接桥收起 + 1s 宽限) + MpvMenuPopup (#C9CDD3 60% 纱底 + #10141C 浅黑字)
+//               + MpvSpeedWheel (螺旋测微器倍速轮盘) + MpvMenusContent (弹幕/字幕/音轨/着色器画面/清晰度/跳过/详情/播放列表/右键)；
+//   · 辅助反馈：MpvOverlays (seek-feedback / evafast 2× / fntv_format_badge / show-text / 跳过浮标 / 播完提示)；
+//   · 快捷键：usePlayerHotkeys（对照 input.conf + evafast 长按 → 2×）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../platform";
 import { getEpisodesData, getSeasonsData } from "../api/detailData";
 import { PlaybackManager, type PlaybackSnapshot } from "./PlaybackManager";
-import { DanmakuLayer } from "./danmaku/DanmakuLayer";
+import { DanmakuLayer, type DanmakuController } from "./danmaku/DanmakuLayer";
 import { DanmakuService } from "./danmaku/DanmakuService";
 import { attachJassub, subtitleProxyUrl, type JassubHandle } from "./subtitles/JassubSubtitle";
 import { isAssSubtitle, parseTextSubtitles, type SubtitleCue } from "./subtitles/subtitleParser";
 import { TextSubtitleOverlay } from "./subtitles/TextSubtitleOverlay";
-import { EpisodePanel, padEp, type EpisodeItem, type EpisodeView, type SeasonOption } from "./EpisodePanel";
-import { PlayerTopBar } from "./components/PlayerTopBar";
-import { PlayerBottomBar, type ActiveMenu } from "./components/PlayerBottomBar";
-import { AudioTrackMenu, SettingsMenu, SubtitleMenu, type AspectMode } from "./components/PlayerMenus";
-import { PlayerStatsOverlay } from "./components/PlayerStatsOverlay";
-import { PlayerOsdHud, type HudToast } from "./components/PlayerOsdHud";
-import { SkipIntroPill, UpNextCard } from "./components/UpNextCard";
+import { padEp, type EpisodeItem, type SeasonOption } from "./EpisodePanel";
+import { MpvTopBar } from "./components/MpvTopBar";
+import { MpvBottomBar } from "./components/MpvBottomBar";
+import { MpvMenuPopup } from "./components/MpvMenuPopup";
+import {
+  buildMpvMenu,
+  type SkipManualState,
+} from "./components/MpvMenusContent";
+import {
+  MpvOverlays,
+  deriveFormatBadges,
+  type SeekFeedbackState,
+} from "./components/MpvOverlays";
+import {
+  DEFAULT_VIDEO_VISUAL,
+  buildVideoCssFilter,
+  buildVideoCssTransform,
+  hasActiveVisualFilter,
+  type AspectOverride,
+  type VideoVisualState,
+} from "./components/VideoFilterStyle";
 import { useOsdVisibility } from "./hooks/useOsdVisibility";
+import { useHoverMenu, type MpvMenuButtonId } from "./hooks/useHoverMenu";
 import { usePlayerHotkeys } from "./hooks/usePlayerHotkeys";
+import { formatShortTs } from "./formatTime";
 import type { PlayTarget } from "../types";
 
 const LS_AUTO_NEXT = "fntv:player-auto-next";
+const LS_SKIP_ENABLED = "fntv:player-skip-enabled";
 const LS_AUTO_SKIP = "fntv:player-auto-skip";
+const LS_SKIP_LEAD = "fntv:player-skip-lead";
+const LS_SKIP_INTRO_WIN = "fntv:player-skip-intro-win";
+const LS_SKIP_OUTRO_WIN = "fntv:player-skip-outro-win";
+const LS_SKIP_MANUAL_DUR = "fntv:player-skip-manual-dur";
 const LS_SUB_SCALE = "fntv:player-sub-scale";
 const LS_SUB_BOTTOM = "fntv:player-sub-bottom";
+const LS_FORMAT_BADGE = "fntv:player-format-badge";
 
 function readBool(key: string, def: boolean): boolean {
   try {
     const v = localStorage.getItem(key);
     if (v === "1") return true;
     if (v === "0") return false;
-  } catch {
-    /* ignore */
-  }
+  } catch { /* ignore */ }
   return def;
 }
 
@@ -46,10 +68,14 @@ function readNum(key: string, def: number, min: number, max: number): number {
   try {
     const v = Number(localStorage.getItem(key));
     if (Number.isFinite(v) && v >= min && v <= max) return v;
-  } catch {
-    /* ignore */
-  }
+  } catch { /* ignore */ }
   return def;
+}
+
+function writeLS(key: string, val: string): void {
+  try {
+    localStorage.setItem(key, val);
+  } catch { /* ignore */ }
 }
 
 function normalizeEpisodes(raw: any[]): EpisodeItem[] {
@@ -82,7 +108,6 @@ export function PlayerPage({
   reportErr: (e: unknown, ctx?: string) => void;
   onOpenItem?: (it: any) => void;
 }) {
-  // 播放器内无缝切集：本地持当前播放目标，切集不再退回详情页
   const [activeTarget, setActiveTarget] = useState<PlayTarget>(initialTarget);
   useEffect(() => {
     setActiveTarget(initialTarget);
@@ -90,12 +115,27 @@ export function PlayerPage({
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const localSubInputRef = useRef<HTMLInputElement | null>(null);
   const mgrRef = useRef<PlaybackManager | null>(null);
   const jassubRef = useRef<JassubHandle | null>(null);
+
+  // 容器尺寸（供 MpvMenuPopup 精确锚定与防越界）
+  const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const sync = () => setBoxSize({ w: el.clientWidth || 1280, h: el.clientHeight || 720 });
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // 播放实时状态
   const [snap, setSnap] = useState<PlaybackSnapshot | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [eofReached, setEofReached] = useState(false);
   const [buffering, setBuffering] = useState(true);
   const [booting, setBooting] = useState(true);
   const [stalled, setStalled] = useState(false);
@@ -109,122 +149,181 @@ export function PlayerPage({
   const [rate, setRate] = useState(1);
   const [autoplayMuted, setAutoplayMuted] = useState(false);
 
-  // 画面与播放偏好
-  const [aspect, setAspect] = useState<AspectMode>("contain");
-  const [autoPlayNext, setAutoPlayNext] = useState(() => readBool(LS_AUTO_NEXT, true));
-  const [autoSkip, setAutoSkip] = useState(() => readBool(LS_AUTO_SKIP, false));
-  const [statsOpen, setStatsOpen] = useState(false);
+  // 循环 & AB 循环 & 画面滤镜/变换
+  const [fileLoop, setFileLoop] = useState(false);
+  const [playlistLoop, setPlaylistLoop] = useState(() => readBool(LS_AUTO_NEXT, true));
+  const [abLoopA, setAbLoopA] = useState<number | null>(null);
+  const [abLoopB, setAbLoopB] = useState<number | null>(null);
+  const [visual, setVisual] = useState<VideoVisualState>(DEFAULT_VIDEO_VISUAL);
   const [fullscreen, setFullscreen] = useState(false);
-  const [isFavorite, setIsFavorite] = useState<boolean | null>(null);
   const [audioSwitching, setAudioSwitching] = useState(false);
 
-  // OSD 与弹层状态
-  const [activeMenu, setActiveMenu] = useState<ActiveMenu>(null);
-  const [epPanelOpen, setEpPanelOpen] = useState(false);
-  const [scrubbing, setScrubbing] = useState(false);
-  const [hoverChrome, setHoverChrome] = useState(false);
-  const [hud, setHud] = useState<HudToast | null>(null);
-  const hudTimerRef = useRef<number | null>(null);
-
-  const showHud = useCallback((icon: HudToast["icon"], text: string) => {
-    if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
-    setHud({ id: Date.now(), icon, text });
-    hudTimerRef.current = window.setTimeout(() => setHud(null), 950);
-  }, []);
-
-  // 弹幕状态
+  // 弹幕
   const [dmOn, setDmOn] = useState(() => DanmakuService.loadEnabled());
-  const toggleDm = useCallback(() => {
-    setDmOn((v) => {
-      const next = !v;
-      DanmakuService.saveEnabled(next);
-      showHud("info", next ? "弹幕已开启" : "弹幕已关闭");
-      return next;
-    });
-  }, [showHud]);
+  const [danmakuCtrl, setDanmakuCtrl] = useState<DanmakuController | null>(null);
 
-  // 字幕双轨状态（ASS/SSA → JASSUB；SRT/VTT → TextSubtitleOverlay）
+  // 字幕双轨
   const [activeSubGuid, setActiveSubGuid] = useState<string | null>(null);
-  const [subLoading, setSubLoading] = useState(false);
+  const [localSubName, setLocalSubName] = useState("");
   const [textCues, setTextCues] = useState<SubtitleCue[]>([]);
-  const [subFontScale, setSubFontScale] = useState(() => readNum(LS_SUB_SCALE, 1, 0.7, 1.6));
-  const [subBottomPct, setSubBottomPct] = useState(() => readNum(LS_SUB_BOTTOM, 7, 4, 28));
+  const [subFontScale, setSubFontScale] = useState(() => readNum(LS_SUB_SCALE, 1, 0.7, 1.8));
+  const [subBottomPct, setSubBottomPct] = useState(() => readNum(LS_SUB_BOTTOM, 7, 3, 30));
   const [subOffsetSec, setSubOffsetSec] = useState(0);
 
-  // 选集 / 多季 / 上下集 / 跳过片头片尾
+  // 选集 / 多季 / 上下集
   const [seasons, setSeasons] = useState<SeasonOption[]>([]);
   const [activeSeasonGuid, setActiveSeasonGuid] = useState("");
   const [episodes, setEpisodes] = useState<EpisodeItem[]>([]);
-  const [loadingSeason, setLoadingSeason] = useState(false);
   const [seasonTitle, setSeasonTitle] = useState("");
   const [currentEpGuid, setCurrentEpGuid] = useState("");
   const [epMeta, setEpMeta] = useState<{ epNo?: number; seasonNo?: number; epTitle?: string; showTitle?: string }>({});
-  const [epView, setEpView] = useState<EpisodeView>(() => {
-    try {
-      return localStorage.getItem("fntv:ep-view") === "grid" ? "grid" : "list";
-    } catch {
-      return "list";
-    }
-  });
-  const [skip, setSkip] = useState<{ skipStart: number; skipEnd: number; source: string } | null>(null);
-  const [upNextDismissed, setUpNextDismissed] = useState(false);
-  const autoSkippedIntroRef = useRef(false);
-  const autoJumpedNextRef = useRef(false);
 
-  // OSD 3 秒静止自动隐藏状态机
-  const pinned = activeMenu !== null || epPanelOpen || scrubbing || hoverChrome || !!error;
+  // 跳过片头片尾（对齐 smart_skip/menu.lua 完整状态）
+  const [skipState, setSkipState] = useState<SkipManualState>(() => ({
+    enabled: readBool(LS_SKIP_ENABLED, true),
+    autoSkip: readBool(LS_AUTO_SKIP, false),
+    introStart: 0,
+    introEnd: 0,
+    outroStart: 0,
+    outroEnd: 0,
+    leadSec: readNum(LS_SKIP_LEAD, 5, 0, 60),
+    introWindowSec: readNum(LS_SKIP_INTRO_WIN, 0, 0, 600),
+    outroWindowSec: readNum(LS_SKIP_OUTRO_WIN, 0, 0, 600),
+    manualSkipDurSec: readNum(LS_SKIP_MANUAL_DUR, 85, 5, 300),
+    preSeekPos: null,
+  }));
+  const [serverSkip, setServerSkip] = useState<{ skipStart: number; skipEnd: number } | null>(null);
+  const autoSkippedIntroRef = useRef(false);
+  const autoSkippedOutroRef = useRef(false);
+  const [showNextHint, setShowNextHint] = useState(false);
+
+  // 辅助反馈（seek-feedback / evafast / show-text / fntv_format_badge）
+  const [seekFeedback, setSeekFeedback] = useState<SeekFeedbackState | null>(null);
+  const seekFbAccRef = useRef(0);
+  const seekFbLastAtRef = useRef(0);
+  const seekFbTimerRef = useRef<number | null>(null);
+
+  const [fastForwardRate, setFastForwardRate] = useState<number | null>(null);
+  const preEvafastRateRef = useRef(1);
+
+  const [osdMessage, setOsdMessage] = useState<string | null>(null);
+  const osdMsgTimerRef = useRef<number | null>(null);
+
+  const [formatBadgeEnabled, setFormatBadgeEnabled] = useState(() => readBool(LS_FORMAT_BADGE, true));
+  const [formatBadgeVisible, setFormatBadgeVisible] = useState(false);
+  const formatBadgeTimerRef = useRef<number | null>(null);
+
+  // 悬停弹窗与 OSD 可见性
+  const hoverMenu = useHoverMenu(rootRef);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [hoverChrome, setHoverChrome] = useState(false);
+  const pinned = hoverMenu.menu !== null || scrubbing || hoverChrome || !!error;
   const { osdVisible, cursorHidden, wakeOsd } = useOsdVisibility({ playing, pinned });
 
-  // 持久化偏好
-  useEffect(() => {
-    try {
-      localStorage.setItem(LS_AUTO_NEXT, autoPlayNext ? "1" : "0");
-    } catch { /* ignore */ }
-  }, [autoPlayNext]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(LS_AUTO_SKIP, autoSkip ? "1" : "0");
-    } catch { /* ignore */ }
-  }, [autoSkip]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(LS_SUB_SCALE, String(subFontScale));
-      localStorage.setItem(LS_SUB_BOTTOM, String(subBottomPct));
-    } catch { /* ignore */ }
-  }, [subFontScale, subBottomPct]);
-  useEffect(() => {
-    try {
-      localStorage.setItem("fntv:ep-view", epView);
-    } catch { /* ignore */ }
-  }, [epView]);
+  const showOsdText = useCallback((text: string, durationMs = 1600) => {
+    if (osdMsgTimerRef.current !== null) window.clearTimeout(osdMsgTimerRef.current);
+    setOsdMessage(text);
+    osdMsgTimerRef.current = window.setTimeout(() => {
+      osdMsgTimerRef.current = null;
+      setOsdMessage(null);
+    }, durationMs);
+  }, []);
+
+  const flashSeekFeedback = useCallback((deltaSec: number, newPos: number, dur: number) => {
+    const now = performance.now();
+    // 对齐 seek-feedback.lua:44, 181 (reset_window=0.65s, hide=1.65s)
+    if (now - seekFbLastAtRef.current <= 650 && seekFbAccRef.current * deltaSec > 0) {
+      seekFbAccRef.current += deltaSec;
+    } else {
+      seekFbAccRef.current = deltaSec;
+    }
+    seekFbLastAtRef.current = now;
+    setSeekFeedback({ accumulated: seekFbAccRef.current, position: newPos, duration: dur });
+    if (seekFbTimerRef.current !== null) window.clearTimeout(seekFbTimerRef.current);
+    seekFbTimerRef.current = window.setTimeout(() => {
+      seekFbTimerRef.current = null;
+      seekFbAccRef.current = 0;
+      setSeekFeedback(null);
+    }, 1650);
+  }, []);
+
+  const flashFormatBadge = useCallback(() => {
+    if (!formatBadgeEnabled) return;
+    if (formatBadgeTimerRef.current !== null) window.clearTimeout(formatBadgeTimerRef.current);
+    setFormatBadgeVisible(true);
+    // 对齐 fntv_format_badge.lua:38 display_duration = 4.5s
+    formatBadgeTimerRef.current = window.setTimeout(() => {
+      formatBadgeTimerRef.current = null;
+      setFormatBadgeVisible(false);
+    }, 4500);
+  }, [formatBadgeEnabled]);
+
+  useEffect(
+    () => () => {
+      if (seekFbTimerRef.current !== null) window.clearTimeout(seekFbTimerRef.current);
+      if (osdMsgTimerRef.current !== null) window.clearTimeout(osdMsgTimerRef.current);
+      if (formatBadgeTimerRef.current !== null) window.clearTimeout(formatBadgeTimerRef.current);
+    },
+    [],
+  );
+
+  // 偏好持久化
+  useEffect(() => writeLS(LS_AUTO_NEXT, playlistLoop ? "1" : "0"), [playlistLoop]);
+  useEffect(() => writeLS(LS_SKIP_ENABLED, skipState.enabled ? "1" : "0"), [skipState.enabled]);
+  useEffect(() => writeLS(LS_AUTO_SKIP, skipState.autoSkip ? "1" : "0"), [skipState.autoSkip]);
+  useEffect(() => writeLS(LS_SKIP_LEAD, String(skipState.leadSec)), [skipState.leadSec]);
+  useEffect(() => writeLS(LS_SKIP_INTRO_WIN, String(skipState.introWindowSec)), [skipState.introWindowSec]);
+  useEffect(() => writeLS(LS_SKIP_OUTRO_WIN, String(skipState.outroWindowSec)), [skipState.outroWindowSec]);
+  useEffect(() => writeLS(LS_SKIP_MANUAL_DUR, String(skipState.manualSkipDurSec)), [skipState.manualSkipDurSec]);
+  useEffect(() => writeLS(LS_SUB_SCALE, String(subFontScale)), [subFontScale]);
+  useEffect(() => writeLS(LS_SUB_BOTTOM, String(subBottomPct)), [subBottomPct]);
+  useEffect(() => writeLS(LS_FORMAT_BADGE, formatBadgeEnabled ? "1" : "0"), [formatBadgeEnabled]);
 
   // 上下集计算
-  const { prevEp, nextEp } = useMemo(() => {
-    if (episodes.length === 0 || !currentEpGuid) return { prevEp: null, nextEp: null };
+  const { prevEp, nextEp, epIndex } = useMemo(() => {
+    if (episodes.length === 0 || !currentEpGuid) {
+      return { prevEp: null as EpisodeItem | null, nextEp: null as EpisodeItem | null, epIndex: -1 };
+    }
     const idx = episodes.findIndex((e) => e.guid === currentEpGuid);
-    if (idx < 0) return { prevEp: null, nextEp: null };
+    if (idx < 0) return { prevEp: null, nextEp: null, epIndex: -1 };
     return {
-      prevEp: idx > 0 ? episodes[idx - 1] : null,
-      nextEp: idx + 1 < episodes.length ? episodes[idx + 1] : null,
+      prevEp: idx > 0 ? episodes[idx - 1] : playlistLoop && episodes.length > 1 ? episodes[episodes.length - 1] : null,
+      nextEp: idx + 1 < episodes.length ? episodes[idx + 1] : playlistLoop && episodes.length > 1 ? episodes[0] : null,
+      epIndex: idx,
     };
-  }, [episodes, currentEpGuid]);
-  const nextEpRef = useRef<EpisodeItem | null>(null);
-  const autoPlayNextRef = useRef(autoPlayNext);
-  useEffect(() => {
-    nextEpRef.current = nextEp;
-  }, [nextEp]);
-  useEffect(() => {
-    autoPlayNextRef.current = autoPlayNext;
-  }, [autoPlayNext]);
+  }, [episodes, currentEpGuid, playlistLoop]);
 
-  // 切集执行函数（不离开播放器）
+  const nextEpRef = useRef<EpisodeItem | null>(null);
+  const playlistLoopRef = useRef(playlistLoop);
+  const fileLoopRef = useRef(fileLoop);
+  useEffect(() => { nextEpRef.current = nextEp; }, [nextEp]);
+  useEffect(() => { playlistLoopRef.current = playlistLoop; }, [playlistLoop]);
+  useEffect(() => { fileLoopRef.current = fileLoop; }, [fileLoop]);
+
+  // 同步 <video loop>
+  useEffect(() => {
+    const v = mgrRef.current?.engineRef?.videoElement;
+    if (v) v.loop = fileLoop;
+  }, [fileLoop, snap]);
+
+  // 同步画面滤镜 / 变换 / 比例到 <video>
+  useEffect(() => {
+    const v = mgrRef.current?.engineRef?.videoElement;
+    if (!v) return;
+    v.style.filter = buildVideoCssFilter(visual);
+    v.style.transform = buildVideoCssTransform(visual);
+    v.dataset.aspect = visual.aspect;
+    v.dataset.panscan = visual.panscan ? "1" : "0";
+  }, [visual, snap]);
+
+  // 切集执行（播放器内无缝切换）
   const switchToEpisode = useCallback(
     async (ep: EpisodeItem) => {
-      setEpPanelOpen(false);
-      setActiveMenu(null);
-      setUpNextDismissed(false);
+      hoverMenu.closeMenu();
+      setEofReached(false);
+      setShowNextHint(false);
       autoSkippedIntroRef.current = false;
-      autoJumpedNextRef.current = false;
+      autoSkippedOutroRef.current = false;
       await mgrRef.current?.stop();
       setActiveTarget({
         guid: ep.guid,
@@ -232,10 +331,10 @@ export function PlayerPage({
         tvTitle: epMeta.showTitle || activeTarget.tvTitle || activeTarget.title,
       });
     },
-    [epMeta.showTitle, activeTarget.tvTitle, activeTarget.title],
+    [hoverMenu, epMeta.showTitle, activeTarget.tvTitle, activeTarget.title],
   );
 
-  // 起播超时保护（10 秒后给出重试入口）
+  // 起播超时保护
   useEffect(() => {
     if (!booting) {
       setStalled(false);
@@ -251,17 +350,21 @@ export function PlayerPage({
     setBooting(true);
     setBuffering(true);
     setStalled(false);
+    setEofReached(false);
+    setShowNextHint(false);
     setError("");
     setPos(0);
     setDuration(0);
     setBufferedEnd(0);
     setAutoplayMuted(false);
     setActiveSubGuid(null);
+    setLocalSubName("");
     setTextCues([]);
     setSubOffsetSec(0);
-    setUpNextDismissed(false);
+    setAbLoopA(null);
+    setAbLoopB(null);
     autoSkippedIntroRef.current = false;
-    autoJumpedNextRef.current = false;
+    autoSkippedOutroRef.current = false;
 
     const stage = stageRef.current;
     if (!stage) return;
@@ -274,6 +377,9 @@ export function PlayerPage({
         if (dead) return;
         setError("");
         setBooting(false);
+        const v = mgr.engineRef?.videoElement;
+        if (v) v.loop = fileLoopRef.current;
+        flashFormatBadge();
       },
       onError: (e) => {
         if (dead) return;
@@ -290,6 +396,7 @@ export function PlayerPage({
         if (dead) return;
         setPos(p);
         setDuration(d);
+        if (p < d - 0.5) setEofReached(false);
         mgr.setCurrent(p, d);
       },
       onProgress: (endSec: number) => {
@@ -298,6 +405,8 @@ export function PlayerPage({
       onPlaying: () => {
         if (dead) return;
         setPlaying(true);
+        setEofReached(false);
+        setShowNextHint(false);
         setBuffering(false);
         setBooting(false);
       },
@@ -324,12 +433,14 @@ export function PlayerPage({
       },
       onEnded: () => {
         if (dead) return;
+        if (fileLoopRef.current) return;
         setPlaying(false);
         setBuffering(false);
-        if (nextEpRef.current && autoPlayNextRef.current && !autoJumpedNextRef.current) {
-          autoJumpedNextRef.current = true;
+        setEofReached(true);
+        if (nextEpRef.current && playlistLoopRef.current) {
           void switchToEpisode(nextEpRef.current);
         } else {
+          if (nextEpRef.current) setShowNextHint(true);
           void mgr.stop();
         }
       },
@@ -370,32 +481,55 @@ export function PlayerPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTarget.guid, liveUrl, retryKey]);
 
-  // 加载分集、多季、跳过片头片尾、收藏状态
+  // AB 循环时间监控
+  useEffect(() => {
+    if (abLoopA === null || abLoopB === null) return;
+    const lo = Math.min(abLoopA, abLoopB);
+    const hi = Math.max(abLoopA, abLoopB);
+    if (hi - lo > 0.2 && pos >= hi) {
+      mgrRef.current?.engineRef?.seek(lo);
+    }
+  }, [pos, abLoopA, abLoopB]);
+
+  // 加载分集、多季、跳过片头片尾（优先读本地 4 值，其次服务端/外网）
   useEffect(() => {
     if (liveUrl) return;
     let dead = false;
-    setSkip(null);
-    setIsFavorite(null);
+    setServerSkip(null);
+    setSkipState((s) => ({
+      ...s,
+      introStart: 0,
+      introEnd: 0,
+      outroStart: 0,
+      outroEnd: 0,
+      preSeekPos: null,
+    }));
 
-    invoke<any>("skip:fetch-and-fill", [{ guid: activeTarget.guid }])
-      .then((r) => {
+    void (async () => {
+      try {
+        const eff = await invoke<any>("skip-manual:effective", [{ guid: activeTarget.guid }]);
+        if (dead) return;
+        if (eff?.manual) {
+          setSkipState((s) => ({
+            ...s,
+            introStart: Number(eff.manual.introStart) || 0,
+            introEnd: Number(eff.manual.introEnd) || 0,
+            outroStart: Number(eff.manual.outroStart) || 0,
+            outroEnd: Number(eff.manual.outroEnd) || 0,
+          }));
+          return;
+        }
+      } catch { /* ignore */ }
+      try {
+        const r = await invoke<any>("skip:fetch-and-fill", [{ guid: activeTarget.guid }]);
         if (!dead && r?.filled) {
-          setSkip({
+          setServerSkip({
             skipStart: Number(r.skipStart) || 0,
             skipEnd: Number(r.skipEnd) || 0,
-            source: String(r.source ?? ""),
           });
         }
-      })
-      .catch(() => {});
-
-    invoke<any>("favorite_get", { guid: activeTarget.guid })
-      .then((r) => {
-        if (dead) return;
-        const val = r?.is_favorite ?? r?.favorite ?? r?.data?.is_favorite;
-        if (val !== undefined) setIsFavorite(Number(val) === 1 || val === true);
-      })
-      .catch(() => {});
+      } catch { /* ignore */ }
+    })();
 
     void (async () => {
       try {
@@ -406,9 +540,7 @@ export function PlayerPage({
         const curGuid = String(item.guid ?? infoData?.item_guid ?? activeTarget.guid);
         setCurrentEpGuid(curGuid);
 
-        const showTitle = String(
-          item.tv_title || activeTarget.tvTitle || activeTarget.title || "",
-        ).trim();
+        const showTitle = String(item.tv_title || activeTarget.tvTitle || activeTarget.title || "").trim();
         const epTitle = String(item.title || activeTarget.title || "").trim();
         const epNo = Number(item.episode_number ?? 0) || undefined;
         const seasonNo = Number(item.season_number ?? 0) || undefined;
@@ -421,14 +553,15 @@ export function PlayerPage({
           getSeasonsData(seriesGuid)
             .then((ss) => {
               if (dead || !Array.isArray(ss)) return;
-              const opts: SeasonOption[] = ss
-                .filter((s: any) => s?.guid)
-                .map((s: any, idx: number) => ({
-                  guid: String(s.guid),
-                  title: String(s.title || `第 ${s.season_number ?? idx + 1} 季`),
-                  seasonNumber: Number(s.season_number ?? idx + 1) || undefined,
-                }));
-              setSeasons(opts);
+              setSeasons(
+                ss
+                  .filter((s: any) => s?.guid)
+                  .map((s: any, idx: number) => ({
+                    guid: String(s.guid),
+                    title: String(s.title || `第 ${s.season_number ?? idx + 1} 季`),
+                    seasonNumber: Number(s.season_number ?? idx + 1) || undefined,
+                  })),
+              );
             })
             .catch(() => {});
         }
@@ -444,74 +577,86 @@ export function PlayerPage({
               ? showTitle && !seasonName.startsWith(showTitle)
                 ? `${showTitle} ${seasonName}`
                 : seasonName
-              : showTitle || "选集",
+              : showTitle || "播放列表",
           );
         }
-      } catch {
-        /* 电影或独立视频无季/集列表 */
-      }
+      } catch { /* 电影无剧集列表 */ }
     })();
 
-    return () => {
-      dead = true;
-    };
+    return () => { dead = true; };
   }, [activeTarget.guid, activeTarget.title, activeTarget.tvTitle, liveUrl]);
 
-  // 切换季列表
   const handleSelectSeason = useCallback(async (seasonGuid: string) => {
     setActiveSeasonGuid(seasonGuid);
-    setLoadingSeason(true);
     try {
       const eps = await getEpisodesData(seasonGuid);
       setEpisodes(normalizeEpisodes(eps));
-    } catch {
-      /* ignore */
-    } finally {
-      setLoadingSeason(false);
-    }
+    } catch { /* ignore */ }
   }, []);
 
-  // 字幕加载（智能分流 ASS/SSA → JASSUB；SRT/VTT → TextSubtitleOverlay）
+  // 字幕加载（NAS 签名字幕代理 + 本地文件）
+  const mountSubtitleContent = useCallback(
+    async (text: string, formatHint?: string) => {
+      if (isAssSubtitle(text, formatHint)) {
+        setTextCues([]);
+        const video = mgrRef.current?.engineRef?.videoElement;
+        if (video) {
+          if (!jassubRef.current) {
+            jassubRef.current = await attachJassub(video);
+          }
+          jassubRef.current?.setContent(text);
+          jassubRef.current?.setTimeOffset(subOffsetSec);
+        }
+      } else {
+        jassubRef.current?.clear();
+        setTextCues(parseTextSubtitles(text));
+      }
+    },
+    [subOffsetSec],
+  );
+
   const loadSubtitleTrack = useCallback(
     async (guid: string | null) => {
       setActiveSubGuid(guid);
+      setLocalSubName("");
       if (!guid) {
         jassubRef.current?.clear();
         setTextCues([]);
+        showOsdText("字幕：关闭");
         return;
       }
       const track = snap?.subtitleTracks.find((t) => t.guid === guid);
-      setSubLoading(true);
       try {
         const res = await fetch(subtitleProxyUrl(guid), { credentials: "include" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const text = await res.text();
-        if (isAssSubtitle(text, track?.format || track?.codec)) {
-          setTextCues([]);
-          const video = mgrRef.current?.engineRef?.videoElement;
-          if (video) {
-            if (!jassubRef.current) {
-              jassubRef.current = await attachJassub(video);
-            }
-            jassubRef.current?.setContent(text);
-            jassubRef.current?.setTimeOffset(subOffsetSec);
-          }
-        } else {
-          jassubRef.current?.clear();
-          setTextCues(parseTextSubtitles(text));
-        }
+        await mountSubtitleContent(text, track?.format || track?.codec);
+        showOsdText(`字幕：${track?.title || track?.language || "已开启"}`);
       } catch (e) {
         console.warn("[subtitle] 加载字幕失败:", e);
-        showHud("info", "字幕加载失败");
+        showOsdText("字幕加载失败");
         setActiveSubGuid(null);
-      } finally {
-        setSubLoading(false);
       }
     },
-    [snap?.subtitleTracks, subOffsetSec, showHud],
+    [snap?.subtitleTracks, mountSubtitleContent, showOsdText],
   );
 
-  // 自动挂载默认/首选外挂中文字幕（仅首载触发一次）
+  const handleLocalSubtitleFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        setLocalSubName(file.name);
+        setActiveSubGuid("__local__");
+        await mountSubtitleContent(text, file.name);
+        showOsdText(`已加载字幕：${file.name}`);
+      } catch {
+        showOsdText("本地字幕解析失败");
+      }
+    },
+    [mountSubtitleContent, showOsdText],
+  );
+
+  // 自动挂载首选字幕
   const autoSubMountedForRef = useRef("");
   useEffect(() => {
     const tracks = snap?.subtitleTracks ?? [];
@@ -522,22 +667,202 @@ export function PlayerPage({
       tracks.find((t) => t.isDefault) ??
       tracks.find((t) => /zh|chi|chs|cht|中|简|繁/i.test(`${t.language} ${t.title}`)) ??
       tracks[0];
-    if (picked) {
-      void loadSubtitleTrack(picked.guid);
-    }
+    if (picked) void loadSubtitleTrack(picked.guid);
   }, [snap?.subtitleTracks, activeTarget.guid, loadSubtitleTrack]);
 
-  // 字幕时间轴偏移同步到 JASSUB
   useEffect(() => {
     jassubRef.current?.setTimeOffset(subOffsetSec);
   }, [subOffsetSec]);
 
-  // 画面比例实时同步到 video 元素
+  // 有效片头/片尾区间（手动 4 值优先于服务端 2 值）
+  const effectiveIntro = useMemo(() => {
+    if (skipState.introEnd > skipState.introStart) {
+      return { start: skipState.introStart, end: skipState.introEnd };
+    }
+    if (serverSkip && serverSkip.skipStart > 0) {
+      return { start: 0, end: serverSkip.skipStart };
+    }
+    return null;
+  }, [skipState.introStart, skipState.introEnd, serverSkip]);
+
+  const effectiveOutro = useMemo(() => {
+    if (skipState.outroEnd > skipState.outroStart) {
+      return { start: skipState.outroStart, end: skipState.outroEnd };
+    }
+    if (serverSkip && serverSkip.skipEnd > 0 && duration > serverSkip.skipEnd + 30) {
+      return { start: duration - serverSkip.skipEnd, end: duration };
+    }
+    return null;
+  }, [skipState.outroStart, skipState.outroEnd, serverSkip, duration]);
+
+  // 自动跳过片头/片尾（每集一次）
   useEffect(() => {
-    const video = mgrRef.current?.engineRef?.videoElement;
-    if (!video) return;
-    video.dataset.aspect = aspect;
-  }, [aspect, snap]);
+    if (!skipState.enabled || !skipState.autoSkip || !duration || liveUrl) return;
+    if (
+      effectiveIntro &&
+      !autoSkippedIntroRef.current &&
+      pos >= Math.max(0.5, effectiveIntro.start) &&
+      pos < effectiveIntro.end - 1
+    ) {
+      autoSkippedIntroRef.current = true;
+      showOsdText(`已自动跳过片头至 ${formatShortTs(effectiveIntro.end)}`);
+      void mgrRef.current?.seekAndReport(effectiveIntro.end);
+    }
+    if (
+      effectiveOutro &&
+      !autoSkippedOutroRef.current &&
+      pos > 30 &&
+      pos >= effectiveOutro.start &&
+      pos < effectiveOutro.end - 1
+    ) {
+      autoSkippedOutroRef.current = true;
+      if (nextEp && playlistLoop) {
+        showOsdText("已自动跳过片尾，即将播放下一集");
+        void switchToEpisode(nextEp);
+      } else if (effectiveOutro.end < duration - 2) {
+        showOsdText(`已自动跳过片尾至 ${formatShortTs(effectiveOutro.end)}`);
+        void mgrRef.current?.seekAndReport(effectiveOutro.end);
+      }
+    }
+  }, [pos, duration, liveUrl, skipState.enabled, skipState.autoSkip, effectiveIntro, effectiveOutro, nextEp, playlistLoop, showOsdText, switchToEpisode]);
+
+  // 跳过浮标计算（时间窗口 ∪ 标记区间，对齐 smart_skip/menu.lua:297）
+  const skipPrompt = useMemo<{ kind: "intro" | "outro"; label: string } | null>(() => {
+    if (!skipState.enabled || !duration || liveUrl) return null;
+    if (effectiveIntro) {
+      const inRange = pos >= Math.max(0, effectiveIntro.start - skipState.leadSec) && pos < effectiveIntro.end - 1;
+      const inWin = skipState.introWindowSec > 0 && pos <= skipState.introWindowSec && pos < effectiveIntro.end - 1;
+      if (inRange || inWin) {
+        return { kind: "intro", label: `跳过片头 → ${formatShortTs(effectiveIntro.end)}` };
+      }
+    }
+    if (effectiveOutro) {
+      const inRange = pos >= Math.max(30, effectiveOutro.start - skipState.leadSec) && pos < effectiveOutro.end - 1;
+      const inWin = skipState.outroWindowSec > 0 && duration - pos <= skipState.outroWindowSec && pos > 30;
+      if (inRange || inWin) {
+        return {
+          kind: "outro",
+          label: nextEp ? "跳过片尾 · 下一集" : `跳过片尾 → ${formatShortTs(effectiveOutro.end)}`,
+        };
+      }
+    }
+    return null;
+  }, [skipState, duration, liveUrl, effectiveIntro, effectiveOutro, pos, nextEp]);
+
+  const handleTriggerSkip = useCallback(() => {
+    if (!skipPrompt) return;
+    if (skipPrompt.kind === "intro" && effectiveIntro) {
+      void mgrRef.current?.seekAndReport(effectiveIntro.end);
+      showOsdText(`已跳过片头至 ${formatShortTs(effectiveIntro.end)}`);
+    } else if (skipPrompt.kind === "outro" && effectiveOutro) {
+      if (nextEp && effectiveOutro.end >= duration - 3) {
+        void switchToEpisode(nextEp);
+      } else {
+        void mgrRef.current?.seekAndReport(effectiveOutro.end);
+        showOsdText(`已跳过片尾至 ${formatShortTs(effectiveOutro.end)}`);
+      }
+    }
+  }, [skipPrompt, effectiveIntro, effectiveOutro, nextEp, duration, switchToEpisode, showOsdText]);
+
+  // 跳过菜单动作（接入 platform/skip.ts 三源写回）
+  const persistManualMarks = useCallback(
+    (next: SkipManualState) => {
+      if (!activeTarget.guid) return;
+      if (next.introEnd <= next.introStart && next.outroEnd <= next.outroStart) return;
+      void invoke("skip-manual:set", [
+        {
+          guid: activeTarget.guid,
+          introStart: next.introStart,
+          introEnd: next.introEnd,
+          outroStart: next.outroStart,
+          outroEnd: next.outroEnd,
+          totalDuration: duration,
+          scope: "episode",
+        },
+      ]).catch(() => {});
+    },
+    [activeTarget.guid, duration],
+  );
+
+  const handleSkipAction = useCallback(
+    (op: Parameters<typeof buildMpvMenu>[0]["onSkipAction"] extends (a: infer A, ...rest: any[]) => any ? A : never, delta = 0) => {
+      const curPos = mgrRef.current?.engineRef?.position ?? pos;
+      if (op === "toggle_enabled") {
+        setSkipState((s) => {
+          const next = !s.enabled;
+          showOsdText(next ? "片头片尾跳过：开启" : "片头片尾跳过：关闭");
+          return { ...s, enabled: next };
+        });
+      } else if (op === "toggle_auto") {
+        setSkipState((s) => {
+          const next = !s.autoSkip;
+          showOsdText(next ? "自动跳过片头片尾：开启" : "自动跳过片头片尾：关闭");
+          return { ...s, autoSkip: next };
+        });
+      } else if (op === "mark_intro_start") {
+        setSkipState((s) => {
+          const next = { ...s, introStart: Math.floor(curPos) };
+          persistManualMarks(next);
+          showOsdText(`片头起点已标记：${formatShortTs(curPos)}`);
+          return next;
+        });
+      } else if (op === "mark_intro_end") {
+        setSkipState((s) => {
+          const endVal = Math.max(Math.floor(curPos), s.introStart + 1);
+          const next = { ...s, introEnd: endVal };
+          persistManualMarks(next);
+          showOsdText(`片头终点已标记：${formatShortTs(endVal)}`);
+          return next;
+        });
+      } else if (op === "mark_outro_start") {
+        setSkipState((s) => {
+          const st = Math.floor(curPos);
+          const endVal = s.outroEnd > st ? s.outroEnd : duration > st ? Math.floor(duration) : st + 60;
+          const next = { ...s, outroStart: st, outroEnd: endVal };
+          persistManualMarks(next);
+          showOsdText(`片尾起点已标记：${formatShortTs(st)}`);
+          return next;
+        });
+      } else if (op === "mark_outro_end") {
+        setSkipState((s) => {
+          const endVal = Math.max(Math.floor(curPos), s.outroStart + 1);
+          const next = { ...s, outroEnd: endVal };
+          persistManualMarks(next);
+          showOsdText(`片尾终点已标记：${formatShortTs(endVal)}`);
+          return next;
+        });
+      } else if (op === "test_intro_end") {
+        if (skipState.introEnd > 0) {
+          setSkipState((s) => ({ ...s, preSeekPos: curPos }));
+          void mgrRef.current?.seekAndReport(skipState.introEnd);
+        }
+      } else if (op === "test_outro_start") {
+        if (skipState.outroStart > 0) {
+          setSkipState((s) => ({ ...s, preSeekPos: curPos }));
+          void mgrRef.current?.seekAndReport(skipState.outroStart);
+        }
+      } else if (op === "back_pre_seek") {
+        if (skipState.preSeekPos !== null) {
+          void mgrRef.current?.seekAndReport(skipState.preSeekPos);
+          setSkipState((s) => ({ ...s, preSeekPos: null }));
+        }
+      } else if (op === "clear_marks") {
+        setSkipState((s) => ({ ...s, introStart: 0, introEnd: 0, outroStart: 0, outroEnd: 0, preSeekPos: null }));
+        setServerSkip(null);
+        void invoke("skip-manual:clear", [{ guid: activeTarget.guid }]).catch(() => {});
+        showOsdText("已清除全部片头片尾标记");
+      } else if (op === "step_lead") {
+        setSkipState((s) => ({ ...s, leadSec: Math.max(0, Math.min(60, s.leadSec + delta)) }));
+      } else if (op === "step_intro_window") {
+        setSkipState((s) => ({ ...s, introWindowSec: Math.max(0, Math.min(600, s.introWindowSec + delta)) }));
+      } else if (op === "step_outro_window") {
+        setSkipState((s) => ({ ...s, outroWindowSec: Math.max(0, Math.min(600, s.outroWindowSec + delta)) }));
+      } else if (op === "step_manual_dur") {
+        setSkipState((s) => ({ ...s, manualSkipDurSec: Math.max(5, Math.min(300, s.manualSkipDurSec + delta)) }));
+      }
+    },
+    [pos, duration, skipState, activeTarget.guid, persistManualMarks, showOsdText],
+  );
 
   // 全屏状态监听
   useEffect(() => {
@@ -566,44 +891,25 @@ export function PlayerPage({
     }
   }, []);
 
-  // 自动跳过片头 / 片尾连播处理
-  useEffect(() => {
-    if (!skip || !duration || liveUrl) return;
-    if (
-      autoSkip &&
-      !autoSkippedIntroRef.current &&
-      skip.skipStart > 0 &&
-      pos >= 2 &&
-      pos < skip.skipStart - 1
-    ) {
-      autoSkippedIntroRef.current = true;
-      showHud("forward", "已自动跳过片头");
-      void mgrRef.current?.seekAndReport(skip.skipStart + 0.5);
-    }
-    if (
-      autoSkip &&
-      autoPlayNext &&
-      nextEp &&
-      !upNextDismissed &&
-      !autoJumpedNextRef.current &&
-      skip.skipEnd > 0 &&
-      pos > 30 &&
-      duration - pos <= skip.skipEnd + 1
-    ) {
-      autoJumpedNextRef.current = true;
-      void switchToEpisode(nextEp);
-    }
-  }, [pos, duration, skip, autoSkip, autoPlayNext, nextEp, upNextDismissed, liveUrl, showHud, switchToEpisode]);
-
-  // 控制动作回调
+  // 基础播控动作
   const handleTogglePlay = useCallback(() => {
     const mgr = mgrRef.current;
     if (!mgr) return;
-    const willPlay = mgr.engineRef?.paused ?? true;
     mgr.togglePlay();
-    showHud(willPlay ? "play" : "pause", willPlay ? "播放" : "暂停");
     wakeOsd();
-  }, [showHud, wakeOsd]);
+  }, [wakeOsd]);
+
+  const handleReplay = useCallback(() => {
+    if (eofReached && nextEp && showNextHint) {
+      void switchToEpisode(nextEp);
+      return;
+    }
+    setEofReached(false);
+    setShowNextHint(false);
+    mgrRef.current?.engineRef?.seek(0);
+    mgrRef.current?.engineRef?.play();
+    wakeOsd();
+  }, [eofReached, nextEp, showNextHint, switchToEpisode, wakeOsd]);
 
   const handleSeek = useCallback(
     (sec: number) => {
@@ -619,437 +925,675 @@ export function PlayerPage({
       const dur = mgrRef.current?.engineRef?.duration ?? duration;
       const targetSec = dur > 0 ? Math.max(0, Math.min(dur, cur + delta)) : Math.max(0, cur + delta);
       void mgrRef.current?.seekAndReport(targetSec);
-      showHud(delta < 0 ? "back" : "forward", delta < 0 ? `快退 ${Math.abs(delta)} 秒` : `快进 ${delta} 秒`);
-      wakeOsd();
+      flashSeekFeedback(delta, targetSec, dur);
     },
-    [pos, duration, showHud, wakeOsd],
+    [pos, duration, flashSeekFeedback],
+  );
+
+  const handleFrameStep = useCallback(
+    (dir: -1 | 1) => {
+      const eng = mgrRef.current?.engineRef;
+      if (!eng) return;
+      eng.pause();
+      const fps = snap?.sourceMeta.videoFps || 24;
+      const next = Math.max(0, eng.position + dir * (1 / fps));
+      eng.seek(next);
+      showOsdText(dir > 0 ? "下一帧" : "上一帧");
+    },
+    [snap?.sourceMeta.videoFps, showOsdText],
   );
 
   const handleVolumeChange = useCallback(
     (v: number) => {
       const clamped = Math.max(0, Math.min(1, v));
       mgrRef.current?.setVolume(clamped);
-      showHud(clamped <= 0.001 ? "mute" : "volume", `音量 ${Math.round(clamped * 100)}%`);
-      wakeOsd();
+      showOsdText(`音量：${Math.round(clamped * 100)}%`);
     },
-    [showHud, wakeOsd],
+    [showOsdText],
   );
 
   const handleToggleMute = useCallback(() => {
     const next = !muted;
     mgrRef.current?.setMuted(next);
-    showHud(next ? "mute" : "volume", next ? "已静音" : `音量 ${Math.round(volume * 100)}%`);
-    wakeOsd();
-  }, [muted, volume, showHud, wakeOsd]);
+    showOsdText(next ? "静音" : `音量：${Math.round(volume * 100)}%`);
+  }, [muted, volume, showOsdText]);
 
-  const handleSelectQuality = useCallback(
-    (height: number) => {
-      showHud("info", height === 0 ? "正在切换至原画" : `正在切换至 ${height}p`);
-      void mgrRef.current
-        ?.switchTo(height)
-        .then(() => showHud("info", height === 0 ? "已切换至原画" : `已切换至 ${height}p`))
-        .catch((e) => reportErr(e, "切换清晰度失败"));
+  const handleSetRate = useCallback(
+    (nextRate: number) => {
+      const clamped = Math.max(0.1, Math.min(10, Math.round(nextRate * 10) / 10));
+      mgrRef.current?.setRate(clamped);
+      showOsdText(`倍速 ${clamped % 1 === 0 ? clamped.toFixed(1) : clamped}×`);
     },
-    [reportErr, showHud],
+    [showOsdText],
+  );
+
+  const handleToggleDanmaku = useCallback(() => {
+    setDmOn((v) => {
+      const next = !v;
+      DanmakuService.saveEnabled(next);
+      hoverMenu.closeMenu();
+      showOsdText(next ? "弹幕：开" : "弹幕：关");
+      return next;
+    });
+  }, [hoverMenu, showOsdText]);
+
+  const handleToggleVisualFilter = useCallback(() => {
+    setVisual((v) => {
+      const on = hasActiveVisualFilter(v);
+      hoverMenu.closeMenu();
+      if (on) {
+        showOsdText("画面增强：关");
+        return { ...v, preset: "off", contrast: 0, brightness: 0, gamma: 0, saturation: 0, hue: 0 };
+      }
+      showOsdText("画面增强：动漫鲜明");
+      return { ...v, preset: "anime_crisp" };
+    });
+  }, [hoverMenu, showOsdText]);
+
+  const handleCycleSub = useCallback(
+    (dir: 1 | -1) => {
+      const tracks = snap?.subtitleTracks ?? [];
+      if (tracks.length === 0) {
+        showOsdText("无字幕");
+        return;
+      }
+      const ids: Array<string | null> = [null, ...tracks.map((t) => t.guid)];
+      const curIdx = ids.indexOf(activeSubGuid);
+      const nextIdx = (curIdx + dir + ids.length) % ids.length;
+      void loadSubtitleTrack(ids[nextIdx]);
+    },
+    [snap?.subtitleTracks, activeSubGuid, loadSubtitleTrack, showOsdText],
   );
 
   const handleSelectAudio = useCallback(
     (audioGuid: string) => {
+      if (audioSwitching || audioGuid === snap?.currentAudioGuid) return;
       setAudioSwitching(true);
-      setActiveMenu(null);
-      showHud("info", "正在切换音轨…");
+      const picked = snap?.audioTracks.find((a) => a.guid === audioGuid);
+      showOsdText(`切换音轨：${picked?.title || picked?.language || "默认"}`);
       void mgrRef.current
         ?.switchAudioTrack(audioGuid)
-        .then(() => showHud("info", "音轨已切换"))
-        .catch((e) => reportErr(e, "切换音轨失败"))
+        .then(() => {
+          flashFormatBadge();
+        })
+        .catch((e) => showOsdText(`音轨切换失败：${e?.message ?? e}`))
         .finally(() => setAudioSwitching(false));
     },
-    [reportErr, showHud],
+    [audioSwitching, snap?.currentAudioGuid, snap?.audioTracks, showOsdText, flashFormatBadge],
   );
 
-  const handleSelectRate = useCallback(
-    (r: number) => {
-      void mgrRef.current?.setRate(r);
-      showHud("info", r === 1 ? "正常速度" : `${r}x 倍速`);
+  const handleCycleAudio = useCallback(
+    (dir: 1 | -1) => {
+      const tracks = snap?.audioTracks ?? [];
+      if (tracks.length <= 1) {
+        showOsdText(tracks.length === 0 ? "无音轨" : "仅有一条音轨");
+        return;
+      }
+      const curIdx = tracks.findIndex((t) => t.guid === snap?.currentAudioGuid);
+      const next = tracks[(Math.max(0, curIdx) + dir + tracks.length) % tracks.length];
+      if (next) handleSelectAudio(next.guid);
     },
-    [showHud],
+    [snap?.audioTracks, snap?.currentAudioGuid, handleSelectAudio, showOsdText],
   );
 
-  const handleToggleFavorite = useCallback(async () => {
-    if (isFavorite === null) return;
-    const next = !isFavorite;
-    setIsFavorite(next);
+  const handleSelectQuality = useCallback(
+    (height: number) => {
+      hoverMenu.lockQualityMenu(1500);
+      showOsdText(height === 0 ? "切换清晰度：原画" : `切换清晰度：${height}p`);
+      void mgrRef.current
+        ?.switchTo(height)
+        .then(() => showOsdText(height === 0 ? "清晰度：原画" : `清晰度：${height}p`))
+        .catch((e) => showOsdText(`切换清晰度失败：${e?.message ?? e}`));
+    },
+    [hoverMenu, showOsdText],
+  );
+
+  const handleToggleFileLoop = useCallback(() => {
+    setFileLoop((v) => {
+      const next = !v;
+      showOsdText(next ? "文件循环开启" : "文件循环关闭");
+      return next;
+    });
+  }, [showOsdText]);
+
+  const handleTogglePlaylistLoop = useCallback(() => {
+    setPlaylistLoop((v) => {
+      const next = !v;
+      showOsdText(next ? "播放列表循环开启" : "播放列表循环关闭");
+      return next;
+    });
+  }, [showOsdText]);
+
+  const handleToggleAbLoop = useCallback(() => {
+    const cur = mgrRef.current?.engineRef?.position ?? pos;
+    if (abLoopA === null) {
+      setAbLoopA(cur);
+      setAbLoopB(null);
+      showOsdText(`AB 循环：A 点 ${formatShortTs(cur)}`);
+    } else if (abLoopB === null) {
+      setAbLoopB(cur);
+      showOsdText(`AB 循环：${formatShortTs(Math.min(abLoopA, cur))} ~ ${formatShortTs(Math.max(abLoopA, cur))}`);
+    } else {
+      setAbLoopA(null);
+      setAbLoopB(null);
+      showOsdText("AB 循环：已清除");
+    }
+  }, [abLoopA, abLoopB, pos, showOsdText]);
+
+  const handleScreenshot = useCallback(() => {
+    const video = mgrRef.current?.engineRef?.videoElement;
+    if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
+      showOsdText("当前无可截取的画面");
+      return;
+    }
     try {
-      await invoke("favorite_toggle", { guid: activeTarget.guid, favorite: next ? 1 : 0 });
-      window.dispatchEvent(new CustomEvent("anibox-favorites-changed"));
-      showHud("info", next ? "已加入收藏" : "已取消收藏");
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("canvas unavailable");
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const url = canvas.toDataURL("image/png");
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(activeTarget.title || "screenshot").replace(/[\\/:*?"<>|]/g, "_")}_${Math.floor(pos)}s.png`;
+      a.click();
+      showOsdText("截图已保存");
     } catch {
-      setIsFavorite(!next);
+      showOsdText("跨域流媒体限制无法直接导出截图");
     }
-  }, [isFavorite, activeTarget.guid, showHud]);
+  }, [activeTarget.title, pos, showOsdText]);
 
-  const handleEscape = useCallback(() => {
-    if (activeMenu !== null) {
-      setActiveMenu(null);
-      return;
-    }
-    if (epPanelOpen) {
-      setEpPanelOpen(false);
-      return;
-    }
-    if (statsOpen) {
-      setStatsOpen(false);
-      return;
-    }
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
-      return;
-    }
-    onBack();
-  }, [activeMenu, epPanelOpen, statsOpen, onBack]);
-
-  // 快捷键绑定
+  // 快捷键与 evafast 接线
   usePlayerHotkeys(
-    useMemo(
-      () => ({
-        onTogglePlay: handleTogglePlay,
-        onSeekRelative: handleSeekRelative,
-        onSeekPercent: (ratio) => {
-          if (duration > 0) handleSeek(ratio * duration);
-        },
-        onVolumeDelta: (d) => handleVolumeChange((muted ? 0 : volume) + d),
-        onToggleMute: handleToggleMute,
-        onToggleFullscreen: toggleFullscreen,
-        onToggleSubtitleMenu: () => {
-          setEpPanelOpen(false);
-          setActiveMenu((m) => (m === "subtitle" ? null : "subtitle"));
-        },
-        onToggleDanmaku: toggleDm,
-        onToggleStats: () => setStatsOpen((s) => !s),
-        onNextEpisode: nextEp ? () => void switchToEpisode(nextEp) : undefined,
-        onPrevEpisode: prevEp ? () => void switchToEpisode(prevEp) : undefined,
-        onEscape: handleEscape,
-      }),
-      [
-        handleTogglePlay,
-        handleSeekRelative,
-        handleSeek,
-        duration,
-        handleVolumeChange,
-        muted,
-        volume,
-        handleToggleMute,
-        toggleFullscreen,
-        toggleDm,
-        nextEp,
-        prevEp,
-        switchToEpisode,
-        handleEscape,
-      ],
-    ),
+    {
+      togglePlay: handleTogglePlay,
+      seekRelative: handleSeekRelative,
+      seekPercent: (pct) => {
+        if (duration > 0) handleSeek(duration * pct);
+      },
+      frameStep: handleFrameStep,
+      adjustVolume: (delta) => handleVolumeChange(volume + delta),
+      toggleMute: handleToggleMute,
+      stepSpeed: (delta) => handleSetRate(rate + delta),
+      resetSpeed: () => handleSetRate(1),
+      startEvafast: () => {
+        preEvafastRateRef.current = rate;
+        mgrRef.current?.setRate(2.0);
+        setFastForwardRate(2.0);
+      },
+      stopEvafast: () => {
+        mgrRef.current?.setRate(preEvafastRateRef.current || 1);
+        setFastForwardRate(null);
+      },
+      manualSkip: () => handleSeekRelative(skipState.manualSkipDurSec),
+      toggleAbLoop: handleToggleAbLoop,
+      toggleFileLoop: handleToggleFileLoop,
+      toggleFullscreen,
+      exitFullscreenOrClose: () => {
+        if (hoverMenu.menu) {
+          hoverMenu.closeMenu();
+          return;
+        }
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+          return;
+        }
+        onBack();
+      },
+      cycleAudio: () => handleCycleAudio(1),
+      cycleSub: () => handleCycleSub(1),
+      stepSubOffset: (delta) =>
+        setSubOffsetSec((v) => {
+          const next = Math.round((v + delta) * 10) / 10;
+          showOsdText(`字幕延迟：${next >= 0 ? "+" : ""}${next.toFixed(1)} 秒`);
+          return next;
+        }),
+      stepSubScale: (delta) =>
+        setSubFontScale((v) => {
+          const next = Math.max(0.7, Math.min(1.8, Math.round((v + delta) * 10) / 10));
+          showOsdText(`字幕字号：${Math.round(next * 100)}%`);
+          return next;
+        }),
+      stepSubBottom: (delta) =>
+        setSubBottomPct((v) => {
+          const next = Math.max(3, Math.min(30, v + delta));
+          showOsdText(`字幕底距：${next}%`);
+          return next;
+        }),
+      toggleDanmaku: handleToggleDanmaku,
+      toggleDetail: () => {
+        const btn = rootRef.current?.querySelector<HTMLElement>('[data-mpv-btn="detail"]') ?? null;
+        hoverMenu.openForButton("detail", btn, { toggle: true });
+        wakeOsd();
+      },
+      togglePlaylist: () => {
+        const btn = rootRef.current?.querySelector<HTMLElement>('[data-mpv-btn="playlist"]') ?? null;
+        hoverMenu.openForButton("playlist", btn, { toggle: true });
+        wakeOsd();
+      },
+      prevEp: () => {
+        if (prevEp) void switchToEpisode(prevEp);
+      },
+      nextEp: () => {
+        if (nextEp) void switchToEpisode(nextEp);
+      },
+      adjustEqualizer: (key, delta) => {
+        setVisual((v) => {
+          const lo = key === "hue" ? -180 : -50;
+          const hi = key === "hue" ? 180 : 50;
+          const val = Math.max(lo, Math.min(hi, v[key] + delta));
+          const names = { contrast: "对比度", brightness: "亮度", gamma: "伽马", saturation: "饱和度", hue: "色相" };
+          showOsdText(`${names[key]}：${val > 0 ? "+" : ""}${val}`);
+          return { ...v, [key]: val };
+        });
+      },
+      resetEqualizer: () => {
+        setVisual((v) => ({ ...v, contrast: 0, brightness: 0, gamma: 0, saturation: 0, hue: 0 }));
+        showOsdText("视频均衡器已重置");
+      },
+      togglePanscan: () => {
+        setVisual((v) => {
+          const next = !v.panscan;
+          showOsdText(next ? "裁切填充：开" : "裁切填充：关");
+          return { ...v, panscan: next };
+        });
+      },
+      cycleAspect: () => {
+        const order: AspectOverride[] = ["16:9", "4:3", "2.35:1", "auto"];
+        setVisual((v) => {
+          const idx = order.indexOf(v.aspect);
+          const next = order[(idx + 1) % order.length];
+          showOsdText(`宽高比：${next === "auto" ? "自动" : next}`);
+          return { ...v, aspect: next };
+        });
+      },
+      stepZoom: (delta) => {
+        setVisual((v) => {
+          const next = Math.max(-0.5, Math.min(2, Math.round((v.zoom + delta) * 10) / 10));
+          showOsdText(`画面缩放：${Math.round(Math.pow(2, next) * 100)}%`);
+          return { ...v, zoom: next };
+        });
+      },
+      resetTransform: () => {
+        setVisual((v) => ({ ...v, zoom: 0, panscan: false, rotate: 0, hflip: false, vflip: false, aspect: "auto" }));
+      },
+      screenshot: handleScreenshot,
+      toggleFormatBadge: () => {
+        setFormatBadgeEnabled((v) => {
+          const next = !v;
+          showOsdText(next ? "起播格式标签：开启" : "起播格式标签：关闭");
+          return next;
+        });
+      },
+    },
+    true,
   );
 
-  // 单击画面播放/暂停，双击全屏（带 220ms 消抖防误触发）
+  // 舞台单击播放暂停 / 双击全屏（防双击误切暂停）
   const clickTimerRef = useRef<number | null>(null);
   const handleStageClick = () => {
-    wakeOsd();
-    if (activeMenu !== null || epPanelOpen) {
-      setActiveMenu(null);
-      setEpPanelOpen(false);
+    if (hoverMenu.menu) {
+      hoverMenu.closeMenu();
       return;
     }
     if (clickTimerRef.current !== null) {
       window.clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
-      toggleFullscreen();
       return;
     }
     clickTimerRef.current = window.setTimeout(() => {
       clickTimerRef.current = null;
       handleTogglePlay();
-    }, 220);
+    }, 200);
+  };
+  const handleStageDoubleClick = () => {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    toggleFullscreen();
   };
 
-  // 滚轮在画面上调节音量（无弹窗打开时）
-  const handleStageWheel = (e: React.WheelEvent) => {
-    if (activeMenu !== null || epPanelOpen) return;
-    if (Math.abs(e.deltaY) < 4) return;
-    const step = e.deltaY < 0 ? 0.05 : -0.05;
-    handleVolumeChange((muted ? 0 : volume) + step);
-  };
+  // 顶栏剧集标题（对齐 modernz.lua:5629-5633 media-title）
+  const topTitle = useMemo(() => {
+    const show = epMeta.showTitle || activeTarget.tvTitle || "";
+    const epT = epMeta.epTitle || activeTarget.title || "";
+    if (epMeta.epNo) {
+      const tag = epMeta.seasonNo ? `S${epMeta.seasonNo}E${padEp(epMeta.epNo)}` : `第${padEp(epMeta.epNo)}集`;
+      return [show, tag, epT && epT !== show ? epT : ""].filter(Boolean).join(" ");
+    }
+    return epT || show || "正在播放";
+  }, [epMeta, activeTarget]);
 
-  // 顶栏标题组装（无中点分隔符）
-  const primaryTitle = epMeta.showTitle || activeTarget.tvTitle || activeTarget.title || "播放";
-  const secondaryTitle = useMemo(() => {
-    if (liveUrl) return "直播频道";
-    const parts: string[] = [];
-    if (epMeta.seasonNo) parts.push(`第 ${epMeta.seasonNo} 季`);
-    if (epMeta.epNo) parts.push(`第 ${padEp(epMeta.epNo)} 集`);
-    if (epMeta.epTitle && epMeta.epTitle !== primaryTitle) parts.push(epMeta.epTitle);
-    return parts.join("  ");
-  }, [liveUrl, epMeta, primaryTitle]);
+  const formatBadges = useMemo(() => deriveFormatBadges(snap?.sourceMeta), [snap?.sourceMeta]);
 
-  const badgeText = error
-    ? "播放异常"
-    : !snap
-      ? stalled
-        ? "连接较慢"
-        : "正在连接"
-      : snap.badge.state === "native"
-        ? "原画直连"
-        : snap.badge.state === "transcode"
-          ? snap.currentHeight > 0
-            ? `转码 ${snap.currentHeight}p`
-            : "转码播放"
-          : snap.badge.state === "wasm"
-            ? "软解直连"
-            : "直播";
+  const videoEl = mgrRef.current?.engineRef?.videoElement;
+  const videoDisplayW = videoEl?.clientWidth ?? 0;
+  const videoDisplayH = videoEl?.clientHeight ?? 0;
 
-  const showSkipIntro =
-    !liveUrl && !!skip && skip.skipStart > 0 && pos > 2 && pos < skip.skipStart + 12;
+  // 当前菜单数据构建
+  const menuData = useMemo(() => {
+    if (!hoverMenu.menu) return null;
+    return buildMpvMenu({
+      kind: hoverMenu.menu.kind,
+      arg: hoverMenu.menu.arg,
+      title: topTitle,
+      snap,
+      playing,
+      eofReached,
+      pos,
+      duration,
+      bufferedEnd,
+      volume,
+      muted,
+      rate,
+      videoDisplayW,
+      videoDisplayH,
+      fileLoop,
+      fullscreen,
+      pipSupported: typeof document !== "undefined" && !!document.pictureInPictureEnabled,
+      danmakuOn: dmOn,
+      danmakuCtrl,
+      activeSubGuid,
+      subOffsetSec,
+      subFontScale,
+      subBottomPct,
+      localSubName,
+      visual,
+      chapters: [],
+      episodes,
+      seasons,
+      activeSeasonGuid,
+      seasonTitle,
+      currentEpGuid,
+      skipState,
+      onTogglePlay: handleTogglePlay,
+      onReplay: handleReplay,
+      onToggleDanmaku: handleToggleDanmaku,
+      onSelectSub: (guid) => void loadSubtitleTrack(guid),
+      onPickLocalSub: () => localSubInputRef.current?.click(),
+      onStepSubOffset: (delta) =>
+        setSubOffsetSec((v) => {
+          const next = delta === null ? 0 : Math.round((v + delta) * 10) / 10;
+          showOsdText(Math.abs(next) < 0.05 ? "字幕延迟：已清零" : `字幕延迟：${next > 0 ? "+" : ""}${next.toFixed(1)} 秒`);
+          return next;
+        }),
+      onStepSubScale: (delta) =>
+        setSubFontScale((v) => {
+          const next = delta === null ? 1 : Math.max(0.7, Math.min(1.8, Math.round((v + delta) * 10) / 10));
+          showOsdText(`字幕字号：${Math.round(next * 100)}%`);
+          return next;
+        }),
+      onStepSubBottom: (delta) =>
+        setSubBottomPct((v) => {
+          const next = delta === null ? 7 : Math.max(3, Math.min(30, v + delta));
+          showOsdText(`字幕底距：${next}%`);
+          return next;
+        }),
+      onSelectAudio: handleSelectAudio,
+      onPatchVisual: (patch) => setVisual((v) => ({ ...v, ...patch })),
+      onResetVisual: () => setVisual(DEFAULT_VIDEO_VISUAL),
+      onResetEqualizer: () => setVisual((v) => ({ ...v, contrast: 0, brightness: 0, gamma: 0, saturation: 0, hue: 0 })),
+      onResetTransform: () =>
+        setVisual((v) => ({ ...v, zoom: 0, panscan: false, rotate: 0, hflip: false, vflip: false, aspect: "auto" })),
+      onSetRate: handleSetRate,
+      onSelectQuality: handleSelectQuality,
+      onSeek: handleSeek,
+      onSelectEpisode: (ep) => void switchToEpisode(ep),
+      onSelectSeason: (sg) => void handleSelectSeason(sg),
+      onToggleFileLoop: handleToggleFileLoop,
+      onToggleFullscreen: toggleFullscreen,
+      onScreenshot: handleScreenshot,
+      onTogglePip: togglePip,
+      onExit: onBack,
+      onSkipAction: handleSkipAction,
+      onToast: showOsdText,
+    });
+  }, [
+    hoverMenu.menu,
+    topTitle,
+    snap,
+    playing,
+    eofReached,
+    pos,
+    duration,
+    bufferedEnd,
+    volume,
+    muted,
+    rate,
+    videoDisplayW,
+    videoDisplayH,
+    fileLoop,
+    fullscreen,
+    dmOn,
+    danmakuCtrl,
+    activeSubGuid,
+    subOffsetSec,
+    subFontScale,
+    subBottomPct,
+    localSubName,
+    visual,
+    episodes,
+    seasons,
+    activeSeasonGuid,
+    seasonTitle,
+    currentEpGuid,
+    skipState,
+    handleTogglePlay,
+    handleReplay,
+    handleToggleDanmaku,
+    loadSubtitleTrack,
+    handleSelectAudio,
+    handleSetRate,
+    handleSelectQuality,
+    handleSeek,
+    switchToEpisode,
+    handleSelectSeason,
+    handleToggleFileLoop,
+    toggleFullscreen,
+    handleScreenshot,
+    togglePip,
+    onBack,
+    handleSkipAction,
+    showOsdText,
+  ]);
 
-  const upNextThreshold = skip && skip.skipEnd > 5 ? skip.skipEnd : 25;
-  const remainSec = duration > 0 ? Math.max(0, duration - pos) : 0;
-  const showUpNext =
-    !liveUrl &&
-    !!nextEp &&
-    !upNextDismissed &&
-    duration > 60 &&
-    pos > 20 &&
-    remainSec > 0 &&
-    remainSec <= upNextThreshold;
+  const handleMenuButtonEnter = useCallback(
+    (btnId: MpvMenuButtonId, el: HTMLElement | null) => {
+      hoverMenu.openForButton(btnId, el);
+    },
+    [hoverMenu],
+  );
+  const handleMenuButtonClick = useCallback(
+    (btnId: MpvMenuButtonId, el: HTMLElement | null) => {
+      hoverMenu.openForButton(btnId, el, { toggle: true });
+    },
+    [hoverMenu],
+  );
 
-  const canPip =
-    typeof document !== "undefined" && !!document.pictureInPictureEnabled && !liveUrl;
-
-  const eng = mgrRef.current?.engineRef;
-  const dropStats = eng?.getDroppedFrames?.() ?? { dropped: 0, total: 0 };
+  const curSubTrack = snap?.subtitleTracks.find((t) => t.guid === activeSubGuid);
+  const curAudioTrack = snap?.audioTracks.find((a) => a.guid === snap?.currentAudioGuid);
 
   return (
     <div
       ref={rootRef}
-      className={`emby-player${cursorHidden ? " cursor-hidden" : ""}${fullscreen ? " is-fullscreen" : ""}`}
+      className={`mpv-player${cursorHidden ? " cursor-hidden" : ""}${fullscreen ? " is-fullscreen" : ""}`}
       onMouseMove={wakeOsd}
       onTouchStart={wakeOsd}
       onClick={handleStageClick}
-      onWheel={handleStageWheel}
+      onDoubleClick={handleStageDoubleClick}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        wakeOsd();
+        hoverMenu.openContextAt(e.clientX, e.clientY);
+      }}
+      onWheel={(e) => {
+        // 视频空白区域滚轮调节音量 ±1%（对齐 input.conf:250-251）
+        if (hoverMenu.menu) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(".mpv-bottom-wrap, .mpv-top-bar, .mpv-menu-popup")) return;
+        handleVolumeChange(volume + (e.deltaY < 0 ? 0.01 : -0.01));
+      }}
     >
-      {/* 视频画布宿主 */}
-      <div className="emby-stage" ref={stageRef} />
+      {/* 1. 纯净视频舞台 */}
+      <div className="mpv-stage" ref={stageRef} />
 
-      {/* SRT / WebVTT 影院字幕层 */}
+      {/* 隐藏本地字幕文件选择器（字幕菜单「加载字幕文件…」） */}
+      <input
+        ref={localSubInputRef}
+        type="file"
+        accept=".ass,.ssa,.srt,.vtt,.txt"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void handleLocalSubtitleFile(file);
+        }}
+      />
+
+      {/* 2. 文本字幕层（SRT/WebVTT；sub_margins=yes 随底栏抬升） */}
       <TextSubtitleOverlay
         cues={textCues}
-        positionSec={pos}
+        currentSec={pos}
         offsetSec={subOffsetSec}
         fontScale={subFontScale}
         bottomPct={subBottomPct}
-        osdVisible={osdVisible}
+        osdRaised={osdVisible}
       />
 
-      {/* 弹幕画布与统一深色弹幕面板 */}
+      {/* 3. 弹幕画布层（设置面板统一走下方 MpvMenuPopup） */}
       {!liveUrl && (
         <DanmakuLayer
           stageRef={stageRef}
-          enabled={dmOn}
-          onToggleEnabled={toggleDm}
-          panelOpen={activeMenu === "danmaku"}
-          onPanelClose={() => setActiveMenu(null)}
-          getTime={() => ({
-            position: mgrRef.current?.engineRef?.position ?? 0,
-            duration: mgrRef.current?.engineRef?.duration ?? 0,
-            paused: mgrRef.current?.engineRef?.paused ?? true,
-          })}
           guid={activeTarget.guid}
-          maxScreen={0}
+          enabled={dmOn}
+          onControllerChange={setDanmakuCtrl}
         />
       )}
 
-      {/* Emby 媒体统计浮窗 */}
-      {statsOpen && (
-        <PlayerStatsOverlay
-          snapshot={snap}
-          renderWidth={eng?.videoWidth ?? 0}
-          renderHeight={eng?.videoHeight ?? 0}
-          bufferedAheadSec={Math.max(0, bufferedEnd - pos)}
-          rate={rate}
-          droppedFrames={dropStats.dropped}
-          totalFrames={dropStats.total}
-          onClose={() => setStatsOpen(false)}
-        />
-      )}
-
-      {/* 中央状态反馈 / 加载环 / 静音解锁 / 错误重试 */}
-      <PlayerOsdHud
-        hud={hud}
-        loading={booting || buffering}
-        stalled={booting && stalled}
-        error={error}
+      {/* 4. mpv 辅助反馈层（seek-feedback / evafast / format_badge / show-text / 跳过 / 播完提示 / 加载与错误） */}
+      <MpvOverlays
+        seekFeedback={seekFeedback}
+        fastForwardRate={fastForwardRate}
+        osdMessage={osdMessage}
+        formatBadges={formatBadges}
+        showFormatBadges={formatBadgeVisible}
+        skipPrompt={skipPrompt}
+        onTriggerSkip={handleTriggerSkip}
+        showNextHint={showNextHint}
+        nextEpLabel={
+          nextEp
+            ? nextEp.episode_number
+              ? `第 ${padEp(nextEp.episode_number)} 集`
+              : nextEp.title
+            : undefined
+        }
+        buffering={buffering}
+        booting={booting}
+        stalled={stalled}
         autoplayMuted={autoplayMuted}
-        onUnmuteAutoplay={() => {
+        error={error}
+        onUnmute={() => {
           mgrRef.current?.setMuted(false);
           setAutoplayMuted(false);
-          showHud("volume", "已恢复声音");
         }}
         onRetry={() => {
-          setSnap(null);
           setError("");
           setRetryKey((k) => k + 1);
         }}
+        onBack={onBack}
       />
 
-      {/* 顶部 Emby OSD */}
-      <PlayerTopBar
+      {/* 5. mpv 透明悬浮顶栏（glass_window_controls, skin=clear） */}
+      <MpvTopBar
         visible={osdVisible}
-        primaryTitle={primaryTitle}
-        secondaryTitle={secondaryTitle}
-        badgeText={badgeText}
-        statsOpen={statsOpen}
-        isFavorite={liveUrl ? null : isFavorite}
-        hasEpisodes={episodes.length > 0}
-        episodesOpen={epPanelOpen}
-        onBack={() => {
-          if (document.fullscreenElement) {
-            void document.exitFullscreen().catch(() => {});
-          }
-          onBack();
-        }}
-        onToggleStats={() => setStatsOpen((v) => !v)}
-        onToggleFavorite={liveUrl ? undefined : () => void handleToggleFavorite()}
-        onToggleEpisodes={() => {
-          setActiveMenu(null);
-          setEpPanelOpen((v) => !v);
-        }}
+        title={topTitle}
+        onBack={onBack}
         onHoverChange={setHoverChrome}
       />
 
-      {/* 跳过片头 / 下一集卡片 */}
-      <SkipIntroPill
-        visible={showSkipIntro}
-        onSkip={() => {
-          showHud("forward", "已跳过片头");
-          void mgrRef.current?.seekAndReport((skip?.skipStart ?? 0) + 0.5);
-        }}
-      />
-      {showUpNext && nextEp && (
-        <UpNextCard
-          nextEpisode={nextEp}
-          countdownSec={autoPlayNext ? remainSec : 0}
-          totalSec={upNextThreshold}
-          onPlayNow={() => void switchToEpisode(nextEp)}
-          onDismiss={() => setUpNextDismissed(true)}
+      {/* 6. mpv clear 浅灰纱底悬停/右键弹窗 */}
+      {hoverMenu.menu && menuData && (
+        <MpvMenuPopup
+          menu={hoverMenu.menu}
+          data={menuData}
+          containerW={boxSize.w}
+          containerH={boxSize.h}
+          currentSpeed={rate}
+          searchDefaultText={epMeta.showTitle || activeTarget.tvTitle || activeTarget.title || ""}
+          onChangeSpeed={handleSetRate}
+          onSearchDanmaku={(kw) => void danmakuCtrl?.actions.search(kw)}
+          onPushSubmenu={hoverMenu.pushSubmenu}
+          onPopSubmenu={hoverMenu.popSubmenu}
+          onClose={hoverMenu.closeMenu}
+          onMouseEnter={hoverMenu.cancelClose}
+          onMouseLeave={hoverMenu.scheduleClose}
+          onDraggingChange={hoverMenu.setDragging}
         />
       )}
 
-      {/* 音轨 / 字幕 / 设置弹出菜单 */}
-      {activeMenu === "audio" && (
-        <AudioTrackMenu
-          tracks={snap?.audioTracks ?? []}
-          currentGuid={snap?.currentAudioGuid ?? ""}
-          switching={audioSwitching}
-          onSelect={handleSelectAudio}
-          onClose={() => setActiveMenu(null)}
-        />
-      )}
-      {activeMenu === "subtitle" && (
-        <SubtitleMenu
-          tracks={snap?.subtitleTracks ?? []}
-          activeGuid={activeSubGuid}
-          loading={subLoading}
-          fontScale={subFontScale}
-          bottomPct={subBottomPct}
-          offsetSec={subOffsetSec}
-          onSelect={(g) => void loadSubtitleTrack(g)}
-          onFontScaleChange={setSubFontScale}
-          onBottomPctChange={setSubBottomPct}
-          onOffsetChange={setSubOffsetSec}
-          onClose={() => setActiveMenu(null)}
-        />
-      )}
-      {activeMenu === "settings" && (
-        <SettingsMenu
-          tiers={snap?.tiers ?? []}
-          currentHeight={snap?.currentHeight ?? 0}
-          rate={rate}
-          aspect={aspect}
-          autoPlayNext={autoPlayNext}
-          autoSkip={autoSkip}
-          statsOpen={statsOpen}
-          isLive={!!liveUrl || !!snap?.isLive}
-          onSelectQuality={handleSelectQuality}
-          onSelectRate={handleSelectRate}
-          onSelectAspect={setAspect}
-          onToggleAutoPlayNext={() => setAutoPlayNext((v) => !v)}
-          onToggleAutoSkip={() => setAutoSkip((v) => !v)}
-          onToggleStats={() => setStatsOpen((v) => !v)}
-          onClose={() => setActiveMenu(null)}
-        />
-      )}
-
-      {/* 右侧 Emby 选集抽屉 */}
-      {epPanelOpen && episodes.length > 0 && (
-        <EpisodePanel
-          title={seasonTitle || primaryTitle}
-          seasons={seasons}
-          activeSeasonGuid={activeSeasonGuid}
-          episodes={episodes}
-          loadingSeason={loadingSeason}
-          currentGuid={currentEpGuid}
-          view={epView}
-          onViewChange={setEpView}
-          onSelectSeason={(g) => void handleSelectSeason(g)}
-          onPick={(ep) => {
-            if (ep.guid === currentEpGuid) {
-              setEpPanelOpen(false);
-              return;
-            }
-            void switchToEpisode(ep);
-          }}
-          onClose={() => setEpPanelOpen(false)}
-        />
-      )}
-
-      {/* 底部 Emby OSD 控制台 */}
-      <PlayerBottomBar
+      {/* 7. mpv 透明悬浮底栏（layouts["default"], skin=clear） */}
+      <MpvBottomBar
         visible={osdVisible}
         playing={playing}
-        position={pos}
-        duration={duration}
-        bufferedEnd={bufferedEnd}
+        eofReached={eofReached}
+        isLive={!!liveUrl || !!snap?.isLive}
+        currentSec={pos}
+        durationSec={duration}
+        bufferedSec={bufferedEnd}
         volume={volume}
         muted={muted}
         rate={rate}
-        isLive={!!liveUrl || !!snap?.isLive}
+        danmakuOn={dmOn}
+        visualFilterActive={hasActiveVisualFilter(visual)}
+        fileLoop={fileLoop}
+        playlistLoop={playlistLoop}
         fullscreen={fullscreen}
-        canPip={canPip}
+        hasPlaylist={episodes.length > 1}
         hasPrev={!!prevEp}
         hasNext={!!nextEp}
-        hasAudioMenu={(snap?.audioTracks?.length ?? 0) > 0}
-        hasSubtitles={(snap?.subtitleTracks?.length ?? 0) > 0}
-        subtitleActive={activeSubGuid !== null}
-        danmakuOn={dmOn}
-        hasEpisodes={episodes.length > 0}
-        episodesOpen={epPanelOpen}
-        activeMenu={activeMenu}
-        skipRange={skip}
-        onTogglePlay={handleTogglePlay}
+        hasChapters={false}
+        chapters={[]}
+        hasMultiQuality={(snap?.tiers.length ?? 0) > 1}
+        currentQualityHeight={snap?.currentHeight ?? 0}
+        subLabel={curSubTrack?.title || curSubTrack?.language || (localSubName || "关闭")}
+        audioLabel={curAudioTrack?.title || curAudioTrack?.language || "默认"}
+        playlistPosText={epIndex >= 0 ? `[${epIndex + 1}/${episodes.length}]` : ""}
+        abLoopA={abLoopA}
+        abLoopB={abLoopB}
+        introRange={effectiveIntro}
+        outroRange={effectiveOutro}
+        menuOpen={hoverMenu.menu !== null}
+        activeMenuAnchor={hoverMenu.menu?.anchor ?? null}
         onSeek={handleSeek}
         onSeekRelative={handleSeekRelative}
-        onPrevEpisode={prevEp ? () => void switchToEpisode(prevEp) : undefined}
-        onNextEpisode={nextEp ? () => void switchToEpisode(nextEp) : undefined}
-        onVolumeChange={handleVolumeChange}
+        onPauseForSeek={() => mgrRef.current?.engineRef?.pause()}
+        onResumeAfterSeek={() => mgrRef.current?.engineRef?.play()}
+        onScrubChange={setScrubbing}
+        onTogglePlay={handleTogglePlay}
+        onReplay={handleReplay}
+        onPrevEp={() => {
+          if (prevEp) void switchToEpisode(prevEp);
+        }}
+        onNextEp={() => {
+          if (nextEp) void switchToEpisode(nextEp);
+        }}
+        onFrameStep={handleFrameStep}
         onToggleMute={handleToggleMute}
-        onToggleMenu={(m) => {
-          setEpPanelOpen(false);
-          setActiveMenu((cur) => (cur === m ? null : m));
-        }}
-        onToggleEpisodes={() => {
-          setActiveMenu(null);
-          setEpPanelOpen((v) => !v);
-        }}
-        onTogglePip={togglePip}
+        onVolumeChange={handleVolumeChange}
+        onToggleDanmaku={handleToggleDanmaku}
+        onToggleVisualFilter={handleToggleVisualFilter}
+        onResetSpeed={() => handleSetRate(1)}
+        onStepSpeed={(d) => handleSetRate(rate + d)}
+        onCycleSub={handleCycleSub}
+        onCycleAudio={handleCycleAudio}
+        onToggleFileLoop={handleToggleFileLoop}
+        onTogglePlaylistLoop={handleTogglePlaylistLoop}
         onToggleFullscreen={toggleFullscreen}
-        onScrubbingChange={setScrubbing}
+        onMenuButtonEnter={handleMenuButtonEnter}
+        onMenuButtonLeave={hoverMenu.scheduleClose}
+        onMenuButtonClick={handleMenuButtonClick}
         onHoverChange={setHoverChrome}
       />
     </div>

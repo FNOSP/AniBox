@@ -1,35 +1,61 @@
-// player/danmaku/DanmakuLayer.tsx —— 弹幕 React 组件层（Emby 深色毛玻璃统一视觉）。
-// canvas 叠播放区上层、OSD 控件下层；设置面板与音轨/字幕/设置采用完全一致的深色毛玻璃体系。
+// player/danmaku/DanmakuLayer.tsx —— 弹幕画布层 + 命令式控制器（供 mpv 风格 MpvMenuPopup 统一操控）。
+// 画布与控制面板解耦：画布只负责叠放渲染；所有 UI 菜单严格走 mpv clear 浅灰纱底弹窗，不再自带第二套样式弹层。
 
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
 import { DanmakuEngine, DEFAULT_DANMAKU_STYLE, type DanmakuStyle } from "./DanmakuEngine";
-import { DanmakuService } from "./DanmakuService";
+import { DanmakuService, type DanmakuMeta, type FilterConfig } from "./DanmakuService";
+
+export interface DanmakuCandidate {
+  title: string;
+  bvid: string;
+  author?: string;
+  duration?: string;
+  source?: string;
+}
+
+export interface DanmakuControllerState {
+  style: DanmakuStyle;
+  filter: FilterConfig;
+  offsetSec: number;
+  count: number;
+  meta: DanmakuMeta | null;
+  error: string;
+  loading: boolean;
+  candidates: DanmakuCandidate[];
+  searching: boolean;
+  searchKeyword: string;
+}
+
+export interface DanmakuControllerActions {
+  patchStyle: (patch: Partial<DanmakuStyle>) => void;
+  resetStyle: () => void;
+  toggleBlockKey: (key: "scroll" | "top" | "bottom" | "color" | "clear") => void;
+  stepOffset: (deltaSec: number | null) => number;
+  reload: () => void;
+  clearMatch: () => void;
+  search: (keyword: string) => Promise<void>;
+  pick: (bvid: string, ep?: number) => Promise<void>;
+}
+
+export interface DanmakuController {
+  state: DanmakuControllerState;
+  actions: DanmakuControllerActions;
+}
 
 export interface DanmakuLayerProps {
   stageRef: React.RefObject<HTMLElement | null>;
-  getTime: () => { position: number; duration: number; paused: boolean };
   guid: string;
   enabled: boolean;
-  onToggleEnabled?: () => void;
   maxScreen?: number;
-  panelOpen?: boolean;
-  onPanelClose?: () => void;
+  onControllerChange?: (ctrl: DanmakuController) => void;
 }
-
-const TYPE_LABELS: Record<number, string> = {
-  4: "底部弹幕",
-  5: "顶部弹幕",
-};
 
 export function DanmakuLayer({
   stageRef,
   guid,
   enabled,
-  onToggleEnabled,
   maxScreen = 0,
-  panelOpen: panelOpenProp,
-  onPanelClose,
+  onControllerChange,
 }: DanmakuLayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<DanmakuEngine | null>(null);
@@ -38,16 +64,15 @@ export function DanmakuLayer({
     ...DEFAULT_DANMAKU_STYLE,
     ...DanmakuService.loadStyle(),
   }));
-  const [meta, setMeta] = useState<any>(null);
+  const [filter, setFilter] = useState<FilterConfig>({ blacklist: [], blockTypes: [], blockColor: false });
+  const [offsetSec, setOffsetSec] = useState(0);
+  const [meta, setMeta] = useState<DanmakuMeta | null>(null);
   const [count, setCount] = useState(0);
   const [error, setError] = useState("");
-  const [panelOpenLocal, setPanelOpenLocal] = useState(false);
-  const panelOpen = panelOpenProp ?? panelOpenLocal;
-  const closePanel = () => {
-    if (onPanelClose) onPanelClose();
-    else setPanelOpenLocal(false);
-  };
-  const [offset, setOffset] = useState(() => serviceRef.current?.getOffset() ?? 0);
+  const [loading, setLoading] = useState(false);
+  const [candidates, setCandidates] = useState<DanmakuCandidate[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchKeyword, setSearchKeyword] = useState("");
 
   const enabledRef = useRef(enabled);
   useEffect(() => {
@@ -57,27 +82,39 @@ export function DanmakuLayer({
   useEffect(() => {
     const svc = new DanmakuService();
     serviceRef.current = svc;
+    setFilter(svc.getFilter());
+    setOffsetSec(svc.getOffset());
+    setMeta(null);
+    setCount(0);
+    setError("");
+    setCandidates([]);
+
     svc.onLoaded = (items, m) => {
       setMeta(m);
       setCount(items.length);
       setError("");
+      setLoading(false);
       engineRef.current?.loadItems(items);
     };
     svc.onError = (e) => {
       setError(e);
+      setLoading(false);
     };
     svc.onMaxScreen = (n) => engineRef.current?.setMaxScreen(n || maxScreen);
+
     const eng = new DanmakuEngine();
     eng.setMaxScreen(maxScreen);
     eng.setStyle(style);
     eng.setTimeOffset(svc.getOffset());
     engineRef.current = eng;
+
     return () => {
       eng.detach();
       engineRef.current = null;
       serviceRef.current = null;
     };
-  }, [guid]); // eslint-disable-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guid]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -109,7 +146,8 @@ export function DanmakuLayer({
 
   useEffect(() => {
     if (!guid || !enabled) return;
-    void serviceRef.current?.load(guid);
+    setLoading(true);
+    void serviceRef.current?.load(guid).finally(() => setLoading(false));
   }, [guid, enabled]);
 
   useEffect(() => {
@@ -121,180 +159,110 @@ export function DanmakuLayer({
     engineRef.current?.setEnabled(enabled);
   }, [enabled]);
 
-  const patchStyle = (patch: Partial<DanmakuStyle>) => setStyle((s) => ({ ...s, ...patch }));
-  const toggleType = (t: number) => {
-    const cur = serviceRef.current?.getFilter() ?? { blacklist: [], blockTypes: [] };
-    const has = cur.blockTypes.includes(t);
-    const next = has ? cur.blockTypes.filter((x) => x !== t) : [...cur.blockTypes, t];
-    serviceRef.current?.setFilter(cur.blacklist, next);
-    const raw = serviceRef.current?.rawAll ?? [];
-    serviceRef.current?.applyFilterTo(raw);
-    const next2 = serviceRef.current?.all ?? [];
-    setCount(next2.length);
-    engineRef.current?.loadItems(next2);
-  };
-  const getFilter = () => serviceRef.current?.getFilter() ?? { blacklist: [], blockTypes: [] };
+  const actionsRef = useRef<DanmakuControllerActions>({
+    patchStyle: () => {},
+    resetStyle: () => {},
+    toggleBlockKey: () => {},
+    stepOffset: () => 0,
+    reload: () => {},
+    clearMatch: () => {},
+    search: async () => {},
+    pick: async () => {},
+  });
 
-  const fontPct = Math.round((style.fontScale / DEFAULT_DANMAKU_STYLE.fontScale) * 100);
+  actionsRef.current = {
+    patchStyle: (patch) => setStyle((s) => ({ ...s, ...patch })),
+    resetStyle: () => setStyle({ ...DEFAULT_DANMAKU_STYLE }),
+    toggleBlockKey: (key) => {
+      const svc = serviceRef.current;
+      if (!svc) return;
+      const cur = svc.getFilter();
+      let nextTypes = cur.blockTypes.slice();
+      let nextColor = !!cur.blockColor;
+      if (key === "clear") {
+        nextTypes = [];
+        nextColor = false;
+      } else if (key === "color") {
+        nextColor = !nextColor;
+      } else if (key === "scroll") {
+        const hasScroll = nextTypes.includes(1) || nextTypes.includes(2) || nextTypes.includes(3);
+        nextTypes = hasScroll
+          ? nextTypes.filter((t) => t !== 1 && t !== 2 && t !== 3)
+          : [...nextTypes, 1, 2, 3];
+      } else if (key === "top") {
+        nextTypes = nextTypes.includes(5) ? nextTypes.filter((t) => t !== 5) : [...nextTypes, 5];
+      } else if (key === "bottom") {
+        nextTypes = nextTypes.includes(4) ? nextTypes.filter((t) => t !== 4) : [...nextTypes, 4];
+      }
+      svc.setFilter(cur.blacklist, nextTypes, nextColor);
+      svc.applyFilterTo(svc.rawAll);
+      setFilter(svc.getFilter());
+      setCount(svc.all.length);
+      engineRef.current?.loadItems(svc.all);
+    },
+    stepOffset: (deltaSec) => {
+      const svc = serviceRef.current;
+      const cur = svc?.getOffset() ?? 0;
+      const next = deltaSec === null ? 0 : Math.round((cur + deltaSec) * 10) / 10;
+      svc?.setOffset(next);
+      engineRef.current?.setTimeOffset(next);
+      setOffsetSec(next);
+      return next;
+    },
+    reload: () => {
+      if (!guid) return;
+      setLoading(true);
+      void serviceRef.current?.load(guid, { force: true }).finally(() => setLoading(false));
+    },
+    clearMatch: () => {
+      void serviceRef.current?.clearMatch();
+    },
+    search: async (keyword) => {
+      const q = keyword.trim();
+      setSearchKeyword(q);
+      if (!q || !serviceRef.current) {
+        setCandidates([]);
+        return;
+      }
+      setSearching(true);
+      try {
+        const list = await serviceRef.current.searchCandidates(q);
+        setCandidates(
+          list.slice(0, 18).map((c: any) => ({
+            title: String(c?.title ?? c?.name ?? c?.bvid ?? ""),
+            bvid: String(c?.bvid ?? c?.id ?? ""),
+            author: c?.author ? String(c.author) : undefined,
+            duration: c?.duration ? String(c.duration) : undefined,
+            source: c?.source ? String(c.source) : undefined,
+          })),
+        );
+      } finally {
+        setSearching(false);
+      }
+    },
+    pick: async (bvid, ep) => {
+      if (!bvid || !serviceRef.current) return;
+      setLoading(true);
+      try {
+        await serviceRef.current.pick(bvid, ep);
+      } finally {
+        setLoading(false);
+      }
+    },
+  };
+
+  useEffect(() => {
+    onControllerChange?.({
+      state: { style, filter, offsetSec, count, meta, error, loading, candidates, searching, searchKeyword },
+      actions: actionsRef.current,
+    });
+  }, [style, filter, offsetSec, count, meta, error, loading, candidates, searching, searchKeyword, onControllerChange]);
 
   return (
-    <>
-      <canvas
-        ref={canvasRef}
-        className="emby-dm-canvas"
-        style={{ display: enabled ? "block" : "none", pointerEvents: "none" }}
-      />
-      {panelOpen && (
-        <div
-          className="emby-popover emby-dm-popover"
-          role="dialog"
-          aria-label="弹幕设置"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="emby-pop-head">
-            <span>弹幕</span>
-            <button type="button" className="emby-pop-close" onClick={closePanel} aria-label="关闭">
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="emby-dm-body">
-            <div className="emby-dm-row">
-              <span className="emby-dm-label">显示弹幕</span>
-              <span className="emby-dm-badge">{count > 0 ? `${count} 条` : error || "未匹配"}</span>
-              <button
-                type="button"
-                className={`emby-switch${enabled ? " on" : ""}`}
-                onClick={() => onToggleEnabled?.()}
-                aria-label="显示弹幕"
-              />
-            </div>
-
-            <label className="emby-slider-row">
-              <span>字号</span>
-              <input
-                type="range"
-                min={50}
-                max={180}
-                step={5}
-                value={fontPct}
-                onChange={(e) =>
-                  patchStyle({ fontScale: DEFAULT_DANMAKU_STYLE.fontScale * (Number(e.target.value) / 100) })
-                }
-              />
-              <span className="emby-slider-val">{fontPct}%</span>
-            </label>
-
-            <label className="emby-slider-row">
-              <span>速度</span>
-              <input
-                type="range"
-                min={4}
-                max={16}
-                step={1}
-                value={style.scrollDuration}
-                onChange={(e) => patchStyle({ scrollDuration: Number(e.target.value) })}
-              />
-              <span className="emby-slider-val">{style.scrollDuration}s</span>
-            </label>
-
-            <label className="emby-slider-row">
-              <span>不透明度</span>
-              <input
-                type="range"
-                min={30}
-                max={100}
-                step={5}
-                value={Math.round(style.opacity * 100)}
-                onChange={(e) => patchStyle({ opacity: Number(e.target.value) / 100 })}
-              />
-              <span className="emby-slider-val">{Math.round(style.opacity * 100)}%</span>
-            </label>
-
-            <label className="emby-slider-row">
-              <span>显示区域</span>
-              <input
-                type="range"
-                min={30}
-                max={100}
-                step={5}
-                value={Math.round(style.displayArea * 100)}
-                onChange={(e) => patchStyle({ displayArea: Number(e.target.value) / 100 })}
-              />
-              <span className="emby-slider-val">{Math.round(style.displayArea * 100)}%</span>
-            </label>
-
-            <div className="emby-dm-row">
-              <label className="emby-dm-check">
-                <input
-                  type="checkbox"
-                  checked={style.autoScale}
-                  onChange={(e) => patchStyle({ autoScale: e.target.checked })}
-                />
-                <span>密度自适应</span>
-              </label>
-              <button
-                type="button"
-                className="emby-chip-btn"
-                onClick={() => setStyle({ ...DEFAULT_DANMAKU_STYLE })}
-              >
-                恢复默认
-              </button>
-            </div>
-
-            <div className="emby-dm-row">
-              <span className="emby-dm-sub">屏蔽类型</span>
-              <div className="emby-dm-chips">
-                {[4, 5].map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    className={`emby-chip-btn${getFilter().blockTypes.includes(t) ? " on" : ""}`}
-                    onClick={() => toggleType(t)}
-                  >
-                    {TYPE_LABELS[t]}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label className="emby-slider-row">
-              <span>时间校正</span>
-              <input
-                type="range"
-                min={-30}
-                max={30}
-                step={1}
-                value={offset}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setOffset(v);
-                  serviceRef.current?.setOffset(v);
-                  engineRef.current?.setTimeOffset(v);
-                }}
-              />
-              <span className="emby-slider-val">{offset > 0 ? `+${offset}s` : `${offset}s`}</span>
-            </label>
-
-            {meta && (
-              <div className="emby-dm-meta">
-                <div className="emby-dm-meta-src">来源 {meta.source ?? "未知"}</div>
-                <div className="emby-dm-meta-title">
-                  {meta.matchedTitle ?? meta.searchTitle}
-                  {meta.sim != null ? `（相似度 ${Math.round(Number(meta.sim) * 100)}%）` : ""}
-                </div>
-                <button
-                  type="button"
-                  className="emby-chip-btn"
-                  onClick={() => void serviceRef.current?.clearMatch().then(() => setMeta(null))}
-                >
-                  清除匹配
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </>
+    <canvas
+      ref={canvasRef}
+      className="mpv-dm-canvas"
+      style={{ display: enabled ? "block" : "none", pointerEvents: "none" }}
+    />
   );
 }

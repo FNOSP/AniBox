@@ -1,565 +1,1497 @@
-/* 60-player.css —— 网页播放器（自研精简控件条 + 弹幕层）。
-   颜色全部走 01-tokens.css 的 CSS 变量（Radix 口径）；动画遵循全局规范：
-   进入 ease-out、退出 ease-in、hover/按压 120–180ms、布局变化无回弹。 */
+/* 60-player.css —— Emby 风格全屏影院网页播放器 + 设置页/启动态公共样式。
+   视觉语言：
+     · 纯黑无边画布 + 深邃暗灰玻璃 OSD（Radix Dark Gray 阶梯，无杂乱多套配色混用）
+     · Emby 标志性翡翠绿强调色（#52b54b / #5ec756）用于进度条、开关与当前项高亮
+     · 字号收敛：12px（辅助）/ 13px（控件与列表）/ 15px（时间与副标）/ 17px（顶栏片名）
+     · 同心圆圆角（弹层 14px / 内边距 6px / 列表项 8px）
+     · 动画克制：进场 ease-out 240ms、退场 ease-in 180ms、高频 hover 140ms，支持 reduced-motion */
 
-/* ── 播放页整屏壳（[lc-2584]）──
-   播放时 App 直接 return 这个壳，不再渲染 TitleBar / Sidebar：
-   飞牛原生播放页整页只有 video（实测 1749×980 = 视口、无其他可见节点）。
-   所以这里去掉 .app-shell 的圆角/缩放/内边距，纯黑铺满。 */
+/* ── 播放页整屏壳 ── */
 .app-shell-player {
   background: #000;
   border-radius: 0;
   animation: none;
   transform: none;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
 }
-/* 播放器内的 toast 仍然要能显示（错误提示用），但别带首页的底色观感 */
 .app-shell-player .app-toast-host {
   z-index: 200;
 }
 
-/* ── 播放页布局：照飞牛原生播放器（xgplayer）形态 ──
-   实测 2026-12-01 飞牛影视播放页（http://100.66.1.2:17777/v/）：
-     · 整页只有 video，尺寸 = 视口（实测 1749×980，0 偏移）
-     · 没有任何侧栏、没有播放器之外的页面装饰
-     · 控件条贴底、高 72、全宽；进度条独立一行在上方（高 20、轨高 3）
-     · 图标 24×24、颜色 rgba(255,255,255,.8)；时间字号 14
-     · 进度条已播放段 rgb(51,116,219)、圆角 3
-   因此这里改成：播放页铺满可用区域（黑底），stage 不再做 16:9 盒子。 */
-.player-page {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-  padding: 0;
-  background: #000;
-}
-.player-stage-wrap {
+/* ── Emby 播放器根容器 ── */
+.emby-player {
+  --emby-accent: #52b54b;
+  --emby-accent-hover: #62c55b;
+  --emby-surface: rgb(22 23 26 / 90%);
+  --emby-surface-elevated: rgb(32 34 38 / 94%);
+  --emby-border: rgb(255 255 255 / 11%);
+  --emby-hover: rgb(255 255 255 / 11%);
+  --emby-active: rgb(255 255 255 / 18%);
+  --emby-text: #f5f6f8;
+  --emby-text-sub: rgb(255 255 255 / 64%);
+  --emby-text-muted: rgb(255 255 255 / 44%);
+  --emby-spring: linear(
+    0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%,
+    1.017, 1.057, 1.074 23%, 1.069, 1.042 32.8%, 1.009 41%, 0.996 49.5%,
+    1.001 64.2%, 1
+  );
+
   position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: #000;
-}
-/* 画面区：铺满，视频 contain 居中（飞牛同款：全屏黑底 + 画面居中） */
-.player-stage {
-  position: relative;
-  flex: 1;
-  min-height: 0;
   width: 100%;
-  border-radius: 0;
-  overflow: hidden;
+  height: 100%;
   background: #000;
-  /* [lc-2586] 底部控件改照桌面端 mpv 的 modernz 皮肤「透明悬浮」档
-     （script-opts/anibox_skin.conf: skin=clear）。取值全部来自源文件，
-     逐条对照见下方「控件条」段的注释。这里只是兜底：权威值必须写在
-     .art-video-player 上（ArtPlayer 在该元素自己有同名变量，就近覆盖）。 */
-  --art-progress-height: 6px;
-  --art-progress-hover-height: 6px;
-  --art-control-height: 36px;
-  --art-control-icon-size: 24px;
-  --art-control-icon-scale: 1;
-  --art-control-opacity: 1;
-  --art-progress-color: rgb(255 255 255 / 29.4%);
-  --art-loaded-color: rgb(177 177 177 / 41%);
-  --art-highlight-color: rgb(255 255 255 / 20%);
-  --art-hover-color: rgb(255 255 255 / 29.4%);
-  --art-font-color: #fff;
-  --art-indicator-size: 14px;
-  --art-indicator-scale: 1;
-  --art-padding: 0px;
-  --art-progress-top-gap: 0px;
-  --art-bottom-gap: 0px;
-  --art-bottom-height: 110px;
-  --art-bottom-offset: 0px;
+  color: var(--emby-text);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
 }
-/* 变量必须同时在 .art-video-player 上声明一次：ArtPlayer 自己在该元素上
-   设了同名变量（46px 等），只写外层会被就近覆盖（实测按钮高度不变）。 */
-.player-stage .art-video-player {
-  --art-progress-height: 6px;
-  --art-progress-hover-height: 6px;
-  --art-control-height: 36px;
-  --art-control-icon-size: 24px;
-  --art-control-icon-scale: 1;
-  --art-control-opacity: 1;
-  --art-progress-color: rgb(255 255 255 / 29.4%);
-  --art-loaded-color: rgb(177 177 177 / 41%);
-  --art-highlight-color: rgb(255 255 255 / 20%);
-  --art-hover-color: rgb(255 255 255 / 29.4%);
-  --art-font-color: #fff;
-  --art-indicator-size: 14px;
-  --art-indicator-scale: 1;
-  --art-padding: 0px;
-  --art-progress-top-gap: 0px;
-  --art-bottom-gap: 0px;
-  --art-bottom-height: 110px;
-  --art-bottom-offset: 0px;
+.emby-player.cursor-hidden,
+.emby-player.cursor-hidden * {
+  cursor: none;
 }
-.player-stage video.wp-video {
+.emby-player:fullscreen,
+.emby-player.is-fullscreen {
+  width: 100vw;
+  height: 100vh;
+}
+
+/* ── 视频舞台与画面比例 ── */
+.emby-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  z-index: 1;
+}
+.emby-stage video.ep-video {
   width: 100%;
   height: 100%;
   object-fit: contain;
   background: #000;
+  transition: transform 200ms ease-out;
+}
+.emby-stage video.ep-video[data-aspect="cover"] {
+  object-fit: cover;
+}
+.emby-stage video.ep-video[data-aspect="fill"] {
+  object-fit: fill;
+}
+.emby-stage video.ep-video[data-aspect="16:9"] {
+  aspect-ratio: 16 / 9;
+  object-fit: fill;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: 100%;
+}
+.emby-stage video.ep-video[data-aspect="4:3"] {
+  aspect-ratio: 4 / 3;
+  object-fit: fill;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: 100%;
 }
 .wp-wasm-host {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  color: rgb(255 255 255 / 55%);
+  color: var(--emby-text-sub);
   font-size: 13px;
 }
-/* [lc-2583] 弹幕 canvas：位置/尺寸仍由 DanmakuEngine.syncCanvasRect() 按 video
-   实际 rect 写入（含相对 offsetParent 的偏移换算）。 */
-.dm-canvas {
+
+/* ── 字幕层（SRT / VTT）与弹幕画布 ── */
+.emby-sub-overlay {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+  text-align: center;
+  transition: transform 220ms ease-out;
+}
+.emby-sub-overlay.osd-up {
+  transform: translateY(-92px);
+}
+.emby-sub-line {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 52%);
+  color: #fff;
+  font-weight: 500;
+  line-height: 1.42;
+  text-shadow:
+    0 1px 3px rgb(0 0 0 / 92%),
+    0 0 8px rgb(0 0 0 / 72%);
+  max-width: 100%;
+  word-break: break-word;
+}
+.emby-dm-canvas {
   position: absolute;
   left: 0;
   top: 0;
-  z-index: 60;
+  z-index: 8;
   pointer-events: none;
 }
 
-/* ── 控件条 ── */
-.wp-controls {
+/* ── 顶部 Emby OSD ── */
+.emby-top-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px 44px;
+  background: linear-gradient(to bottom, rgb(0 0 0 / 78%) 0%, rgb(0 0 0 / 34%) 58%, transparent 100%);
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+  transition:
+    opacity 200ms ease-in,
+    transform 200ms ease-in;
+}
+.emby-top-bar.visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+  transition:
+    opacity 240ms ease-out,
+    transform 240ms ease-out;
+}
+.emby-top-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1;
+}
+.emby-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.emby-title-main {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 55%);
+}
+.emby-title-sub {
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--emby-text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.emby-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.emby-mode-pill {
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 14%);
+  background: rgb(0 0 0 / 38%);
+  backdrop-filter: blur(12px);
+  color: var(--emby-text);
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+.emby-mode-pill:hover {
+  background: rgb(255 255 255 / 14%);
+  border-color: rgb(255 255 255 / 26%);
+}
+.emby-mode-pill.active {
+  background: rgb(82 181 75 / 22%);
+  border-color: rgb(82 181 75 / 60%);
+  color: #8ee588;
+}
+
+/* ── 底部 Emby OSD 控制台 ── */
+.emby-bottom-bar {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 10;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 46px 24px 18px;
+  background: linear-gradient(to top, rgb(0 0 0 / 88%) 0%, rgb(0 0 0 / 52%) 62%, transparent 100%);
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition:
+    opacity 200ms ease-in,
+    transform 200ms ease-in;
+}
+.emby-bottom-bar.visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+  transition:
+    opacity 240ms ease-out,
+    transform 240ms ease-out;
+}
+.emby-time-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 2px;
+  font-variant-numeric: tabular-nums;
+}
+.emby-time-cur {
+  font-size: 15px;
+  font-weight: 500;
+  color: #fff;
+}
+.emby-time-right {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+.emby-ends-at {
+  font-size: 12px;
+  color: var(--emby-text-sub);
+}
+.emby-time-dur {
+  font-size: 15px;
+  color: var(--emby-text-sub);
+}
+
+/* ── Emby 进度条 ── */
+.emby-seek {
+  position: relative;
+  width: 100%;
+  height: 22px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  background: linear-gradient(to top, rgb(0 0 0 / 72%), rgb(0 0 0 / 0%));
-  opacity: 0;
-  transition: opacity 150ms ease-in;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+.emby-seek.disabled {
+  opacity: 0.45;
   pointer-events: none;
 }
-.wp-controls.visible {
-  opacity: 1;
-  transition: opacity 150ms ease-out;
-  pointer-events: auto;
-}
-.wp-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: #fff;
-  font-size: 13px;
-  line-height: 1;
-  padding: 6px 8px;
-  border-radius: var(--r-xs, 6px);
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-.wp-btn:hover {
-  background: rgb(255 255 255 / 14%);
-}
-.wp-btn:active {
+.emby-seek-rail {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
   background: rgb(255 255 255 / 22%);
+  transition: height 140ms ease;
 }
-.wp-time {
-  color: rgb(255 255 255 / 78%);
+.emby-seek:hover .emby-seek-rail,
+.emby-seek.dragging .emby-seek-rail {
+  height: 6px;
+}
+.emby-seek-buffered {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 32%);
+  pointer-events: none;
+}
+.emby-seek-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: rgb(255 206 86 / 45%);
+  pointer-events: none;
+}
+.emby-seek-played {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: var(--emby-accent);
+  pointer-events: none;
+}
+.emby-seek-thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 55%);
+  transform: translate(-50%, -50%) scale(0.75);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 140ms ease,
+    opacity 140ms ease;
+}
+.emby-seek:hover .emby-seek-thumb,
+.emby-seek.dragging .emby-seek-thumb,
+.emby-seek:focus-visible .emby-seek-thumb {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.emby-seek-tip {
+  position: absolute;
+  bottom: 24px;
+  transform: translateX(-50%);
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgb(18 19 22 / 94%);
+  border: 1px solid var(--emby-border);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 45%);
+  color: #fff;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  pointer-events: none;
 }
-.wp-seek {
-  flex: 1;
-  min-width: 80px;
-  accent-color: var(--accent, #3b82f6);
-  height: 4px;
-  cursor: pointer;
-}
-.wp-badge {
-  color: rgb(255 255 255 / 65%);
-  font-size: 12px;
-  white-space: nowrap;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.wp-right {
+
+/* ── 控制按钮行 ── */
+.emby-ctl-row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  position: relative;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
 }
-.wp-vol {
+.emby-ctl-left,
+.emby-ctl-right {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #fff;
-  font-size: 13px;
 }
-.wp-vol input {
-  width: 72px;
-  accent-color: var(--accent, #3b82f6);
+.emby-icon-btn {
+  position: relative;
+  appearance: none;
+  border: 0;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgb(255 255 255 / 88%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 120ms ease;
+}
+.emby-icon-btn:hover {
+  background: var(--emby-hover);
+  color: #fff;
+}
+.emby-icon-btn:active {
+  background: var(--emby-active);
+  transform: scale(0.94);
+}
+.emby-icon-btn.active {
+  background: rgb(82 181 75 / 22%);
+  color: #8ee588;
+}
+.emby-icon-btn.is-fav {
+  color: #f25f6d;
+}
+.emby-icon-btn.has-dot::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--emby-accent);
+  transform: translateX(-50%);
+}
+.emby-play-btn {
+  appearance: none;
+  border: 0;
+  width: 44px;
+  height: 44px;
+  margin: 0 4px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 14%);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    transform 120ms ease;
+}
+.emby-play-btn:hover {
+  background: var(--emby-accent);
+  transform: scale(1.05);
+}
+.emby-play-btn:active {
+  transform: scale(0.95);
+}
+.emby-jump-btn .emby-jump-num {
+  position: absolute;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  top: 53%;
+  left: 50%;
+  transform: translate(-50%, -45%);
+  pointer-events: none;
+}
+.emby-rate-tag {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--emby-accent);
+  color: #081207;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
 }
 
-/* ── 菜单（清晰度 / 倍速）── */
-.wp-menu {
+/* ── Emby 横向音量控制 ── */
+.emby-vol-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+}
+.emby-vol-slider-wrap {
+  width: 78px;
+  display: flex;
+  align-items: center;
+}
+.emby-vol-slider {
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--emby-accent) 0%,
+    var(--emby-accent) var(--vol-pct, 100%),
+    rgb(255 255 255 / 24%) var(--vol-pct, 100%),
+    rgb(255 255 255 / 24%) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+.emby-vol-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 50%);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+.emby-vol-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+}
+
+/* ── 统一深色毛玻璃弹出菜单（音轨 / 字幕 / 设置 / 弹幕） ── */
+.emby-popover {
   position: absolute;
-  bottom: calc(100% + 8px);
-  right: 0;
-  z-index: 20;
-  min-width: 120px;
+  right: 24px;
+  bottom: 112px;
+  z-index: 30;
+  width: 268px;
+  max-height: calc(100vh - 180px);
   display: flex;
   flex-direction: column;
-  padding: 6px;
-  border-radius: var(--r-md, 10px);
-  background: rgb(20 21 22 / 92%);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 36%);
-  animation: wp-menu-in 150ms ease-out;
+  border-radius: 14px;
+  background: var(--emby-surface);
+  border: 1px solid var(--emby-border);
+  backdrop-filter: blur(26px) saturate(135%);
+  box-shadow: 0 20px 56px rgb(0 0 0 / 58%);
+  overflow: hidden;
+  animation: emby-pop-in 240ms var(--emby-spring);
 }
-.wp-menu-item {
+.emby-pop-wide,
+.emby-dm-popover {
+  width: 312px;
+}
+.emby-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgb(255 255 255 / 8%);
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  flex: none;
+}
+.emby-pop-back {
   appearance: none;
   border: 0;
   background: transparent;
-  color: rgb(255 255 255 / 86%);
-  font-size: 13px;
-  text-align: center;
-  padding: 8px 12px;
-  border-radius: var(--r-xs, 6px);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 120ms ease;
-}
-.wp-menu-item:hover {
-  background: rgb(255 255 255 / 12%);
-}
-.wp-menu-item.on {
   color: #fff;
+  font-size: 13px;
   font-weight: 600;
-  background: rgb(255 255 255 / 8%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  cursor: pointer;
 }
-
-/* ── 返回 / skip / 错误 ── */
-.wp-back {
-  /* [lc-2585] 从 absolute 改回**流内**：它现在在 .wp-top-bar 里当第一个 flex 子项，
-     之前用 absolute 定位到 stage-wrap 的 left:12/top:12，脱离文档流，
-     导致 top-bar 里的标题从 padding 起点(x≈14)开始排 —— 标题直接压在返回键上。
-     用户反馈「左上角的标题位置动一下啊左上角有个返回键的」即此。 */
-  position: relative;
-  flex: none;
+.emby-pop-close {
   appearance: none;
   border: 0;
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-  background: rgb(0 0 0 / 52%);
-  color: #fff;
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-.wp-back:hover {
-  background: rgb(0 0 0 / 72%);
-}
-.wp-skip-btn {
-  position: absolute;
-  right: 18px;
-  bottom: 76px;
-  z-index: 12;
-  appearance: none;
-  border: 1px solid rgb(255 255 255 / 30%);
-  border-radius: 999px;
-  background: rgb(0 0 0 / 58%);
-  color: #fff;
-  font-size: 13px;
-  padding: 8px 16px;
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-.wp-skip-btn:hover {
-  background: rgb(0 0 0 / 78%);
-}
-.player-error {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 14;
-  max-width: 70%;
-  padding: 10px 16px;
-  border-radius: var(--r-md, 10px);
-  background: rgb(0 0 0 / 72%);
-  color: #f2b8b5;
-  font-size: 13px;
-}
-/* [lc-2603] 错误框加重试按钮 */
-.player-error {
-  display: flex;
-  flex-direction: column;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--emby-text-sub);
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  text-align: center;
-}
-.wp-err-text {
-  line-height: 1.5;
-}
-
-/* [lc-2607] 起播提示 —— 只有文字，**不再自己画转圈**。
-   ArtPlayer 壳提前创建后会自带居中的 loading 图标（.art-icon-loading 60×60），
-   再叠一个自己的 spinner 就是屏幕上两个转圈（用户反馈）。
-   这里把文字放到 ArtPlayer 图标下方一点，不抢它的位置，也不遮挡底部控件。 */
-.wp-boot-overlay {
-  position: absolute;
-  left: 50%;
-  top: 56%;
-  transform: translateX(-50%);
-  z-index: 13;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  pointer-events: none;
-}
-.wp-boot-text {
-  font-size: 13px;
-  color: rgb(255 255 255 / 55%);
-  white-space: nowrap;
-  text-shadow: 0 1px 3px rgb(0 0 0 / 60%);
-}
-.wp-boot-retry {
-  pointer-events: auto;
-  appearance: none;
-  border: 1px solid rgb(255 255 255 / 22%);
-  border-radius: 999px;
-  padding: 6px 16px;
-  background: rgb(0 0 0 / 40%);
-  color: #fff;
-  font-size: 13px;
+  justify-content: center;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.wp-boot-retry:hover {
-  background: rgb(255 255 255 / 18%);
-  border-color: rgb(255 255 255 / 34%);
+.emby-pop-close:hover {
+  background: var(--emby-hover);
+  color: #fff;
 }
-
-/* ── 弹幕面板（React 版，设置项语义照 danmakuWeb）── */
-.dm-panel {
-  position: absolute;
-  right: 14px;
-  /* [lc-2609] 面板高度必须**避开底栏**。
-     实测底栏控件距视口底 43（36×1.2）、进度条区再往上 43。原 bottom:74
-     仍让 518px 高的面板压住了底栏与进度条（用户：「这个弹窗挡住了」）。
-     这里把可用高度严格限制为「视口 − 底栏 130 − 上留白 24」，
-     超出内部滚动 —— 面板永远长不过底栏上沿。 */
-  bottom: 130px;
-  z-index: 16;
-  width: 320px;
-  max-height: calc(var(--vh, 100vh) - 154px);
+.emby-pop-list {
+  padding: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 14px;
-  /* modernz clear 档的纱底：浅灰 #C9CDD3 60%（modernz.lua:1498-1502）
-     + 浅黑文字 #10141C（:4745）。播放器底栏是透明悬浮，弹窗用浅纱底才呼应。 */
-  background: rgb(201 205 211 / 60%);
-  backdrop-filter: blur(22px) saturate(120%);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 32%);
-  color: #10141c;
-  animation: wp-menu-in 160ms ease-out;
+  gap: 2px;
   scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 20%) transparent;
 }
-.dm-row {
+.emby-pop-item,
+.emby-pop-nav,
+.emby-pop-toggle {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--emby-text);
+  font-size: 13px;
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.dm-switch-row {
-  flex-wrap: nowrap;
+.emby-pop-nav,
+.emby-pop-toggle {
+  justify-content: space-between;
 }
-.dm-panel .dm-row > span,
-.dm-panel .dm-slider > span {
+.emby-pop-item:hover,
+.emby-pop-nav:hover,
+.emby-pop-toggle:hover {
+  background: var(--emby-hover);
+}
+.emby-pop-item.on {
+  background: rgb(82 181 75 / 16%);
+  color: #9bf096;
+}
+.emby-pop-check {
+  width: 16px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--emby-accent);
+}
+.emby-pop-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.emby-pop-label {
   font-size: 13px;
-  color: #10141c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-/* 面板内标题行：字号小一档、加字重，靠字重区分层级而不是加分隔符（用户规范） */
-.dm-panel .dm-switch-row > span:first-child {
+.emby-pop-sub {
+  font-size: 12px;
+  color: var(--emby-text-muted);
+}
+.emby-pop-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--emby-text-sub);
+}
+.emby-pop-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgb(255 255 255 / 8%);
+}
+.emby-pop-empty {
+  padding: 20px 12px;
+  text-align: center;
   font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: #10141c;
+  color: var(--emby-text-muted);
 }
-.dm-switch {
-  appearance: none;
-  border: 0;
-  width: 36px;
-  height: 21px;
-  border-radius: 999px;
-  background: rgb(16 20 28 / 22%);
+.emby-pop-section {
+  border-top: 1px solid rgb(255 255 255 / 8%);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 开关与滑块（设置 / 字幕 / 弹幕统一组件） */
+.emby-switch {
   position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: rgb(255 255 255 / 20%);
   cursor: pointer;
   flex: none;
-  transition: background-color 150ms ease;
+  transition: background-color 160ms ease;
 }
-.dm-switch::after {
+.emby-switch::after {
   content: "";
   position: absolute;
   left: 2px;
   top: 2px;
-  width: 17px;
-  height: 17px;
-  border-radius: 999px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
   background: #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 22%);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
+  transition: transform 180ms ease-out;
 }
-.dm-switch.on {
-  background: #10141c;
+.emby-switch.on {
+  background: var(--emby-accent);
 }
-.dm-switch.on::after {
-  transform: translateX(15px);
+.emby-switch.on::after {
+  transform: translateX(16px);
 }
-.dm-count {
-  font-size: 12px;
-  color: rgb(16 20 28 / 62%);
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-}
-.dm-slider {
-  flex: 1;
+.emby-slider-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
-  color: #10141c;
-  min-width: 0;
+  font-size: 12px;
+  color: var(--emby-text-sub);
 }
-/* [lc-2607] 滑块改自绘 —— 浏览器默认的蓝色 accent 和整体不搭。
-   轨道用浅黑 18%，已填充段用纯黑，把手白色带细边。 */
-.dm-slider input[type="range"] {
+.emby-slider-row > span:first-child {
+  width: 54px;
+  flex: none;
+}
+.emby-slider-row input[type="range"] {
   flex: 1;
-  min-width: 70px;
+  min-width: 0;
   height: 4px;
   appearance: none;
-  background: rgb(16 20 28 / 18%);
   border-radius: 999px;
+  background: rgb(255 255 255 / 18%);
   outline: none;
   cursor: pointer;
 }
-.dm-slider input[type="range"]::-webkit-slider-thumb {
+.emby-slider-row input[type="range"]::-webkit-slider-thumb {
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: #fff;
-  border: 1px solid rgb(16 20 28 / 16%);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 24%);
-  cursor: pointer;
-  transition: transform 120ms ease;
-}
-.dm-slider input[type="range"]::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
-}
-.dm-slider input[type="range"]::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  border: 1px solid rgb(16 20 28 / 16%);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 24%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
   cursor: pointer;
 }
-.dm-slider input[type="range"]::-moz-range-progress {
-  height: 4px;
-  border-radius: 999px;
-  background: #10141c;
+.emby-slider-val {
+  width: 40px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--emby-text);
+  flex: none;
 }
-.dm-check {
+.emby-offset-row {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--emby-text-sub);
+}
+.emby-offset-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.emby-offset-btns button {
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 14%);
+  background: rgb(255 255 255 / 6%);
+  color: var(--emby-text);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.emby-offset-btns button:hover {
+  background: rgb(255 255 255 / 14%);
+}
+.emby-offset-val {
+  min-width: 54px;
+}
+
+/* 弹幕面板内部布局 */
+.emby-dm-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.emby-dm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.emby-dm-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #fff;
+}
+.emby-dm-sub {
+  font-size: 12px;
+  color: var(--emby-text-sub);
+}
+.emby-dm-badge {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--emby-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.emby-dm-check {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: #10141c;
+  color: var(--emby-text);
   cursor: pointer;
 }
-.dm-check input {
-  appearance: none;
+.emby-dm-check input {
+  accent-color: var(--emby-accent);
   width: 15px;
   height: 15px;
   margin: 0;
-  border-radius: 4px;
-  border: 1px solid rgb(16 20 28 / 32%);
-  background: rgb(255 255 255 / 55%);
   cursor: pointer;
-  display: grid;
-  place-items: center;
-  flex: none;
 }
-.dm-check input:checked {
-  background: #10141c;
-  border-color: #10141c;
+.emby-dm-chips {
+  display: flex;
+  gap: 6px;
 }
-.dm-check input:checked::after {
-  content: "";
-  width: 8px;
-  height: 4.5px;
-  border-left: 1.8px solid #fff;
-  border-bottom: 1.8px solid #fff;
-  transform: rotate(-45deg) translateY(-1px);
-}
-.dm-btn {
+.emby-chip-btn {
   appearance: none;
-  border: 1px solid rgb(16 20 28 / 20%);
-  background: rgb(255 255 255 / 38%);
-  color: #10141c;
-  font-size: 12px;
-  padding: 5px 11px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  background: rgb(255 255 255 / 6%);
+  color: var(--emby-text);
   border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
   cursor: pointer;
-  white-space: nowrap;
-  flex: none;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.dm-btn:hover {
-  background: rgb(255 255 255 / 62%);
-  border-color: rgb(16 20 28 / 30%);
+.emby-chip-btn:hover {
+  background: rgb(255 255 255 / 14%);
 }
-.dm-btn.blocked {
-  background: rgb(16 20 28 / 88%);
-  border-color: #10141c;
-  color: #fff;
+.emby-chip-btn.on {
+  background: rgb(82 181 75 / 22%);
+  border-color: rgb(82 181 75 / 62%);
+  color: #9bf096;
 }
-.dm-meta {
-  border-top: 1px solid rgb(16 20 28 / 12%);
+.emby-dm-meta {
+  border-top: 1px solid rgb(255 255 255 / 8%);
   padding-top: 10px;
-  flex-wrap: nowrap;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
 }
-.dm-meta .dm-count {
-  margin-left: 0;
-  flex: 1;
-  min-width: 0;
+.emby-dm-meta-src {
+  font-size: 12px;
+  color: var(--emby-text-muted);
+}
+.emby-dm-meta-title {
+  font-size: 12px;
+  color: var(--emby-text-sub);
+  line-height: 1.45;
+}
+
+/* ── 右侧 Emby 选集抽屉 ── */
+.emby-ep-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 32;
+  width: min(380px, 88vw);
+  display: flex;
+  flex-direction: column;
+  background: rgb(18 19 22 / 94%);
+  border-left: 1px solid var(--emby-border);
+  backdrop-filter: blur(28px) saturate(135%);
+  box-shadow: -16px 0 48px rgb(0 0 0 / 54%);
+  animation: emby-drawer-in 240ms ease-out;
+}
+.emby-ep-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 18px 16px 14px;
+  border-bottom: 1px solid rgb(255 255 255 / 8%);
+  flex: none;
+}
+.emby-ep-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.4;
 }
-/* [lc-2607] 匹配到的标题：可换行、两行截断，长标题不再把面板撑破 */
-.dm-meta-title {
+.emby-ep-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.emby-ep-tool {
+  appearance: none;
+  border: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--emby-text-sub);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.emby-ep-tool:hover {
+  background: var(--emby-hover);
+  color: #fff;
+}
+.emby-ep-tool.on {
+  background: rgb(255 255 255 / 15%);
+  color: #fff;
+}
+.emby-season-bar {
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border-bottom: 1px solid rgb(255 255 255 / 8%);
+  flex: none;
+  scrollbar-width: none;
+}
+.emby-season-pill {
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 12%);
+  background: transparent;
+  color: var(--emby-text-sub);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.emby-season-pill:hover {
+  background: var(--emby-hover);
+  color: #fff;
+}
+.emby-season-pill.on {
+  background: var(--emby-accent);
+  border-color: var(--emby-accent);
+  color: #081207;
+  font-weight: 600;
+}
+.emby-ep-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px 32px;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 20%) transparent;
+}
+.emby-ep-row {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.emby-ep-row:hover {
+  background: var(--emby-hover);
+}
+.emby-ep-row.on {
+  background: rgb(82 181 75 / 16%);
+}
+.emby-ep-thumb {
+  position: relative;
+  width: 118px;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 6%);
+  flex: none;
+}
+.emby-ep-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.emby-ep-playing-mask {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 48%);
+  color: var(--emby-accent-hover);
+  display: grid;
+  place-items: center;
+}
+.emby-ep-watched {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--emby-accent);
+  color: #081207;
+  display: grid;
+  place-items: center;
+}
+.emby-ep-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgb(0 0 0 / 60%);
+}
+.emby-ep-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--emby-accent);
+}
+.emby-ep-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.emby-ep-name {
   font-size: 13px;
-  line-height: 1.45;
-  color: #10141c;
+  line-height: 1.4;
+  color: var(--emby-text);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.dm-meta-actions {
-  justify-content: flex-end;
-  gap: 0;
+.emby-ep-row.on .emby-ep-name {
+  color: #9bf096;
+  font-weight: 600;
+}
+.emby-ep-dur {
+  font-size: 12px;
+  color: var(--emby-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.emby-ep-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  align-content: start;
+}
+.emby-ep-cell {
+  position: relative;
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 10%);
+  background: rgb(255 255 255 / 5%);
+  color: var(--emby-text);
+  height: 44px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.emby-ep-cell:hover {
+  background: rgb(255 255 255 / 13%);
+}
+.emby-ep-cell.on {
+  background: var(--emby-accent);
+  border-color: var(--emby-accent);
+  color: #081207;
+  font-weight: 700;
+}
+.emby-ep-cell-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--emby-accent);
+}
+.emby-ep-empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--emby-text-muted);
 }
 
-/* ── 页面占位 / 搜索页 ── */
+/* ── Emby 媒体统计信息浮窗 (Stats for Nerds) ── */
+.emby-stats {
+  position: absolute;
+  left: 24px;
+  top: 82px;
+  z-index: 25;
+  width: 288px;
+  border-radius: 12px;
+  background: rgb(16 17 20 / 86%);
+  border: 1px solid var(--emby-border);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 14px 38px rgb(0 0 0 / 48%);
+  padding: 12px 14px;
+  animation: emby-pop-in 200ms ease-out;
+}
+.emby-stats-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--emby-accent-hover);
+}
+.emby-stats-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  row-gap: 5px;
+  column-gap: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.emby-stats-grid dt {
+  color: var(--emby-text-muted);
+}
+.emby-stats-grid dd {
+  margin: 0;
+  color: var(--emby-text);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+/* ── 中央 HUD / 加载环 / 错误 / 静音解锁 ── */
+.emby-unmute-pill {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 20%);
+  background: rgb(18 19 22 / 86%);
+  backdrop-filter: blur(16px);
+  color: #fff;
+  border-radius: 999px;
+  padding: 8px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
+}
+.emby-hud-toast {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 24;
+  padding: 12px 20px;
+  border-radius: 12px;
+  background: rgb(18 19 22 / 84%);
+  border: 1px solid var(--emby-border);
+  backdrop-filter: blur(18px);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  pointer-events: none;
+  animation: emby-hud-pop 180ms ease-out;
+}
+.emby-loading-wrap {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  pointer-events: none;
+}
+.emby-spinner {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 3px solid rgb(255 255 255 / 16%);
+  border-top-color: var(--emby-accent);
+  animation: emby-spin 800ms linear infinite;
+}
+.emby-stalled-box {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--emby-text-sub);
+}
+.emby-error-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 28;
+  width: min(400px, 86vw);
+  padding: 22px 24px;
+  border-radius: 14px;
+  background: var(--emby-surface-elevated);
+  border: 1px solid var(--emby-border);
+  backdrop-filter: blur(22px);
+  box-shadow: 0 20px 52px rgb(0 0 0 / 60%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.emby-error-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+}
+.emby-error-msg {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #f4a4a4;
+}
+.emby-action-btn {
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 18%);
+  background: rgb(255 255 255 / 10%);
+  color: #fff;
+  border-radius: 999px;
+  padding: 8px 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.emby-action-btn:hover {
+  background: rgb(255 255 255 / 18%);
+}
+.emby-action-btn.primary {
+  background: var(--emby-accent);
+  border-color: var(--emby-accent);
+  color: #081207;
+  font-weight: 600;
+}
+.emby-action-btn.primary:hover {
+  background: var(--emby-accent-hover);
+}
+
+/* ── 跳过片头胶囊 & Emby UpNext 下一集卡片 ── */
+.emby-skip-pill {
+  position: absolute;
+  right: 26px;
+  bottom: 126px;
+  z-index: 22;
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 26%);
+  background: rgb(20 22 26 / 82%);
+  backdrop-filter: blur(18px);
+  color: #fff;
+  border-radius: 10px;
+  padding: 10px 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 48%);
+  animation: emby-pop-in 220ms ease-out;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.emby-skip-pill:hover {
+  background: var(--emby-accent);
+  border-color: var(--emby-accent);
+  color: #081207;
+}
+.emby-upnext {
+  position: absolute;
+  right: 24px;
+  bottom: 124px;
+  z-index: 24;
+  width: min(356px, 86vw);
+  border-radius: 14px;
+  background: var(--emby-surface);
+  border: 1px solid var(--emby-border);
+  backdrop-filter: blur(24px);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 56%);
+  overflow: hidden;
+  animation: emby-pop-in 240ms var(--emby-spring);
+}
+.emby-upnext-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 6px 14px;
+}
+.emby-upnext-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--emby-accent-hover);
+  font-variant-numeric: tabular-nums;
+}
+.emby-upnext-body {
+  display: flex;
+  gap: 12px;
+  padding: 4px 14px 14px;
+}
+.emby-upnext-thumb {
+  width: 112px;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 6%);
+  flex: none;
+}
+.emby-upnext-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.emby-upnext-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.emby-upnext-no {
+  font-size: 12px;
+  color: var(--emby-text-muted);
+}
+.emby-upnext-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.emby-upnext-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.emby-upnext-play {
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  background: var(--emby-accent);
+  color: #081207;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.emby-upnext-play:hover {
+  background: var(--emby-accent-hover);
+}
+.emby-upnext-cancel {
+  appearance: none;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--emby-text-sub);
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.emby-upnext-cancel:hover {
+  background: var(--emby-hover);
+  color: #fff;
+}
+.emby-upnext-bar {
+  height: 3px;
+  background: rgb(255 255 255 / 10%);
+}
+.emby-upnext-bar > div {
+  height: 100%;
+  background: var(--emby-accent);
+  transition: width 250ms linear;
+}
+
+/* ── 动画关键帧与移动端适配 ── */
+@keyframes emby-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes emby-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes emby-hud-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+@keyframes emby-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .emby-top-bar {
+    padding: 14px 14px 36px;
+  }
+  .emby-bottom-bar {
+    padding: 36px 14px 14px;
+  }
+  .emby-vol-slider-wrap,
+  .emby-ends-at {
+    display: none;
+  }
+  .emby-popover {
+    right: 12px;
+    bottom: 98px;
+    max-width: calc(100vw - 24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .emby-top-bar,
+  .emby-bottom-bar,
+  .emby-popover,
+  .emby-ep-drawer,
+  .emby-stats,
+  .emby-hud-toast,
+  .emby-upnext,
+  .emby-skip-pill,
+  .emby-sub-overlay,
+  .emby-switch::after {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* ── 页面占位 / 启动态 / 设置页（保留公共壳样式） ── */
 .page-empty {
   display: grid;
   place-items: center;
@@ -573,17 +1505,12 @@
 .boot-splash {
   display: grid;
   place-items: center;
-  /* [lc-2577] 缩放感知（zoom 会放大视口单位，100vh 会高出视口） */
   height: var(--vh);
   font-size: 18px;
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.06em;
 }
-
-/* ── 设置页 ── */
-/* [lc-2564] 顶栏是 absolute 浮层（40px），页面容器必须自己让位，否则「设置」标题
-   和第一行会钻到顶栏图标底下（真机截图确认过）。留 40 + 16。 */
 .settings-page {
   max-width: 640px;
   margin: 0 auto;
@@ -635,749 +1562,22 @@
   font-size: 13px;
   color: var(--text-strong);
 }
+.settings-action-btn {
+  appearance: none;
+  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.16));
+  background: transparent;
+  color: var(--text-strong);
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.settings-action-btn:hover {
+  background: var(--sel-bg, rgba(255, 255, 255, 0.08));
+}
 .settings-note {
   font-size: 12px;
   line-height: 1.6;
   margin: 4px 0 0;
-}
-
-/* ── 动效 ── */
-@keyframes wp-menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .wp-controls,
-  .dm-panel,
-  .wp-menu {
-    animation: none;
-    transition: none;
-  }
-  .dm-switch::after {
-    transition: none;
-  }
-}
-
-/* ── 顶部一条：返回 + 标题 + 徽标 + 字幕轨 ──
-   飞牛原生播放器没有顶部条（纯全屏），但网页端必须有返回入口，所以做成
-   悬停淡入的轻量浮层：默认不显眼，不挡画面。 */
-.wp-top-bar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  z-index: 14;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 16px 22px;
-  background: linear-gradient(to bottom, rgb(0 0 0 / 62%), transparent);
-  opacity: 0;
-  transition: opacity 160ms ease-out;
-  pointer-events: none;
-}
-.player-stage-wrap:hover .wp-top-bar,
-.player-stage-wrap:focus-within .wp-top-bar {
-  opacity: 1;
-  pointer-events: auto;
-}
-.wp-top-title {
-  /* [lc-2585] 返回键已在流内（34×34），gap 12 自动拉开间距，
-     不再需要额外的 margin-left。标题与返回键同一 flex 行、垂直居中对齐。 */
-  min-width: 0;
-  max-width: 52%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 15px;
-  font-weight: 600;
-  color: #fff;
-}
-.wp-top-badge {
-  flex: none;
-  font-size: 12px;
-  color: rgb(255 255 255 / 65%);
-  font-variant-numeric: tabular-nums;
-}
-.wp-top-subs {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-  margin-left: auto;
-}
-.wp-sub-chip {
-  appearance: none;
-  border: 1px solid rgb(255 255 255 / 22%);
-  border-radius: 999px;
-  background: rgb(0 0 0 / 30%);
-  color: rgb(255 255 255 / 82%);
-  font-size: 12px;
-  padding: 3px 10px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.wp-sub-chip:hover {
-  background: rgb(255 255 255 / 16%);
-  color: #fff;
-}
-
-/* ── 控件条显隐：ArtPlayer 默认靠 .art-control-show 类切换 opacity ──
-   实测它由 mousemove 触发，且在 `art-hide-cursor`（静止 3s）后隐藏。
-   用户反馈「鼠标移动到底栏 ui 控件不出现」—— 根因是鼠标停在播放器内不动时
-   会进入 hide-cursor 态，此时移到底部不会重新触发（必须再动一下）。
-   这里补一层：只要鼠标**在播放器区域内**，控件条就保持可见，
-   离开才淡出。比 ArtPlayer 自己的 3s 闲置隐藏更符合「网页播放器」预期。 */
-.player-stage .art-video-player:hover .art-bottom {
-  opacity: 1 !important;
-  /* [lc-2586] 只让**子元素**继承可点，.art-bottom 自身必须保持 pointer-events:none。
-     它是 position:absolute; inset:0 的满屏层（实测 980 高），一旦 auto 就会
-     吞掉整个画面区的点击 —— 播放器中间点不动、双击不能全屏。
-     ArtPlayer 本来就把 pointer-events:auto 放在 .art-controls / .art-progress 上。 */
-  pointer-events: none !important;
-}
-.player-stage .art-video-player:hover .art-controls,
-.player-stage .art-video-player:hover .art-progress {
-  opacity: 1 !important;
-  pointer-events: auto !important;
-}
-/* 鼠标静止时不要变隐形指针（那会让用户以为控件坏了） */
-.player-stage .art-video-player.art-hide-cursor,
-.player-stage .art-video-player.art-hide-cursor * {
-  cursor: auto !important;
-}
-
-/* ── 控件条：照桌面端 mpv 的 modernz 皮肤「透明悬浮」档 1:1 复刻 ──
-   源：D:\GitHub\AniBox\src-tauri\bundle-resources\third_party\fntv-mpv\portable_config\
-       script-opts/anibox_skin.conf（skin=clear）+ scripts/modernz.lua
-   目标：D:\GitHub\AniBox-fpkweb\fpk\webapp\src\styles\60-player.css
-
-   【最重要的那条】clear 档是**完全没有底板**的：
-     modernz.lua:5478  glass_panel() 第 2 行  if MODERNZ_SKIN_CLEAR then return end
-     modernz.lua:5694  layouts["default"] 全函数**不调用** setup_bg_elements
-   → 没有渐变、没有描边、没有阴影、没有模糊，只有图标/进度条浮在画面上。
-   所以这里必须把 ArtPlayer 自带的 .art-bottom 渐变彻底清掉。
-
-   几何（modernz.lua:5700-5732，W=窗口宽 H=窗口高）：
-     panel_margin = 20        → 面板/控件距视口边缘 20
-     btn          = 36        → 控件热区 36×36，hover 圆半径 btn/2 = 18
-     play_pause   = 44 高     → 播放键 44×44（modernz.lua:5966 hover_radius=22）
-     radius=34, inset = max(6, 34-18) = 16
-     panel_h = seek_off(51) + 32 + inset(16) + btn/2(18) = 117
-     控件中心距视口底 = margin(20) + inset(16) + btn/2(18) = 54
-     进度条中心距视口底 = margin(20) + (panel_h - seek_off 51) = 86
-     pad_x = max(18, inset+8) = 24  → 进度条行左右内缩 24
-     控件行左右内缩 inset = 16
-     时间码宽 tw ≈ 42，进度条再让出 tw+12 = 54  → 进度条左右内缩 24+54 = 78
-     groups gaps = {left:4, center:10, right:4}
-
-   ⚠ 两个已知坑（都实测过）：
-   1. ArtPlayer 的 CSS 运行时由 JS 注入，排在 index.css 之后 → 同优先级它赢，
-      必须 !important。
-   2. --art-* 变量必须设 .art-video-player 上（上面已设），设在更外层会被
-      ArtPlayer 自己的同名变量就近覆盖。 */
-.player-stage .art-bottom {
-  padding: 0 !important;
-  /* [lc-2586] modernz clear 档无底板 —— 删掉原来的黑色渐变 */
-  background: none !important;
-  background-image: none !important;
-  transition: opacity 200ms ease-out;
-}
-/* 控件行：36 高、中心距视口底 54 → 底边留 36 */
-.player-stage .art-controls {
-  position: relative !important;
-  height: 36px !important;
-  /* 控件行左右内缩 inset=16（modernz.lua:5901 row_x0 = px+inset） */
-  padding: 0 16px !important;
-  margin-bottom: 36px;
-}
-.player-stage .art-controls-left,
-.player-stage .art-controls-right {
-  gap: 4px; /* gaps = {4,10,4} */
-}
-.player-stage .art-controls .art-control {
-  min-width: 36px !important;
-  min-height: 36px !important;
-  height: 36px !important;
-  padding: 0 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  font-size: 13px !important;
-  /* modernz: side_buttons_color / middle_buttons_color 都是纯白，opacity 1 */
-  color: #fff !important;
-  opacity: 1 !important;
-  border-radius: 50% !important;
-  /* hover_effect = "box"（modernz.lua:203） → 悬停出圆形底 */
-  transition: background-color 140ms ease, color 140ms ease;
-}
-/* hover 圆：白 10%（hover_alpha=0xE6 → 1-230/255），按下白 18%（button_held_box_alpha=18） */
-.player-stage .art-controls .art-control:hover {
-  background-color: rgb(255 255 255 / 10%) !important;
-  color: #fff !important;
-}
-.player-stage .art-controls .art-control:active {
-  background-color: rgb(255 255 255 / 18%) !important;
-}
-/* 图标 24（modernz.lua:156-158 sidebuttons_size/midbuttons_size=24） */
-.player-stage .art-controls .art-control svg {
-  width: 24px !important;
-  height: 24px !important;
-}
-/* 播放键：44×44、图标 28、圆角半径 22，绝对居中
-   （modernz.lua:5966 play_pause hover_radius=22 / geometry.h=44；
-     modernz.lua:155 playpause_size=28）
-   ArtPlayer 只支持 left/right 两组，居中靠绝对定位，不占左组布局位。 */
-.player-stage .art-controls .art-control-playAndPause {
-  position: absolute !important;
-  left: 50% !important;
-  top: 50% !important;
-  transform: translate(-50%, -50%) !important;
-  min-width: 44px !important;
-  width: 44px !important;
-  height: 44px !important;
-  min-height: 44px !important;
-  border-radius: 50% !important;
-}
-.player-stage .art-controls .art-control-playAndPause svg {
-  width: 28px !important;
-  height: 28px !important;
-}
-/* 进度条：中心距视口底 86 → 高 28（其上沿 = 控件行顶 72）
-   左右内缩 78 = pad_x(24) + 时间码宽(42) + 间隔(12) */
-.player-stage .art-bottom .art-progress {
-  margin: 0 78px !important;
-  height: 28px !important;
-  padding: 0 !important;
-  display: flex;
-  align-items: center;
-}
-/* [lc-2602] ⚠ ArtPlayer 的进度容器**同时带 `art-control` 类**
-   （DOM: <div class="art-control art-control-progress">）。
-   上面那条 `.art-controls .art-control { min-width:36px; height:36px;
-   padding:0; display:inline-flex; border-radius:50% }` 会把整条进度条压成
-   一个 36×36 的圆形图标 —— inner 是 width:100%，于是宽度 = 36px，
-   轨道、已播放段全塌成 0 宽，界面上只剩一个孤零零的把手
-   （用户截图：底栏没有进度条，只有一个白点）。
-   这里把它还原成「横贯整行的条」：宽度由父级 flex 撑满、无最小宽、方形。 */
-.player-stage .art-bottom .art-progress .art-control-progress {
-  flex: 1 1 auto !important;
-  min-width: 0 !important;
-  width: auto !important;
-  height: var(--art-progress-height, 6px) !important;
-  min-height: 0 !important;
-  padding: 0 !important;
-  border-radius: 3px !important;
-  background-color: transparent !important;
-  display: flex !important;
-  align-items: center !important;
-  cursor: pointer;
-}
-/* 轨道 6 高、圆角 3（modernz.lua:1033 large={radius=3,height=6}） */
-.player-stage .art-bottom .art-progress .art-control-progress {
-  height: 6px !important;
-  border-radius: 3px !important;
-  /* 未播放轨道：白 29.4%（modernz.lua:2594 alpha[1]=0xB4 → 1-180/255） */
-  background-color: rgb(255 255 255 / 29.4%) !important;
-}
-/* ArtPlayer 把轨道背景画在 inner 上，不是 control-progress 上 —— 两处都要给 */
-.player-stage .art-bottom .art-progress .art-control-progress-inner {
-  height: 100% !important;
-  background-color: rgb(255 255 255 / 29.4%) !important;
-  border-radius: 3px !important;
-}
-/* 已播放：纯白（modernz.lua:175 seekbarfg_color="#FFFFFF"）
-   ⚠ ArtPlayer 用的是 --art-theme（默认红），不是 --art-progress-color */
-.player-stage .art-bottom .art-progress .art-progress-played {
-  background-color: #fff !important;
-  border-radius: 3px !important;
-}
-/* 缓存段：#B1B1B1 41.2%（modernz.lua:177 seekbar_cache_color + seekrangealpha=150） */
-.player-stage .art-bottom .art-progress .art-progress-loaded {
-  background-color: rgb(177 177 177 / 41.2%) !important;
-  border-radius: 3px !important;
-}
-/* 章节高亮段：白 20%（沿用，modernz 的 nibble 不在网页端实现） */
-.player-stage .art-bottom .art-progress .art-progress-highlight {
-  background-color: rgb(255 255 255 / 20%) !important;
-}
-/* 把手：直径 14.4（modernz.lua:213 seek_handle_size=0.8 × 18 高），常显白色
-   （slider_hover_size=100 → 悬停不缩放）
-   [lc-2602] 同样要抵消 `.art-control` 那套图标规则（min-width/min-height 36）。 */
-.player-stage .art-bottom .art-progress .art-progress-indicator {
-  width: 14px !important;
-  height: 14px !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  padding: 0 !important;
-  background-color: #fff !important;
-  border-radius: 50% !important;
-  --art-indicator-size: 14px;
-  --art-indicator-scale: 1;
-}
-/* 时间码：15px，当前时间纯白、总时长 muted #AEB7C4
-   （modernz.lua:100 time_font_size=15 / :192 muted_text_color="#AEB7C4"）
-   位置：与进度条同一水平线，分列两端 —— 左端对齐 pad_x=24，
-   右端对齐 x1 = W-24（modernz.lua:5778-5789 seek_cy 两端 an=4/an=6）。
-   进度条中线距视口底 86（margin20 + panel_h117 - seek_off51），
-   文字 15 高 → 底边 = 86 - 7.5 ≈ 78.5。 */
-.wp-time-pos,
-.wp-time-end {
-  position: absolute;
-  bottom: 78px;
-  z-index: 12;
-  font-size: 15px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  pointer-events: none;
-  user-select: none;
-  transition: opacity 200ms ease-out;
-}
-.wp-time-pos {
-  left: 24px;
-  color: #fff;
-}
-.wp-time-end {
-  right: 24px;
-  color: #aeb7c4;
-}
-/* 控件条隐藏时时间码一起淡出。
-   [lc-2602] 原来用 `.player-stage-wrap:not(:hover)` 隐藏，但触屏/程序化移入
-   都会让时间码单独消失、与底栏脱节。这里改为跟随 ArtPlayer 的显隐状态。
-   ⚠ DOM 层级：.wp-time-* 是 .player-stage 的子元素，.art-video-player 是
-   .player-stage 的**孙子** —— 两者不是兄弟，`~` 选择器跨不了层级。
-   所以用 :has() 向上判定（Chromium 105+ / WebView2 均支持）。 */
-.wp-time-pos,
-.wp-time-end {
-  transition: opacity 200ms ease-out;
-}
-.player-stage:not(:has(.art-video-player.art-control-show)):not(:has(.art-video-player.art-hover)) .wp-time-pos,
-.player-stage:not(:has(.art-video-player.art-control-show)):not(:has(.art-video-player.art-hover)) .wp-time-end {
-  opacity: 0;
-}
-/* 业务按钮（清晰度 / 弹幕）：modernz 里是图标按钮，文字按钮保持白色 13px */
-.player-stage .art-controls .art-quality-btn,
-.player-stage .art-controls .art-dm-btn {
-  font-size: 13px !important;
-  line-height: 1;
-  padding: 0 8px !important;
-  color: #fff !important;
-  cursor: pointer;
-}
-.player-stage .art-controls .art-quality-btn:hover,
-.player-stage .art-controls .art-dm-btn:hover {
-  color: #fff !important;
-}
-/* 弹窗（清晰度菜单 / 弹幕设置面板）：modernz clear 档的纱底
-   浅灰 #C9CDD3 60%（modernz.lua:1498-1502）+ 浅黑文字 #1C1410
-   （modernz.lua:4745 primary = "1C1410"，即 #10141C） */
-/* 清晰度菜单（React 侧挂在 .player-stage 上，绝对定位于按钮正上方）
-   [lc-2609] 原来只写了底色/圆角，条目（.art-quality-item）一点样式都没有，
-   而且菜单被 appendChild 进 36×36 的圆形按钮里 → 实测整个菜单只有 31×16，
-   条目零内边距，看起来就是个错位的小方块（用户：「画质切换那个样式都不对」）。
-   现在补全：容器给 padding + min-width，条目给落点尺寸/悬停/选中态。 */
-.player-stage .art-quality-menu {
-  position: absolute;
-  z-index: 17;
-  min-width: 108px;
-  padding: 6px;
-  border-radius: 10px;
-  background: rgb(201 205 211 / 60%);
-  backdrop-filter: blur(18px) saturate(120%);
-  box-shadow: 0 10px 30px rgb(0 0 0 / 26%);
-  color: #10141c;
-  animation: wp-menu-in 140ms ease-out;
-}
-.player-stage .art-quality-item {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 32px;
-  padding: 0 14px;
-  border-radius: 7px;
-  font-size: 13px;
-  line-height: 1;
-  color: #10141c;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-.player-stage .art-quality-item:hover {
-  background: rgb(255 255 255 / 55%);
-}
-/* 当前档位：实心底 + 白字，与其它档位明确区分（不靠颜色深浅猜） */
-.player-stage .art-quality-item.on {
-  background: #10141c;
-  color: #fff;
-  font-weight: 600;
-}
-.player-stage .art-quality-item.on:hover {
-  background: #10141c;
-}
-
-/* ── 齿轮「设置」面板：与弹幕面板 / 清晰度菜单统一口径 ──
-   [lc-2611] 用户：「设置这个也不对啊，ui 要统一啊」——截图里设置面板是
-   黑底白字（ArtPlayer 默认 `--art-widget-background: rgba(0,0,0,.85)`），
-   而弹幕面板与清晰度菜单是浅灰纱底黑字，两套并存。
-   这里把设置面板也换成 clear 档纱底：`#C9CDD3` 60% + 文字 `#10141C`，
-   并统一圆角 / 阴影 / 条目高度与内边距。
-
-   ⚠ ArtPlayer 的规则优先级很高（`background-color:#000000bf!important`），
-   所以底色必须用 !important 才盖得住。
-   ⚠ 截图里的 `data-darkreader-inline-fill` 说明用户的浏览器装了 Dark Reader
-   一类深色扩展，它会二次反色 —— 我们能做的是把自己这套配色写正确，
-   扩展的覆盖不在代码范围内。 */
-.player-stage .art-video-player.art-backdrop .art-settings,
-.player-stage .art-video-player .art-settings,
-.player-stage .art-settings {
-  /* [lc-2611] 为什么写得这么啰嗦 —— 实测出来的具体原因：
-     ArtPlayer 注入了一条**带 !important 的逗号选择器组**
-       `.art-settings, .art-video-player.art-backdrop .art-layer-auto-playback,
-        .art-video-player.art-backdrop .art-selector-list, …`
-       { background-color: #000000bf !important }
-     其中命中的是 `.art-video-player.art-backdrop .art-settings`（部分浏览器会
-     按组内任一选择器计算），特异性 (0,3,0)，与 `.player-stage .art-video-player
-     .art-settings` 打平 → **后注入者赢**，而 ArtPlayer 的 CSS 是运行时注入、
-     排在我们的 index.css 之后，于是黑底一直赢。
-     破法：把特异性提到 (0,4,0)（`.art-backdrop` 那一档），稳赢。
-     另外同步覆盖它用的 `--art-widget-background` 变量作双保险。 */
-  --art-widget-background: rgb(201 205 211 / 60%);
-  background: rgb(201 205 211 / 60%) !important;
-  background-color: rgb(201 205 211 / 60%) !important;
-  background-image: none !important;
-  -webkit-backdrop-filter: blur(22px) saturate(120%) !important;
-  backdrop-filter: blur(22px) saturate(120%) !important;
-  border-radius: 14px !important;
-  padding: 6px !important;
-  box-shadow: 0 12px 40px rgb(0 0 0 / 32%) !important;
-  color: #10141c !important;
-  /* [lc-2612] 高度交给内容，别用 ArtPlayer 算出来的固定值。
-     ArtPlayer 的 setting.resize() 会往面板写内联
-       `height: <条目数 × SETTING_ITEM_HEIGHT>px`
-     （实测三项 = 105px，即 35/条）。我们加了 padding 6、条目改成 40 高之后，
-     内容需要 3×40+12 = 132，超过内联的 105 → 出现滚动条、第三项被截断
-     （用户截图：「缩成这样了」）。
-     这里强制 height:auto!important 覆盖内联值（内联样式不带 !important 时
-     样式表里的 !important 能盖住它），高度由内容与 max-height 决定。 */
-  height: auto !important;
-  max-height: min(360px, calc(var(--vh, 100vh) - 200px)) !important;
-  overflow-y: auto;
-  /* [lc-2612] 位置：抬到进度条之上，别压住它。
-     进度条中线距视口底约 86（见底栏那段注释），控件行再往上。
-     原来 bottom 只写了 control-height + 10，面板底部仍落在进度条附近。 */
-  bottom: 130px !important;
-  right: 16px !important;
-  scrollbar-width: thin;
-}
-.player-stage .art-settings .art-setting-panel .art-setting-item {
-  /* [lc-2612] 条目高度必须回到 ArtPlayer 的 SETTING_ITEM_HEIGHT = 35。
-     它按「条目数 × 35」往面板写内联高度；我上一版改成 40 高，
-     面板内联高度就与实际内容对不上（3×35=105 vs 3×40=120），
-     于是出现滚动条 + 最后一项被截断。高度以 ArtPlayer 的基准为准。 */
-  height: 35px !important;
-  padding: 0 10px !important;
-  border-radius: 9px;
-  color: #10141c !important;
-  transition: background-color 120ms ease;
-}
-.player-stage .art-settings .art-setting-panel .art-setting-item:hover {
-  background-color: rgb(255 255 255 / 55%) !important;
-}
-/* 选中项原来用 --art-theme（默认红）着色，改成浅黑加粗，与清晰度菜单一致 */
-.player-stage .art-settings .art-setting-panel .art-setting-item.art-current {
-  color: #10141c !important;
-  font-weight: 600;
-}
-/* 左组文字 */
-.player-stage .art-settings .art-setting-item-left-text {
-  font-size: 13px !important;
-  color: #10141c !important;
-}
-/* 右组当前值：浅黑次要色（对应弹幕面板的 dm-count 口径） */
-.player-stage .art-settings .art-setting-item-right-tooltip {
-  font-size: 12px !important;
-  color: rgb(16 20 28 / 58%) !important;
-}
-/* 图标与箭头用 currentColor，避免默认白填充在黑底上才好看、在纱底上看不见 */
-.player-stage .art-settings .art-setting-item .art-icon,
-.player-stage .art-settings .art-setting-item svg {
-  fill: currentColor !important;
-  color: #10141c;
-}
-/* 展开后的二级列表（倍速档位 / 画面比例）：同样纱底、条目同尺寸 */
-.player-stage .art-settings .art-setting-panel.art-current > .art-setting-item {
-  color: #10141c !important;
-}
-.player-stage .art-settings .art-setting-item.art-current .art-icon-check {
-  color: #10141c;
-}
-/* 返回上一层的那一条：分隔线改成浅黑 */
-.player-stage .art-settings .art-setting-item-back {
-  border-bottom: 1px solid rgb(16 20 28 / 12%) !important;
-}
-
-/* ── 选集面板（照飞牛网页播放器） ──
-   [lc-2613] 用户：「对齐飞牛网页的，他们有的我们也要有」。
-   飞牛实测结构（用户截图，800 宽视觉稿）：
-     · 贴左侧整块面板，宽约 340（≈ 视口的 42%），高占满、上沿留一点；
-     · 深色微透底（能隐约看到画面），右侧一条细亮边；
-     · 头部：剧名 - 第 N 季，右侧两个视图切换键（一块屏 / 四宫格）；
-     · 列表行：左 16:9 缩略图（232×130 左右），右侧两行
-         「01. 集名」—— 当前集是亮蓝色
-         「23 分钟 40 秒」—— 次要灰
-     · 网格模式：竖版封面墙 + 角标集号 */
-.ep-panel {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  z-index: 18;
-  width: min(340px, 42%);
-  display: flex;
-  flex-direction: column;
-  background: rgb(20 21 24 / 92%);
-  backdrop-filter: blur(24px) saturate(120%);
-  box-shadow: 1px 0 0 rgb(255 255 255 / 8%) inset, 12px 0 40px rgb(0 0 0 / 35%);
-  animation: ep-panel-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-@keyframes ep-panel-in {
-  from { transform: translateX(-14px); opacity: 0; }
-  to { transform: none; opacity: 1; }
-}
-.ep-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 16px 16px 12px;
-  flex: none;
-}
-.ep-title {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: #fff;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ep-views {
-  display: flex;
-  gap: 6px;
-  flex: none;
-}
-.ep-view-btn {
-  appearance: none;
-  border: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  padding: 0;
-  background: transparent;
-  color: rgb(255 255 255 / 55%);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-.ep-view-btn svg {
-  width: 17px;
-  height: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-}
-.ep-view-btn:hover {
-  background: rgb(255 255 255 / 10%);
-  color: #fff;
-}
-.ep-view-btn.on {
-  background: rgb(255 255 255 / 16%);
-  color: #fff;
-}
-
-/* 列表主体：自滚，底部留出让播放器控件的位置 */
-.ep-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 12px 96px;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 22%) transparent;
-}
-.ep-body::-webkit-scrollbar { width: 6px; }
-.ep-body::-webkit-scrollbar-thumb {
-  background: rgb(255 255 255 / 22%);
-  border-radius: 3px;
-}
-
-/* 列表行 */
-.ep-row {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  width: 100%;
-  display: flex;
-  gap: 12px;
-  padding: 8px;
-  border-radius: 10px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 120ms ease;
-}
-.ep-row:hover {
-  background: rgb(255 255 255 / 8%);
-}
-.ep-thumb {
-  position: relative;
-  flex: none;
-  width: 116px;
-  aspect-ratio: 16 / 9;
-  border-radius: 7px;
-  overflow: hidden;
-  background: rgb(255 255 255 / 6%);
-}
-.ep-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-/* 看过进度条：贴缩略图下沿 */
-.ep-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 3px;
-  background: rgb(0 0 0 / 55%);
-}
-.ep-progress > span {
-  display: block;
-  height: 100%;
-  background: rgb(51 116 219);
-}
-.ep-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-}
-.ep-name {
-  font-size: 13px;
-  line-height: 1.35;
-  color: rgb(255 255 255 / 92%);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-/* 当前集：飞牛用亮蓝（实测接近 rgb(0,145,255) 一档） */
-.ep-row.on .ep-name {
-  color: rgb(64 156 255);
-  font-weight: 600;
-}
-.ep-dur {
-  font-size: 12px;
-  color: rgb(255 255 255 / 48%);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 网格模式：竖版封面墙 */
-.ep-body-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  align-content: start;
-}
-.ep-cell {
-  appearance: none;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  cursor: pointer;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.ep-cell-img {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  border-radius: 8px;
-  overflow: hidden;
-  background: rgb(255 255 255 / 6%);
-  transition: transform 140ms ease;
-}
-.ep-cell:hover .ep-cell-img {
-  transform: scale(1.03);
-}
-.ep-cell-img img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.ep-cell-no {
-  font-size: 12px;
-  color: rgb(255 255 255 / 62%);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-.ep-cell.on .ep-cell-no {
-  color: rgb(64 156 255);
-  font-weight: 600;
-}
-.ep-cell.on .ep-cell-img {
-  box-shadow: 0 0 0 2px rgb(64 156 255);
-}
-.ep-empty {
-  padding: 24px 8px;
-  font-size: 13px;
-  color: rgb(255 255 255 / 45%);
-  text-align: center;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ep-panel { animation: none; }
-  .ep-cell-img { transition: none; }
-}
-
-/* [lc-2613] 底栏业务按钮：选集 / CC（飞牛同为文字键） */
-.player-stage .art-controls .art-ep-btn,
-.player-stage .art-controls .art-cc-btn {
-  font-size: 13px !important;
-  line-height: 1;
-  padding: 0 8px !important;
-  color: #fff !important;
-  cursor: pointer;
-}
-.player-stage .art-controls .art-ep-btn:hover,
-.player-stage .art-controls .art-cc-btn:hover {
-  color: #fff !important;
-}
-/* CC 开启态：实心白底黑字，和「未开」明确区分 */
-.player-stage .art-controls .art-cc-btn.on {
-  background: rgb(255 255 255 / 92%) !important;
-  color: #10141c !important;
-  border-radius: 999px !important;
-}
-/* 关闭键比视图切换淡一档，避免抢焦点 */
-.ep-view-btn.ep-close {
-  color: rgb(255 255 255 / 42%);
-}
-.ep-view-btn.ep-close:hover {
-  color: #fff;
 }

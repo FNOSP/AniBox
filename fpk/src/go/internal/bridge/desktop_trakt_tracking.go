@@ -16,7 +16,7 @@ import (
 
 // ───────────────────────── 排期摘要（桌面 fetch_schedule_summary 等价） ─────────────────────────
 
-// schedSummary GET /3/{mt}/{id} 抽 title/poster/releaseDate/nextEp/lastEp（30 天缓存）。
+// schedSummary GET /3/{mt}/{id} 抽 title/poster/releaseDate/status/inProduction/numberOfSeasons/nextEp/lastEp（12 小时缓存）。
 func (b *Bridge) schedSummary(mt string, tid int64) map[string]any {
 	if tid <= 0 {
 		return nil
@@ -24,8 +24,8 @@ func (b *Bridge) schedSummary(mt string, tid int64) map[string]any {
 	if mt != "movie" {
 		mt = "tv"
 	}
-	key := fmt.Sprintf("json:tmdb:sched:v1:%s:%d", mt, tid)
-	if c := traktMemCache.get(key, 3*24*time.Hour); c != nil {
+	key := fmt.Sprintf("json:tmdb:sched:v2:%s:%d", mt, tid)
+	if c := traktMemCache.get(key, 12*time.Hour); c != nil {
 		if m, ok := c.(map[string]any); ok {
 			return m
 		}
@@ -46,16 +46,113 @@ func (b *Bridge) schedSummary(mt string, tid int64) map[string]any {
 		releaseDate = strOf(raw["first_air_date"])
 	}
 	out := map[string]any{
-		"tmdbId": tid, "mediaType": mt,
-		"title": title, "originalTitle": original,
-		"poster":       strOf(raw["poster_path"]),
-		"backdropPath": strOf(raw["backdrop_path"]),
-		"releaseDate":  releaseDate,
-		"nextEp":       parseEpAir(raw["next_episode_to_air"]),
-		"lastEp":       parseEpAir(raw["last_episode_to_air"]),
+		"tmdbId":          tid,
+		"mediaType":       mt,
+		"title":           title,
+		"originalTitle":   original,
+		"poster":          strOf(raw["poster_path"]),
+		"backdropPath":    strOf(raw["backdrop_path"]),
+		"releaseDate":     releaseDate,
+		"status":          strings.TrimSpace(strOf(raw["status"])),
+		"inProduction":    boolOf(raw["in_production"]),
+		"numberOfSeasons": int64Of(raw["number_of_seasons"]),
+		"nextEp":          parseEpAir(raw["next_episode_to_air"]),
+		"lastEp":          parseEpAir(raw["last_episode_to_air"]),
 	}
 	traktMemCache.put(key, out)
 	return out
+}
+
+// isTrackableOngoing 判断条目是否属于「真正在更 / 待播 / 待上映」，严格剔除已完结剧集与已上映旧电影。
+func isTrackableOngoing(mediaType string, sc map[string]any, today string) bool {
+	if sc == nil {
+		return false
+	}
+	status := strings.ToLower(strings.TrimSpace(strOf(sc["status"])))
+	inProd := boolOf(sc["inProduction"])
+	rd := strings.TrimSpace(strOf(sc["releaseDate"]))
+	if len(rd) > 10 {
+		rd = rd[:10]
+	}
+
+	if mediaType == "movie" {
+		if rd != "" && rd >= today {
+			return true
+		}
+		switch status {
+		case "planned", "in production", "post production", "rumored":
+			return true
+		}
+		return false
+	}
+
+	// TV 剧集：
+	// 1. 有未播出的下一集排期（nextEp.airDate >= today）→ 明确在追
+	nextAir := ""
+	if ne, ok := sc["nextEp"].(map[string]any); ok {
+		nextAir = strings.TrimSpace(strOf(ne["airDate"]))
+		if len(nextAir) > 10 {
+			nextAir = nextAir[:10]
+		}
+	}
+	if nextAir != "" && nextAir >= today {
+		return true
+	}
+
+	// 2. 明确已完结 / 已取消（且无未来下集排期）→ 坚决剔除，不显示在「追踪中」
+	switch status {
+	case "ended", "canceled", "cancelled":
+		return false
+	}
+
+	// 3. 正在连载 / 制作中 / 计划开播 / 试播
+	if inProd {
+		return true
+	}
+	switch status {
+	case "returning series", "in production", "planned", "pilot":
+		return true
+	}
+
+	// 4. 缺失 status 字段时按近期活跃兜底：未来首播或近 90 天内有新集播出才保留
+	if rd != "" && rd >= today {
+		return true
+	}
+	lastAir := ""
+	if le, ok := sc["lastEp"].(map[string]any); ok {
+		lastAir = strings.TrimSpace(strOf(le["airDate"]))
+		if len(lastAir) > 10 {
+			lastAir = lastAir[:10]
+		}
+	}
+	if lastAir != "" {
+		if cutoff := addDaysYMD(today, -90); cutoff != "" && lastAir >= cutoff {
+			return true
+		}
+	}
+	return false
+}
+
+// sortOngoingWatchlist 排序「追踪中」清单：有未来下集排期按距今最近升序优先，其次按最近更新降序。
+func sortOngoingWatchlist(watchlist []map[string]any, today string) {
+	sort.SliceStable(watchlist, func(i, j int) bool {
+		ni := strOf(watchlist[i]["nextAirDate"])
+		nj := strOf(watchlist[j]["nextAirDate"])
+		iFuture := ni != "" && ni >= today
+		jFuture := nj != "" && nj >= today
+		if iFuture != jFuture {
+			return iFuture
+		}
+		if iFuture && jFuture && ni != nj {
+			return ni < nj
+		}
+		li := strOf(watchlist[i]["lastAirDate"])
+		lj := strOf(watchlist[j]["lastAirDate"])
+		if li != lj {
+			return li > lj
+		}
+		return strOf(watchlist[i]["listedAt"]) > strOf(watchlist[j]["listedAt"])
+	})
 }
 
 // parseEpAir TMDB episode 对象 → {airDate, season, episode, episodeTitle}（airDate<10 字符丢弃）。
@@ -142,38 +239,54 @@ func containsI64(arr []int64, v int64) bool {
 	return false
 }
 
-// traktCmdTrackingOverview 追剧页主数据源（桌面 trakt_sync.rs:214 全逻辑）。
-func (b *Bridge) traktCmdTrackingOverview(a map[string]any) (any, error) {
+// traktCmdTrackingOverview 追剧页主数据源（合并 Trakt + 本地订阅 + 飞牛媒体库在更剧集，并严格剔除已完结项）。
+func (b *Bridge) traktCmdTrackingOverview(a map[string]any, fnPost fnOSPostFunc, r *http.Request) (any, error) {
 	force := boolOf(a["force"])
 	slug := b.traktUserSlug()
-	cacheKey := "json:trakt:tracking:v2:" + slug
+	scope := watchScopeFromRequest(r)
+	cacheKey := "json:trakt:tracking:v3:" + scope + ":" + slug
 	if !force {
-		if c := traktMemCache.get(cacheKey, traktStatsTTL); c != nil {
+		if c := traktMemCache.get(cacheKey, 4*time.Hour); c != nil {
 			return c, nil
 		}
 	}
+	today := todayYmd()
 	localSubs := b.traktSubsGet()
+	libTVIDs := b.collectOngoingLibraryTVIDs(scope, force, fnPost)
 
-	// 未连接：本地订阅 + 排期 → watchlist（桌面同口径）
+	// 未连接 Trakt：本地订阅 ∪ 飞牛媒体库自动识别的在更剧集（仅保留真正在更/待播，不混入已完结老剧）
 	if !b.traktConnected() {
-		var reqs [][2]any
-		for _, s := range localSubs {
-			tid := int64Of(s["tmdb_id"])
-			if tid > 0 {
-				reqs = append(reqs, [2]any{strOr(s["media_type"], "tv"), tid})
+		reqs := [][2]any{}
+		seenReq := map[string]bool{}
+		pushReq := func(mt string, tid int64) {
+			if tid <= 0 {
+				return
 			}
+			k := mt + ":" + fmt.Sprint(tid)
+			if !seenReq[k] {
+				seenReq[k] = true
+				reqs = append(reqs, [2]any{mt, tid})
+			}
+		}
+		for _, s := range localSubs {
+			pushReq(strOr(s["media_type"], "tv"), int64Of(s["tmdb_id"]))
+		}
+		for _, tid := range libTVIDs {
+			pushReq("tv", tid)
 		}
 		sched := b.schedBatch(reqs)
 		watchlist := []map[string]any{}
-		for _, s := range localSubs {
-			tid := int64Of(s["tmdb_id"])
-			if tid <= 0 {
-				continue
+		added := map[string]bool{}
+		appendRow := func(mt string, tid int64, fromLibrary bool) {
+			k := mt + ":" + fmt.Sprint(tid)
+			if tid <= 0 || added[k] {
+				return
 			}
-			sc := sched[fmt.Sprintf("%s:%d", strOr(s["media_type"], "tv"), tid)]
-			if sc == nil {
-				continue
+			sc := sched[k]
+			if !isTrackableOngoing(mt, sc, today) {
+				return
 			}
+			added[k] = true
 			rd := strOf(sc["releaseDate"])
 			year := ""
 			if len(rd) >= 4 {
@@ -187,17 +300,36 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any) (any, error) {
 				lastAir = strOf(le["airDate"])
 			}
 			watchlist = append(watchlist, map[string]any{
-				"traktId": 0, "tmdbId": tid, "mediaType": strOr(s["media_type"], "tv"),
-				"title": strOf(sc["title"]), "poster": strOf(sc["poster"]),
-				"backdropPath": strOf(sc["backdropPath"]), "year": year,
-				"listedAt": "", "nextAirDate": nextAir, "lastAirDate": lastAir, "releaseDate": rd,
+				"traktId":      0,
+				"tmdbId":       tid,
+				"mediaType":    mt,
+				"title":        strOf(sc["title"]),
+				"poster":       strOf(sc["poster"]),
+				"backdropPath": strOf(sc["backdropPath"]),
+				"year":         year,
+				"listedAt":     "",
+				"nextAirDate":  nextAir,
+				"lastAirDate":  lastAir,
+				"releaseDate":  rd,
+				"status":       strOf(sc["status"]),
+				"inProduction": boolOf(sc["inProduction"]),
+				"fromLibrary":  fromLibrary,
 			})
 		}
+		for _, s := range localSubs {
+			appendRow(strOr(s["media_type"], "tv"), int64Of(s["tmdb_id"]), false)
+		}
+		for _, tid := range libTVIDs {
+			appendRow("tv", tid, true)
+		}
+		sortOngoingWatchlist(watchlist, today)
 		out := map[string]any{
 			"upNext": []any{}, "playback": []any{}, "calendar": []any{},
 			"watchlist": watchlist, "fetchedAt": time.Now().UnixMilli(),
 		}
-		traktMemCache.put(cacheKey, out)
+		if len(watchlist) > 0 || len(libTVIDs) > 0 {
+			traktMemCache.put(cacheKey, out)
+		}
 		return out, nil
 	}
 
@@ -486,7 +618,7 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any) (any, error) {
 		}
 	}
 
-	// watchlist：Trakt ∪ 本地订阅，带排期
+	// watchlist：Trakt Watchlist ∪ 本地订阅 ∪ 飞牛媒体库在更剧集，全部核验 TMDB 完结状态，剔除已完结剧与已上映旧电影
 	wlReqs := [][2]any{}
 	wlSeen := map[string]bool{}
 	addWlPair := func(mt string, tid int64) {
@@ -495,14 +627,6 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any) (any, error) {
 			if !wlSeen[k] {
 				wlSeen[k] = true
 				wlReqs = append(wlReqs, [2]any{mt, tid})
-			}
-		}
-	}
-	for _, x := range wlM {
-		if m, ok := x.(map[string]any); ok {
-			if mv, ok := m["movie"].(map[string]any); ok {
-				ids, _ := mv["ids"].(map[string]any)
-				addWlPair("movie", int64Of(ids["tmdb"]))
 			}
 		}
 	}
@@ -517,15 +641,34 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any) (any, error) {
 	for _, sub := range localSubs {
 		addWlPair(strOr(sub["media_type"], "tv"), int64Of(sub["tmdb_id"]))
 	}
-	if len(wlReqs) > 48 {
-		wlReqs = wlReqs[:48]
+	for _, tid := range libTVIDs {
+		addWlPair("tv", tid)
+	}
+	for _, x := range wlM {
+		if m, ok := x.(map[string]any); ok {
+			if mv, ok := m["movie"].(map[string]any); ok {
+				ids, _ := mv["ids"].(map[string]any)
+				addWlPair("movie", int64Of(ids["tmdb"]))
+			}
+		}
+	}
+	if len(wlReqs) > 120 {
+		wlReqs = wlReqs[:120]
 	}
 	sched := b.schedBatch(wlReqs)
 
 	watchlist := []map[string]any{}
 	addedKeys := map[string]bool{}
-	addWlRow := func(mt string, tid, traktID int64, title, poster, backdrop, year, listedAt string) {
-		sc := sched[fmt.Sprintf("%s:%d", mt, tid)]
+	addWlRow := func(mt string, tid, traktID int64, title, poster, backdrop, year, listedAt string, fromLibrary bool) {
+		k := fmt.Sprintf("%s:%d", mt, tid)
+		if tid <= 0 || addedKeys[k] {
+			return
+		}
+		sc := sched[k]
+		if !isTrackableOngoing(mt, sc, today) {
+			return
+		}
+		addedKeys[k] = true
 		nextAir, lastAir, rd := "", "", ""
 		if sc != nil {
 			rd = strOf(sc["releaseDate"])
@@ -535,31 +678,30 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any) (any, error) {
 			if le, ok := sc["lastEp"].(map[string]any); ok {
 				lastAir = strOf(le["airDate"])
 			}
-		}
-		meta := metaMap[fmt.Sprintf("%s:%d", mt, tid)]
-		watchlist = append(watchlist, map[string]any{
-			"traktId": traktID, "tmdbId": tid, "mediaType": mt,
-			"title": metaStr(meta, "title", title), "poster": metaStr(meta, "poster", poster),
-			"backdropPath": metaStr(meta, "backdropPath", backdrop), "year": metaStr(meta, "year", year),
-			"listedAt": listedAt, "nextAirDate": nextAir, "lastAirDate": lastAir, "releaseDate": rd,
-		})
-	}
-	for _, x := range wlM {
-		if m, ok := x.(map[string]any); ok {
-			if mv, ok := m["movie"].(map[string]any); ok {
-				ids, _ := mv["ids"].(map[string]any)
-				tid := int64Of(ids["tmdb"])
-				if tid <= 0 {
-					continue
-				}
-				addedKeys["movie:"+fmt.Sprint(tid)] = true
-				y := ""
-				if yv, ok := mv["year"].(float64); ok {
-					y = fmt.Sprintf("%d", int(yv))
-				}
-				addWlRow("movie", tid, int64Of(ids["trakt"]), strOf(mv["title"]), "", "", y, strOf(m["listed_at"]))
+			if year == "" && len(rd) >= 4 {
+				year = rd[:4]
 			}
 		}
+		meta := metaMap[k]
+		resolvedTitle := metaStr(meta, "title", strOr(sc["title"], title))
+		resolvedPoster := metaStr(meta, "poster", strOr(sc["poster"], poster))
+		resolvedBackdrop := metaStr(meta, "backdropPath", strOr(sc["backdropPath"], backdrop))
+		watchlist = append(watchlist, map[string]any{
+			"traktId":      traktID,
+			"tmdbId":       tid,
+			"mediaType":    mt,
+			"title":        resolvedTitle,
+			"poster":       resolvedPoster,
+			"backdropPath": resolvedBackdrop,
+			"year":         metaStr(meta, "year", year),
+			"listedAt":     listedAt,
+			"nextAirDate":  nextAir,
+			"lastAirDate":  lastAir,
+			"releaseDate":  rd,
+			"status":       strOf(sc["status"]),
+			"inProduction": boolOf(sc["inProduction"]),
+			"fromLibrary":  fromLibrary,
+		})
 	}
 	for _, x := range wlS {
 		if m, ok := x.(map[string]any); ok {
@@ -569,28 +711,43 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any) (any, error) {
 				if tid <= 0 {
 					continue
 				}
-				addedKeys["tv:"+fmt.Sprint(tid)] = true
 				y := ""
 				if yv, ok := s["year"].(float64); ok {
 					y = fmt.Sprintf("%d", int(yv))
 				}
-				addWlRow("tv", tid, int64Of(ids["trakt"]), strOf(s["title"]), "", "", y, strOf(m["listed_at"]))
+				addWlRow("tv", tid, int64Of(ids["trakt"]), strOf(s["title"]), "", "", y, strOf(m["listed_at"]), false)
+			}
+		}
+	}
+	for _, x := range wlM {
+		if m, ok := x.(map[string]any); ok {
+			if mv, ok := m["movie"].(map[string]any); ok {
+				ids, _ := mv["ids"].(map[string]any)
+				tid := int64Of(ids["tmdb"])
+				if tid <= 0 {
+					continue
+				}
+				y := ""
+				if yv, ok := mv["year"].(float64); ok {
+					y = fmt.Sprintf("%d", int(yv))
+				}
+				addWlRow("movie", tid, int64Of(ids["trakt"]), strOf(mv["title"]), "", "", y, strOf(m["listed_at"]), false)
 			}
 		}
 	}
 	for _, sub := range localSubs {
 		tid := int64Of(sub["tmdb_id"])
 		mt := strOr(sub["media_type"], "tv")
-		if tid <= 0 || addedKeys[mt+":"+fmt.Sprint(tid)] {
-			continue
-		}
 		if sc := sched[fmt.Sprintf("%s:%d", mt, tid)]; sc != nil {
-			addWlRow(mt, tid, 0, strOf(sc["title"]), strOf(sc["poster"]), strOf(sc["backdropPath"]), "", "")
+			addWlRow(mt, tid, 0, strOf(sc["title"]), strOf(sc["poster"]), strOf(sc["backdropPath"]), "", "", false)
 		}
 	}
-	sort.Slice(watchlist, func(i, j int) bool {
-		return strOf(watchlist[i]["listedAt"]) > strOf(watchlist[j]["listedAt"])
-	})
+	for _, tid := range libTVIDs {
+		if sc := sched[fmt.Sprintf("tv:%d", tid)]; sc != nil {
+			addWlRow("tv", tid, 0, strOf(sc["title"]), strOf(sc["poster"]), strOf(sc["backdropPath"]), "", "", true)
+		}
+	}
+	sortOngoingWatchlist(watchlist, today)
 
 	out := map[string]any{
 		"upNext": upNext, "playback": playback, "calendar": calendar,

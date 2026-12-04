@@ -1,5 +1,5 @@
 appname=fntvplus
-version=1.5.14
+version=1.5.15
 display_name=AniBox
 desc=AniBox 飞牛影视增强应用：基于飞牛 fnOS 统一网关与 OAuth 授权登录，影视文件零改动、卸载即还原。提供桌面端同款「放映厅 / 横滑」双轮播与「影院 / 原版」详情页、mpv 风格网页播放器（原画无损直连与自适应转码、三源弹幕渲染与搜索选源、ASS 字幕渲染、片头片尾跳过）、TMDB/Bangumi/Trakt/豆瓣同步与跨设备观看记忆。
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_uidir=ui
 desktop_applaunchname=fntvplus.Application
 ctl_stop=true
 disable_authorization_path=true
-changelog=1.5.14 网页体验升级：全面适配发现页宽屏铺满对齐与多端响应式布局（修复缩放下分段滑块错位与紧凑星期胶囊）；修复侧边栏轻提示全透明看不清问题；全新 Apple 风格双栏设置中心（支持主题/缩放/版式、播放与字幕偏好、Trakt/Bangumi 直连与本地缓存清理）。 1.5.13 切换飞牛 fnOS 纯统一网关架构与正式开发者证书分平台单架构签名包（x86 / arm），同步桌面端最新双轮播、影院详情页与 mpv 风格网页播放器。
+changelog=1.5.15 功能完善与体验修复：设置中心新增「返回」按钮与 Esc 快捷返回，并新增独立「弹幕」设置分类（支持显示样式、屏蔽规则及自建 danmu_api/弹弹play/B站扫码三源配置自检）；彻底修复观影记录模块（实时同步飞牛播放记录、三级竖版封面富化与多用户隔离）；修复全站顶栏刷新按钮；接入桌面端同款官网后台与社区账号「反馈与诊断」工单系统及侧栏未读红点；更新侧边栏底部卡片为「YDMY·彩奈」与 GitHub 项目入口。 1.5.14 适配发现页宽屏布局、修复轻提示透明底色并重构 Apple 风格双栏设置中心。

@@ -14,6 +14,14 @@ import {
 import { DetailSkeleton } from "./DetailSkeleton";
 // [lc-1629] 飞牛每集/条目自定义元数据操作弹层（编辑元数据 / 手动匹配 / 刷新 / 解除匹配）
 import { MetaEditModal, type MetaTarget } from "./MetaEditModal";
+import { BgmDetailSection } from "./BgmDetailSection";
+import { BgmMatchModal } from "./BgmMatchModal";
+import {
+  detectIsAnime,
+  extractBgmAnchorId,
+  extractOriginalTitle,
+  parseBgmDetailMeta,
+} from "./bgmMeta";
 import { BGM_PAGE, TAB_LABEL, bgmList, fnosCast, pickGenres } from "./helpers";
 // [GH#8] 播放失败要「看得见」：play-note 在 hero 区易被忽略（mac 用户「点击播放完全没反应」
 // 的反馈即此观感），错误同时走 App 全局 toast。
@@ -33,8 +41,9 @@ import { MovieHero } from "./MovieHero";
 import { MovieHeroEditorial } from "./MovieHeroEditorial";
 // [lc-2396] Polaris 版式（剧集/电影共用）：设置项 detailStyle = "polaris" 时整页由它渲染
 import { PolarisDetail } from "./polaris/PolarisDetail";
+import { PolarisSkeleton } from "./polaris/PolarisSkeleton";
+import { PolarisArtwork, type ImagePools } from "./polaris/PolarisArtwork";
 // [lc-1747] 在线播放恢复挂载（lc-1627 曾因功能搁置而注释，配套 Rust 加固已就位）。
-import { WebrsPanel } from "../webrs/WebrsPanel";
 // [lc-1783] 应用内下载字幕弹窗（迅雷/assrt/OpenSubtitles 扇出，下载自动挂载）
 import { SubtitlePickerModal } from "../common/SubtitlePickerModal";
 import { fmtDur, pick } from "../../lib/format";
@@ -45,10 +54,25 @@ import { DUR, prefersReducedMotion } from "../../lib/motion";
 import {
   artworkOwner,
   artworkUrl,
+  getArtworkRev,
+  getCachedDetailArtwork,
+  getPersistedDetailArtwork,
+  invalidateDetailArtworkCache,
+  readArtworkSources,
   readDetailArtwork,
   setDetailArtwork,
   type ArtworkRole,
+  type ArtworkSources,
 } from "../../lib/detailArtwork";
+import {
+  clearCachedTmdb,
+  getCachedTmdb,
+  getCachedTmdbId,
+  getCachedVisualSummary,
+  rememberTmdbId,
+  resolveStableVisual,
+  setCachedTmdb,
+} from "./detailVisualCache";
 import { useRefresh } from "../../hooks/useRefresh";
 import { BgmCharacter, BgmComment, BgmEpisodeRow, BgmMatch, BgmPerson, BgmRelated, BgmReview, BgmTag, Episode, MediaItem, MediaSpecs, MediaVersion, PersonTarget, PlayItem, Season, TmdbCreditPerson, TmdbCredits } from "../../types";
 
@@ -416,7 +440,8 @@ export function DetailView({
   continueList = [],
   webrsOn = false,
   movieDetailStyle = "editorial",
-  detailStyle = "original",
+  detailStyle = "polaris",
+  onAmbientSrc,
 }: {
   base: MediaItem;
   onBack: () => void;
@@ -437,6 +462,8 @@ export function DetailView({
    *  "original" = 原有版式（默认，行为一字未改）| "polaris" = Polaris 全屏详情页。
    *  走 polaris 时下面几条原始渲染分支全部让位（见 return 里的分支条件）。 */
   detailStyle?: "original" | "polaris";
+  /** [ambient-tint] 影院详情页上报背景/海报地址，供动态海报环境光同步采样 */
+  onAmbientSrc?: (src: string | null) => void;
 }) {
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [seasons, setSeasons] = useState<Season[]>([]);
@@ -538,11 +565,18 @@ export function DetailView({
   const seasonInitRef = useRef("");
   // [lc-1597] 播放结束后是否要跑一次「BGM 分集看过」同步（见下方 syncBgmRef 的 effect）
   const syncBgmRef = useRef(false);
-  // TMDB 完整详情（剧照/相似/更多）：「详情」「更多」两个标签页的 TMDB 侧数据源
-  const [tmdb, setTmdb] = useState<Record<string, unknown> | null>(null);
+  // TMDB 完整详情（剧照/相似/更多）：挂载首帧先查进程内缓存，二次进详情页 0ms 拿到最终高清图，绝不闪旧海报
+  const [tmdb, setTmdb] = useState<Record<string, unknown> | null>(() => getCachedTmdb(base.guid));
   // [lc-1507] TMDB 请求是否已 settle（成败都置位）：区分「加载中」（骨架）与「已失败」
   // （不再转骨架，改显示 Bangumi 简介兜底 / 空态）—— 否则失败后骨架永远转
-  const [tmdbDone, setTmdbDone] = useState(false);
+  const [tmdbDone, setTmdbDone] = useState<boolean>(() => Boolean(getCachedTmdb(base.guid)));
+  // 首屏防闪切兜底窗口：首次进入冷启且未命中缓存时，最多等 450ms 待 TMDB/本地偏好到位后再放行飞牛旧图
+  const [visualFallbackReady, setVisualFallbackReady] = useState(false);
+  useEffect(() => {
+    setVisualFallbackReady(false);
+    const t = window.setTimeout(() => setVisualFallbackReady(true), 450);
+    return () => window.clearTimeout(t);
+  }, [base.guid]);
   const [err, setErr] = useState("");
   // [lc-118] 详情页分段栏当前项
   const [tab, setTab] = useState("overview");
@@ -598,6 +632,7 @@ export function DetailView({
      都有落盘缓存，命中连请求都不发 —— 头像这类数据面修复后，刷新按钮必须能强制回源。 */
   const creditsForceRef = useRef(false);
   const tmdbForceRef = useRef(false);
+  const stillsForceRef = useRef(false);
   const [tmdbTick, setTmdbTick] = useState(0);
   // [lc-128] 剧照点击放大（original 尺寸：走同一套三级缓存，拉了即落盘）
   const [zoom, setZoom] = useState("");
@@ -611,6 +646,17 @@ export function DetailView({
   const [bgmEps, setBgmEps] = useState<BgmEpisodeRow[]>([]);
   // [lc-1401] Bangumi 条目详情（顶部标签框用它的 tags[]；与 bgm 匹配分开存，语义不同）
   const [bgmSub, setBgmSub] = useState<Record<string, unknown> | null>(null);
+  // 手动切换/纠正 Bangumi 条目弹层开关与重拉触发器
+  const [bgmPickerOpen, setBgmPickerOpen] = useState(false);
+  const [bgmReloadNonce, setBgmReloadNonce] = useState(0);
+  const [bgmMatchBusy, setBgmMatchBusy] = useState(false);
+  const [bgmMatchErr, setBgmMatchErr] = useState("");
+  // 记录每个条目是否已用 TMDB 原名/类型做过补搜（避免重复触发）
+  const bgmTmdbRetryRef = useRef("");
+  // 单飞去重（single-flight）：同一条目/季在 bgm_match 飞行期间，
+  // 多个并发面板（bgm_subject / bgm_episodes / 角色 / 评论 / 吐槽 / 关联）共用同一个 Promise，
+  // 防止进页瞬间同时向 Bangumi 发出 4~5 条重复搜索请求触发上游 502。
+  const bgmInflightRef = useRef<{ key: string; promise: Promise<BgmMatch | null> } | null>(null);
   // 注意：与吐槽一样**不做 busy 重入闸门** —— StrictMode 的双调用会「首跑 abort + 二跑早退」，
   // 骨架屏会永久卡住；靠 alive 标志丢弃过期结果即可（最坏情况是 dev 下多发一次请求）。
 
@@ -628,16 +674,7 @@ export function DetailView({
     return () => window.clearTimeout(t);
   }, [tab]);
 
-  /* [lc-2565] 剧集判定要容错：从「继续观看」进来的是 **Episode/Season** 条目
-     （guid 是集/季 guid、parent_guid 指向季/剧），按严格等值判断会把它当电影，
-     整页渲染成「杂志风」单页（mved-detail），海报/选集/右栏全丢（真机实证）。
-     Go 侧 get_continue_watching 已做剧级改写（continue_watching.go），这里是
-     第二道防线：即便上游形状变了（改写失效），Episode/Season 也不能走电影版式。 */
-  const typeLower = String(base.type ?? "").toLowerCase();
-  const isSeries =
-    base.type === "TvSeries" || base.type === "TV" ||
-    typeLower === "tvseries" || typeLower === "tv" ||
-    typeLower === "episode" || typeLower === "season";
+  const isSeries = base.type === "TvSeries" || base.type === "TV";
   // [lc-1652] 电影（非剧集、且有飞牛条目）走「沉浸式」样板版式；发现页占位条目保持原样
   const isMovie = !isSeries && !/^discover-/.test(base.guid);
   // [lc-1444] 发现页条目形态：guid 是 `discover-<tmdbId>` 占位标识（不是真飞牛 guid），
@@ -658,8 +695,10 @@ export function DetailView({
        ③ isSeries && episodes.length===0 && noFnOS && webrsOn && !epsLoading → 面板
      （③ 里 epsLoading 时右栏是"加载中…"占位，此时头部仍该显示本地集数，
        所以不把它算进"显示面板"。） */
+  /* [lc-2568] web 端不做在线资源：右上 Switch 已移除、WebrsPanel 已从渲染树删除，
+     showingWebrs 恒 false（头部永远显示本地选集信息，右栏永远走本地集列表）。 */
   const showingWebrs =
-    webrsOn &&
+    false &&
     (onlineMode ||
       (noFnOS && !isSeries) ||
       (noFnOS && isSeries && !epsLoading && episodes.length === 0));
@@ -682,7 +721,7 @@ export function DetailView({
      · 单季、多季第一季 → 允许（剧根 subject 就是这一季）；
      · 多季其它季 → 仅当本次 BGM 匹配确实命中了「当前季」且与剧根 subject 不同才允许，
        否则（回落剧根/第一季）一律禁用，避免把第一季的集标题/简介串过来。 */
-  const bgmSeriesSubjectId = Number(base.bgm_id ?? 0) || 0;
+  const bgmSeriesSubjectId = extractBgmAnchorId(data, base);
   const bgmCurrentSubjectId = Number(bgm?.subject_id ?? 0) || 0;
   const bgmMappingAllowed =
     !multiSeason ||
@@ -691,73 +730,147 @@ export function DetailView({
       bgmCurrentSubjectId > 0 &&
       bgmCurrentSubjectId !== bgmSeriesSubjectId);
 
-  // [lc-1444] Bangumi 定位统一入口：发现页右栏条目自带 bgm_id → **直连**（省一次标题匹配，
-  //   也不会匹配错同名番）；否则 bgm_match(标题+年)。结果写 bgmRef + setBgm，供
-  //   首屏标签框 / 影评 / 吐槽 / 更多 / 关联五个懒加载点共用同一条路径。
-  // [lc-1728] 多季条目：Bangumi 的 subject 是「按季」的（第二季是独立 subject）。原来只用剧根
-  //   标题匹配 → 永远命中第一季，于是切到第 2 季时标签/评分/角色/评论/关联全是第一季的数据。
-  //   现在第 2 季起用「剧名 + 季名/季号」重搜一次（cacheKey = 季 guid，独立缓存）；搜不到
-  //   才回落到剧根匹配（此时禁用按集号映射，避免串季）。
-  const resolveBgm = useCallback(async (): Promise<BgmMatch | null> => {
+  // [lc-1444] Bangumi 定位统一入口：支持精确锚点（base.bgm_id / trim_id bg<id>）、
+  //   双标题（中文名 + 日文/英文原名）、集数、动画类型信号，以及多季续集关联链优先。
+  //   带单飞去重（single-flight），避免同一详情页多个并发 effect 同时发出重复 bgm_match。
+  const resolveBgm = useCallback(async (forceMatch = false): Promise<BgmMatch | null> => {
     const cached = bgmRef.current;
-    if (cached) return cached;
-    const d = data ?? {};
-    const seriesTitle = String(pick(d, ["tvTitle", "title"]) ?? base.title).trim() || base.title;
-    let m: BgmMatch | null = null;
-    let seasonMatched = false;
-    if (multiSeason && seasonNo > 1) {
-      const sn = seasons[seasonIdx];
-      const rawSeasonTitle = String(sn?.title ?? "").trim();
-      const label = seasonLabelOf(sn, seasonIdx).no;
-      // 季名若是「第 N 季」这类泛称，就拼成「剧名 第N季」；否则若已含剧名直接用，避免重复。
-      const isGeneric = !rawSeasonTitle || /^第\s*\d+\s*季$/.test(rawSeasonTitle) || rawSeasonTitle === label;
-      const query = isGeneric
-        ? `${seriesTitle} ${label}`
-        : rawSeasonTitle.includes(seriesTitle)
-          ? rawSeasonTitle
-          : `${seriesTitle} ${rawSeasonTitle}`;
-      const year =
-        String(sn?.release_date || sn?.air_date || "").slice(0, 4) ||
-        String(base.release_date || "").slice(0, 4) ||
-        null;
+    if (cached && !forceMatch) return cached;
+    const flightKey = `${base.guid}:${bgmSeasonKey}`;
+    if (!forceMatch && bgmInflightRef.current?.key === flightKey) {
+      return bgmInflightRef.current.promise;
+    }
+
+    const run = (async (): Promise<BgmMatch | null> => {
+      setBgmMatchBusy(true);
+      setBgmMatchErr("");
       try {
-        const r = await invoke<BgmMatch | null>("bgm_match", {
-          query,
-          year,
-          mediaType: base.type ?? null,
-          cacheKey: seasonGuid || `season-${seasonNo}`,
-        });
-        if (r && r.subject_id) {
-          // 校验确实命中「当前季」：与剧根 subject 不同，或条目名里带明确季标记。
-          // 否则视为 bgm_match 去掉季后缀后的回落（第一季），不标记 seasonMatched，
-          // 从而禁用按集号映射，避免把第一季内容串过来。
-          const nm = `${r.name ?? ""} ${r.name_cn ?? ""}`;
-          const distinctFromSeries = bgmSeriesSubjectId > 0 && r.subject_id !== bgmSeriesSubjectId;
-          seasonMatched = distinctFromSeries || looksLikeSeason(nm, seasonNo);
-          m = r;
+        const d = data ?? {};
+        const seriesTitle = String(pick(d, ["tvTitle", "title"]) ?? base.title).trim() || base.title;
+        const origTitle = extractOriginalTitle(d, tmdb, seriesTitle);
+        const tmdbGenreList: string[] = Array.isArray(tmdb?.genres)
+          ? (tmdb?.genres as unknown[]).map((x) => String(x))
+          : [];
+        const isAnime = detectIsAnime(d, tmdbGenreList);
+        const anchorId = extractBgmAnchorId(d, base);
+        const currentSeason = seasons[seasonIdx];
+        const seasonEpCount =
+          Number(currentSeason?.number_of_episodes ?? currentSeason?.local_number_of_episodes ?? 0) ||
+          episodes.length ||
+          Number(base.number_of_episodes ?? base.local_number_of_episodes ?? 0) ||
+          null;
+
+        let m: BgmMatch | null = null;
+        let seasonMatched = false;
+
+        if (multiSeason && seasonNo > 1) {
+          const sn = seasons[seasonIdx];
+          const rawSeasonTitle = String(sn?.title ?? "").trim();
+          const label = seasonLabelOf(sn, seasonIdx).no;
+          const isGeneric = !rawSeasonTitle || /^第\s*\d+\s*季$/.test(rawSeasonTitle) || rawSeasonTitle === label;
+          const query = isGeneric
+            ? `${seriesTitle} ${label}`
+            : rawSeasonTitle.includes(seriesTitle)
+              ? rawSeasonTitle
+              : `${seriesTitle} ${rawSeasonTitle}`;
+          const year =
+            String(sn?.release_date || sn?.air_date || "").slice(0, 4) ||
+            String(base.release_date || "").slice(0, 4) ||
+            null;
+
+          // 多季优先尝试：若已知剧根/第 1 季 BGM ID，顺着「续集」关联链按季号推进（第 2 季走 1 步）
+          if (anchorId > 0 && seasonNo <= 5 && !forceMatch) {
+            try {
+              let curId = anchorId;
+              let stepHit: BgmRelated | null = null;
+              for (let step = 2; step <= seasonNo; step++) {
+                const rels = bgmList<BgmRelated>(await invoke<BgmRelated[]>("bgm_related", { id: curId }));
+                const sequels = rels.filter((r) => String(r.relation ?? "").includes("续集") && Number(r.id) > 0);
+                if (!sequels.length) {
+                  stepHit = null;
+                  break;
+                }
+                const pickedRel =
+                  (step === seasonNo &&
+                    sequels.find((r) => looksLikeSeason(`${r.name ?? ""} ${r.name_cn ?? ""}`, seasonNo))) ||
+                  sequels[0];
+                curId = Number(pickedRel.id);
+                stepHit = pickedRel;
+              }
+              if (stepHit && Number(stepHit.id) > 0) {
+                m = {
+                  subject_id: Number(stepHit.id),
+                  name: stepHit.name,
+                  name_cn: stepHit.name_cn,
+                  matched_by: "sequel-chain",
+                };
+                seasonMatched = true;
+              }
+            } catch {
+              /* 续集链失败 → 回落关键字匹配 */
+            }
+          }
+
+          if (!m) {
+            const seasonOrig = origTitle ? `${origTitle} Season ${seasonNo}` : null;
+            try {
+              const r = await invoke<BgmMatch | null>("bgm_match", {
+                query,
+                year,
+                mediaType: base.type ?? null,
+                cacheKey: seasonGuid || `season-${seasonNo}`,
+                originalTitle: seasonOrig,
+                episodeCount: seasonEpCount,
+                isAnime: isAnime ?? null,
+                force: forceMatch || null,
+              });
+              if (r && r.subject_id) {
+                const nm = `${r.name ?? ""} ${r.name_cn ?? ""}`;
+                const distinctFromSeries = anchorId > 0 && r.subject_id !== anchorId;
+                seasonMatched = distinctFromSeries || r.matched_by === "manual" || looksLikeSeason(nm, seasonNo);
+                m = r;
+              }
+            } catch {
+              /* 季匹配失败 → 回落剧根匹配（下面） */
+            }
+          }
         }
-      } catch {
-        /* 季匹配失败 → 回落剧根匹配（下面） */
+
+        if (!m) {
+          if (anchorId > 0 && (!multiSeason || seasonNo <= 1)) {
+            m = { subject_id: anchorId, matched_by: "anchor" };
+          } else {
+            const r = await invoke<BgmMatch | null>("bgm_match", {
+              query: seriesTitle,
+              year: String(base.release_date || "").slice(0, 4) || null,
+              mediaType: base.type ?? null,
+              cacheKey: base.guid,
+              originalTitle: origTitle || null,
+              episodeCount: seasonEpCount,
+              isAnime: isAnime ?? null,
+              force: forceMatch || null,
+            });
+            m = r && r.subject_id ? r : null;
+          }
+        }
+        bgmSeasonMatchedRef.current = seasonMatched;
+        bgmRef.current = m;
+        setBgm(m);
+        return m;
+      } catch (e) {
+        setBgmMatchErr(String(e));
+        throw e;
+      } finally {
+        setBgmMatchBusy(false);
+        if (bgmInflightRef.current?.key === flightKey) {
+          bgmInflightRef.current = null;
+        }
       }
-    }
-    if (!m) {
-      if (base.bgm_id && (!multiSeason || seasonNo <= 1)) {
-        m = { subject_id: base.bgm_id };
-      } else {
-        const r = await invoke<BgmMatch | null>("bgm_match", {
-          query: seriesTitle,
-          year: String(base.release_date || "").slice(0, 4) || null,
-          mediaType: base.type ?? null,
-          cacheKey: base.guid,
-        });
-        m = r && r.subject_id ? r : null;
-      }
-    }
-    bgmSeasonMatchedRef.current = seasonMatched;
-    bgmRef.current = m;
-    setBgm(m);
-    return m;
-  }, [base.bgm_id, base.guid, base.title, base.type, base.release_date, data, multiSeason, seasonIdx, seasons, seasonGuid, seasonNo, bgmSeriesSubjectId]);
+    })();
+
+    bgmInflightRef.current = { key: flightKey, promise: run };
+    return run;
+  }, [base, data, tmdb, multiSeason, seasonIdx, seasons, seasonGuid, seasonNo, episodes.length, bgmSeasonKey]);
 
   /** [lc-128] TMDB 精确锚点：飞牛条目 `trim_id` 形如 `tm63578`（TMDB id）/ `tt325158`（IMDb id）/
    *  `bg456080`（Bangumi，无 TMDB id）；另有显式 `tmdb_id`/`imdb_id` 字段时优先。有锚点就**直接定位**，
@@ -804,13 +917,17 @@ export function DetailView({
     const sig = `s${seasonNo}:${missingNums.join(",")}`;
     const prev = stillReqRef.current.get(cacheKey);
     const now = Date.now();
-    if (prev) {
+    const forceManual = stillsForceRef.current;
+    stillsForceRef.current = false;
+    if (prev && !forceManual) {
       if (prev.sig === sig) return; // 同一签名：已请求过，去重
       if (now - prev.at < STILL_RETRY_COOLDOWN_MS) return; // 换签名：短冷却
     }
+    // 首次进入优先走后端 30 天本地缓存（force: false）；仅在手动刷新或同会话内集列表变化时强刷
+    const shouldForce = forceManual || Boolean(prev && prev.sig !== sig);
     stillReqRef.current.set(cacheKey, { sig, at: now });
     invoke<{ episodes?: { episodeNumber?: number; still?: string }[] }>("tmdb_season_stills", {
-      arg: { tmdbId, seasonNumber: seasonNo, force: true },
+      arg: { tmdbId, seasonNumber: seasonNo, force: shouldForce || undefined },
     })
       .then((r) => {
         const map: Record<number, string> = {};
@@ -824,7 +941,7 @@ export function DetailView({
       .catch(() => {
         /* 静默降级：不弹错、不影响选集与播放 */
       });
-  }, [isSeries, noFnOS, episodes, tmdbAnchor.tmdbId, seasons, seasonIdx]);
+  }, [isSeries, noFnOS, episodes, tmdbAnchor.tmdbId, seasons, seasonIdx, tmdbTick]);
 
   // [lc-1629] 统一的「带 force 重取」：置三个 force ref + bump progTick，让条目详情/季/集都跳过缓存。
   //   播放结束（lc-1595）与元数据写操作成功后（编辑/匹配/刷新/解除）共用同一条路径。
@@ -833,13 +950,18 @@ export function DetailView({
     forceEpsRef.current = true;
     syncBgmRef.current = true;
     setProgTick((n) => n + 1);
-    /* [lc-2286] TMDB 数据面强制回源：credits 懒加载门控重开 + force 传给 Rust 跳过落盘缓存 */
+    /* [lc-2286] TMDB 数据面强制回源：credits 懒加载门控重开 + force 传给后端跳过落盘缓存 */
+    clearCachedTmdb(base.guid);
+    invalidateDetailArtworkCache();
     creditsLoadedRef.current = false;
     creditsForceRef.current = true;
     tmdbForceRef.current = true;
+    stillsForceRef.current = true;
+    stillReqRef.current.clear();
     setCreditsNonce((n) => n + 1);
     setTmdbTick((n) => n + 1);
-  }, []);
+    setArtworkTick((n) => n + 1);
+  }, [base.guid]);
 
   /* ── [lc-1640] 顶栏 ⟳：复用 refreshAll（带 force 重取条目详情/季/集，跳过 120 天/10 分钟缓存）──
      完成信号：详情主体请求会把 data（先被清空、再回填）——用 dataReady 的 false→true 收尾；
@@ -1083,20 +1205,37 @@ export function DetailView({
   //   bgmSub，晚于 data 到达）—— lc-1507 把它加进依赖后，bgmSub 一到就会重跑本段；若每次都
   //   setTmdb(null)，已渲染的 TMDB 海报会被先清后取：封面在「TMDB 图 → 飞牛图 → TMDB 图」
   //   之间连跳（用户反馈「进入详情页后封面会跳动一下」的根因）。用 ref 认条目 guid。
-  const tmdbGuidRef = useRef("");
+  // 记住飞牛条目解析出的 TMDB id，下次进入同一条目可在第 0ms 并行读取艺术图偏好与 TMDB 详情
+  useEffect(() => {
+    const id = Number(tmdbAnchor.tmdbId || base.tmdb_id || 0) || 0;
+    if (id > 0) rememberTmdbId(base.guid, id);
+  }, [base.guid, base.tmdb_id, tmdbAnchor.tmdbId]);
+
+  const tmdbGuidRef = useRef(base.guid);
   useEffect(() => {
     if (tmdbGuidRef.current !== base.guid) {
       tmdbGuidRef.current = base.guid;
-      setTmdb(null);
-      setTmdbDone(false);
+      const cached = getCachedTmdb(base.guid);
+      setTmdb(cached);
+      setTmdbDone(Boolean(cached));
     }
-    // 等条目详情到位再发：锚点（trim_id 等）就来自它，先发一次纯标题搜索再重发纯属浪费。
-    // [lc-1444] 发现页条目例外：条目自带 tmdb_id，直接精确定位，不等（也没有）飞牛详情。
-    if (!dataReady || !tmdbTitle) return;
+    const forceDetails = tmdbForceRef.current;
+    const earlyTmdbId = Number(base.tmdb_id || 0) || getCachedTmdbId(base.guid) || 0;
+    // 有已知 TMDB id 时第 0ms 即与飞牛详情并行发起；否则等飞牛详情返回锚点后再发，避免浪费纯标题搜
+    if ((!dataReady && earlyTmdbId <= 0) || !tmdbTitle) return;
+    // 已命中进程内缓存且非顶栏强制刷新：无需重复清空或重打一次请求
+    if (!forceDetails && getCachedTmdb(base.guid)) {
+      setTmdbDone(true);
+      return;
+    }
     let alive = true;
     // [lc-2286] 顶栏 ⟳ 强制回源（一次性标志：effect 因 tmdbTick 重跑时取走并复位）
-    const forceDetails = tmdbForceRef.current;
     tmdbForceRef.current = false;
+    const resolvedTmdbIdStr = noFnOS
+      ? base.tmdb_id
+        ? String(base.tmdb_id)
+        : undefined
+      : tmdbAnchor.tmdbId || (earlyTmdbId > 0 ? String(earlyTmdbId) : undefined);
     const fetchDetails = (title: string, year: string) =>
       invoke<Record<string, unknown>>("tmdb_show_details", {
         arg: {
@@ -1105,11 +1244,7 @@ export function DetailView({
           force: forceDetails || undefined,
           mediaType: base.type === "Movie" ? "movie" : "tv",
           trimId: tmdbAnchor.trimId || undefined,
-          tmdbId: noFnOS
-            ? base.tmdb_id
-              ? String(base.tmdb_id)
-              : undefined // 右栏新番条目没有 TMDB id → 走标题搜索
-            : tmdbAnchor.tmdbId || undefined,
+          tmdbId: resolvedTmdbIdStr,
           imdbId: tmdbAnchor.imdbId || undefined,
         },
       });
@@ -1132,7 +1267,10 @@ export function DetailView({
         }
       }
       if (!alive) return;
-      if (d) setTmdb(d);
+      if (d) {
+        setCachedTmdb(base.guid, d);
+        setTmdb(d);
+      }
       setTmdbDone(true);
     })();
     return () => {
@@ -1191,6 +1329,8 @@ export function DetailView({
     setRelatedBusy(false);
     setBgmEps([]);
     setBgmSub(null);
+    setBgmMatchErr("");
+    bgmInflightRef.current = null;
     setZoom("");
   }, [base.guid]);
 
@@ -1201,10 +1341,12 @@ export function DetailView({
   useEffect(() => {
     if (!multiSeason) return;
     bgmRef.current = null;
+    bgmInflightRef.current = null;
     bgmSeasonMatchedRef.current = false;
     setBgm(null);
     setBgmProbed(false);
     setBgmSub(null);
+    setBgmMatchErr("");
     setBgmEps([]);
     commentsOffset.current = 0;
     commentsDoneRef.current = false;
@@ -1238,30 +1380,63 @@ export function DetailView({
     setRelatedBusy(false);
   }, [bgmSeasonKey, multiSeason]);
 
-  // [lc-1401] 条目详情（bgm_subject）：新版式顶部的「标签框」用它（tags[]），**必须一开始就有**，
-  // 所以不再等用户点某个标签页 —— 匹配 + 详情两次请求在进页面时就发（都走镜像 + 落盘缓存：
-  // match 30 天、subject 6h），首屏不等它们（标签框自己显示骨架屏）。
+  // [lc-1401] 条目详情（bgm_subject）：新版式顶部的「标签框」与「Bangumi 资料」块用它，**必须一开始就有**，
+  // 所以不再等用户点某个标签页 —— 匹配 + 详情两次请求在进页面时就发（都走镜像 + 落盘缓存），
+  // 首屏不等它们。若 TMDB 晚到并补齐了原名且先前未命中，则补搜一次。
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
         let m = bgmRef.current;
         if (!m) {
-          m = await resolveBgm();
+          m = await resolveBgm(bgmReloadNonce > 0);
           if (!alive) return;
           setBgmProbed(true);
         }
-        if (!m) return;
+        if (!m) {
+          if (alive) setBgmSub(null);
+          return;
+        }
         const s = await invoke<Record<string, unknown>>("bgm_subject", { id: m.subject_id });
         if (alive && s && !(s as { error?: unknown }).error) setBgmSub(s);
       } catch {
-        /* 标签框拉不到就空着（下面的各标签页有各自的失败重试），绝不阻塞首屏 */
+        /* 拉不到就空着（下面的各标签页有各自的失败重试），绝不阻塞首屏 */
       }
     })();
     return () => {
       alive = false;
     };
-  }, [base.guid, data, bgmSeasonKey]);
+  }, [base.guid, data, bgmSeasonKey, bgmReloadNonce]);
+
+  // TMDB 晚到带来日文/英文原名且此前未匹配到 BGM 时，按条目补搜一次（提高中译名差异番剧的命中率）
+  useEffect(() => {
+    if (!tmdb || bgmRef.current) return;
+    const retryKey = `${base.guid}:${bgmSeasonKey}`;
+    if (bgmTmdbRetryRef.current === retryKey) return;
+    const mainTitle = String(pick(data ?? {}, ["tvTitle", "title"]) ?? base.title).trim() || base.title;
+    const orig = extractOriginalTitle(data, tmdb, mainTitle);
+    const tmdbGenreList: string[] = Array.isArray(tmdb?.genres)
+      ? (tmdb?.genres as unknown[]).map((x) => String(x))
+      : [];
+    const isAnime = detectIsAnime(data, tmdbGenreList);
+    // 明确非动画不再补搜；只有带原名或是动画时才补搜一次
+    if (isAnime === false || !orig) return;
+    bgmTmdbRetryRef.current = retryKey;
+    let alive = true;
+    (async () => {
+      try {
+        const m = await resolveBgm(false);
+        if (!alive || !m) return;
+        const s = await invoke<Record<string, unknown>>("bgm_subject", { id: m.subject_id });
+        if (alive && s && !(s as { error?: unknown }).error) setBgmSub(s);
+      } catch {
+        /* 补搜失败静默 */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [tmdb, base.guid, base.title, data, bgmSeasonKey, resolveBgm]);
 
   // [lc-1412] 评论（长影评）懒加载：与吐槽同款（切到该页才发、复用 bgmRef 匹配、nonce 重试），
   // 数据源换成 /p1/.../reviews。与吐槽**互相独立**：各自有自己的 offset/到底/错误态。
@@ -1674,7 +1849,8 @@ export function DetailView({
   //   → 飞牛 posters（数组取最大 / 字符串直取）→ 列表页带来的 base.poster → 空（再兜 BGM 封面）。
   //   为什么换源：飞牛的 posters 常是**单个字符串**（它自己抓的小 webp），选无可选、放大必糊。
   //   图片仍走 fntvimg 代理，**拉了即落盘**，不会因为换档位而重复下载。
-  const tmdbHeroPoster = String((tmdb ?? {}).heroPoster ?? "");
+  const persistedVisual = getCachedVisualSummary(base.guid);
+  const tmdbHeroPoster = String((tmdb ?? {}).heroPoster ?? persistedVisual?.heroPoster ?? "");
   // 档位选 w500 而不是 original：本海报的**显示尺寸只有 132×198**（.dv2-poster），
   //   w500 已是 3.8 倍密度、放大到极限也看不出差别，而 original（2000×3000，实测 ~260KB）
   //   纯属浪费 —— 多出的解码时间与内存都花在把 2000px 缩到 132px 上。
@@ -1757,14 +1933,14 @@ export function DetailView({
      「中文优先 + 面积最大」挑好）：primary 给深色主题（白字）、alt 给浅色主题（深字）。
      与 MovieHeroEditorial 的 pickLogos 同口径 —— 取不到就是空串，组件回退文字标题。 */
   const tmdbHeroLogoLight = (() => {
-    const a = String(tmdb?.titleLogoAlt ?? "").trim();
-    const p = String(tmdb?.titleLogo ?? "").trim();
+    const a = String(tmdb?.titleLogoAlt ?? persistedVisual?.titleLogoAlt ?? "").trim();
+    const p = String(tmdb?.titleLogo ?? persistedVisual?.titleLogo ?? "").trim();
     const pick1 = a.startsWith("/") ? a : p.startsWith("/") ? p : "";
     return pick1 ? tmdbImg(pick1, "w500") : "";
   })();
   const tmdbHeroLogoDark = (() => {
-    const a = String(tmdb?.titleLogoAlt ?? "").trim();
-    const p = String(tmdb?.titleLogo ?? "").trim();
+    const a = String(tmdb?.titleLogoAlt ?? persistedVisual?.titleLogoAlt ?? "").trim();
+    const p = String(tmdb?.titleLogo ?? persistedVisual?.titleLogo ?? "").trim();
     const pick1 = p.startsWith("/") ? p : a.startsWith("/") ? a : "";
     return pick1 ? tmdbImg(pick1, "w500") : "";
   })();
@@ -1906,6 +2082,45 @@ export function DetailView({
     String(pick(bgmSub ?? {}, ["date"]) ?? "").trim() ||
     String(pick(tmdb ?? {}, ["airDate"]) ?? "").trim();
   const ratingSubjectId = bgm?.subject_id ?? base.bgm_id ?? null;
+  const bgmMeta = parseBgmDetailMeta(bgmSub, ratingSubjectId);
+  const bgmCacheKey = multiSeason && seasonNo > 1 ? seasonGuid || `season-${seasonNo}` : base.guid;
+  const applyManualBgm = useCallback(
+    (next: BgmMatch | null, action: "override" | "clear" | "disable") => {
+      // 清空关联子状态，切到新条目或恢复自动匹配时重新拉取对应数据
+      bgmRef.current = next;
+      bgmSeasonMatchedRef.current = Boolean(next && multiSeason && seasonNo > 1);
+      setBgm(next);
+      setBgmSub(null);
+      setBgmEps([]);
+      reviewsOffset.current = 0;
+      reviewsDoneRef.current = false;
+      setReviews([]);
+      setReviewsDone(false);
+      setReviewsErr("");
+      commentsOffset.current = 0;
+      commentsDoneRef.current = false;
+      setComments([]);
+      setCommentsDone(false);
+      setCommentsErr("");
+      moreLoadedRef.current = false;
+      setChars([]);
+      setPersons([]);
+      setMoreErr("");
+      relatedLoadedRef.current = false;
+      setRelated([]);
+      setRelatedErr("");
+      if (action === "override" && next?.subject_id) {
+        showAppToast(`已切换 Bangumi 条目为「${next.name_cn || next.name || `#${next.subject_id}`}」`);
+        setBgmReloadNonce((n) => n + 1);
+      } else if (action === "clear") {
+        showAppToast("已恢复自动匹配，正在重新识别 Bangumi 条目");
+        setBgmReloadNonce((n) => n + 1);
+      } else if (action === "disable") {
+        showAppToast("已解除当前条目的 Bangumi 关联");
+      }
+    },
+    [multiSeason, seasonNo],
+  );
   // [lc-1598] 「有观看记录」判据（给评分组件的状态按钮用）：条目级 watched/ts 有值，或任意一集有进度/已看。
   //   为 true 时 RatingWidget 会把「未追 / 想看」默认改成「在看」（用户要求）。
   // [lc-1728] 多季：剧根的 watched/ts 是「整部/第一季」口径，不能代表当前季；只认本季各集进度。
@@ -2139,30 +2354,80 @@ export function DetailView({
   const [mediaSpecs, setMediaSpecs] = useState<MediaSpecs | null>(null);
 
   /* [lc-2417] 图片偏好（艺术图选择器）——照 WWPlayer 的 detailArtworkStore。
-     owner 串由 tmdbId + 媒体类型组成（源实现用 sourceServerId/libraryId/embyId，
-     本项目没有那套概念，用 TMDB 身份最稳定：同一部剧的所有集共用一个 owner）。
-     picks 存的是本地文件绝对路径（后端已按 role 落成 webp）。 */
-  const [artworkPicks, setArtworkPicks] = useState<Partial<Record<ArtworkRole, string>>>({});
+     owner 串由 tmdbId + 媒体类型组成（同剧共用一个 owner）。
+     提前用 tmdb / tmdbAnchor / base.tmdb_id / 进程缓存 解析 owner 并同步读内存缓存，
+     与飞牛详情、TMDB 详情三路并行，彻底消除「先画旧图再切偏好图」的串联闪烁。 */
+  const resolvedArtworkTmdbId =
+    Number((tmdb ?? {}).tmdbId ?? 0) ||
+    Number(tmdbAnchor.tmdbId || 0) ||
+    Number(base.tmdb_id || 0) ||
+    Number(persistedVisual?.tmdbId || 0) ||
+    getCachedTmdbId(base.guid) ||
+    0;
+  const artworkOwnerStr = resolvedArtworkTmdbId
+    ? artworkOwner(resolvedArtworkTmdbId, isSeries ? "tv" : "movie")
+    : "";
+  const [artworkPicks, setArtworkPicks] = useState<Partial<Record<ArtworkRole, string>>>(() =>
+    artworkOwnerStr ? getPersistedDetailArtwork(artworkOwnerStr) ?? {} : {},
+  );
+  /** 已完成偏好读取的 owner（命中本会话或跨重启持久化镜像时挂载首帧即等于 artworkOwnerStr，零等待零闪切） */
+  const [artworkSettledOwner, setArtworkSettledOwner] = useState<string>(() =>
+    artworkOwnerStr && getPersistedDetailArtwork(artworkOwnerStr) !== undefined ? artworkOwnerStr : "",
+  );
+  /** 已存偏好对应的 TMDB 源路径映射（用于艺术图列表去重，避免保存后重复显示） */
+  const [artworkSources, setArtworkSources] = useState<ArtworkSources>(() =>
+    artworkOwnerStr ? readArtworkSources(artworkOwnerStr) : {},
+  );
   /** 重读偏好用的计数器（保存失败/外部改动时 bump 一次即可重新拉） */
   const [artworkTick, setArtworkTick] = useState(0);
   /** 偏好变化后真正生效的图（供首屏背景/海报/Logo 使用）；null = 用默认 */
   const [artworkApplied, setArtworkApplied] = useState<Partial<Record<ArtworkRole, string | null>>>({});
-  const artworkOwnerStr = (() => {
-    const id = Number((tmdb ?? {}).tmdbId ?? 0) || 0;
-    if (!id) return "";
-    return artworkOwner(id, isSeries ? "tv" : "movie");
-  })();
+  const lastArtworkOwnerRef = useRef(artworkOwnerStr);
+  useEffect(() => {
+    if (lastArtworkOwnerRef.current !== artworkOwnerStr) {
+      lastArtworkOwnerRef.current = artworkOwnerStr;
+      setArtworkApplied({});
+      if (!artworkOwnerStr) {
+        setArtworkPicks({});
+        setArtworkSources({});
+        setArtworkSettledOwner("");
+        return;
+      }
+      const persisted = getPersistedDetailArtwork(artworkOwnerStr);
+      if (persisted !== undefined) {
+        setArtworkPicks(persisted);
+        setArtworkSettledOwner(artworkOwnerStr);
+      } else {
+        setArtworkPicks({});
+        setArtworkSettledOwner("");
+      }
+      setArtworkSources(readArtworkSources(artworkOwnerStr));
+    }
+  }, [artworkOwnerStr]);
   useEffect(() => {
     if (!artworkOwnerStr) return;
+    if (artworkTick === 0 && getCachedDetailArtwork(artworkOwnerStr) !== undefined) {
+      setArtworkSettledOwner(artworkOwnerStr);
+      return;
+    }
     let alive = true;
     readDetailArtwork(artworkOwnerStr)
       .then((p) => {
-        if (alive) setArtworkPicks(p);
+        if (!alive) return;
+        setArtworkPicks((prev) =>
+          (prev.poster ?? "") === (p.poster ?? "") &&
+          (prev.backdrop ?? "") === (p.backdrop ?? "") &&
+          (prev.logo ?? "") === (p.logo ?? "")
+            ? prev
+            : p,
+        );
+        setArtworkSettledOwner(artworkOwnerStr);
       })
       .catch((e) => {
         // 读不到偏好不影响详情页可用性（默认图照常显示），只记日志
         console.warn("[detail:artwork:preferences]", e);
-        if (alive) setArtworkPicks({});
+        if (!alive) return;
+        setArtworkSettledOwner(artworkOwnerStr);
       });
     return () => {
       alive = false;
@@ -2181,18 +2446,23 @@ export function DetailView({
         else delete next[role];
         return next;
       });
+      setArtworkSources(readArtworkSources(artworkOwnerStr));
       // 让加载 effect 重跑一次：以磁盘为准再校一遍（保存与读取口径必须一致）
       setArtworkTick((t) => t + 1);
-      /* [lc-2420] 广播一次：首页轮播也要跟着换图。
-         用户报「首页轮播图都设置成新的，怎么打开还是旧的，要手动再切换一次」——
-         首页的偏好是 App 层单独读的（按 owner 批量），详情页改完必须通知它重读，
-         否则要等下一次 carousel 变化才生效。 */
-      void emit("artwork://prefs-changed", { owner: artworkOwnerStr, role, path: localPath });
-      /* [lc-2419] 返回**本地文件路径**：调用方要用它做展示源。
-         返回 src（TMDB 路径）会让 <img src="/abc.jpg"> 解析成应用自身地址 → 裂图。 */
+      /* [lc-2420] 广播一次：首页轮播也要同步替换（携带 rev/guid/tmdbId/mediaType 供 0ms 原地生效）。 */
+      void emit("artwork://prefs-changed", {
+        owner: artworkOwnerStr,
+        role,
+        path: localPath || null,
+        rev: localPath ? getArtworkRev(localPath) : 0,
+        guid: base.guid,
+        tmdbId: resolvedArtworkTmdbId,
+        mediaType: isSeries ? "tv" : "movie",
+      });
+      /* [lc-2419] 返回规范保存值（网页端为 tmdb-pref:/xxx.jpg）：调用方拿它送进 artworkUrl() 做展示源。 */
       return localPath;
     },
-    [artworkOwnerStr],
+    [artworkOwnerStr, base.guid, resolvedArtworkTmdbId, isSeries],
   );
   const fetchMediaVersions = useCallback(async (guid: string) => {
     const cached = versionCacheRef.current.get(guid);
@@ -2350,25 +2620,45 @@ export function DetailView({
      这一页在影院版式下纯重复。
      注意：过滤后**没有 overview 兜底了**，所以归一化的兜底值是第一个剩余项
      （评论），不能写死 "overview"，否则 activeTab 会永远落在一个不在列表里的值。 */
-  const pdtTabIds = tabIds.filter(
-    (id) => id !== "overview" && id !== "more" && id !== "extra",
-  );
+  /* [lc-2413] 影院版式标签页规划：
+     · 有 Bangumi 收录时：展示「角色（BGM 角色/CV + 制作人员）/ 评论 / 吐槽 / 关联（仅 BGM 关联）/ 讨论」；
+     · 无 Bangumi 收录时：过滤掉角色与关联（上方已有主演横排、下方已有相关推荐横排），仅保留「讨论」。
+     · 仅剩 1 个页签时直出新版原生区块标题，无页签时不渲染空壳。 */
+  const pdtTabIds: string[] = hasBgmId
+    ? ["more", "reviews", "comments", "related", ...communityTabIds]
+    : [...communityTabIds];
   const pdtActiveTab = pdtTabIds.includes(activeTab) ? activeTab : (pdtTabIds[0] ?? "");
-  const pdtTabsNavEl = (
-    <nav className="dseg dv2-seg" role="tablist">
-      {pdtTabIds.map((id) => (
-        <button
-          key={id}
-          role="tab"
-          aria-selected={pdtActiveTab === id}
-          className={`dseg-btn${pdtActiveTab === id ? " active" : ""}`}
-          onClick={() => setTab(id)}
-        >
-          {TAB_LABEL[id]}
-        </button>
-      ))}
-    </nav>
-  );
+  /* 修复新版详情页首屏默认页签懒加载未触发的问题：
+     四个 BGM 懒加载 effect 监听的是内部 `tab` 状态，进入新版详情页时 `tab` 初始为 "overview"，
+     必须同步到归一后的 `pdtActiveTab`，首屏默认页签（角色/讨论）才能立即发起请求。 */
+  useEffect(() => {
+    if (detailStyle === "polaris" && pdtActiveTab && tab !== pdtActiveTab) {
+      setTab(pdtActiveTab);
+    }
+  }, [detailStyle, pdtActiveTab, tab]);
+  const pdtTabsNavEl =
+    pdtTabIds.length === 0 ? null : pdtTabIds.length === 1 ? (
+      <div className="pdt-section-head pdt-tabs-single-head">
+        <span className="pdt-heading">{TAB_LABEL[pdtTabIds[0]]}</span>
+      </div>
+    ) : (
+      <div className="pdt-tabs-head">
+        <nav className="pdt-tabs-seg" role="tablist" aria-label="详情扩展内容">
+          {pdtTabIds.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={pdtActiveTab === id}
+              className={`pdt-tabs-btn${pdtActiveTab === id ? " active" : ""}`}
+              onClick={() => setTab(id)}
+            >
+              {TAB_LABEL[id]}
+            </button>
+          ))}
+        </nav>
+      </div>
+    );
 
   const tabsNavEl = (
     <nav className="dseg dv2-seg" role="tablist">
@@ -2383,29 +2673,62 @@ export function DetailView({
           {TAB_LABEL[id]}
         </button>
       ))}
-      {/* [lc-1761] Switch 是独立开关按钮（不切标签页）：选中字体变色，右列切在线搜索 */}
-      <button
-        role="button"
-        aria-pressed={onlineMode}
-        className={`dseg-btn dv2-switch${onlineMode ? " switch-on" : ""}`}
-        title="切换右列：本地选集 ↔ 在线资源搜索"
-        onClick={() => setOnlineMode((v) => !v)}
-      >
-        Switch
-      </button>
+      {/* [lc-2568] web 端不做在线资源：Switch 与 WebrsPanel 一律不渲染（用户明确要求）。 */}
     </nav>
   );
+  /* [lc-2417] 艺术图候选池与默认图（新旧版详情页共用同一套数据与保存回调） */
+  const artworkImagePools: ImagePools = (() => {
+    const ip = (tmdb ?? {}).imagePools as ImagePools | undefined;
+    if (ip) return ip;
+    const bd = Array.isArray((tmdb ?? {}).backdrops)
+      ? ((tmdb ?? {}).backdrops as unknown[]).map((p) => String(p ?? "")).filter(Boolean)
+      : [];
+    return { artPool: bd.length > 0 ? bd : movieStills };
+  })();
+  const artworkDefaults: Partial<Record<ArtworkRole, string>> = {
+    poster: String((tmdb ?? {}).heroPoster ?? "") || undefined,
+    backdrop: String((tmdb ?? {}).heroBackdrop ?? "") || undefined,
+    logo: String((tmdb ?? {}).titleLogo ?? "") || undefined,
+  };
+  const handleArtworkApplied = (role: ArtworkRole, path: string | null) =>
+    setArtworkApplied((prev) => ({ ...prev, [role]: path }));
+  const classicArtworkConfig = {
+    pools: artworkImagePools,
+    picks: artworkPicks,
+    pickedSources: artworkSources,
+    defaults: artworkDefaults,
+    onSave: saveArtwork,
+    onApplied: handleArtworkApplied,
+  };
+  const specsLoading =
+    !noFnOS &&
+    ((isSeries && epsLoading && episodes.length === 0) ||
+      (!!versionTargetGuid && versionGuid !== versionTargetGuid));
+
   const tabsBodyEl = (
     <div ref={bodyRef} className={`dbody dv2-body${tabAnim ? " view-in" : ""}`} onScroll={onDetailScroll}>
       {activeTab === "overview" && (
         <OverviewTab
           bgmTags={bgmTags}
+          bgmMeta={bgmMeta}
+          bgmCounts={bgmCounts}
+          showBgmHistogram={isMovie}
+          bgmIsAnime={detectIsAnime(data, genres) === true}
+          bgmMatchBusy={bgmMatchBusy}
+          bgmMatchErr={bgmMatchErr}
+          onRetryBgm={() => {
+            bgmRef.current = null;
+            bgmInflightRef.current = null;
+            setBgmReloadNonce((n) => n + 1);
+          }}
+          onRematchBgm={() => setBgmPickerOpen(true)}
           overview={overview}
           setZoom={setZoom}
           tmdb={tmdb}
           tmdbDone={tmdbDone}
-          /* [lc-1655] 电影页不再渲染剧照块（剧照改全屏轮播）；剧集页保持原行为 */
+          /* [lc-1655] 电影页不再渲染旧剧照块；接入艺术图模块后剧集与经典电影共用 */
           showStills={!isMovie}
+          artwork={classicArtworkConfig}
         />
       )}
       {activeTab === "related" && (
@@ -2442,7 +2765,14 @@ export function DetailView({
           onOpenPerson={onOpenPerson}
         />
       )}
-      {activeTab === "extra" && <ExtraTab tmdb={tmdb} tmdbDone={tmdbDone} />}
+      {activeTab === "extra" && (
+        <ExtraTab
+          tmdb={tmdb}
+          tmdbDone={tmdbDone}
+          bgmMeta={bgmMeta}
+          onRematchBgm={() => setBgmPickerOpen(true)}
+        />
+      )}
       {activeTab === "reviews" && (
         <ReviewsTab
           loadMoreReviews={loadMoreReviews}
@@ -2498,7 +2828,10 @@ export function DetailView({
      它的 activeTab 要用归一化后的 pdtActiveTab；editorial 版式仍用原始 activeTab。
      不做成参数的话，传 pdtActiveTab 只影响外层 `activeTab` 字段，
      面板体自己仍按原始 activeTab 渲染 —— 「角色」页签没了但面板还在。 */
-  const renderEditorialTabsBody = (tab: string) => (
+  const renderEditorialTabsBody = (
+    tab: string,
+    opts?: { disableRelatedTmdbFallback?: boolean; bgmOnlyCast?: boolean },
+  ) => (
     <div
       ref={bodyRef}
       className={`dbody dv2-body mved-tabbody${tabAnim ? " view-in" : ""}`}
@@ -2530,6 +2863,34 @@ export function DetailView({
               <div className="mved-alias">{editorialAliases.join(" / ")}</div>
             </div>
           )}
+          <BgmDetailSection
+            meta={bgmMeta}
+            ratingCounts={bgmCounts}
+            showHistogram
+            isAnime={detectIsAnime(data, genres) === true}
+            busy={bgmMatchBusy}
+            error={bgmMatchErr}
+            onRetry={() => {
+              bgmRef.current = null;
+              bgmInflightRef.current = null;
+              setBgmReloadNonce((n) => n + 1);
+            }}
+            onRematch={() => setBgmPickerOpen(true)}
+          />
+          {detailStyle === "original" && (
+            <div className="mved-ov-sec">
+              <PolarisArtwork
+                pools={artworkImagePools}
+                picks={artworkPicks}
+                pickedSources={artworkSources}
+                defaults={artworkDefaults}
+                onSave={saveArtwork}
+                onApplied={handleArtworkApplied}
+                loading={!tmdbDone}
+                variant="classic"
+              />
+            </div>
+          )}
         </div>
       )}
       {tab === "related" && (
@@ -2543,6 +2904,7 @@ export function DetailView({
           tmdbDone={tmdbDone}
           mediaType={isSeries ? "tv" : "movie"}
           onOpenTmdb={onOpenTmdb}
+          disableTmdbFallback={opts?.disableRelatedTmdbFallback}
         />
       )}
       {tab === "more" && (
@@ -2564,9 +2926,17 @@ export function DetailView({
           retryCredits={retryCredits}
           retryMore={retryMore}
           onOpenPerson={onOpenPerson}
+          bgmOnly={opts?.bgmOnlyCast}
         />
       )}
-      {tab === "extra" && <ExtraTab tmdb={tmdb} tmdbDone={tmdbDone} />}
+      {tab === "extra" && (
+        <ExtraTab
+          tmdb={tmdb}
+          tmdbDone={tmdbDone}
+          bgmMeta={bgmMeta}
+          onRematchBgm={() => setBgmPickerOpen(true)}
+        />
+      )}
       {tab === "reviews" && (
         <ReviewsTab
           loadMoreReviews={loadMoreReviews}
@@ -2616,24 +2986,95 @@ export function DetailView({
      （这份多一层 `.pdt-tabs-card` 包裹 + 滚动落在内层），
      强行合并会让 editorial 那份多出无用分支。共用的是里面的面板内容，
      所以这里复用它并把结果放进包裹层 —— 面板逻辑仍然只有一份。 */
-  const renderPdtTabsBody = (tab: string) => (
-    <div className="pdt-tabs-body">
-      <div className="pdt-tabs-card">{renderEditorialTabsBody(tab)}</div>
-    </div>
-  );
+  const renderPdtTabsBody = (tab: string) =>
+    !tab ? null : (
+      <div className="pdt-tabs-body">
+        <div className="pdt-tabs-card">
+          {renderEditorialTabsBody(tab, {
+            disableRelatedTmdbFallback: true,
+            bgmOnlyCast: true,
+          })}
+        </div>
+      </div>
+    );
   /* [lc-2417] 图片偏好生效：用户「设为偏好」后，首屏背景 / 海报 / Logo 换成选中的那张。
      优先级与源实现 `f(e, t)` 一致：偏好图 → 默认最佳值 → 空。
      用的是本地 webp（`artwork://` 协议），不是 TMDB 原图 —— 偏好就是为了"离线也用这张"。
      `artworkApplied` 存的是刚保存的绝对路径（保存成功立即生效，不必等重读）；
      `artworkPicks` 是已落盘的（页面加载时读到的）。 */
-  const artUrlOf = (p?: string | null) => {
+  const artUrlOf = (p: string | null | undefined, role: ArtworkRole) => {
     const v = String(p ?? "").trim();
     if (!v) return "";
-    return artworkUrl(v) || v;
+    return artworkUrl(v, role);
   };
-  const prefPoster = artUrlOf(artworkApplied.poster ?? artworkPicks.poster);
-  const prefBackdrop = artUrlOf(artworkApplied.backdrop ?? artworkPicks.backdrop);
-  const prefLogo = artUrlOf(artworkApplied.logo ?? artworkPicks.logo);
+  const prefPoster = artUrlOf(
+    artworkApplied.poster !== undefined ? artworkApplied.poster : artworkPicks.poster,
+    "poster",
+  );
+  const prefBackdrop = artUrlOf(
+    artworkApplied.backdrop !== undefined ? artworkApplied.backdrop : artworkPicks.backdrop,
+    "backdrop",
+  );
+  const prefLogo = artUrlOf(
+    artworkApplied.logo !== undefined ? artworkApplied.logo : artworkPicks.logo,
+    "logo",
+  );
+
+  // 首屏主图防闪切闸门：避免进入详情页先展示飞牛旧海报，过几十~几百毫秒再被 TMDB / 偏好图切掉。
+  // 当 owner 尚未解析出来且 TMDB 仍在请求中时，不提前视为 artworkSettled（超过 450ms 兜底仍放行）。
+  const artworkSettled = artworkOwnerStr ? artworkSettledOwner === artworkOwnerStr : tmdbDone;
+  const tmdbBackdropImg = (() => {
+    const tb = String((tmdb ?? {}).heroBackdrop ?? persistedVisual?.heroBackdrop ?? "");
+    return tb ? tmdbImg(tb, "original") : "";
+  })();
+  const tmdbPosterImg = tmdbHeroPoster ? tmdbImg(tmdbHeroPoster, "w500") : "";
+  const seasonOwnPoster =
+    isSeries && seasons.length > 1 && seasonPosterPath ? imgUrl(seasonPosterPath) : "";
+  const stableBackdrop = resolveStableVisual({
+    preferred: prefBackdrop,
+    tmdbImage: tmdbBackdropImg,
+    fallbackImage: movieBackdrop,
+    artworkSettled,
+    tmdbDone,
+    fallbackTimedOut: visualFallbackReady,
+  });
+  const stablePoster = resolveStableVisual({
+    preferred: prefPoster,
+    priorityFallback: seasonOwnPoster,
+    tmdbImage: tmdbPosterImg,
+    fallbackImage: poster,
+    artworkSettled,
+    tmdbDone,
+    fallbackTimedOut: visualFallbackReady,
+  });
+  const stableLogoLight = resolveStableVisual({
+    preferred: prefLogo,
+    tmdbImage: tmdbHeroLogoLight,
+    fallbackImage: "",
+    artworkSettled,
+    tmdbDone,
+    fallbackTimedOut: visualFallbackReady,
+  });
+  const stableLogoDark = resolveStableVisual({
+    preferred: prefLogo,
+    tmdbImage: tmdbHeroLogoDark,
+    fallbackImage: "",
+    artworkSettled,
+    tmdbDone,
+    fallbackTimedOut: visualFallbackReady,
+  });
+
+  // [ambient-tint] 影院版式（polaris）时上报当前主图供动态海报环境光采样
+  const ambientTargetSrc =
+    detailStyle === "polaris" && dataReady
+      ? stableBackdrop || stablePoster || null
+      : null;
+  useEffect(() => {
+    onAmbientSrc?.(ambientTargetSrc);
+    return () => {
+      onAmbientSrc?.(null);
+    };
+  }, [ambientTargetSrc, onAmbientSrc]);
 
 
 
@@ -2694,15 +3135,6 @@ export function DetailView({
             ⋯
           </button>
         )}
-        {/* [lc-1783] 应用内下载字幕（此前只能进 mpv 的 uosc 菜单搜）：
-            弹窗扇出 迅雷/assrt/OpenSubtitles，下载后 mpv 在播时自动挂载。 */}
-        <button
-          className="dv2-meta-btn"
-          title="下载字幕（迅雷 / assrt / OpenSubtitles）"
-          onClick={() => setSubPickerOpen(true)}
-        >
-          字
-        </button>
       </div>
 
       {err && <div className="err">{err}</div>}
@@ -2711,7 +3143,13 @@ export function DetailView({
           判据用 `!dataReady && !err`：出错时走上面的 .err，已有数据时立即换成真内容。
           [lc-1444] 发现页条目没有飞牛详情，dataReady 立即为真 —— 不等、不摆骨架。
           ⚠ 只包住"两栏主体"—— 返回键与标题（rail）是从 base 直接来的，不需要等网络。 */}
-      {!dataReady && !err && <DetailSkeleton />}
+      {!dataReady && !err && (
+        detailStyle === "polaris" ? (
+          <PolarisSkeleton onBack={onBack} isSeries={isSeries} />
+        ) : (
+          <DetailSkeleton />
+        )
+      )}
 
       {/* [lc-2396] 影院版式（Polaris）：剧集与电影**共用同一套**，由设置项 detailStyle 切换。
           走这里时下面所有原有版式分支（editorial / classic / 两栏 .dv2）全部让位 ——
@@ -2736,12 +3174,15 @@ export function DetailView({
             isSeries,
             isMovie,
             noFnOS,
-            /* [lc-2417] 偏好优先（源实现 `t.backdrop || e.detailBackdrop || e.backdrop`） */
-            backdrop: prefBackdrop || movieBackdrop,
-            poster: prefPoster || poster,
-            logoLight: prefLogo || tmdbHeroLogoLight,
-            logoDark: prefLogo || tmdbHeroLogoDark,
+            /* [lc-2417] 偏好优先（经防闪切闸门稳定输出，避免先闪飞牛旧图再切 TMDB/偏好图） */
+            backdrop: stableBackdrop,
+            poster: stablePoster,
+            logoLight: stableLogoLight,
+            logoDark: stableLogoDark,
             rating: ratingScore,
+            ratingSource,
+            bgmRank: bgmMeta?.rank ?? (bgmRank > 0 ? bgmRank : null),
+            bgmPlatform: bgmMeta?.platform || undefined,
             votes: ratingTotal,
             year: String(pick(tmdb ?? {}, ["year"]) ?? "").trim(),
             runtimeMin,
@@ -2803,34 +3244,29 @@ export function DetailView({
             filePath:
               mediaVersions.find((v) => v.media_guid === selectedMediaGuid)?.file_path || "",
             specs: mediaSpecs,
-            /* [lc-2417] 艺术图选择器的三套候选池（照 WWPlayer 的 poster/backdrop/logo）。
-               `imagePools` 来自后端新增字段：artPool / posterPool / logoPool，
-               都按面积降序排好。
-               ⚠ 兼容旧后端：若 imagePools 缺失（老构建/缓存旧响应），
-               用 `backdrops` 兜底到 artPool，避免整块消失。 */
-            imagePools: (() => {
-              const ip = (tmdb ?? {}).imagePools as
-                | { artPool?: string[]; posterPool?: string[]; logoPool?: { path: string; lang?: string }[] }
-                | undefined;
-              if (ip) return ip;
-              const bd = Array.isArray((tmdb ?? {}).backdrops)
-                ? ((tmdb ?? {}).backdrops as unknown[]).map((p) => String(p ?? "")).filter(Boolean)
-                : [];
-              return { artPool: bd.length > 0 ? bd : movieStills };
-            })(),
+            specsLoading,
+            tmdbDone,
+            imagePools: artworkImagePools,
             artworkPicks,
-            artworkDefaults: {
-              poster: String((tmdb ?? {}).heroPoster ?? "") || undefined,
-              backdrop: String((tmdb ?? {}).heroBackdrop ?? "") || undefined,
-              logo: String((tmdb ?? {}).titleLogo ?? "") || undefined,
-            },
+            artworkSources,
+            artworkDefaults,
             onSaveArtwork: saveArtwork,
-            onArtworkApplied: (role, path) =>
-              setArtworkApplied((prev) => ({ ...prev, [role]: path })),
+            onArtworkApplied: handleArtworkApplied,
             cast: castResolved,
             crew,
             recommendations: tmdbRecs,
             tags: bgmTags,
+            bgmMeta,
+            bgmCounts,
+            bgmIsAnime: detectIsAnime(data, genres) === true,
+            bgmMatchBusy,
+            bgmMatchErr,
+            onRetryBgm: () => {
+              bgmRef.current = null;
+              bgmInflightRef.current = null;
+              setBgmReloadNonce((n) => n + 1);
+            },
+            onRematchBgm: () => setBgmPickerOpen(true),
             tabsNav: pdtTabsNavEl,
             tabsBody: renderPdtTabsBody(pdtActiveTab),
             /* [lc-2412] activeTab 也要归一：若用户上次停在「角色/更多」，切到影院版式后
@@ -2882,8 +3318,8 @@ export function DetailView({
         <MovieHeroEditorial
           title={title}
           originalTitle={originalTitle}
-          backdrop={movieBackdrop}
-          poster={poster}
+          backdrop={stableBackdrop}
+          poster={stablePoster}
           rating={ratingScore}
           votes={ratingTotal}
           year={String(pick(tmdb ?? {}, ["year"]) ?? "").trim()}
@@ -2953,8 +3389,8 @@ export function DetailView({
         <MovieHero
           title={title}
           originalTitle={originalTitle}
-          backdrop={movieBackdrop}
-          poster={poster}
+          backdrop={stableBackdrop}
+          poster={stablePoster}
           rating={ratingScore}
           votes={ratingTotal}
           year={String(pick(tmdb ?? {}, ["year"]) ?? "").trim()}
@@ -3014,8 +3450,8 @@ export function DetailView({
           {/* 竖版封面 + 标题（海报来自本机条目，无则用 Bangumi 的） */}
           <div className="dv2-top" style={isMovie ? { display: "none" } : undefined}>
             <div className="dv2-poster">
-              {poster || bgmCover ? (
-                <img src={poster ? imgUrl(poster) : bgmCover} alt={title} draggable={false} />
+              {stablePoster || (tmdbDone && bgmCover) ? (
+                <img src={stablePoster ? imgUrl(stablePoster) : bgmCover} alt={title} draggable={false} />
               ) : (
                 <div className="poster-empty"><IcoFilmL size={22} strokeWidth={1.8} /></div>
               )}
@@ -3307,43 +3743,13 @@ export function DetailView({
           >
             {/* [lc-1759/1761] Switch 模式（独立按钮触发）：右列整体切为在线资源搜索
                 （本地有资源也可切换到在线）。开关未开时给指引而不是硬挂面板。 */}
-            {onlineMode ? (
-              webrsOn ? (
-<WebrsPanel
-                  title={title || base.title}
-                  kind={
-                    Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0
-                      ? undefined
-                      : "maccms"
-                  }
-                  poster={poster || movieBackdrop || undefined}
-                />
-              ) : (
-                <div className="empty">
-                  在线资源搜索未开启 —— 到「设置 → 播放器」打开「在线资源搜索」开关后，再用 Switch 切换
-                </div>
-              )
-            ) : !isSeries ? (
+            {/* [lc-2568] web 端不做在线资源：onlineMode 恒 false，此分支不再可达，
+               这里直接展开原本的 else 链（本地选集）。 */}
+            {!isSeries ? (
               /* [lc-1768→1842] 电影右列：**库内条目默认不自动挂搜索面板**（用户口径：
                   有库内资源就优先库内——点上方「播放」起播本片，要看在线资源用 Switch
                   显式切换）；仅无源条目（发现页）保留自动挂面板——在线搜索是它唯一看点。 */
-              noFnOS && webrsOn ? (
-<WebrsPanel
-                  title={title || base.title}
-                  kind={
-                    Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0
-                      ? undefined
-                      : "maccms"
-                  }
-                  poster={poster || movieBackdrop || undefined}
-                />
-              ) : (
-                <div className="empty">
-                  {webrsOn
-                    ? "电影条目 · 本片在库内：点上方「播放」起播；Switch 可切在线资源搜索"
-                    : "本条目不是剧集"}
-                </div>
-              )
+              <div className="empty">本条目不是剧集</div>
             ) : episodes.length === 0 && seasons.length === 0 && !noFnOS ? (
               /* [lc-1420] **分块骨架**：条目详情（data）到得很快，所以整页骨架一闪就没了；
                  但季/集是另外两条请求 —— 它们没回来之前右栏是空的，用户看着就是"还在等数据"。
@@ -3375,23 +3781,6 @@ export function DetailView({
                  暂无集）默认保持库内视角，只给 Switch 指引——用户口径：库内优先。 */
               epsLoading ? (
                 <div className="empty">加载中…</div>
-              ) : noFnOS && webrsOn ? (
-                /* [lc-1754→1758] 按编号分源：无编号（TMDB 剧集/电影）→ 只挂采集源；
-                   有 BGM 编号（番剧）→ 不过滤 = Kazumi 规则源 + 采集源都挂
-                   （采集站也收录动漫，多一路兜底；规则源只有番剧没有剧集）。
-                   [lc-1842] 面板只给无源条目（发现页）自动挂；库内条目本季没集时
-                   给占位 + Switch 指引，不再默认切走库内视角。 */
-<WebrsPanel
-                  title={title || base.title}
-                  kind={
-                    Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0
-                      ? undefined
-                      : "maccms"
-                  }
-                  poster={poster || movieBackdrop || undefined}
-                />
-              ) : webrsOn ? (
-                <div className="empty">本季暂无剧集 · Switch 可切在线资源搜索</div>
               ) : noFnOS ? (
                 <div className="empty">未查询到资源</div>
               ) : (
@@ -3659,6 +4048,19 @@ export function DetailView({
           onClose={() => setSubPickerOpen(false)}
         />
       )}
+      <BgmMatchModal
+        open={bgmPickerOpen}
+        cacheKey={bgmCacheKey}
+        defaultQuery={
+          multiSeason && seasonNo > 1
+            ? `${title || base.title} 第 ${seasonNo} 季`
+            : title || base.title
+        }
+        originalTitle={originalTitle || undefined}
+        currentSubjectId={ratingSubjectId}
+        onClose={() => setBgmPickerOpen(false)}
+        onApplied={applyManualBgm}
+      />
     </main>
   );
 }

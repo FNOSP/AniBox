@@ -38,6 +38,8 @@ import { PolarisVersions } from "./PolarisVersions";
 import { PolarisSpecs } from "./PolarisSpecs";
 import { PolarisCast, PolarisRecommendations } from "./PolarisRails";
 import { PolarisArtwork } from "./PolarisArtwork";
+import { PolarisBgmPanel } from "./PolarisBgmPanel";
+import { useDanmakuSummary } from "./useDanmakuSummary";
 import type { PolarisModel } from "./model";
 
 export function PolarisDetail({
@@ -45,26 +47,27 @@ export function PolarisDetail({
 }: {
   m: PolarisModel;
 }) {
-  /** 背景图淡入：图 onLoad 后才加 .is-loaded（Polaris 同款，避免半透明底图闪一下）。
-   *
-   *  ⚠ 不能用 `useEffect(() => setBgLoaded(false), [src])` 来重置 —— 那是个真 bug：
-   *  本项目图片走 `fntvimg` 自定义协议且**拉了即落盘**，命中磁盘缓存时图片解码极快，
-   *  `onLoad` 可能在 effect 执行**之前**就触发；随后 effect 把标记重置成 false，
-   *  而 `onLoad` 不会再触发第二次 → 图片永久停在 `opacity: 0`（表现为「详情页封面没了」，
-   *  只剩黑底 + 文字）。
-   *
-   *  改法：状态里记住「哪个 src 已经加载完成」。src 变化时状态自然不再匹配 → 自动回到
-   *  未加载态（效果与重置相同，但没有竞态）；并且用 ref 回调在**挂载那一刻**补一次
-   *  `img.complete` 检查，兜住「节点复用 + 图片已在缓存里」的情况。 */
-  const [loadedSrc, setLoadedSrc] = useState("");
-  const bgLoaded = !!m.backdrop && loadedSrc === m.backdrop;
-  /** 挂载/换 src 时立刻检查一次是否已经加载完成（缓存命中时 onLoad 可能早于 effect）。 */
-  const bgRefCb = useCallback(
+  /** 背景图无缝加载与预解码切换：
+   *    · 首图进入：保持 `opacity: 0` 直到解码完成，再加 `.is-loaded` 淡入（避免未就绪闪烁，
+   *      并用 ref 回调检查 `el.complete` 兜住磁盘缓存极快命中的竞态）；
+   *    · 换图（慢网兜底后升级或用户手动切换艺术图偏好）：已显示的 `shownSrc` 留在底层垫底，
+   *      新图 `m.backdrop` 在上层静默预解码完成后再原子接棒，全程零闪黑。 */
+  const [shownEntry, setShownEntry] = useState<{ guid: string; src: string }>({
+    guid: m.base.guid,
+    src: "",
+  });
+  const shownSrc = shownEntry.guid === m.base.guid ? shownEntry.src : "";
+  const visibleSrc = m.backdrop ? shownSrc : "";
+  const bgLoaded = !!m.backdrop && shownSrc === m.backdrop;
+  const incomingSrc = m.backdrop && m.backdrop !== shownSrc ? m.backdrop : "";
+  const incomingRefCb = useCallback(
     (el: HTMLImageElement | null) => {
-      if (!el) return;
-      if (el.complete && el.naturalWidth > 0 && m.backdrop) setLoadedSrc(m.backdrop);
+      if (!el || !incomingSrc) return;
+      if (el.complete && el.naturalWidth > 0) {
+        setShownEntry({ guid: m.base.guid, src: incomingSrc });
+      }
     },
-    [m.backdrop],
+    [incomingSrc, m.base.guid],
   );
 
   /** 滚动时暂停 Ken Burns（Polaris `.is-detail-scrolling`）：省 GPU，也避免 transform 与滚动合成打架 */
@@ -87,6 +90,8 @@ export function PolarisDetail({
   const selectedVersion =
     m.versions.find((v) => v.media_guid === m.selectedMediaGuid) ?? m.versions[0] ?? null;
 
+  const danmaku = useDanmakuSummary(m, !!selectedVersion);
+
   return (
     <div
       className={`pdt${scrolling ? " is-scrolling" : ""}`}
@@ -99,15 +104,28 @@ export function PolarisDetail({
     >
       {/* ── 背景层：固定不滚（inset 0 + position absolute），Ken Burns 呼吸 —— */}
       <div className="pdt-backdrop" aria-hidden="true">
-        {m.backdrop && (
+        {visibleSrc && (
           <img
-            className={`pdt-backdrop-img${bgLoaded ? " is-loaded" : ""}`}
-            ref={bgRefCb}
-            src={m.backdrop}
+            key={visibleSrc}
+            className="pdt-backdrop-img is-loaded"
+            src={visibleSrc}
             alt=""
             decoding="async"
-            onLoad={() => setLoadedSrc(m.backdrop)}
-            onError={() => setLoadedSrc("")}
+            draggable={false}
+          />
+        )}
+        {incomingSrc && (
+          <img
+            key={incomingSrc}
+            className="pdt-backdrop-img"
+            ref={incomingRefCb}
+            src={incomingSrc}
+            alt=""
+            decoding="async"
+            onLoad={() => setShownEntry({ guid: m.base.guid, src: incomingSrc })}
+            onError={() => {
+              if (!shownSrc) setShownEntry({ guid: m.base.guid, src: "" });
+            }}
             draggable={false}
           />
         )}
@@ -142,23 +160,32 @@ export function PolarisDetail({
             {/* 剧集横排（剧集限定） */}
             <PolarisEpisodes m={m} />
 
-            {/* [lc-2406] 技术规格 4 列网格（用户澄清「上面的四个不动」）+ 下方资源详情行 */}
-            <PolarisSpecs version={selectedVersion} specs={m.specs} filePath={m.filePath} />
+            {/* [lc-2406] 技术规格网格（4 项媒体信息 + 弹幕三源卡片）+ 下方资源详情行 */}
+            <PolarisSpecs
+              version={selectedVersion}
+              specs={m.specs}
+              filePath={m.filePath}
+              danmaku={danmaku}
+              loading={Boolean(m.specsLoading)}
+            />
 
             {/* 剧照横排 */}
             {/* [lc-2417] 剧照横排升级为「艺术图」选择器（照 WWPlayer 1.3.20）：
-                三段分类（海报/剧照/Logo）+ 横排 + 点图全屏 + 设为偏好/恢复默认 */}
+                三段分类（海报/剧照/Logo）+ 横排 + 点图全屏 + 设为默认/恢复默认 */}
             <PolarisArtwork
               pools={m.imagePools}
               picks={m.artworkPicks}
+              pickedSources={m.artworkSources}
               defaults={m.artworkDefaults}
               onSave={m.onSaveArtwork}
               onApplied={m.onArtworkApplied}
+              loading={m.tmdbDone === false}
             />
 
             {/* 主演横排 */}
             <PolarisCast
               cast={m.cast}
+              loading={m.tmdbDone === false}
               onOpenPerson={
                 m.onOpenPerson
                   ? (c) =>
@@ -172,15 +199,30 @@ export function PolarisDetail({
               }
             />
 
-            {/* 详情标签页（明细/评论/吐槽/关联/角色/更多/讨论）—— 直接复用 DetailView 的面板 */}
-            <section className="pdt-tabs">
-              {m.tabsNav}
-              {m.tabsBody}
-            </section>
+            {/* Bangumi 扩展资料（有 BGM 收录时完整呈现；动画未命中时提供轻量重试/手动匹配入口） */}
+            <PolarisBgmPanel
+              meta={m.bgmMeta ?? null}
+              ratingCounts={m.bgmCounts ?? null}
+              tags={m.tags}
+              isAnime={m.bgmIsAnime}
+              busy={m.bgmMatchBusy}
+              error={m.bgmMatchErr}
+              onRetry={m.onRetryBgm}
+              onRematch={m.onRematchBgm}
+            />
+
+            {/* 详情标签页（角色/评论/吐槽/关联/讨论）—— 新版暗色玻璃适配，无内容时不占空壳 */}
+            {(m.tabsNav || m.tabsBody) && (
+              <section className="pdt-tabs">
+                {m.tabsNav}
+                {m.tabsBody}
+              </section>
+            )}
 
             {/* 相关推荐（Polaris 的 .pw-detail-more-content 区 → 这里用 TMDB 推荐） */}
             <PolarisRecommendations
               items={m.recommendations}
+              loading={m.tmdbDone === false}
               onOpen={
                 m.onOpenTmdb
                   ? (r) => m.onOpenTmdb?.(r.tmdbId, r.title, r.year, m.isSeries ? "tv" : "movie")

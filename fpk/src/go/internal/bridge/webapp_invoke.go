@@ -17,9 +17,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"fntvplus/internal/gateway"
 )
 
 // webappInvokeBody 统一入口请求体。
@@ -78,9 +81,9 @@ func (a webappArgs) raw(key string) json.RawMessage {
 // MountWebapp 把 webapp 命令族挂到 bridge 路由（Mount 末尾调用）。
 func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/invoke", b.webappInvoke)
-	// [lc-2509] 账号密码登录桥：SPA 内建登录（不跳出命名空间），见 webapp_login.go
+	// 账号密码登录桥 + OAuth 授权入口 + 注销接口，见 webapp_login.go
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/login", b.handleWebappLogin)
-	// [lc-2518] 飞牛 OAuth 授权登录第一步：取 app_id + 拼授权页 URL（用户拍板走飞牛授权登录）
+	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/logout", b.handleWebappLogout)
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
 	// [lc-2535] 社区 v2 命令族 + 图片管线（token 服务端持有），见 community_invoke.go
 	b.MountCommunity(mux)
@@ -112,14 +115,14 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	call := browserFnOSCall(r, body.Cookie)
-	// [lc-2513/2519] 服务端 token（Authorization）与浏览器 Cookie **双带**：
-	//   · 网关模式：浏览器自带 fnOS 网关会话 Cookie（fnOS 已鉴权）→ 影视直接认
-	//     → probe 通过，**零二次登录**（飞牛合规要求的「鉴权接入统一网关」形态）；
-	//   · 端口直连：无 fnOS Cookie → Authorization（服务端 v1/OAuth token）生效。
-	// Cookie 不能被 token 覆盖（此前实现丢掉了 fnOS 会话 = 网关模式白白多一步登录）。
-	if tok := b.serverFnToken(); tok != "" {
+	// 按当前请求用户（统一网关 X-Trim-Userid 隔离 / TCP 作用域）提取专属 Trim-MC-token：
+	//   · 存在专属 token：以专属 token 覆盖 Authorization 与 Trim-MC-token Cookie（防止多用户串号）；
+	//   · 不存在专属 token：透传浏览器原始 Cookie（若用户在同域已登录飞牛影视，probe_session 会真探通过并自动绑定）。
+	if tok := b.TokenForRequest(r); tok != "" {
 		call.Authorization = tok
 		call.Cookie = mergeCookie(call.Cookie, "Trim-MC-token="+tok)
+	} else if ctok := extractCookieToken(call.Cookie); ctok != "" {
+		call.Authorization = ctok
 	}
 
 	// fnOS GET / POST 调用的两个薄壳：端点白名单内的路径 + 服务端 Authx 签名。
@@ -328,17 +331,60 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/scrap/rescrap", payload) })
 
-	/* ── 会话探针（lib.rs probe_session：play/list 或 user/info 轻探）── */
+	/* ── 会话探针（真实校验飞牛影视会话 + 返回统一网关可信用户上下文）── */
 	case "probe_session":
-		// [lc-2534] 统一网关模式（socket 入口，fnOS 已校验 NAS 登录态）：fnOS 转发的
-		// X-Trim-Username 即可信身份（gateway-registration 官方协议）——直接视为已登录，
-		// fnapi 走浏览器 fnOS 会话 Cookie（影视认）→ 网关模式零二次登录。
-		if gwUser := strings.TrimSpace(r.Header.Get("X-Trim-Username")); gwUser != "" &&
-			r.Header.Get("X-Anibox-Entry") == "gateway" {
-			writeJSON(w, http.StatusOK, map[string]any{"code": 0, "data": map[string]any{"username": gwUser}})
+		u := gateway.FromContext(r.Context())
+		v, err := fnGet("/v/api/v1/user/info")
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "无法连接飞牛影视服务："+err.Error())
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/user/info") })
+		codeVal, hasCode := v["code"].(float64)
+		dataObj, _ := v["data"].(map[string]any)
+		// 判定飞牛影视会话真正有效（code==0 且存在用户信息）
+		if (!hasCode || codeVal == 0) && dataObj != nil &&
+			(dataObj["username"] != nil || dataObj["guid"] != nil || dataObj["user"] != nil) {
+			// 若当前用户服务端尚未保存 token、但浏览器同域 Cookie 已携带有效 Trim-MC-token，
+			// 自动绑定加密保存给当前用户作用域，后续海报/流媒体/字幕全部无缝鉴权。
+			if b.TokenForRequest(r) == "" {
+				if ctok := extractCookieToken(r.Header.Get("Cookie")); ctok != "" {
+					b.saveFnTokenFor(w, r, ctok)
+					log.Printf("[webapp-probe] 已自动关联同域飞牛影视会话 (scope=%s)", u.ScopeKey())
+				}
+			}
+			// 兜底补齐显示用户名
+			if s, _ := dataObj["username"].(string); strings.TrimSpace(s) == "" && u.Username != "" {
+				dataObj["username"] = u.Username
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":          true,
+				"code":        0,
+				"mediaAuthed": true,
+				"gateway":     u,
+				"data":        dataObj,
+			})
+			return
+		}
+		// 飞牛影视返回未登录/凭据失效：清理当前用户失效 token，如实告知前端需要完成飞牛影视授权
+		// （绝不再因为 X-Trim-Username 存在就假装已登录导致媒体库全空）
+		if b.TokenForRequest(r) != "" {
+			b.clearFnTokenFor(w, r)
+		}
+		mediaErr := ""
+		if msg, ok := v["msg"].(string); ok {
+			mediaErr = msg
+		} else if msg, ok := v["message"].(string); ok {
+			mediaErr = msg
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":            true,
+			"code":          0,
+			"mediaAuthed":   false,
+			"needMediaAuth": true,
+			"gateway":       u,
+			"data":          nil,
+			"mediaError":    mediaErr,
+		})
 	case "get_media_sum": // GET /v/api/v1/mediadb/sum（lib.rs:1262，侧栏分类计数）
 		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/mediadb/sum") })
 	case "get_favorites_list": // POST /v/api/v1/favorite/list {page}（lib.rs get_favorites 的飞牛半边）

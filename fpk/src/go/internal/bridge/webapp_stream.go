@@ -31,6 +31,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/gateway"
 )
 
 /* ───────────────────────── 凭据与会话客户端 ───────────────────────── */
@@ -42,20 +44,20 @@ type streamCreds struct {
 	Host   string // 浏览器原始 Host（访问码门禁按 Web 主机校验）
 }
 
-// credsFromRequest 与 handleFnOS 同规：优先浏览器自动 Cookie，回落 query.cookie。
-func credsFromRequest(r *http.Request) streamCreds {
+// credsFromRequest 按当前请求用户作用域提取飞牛影视凭据：
+// 优先使用服务端按 X-Trim-Userid 隔离保存的专属 token（避免多用户共用浏览器 Cookie 串号），
+// 缺失时回落浏览器 Cookie 中的 Trim-MC-token，保证网关 OAuth 登录与端口登录下播放/字幕全通。
+func (b *Bridge) credsFromRequest(r *http.Request) streamCreds {
 	c := streamCreds{Cookie: r.Header.Get("Cookie"), Host: r.Host}
 	if c.Cookie == "" {
 		c.Cookie = r.URL.Query().Get("cookie")
 	}
-	// Trim-MC-token 值 → Authorization（桌面 proxy 的 token 语义）
-	for _, part := range strings.Split(c.Cookie, ";") {
-		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
-		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "Trim-MC-token") {
-			c.Token = strings.TrimSpace(kv[1])
-			break
-		}
+	if tok := b.TokenForRequest(r); tok != "" {
+		c.Token = tok
+		c.Cookie = mergeCookie(c.Cookie, "Trim-MC-token="+tok)
+		return c
 	}
+	c.Token = extractCookieToken(c.Cookie)
 	return c
 }
 
@@ -93,8 +95,14 @@ func (b *Bridge) fnCallSigned(creds streamCreds, method, path string, bodyJSON s
 	}
 	if creds.Token != "" {
 		req.Header.Set("Authorization", creds.Token)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	}
-	req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
+	cookie := strings.TrimRight(creds.Cookie, "; ")
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie+"; mode=relay")
+	} else {
+		req.Header.Set("Cookie", "mode=relay")
+	}
 	if creds.Host != "" {
 		req.Host = creds.Host // 访问码门禁按 Web 主机校验（同 makeProxy）
 	}
@@ -140,7 +148,11 @@ type qualityTier struct {
 //   stream/list/{guid} 选版本 → stream（/v/api/v1/stream）拿 FileStream/Qualities。
 // 返回 mediainfo **全量字段**（计划书 §9：容器/codec/音轨列表/字幕列表是路线 B 决策依赖）。
 func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, guid string) {
-	creds := credsFromRequest(r)
+	if !gateway.SafePathToken(guid) {
+		writeErr(w, http.StatusBadRequest, "非法 guid")
+		return
+	}
+	creds := b.credsFromRequest(r)
 	// ① stream/list：全版本视频流 + 音轨/字幕列表（mediainfo 全量在此）
 	listRaw, err := b.fnCallSigned(creds, http.MethodGet, "/v/api/v1/stream/list/"+guid, "")
 	if err != nil {
@@ -327,7 +339,7 @@ func (b *Bridge) handleStreamTranscode(w http.ResponseWriter, r *http.Request) {
 			req.ItemGuid, req.FileGuid, req.VideoGuid, req.AudioGuid))
 		return
 	}
-	creds := credsFromRequest(r)
+	creds := b.credsFromRequest(r)
 
 	// ① 原地换档主路径
 	if req.OldPlayLink != "" {
@@ -426,7 +438,7 @@ func (b *Bridge) handleStreamStop(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "noop": true})
 		return
 	}
-	creds := credsFromRequest(r)
+	creds := b.credsFromRequest(r)
 	req := mustJSON(map[string]any{
 		"req":      "media.stop",
 		"playLink": body.PlayLink,
@@ -442,10 +454,13 @@ func (b *Bridge) handleStreamStop(w http.ResponseWriter, r *http.Request) {
 
 /* ───────────────────────── hls：m3u8 重写 + 分片转发 ───────────────────────── */
 
-// hlsCred / hlsSession [lc-2315 同构] 分片请求只带会话码 sid，凭据存内存（10 分钟 TTL）。
+// hlsCred / hlsSession [lc-2315 同构] 分片请求只带会话码 sid，凭据存内存（10 分钟 TTL），
+// 并绑定创建时的用户作用域（scope），防止跨用户访问其他用户的转码分片。
 type hlsCred struct {
+	token  string
 	cookie string
 	host   string
+	scope  string
 }
 
 var (
@@ -485,12 +500,23 @@ func getHlsSession(sid string) (hlsCred, bool) {
 //   - m3u8：自己拉 + 把所有 URI 重写为「本服务 hls 前缀 + sid」；
 //   - 分片：带凭据转发字节流；[lc-2319] 410/404 = 转码器还没产出，退避重试。
 func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstream string) {
-	creds := credsFromRequest(r)
+	cleanUp, ok := gateway.SafeCleanPath(upstream)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid upstream path")
+		return
+	}
+	upstream = strings.TrimLeft(cleanUp, "/")
+	reqScope := gateway.FromContext(r.Context()).ScopeKey()
+	creds := b.credsFromRequest(r)
 	sid := r.URL.Query().Get("sid")
 	if sid != "" {
-		// [lc-2315 同构] 分片请求只带会话码：凭据从内存会话恢复（cookie 里重新提取 token）
+		// 分片请求只带会话码：校验与当前用户作用域一致后恢复凭据
 		if c, ok := getHlsSession(sid); ok {
-			creds = credsFromRequest(&http.Request{Header: http.Header{"Cookie": []string{c.cookie}}, Host: c.host})
+			if c.scope != "" && c.scope != reqScope {
+				writeErr(w, http.StatusForbidden, "hls session scope mismatch")
+				return
+			}
+			creds = streamCreds{Token: c.token, Cookie: c.cookie, Host: c.host}
 		} else {
 			writeErr(w, http.StatusGone, "hls session expired")
 			return
@@ -502,7 +528,10 @@ func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstrea
 
 	if isPlaylist {
 		req, _ := http.NewRequest(http.MethodGet, target, nil)
-		req.Header.Set("Authorization", creds.Token)
+		if creds.Token != "" {
+			req.Header.Set("Authorization", creds.Token)
+			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+		}
 		req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
 		if authx := genAuthx("/"+strings.TrimLeft(upstream, "/"), ""); authx != "" {
 			req.Header.Set("Authx", authx)
@@ -522,7 +551,7 @@ func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstrea
 			_, _ = w.Write(body)
 			return
 		}
-		newSid := newHlsSession(hlsCred{cookie: creds.Cookie, host: creds.Host})
+		newSid := newHlsSession(hlsCred{token: creds.Token, cookie: creds.Cookie, host: creds.Host, scope: reqScope})
 		u, _ := url.Parse(target)
 		rewritten := rewriteHlsToProxy(string(body), u,
 			"/app/fntvplus/api/bridge/webapp/stream/hls/", "sid="+newSid)
@@ -543,7 +572,10 @@ func serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request, target str
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Authorization", creds.Token)
+		if creds.Token != "" {
+			req.Header.Set("Authorization", creds.Token)
+			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+		}
 		req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
 		if authx := genAuthx(signPath, ""); authx != "" {
 			req.Header.Set("Authx", authx)
@@ -634,7 +666,11 @@ var reHlsURI = regexp.MustCompile(`URI="[^"]*"`)
 // 网页端裁剪项：云盘直链车道不进第一版（§5.4），只做 NAS 原始文件直读。
 // Range/Accept-Ranges 原样透传（HTML5 video 的 seek 依赖它）。
 func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid string) {
-	creds := credsFromRequest(r)
+	if !gateway.SafePathToken(guid) {
+		writeErr(w, http.StatusBadRequest, "非法 guid")
+		return
+	}
+	creds := b.credsFromRequest(r)
 	listRaw, err := b.fnCallSigned(creds, http.MethodGet, "/v/api/v1/stream/list/"+guid, "")
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "stream/list 失败: "+err.Error())
@@ -662,7 +698,10 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	req.Header.Set("Authorization", creds.Token)
+	if creds.Token != "" {
+		req.Header.Set("Authorization", creds.Token)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+	}
 	req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
 	if authx := genAuthx("/v/api/v1/media/range/"+mediaGUID, ""); authx != "" {
 		req.Header.Set("Authx", authx)
@@ -682,6 +721,101 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 	copyHeader(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
+}
+
+/* ───────────────────────── subtitle：NAS 字幕文件签名代理 ───────────────────────── */
+
+// handleStreamSubtitle 代理飞牛真实字幕下载端点 GET /v/api/v1/subtitle/dl/{guid}。
+// 对齐桌面 nas_subtitle.rs：注入 Authx 签名 + 当前用户 Trim-MC-token，并跟随 301/302 重定向。
+// 旧前端直接请求 /v/api/v1/subtitle/{guid} 既缺 /dl/ 又缺签名，在统一网关下也脱离前缀导致全部失败。
+func (b *Bridge) handleStreamSubtitle(w http.ResponseWriter, r *http.Request, guid string) {
+	if !gateway.SafePathToken(guid) {
+		writeErr(w, http.StatusBadRequest, "非法字幕 guid")
+		return
+	}
+	creds := b.credsFromRequest(r)
+	base := strings.TrimRight(b.effectiveUpstream(), "/")
+	curPath := "/v/api/v1/subtitle/dl/" + url.PathEscape(guid)
+
+	noRedirectClient := &http.Client{
+		Timeout:   20 * time.Second,
+		Transport: streamClient.Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	var resp *http.Response
+	var err error
+	for hop := 0; hop < 5; hop++ {
+		target := base + curPath
+		req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
+		if reqErr != nil {
+			writeErr(w, http.StatusInternalServerError, reqErr.Error())
+			return
+		}
+		if creds.Token != "" {
+			req.Header.Set("Authorization", creds.Token)
+			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+		}
+		req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
+		if authx := genAuthx(curPath, ""); authx != "" {
+			req.Header.Set("Authx", authx)
+		}
+		if creds.Host != "" {
+			req.Host = creds.Host
+		}
+		resp, err = noRedirectClient.Do(req)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "字幕下载失败: "+err.Error())
+			return
+		}
+		if resp.StatusCode == http.StatusMovedPermanently ||
+			resp.StatusCode == http.StatusFound ||
+			resp.StatusCode == http.StatusTemporaryRedirect ||
+			resp.StatusCode == http.StatusPermanentRedirect {
+			loc := strings.TrimSpace(resp.Header.Get("Location"))
+			_ = resp.Body.Close()
+			if loc == "" {
+				writeErr(w, http.StatusBadGateway, "字幕重定向缺少 Location")
+				return
+			}
+			if u, parseErr := url.Parse(loc); parseErr == nil && u.Scheme != "" && u.Host != "" {
+				base = u.Scheme + "://" + u.Host
+				curPath = u.RequestURI()
+			} else if strings.HasPrefix(loc, "/") {
+				curPath = loc
+			} else {
+				writeErr(w, http.StatusBadGateway, "非法字幕重定向目标")
+				return
+			}
+			continue
+		}
+		break
+	}
+	if resp == nil {
+		writeErr(w, http.StatusBadGateway, "字幕重定向次数过多")
+		return
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "读取字幕正文失败: "+err.Error())
+		return
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || strings.Contains(ct, "application/json") {
+		writeErr(w, http.StatusNotFound, fmt.Sprintf("字幕不可用 (HTTP %d)", resp.StatusCode))
+		return
+	}
+	outCT := resp.Header.Get("Content-Type")
+	if outCT == "" || strings.Contains(strings.ToLower(outCT), "octet-stream") {
+		outCT = "text/plain; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", outCT)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 /* ───────────────────────── 路由注册与小工具 ───────────────────────── */
@@ -714,6 +848,14 @@ func (b *Bridge) MountWebappStream(mux *http.ServeMux) {
 			return
 		}
 		b.handleStreamDirect(w, r, guid)
+	})
+	mux.HandleFunc(prefix+"subtitle/", func(w http.ResponseWriter, r *http.Request) {
+		guid := strings.Trim(strings.TrimPrefix(r.URL.Path, prefix+"subtitle/"), "/")
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
+			return
+		}
+		b.handleStreamSubtitle(w, r, guid)
 	})
 }
 

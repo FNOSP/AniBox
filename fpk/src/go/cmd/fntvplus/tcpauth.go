@@ -26,28 +26,6 @@ import (
 // initPath 设置密码 API（TCP 未设密码时可免闸访问，否则引导页无法提交）。
 const tcpInitPath = "/app/fntvplus/api/security/init"
 
-// gatewayEntry [lc-2534] 统一网关入口标记：fnOS 网关转发 = NAS 登录态已校验
-// （gateway-registration 官方协议）。注入内部头供 proxy 层识别「网关模式」；
-// X-Trim-* 是 fnOS 转发的可信用户 Header，原样透传（probe 据此零二次登录）。
-func gatewayEntry(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set("X-Anibox-Entry", "gateway")
-		next.ServeHTTP(w, r)
-	})
-}
-
-// stripGatewayMark [lc-2534] TCP 入口剥网关标记与 X-Trim-* 头（客户端不可伪造
-// 网关可信身份；fnOS 网关只在 socket 入口注入）。
-func stripGatewayMark(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Del("X-Anibox-Entry")
-		r.Header.Del("X-Trim-Userid")
-		r.Header.Del("X-Trim-Isadmin")
-		r.Header.Del("X-Trim-Username")
-		next.ServeHTTP(w, r)
-	})
-}
-
 // tcpAuthGate TCP 入口的强制鉴权闸。
 func tcpAuthGate(next http.Handler, cfg *config.Config) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

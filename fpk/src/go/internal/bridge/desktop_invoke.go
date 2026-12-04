@@ -46,11 +46,13 @@ func (b *Bridge) desktopInvoke(w http.ResponseWriter, r *http.Request) {
 	if args == nil {
 		args = map[string]any{}
 	}
-	// fnOS 会话（与 webappInvoke 同规：浏览器 Cookie + 服务端 token 双带）
+	// fnOS 会话（与 webappInvoke 同规：按当前用户作用域取专属 token + 浏览器 Cookie 双带）
 	call := browserFnOSCall(r, body.Cookie)
-	if tok := b.serverFnToken(); tok != "" {
+	if tok := b.TokenForRequest(r); tok != "" {
 		call.Authorization = tok
 		call.Cookie = mergeCookie(call.Cookie, "Trim-MC-token="+tok)
+	} else if ctok := extractCookieToken(call.Cookie); ctok != "" {
+		call.Authorization = ctok
 	}
 	fnPost := func(path string, payload any) (map[string]any, error) {
 		raw, _ := json.Marshal(payload)
@@ -83,7 +85,7 @@ func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFu
 	case "trakt_discover":
 		return b.traktCmdDiscover(a)
 	case "trakt_calendar_week":
-		return b.traktCmdCalendarWeek(a)
+		return b.traktCmdCalendarWeek(a, fnPost)
 	case "trakt_toggle_watch":
 		return b.traktCmdToggleWatch(a)
 	case "trakt_dismiss_continue":
@@ -120,6 +122,13 @@ func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFu
 		return b.bgmCmdSeason(a)
 	case "bgm_match":
 		return b.bgmCmdMatch(a)
+	/* [lc-2568] 手动纠正匹配（详情页 Bangumi 区「纠正匹配」弹窗，桌面 bgm.rs e9553efe） */
+	case "bgm_search":
+		return b.bgmCmdSearch(a)
+	case "bgm_match_override":
+		return b.bgmCmdMatchOverride(a)
+	case "bgm_match_clear":
+		return b.bgmCmdMatchClear(a)
 	case "bgm_account_status":
 		return b.bgmCmdAccountStatus()
 	case "bgm_account_bind":
@@ -171,6 +180,18 @@ func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFu
 	case "tmdb_rating_details":
 		return b.handleTmdbRatingDetails(a)
 
+	/* ── [lc-2568] 详情页弹幕三源摘要（影院版式技术规格区的弹幕卡片）── */
+	case "danmaku_detail_summary":
+		return b.handleDanmakuDetailSummary(a)
+
+	/* ── [lc-2681] 详情页与首页轮播艺术图偏好持久化（desktop_artwork.go）── */
+	case "read_detail_artwork":
+		return b.handleReadDetailArtwork(a)
+	case "read_detail_artwork_batch":
+		return b.handleReadDetailArtworkBatch(a)
+	case "set_detail_artwork":
+		return b.handleSetDetailArtwork(a)
+
 	/* ── [lc-2548] 元数据编辑（搜索 + 本地 override）── */
 	case "metadata_search":
 		return b.handleMetadataSearch(a)
@@ -194,59 +215,60 @@ func (b *Bridge) desktopDispatch(cmd string, a map[string]any, fnPost fnOSPostFu
 		return b.handleFeedbackList()
 
 	/* ── trakt_scrobble_guid（播放页打点：play/info 解析 → scrobble；桌面 trakt_sync.rs:1564）── */
-	case "trakt_scrobble_guid": {
-		guid := strings.TrimSpace(strOf(a["itemGuid"]))
-		action := strings.TrimSpace(strOf(a["action"]))
-		progress := jsNum(a["progress"])
-		if !b.traktConnected() || guid == "" || strings.HasPrefix(guid, "webrs:") ||
-			(action != "start" && action != "pause" && action != "stop") {
-			return map[string]any{"skipped": true}, nil
-		}
-		if action != "stop" && (progress < 1.0 || progress >= 92) {
-			return map[string]any{"skipped": true, "reason": "threshold"}, nil
-		}
-		info, err := fnPost("/v/api/v1/play/info", map[string]any{"item_guid": guid})
-		if err != nil {
-			return map[string]any{"skipped": true, "reason": "no_tmdb_id"}, nil
-		}
-		item, _ := info["data"].(map[string]any)["item"].(map[string]any)
-		if item == nil {
-			return map[string]any{"skipped": true, "reason": "no_tmdb_id"}, nil
-		}
-		tid := parseTrimID(strOf(item["trim_id"]))
-		if tid <= 0 {
-			return map[string]any{"skipped": true, "reason": "no_tmdb_id"}, nil
-		}
-		mt := "tv"
-		if strings.EqualFold(strOf(item["type"]), "movie") {
-			mt = "movie"
-		}
-		res, err := b.traktCmdScrobble(map[string]any{
-			"action": action, "mediaType": mt, "tmdbId": tid, "progress": progress,
-			"season": item["season_number"], "episode": item["episode_number"],
-		})
-		if err != nil {
-			if action == "stop" && progress >= 92 {
-				// 降级 sync/history（桌面同款兜底）
-				kind := mt + "s"
-				body := map[string]any{kind: []any{map[string]any{"ids": map[string]any{"tmdb": tid}}}}
-				if mt == "tv" {
-					body[kind] = []any{map[string]any{
-						"ids": map[string]any{"tmdb": tid},
-						"seasons": []any{map[string]any{
-							"number": item["season_number"], "episodes": []any{map[string]any{"number": item["episode_number"]}},
-						}},
-					}}
-				}
-				if _, _, err2 := b.traktReqRaw(http.MethodPost, "/sync/history", mustJSONCommunity(body)); err2 == nil {
-					return map[string]any{"ok": true, "fallback": "sync_history"}, nil
+	case "trakt_scrobble_guid":
+		{
+			guid := strings.TrimSpace(strOf(a["itemGuid"]))
+			action := strings.TrimSpace(strOf(a["action"]))
+			progress := jsNum(a["progress"])
+			if !b.traktConnected() || guid == "" || strings.HasPrefix(guid, "webrs:") ||
+				(action != "start" && action != "pause" && action != "stop") {
+				return map[string]any{"skipped": true}, nil
+			}
+			if action != "stop" && (progress < 1.0 || progress >= 92) {
+				return map[string]any{"skipped": true, "reason": "threshold"}, nil
+			}
+			info, err := fnPost("/v/api/v1/play/info", map[string]any{"item_guid": guid})
+			if err != nil {
+				return map[string]any{"skipped": true, "reason": "no_tmdb_id"}, nil
+			}
+			item, _ := info["data"].(map[string]any)["item"].(map[string]any)
+			if item == nil {
+				return map[string]any{"skipped": true, "reason": "no_tmdb_id"}, nil
+			}
+			tid := parseTrimID(strOf(item["trim_id"]))
+			if tid <= 0 {
+				return map[string]any{"skipped": true, "reason": "no_tmdb_id"}, nil
+			}
+			mt := "tv"
+			if strings.EqualFold(strOf(item["type"]), "movie") {
+				mt = "movie"
+			}
+			res, err := b.traktCmdScrobble(map[string]any{
+				"action": action, "mediaType": mt, "tmdbId": tid, "progress": progress,
+				"season": item["season_number"], "episode": item["episode_number"],
+			})
+			if err != nil {
+				if action == "stop" && progress >= 92 {
+					// 降级 sync/history（桌面同款兜底）
+					kind := mt + "s"
+					body := map[string]any{kind: []any{map[string]any{"ids": map[string]any{"tmdb": tid}}}}
+					if mt == "tv" {
+						body[kind] = []any{map[string]any{
+							"ids": map[string]any{"tmdb": tid},
+							"seasons": []any{map[string]any{
+								"number": item["season_number"], "episodes": []any{map[string]any{"number": item["episode_number"]}},
+							}},
+						}}
+					}
+					if _, _, err2 := b.traktReqRaw(http.MethodPost, "/sync/history", mustJSONCommunity(body)); err2 == nil {
+						return map[string]any{"ok": true, "fallback": "sync_history"}, nil
+					}
+					return map[string]any{"ok": false}, nil
 				}
 				return map[string]any{"ok": false}, nil
 			}
-			return map[string]any{"ok": false}, nil
+			return map[string]any{"ok": true, "action": action, "data": res}, nil
 		}
-		return map[string]any{"ok": true, "action": action, "data": res}, nil
-	}
 	}
 
 	return nil, fmt.Errorf("[desktop] 未实现的命令: %s", cmd)

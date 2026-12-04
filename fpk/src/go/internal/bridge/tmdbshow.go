@@ -412,33 +412,157 @@ var crewJobs = map[string][]string{
 	"designer": {"Character Designer", "Chief Animation Director", "Animation Director", "Color Designer", "Art Direction", "Production Design", "Art Department Coordinator", "Background Designer", "Set Decoration", "Costume Design", "VFX Supervisor", "3D Director", "CGI Director"},
 }
 
-/* [lc-2578] rankImagePaths：把 images.<kind> 按**面积降序**排成路径数组。
-   桌面 Rust tmdb.rs 的 `pool_paths()` 同口径（w*h 降序、跳过空 file_path）。
-   limit<=0 表示不限量。用于 artPool(backdrops) / posterPool(posters)。 */
-func rankImagePaths(images map[string]any, kind string, limit int) []string {
-	arr := jArr(images[kind])
+/* [lc-2681] pickHeroPath：1:1 对齐桌面 Rust tmdb.rs::pick_hero_path。
+   严格取 TMDB 首张图片（顶层主图 backdrop_path/poster_path 优先，缺失则取 images 列表首张），
+   确保首页轮播、详情页与艺术图列表首张完全一致。 */
+func pickHeroPath(d map[string]any, listKey, singleKey string) string {
+	if p := strings.TrimSpace(jStr(d, singleKey)); p != "" {
+		return p
+	}
+	for _, raw := range jArr(jMap(d["images"])[listKey]) {
+		if m := jMap(raw); m != nil {
+			if p := strings.TrimSpace(jStr(m, "file_path")); p != "" {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+/* [lc-2681] buildImagePool：1:1 对齐桌面 Rust tmdb.rs::build_image_pool。
+   以默认首图 primary 置顶，保留 TMDB 原始顺序去重不漏图；minWidth>0 时过滤小图。 */
+func buildImagePool(d map[string]any, listKey, primary string, minWidth int) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	if p0 := strings.TrimSpace(primary); p0 != "" {
+		seen[p0] = true
+		out = append(out, p0)
+	}
+	for _, raw := range jArr(jMap(d["images"])[listKey]) {
+		m := jMap(raw)
+		if m == nil {
+			continue
+		}
+		p := strings.TrimSpace(jStr(m, "file_path"))
+		if p == "" || seen[p] {
+			continue
+		}
+		if minWidth > 0 {
+			if w := int(jNum(m, "width")); w > 0 && w < minWidth {
+				continue
+			}
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+/* [lc-2681] pickTitleLogos：1:1 对齐桌面 Rust tmdb.rs::pick_title_logos。
+   排序口径：中文优先 → 面积降序 → vote_average 降序；同时保留一张不同语种的 alt 供浅色主题兜底。 */
+func pickTitleLogos(d map[string]any) (string, string) {
 	type item struct {
+		isZh bool
 		area int
+		vote float64
 		path string
 	}
-	items := make([]item, 0, len(arr))
+	arr := jArr(jMap(d["images"])["logos"])
+	ranked := make([]item, 0, len(arr))
 	for _, raw := range arr {
 		m := jMap(raw)
 		if m == nil {
 			continue
 		}
-		p := jStr(m, "file_path")
+		p := strings.TrimSpace(jStr(m, "file_path"))
 		if p == "" {
 			continue
 		}
+		lang := strings.TrimSpace(jStr(m, "iso_639_1"))
 		w := int(jNum(m, "width"))
 		h := int(jNum(m, "height"))
+		ranked = append(ranked, item{
+			isZh: lang == "zh",
+			area: w * h,
+			vote: jNum(m, "vote_average"),
+			path: p,
+		})
+	}
+	sort.SliceStable(ranked, func(a, b int) bool {
+		if ranked[a].isZh != ranked[b].isZh {
+			return ranked[a].isZh
+		}
+		if ranked[a].area != ranked[b].area {
+			return ranked[a].area > ranked[b].area
+		}
+		return ranked[a].vote > ranked[b].vote
+	})
+	if len(ranked) == 0 {
+		return "", ""
+	}
+	primary := ranked[0].path
+	primaryIsZh := ranked[0].isZh
+	alt := ""
+	for _, it := range ranked[1:] {
+		if it.isZh != primaryIsZh {
+			alt = it.path
+			break
+		}
+	}
+	return primary, alt
+}
+
+/* [lc-2681] airedEpisodes：1:1 对齐桌面 Rust tmdb.rs::aired_episodes。
+   按 last_episode_to_air 累加前面各正季（season_number>=1）episode_count + 最新集号。 */
+func airedEpisodes(d map[string]any) int64 {
+	last := jMap(d["last_episode_to_air"])
+	if last == nil {
+		return 0
+	}
+	lastSeason := int64(jNum(last, "season_number"))
+	lastEp := int64(jNum(last, "episode_number"))
+	if lastSeason <= 0 || lastEp <= 0 {
+		return 0
+	}
+	var before int64
+	for _, raw := range jArr(d["seasons"]) {
+		s := jMap(raw)
+		if s == nil {
+			continue
+		}
+		n := int64(jNum(s, "season_number"))
+		if n <= 0 || n >= lastSeason {
+			continue
+		}
+		before += int64(jNum(s, "episode_count"))
+	}
+	return before + lastEp
+}
+
+/* [lc-2681] rankStills4K：1:1 对齐桌面 Rust tmdb.rs（width>=3840 面积降序前 6 张）。 */
+func rankStills4K(d map[string]any) []string {
+	type item struct {
+		area int
+		path string
+	}
+	arr := jArr(jMap(d["images"])["backdrops"])
+	items := make([]item, 0)
+	for _, raw := range arr {
+		m := jMap(raw)
+		if m == nil {
+			continue
+		}
+		p := strings.TrimSpace(jStr(m, "file_path"))
+		w := int(jNum(m, "width"))
+		h := int(jNum(m, "height"))
+		if p == "" || w < 3840 {
+			continue
+		}
 		items = append(items, item{area: w * h, path: p})
 	}
-	// 面积降序（稳定排序保持同分原有顺序，与 Rust sort_by 一致）
 	sort.SliceStable(items, func(a, b int) bool { return items[a].area > items[b].area })
-	if limit > 0 && len(items) > limit {
-		items = items[:limit]
+	if len(items) > 6 {
+		items = items[:6]
 	}
 	out := make([]string, 0, len(items))
 	for _, it := range items {
@@ -594,44 +718,29 @@ func normalizeShow(d map[string]any, mt string, id int64, season any) map[string
 		}
 	}
 	backdropPath := jStr(d, "backdrop_path")
-	backdrops := []string{}
-	bds := jArr(jMap(d["images"])["backdrops"])
-	// 按 vote_average 降序
-	for i := 1; i < len(bds); i++ {
-		for j := i; j > 0 && jNum(jMap(bds[j]), "vote_average") > jNum(jMap(bds[j-1]), "vote_average"); j-- {
-			bds[j], bds[j-1] = bds[j-1], bds[j]
-		}
-	}
-	for _, raw := range bds {
-		m := jMap(raw)
-		fp := jStr(m, "file_path")
-		if fp == "" || fp == backdropPath {
-			continue
-		}
-		if w := jNum(m, "width"); w > 0 && w < 400 {
-			continue
-		}
-		backdrops = append(backdrops, fp)
-		if len(backdrops) >= 6 {
-			break
-		}
-	}
-	/* [lc-2578] imagePools：Polaris 详情页「艺术图」选择器的候选池。
-	   桌面 Rust tmdb.rs:1470-1551 产出三个池，webapp 的 Go 侧此前**完全没有**这个字段
-	   ⇒ 前端 `buildPools()` 拿到空数组 ⇒ 海报/剧照/Logo 三个分类全空
-	   ⇒ 渲染 `.pdt-art-empty` 空态（用户截图：只有分类按钮、没有图）。
-
-	   与桌面端逐条对齐：
-	     · artPool    = images.backdrops，**按面积降序全量**（上限 30，防极端条目拖垮响应）
-	     · posterPool = images.posters，同上
-	     · logoPool   = images.logos，**zh 优先**再按面积降序，元素 {path, lang}
-	   注意 Desktop 的 artPool 不做 width<400 过滤（那个过滤只用于上面 6 张「详情页
-	   背景轮播」的精选池），两者语义不同，别混。
-	   —— 单元自检：全部空池时也输出三个键（前端靠「三池全空」判断隐藏整块）。 */
+	/* [lc-2681] 1:1 对齐桌面 Rust tmdb.rs：
+	   · heroBackdrop / heroPoster 严格取 TMDB 默认首图（顶层主图优先，缺失取 images 首张）；
+	   · backdrops 与 imagePools 均把默认首图置顶首位，保留 TMDB 原序去重；
+	   · titleLogo / titleLogoAlt 中文优先 + 面积/票数降序，另存异语种兜底浅色主题。 */
+	heroBackdrop := pickHeroPath(d, "backdrops", "backdrop_path")
+	heroPoster := pickHeroPath(d, "posters", "poster_path")
+	backdrops := buildImagePool(d, "backdrops", heroBackdrop, 400)
+	titleLogo, titleLogoAlt := pickTitleLogos(d)
+	stills4k := rankStills4K(d)
 	imagePools := map[string]any{
-		"artPool":    rankImagePaths(jMap(d["images"]), "backdrops", 30),
-		"posterPool": rankImagePaths(jMap(d["images"]), "posters", 30),
+		"artPool":    buildImagePool(d, "backdrops", heroBackdrop, 0),
+		"posterPool": buildImagePool(d, "posters", heroPoster, 0),
 		"logoPool":   rankLogoPaths(jMap(d["images"]), 30),
+	}
+	airedEp := int64(0)
+	if mt == "tv" {
+		airedEp = airedEpisodes(d)
+	}
+	originCountry := ""
+	if oc := jArr(d["origin_country"]); len(oc) > 0 {
+		if s, ok := oc[0].(string); ok {
+			originCountry = s
+		}
 	}
 	recRaw := jArr(jMap(d["recommendations"])["results"])
 	recommendations := []map[string]any{}
@@ -760,9 +869,10 @@ func normalizeShow(d map[string]any, mt string, id int64, season any) map[string
 		"lastAirDate": jStr(d, "last_air_date"), "status": jStr(d, "status"),
 		"inProduction": jBool(d, "in_production"),
 		"seasons":      int64(jNum(d, "number_of_seasons")), "episodes": int64(jNum(d, "number_of_episodes")),
+		"airedEpisodes": airedEp,
 		"runtimeAvg": runtimeAvg, "runtimeMin": runtimeMin, "runtimeMax": runtimeMax,
 		"genres":   namesOf(jArr(d["genres"]), "name"),
-		"showType": jStr(d, "type"), "originalLanguage": jStr(d, "original_language"),
+		"showType": jStr(d, "type"), "originCountry": originCountry, "originalLanguage": jStr(d, "original_language"),
 		"countries": countries, "countryCodes": countryCodes, "languages": languages,
 		"networks":  namesOf(jArr(d["networks"]), "name"),
 		"companies": capSlice(namesOf(jArr(d["production_companies"]), "name"), 8),
@@ -787,8 +897,11 @@ func normalizeShow(d map[string]any, mt string, id int64, season any) map[string
 		},
 		"trailerKey": trailerKey, "trailerName": trailerName,
 		"posterPath": jStr(d, "poster_path"), "backdropPath": backdropPath,
+		"heroBackdrop": heroBackdrop, "heroPoster": heroPoster,
+		"titleLogo": titleLogo, "titleLogoAlt": titleLogoAlt,
+		"stills4k": stills4k,
 		"backdrops": backdrops, "keywords": keywords, "aliases": aliases,
-		/* [lc-2578] 艺术图候选池（Polaris 详情页「艺术图」选择器数据源） */
+		/* [lc-2578/lc-2681] 艺术图候选池（默认首图置顶，与首页轮播/详情页严格对齐） */
 		"imagePools": imagePools,
 		"providers":       capSlice(providers, 8),
 		"recommendations": recommendations,
@@ -840,7 +953,8 @@ func normalizeSeason(s map[string]any, seasonNumber int64) any {
  * 只有请求带 force=true（卡片「刷新」按钮）才重拉。TMDB 内容基本静态 → 缓存永久有效
  * （桌面版 TTL 10 年等效）。失败结果不落盘。缓存键含媒体类型/ID(或标题哈希)/季号。 */
 
-const tmdbCacheVer = "v1"
+// v2：[lc-2681] 对齐桌面 json:show:v2 —— 补齐 zh/ja/ko 图片语种、heroBackdrop/heroPoster/titleLogo/airedEpisodes
+const tmdbCacheVer = "v2"
 
 func (b *Bridge) tmdbCachePath(kind string, keyParts ...string) string {
 	base := b.cfg.Dir()
@@ -1007,7 +1121,8 @@ func (b *Bridge) tmdbShow(w http.ResponseWriter, r *http.Request) {
 	q := url.Values{}
 	q.Set("language", "zh-CN")
 	q.Set("append_to_response", appendList)
-	q.Set("include_image_language", "zh-CN,en,null")
+	q.Set("include_image_language", "zh-CN,zh,en,ja,ko,null")
+	q.Set("include_video_language", "zh-CN,en,ja,null")
 	// 镜像优先（/3/... + 签名）；镜像不可用时自动回退直连用户 key。
 	status, d, ferr := b.tmdbGetPWQ(fmt.Sprintf("/3/%s/%d?%s", mt, id, q.Encode()))
 	if ferr != nil {

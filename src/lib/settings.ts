@@ -29,8 +29,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   playerOpenMode: "window",
   // [lc-2057] 播放时自动隐藏主窗：默认关闭（保持原行为）
   hideMainOnPlay: false,
-  // 软件内一体播放：默认关闭（保留原有独立窗口行为）
-  playerIntegrated: false,
+  // 软件内一体播放：默认开启（独立窗口留作可选）
+  playerIntegrated: true,
   // [lc-2220] 默认透明悬浮（与 Rust 侧 default_player_skin 同口径）
   playerSkin: "clear",
   // [lc-2075] 玻璃模糊默认开（与 Rust 侧 player_glass_blur 同口径）

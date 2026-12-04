@@ -1784,7 +1784,7 @@ export function SettingsPanel({
                       onChange={choosePlayer}
                     />
                   </div>
-                  {/* 软件内一体播放（仅自带 mpv 非短剧生效；保留原独立窗口为默认） */}
+                  {/* 软件内一体播放（仅自带 mpv 非短剧生效，默认开启；独立窗口留作可选） */}
                   {playerKind === "mpv" && (
                     <div className="set-row">
                       <div>
@@ -1795,11 +1795,11 @@ export function SettingsPanel({
                       </div>
                       <SetSelect
                         label="播放窗口模式"
-                        value={settings.playerIntegrated ? "integrated" : "window"}
+                        value={(settings.playerIntegrated ?? true) ? "integrated" : "window"}
                         disabled={busy}
                         options={[
-                          { value: "window", label: "独立窗口（默认）" },
-                          { value: "integrated", label: "软件内一体" },
+                          { value: "integrated", label: "软件内一体（默认）" },
+                          { value: "window", label: "独立窗口" },
                         ]}
                         onChange={(v) => onSettings({ playerIntegrated: v === "integrated" })}
                       />

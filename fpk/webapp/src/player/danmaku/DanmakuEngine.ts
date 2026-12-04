@@ -1,21 +1,12 @@
-// player/danmaku/DanmakuEngine.ts —— 弹幕渲染核（计划书 §8.1：danmakuWeb 拆出的
-// B站同款 canvas 逐帧重绘引擎）。
+// player/danmaku/DanmakuEngine.ts —— 弹幕渲染核（B站同款 canvas 逐帧重绘引擎）。
 //
-// 拆耦合对照（§8.2 清单）：
-//   拆除：飞牛页面 DOM 探测（.xgplayer 选择器 / pickVideo / 控制栏注入 / fetch 钩子）、
-//         electron shim 数据通道、面板 DOM 结构（换 React 设置面板）
-//   保留：canvas 逐帧重绘渲染核（滚动/顶部/底部、防碰撞、DPR 适配）、样式旋钮体系、
-//         切集去重、B站同款防碰撞（照 npm Danmaku v2 的 willCollide 语义）
-//
-// 与原实现的差异：video 元素由外部（DanmakuLayer）显式注入，不再自动探测；
-// 驱动 = 外部 onTimeUpdate（两引擎统一走 MediaEngine 事件，§8.1 引擎无关）；
-// canvas 由外部容器持有（React ref），不再挂 body。
-//
-// 机制照抄 danmakuWeb.ts（源头注释保留）：
-//   · 离屏位图预渲染（createCommentBitmap）—— strokeText/shadowBlur 每条只付一次；
-//   · 轨道按「会不会撞」释放（slotCollides / allocLane）—— 吞吐比「播完才释放」高一个量级；
-//   · seek/样式热切换 = clear + resetLanes + 二分定位（relocateCursor）；
-//   · 游标只前进 + 2s 轨道宽限 + ±1s 同文本去重 + 同屏硬顶 200。
+// 核心保障：
+//   1. 离屏位图预渲染（createCommentBitmap）：严格用与绘制一致的字体实测
+//      actualBoundingBoxLeft/Right/Ascent/Descent，alphabetic 基线精确落笔，上下左右永不裁字；
+//   2. 轨道按「会不会撞」释放（slotCollides / allocLane）+ 轻量 pending 队列：
+//      顶部/底部/滚动三类轨道互不阻塞，彻底消除高能时刻 FIFO 队头卡死导致的漏画；
+//   3. 首次加载/续播/seek/尺寸变化/样式变化均以真实字号走 relocateCursor 二分定位 + 回填在飞弹幕；
+//   4. 窄屏超长顶部/底部固定弹幕按画布宽等比缩放居中，不裁出画布外。
 
 export interface DanmakuItem {
   time: number;   // 秒
@@ -61,12 +52,13 @@ interface ActiveState {
 
 const LANE_RATIO = 0.034;
 const MAX_ACTIVE_HARD_CAP = 200;
-const LANE_GRACE_SEC = 2.0;
+const LANE_GRACE_SEC = 1.2;
+const PENDING_QUEUE_MAX = 64;
 const DUP_TEXT_SEC = 1.0;
 const RECENT_TEXTS_MAX = 2048;
 const RECT_SYNC_EVERY = 30;
 
-/** 抄 utils.js:binsearch：返回首条 time > key 的下标。 */
+/** 返回首条 time > key 的下标。 */
 function binsearchTimes(arr: DanmakuItem[], key: number): number {
   let left = 0;
   let right = arr.length;
@@ -93,14 +85,17 @@ export function ensureAscending(arr: DanmakuItem[]): DanmakuItem[] {
 export class DanmakuEngine {
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
+  private measureCtx: CanvasRenderingContext2D | null = null;
+  private measureFont = "";
   private video: HTMLVideoElement | null = null;
   private rafId = 0;
   private items: DanmakuItem[] = [];
   private style: DanmakuStyle = { ...DEFAULT_DANMAKU_STYLE };
   private maxScreen = 0; // 0 = 不限（渲染层仍受 MAX_ACTIVE_HARD_CAP 硬顶保护）
 
-  // 渲染态（照 danmakuWeb.ts 运行态语义）
+  // 渲染态
   private active = new Map<number, ActiveState>();
+  private pending: number[] = [];
   private cursor = 0;
   private recentTexts = new Map<string, number>();
   private laneScroll: Array<LaneSlot | null> = [];
@@ -109,44 +104,66 @@ export class DanmakuEngine {
   private laneCount = 0;
   private lastTime = -1;
   private renderDirty = true;
+  private sizeChanged = false;
   private lastPausedDraw = false;
-  private ctxFont = "";
   private appliedSignature: string | null = null;
   private autoScaleK = -1;
   private needRectSync = true;
   private rectTicks = 0;
   private rectRO: ResizeObserver | null = null;
-  private rectROTarget: HTMLVideoElement | null = null;
+  private cleanupListeners: (() => void) | null = null;
   private enabled = true;
-  private lastRectHost: HTMLElement | null = null;
-  /** [lc-2579] 时间轴校正（秒）。正数 = 弹幕提前出现。在 render 里把
-   *  video.currentTime 折算成「弹幕时间轴」再和 item.time 比对；
-   *  原来这个值只被 DanmakuService.feed() 用来算分段窗口下标、
-   *  从没改过 item.time，等于滑块完全无效。 */
   private timeOffset = 0;
   private pendingOffsetRelocate = false;
 
-  /** 外部驱动入口：引擎在 rAF 里读 video.currentTime（对齐原实现，暂停跳帧省电）。 */
+  /** 外部驱动入口：引擎在 rAF 里读 video.currentTime（暂停跳帧省电）。 */
   attach(canvas: HTMLCanvasElement, video: HTMLVideoElement): void {
-    // [lc-2579] 重复 attach 必须先拆旧的，否则 RO 泄漏、旧 video 上的监听残留
+    this.cleanupAttach();
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.video = video;
+    this.needRectSync = true;
+    this.sizeChanged = true;
+    this.renderDirty = true;
+    this.startRender();
+
+    const markDirty = () => {
+      this.needRectSync = true;
+      this.renderDirty = true;
+    };
+    const onSeeked = () => {
+      this.renderDirty = true;
+    };
+    const onLoadedMeta = () => {
+      this.needRectSync = true;
+      this.sizeChanged = true;
+      this.renderDirty = true;
+    };
+
+    if (typeof ResizeObserver !== "undefined") {
+      this.rectRO = new ResizeObserver(markDirty);
+      this.rectRO.observe(video);
+    }
+    video.addEventListener("loadedmetadata", onLoadedMeta);
+    video.addEventListener("seeked", onSeeked);
+    window.addEventListener("resize", markDirty);
+    document.addEventListener("fullscreenchange", markDirty);
+    this.cleanupListeners = () => {
+      video.removeEventListener("loadedmetadata", onLoadedMeta);
+      video.removeEventListener("seeked", onSeeked);
+      window.removeEventListener("resize", markDirty);
+      document.removeEventListener("fullscreenchange", markDirty);
+    };
+  }
+
+  private cleanupAttach(): void {
     if (this.rectRO) {
       this.rectRO.disconnect();
       this.rectRO = null;
     }
-    this.canvas = canvas;
-    this.ctx = canvas.getContext("2d");
-    this.video = video;
-    // [lc-2579] 不再硬置 enabled=true —— 用户关了弹幕时 attach 不该把它打开
-    this.needRectSync = true;
-    this.renderDirty = true;
-    this.startRender();
-    if (typeof ResizeObserver !== "undefined") {
-      this.rectRO = new ResizeObserver(() => {
-        this.needRectSync = true;
-        this.renderDirty = true;
-      });
-      this.rectRO.observe(video);
-      this.rectROTarget = video;
+    if (this.cleanupListeners) {
+      this.cleanupListeners();
+      this.cleanupListeners = null;
     }
   }
 
@@ -157,12 +174,9 @@ export class DanmakuEngine {
     this.renderDirty = true;
   }
 
-  /* [lc-2579] 分段喂已移除（见 DanmakuService 同名注释）：一次装全量即可。
-     loadItems 保留作为唯一入口，切集/清匹配都走它（语义 = 整体重置）。 */
-
-  /** [lc-2579] 时间轴校正：正数 = 弹幕提前出现。 */
+  /** 时间轴校正：正数 = 弹幕提前出现。 */
   setTimeOffset(sec: number): void {
-    const v = Math.max(-30, Math.min(30, Math.round(sec)));
+    const v = Math.max(-30, Math.min(30, Math.round(sec * 10) / 10));
     if (v === this.timeOffset) return;
     this.timeOffset = v;
     this.pendingOffsetRelocate = true;
@@ -188,41 +202,74 @@ export class DanmakuEngine {
 
   setEnabled(on: boolean): void {
     this.enabled = on;
-    // [lc-2579] 显示与否只由 React 的 inline style 控制（单一来源），
-    // 这里不再写 canvas.style.display —— 否则 React 重渲染覆盖回来时会打架。
     if (on) this.startRender();
     else this.stopRender();
   }
 
-  /** seek 后重置（§8.4 验收：无鬼影）。 */
+  /** seek 后重置（无鬼影）。 */
   onSeek(t: number): void {
-    this.relocateCursor(t);
+    this.relocateCursor(t, this.fontSizeForLanes());
   }
 
   detach(): void {
     this.stopRender();
-    this.rectRO?.disconnect();
-    this.rectRO = null;
-    this.rectROTarget = null;
+    this.cleanupAttach();
     this.canvas = null;
     this.ctx = null;
     this.video = null;
   }
 
-  /* ── 渲染核心（机制照抄 danmakuWeb.ts，注释保留出处） ── */
+  /* ── 字体度量与离屏位图 ── */
 
   private currentFont(fontSize: number): string {
-    return `${this.style.bold ? "bold " : ""}${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+    return `${this.style.bold ? "bold " : ""}${Math.round(fontSize * 10) / 10}px "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif`;
   }
 
   private styleSignature(): string {
     return `${this.style.bold}|${this.style.fontScale}|${this.style.outline}|${this.style.shadow}|${this.style.scrollDuration}|${this.style.displayArea}|${this.maxScreen}`;
   }
 
-  private applyFont(font: string): void {
-    if (!this.ctx || this.ctxFont === font) return;
-    this.ctx.font = font;
-    this.ctxFont = font;
+  private getMeasureCtx(font: string): CanvasRenderingContext2D | null {
+    if (!this.measureCtx && typeof document !== "undefined") {
+      const c = document.createElement("canvas");
+      c.width = 1;
+      c.height = 1;
+      this.measureCtx = c.getContext("2d");
+    }
+    if (!this.measureCtx) return this.ctx;
+    if (this.measureFont !== font) {
+      this.measureCtx.font = font;
+      this.measureFont = font;
+    }
+    return this.measureCtx;
+  }
+
+  /** 精确测量单条弹幕真实包围盒（杜绝粗体/中文标点/Emoji/大描边右侧与底边被裁）。 */
+  private measureGlyphBox(text: string, fontSize: number): {
+    w: number;
+    h: number;
+    leftOver: number;
+    ascent: number;
+  } {
+    const font = this.currentFont(fontSize);
+    const mc = this.getMeasureCtx(font);
+    if (!mc) {
+      return {
+        w: Math.max(1, Math.ceil(text.length * fontSize)),
+        h: Math.ceil(fontSize * 1.4),
+        leftOver: 0,
+        ascent: Math.ceil(fontSize * 0.9),
+      };
+    }
+    if (mc === this.ctx) mc.font = font;
+    const m = mc.measureText(text);
+    const leftOver = Math.max(0, Math.ceil(m.actualBoundingBoxLeft || 0));
+    const rightSpan = Math.ceil(Math.max(m.width || 0, m.actualBoundingBoxRight || 0));
+    const w = Math.max(1, leftOver + rightSpan + 2);
+    const ascent = Math.ceil(m.actualBoundingBoxAscent || fontSize * 0.88);
+    const descent = Math.ceil(m.actualBoundingBoxDescent || fontSize * 0.3);
+    const h = Math.max(Math.ceil(fontSize * 1.38), ascent + descent + 4);
+    return { w, h, leftOver, ascent };
   }
 
   private syncCanvasRect(): boolean {
@@ -235,23 +282,15 @@ export class DanmakuEngine {
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
+      this.sizeChanged = true;
       this.renderDirty = true;
-      this.ctxFont = "";
-      this.appliedSignature = null; // 尺寸/dpr 变了 → 位图全部作废
+      this.appliedSignature = null;
     }
-    /* [lc-2579] left/top 必须换算成**相对 canvas 定位祖先**的偏移。
-       原实现直接写 video 的 viewport 坐标（r.left/r.top），只在「canvas 的
-       offsetParent 恰好位于视口原点」时才正确。实际：
-         · 弹幕层从 .player-stage 内部挪到 .player-stage-wrap 下（ArtPlayer 会清空
-           stage 的 innerHTML，canvas 放里面会被删），wrap 有自己的原点；
-         · 播放页上方有 52px 顶栏让位、左侧还有返回键。
-       不换算时 canvas 整体偏移一个「页面偏移量」，弹幕画到画面外。 */
     let offX = 0;
     let offY = 0;
     const host = this.canvas.offsetParent as HTMLElement | null;
     if (host) {
       const hr = host.getBoundingClientRect();
-      // 定位从 padding box 起算，所以要加上边框宽度（clientLeft/clientTop）
       offX = hr.left + host.clientLeft;
       offY = hr.top + host.clientTop;
     }
@@ -263,7 +302,7 @@ export class DanmakuEngine {
     return true;
   }
 
-  /** 抄 internal/allocate.js:willCollide（「会不会撞」判定）。 */
+  /** 「会不会撞」判定。 */
   private slotCollides(s: LaneSlot, now: number, cw: number, newW: number, dur: number, fix: boolean): boolean {
     if (fix) return now - s.time < dur;
     const slotTotal = cw + s.width;
@@ -297,61 +336,52 @@ export class DanmakuEngine {
     return true;
   }
 
-  /** 抄 internal/seek.js：clear + resetLanes + 二分定位（seek 与样式热切换共用）。
-   *  [lc-2579] 回填「在飞弹幕」：原实现只二分定位游标，seek 之后画面全空，
-   *  要等新弹幕陆续到点才有内容 —— 打开播放器/拖动进度条时表现为 0.5~2 秒空白
-   *  （实测 seek 到 100s 首帧绘制 0 次）。现在按剩余飞行时间把尚未飞完的弹幕
-   *  放回 active，位置随时长自然过渡，视觉连续。 */
-  private relocateCursor(t: number): void {
+  /** seek / 首次加载 / 尺寸或样式变化时的二分定位 + 在飞弹幕回填。 */
+  private relocateCursor(t: number, fontSize: number): void {
     this.active.clear();
+    this.pending = [];
     this.resetLanes();
     this.recentTexts.clear();
     this.cursor = binsearchTimes(this.items, t);
     for (let i = this.cursor - 1; i >= 0 && t - this.items[i].time <= DUP_TEXT_SEC; i--) {
       this.recentTexts.set(this.items[i].text, this.items[i].time);
     }
-    this.seedInFlight(t);
+    this.seedInFlight(t, fontSize);
     this.renderDirty = true;
   }
 
-  /** [lc-2579] 把在 t 时刻仍应在画面上的弹幕放回 active（seek 回填，最多回看 8s）。 */
-  private seedInFlight(t: number): void {
+  /** 把在 t 时刻仍应在画面上的弹幕放回 active（使用当帧真实 fontSize 精确测量，不再按默认 10px 裁字）。 */
+  private seedInFlight(t: number, fontSize: number): void {
     if (!this.ctx || !this.canvas) return;
     const st = this.style;
     const lookBack = Math.max(st.scrollDuration, Math.max(3, st.scrollDuration * 0.6));
     const dprNow = window.devicePixelRatio || 1;
-    const cw = this.canvas.width / dprNow; // 碰撞判定的画布宽度，必须真实
-    // 从 t 往前抓一段，遇到明显早于飞行窗口的条目就停
+    const cw = this.canvas.width / dprNow;
+    const cap = this.maxScreen > 0 ? Math.min(this.maxScreen, MAX_ACTIVE_HARD_CAP) : MAX_ACTIVE_HARD_CAP;
     const startIdx = Math.max(0, binsearchTimes(this.items, Math.max(0, t - lookBack)) - 1);
     const endIdx = binsearchTimes(this.items, t);
     for (let i = startIdx; i < endIdx && i < this.items.length; i++) {
       const d = this.items[i];
-      if (this.active.size >= MAX_ACTIVE_HARD_CAP) break;
+      if (this.active.size >= cap) break;
       const isBottom = d.type === 4;
       const isFix = isBottom || d.type === 5;
       const dur = isFix ? Math.max(3, st.scrollDuration * 0.6) : st.scrollDuration;
       const age = t - d.time;
-      if (age < 0 || age >= dur) continue; // 已飞完/还没到
-      const w = Math.max(1, Math.ceil(this.ctx.measureText(d.text).width));
-      const lane = this.allocLane(isBottom ? this.laneBottom : isFix ? this.laneTop : this.laneScroll, t, cw, w, dur, isFix);
-      if (lane < 0) continue;
-      /* 修正轨道槽的时间戳：allocLane 记的是「现在」(t)，但回填的这条其实已经
-         飞了 age 秒。不改的话后续同一轨道的弹幕会以为它刚出发 → 误判碰撞被拒。 */
+      if (age < 0 || age >= dur) continue;
+      const box = this.measureGlyphBox(d.text, fontSize);
       const pool = isBottom ? this.laneBottom : isFix ? this.laneTop : this.laneScroll;
-      if (pool[lane]) pool[lane]!.time = d.time;
-      const dim = { bw: 0, bh: 0, pad: 0 };
+      const lane = this.allocLane(pool, d.time, cw, box.w, dur, isFix);
+      if (lane < 0) continue;
+      const dim = { w: box.w, bw: 0, bh: 0, pad: 0 };
       const color = "#" + (d.color & 0xffffff).toString(16).padStart(6, "0");
-      const baseFont = this.fontSizeForLanes();
-      const cvs = this.createCommentBitmap(d.text, color, baseFont, w, dim);
-      // appear 回推，令 elapsed 恰好等于 age → 位置与「没 seek 过」一致
-      this.active.set(i, { appear: d.time, lane, w, fix: isFix, cvs, bw: dim.bw, bh: dim.bh, pad: dim.pad });
+      const cvs = this.createCommentBitmap(d.text, color, fontSize, box, dim);
+      this.active.set(i, { appear: d.time, lane, w: dim.w, fix: isFix, cvs, bw: dim.bw, bh: dim.bh, pad: dim.pad });
     }
   }
 
-  /** [lc-2579] 供 seedInFlight 用的字号（与 render 里的推导保持一致，不引入密度系数）。 */
   private fontSizeForLanes(): number {
     const canvas = this.canvas;
-    if (!canvas || !this.video) return 20;
+    if (!canvas || !this.video) return 24;
     const dprNow = window.devicePixelRatio || 1;
     const cw = canvas.width / dprNow;
     const ch = canvas.height / dprNow;
@@ -367,6 +397,7 @@ export class DanmakuEngine {
 
   private resetRenderState(): void {
     this.active.clear();
+    this.pending = [];
     this.cursor = 0;
     this.recentTexts.clear();
     this.resetLanes();
@@ -393,20 +424,20 @@ export class DanmakuEngine {
     this.resetRenderState();
   }
 
-  /** 抄 engine/canvas.js:createCommentCanvas —— 离屏位图预渲染。 */
+  /** 离屏位图预渲染：按真实包围盒建画布，alphabetic 基线精确居中落笔，绝不裁切文字边缘。 */
   private createCommentBitmap(
     text: string,
     color: string,
     fontSize: number,
-    textW: number,
-    out: { bw: number; bh: number; pad: number },
+    box: { w: number; h: number; leftOver: number; ascent: number },
+    out: { w: number; bw: number; bh: number; pad: number },
   ): HTMLCanvasElement {
     const st = this.style;
-    const sw = st.outline > 0 ? Math.max(1, fontSize * 0.04 * st.outline) : 0;
+    const sw = st.outline > 0 ? Math.max(1, fontSize * 0.045 * st.outline) : 0;
     const blur = st.shadow > 0 ? fontSize * 0.06 * st.shadow : 0;
-    const pad = Math.ceil(sw + blur + fontSize * 0.28);
-    const bw = textW + pad * 2;
-    const bh = Math.ceil(fontSize * 1.3) + pad * 2;
+    const pad = Math.ceil(sw + blur + fontSize * 0.22 + 2);
+    const bw = box.w + pad * 2;
+    const bh = box.h + pad * 2;
     const dpr = window.devicePixelRatio || 1;
     const cvs = document.createElement("canvas");
     cvs.width = Math.max(1, Math.round(bw * dpr));
@@ -415,7 +446,9 @@ export class DanmakuEngine {
     if (c) {
       c.scale(dpr, dpr);
       c.font = this.currentFont(fontSize);
-      c.textBaseline = "top";
+      c.textBaseline = "alphabetic";
+      const drawX = pad + box.leftOver + 1;
+      const drawY = pad + box.ascent + 2;
       if (blur > 0) {
         c.shadowColor = "rgba(0,0,0,0.9)";
         c.shadowBlur = blur;
@@ -424,15 +457,41 @@ export class DanmakuEngine {
         c.lineJoin = "round";
         c.lineWidth = sw;
         c.strokeStyle = "rgba(0,0,0,0.95)";
-        c.strokeText(text, pad, pad);
+        c.strokeText(text, drawX, drawY);
       }
       c.fillStyle = color;
-      c.fillText(text, pad, pad);
+      c.fillText(text, drawX, drawY);
     }
+    out.w = box.w;
     out.bw = bw;
     out.bh = bh;
     out.pad = pad;
     return cvs;
+  }
+
+  /** 尝试为单条弹幕分配轨道并加入 active；成功返回 true。 */
+  private tryEmitItem(
+    idx: number,
+    t: number,
+    cw: number,
+    fontSize: number,
+    fixDuration: number,
+  ): boolean {
+    const d = this.items[idx];
+    if (!d) return true;
+    const isBottom = d.type === 4;
+    const isFix = isBottom || d.type === 5;
+    const dur = isFix ? fixDuration : this.style.scrollDuration;
+    const box = this.measureGlyphBox(d.text, fontSize);
+    const pool = isBottom ? this.laneBottom : isFix ? this.laneTop : this.laneScroll;
+    const lane = this.allocLane(pool, t, cw, box.w, dur, isFix);
+    if (lane < 0) return false;
+    const dim = { w: box.w, bw: 0, bh: 0, pad: 0 };
+    const color = "#" + (d.color & 0xffffff).toString(16).padStart(6, "0");
+    const cvs = this.createCommentBitmap(d.text, color, fontSize, box, dim);
+    this.active.set(idx, { appear: t, lane, w: dim.w, fix: isFix, cvs, bw: dim.bw, bh: dim.bh, pad: dim.pad });
+    this.recentTexts.set(d.text, d.time);
+    return true;
   }
 
   private render(): void {
@@ -451,25 +510,17 @@ export class DanmakuEngine {
     const dprNow = window.devicePixelRatio || 1;
     const cw = canvas.width / dprNow;
     const ch = canvas.height / dprNow;
-    /* [lc-2579] 弹幕时间轴 = 播放时间 + 校正量（正数 → 弹幕提前出现）。
-       校正量变化要重建游标（二分定位），见下面 needRelocate 分支。 */
+    if (cw < 2 || ch < 2) return;
     const t = video.currentTime + this.timeOffset;
     const st = this.style;
     const fixDuration = Math.max(3, st.scrollDuration * 0.6);
 
-    /* 暂停跳帧（进度/尺寸/样式都没变时画面静止，省电）。
-       [lc-2579] 修两个问题：
-         · 原代码在同步后立刻把 renderDirty 清 false，但后面 relocateCursor / 样式
-           变化都发生在清之后 → 暂停中 seek 到新位置时，第一帧被判定为「不用重画」，
-           画面停在旧内容的残留或全空白（实测 seek 到 40s 后采样 0 像素）。
-         · 判定本身要用「本次是否已有新时间」而不是只信 renderDirty 标志。 */
     const tChanged = t !== this.lastTime;
     const paused = video.paused;
     const needDraw = tChanged || this.renderDirty || !this.lastPausedDraw;
     if (!needDraw) return;
     this.lastPausedDraw = paused;
 
-    // 字号（照 danmakuWeb：floor 兜底 → 滑块倍数 → 密度系数；轨道高度用设定字号防振荡）
     let autoK = 1;
     if (st.autoScale) {
       const dur = st.scrollDuration;
@@ -492,66 +543,89 @@ export class DanmakuEngine {
     const userScale = st.fontScale / DEFAULT_DANMAKU_STYLE.fontScale;
     const fontSize = Math.max(10, baseFont * userScale * autoK);
     const laneFontH = baseFont * userScale;
-    const laneH = Math.max(20, ch * LANE_RATIO, laneFontH * 1.08);
+    const laneH = Math.max(22, ch * LANE_RATIO, laneFontH * 1.18);
     const usableH = ch * st.displayArea;
     const n = Math.max(6, Math.floor(usableH / laneH));
 
-    // 何时整体重建（seek / 样式变化 / 轨道数变化 / 校正量变化）
+    // 何时整体重建：首次加载/续播(lastTime<0) / 尺寸与DPR变更 / seek / 样式变化 / 轨道数变化 / 偏移变化
     let needRelocate = false;
+    if (this.lastTime < 0) {
+      needRelocate = true;
+    }
+    if (this.sizeChanged) {
+      this.sizeChanged = false;
+      needRelocate = true;
+    }
     if (this.pendingOffsetRelocate) {
       this.pendingOffsetRelocate = false;
       needRelocate = true;
     }
     if (this.lastTime >= 0 && (t < this.lastTime - 0.5 || t > this.lastTime + 1.5)) {
-      needRelocate = true; // 任意方向 seek → 二分定位
+      needRelocate = true;
     } else {
       const sig = this.styleSignature();
-      if (this.appliedSignature === null) this.appliedSignature = sig;
-      else if (sig !== this.appliedSignature) {
+      if (this.appliedSignature === null) {
+        this.appliedSignature = sig;
+        needRelocate = true;
+      } else if (sig !== this.appliedSignature) {
         this.appliedSignature = sig;
         needRelocate = true;
       }
     }
     if (this.ensureLanes(n)) needRelocate = true;
-    if (needRelocate) this.relocateCursor(t);
+    if (needRelocate) this.relocateCursor(t, fontSize);
     this.lastTime = t;
 
+    ctx.setTransform(dprNow, 0, 0, dprNow, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
 
     const cap = this.maxScreen > 0 ? Math.min(this.maxScreen, MAX_ACTIVE_HARD_CAP) : MAX_ACTIVE_HARD_CAP;
     if (this.recentTexts.size > RECENT_TEXTS_MAX) this.recentTexts.clear();
-    this.applyFont(this.currentFont(fontSize));
 
-    // ① 激活到点的弹幕（游标只前进；轨道满宽限等待；超宽限/重复文本丢弃）
+    // ① 先排空待发缓冲（宽限内轨道空出即立即发射，超时丢弃）
+    if (this.pending.length > 0) {
+      const nextPending: number[] = [];
+      for (let k = 0; k < this.pending.length; k++) {
+        const idx = this.pending[k];
+        const d = this.items[idx];
+        if (!d || t - d.time > LANE_GRACE_SEC) continue;
+        if (this.active.size >= cap) {
+          nextPending.push(idx);
+          continue;
+        }
+        if (!this.tryEmitItem(idx, t, cw, fontSize, fixDuration)) {
+          nextPending.push(idx);
+        }
+      }
+      this.pending = nextPending;
+    }
+
+    // ② 推进主游标：单条弹幕轨道暂满只进 pending 缓冲，绝不 break 阻塞后续其他轨道/类型弹幕
     while (this.cursor < this.items.length && this.items[this.cursor].time <= t) {
       const i = this.cursor;
       const d = this.items[i];
+      if (t - d.time > LANE_GRACE_SEC) {
+        this.cursor++;
+        continue;
+      }
       const lastT = this.recentTexts.get(d.text);
       if (lastT !== undefined && Math.abs(d.time - lastT) <= DUP_TEXT_SEC) {
         this.cursor++;
         continue;
       }
-      if (this.active.size >= cap) break;
-      const isBottom = d.type === 4;
-      const isFix = isBottom || d.type === 5;
-      const dur = isFix ? fixDuration : st.scrollDuration;
-      const w = Math.max(1, Math.ceil(ctx.measureText(d.text).width));
-      const lane = this.allocLane(isBottom ? this.laneBottom : isFix ? this.laneTop : this.laneScroll, t, cw, w, dur, isFix);
-      if (lane >= 0) {
-        const dim = { bw: 0, bh: 0, pad: 0 };
-        const color = "#" + (d.color & 0xffffff).toString(16).padStart(6, "0");
-        const cvs = this.createCommentBitmap(d.text, color, fontSize, w, dim);
-        this.active.set(i, { appear: t, lane, w, fix: isFix, cvs, bw: dim.bw, bh: dim.bh, pad: dim.pad });
-        this.recentTexts.set(d.text, d.time);
+      if (this.active.size >= cap) {
         this.cursor++;
-      } else if (t - d.time > LANE_GRACE_SEC) {
-        this.cursor++;
-      } else {
-        break; // 刚到点，等下一帧（FIFO）
+        continue;
       }
+      if (!this.tryEmitItem(i, t, cw, fontSize, fixDuration)) {
+        if (this.pending.length < PENDING_QUEUE_MAX) {
+          this.pending.push(i);
+        }
+      }
+      this.cursor++;
     }
 
-    // ② 绘制活跃弹幕（逐帧只剩 drawImage；顶部固定从顶数、底部固定锚底）
+    // ③ 绘制活跃弹幕（逐帧 drawImage；超长固定弹幕自动等比收进画布防裁切）
     for (const [i, a] of this.active) {
       const d = this.items[i];
       const dur = a.fix ? fixDuration : st.scrollDuration;
@@ -560,24 +634,26 @@ export class DanmakuEngine {
         this.active.delete(i);
         continue;
       }
-      let x: number;
-      let y: number;
       let alpha = st.opacity;
       if (a.fix) {
-        y = d.type === 5 ? 6 + a.lane * laneH : ch - 6 - (a.lane + 1) * laneH;
-        x = (cw - a.w) / 2;
+        const y = d.type === 5 ? 6 + a.lane * laneH : ch - 6 - (a.lane + 1) * laneH;
         if (elapsed < 0.2) alpha = (elapsed / 0.2) * st.opacity;
         else if (elapsed > dur - 0.3) alpha = Math.max(0, (dur - elapsed) / 0.3) * st.opacity;
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        const maxW = Math.max(120, cw - 16);
+        const scale = a.w > maxW ? maxW / a.w : 1;
+        const drawW = a.bw * scale;
+        const drawH = a.bh * scale;
+        const x = (cw - a.w * scale) / 2 - a.pad * scale;
+        ctx.drawImage(a.cvs, x, y - a.pad * scale, drawW, drawH);
       } else {
-        x = cw - (elapsed / dur) * (cw + a.w);
-        y = 6 + a.lane * laneH;
+        const x = cw - (elapsed / dur) * (cw + a.w);
+        const y = 6 + a.lane * laneH;
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.drawImage(a.cvs, x - a.pad, y - a.pad, a.bw, a.bh);
       }
-      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-      // 舞台已 setTransform(dpr)，传 CSS 像素宽高
-      ctx.drawImage(a.cvs, x - a.pad, y - a.pad, a.bw, a.bh);
     }
     ctx.globalAlpha = 1;
-    // 这一帧已经画完，脏标记使命结束（下一次需要重画时由时间/尺寸/样式变化重新置位）
     this.renderDirty = false;
   }
 }

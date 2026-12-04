@@ -368,7 +368,7 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
       {
         id: "dm-search",
         label: "搜索弹幕",
-        meta: dm?.meta?.matchedTitle ? "已匹配" : undefined,
+        meta: dm?.meta?.matchedTitle || (dm && dm.count > 0) ? "已匹配" : undefined,
         submenu: "danmaku-search",
       },
       {
@@ -405,12 +405,41 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
     const dm = ctx.danmakuCtrl?.state;
     const cands = dm?.candidates ?? [];
     const items: MpvMenuItem[] = [];
+
+    // 先展示当前已自动命中的弹幕来源，避免用户误以为未匹配
+    const sources = dm?.meta?.sources ?? [];
+    const hitSources = sources.filter((s) => s.used && s.count > 0);
+    if (hitSources.length > 0) {
+      hitSources.forEach((s, idx) => {
+        const sub = [s.matchedTitle, s.episodeTitle].filter(Boolean).join(" ");
+        items.push({
+          id: `dm-hit-${idx}-${s.key}`,
+          label: sub ? `当前已匹配 ${s.label} ${sub}` : `当前已匹配 ${s.label}`,
+          meta: `${s.count} 条`,
+          active: true,
+          disabled: true,
+        });
+      });
+    } else if (dm && dm.count > 0) {
+      items.push({
+        id: "dm-hit-summary",
+        label: `当前已匹配 ${dm.meta?.matchedTitle || dm.meta?.source || "弹幕"}`,
+        meta: `${dm.count} 条`,
+        active: true,
+        disabled: true,
+      });
+    }
+
+    const needSep = items.length > 0;
     if (dm?.searching) {
-      items.push({ id: "dm-searching", label: "正在搜索候选弹幕源…", disabled: true });
+      items.push({ id: "dm-searching", label: "正在搜索候选弹幕源…", sep: needSep, disabled: true });
+    } else if (dm?.searchError) {
+      items.push({ id: "dm-search-err", label: `搜索失败：${dm.searchError}`, sep: needSep, disabled: true });
     } else if (cands.length === 0) {
       items.push({
         id: "dm-empty-search",
         label: dm?.searchKeyword ? "未找到匹配的候选弹幕源" : "在上方输入剧名按回车搜索",
+        sep: needSep,
         disabled: true,
       });
     } else {
@@ -418,15 +447,18 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
         items.push({
           id: `dm-cand-${idx}-${c.bvid}`,
           label: c.title || c.bvid,
-          meta: [c.source, c.duration].filter(Boolean).join(" · ") || c.bvid,
+          meta: [c.source, c.duration].filter(Boolean).join(" ") || c.bvid,
+          sep: idx === 0 && needSep,
           action: () => {
-            void ctx.danmakuCtrl?.actions.pick(c.bvid);
-            ctx.onToast(`已切换弹幕源：${c.title || c.bvid}`);
+            void ctx.danmakuCtrl?.actions
+              .pick(c.bvid)
+              .then(() => ctx.onToast(`已加载弹幕源：${c.title || c.bvid}`))
+              .catch((e: any) => ctx.onToast(`加载弹幕源失败：${e?.message ?? e}`));
           },
         });
       });
     }
-    if (dm?.meta?.matchedTitle) {
+    if (dm?.meta?.matchedTitle || (dm && dm.count > 0)) {
       items.push({
         id: "dm-clear-match",
         label: "清除当前弹幕匹配缓存",

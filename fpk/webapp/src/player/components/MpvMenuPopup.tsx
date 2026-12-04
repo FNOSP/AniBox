@@ -56,10 +56,19 @@ export function MpvMenuPopup({
     setHoverIdx(-1);
   }, [menu.kind, menu.arg]);
 
+  const autoSearchedRef = useRef<string>("");
   useEffect(() => {
     if (menu.kind === "danmaku-search") {
       setSearchVal(searchDefaultText);
+      const q = searchDefaultText.trim();
+      if (q && autoSearchedRef.current !== q) {
+        autoSearchedRef.current = q;
+        onSearchDanmaku?.(q);
+      }
+    } else {
+      autoSearchedRef.current = "";
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menu.kind, searchDefaultText]);
 
   useLayoutEffect(() => {

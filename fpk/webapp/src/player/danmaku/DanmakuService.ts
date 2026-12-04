@@ -57,12 +57,20 @@ export interface FilterConfig {
 
 const LS_FILTER_KEY = "fntv:webapp-danmaku-filter";
 
+export interface DanmakuContextMeta {
+  title: string;
+  ep: number;
+  season: number;
+  isMovie: boolean;
+}
+
 export class DanmakuService {
   private allItems: DanmakuItem[] = [];
   /** [lc-2579] 未经屏蔽词/类型过滤的原始条目。过滤要能来回切换，
    *  必须保留一份原样数据，否则「先屏蔽顶部、再取消」时被丢的条目回不来。 */
   private rawItems: DanmakuItem[] = [];
   private meta: DanmakuMeta | null = null;
+  private contextMeta: DanmakuContextMeta = { title: "", ep: 0, season: 0, isMovie: false };
   private filter: FilterConfig = { blacklist: [], blockTypes: [] };
   private offsetSec = 0; // 时间轴校正（bridge 偏移存储已有，本地镜像）
   /** 当前已喂给渲染核的窗口下标（-1 = 未喂）。 */
@@ -156,6 +164,25 @@ export class DanmakuService {
     this.segmentSize = Math.max(30, sec);
   }
 
+  /** 注入播放页已知的片名/集号/季号，供搜索候选、手动选源与清除缓存兜底。 */
+  setContextMeta(patch: Partial<DanmakuContextMeta>): void {
+    this.contextMeta = {
+      title: patch.title !== undefined ? String(patch.title || "").trim() : this.contextMeta.title,
+      ep: patch.ep !== undefined ? Number(patch.ep) || 0 : this.contextMeta.ep,
+      season: patch.season !== undefined ? Number(patch.season) || 0 : this.contextMeta.season,
+      isMovie: patch.isMovie !== undefined ? !!patch.isMovie : this.contextMeta.isMovie,
+    };
+  }
+
+  private resolveContext(overrideTitle?: string, overrideEp?: number): DanmakuContextMeta {
+    const m = this.meta;
+    const title = String(overrideTitle || m?.searchTitle || m?.matchedTitle || this.contextMeta.title || "").trim();
+    const ep = overrideEp && overrideEp > 0 ? overrideEp : Number(m?.ep || this.contextMeta.ep || 0) || 0;
+    const season = Number(m?.season || this.contextMeta.season || 0) || 0;
+    const isMovie = typeof m?.isMovie === "boolean" ? m.isMovie : this.contextMeta.isMovie;
+    return { title, ep, season, isMovie };
+  }
+
   /** 拉取弹幕（同一 guid 单飞 + LRU 命中）。 */
   async load(guid: string, opts: { force?: boolean } = {}): Promise<void> {
     if (!guid) return;
@@ -177,6 +204,16 @@ export class DanmakuService {
     this.inflight = true;
     try {
       const r = await invoke<any>("danmaku:prepare-web", [guid]);
+      const meta = (r?.meta ?? null) as DanmakuMeta | null;
+      if (meta) {
+        this.meta = meta;
+        this.setContextMeta({
+          title: meta.searchTitle || meta.matchedTitle || this.contextMeta.title,
+          ep: meta.ep,
+          season: meta.season,
+          isMovie: meta.isMovie,
+        });
+      }
       if (r && r.ok === false) {
         this.onError?.(String(r.error ?? "弹幕获取失败"));
         return;
@@ -184,7 +221,6 @@ export class DanmakuService {
       // [lc-2579] 先存原始条目，过滤结果另算（保证屏蔽项可来回切换）
       const raw = toStringItems(r?.items ?? r?.danmaku ?? []);
       const items = this.filterItems(raw);
-      const meta = (r?.meta ?? null) as DanmakuMeta | null;
       if (r?.maxScreen) this.onMaxScreen?.(Number(r.maxScreen) || 0);
       // LRU
       this.cache.delete(guid);
@@ -263,28 +299,55 @@ export class DanmakuService {
     return this.allItems.length;
   }
 
-  /** 手动搜索候选（§8.2 面板：来源详情 + 手动搜索语义保留）。 */
+  /** 手动搜索候选（对齐 Go bridge danmaku/candidates：{title, ep, season}）。 */
   async searchCandidates(keyword: string): Promise<any[]> {
-    const r = await invoke<any>("danmaku:candidates", { keyword });
-    return Array.isArray(r?.list) ? r.list : Array.isArray(r?.candidates) ? r.candidates : [];
+    const q = String(keyword || "").trim();
+    if (!q) return [];
+    const ctx = this.resolveContext();
+    const r = await invoke<any>("danmaku:candidates", {
+      title: q,
+      keyword: q,
+      ep: ctx.ep,
+      season: ctx.season,
+    });
+    if (r && r.ok === false) {
+      throw new Error(String(r.error || "弹幕搜索失败"));
+    }
+    return Array.isArray(r?.candidates) ? r.candidates : Array.isArray(r?.list) ? r.list : [];
   }
 
+  /** 手动选定候选源（对齐 Go bridge danmaku/pick：{title, ep, season, isMovie, bvid}，失败绝不清空现有弹幕）。 */
   async pick(bvid: string, ep?: number): Promise<DanmakuItem[]> {
-    const r = await invoke<any>("danmaku:pick", { bvid, ep: ep ?? 0 });
+    const ctx = this.resolveContext(undefined, ep);
+    const r = await invoke<any>("danmaku:pick", {
+      title: ctx.title,
+      searchTitle: ctx.title,
+      ep: ctx.ep,
+      season: ctx.season,
+      isMovie: ctx.isMovie,
+      bvid,
+    });
+    if (!r || r.ok === false) {
+      throw new Error(String(r?.error || "选定弹幕源失败"));
+    }
     const raw = toStringItems(r?.items ?? r?.danmaku ?? []);
     const items = this.filterItems(raw);
     this.rawItems = raw;
     this.allItems = items;
     this.fedSegment = -1;
-    this.meta = r?.meta ?? null;
+    this.meta = r?.meta ?? this.meta;
+    if (this.lastGuid) {
+      this.cache.set(this.lastGuid, { raw, items, meta: this.meta });
+    }
     this.onLoaded?.(items, this.meta);
     return items;
   }
 
-  /** 清除弹幕匹配（lc-1307 同语义：后端按剧清缓存 + 本地会话清理）。 */
+  /** 清除弹幕匹配（对齐 Go bridge danmaku/clear：{title}）。 */
   async clearMatch(): Promise<void> {
-    if (this.lastGuid) {
-      await invoke("danmaku:clear", { guid: this.lastGuid }).catch(() => {});
+    const ctx = this.resolveContext();
+    if (ctx.title) {
+      await invoke("danmaku:clear", { title: ctx.title, searchTitle: ctx.title }).catch(() => {});
     }
     this.cache.clear();
     this.rawItems = [];

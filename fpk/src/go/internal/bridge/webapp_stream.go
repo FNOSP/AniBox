@@ -137,16 +137,19 @@ func fnRespOK(v map[string]any) bool {
 
 /* ───────────────────────── qualities：档位 + mediainfo 全量 ───────────────────────── */
 
-// qualityTier 一个清晰度档位（照桌面 player.rs QualityTier）。
+// qualityTier 一个清晰度档位（对齐飞牛原生网页 /v/api/v1/stream qualities 结构）。
 type qualityTier struct {
 	Resolution string `json:"resolution"`
 	Bitrate    int64  `json:"bitrate"`
 	Height     int    `json:"height"`
+	IsRemux    bool   `json:"isRemux,omitempty"`
+	IsM3u8     bool   `json:"isM3u8,omitempty"`
+	URL        string `json:"url,omitempty"`
 }
 
-// handleStreamQualities 照桌面 proxy QualitiesHandler（playvideo.go:291）：
-//   stream/list/{guid} 选版本 → stream（/v/api/v1/stream）拿 FileStream/Qualities。
-// 返回 mediainfo **全量字段**（计划书 §9：容器/codec/音轨列表/字幕列表是路线 B 决策依赖）。
+// handleStreamQualities 对齐飞牛官方网页起播链路：
+//   stream/list/{guid} 选版本（或优先 query.mediaGuid）→ POST /v/api/v1/stream 拿 FileStream/Qualities/DirectLinkQualities。
+// 保留飞牛原始 resolution 字符串（如 "1080"/"720"/"4k"）与 bps 码率，第 0 项标记为原画（isRemux=true）。
 func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, guid string) {
 	if !gateway.SafePathToken(guid) {
 		writeErr(w, http.StatusBadRequest, "非法 guid")
@@ -169,20 +172,33 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 		writeErr(w, http.StatusNotFound, "该条目没有可播放的视频流")
 		return
 	}
-	// 按 query.sourceIndex 选版本（与桌面同口径；默认 0）
+	// 优先按 query.mediaGuid 精确命中（与 play/info 一致），其次按 sourceIndex
+	reqMediaGUID := strings.TrimSpace(r.URL.Query().Get("mediaGuid"))
 	sourceIdx := 0
-	if n := atoiSafe(r.URL.Query().Get("sourceIndex")); n > 0 && n < len(videoStreams) {
+	if reqMediaGUID != "" {
+		for idx, item := range videoStreams {
+			if m, ok := item.(map[string]any); ok && strAt(m, "media_guid") == reqMediaGUID {
+				sourceIdx = idx
+				break
+			}
+		}
+	} else if n := atoiSafe(r.URL.Query().Get("sourceIndex")); n > 0 && n < len(videoStreams) {
 		sourceIdx = n
 	}
 	first, _ := videoStreams[sourceIdx].(map[string]any)
 	mediaGUID := strAt(first, "media_guid")
+	if reqMediaGUID != "" && mediaGUID == "" {
+		mediaGUID = reqMediaGUID
+	}
 
-	// ② stream：拿 FileStream.guid（play/play 的 media_guid 真身）+ qualities 档位。
-	// ip 字段照桌面 fnapi.GetStream 的 StringToUUID(account)：SHA1 前 16 字节 UUID 化；
-	// 网页端无本地账号概念，用稳定占位 "webapp" 派生（同算法），缺 ip 实测 Invalid Params。
+	// ② POST /v/api/v1/stream：对齐飞牛官方网页请求体，拿 file_stream / video_stream / qualities / direct_link_qualities
+	ua := strings.TrimSpace(r.Header.Get("User-Agent"))
+	if ua == "" {
+		ua = "trim_player"
+	}
 	streamRaw, err := b.fnCallSigned(creds, http.MethodPost, "/v/api/v1/stream",
 		mustJSON(map[string]any{
-			"header":     map[string]any{"User-Agent": []string{"trim_player"}},
+			"header":     map[string]any{"User-Agent": []string{ua}},
 			"level":      1,
 			"media_guid": mediaGUID,
 			"ip":         stringToUUID("webapp"),
@@ -197,10 +213,18 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 	}
 	st := fnRespData(streamRaw)
 
-	// ③ 组装：档位列表（按高度降序、同高度取最高码率）+ 全量 mediainfo 原样透传
+	vs, _ := st["video_stream"].(map[string]any)
+	if vs == nil {
+		vs = first
+	}
+	srcHeight := int(numAt(vs, "height"))
+
+	// ③ 组装清晰度档位：
+	//    飞牛官方 qualities 的 resolution 常为纯数字（"1080"/"720"/"480"/"360"/"4k"/"8k"，无 p 后缀），
+	//    且第 0 项即原画（isRemux=true）。原样保留 resolution 与 bps 码率，绝不误丢纯数字档位！
 	tiers := []qualityTier{}
 	if qs, ok := st["qualities"].([]any); ok {
-		for _, q := range qs {
+		for idx, q := range qs {
 			qm, _ := q.(map[string]any)
 			res := strings.TrimSpace(strAt(qm, "resolution"))
 			if res == "" {
@@ -208,12 +232,25 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 			}
 			h := parseQualityHeight(res)
 			if h <= 0 {
-				continue
+				if idx == 0 && srcHeight > 0 {
+					h = srcHeight
+				} else {
+					continue
+				}
 			}
-			tiers = append(tiers, qualityTier{Resolution: res, Bitrate: int64(numAt(qm, "bitrate")), Height: h})
+			br := numAt(qm, "bitrate")
+			isM3u8, _ := qm["is_m3u8"].(bool)
+			tiers = append(tiers, qualityTier{
+				Resolution: res,
+				Bitrate:    br,
+				Height:     h,
+				IsRemux:    idx == 0,
+				IsM3u8:     isM3u8,
+				URL:        strAt(qm, "url"),
+			})
 		}
 	}
-	sortTiers(tiers)
+	tiers = sortAndDedupTiers(tiers)
 
 	// 默认音轨（is_default=1 优先，取第一条兜底——桌面同口径）
 	audioGUID := ""
@@ -231,49 +268,59 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 			}
 		}
 	}
-	vs, _ := st["video_stream"].(map[string]any)
-	if vs == nil {
-		vs = first
+	fileGUID := strAt(st["file_stream"], "guid")
+	if fileGUID == "" {
+		fileGUID = mediaGUID
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":        true,
-		"mediaGuid": mediaGUID,
-		"fileGuid":  strAt(st["file_stream"], "guid"),
-		"videoGuid": strAt(vs, "guid"),
-		"codecName": strAt(vs, "codec_name"),
-		"profile":   strAt(vs, "profile"),
-		"audioGuid": audioGUID,
-		"width":     numAt(vs, "width"),
-		"height":    numAt(vs, "height"),
-		"qualities": tiers,
-		// mediainfo 全量（路线 B 决策依赖；§9 阶段 1 就要留全）
+		"ok":                  true,
+		"mediaGuid":           mediaGUID,
+		"fileGuid":            fileGUID,
+		"videoGuid":           strAt(vs, "guid"),
+		"codecName":           strAt(vs, "codec_name"),
+		"profile":             strAt(vs, "profile"),
+		"level":               vs["level"],
+		"wrapper":             strAt(vs, "wrapper"),
+		"audioGuid":           audioGUID,
+		"width":               numAt(vs, "width"),
+		"height":              numAt(vs, "height"),
+		"qualities":           tiers,
+		"directLinkQualities": st["direct_link_qualities"],
+		"cloudStorageInfo":    st["cloud_storage_info"],
 		"mediainfo": map[string]any{
-			"video_streams":    list["video_streams"],
-			"audio_streams":    list["audio_streams"],
-			"subtitle_streams": list["subtitle_streams"],
-			"file_stream":      st["file_stream"],
-			"video_stream":     st["video_stream"],
+			"video_streams":      list["video_streams"],
+			"audio_streams":      list["audio_streams"],
+			"subtitle_streams":   list["subtitle_streams"],
+			"file_stream":        st["file_stream"],
+			"video_stream":       st["video_stream"],
 			"audio_streams_full": st["audio_streams"],
-			"files":            list["files"],
+			"files":              list["files"],
 		},
 	})
 }
 
-// parseQualityHeight "1080p" / "4K" / "1920x1080" → 高度像素（0 = 不识别）。
+// parseQualityHeight 解析飞牛全部 resolution 格式："8k"/"4k"/"2k"/"1080p"/"1080"/"720"/"1920x1080" → 高度像素。
+// 修复原实现不认识纯数字（"1080"/"720"/"480"/"360"）导致飞牛全部清晰度档位被丢光的致命缺陷。
 func parseQualityHeight(res string) int {
 	res = strings.ToLower(strings.TrimSpace(res))
-	if res == "4k" {
+	switch res {
+	case "8k":
+		return 4320
+	case "4k":
 		return 2160
+	case "2k":
+		return 1440
 	}
 	if strings.HasSuffix(res, "p") {
-		n := atoiSafe(strings.TrimSuffix(res, "p"))
-		if n > 0 {
+		if n := atoiSafe(strings.TrimSuffix(res, "p")); n > 0 {
 			return n
 		}
 	}
+	if n := atoiSafe(res); n >= 144 && n <= 8640 {
+		return n
+	}
 	if i := strings.IndexByte(res, 'x'); i > 0 {
-		h := atoiSafe(res[i+1:])
-		if h > 0 {
+		if h := atoiSafe(res[i+1:]); h > 0 {
 			return h
 		}
 		return atoiSafe(res[:i])
@@ -281,28 +328,65 @@ func parseQualityHeight(res string) int {
 	return 0
 }
 
-// sortTiers 按高度降序（qualities[0] = 原画口径），同高度保留码率最高的一条。
-func sortTiers(t []qualityTier) {
+// sortAndDedupTiers 返回排序并去重后的清晰度切片：
+//   - 原画（IsRemux=true）恒排第 0 位；
+//   - 其余按高度降序、码率降序；
+//   - 仅去重完全相同的 (Resolution, Bitrate)，同分辨率不同码率（如原画 vs 转码档）完整保留。
+func sortAndDedupTiers(t []qualityTier) []qualityTier {
+	if len(t) <= 1 {
+		return t
+	}
 	for i := 1; i < len(t); i++ {
-		for j := i; j > 0 && (t[j].Height > t[j-1].Height || (t[j].Height == t[j-1].Height && t[j].Bitrate > t[j-1].Bitrate)); j-- {
+		for j := i; j > 0; j-- {
+			a, b := t[j], t[j-1]
+			better := false
+			if a.IsRemux != b.IsRemux {
+				better = a.IsRemux
+			} else if a.Height != b.Height {
+				better = a.Height > b.Height
+			} else {
+				better = a.Bitrate > b.Bitrate
+			}
+			if !better {
+				break
+			}
 			t[j], t[j-1] = t[j-1], t[j]
 		}
 	}
-	// 同高度去重：排序后首个即码率最高，后续同高度丢弃
-	out := t[:0]
-	prevHeight := -1
+	out := make([]qualityTier, 0, len(t))
+	seen := make(map[string]struct{}, len(t))
 	for _, cur := range t {
-		if cur.Height == prevHeight {
+		key := strings.ToLower(cur.Resolution) + "#" + fmt.Sprintf("%d", cur.Bitrate)
+		if _, dup := seen[key]; dup {
 			continue
 		}
-		prevHeight = cur.Height
+		seen[key] = struct{}{}
 		out = append(out, cur)
 	}
+	return out
 }
 
 /* ───────────────────────── transcode：建/换转码会话 ───────────────────────── */
 
-// transcodeReq 照桌面 player.rs switch_quality 发出的 body（proxy TranscodePlayHandler :388）。
+const hlsProxyPrefix = "/app/fntvplus/api/bridge/webapp/stream/hls/"
+
+// toUpstreamPlayLink 将前端持有的同源 HLS 代理路径还原为飞牛原始 play_link（如 /v/api/v1/media/...）。
+// 修复旧版把代理前缀直接回传给 /v/api/v1/media/p 导致 resetQuality/resetAudio/quit 全部失效的问题。
+func toUpstreamPlayLink(link string) string {
+	s := strings.TrimSpace(link)
+	if s == "" {
+		return ""
+	}
+	if i := strings.IndexByte(s, '?'); i > 0 && strings.HasPrefix(s, hlsProxyPrefix) {
+		s = s[:i]
+	}
+	if strings.HasPrefix(s, hlsProxyPrefix) {
+		return "/" + strings.TrimLeft(strings.TrimPrefix(s, hlsProxyPrefix), "/")
+	}
+	return s
+}
+
+// transcodeReq 照飞牛官方网页 /v/api/v1/play/play 参数结构。
 type transcodeReq struct {
 	ItemGuid     string `json:"itemGuid"`
 	MediaGuid    string `json:"mediaGuid"`
@@ -313,14 +397,15 @@ type transcodeReq struct {
 	VideoEncoder string `json:"videoEncoder"`
 	Resolution   string `json:"resolution"`
 	Bitrate      int64  `json:"bitrate"`
+	Channels     int    `json:"channels"`
 	StartSeconds int64  `json:"startSeconds"`
 	ForcedSDR    int64  `json:"forcedSdr"`
 	OldPlayLink  string `json:"oldPlayLink"`
 }
 
-// handleStreamTranscode 三分支照桌面逆向结论（lc-2305~2311）：
-//   ① 已有旧会话（oldPlayLink）→ media/p 的 req=media.resetQuality 原地换档（主路径）；
-//   ② 原地失败/无旧会话 → play/play 新建（media_guid = FileStream.guid）；
+// handleStreamTranscode 三分支对齐飞牛官方网页：
+//   ① 已有旧会话（oldPlayLink）→ 剥离代理前缀后调 /v/api/v1/media/p req=media.resetQuality 原地换档；
+//   ② 原地失败/无旧会话 → POST /v/api/v1/play/play 新建会话（保留飞牛原样 resolution 与 bps 码率）；
 //   ③ playLink 重写为 fpk 同源 hls 代理地址。
 func (b *Bridge) handleStreamTranscode(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -332,62 +417,80 @@ func (b *Bridge) handleStreamTranscode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
 		return
 	}
-	// [lc-2311] 请求体校验前置打点：缺关键参数直接 400（客户端打点可见，不再干等超时）
-	if req.ItemGuid == "" || req.FileGuid == "" {
+	if req.ItemGuid == "" || (req.FileGuid == "" && req.MediaGuid == "") {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf(
-			"[webapp-transcode] 缺少必填参数 itemGuid=%q fileGuid=%q videoGuid=%q audioGuid=%q（请求前后打点照桌面 lc-2311）",
+			"[webapp-transcode] 缺少必填参数 itemGuid=%q fileGuid=%q videoGuid=%q audioGuid=%q",
 			req.ItemGuid, req.FileGuid, req.VideoGuid, req.AudioGuid))
 		return
 	}
+	// 码率单位防护：飞牛 play/play 的 bitrate 单位为 bps（例如 1080p 约 8,000,000）。
+	// 严防异常调用误传 kbps（如 8000）把转码压成 8kbps 马赛克。
+	bitrate := req.Bitrate
+	if bitrate > 0 && bitrate < 100_000 {
+		bitrate = bitrate * 1000
+	}
+	channels := req.Channels
+	if channels < 2 {
+		channels = 2
+	}
 	creds := b.credsFromRequest(r)
 
-	// ① 原地换档主路径
+	// ① 原地换档主路径（必须还原为飞牛原始 play_link）
 	if req.OldPlayLink != "" {
+		upstreamLink := toUpstreamPlayLink(req.OldPlayLink)
 		reqID := fmt.Sprintf("webapp-%d", time.Now().UnixNano())
 		body := mustJSON(map[string]any{
 			"req":            "media.resetQuality",
 			"reqid":          reqID,
-			"playLink":       req.OldPlayLink,
+			"playLink":       upstreamLink,
 			"clearCache":     true,
-			"quality":        map[string]any{"resolution": req.Resolution, "bitrate": req.Bitrate},
+			"quality":        map[string]any{"resolution": req.Resolution, "bitrate": bitrate},
 			"startTimestamp": req.StartSeconds,
 		})
 		resp, err := b.fnCallSigned(creds, http.MethodPost, "/v/api/v1/media/p", body)
 		if err == nil && fnRespOK(resp) {
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playLink": req.OldPlayLink, "inPlace": true})
-			return
+			if data := fnRespData(resp); strAt(data, "result") == "" || strAt(data, "result") == "succ" {
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playLink": req.OldPlayLink, "inPlace": true})
+				return
+			}
 		}
-		// 原地失败 → 退化为重建（play/play）
+		// 原地失败 → 先通知释放旧会话再重建（play/play）
+		_, _ = b.fnCallSigned(creds, http.MethodPost, "/v/api/v1/media/p", mustJSON(map[string]any{
+			"req":      "media.quit",
+			"reqid":    fmt.Sprintf("webapp-q-%d", time.Now().UnixNano()),
+			"playLink": upstreamLink,
+		}))
 	}
 
 	// ② play/play 新建会话
 	enc := strings.ToLower(strings.TrimSpace(req.VideoEncoder))
 	if enc != "h264" && enc != "hevc" {
-		// [lc-2309] 按源编码选：hevc/av1/vp8/vp9 → hevc，其余 → h264
 		if req.VideoEncoder != "" && matchesCodecFamily(req.VideoEncoder) {
 			enc = "hevc"
 		} else {
 			enc = "h264"
 		}
 	}
-	playMediaGuid := req.FileGuid // [lc-2307] play/play 真正要的是 FileStream.guid
+	playMediaGuid := req.FileGuid
 	if playMediaGuid == "" {
 		playMediaGuid = req.MediaGuid
 	}
-	playBody := mustJSON(map[string]any{
+	playPayload := map[string]any{
 		"media_guid":     playMediaGuid,
 		"video_guid":     req.VideoGuid,
 		"video_encoder":  enc,
 		"resolution":     req.Resolution,
-		"bitrate":        req.Bitrate,
-		"startTimestamp": req.StartSeconds, // 单位秒（不是毫秒）
+		"bitrate":        bitrate,
+		"startTimestamp": req.StartSeconds,
 		"audio_encoder":  "aac",
 		"audio_guid":     req.AudioGuid,
 		"subtitle_guid":  req.SubtitleGuid,
-		"channels":       2,
-		"forced_sdr":     req.ForcedSDR,
-	})
-	resp, err := b.fnCallSigned(creds, http.MethodPost, "/v/api/v1/play/play", playBody)
+		"channels":       channels,
+	}
+	if req.ForcedSDR > 0 {
+		playPayload["forced_sdr"] = 1
+	}
+	resp, err := b.fnCallSigned(creds, http.MethodPost, "/v/api/v1/play/play", mustJSON(playPayload))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "play/play 失败: "+err.Error())
 		return
@@ -402,14 +505,70 @@ func (b *Bridge) handleStreamTranscode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "play/play 未返回 play_link")
 		return
 	}
-	// ③ 重写为 fpk 同源 hls 代理地址（裸 NAS 地址带 Authx/Cookie 要求，浏览器直连必被拒）
 	if strings.HasPrefix(raw, "/") {
 		raw = strings.TrimSuffix(raw, "/")
 	} else {
 		raw = strings.TrimPrefix(raw, strings.TrimRight(b.effectiveUpstream(), "/"))
 	}
-	link := fmt.Sprintf("/app/fntvplus/api/bridge/webapp/stream/hls/%s", strings.TrimLeft(raw, "/"))
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playLink": link, "inPlace": false, "encoder": enc})
+	link := fmt.Sprintf("%s%s", hlsProxyPrefix, strings.TrimLeft(raw, "/"))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "playLink": link, "inPlace": false, "encoder": enc, "bitrate": bitrate})
+}
+
+// handleStreamResetAudio 对齐飞牛官方网页 media.resetAudio 原地切换转码音轨。
+func (b *Bridge) handleStreamResetAudio(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		PlayLink     string `json:"playLink"`
+		AudioIndex   int    `json:"audioIndex"`
+		AudioEncoder string `json:"audioEncoder"`
+		Channels     int    `json:"channels"`
+		StartSeconds int64  `json:"startSeconds"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json: "+err.Error())
+		return
+	}
+	upstreamLink := toUpstreamPlayLink(body.PlayLink)
+	if upstreamLink == "" {
+		writeErr(w, http.StatusBadRequest, "缺少 playLink")
+		return
+	}
+	enc := strings.TrimSpace(body.AudioEncoder)
+	if enc == "" {
+		enc = "aac"
+	}
+	ch := body.Channels
+	if ch < 2 {
+		ch = 2
+	}
+	creds := b.credsFromRequest(r)
+	reqBody := mustJSON(map[string]any{
+		"req":            "media.resetAudio",
+		"reqid":          fmt.Sprintf("webapp-a-%d", time.Now().UnixNano()),
+		"audioEncoder":   enc,
+		"channels":       ch,
+		"audioIndex":     body.AudioIndex,
+		"playLink":       upstreamLink,
+		"startTimestamp": body.StartSeconds,
+	})
+	resp, err := b.fnCallSigned(creds, http.MethodPost, "/v/api/v1/media/p", reqBody)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "media.resetAudio 失败: "+err.Error())
+		return
+	}
+	if !fnRespOK(resp) {
+		writeErr(w, http.StatusBadGateway, fmt.Sprintf("media.resetAudio 错误: %v", resp["msg"]))
+		return
+	}
+	data := fnRespData(resp)
+	if res := strAt(data, "result"); res != "" && res != "succ" {
+		writeErr(w, http.StatusBadGateway, "media.resetAudio 未生效: "+res)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "inPlace": true})
 }
 
 // matchesCodecFamily hevc/av1/vp8/vp9 家族（源编码 → hevc 转码目标）。
@@ -423,8 +582,7 @@ func matchesCodecFamily(c string) bool {
 
 /* ───────────────────────── stop：显式停止（释放会话） ───────────────────────── */
 
-// handleStreamStop 计划书 §6.3：**停止必须显式上报**（否则转码进程等空闲超时才被杀）。
-// body {playLink} → media/p req=media.stop + play/record 收尾由前端另发。
+// handleStreamStop 显式释放转码会话：对齐飞牛官方网页 req=media.quit + 还原真实 play_link。
 func (b *Bridge) handleStreamStop(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -434,19 +592,20 @@ func (b *Bridge) handleStreamStop(w http.ResponseWriter, r *http.Request) {
 		PlayLink string `json:"playLink"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body)
-	if body.PlayLink == "" {
+	upstreamLink := toUpstreamPlayLink(body.PlayLink)
+	if upstreamLink == "" || strings.HasPrefix(upstreamLink, "/app/fntvplus/api/bridge/webapp/stream/direct/") {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "noop": true})
 		return
 	}
 	creds := b.credsFromRequest(r)
 	req := mustJSON(map[string]any{
-		"req":      "media.stop",
-		"playLink": body.PlayLink,
-		"clearCache": true,
+		"req":      "media.quit",
+		"reqid":    fmt.Sprintf("webapp-q-%d", time.Now().UnixNano()),
+		"playLink": upstreamLink,
 	})
 	_, err := b.fnCallSigned(creds, http.MethodPost, "/v/api/v1/media/p", req)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, "media.stop 失败: "+err.Error())
+		writeErr(w, http.StatusBadGateway, "media.quit 失败: "+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -661,64 +820,159 @@ var reHlsURI = regexp.MustCompile(`URI="[^"]*"`)
 
 /* ───────────────────────── direct：原始文件直读（Range 透传） ───────────────────────── */
 
-// handleStreamDirect 照桌面 PlayVideoHandler 的 NAS 本地模式（playvideo.go:145）：
-//   stream/list/{guid} 选版本 → stream 解析 → 代理 /v/api/v1/media/range/{mediaGUID}。
-// 网页端裁剪项：云盘直链车道不进第一版（§5.4），只做 NAS 原始文件直读。
-// Range/Accept-Ranges 原样透传（HTML5 video 的 seek 依赖它）。
+// directStreamClient 原始文件流专用的无总超时客户端（大文件播放可能持续数小时，不能设 30s 总超时）。
+var directStreamClient = &http.Client{
+	Transport: streamClient.Transport,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+func mimeForVideoExt(ext string) string {
+	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), ".")) {
+	case "mp4", "m4v":
+		return "video/mp4"
+	case "mkv":
+		return "video/x-matroska"
+	case "webm":
+		return "video/webm"
+	case "mov":
+		return "video/quicktime"
+	case "flv":
+		return "video/x-flv"
+	default:
+		return ""
+	}
+}
+
+// handleStreamDirect 原始文件无损直读代理（对齐飞牛官方 RawFile：/v/api/v1/media/range/{mediaGuid}）。
+// 优化要点：
+//   - 优先使用 query.mediaGuid（零额外 stream/list 往返，Range seek 秒响应）；
+//   - 透传可选 direct_link_quality_index，支持跟随上游 302 重定向（外网网盘 CDN 自动剥离飞牛私密头）；
+//   - 上游返回 application/octet-stream 时按 ext/wrapper 补齐准确视频 MIME（MKV/MP4/WebM/MOV）；
+//   - 无 30s 整请求超时截断（使用 directStreamClient，大文件/高码率原画不断流）。
 func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid string) {
 	if !gateway.SafePathToken(guid) {
 		writeErr(w, http.StatusBadRequest, "非法 guid")
 		return
 	}
 	creds := b.credsFromRequest(r)
-	listRaw, err := b.fnCallSigned(creds, http.MethodGet, "/v/api/v1/stream/list/"+guid, "")
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "stream/list 失败: "+err.Error())
+	mediaGUID := strings.TrimSpace(r.URL.Query().Get("mediaGuid"))
+	if mediaGUID != "" && !gateway.SafePathToken(mediaGUID) {
+		writeErr(w, http.StatusBadRequest, "非法 mediaGuid")
 		return
 	}
-	list := fnRespData(listRaw)
-	videoStreams, _ := list["video_streams"].([]any)
-	if len(videoStreams) == 0 {
-		writeErr(w, http.StatusNotFound, "该条目没有可播放的视频流")
-		return
-	}
-	sourceIdx := 0
-	if n := atoiSafe(r.URL.Query().Get("sourceIndex")); n > 0 && n < len(videoStreams) {
-		sourceIdx = n
-	}
-	first, _ := videoStreams[sourceIdx].(map[string]any)
-	mediaGUID := strAt(first, "media_guid")
 	if mediaGUID == "" {
-		writeErr(w, http.StatusNotFound, "media_guid 为空")
-		return
+		listRaw, err := b.fnCallSigned(creds, http.MethodGet, "/v/api/v1/stream/list/"+guid, "")
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "stream/list 失败: "+err.Error())
+			return
+		}
+		list := fnRespData(listRaw)
+		videoStreams, _ := list["video_streams"].([]any)
+		if len(videoStreams) == 0 {
+			writeErr(w, http.StatusNotFound, "该条目没有可播放的视频流")
+			return
+		}
+		sourceIdx := 0
+		if n := atoiSafe(r.URL.Query().Get("sourceIndex")); n > 0 && n < len(videoStreams) {
+			sourceIdx = n
+		}
+		first, _ := videoStreams[sourceIdx].(map[string]any)
+		mediaGUID = strAt(first, "media_guid")
+		if mediaGUID == "" {
+			writeErr(w, http.StatusNotFound, "media_guid 为空")
+			return
+		}
 	}
-	target := b.effectiveUpstream() + "/v/api/v1/media/range/" + mediaGUID
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
+
+	upstreamBase := strings.TrimRight(b.effectiveUpstream(), "/")
+	upstreamParsed, _ := url.Parse(upstreamBase)
+	curPath := "/v/api/v1/media/range/" + mediaGUID
+	q := url.Values{}
+	if dlIdx := strings.TrimSpace(r.URL.Query().Get("directLinkQualityIndex")); dlIdx != "" {
+		q.Set("direct_link_quality_index", dlIdx)
 	}
-	if creds.Token != "" {
-		req.Header.Set("Authorization", creds.Token)
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+	curURL := upstreamBase + curPath
+	if encoded := q.Encode(); encoded != "" {
+		curURL += "?" + encoded
 	}
-	req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
-	if authx := genAuthx("/v/api/v1/media/range/"+mediaGUID, ""); authx != "" {
-		req.Header.Set("Authx", authx)
+
+	var resp *http.Response
+	var err error
+	sameUpstream := true
+	for hop := 0; hop < 5; hop++ {
+		req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, curURL, nil)
+		if reqErr != nil {
+			writeErr(w, http.StatusInternalServerError, reqErr.Error())
+			return
+		}
+		if sameUpstream {
+			if creds.Token != "" {
+				req.Header.Set("Authorization", creds.Token)
+				req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+			}
+			req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
+			if u, perr := url.Parse(curURL); perr == nil {
+				if authx := genAuthx(u.Path, ""); authx != "" {
+					req.Header.Set("Authx", authx)
+				}
+			}
+			if creds.Host != "" {
+				req.Host = creds.Host
+			}
+		} else {
+			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+		}
+		if rg := r.Header.Get("Range"); rg != "" {
+			req.Header.Set("Range", rg)
+		}
+		resp, err = directStreamClient.Do(req)
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "直连拉流失败: "+err.Error())
+			return
+		}
+		if resp.StatusCode == http.StatusMovedPermanently ||
+			resp.StatusCode == http.StatusFound ||
+			resp.StatusCode == http.StatusTemporaryRedirect ||
+			resp.StatusCode == http.StatusPermanentRedirect {
+			loc := strings.TrimSpace(resp.Header.Get("Location"))
+			_ = resp.Body.Close()
+			if loc == "" {
+				writeErr(w, http.StatusBadGateway, "直连重定向缺少 Location")
+				return
+			}
+			nextU, parseErr := url.Parse(loc)
+			if parseErr != nil {
+				writeErr(w, http.StatusBadGateway, "直连重定向地址非法")
+				return
+			}
+			if nextU.Scheme != "" && nextU.Host != "" {
+				curURL = nextU.String()
+				sameUpstream = upstreamParsed != nil && strings.EqualFold(nextU.Host, upstreamParsed.Host)
+			} else if strings.HasPrefix(loc, "/") {
+				curURL = upstreamBase + loc
+				sameUpstream = true
+			} else {
+				writeErr(w, http.StatusBadGateway, "非法重定向目标")
+				return
+			}
+			continue
+		}
+		break
 	}
-	if creds.Host != "" {
-		req.Host = creds.Host
-	}
-	if rg := r.Header.Get("Range"); rg != "" {
-		req.Header.Set("Range", rg)
-	}
-	resp, err := streamClient.Do(req)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "直连拉流失败: "+err.Error())
+	if resp == nil {
+		writeErr(w, http.StatusBadGateway, "直连重定向次数过多")
 		return
 	}
 	defer resp.Body.Close()
 	copyHeader(w.Header(), resp.Header)
+	ct := strings.ToLower(w.Header().Get("Content-Type"))
+	if ct == "" || strings.Contains(ct, "octet-stream") {
+		if m := mimeForVideoExt(r.URL.Query().Get("ext")); m != "" {
+			w.Header().Set("Content-Type", m)
+		}
+	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 }
@@ -832,6 +1086,7 @@ func (b *Bridge) MountWebappStream(mux *http.ServeMux) {
 		b.handleStreamQualities(w, r, guid)
 	})
 	mux.HandleFunc(prefix+"transcode", b.handleStreamTranscode)
+	mux.HandleFunc(prefix+"reset-audio", b.handleStreamResetAudio)
 	mux.HandleFunc(prefix+"stop", b.handleStreamStop)
 	mux.HandleFunc(prefix+"hls/", func(w http.ResponseWriter, r *http.Request) {
 		upstream := strings.TrimPrefix(r.URL.Path, prefix+"hls/")

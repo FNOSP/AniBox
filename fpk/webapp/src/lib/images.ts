@@ -8,20 +8,26 @@
      的结论同一机制，只是这里靠同源相对路径而不是自定义协议）。 */
 
 export function imgUrl(p?: string | null): string {
-  if (!p) return "";
+  const raw = typeof p === "string" ? p.trim() : "";
+  if (!raw) return "";
+  // 兼容网页端艺术图/元数据覆盖持久化值 `tmdb-pref:/xxx.jpg`
+  if (raw.startsWith("tmdb-pref:")) {
+    const fp = raw.slice("tmdb-pref:".length).trim();
+    return fp ? tmdbImg(fp, "w780") : "";
+  }
   // 幂等：已经是代理基座产出的完整路径就原样返回。
   //   为什么需要：`tmdbImg()` / `bgmImg()` 产出的就是完整代理路径，而消费处一律写
   //   `imgUrl(poster)` —— 直接传进去会被再包一层 → 404。
   //   上游（如详情页 poster 链路）现在是"TMDB 完整 URL 与飞牛相对路径混在一个变量里"，
   //   在这里兜住比在每个调用点判来源更可靠。
-  if (p.startsWith("/app/fntvplus/img") || p.startsWith("/v/api/v1/sys/img")) return p;
+  if (raw.startsWith("/app/fntvplus/img") || raw.startsWith("/v/api/v1/sys/img")) return raw;
   // [lc-2532] 外网镜像绝对 URL 直通（tmdbImg 直连形态再进 imgUrl 不重包）
-  if (p.startsWith("https://tmdb.690075.xyz/") || p.startsWith("https://img.690075.xyz/")) return p;
+  if (raw.startsWith("https://tmdb.690075.xyz/") || raw.startsWith("https://img.690075.xyz/")) return raw;
   // 其它绝对 URL（http/https）直通：AniList 封面/横图（s4.anilist.co 等）不在代理轨里，
   //   包一层只会变成 `.../https://...` 的 404 路径。
   //   与 CastTab 的 `avatar.startsWith("http") ? avatar : imgUrl(avatar)` 是同一语义。
-  if (p.startsWith("http://") || p.startsWith("https://")) return p;
-  const path = p.startsWith("/") ? p : `/${p}`;
+  if (raw.startsWith("http://") || raw.startsWith("https://")) return raw;
+  const path = raw.startsWith("/") ? raw : `/${raw}`;
   // [lc-2532] `__` 前缀 = 外网轨，**浏览器直连外网镜像**（不再经 NAS 的 imgproxy 中转）：
   //   NAS 应用容器出外网受限时 imgproxy 全裂（真机实测），而用户浏览器访问 CF 镜像
   //   （tmdb.690075.xyz 等）必然可达，且镜像自带长缓存（CDN 30 天）——浏览器 HTTP 缓存

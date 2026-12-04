@@ -136,16 +136,20 @@ export async function stopStream(playLink: string): Promise<void> {
   }
 }
 
-/** 进度上报到飞牛（POST play/record；照 fnos_progress.rs report 的 body 形状）。 */
-export async function reportProgressToFnos(body: {
-  item_guid: string;
-  media_guid?: string;
-  video_guid?: string;
-  audio_guid?: string;
-  subtitle_guid?: string;
-  play_link?: string;
-  ts: number;
-  duration: number;
-}): Promise<void> {
-  await invoke("report_watch_progress", { payload: body });
+/** 进度上报到飞牛（POST play/record；照 fnos_progress.rs report 的 body 形状）。
+ *  可选 meta 仅供 Go 服务端同步写入当前用户的观影记录台账，绝不透传给飞牛 play/record。 */
+export async function reportProgressToFnos(
+  body: {
+    item_guid: string;
+    media_guid?: string;
+    video_guid?: string;
+    audio_guid?: string;
+    subtitle_guid?: string;
+    play_link?: string;
+    ts: number;
+    duration: number;
+  },
+  meta?: Record<string, unknown>,
+): Promise<void> {
+  await invoke("report_watch_progress", { payload: body, meta });
 }

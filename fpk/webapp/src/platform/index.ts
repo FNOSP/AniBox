@@ -68,7 +68,7 @@ const WEBAPP_CMDS: Record<string, (args: any) => any> = {
   favorite_get: (a) => ({ guid: a?.guid }),
   favorite_toggle: (a) => ({ payload: a?.payload ?? a }),
   set_item_watched: (a) => ({ guid: a?.guid ?? a?.itemGuid, watched: a?.watched ?? 1 }),
-  report_watch_progress: (a) => ({ payload: a?.payload ?? a }),
+  report_watch_progress: (a) => ({ payload: a?.payload ?? a, meta: a?.meta }),
   get_edit_detail: (a) => ({ guid: a?.guid ?? a?.itemGuid }),
   save_edit_detail: (a) => ({ payload: a?.payload ?? a }),
   refresh_item: (a) => ({ payload: a?.payload ?? a }),
@@ -210,18 +210,6 @@ function saveLocalSettings(s: Record<string, unknown>): void {
 
 async function getSettings(): Promise<any> {
   return apiGet("/app/fntvplus/api/settings").catch(() => loadLocalSettings());
-}
-
-/* ───────────────────────── 我的评分 / 本机观看台账（localStorage） ───────────────────────── */
-
-const LS_RATINGS_KEY = "fntv:webapp-ratings";
-
-function loadRatings(): Record<string, { score: number; review: string; updatedAt?: number }> {
-  try {
-    return JSON.parse(localStorage.getItem(LS_RATINGS_KEY) || "{}");
-  } catch {
-    return {};
-  }
 }
 
 /* ───────────────────────── bridge 已有通道映射（照 shim/electron.js） ───────────────────────── */
@@ -426,21 +414,19 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
       .catch(() => loadLocalSettings()[key]) as Promise<T>;
   }
 
-  /* 3) 我的评分（localStorage；桌面落 ratings.json，网页端第一版本地等价） */
+  /* 3) 我的评分（Go 服务端按用户隔离持久化 + localStorage 镜像兜底） */
   if (cmd === "get_my_rating") {
-    const r = loadRatings()[String(args?.key ?? "")];
-    return (r ?? null) as T;
+    const { fetchMyRating } = await import("./watchHistory");
+    return (await fetchMyRating(String(args?.key ?? ""))) as T;
   }
   if (cmd === "set_my_rating") {
-    const store = loadRatings();
+    const { saveMyRatingRemote } = await import("./watchHistory");
     const key = String(args?.key ?? "");
     const score = Math.max(0, Math.min(5, Number(args?.score) || 0));
     const review = String(args?.review ?? "");
-    if (score === 0 && !review) delete store[key];
-    else store[key] = { score, review, updatedAt: Date.now() };
-    saveRatings(store);
+    const res = await saveMyRatingRemote(key, score, review);
     emitLocal("my-rating-updated", { key });
-    return { ok: true } as T;
+    return res as T;
   }
 
   /* 4) bridge 已有通道 */
@@ -648,25 +634,26 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     return r as T;
   }
 
-  /* 5.65) [lc-2535] 观影历史（网页端本地台账版；桌面 get_watch_history 形状）。
-     PersonalDashboard / WatchHistoryView 都调它 —— 网页端没有 Rust 台账，取 localStorage
-     本机记录 + 飞牛侧的合并交给页面（fnosOk=false 告知页面降级）。 */
+  /* 5.65) 观影历史与年度报告（直连 Go 服务端拉取飞牛 play/list + 季/剧海报富化 + 多用户台账） */
   if (cmd === "get_watch_history") {
-    const { localHistoryItems } = await import("./watchHistory");
-    return (await localHistoryItems()) as T;
+    const { fetchWatchHistory } = await import("./watchHistory");
+    return (await fetchWatchHistory()) as T;
   }
   if (cmd === "get_watch_report") {
-    const { localWatchReport } = await import("./watchHistory");
-    return (await localWatchReport()) as T;
+    const { fetchWatchReport } = await import("./watchHistory");
+    return (await fetchWatchReport()) as T;
   }
 
-  /* 5.68) [lc-2540] 播放进度本地台账 + 已看标记 + tmdb_show_details 网页版映射 */
+  /* 5.68) 播放结束回填台账（双写服务端多用户台账 + 本地镜像） */
   if (cmd === "record_watch_session") {
-    const { updateLocalProgress } = await import("../lib/watchHistoryLocal");
-    updateLocalProgress(String(args?.guid ?? ""), {
-      positionMs: Number(args?.watchedMs ?? 0),
-      durationMs: 0,
-      finished: !!args?.finished,
+    const { recordWatchSessionRemote } = await import("./watchHistory");
+    await recordWatchSessionRemote({
+      guid: String(args?.guid ?? ""),
+      watchedMs: Number(args?.watchedMs ?? 0),
+      durationMs: Number(args?.durationMs ?? 0),
+      progress: typeof args?.progress === "number" ? args.progress : undefined,
+      finished: typeof args?.finished === "boolean" ? args.finished : undefined,
+      meta: args?.meta && typeof args.meta === "object" ? args.meta : undefined,
     });
     return undefined as T;
   }
@@ -803,14 +790,6 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
 
   // 未识别命令：明确报错（不静默 no-op，避免「点了没反应」式假完成）
   throw new Error(`[webapp] 未实现的命令: ${cmd}`);
-}
-
-function saveRatings(store: Record<string, { score: number; review: string; updatedAt?: number }>): void {
-  try {
-    localStorage.setItem(LS_RATINGS_KEY, JSON.stringify(store));
-  } catch {
-    /* ignore */
-  }
 }
 
 function buildBridgePostBody(cmd: string, args: any): any {

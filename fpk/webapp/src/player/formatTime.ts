@@ -1,18 +1,31 @@
-// player/formatTime.ts —— 播放器时间码格式化。
-//
-// 照桌面端 mpv modernz 的 time_sample 口径
-// （src-tauri/bundle-resources/third_party/fntv-mpv/portable_config/scripts/modernz.lua:5763-5769）：
-//   has_h = sec >= 3600  →  "H:MM:SS"，否则 "M:SS"
-//   秒数不足 10 分钟的显示 "M:SS"，不补前导零到小时位。
-// 与 ArtPlayer 自带的 F() 不同：它固定 "mm:ss" 且到小时才进位，这里按 modernz 走。
+// player/formatTime.ts —— 播放时间与 Emby 预计结束时刻格式化。
 
-/** 秒 → 时间码（modernz time_sample 口径）。 */
+/** 秒 → 01:23 或 1:02:03 */
 export function formatTime(sec: number): string {
-  if (!isFinite(sec) || sec < 0) sec = 0;
-  const total = Math.floor(sec);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+  const s = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+}
+
+/** Emby 招牌能力：按剩余时长与当前倍速计算预计结束时刻（HH:mm）。 */
+export function formatEndTime(remainingSec: number, playbackRate = 1): string {
+  const rate = playbackRate > 0 && Number.isFinite(playbackRate) ? playbackRate : 1;
+  const rem = Math.max(0, Number.isFinite(remainingSec) ? remainingSec : 0);
+  if (rem <= 1) return "";
+  const end = new Date(Date.now() + (rem / rate) * 1000);
+  const hh = end.getHours();
+  const mm = end.getMinutes();
+  return `${hh < 10 ? "0" : ""}${hh}:${mm < 10 ? "0" : ""}${mm}`;
+}
+
+/** 码率 bps → "12.4 Mbps" / "850 kbps" */
+export function formatBitrate(bps: number | undefined): string {
+  const n = Number(bps) || 0;
+  if (n <= 0) return "";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)} Mbps`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)} kbps`;
+  return `${n} bps`;
 }

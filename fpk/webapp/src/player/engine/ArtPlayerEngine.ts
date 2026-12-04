@@ -248,6 +248,21 @@ export class ArtPlayerEngine implements MediaEngine {
   setVolume(v: number): void {
     if (this.art) this.art.volume = Math.max(0, Math.min(1, v));
   }
+  get volume(): number {
+    return this.art?.volume ?? 1;
+  }
+  get muted(): boolean {
+    return this.art?.muted ?? false;
+  }
+  get bufferedEnd(): number {
+    return this.position;
+  }
+  get videoWidth(): number {
+    return (this.art?.video as HTMLVideoElement | undefined)?.videoWidth ?? 0;
+  }
+  get videoHeight(): number {
+    return (this.art?.video as HTMLVideoElement | undefined)?.videoHeight ?? 0;
+  }
   get position(): number {
     return this.art?.currentTime ?? 0;
   }

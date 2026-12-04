@@ -1,24 +1,57 @@
-// player/PlayerPage.tsx —— 网页播放器页面（1.5.4 用户要求「播放器换掉」）：
-// ArtPlayer 专业控件壳（全屏/mini 进度条/画中画/设置/倍速/热键）+ 业务按钮挂 art.controls。
+// player/PlayerPage.tsx —— Emby 风格全屏影院网页播放器。
 //
-// 集成面：四态徽标（原生直连/转码/软解/直播 + 原因）、清晰度菜单（resetQuality 三分支）、
-// 弹幕开关（DanmakuLayer 挂 ArtPlayer 容器）、skip（skip:fetch-and-fill）、
-// 下一集（episode/list 连播）、进度双向同步（10s 自动 + 事件即时 + 停止显式）、JASSUB 字幕。
-import { useCallback, useEffect, useRef, useState } from "react";
-import type Artplayer from "artplayer";
+// 架构（高内聚模块化编排）：
+//   · 底层引擎：HlsEngine (原生 <video> + hls.js) + PlaybackManager，彻底脱离第三方 UI 劫持；
+//   · 顶部/底部 OSD：PlayerTopBar + PlayerBottomBar + PlayerSeekBar（3s 无操作自动隐藏 + 隐藏指针）；
+//   · 统一弹层：PlayerMenus（音轨 / 字幕+样式 / Emby 多级设置）+ DanmakuLayer + EpisodePanel（支持切季）；
+//   · 贴心增强：Stats for Nerds 统计浮窗、预计结束时间、跳过片头、UpNext 下一集倒计时卡片、全套快捷键。
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../platform";
+import { getEpisodesData, getSeasonsData } from "../api/detailData";
 import { PlaybackManager, type PlaybackSnapshot } from "./PlaybackManager";
 import { DanmakuLayer } from "./danmaku/DanmakuLayer";
 import { DanmakuService } from "./danmaku/DanmakuService";
-import { attachJassub, type JassubHandle } from "./subtitles/JassubSubtitle";
-import { formatTime } from "./formatTime";
-import { EpisodePanel, type EpisodeItem, type EpisodeView } from "./EpisodePanel";
-import { getEpisodesData } from "../api/detailData";
-import { emitLocal } from "../platform/events";
+import { attachJassub, subtitleProxyUrl, type JassubHandle } from "./subtitles/JassubSubtitle";
+import { isAssSubtitle, parseTextSubtitles, type SubtitleCue } from "./subtitles/subtitleParser";
+import { TextSubtitleOverlay } from "./subtitles/TextSubtitleOverlay";
+import { EpisodePanel, padEp, type EpisodeItem, type EpisodeView, type SeasonOption } from "./EpisodePanel";
+import { PlayerTopBar } from "./components/PlayerTopBar";
+import { PlayerBottomBar, type ActiveMenu } from "./components/PlayerBottomBar";
+import { AudioTrackMenu, SettingsMenu, SubtitleMenu, type AspectMode } from "./components/PlayerMenus";
+import { PlayerStatsOverlay } from "./components/PlayerStatsOverlay";
+import { PlayerOsdHud, type HudToast } from "./components/PlayerOsdHud";
+import { SkipIntroPill, UpNextCard } from "./components/UpNextCard";
+import { useOsdVisibility } from "./hooks/useOsdVisibility";
+import { usePlayerHotkeys } from "./hooks/usePlayerHotkeys";
 import type { PlayTarget } from "../types";
 
-/** [lc-2613] episode/list 的原始条目 → 选集面板需要的形状。
- *  只挑用得到的字段，避免把整坨 mediainfo 塞进 state。 */
+const LS_AUTO_NEXT = "fntv:player-auto-next";
+const LS_AUTO_SKIP = "fntv:player-auto-skip";
+const LS_SUB_SCALE = "fntv:player-sub-scale";
+const LS_SUB_BOTTOM = "fntv:player-sub-bottom";
+
+function readBool(key: string, def: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    if (v === "1") return true;
+    if (v === "0") return false;
+  } catch {
+    /* ignore */
+  }
+  return def;
+}
+
+function readNum(key: string, def: number, min: number, max: number): number {
+  try {
+    const v = Number(localStorage.getItem(key));
+    if (Number.isFinite(v) && v >= min && v <= max) return v;
+  } catch {
+    /* ignore */
+  }
+  return def;
+}
+
 function normalizeEpisodes(raw: any[]): EpisodeItem[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -27,46 +60,105 @@ function normalizeEpisodes(raw: any[]): EpisodeItem[] {
       guid: String(e.guid),
       title: String(e.title ?? ""),
       episode_number: Number(e.episode_number ?? 0) || undefined,
+      season_number: Number(e.season_number ?? 0) || undefined,
       duration: Number(e.duration ?? e.runtime ?? 0) || undefined,
       poster: typeof e.poster === "string" && e.poster ? e.poster : undefined,
       watched: Number(e.watched ?? 0) || undefined,
       ts: Number(e.ts ?? 0) || undefined,
+      overview: typeof e.overview === "string" ? e.overview : undefined,
     }))
     .sort((a, b) => (a.episode_number ?? 0) - (b.episode_number ?? 0));
 }
 
 export function PlayerPage({
-  target,
+  target: initialTarget,
   liveUrl,
   onBack,
   reportErr,
-  onOpenItem,
 }: {
   target: PlayTarget;
-  /** [lc-2540] IPTV 直播直链（platform iptv_play 改派）：非空时走 startLive 不走飞牛会话 */
   liveUrl?: string;
   onBack: () => void;
   reportErr: (e: unknown, ctx?: string) => void;
   onOpenItem?: (it: any) => void;
 }) {
+  // 播放器内无缝切集：本地持当前播放目标，切集不再退回详情页
+  const [activeTarget, setActiveTarget] = useState<PlayTarget>(initialTarget);
+  useEffect(() => {
+    setActiveTarget(initialTarget);
+  }, [initialTarget.guid, initialTarget.title, initialTarget.tvTitle]);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const mgrRef = useRef<PlaybackManager | null>(null);
   const jassubRef = useRef<JassubHandle | null>(null);
+
+  // 播放实时状态
   const [snap, setSnap] = useState<PlaybackSnapshot | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(true);
+  const [booting, setBooting] = useState(true);
+  const [stalled, setStalled] = useState(false);
+  const [error, setError] = useState("");
+  const [retryKey, setRetryKey] = useState(0);
   const [pos, setPos] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [dmOn, setDmOn] = useState(() => DanmakuService.loadEnabled());
-  /* [lc-2580] 弹幕设置面板的开关提到页面级：底栏「弹幕」按钮控制它。
-     之前面板挂在 DanmakuLayer 内部且默认展开，进播放页就压住小半个画面。 */
-  const [dmPanelOpen, setDmPanelOpen] = useState(false);
-  const [skip, setSkip] = useState<{ skipStart: number; skipEnd: number; source: string } | null>(null);
-  const [nextEp, setNextEp] = useState<any | null>(null);
-  /* [lc-2613] 选集面板（飞牛网页播放器有，我们也要有）。
-     episodes 是整季的集列表，currentEpGuid 用来高亮当前集。 */
-  const [episodes, setEpisodes] = useState<EpisodeItem[]>([]);
-  const [seasonTitle, setSeasonTitle] = useState("");
+  const [bufferedEnd, setBufferedEnd] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [rate, setRate] = useState(1);
+  const [autoplayMuted, setAutoplayMuted] = useState(false);
+
+  // 画面与播放偏好
+  const [aspect, setAspect] = useState<AspectMode>("contain");
+  const [autoPlayNext, setAutoPlayNext] = useState(() => readBool(LS_AUTO_NEXT, true));
+  const [autoSkip, setAutoSkip] = useState(() => readBool(LS_AUTO_SKIP, false));
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [isFavorite, setIsFavorite] = useState<boolean | null>(null);
+  const [audioSwitching, setAudioSwitching] = useState(false);
+
+  // OSD 与弹层状态
+  const [activeMenu, setActiveMenu] = useState<ActiveMenu>(null);
   const [epPanelOpen, setEpPanelOpen] = useState(false);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [hoverChrome, setHoverChrome] = useState(false);
+  const [hud, setHud] = useState<HudToast | null>(null);
+  const hudTimerRef = useRef<number | null>(null);
+
+  const showHud = useCallback((icon: HudToast["icon"], text: string) => {
+    if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
+    setHud({ id: Date.now(), icon, text });
+    hudTimerRef.current = window.setTimeout(() => setHud(null), 950);
+  }, []);
+
+  // 弹幕状态
+  const [dmOn, setDmOn] = useState(() => DanmakuService.loadEnabled());
+  const toggleDm = useCallback(() => {
+    setDmOn((v) => {
+      const next = !v;
+      DanmakuService.saveEnabled(next);
+      showHud("info", next ? "弹幕已开启" : "弹幕已关闭");
+      return next;
+    });
+  }, [showHud]);
+
+  // 字幕双轨状态（ASS/SSA → JASSUB；SRT/VTT → TextSubtitleOverlay）
+  const [activeSubGuid, setActiveSubGuid] = useState<string | null>(null);
+  const [subLoading, setSubLoading] = useState(false);
+  const [textCues, setTextCues] = useState<SubtitleCue[]>([]);
+  const [subFontScale, setSubFontScale] = useState(() => readNum(LS_SUB_SCALE, 1, 0.7, 1.6));
+  const [subBottomPct, setSubBottomPct] = useState(() => readNum(LS_SUB_BOTTOM, 7, 4, 28));
+  const [subOffsetSec, setSubOffsetSec] = useState(0);
+
+  // 选集 / 多季 / 上下集 / 跳过片头片尾
+  const [seasons, setSeasons] = useState<SeasonOption[]>([]);
+  const [activeSeasonGuid, setActiveSeasonGuid] = useState("");
+  const [episodes, setEpisodes] = useState<EpisodeItem[]>([]);
+  const [loadingSeason, setLoadingSeason] = useState(false);
+  const [seasonTitle, setSeasonTitle] = useState("");
+  const [currentEpGuid, setCurrentEpGuid] = useState("");
+  const [epMeta, setEpMeta] = useState<{ epNo?: number; seasonNo?: number; epTitle?: string; showTitle?: string }>({});
   const [epView, setEpView] = useState<EpisodeView>(() => {
     try {
       return localStorage.getItem("fntv:ep-view") === "grid" ? "grid" : "list";
@@ -74,585 +166,892 @@ export function PlayerPage({
       return "list";
     }
   });
-  const [currentEpGuid, setCurrentEpGuid] = useState("");
+  const [skip, setSkip] = useState<{ skipStart: number; skipEnd: number; source: string } | null>(null);
+  const [upNextDismissed, setUpNextDismissed] = useState(false);
+  const autoSkippedIntroRef = useRef(false);
+  const autoJumpedNextRef = useRef(false);
+
+  // OSD 3 秒静止自动隐藏状态机
+  const pinned = activeMenu !== null || epPanelOpen || scrubbing || hoverChrome || !!error;
+  const { osdVisible, cursorHidden, wakeOsd } = useOsdVisibility({ playing, pinned });
+
+  // 持久化偏好
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_AUTO_NEXT, autoPlayNext ? "1" : "0");
+    } catch { /* ignore */ }
+  }, [autoPlayNext]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_AUTO_SKIP, autoSkip ? "1" : "0");
+    } catch { /* ignore */ }
+  }, [autoSkip]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_SUB_SCALE, String(subFontScale));
+      localStorage.setItem(LS_SUB_BOTTOM, String(subBottomPct));
+    } catch { /* ignore */ }
+  }, [subFontScale, subBottomPct]);
   useEffect(() => {
     try {
       localStorage.setItem("fntv:ep-view", epView);
-    } catch {
-      /* 隐私模式忽略 */
-    }
+    } catch { /* ignore */ }
   }, [epView]);
-  const [error, setError] = useState("");
-  const nextEpRef = useRef<any>(null);
+
+  // 上下集计算
+  const { prevEp, nextEp } = useMemo(() => {
+    if (episodes.length === 0 || !currentEpGuid) return { prevEp: null, nextEp: null };
+    const idx = episodes.findIndex((e) => e.guid === currentEpGuid);
+    if (idx < 0) return { prevEp: null, nextEp: null };
+    return {
+      prevEp: idx > 0 ? episodes[idx - 1] : null,
+      nextEp: idx + 1 < episodes.length ? episodes[idx + 1] : null,
+    };
+  }, [episodes, currentEpGuid]);
+  const nextEpRef = useRef<EpisodeItem | null>(null);
+  const autoPlayNextRef = useRef(autoPlayNext);
   useEffect(() => {
     nextEpRef.current = nextEp;
   }, [nextEp]);
-
-  // 弹幕开关（PlayerPage 持源，层内跟随 prop；持久化在此处）
-  const toggleDm = useCallback(() => {
-    setDmOn((v) => {
-      const next = !v;
-      DanmakuService.saveEnabled(next);
-      return next;
-    });
-  }, []);
-
-  // snapshot 引用（ArtPlayer 控件回调里取最新值）
-  const snapRef = useRef<PlaybackSnapshot | null>(null);
   useEffect(() => {
-    snapRef.current = snap;
-  }, [snap]);
+    autoPlayNextRef.current = autoPlayNext;
+  }, [autoPlayNext]);
 
-  /* [lc-2605] 起播阶段标识。
-     [lc-2603] 建立了「能显示卡在哪」的机制，但当时壳还没建，覆盖层一铺满屏就
-     连控件都盖掉了。lc-2605 把播放器壳提到起播之前，所以这里只做**不遮挡**提示。
-     ready 由 onEngineReady 置真（那才是真正拿到播放源）；在那之前算起播中。 */
-  const [booting, setBooting] = useState(true);
-  const [stalled, setStalled] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
+  // 切集执行函数（不离开播放器）
+  const switchToEpisode = useCallback(
+    async (ep: EpisodeItem) => {
+      setEpPanelOpen(false);
+      setActiveMenu(null);
+      setUpNextDismissed(false);
+      autoSkippedIntroRef.current = false;
+      autoJumpedNextRef.current = false;
+      await mgrRef.current?.stop();
+      setActiveTarget({
+        guid: ep.guid,
+        title: ep.title || `第 ${ep.episode_number ?? ""} 集`,
+        tvTitle: epMeta.showTitle || activeTarget.tvTitle || activeTarget.title,
+      });
+    },
+    [epMeta.showTitle, activeTarget.tvTitle, activeTarget.title],
+  );
+
+  // 起播超时保护（10 秒后给出重试入口）
   useEffect(() => {
-    if (!booting) return;
+    if (!booting) {
+      setStalled(false);
+      return;
+    }
     const t = window.setTimeout(() => setStalled(true), 10000);
     return () => window.clearTimeout(t);
   }, [booting]);
-  // 起播（引擎挂载在 stage div；PlaybackManager 负责全部决策与会话）
+
+  // 主起播生命周期
   useEffect(() => {
     let dead = false;
     setBooting(true);
+    setBuffering(true);
     setStalled(false);
     setError("");
+    setPos(0);
+    setDuration(0);
+    setBufferedEnd(0);
+    setAutoplayMuted(false);
+    setActiveSubGuid(null);
+    setTextCues([]);
+    setSubOffsetSec(0);
+    setUpNextDismissed(false);
+    autoSkippedIntroRef.current = false;
+    autoJumpedNextRef.current = false;
+
     const stage = stageRef.current;
     if (!stage) return;
-    const mgr = new PlaybackManager(target.guid, {
-      onSnapshot: (s) => !dead && setSnap(s),
-      /* [lc-2579] 引擎真正就绪（含 wasm→转码回退成功）时清掉之前的探测期错误。
-         WasmEngine 未实现时会先 onError 再抛，回退转码成功后那条错误若不清，
-         画面在播、底下却常驻「NOT IMPLEMENTED：libmedia 直连软解…」。 */
+
+    const mgr = new PlaybackManager(activeTarget.guid, {
+      onSnapshot: (s) => {
+        if (!dead) setSnap(s);
+      },
       onEngineReady: () => {
         if (dead) return;
         setError("");
-        setBooting(false); // [lc-2605] 真正拿到播放源才算起播结束
+        setBooting(false);
       },
       onError: (e) => {
         if (dead) return;
+        setBooting(false);
+        setBuffering(false);
         setError(String(e.message ?? e));
         reportErr(e, "播放失败");
       },
     });
     mgrRef.current = mgr;
-    if (liveUrl) {
-      // [lc-2540] IPTV 直播（hls.js；不经飞牛会话、不记进度）
-      void mgr
-        .startLive(liveUrl, stage, {
-          onTimeUpdate: (p, d) => {
-            if (dead) return;
-            setPos(p);
-            setDuration(d);
-            mgr.setCurrent(p, d);
-          },
-          onPlaying: () => !dead && setPlaying(true),
-          onPause: () => !dead && setPlaying(false),
-          onEnded: () => {
-            if (dead) return;
-            setPlaying(false);
-          },
-          onError: (e) => {
-            if (dead) return;
-            setError(String(e.message ?? e));
-          },
-        }, `iptv:${liveUrl}`)
-        .catch((e) => {
-          if (!dead) reportErr(e, "直播起播失败");
-        });
-    } else {
-    void mgr
-      .start(target, stage, {
-        onTimeUpdate: (p, d) => {
-          if (dead) return;
-          setPos(p);
-          setDuration(d);
-          mgr.setCurrent(p, d);
-        },
-        onPlaying: () => !dead && setPlaying(true),
-        onPause: () => !dead && setPlaying(false),
-        onEnded: () => {
-          if (dead) return;
-          setPlaying(false);
+
+    const engineEvents = {
+      onTimeUpdate: (p: number, d: number) => {
+        if (dead) return;
+        setPos(p);
+        setDuration(d);
+        mgr.setCurrent(p, d);
+      },
+      onProgress: (endSec: number) => {
+        if (!dead) setBufferedEnd(endSec);
+      },
+      onPlaying: () => {
+        if (dead) return;
+        setPlaying(true);
+        setBuffering(false);
+        setBooting(false);
+      },
+      onPause: () => {
+        if (!dead) setPlaying(false);
+      },
+      onWaiting: () => {
+        if (!dead) setBuffering(true);
+      },
+      onCanPlay: () => {
+        if (!dead) setBuffering(false);
+      },
+      onVolumeChange: (v: number, m: boolean) => {
+        if (dead) return;
+        setVolume(v);
+        setMuted(m);
+        if (!m && v > 0) setAutoplayMuted(false);
+      },
+      onRateChange: (r: number) => {
+        if (!dead) setRate(r);
+      },
+      onAutoplayMuted: () => {
+        if (!dead) setAutoplayMuted(true);
+      },
+      onEnded: () => {
+        if (dead) return;
+        setPlaying(false);
+        setBuffering(false);
+        if (nextEpRef.current && autoPlayNextRef.current && !autoJumpedNextRef.current) {
+          autoJumpedNextRef.current = true;
+          void switchToEpisode(nextEpRef.current);
+        } else {
           void mgr.stop();
-          if (nextEpRef.current) {
-            emitLocal("player-next-episode", { guid: nextEpRef.current.guid });
-          }
-        },
-        onError: (e) => {
-          if (dead) return;
-          setError(String(e.message ?? e));
-        },
-      })
-      .catch((e) => {
-        if (!dead) reportErr(e, "起播失败");
+        }
+      },
+      onError: (e: Error) => {
+        if (dead) return;
+        setBooting(false);
+        setBuffering(false);
+        setError(String(e.message ?? e));
+      },
+    };
+
+    if (liveUrl) {
+      void mgr.startLive(liveUrl, stage, engineEvents, `iptv:${liveUrl}`).catch((e) => {
+        if (!dead) {
+          setBooting(false);
+          setBuffering(false);
+          setError(String(e?.message ?? e));
+        }
+      });
+    } else {
+      void mgr.start(activeTarget, stage, engineEvents).catch((e) => {
+        if (!dead) {
+          setBooting(false);
+          setBuffering(false);
+          setError(String(e?.message ?? e));
+        }
       });
     }
 
     return () => {
       dead = true;
+      jassubRef.current?.detach();
+      jassubRef.current = null;
       void mgr.stop();
       mgr.destroy();
       mgrRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target.guid, retryKey]);
+  }, [activeTarget.guid, liveUrl, retryKey]);
 
-  // ArtPlayer 业务控件：清晰度菜单（引擎就绪后挂）
+  // 加载分集、多季、跳过片头片尾、收藏状态
   useEffect(() => {
-    const eng = mgrRef.current?.engineRef as any;
-    const art = eng?.artRef;
-    if (!art) return;
-    let qMenu: HTMLElement | null = null;
-    const closeMenu = (e: Event) => {
-      if (qMenu && !(e.target as HTMLElement)?.closest?.(".art-quality-menu")) {
-        qMenu.remove();
-        qMenu = null;
-      }
-    };
-    document.addEventListener("click", closeMenu, true);
-    // 挂钮（重挂时先清）
-    try {
-      art.controls.remove("quality");
-    } catch {
-      /* 首次无该控件 */
-    }
-    let qBtn: HTMLElement | null = null;
-    art.controls.add({
-      name: "quality",
-      index: 5,
-      position: "right",
-      html: "清晰度",
-      click: () => {},
-      mounted: (el: HTMLElement) => {
-        qBtn = el;
-        el.classList.add("art-quality-btn");
-        el.onclick = (e) => {
-          e.stopPropagation();
-          if (qMenu) {
-            qMenu.remove();
-            qMenu = null;
-            return;
-          }
-          const s = snapRef.current;
-          const menu = document.createElement("div");
-          menu.className = "art-quality-menu";
-          const mk = (label: string, h: number, on: boolean) => {
-            const b = document.createElement("div");
-            b.className = "art-quality-item" + (on ? " on" : "");
-            b.textContent = label;
-            b.onclick = (ev) => {
-              ev.stopPropagation();
-              void mgrRef.current?.switchTo(h).catch((err) => reportErr(err, "切换清晰度失败"));
-              menu.remove();
-              qMenu = null;
-            };
-            return b;
-          };
-          menu.appendChild(mk("原画", 0, (s?.currentHeight ?? 0) === 0));
-          for (const t of s?.tiers ?? []) {
-            menu.appendChild(mk(t.resolution, t.height, s?.currentHeight === t.height));
-          }
-          /* [lc-2609] 菜单必须挂到**播放器容器**，不能 appendChild 到按钮里。
-             ArtPlayer 的控件是 36×36 / border-radius:50% 的图标按钮，
-             把绝对定位的菜单塞进去会被压成内容尺寸（实测整个菜单只有 31×16），
-             而且「原画」等条目完全没有内边距，看起来就是个错位的小方块。
-             改挂到 .player-stage（position:relative 的定位上下文），
-             按按钮的 rect 绝对定位到它正上方。 */
-          const host = stageRef.current;
-          if (!host) return;
-          const br = el.getBoundingClientRect();
-          const hr = host.getBoundingClientRect();
-          menu.style.left = "auto";
-          menu.style.right = `${Math.max(8, hr.right - br.right)}px`;
-          menu.style.bottom = `${Math.round(hr.bottom - br.top) + 8}px`;
-          host.appendChild(menu);
-          qMenu = menu;
-        };
-      },
-    });
-    // 按钮文案随当前档位刷新
-    const syncLabel = () => {
-      const s = snapRef.current;
-      if (!s || s.tiers.length <= 1 || !qBtn) return;
-      const cur = s.tiers.find((t) => t.height === s.currentHeight) ?? s.tiers[0];
-      if (cur) qBtn.textContent = cur.resolution;
-    };
-    syncLabel();
-    const iv = window.setInterval(syncLabel, 1500);
-    return () => {
-      window.clearInterval(iv);
-      document.removeEventListener("click", closeMenu, true);
-      qMenu?.remove();
-    };
-  }, [snap?.tiers.length, snap, playing]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /* [lc-2586] 移除 ArtPlayer 内置的 time 控件。
-     modernz 把时间码**分列在进度条两端**（当前时间纯白在左、总时长 muted 在右，
-     modernz.lua:5778-5789），而 ArtPlayer 的 time 是左组里一个
-     "当前 / 总长" 的元素 —— 结构对不上，只能自己画（见下方 .wp-time-* 覆盖层）。 */
-  /* [lc-2605] 依赖从 `playing` 改成 `snap`。
-     壳现在在起播**之前**就建好了（见 PlaybackManager.start 的 mountShell），
-     而 PlaybackManager 建壳后立刻发一次 snapshot。若仍依赖 playing，
-     起播卡住时 playing 永远为 false → 这个 effect 不跑 → 内置 time 控件残留，
-     底栏会多出一个「当前 / 总长」元素，和下面的 .wp-time-* 两端时间码重复。 */
-  useEffect(() => {
-    const art = (mgrRef.current?.engineRef as any)?.art as Artplayer | undefined;
-    if (!art) return;
-    try {
-      art.controls.remove("time");
-    } catch {
-      /* 首次无该控件 */
-    }
-  }, [snap, playing]);
-
-  /* [lc-2580] 底栏「弹幕」按钮 —— 设置面板默认收起了（见 DanmakuLayer），
-     需要一个入口能把它叫出来（B站 也是底栏一个「弹」字按钮）。 */
-  useEffect(() => {
-    const art = (mgrRef.current?.engineRef as any)?.art as Artplayer | undefined;
-    if (!art) return;
-    try {
-      art.controls.remove("dm-settings");
-    } catch {
-      /* 首次无该控件 */
-    }
-    art.controls.add({
-      name: "dm-settings",
-      index: 4,
-      position: "right",
-      html: "弹幕",
-      mounted: (el: HTMLElement) => {
-        el.classList.add("art-dm-btn");
-        el.onclick = (e) => {
-          e.stopPropagation();
-          setDmPanelOpen((v) => !v);
-        };
-      },
-    });
-  }, [snap, playing]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /* [lc-2613] 底栏「选集」按钮（飞牛同款）。
-     飞牛的底栏顺序是：倍速 / 选集 / 原画 / CC / ⚙ / 音量 / 全屏。
-     我们没有倍速和原画的独立按钮（倍速在齿轮、清晰度是「清晰度」文字键），
-     但「选集」必须是一等入口 —— 这是看剧最常用的动作。 */
-  useEffect(() => {
-    const art = (mgrRef.current?.engineRef as any)?.art as Artplayer | undefined;
-    if (!art) return;
-    try {
-      art.controls.remove("episodes");
-    } catch {
-      /* 首次无该控件 */
-    }
-    art.controls.add({
-      name: "episodes",
-      index: 3,
-      position: "right",
-      html: "选集",
-      mounted: (el: HTMLElement) => {
-        el.classList.add("art-ep-btn");
-        el.onclick = (e) => {
-          e.stopPropagation();
-          setEpPanelOpen((v) => !v);
-        };
-      },
-    });
-  }, [snap, playing]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /* [lc-2613] 底栏「CC」按钮：切字幕轨。
-     飞牛的 CC 是独立按钮。我们目前用顶栏的 .wp-sub-chip 选集字幕轨 ——
-     两者并存会重复，所以这里把 CC 做成「有字幕轨时才显示」的开关：
-     点一下在「关闭字幕」与「第 1 条字幕轨」之间切。 */
-  useEffect(() => {
-    const art = (mgrRef.current?.engineRef as any)?.art as Artplayer | undefined;
-    if (!art) return;
-    try {
-      art.controls.remove("cc");
-    } catch {
-      /* 首次无该控件 */
-    }
-    if (!snap?.subtitleTracks?.length) return;
-    art.controls.add({
-      name: "cc",
-      index: 4,
-      position: "right",
-      html: "CC",
-      mounted: (el: HTMLElement) => {
-        el.classList.add("art-cc-btn");
-        el.onclick = (e) => {
-          e.stopPropagation();
-          const h = jassubRef.current;
-          if (!h) return;
-          const wasOn = el.classList.contains("on");
-          if (wasOn) {
-            /* 关字幕：喂一份空 ASS 覆盖当前轨（JassubHandle 没有「临时关闭」的
-               接口，detach() 会整个卸载、再开得重新 attach，代价大）。
-               空 ASS 是零事件文件，渲染开销可忽略。 */
-            void h.setTrack("").catch(() => {});
-            el.classList.remove("on");
-          } else {
-            const sub = snapRef.current?.subtitleTracks?.[0];
-            if (sub) {
-              void h
-                .setTrack(`/v/api/v1/subtitle/${encodeURIComponent(sub.guid)}`)
-                .then(() => el.classList.add("on"))
-                .catch(() => {});
-            }
-          }
-        };
-      },
-    });
-  }, [snap?.subtitleTracks, playing]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
+    if (liveUrl) return;
     let dead = false;
-    invoke<any>("skip:fetch-and-fill", [{ guid: target.guid }])
+    setSkip(null);
+    setIsFavorite(null);
+
+    invoke<any>("skip:fetch-and-fill", [{ guid: activeTarget.guid }])
       .then((r) => {
-        if (dead) return;
-        if (r?.filled) {
-          setSkip({ skipStart: Number(r.skipStart) || 0, skipEnd: Number(r.skipEnd) || 0, source: String(r.source ?? "") });
+        if (!dead && r?.filled) {
+          setSkip({
+            skipStart: Number(r.skipStart) || 0,
+            skipEnd: Number(r.skipEnd) || 0,
+            source: String(r.source ?? ""),
+          });
         }
       })
       .catch(() => {});
+
+    invoke<any>("favorite_get", { guid: activeTarget.guid })
+      .then((r) => {
+        if (dead) return;
+        const val = r?.is_favorite ?? r?.favorite ?? r?.data?.is_favorite;
+        if (val !== undefined) setIsFavorite(Number(val) === 1 || val === true);
+      })
+      .catch(() => {});
+
     void (async () => {
       try {
-        const info = await invoke<any>("play_info", { guid: target.guid });
-        const infoData = info?.data ?? info;
+        const info = await invoke<any>("play_info", { guid: activeTarget.guid });
+        if (dead) return;
+        const infoData = info?.data ?? info ?? {};
         const item = infoData?.item ?? {};
-        // [lc-2613] play/info 的 guid 字段可能在顶层（见 lc-2579 结论），两处都取
-        const curGuid = String(item.guid ?? infoData?.item_guid ?? target.guid);
+        const curGuid = String(item.guid ?? infoData?.item_guid ?? activeTarget.guid);
         setCurrentEpGuid(curGuid);
+
+        const showTitle = String(
+          item.tv_title || activeTarget.tvTitle || activeTarget.title || "",
+        ).trim();
+        const epTitle = String(item.title || activeTarget.title || "").trim();
+        const epNo = Number(item.episode_number ?? 0) || undefined;
+        const seasonNo = Number(item.season_number ?? 0) || undefined;
+        setEpMeta({ epNo, seasonNo, epTitle, showTitle });
+
         const parentGuid = String(item.parent_guid ?? "");
+        const seriesGuid = String(item.ancestor_guid ?? item.series_guid ?? "");
+
+        if (seriesGuid) {
+          getSeasonsData(seriesGuid)
+            .then((ss) => {
+              if (dead || !Array.isArray(ss)) return;
+              const opts: SeasonOption[] = ss
+                .filter((s: any) => s?.guid)
+                .map((s: any, idx: number) => ({
+                  guid: String(s.guid),
+                  title: String(s.title || `第 ${s.season_number ?? idx + 1} 季`),
+                  seasonNumber: Number(s.season_number ?? idx + 1) || undefined,
+                }));
+              setSeasons(opts);
+            })
+            .catch(() => {});
+        }
+
         if (parentGuid) {
+          setActiveSeasonGuid(parentGuid);
           const eps = await getEpisodesData(parentGuid);
           if (dead) return;
           setEpisodes(normalizeEpisodes(eps));
-          /* 季标题：飞牛是「剧名 - 第 N 季」。集数据的 parent_title 就是季名，
-             剧名用 target 的 tvTitle（列表页带过来的）。 */
           const seasonName = String(eps?.[0]?.parent_title ?? "").trim();
-          const show = String(target.tvTitle || target.title || "").trim();
           setSeasonTitle(
             seasonName
-              ? show && !seasonName.startsWith(show)
-                ? `${show} - ${seasonName}`
+              ? showTitle && !seasonName.startsWith(showTitle)
+                ? `${showTitle} ${seasonName}`
                 : seasonName
-              : show,
+              : showTitle || "选集",
           );
-          const idx = eps.findIndex((e: any) => e?.guid === curGuid);
-          const next = eps[idx + 1];
-          if (next?.guid) setNextEp(next);
         }
       } catch {
-        /* 连播数据拿不到就隐藏按钮 */
+        /* 电影或独立视频无季/集列表 */
       }
     })();
+
     return () => {
       dead = true;
     };
-  }, [target.guid]);
+  }, [activeTarget.guid, activeTarget.title, activeTarget.tvTitle, liveUrl]);
 
-  // JASSUB 外挂字幕（NOT IMPLEMENTED：NAS 字体目录自动发现）
-  useEffect(() => {
-    const video = (mgrRef.current?.engineRef as any)?.videoElement as HTMLVideoElement | null;
-    if (!video || !snap?.subtitleTracks?.length) return;
-    let dead = false;
-    void attachJassub(video).then((h) => {
-      if (dead || !h) return;
-      jassubRef.current = h;
-      const sub = snap.subtitleTracks.find((t) => t.isDefault) ?? snap.subtitleTracks[0];
-      void h.setTrack(`/v/api/v1/subtitle/${encodeURIComponent(sub.guid)}`).catch(() => {});
-    });
-    return () => {
-      dead = true;
-      jassubRef.current?.detach();
-      jassubRef.current = null;
-    };
-  }, [snap?.subtitleTracks]);
-
-  // 片尾自动跳下一集
-  useEffect(() => {
-    if (!skip || !nextEp || !duration) return;
-    if (skip.skipEnd > 0 && duration - pos <= skip.skipEnd + 2 && pos > 0) {
-      void (async () => {
-        await mgrRef.current?.stop();
-        if (nextEp) onOpenItem?.({ guid: nextEp.guid, title: nextEp.title ?? "", type: "Episode" });
-      })();
+  // 切换季列表
+  const handleSelectSeason = useCallback(async (seasonGuid: string) => {
+    setActiveSeasonGuid(seasonGuid);
+    setLoadingSeason(true);
+    try {
+      const eps = await getEpisodesData(seasonGuid);
+      setEpisodes(normalizeEpisodes(eps));
+    } catch {
+      /* ignore */
+    } finally {
+      setLoadingSeason(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pos, duration]);
+  }, []);
 
-  /* [lc-2603] 徽标文案。
-     [lc-2580] snap 还没到（首帧）时原来一路掉到默认值「直播」，
-     实测用户看到播放页右上角写着「直播」而他明明在看番剧 —— 那是状态未就绪的
-     占位文案。现在按起播阶段显示：起播中 → 「加载中」，超过 10s → 「响应慢」。
-     [lc-2603] 注意「加载中」必须能自己结束 —— 见上面的超时保护。 */
+  // 字幕加载（智能分流 ASS/SSA → JASSUB；SRT/VTT → TextSubtitleOverlay）
+  const loadSubtitleTrack = useCallback(
+    async (guid: string | null) => {
+      setActiveSubGuid(guid);
+      if (!guid) {
+        jassubRef.current?.clear();
+        setTextCues([]);
+        return;
+      }
+      const track = snap?.subtitleTracks.find((t) => t.guid === guid);
+      setSubLoading(true);
+      try {
+        const res = await fetch(subtitleProxyUrl(guid), { credentials: "include" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        if (isAssSubtitle(text, track?.format || track?.codec)) {
+          setTextCues([]);
+          const video = mgrRef.current?.engineRef?.videoElement;
+          if (video) {
+            if (!jassubRef.current) {
+              jassubRef.current = await attachJassub(video);
+            }
+            jassubRef.current?.setContent(text);
+            jassubRef.current?.setTimeOffset(subOffsetSec);
+          }
+        } else {
+          jassubRef.current?.clear();
+          setTextCues(parseTextSubtitles(text));
+        }
+      } catch (e) {
+        console.warn("[subtitle] 加载字幕失败:", e);
+        showHud("info", "字幕加载失败");
+        setActiveSubGuid(null);
+      } finally {
+        setSubLoading(false);
+      }
+    },
+    [snap?.subtitleTracks, subOffsetSec, showHud],
+  );
+
+  // 自动挂载默认/首选外挂中文字幕（仅首载触发一次）
+  const autoSubMountedForRef = useRef("");
+  useEffect(() => {
+    const tracks = snap?.subtitleTracks ?? [];
+    if (tracks.length === 0) return;
+    if (autoSubMountedForRef.current === activeTarget.guid) return;
+    autoSubMountedForRef.current = activeTarget.guid;
+    const picked =
+      tracks.find((t) => t.isDefault) ??
+      tracks.find((t) => /zh|chi|chs|cht|中|简|繁/i.test(`${t.language} ${t.title}`)) ??
+      tracks[0];
+    if (picked) {
+      void loadSubtitleTrack(picked.guid);
+    }
+  }, [snap?.subtitleTracks, activeTarget.guid, loadSubtitleTrack]);
+
+  // 字幕时间轴偏移同步到 JASSUB
+  useEffect(() => {
+    jassubRef.current?.setTimeOffset(subOffsetSec);
+  }, [subOffsetSec]);
+
+  // 画面比例实时同步到 video 元素
+  useEffect(() => {
+    const video = mgrRef.current?.engineRef?.videoElement;
+    if (!video) return;
+    video.dataset.aspect = aspect;
+  }, [aspect, snap]);
+
+  // 全屏状态监听
+  useEffect(() => {
+    const onFs = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else {
+      void el.requestFullscreen().catch(() => {});
+    }
+  }, []);
+
+  const togglePip = useCallback(() => {
+    const v = mgrRef.current?.engineRef?.videoElement;
+    if (!v || !document.pictureInPictureEnabled) return;
+    if (document.pictureInPictureElement) {
+      void document.exitPictureInPicture().catch(() => {});
+    } else {
+      void v.requestPictureInPicture().catch(() => {});
+    }
+  }, []);
+
+  // 自动跳过片头 / 片尾连播处理
+  useEffect(() => {
+    if (!skip || !duration || liveUrl) return;
+    if (
+      autoSkip &&
+      !autoSkippedIntroRef.current &&
+      skip.skipStart > 0 &&
+      pos >= 2 &&
+      pos < skip.skipStart - 1
+    ) {
+      autoSkippedIntroRef.current = true;
+      showHud("forward", "已自动跳过片头");
+      void mgrRef.current?.seekAndReport(skip.skipStart + 0.5);
+    }
+    if (
+      autoSkip &&
+      autoPlayNext &&
+      nextEp &&
+      !upNextDismissed &&
+      !autoJumpedNextRef.current &&
+      skip.skipEnd > 0 &&
+      pos > 30 &&
+      duration - pos <= skip.skipEnd + 1
+    ) {
+      autoJumpedNextRef.current = true;
+      void switchToEpisode(nextEp);
+    }
+  }, [pos, duration, skip, autoSkip, autoPlayNext, nextEp, upNextDismissed, liveUrl, showHud, switchToEpisode]);
+
+  // 控制动作回调
+  const handleTogglePlay = useCallback(() => {
+    const mgr = mgrRef.current;
+    if (!mgr) return;
+    const willPlay = mgr.engineRef?.paused ?? true;
+    mgr.togglePlay();
+    showHud(willPlay ? "play" : "pause", willPlay ? "播放" : "暂停");
+    wakeOsd();
+  }, [showHud, wakeOsd]);
+
+  const handleSeek = useCallback(
+    (sec: number) => {
+      void mgrRef.current?.seekAndReport(sec);
+      wakeOsd();
+    },
+    [wakeOsd],
+  );
+
+  const handleSeekRelative = useCallback(
+    (delta: number) => {
+      const cur = mgrRef.current?.engineRef?.position ?? pos;
+      const dur = mgrRef.current?.engineRef?.duration ?? duration;
+      const targetSec = dur > 0 ? Math.max(0, Math.min(dur, cur + delta)) : Math.max(0, cur + delta);
+      void mgrRef.current?.seekAndReport(targetSec);
+      showHud(delta < 0 ? "back" : "forward", delta < 0 ? `快退 ${Math.abs(delta)} 秒` : `快进 ${delta} 秒`);
+      wakeOsd();
+    },
+    [pos, duration, showHud, wakeOsd],
+  );
+
+  const handleVolumeChange = useCallback(
+    (v: number) => {
+      const clamped = Math.max(0, Math.min(1, v));
+      mgrRef.current?.setVolume(clamped);
+      showHud(clamped <= 0.001 ? "mute" : "volume", `音量 ${Math.round(clamped * 100)}%`);
+      wakeOsd();
+    },
+    [showHud, wakeOsd],
+  );
+
+  const handleToggleMute = useCallback(() => {
+    const next = !muted;
+    mgrRef.current?.setMuted(next);
+    showHud(next ? "mute" : "volume", next ? "已静音" : `音量 ${Math.round(volume * 100)}%`);
+    wakeOsd();
+  }, [muted, volume, showHud, wakeOsd]);
+
+  const handleSelectQuality = useCallback(
+    (height: number) => {
+      showHud("info", height === 0 ? "正在切换至原画" : `正在切换至 ${height}p`);
+      void mgrRef.current
+        ?.switchTo(height)
+        .then(() => showHud("info", height === 0 ? "已切换至原画" : `已切换至 ${height}p`))
+        .catch((e) => reportErr(e, "切换清晰度失败"));
+    },
+    [reportErr, showHud],
+  );
+
+  const handleSelectAudio = useCallback(
+    (audioGuid: string) => {
+      setAudioSwitching(true);
+      setActiveMenu(null);
+      showHud("info", "正在切换音轨…");
+      void mgrRef.current
+        ?.switchAudioTrack(audioGuid)
+        .then(() => showHud("info", "音轨已切换"))
+        .catch((e) => reportErr(e, "切换音轨失败"))
+        .finally(() => setAudioSwitching(false));
+    },
+    [reportErr, showHud],
+  );
+
+  const handleSelectRate = useCallback(
+    (r: number) => {
+      void mgrRef.current?.setRate(r);
+      showHud("info", r === 1 ? "正常速度" : `${r}x 倍速`);
+    },
+    [showHud],
+  );
+
+  const handleToggleFavorite = useCallback(async () => {
+    if (isFavorite === null) return;
+    const next = !isFavorite;
+    setIsFavorite(next);
+    try {
+      await invoke("favorite_toggle", { guid: activeTarget.guid, favorite: next ? 1 : 0 });
+      window.dispatchEvent(new CustomEvent("anibox-favorites-changed"));
+      showHud("info", next ? "已加入收藏" : "已取消收藏");
+    } catch {
+      setIsFavorite(!next);
+    }
+  }, [isFavorite, activeTarget.guid, showHud]);
+
+  const handleEscape = useCallback(() => {
+    if (activeMenu !== null) {
+      setActiveMenu(null);
+      return;
+    }
+    if (epPanelOpen) {
+      setEpPanelOpen(false);
+      return;
+    }
+    if (statsOpen) {
+      setStatsOpen(false);
+      return;
+    }
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+      return;
+    }
+    onBack();
+  }, [activeMenu, epPanelOpen, statsOpen, onBack]);
+
+  // 快捷键绑定
+  usePlayerHotkeys(
+    useMemo(
+      () => ({
+        onTogglePlay: handleTogglePlay,
+        onSeekRelative: handleSeekRelative,
+        onSeekPercent: (ratio) => {
+          if (duration > 0) handleSeek(ratio * duration);
+        },
+        onVolumeDelta: (d) => handleVolumeChange((muted ? 0 : volume) + d),
+        onToggleMute: handleToggleMute,
+        onToggleFullscreen: toggleFullscreen,
+        onToggleSubtitleMenu: () => {
+          setEpPanelOpen(false);
+          setActiveMenu((m) => (m === "subtitle" ? null : "subtitle"));
+        },
+        onToggleDanmaku: toggleDm,
+        onToggleStats: () => setStatsOpen((s) => !s),
+        onNextEpisode: nextEp ? () => void switchToEpisode(nextEp) : undefined,
+        onPrevEpisode: prevEp ? () => void switchToEpisode(prevEp) : undefined,
+        onEscape: handleEscape,
+      }),
+      [
+        handleTogglePlay,
+        handleSeekRelative,
+        handleSeek,
+        duration,
+        handleVolumeChange,
+        muted,
+        volume,
+        handleToggleMute,
+        toggleFullscreen,
+        toggleDm,
+        nextEp,
+        prevEp,
+        switchToEpisode,
+        handleEscape,
+      ],
+    ),
+  );
+
+  // 单击画面播放/暂停，双击全屏（带 220ms 消抖防误触发）
+  const clickTimerRef = useRef<number | null>(null);
+  const handleStageClick = () => {
+    wakeOsd();
+    if (activeMenu !== null || epPanelOpen) {
+      setActiveMenu(null);
+      setEpPanelOpen(false);
+      return;
+    }
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+      toggleFullscreen();
+      return;
+    }
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      handleTogglePlay();
+    }, 220);
+  };
+
+  // 滚轮在画面上调节音量（无弹窗打开时）
+  const handleStageWheel = (e: React.WheelEvent) => {
+    if (activeMenu !== null || epPanelOpen) return;
+    if (Math.abs(e.deltaY) < 4) return;
+    const step = e.deltaY < 0 ? 0.05 : -0.05;
+    handleVolumeChange((muted ? 0 : volume) + step);
+  };
+
+  // 顶栏标题组装（无中点分隔符）
+  const primaryTitle = epMeta.showTitle || activeTarget.tvTitle || activeTarget.title || "播放";
+  const secondaryTitle = useMemo(() => {
+    if (liveUrl) return "直播频道";
+    const parts: string[] = [];
+    if (epMeta.seasonNo) parts.push(`第 ${epMeta.seasonNo} 季`);
+    if (epMeta.epNo) parts.push(`第 ${padEp(epMeta.epNo)} 集`);
+    if (epMeta.epTitle && epMeta.epTitle !== primaryTitle) parts.push(epMeta.epTitle);
+    return parts.join("  ");
+  }, [liveUrl, epMeta, primaryTitle]);
+
   const badgeText = error
-    ? "出错"
+    ? "播放异常"
     : !snap
       ? stalled
-        ? "响应慢…"
-        : "加载中"
+        ? "连接较慢"
+        : "正在连接"
       : snap.badge.state === "native"
         ? "原画直连"
         : snap.badge.state === "transcode"
-          ? `转码${snap.badge.reason ? `（${snap.badge.reason}）` : ""}`
+          ? snap.currentHeight > 0
+            ? `转码 ${snap.currentHeight}p`
+            : "转码播放"
           : snap.badge.state === "wasm"
-            ? `直连软解${snap.badge.reason ? `（${snap.badge.reason}）` : ""}`
+            ? "软解直连"
             : "直播";
 
+  const showSkipIntro =
+    !liveUrl && !!skip && skip.skipStart > 0 && pos > 2 && pos < skip.skipStart + 12;
+
+  const upNextThreshold = skip && skip.skipEnd > 5 ? skip.skipEnd : 25;
+  const remainSec = duration > 0 ? Math.max(0, duration - pos) : 0;
+  const showUpNext =
+    !liveUrl &&
+    !!nextEp &&
+    !upNextDismissed &&
+    duration > 60 &&
+    pos > 20 &&
+    remainSec > 0 &&
+    remainSec <= upNextThreshold;
+
+  const canPip =
+    typeof document !== "undefined" && !!document.pictureInPictureEnabled && !liveUrl;
+
+  const eng = mgrRef.current?.engineRef;
+  const dropStats = eng?.getDroppedFrames?.() ?? { dropped: 0, total: 0 };
+
   return (
-    <div className="player-page">
-      <div className="player-stage-wrap">
-        <div className="player-stage" ref={stageRef}>
-          {/* ArtPlayer 在这里创建 video 与全部控件。
-              [lc-2579] ⚠ 弹幕层**不能**放在这里：ArtPlayer 构造时会把 container
-              的 innerHTML 清空（它要自己接管 DOM），React 渲染的 .dm-canvas 会被
-              直接删掉 —— 实测 stage.children 只剩 art-video-player，canvas 消失、
-              弹幕层根本不挂载（danmaku 面板也无法打开）。
-              弹幕层因此移到下一层 .player-dm-layer（与 .player-stage 平级）。 */}
-        </div>
-        {/* 弹幕覆盖层：独立于 ArtPlayer 的 DOM，按 video 的实际 rect 定位。
-            [lc-2579] 常挂载、用 enabled 控制画面显隐。原实现 {dmOn && ...} 会在
-            关掉弹幕时把整个组件（含设置面板）卸载 —— 用户点了「关」之后面板也
-            跟着消失，再也没有入口把它开回来（实测开关一点，.dm-canvas 和
-            .dm-panel 同时从 DOM 消失）。canvas 显隐交给 DanmakuLayer 内部。 */}
+    <div
+      ref={rootRef}
+      className={`emby-player${cursorHidden ? " cursor-hidden" : ""}${fullscreen ? " is-fullscreen" : ""}`}
+      onMouseMove={wakeOsd}
+      onTouchStart={wakeOsd}
+      onClick={handleStageClick}
+      onWheel={handleStageWheel}
+    >
+      {/* 视频画布宿主 */}
+      <div className="emby-stage" ref={stageRef} />
+
+      {/* SRT / WebVTT 影院字幕层 */}
+      <TextSubtitleOverlay
+        cues={textCues}
+        positionSec={pos}
+        offsetSec={subOffsetSec}
+        fontScale={subFontScale}
+        bottomPct={subBottomPct}
+        osdVisible={osdVisible}
+      />
+
+      {/* 弹幕画布与统一深色弹幕面板 */}
+      {!liveUrl && (
         <DanmakuLayer
           stageRef={stageRef}
           enabled={dmOn}
           onToggleEnabled={toggleDm}
-          panelOpen={dmPanelOpen}
-          onPanelClose={() => setDmPanelOpen(false)}
-          getTime={() => {
-            const e = mgrRef.current?.engineRef;
-            return { position: e?.position ?? 0, duration: e?.duration ?? 0, paused: e?.paused ?? true };
-          }}
-          guid={target.guid}
+          panelOpen={activeMenu === "danmaku"}
+          onPanelClose={() => setActiveMenu(null)}
+          getTime={() => ({
+            position: mgrRef.current?.engineRef?.position ?? 0,
+            duration: mgrRef.current?.engineRef?.duration ?? 0,
+            paused: mgrRef.current?.engineRef?.paused ?? true,
+          })}
+          guid={activeTarget.guid}
           maxScreen={0}
         />
+      )}
 
-        {/* [lc-2603] 错误也要能重试 —— 原来只有一行红字，用户无处可点。 */}
-        {error && (
-          <div className="player-error">
-            <div className="wp-err-text">{error}</div>
-            <button
-              type="button"
-              className="wp-boot-retry"
-              onClick={() => {
-                setSnap(null);
-                setError("");
-                setRetryKey((k) => k + 1);
-              }}
-            >
-              重试
-            </button>
-          </div>
-        )}
+      {/* Emby 媒体统计浮窗 */}
+      {statsOpen && (
+        <PlayerStatsOverlay
+          snapshot={snap}
+          renderWidth={eng?.videoWidth ?? 0}
+          renderHeight={eng?.videoHeight ?? 0}
+          bufferedAheadSec={Math.max(0, bufferedEnd - pos)}
+          rate={rate}
+          droppedFrames={dropStats.dropped}
+          totalFrames={dropStats.total}
+          onClose={() => setStatsOpen(false)}
+        />
+      )}
 
-        {/* [lc-2607] 起播提示 —— **去掉自己画的转圈**。
-            lc-2606 把 ArtPlayer 壳提到起播之前创建后，ArtPlayer 自己就会显示
-            居中的 loading 图标（.art-icon-loading，60×60）；我这边再叠一个
-            .wp-boot-spinner 就变成屏幕上两个转圈（用户截图反馈）。
-            这里只保留一行文字提示 + 慢速时的重试，转圈交给 ArtPlayer。
-            文字放到底部控件上方，不遮挡任何控件。 */}
-        {booting && !error && (
-          <div className="wp-boot-overlay">
-            <div className="wp-boot-text">{stalled ? "起播响应较慢，仍在等待…" : "正在起播…"}</div>
-            {stalled && (
-              <button
-                type="button"
-                className="wp-boot-retry"
-                onClick={() => {
-                  setSnap(null);
-                  setRetryKey((k) => k + 1);
-                }}
-              >
-                重新加载
-              </button>
-            )}
-          </div>
-        )}
+      {/* 中央状态反馈 / 加载环 / 静音解锁 / 错误重试 */}
+      <PlayerOsdHud
+        hud={hud}
+        loading={booting || buffering}
+        stalled={booting && stalled}
+        error={error}
+        autoplayMuted={autoplayMuted}
+        onUnmuteAutoplay={() => {
+          mgrRef.current?.setMuted(false);
+          setAutoplayMuted(false);
+          showHud("volume", "已恢复声音");
+        }}
+        onRetry={() => {
+          setSnap(null);
+          setError("");
+          setRetryKey((k) => k + 1);
+        }}
+      />
 
-        {/* [lc-2613] 选集面板（照飞牛网页播放器）：贴左侧的深色面板，
-            带缩略图列表 / 网格两种视图，点击切集。 */}
-        {epPanelOpen && episodes.length > 0 && (
-          <EpisodePanel
-            title={seasonTitle || "选集"}
-            episodes={episodes}
-            currentGuid={currentEpGuid}
-            view={epView}
-            onViewChange={setEpView}
-            onPick={(ep) => {
+      {/* 顶部 Emby OSD */}
+      <PlayerTopBar
+        visible={osdVisible}
+        primaryTitle={primaryTitle}
+        secondaryTitle={secondaryTitle}
+        badgeText={badgeText}
+        statsOpen={statsOpen}
+        isFavorite={liveUrl ? null : isFavorite}
+        hasEpisodes={episodes.length > 0}
+        episodesOpen={epPanelOpen}
+        onBack={() => {
+          if (document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => {});
+          }
+          onBack();
+        }}
+        onToggleStats={() => setStatsOpen((v) => !v)}
+        onToggleFavorite={liveUrl ? undefined : () => void handleToggleFavorite()}
+        onToggleEpisodes={() => {
+          setActiveMenu(null);
+          setEpPanelOpen((v) => !v);
+        }}
+        onHoverChange={setHoverChrome}
+      />
+
+      {/* 跳过片头 / 下一集卡片 */}
+      <SkipIntroPill
+        visible={showSkipIntro}
+        onSkip={() => {
+          showHud("forward", "已跳过片头");
+          void mgrRef.current?.seekAndReport((skip?.skipStart ?? 0) + 0.5);
+        }}
+      />
+      {showUpNext && nextEp && (
+        <UpNextCard
+          nextEpisode={nextEp}
+          countdownSec={autoPlayNext ? remainSec : 0}
+          totalSec={upNextThreshold}
+          onPlayNow={() => void switchToEpisode(nextEp)}
+          onDismiss={() => setUpNextDismissed(true)}
+        />
+      )}
+
+      {/* 音轨 / 字幕 / 设置弹出菜单 */}
+      {activeMenu === "audio" && (
+        <AudioTrackMenu
+          tracks={snap?.audioTracks ?? []}
+          currentGuid={snap?.currentAudioGuid ?? ""}
+          switching={audioSwitching}
+          onSelect={handleSelectAudio}
+          onClose={() => setActiveMenu(null)}
+        />
+      )}
+      {activeMenu === "subtitle" && (
+        <SubtitleMenu
+          tracks={snap?.subtitleTracks ?? []}
+          activeGuid={activeSubGuid}
+          loading={subLoading}
+          fontScale={subFontScale}
+          bottomPct={subBottomPct}
+          offsetSec={subOffsetSec}
+          onSelect={(g) => void loadSubtitleTrack(g)}
+          onFontScaleChange={setSubFontScale}
+          onBottomPctChange={setSubBottomPct}
+          onOffsetChange={setSubOffsetSec}
+          onClose={() => setActiveMenu(null)}
+        />
+      )}
+      {activeMenu === "settings" && (
+        <SettingsMenu
+          tiers={snap?.tiers ?? []}
+          currentHeight={snap?.currentHeight ?? 0}
+          rate={rate}
+          aspect={aspect}
+          autoPlayNext={autoPlayNext}
+          autoSkip={autoSkip}
+          statsOpen={statsOpen}
+          isLive={!!liveUrl || !!snap?.isLive}
+          onSelectQuality={handleSelectQuality}
+          onSelectRate={handleSelectRate}
+          onSelectAspect={setAspect}
+          onToggleAutoPlayNext={() => setAutoPlayNext((v) => !v)}
+          onToggleAutoSkip={() => setAutoSkip((v) => !v)}
+          onToggleStats={() => setStatsOpen((v) => !v)}
+          onClose={() => setActiveMenu(null)}
+        />
+      )}
+
+      {/* 右侧 Emby 选集抽屉 */}
+      {epPanelOpen && episodes.length > 0 && (
+        <EpisodePanel
+          title={seasonTitle || primaryTitle}
+          seasons={seasons}
+          activeSeasonGuid={activeSeasonGuid}
+          episodes={episodes}
+          loadingSeason={loadingSeason}
+          currentGuid={currentEpGuid}
+          view={epView}
+          onViewChange={setEpView}
+          onSelectSeason={(g) => void handleSelectSeason(g)}
+          onPick={(ep) => {
+            if (ep.guid === currentEpGuid) {
               setEpPanelOpen(false);
-              if (ep.guid === currentEpGuid) return;
-              void (async () => {
-                await mgrRef.current?.stop();
-                onOpenItem?.({ guid: ep.guid, title: ep.title ?? "", type: "Episode" });
-              })();
-            }}
-            onClose={() => setEpPanelOpen(false)}
-          />
-        )}
+              return;
+            }
+            void switchToEpisode(ep);
+          }}
+          onClose={() => setEpPanelOpen(false)}
+        />
+      )}
 
-        {/* [lc-2586] 时间码分列进度条两端（modernz 口径，见 60-player.css 的
-            .wp-time-pos/.wp-time-end）。ArtPlayer 的 time 控件已在上面的 effect 里移除。
-            只在有 duration 时显示（modernz: has_time = duration > 0）。 */}
-        {duration > 0 && (
-          <>
-            <span className="wp-time-pos">{formatTime(pos)}</span>
-            <span className="wp-time-end">{formatTime(duration)}</span>
-          </>
-        )}
-
-        {/* [lc-2583] 顶部一条：返回 + 标题 + 徽标。飞牛原生播放器是纯全屏播放器
-            （实测整页只有 video，宽高 1749×980 铺满、无任何侧栏/页面文字），
-            所以标题与状态也收进播放器内部，页面不再有播放器之外的装饰。 */}
-        <div className="wp-top-bar">
-          <button type="button" className="wp-back" onClick={onBack} title="返回">
-            ‹
-          </button>
-          <span className="wp-top-title">{target.tvTitle || target.title || "播放"}</span>
-          <span className="wp-top-badge">{badgeText}</span>
-          {snap?.subtitleTracks?.length ? (
-            <span className="wp-top-subs">
-              {snap.subtitleTracks.map((t) => (
-                <button
-                  key={t.guid}
-                  type="button"
-                  className="wp-sub-chip"
-                  onClick={() => void jassubRef.current?.setTrack(`/v/api/v1/subtitle/${encodeURIComponent(t.guid)}`).catch(() => {})}
-                >
-                  {t.title || t.language || t.guid.slice(0, 6)}
-                </button>
-              ))}
-            </span>
-          ) : null}
-        </div>
-
-        {skip && skip.skipStart > 0 && pos > 3 && pos < skip.skipStart + 15 && (
-          <button
-            type="button"
-            className="wp-skip-btn"
-            onClick={() => void mgrRef.current?.seekAndReport((skip?.skipStart ?? 0) + 0.5)}
-          >
-            跳过片头
-          </button>
-        )}
-        {nextEp && duration > 0 && duration - pos < 30 && duration - pos > 2 && (
-          <button
-            type="button"
-            className="wp-skip-btn wp-next-btn"
-            onClick={() => {
-              void mgrRef.current?.stop();
-              onOpenItem?.({ guid: nextEp.guid, title: nextEp.title ?? "", type: "Episode" });
-            }}
-          >
-            下一集
-          </button>
-        )}
-
-      </div>
+      {/* 底部 Emby OSD 控制台 */}
+      <PlayerBottomBar
+        visible={osdVisible}
+        playing={playing}
+        position={pos}
+        duration={duration}
+        bufferedEnd={bufferedEnd}
+        volume={volume}
+        muted={muted}
+        rate={rate}
+        isLive={!!liveUrl || !!snap?.isLive}
+        fullscreen={fullscreen}
+        canPip={canPip}
+        hasPrev={!!prevEp}
+        hasNext={!!nextEp}
+        hasAudioMenu={(snap?.audioTracks?.length ?? 0) > 0}
+        hasSubtitles={(snap?.subtitleTracks?.length ?? 0) > 0}
+        subtitleActive={activeSubGuid !== null}
+        danmakuOn={dmOn}
+        hasEpisodes={episodes.length > 0}
+        episodesOpen={epPanelOpen}
+        activeMenu={activeMenu}
+        skipRange={skip}
+        onTogglePlay={handleTogglePlay}
+        onSeek={handleSeek}
+        onSeekRelative={handleSeekRelative}
+        onPrevEpisode={prevEp ? () => void switchToEpisode(prevEp) : undefined}
+        onNextEpisode={nextEp ? () => void switchToEpisode(nextEp) : undefined}
+        onVolumeChange={handleVolumeChange}
+        onToggleMute={handleToggleMute}
+        onToggleMenu={(m) => {
+          setEpPanelOpen(false);
+          setActiveMenu((cur) => (cur === m ? null : m));
+        }}
+        onToggleEpisodes={() => {
+          setActiveMenu(null);
+          setEpPanelOpen((v) => !v);
+        }}
+        onTogglePip={togglePip}
+        onToggleFullscreen={toggleFullscreen}
+        onScrubbingChange={setScrubbing}
+        onHoverChange={setHoverChrome}
+      />
     </div>
   );
 }

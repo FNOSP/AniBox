@@ -11,7 +11,7 @@ import { invoke } from "./platform";
 import { listen } from "./platform/events";
 import { TitleBar } from "./components/shell/TitleBar";
 import { NavCapsule } from "./components/shell/NavCapsule";
-import { LoginGate } from "./components/shell/LoginGate";
+import { LoginGate, type GatewayIdentity } from "./components/shell/LoginGate";
 import { Sidebar } from "./components/sidebar/Sidebar";
 import { DetailView } from "./components/detail/DetailView";
 import { DiscoverView } from "./components/discover/DiscoverView";
@@ -73,8 +73,9 @@ export function WebApp() {
   const [booting, setBooting] = useState(true);
   const cUnread = useCommunityUnread(); // [lc-2535] 社区通知未读角标（未登录社区时 hook 内部自会回落 0）
   const [sessionOk, setSessionOk] = useState(false);
-  // [lc-2507] 未登录引导屏（替代旧「自动跳旧页登录链」——那会被 Go 侧旧页 302 弹回形成刷新循环）
   const [needLogin, setNeedLogin] = useState(false);
+  const [gatewayUser, setGatewayUser] = useState<GatewayIdentity | null>(null);
+  const [oauthErr, setOauthErr] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const closeSidebar = () => setSidebarOpen(false);
   // 侧栏数据（桌面同款：分类计数 / 收藏总数 / 用户行 / 服务器行）
@@ -138,29 +139,20 @@ export function WebApp() {
       })
       .catch(() => {});
   }, []);
-  /* [lc-2569] 网页端整体界面缩放：桌面版尺寸是给 Tauri 窗口（物理像素 ×0.75）设计的，
-     在浏览器全屏（2K 屏 1736 CSS px 宽）下同一套 px 显得稀疏、字小。
-     用 CSS zoom 等比放大（Chromium 原生支持，100vh / position:fixed 自动补偿），
-     不改任何组件的 px 值 —— 全站 5500+ 处裸 px 逐条改既不现实也易漏。
-     取值 1.0~1.5（设置页可调），默认 1.15。 */
+  /* [lc-2569] 网页端整体界面缩放：播放页恢复 1:1 原生视口，保证全屏/弹幕/字幕坐标绝对零漂移。 */
   const uiScale = settings.uiScale;
+  const inPlayer = view === "player" && !!(playTarget || livePlay);
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const z = Number(uiScale);
-    if (Number.isFinite(z) && z >= 1 && z <= 1.5) {
+    const z = inPlayer ? 1 : Number(uiScale);
+    if (Number.isFinite(z) && z > 1 && z <= 1.5) {
       root.style.zoom = String(z);
-      /* [lc-2569] CSS zoom 与视口单位天然冲突：zoom:1.2 时 `100vh` 解析成
-         「视口高 × 1.2」（实测 innerHeight=978 → 100vh=1174），任何撑满屏幕的块
-         会溢出视口、把下方内容顶到可视区之外（首页 hero 就是这种：hero 高 1174，
-         「继续观看」被挤到 y=1210）。
-         这里把缩放系数暴露给 CSS，让需要满屏的元素用 `calc(100vh / var(--ui-zoom))`
-         拿回真实视口高。CSS 侧统一别名成 --vh。 */
       root.style.setProperty("--ui-zoom", String(z));
     } else {
       root.style.removeProperty("zoom");
       root.style.setProperty("--ui-zoom", "1");
     }
-  }, [uiScale]);
+  }, [uiScale, inPlayer]);
   const patchSettings = useCallback(async (patch: Partial<AppSettings>) => {
     // [lc-2569] 用户显式选过缩放：记下来，之后不再被默认值迁移覆盖
     if (patch.uiScale !== undefined) {
@@ -194,84 +186,136 @@ export function WebApp() {
     }
   });
 
-  /* ── 会话探测（§4.3：SPA 不做登录页）──
-     [lc-2507] 未登录不再自动跳旧页（旧页已 302 回 SPA，自动跳=刷新循环），
-     改置 needLogin 渲染登录屏。
-     [lc-2509] probe 抽成可复用回调：LoginGate 表单登录成功后重探，通过即整屏进应用。 */
-  const probeSession = useCallback(() => {
+  /* ── 会话探测（统一网关身份 + 飞牛影视 API 真实连通校验）── */
+  const OAUTH_AUTO_KEY = "anibox_oauth_auto_tried";
+  const probeSession = useCallback((opts?: { skipAutoOAuth?: boolean }) => {
     return invoke<any>("probe_session")
       .then((v) => {
-        const data = v?.data ?? v;
-        if (data && (data.username || data.guid || data.user)) {
+        const gw: GatewayIdentity | null = v?.gateway && typeof v.gateway === "object" ? v.gateway : null;
+        if (gw) {
+          setGatewayUser(gw);
+          if (gw.username) setUsername((prev) => prev || String(gw.username));
+        }
+        const data = v?.data ?? (v && !("mediaAuthed" in v) ? v : null);
+        const mediaAuthed =
+          typeof v?.mediaAuthed === "boolean"
+            ? v.mediaAuthed
+            : !!(data && (data.username || data.guid || data.user));
+
+        if (mediaAuthed) {
           setSessionOk(true);
-          setUsername(String(data.username ?? ""));
+          setUsername(String(data?.username ?? gw?.username ?? ""));
           setNeedLogin(false);
+          setOauthErr("");
+          try {
+            sessionStorage.removeItem(OAUTH_AUTO_KEY);
+          } catch {
+            /* ignore */
+          }
           return true;
         }
-        // [lc-2531] 未登录：**直接拉起飞牛登录**（旧版「未登录自动跳系统登录页」体验恢复）——
-        // 自动跳 fnOS /signin 授权页（登录 NAS 账号 + 点授权 → 回调换 token 免密码）；
-        // oauth/start 拿不到授权页时才显示引导屏兜底。
-        invoke<{ signin_url?: string }>("webapp_oauth_start")
-          .then((r) => {
-            if (r?.signin_url) {
-              location.href = r.signin_url;
-              return;
-            }
-            setNeedLogin(true);
-          })
-          .catch(() => setNeedLogin(true));
+
+        // 未完成飞牛影视授权：单次自动拉起飞牛 OAuth 授权（防死循环；若刚经历授权失败或已尝试过，直接呈现授权页）
+        let alreadyTried = false;
+        try {
+          alreadyTried = sessionStorage.getItem(OAUTH_AUTO_KEY) === "1";
+        } catch {
+          /* ignore */
+        }
+        if (!opts?.skipAutoOAuth && !alreadyTried) {
+          try {
+            sessionStorage.setItem(OAUTH_AUTO_KEY, "1");
+          } catch {
+            /* ignore */
+          }
+          invoke<{ signin_url?: string }>("webapp_oauth_start")
+            .then((r) => {
+              if (r?.signin_url) {
+                location.href = r.signin_url;
+                return;
+              }
+              setNeedLogin(true);
+            })
+            .catch(() => setNeedLogin(true));
+          return false;
+        }
+
+        setNeedLogin(true);
         return false;
       })
       .catch(() => {
-        setErr("无法连接 fpk 服务（bridge 端点不可用），请检查 AniBox fpk 版本");
-        showAppToast("无法连接 fpk 服务，请检查 AniBox fpk 版本");
+        setErr("无法连接 AniBox 服务，请检查网络或应用运行状态");
+        showAppToast("无法连接 AniBox 服务");
         return false;
       })
       .finally(() => setBooting(false));
   }, []);
   useEffect(() => {
-    // [lc-2518] OAuth 回调：/app/fntvplus/oauth/result 302 回来带 ?oauth_code= →
-    // 换 token（服务端存）→ 清 URL 参数 → probe 进应用
-    const code = new URLSearchParams(location.search).get("oauth_code");
+    const sp = new URLSearchParams(location.search);
+    const errParam = sp.get("oauth_err");
+    const code = sp.get("oauth_code");
+    if (errParam) {
+      setOauthErr(errParam);
+      try {
+        history.replaceState(null, "", location.pathname);
+      } catch {
+        /* ignore */
+      }
+      void probeSession({ skipAutoOAuth: true });
+      return;
+    }
     if (!code) {
       void probeSession();
       return;
     }
-    invoke<{ code?: number }>("webapp_login", { oauth_code: code })
+    // 向后兼容旧式前端换票路径（新回调已在服务端 /app/fntvplus/oauth/result 直接换票落盘）
+    invoke<{ code?: number; error?: string }>("webapp_login", { oauth_code: code })
       .then((r) => {
         if (r && typeof r.code === "number" && r.code !== 0) {
-          showAppToast("授权登录失败，请重试");
+          setOauthErr(r.error || "授权登录失败，请重试");
         }
       })
-      .catch(() => showAppToast("授权登录失败，请重试"))
+      .catch(() => setOauthErr("授权登录失败，请重试"))
       .finally(() => {
         try {
           history.replaceState(null, "", location.pathname);
-        } catch { /* ignore */ }
-        void probeSession();
+        } catch {
+          /* ignore */
+        }
+        void probeSession({ skipAutoOAuth: true });
       });
   }, [probeSession]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await invoke("webapp_logout");
+    } catch {
+      /* ignore */
+    }
+    try {
+      sessionStorage.removeItem(OAUTH_AUTO_KEY);
+    } catch {
+      /* ignore */
+    }
+    setSessionOk(false);
+    setLibs([]);
+    setOauthErr("");
+    setNeedLogin(true);
+  }, []);
 
   const reportErr = useCallback((raw: unknown, context?: string) => {
     const kind = classifyError(raw);
     if (kind === "auth-expired") {
       setErr("");
-      invoke<any>("probe_session")
-        .then((v) => {
-          const data = v?.data ?? v;
-          if (!(data && (data.username || data.guid || data.user))) {
-            setNeedLogin(true);
-          }
-        })
-        .catch(() => {
-          setNeedLogin(true);
-        });
+      void probeSession({ skipAutoOAuth: true }).then((ok) => {
+        if (!ok) setNeedLogin(true);
+      });
       return;
     }
     const msg = userFacingError(raw);
     setErr(context ? `${context}：${msg}` : msg);
     showAppToast(context ? `${context}：${msg}` : msg);
-  }, []);
+  }, [probeSession]);
 
   const loadLibs = useCallback(async (): Promise<Lib[]> => {
     const data = await invoke<any>("get_media_libs");
@@ -389,14 +433,14 @@ export function WebApp() {
     };
   }, []);
 
-  // Escape 返回（网页端简化；桌面 focusNav 面向手柄/焦点环）
+  // Escape 返回（player 视图交由播放器内部 usePlayerHotkeys 分层处理：关菜单 → 退全屏 → 返回）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || view === "player") return;
       if (view === "person") setView("detail");
       else if (view === "detail") {
         setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : "home");
-      } else if (view === "player") setView("detail");
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -450,9 +494,15 @@ export function WebApp() {
 
   const detailItemNonNull = detailItem as MediaItem | null;
 
-  // [lc-2507/2509] 未登录：整屏替换为登录屏（内建账号密码表单，登录成功重探即进应用）
+  // 未完成飞牛影视授权：渲染统一网关授权引导页
   if (needLogin) {
-    return <LoginGate onSuccess={() => void probeSession()} />;
+    return (
+      <LoginGate
+        gateway={gatewayUser}
+        initialError={oauthErr}
+        onSuccess={() => void probeSession({ skipAutoOAuth: true })}
+      />
+    );
   }
 
   /* [lc-2585] 启动期兜底：probe_session 未完成前不要渲染空壳。
@@ -643,7 +693,13 @@ export function WebApp() {
           />
         )}
         {view === "settings" && (
-          <SettingsPage settings={settings} patchSettings={patchSettings} />
+          <SettingsPage
+            settings={settings}
+            patchSettings={patchSettings}
+            gatewayUser={gatewayUser}
+            mediaUsername={username}
+            onLogout={handleLogout}
+          />
         )}
         {view === "person" && personTarget && (
           <PersonPage

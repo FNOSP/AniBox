@@ -1,31 +1,35 @@
-// player/EpisodePanel.tsx —— 选集面板（照飞牛网页播放器）。
+// player/EpisodePanel.tsx —— Emby 风格右侧滑出选集抽屉。
 //
-// 飞牛的结构（用户截图）：
-//   · 贴左侧整块的深色面板，宽约 340（视觉稿 800 宽里占 ~340）
-//   · 头部：「剧名 - 第 N 季」+ 右侧两个切换按钮（列表 / 网格）
-//   · 列表行：左侧 16:9 缩略图（约 232×130）、右侧两行
-//       第 1 行「01. 集名」—— 当前集是蓝色
-//       第 2 行「23 分钟 40 秒」（次要色）
-//   · 网格模式：海报墙（竖版封面）
-//
-// 数据来自 episode/list：poster / duration / title / episode_number / watched / ts。
+// 能力：
+//   · 从右侧平滑滑出的深色毛玻璃抽屉，带点击外部遮罩收起；
+//   · 支持多季切换胶囊条（单季时自动隐藏）；
+//   · 列表视图（16:9 缩略图 + 观看进度条 + 已看勾标 + 集名与时长）与网格视图切换；
+//   · 打开时自动滚动定位当前正在播放的分集。
 
+import { useEffect, useRef } from "react";
+import { Check, LayoutGrid, List, Play, X } from "lucide-react";
 import { imgUrl } from "../lib/images";
 
 export interface EpisodeItem {
   guid: string;
   title?: string;
   episode_number?: number;
+  season_number?: number;
   duration?: number;
-  /** 飞牛集封面：单张相对路径（不是 poster_list，那是剧级的数组）。 */
   poster?: string;
   watched?: number;
   ts?: number;
+  overview?: string;
+}
+
+export interface SeasonOption {
+  guid: string;
+  title: string;
+  seasonNumber?: number;
 }
 
 export type EpisodeView = "list" | "grid";
 
-/** 秒 → 「23 分钟 40 秒」/「1 小时 2 分钟」（飞牛口径，不显示秒为 0 的部分）。 */
 export function formatDuration(sec: number | undefined): string {
   const total = Math.max(0, Math.floor(Number(sec) || 0));
   if (total <= 0) return "";
@@ -39,111 +43,149 @@ export function formatDuration(sec: number | undefined): string {
   return parts.join(" ");
 }
 
-/** 集封面 URL：飞牛返回 /xx/yy/xxx.webp 相对路径，走 lib/images 的统一图轨
- *  （NAS 轨 = `/app/fntvplus/img/nas/…`，会注入桌面同款鉴权头）。
- *  直接手拼 `/bridge/fnos/img` 是错的 —— 那个路由不存在，全是裂图。 */
-export function episodePosterUrl(poster: string | undefined): string {
-  return imgUrl(poster);
-}
-
-/** 集序号补零：1 → "01"（飞牛两位）。 */
 export function padEp(no: number | undefined): string {
   const n = Number(no) || 0;
   return n < 10 ? `0${n}` : String(n);
 }
 
-/** 选集面板本体。受控：view/onViewChange 由父级持有，切换不丢状态。 */
 export function EpisodePanel({
   title,
+  seasons,
+  activeSeasonGuid,
   episodes,
+  loadingSeason,
   currentGuid,
   view,
   onViewChange,
+  onSelectSeason,
   onPick,
   onClose,
 }: {
-  /** 头部标题，飞牛是「剧名 - 第 N 季」。 */
   title: string;
+  seasons?: SeasonOption[];
+  activeSeasonGuid?: string;
   episodes: EpisodeItem[];
+  loadingSeason?: boolean;
   currentGuid: string;
   view: EpisodeView;
   onViewChange: (v: EpisodeView) => void;
+  onSelectSeason?: (seasonGuid: string) => void;
   onPick: (ep: EpisodeItem) => void;
   onClose: () => void;
 }) {
+  const activeItemRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const el = activeItemRef.current;
+    if (el) {
+      el.scrollIntoView({ block: "center", behavior: "auto" });
+    }
+  }, [currentGuid, view, activeSeasonGuid]);
+
   return (
-    <div className="ep-panel" role="dialog" aria-label="选集">
-      <div className="ep-head">
-        <span className="ep-title">{title}</span>
-        <div className="ep-views">
-          {/* 两个切换键：列表 / 网格。飞牛的图标是「一块屏」与「四宫格」。 */}
+    <aside
+      className="emby-ep-drawer"
+      role="dialog"
+      aria-label="选集列表"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="emby-ep-head">
+        <div className="emby-ep-title" title={title}>
+          {title}
+        </div>
+        <div className="emby-ep-actions">
           <button
             type="button"
-            className={`ep-view-btn${view === "list" ? " on" : ""}`}
+            className={`emby-ep-tool${view === "list" ? " on" : ""}`}
             aria-label="列表视图"
             aria-pressed={view === "list"}
             onClick={() => onViewChange("list")}
           >
-            <svg viewBox="0 0 24 24" aria-hidden>
-              <rect x="2.5" y="5.5" width="19" height="13" rx="2.2" />
-              <line x1="2.5" y1="19.2" x2="21.5" y2="19.2" />
-            </svg>
+            <List size={16} />
           </button>
           <button
             type="button"
-            className={`ep-view-btn${view === "grid" ? " on" : ""}`}
+            className={`emby-ep-tool${view === "grid" ? " on" : ""}`}
             aria-label="网格视图"
             aria-pressed={view === "grid"}
             onClick={() => onViewChange("grid")}
           >
-            <svg viewBox="0 0 24 24" aria-hidden>
-              <rect x="3" y="3.5" width="7.2" height="7.2" rx="1.6" />
-              <rect x="13.8" y="3.5" width="7.2" height="7.2" rx="1.6" />
-              <rect x="3" y="13.3" width="7.2" height="7.2" rx="1.6" />
-              <rect x="13.8" y="13.3" width="7.2" height="7.2" rx="1.6" />
-            </svg>
+            <LayoutGrid size={16} />
           </button>
-          {/* 关闭键：飞牛靠再点一次「选集」收起，但我们的面板贴左占 42% 画面，
-              给一个明确出口更稳妥。 */}
-          <button type="button" className="ep-view-btn ep-close" aria-label="关闭选集" onClick={onClose}>
-            <svg viewBox="0 0 24 24" aria-hidden>
-              <line x1="6.5" y1="6.5" x2="17.5" y2="17.5" />
-              <line x1="17.5" y1="6.5" x2="6.5" y2="17.5" />
-            </svg>
+          <button
+            type="button"
+            className="emby-ep-tool"
+            aria-label="关闭选集"
+            onClick={onClose}
+          >
+            <X size={17} />
           </button>
         </div>
       </div>
 
-      <div className={`ep-body ep-body-${view}`}>
-        {episodes.length === 0 ? (
-          <div className="ep-empty">暂无分集</div>
+      {seasons && seasons.length > 1 && onSelectSeason && (
+        <div className="emby-season-bar" role="tablist" aria-label="选择季">
+          {seasons.map((s) => (
+            <button
+              key={s.guid}
+              type="button"
+              role="tab"
+              aria-selected={s.guid === activeSeasonGuid}
+              className={`emby-season-pill${s.guid === activeSeasonGuid ? " on" : ""}`}
+              onClick={() => onSelectSeason(s.guid)}
+            >
+              {s.title}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className={`emby-ep-body emby-ep-${view}`}>
+        {loadingSeason ? (
+          <div className="emby-ep-empty">正在加载分集…</div>
+        ) : episodes.length === 0 ? (
+          <div className="emby-ep-empty">暂无分集</div>
         ) : view === "list" ? (
           episodes.map((ep) => {
             const on = ep.guid === currentGuid;
             const dur = formatDuration(ep.duration);
+            const pct =
+              ep.duration && ep.ts && ep.ts > 0 ? Math.min(100, (ep.ts / ep.duration) * 100) : 0;
+            const watched = ep.watched === 1;
             return (
               <button
-                type="button"
                 key={ep.guid}
-                className={`ep-row${on ? " on" : ""}`}
+                ref={on ? activeItemRef : undefined}
+                type="button"
+                className={`emby-ep-row${on ? " on" : ""}`}
                 onClick={() => onPick(ep)}
               >
-                <span className="ep-thumb">
+                <span className="emby-ep-thumb">
                   {ep.poster ? (
-                    <img src={episodePosterUrl(ep.poster)} alt="" loading="lazy" decoding="async" />
+                    <img src={imgUrl(ep.poster)} alt="" loading="lazy" decoding="async" />
                   ) : null}
-                  {/* 看过进度：飞牛在缩略图下沿有一条进度条 */}
-                  {ep.duration && ep.ts && ep.ts > 0 ? (
-                    <span className="ep-progress">
-                      <span style={{ width: `${Math.min(100, (ep.ts / ep.duration) * 100)}%` }} />
+                  {on && (
+                    <span className="emby-ep-playing-mask">
+                      <Play size={16} fill="currentColor" />
                     </span>
-                  ) : null}
+                  )}
+                  {watched && !on && (
+                    <span className="emby-ep-watched" title="已观看">
+                      <Check size={12} strokeWidth={2.5} />
+                    </span>
+                  )}
+                  {pct > 0 && (
+                    <span className="emby-ep-progress">
+                      <span style={{ width: `${pct}%` }} />
+                    </span>
+                  )}
                 </span>
-                <span className="ep-info">
-                  <span className="ep-name">
-                    {padEp(ep.episode_number)}. {ep.title || `第 ${ep.episode_number} 集`}
+                <span className="emby-ep-info">
+                  <span className="emby-ep-name">
+                    {ep.episode_number ? `${padEp(ep.episode_number)} ` : ""}
+                    {ep.title || `第 ${ep.episode_number ?? ""} 集`}
                   </span>
-                  {dur ? <span className="ep-dur">{dur}</span> : null}
+                  {dur ? <span className="emby-ep-dur">{dur}</span> : null}
                 </span>
               </button>
             );
@@ -151,25 +193,25 @@ export function EpisodePanel({
         ) : (
           episodes.map((ep) => {
             const on = ep.guid === currentGuid;
+            const watched = ep.watched === 1;
             return (
               <button
-                type="button"
                 key={ep.guid}
-                className={`ep-cell${on ? " on" : ""}`}
+                ref={on ? activeItemRef : undefined}
+                type="button"
+                className={`emby-ep-cell${on ? " on" : ""}`}
                 onClick={() => onPick(ep)}
-                title={ep.title || `第 ${ep.episode_number} 集`}
+                title={ep.title || `第 ${ep.episode_number ?? ""} 集`}
               >
-                <span className="ep-cell-img">
-                  {ep.poster ? (
-                    <img src={episodePosterUrl(ep.poster)} alt="" loading="lazy" decoding="async" />
-                  ) : null}
-                </span>
-                <span className="ep-cell-no">{padEp(ep.episode_number)}</span>
+                <span className="emby-ep-cell-no">{padEp(ep.episode_number)}</span>
+                {watched && !on && (
+                  <span className="emby-ep-cell-dot" aria-label="已看" />
+                )}
               </button>
             );
           })
         )}
       </div>
-    </div>
+    </aside>
   );
 }

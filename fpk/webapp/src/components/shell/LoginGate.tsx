@@ -1,46 +1,55 @@
-// LoginGate —— [lc-2509] 未登录引导屏 + 内建登录表单（同源登录桥，不再跳出命名空间）。
+// LoginGate —— 统一网关飞牛影视授权页 + 备选影视账号密码登录。
 //
-// 演进：v1 自动跳旧页登录链（被 Go 302 弹回 → 刷新循环，1.5.5 真机血案）；v2 引导屏 +
-//「去登录」按钮（fnOS 微应用窗口把命名空间外的导航弹回应用首页——真机「一点就跳回来」）。
-// v3（本版）：SPA 直接 POST 账号密码到 Go 登录桥 /app/fntvplus/api/bridge/webapp/login
-// （服务端转发飞牛 v1 明文登录 + 会话 Cookie 剥 Secure/Domain 落同源）→ probe 通过进应用。
-// 登录链（/v/index.html?redirect=…）保留为 Go 侧放行闸的既有能力，但不再是主路径。
+// 接入形态：
+//   · 飞牛统一网关模式：已由 fnOS 校验 NAS 登录会话（展示当前 NAS 账号与身份），
+//     点击「飞牛授权登录」跳同域 /signin 一键授权，回调由服务端换票并按 X-Trim-Userid 隔离保存；
+//   · 局域网直连模式：支持飞牛 OAuth 授权或影视账号密码直接登录。
 
 import { useCallback, useMemo, useState } from "react";
 import { invoke } from "@/platform";
 
-const SPA_ENTRY = "/app/fntvplus/web/";
-
-/** 登录链入口（保留：redirect= 参数是穿过 Go 302 拦截的通行证）。 */
-export function loginChainUrl(): string {
-  return "/v/index.html?redirect=" + encodeURIComponent(SPA_ENTRY);
+export interface GatewayIdentity {
+  uid: string;
+  username: string;
+  isAdmin: boolean;
+  viaGateway: boolean;
 }
 
 type LoginState = "idle" | "busy" | "err";
 
-export function LoginGate({ detail, onSuccess }: { detail?: string; onSuccess: () => void }) {
-  const [username, setUsername] = useState("");
+export function LoginGate({
+  gateway,
+  detail,
+  initialError,
+  onSuccess,
+}: {
+  gateway?: GatewayIdentity | null;
+  detail?: string;
+  initialError?: string;
+  onSuccess: () => void;
+}) {
+  const [username, setUsername] = useState(gateway?.username ?? "");
   const [password, setPassword] = useState("");
-  const [state, setState] = useState<LoginState>("idle");
-  const [errMsg, setErrMsg] = useState("");
-  // [lc-2518] 授权登录（主路径）：跳 fnOS /signin 授权页，授权完成回调 code 换 token
+  const [showPwdForm, setShowPwdForm] = useState(!gateway?.viaGateway);
+  const [state, setState] = useState<LoginState>(initialError ? "err" : "idle");
+  const [errMsg, setErrMsg] = useState(initialError ?? "");
+
   const startOAuth = useCallback(async () => {
     setState("busy");
     setErrMsg("");
     try {
       const r = await invoke<{ signin_url?: string }>("webapp_oauth_start");
       if (r?.signin_url) {
-        location.href = r.signin_url; // 同 origin 跳 fnOS 授权页，完成后 302 回 SPA 带 code
+        location.href = r.signin_url;
         return;
       }
       setState("err");
-      setErrMsg("未获取到授权页地址");
+      setErrMsg("未获取到飞牛授权页地址");
     } catch (ex) {
       setState("err");
       setErrMsg(String(ex));
     }
   }, []);
-  // OAuth 回调成功标志：刷新后 code 已在 URL，交给 App.tsx 处理（见 useOAuthCallback）
 
   const submit = useCallback(
     async (e?: React.FormEvent) => {
@@ -55,13 +64,11 @@ export function LoginGate({ detail, onSuccess }: { detail?: string; onSuccess: (
       setState("busy");
       setErrMsg("");
       try {
-        // 桌面 lib.rs login 的网页端同语义桥（v1 明文 + 30s 失败冷却在 Go 侧）
         const r = await invoke<{ code?: number; error?: string; message?: string }>("webapp_login", {
           username: u,
           password,
         });
         if (r && typeof r.code === "number" && r.code !== 0) {
-          // 飞牛错误码原样展示（-15=密码错/临时封禁提示由 Go 侧文案兜底）
           setState("err");
           setErrMsg(String(r.error || r.message || `登录失败（code=${r.code}）`));
           return;
@@ -87,101 +94,158 @@ export function LoginGate({ detail, onSuccess }: { detail?: string; onSuccess: (
         justifyContent: "center",
         background: "var(--bg-1, #101014)",
         zIndex: 1000,
+        padding: 16,
       },
       card: {
         display: "flex",
         flexDirection: "column" as const,
         alignItems: "center",
-        gap: 12,
-        width: 360,
-        padding: "32px 36px",
-        borderRadius: 20,
+        gap: 14,
+        width: 380,
+        maxWidth: "100%",
+        padding: "32px 32px 28px",
+        borderRadius: 16,
         background: "var(--bg-2, #17171c)",
-        border: "1px solid var(--line-1, rgba(255,255,255,.08))",
+        border: "1px solid var(--line, rgba(255,255,255,.1))",
+        boxShadow: "0 24px 64px rgba(0, 0, 0, .42)",
       },
-      title: { fontSize: 17, fontWeight: 600, color: "var(--text-strong, #fff)" },
-      desc: { fontSize: 12.5, lineHeight: 1.7, color: "var(--text-2, rgba(255,255,255,.62))", textAlign: "center" as const },
+      badge: {
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        padding: "4px 12px",
+        borderRadius: 999,
+        fontSize: 12,
+        fontWeight: 500,
+        color: "var(--accent, #4c7dff)",
+        background: "rgb(var(--accent-rgb, 76 125 255) / 0.14)",
+      },
+      title: { fontSize: 18, fontWeight: 600, color: "var(--text-strong, #fff)" },
+      desc: {
+        fontSize: 13,
+        lineHeight: 1.6,
+        color: "var(--text-2, rgba(255,255,255,.66))",
+        textAlign: "center" as const,
+      },
       field: {
         width: "100%",
         boxSizing: "border-box" as const,
         borderRadius: 10,
-        border: "1px solid var(--line-1, rgba(255,255,255,.14))",
-        background: "var(--bg-3, rgba(255,255,255,.05))",
-        color: "var(--text-1, rgba(255,255,255,.9))",
-        fontSize: 13.5,
+        border: "1px solid var(--line-strong, rgba(255,255,255,.14))",
+        background: "var(--bg-3, rgba(255,255,255,.06))",
+        color: "var(--text-strong, #fff)",
+        fontSize: 13,
         padding: "10px 14px",
         outline: "none",
       },
-      err: { fontSize: 12.5, lineHeight: 1.6, color: "#ff7a7a", width: "100%" },
+      err: {
+        fontSize: 12,
+        lineHeight: 1.5,
+        color: "#ff7a7a",
+        width: "100%",
+        padding: "8px 12px",
+        borderRadius: 8,
+        background: "rgba(255, 100, 100, .1)",
+        boxSizing: "border-box" as const,
+      },
       row: { display: "flex", gap: 10, width: "100%", marginTop: 2 },
       primary: {
         appearance: "none" as const,
         border: "none",
-        borderRadius: 999,
-        padding: "10px 0",
+        borderRadius: 10,
+        padding: "11px 16px",
         flex: 1,
-        fontSize: 13.5,
+        fontSize: 13,
         fontWeight: 600,
         cursor: "pointer",
         color: "#fff",
-        background: "var(--accent, #4c7dff)",
+        background: "var(--accent-solid, #0071e3)",
         opacity: state === "busy" ? 0.6 : 1,
       },
       ghost: {
         appearance: "none" as const,
-        border: "1px solid var(--line-1, rgba(255,255,255,.14))",
-        borderRadius: 999,
-        padding: "10px 20px",
+        border: "1px solid var(--line-strong, rgba(255,255,255,.14))",
+        borderRadius: 10,
+        padding: "10px 16px",
         fontSize: 13,
         cursor: "pointer",
         color: "var(--text-1, rgba(255,255,255,.85))",
         background: "transparent",
       },
+      toggleLink: {
+        appearance: "none" as const,
+        border: "none",
+        background: "transparent",
+        color: "var(--text-2, rgba(255,255,255,.58))",
+        fontSize: 12,
+        cursor: "pointer",
+        padding: "4px 8px",
+      },
     }),
     [state],
   );
 
+  const isGateway = !!gateway?.viaGateway;
+
   return (
-    <div style={style.wrap} role="alertdialog" aria-label="需要登录">
+    <div style={style.wrap} role="alertdialog" aria-label="授权登录飞牛影视">
       <form style={style.card} onSubmit={submit}>
-        <div style={style.title}>登录飞牛账号</div>
+        {isGateway && (
+          <div style={style.badge}>
+            <span>飞牛统一网关</span>
+            {gateway?.username ? <span>{gateway.username}</span> : null}
+            {gateway?.isAdmin ? <span>管理员</span> : null}
+          </div>
+        )}
+        <div style={style.title}>{isGateway ? "授权访问飞牛影视" : "登录飞牛影视"}</div>
         <div style={style.desc}>
-          {detail || "推荐使用飞牛授权登录（NAS 账号授权，无需输入密码）；也可使用影视账号密码登录。"}
+          {detail ||
+            (isGateway
+              ? "已验证飞牛系统会话，完成一次飞牛影视授权即可载入媒体库。"
+              : "推荐使用飞牛账号一键授权，也可使用影视账号密码登录。")}
         </div>
-        <button type="button" style={{ ...style.primary, width: "100%" }} onClick={() => void startOAuth()} disabled={state === "busy"}>
-          {state === "busy" ? "跳转中…" : "飞牛授权登录（推荐）"}
-        </button>
-        <div style={{ ...style.desc, fontSize: 11.5, opacity: 0.75 }}>
-          —— 或使用影视账号密码 ——
-        </div>
-        <input
-          style={style.field}
-          type="text"
-          value={username}
-          autoComplete="username"
-          placeholder="账号"
-          onChange={(e) => setUsername(e.target.value)}
-        />
-        <input
-          style={style.field}
-          type="password"
-          value={password}
-          autoComplete="current-password"
-          placeholder="密码"
-          onChange={(e) => setPassword(e.target.value)}
-        />
         {state === "err" && errMsg ? <div style={style.err}>{errMsg}</div> : null}
-        <div style={style.row}>
-          <button type="submit" style={style.primary} disabled={state === "busy"}>
-            {state === "busy" ? "登录中…" : "登录"}
+        <button
+          type="button"
+          style={{ ...style.primary, width: "100%" }}
+          onClick={() => void startOAuth()}
+          disabled={state === "busy"}
+        >
+          {state === "busy" ? "跳转授权中…" : "飞牛授权登录"}
+        </button>
+
+        {!showPwdForm ? (
+          <button type="button" style={style.toggleLink} onClick={() => setShowPwdForm(true)}>
+            改用影视账号密码登录
           </button>
-          <button type="button" style={style.ghost} onClick={() => location.reload()}>
-            重试
-          </button>
-        </div>
-        <div style={{ ...style.desc, fontSize: 11.5, opacity: 0.75 }}>
-          登录失败时请勿连续点击：飞牛会对连续密码错误临时封禁账号。
-        </div>
+        ) : (
+          <>
+            <input
+              style={style.field}
+              type="text"
+              value={username}
+              autoComplete="username"
+              placeholder="飞牛账号"
+              onChange={(e) => setUsername(e.target.value)}
+            />
+            <input
+              style={style.field}
+              type="password"
+              value={password}
+              autoComplete="current-password"
+              placeholder="密码"
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <div style={style.row}>
+              <button type="submit" style={style.primary} disabled={state === "busy"}>
+                {state === "busy" ? "登录中…" : "账号登录"}
+              </button>
+              <button type="button" style={style.ghost} onClick={() => onSuccess()}>
+                重试
+              </button>
+            </div>
+          </>
+        )}
       </form>
     </div>
   );

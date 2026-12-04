@@ -389,9 +389,9 @@ pub struct Config {
     pub mpv_window_owner: bool,
 
     /// 软件内一体播放开关（仅自带 mpv 非短剧片源生效）：
-    /// true = 点播原位无缝交接为无边框圆角单窗（拖动原生流畅，点右上角 ✕ 原位退回主窗）；
-    /// false = 保持原有独立 mpv 窗口形态（默认 false，老配置行为零变化）。
-    #[serde(default)]
+    /// true（默认）= 点播原位无缝交接为无边框圆角单窗（拖动原生流畅，点右上角 ✕ 原位退回主窗）；
+    /// false = 保持原有独立 mpv 窗口形态（已显式保存 false 的老配置不受影响）。
+    #[serde(default = "default_true")]
     pub player_integrated: bool,
 }
 
@@ -566,7 +566,7 @@ impl Default for Config {
             update_remind_off: false,
             iptv_sources: Vec::new(),
             mpv_window_owner: false,
-            player_integrated: false,
+            player_integrated: default_true(),
         }
     }
 }
@@ -1385,6 +1385,17 @@ mod tests {
         let kept: Config =
             serde_json::from_str(r#"{"detail_style":"original"}"#).expect("应保留显式旧值");
         assert_eq!(kept.detail_style, "original");
+    }
+
+    /// 缺省 player_integrated 键时反序列化为默认 true（软件内一体），显式指定 false 则保持不变。
+    #[test]
+    fn player_integrated_defaults_to_true_when_missing() {
+        assert!(Config::default().player_integrated);
+        let cfg: Config = serde_json::from_str("{}").expect("空对象应能反序列化");
+        assert!(cfg.player_integrated);
+        let kept: Config =
+            serde_json::from_str(r#"{"player_integrated":false}"#).expect("应保留显式旧值");
+        assert!(!kept.player_integrated);
     }
 
     /// [lc-2178] 皮肤值归一：clear 保留，其余非法值回落 uosc。

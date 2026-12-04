@@ -3984,7 +3984,7 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
         "playerGlassBlur": cfg.player_glass_blur,
         // [lc-2057] 播放时自动隐藏主窗（播放器关闭后再显示）
         "hideMainOnPlay": cfg.hide_main_on_play,
-        // 软件内一体播放开关（仅自带 mpv 非短剧生效，默认 false 保留原独立窗口）
+        // 软件内一体播放开关（仅自带 mpv 非短剧生效，默认 true）
         "playerIntegrated": cfg.player_integrated,
         // [lc-2090] 更新提醒关闭（true = 完全停止检测更新；关闭动作前端有二次确认）
         "updateRemindOff": cfg.update_remind_off,
@@ -4218,7 +4218,7 @@ async fn set_settings(
     if let Some(v) = arg.get("hideMainOnPlay") {
         cfg.hide_main_on_play = v.as_bool().ok_or("hideMainOnPlay 必须是布尔值")?;
     }
-    // 软件内一体播放开关（默认 false 保持原独立窗口；切开关时清理后台热驻留会话使下次立生效）
+    // 软件内一体播放开关（默认 true；切开关时清理后台热驻留会话使下次立生效）
     if let Some(v) = arg.get("playerIntegrated") {
         cfg.player_integrated = v.as_bool().ok_or("playerIntegrated 必须是布尔值")?;
     }
@@ -4301,7 +4301,7 @@ async fn set_settings(
         "playerGlassBlur": cfg.player_glass_blur,
         // [lc-2057] 播放时自动隐藏主窗（播放器关闭后再显示）
         "hideMainOnPlay": cfg.hide_main_on_play,
-        // 软件内一体播放开关（仅自带 mpv 非短剧生效，默认 false 保留原独立窗口）
+        // 软件内一体播放开关（仅自带 mpv 非短剧生效，默认 true）
         "playerIntegrated": cfg.player_integrated,
         // [lc-2090] 更新提醒关闭
         "updateRemindOff": cfg.update_remind_off,

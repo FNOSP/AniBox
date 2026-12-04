@@ -723,6 +723,8 @@ export function WebApp() {
         )}
         {view === "settings" && (
           <SettingsPage
+            theme={theme}
+            onChangeTheme={setTheme}
             settings={settings}
             patchSettings={patchSettings}
             gatewayUser={gatewayUser}

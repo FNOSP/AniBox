@@ -646,6 +646,190 @@ button.spg-link-btn:hover {
   color: var(--text-strong);
 }
 
+/* ── 弹幕配置：块级输入行、屏蔽芯片组、诊断列表与二维码卡 ──────── */
+.spg-row.is-block {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.spg-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.spg-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.spg-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-cap);
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.spg-input:focus,
+.spg-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px rgb(var(--accent-rgb) / 0.18);
+}
+
+.spg-textarea {
+  width: 100%;
+  min-height: 68px;
+  padding: 8px 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.spg-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+button.spg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+button.spg-chip:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+button.spg-chip.on {
+  background: rgb(var(--accent-rgb) / 0.14);
+  border-color: rgb(var(--accent-rgb) / 0.45);
+  color: var(--accent);
+}
+
+.spg-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+
+.spg-feedback {
+  font-size: var(--fs-cap);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.spg-feedback.ok {
+  color: var(--good);
+}
+
+.spg-feedback.err {
+  color: var(--danger);
+}
+
+.spg-diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+
+.spg-diag-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--fs-cap);
+}
+
+.spg-diag-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+
+.spg-diag-detail {
+  color: var(--text-2);
+  text-align: right;
+  word-break: break-word;
+}
+
+.spg-qr-box {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  border: 1px solid var(--line);
+}
+
+.spg-qr-img,
+.spg-qr-ph {
+  width: 132px;
+  height: 132px;
+  border-radius: var(--r-sm);
+  background: #ffffff;
+  padding: 6px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: #333333;
+  font-size: var(--fs-cap);
+}
+
+.spg-qr-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
 /* ── 大屏适配（≥1600px） ────────────────────────────────────────── */
 @media (min-width: 1600px) {
   .settings-page.spg-shell {
@@ -755,6 +939,24 @@ button.spg-link-btn:hover {
 
   .spg-row.is-stack .spg-row-ctl {
     justify-content: flex-start;
+  }
+
+  .spg-chip-group {
+    justify-content: flex-start;
+  }
+
+  .spg-qr-box {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .spg-diag-item {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .spg-diag-detail {
+    text-align: left;
   }
 
   .spg-slider-wrap {

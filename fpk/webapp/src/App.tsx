@@ -64,6 +64,7 @@ function migrateUiScale(s: Partial<AppSettings>): Partial<AppSettings> {
 export function WebApp() {
   const [view, setView] = useState<WebView>("home");
   const [page, setPage] = useState<"home" | "discover">("home");
+  const [settingsFrom, setSettingsFrom] = useState<WebView>("home");
   const [libs, setLibs] = useState<Lib[]>([]);
   const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
   const [detailFrom, setDetailFrom] = useState<DetailFrom>("home");
@@ -429,6 +430,21 @@ export function WebApp() {
     setView(v);
     if (v === "discover") location.hash = "#discover";
   }, []);
+  const openSettings = useCallback(() => {
+    setSettingsFrom(view !== "settings" && view !== "player" ? view : page);
+    setView("settings");
+  }, [view, page]);
+  const closeSettings = useCallback(() => {
+    let target: WebView = settingsFrom === "settings" || settingsFrom === "player" ? page : settingsFrom;
+    if (target === "detail" && !detailItem) target = page;
+    else if (target === "cat" && !catTarget) target = page;
+    else if (target === "person" && !personTarget) target = page;
+    if (target === "home" || target === "discover") {
+      navTo(target);
+    } else {
+      setView(target);
+    }
+  }, [settingsFrom, page, detailItem, catTarget, personTarget, navTo]);
 
   // 桌面 play_item 命令的网页端承接（platform 层改派）：导航到网页播放器
   const detailItemRef = useRef<MediaItem | null>(null);
@@ -463,6 +479,16 @@ export function WebApp() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || view === "player") return;
+      if (view === "settings") {
+        // 页面内若有 Trakt / Bangumi / 免责声明 等模态遮罩打开，交由弹窗优先处理 Escape
+        if (document.querySelector('.ddet-mask, .dhub-modal-mask, [aria-modal="true"]')) return;
+        if (sidebarOpen) {
+          setSidebarOpen(false);
+          return;
+        }
+        closeSettings();
+        return;
+      }
       if (view === "person") setView("detail");
       else if (view === "detail") {
         setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : "home");
@@ -470,7 +496,7 @@ export function WebApp() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, detailFrom]);
+  }, [view, detailFrom, sidebarOpen, closeSettings]);
 
   const toastShown = useDelayedUnmount(err !== "");
   useEffect(() => {
@@ -618,11 +644,11 @@ export function WebApp() {
         }}
         onOpenSettings={() => {
           closeSidebar();
-          setView("settings");
+          openSettings();
         }}
         onOpenAccount={() => {
           closeSidebar();
-          setView("settings");
+          openSettings();
         }}
         onOpenFeedback={() => {
           closeSidebar();
@@ -663,7 +689,7 @@ export function WebApp() {
               onOpenLib={openLib}
               onPlay={openPlayer}
               onOpenPerson={openPerson}
-              onOpenSettings={() => setView("settings")}
+              onOpenSettings={openSettings}
               onLoadLibs={loadLibs}
               onHeroSrc={onHomeHeroSrc}
             />
@@ -730,6 +756,7 @@ export function WebApp() {
             gatewayUser={gatewayUser}
             mediaUsername={username}
             onLogout={handleLogout}
+            onBack={closeSettings}
           />
         )}
         {view === "person" && personTarget && (

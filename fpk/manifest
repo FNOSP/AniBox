@@ -1,5 +1,5 @@
 appname=fntvplus
-version=1.5.13
+version=1.5.14
 display_name=AniBox
 desc=AniBox 飞牛影视增强应用：基于飞牛 fnOS 统一网关与 OAuth 授权登录，影视文件零改动、卸载即还原。提供桌面端同款「放映厅 / 横滑」双轮播与「影院 / 原版」详情页、mpv 风格网页播放器（原画无损直连与自适应转码、三源弹幕渲染与搜索选源、ASS 字幕渲染、片头片尾跳过）、TMDB/Bangumi/Trakt/豆瓣同步与跨设备观看记忆。
 source=thirdparty
@@ -13,4 +13,4 @@ desktop_uidir=ui
 desktop_applaunchname=fntvplus.Application
 ctl_stop=true
 disable_authorization_path=true
-changelog=1.5.13 上架合规升级：全面切换为飞牛 fnOS 纯统一网关架构（取消独立 TCP 端口与端口向导，收敛 Unix Socket 权限，加固认证与生命周期就绪探测），补齐最低系统版本声明与正式开发者证书签名，改为分平台独立单架构包（x86 / arm），规范采用三段版本号。 1.5.12 同步桌面端最新两套首页轮播（放映厅与横滑）、影院版详情页暗透液态玻璃与防闪切机制、动态海报环境光与服务端艺术图偏好同步；mpv 风格网页播放器支持原画无损直连、弹幕精确定位与搜索匹配。
+changelog=1.5.14 网页体验升级：全面适配发现页宽屏铺满对齐与多端响应式布局（修复缩放下分段滑块错位与紧凑星期胶囊）；修复侧边栏轻提示全透明看不清问题；全新 Apple 风格双栏设置中心（支持主题/缩放/版式、播放与字幕偏好、Trakt/Bangumi 直连与本地缓存清理）。 1.5.13 切换飞牛 fnOS 纯统一网关架构与正式开发者证书分平台单架构签名包（x86 / arm），同步桌面端最新双轮播、影院详情页与 mpv 风格网页播放器。

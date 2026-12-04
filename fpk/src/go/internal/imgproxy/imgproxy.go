@@ -40,6 +40,7 @@ import (
 	"strings"
 	"time"
 
+	"fntvplus/internal/gateway"
 	"fntvplus/internal/mirror"
 )
 
@@ -66,13 +67,13 @@ var client = &http.Client{
 	},
 }
 
-// Deps 图片代理的运行期依赖（[lc-2533] NAS 图轨需要动态上游与服务端 fnapi token）。
+// Deps 图片代理的运行期依赖（NAS 图轨需要动态上游与按当前请求用户隔离的 fnapi token）。
 type Deps struct {
 	CacheDir string
 	// Upstream 动态取当前上游（管理页可热改；启动推导值兜底）
 	Upstream func() string
-	// FnToken 服务端持有的 fnapi token（config webapp_fn_token；空=未登录）
-	FnToken func() string
+	// FnToken 按当前请求身份取专属 fnapi token（统一网关按 X-Trim-Userid 隔离；空=未登录）
+	FnToken func(r *http.Request) string
 }
 
 // Handler 返回图片代理 handler。Deps.CacheDir 为空 = 不落盘（纯透传）。
@@ -94,13 +95,11 @@ func Handler(d Deps) http.HandlerFunc {
 		case strings.HasPrefix(rest, "__cm/"):
 			serveUpstream(w, d.CacheDir, cmImgBase+"/"+rest[len("__cm/"):])
 		case strings.HasPrefix(rest, "nas/"):
-			// [lc-2533] NAS 图轨（sys/img）：fnOS 系统图片服务**要求影视 token 鉴权**——
-			// 无凭据时返回 200+JSON（43B 错误体，浏览器渲染为裂图）。浏览器 img 请求
-			// 经反代裸奔没有凭据 → 服务端代发：注入桌面同款头（Authorization+Cookie 双带
-			// +anibox UA，token=config webapp_fn_token）→ 200 image/webp。
-			path := rest[len("nas/"):]
-			if !strings.HasPrefix(path, "/") {
-				path = "/" + path
+			rawPath := rest[len("nas/"):]
+			cleanPath, ok := gateway.SafeCleanPath(rawPath)
+			if !ok {
+				http.Error(w, "invalid nas image path", http.StatusBadRequest)
+				return
 			}
 			up := ""
 			if d.Upstream != nil {
@@ -110,7 +109,7 @@ func Handler(d Deps) http.HandlerFunc {
 				http.Error(w, "upstream unavailable", http.StatusBadGateway)
 				return
 			}
-			serveNAS(w, r, d.CacheDir, up, path, d.FnToken)
+			serveNAS(w, r, d.CacheDir, up, cleanPath, d.FnToken)
 		default:
 			http.NotFound(w, r)
 		}
@@ -306,7 +305,7 @@ func writeImg(w http.ResponseWriter, ct string, data []byte) {
 
 // serveNAS [lc-2533] fnOS sys/img 代发：桌面 fnapi.rs 同款头（Authorization+Cookie 双带
 // +anibox UA）——实测无凭据返回 200+JSON 43B（裂图），带凭据 200 image/webp。
-func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path string, fnToken func() string) {
+func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path string, fnToken func(r *http.Request) string) {
 	target := strings.TrimRight(upstream, "/") + "/v/api/v1/sys/img" + path
 	req, err := http.NewRequest(http.MethodGet, target, nil)
 	if err != nil {
@@ -315,10 +314,9 @@ func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path s
 	}
 	tok := ""
 	if fnToken != nil {
-		tok = fnToken()
+		tok = fnToken(r)
 	}
-	// [lc-2534] Cookie 双带：浏览器原始 Cookie（网关模式=fnOS 会话，影视直接认）+
-	// 服务端 token 追加（端口直连模式）。与 fnapi 桥（webappInvoke）同一口径。
+	// Cookie 双带：浏览器原始 Cookie + 当前用户专属 token 覆盖（防止多用户串号）。
 	if browserCookie := r.Header.Get("Cookie"); browserCookie != "" {
 		cookie := browserCookie
 		if tok != "" {
@@ -329,9 +327,11 @@ func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path s
 		req.Header.Set("Cookie", "mode=relay; Trim-MC-token="+tok)
 	}
 	if tok != "" {
-		// 桌面 fnapi.rs:487-493 同款头
 		req.Header.Set("Authorization", tok)
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+	}
+	if r.Host != "" {
+		req.Host = r.Host
 	}
 	resp, err := client.Do(req)
 	if err != nil {

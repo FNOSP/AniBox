@@ -31,6 +31,7 @@ import (
 	"fntvplus/internal/admin"
 	"fntvplus/internal/bridge"
 	"fntvplus/internal/config"
+	"fntvplus/internal/gateway"
 	"fntvplus/internal/imgproxy"
 	"fntvplus/internal/inject"
 	"fntvplus/internal/security"
@@ -76,17 +77,19 @@ func NewServer(d Deps) *Server {
 		Injector:  d.Injector,
 		StartTime: time.Now(), // 日志 API 只显示本次启动之后的行
 	}
-	// 管理页（含裸 /admin 调试入口）与全部管理 API：端口直连模式下不做额外鉴权，
-	// 与增强页面同端口直达（此前经统一网关时的身份校验已随网关接入一并移除）。
-	mux.Handle("/admin", admin.Page(d.Config))
-	mux.Handle("/admin/", admin.Page(d.Config))
-	mux.Handle("/app/fntvplus/admin", admin.Page(d.Config))
-	mux.Handle("/app/fntvplus/admin/", admin.Page(d.Config))
+	// 管理页与系统日志接口：统一网关模式下强制校验 X-Trim-Isadmin == true（普通用户返回 403）。
+	adminPage := gateway.RequireAdmin(admin.Page(d.Config))
+	mux.Handle("/admin", adminPage)
+	mux.Handle("/admin/", adminPage)
+	mux.Handle("/app/fntvplus/admin", adminPage)
+	mux.Handle("/app/fntvplus/admin/", adminPage)
 	mux.Handle("/app/fntvplus/api/settings", admin.SettingsAPI(d.Config))
 	mux.Handle("/app/fntvplus/api/status", admin.StatusAPI(d.Config, info))
-	mux.Handle("/app/fntvplus/api/logs", admin.LogsAPI(info))
+	mux.Handle("/app/fntvplus/api/logs", gateway.RequireAdmin(admin.LogsAPI(info)))
 	// 前端日志回传：只收文本，写入 var 目录的诊断日志文件。
 	mux.Handle("/app/fntvplus/api/client-log", admin.ClientLogAPI(info))
+	// 统一网关 WebSocket 通道：复用 /app/fntvplus 前缀与 Unix Socket，连接建立即绑定 X-Trim-Userid。
+	mux.Handle("/app/fntvplus/ws", gateway.WSHandler())
 
 	// 2b) 匿名使用统计（设置面板「关于」页）：读状态 / 开关 / 立即上报 / 重置匿名 ID。
 	if d.Stats != nil {
@@ -107,33 +110,17 @@ func NewServer(d Deps) *Server {
 		http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
 	})
 
-	// 2e) [lc-2518] 飞牛 OAuth 授权回调：/signin 授权完成后 fnOS 302 到
-	//      redirect_uri（/app/fntvplus/oauth/result?code=xxx）——在此读 code →
-	//      302 回 SPA（?oauth_code=），SPA 用它走 /webapp/login 的 oauth_code 分支换 token。
-	mux.HandleFunc("/app/fntvplus/oauth/result", func(w http.ResponseWriter, r *http.Request) {
-		code := r.URL.Query().Get("code")
-		if code == "" {
-			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
-			return
-		}
-		http.Redirect(w, r, "/app/fntvplus/web/?oauth_code="+url.QueryEscape(code), http.StatusFound)
-	})
+	// 2e) 飞牛 OAuth 授权回调（位于 gatewayPrefix /app/fntvplus 下）：
+	//      服务端直接用 code 换取 Trim-MC-token 并按当前 X-Trim-Userid 加密绑定存储 + 写同源 Cookie，
+	//      然后干净 302 回 /app/fntvplus/web/（授权码不暴露给浏览器历史）。
+	mux.HandleFunc("/app/fntvplus/oauth/result", br.HandleWebappOAuthCallback)
 
-	// 2d) [fpk-webapp] 网页端图片代理：/app/fntvplus/img/（对齐桌面 imgproto.rs 的
-	//      __tmdb/__bgm/__dj 轨 + 社区图 __cm；磁盘缓存落 VarDir/imgcache）。
-	//      SPA 图片函数（images.ts）不再输出桌面自定义协议 fntvimg://——浏览器里
-	//      没有该协议处理器，此前全裂图；现在全部走这里或 /v/api/v1/sys/img（NAS 图片，
-	//      复用下方 /v/ 反代 + 浏览器同源 Cookie）。
+	// 2d) [fpk-webapp] 网页端图片代理：/app/fntvplus/img/（按当前用户隔离取 NAS token）。
 	imgCache := filepath.Join(d.VarDir, "imgcache")
 	mux.Handle("/app/fntvplus/img/", imgproxy.Handler(imgproxy.Deps{
 		CacheDir: imgCache,
 		Upstream: func() string { return effectiveUpstream(d).String() },
-		FnToken: func() string {
-			if v, _ := d.Config.GetSetting("webapp_fn_token"); v != "" {
-				return v
-			}
-			return ""
-		},
+		FnToken:  br.TokenForRequest,
 	}))
 
 	// 3) 白名单代理（M3 落地，M1 先占位返回 501，避免误开代理面）。

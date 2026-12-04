@@ -1,24 +1,19 @@
-// webapp_login.go —— [lc-2509] 网页端账号密码登录桥（SPA 内建登录，不再跳出命名空间）。
+// webapp_login.go —— 飞牛统一网关 OAuth 授权登录、账号密码登录与多用户 token 隔离存储。
 //
-// 背景：旧登录链「SPA 未登录 → 跳 /v/index.html（旧页登录视图）→ 登录后回 SPA」在两处
-// 断裂：① 1.5.5 起旧页 HTML 302 回 SPA（刷新循环，1.5.5.1 已改引导屏）；② fnOS 微应用
-// 窗口把命名空间外的导航弹回应用首页（真机「去登录一点就跳回来」）。结论：网页端的
-// 登录必须**同源内化**——SPA 直接 POST 账号密码到本桥，由服务端转发飞牛登录端点并把
-// 会话 Cookie 落到浏览器（同源 Cookie → 之后 fnapi 自动附带 → probe_session 通过）。
-//
-// 上游协议（照桌面 lib.rs:454 request_login_token 逐字段一致）：
-//   POST /v/api/v1/login
-//   body {app_name:"trimemedia-web", username, password 明文}
-//   [lc-1876] 官方客户端至今仍是 v1 明文；v2+SHA256 一律 -15（实测血案，勿改）。
-//
-// 响应：上游 JSON 原样透传（code/data/错误码 -15 等由前端展示）；**上游 Set-Cookie
-// 剥 Secure/Domain 后回写浏览器**（lc-2055 同语义：http 源上浏览器不存不发 Secure Cookie）。
-//
-// 节流（桌面 lc-2121 同款语义）：同一 服务器+账号 在密码失败后 30 秒内不放行第二次
-// 尝试（同凭据），避免把飞牛「按账号失败计数」打满触发临时封禁；改密码立即放行。
+// 身份与授权两层模型（对齐飞牛官方《统一网关》规范）：
+//   1. NAS 登录态：经统一网关（/app/fntvplus → fntvplus.sock）进入的请求，fnOS 已校验会话并注入
+//      X-Trim-Userid / X-Trim-Isadmin / X-Trim-Username（由 internal/gateway 绑定至私有 context）；
+//   2. 飞牛影视 API 凭据（Trim-MC-token）：飞牛影视后端 (/v/api/v1/*) 校验的是影视会话 token。
+//      · 若当前用户浏览器同域已持有有效 Trim-MC-token Cookie → probe_session 真探通过并自动绑定，零跳转秒进；
+//      · 首次未持有影视 token → 走飞牛 OAuth 授权页（/signin?client_id=<app_id>&redirect_uri=<origin>/app/fntvplus/oauth/result），
+//        回调由服务端直接完成 code → token 换取，并按当前 X-Trim-Userid 加密隔离落盘 + 下发同源 Cookie，
+//        随后干净 302 回 /app/fntvplus/web/；
+//      · 多用户隔离：每位 NAS 用户使用独立加密键 webapp_fn_token:uid:<X-Trim-Userid>，绝不跨用户共享凭据。
 package bridge
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,22 +23,215 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/gateway"
 )
 
 const loginCooldownSecs = 30
 
-// serverFnTokenSetting 服务端 fnapi token 的 config 存储键（v1 login 的 data.token；
-// 单用户场景，重启不丢；失效由前端 auth-expired → 重新登录覆盖）。
-const serverFnTokenSetting = "webapp_fn_token"
+// legacyFnTokenSetting 旧版单用户全局 token 键（仅用于管理员/TCP 兼容平滑读取，新写入一律按用户作用域隔离）。
+const legacyFnTokenSetting = "webapp_fn_token"
 
-// serverFnToken 当前服务端持有的 fnapi token（空=未登录）。
+func fnTokenKeyFor(u gateway.User) string {
+	return legacyFnTokenSetting + ":" + u.ScopeKey()
+}
+
+// TokenForRequest 返回当前请求所属用户的飞牛影视 Trim-MC-token（空=尚未授权）。
+// 严格按 X-Trim-Userid 隔离：普通非管理员网关用户绝不回落到旧版全局 token。
+func (b *Bridge) TokenForRequest(r *http.Request) string {
+	if r == nil {
+		return getSetting(b.cfg, legacyFnTokenSetting)
+	}
+	u := gateway.FromContext(r.Context())
+	if tok := strings.TrimSpace(getSetting(b.cfg, fnTokenKeyFor(u))); tok != "" {
+		return tok
+	}
+	// 兼容旧版单用户升级：仅 TCP 直连或网关管理员允许读取历史全局键，普通用户严禁复用他人凭据。
+	if !u.ViaGateway || u.IsAdmin {
+		return strings.TrimSpace(getSetting(b.cfg, legacyFnTokenSetting))
+	}
+	return ""
+}
+
+// serverFnToken 兼容包内无 request 上下文的旧调用（仅用于后台任务等非用户态场景）。
 func (b *Bridge) serverFnToken() string {
-	return getSetting(b.cfg, serverFnTokenSetting)
+	return strings.TrimSpace(getSetting(b.cfg, legacyFnTokenSetting))
+}
+
+// saveFnTokenFor 将换取到的 Trim-MC-token 绑定保存到当前用户隔离键（config 自动加密落盘），
+// 同时回写同源 Cookie 便于浏览器同域直通。
+func (b *Bridge) saveFnTokenFor(w http.ResponseWriter, r *http.Request, tok string) {
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		return
+	}
+	u := gateway.FromContext(r.Context())
+	key := fnTokenKeyFor(u)
+	if err := b.cfg.SetSetting(key, tok); err != nil {
+		log.Printf("[webapp-login] 保存用户影视 token 失败 (scope=%s): %v", u.ScopeKey(), err)
+	}
+	// 管理员或 TCP 模式写入新隔离键后，顺手清理旧明文/单用户键避免残留跨用风险
+	if (!u.ViaGateway || u.IsAdmin) && getSetting(b.cfg, legacyFnTokenSetting) != "" {
+		_ = b.cfg.DeleteSetting(legacyFnTokenSetting)
+	}
+	if w != nil {
+		isHTTPS := requestScheme(r) == "https"
+		http.SetCookie(w, &http.Cookie{
+			Name:     "Trim-MC-token",
+			Value:    tok,
+			Path:     "/",
+			MaxAge:   30 * 24 * 3600,
+			HttpOnly: true,
+			Secure:   isHTTPS,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+}
+
+// clearFnTokenFor 清除当前用户的服务端影视 token 与浏览器同源 Cookie。
+func (b *Bridge) clearFnTokenFor(w http.ResponseWriter, r *http.Request) {
+	u := gateway.FromContext(r.Context())
+	_ = b.cfg.DeleteSetting(fnTokenKeyFor(u))
+	if !u.ViaGateway || u.IsAdmin {
+		_ = b.cfg.DeleteSetting(legacyFnTokenSetting)
+	}
+	if w != nil {
+		isHTTPS := requestScheme(r) == "https"
+		http.SetCookie(w, &http.Cookie{
+			Name:     "Trim-MC-token",
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			Secure:   isHTTPS,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+}
+
+// extractCookieToken 从浏览器请求的 Cookie 头中提取 Trim-MC-token（忽略大小写）。
+func extractCookieToken(cookieHeader string) string {
+	for _, part := range strings.Split(cookieHeader, ";") {
+		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "Trim-MC-token") {
+			return strings.TrimSpace(kv[1])
+		}
+	}
+	return ""
+}
+
+// requestScheme 推导浏览器实际访问协议（兼容 HTTPS 统一网关、反向代理、FN Connect 与本地 HTTP）。
+func requestScheme(r *http.Request) string {
+	if r == nil {
+		return "http"
+	}
+	if p := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); p != "" {
+		first := strings.ToLower(strings.TrimSpace(strings.SplitN(p, ",", 2)[0]))
+		if first == "https" || first == "http" {
+			return first
+		}
+	}
+	if p := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Scheme"))); p == "https" || p == "http" {
+		return p
+	}
+	if fwd := strings.ToLower(r.Header.Get("Forwarded")); strings.Contains(fwd, "proto=https") {
+		return "https"
+	}
+	if r.TLS != nil {
+		return "https"
+	}
+	if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" {
+		if u, err := url.Parse(orig); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
+			return u.Scheme
+		}
+	}
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		if u, err := url.Parse(ref); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
+			return u.Scheme
+		}
+	}
+	return "http"
+}
+
+// resolvePublicOrigin 计算供浏览器跳转/回调的公开 origin。
+// 优先采用同主机的前端显式 origin 参数（避免多层代理未透传 X-Forwarded-Proto 时落回 http）。
+func resolvePublicOrigin(r *http.Request) string {
+	reqHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if reqHost != "" {
+		reqHost = strings.TrimSpace(strings.SplitN(reqHost, ",", 2)[0])
+	}
+	if reqHost == "" {
+		reqHost = strings.TrimSpace(r.Host)
+	}
+	scheme := requestScheme(r)
+
+	if qOrig := strings.TrimSpace(r.URL.Query().Get("origin")); qOrig != "" {
+		if u, err := url.Parse(qOrig); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			if reqHost == "" || strings.EqualFold(u.Host, reqHost) || strings.EqualFold(u.Hostname(), hostOnly(reqHost)) {
+				return u.Scheme + "://" + u.Host
+			}
+		}
+	}
+	return scheme + "://" + reqHost
+}
+
+func hostOnly(hostPort string) string {
+	if i := strings.LastIndex(hostPort, ":"); i > 0 && !strings.Contains(hostPort[i+1:], "]") {
+		return strings.Trim(hostPort[:i], "[]")
+	}
+	return strings.Trim(hostPort, "[]")
+}
+
+/* ───────────────────────── OAuth state 防 CSRF 缓存 ───────────────────────── */
+
+type oauthStateEntry struct {
+	scope   string
+	expires time.Time
+}
+
+var (
+	oauthStateMu  sync.Mutex
+	oauthStateMap = map[string]oauthStateEntry{}
+)
+
+func issueOAuthState(scope string) string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	st := hex.EncodeToString(b)
+	now := time.Now()
+	oauthStateMu.Lock()
+	for k, v := range oauthStateMap {
+		if now.After(v.expires) {
+			delete(oauthStateMap, k)
+		}
+	}
+	oauthStateMap[st] = oauthStateEntry{scope: scope, expires: now.Add(5 * time.Minute)}
+	oauthStateMu.Unlock()
+	return st
+}
+
+// consumeOAuthState 校验并一次性消费 state。返回 true 表示通过（允许合法匹配）。
+func consumeOAuthState(st, scope string) bool {
+	st = strings.TrimSpace(st)
+	if st == "" {
+		return false
+	}
+	oauthStateMu.Lock()
+	defer oauthStateMu.Unlock()
+	ent, ok := oauthStateMap[st]
+	if !ok {
+		return false
+	}
+	delete(oauthStateMap, st)
+	if time.Now().After(ent.expires) {
+		return false
+	}
+	return ent.scope == scope
 }
 
 type loginFailEntry struct {
-	until  time.Time
-	fp     string // 密码指纹（md5hex）：改密码立即放行
+	until time.Time
+	fp    string // 密码指纹（md5hex）：改密码立即放行
 }
 
 var (
@@ -51,14 +239,13 @@ var (
 	loginFailUntil = map[string]loginFailEntry{}
 )
 
-// handleWebappOAuthStart [lc-2518] 飞牛 OAuth 授权登录第一步（用户拍板走飞牛授权登录）：
-// 服务端调 /v/api/v1/sys/config（genAuthx，免 token 实测 code=0）取 nas_oauth.app_id，
-// 拼出 fnOS 授权页 URL 返回给前端 location.href 跳转：
-//   {scheme}://{r.Host}/signin?client_id=<app_id>&redirect_uri=<fpk 回调>
-// redirect_uri 用 fpk 自己的 /app/fntvplus/oauth/result（proxy.go 拦截读 code → 302 回
-// SPA），端口直连与网关两种模式都能回到 SPA。授权完成后的 code 由 handleWebappLogin
-// 的 oauth_code 分支换 token（/v/api/v1/auth {source:"Trim-NAS", code}，桌面 fnid.rs 同款）。
+// handleWebappOAuthStart 飞牛 OAuth 授权登录第一步：
+// 服务端调 /v/api/v1/sys/config 取 nas_oauth.app_id，使用当前真实协议与域名（支持 HTTPS /
+// FN Connect / 局域网 HTTP）拼出 fnOS 授权页 URL：
+//
+//	{origin}/signin?client_id=<app_id>&redirect_uri=<origin>/app/fntvplus/oauth/result?state=<state>
 func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) {
+	u := gateway.FromContext(r.Context())
 	cfgPath := "/v/api/v1/sys/config"
 	req, err := http.NewRequest(http.MethodGet, b.effectiveUpstream()+cfgPath, nil)
 	if err != nil {
@@ -66,11 +253,13 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if authx := genAuthx(cfgPath, ""); authx != "" {
-		// [lc-2531] 空串不设头（同 callFnOSJSON）
 		req.Header.Set("Authx", authx)
 	}
 	if r.Host != "" {
 		req.Host = r.Host
+	}
+	if c := r.Header.Get("Cookie"); c != "" {
+		req.Header.Set("Cookie", c)
 	}
 	resp, err := b.client.Do(req)
 	if err != nil {
@@ -95,53 +284,126 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadGateway, "fnOS 未返回 nas_oauth.app_id（系统版本可能不支持授权登录）")
 		return
 	}
-	// 回调地址：沿用浏览器访问 fpk 的 origin（r.Host 已含端口）
-	callback := "http://" + r.Host + "/app/fntvplus/oauth/result"
-	signin := "http://" + r.Host + "/signin?client_id=" + url.QueryEscape(appID) +
+	origin := resolvePublicOrigin(r)
+	state := issueOAuthState(u.ScopeKey())
+	callback := origin + "/app/fntvplus/oauth/result?state=" + url.QueryEscape(state)
+	signin := origin + "/signin?client_id=" + url.QueryEscape(appID) +
 		"&redirect_uri=" + url.QueryEscape(callback)
-	writeJSON(w, http.StatusOK, map[string]any{"app_id": appID, "signin_url": signin, "callback": callback})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"app_id":     appID,
+		"signin_url": signin,
+		"callback":   callback,
+		"gateway":    u,
+	})
 }
 
-// oauthTokenByCode [lc-2518] 授权码换 token：POST /v/api/v1/auth {source:"Trim-NAS", code}
-// （桌面 fnid.rs 步骤 4 同款；实测无效 code → {"code":11004,"msg":"auth error"}）。
-func (b *Bridge) oauthTokenByCode(code string) (string, int, string, error) {
+// HandleWebappOAuthCallback 飞牛 OAuth 回调端点：GET /app/fntvplus/oauth/result?code=xxx[&state=yyy]。
+//
+// 按官方《统一网关》安全约定，OAuth 回调位于 gatewayPrefix (/app/fntvplus) 下：
+// 服务端直接完成 code → Trim-MC-token 换取并按当前 X-Trim-Userid 加密落盘，
+// 随后 302 回 /app/fntvplus/web/，避免一次性授权码暴露在前端历史记录中。
+func (b *Bridge) HandleWebappOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	u := gateway.FromContext(r.Context())
+	q := r.URL.Query()
+	code := strings.TrimSpace(q.Get("code"))
+	state := strings.TrimSpace(q.Get("state"))
+
+	if code == "" {
+		errParam := strings.TrimSpace(q.Get("error"))
+		if errParam != "" {
+			http.Redirect(w, r, "/app/fntvplus/web/?oauth_err="+url.QueryEscape("授权未完成："+errParam), http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+		return
+	}
+	// state 存在时严格校验作用域归属（防止跨用户/CSRF 注入）；部分 fnOS 版本 /signin 重定向可能剥离
+	// redirect_uri 上自带的 query 参数，故 state 为空且已通过统一网关校验时允许继续换票。
+	if state != "" && !consumeOAuthState(state, u.ScopeKey()) {
+		log.Printf("[webapp-oauth] state 校验失败或已过期 (scope=%s)", u.ScopeKey())
+		http.Redirect(w, r, "/app/fntvplus/web/?oauth_err="+url.QueryEscape("授权状态已过期或不匹配，请重新发起授权"), http.StatusFound)
+		return
+	}
+
+	tok, apiCode, msg, err := b.oauthTokenByCode(code, r.Host, r.Header.Get("Cookie"))
+	if err != nil {
+		log.Printf("[webapp-oauth] 换票网络失败 (scope=%s): %v", u.ScopeKey(), err)
+		http.Redirect(w, r, "/app/fntvplus/web/?oauth_err="+url.QueryEscape("连接飞牛授权服务失败："+err.Error()), http.StatusFound)
+		return
+	}
+	if apiCode != 0 || tok == "" {
+		log.Printf("[webapp-oauth] 换票业务失败 (scope=%s): code=%d msg=%s", u.ScopeKey(), apiCode, msg)
+		http.Redirect(w, r, "/app/fntvplus/web/?oauth_err="+url.QueryEscape(fmt.Sprintf("授权码换取凭据失败（code=%d %s），请重试", apiCode, msg)), http.StatusFound)
+		return
+	}
+
+	b.saveFnTokenFor(w, r, tok)
+	log.Printf("[webapp-oauth] 授权成功并绑定用户凭据 (scope=%s viaGateway=%v len=%d)", u.ScopeKey(), u.ViaGateway, len(tok))
+	http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+}
+
+// oauthTokenByCode 授权码换 token：POST /v/api/v1/auth {source:"Trim-NAS", code}。
+func (b *Bridge) oauthTokenByCode(code, host, cookie string) (string, int, string, error) {
 	payload, _ := json.Marshal(map[string]any{"source": "Trim-NAS", "code": code})
 	req, err := http.NewRequest(http.MethodPost, b.effectiveUpstream()+"/v/api/v1/auth", strings.NewReader(string(payload)))
 	if err != nil {
 		return "", 0, "", err
 	}
 	if authx := genAuthx("/v/api/v1/auth", string(payload)); authx != "" {
-		// [lc-2531] 空串不设头（同 callFnOSJSON）
 		req.Header.Set("Authx", authx)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if r := b.client; r != nil {
-		if resp, err := r.Do(req); err != nil {
-			return "", 0, "", err
-		} else {
-			defer resp.Body.Close()
-			var out struct {
-				Code int `json:"code"`
-				Msg  string `json:"msg"`
-				Data struct {
-					Token string `json:"token"`
-				} `json:"data"`
-			}
-			if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
-				return "", 0, "", err
-			}
-			return out.Data.Token, out.Code, out.Msg, nil
-		}
+	if host != "" {
+		req.Host = host
 	}
-	return "", 0, "", fmt.Errorf("client unavailable")
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
+	if b.client == nil {
+		return "", 0, "", fmt.Errorf("client unavailable")
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return "", 0, "", err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return "", 0, "", err
+	}
+	return out.Data.Token, out.Code, out.Msg, nil
 }
 
-// handleWebappLogin POST {username, password} → 透传上游 JSON + 会话 Cookie 落浏览器。
+// handleWebappLogout POST 退出当前用户的飞牛影视授权（清除服务端隔离 token 与浏览器 Cookie）。
+func (b *Bridge) handleWebappLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST only")
+		return
+	}
+	u := gateway.FromContext(r.Context())
+	b.clearFnTokenFor(w, r)
+	log.Printf("[webapp-login] 已注销当前用户飞牛影视授权 (scope=%s)", u.ScopeKey())
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gateway": u})
+}
+
+// handleWebappLogin POST {username, password} 或 {oauth_code} → 按当前用户作用域保存 token + 下发同源 Cookie。
 func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "POST only")
 		return
 	}
+	u := gateway.FromContext(r.Context())
 	var body struct {
 		Username  string `json:"username"`
 		Password  string `json:"password"`
@@ -152,10 +414,9 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad body")
 		return
 	}
-	// [lc-2518] 授权码分支：fnOS /signin 授权完成 → 回调携带 code → 这里换 token。
-	// 与账号密码分支互斥；code 一次性，失败让用户回 SPA 重新发起授权。
+	// 兼容前端主动提交 oauth_code 分支
 	if strings.TrimSpace(body.OAuthCode) != "" {
-		tok, code, msg, err := b.oauthTokenByCode(strings.TrimSpace(body.OAuthCode))
+		tok, code, msg, err := b.oauthTokenByCode(strings.TrimSpace(body.OAuthCode), r.Host, r.Header.Get("Cookie"))
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "无法连接飞牛服务："+err.Error())
 			return
@@ -164,9 +425,9 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusOK, "授权码换取 token 失败（code="+itoa(code)+" "+msg+"），请重新发起授权")
 			return
 		}
-		_ = b.cfg.SetSetting(serverFnTokenSetting, tok)
-		log.Printf("[webapp-login] OAuth code → token 已存服务端（len=%d）", len(tok))
-		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "data": map[string]any{"token": tok}})
+		b.saveFnTokenFor(w, r, tok)
+		log.Printf("[webapp-login] OAuth code → token 已按用户绑定存储 (scope=%s len=%d)", u.ScopeKey(), len(tok))
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "code": 0, "gateway": u})
 		return
 	}
 	username := strings.TrimSpace(body.Username)
@@ -175,9 +436,9 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 节流闸门（内存态；重启清零无害——封禁计数在飞牛侧，我们只负责劝阻连点）
+	// 节流闸门（防连点触发飞牛临时封禁）
 	fp := md5hex(body.Password)
-	key := b.effectiveUpstream() + "|" + username
+	key := b.effectiveUpstream() + "|" + u.ScopeKey() + "|" + username
 	loginFailMu.Lock()
 	if e, ok := loginFailUntil[key]; ok && time.Now().Before(e.until) {
 		wait := int(time.Until(e.until).Seconds() + 0.9)
@@ -186,7 +447,6 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusTooManyRequests, "刚才用同一份密码登录失败过，请先核对密码再试；为避免触发飞牛账号临时封禁，请等待 "+itoa(wait)+" 秒后再试一次（不要连续点击）。")
 			return
 		}
-		// 改了密码：立即放行并清掉记录（桌面 lc-2121 同语义）
 		loginFailMu.Lock()
 		delete(loginFailUntil, key)
 		loginFailMu.Unlock()
@@ -205,11 +465,9 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if authx := genAuthx("/v/api/v1/login", string(payload)); authx != "" {
-		// [lc-2531] 空串不设头：v1 login 免签可用（实测 code=0），错签/空头反而被拒
 		req.Header.Set("Authx", authx)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	// [访问码] 保留浏览器原始 Host（上游按 Web 主机校验解锁 Cookie，同 makeProxy / callFnOSJSON）
 	req.Host = r.Host
 
 	resp, err := b.client.Do(req)
@@ -223,7 +481,6 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 	var out map[string]any
 	_ = json.Unmarshal(data, &out)
 
-	// 密码失败（code=-15/-1 等）记冷却；成功清零 + 服务端收下 token
 	if code, ok := out["code"].(float64); ok && code != 0 {
 		loginFailMu.Lock()
 		loginFailUntil[key] = loginFailEntry{until: time.Now().Add(loginCooldownSecs * time.Second), fp: fp}
@@ -232,22 +489,25 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 		loginFailMu.Lock()
 		delete(loginFailUntil, key)
 		loginFailMu.Unlock()
-		// [lc-2513] token 存服务端（config 持久化）：之后所有 fnapi 调用由 Go 桥以
-		// 桌面同款头（Authorization+Cookie 双带）代发，浏览器无需任何 Cookie。
 		if dataObj, ok := out["data"].(map[string]any); ok {
 			if tok, ok := dataObj["token"].(string); ok && tok != "" {
-				_ = b.cfg.SetSetting(serverFnTokenSetting, tok)
-				log.Printf("[webapp-login] fnapi token 已存服务端（len=%d）", len(tok))
+				b.saveFnTokenFor(w, r, tok)
+				log.Printf("[webapp-login] 账号登录成功并按用户绑定 token (scope=%s len=%d)", u.ScopeKey(), len(tok))
+				// 不向浏览器明文回传 token（凭据由服务端与 HttpOnly Cookie 持有）
+				delete(dataObj, "token")
+				if cleaned, err := json.Marshal(out); err == nil {
+					data = cleaned
+				}
 			}
 		}
 	}
 
-	// 会话 Cookie 剥 Secure/Domain 落浏览器（host-only，http 源可存；lc-2055 同语义）
+	// 会话 Cookie 剥 Domain，按协议决定 Secure 属性落浏览器
+	isHTTPS := requestScheme(r) == "https"
 	for _, sc := range resp.Cookies() {
-		sc.Secure = false
+		sc.Secure = isHTTPS
 		sc.Domain = ""
 		http.SetCookie(w, sc)
-		log.Printf("[webapp-login] cookie %s 落浏览器（session=%v）", sc.Name, sc.Value != "")
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

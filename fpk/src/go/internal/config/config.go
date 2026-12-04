@@ -53,21 +53,40 @@ var secretAtRest = map[string]bool{
 	"dandanplayAppId":     true,
 	"dandanplayAppSecret": true,
 	"securityPassword":    true,
+	"webapp_fn_token":     true,
 }
 
 // redactedKeys 经设置 API 下发时必须遮蔽的键。
 //
 // 两类：
 //  1. 纯密钥项——AppId 是标识符（每个请求头都带、面板要按长度渲染掩码），下发明文不增加
-//     暴露面；Secret 一旦下发就等于把凭证明文放进浏览器内存。
+//     暴露面；Secret / 用户飞牛影视 token 一旦下发就等于把凭证明文放进浏览器内存。
 //  2. 匿名统计 ID——面板只展示前 8 位供核对（经 /api/stats 的 anonIdShort），完整 ID 没有任何
 //     下发理由：它是本机随机生成的假名，完整值被复制走就能对上服务端里的记录。
 //
-// 遮蔽后另发 <键名>Set 布尔标记，面板据此显示「已配置」而不需要拿到明文。
+// 遮蔽后另发 <键名>Set 布尔标记（按用户隔离的 token 前缀键完全不向前端暴露）。
 var redactedKeys = map[string]bool{
 	"dandanplayAppSecret": true,
 	"statsAnonId":         true,
 	"securityPassword":    true,
+	"webapp_fn_token":     true,
+}
+
+// IsSecretKey 判断键是否必须加密落盘（含按用户隔离的 webapp_fn_token:*）。
+func IsSecretKey(key string) bool {
+	return secretAtRest[key] || strings.HasPrefix(key, "webapp_fn_token:")
+}
+
+// IsRedactedKey 判断键是否在对外配置快照中必须严格遮蔽。
+func IsRedactedKey(key string) bool {
+	return redactedKeys[key] || strings.HasPrefix(key, "webapp_fn_token:")
+}
+
+// IsInternalKey 判断键是否仅供服务端内部使用（严禁客户端经 /api/settings 读写或列出）。
+func IsInternalKey(key string) bool {
+	return key == "webapp_fn_token" ||
+		strings.HasPrefix(key, "webapp_fn_token:") ||
+		strings.HasPrefix(key, "user_pref:")
 }
 
 // decryptSetting 密文则解密；明文（历史遗留值）原样返回。
@@ -249,10 +268,10 @@ func (c *Config) GetMap() map[string]any {
 		"inject_css":          c.InjectCSS,
 	}
 	for kk, vv := range c.Extra {
-		if knownKeys[kk] {
+		if knownKeys[kk] || IsInternalKey(kk) {
 			continue
 		}
-		if redactedKeys[kk] {
+		if IsRedactedKey(kk) {
 			m[kk] = ""
 			m[kk+"Set"] = hasSecretValue(vv)
 			continue
@@ -264,7 +283,7 @@ func (c *Config) GetMap() map[string]any {
 
 // redactValue 单值脱敏（非敏感键解密后原样返回；敏感键→空）。
 func redactValue(key string, v any) any {
-	if redactedKeys[key] {
+	if IsRedactedKey(key) {
 		return ""
 	}
 	return decryptSetting(v)
@@ -310,6 +329,58 @@ func (c *Config) SetSetting(key string, value any) error {
 	return c.Update(map[string]any{key: value})
 }
 
+// DeleteSetting 删除单个设置键并落盘（线程安全）。
+func (c *Config) DeleteSetting(key string) error {
+	return c.Update(map[string]any{key: nil})
+}
+
+// GetUserPrefs 返回指定用户作用域下的 UI 偏好映射副本。
+func (c *Config) GetUserPrefs(scope string) map[string]any {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := map[string]any{}
+	if scope == "" {
+		return out
+	}
+	raw, ok := c.Extra["user_pref:"+scope]
+	if !ok {
+		return out
+	}
+	if m, ok := raw.(map[string]any); ok {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// UpdateUserPrefs 合并保存指定用户作用域下的 UI 偏好。
+func (c *Config) UpdateUserPrefs(scope string, patch map[string]any) error {
+	if scope == "" || len(patch) == 0 {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Extra == nil {
+		c.Extra = map[string]any{}
+	}
+	key := "user_pref:" + scope
+	cur, _ := c.Extra[key].(map[string]any)
+	next := map[string]any{}
+	for k, v := range cur {
+		next[k] = v
+	}
+	for k, v := range patch {
+		if v == nil {
+			delete(next, k)
+		} else {
+			next[k] = v
+		}
+	}
+	c.Extra[key] = next
+	return c.save()
+}
+
 // Update 用部分字段覆盖并落盘（线程安全）。仅覆盖显式传入的字段，避免清空未传字段。
 // 注意：在持写锁状态下直接调无锁的 save()，避免 RWMutex 重入死锁。
 func (c *Config) Update(patch map[string]any) error {
@@ -344,7 +415,7 @@ func (c *Config) Update(patch map[string]any) error {
 		}
 		// 敏感键落盘前加密（明文只存在于内存与本次请求体）。已是密文则原样存，
 		// 避免「读→写」往返把密文二次加密。
-		if secretAtRest[kk] {
+		if IsSecretKey(kk) {
 			if s, ok := vv.(string); ok {
 				if s = strings.TrimSpace(s); s == "" {
 					delete(c.Extra, kk)

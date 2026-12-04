@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"fntvplus/internal/config"
+	"fntvplus/internal/gateway"
 	"fntvplus/internal/inject"
 	"fntvplus/internal/proxy"
 	"fntvplus/internal/security"
@@ -114,17 +115,15 @@ func main() {
 		Version:  appVersion,
 	})
 
-	// [lc-2047] 双入口并存（与 lc-2032 之前的可用形态一致，只去掉了我们自己的身份校验）：
-	//   ① 飞牛网关 Unix socket：桌面图标/应用中心走 /app/fntvplus/* 转到这里。**这条不能删**——
-	//      删了以后点桌面图标会掉进飞牛自己的网关处理，表现为「一直转圈进不去」。
-	//      网关层已校验 NAS 登录态，我们不再额外要 X-Trim-* 头。
-	//   ② TCP 端口（全部网卡）：浏览器/电视/平板直接访问 http://<NAS地址>:<端口>/v/。
+	// 双入口并存（统一网关优先 + 可选 TCP 端口直连）：
+	//   ① 飞牛统一网关 Unix socket（主入口）：fnOS 校验 NAS 登录态并注入 X-Trim-Userid /
+	//      X-Trim-Isadmin / X-Trim-Username 后转发到 ${TRIM_APPDEST}/fntvplus.sock。
+	//      由 gateway.EntryMiddleware 通过私有 context key 绑定可信身份，豁免 TCP 访问密码门禁。
+	//   ② TCP 端口（可选局域网直连，全部网卡）：强制经 gateway.StripMiddleware 剥除任何客户端
+	//      伪造的 X-Trim-* 头，再经 tcpAuthGate + security.Gate 独立访问密码鉴权。
 	if *sock != "" {
 		sockPath := filepath.Join(*destDir, *sock)
-		// [lc-2534] 统一网关入口注入可信标记（飞牛官方协议：网关校验 NAS 登录态后转发，
-		// 并带 X-Trim-Username 等可信用户 Header——gateway-registration 文档）。
-		// SPA 的 probe/鉴权据此走「网关模式」：零二次登录。
-		if err := serveSocket(sockPath, gatewayEntry(srv)); err != nil {
+		if err := serveSocket(sockPath, gateway.EntryMiddleware(srv)); err != nil {
 			log.Printf("[fntvplus] WARN: gateway socket %s 不可用: %v（TCP 端口入口不受影响）", sockPath, err)
 		} else {
 			log.Printf("[fntvplus] gateway socket ready: %s", sockPath)
@@ -134,15 +133,9 @@ func main() {
 	addr := ":" + *port
 	log.Printf("[fntvplus] v%s listening on %s (etc=%s var=%s dest=%s)", appVersion, addr, *etcDir, *varDir, *destDir)
 	if gate.Enabled() {
-		log.Printf("[fntvplus] 访问密码门禁已开启（未验证请求将看到密码页）")
+		log.Printf("[fntvplus] TCP 访问密码门禁已开启（未验证的端口直连请求将看到密码页；统一网关入口免输）")
 	}
-	// [lc-2519] TCP 入口强制鉴权（飞牛上架安全合规：「如有必要监听端口需有自己的
-	// 鉴权机制，不可免鉴权访问」）：未设访问密码时首访看到设置密码引导页；
-	// 已设密码走 srv 内部 security.Gate（密码页/30 天免输）。
-	// 网关 socket 入口不包这层——fnOS 网关已校验 NAS 登录态，微应用零二次登录。
-	// [lc-2534] TCP 入口：剥 X-Anibox-Entry/X-Trim-* 标记（客户端不可伪造网关身份）
-	// + 强制鉴权闸（合规：自有鉴权机制）
-	if err := http.ListenAndServe(addr, tcpAuthGate(stripGatewayMark(srv), cfg)); err != nil {
+	if err := http.ListenAndServe(addr, gateway.StripMiddleware(tcpAuthGate(srv, cfg))); err != nil {
 		log.Fatalf("listen %s: %v", addr, err)
 	}
 }
@@ -211,6 +204,12 @@ func serveSocket(sockPath string, h http.Handler) error {
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		return err
+	}
+	// 应用以 package 用户运行时，显式放宽 socket 权限确保 fnOS 统一网关进程可连接读写。
+	if err := os.Chmod(sockPath, 0o660); err != nil {
+		log.Printf("[fntvplus] WARN: chmod 0660 %s: %v", sockPath, err)
+	} else if err2 := os.Chmod(sockPath, 0o666); err2 != nil {
+		log.Printf("[fntvplus] WARN: chmod 0666 %s: %v", sockPath, err2)
 	}
 	go func() {
 		if err := http.Serve(ln, h); err != nil && err != http.ErrServerClosed {

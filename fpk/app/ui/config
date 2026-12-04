@@ -4,11 +4,10 @@
       "title": "AniBox",
       "icon": "images/fntv_v10_{0}.png",
       "type": "url",
-      "protocol": "http",
-      "port": "22350",
+      "protocol": "",
       "gatewayPrefix": "/app/fntvplus",
       "gatewaySocket": "fntvplus.sock",
-      "url": "/v/",
+      "url": "/app/fntvplus",
       "allUsers": true,
       "control": { "accessPerm": "editable" }
     }

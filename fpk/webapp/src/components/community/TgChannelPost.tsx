@@ -31,6 +31,7 @@ import { CommunityAvatar } from "./CommunityAvatar";
 import { PostReplyThread, avatarColor } from "./PostReplyThread";
 import { ReactionBar } from "./ReactionBar";
 import { ReportDialog } from "./ReportDialog";
+import { RichEmojiText } from "./RichEmojiText";
 import { UserProfilePopover, type UserCardSeed } from "./UserProfilePopover";
 import { formatTgFullDateTime, formatTgTime } from "./tgDateGroup";
 
@@ -181,7 +182,10 @@ export function TgChannelPost({
       : "发表评论";
 
   return (
-    <article className={`tg-msg${post.mine ? " own" : ""}${post.deleted ? " deleted" : ""}`}>
+    <article
+      className={`tg-msg${post.mine ? " own" : ""}${post.deleted ? " deleted" : ""}`}
+      data-tg-post-id={post.id}
+    >
       {post.accountId ? (
         <button
           type="button"
@@ -322,7 +326,9 @@ export function TgChannelPost({
             {/* 标题与正文 */}
             {post.title && <h4 className="tg-post-title">{post.title}</h4>}
             {post.body ? (
-              <p className="tg-post-body">{post.body}</p>
+              <p className="tg-post-body">
+                <RichEmojiText text={post.body} />
+              </p>
             ) : post.retracted && !post.deleted ? (
               <p className="tg-post-retracted">正文已被管理员撤回（可点击气泡旁「恢复显示」还原）</p>
             ) : null}

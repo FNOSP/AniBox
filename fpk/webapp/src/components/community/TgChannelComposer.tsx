@@ -2,8 +2,16 @@
    · 默认「消息模式」：复刻 Telegram 桌面端输入条（左侧「剧集动态」切换钮 + 自适应消息输入框 + 右侧圆形纸飞机发送按钮，Enter 直发）
    · 点击左侧切换钮可展开「剧集动态模式」：关联影视作品 + 5 星打分 + 可选标题 + 影评正文，发完自动切回消息模式 */
 import { useRef, useState } from "react";
-import { Film as IcoFilm, MessageCircle as IcoChat, Send as IcoSend, X as IcoX } from "lucide-react";
+import {
+  Film as IcoFilm,
+  MessageCircle as IcoChat,
+  Send as IcoSend,
+  Smile as IcoSmile,
+  X as IcoX,
+} from "lucide-react";
 import { createPost, type CommunityPost } from "../../lib/community";
+import type { PresetAvatar } from "../../lib/presetAvatars";
+import { EmojiPickerPopover } from "./EmojiPickerPopover";
 import { PostComposer } from "./PostComposer";
 
 export type TgComposeMode = "chat" | "work";
@@ -20,7 +28,9 @@ export function TgChannelComposer({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const emojiBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const adjustHeight = (el: HTMLTextAreaElement | null) => {
     if (!el) return;
@@ -28,9 +38,28 @@ export function TgChannelComposer({
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
   };
 
+  const insertEmoji = (item: PresetAvatar) => {
+    const el = taRef.current;
+    const glyph = item.glyph;
+    if (!glyph) return;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? text.length;
+    const next = `${text.slice(0, start)}${glyph}${text.slice(end)}`;
+    if (next.length > 5000) return;
+    setText(next);
+    const nextPos = start + glyph.length;
+    requestAnimationFrame(() => {
+      if (!taRef.current) return;
+      taRef.current.focus();
+      taRef.current.setSelectionRange(nextPos, nextPos);
+      adjustHeight(taRef.current);
+    });
+  };
+
   const sendChat = async () => {
     const clean = text.trim();
     if (busy || !clean) return;
+    setEmojiOpen(false);
     setBusy(true);
     setErr("");
     try {
@@ -88,12 +117,20 @@ export function TgChannelComposer({
 
   return (
     <div className="tg-chan-foot">
+      {emojiOpen && (
+        <EmojiPickerPopover
+          triggerRef={emojiBtnRef}
+          onSelect={insertEmoji}
+          onClose={() => setEmojiOpen(false)}
+        />
+      )}
       <div className="tg-chat-bar">
         <button
           type="button"
           className="tg-mode-toggle"
           onClick={() => {
             setErr("");
+            setEmojiOpen(false);
             onModeChange("work");
           }}
           title="切换为剧集动态（关联影视作品与星级评分）"
@@ -121,6 +158,17 @@ export function TgChannelComposer({
               }
             }}
           />
+          <button
+            ref={emojiBtnRef}
+            type="button"
+            className={`tg-emoji-trigger${emojiOpen ? " on" : ""}`}
+            onClick={() => setEmojiOpen((v) => !v)}
+            title="选择表情包"
+            aria-label="选择表情包"
+            aria-expanded={emojiOpen}
+          >
+            <IcoSmile size={18} strokeWidth={1.9} />
+          </button>
         </div>
 
         <button

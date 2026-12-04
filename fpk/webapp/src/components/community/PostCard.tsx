@@ -31,6 +31,7 @@ import { CommunityAvatar } from "./CommunityAvatar";
 import { PostReplyThread, avatarColor } from "./PostReplyThread";
 import { ReactionBar } from "./ReactionBar";
 import { ReportDialog } from "./ReportDialog";
+import { RichEmojiText } from "./RichEmojiText";
 import { UserProfilePopover, type UserCardSeed } from "./UserProfilePopover";
 import "../../styles/56-community.css";
 
@@ -352,7 +353,11 @@ export function PostCard({
         post.title && <h4 className="cv2-post-title">{post.title}</h4>
       )}
 
-      {post.body && <p className="cv2-post-body">{post.body}</p>}
+      {post.body && (
+        <p className="cv2-post-body">
+          <RichEmojiText text={post.body} />
+        </p>
+      )}
 
       {/* 反馈建议：官方采纳/进度备注展示条 */}
       {isFeedback && curPlan.note && (

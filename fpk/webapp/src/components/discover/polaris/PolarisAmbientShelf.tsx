@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm, Star as IcoStar } from "lucide-react";
 import { tmdbImg } from "../../../lib/images";
+import { useHorizontalFade } from "../../../hooks/useHorizontalFade";
 import type { TmdbDiscoverItem } from "../../../types";
 import { PolarisSegmented } from "./PolarisSegmented";
 
@@ -30,11 +31,15 @@ export function PolarisAmbientShelf<T extends string>({
   onOpen: (it: TmdbDiscoverItem) => void;
 }) {
   const shelfRef = useRef<HTMLDivElement | null>(null);
+  const fade = useHorizontalFade(shelfRef, [swapKey, items.length, loading]);
   const firstArt = items.find((x) => x.backdropPath || x.poster);
   const bgUrl = firstArt ? tmdbImg(firstArt.backdropPath || firstArt.poster, "w780") : "";
 
   const scrollBy = (dir: number) => {
-    shelfRef.current?.scrollBy({ left: dir * 640, behavior: "smooth" });
+    const el = shelfRef.current;
+    if (!el) return;
+    const step = Math.max(360, Math.round(el.clientWidth * 0.78));
+    el.scrollBy({ left: dir * step, behavior: "smooth" });
   };
 
   return (
@@ -81,7 +86,7 @@ export function PolarisAmbientShelf<T extends string>({
           ))}
         </div>
       ) : (
-        <div ref={shelfRef} key={swapKey} className="pdisc-shelf pdisc-shelf--poster is-swap">
+        <div ref={shelfRef} key={swapKey} data-hfade={fade} className="pdisc-shelf pdisc-shelf--poster is-swap">
           {items.slice(0, 18).map((it, i) => {
             const poster = tmdbImg(it.poster, "w500");
             const inLib = libChecker(it);

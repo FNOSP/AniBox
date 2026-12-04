@@ -295,6 +295,7 @@ pub async fn handle_request(app: tauri::AppHandle, request: Request<Vec<u8>>) ->
         .status(200)
         .header("content-type", "image/webp")
         .header("cache-control", "no-cache") // 文件名带 ?v=，靠版本参数破缓存
+        .header("access-control-allow-origin", "*") // 允许前端 canvas 采样顶栏反色与动态环境光
         .body(bytes)
         .unwrap_or_else(|_| not_found())
 }

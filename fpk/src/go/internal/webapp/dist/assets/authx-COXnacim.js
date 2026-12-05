@@ -1,0 +1,1 @@
+async function r(i,t){let e="";if(t!=null)try{e=typeof t=="string"?t:JSON.stringify(t)}catch{e=""}try{const n=await fetch("/app/anibox/api/bridge/fnos/authx",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"include",body:JSON.stringify({path:i,dataJson:e})}).then(o=>o.json());if(n&&n.ok&&n.authx)return n.authx}catch{}return""}export{r as genAuthxWeb};

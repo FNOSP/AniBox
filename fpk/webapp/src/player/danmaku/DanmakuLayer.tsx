@@ -2,7 +2,7 @@
 // 画布与控制面板解耦：画布只负责叠放渲染；所有 UI 菜单严格走 mpv clear 浅灰纱底弹窗，不再自带第二套样式弹层。
 
 import { useEffect, useRef, useState } from "react";
-import { DanmakuEngine, DEFAULT_DANMAKU_STYLE, type DanmakuStyle } from "./DanmakuEngine";
+import { DanmakuEngine, DEFAULT_DANMAKU_STYLE, sanitizeDanmakuStyle, type DanmakuStyle } from "./DanmakuEngine";
 import { DanmakuService, type DanmakuMeta, type FilterConfig } from "./DanmakuService";
 
 export interface DanmakuCandidate {
@@ -68,10 +68,9 @@ export function DanmakuLayer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<DanmakuEngine | null>(null);
   const serviceRef = useRef<DanmakuService | null>(null);
-  const [style, setStyle] = useState<DanmakuStyle>(() => ({
-    ...DEFAULT_DANMAKU_STYLE,
-    ...DanmakuService.loadStyle(),
-  }));
+  const [style, setStyle] = useState<DanmakuStyle>(() =>
+    sanitizeDanmakuStyle(DanmakuService.loadStyle() as Partial<Record<keyof DanmakuStyle, unknown>>),
+  );
   const [filter, setFilter] = useState<FilterConfig>({ blacklist: [], blockTypes: [], blockColor: false });
   const [offsetSec, setOffsetSec] = useState(0);
   const [meta, setMeta] = useState<DanmakuMeta | null>(null);
@@ -159,7 +158,8 @@ export function DanmakuLayer({
     let mo: MutationObserver | null = null;
     if (typeof MutationObserver !== "undefined") {
       mo = new MutationObserver(() => {
-        if (!attachedVideo || !attachedVideo.isConnected) {
+        const cur = stage.querySelector("video");
+        if (!attachedVideo || !attachedVideo.isConnected || (cur && cur !== attachedVideo)) {
           attachedVideo = null;
           tryAttach();
         }
@@ -205,7 +205,7 @@ export function DanmakuLayer({
   });
 
   actionsRef.current = {
-    patchStyle: (patch) => setStyle((s) => ({ ...s, ...patch })),
+    patchStyle: (patch) => setStyle((s) => sanitizeDanmakuStyle(patch, s)),
     resetStyle: () => setStyle({ ...DEFAULT_DANMAKU_STYLE }),
     toggleBlockKey: (key) => {
       const svc = serviceRef.current;

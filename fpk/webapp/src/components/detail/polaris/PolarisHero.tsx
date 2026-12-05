@@ -18,9 +18,11 @@ import {
   CalendarCheck as IcoCalCheck,
   CalendarPlus as IcoCalPlus,
   ChevronDown as IcoChevronDownL,
+  MessageSquarePlus as IcoReview,
 } from "lucide-react";
 import { PlayGlyph } from "../../common/PlayGlyph";
 import { STATUS_CN } from "../../../lib/region";
+import { DetailReviewModal } from "../DetailReviewModal";
 import { useFavorite } from "../useFavorite";
 import { useTraktWatch } from "../useTraktWatch";
 import { epLabel } from "./shared";
@@ -51,6 +53,7 @@ export function PolarisHero({
   m: PolarisModel;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const { ref: overviewRef, overflow } = useOverflowCheck(m.overview);
   /* 收藏键：与 MovieHeroEditorial 共用同一 hook（同一套 favorite_get / favorite_toggle 与事件广播） */
   const { fav, favGuid, busy: favBusy, toggle: toggleFav } = useFavorite(m.favItem);
@@ -109,15 +112,26 @@ export function PolarisHero({
           <div className="pdt-meta">
             {m.rating != null && m.rating > 0 && (
               <span className="pdt-rating" title={ratingVotes}>
-                <svg className="pdt-tmdb-logo" viewBox="0 0 24 24" aria-label="TMDB" role="img">
+                <svg
+                  className="pdt-tmdb-logo"
+                  viewBox="0 0 24 24"
+                  aria-label={m.ratingSource === "bgm" ? "BGM" : "TMDB"}
+                  role="img"
+                >
                   <rect x="1" y="6" width="22" height="12" rx="3" fill="currentColor" opacity="0.18" />
                   <text x="12" y="15.4" textAnchor="middle" fontSize="7.4" fontWeight="800" fill="currentColor">
-                    TMDB
+                    {m.ratingSource === "bgm" ? "BGM" : "TMDB"}
                   </text>
                 </svg>
                 <span className="pdt-score">{m.rating.toFixed(1)}</span>
               </span>
             )}
+            {m.bgmRank != null && m.bgmRank > 0 && (
+              <span className="pdt-meta-item pdt-bgm-rank" title="Bangumi 排名">
+                排名 #{m.bgmRank}
+              </span>
+            )}
+            {m.bgmPlatform && <span className="pdt-meta-item">{m.bgmPlatform}</span>}
             {m.year && <span className="pdt-meta-item">{m.year}</span>}
             {m.isSeries
               ? m.episodes.length > 0 && (
@@ -208,21 +222,18 @@ export function PolarisHero({
               </button>
             )}
 
-            {m.onSubtitle && (
-              <button className="pdt-icon-btn" onClick={m.onSubtitle} title="下载字幕（迅雷 / assrt / OpenSubtitles）">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="5" width="18" height="14" rx="2.6" />
-                  <path d="M7.4 15h3.4M13.6 15h3" />
-                </svg>
-              </button>
-            )}
-
-            {tmdbId > 0 && (
+            {(m.isSeries || tmdbId > 0) && (
               <button
                 className={`pdt-icon-btn${traktWatch.following ? " is-watch" : ""}`}
                 onClick={() => void traktWatch.toggle()}
-                disabled={traktWatch.busy}
-                title={traktWatch.following ? "已加入追剧日历（点击移除）" : "添加到追剧日历"}
+                disabled={traktWatch.busy || tmdbId <= 0}
+                title={
+                  tmdbId <= 0
+                    ? "正在匹配条目…"
+                    : traktWatch.following
+                      ? "已加入追剧日历（点击移除）"
+                      : "添加到追剧日历"
+                }
                 aria-label={traktWatch.following ? "已加入追剧日历" : "添加到追剧日历"}
                 aria-pressed={traktWatch.following}
               >
@@ -234,6 +245,15 @@ export function PolarisHero({
               </button>
             )}
 
+            <button
+              className="pdt-icon-btn"
+              onClick={() => setReviewOpen(true)}
+              title="写评价并发送到讨论区"
+              aria-label="写评价并发送到讨论区"
+            >
+              <IcoReview size={18} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+
             {traktWatch.note && (
               <span className="pdt-action-note" role="status" aria-live="polite">
                 {traktWatch.note}
@@ -242,6 +262,17 @@ export function PolarisHero({
           </div>
         </div>
       </div>
+
+      {reviewOpen && (
+        <DetailReviewModal
+          tmdbId={tmdbId}
+          mediaType={mediaType}
+          title={m.title}
+          year={m.year}
+          poster={m.poster}
+          onClose={() => setReviewOpen(false)}
+        />
+      )}
     </section>
   );
 }

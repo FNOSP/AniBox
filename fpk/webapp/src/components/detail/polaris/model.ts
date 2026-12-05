@@ -21,6 +21,7 @@ import type {
   TmdbCreditPerson,
 } from "../../../types";
 import type { TmdbRecommendation } from "../tabs/RelatedTab";
+import type { BgmDetailMeta } from "../bgmMeta";
 import type { ImagePools } from "./PolarisArtwork";
 import type { ArtworkRole } from "../../../lib/detailArtwork";
 
@@ -50,6 +51,9 @@ export type PolarisModel = {
   logoLight: string;
   logoDark: string;
   rating: number | null;
+  ratingSource?: "bgm" | "tmdb" | "none";
+  bgmRank?: number | null;
+  bgmPlatform?: string;
   votes: number;
   year: string;
   runtimeMin: number;
@@ -100,6 +104,10 @@ export type PolarisModel = {
   filePath: string;
   /** 当前版本的技术规格（音频流/字幕数/容器） */
   specs: MediaSpecs | null;
+  /** 本地版本/技术规格是否正在加载中（用于展示规格区骨架屏） */
+  specsLoading?: boolean;
+  /** TMDB 扩展详情（艺术图/演职员/推荐）是否已完成加载 */
+  tmdbDone?: boolean;
 
   /* ── 次级内容 ── */
   /** [lc-2417] 艺术图选择器的三套候选池（TMDB file_path，前端自己拼 size）。
@@ -108,6 +116,8 @@ export type PolarisModel = {
   imagePools: ImagePools;
   /** [lc-2417] 已存图片偏好：role → 本地文件绝对路径（空 = 用默认） */
   artworkPicks: Partial<Record<ArtworkRole, string>>;
+  /** 已存偏好对应的 TMDB 源路径：role → TMDB file_path（用于列表去重） */
+  artworkSources?: Partial<Record<ArtworkRole, string>>;
   /** [lc-2417] 未设偏好时各角色"默认展示"的那张（用于高亮当前生效项） */
   artworkDefaults: Partial<Record<ArtworkRole, string>>;
   /** [lc-2417] 设为偏好 / 恢复默认。null → 恢复默认 */
@@ -124,6 +134,20 @@ export type PolarisModel = {
   recommendations: TmdbRecommendation[];
   /** Bangumi 主题标签 */
   tags: BgmTag[];
+  /** Bangumi 扩展资料（平台/话数/制作班底/别名/收藏统计/外链） */
+  bgmMeta?: BgmDetailMeta | null;
+  /** Bangumi 1–10 分评分分布 */
+  bgmCounts?: Record<string, number> | null;
+  /** 当前条目是否判定为动画（用于未命中时提供轻量级重试/手动匹配入口） */
+  bgmIsAnime?: boolean;
+  /** Bangumi 自动匹配进行中 */
+  bgmMatchBusy?: boolean;
+  /** Bangumi 自动匹配失败信息 */
+  bgmMatchErr?: string;
+  /** 重新发起 Bangumi 自动匹配 */
+  onRetryBgm?: () => void;
+  /** 手动纠正 Bangumi 匹配弹窗入口 */
+  onRematchBgm?: () => void;
 
   /* ── 标签页（沿用 DetailView 的七个面板，不重写）── */
   tabsNav: ReactNode;

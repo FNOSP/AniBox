@@ -114,8 +114,9 @@ async function smWriteServer(guid: string, skipStart: number, skipEnd: number): 
 
 async function smSeasonEpisodes(seasonGuid: string): Promise<string[]> {
   try {
+    // [lc-2568] platform 层已解包 fnOS 的 {code,data} 包裹 → 这里直接拿 {list,total}
     const r = await invoke<any>("get_items", { parentGuid: seasonGuid, page: 1, pageSize: 200 });
-    const list = (r && r.data && Array.isArray(r.data.list)) ? r.data.list : [];
+    const list = (r && Array.isArray(r.list)) ? r.list : ((r && r.data && Array.isArray(r.data.list)) ? r.data.list : []);
     return list
       .filter((it: any) => String(it?.type ?? "").toLowerCase() === "episode" && it.guid)
       .map((it: any) => String(it.guid));

@@ -186,9 +186,9 @@ export function PolarisCast({
             {list.map((c, i) => {
               const raw = String(c.profile ?? "").trim();
               // profile 有两种形态：TMDB 相对路径（/xx.jpg）与完整代理 URL（见 DetailView 的 castResolved）
-              const src = raw ? (raw.startsWith("http") ? raw : tmdbImg(raw, "w185")) : "";
+              const src = raw ? (raw.startsWith("http") || raw.startsWith("fntvimg://") ? raw : tmdbImg(raw, "w185")) : "";
               const char = String(c.character ?? c.roles?.[0]?.character ?? "").trim();
-              const clickable = !!onOpenPerson && Number(c.id ?? 0) > 0;
+              const clickable = !!onOpenPerson && (Number(c.id ?? 0) > 0 || Boolean(String(c.name ?? "").trim()));
               return (
                 <button
                   type="button"

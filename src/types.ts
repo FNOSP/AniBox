@@ -488,6 +488,10 @@ export type PersonWork = {
   episodeCount?: number;
   /** BGM 条目类型码（2 动画 / 6 三次元 …） */
   subjectType?: number;
+  /** 本地/飞牛媒体库匹配命中的条目 guid（用于直达库内可播详情页） */
+  libraryGuid?: string;
+  /** 本地/飞牛媒体库匹配命中的条目摘要 */
+  libraryItem?: MediaItem;
 };
 
 /** 演员页的人物资料（TMDB / Bangumi 归一后的统一形状） */
@@ -508,6 +512,10 @@ export type PersonInfo = {
   placeOfBirth?: string;
   /** TMDB：known_for_department */
   knownFor?: string;
+  /** TMDB：性别（1 女 / 2 男 / 3 非二元 / 0 未知） */
+  gender?: number;
+  /** TMDB：别名列表 */
+  alsoKnownAs?: string[];
   /** Bangumi：职业列表 */
   career?: string[];
   bloodType?: string;

@@ -26,25 +26,32 @@
   position: absolute;
   inset: 0;
   z-index: 0;
+  overflow: hidden;
+  background: var(--ph-bg);
+}
+.poster-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: linear-gradient(
     100deg,
-    var(--ph-bg) 30%,
-    rgba(255, 255, 255, 0.07) 48%,
-    var(--ph-bg) 66%
+    transparent 20%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 80%
   );
-  background-size: 300% 100%;
+  transform: translate3d(-100%, 0, 0);
   animation: posterShimmer 1.25s linear infinite;
 }
 @keyframes posterShimmer {
-  from { background-position: 130% 0; }
-  to { background-position: -30% 0; }
+  from { transform: translate3d(-100%, 0, 0); }
+  to { transform: translate3d(100%, 0, 0); }
 }
 .poster-box > img {
   position: relative;
   z-index: 1;
 }
 @media (prefers-reduced-motion: reduce) {
-  .poster-skeleton { animation: none; }
+  .poster-skeleton::after { animation: none; }
 }
 
 .card:hover .poster-box {

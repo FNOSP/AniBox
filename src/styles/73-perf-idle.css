@@ -1,0 +1,29 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   [perf-idle] 窗口后台 / 页面非激活态的装饰动画自动休眠层
+   ──────────────────────────────────────────────────────────────────────────────
+   设计原则：
+     · 窗口处于前台时 100% 保持所有现有动画效果（Ken Burns / 品牌浮动 / 骨架流光等）
+       一帧不改、一毫秒不减；
+     · 一旦窗口切到后台（例如 mpv/PotPlayer 在前台看视频、切去其它应用或隐藏到托盘，
+       由 useWindowActive 在 <html> 挂 data-win-inactive="1"），或首页轮播被切到其它视图
+       （.sphot-hero.is-inactive），自动将常驻无限装饰动画置为 animation-play-state: paused，
+       避免 WebView2 合成器在后台仍以 60~144fps 重绘整屏与上层 backdrop-filter；
+     · 窗口重新回到前台瞬间原位无缝续播，视觉完全无感知。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* 首页被切离激活态（或页面隐藏）时暂停全屏 Ken Burns 呼吸 */
+.sphot-hero.is-inactive .sphot-bg-media {
+  animation-play-state: paused !important;
+}
+
+/* 窗口切到后台 / 播片遮挡 / 隐藏到托盘：暂停常驻无限装饰动画 */
+html[data-win-inactive="1"] .sphot-bg-media,
+html[data-win-inactive="1"] .pdt-backdrop-img,
+html[data-win-inactive="1"] .tb-brand-logo .mark,
+html[data-win-inactive="1"] .poster-skeleton::after,
+html[data-win-inactive="1"] .skel,
+html[data-win-inactive="1"] .sphot-dot-fill,
+html[data-win-inactive="1"] .sphot-thumb-fill,
+html[data-win-inactive="1"] .pdisc-mq-bar b {
+  animation-play-state: paused !important;
+}

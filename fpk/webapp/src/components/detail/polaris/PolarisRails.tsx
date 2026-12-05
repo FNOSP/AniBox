@@ -21,7 +21,7 @@
  */
 import { useRef, useState } from "react";
 import { useRailArrows, type RailFade } from "./RailArrows";
-import { imgUrl, tmdbImg } from "../../../lib/images";
+import { tmdbImg } from "../../../lib/images";
 import type { TmdbCreditPerson } from "../../../types";
 import type { TmdbRecommendation } from "../tabs/RelatedTab";
 
@@ -255,9 +255,9 @@ export function PolarisRecommendations({
           <div className="pdt-recs-scroller" data-hfade={fade} ref={ref}>
             {list.map((r) => {
               const src = r.backdrop
-                ? tmdbImg(r.backdrop, "w780")
+                ? (r.backdrop.startsWith("http") ? r.backdrop : tmdbImg(r.backdrop, "w780"))
                 : r.poster
-                  ? imgUrl(r.poster)
+                  ? (r.poster.startsWith("http") ? r.poster : tmdbImg(r.poster, "w500"))
                   : "";
               return (
                 <button

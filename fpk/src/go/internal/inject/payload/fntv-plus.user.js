@@ -298,7 +298,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
     "src/preload/web/diag.ts"() {
       "use strict";
       init_logger();
-      API = "/app/fntvplus/api/client-log";
+      API = "/app/anibox/api/client-log";
       buf = [];
       timer = null;
       authxMap = [];
@@ -546,7 +546,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
     const path = String(url || "");
     try {
       const dataJson = data === void 0 || data === null ? "" : JSON.stringify(data);
-      const r = await fetch("/app/fntvplus/api/bridge/fnos/authx", {
+      const r = await fetch("/app/anibox/api/bridge/fnos/authx", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -746,19 +746,19 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
       ipcRenderer = {
         invoke(channel, ...args) {
           if (channel === "settings:get") {
-            return apiGet("/app/fntvplus/api/settings").catch(() => loadSettings());
+            return apiGet("/app/anibox/api/settings").catch(() => loadSettings());
           }
           if (typeof channel === "string" && channel.startsWith("settings:set-")) {
             const key = settingKey(channel.replace("settings:set-", ""));
             if (channel === "settings:set-tmdb-direct") {
               const a = args[0] || {};
-              return apiPost("/app/fntvplus/api/settings", {
+              return apiPost("/app/anibox/api/settings", {
                 tmdbDirectConnect: !!a.enabled,
                 tmdbDirectIp: a.ip || null
               });
             }
             if (channel === "settings:set-custom-proxy") {
-              return apiPost("/app/fntvplus/api/settings", {
+              return apiPost("/app/anibox/api/settings", {
                 customProxyEnabled: !!args[0],
                 customProxy: typeof args[1] === "string" ? args[1].trim() : ""
               });
@@ -766,7 +766,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
             if (channel === "settings:set-danmu-api") {
               const a = args[0] || {};
               const base = String(a.base || "").trim().replace(/\/+$/, "");
-              return apiPost("/app/fntvplus/api/settings", {
+              return apiPost("/app/anibox/api/settings", {
                 danmuApiEnabled: !!a.enabled,
                 danmuApiBase: base
               }).then(() => {
@@ -778,19 +778,19 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
             }
             if (channel === "settings:set-dandanplay-credentials") {
               const a = args[0] || {};
-              return apiPost("/app/fntvplus/api/settings", {
+              return apiPost("/app/anibox/api/settings", {
                 dandanplayAppId: String(a.appId || "").trim(),
                 dandanplayAppSecret: String(a.appSecret || "").trim()
               });
             }
             if (channel === "settings:set-bili-danmaku-style") {
               const a = args[0] || {};
-              return apiPost("/app/fntvplus/api/settings", {
+              return apiPost("/app/anibox/api/settings", {
                 biliDanmakuBlockTypes: Array.isArray(a.blockTypes) ? a.blockTypes : [],
                 biliDanmakuBlacklist: typeof a.blacklist === "string" ? a.blacklist : ""
               });
             }
-            const p = apiPost("/app/fntvplus/api/settings", { [key]: args[0] });
+            const p = apiPost("/app/anibox/api/settings", { [key]: args[0] });
             p.then(() => {
               const s = loadSettings();
               s[key] = args[0];
@@ -801,27 +801,27 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
           }
           if (typeof channel === "string" && channel.startsWith("settings:get-")) {
             if (channel === "settings:get-custom-proxy") {
-              return apiGet("/app/fntvplus/api/settings").then((s) => {
+              return apiGet("/app/anibox/api/settings").then((s) => {
                 const raw = s ? s.customProxy : void 0;
                 const u = typeof raw === "string" ? raw.trim() : "";
                 return { enabled: !!(s && s.customProxyEnabled) && !!u, proxyUrl: u, dirty: raw != null && typeof raw !== "string" };
               });
             }
             if (channel === "settings:get-bili-danmaku-blocktypes-file") {
-              return apiGet("/app/fntvplus/api/settings").then((s) => ({
+              return apiGet("/app/anibox/api/settings").then((s) => ({
                 blockTypes: Array.isArray(s && s.biliDanmakuBlockTypes) ? s.biliDanmakuBlockTypes : []
               }));
             }
             const key = settingKey(channel.replace("settings:get-", ""));
-            return apiGet("/app/fntvplus/api/settings").then((s) => s && s[key] !== void 0 ? s[key] : loadSettings()[key]);
+            return apiGet("/app/anibox/api/settings").then((s) => s && s[key] !== void 0 ? s[key] : loadSettings()[key]);
           }
-          if (channel === "trakt:get-status") return apiGet("/app/fntvplus/api/bridge/trakt/status");
-          if (channel === "trakt:get-credentials") return apiGet("/app/fntvplus/api/bridge/trakt/credentials");
+          if (channel === "trakt:get-status") return apiGet("/app/anibox/api/bridge/trakt/status");
+          if (channel === "trakt:get-credentials") return apiGet("/app/anibox/api/bridge/trakt/credentials");
           if (channel === "trakt:save-credentials") {
-            return apiPost("/app/fntvplus/api/bridge/trakt/credentials", { client_id: args[0], client_secret: args[1] });
+            return apiPost("/app/anibox/api/bridge/trakt/credentials", { client_id: args[0], client_secret: args[1] });
           }
           if (channel === "trakt:device-start") {
-            return apiPost("/app/fntvplus/api/bridge/trakt/device/start", {}).then((r) => {
+            return apiPost("/app/anibox/api/bridge/trakt/device/start", {}).then((r) => {
               if (r && r.device_code && !globalThis.__fntvTraktPoll) {
                 const dc = r.device_code;
                 const iv = Number(r.interval) > 0 ? Number(r.interval) * 1e3 : 5e3;
@@ -835,11 +835,11 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
                   });
                 };
                 globalThis.__fntvTraktPoll = setInterval(() => {
-                  apiPost("/app/fntvplus/api/bridge/trakt/device/token", { device_code: dc }).then((p) => {
+                  apiPost("/app/anibox/api/bridge/trakt/device/token", { device_code: dc }).then((p) => {
                     if (p && p.access_token) {
                       clearInterval(globalThis.__fntvTraktPoll);
                       globalThis.__fntvTraktPoll = null;
-                      apiPost("/app/fntvplus/api/bridge/trakt/token", {
+                      apiPost("/app/anibox/api/bridge/trakt/token", {
                         access_token: p.access_token,
                         refresh_token: p.refresh_token,
                         expires_in: p.expires_in
@@ -860,15 +860,15 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
               return r;
             });
           }
-          if (channel === "trakt:clear-credentials") return apiPost("/app/fntvplus/api/bridge/trakt/credentials/clear", {});
-          if (channel === "trakt:device-cancel") return apiPost("/app/fntvplus/api/bridge/trakt/device/cancel", {});
-          if (channel === "trakt:disconnect") return apiPost("/app/fntvplus/api/bridge/trakt/disconnect", {});
+          if (channel === "trakt:clear-credentials") return apiPost("/app/anibox/api/bridge/trakt/credentials/clear", {});
+          if (channel === "trakt:device-cancel") return apiPost("/app/anibox/api/bridge/trakt/device/cancel", {});
+          if (channel === "trakt:disconnect") return apiPost("/app/anibox/api/bridge/trakt/disconnect", {});
           if (channel === "trakt:scrobble") {
             const sc = args[0] && typeof args[0] === "object" ? args[0] : { action: args[0], guid: args[1], progress: args[2] };
             if (loadSettings().traktScrobbleEnabled === false) {
               return Promise.resolve({ ok: false, message: "scrobble \u5DF2\u5173\u95ED" });
             }
-            return apiPost("/app/fntvplus/api/bridge/trakt/scrobble", {
+            return apiPost("/app/anibox/api/bridge/trakt/scrobble", {
               action: sc.action,
               guid: sc.guid,
               progress: sc.progress,
@@ -876,11 +876,11 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
             });
           }
           if (channel === "trakt:sync-watched") {
-            return apiPost("/app/fntvplus/api/bridge/trakt/sync-watched", { cookie: document.cookie });
+            return apiPost("/app/anibox/api/bridge/trakt/sync-watched", { cookie: document.cookie });
           }
           if (channel === "trakt:set-scrobble-enabled") {
             const key = "traktScrobbleEnabled";
-            const p = apiPost("/app/fntvplus/api/settings", { [key]: args[0] });
+            const p = apiPost("/app/anibox/api/settings", { [key]: args[0] });
             p.then(() => {
               const s = loadSettings();
               s[key] = args[0];
@@ -890,65 +890,65 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
             return p;
           }
           if (channel === "trakt:get-scrobble-enabled") {
-            return apiGet("/app/fntvplus/api/settings").then((s) => !!s.traktScrobbleEnabled);
+            return apiGet("/app/anibox/api/settings").then((s) => !!s.traktScrobbleEnabled);
           }
           if (channel === "tmdb:image" || channel === "tmdb:img") {
-            return fetch("/app/fntvplus/api/bridge/tmdb/img?url=" + encodeURIComponent(String(args[0] || ""))).then((r) => r.json()).catch(() => ({ ok: false }));
+            return fetch("/app/anibox/api/bridge/tmdb/img?url=" + encodeURIComponent(String(args[0] || ""))).then((r) => r.json()).catch(() => ({ ok: false }));
           }
-          if (channel === "tmdb:logo") return apiPost("/app/fntvplus/api/bridge/tmdb/logo", args[0] || {});
-          if (channel === "tmdb:show") return apiPost("/app/fntvplus/api/bridge/tmdb/show", args[0] || {});
+          if (channel === "tmdb:logo") return apiPost("/app/anibox/api/bridge/tmdb/logo", args[0] || {});
+          if (channel === "tmdb:show") return apiPost("/app/anibox/api/bridge/tmdb/show", args[0] || {});
           if (channel === "tmdb:season-episodes") {
-            return apiPost("/app/fntvplus/api/bridge/tmdb/season-episodes", args[0] || {});
+            return apiPost("/app/anibox/api/bridge/tmdb/season-episodes", args[0] || {});
           }
-          if (channel === "fanart:logos") return apiPost("/app/fntvplus/api/bridge/fanart/logos", args[0] || {});
-          if (channel === "tvmaze:show") return apiPost("/app/fntvplus/api/bridge/tvmaze/show", args[0] || {});
-          if (channel === "omdb:rating") return apiPost("/app/fntvplus/api/bridge/omdb/rating", args[0] || {});
-          if (channel === "jav:lookup") return apiPost("/app/fntvplus/api/bridge/jav/lookup", args[0] || {});
+          if (channel === "fanart:logos") return apiPost("/app/anibox/api/bridge/fanart/logos", args[0] || {});
+          if (channel === "tvmaze:show") return apiPost("/app/anibox/api/bridge/tvmaze/show", args[0] || {});
+          if (channel === "omdb:rating") return apiPost("/app/anibox/api/bridge/omdb/rating", args[0] || {});
+          if (channel === "jav:lookup") return apiPost("/app/anibox/api/bridge/jav/lookup", args[0] || {});
           if (channel === "jav:image") {
-            return fetch("/app/fntvplus/api/bridge/jav/image?url=" + encodeURIComponent(String(args[0] && args[0].url || ""))).then((r) => r.json()).catch(() => ({ ok: false }));
+            return fetch("/app/anibox/api/bridge/jav/image?url=" + encodeURIComponent(String(args[0] && args[0].url || ""))).then((r) => r.json()).catch(() => ({ ok: false }));
           }
           if (channel === "tmdb:discover") {
-            return apiPost("/app/fntvplus/api/bridge/tmdb/discover", { force: !!args[0] });
+            return apiPost("/app/anibox/api/bridge/tmdb/discover", { force: !!args[0] });
           }
           if (channel === "tmdb:update-ip") {
-            return apiPost("/app/fntvplus/api/bridge/tmdb/update-ip", { force: true });
+            return apiPost("/app/anibox/api/bridge/tmdb/update-ip", { force: true });
           }
           if (channel === "tmdb:update-ip") return Promise.resolve(void 0);
           if (channel === "bangumi:calendar") {
-            return fetch("/app/fntvplus/api/bridge/bangumi/calendar").then((r) => r.json()).catch(() => ({ ok: false, error: "\u7F51\u7EDC\u9519\u8BEF\uFF1A\u65E0\u6CD5\u8FDE\u63A5\u540E\u7AEF" }));
+            return fetch("/app/anibox/api/bridge/bangumi/calendar").then((r) => r.json()).catch(() => ({ ok: false, error: "\u7F51\u7EDC\u9519\u8BEF\uFF1A\u65E0\u6CD5\u8FDE\u63A5\u540E\u7AEF" }));
           }
           if (channel === "douban:discover") {
-            return apiPost("/app/fntvplus/api/bridge/douban/discover", { force: !!args[0] });
+            return apiPost("/app/anibox/api/bridge/douban/discover", { force: !!args[0] });
           }
           if (channel === "douban:image") {
-            return fetch("/app/fntvplus/api/bridge/douban/image?url=" + encodeURIComponent(String(args[0] || ""))).then((r) => r.json()).catch(() => ({ ok: false }));
+            return fetch("/app/anibox/api/bridge/douban/image?url=" + encodeURIComponent(String(args[0] || ""))).then((r) => r.json()).catch(() => ({ ok: false }));
           }
           if (channel === "douban:login-status") {
-            return apiPost("/app/fntvplus/api/bridge/douban/status", {}).then((s) => ({ loggedIn: !!s.loggedIn, note: s.note }));
+            return apiPost("/app/anibox/api/bridge/douban/status", {}).then((s) => ({ loggedIn: !!s.loggedIn, note: s.note }));
           }
           if (channel === "douban:get-watched-items") {
             return collectWatchedItemsFrontend();
           }
           if (channel === "douban:enrich-one") {
             if (!args[0] || !args[0].guid) return Promise.resolve(null);
-            return apiPost("/app/fntvplus/api/bridge/douban/enrich", { item: args[0], cookie: document.cookie }).then((r) => r && r.category !== void 0 ? { guid: args[0].guid, ...r } : null).catch(() => null);
+            return apiPost("/app/anibox/api/bridge/douban/enrich", { item: args[0], cookie: document.cookie }).then((r) => r && r.category !== void 0 ? { guid: args[0].guid, ...r } : null).catch(() => null);
           }
           if (channel === "bangumi:sync-progress") {
-            return apiPost("/app/fntvplus/api/bridge/bangumi/sync-progress", {
+            return apiPost("/app/anibox/api/bridge/bangumi/sync-progress", {
               guid: args[0],
               percentage: args[1],
               item: args[2] || null
             });
           }
           if (channel === "bangumi:probe") {
-            return apiGet("/app/fntvplus/api/bridge/bangumi/probe");
+            return apiGet("/app/anibox/api/bridge/bangumi/probe");
           }
           if (channel === "bangumi:sync-status") {
-            return apiGet("/app/fntvplus/api/bridge/bangumi/sync-status");
+            return apiGet("/app/anibox/api/bridge/bangumi/sync-status");
           }
           if (channel === "douban:enrich-one") return Promise.resolve(null);
           if (channel === "douban:sync-progress") {
-            return apiPost("/app/fntvplus/api/bridge/douban/sync-progress", {
+            return apiPost("/app/anibox/api/bridge/douban/sync-progress", {
               guid: args[0],
               percentage: args[1],
               item: args[2] || null,
@@ -956,7 +956,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
             });
           }
           if (channel === "douban:sync-watched") {
-            return apiPost("/app/fntvplus/api/bridge/douban/sync-watched", {
+            return apiPost("/app/anibox/api/bridge/douban/sync-watched", {
               guid: args[0],
               item: args[1] || null
             });
@@ -964,10 +964,10 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
           if (channel === "douban:manual-cookie") {
             const ck = String(args[0] || "").trim();
             if (!ck) return Promise.resolve({ ok: false, msg: "cookie \u4E3A\u7A7A" });
-            return apiPost("/app/fntvplus/api/settings", { doubanCookie: ck }).then(() => ({ ok: true }));
+            return apiPost("/app/anibox/api/settings", { doubanCookie: ck }).then(() => ({ ok: true }));
           }
           if (channel === "douban:logout") {
-            return apiPost("/app/fntvplus/api/settings", { doubanCookie: "" }).then(() => ({ ok: true }));
+            return apiPost("/app/anibox/api/settings", { doubanCookie: "" }).then(() => ({ ok: true }));
           }
           if (channel === "douban:open-login") {
             return Promise.resolve({ ok: false, msg: "\u7F51\u9875\u7AEF\u4E0D\u652F\u6301\u626B\u7801\u767B\u5F55\uFF0C\u8BF7\u4F7F\u7528\u4E0B\u65B9\u300C\u624B\u52A8\u7C98\u8D34 Cookie\u300D" });
@@ -979,7 +979,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
           if (channel === "settings:check-update") return Promise.resolve({ ok: false, message: "\u7F51\u9875\u7AEF\u66F4\u65B0\u8D70\u98DE\u725B\u5E94\u7528\u4E2D\u5FC3" });
           if (channel === "get-version") return Promise.resolve({ version: "0.30.0-web" });
           if (channel === "get-config" || channel === "get-play-button-config") {
-            return apiGet("/app/fntvplus/api/settings").catch(() => ({}));
+            return apiGet("/app/anibox/api/settings").catch(() => ({}));
           }
           if (channel === "library-index:read") {
             try {
@@ -998,13 +998,13 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
             }
           }
           if (channel === "log-message") return Promise.resolve(void 0);
-          if (channel === "stats:get-info") return apiGet("/app/fntvplus/api/stats");
+          if (channel === "stats:get-info") return apiGet("/app/anibox/api/stats");
           if (channel === "stats:set-enabled") {
-            return apiPost("/app/fntvplus/api/stats/enabled", { enabled: !!args[0] });
+            return apiPost("/app/anibox/api/stats/enabled", { enabled: !!args[0] });
           }
-          if (channel === "stats:ping-now") return apiPost("/app/fntvplus/api/stats/ping", {});
-          if (channel === "stats:reset-id") return apiPost("/app/fntvplus/api/stats/reset", {});
-          if (channel === "feedback:submit") return apiPost("/app/fntvplus/api/feedback", args[0] || {});
+          if (channel === "stats:ping-now") return apiPost("/app/anibox/api/stats/ping", {});
+          if (channel === "stats:reset-id") return apiPost("/app/anibox/api/stats/reset", {});
+          if (channel === "feedback:submit") return apiPost("/app/anibox/api/feedback", args[0] || {});
           if (channel === "settings:verify-unlock-code") return Promise.resolve({ ok: false, message: "\u7F51\u9875\u7AEF\u672A\u9002\u914D\u89E3\u9501\u7801" });
           if (channel === "settings:check-patch" || channel === "settings:apply-patch" || channel === "settings:apply-test-patch" || channel === "settings:rollback-patch") {
             return Promise.resolve({ ok: false, message: "\u7F51\u9875\u7AEF\u4E0D\u652F\u6301\u8865\u4E01\u673A\u5236" });
@@ -1013,19 +1013,19 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
           if (channel === "settings:pick-login-bg" || channel === "settings:pick-mpv-path" || channel === "settings:pick-pot-path") {
             return Promise.resolve({ ok: false, canceled: true });
           }
-          if (channel === "settings:clear-login-bg") return apiPost("/app/fntvplus/api/settings", { loginBg: null });
-          if (channel === "settings:clear-mpv-path") return apiPost("/app/fntvplus/api/settings", { mpvPath: "" });
-          if (channel === "settings:clear-pot-path") return apiPost("/app/fntvplus/api/settings", { potPath: "" });
+          if (channel === "settings:clear-login-bg") return apiPost("/app/anibox/api/settings", { loginBg: null });
+          if (channel === "settings:clear-mpv-path") return apiPost("/app/anibox/api/settings", { mpvPath: "" });
+          if (channel === "settings:clear-pot-path") return apiPost("/app/anibox/api/settings", { potPath: "" });
           if (channel === "settings:diagnostics") {
-            return apiGet("/app/fntvplus/api/settings").then((s) => ({ ok: true, settings: s, ua: navigator.userAgent }));
+            return apiGet("/app/anibox/api/settings").then((s) => ({ ok: true, settings: s, ua: navigator.userAgent }));
           }
           if (channel === "settings:test-custom-proxy") {
-            return apiPost("/app/fntvplus/api/bridge/proxy/test", { proxyUrl: args[1] });
+            return apiPost("/app/anibox/api/bridge/proxy/test", { proxyUrl: args[1] });
           }
           if (channel === "settings:diag-danmu-api") {
-            return apiPost("/app/fntvplus/api/bridge/danmu/diag", args[0] || {});
+            return apiPost("/app/anibox/api/bridge/danmu/diag", args[0] || {});
           }
-          if (channel === "settings:test-danmu-api") return apiPost("/app/fntvplus/api/bridge/danmu/test", { base: args[0] });
+          if (channel === "settings:test-danmu-api") return apiPost("/app/anibox/api/bridge/danmu/test", { base: args[0] });
           if (channel === "play-movie" || channel === "external-play" || channel === "pause" || channel === "media:control") {
             return Promise.resolve(void 0);
           }
@@ -1268,7 +1268,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
                   recapEnd: 0
                 };
               }
-              const ext = await apiPost("/app/fntvplus/api/bridge/skip/external", {
+              const ext = await apiPost("/app/anibox/api/bridge/skip/external", {
                 trimId,
                 season,
                 episode,
@@ -1325,16 +1325,16 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
           if (channel === "skip:next-episode") {
             return Promise.resolve(void 0);
           }
-          if (channel === "mpv:get-render-preset") return apiGet("/app/fntvplus/api/settings").then((s) => s.mpvRenderPreset);
-          if (channel === "mpv:set-render-preset") return apiPost("/app/fntvplus/api/settings", { mpvRenderPreset: args[0] });
-          if (channel === "bili:qr-generate") return apiPost("/app/fntvplus/api/bridge/bili/qr-generate", {});
-          if (channel === "bili:qr-poll") return apiPost("/app/fntvplus/api/bridge/bili/qr-poll", { key: args[0] });
-          if (channel === "bili:cookie-status") return apiGet("/app/fntvplus/api/bridge/bili/status");
+          if (channel === "mpv:get-render-preset") return apiGet("/app/anibox/api/settings").then((s) => s.mpvRenderPreset);
+          if (channel === "mpv:set-render-preset") return apiPost("/app/anibox/api/settings", { mpvRenderPreset: args[0] });
+          if (channel === "bili:qr-generate") return apiPost("/app/anibox/api/bridge/bili/qr-generate", {});
+          if (channel === "bili:qr-poll") return apiPost("/app/anibox/api/bridge/bili/qr-poll", { key: args[0] });
+          if (channel === "bili:cookie-status") return apiGet("/app/anibox/api/bridge/bili/status");
           if (channel === "bili:qr-lib") {
-            return fetch("/app/fntvplus/api/bridge/bili/qr-lib").then((r) => r.text());
+            return fetch("/app/anibox/api/bridge/bili/qr-lib").then((r) => r.text());
           }
-          if (channel === "bili:manual-cookie") return apiPost("/app/fntvplus/api/bridge/bili/manual", { raw: args[0] });
-          if (channel === "bili:clear") return apiPost("/app/fntvplus/api/bridge/bili/clear", {});
+          if (channel === "bili:manual-cookie") return apiPost("/app/anibox/api/bridge/bili/manual", { raw: args[0] });
+          if (channel === "bili:clear") return apiPost("/app/anibox/api/bridge/bili/clear", {});
           if (channel === "bili:open-danmaku-folder") return Promise.resolve(void 0);
           if (channel === "danmaku:prepare") {
             const guid = String(args[0] && args[0].guid || "");
@@ -1360,7 +1360,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
                 const ep = isMovie ? 0 : Number(item.episode_number) || 0;
                 const season = isMovie ? 0 : Number(item.season_number) || 0;
                 if (!title) return { ok: false, error: "\u65E0\u6CD5\u89E3\u6790\u6807\u9898\uFF08tv_title \u4E3A\u7A7A\uFF09" };
-                const r = await apiPost("/app/fntvplus/api/bridge/danmaku/prepare", {
+                const r = await apiPost("/app/anibox/api/bridge/danmaku/prepare", {
                   title,
                   ep,
                   season,
@@ -1374,26 +1374,26 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
             })();
           }
           if (channel === "danmaku:candidates") {
-            return apiPost("/app/fntvplus/api/bridge/danmaku/candidates", args[0] || {});
+            return apiPost("/app/anibox/api/bridge/danmaku/candidates", args[0] || {});
           }
           if (channel === "danmaku:pick") {
-            return apiPost("/app/fntvplus/api/bridge/danmaku/pick", args[0] || {});
+            return apiPost("/app/anibox/api/bridge/danmaku/pick", args[0] || {});
           }
           if (channel === "danmaku:clear") {
-            return apiPost("/app/fntvplus/api/bridge/danmaku/clear", args[0] || {});
+            return apiPost("/app/anibox/api/bridge/danmaku/clear", args[0] || {});
           }
           if (channel === "dandanplay:status") {
-            return apiGet("/app/fntvplus/api/bridge/dandanplay/status");
+            return apiGet("/app/anibox/api/bridge/dandanplay/status");
           }
           if (channel === "dandanplay:test") {
             const a = args[0] || {};
-            return apiPost("/app/fntvplus/api/bridge/dandanplay/test", { keyword: a.keyword || "" });
+            return apiPost("/app/anibox/api/bridge/dandanplay/test", { keyword: a.keyword || "" });
           }
           if (channel === "person:tmdb-brief" || channel === "person:tmdb-credits") {
             const ep = channel === "person:tmdb-brief" ? "brief" : "credits";
             const a = args[0];
             const body = a && typeof a === "object" ? Object.assign({}, a, { cookie: document.cookie }) : { guid: a, cookie: document.cookie };
-            return apiPost("/app/fntvplus/api/bridge/person/" + ep, body);
+            return apiPost("/app/anibox/api/bridge/person/" + ep, body);
           }
           if (channel === "settings:open-external") {
             try {
@@ -1403,7 +1403,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
             return Promise.resolve();
           }
           if (channel === "trakt:clear-credentials") {
-            return apiPost("/app/fntvplus/api/bridge/trakt/disconnect", {});
+            return apiPost("/app/anibox/api/bridge/trakt/disconnect", {});
           }
           if (channel === "fnos-gen-authx") {
             return genAuthxAsync(String(args[0] || ""), args[1]);
@@ -1416,7 +1416,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
             return Promise.resolve();
           }
           if (channel === "app:qr-image") {
-            return fetch("/app/fntvplus/qrcode.png").then((r) => r.ok ? r.blob() : Promise.reject(new Error("http " + r.status))).then((blob) => new Promise((resolve2) => {
+            return fetch("/app/anibox/qrcode.png").then((r) => r.ok ? r.blob() : Promise.reject(new Error("http " + r.status))).then((blob) => new Promise((resolve2) => {
               const fr = new FileReader();
               fr.onload = () => resolve2({ ok: true, dataUri: fr.result });
               fr.onerror = () => resolve2({ ok: false });
@@ -1450,7 +1450,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
         },
         once(channel, cb) {
           if (channel === "version-info") {
-            apiGet("/app/fntvplus/api/status").then((st) => {
+            apiGet("/app/anibox/api/status").then((st) => {
               const v = st && st.version || "";
               if (!v) return;
               const disp = /^\d+\.\d+(\.\d+)*$/.test(v) ? v + "-web" : v;
@@ -1684,7 +1684,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
   }
 
   // src/preload/core/pageMode.ts
-  var GW_PREFIX = "/app/fntvplus";
+  var GW_PREFIX = "/app/anibox";
   function pagePath() {
     return pagePathOf(location.pathname || "");
   }
@@ -2855,7 +2855,7 @@ try{if(typeof window!=='undefined'){if(typeof window.require==='undefined'){wind
   // src/preload/plugins/customLogo.ts
   init_electron();
   init_logger();
-  var LOGO_API_BASE = "/app/fntvplus/api/bridge/logos/";
+  var LOGO_API_BASE = "/app/anibox/api/bridge/logos/";
   var log6 = logger_default;
   var STORAGE_KEY = "fntvLogo.custom";
   var CUSTOM_DATA_KEY = "fntvLogo.customData";
@@ -19726,7 +19726,7 @@ html.fntv-boot-hide #root{visibility:hidden}
               return "(\u672A\u914D\u7F6E)";
             }
           };
-          const st = await fetch("/app/fntvplus/api/status", { credentials: "include" }).then((x) => x.json()).catch(() => null);
+          const st = await fetch("/app/anibox/api/status", { credentials: "include" }).then((x) => x.json()).catch(() => null);
           const s = await ipcRenderer.invoke("settings:get");
           const lines = [];
           lines.push("== \u8FD0\u884C\u73AF\u5883 ==");
@@ -19842,7 +19842,7 @@ html.fntv-boot-hide #root{visibility:hidden}
       logFooter.appendChild(livePre);
       secDebug.el.appendChild(logFooter);
       const fetchLiveLog = () => {
-        fetch("/app/fntvplus/api/logs?lines=300", { credentials: "include" }).then((r) => r.text()).then((txt) => {
+        fetch("/app/anibox/api/logs?lines=300", { credentials: "include" }).then((r) => r.text()).then((txt) => {
           const stick = livePre.scrollTop + livePre.clientHeight >= livePre.scrollHeight - 30;
           livePre.textContent = txt || "(\u7A7A)";
           if (stick) livePre.scrollTop = livePre.scrollHeight;
@@ -19964,7 +19964,7 @@ html.fntv-boot-hide #root{visibility:hidden}
         ipcRenderer.once("version-info", (_e, info) => {
           if (!info || !info.version) return;
           const ver = String(info.version).replace(/-web$/, "");
-          const bt = "2026-12-05 12:19" ? " (2026-12-05 12:19)" : "";
+          const bt = "2026-12-05 19:41" ? " (2026-12-05 19:41)" : "";
           aboutVer.textContent = "\u7248\u672C\uFF1Av" + ver + bt;
         });
       } catch (_) {
@@ -20774,7 +20774,7 @@ html.fntv-boot-hide #root{visibility:hidden}
       };
       refreshSecurityStatus();
       const authSelf = (password) => {
-        return fetch("/app/fntvplus/api/auth", {
+        return fetch("/app/anibox/api/auth", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",

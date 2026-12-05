@@ -42,7 +42,9 @@ pub async fn ensure(
         }
     }
     let mut cmd = std::process::Command::new(proxy_path);
-    cmd.stdout(std::process::Stdio::null())
+    // [perf-mem] 为 Go 代理设置软内存上限（64MiB），促使 GC 及时归还闲置堆内存给 OS
+    cmd.env("GOMEMLIMIT", "64MiB")
+        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     // CREATE_NO_WINDOW 仅 Windows 有；其它平台无需处理。
     #[cfg(target_os = "windows")]

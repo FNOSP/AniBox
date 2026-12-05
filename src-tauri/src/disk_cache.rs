@@ -31,11 +31,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// [perf] 内存热缓存上限（从 400 张 / 192MB 精简为 120 张 / 48MB）：
+/// [perf] 内存热缓存上限（从 400 张 / 192MB 精简为 80 张 / 24MB）：
 /// 本地 SSD 落盘缓存 + OS 文件页缓存 + WebView2 自身图片缓存已提供多重热加速，
 /// Rust 堆中无须长期囤积 192MB 原始图片字节副本，可显著降低主进程常驻内存占用。
-const MEM_MAX_ENTRIES: usize = 120;
-const MEM_MAX_BYTES: usize = 48 << 20;
+const MEM_MAX_ENTRIES: usize = 80;
+const MEM_MAX_BYTES: usize = 24 << 20;
 /// 磁盘命中后，至少间隔这么久才把「最后访问时间」写回 meta（否则每读一张图都要写一次盘）
 const TOUCH_MIN_INTERVAL_SECS: u64 = 60;
 /// 淘汰目标 = 上限 × 90%（留余量，避免每次 put 都触发一轮淘汰）

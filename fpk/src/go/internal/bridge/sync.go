@@ -52,15 +52,15 @@ func (b *Bridge) doubanWatched(w http.ResponseWriter, r *http.Request) {
 		Force  bool   `json:"force"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req)
-	if req.Cookie == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}, "libraryTotal": 0, "note": "缺少登录 cookie"})
+	fnCall, authed := b.authedFnOSCall(r)
+	if !authed {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"items": []any{}, "libraryTotal": 0, "note": "未完成飞牛授权，无法访问飞牛影视资源"})
 		return
 	}
 	listBody, _ := json.Marshal(map[string]any{
 		"parent_guid": "", "exclude_folder": 1,
 		"sort_column": "sort_title", "sort_type": "ASC",
 	})
-	fnCall := browserFnOSCall(r, req.Cookie)
 	resp, err := b.callFnOSJSON(http.MethodPost, "/v/api/v1/item/list", listBody, fnCall)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"items": []any{}, "libraryTotal": 0, "note": err.Error()})

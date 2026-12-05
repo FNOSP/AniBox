@@ -255,6 +255,11 @@ func (b *Bridge) handleFnOS(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "path 必须以 /v/api/ 开头")
 		return
 	}
+	call, authed := b.authedFnOSCall(r)
+	if !authed {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
 	method := strings.ToUpper(req.Method)
 	if method == "" {
 		method = http.MethodGet
@@ -274,8 +279,13 @@ func (b *Bridge) handleFnOS(w http.ResponseWriter, r *http.Request) {
 		req2.Header.Set("Authx", authx)
 	}
 	req2.Header.Set("Content-Type", "application/json")
-	if req.Cookie != "" {
-		req2.Header.Set("Cookie", req.Cookie)
+	req2.Header.Set("Authorization", call.Authorization)
+	req2.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+	if call.Cookie != "" {
+		req2.Header.Set("Cookie", call.Cookie)
+	}
+	if call.Host != "" {
+		req2.Host = call.Host
 	}
 	resp, err := b.client.Do(req2)
 	if err != nil {
@@ -311,6 +321,10 @@ func (b *Bridge) handleFnOSAuthx(w http.ResponseWriter, r *http.Request) {
 	}
 	if !strings.HasPrefix(req.Path, "/v/api/") {
 		writeErr(w, http.StatusForbidden, "path 必须以 /v/api/ 开头")
+		return
+	}
+	if b.TokenForRequest(r) == "" {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法签名飞牛影视请求")
 		return
 	}
 	authx := genAuthx(req.Path, req.DataJSON)
@@ -853,25 +867,18 @@ func (b *Bridge) traktScrobble(w http.ResponseWriter, r *http.Request) {
 	} else if pct > 100 {
 		pct = 100
 	}
-	// fnOS play/info（签名 + cookie 转发）
+	// fnOS play/info（仅认服务端按用户隔离保存的正规授权 token，严禁转发浏览器原 Cookie）
+	call, authed := b.authedFnOSCall(r)
+	if !authed {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "message": "未完成飞牛授权，无法访问飞牛影视资源"})
+		return
+	}
 	body, _ := json.Marshal(map[string]any{"item_guid": req.GUID})
-	req2, _ := http.NewRequest(http.MethodPost, b.effectiveUpstream()+"/v/api/v1/play/info", strings.NewReader(string(body)))
-	if authx := genAuthx("/v/api/v1/play/info", string(body)); authx != "" {
-		req2.Header.Set("Authx", authx)
-	}
-	req2.Header.Set("Content-Type", "application/json")
-	if req.Cookie != "" {
-		req2.Header.Set("Cookie", req.Cookie)
-	}
-	resp, err := b.client.Do(req2)
+	pr, err := b.callFnOSJSON(http.MethodPost, "/v/api/v1/play/info", json.RawMessage(body), call)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": "读取播放信息失败: " + err.Error()})
 		return
 	}
-	defer resp.Body.Close()
-	var pr map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&pr)
-	resp.Body.Close()
 	data, _ := pr["data"].(map[string]any)
 	item, _ := data["item"].(map[string]any)
 	if item == nil {
@@ -929,7 +936,12 @@ func (b *Bridge) traktSyncWatched(w http.ResponseWriter, r *http.Request) {
 		"sort_type": "DESC", "sort_column": "create_time",
 		"exclude_grouped_video": 1, "page": 1, "page_size": 200,
 	})
-	list, err := b.callFnOSJSON(http.MethodPost, "/v/api/v1/item/list", json.RawMessage(body), browserFnOSCall(r, req.Cookie))
+	call, authed := b.authedFnOSCall(r)
+	if !authed {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "message": "未完成飞牛授权，无法访问飞牛影视资源"})
+		return
+	}
+	list, err := b.callFnOSJSON(http.MethodPost, "/v/api/v1/item/list", json.RawMessage(body), call)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": "item/list 失败: " + err.Error()})
 		return

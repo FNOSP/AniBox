@@ -83,40 +83,40 @@ func (b *Bridge) handleMetadataSearch(arg map[string]any) (any, error) {
 		}
 	} else {
 		var wg sync.WaitGroup
-		wg.Add(2)
+		var tvItems, mvItems []map[string]any
+		var bgmItems []any
+		var tvErr, mvErr string
+		wg.Add(3)
 		go func() {
 			defer wg.Done()
 			items, err := b.tmdbSearchItems(query, "tv", "")
 			if err != nil {
-				r.tErr = err.Error()
+				tvErr = err.Error()
 			} else {
-				r.tmdb = items
+				tvItems = items
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			st, raw, err := b.tmdbGet("/search/movie", map[string]string{"query": query, "include_adult": "false", "page": "1"})
+			items, err := b.tmdbSearchItems(query, "movie", "")
 			if err != nil {
-				r.tErr = publicError(err)
-				return
+				mvErr = err.Error()
+			} else {
+				mvItems = items
 			}
-			_ = st
-			payload := tmdbSearchPayload(raw, true, time.Now().Format("2006-01-02"), 1, query)
-			mvItems, _ := payload["items"].([]map[string]any)
-			r.tmdb = append(r.tmdb, mvItems...)
 		}()
 		go func() {
 			defer wg.Done()
-			r.bgm = b.bgmSearchSubjects(query, 20)
+			bgmItems = b.bgmSearchSubjects(query, 20)
 		}()
 		wg.Wait()
-		// tv 搜索也被上面并发吃了——补一次
-		if len(r.tmdb) == 0 && r.tErr == "" {
-			items, err := b.tmdbSearchItems(query, "tv", "")
-			if err != nil {
-				r.tErr = err.Error()
-			} else {
-				r.tmdb = items
+		r.tmdb = append(tvItems, mvItems...)
+		r.bgm = bgmItems
+		if len(r.tmdb) == 0 {
+			if tvErr != "" {
+				r.tErr = tvErr
+			} else if mvErr != "" {
+				r.tErr = mvErr
 			}
 		}
 	}
@@ -160,7 +160,16 @@ func (b *Bridge) handleMetadataSearch(arg map[string]any) (any, error) {
 		raw := coverFallback(images, []string{"large", "common", "medium", "small", "grid"})
 		poster := ""
 		if raw != "" {
-			poster = "http://fntvimg.localhost/__bgm/" + strings.TrimPrefix(raw, "https://lain.bgm.tv/")
+			clean := strings.TrimPrefix(raw, "https://lain.bgm.tv")
+			clean = strings.TrimPrefix(clean, "http://lain.bgm.tv")
+			clean = strings.TrimPrefix(clean, "//lain.bgm.tv")
+			if strings.HasPrefix(clean, "/") {
+				poster = "/app/fntvplus/img/__bgm" + clean
+			} else if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+				poster = raw
+			} else {
+				poster = "/app/fntvplus/img/__bgm/" + strings.TrimPrefix(clean, "/")
+			}
 		}
 		date := strOf(m["date"])
 		year := ""

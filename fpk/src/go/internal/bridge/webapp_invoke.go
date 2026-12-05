@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"fntvplus/internal/gateway"
@@ -127,13 +128,16 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// fnOS GET / POST 调用的两个薄壳：端点白名单内的路径 + 服务端 Authx 签名。
+	// fnOS GET / POST / DELETE 调用的薄壳：端点白名单内的路径 + 服务端 Authx 签名。
 	fnGet := func(path string) (map[string]any, error) {
 		return b.callFnOSJSON(http.MethodGet, path, nil, call)
 	}
 	fnPost := func(path string, payload any) (map[string]any, error) {
 		raw, _ := json.Marshal(payload)
 		return b.callFnOSJSON(http.MethodPost, path, json.RawMessage(raw), call)
+	}
+	fnDelete := func(path string) (map[string]any, error) {
+		return b.callFnOSJSON(http.MethodDelete, path, nil, call)
 	}
 
 	switch cmd {
@@ -309,45 +313,89 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/item/saveEditDetail", payload) })
-	case "refresh_item": // POST /v/api/v1/refresh（异步任务；payload 由前端按 fnos-metadata-scrap-api 实测口径构造）
-		var payload map[string]any
-		if len(args.raw("payload")) > 0 {
-			if err := json.Unmarshal(args.raw("payload"), &payload); err != nil {
-				writeErr(w, http.StatusBadRequest, "bad payload: "+err.Error())
-				return
-			}
-		}
-		if payload == nil {
-			writeErr(w, http.StatusBadRequest, "缺少 payload")
+	case "refresh_item": // POST /v/api/v1/item/refresh {item_guid, refresh_mode}（对齐 src-tauri/src/lib.rs:1357）
+		p := extractPayloadMap(args)
+		guid := strings.TrimSpace(firstNonEmpty(strOf(p["guid"]), strOf(p["itemGuid"]), strOf(p["item_guid"])))
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/refresh", payload) })
-	case "scrap_search":
-		var payload map[string]any
-		if len(args.raw("payload")) > 0 {
-			if err := json.Unmarshal(args.raw("payload"), &payload); err != nil {
-				writeErr(w, http.StatusBadRequest, "bad payload: "+err.Error())
-				return
-			}
-		}
-		if payload == nil {
-			writeErr(w, http.StatusBadRequest, "缺少 payload")
+		refreshMode := parseRefreshMode(p["mode"], p["refresh_mode"])
+		b.webappCallFn(w, func() (map[string]any, error) {
+			return fnPost("/v/api/v1/item/refresh", map[string]any{
+				"item_guid":    guid,
+				"refresh_mode": refreshMode,
+			})
+		})
+	case "scrap_search": // POST /v/api/v1/scrap/search {source, source_keyword, lan, item_guid?}（对齐 lib.rs:1390）
+		p := extractPayloadMap(args)
+		source := strings.TrimSpace(strOf(p["source"]))
+		keyword := strings.TrimSpace(firstNonEmpty(strOf(p["keyword"]), strOf(p["source_keyword"])))
+		if source == "" || keyword == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 source 或 keyword")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/scrap/search", payload) })
-	case "scrap_rescrap", "scrap_unscrap":
-		var payload map[string]any
-		if len(args.raw("payload")) > 0 {
-			if err := json.Unmarshal(args.raw("payload"), &payload); err != nil {
-				writeErr(w, http.StatusBadRequest, "bad payload: "+err.Error())
-				return
-			}
+		lan := strings.TrimSpace(strOf(p["lan"]))
+		if lan == "" {
+			lan = "zh-CN"
 		}
-		if payload == nil {
-			writeErr(w, http.StatusBadRequest, "缺少 payload")
+		reqBody := map[string]any{
+			"source":         source,
+			"source_keyword": keyword,
+			"lan":            lan,
+		}
+		if ig := strings.TrimSpace(firstNonEmpty(strOf(p["itemGuid"]), strOf(p["item_guid"]))); ig != "" {
+			reqBody["item_guid"] = ig
+		}
+		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/scrap/search", reqBody) })
+	case "scrap_rescrap": // POST /v/api/v1/scrap/rescrap（对齐 lib.rs:1420）
+		p := extractPayloadMap(args)
+		itemGuid := strings.TrimSpace(firstNonEmpty(strOf(p["itemGuid"]), strOf(p["item_guid"])))
+		sourceID := strings.TrimSpace(firstNonEmpty(strOf(p["sourceId"]), strOf(p["source_id"])))
+		source := strings.TrimSpace(strOf(p["source"]))
+		typ := strings.TrimSpace(strOf(p["type"]))
+		if itemGuid == "" || sourceID == "" || source == "" || typ == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 itemGuid / sourceId / source / type")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/scrap/rescrap", payload) })
+		mediaGuids := extractStringSlice(p["mediaGuids"], p["media_guids"])
+		reqBody := map[string]any{
+			"item_guid":   itemGuid,
+			"source_id":   sourceID,
+			"source":      source,
+			"type":        typ,
+			"media_guids": mediaGuids,
+		}
+		if typ == "TV" || typ == "Season" || typ == "Episode" {
+			seasonNum, hasSeason := extractOptInt64(p["seasonNumber"], p["season_number"])
+			if !hasSeason {
+				seasonNum = -1
+			}
+			epNum, hasEp := extractOptInt64(p["episodeNumber"], p["episode_number"])
+			if !hasEp {
+				epNum = -1
+			}
+			tvType := strings.TrimSpace(firstNonEmpty(strOf(p["scrapTvType"]), strOf(p["scrap_tv_type"])))
+			if tvType == "" {
+				if seasonNum == -1 && epNum != -1 {
+					tvType = "MultiEpisode"
+				} else {
+					tvType = "SingleEpisode"
+				}
+			}
+			reqBody["season_number"] = seasonNum
+			reqBody["episode_number"] = epNum
+			reqBody["scrap_tv_type"] = tvType
+		}
+		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/scrap/rescrap", reqBody) })
+	case "scrap_unscrap": // DELETE /v/api/v1/scrap/{guid}（对齐 lib.rs:1469）
+		p := extractPayloadMap(args)
+		guid := strings.TrimSpace(firstNonEmpty(strOf(p["guid"]), strOf(p["itemGuid"]), strOf(p["item_guid"])))
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
+			return
+		}
+		b.webappCallFn(w, func() (map[string]any, error) { return fnDelete("/v/api/v1/scrap/" + url.PathEscape(guid)) })
 
 	/* ── 会话探针（真实校验飞牛影视会话 + 返回统一网关可信用户上下文）── */
 	case "probe_session":
@@ -549,4 +597,88 @@ func (b *Bridge) callFnOSGetQuery(path string, query [][2]string, call fnOSCall)
 	var out map[string]any
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 8*1024*1024)).Decode(&out)
 	return out, nil
+}
+
+// extractPayloadMap 兼容 { payload: {...} } 嵌套传参与直接平铺传参。
+func extractPayloadMap(args webappArgs) map[string]any {
+	out := map[string]any{}
+	if len(args.raw("payload")) > 0 {
+		var nested map[string]any
+		if json.Unmarshal(args.raw("payload"), &nested) == nil && nested != nil {
+			for k, v := range nested {
+				out[k] = v
+			}
+		}
+	}
+	for k, raw := range args {
+		if k == "payload" {
+			continue
+		}
+		if _, exists := out[k]; exists {
+			continue
+		}
+		var v any
+		if json.Unmarshal(raw, &v) == nil {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// parseRefreshMode 对齐 lib.rs:1365：0=ReplaceAll（默认）、1=ComplementMissing。
+func parseRefreshMode(vals ...any) int64 {
+	for _, v := range vals {
+		if v == nil {
+			continue
+		}
+		switch t := v.(type) {
+		case float64:
+			if int64(t) == 1 {
+				return 1
+			}
+			return 0
+		case string:
+			switch strings.TrimSpace(t) {
+			case "complement", "missing", "ComplementMissing", "1":
+				return 1
+			default:
+				return 0
+			}
+		}
+	}
+	return 0
+}
+
+func extractStringSlice(vals ...any) []string {
+	for _, v := range vals {
+		arr, ok := v.([]any)
+		if !ok {
+			continue
+		}
+		out := make([]string, 0, len(arr))
+		for _, it := range arr {
+			if s, ok := it.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return []string{}
+}
+
+func extractOptInt64(vals ...any) (int64, bool) {
+	for _, v := range vals {
+		if v == nil {
+			continue
+		}
+		switch t := v.(type) {
+		case float64:
+			return int64(t), true
+		case string:
+			if n, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64); err == nil {
+				return n, true
+			}
+		}
+	}
+	return 0, false
 }

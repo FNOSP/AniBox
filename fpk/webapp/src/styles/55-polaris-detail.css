@@ -2623,6 +2623,15 @@ html.perf .pdt-ep-card:hover .pdt-ep-img { transform: none !important; }
   border-color: rgba(255, 255, 255, 0.32);
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
 }
+.pdt-tabs .pdt-tabs-card .cv2-discuss-auth,
+.pdt-tabs .pdt-tabs-card .cv2-thread-auth {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+.pdt-tabs .pdt-tabs-card .cv2-discuss-auth-txt,
+.pdt-tabs .pdt-tabs-card .cv2-thread-auth-txt {
+  color: rgba(255, 255, 255, 0.72);
+}
 .pdt-tabs .pdt-tabs-card .cv2-btn-ghost,
 .pdt-tabs .pdt-tabs-card .cmmore {
   height: 32px;

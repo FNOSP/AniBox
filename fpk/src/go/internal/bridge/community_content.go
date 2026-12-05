@@ -126,8 +126,9 @@ func uuidOrErr(s string) (string, error) {
 
 // ───────────────────────── v1 设备头请求（作品公共评论 & 表情/楼中楼删自己的） ─────────────────────────
 
-// communityV1RequestFor /v1 公共评论端点（按当前用户 scope 设备码身份，无需登录；已登录时附带昵称头）。
-func (b *Bridge) communityV1RequestFor(scope string, allowLegacy bool, method, path string, body any) (any, error) {
+// communityV1RequestFor /v1 及兼容评论端点：requireAuth=true 强校验社区账号并带 Bearer，
+// requireAuth=false 为可选鉴权（已登录附带 Bearer + 昵称头，未登录匿名只读）。
+func (b *Bridge) communityV1RequestFor(scope string, allowLegacy bool, method, path string, body any, requireAuth bool) (any, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -144,8 +145,15 @@ func (b *Bridge) communityV1RequestFor(scope string, allowLegacy bool, method, p
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("X-Anibox-Device", b.communityDeviceCodeFor(scope, allowLegacy))
-	if s := b.communitySessionGetFor(scope, allowLegacy); s != nil && strings.TrimSpace(s.Nick) != "" {
-		req.Header.Set("X-Anibox-Nick", url.PathEscape(strings.TrimSpace(s.Nick)))
+	s := b.communitySessionGetFor(scope, allowLegacy)
+	if requireAuth && s == nil {
+		return nil, errors.New("请先登录社区账号")
+	}
+	if s != nil {
+		req.Header.Set("Authorization", "Bearer "+s.Token)
+		if strings.TrimSpace(s.Nick) != "" {
+			req.Header.Set("X-Anibox-Nick", url.PathEscape(strings.TrimSpace(s.Nick)))
+		}
 	}
 	client := &http.Client{
 		Timeout: communityWriteTimeout,
@@ -173,7 +181,7 @@ func (b *Bridge) communityDispatchContent(scope string, allowLegacy bool, cmd st
 		return map[string]any{"enabled": true, "base": communityBase, "nick": nick}, nil
 	case "community_list":
 		mt := strings.TrimSpace(a.str("mediaType"))
-		if mt != "movie" && mt != "tv" {
+		if mt != "movie" && mt != "tv" && mt != "bgm" {
 			return nil, fmt.Errorf("mediaType 非法：%s", mt)
 		}
 		tid := a.integer("tmdbId", 0)
@@ -189,10 +197,10 @@ func (b *Bridge) communityDispatchContent(scope string, allowLegacy bool, cmd st
 			limit = 50
 		}
 		return b.communityV1RequestFor(scope, allowLegacy, http.MethodGet,
-			fmt.Sprintf("/v1/comments?mediaType=%s&tmdbId=%d&cursor=%d&limit=%d", mt, tid, cursor, limit), nil)
+			fmt.Sprintf("/v1/comments?mediaType=%s&tmdbId=%d&cursor=%d&limit=%d", mt, tid, cursor, limit), nil, false)
 	case "community_post":
 		mt := strings.TrimSpace(a.str("mediaType"))
-		if mt != "movie" && mt != "tv" {
+		if mt != "movie" && mt != "tv" && mt != "bgm" {
 			return nil, fmt.Errorf("mediaType 非法：%s", mt)
 		}
 		tid := a.integer("tmdbId", 0)
@@ -219,13 +227,13 @@ func (b *Bridge) communityDispatchContent(scope string, allowLegacy bool, cmd st
 		if p := strings.TrimSpace(a.str("parentId")); p != "" {
 			payload["parentId"] = p
 		}
-		return b.communityV1RequestFor(scope, allowLegacy, http.MethodPost, "/v1/comments", payload)
+		return b.communityV1RequestFor(scope, allowLegacy, http.MethodPost, "/v2/comments", payload, true)
 	case "community_delete":
 		cid := strings.TrimSpace(a.str("id"))
 		if cid == "" || !isProfileID(cid) {
 			return nil, errors.New("缺少或无效评论 id")
 		}
-		if _, err := b.communityV1RequestFor(scope, allowLegacy, http.MethodDelete, "/v1/comments/"+cid, nil); err != nil {
+		if _, err := b.communityV1RequestFor(scope, allowLegacy, http.MethodDelete, "/v1/comments/"+cid, nil, true); err != nil {
 			return nil, err
 		}
 		return map[string]any{"id": cid, "deleted": true}, nil
@@ -239,7 +247,7 @@ func (b *Bridge) communityDispatchContent(scope string, allowLegacy bool, cmd st
 			limit = 50
 		}
 		return b.communityV1RequestFor(scope, allowLegacy, http.MethodGet,
-			fmt.Sprintf("/v1/comments/mine?cursor=%d&limit=%d", cursor, limit), nil)
+			fmt.Sprintf("/v1/comments/mine?cursor=%d&limit=%d", cursor, limit), nil, false)
 
 	/* ── v2 社区内容（community_content.rs）── */
 	case "community_v2_post": // community_content.rs:67 发帖
@@ -290,15 +298,15 @@ func (b *Bridge) communityDispatchContent(scope string, allowLegacy bool, cmd st
 		if after := a.integer("after", 0); after > 0 {
 			qs += fmt.Sprintf("&after=%d", after)
 		}
-		return b.communityGetFor(scope, allowLegacy, "/v2/feed?"+qs)
-	case "community_v2_work": // :128
-		return b.communityGetFor(scope, allowLegacy, fmt.Sprintf("/v2/works/%s/%d", strings.TrimSpace(a.str("mediaType")), a.integer("tmdbId", 0)))
-	case "community_v2_post_detail": // :134
+		return b.communityGetOptionalFor(scope, allowLegacy, "/v2/feed?"+qs)
+	case "community_v2_work": // :128 未登录可只读查看
+		return b.communityGetOptionalFor(scope, allowLegacy, fmt.Sprintf("/v2/works/%s/%d", strings.TrimSpace(a.str("mediaType")), a.integer("tmdbId", 0)))
+	case "community_v2_post_detail": // :134 未登录可只读查看
 		id := strings.TrimSpace(a.str("id"))
 		if id == "" {
 			return nil, errors.New("缺少帖子 id")
 		}
-		return b.communityGetFor(scope, allowLegacy, "/v2/posts/"+queryEscape(id))
+		return b.communityGetOptionalFor(scope, allowLegacy, "/v2/posts/"+queryEscape(id))
 	case "community_v2_delete_post": // :144
 		id := strings.TrimSpace(a.str("id"))
 		if id == "" {
@@ -387,12 +395,12 @@ func (b *Bridge) communityDispatchContent(scope string, allowLegacy bool, cmd st
 			payload["parentId"] = p
 		}
 		return b.communityPostFor(scope, allowLegacy, "/v2/comments", payload)
-	case "community_v2_delete_reply": // :414 v1 设备头删除
+	case "community_v2_delete_reply": // :414 需登录社区账号
 		cid, err := uuidOrErr(a.str("id"))
 		if err != nil {
 			return nil, err
 		}
-		return b.communityV1RequestFor(scope, allowLegacy, http.MethodDelete, "/v1/comments/"+cid, nil)
+		return b.communityV1RequestFor(scope, allowLegacy, http.MethodDelete, "/v1/comments/"+cid, nil, true)
 	case "community_v2_plan_batch": // :429 批量计划状态（45s 缓存）
 		return b.communityPlanBatch(scope, allowLegacy, a)
 	case "community_v2_react_batch": // :544 批量表情聚合（45s 缓存）
@@ -419,10 +427,10 @@ func (b *Bridge) communityPostReplies(scope string, allowLegacy bool, a webappAr
 	}
 	chRes := make(chan merged, 1)
 	go func() {
-		v1, err := b.communityV1RequestFor(scope, allowLegacy, http.MethodGet, fmt.Sprintf("/v1/comments?mediaType=tv&tmdbId=%d&cursor=0&limit=50", ch), nil)
+		v1, err := b.communityV1RequestFor(scope, allowLegacy, http.MethodGet, fmt.Sprintf("/v1/comments?mediaType=tv&tmdbId=%d&cursor=0&limit=50", ch), nil, false)
 		chRes <- merged{v1: v1, v1e: err}
 	}()
-	v2, v2err := b.communityGetFor(scope, allowLegacy, fmt.Sprintf("/v2/works/tv/%d", ch))
+	v2, v2err := b.communityGetOptionalFor(scope, allowLegacy, fmt.Sprintf("/v2/works/tv/%d", ch))
 	m := <-chRes
 	if m.v1e != nil {
 		return nil, m.v1e
@@ -516,7 +524,7 @@ func (b *Bridge) communityPlanBatch(scope string, allowLegacy bool, a webappArgs
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			resolved := map[string]any{"status": "open", "pinned": false, "note": "", "updatedAt": int64(0)}
-			if w, err := b.communityGetFor(scope, allowLegacy, fmt.Sprintf("/v2/works/tv/%d", postPlanChannelID(pid))); err == nil {
+			if w, err := b.communityGetOptionalFor(scope, allowLegacy, fmt.Sprintf("/v2/works/tv/%d", postPlanChannelID(pid))); err == nil {
 				if wm, ok := w.(map[string]any); ok {
 					if arr, ok := wm["comments"].([]any); ok {
 						// comments 按 created_at DESC；取最新一条 badge=admin 且未删除的合法指令
@@ -618,6 +626,7 @@ func nilIfEmpty(s string) any {
 func (b *Bridge) communityReactBatch(scope string, allowLegacy bool, a webappArgs) (any, error) {
 	force := a.boolean("force", false)
 	ids := uniqLimit(a.strArray("postIds"), 40)
+	acctScope := b.communityAccountScopeFor(scope, allowLegacy)
 	type kv struct {
 		pid string
 		v   any
@@ -629,7 +638,7 @@ func (b *Bridge) communityReactBatch(scope string, allowLegacy bool, a webappArg
 		wg.Add(1)
 		go func(i int, pid string) {
 			defer wg.Done()
-			key := "json:cm:react:v1:" + scope + ":" + pid
+			key := "json:cm:react:v2:" + acctScope + ":" + pid
 			if !force {
 				if c := communityCacheGet(key, 45*time.Second); c != nil {
 					results[i] = kv{pid, c}
@@ -639,7 +648,7 @@ func (b *Bridge) communityReactBatch(scope string, allowLegacy bool, a webappArg
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			var resolved any = []any{}
-			if w, err := b.communityGetFor(scope, allowLegacy, fmt.Sprintf("/v2/works/tv/%d", postReactChannelID(pid))); err == nil {
+			if w, err := b.communityGetOptionalFor(scope, allowLegacy, fmt.Sprintf("/v2/works/tv/%d", postReactChannelID(pid))); err == nil {
 				if wm, ok := w.(map[string]any); ok {
 					if arr, ok := wm["comments"].([]any); ok {
 						resolved = aggregateReactions(arr)
@@ -671,14 +680,18 @@ func (b *Bridge) communityReactToggle(scope string, allowLegacy bool, a webappAr
 	if emoji == "" || len(emoji) > 24 || len([]rune(emoji)) > 6 {
 		return nil, errors.New("无效的表情符号")
 	}
-	key := "json:cm:react:v1:" + scope + ":" + pid
+	s := b.communitySessionGetFor(scope, allowLegacy)
+	if s == nil {
+		return nil, errors.New("请先登录社区账号")
+	}
+	key := "json:cm:react:v2:" + scope + ":" + s.AccountID + ":" + pid
 	ch := postReactChannelID(pid)
 
 	if cid := strings.TrimSpace(a.str("removeCommentId")); cid != "" {
 		if !isProfileID(cid) {
 			return nil, errors.New("无效的评论 id")
 		}
-		if _, err := b.communityV1RequestFor(scope, allowLegacy, http.MethodDelete, "/v1/comments/"+cid, nil); err != nil {
+		if _, err := b.communityV1RequestFor(scope, allowLegacy, http.MethodDelete, "/v1/comments/"+cid, nil, true); err != nil {
 			return nil, err
 		}
 		communityCachePut(key, nil)

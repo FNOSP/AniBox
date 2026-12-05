@@ -15,7 +15,7 @@ export async function genAuthxWeb(path: string, data?: unknown): Promise<string>
     }
   }
   try {
-    const r = await fetch("/app/fntvplus/api/bridge/fnos/authx", {
+    const r = await fetch("/app/anibox/api/bridge/fnos/authx", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",

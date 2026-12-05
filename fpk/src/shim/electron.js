@@ -50,7 +50,7 @@ async function genAuthxAsync(url, data) {
   //   dataJson 与后续 fetch body 是同一对象的同一 stringify 形态，字节严格一致。
   try {
     const dataJson = data === undefined || data === null ? '' : JSON.stringify(data);
-    const r = await fetch('/app/fntvplus/api/bridge/fnos/authx', {
+    const r = await fetch('/app/anibox/api/bridge/fnos/authx', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -245,14 +245,14 @@ const ipcRenderer = {
   invoke(channel, ...args) {
     /* ── 设置：服务端持久化（NAS 端 config.json，跨浏览器共享）；失败回退 localStorage 镜像 ── */
     if (channel === 'settings:get') {
-      return apiGet('/app/fntvplus/api/settings').catch(() => loadSettings());
+      return apiGet('/app/anibox/api/settings').catch(() => loadSettings());
     }
     if (typeof channel === 'string' && channel.startsWith('settings:set-')) {
       const key = settingKey(channel.replace('settings:set-', ''));
       // 特例：桌面版 handler 会拆字段的复合设置（键名与桌面 config.json 对齐）
       if (channel === 'settings:set-tmdb-direct') {
         const a = args[0] || {};
-        return apiPost('/app/fntvplus/api/settings', {
+        return apiPost('/app/anibox/api/settings', {
           tmdbDirectConnect: !!a.enabled,
           tmdbDirectIp: a.ip || null,
         });
@@ -260,7 +260,7 @@ const ipcRenderer = {
       if (channel === 'settings:set-custom-proxy') {
         // 复合设置：(enabled, proxyUrl) → 桌面 config.json 两字段 customProxyEnabled + customProxy。
         // 此前无特例时通用逻辑把 args[0]（enabled 布尔）误存进 customProxy，URL 被丢弃 → 后端永远拿不到代理。
-        return apiPost('/app/fntvplus/api/settings', {
+        return apiPost('/app/anibox/api/settings', {
           customProxyEnabled: !!args[0],
           customProxy: (typeof args[1] === 'string' ? args[1].trim() : ''),
         });
@@ -270,7 +270,7 @@ const ipcRenderer = {
       // 此前无特例：通用逻辑把 args[0]（整个 payload 对象）存进 danmuApi 单键，地址键从未写入 → 无法保存。
       const a = args[0] || {};
       const base = String(a.base || '').trim().replace(/\/+$/, '');
-      return apiPost('/app/fntvplus/api/settings', {
+      return apiPost('/app/anibox/api/settings', {
         danmuApiEnabled: !!a.enabled,
         danmuApiBase: base,
       }).then(() => {
@@ -285,7 +285,7 @@ const ipcRenderer = {
         // 面板传来的是对象 { appId, appSecret }（桌面版 handler 同形）；此前按 args[0]/args[1]
         // 两个字符串读取 → 存进配置的是 "[object Object]"、Secret 为空 → 自定义凭证静默失效。
         const a = args[0] || {};
-        return apiPost('/app/fntvplus/api/settings', {
+        return apiPost('/app/anibox/api/settings', {
           dandanplayAppId: String(a.appId || '').trim(),
           dandanplayAppSecret: String(a.appSecret || '').trim(),
         });
@@ -296,12 +296,12 @@ const ipcRenderer = {
         // bridge 读 biliDanmakuBlockTypes（过滤失效）、面板回填读 biliDanmakuBlockTypes（回填永远为空）。
         // 键名与桌面版 config.json 对齐；bridge 侧 biliFilterDanmaku 已兼容字符串类型键。
         const a = args[0] || {};
-        return apiPost('/app/fntvplus/api/settings', {
+        return apiPost('/app/anibox/api/settings', {
           biliDanmakuBlockTypes: Array.isArray(a.blockTypes) ? a.blockTypes : [],
           biliDanmakuBlacklist: typeof a.blacklist === 'string' ? a.blacklist : '',
         });
       }
-      const p = apiPost('/app/fntvplus/api/settings', { [key]: args[0] });
+      const p = apiPost('/app/anibox/api/settings', { [key]: args[0] });
       p.then(() => {
         const s = loadSettings();
         s[key] = args[0];
@@ -312,7 +312,7 @@ const ipcRenderer = {
     if (typeof channel === 'string' && channel.startsWith('settings:get-')) {
       // 特例：自定义代理回填需要 {enabled, proxyUrl} 复合形状（与桌面版 getCustomProxyConfig 对齐）
       if (channel === 'settings:get-custom-proxy') {
-        return apiGet('/app/fntvplus/api/settings').then((s) => {
+        return apiGet('/app/anibox/api/settings').then((s) => {
           const raw = s ? s.customProxy : undefined;
           const u = (typeof raw === 'string') ? raw.trim() : '';
           // dirty：旧版（≤v0.41）把 enabled 布尔误存进 customProxy 键（非字符串），URL 已丢需重填
@@ -322,24 +322,24 @@ const ipcRenderer = {
       // [lc-1302] 弹幕屏蔽类型回填：桌面端此通道读 danmaku_block_types.json 真源（MPV 快捷键
       // 菜单直接改写该文件）；网页端没有 MPV，回落 settings 里的 biliDanmakuBlockTypes 数组。
       if (channel === 'settings:get-bili-danmaku-blocktypes-file') {
-        return apiGet('/app/fntvplus/api/settings').then((s) => ({
+        return apiGet('/app/anibox/api/settings').then((s) => ({
           blockTypes: Array.isArray(s && s.biliDanmakuBlockTypes) ? s.biliDanmakuBlockTypes : [],
         }));
       }
       const key = settingKey(channel.replace('settings:get-', ''));
-      return apiGet('/app/fntvplus/api/settings').then((s) => (s && s[key] !== undefined ? s[key] : loadSettings()[key]));
+      return apiGet('/app/anibox/api/settings').then((s) => (s && s[key] !== undefined ? s[key] : loadSettings()[key]));
     }
 
     /* ── Trakt（后端 bridge：设备授权/凭证/scrobble/同步）── */
-    if (channel === 'trakt:get-status') return apiGet('/app/fntvplus/api/bridge/trakt/status');
-    if (channel === 'trakt:get-credentials') return apiGet('/app/fntvplus/api/bridge/trakt/credentials');
+    if (channel === 'trakt:get-status') return apiGet('/app/anibox/api/bridge/trakt/status');
+    if (channel === 'trakt:get-credentials') return apiGet('/app/anibox/api/bridge/trakt/credentials');
     if (channel === 'trakt:save-credentials') {
-      return apiPost('/app/fntvplus/api/bridge/trakt/credentials', { client_id: args[0], client_secret: args[1] });
+      return apiPost('/app/anibox/api/bridge/trakt/credentials', { client_id: args[0], client_secret: args[1] });
     }
     if (channel === 'trakt:device-start') {
       // [v1.2.0] 设备授权收尾：桌面版由主进程后台轮询并发 trakt:connected 事件；
       // 网页端无主进程 → shim 在此启动轮询循环（device/token → token 保存 → fire 事件）。
-      return apiPost('/app/fntvplus/api/bridge/trakt/device/start', {}).then((r) => {
+      return apiPost('/app/anibox/api/bridge/trakt/device/start', {}).then((r) => {
         if (r && r.device_code && !globalThis.__fntvTraktPoll) {
           const dc = r.device_code;
           const iv = Number(r.interval) > 0 ? Number(r.interval) * 1000 : 5000;
@@ -348,11 +348,11 @@ const ipcRenderer = {
             (map[ch] || []).forEach((cb) => { try { cb({}, msg); } catch { /* ignore */ } });
           };
           globalThis.__fntvTraktPoll = setInterval(() => {
-            apiPost('/app/fntvplus/api/bridge/trakt/device/token', { device_code: dc }).then((p) => {
+            apiPost('/app/anibox/api/bridge/trakt/device/token', { device_code: dc }).then((p) => {
               if (p && p.access_token) {
                 clearInterval(globalThis.__fntvTraktPoll);
                 globalThis.__fntvTraktPoll = null;
-                apiPost('/app/fntvplus/api/bridge/trakt/token', {
+                apiPost('/app/anibox/api/bridge/trakt/token', {
                   access_token: p.access_token, refresh_token: p.refresh_token, expires_in: p.expires_in,
                 }).then(() => fire('trakt:connected', null)).catch(() => fire('trakt:connected', null));
               } else if (p && p.error === 'expired_token') {
@@ -371,25 +371,25 @@ const ipcRenderer = {
         return r;
       });
     }
-    if (channel === 'trakt:clear-credentials') return apiPost('/app/fntvplus/api/bridge/trakt/credentials/clear', {});
-    if (channel === 'trakt:device-cancel') return apiPost('/app/fntvplus/api/bridge/trakt/device/cancel', {});
-    if (channel === 'trakt:disconnect') return apiPost('/app/fntvplus/api/bridge/trakt/disconnect', {});
+    if (channel === 'trakt:clear-credentials') return apiPost('/app/anibox/api/bridge/trakt/credentials/clear', {});
+    if (channel === 'trakt:device-cancel') return apiPost('/app/anibox/api/bridge/trakt/device/cancel', {});
+    if (channel === 'trakt:disconnect') return apiPost('/app/anibox/api/bridge/trakt/disconnect', {});
     if (channel === 'trakt:scrobble') {
       // [v1.2.0] ①前端传对象 {action, guid, progress}（此前按位置参数取值=全 undefined）；②开关拦截
       const sc = (args[0] && typeof args[0] === 'object') ? args[0] : { action: args[0], guid: args[1], progress: args[2] };
       if (loadSettings().traktScrobbleEnabled === false) {
         return Promise.resolve({ ok: false, message: 'scrobble 已关闭' });
       }
-      return apiPost('/app/fntvplus/api/bridge/trakt/scrobble', {
+      return apiPost('/app/anibox/api/bridge/trakt/scrobble', {
         action: sc.action, guid: sc.guid, progress: sc.progress, cookie: document.cookie,
       });
     }
     if (channel === 'trakt:sync-watched') {
-      return apiPost('/app/fntvplus/api/bridge/trakt/sync-watched', { cookie: document.cookie });
+      return apiPost('/app/anibox/api/bridge/trakt/sync-watched', { cookie: document.cookie });
     }
     if (channel === 'trakt:set-scrobble-enabled') {
       const key = 'traktScrobbleEnabled';
-      const p = apiPost('/app/fntvplus/api/settings', { [key]: args[0] });
+      const p = apiPost('/app/anibox/api/settings', { [key]: args[0] });
       p.then(() => {
         const s = loadSettings();
         s[key] = args[0];
@@ -398,60 +398,60 @@ const ipcRenderer = {
       return p;
     }
     if (channel === 'trakt:get-scrobble-enabled') {
-      return apiGet('/app/fntvplus/api/settings').then((s) => !!s.traktScrobbleEnabled);
+      return apiGet('/app/anibox/api/settings').then((s) => !!s.traktScrobbleEnabled);
     }
 
     /* ── TMDB（图片/logo/详情经后端代理，规避 CORS 与网络问题）── */
     if (channel === 'tmdb:image' || channel === 'tmdb:img') {
-      return fetch('/app/fntvplus/api/bridge/tmdb/img?url=' + encodeURIComponent(String(args[0] || '')))
+      return fetch('/app/anibox/api/bridge/tmdb/img?url=' + encodeURIComponent(String(args[0] || '')))
         .then((r) => r.json())
         .catch(() => ({ ok: false }));
     }
-    if (channel === 'tmdb:logo') return apiPost('/app/fntvplus/api/bridge/tmdb/logo', args[0] || {});
-    if (channel === 'tmdb:show') return apiPost('/app/fntvplus/api/bridge/tmdb/show', args[0] || {});
+    if (channel === 'tmdb:logo') return apiPost('/app/anibox/api/bridge/tmdb/logo', args[0] || {});
+    if (channel === 'tmdb:show') return apiPost('/app/anibox/api/bridge/tmdb/show', args[0] || {});
     if (channel === 'tmdb:season-episodes') {
-      return apiPost('/app/fntvplus/api/bridge/tmdb/season-episodes', args[0] || {});
+      return apiPost('/app/anibox/api/bridge/tmdb/season-episodes', args[0] || {});
     }
     // [v1.10.0] 扩展数据源（官方开放 API）：Fanart.tv 高清 Logo / TVMaze 分集兜底 / OMDb IMDb 评分
-    if (channel === 'fanart:logos') return apiPost('/app/fntvplus/api/bridge/fanart/logos', args[0] || {});
-    if (channel === 'tvmaze:show') return apiPost('/app/fntvplus/api/bridge/tvmaze/show', args[0] || {});
-    if (channel === 'omdb:rating') return apiPost('/app/fntvplus/api/bridge/omdb/rating', args[0] || {});
+    if (channel === 'fanart:logos') return apiPost('/app/anibox/api/bridge/fanart/logos', args[0] || {});
+    if (channel === 'tvmaze:show') return apiPost('/app/anibox/api/bridge/tvmaze/show', args[0] || {});
+    if (channel === 'omdb:rating') return apiPost('/app/anibox/api/bridge/omdb/rating', args[0] || {});
     // [v1.10.x] Jav 番号刮削（javbus 抓取，默认关）：lookup 元数据 / image 封面代理
-    if (channel === 'jav:lookup') return apiPost('/app/fntvplus/api/bridge/jav/lookup', args[0] || {});
+    if (channel === 'jav:lookup') return apiPost('/app/anibox/api/bridge/jav/lookup', args[0] || {});
     if (channel === 'jav:image') {
-      return fetch('/app/fntvplus/api/bridge/jav/image?url=' + encodeURIComponent(String((args[0] && args[0].url) || '')))
+      return fetch('/app/anibox/api/bridge/jav/image?url=' + encodeURIComponent(String((args[0] && args[0].url) || '')))
         .then((r) => r.json())
         .catch(() => ({ ok: false }));
     }
     if (channel === 'tmdb:discover') {
       // 每日放送 TMDB 源：后端 /discover/movie + /discover/tv 合并（复用 Key 鉴权 + 免梯子直连）
-      return apiPost('/app/fntvplus/api/bridge/tmdb/discover', { force: !!args[0] });
+      return apiPost('/app/anibox/api/bridge/tmdb/discover', { force: !!args[0] });
     }
     if (channel === 'tmdb:update-ip') {
       // 免梯子直连「更新 IP」：后端拉 CheckTMDB hosts 片段刷新直连 IP（force 覆盖手动值）
-      return apiPost('/app/fntvplus/api/bridge/tmdb/update-ip', { force: true });
+      return apiPost('/app/anibox/api/bridge/tmdb/update-ip', { force: true });
     }
     if (channel === 'tmdb:update-ip') return Promise.resolve(undefined);
 
     /* ── Bangumi / 豆瓣 ── */
     if (channel === 'bangumi:calendar') {
       // 每日放送 Bangumi 源：后端已包装成桌面版同形状 {ok, items}；失败也回 JSON（不吞错）
-      return fetch('/app/fntvplus/api/bridge/bangumi/calendar')
+      return fetch('/app/anibox/api/bridge/bangumi/calendar')
         .then((r) => r.json())
         .catch(() => ({ ok: false, error: '网络错误：无法连接后端' }));
     }
     if (channel === 'douban:discover') {
       // 每日放送豆瓣源：后端 Rexxar movie_hot_gaia + tv_hot 合并（免 Key，国内直连）
-      return apiPost('/app/fntvplus/api/bridge/douban/discover', { force: !!args[0] });
+      return apiPost('/app/anibox/api/bridge/douban/discover', { force: !!args[0] });
     }
     if (channel === 'douban:image') {
       // 豆瓣海报防盗链代理（后端带 UA+Referer 解 418，转 dataUrl）
-      return fetch('/app/fntvplus/api/bridge/douban/image?url=' + encodeURIComponent(String(args[0] || '')))
+      return fetch('/app/anibox/api/bridge/douban/image?url=' + encodeURIComponent(String(args[0] || '')))
         .then((r) => r.json())
         .catch(() => ({ ok: false }));
     }
     if (channel === 'douban:login-status') {
-      return apiPost('/app/fntvplus/api/bridge/douban/status', {}).then((s) => ({ loggedIn: !!s.loggedIn, note: s.note }));
+      return apiPost('/app/anibox/api/bridge/douban/status', {}).then((s) => ({ loggedIn: !!s.loggedIn, note: s.note }));
     }
     if (channel === 'douban:get-watched-items') {
       // 观影记录主数据：前端直连 fnOS API 全库钻取（鉴权同源可靠，见上方 collectWatchedItemsFrontend 注释）
@@ -460,35 +460,35 @@ const ipcRenderer = {
     if (channel === 'douban:enrich-one') {
       // 单条补全：TMDB 分类/类型/评分 + 豆瓣评分（item 无 guid 时静默 null）
       if (!args[0] || !args[0].guid) return Promise.resolve(null);
-      return apiPost('/app/fntvplus/api/bridge/douban/enrich', { item: args[0], cookie: document.cookie })
+      return apiPost('/app/anibox/api/bridge/douban/enrich', { item: args[0], cookie: document.cookie })
         .then((r) => (r && r.category !== undefined ? { guid: args[0].guid, ...r } : null))
         .catch(() => null);
     }
     if (channel === 'bangumi:sync-progress') {
       // [v0.50.0] 形状变更：{guid, percentage, item}——item 由前端直连 play/info 解析好传入，
       // 后端不再自查 fnOS（document.cookie 拿不到 httpOnly 会话 token，恒未登录）。
-      return apiPost('/app/fntvplus/api/bridge/bangumi/sync-progress', {
+      return apiPost('/app/anibox/api/bridge/bangumi/sync-progress', {
         guid: args[0], percentage: args[1], item: args[2] || null,
       });
     }
     if (channel === 'bangumi:probe') {
       // 连接诊断（设置面板「测试连接」）：网络链路（报实际传输路）+ Token 有效性
-      return apiGet('/app/fntvplus/api/bridge/bangumi/probe');
+      return apiGet('/app/anibox/api/bridge/bangumi/probe');
     }
     if (channel === 'bangumi:sync-status') {
       // 最近一次同步结果（成功/失败 + 归类原因：网络/密钥/限流/未匹配），面板展示
-      return apiGet('/app/fntvplus/api/bridge/bangumi/sync-status');
+      return apiGet('/app/anibox/api/bridge/bangumi/sync-status');
     }
     if (channel === 'douban:enrich-one') return Promise.resolve(null);
     if (channel === 'douban:sync-progress') {
       // [v0.52.0] 播放进度 → 豆瓣标「在看/看过」（后端带手动粘贴的 doubanCookie，标 interest）
-      return apiPost('/app/fntvplus/api/bridge/douban/sync-progress', {
+      return apiPost('/app/anibox/api/bridge/douban/sync-progress', {
         guid: args[0], percentage: args[1], item: args[2] || null, duration: args[3] || 0,
       });
     }
     if (channel === 'douban:sync-watched') {
       // 飞牛「标记为已观看」→ 豆瓣标「看过」
-      return apiPost('/app/fntvplus/api/bridge/douban/sync-watched', {
+      return apiPost('/app/anibox/api/bridge/douban/sync-watched', {
         guid: args[0], item: args[1] || null,
       });
     }
@@ -497,11 +497,11 @@ const ipcRenderer = {
       // doubanStatus 判定登录态 / fetchDoubanRating 带鉴权抓评分；后续标记同步同源使用。
       const ck = String(args[0] || '').trim();
       if (!ck) return Promise.resolve({ ok: false, msg: 'cookie 为空' });
-      return apiPost('/app/fntvplus/api/settings', { doubanCookie: ck }).then(() => ({ ok: true }));
+      return apiPost('/app/anibox/api/settings', { doubanCookie: ck }).then(() => ({ ok: true }));
     }
     if (channel === 'douban:logout') {
       // 网页端无内嵌浏览器会话，"退出"= 清除已粘贴的 Cookie
-      return apiPost('/app/fntvplus/api/settings', { doubanCookie: '' }).then(() => ({ ok: true }));
+      return apiPost('/app/anibox/api/settings', { doubanCookie: '' }).then(() => ({ ok: true }));
     }
     if (channel === 'douban:open-login') {
       // 网页端没有内嵌浏览器，扫码登录不可用——引导用手动粘贴
@@ -518,7 +518,7 @@ const ipcRenderer = {
 
     /* ── 通用配置/缓存 ── */
     if (channel === 'get-config' || channel === 'get-play-button-config') {
-      return apiGet('/app/fntvplus/api/settings').catch(() => ({}));
+      return apiGet('/app/anibox/api/settings').catch(() => ({}));
     }
     if (channel === 'library-index:read') {
       try {
@@ -537,13 +537,13 @@ const ipcRenderer = {
     /* ── [v1.12.0] 匿名使用统计（网页端上报由 NAS 后端 Go 发出，这里只转发面板动作）──
      * 桌面版由主进程直接发心跳；网页端没有主进程，改由后端 internal/stats 以
      * 「反代注入成功」为触发每天报一次 —— 浏览器拿不到也无需拿到匿名 ID。 */
-    if (channel === 'stats:get-info') return apiGet('/app/fntvplus/api/stats');
+    if (channel === 'stats:get-info') return apiGet('/app/anibox/api/stats');
     if (channel === 'stats:set-enabled') {
-      return apiPost('/app/fntvplus/api/stats/enabled', { enabled: !!args[0] });
+      return apiPost('/app/anibox/api/stats/enabled', { enabled: !!args[0] });
     }
-    if (channel === 'stats:ping-now') return apiPost('/app/fntvplus/api/stats/ping', {});
-    if (channel === 'stats:reset-id') return apiPost('/app/fntvplus/api/stats/reset', {});
-    if (channel === 'feedback:submit') return apiPost('/app/fntvplus/api/feedback', args[0] || {});
+    if (channel === 'stats:ping-now') return apiPost('/app/anibox/api/stats/ping', {});
+    if (channel === 'stats:reset-id') return apiPost('/app/anibox/api/stats/reset', {});
+    if (channel === 'feedback:submit') return apiPost('/app/anibox/api/feedback', args[0] || {});
 
     /* ── 补丁/解锁（桌面版更新机制；网页端更新走应用中心）── */
     if (channel === 'settings:verify-unlock-code') return Promise.resolve({ ok: false, message: '网页端未适配解锁码' });
@@ -556,20 +556,20 @@ const ipcRenderer = {
     if (channel === 'settings:pick-login-bg' || channel === 'settings:pick-mpv-path' || channel === 'settings:pick-pot-path') {
       return Promise.resolve({ ok: false, canceled: true });
     }
-    if (channel === 'settings:clear-login-bg') return apiPost('/app/fntvplus/api/settings', { loginBg: null });
-    if (channel === 'settings:clear-mpv-path') return apiPost('/app/fntvplus/api/settings', { mpvPath: '' });
-    if (channel === 'settings:clear-pot-path') return apiPost('/app/fntvplus/api/settings', { potPath: '' });
+    if (channel === 'settings:clear-login-bg') return apiPost('/app/anibox/api/settings', { loginBg: null });
+    if (channel === 'settings:clear-mpv-path') return apiPost('/app/anibox/api/settings', { mpvPath: '' });
+    if (channel === 'settings:clear-pot-path') return apiPost('/app/anibox/api/settings', { potPath: '' });
     if (channel === 'settings:diagnostics') {
-      return apiGet('/app/fntvplus/api/settings').then((s) => ({ ok: true, settings: s, ua: navigator.userAgent }));
+      return apiGet('/app/anibox/api/settings').then((s) => ({ ok: true, settings: s, ua: navigator.userAgent }));
     }
     if (channel === 'settings:test-custom-proxy') {
-      return apiPost('/app/fntvplus/api/bridge/proxy/test', { proxyUrl: args[1] });
+      return apiPost('/app/anibox/api/bridge/proxy/test', { proxyUrl: args[1] });
     }
     if (channel === 'settings:diag-danmu-api') {
       // [v0.80.0] 分层诊断：{base, timeoutMs, repeats, keyword} → 逐层归因报告（后端从 NAS 发出，与实际弹幕拉取同网络位置）
-      return apiPost('/app/fntvplus/api/bridge/danmu/diag', args[0] || {});
+      return apiPost('/app/anibox/api/bridge/danmu/diag', args[0] || {});
     }
-    if (channel === 'settings:test-danmu-api') return apiPost('/app/fntvplus/api/bridge/danmu/test', { base: args[0] });
+    if (channel === 'settings:test-danmu-api') return apiPost('/app/anibox/api/bridge/danmu/test', { base: args[0] });
 
     /* ── 播放/媒体（网页端由原生 UI 承担；外部播放器不可用）── */
     if (channel === 'play-movie' || channel === 'external-play' || channel === 'pause' || channel === 'media:control') {
@@ -806,7 +806,7 @@ const ipcRenderer = {
           };
         }
         // ③ 后端外网三级链（AniSkip / theintrodb）
-        const ext = await apiPost('/app/fntvplus/api/bridge/skip/external', {
+        const ext = await apiPost('/app/anibox/api/bridge/skip/external', {
           trimId, season, episode, duration, title,
         }).catch(() => null);
         if (!ext || !ext.ok || !(Number(ext.skipStart) > 0 || Number(ext.skipEnd) > 0)) {
@@ -856,19 +856,19 @@ const ipcRenderer = {
     if (channel === 'skip:next-episode') {
       return Promise.resolve(undefined); // 自动连播数据源待接
     }
-    if (channel === 'mpv:get-render-preset') return apiGet('/app/fntvplus/api/settings').then((s) => s.mpvRenderPreset);
-    if (channel === 'mpv:set-render-preset') return apiPost('/app/fntvplus/api/settings', { mpvRenderPreset: args[0] });
+    if (channel === 'mpv:get-render-preset') return apiGet('/app/anibox/api/settings').then((s) => s.mpvRenderPreset);
+    if (channel === 'mpv:set-render-preset') return apiPost('/app/anibox/api/settings', { mpvRenderPreset: args[0] });
 
     /* ── B 站扫码登录（后端桥：passport API + cookie 持久化到 NAS）── */
-    if (channel === 'bili:qr-generate') return apiPost('/app/fntvplus/api/bridge/bili/qr-generate', {});
-    if (channel === 'bili:qr-poll') return apiPost('/app/fntvplus/api/bridge/bili/qr-poll', { key: args[0] });
-    if (channel === 'bili:cookie-status') return apiGet('/app/fntvplus/api/bridge/bili/status');
+    if (channel === 'bili:qr-generate') return apiPost('/app/anibox/api/bridge/bili/qr-generate', {});
+    if (channel === 'bili:qr-poll') return apiPost('/app/anibox/api/bridge/bili/qr-poll', { key: args[0] });
+    if (channel === 'bili:cookie-status') return apiGet('/app/anibox/api/bridge/bili/status');
     if (channel === 'bili:qr-lib') {
       // 返回 qrcode.min.js 源码字符串（面板注入后客户端渲染二维码）
-      return fetch('/app/fntvplus/api/bridge/bili/qr-lib').then((r) => r.text());
+      return fetch('/app/anibox/api/bridge/bili/qr-lib').then((r) => r.text());
     }
-    if (channel === 'bili:manual-cookie') return apiPost('/app/fntvplus/api/bridge/bili/manual', { raw: args[0] });
-    if (channel === 'bili:clear') return apiPost('/app/fntvplus/api/bridge/bili/clear', {});
+    if (channel === 'bili:manual-cookie') return apiPost('/app/anibox/api/bridge/bili/manual', { raw: args[0] });
+    if (channel === 'bili:clear') return apiPost('/app/anibox/api/bridge/bili/clear', {});
     if (channel === 'bili:open-danmaku-folder') return Promise.resolve(undefined);
     if (channel === 'danmaku:prepare') {
       // [v0.64.1] 网页端弹幕数据链：前端直连 play/info 解析条目元数据（title/ep/season/type，
@@ -896,7 +896,7 @@ const ipcRenderer = {
           const ep = isMovie ? 0 : (Number(item.episode_number) || 0);
           const season = isMovie ? 0 : (Number(item.season_number) || 0);
           if (!title) return { ok: false, error: '无法解析标题（tv_title 为空）' };
-          const r = await apiPost('/app/fntvplus/api/bridge/danmaku/prepare', {
+          const r = await apiPost('/app/anibox/api/bridge/danmaku/prepare', {
             title, ep, season, isMovie, biliSearch: true,
           });
           // danmakuWeb 期望顶层形状（含 maxScreen）
@@ -907,24 +907,24 @@ const ipcRenderer = {
       })();
     }
     if (channel === 'danmaku:candidates') {
-      return apiPost('/app/fntvplus/api/bridge/danmaku/candidates', args[0] || {});
+      return apiPost('/app/anibox/api/bridge/danmaku/candidates', args[0] || {});
     }
     if (channel === 'danmaku:pick') {
-      return apiPost('/app/fntvplus/api/bridge/danmaku/pick', args[0] || {});
+      return apiPost('/app/anibox/api/bridge/danmaku/pick', args[0] || {});
     }
     // [lc-1307] 清除弹幕（桌面版 lc-1300 同语义）：后端按剧清 danmaku-cache 磁盘缓存；
     // 内存展示/会话缓存的清理由 danmakuWeb.clearDanmakuMatch 在拿到 ok 响应后本地完成。
     if (channel === 'danmaku:clear') {
-      return apiPost('/app/fntvplus/api/bridge/danmaku/clear', args[0] || {});
+      return apiPost('/app/anibox/api/bridge/danmaku/clear', args[0] || {});
     }
     /* ── [v1.11.0] 弹弹play 开放 API（内置凭证 + 可选自定义凭证）── */
     if (channel === 'dandanplay:status') {
-      return apiGet('/app/fntvplus/api/bridge/dandanplay/status');
+      return apiGet('/app/anibox/api/bridge/dandanplay/status');
     }
     if (channel === 'dandanplay:test') {
       // 连通自检：真发一次搜索请求，把凭证/网络两类失败分别归因
       const a = args[0] || {};
-      return apiPost('/app/fntvplus/api/bridge/dandanplay/test', { keyword: a.keyword || '' });
+      return apiPost('/app/anibox/api/bridge/dandanplay/test', { keyword: a.keyword || '' });
     }
 
     /* ── 人物页 TMDB 增强（飞牛人物 → TMDB）── */
@@ -937,7 +937,7 @@ const ipcRenderer = {
       const body = (a && typeof a === 'object')
         ? Object.assign({}, a, { cookie: document.cookie })
         : { guid: a, cookie: document.cookie };
-      return apiPost('/app/fntvplus/api/bridge/person/' + ep, body);
+      return apiPost('/app/anibox/api/bridge/person/' + ep, body);
     }
 
     if (channel === 'settings:open-external') {
@@ -945,7 +945,7 @@ const ipcRenderer = {
       return Promise.resolve();
     }
     if (channel === 'trakt:clear-credentials') {
-      return apiPost('/app/fntvplus/api/bridge/trakt/disconnect', {});
+      return apiPost('/app/anibox/api/bridge/trakt/disconnect', {});
     }
 
     if (channel === 'fnos-gen-authx') {
@@ -960,7 +960,7 @@ const ipcRenderer = {
     if (channel === 'app:qr-image') {
       // 网页端：二维码由后端内嵌直出（桌面端由主进程读 build/qrcode.png 返回 base64），
       // 这里 fetch 同源 PNG 转 dataUri，形状对齐桌面版 { ok, dataUri }
-      return fetch('/app/fntvplus/qrcode.png')
+      return fetch('/app/anibox/qrcode.png')
         .then((r) => (r.ok ? r.blob() : Promise.reject(new Error('http ' + r.status))))
         .then((blob) => new Promise((resolve) => {
           const fr = new FileReader();
@@ -1001,7 +1001,7 @@ const ipcRenderer = {
     //   仅对纯数字版号（x.y / x.y.z / x.y.z.w）追加——dev、取不到版号等非版号值原样透传，
     //   避免出现 "dev-web" 这类误导值。
     if (channel === 'version-info') {
-      apiGet('/app/fntvplus/api/status').then((st) => {
+      apiGet('/app/anibox/api/status').then((st) => {
         const v = (st && st.version) || '';
         if (!v) return; // 拿不到就保持侧栏 'v…' 占位, 不显示误导值
         const disp = /^\d+\.\d+(\.\d+)*$/.test(v) ? v + '-web' : v;

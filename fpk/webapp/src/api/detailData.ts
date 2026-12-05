@@ -56,7 +56,7 @@ export async function fetchQualities(
     params.set("sourceIndex", "0");
   }
   const r = await fetch(
-    `/app/fntvplus/api/bridge/webapp/stream/qualities/${encodeURIComponent(guid)}?${params.toString()}`,
+    `/app/anibox/api/bridge/webapp/stream/qualities/${encodeURIComponent(guid)}?${params.toString()}`,
     { credentials: "include" },
   );
   if (!r.ok) {
@@ -88,7 +88,7 @@ export async function requestTranscode(body: {
   startSeconds: number;
   oldPlayLink?: string;
 }): Promise<{ playLink: string; inPlace: boolean; encoder?: string; bitrate?: number }> {
-  const r = await fetch("/app/fntvplus/api/bridge/webapp/stream/transcode", {
+  const r = await fetch("/app/anibox/api/bridge/webapp/stream/transcode", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
@@ -109,7 +109,7 @@ export async function requestResetAudio(body: {
   channels?: number;
   startSeconds: number;
 }): Promise<{ ok: boolean; inPlace: boolean }> {
-  const r = await fetch("/app/fntvplus/api/bridge/webapp/stream/reset-audio", {
+  const r = await fetch("/app/anibox/api/bridge/webapp/stream/reset-audio", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
@@ -125,7 +125,7 @@ export async function requestResetAudio(body: {
 /** 显式停止（释放转码会话；§6.3 停止必须显式上报）。 */
 export async function stopStream(playLink: string): Promise<void> {
   try {
-    await fetch("/app/fntvplus/api/bridge/webapp/stream/stop", {
+    await fetch("/app/anibox/api/bridge/webapp/stream/stop", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",

@@ -141,9 +141,9 @@ export function blockKeysToFilter(keys: DanmakuBlockKey[], blacklistText: string
 /** 并行读取设置页弹幕分类所需的全部服务端状态与个人屏蔽偏好。 */
 export async function fetchDanmakuServerSnapshot(): Promise<DanmakuServerSnapshot> {
   const [settings, ddp, bili] = await Promise.all([
-    reqJson<Record<string, any>>("/app/fntvplus/api/settings").catch(() => ({} as Record<string, any>)),
-    reqJson<DandanplayStatusInfo>("/app/fntvplus/api/bridge/dandanplay/status").catch(() => null),
-    reqJson<BiliCookieStatusInfo>("/app/fntvplus/api/bridge/bili/status").catch(() => null),
+    reqJson<Record<string, any>>("/app/anibox/api/settings").catch(() => ({} as Record<string, any>)),
+    reqJson<DandanplayStatusInfo>("/app/anibox/api/bridge/dandanplay/status").catch(() => null),
+    reqJson<BiliCookieStatusInfo>("/app/anibox/api/bridge/bili/status").catch(() => null),
   ]);
   const localFilter = DanmakuService.loadFilter();
   const hasServerTypes = settings && settings.biliDanmakuBlockTypes !== undefined;
@@ -178,7 +178,7 @@ export async function saveDanmakuFilterSettings(
   blacklistText: string,
 ): Promise<void> {
   DanmakuService.saveFilter(blockKeysToFilter(keys, blacklistText));
-  await postJson("/app/fntvplus/api/settings", {
+  await postJson("/app/anibox/api/settings", {
     biliDanmakuBlockTypes: keys,
     biliDanmakuBlacklist: blacklistText,
   });
@@ -187,18 +187,18 @@ export async function saveDanmakuFilterSettings(
 /** 保存自建弹幕源 danmu_api 开关与服务地址（管理员 / TCP 可写）。 */
 export async function saveDanmuApiSettings(enabled: boolean, base: string): Promise<void> {
   const cleanBase = base.trim().replace(/\/+$/, "");
-  await postJson("/app/fntvplus/api/settings", {
+  await postJson("/app/anibox/api/settings", {
     danmuApiEnabled: enabled,
     danmuApiBase: cleanBase,
   });
 }
 
 export function testDanmuApiConnection(base: string): Promise<{ ok: boolean; message?: string }> {
-  return postJson("/app/fntvplus/api/bridge/danmu/test", { base: base.trim().replace(/\/+$/, "") });
+  return postJson("/app/anibox/api/bridge/danmu/test", { base: base.trim().replace(/\/+$/, "") });
 }
 
 export function diagDanmuApiConnection(base: string): Promise<DanmuDiagReport> {
-  return postJson("/app/fntvplus/api/bridge/danmu/diag", {
+  return postJson("/app/anibox/api/bridge/danmu/diag", {
     base: base.trim().replace(/\/+$/, ""),
     timeoutMs: 8000,
     repeats: 1,
@@ -207,11 +207,11 @@ export function diagDanmuApiConnection(base: string): Promise<DanmuDiagReport> {
 }
 
 export async function saveDandanplayEnabled(enabled: boolean): Promise<void> {
-  await postJson("/app/fntvplus/api/settings", { dandanplayEnabled: enabled });
+  await postJson("/app/anibox/api/settings", { dandanplayEnabled: enabled });
 }
 
 export async function saveDandanplayCredentials(appId: string, appSecret: string): Promise<void> {
-  await postJson("/app/fntvplus/api/settings", {
+  await postJson("/app/anibox/api/settings", {
     dandanplayAppId: appId.trim(),
     dandanplayAppSecret: appSecret.trim(),
   });
@@ -220,31 +220,31 @@ export async function saveDandanplayCredentials(appId: string, appSecret: string
 export function testDandanplayConnection(
   keyword = "葬送的芙莉莲",
 ): Promise<{ ok: boolean; credential?: string; costMs?: number; hits?: number; error?: string }> {
-  return postJson("/app/fntvplus/api/bridge/dandanplay/test", { keyword });
+  return postJson("/app/anibox/api/bridge/dandanplay/test", { keyword });
 }
 
 export function fetchDandanplayStatus(): Promise<DandanplayStatusInfo> {
-  return reqJson("/app/fntvplus/api/bridge/dandanplay/status");
+  return reqJson("/app/anibox/api/bridge/dandanplay/status");
 }
 
 export function fetchBiliStatus(): Promise<BiliCookieStatusInfo> {
-  return reqJson("/app/fntvplus/api/bridge/bili/status");
+  return reqJson("/app/anibox/api/bridge/bili/status");
 }
 
 export function generateBiliQr(): Promise<{ ok: boolean; key?: string; url?: string; error?: string }> {
-  return postJson("/app/fntvplus/api/bridge/bili/qr-generate", {});
+  return postJson("/app/anibox/api/bridge/bili/qr-generate", {});
 }
 
 export function pollBiliQr(key: string): Promise<{ code: number; status?: string; expired?: boolean }> {
-  return postJson("/app/fntvplus/api/bridge/bili/qr-poll", { key });
+  return postJson("/app/anibox/api/bridge/bili/qr-poll", { key });
 }
 
 export function saveBiliManualCookie(raw: string): Promise<{ ok: boolean; uid?: string }> {
-  return postJson("/app/fntvplus/api/bridge/bili/manual", { raw: raw.trim() });
+  return postJson("/app/anibox/api/bridge/bili/manual", { raw: raw.trim() });
 }
 
 export function clearBiliCookie(): Promise<{ ok: boolean }> {
-  return postJson("/app/fntvplus/api/bridge/bili/clear", {});
+  return postJson("/app/anibox/api/bridge/bili/clear", {});
 }
 
 let qrLibPromise: Promise<void> | null = null;
@@ -254,7 +254,7 @@ function ensureQrLib(): Promise<void> {
   if (qrLibPromise) return qrLibPromise;
   qrLibPromise = new Promise<void>((resolve, reject) => {
     const s = document.createElement("script");
-    s.src = "/app/fntvplus/api/bridge/bili/qr-lib";
+    s.src = "/app/anibox/api/bridge/bili/qr-lib";
     s.async = true;
     s.onload = () => resolve();
     s.onerror = () => {

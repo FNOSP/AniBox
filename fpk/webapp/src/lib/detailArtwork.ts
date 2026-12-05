@@ -258,7 +258,7 @@ export function readArtworkSources(owner: string): ArtworkSources {
  *  支持格式：
  *    1. `tmdb-pref:/abc.jpg`（Go 后端 `set_detail_artwork` 规范返回值）→ 走 `tmdbImg()` 镜像代理；
  *    2. 裸 TMDB file_path `/abc.jpg` → 走 `tmdbImg()` 镜像代理；
- *    3. 完整 `http(s)://` 或同源 `/app/fntvplus/...` / `/v/api/...` → 原样返回；
+ *    3. 完整 `http(s)://` 或同源 `/app/anibox/...` / `/v/api/...` → 原样返回；
  *    4. 其它非法值（含桌面旧本地盘路径 `C:\...`）→ 返回空串（前端自动回退默认图，绝不输出 `artwork.localhost` 裂图）。 */
 export function artworkUrl(
   storedPath: string | null | undefined,
@@ -275,7 +275,7 @@ export function artworkUrl(
     return "";
   }
   if (/^https?:\/\//i.test(raw)) return raw;
-  if (raw.startsWith("/app/fntvplus/") || raw.startsWith("/v/api/")) return raw;
+  if (raw.startsWith("/app/anibox/") || raw.startsWith("/v/api/")) return raw;
   if (/^\/[^:]*\.(jpe?g|png|webp|avif)$/i.test(raw)) {
     return tmdbImg(raw, size);
   }

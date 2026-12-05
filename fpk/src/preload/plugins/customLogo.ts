@@ -32,7 +32,7 @@ import { HookType } from '../core/hooks';
 import { ipcRenderer } from 'electron';
 import logger from '../core/logger';
 
-const LOGO_API_BASE = '/app/fntvplus/api/bridge/logos/';
+const LOGO_API_BASE = '/app/anibox/api/bridge/logos/';
 
 const log = logger;
 

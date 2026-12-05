@@ -3,20 +3,20 @@ import react from "@vitejs/plugin-react";
 import { resolve } from "node:path";
 
 // fpk 网页端自建 SPA。
-//   base = /app/fntvplus/web/ —— 生产态由 Go 后端 go:embed 托管在该前缀下（计划书 §4）；
+//   base = /app/anibox/web/ —— 生产态由 Go 后端 go:embed 托管在该前缀下（计划书 §4）；
 //   dev 态通过 vite proxy 把 fnOS 反代路径与 bridge 端点转发到真机 fpk 服务
 //   （FPK_DEV_TARGET，默认 http://100.66.1.2:22350，桌面记忆里的 NAS 真机地址）。
 const fpkTarget = process.env.FPK_DEV_TARGET || "http://100.66.1.2:22350";
 
-// dev 与 prod 的 base 分离（真机验收实测：dev 下 base=/app/fntvplus/web/ 会让
+// dev 与 prod 的 base 分离（真机验收实测：dev 下 base=/app/anibox/web/ 会让
 // HTML fallback 与 proxy 互相打架——SPA 入口被 Go 后端 embed dist 抢掉/404 白屏）。
 // dev：base=/ （访问 http://localhost:5273/ 直接进 SPA）；platform 层的 API 调用
-// 全是绝对路径 /app/fntvplus/... 与 /v/...，照常命中 proxy 转发，不受 base 影响。
-// prod：vite build 固定产出 /app/fntvplus/web/ 前缀（Go embed 托管，见 internal/webapp）。
+// 全是绝对路径 /app/anibox/... 与 /v/...，照常命中 proxy 转发，不受 base 影响。
+// prod：vite build 固定产出 /app/anibox/web/ 前缀（Go embed 托管，见 internal/webapp）。
 const isDev = !!process.env.FPK_DEV;
 
 export default defineConfig({
-  base: isDev ? "/" : "/app/fntvplus/web/",
+  base: isDev ? "/" : "/app/anibox/web/",
   root: ".",
   plugins: [react()],
   resolve: {
@@ -49,7 +49,7 @@ export default defineConfig({
     strictPort: false,
     proxy: {
       // fnOS 反代（图片/视频流/API 直连）与 bridge 端点全部走真机 fpk
-      "/app/fntvplus": { target: fpkTarget, changeOrigin: true },
+      "/app/anibox": { target: fpkTarget, changeOrigin: true },
       "/v": { target: fpkTarget, changeOrigin: true },
       "/websocket": { target: fpkTarget, ws: true, changeOrigin: true },
     },

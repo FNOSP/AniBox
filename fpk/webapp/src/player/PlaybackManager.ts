@@ -4,7 +4,7 @@
 //   1. 起播：play/info(guid, mediaGuid) → qualities(guid, mediaGuid) 拿完整流信息与原样清晰度档位；
 //   2. 流决策（对齐飞牛官方 k2/RawFile）：
 //      · 浏览器可原生直连（MP4/MOV/MKV/WebM + H.264/HEVC/AV1/VP9 + AAC/MP3/FLAC/Opus 等）→
-//        直接走 /app/fntvplus/api/bridge/webapp/stream/direct/{guid}?mediaGuid=...&ext=... 无损原画直连；
+//        直接走 /app/anibox/api/bridge/webapp/stream/direct/{guid}?mediaGuid=...&ext=... 无损原画直连；
 //      · 原画直连起播阶段若遇浏览器解封装/解码异常 → 自动静默无感回退飞牛原画最高码率 HLS 转码；
 //      · 不支持直连时直接走飞牛高码率转码（原样 resolution + 严格 bps bitrate + 按浏览器能力选编码/声道/HDR映射）；
 //   3. 清晰度切换：原画直连 / media.resetQuality 原地换档 / 新建转码会话（精确支持同分辨率多码率）；
@@ -947,7 +947,7 @@ function directUrl(guid: string, mediaGuid?: string, ext?: string): string {
   const cleanExt = (ext || "").toLowerCase().trim().split(",")[0];
   if (cleanExt) params.set("ext", cleanExt);
   const qs = params.toString();
-  return `/app/fntvplus/api/bridge/webapp/stream/direct/${encodeURIComponent(guid)}${qs ? `?${qs}` : ""}`;
+  return `/app/anibox/api/bridge/webapp/stream/direct/${encodeURIComponent(guid)}${qs ? `?${qs}` : ""}`;
 }
 
 function toTrackDescs(list: any): TrackDesc[] {

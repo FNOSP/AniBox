@@ -3,7 +3,7 @@
 // 病灶（用户报障）：剧集详情页「演职人员」列表正常显示（头像/姓名/角色），但点击某个人物
 //   没有任何反应——不跳人物页、不弹窗。列表本身是 fnOS 原生的
 //   `a[href*="/v/person/<guid>"]`，点击本应由 SPA 路由接管，但实际链路被截断：
-//   · 网关模式（fpk 经 /app/fntvplus 反代）下，`inject.go` 的 gatewayShim 在 document
+//   · 网关模式（fpk 经 /app/anibox 反代）下，`inject.go` 的 gatewayShim 在 document
 //     capture 阶段拦所有 `a[href="/v/*"]` 并改走 `location.assign()`（整页跳转）；
 //   · 桌面/直连模式下交给 fnOS SPA，但本插件对 history.pushState/popstate 的包装 +
 //     导航后的 hideStaleViews 视图清理，可能在人物页渲染前后把新视图 display:none；
@@ -35,7 +35,7 @@ const DETAIL_HERO_SEL = ':is(.semi-always-dark[class*="h-[470px]"],.semi-always-
 let _busyUntil = 0;
 
 function personHref(guid: string): string {
-  // tvHref 只在网关模式下补 /app/fntvplus 前缀；直连模式原样返回。
+  // tvHref 只在网关模式下补 /app/anibox 前缀；直连模式原样返回。
   return tvHref('/v/person/' + guid);
 }
 

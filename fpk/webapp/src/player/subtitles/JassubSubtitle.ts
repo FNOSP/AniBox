@@ -1,7 +1,7 @@
 // player/subtitles/JassubSubtitle.ts —— ASS/SSA 字幕前端渲染（JASSUB libass WASM）。
 //
 // 字幕下载地址已统一迁移至服务端签名代理：
-//   /app/fntvplus/api/bridge/webapp/stream/subtitle/{guid}
+//   /app/anibox/api/bridge/webapp/stream/subtitle/{guid}
 // （后端按当前 X-Trim-Userid 附带 Trim-MC-token + Authx 签名请求 /v/api/v1/subtitle/dl/{guid}）。
 
 import JASSUB from "jassub";
@@ -37,7 +37,7 @@ export interface JassubHandle {
 }
 
 export function subtitleProxyUrl(guid: string): string {
-  return `/app/fntvplus/api/bridge/webapp/stream/subtitle/${encodeURIComponent(guid)}`;
+  return `/app/anibox/api/bridge/webapp/stream/subtitle/${encodeURIComponent(guid)}`;
 }
 
 /** 挂 JASSUB 到 video 元素。不可用返回 null。 */

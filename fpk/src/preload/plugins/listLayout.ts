@@ -50,7 +50,7 @@ const MIN_PAD = 20; // 每侧最小留白
  */
 
 /** 判断一个链接是否为「媒体库/分类」导航（按路由，不按显示名）。兼容有无结尾斜杠、绝对/相对 href。
- *  [lc-1279] 必须剥离网关前缀：fpk 网关模式下侧边栏链接形如 /app/fntvplus/v/library/xxx，
+ *  [lc-1279] 必须剥离网关前缀：fpk 网关模式下侧边栏链接形如 /app/anibox/v/library/xxx，
  *  直判 /v/... 恒为 false（曾使 hasSidebarLibraryNav() 在 fpk 下恒假 → 居中完全不生效）。 */
 function isLibraryNavHref(href: string | null): boolean {
     if (!href) return false;
@@ -84,7 +84,7 @@ function hasSidebarLibraryNav(): boolean {
  * 但其主内容并非浏览器卡片网格，套上对称 padding 会把内容挤到中间，故显式排除。
  *
  * ⚠️ [lc-1279] 必须用 pagePath()（剥网关前缀）而非 location.pathname：
- *   fpk 网关模式下地址栏是 /app/fntvplus/v/tv/{guid}，本正则的 ^ 锚点永不匹配
+ *   fpk 网关模式下地址栏是 /app/anibox/v/tv/{guid}，本正则的 ^ 锚点永不匹配
  *   → 详情页排除整体失效，居中 padding 被误套到详情页（用户报告：居中有时候
  *   错误应用到剧集二详情页）。且注入 shim 在 SPA 启动前后会在「带前缀/不带前缀」
  *   之间切换地址，直读 pathname 的结果随时机抖动 —— 正是「有时候」的由来。 */

@@ -2263,7 +2263,7 @@ btn.style.cssText = 'box-sizing:border-box;width:100%;padding:10px 12px;border-r
         const maskBase = (u: string): string => {
           try { const x = new URL(u); const pre = x.pathname.replace(/\/+$/, ''); return x.origin + (pre ? '/<路径前缀·已隐藏>' : ''); } catch { return '(未配置)'; }
         };
-        const st: any = await fetch('/app/fntvplus/api/status', { credentials: 'include' }).then((x) => x.json()).catch(() => null);
+        const st: any = await fetch('/app/anibox/api/status', { credentials: 'include' }).then((x) => x.json()).catch(() => null);
         const s: any = await ipcRenderer.invoke('settings:get');
         const lines: string[] = [];
         lines.push('== 运行环境 ==');
@@ -2373,7 +2373,7 @@ btn.style.cssText = 'box-sizing:border-box;width:100%;padding:10px 12px;border-r
 
     // ===== [飞牛影视特化 v0.10.0] 实时日志查看器：原「日志文件/报错日志/导出日志/MPV日志」四按钮
     //   按需移除（桌面版走主进程开文件，网页端无意义）；改为内嵌轮询视图，数据源为注入后端的
-    //   /app/fntvplus/api/logs（合并后端+前端两路）。左下角悬浮「日志」按钮同步移除，入口收敛到这里。
+    //   /app/anibox/api/logs（合并后端+前端两路）。左下角悬浮「日志」按钮同步移除，入口收敛到这里。
     const logFooter = document.createElement('div');
     logFooter.style.cssText = 'padding:10px 12px;flex-shrink:0;';
     const logDivider = document.createElement('div');
@@ -2397,7 +2397,7 @@ btn.style.cssText = 'box-sizing:border-box;width:100%;padding:10px 12px;border-r
     secDebug.el.appendChild(logFooter);
 
     const fetchLiveLog = (): void => {
-      fetch('/app/fntvplus/api/logs?lines=300', { credentials: 'include' })
+      fetch('/app/anibox/api/logs?lines=300', { credentials: 'include' })
         .then((r) => r.text())
         .then((txt) => {
           const stick = livePre.scrollTop + livePre.clientHeight >= livePre.scrollHeight - 30;
@@ -2615,7 +2615,7 @@ btn.style.cssText = 'box-sizing:border-box;width:100%;padding:10px 12px;border-r
         const s = parseInt((btn as HTMLElement).dataset.style || '1', 10);
         localStorage.setItem('fnos-carousel-style', String(s));
         paintCs();
-        // [网页端] 入口就是裸 /v 路由（后端反代剥离 /app/fntvplus 前缀），跳同源 /v 即回首页重载；
+        // [网页端] 入口就是裸 /v 路由（后端反代剥离 /app/anibox 前缀），跳同源 /v 即回首页重载；
         //   新样式在重载后由 render.ts 从 localStorage 读取，干净生效（避免 live-rebuild 跨样式残留）。
         try { navToTvPage('/v'); }
         catch (_) { try { window.location.reload(); } catch (__) { /* ignore */ } }
@@ -3350,7 +3350,7 @@ btn.style.cssText = 'box-sizing:border-box;width:100%;padding:10px 12px;border-r
 
     // 验证当前设备：开启/保存后立刻拿会话 Cookie，避免保存完一刷新就被锁进密码页
     const authSelf = (password: string): Promise<boolean> => {
-      return fetch('/app/fntvplus/api/auth', {
+      return fetch('/app/anibox/api/auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

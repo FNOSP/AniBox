@@ -4749,6 +4749,7 @@ async fn resolve_close(app: AppHandle, action: String) -> Result<(), String> {
             use tauri::Manager;
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.hide();
+                mpv_integrated::set_main_webview_visible(&w, false);
             }
             libmpv::trace("[lc-1435] 用户选择最小化到托盘");
             Ok(())
@@ -5172,17 +5173,8 @@ pub fn run() {
                     "tray" => {
                         api.prevent_close();
                         let _ = window.hide();
-                        // [perf-mem] 隐藏到托盘时提示 OS 修剪主进程闲置工作集内存
-                        #[cfg(target_os = "windows")]
-                        unsafe {
-                            use windows_sys::Win32::System::Threading::{
-                                GetCurrentProcess, SetProcessWorkingSetSize,
-                            };
-                            let _ = SetProcessWorkingSetSize(
-                                GetCurrentProcess(),
-                                usize::MAX,
-                                usize::MAX,
-                            );
+                        if let Some(w) = app.get_webview_window("main") {
+                            mpv_integrated::set_main_webview_visible(&w, false);
                         }
                         libmpv::trace("[lc-1435] CloseRequested → tray（隐藏到托盘）");
                     }

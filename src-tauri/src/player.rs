@@ -520,7 +520,7 @@ async fn launch_mpv(
     // 才是真正的深度上限（默认 150MiB 在 4K 源下只够几秒，反而先撞上限）。
     if direct {
         extra.push("--demuxer-readahead-secs=15".into());
-        extra.push("--demuxer-max-bytes=256MiB".into());
+        extra.push("--demuxer-max-bytes=96MiB".into());
         extra.push("--demuxer-max-back-bytes=64MiB".into());
         // HLS/HTTP 分片的断线重连（demuxer 层才管分片；stream 层管整条流）
         // [lc-2107] 与 CENC 选项**合并成一条**：同名 --demuxer-lavf-o 后者覆盖前者。
@@ -676,7 +676,7 @@ async fn launch_mpv(
                     .command_no_reply(json!(["set", "demuxer-readahead-secs", "15"]))
                     .await;
                 let _ = m
-                    .command_no_reply(json!(["set", "demuxer-max-bytes", "256MiB"]))
+                    .command_no_reply(json!(["set", "demuxer-max-bytes", "96MiB"]))
                     .await;
                 let _ = m
                     .command_no_reply(json!([

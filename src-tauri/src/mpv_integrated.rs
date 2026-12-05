@@ -226,6 +226,33 @@ pub fn compute_startup_window_rect(monitor_size: (i32, i32), work_area: WinRect)
     WinRect::centered_at(cx, cy, pw, ph, Some(work_area))
 }
 
+/// 同步 Windows WebView2 控制器的底层可见态（`ICoreWebView2Controller::SetIsVisible`）。
+///
+/// Tauri 的 `WebviewWindow::hide()` 只对宿主 HWND 调了 `SW_HIDE`，不会通知 WebView2 内核停止
+/// 合成与帧提交（实测 `document.hidden` 仍为 `false`、`gpu-process` 仍在烧 15%+ GPU 与 6%+ CPU）。
+/// 在隐藏主窗后同步置 `SetIsVisible(false)`，Chromium 才会真正停止渲染并触发后台显存/工作集回收；
+/// 恢复显示主窗前必须先置 `SetIsVisible(true)` 以确保零白屏瞬时衔接。
+pub fn set_main_webview_visible(w: &tauri::WebviewWindow, visible: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = w.with_webview(move |wv| unsafe {
+            let _ = wv.controller().SetIsVisible(visible.into());
+        });
+        if !visible {
+            unsafe {
+                use windows_sys::Win32::System::Threading::{
+                    GetCurrentProcess, SetProcessWorkingSetSize,
+                };
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (w, visible);
+    }
+}
+
 /// 启动阶段（窗口 `visible: false` 尚未 show 前）将主窗口调整为标准 16:9、占屏幕 60%、工作区居中。
 pub fn apply_startup_16_9_geometry(win: &tauri::WebviewWindow) {
     #[cfg(target_os = "windows")]
@@ -686,9 +713,11 @@ async fn reveal_impl(app: AppHandle, pid: u32, seq: u64, is_reuse: bool) {
 
         if let Some(main_hwnd) = main_hwnd_of(&app) {
             win32::set_dwm_transitions_disabled(main_hwnd, true);
-            // 同步通过 Tauri WebviewWindow::hide() 与 Win32 SW_HIDE 隐藏主窗，确保内部可见态一致
+            // 同步通过 Tauri WebviewWindow::hide()、Win32 SW_HIDE 与 WebView2 SetIsVisible(false)
+            // 彻底挂起后台合成与 GPU 帧提交，避免播片期间主窗空烧 CPU/GPU
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.hide();
+                set_main_webview_visible(&w, false);
             }
             win32::hide_window(main_hwnd);
             win32::set_dwm_transitions_disabled(main_hwnd, false);
@@ -789,7 +818,10 @@ pub async fn exit_to_main(app: AppHandle, reason: &str) {
             "[mpv/integrated] exit_to_main reason={reason} fs={is_fs} live={live_rect:?} max={live_max} -> target={target:?}"
         ));
 
-        // 2) 先通知前端预置纯黑承接幕与主壳微缩预备帧（此时 mpv 仍在最顶层，用户零闪白）
+        // 2) 先唤醒 WebView2 并通知前端预置柔焦承接幕与主壳微缩预备帧（此时 mpv 仍在最顶层，用户零闪白）
+        if let Some(w) = app.get_webview_window("main") {
+            set_main_webview_visible(&w, true);
+        }
         let _ = app.emit(
             "mpv-integrated-phase",
             json!({ "phase": "exiting", "reason": reason }),
@@ -886,6 +918,9 @@ pub fn on_mpv_died(app: &AppHandle) {
         let app2 = app.clone();
         tauri::async_runtime::spawn(async move {
             let exit_t0 = std::time::Instant::now();
+            if let Some(w) = app2.get_webview_window("main") {
+                set_main_webview_visible(&w, true);
+            }
             let _ = app2.emit(
                 "mpv-integrated-phase",
                 json!({ "phase": "exiting", "reason": "mpv-died" }),
@@ -945,6 +980,7 @@ pub fn bring_main_to_front(app: &AppHandle) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = app2.get_webview_window("main") {
+            set_main_webview_visible(&w, true);
             let _ = w.show();
             let _ = w.unminimize();
             #[cfg(target_os = "windows")]
@@ -968,6 +1004,7 @@ pub async fn hide_main_with_transition(app: &AppHandle, title: &str) {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let _ = app.run_on_main_thread(move || {
         if let Some(w) = app2.get_webview_window("main") {
+            set_main_webview_visible(&w, true);
             #[cfg(target_os = "windows")]
             let hwnd = w.hwnd().ok().map(|h| h.0 as isize);
             #[cfg(target_os = "windows")]
@@ -977,6 +1014,7 @@ pub async fn hide_main_with_transition(app: &AppHandle, title: &str) {
             if let Err(e) = w.hide() {
                 crate::libmpv::trace(&format!("[lc-2057] 隐藏主窗失败（不影响播放）: {e}"));
             } else {
+                set_main_webview_visible(&w, false);
                 crate::libmpv::trace("[lc-2057] 已隐藏主窗，等播放器关闭后恢复");
             }
             #[cfg(target_os = "windows")]
@@ -1006,6 +1044,9 @@ pub fn restore_hidden_main_with_transition(app: AppHandle) {
     }
     tauri::async_runtime::spawn(async move {
         let exit_t0 = std::time::Instant::now();
+        if let Some(w) = app.get_webview_window("main") {
+            set_main_webview_visible(&w, true);
+        }
         let _ = app.emit(
             "mpv-integrated-phase",
             json!({ "phase": "exiting", "reason": "player-closed" }),
@@ -1036,6 +1077,7 @@ async fn restore_main_on_ui_thread(
     let dispatched = app.run_on_main_thread(move || {
         let mut ok = false;
         if let Some(w) = app2.get_webview_window("main") {
+            set_main_webview_visible(&w, true);
             #[cfg(target_os = "windows")]
             if let Ok(hwnd) = w.hwnd() {
                 let h = hwnd.0 as isize;
@@ -1076,6 +1118,7 @@ async fn ensure_main_foreground_on_ui_thread(app: &AppHandle, reenable_dwm: bool
     let dispatched = app.run_on_main_thread(move || {
         let mut ok = false;
         if let Some(w) = app2.get_webview_window("main") {
+            set_main_webview_visible(&w, true);
             #[cfg(target_os = "windows")]
             if let Ok(hwnd) = w.hwnd() {
                 let h = hwnd.0 as isize;

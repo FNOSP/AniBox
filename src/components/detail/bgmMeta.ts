@@ -194,14 +194,238 @@ export function extractOriginalTitle(
   return "";
 }
 
-/** 判断当前条目是否属于动画类型：返回 true/false，类型信息缺失时返回 undefined。 */
+/** 动漫区路径/分类关键词（ASCII 词按非字母数字分隔，避免误伤 Animal Planet 等）。 */
+const ANIME_PATH_KEYWORDS = [
+  "动漫",
+  "动画",
+  "番剧",
+  "新番",
+  "旧番",
+  "追番",
+  "国漫",
+  "日漫",
+  "美漫",
+  "二次元",
+  "anime",
+  "animation",
+  "bangumi",
+  "donghua",
+  "acg",
+];
+
+function isAsciiWord(s: string): boolean {
+  return /^[\x20-\x7e]+$/.test(s);
+}
+
+/** 判断单个题材/标签字符串是否命中「动漫 / 动画」标签。 */
+export function isAnimeGenreLabel(label: string): boolean {
+  const s = label.trim().toLowerCase();
+  if (!s) return false;
+  return (
+    s.includes("动画") ||
+    s.includes("动漫") ||
+    s.includes("番剧") ||
+    s === "animation" ||
+    s === "anime"
+  );
+}
+
+/** 判断路径/目录/分类文本是否属于动漫区。 */
+export function isAnimePathHint(raw: string): boolean {
+  const text = raw.trim();
+  if (!text) return false;
+  for (const seg of text.split(/[/\\]/)) {
+    const s = seg.trim().toLowerCase();
+    if (!s) continue;
+    for (const kw of ANIME_PATH_KEYWORDS) {
+      if (isAsciiWord(kw)) {
+        const tokens = s.split(/[^a-z0-9]+/).filter(Boolean);
+        if (tokens.includes(kw)) return true;
+      } else if (s.includes(kw)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * 判断当前条目是否属于动漫区或命中动漫/动画标签：
+ * - 返回 `true`：动漫区 / 命中动画标签 / 显式 BGM 锚点或 `_match_source === "bgm"` → BGM 权限最大；
+ * - 返回 `false`：存在明确的题材标签且全部不含动画/动漫 → 其余普通剧集/电影，按 TMDB；
+ * - 返回 `undefined`：尚未拿到足够信号。
+ */
 export function detectIsAnime(
   data: Record<string, unknown> | null | undefined,
   tmdbGenres: string[],
+  base?: Partial<MediaItem> | Record<string, unknown> | null,
 ): boolean | undefined {
-  const all = [...tmdbGenres, ...pickGenres(data ?? null)].map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const d = data ?? {};
+  const b = (base ?? {}) as Record<string, unknown>;
+
+  // 1. 显式 BGM 锚点或后端双源裁决主源为 BGM
+  const bgmId = Number(b.bgm_id ?? pick(d, ["bgm_id", "bgmId"]) ?? 0);
+  if (Number.isFinite(bgmId) && bgmId > 0) return true;
+  const trimId = String(pick(d, ["trim_id", "trimId"]) ?? b.trim_id ?? "").trim();
+  if (/^(?:bg|bgm)\d+$/i.test(trimId)) return true;
+  const matchSource = String(pick(d, ["_match_source"]) ?? b._match_source ?? "").trim().toLowerCase();
+  if (matchSource === "bgm") return true;
+
+  // 2. 路径/目录/媒体库分类命中动漫区关键词
+  const pathHints = [
+    pick(d, ["folder_path", "folderPath", "parent", "category", "library_name", "libraryName", "path"]),
+    b.folder_path,
+    b.folderPath,
+    b.parent,
+    b.category,
+  ];
+  for (const h of pathHints) {
+    if (typeof h === "string" && isAnimePathHint(h)) return true;
+  }
+
+  // 3. 题材/标签命中动漫或动画
+  const baseGenres = Array.isArray(b.genres) ? b.genres.map((x) => String(x)) : [];
+  const all = [...tmdbGenres, ...pickGenres(data ?? null), ...baseGenres]
+    .map((s) => s.trim())
+    .filter(Boolean);
   if (all.length === 0) return undefined;
-  return all.some(
-    (g) => g.includes("动画") || g.includes("动漫") || g.includes("番剧") || g === "animation" || g === "anime",
-  );
+  return all.some(isAnimeGenreLabel);
+}
+
+export type DetailPriorityTag = { name?: string; count?: number };
+
+export type DetailSourcePriorityInput = {
+  isAnime: boolean | undefined;
+  bgmMatchedBy?: string | null;
+  overrideActive?: boolean;
+  overrideRating?: number;
+  overrideDate?: string;
+  bgmScore: number;
+  bgmTotal: number;
+  bgmDate: string;
+  bgmTags: DetailPriorityTag[];
+  bgmSummary: string;
+  bgmCover: string;
+  tmdbScore: number;
+  tmdbVotes: number;
+  tmdbDate: string;
+  tmdbGenres: string[];
+  multiSeason?: boolean;
+  seasonVote?: number;
+  seasonDate?: string;
+  seasonOverview?: string;
+  baseOverview: string;
+  basePoster: string;
+};
+
+export type DetailSourcePriorityOutput = {
+  /** 是否按 BGM 权限最大执行（动漫区 / 命中动漫动画标签 / 用户手动绑定 BGM） */
+  bgmPrimary: boolean;
+  ratingScore: number | null;
+  ratingSource: "bgm" | "tmdb" | "none";
+  ratingTotal: number;
+  tags: DetailPriorityTag[];
+  airDate: string;
+  overview: string;
+  poster: string;
+};
+
+/**
+ * 详情页双源（BGM / TMDB）展示优先级裁决（纯函数）：
+ * - 动漫区 / 命中动漫或动画标签 / 手动指定 BGM：`bgmPrimary = true`，BGM 权限最大；
+ * - 其余剧集 / 电影：`bgmPrimary = false`，按 TMDB 的来，不被模糊匹配的 BGM 覆盖；
+ * - TMDB 落空（无海报/无简介/无评分）时，允许按 BGM 完整兜底。
+ */
+export function resolveDetailSourcePriority(
+  input: DetailSourcePriorityInput,
+): DetailSourcePriorityOutput {
+  const manualBgm = input.bgmMatchedBy === "manual";
+  const bgmPrimary = input.isAnime === true || manualBgm;
+  const allowBgmFallback = bgmPrimary || input.isAnime !== false;
+  const tmdbTagObjs: DetailPriorityTag[] = input.tmdbGenres.map((g) => ({ name: g }));
+
+  // 1. 评分
+  let ratingScore: number | null = null;
+  let ratingSource: "bgm" | "tmdb" | "none" = "none";
+  let ratingTotal = 0;
+
+  if (input.overrideActive && (input.overrideRating ?? 0) > 0) {
+    ratingScore = input.overrideRating ?? 0;
+    ratingSource = "tmdb";
+    ratingTotal = input.tmdbVotes;
+  } else if (bgmPrimary) {
+    if (input.bgmScore > 0) {
+      ratingScore = input.bgmScore;
+      ratingSource = "bgm";
+      ratingTotal = input.bgmTotal;
+    } else if (input.multiSeason && (input.seasonVote ?? 0) > 0) {
+      ratingScore = input.seasonVote ?? 0;
+      ratingSource = "tmdb";
+      ratingTotal = input.tmdbVotes;
+    } else if (input.tmdbScore > 0) {
+      ratingScore = input.tmdbScore;
+      ratingSource = "tmdb";
+      ratingTotal = input.tmdbVotes;
+    }
+  } else {
+    // 其余剧集/电影：按 TMDB 的来
+    if (input.multiSeason && (input.seasonVote ?? 0) > 0) {
+      ratingScore = input.seasonVote ?? 0;
+      ratingSource = "tmdb";
+      ratingTotal = input.tmdbVotes;
+    } else if (input.tmdbScore > 0) {
+      ratingScore = input.tmdbScore;
+      ratingSource = "tmdb";
+      ratingTotal = input.tmdbVotes;
+    } else if (allowBgmFallback && input.bgmScore > 0) {
+      ratingScore = input.bgmScore;
+      ratingSource = "bgm";
+      ratingTotal = input.bgmTotal;
+    }
+  }
+
+  // 2. 标签
+  const tags: DetailPriorityTag[] = bgmPrimary
+    ? input.bgmTags.length
+      ? input.bgmTags
+      : tmdbTagObjs
+    : tmdbTagObjs.length
+      ? tmdbTagObjs
+      : allowBgmFallback
+        ? input.bgmTags
+        : [];
+
+  // 3. 首播日期
+  const airDate =
+    (input.multiSeason && input.seasonDate ? input.seasonDate : "") ||
+    (input.overrideActive && input.overrideDate ? input.overrideDate : "") ||
+    (bgmPrimary
+      ? input.bgmDate || input.tmdbDate
+      : input.tmdbDate || (allowBgmFallback ? input.bgmDate : ""));
+
+  // 4. 简介
+  let overview = "";
+  if (input.multiSeason && input.seasonOverview) {
+    overview = input.seasonOverview;
+  } else if (bgmPrimary && !input.overrideActive && input.bgmSummary) {
+    overview = input.bgmSummary;
+  } else if (input.baseOverview) {
+    overview = input.baseOverview;
+  } else if (allowBgmFallback && input.bgmSummary) {
+    overview = input.bgmSummary;
+  }
+
+  // 5. 海报：已有 TMDB / 飞牛海报优先保留清晰度，TMDB 落空时由 BGM 封面无缝兜底
+  const poster = input.basePoster || (allowBgmFallback ? input.bgmCover : "");
+
+  return {
+    bgmPrimary,
+    ratingScore,
+    ratingSource,
+    ratingTotal,
+    tags,
+    airDate,
+    overview,
+    poster,
+  };
 }

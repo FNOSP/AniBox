@@ -16,6 +16,7 @@ import {
 import { MetaEditModal, type MetaTarget } from "./components/detail/MetaEditModal";
 // [lc-1720] 海报卡「⋯ → 刷新元数据」改为手动获取（TMDB/BGM 镜像搜索 + 本地覆盖）
 import { MetadataPickerModal, type MetadataPickTarget } from "./components/common/MetadataPickerModal";
+import { detectIsAnime } from "./components/detail/bgmMeta";
 // [lc-1728] 全局轻提示宿主：best-effort 回填飞牛失败等非阻塞提醒
 import { AppToastHost } from "./components/common/AppToastHost";
 import { DiscoverView } from "./components/discover/DiscoverView";
@@ -1332,6 +1333,7 @@ function App() {
 
   // [lc-1654] 海报卡「⋯」两项元数据操作：弹窗目标与刷新动作都由 App 统一持有。
   const posterEditMeta = useCallback((item: MediaItem) => {
+    const isAnime = detectIsAnime(item as Record<string, unknown>, [], item);
     setPosterMetaTarget({
       guid: item.guid,
       title: item.title,
@@ -1339,6 +1341,7 @@ function App() {
       // [lc-1728] 本地覆盖键 = 剧 guid（海报卡条目本身就是剧/电影根，两者一致；集卡兜底用 series_guid）
       seriesGuid: String(item.series_guid || item.guid || "").trim(),
       initialTab: "edit",
+      isAnime,
     });
   }, []);
   // [lc-1720] 「刷新元数据」不再让飞牛重刮，而是打开手动获取弹窗：
@@ -1346,10 +1349,12 @@ function App() {
   const posterRefreshMeta = useCallback((item: MediaItem) => {
     const seriesGuid = String(item.series_guid || item.guid || "").trim();
     if (!seriesGuid) return;
+    const isAnime = detectIsAnime(item as Record<string, unknown>, [], item) === true;
     setPosterPickTarget({
       seriesGuid,
       title: String(item.title || item.tv_title || "").trim(),
       mediaType: item.type === "Movie" ? "movie" : "tv",
+      isAnime,
     });
   }, []);
 

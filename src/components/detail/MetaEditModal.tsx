@@ -45,6 +45,8 @@ export type MetaTarget = {
   isEpisode?: boolean;
   /** 打开时默认页签（详情页默认手动匹配，海报卡编辑入口可指定 edit） */
   initialTab?: "match" | "edit";
+  /** 是否属于动漫区或命中动画/动漫标签（true 时手动匹配镜像补全优先按 BGM） */
+  isAnime?: boolean;
 };
 
 type MetaTab = "match" | "edit";
@@ -219,6 +221,7 @@ export function MetaEditModal({
             keyword: kw,
             source: src,
             targetType: target.type,
+            preferBgm: target.isAnime,
             isStale,
           });
           if (!isStale()) {
@@ -234,7 +237,7 @@ export function MetaEditModal({
         }
       }
     },
-    [keyword, source, target.guid, target.type, fail],
+    [keyword, source, target.guid, target.type, target.isAnime, fail],
   );
 
   // 进入「手动匹配」页签且有可用标题时自动搜一次，省去多余点击（单集无剧名时不乱搜集名）

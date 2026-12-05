@@ -21,6 +21,7 @@ import {
   extractBgmAnchorId,
   extractOriginalTitle,
   parseBgmDetailMeta,
+  resolveDetailSourcePriority,
 } from "./bgmMeta";
 import { BGM_PAGE, TAB_LABEL, bgmList, fnosCast, pickGenres } from "./helpers";
 // [GH#8] 播放失败要「看得见」：play-note 在 hero 区易被忽略（mac 用户「点击播放完全没反应」
@@ -750,8 +751,16 @@ export function DetailView({
         const tmdbGenreList: string[] = Array.isArray(tmdb?.genres)
           ? (tmdb?.genres as unknown[]).map((x) => String(x))
           : [];
-        const isAnime = detectIsAnime(d, tmdbGenreList);
+        const isAnime = detectIsAnime(d, tmdbGenreList, base);
         const anchorId = extractBgmAnchorId(d, base);
+        // 明确非动漫/动画的普通剧集或电影，在无显式 BGM 锚点且非强制手动刷新时不自动模糊搜索 BGM，
+        // 避免无关 BGM 条目污染剧集元数据（其余剧集按 TMDB 的来）。
+        if (isAnime === false && anchorId <= 0 && !forceMatch) {
+          bgmSeasonMatchedRef.current = false;
+          bgmRef.current = null;
+          setBgm(null);
+          return null;
+        }
         const currentSeason = seasons[seasonIdx];
         const seasonEpCount =
           Number(currentSeason?.number_of_episodes ?? currentSeason?.local_number_of_episodes ?? 0) ||
@@ -1200,6 +1209,7 @@ export function DetailView({
   //   Bangumi 简介而不是永久骨架。
   const tmdbTitle = String(pick(data ?? {}, ["tvTitle", "title"]) ?? base.title);
   const bgmNameJp = String(pick(bgmSub ?? {}, ["name"]) ?? "").trim();
+  const bgmNameCn = String(pick(bgmSub ?? {}, ["name_cn"]) ?? "").trim();
   // [lc-1573] tmdb 重置只在**切换条目**时做一次：本 effect 的依赖里有 bgmNameJp（来自懒加载的
   //   bgmSub，晚于 data 到达）—— lc-1507 把它加进依赖后，bgmSub 一到就会重跑本段；若每次都
   //   setTmdb(null)，已渲染的 TMDB 海报会被先清后取：封面在「TMDB 图 → 飞牛图 → TMDB 图」
@@ -1256,13 +1266,22 @@ export function DetailView({
         /* 静默：走日文重搜 */
       }
       if (!alive) return;
-      // ① 首搜失败（或没搜到）→ 日文原名重搜（不带年份：TMDB/飞牛的年份错标很常见）
+      // ① 首搜失败（或没搜到）→ 依次用 Bangumi 日文原名 / BGM 中文名重搜（不带年份，提高动漫区双源命中率）
       if (!d && bgmNameJp && bgmNameJp !== tmdbTitle) {
         try {
           const r2 = await fetchDetails(bgmNameJp, "");
           if (r2 && !r2.error) d = r2;
         } catch {
-          /* 静默：兜底空态 */
+          /* 静默：继续兜底 */
+        }
+      }
+      if (!alive) return;
+      if (!d && bgmNameCn && bgmNameCn !== tmdbTitle && bgmNameCn !== bgmNameJp) {
+        try {
+          const r3 = await fetchDetails(bgmNameCn, "");
+          if (r3 && !r3.error) d = r3;
+        } catch {
+          /* 静默：兜底空态（由 BGM 完整接管） */
         }
       }
       if (!alive) return;
@@ -1279,6 +1298,7 @@ export function DetailView({
     base.guid,
     tmdbTitle,
     bgmNameJp,
+    bgmNameCn,
     dataReady,
     noFnOS,
     base.tmdb_id,
@@ -1407,7 +1427,9 @@ export function DetailView({
     };
   }, [base.guid, data, bgmSeasonKey, bgmReloadNonce]);
 
-  // TMDB 晚到带来日文/英文原名且此前未匹配到 BGM 时，按条目补搜一次（提高中译名差异番剧的命中率）
+  // TMDB 晚到带来动画/动漫标签或日文/英文原名，且此前未匹配到 BGM 时，补搜一次 BGM：
+  //   · 命中动画/动漫标签时（isAnime === true）即使无原名也要补搜，确保优先按 BGM 展示；
+  //   · 明确非动画（isAnime === false）不再补搜，保持纯 TMDB。
   useEffect(() => {
     if (!tmdb || bgmRef.current) return;
     const retryKey = `${base.guid}:${bgmSeasonKey}`;
@@ -1417,9 +1439,9 @@ export function DetailView({
     const tmdbGenreList: string[] = Array.isArray(tmdb?.genres)
       ? (tmdb?.genres as unknown[]).map((x) => String(x))
       : [];
-    const isAnime = detectIsAnime(data, tmdbGenreList);
-    // 明确非动画不再补搜；只有带原名或是动画时才补搜一次
-    if (isAnime === false || !orig) return;
+    const isAnime = detectIsAnime(data, tmdbGenreList, base);
+    if (isAnime === false) return;
+    if (!orig && isAnime !== true) return;
     bgmTmdbRetryRef.current = retryKey;
     let alive = true;
     (async () => {
@@ -1435,7 +1457,7 @@ export function DetailView({
     return () => {
       alive = false;
     };
-  }, [tmdb, base.guid, base.title, data, bgmSeasonKey, resolveBgm]);
+  }, [tmdb, base, bgmSeasonKey, data, resolveBgm]);
 
   // [lc-1412] 评论（长影评）懒加载：与吐槽同款（切到该页才发、复用 bgmRef 匹配、nonce 重试），
   // 数据源换成 /p1/.../reviews。与吐槽**互相独立**：各自有自己的 offset/到底/错误态。
@@ -1854,7 +1876,38 @@ export function DetailView({
   //   w500 已是 3.8 倍密度、放大到极限也看不出差别，而 original（2000×3000，实测 ~260KB）
   //   纯属浪费 —— 多出的解码时间与内存都花在把 2000px 缩到 132px 上。
   //   （轮播 hero 那边是满屏宽度，才必须用 original。）
-  const poster =
+  // [lc-1401] Bangumi 封面（走 fntvimg 的 /__bgm 代理；TMDB 落空时兜底，动漫区无 TMDB 时完整按 BGM 来）
+  const bgmCover = bgmImg(
+    bgm?.images?.large ||
+      bgm?.images?.common ||
+      bgm?.images?.medium ||
+      bgm?.images?.grid ||
+      String(pick((bgmSub as Record<string, unknown> | null)?.images as Record<string, unknown> | null ?? {}, ["large", "common", "medium"]) ?? ""),
+  );
+  const bgmSummary = String(pick(bgmSub ?? {}, ["summary"]) ?? "").trim();
+  const tmdbGenres: string[] = Array.isArray(tmdb?.genres)
+    ? (tmdb?.genres as unknown[]).map((x) => String(x))
+    : [];
+  const genres = Array.from(
+    new Set((tmdbGenres.length ? tmdbGenres : pickGenres(data)).filter(Boolean)),
+  ).slice(0, 6);
+  const isAnimeItem = detectIsAnime(data, tmdbGenres, base);
+  const bgmRawTags: BgmTag[] = Array.isArray((bgmSub as Record<string, unknown> | null)?.tags)
+    ? ((bgmSub as Record<string, unknown>).tags as BgmTag[])
+    : [];
+  const bgmRating = ((bgmSub as Record<string, unknown> | null)?.rating ?? {}) as Record<string, unknown>;
+  const bgmScore = Number(bgmRating.score ?? 0) || 0;
+  const bgmTotal = Number(bgmRating.total ?? 0) || 0;
+  const bgmRank = Number(bgmRating.rank ?? 0) || 0;
+  const bgmCounts = (bgmRating.count ?? null) as Record<string, number> | null;
+  const tmdbScore = Number((tmdb as Record<string, unknown> | null)?.rating ?? 0) || 0;
+  const tmdbVotes = Number((tmdb as Record<string, unknown> | null)?.votes ?? 0) || 0;
+  const overrideActive = Boolean(pick(data ?? {}, ["_metadata_override"]));
+  const overrideRating = Number(pick(data ?? {}, ["_override_rating"]) ?? 0) || 0;
+  const overrideDate = String(pick(data ?? {}, ["_override_date"]) ?? "").trim();
+  const seasonVote = Number(selSeason?.vote_average ?? 0) || 0;
+
+  const basePoster =
     // [lc-1727] 多季剧集：当前选中季的飞牛季封面优先（每季封面不同，切季必须换），
     //   其次才是 TMDB 剧级海报 / 剧根 posters / 列表页 base.poster。
     //   单季剧集保持原有优先级（TMDB 高清优先），避免无谓改变既有展示。
@@ -1864,6 +1917,32 @@ export function DetailView({
     (pick(data ?? {}, ["posters", "poster"]) as string) ||
     base.poster ||
     "";
+  const baseOverview =
+    String(pick(data ?? {}, ["overview"]) ?? "").trim() || String(base.overview ?? "").trim();
+  const sourcePriority = resolveDetailSourcePriority({
+    isAnime: isAnimeItem,
+    bgmMatchedBy: bgm?.matched_by,
+    overrideActive,
+    overrideRating,
+    overrideDate,
+    bgmScore,
+    bgmTotal,
+    bgmDate: String(pick(bgmSub ?? {}, ["date"]) ?? "").trim(),
+    bgmTags: bgmRawTags,
+    bgmSummary,
+    bgmCover,
+    tmdbScore,
+    tmdbVotes,
+    tmdbDate: String(pick(tmdb ?? {}, ["airDate"]) ?? "").trim(),
+    tmdbGenres: genres,
+    multiSeason: isSeries && seasons.length > 1,
+    seasonVote,
+    seasonDate,
+    seasonOverview,
+    baseOverview,
+    basePoster,
+  });
+  const poster = sourcePriority.poster;
   /* [单集封面兜底] 当前季 TMDB 剧照映射（集号 → still 文件路径）；没有就是空对象。 */
   const currentStillMap =
     seasonStills[
@@ -1880,27 +1959,13 @@ export function DetailView({
     if (fnb) return imgUrl(fnb);
     return poster ? imgUrl(poster) : "";
   })();
-  // [lc-1507] 简介兜底链：飞牛详情 → 飞牛条目自带 → **Bangumi subject.summary**（发现页
-  //   Bangumi 条目 TMDB 匹配不上时，简介不至于空白 —— bgmSub 进页面就拉了）
-  const bgmSummary = String(pick(bgmSub ?? {}, ["summary"]) ?? "").trim();
-  const overview = (() => {
-    // [lc-1727] 多季剧集：优先当前季的季简介（飞牛 season/list 自带），切季即换；
-    //   没有季简介才回退剧根详情 → 列表页 → Bangumi。单季保持原有链路。
-    if (isSeries && seasons.length > 1 && seasonOverview) return seasonOverview;
-    const a = String(pick(data ?? {}, ["overview"]) ?? "").trim();
-    if (a) return a;
-    const b = String(base.overview ?? "").trim();
-    if (b) return b;
-    return bgmSummary;
-  })();
-  // [lc-1401] 原题名（有就别名不显示）：优先条目详情，其次 Bangumi 匹配结果
+  const overview = sourcePriority.overview;
+  // [lc-1401] 原题名（有就别名不显示）：动漫区/动画标签优先 BGM 原名，其余优先 TMDB/飞牛原名
   const originalTitle = String(
-    pick(data ?? {}, ["originalTitle", "original_title", "originalName"]) ?? bgm?.name ?? "",
+    sourcePriority.bgmPrimary
+      ? bgm?.name || pick(data ?? {}, ["originalTitle", "original_title", "originalName"]) || ""
+      : pick(data ?? {}, ["originalTitle", "original_title", "originalName"]) || bgm?.name || "",
   ).trim();
-  // [lc-1401] Bangumi 封面（本机没海报时的兜底；走 fntvimg 的 /__bgm 代理，拉了即落盘）
-  const bgmCover = bgmImg(
-    bgm?.images?.large || bgm?.images?.common || bgm?.images?.medium || bgm?.images?.grid || "",
-  );
   const resumeAt = base.ts && base.duration && base.ts > 0 && base.ts < base.duration;
 
   // [lc-1401] 新版式删掉了通栏头图（backdrop 不再用于详情页背景），
@@ -1943,14 +2008,8 @@ export function DetailView({
     const pick1 = p.startsWith("/") ? p : a.startsWith("/") ? a : "";
     return pick1 ? tmdbImg(pick1, "w500") : "";
   })();
-  // [lc-1408] 原「年份 / 季数 / 集数 / 类型 / 评分 / 播放按钮」那组派生值随红框一起删掉了
-  //   （用户定稿：那块的原有内容全部不要，改放标签与简介）。播放按钮挪到海报上，仍用 resumeAt。
-  const tmdbGenres: string[] = Array.isArray(tmdb?.genres)
-    ? (tmdb?.genres as unknown[]).map((x) => String(x))
-    : [];
-  const genres = Array.from(
-    new Set((tmdbGenres.length ? tmdbGenres : pickGenres(data)).filter(Boolean)),
-  ).slice(0, 6);
+  // [lc-1408] 题材标签、评分与日期已在上方经 resolveDetailSourcePriority 统一裁决
+  //   （动漫区 / 命中动漫动画标签 → BGM 权限最大；其余剧集/电影 → 按 TMDB 来）
   // [lc-1404] 剧照列表不再在这里派生：它只被 TmdbExtra 内部用（那边自己从 tmdb.backdrops 取），
   //   留着一份"渲染过一次的剧照数组"正是上版**两组剧照**的来源。
   // [lc-128] 演员/制作人员三级来源（**TMDB 主源**）：
@@ -2008,24 +2067,8 @@ export function DetailView({
   // [lc-2127] 简介改为默认完全展示：原 longIntro / introFull / Esc 监听
   // 与「展开」弹窗一并删除（见 OverviewTab 同处注释）。
   const activeTab = tabIds.includes(tab) ? tab : "overview";
-  // [lc-1405] 标签框数据源：**Bangumi tags[] 优先，TMDB genres 兜底**（用户要求"直接取 bgm 或 tmdb 的"）。
-  //   ⚠ 不再用飞牛 item 的 tags —— 那是刮削元信息字典（含"话数"这类），不是题材标签，
-  //   之前它经 pickGenres 混进来，就把 "13"（话数）当标签显示了（用户反馈的现象）。
-  const bgmRawTags: BgmTag[] = Array.isArray((bgmSub as Record<string, unknown> | null)?.tags)
-    ? ((bgmSub as Record<string, unknown>).tags as BgmTag[])
-    : [];
-  // TMDB 的题材（tmdb.genres 已在上面解析成 genres: string[]）；两边都空 → 标签框整块不渲染
-  const bgmTags: BgmTag[] = bgmRawTags.length
-    ? bgmRawTags
-    : genres.map((g) => ({ name: g }));
-  // [lc-1570] 评分组件数据：BGM 优先（date / rating.rank·total·score·count），TMDB 兜底（airDate / rating·votes）
-  const bgmRating = ((bgmSub as Record<string, unknown> | null)?.rating ?? {}) as Record<string, unknown>;
-  const bgmScore = Number(bgmRating.score ?? 0) || 0;
-  const bgmTotal = Number(bgmRating.total ?? 0) || 0;
-  const bgmRank = Number(bgmRating.rank ?? 0) || 0;
-  const bgmCounts = (bgmRating.count ?? null) as Record<string, number> | null;
-  const tmdbScore = Number((tmdb as Record<string, unknown> | null)?.rating ?? 0) || 0;
-  const tmdbVotes = Number((tmdb as Record<string, unknown> | null)?.votes ?? 0) || 0;
+  // 标签、评分、首播日期由 resolveDetailSourcePriority 统一裁决（动漫/动画按 BGM，其余剧集按 TMDB）
+  const bgmTags: BgmTag[] = sourcePriority.tags;
   // [lc-1575] TMDB 编号（字符串，可能为空）：BGM 无排名时，评分组件的 Ranked 块改用它兜底
   const tmdbIdStr = String((tmdb as Record<string, unknown> | null)?.tmdbId ?? "").trim();
   // [lc-1658] TMDB 相似推荐（后端 recommendations，含 poster/backdrop/rating）→ 前端类型，
@@ -2046,40 +2089,10 @@ export function DetailView({
         }];
       })
     : [];
-  // [lc-1720] 本地手动元数据覆盖：评分/首播日期优先用用户选定的值（Rust 侧打 `_metadata_override` 标记）。
-  const overrideActive = Boolean(pick(data ?? {}, ["_metadata_override"]));
-  const overrideRating = Number(pick(data ?? {}, ["_override_rating"]) ?? 0) || 0;
-  const overrideDate = String(pick(data ?? {}, ["_override_date"]) ?? "").trim();
-  // [lc-1728] 多季：当前季自带的评分（飞牛 season/list 的 vote_average，来源即 TMDB 季评分）。
-  //   BGM 未命中当前季时用它兜底，避免整页评分一直显示第一季/整部剧的分。
-  const seasonVote = Number(selSeason?.vote_average ?? 0) || 0;
-  const ratingScore =
-    overrideActive && overrideRating > 0
-      ? overrideRating
-      : bgmScore > 0
-        ? bgmScore
-        : multiSeason && seasonVote > 0
-          ? seasonVote
-          : tmdbScore > 0
-            ? tmdbScore
-            : null;
-  const ratingSource: "bgm" | "tmdb" | "none" =
-    overrideActive && overrideRating > 0
-      ? "tmdb"
-      : bgmScore > 0
-        ? "bgm"
-        : multiSeason && seasonVote > 0
-          ? "tmdb"
-          : tmdbScore > 0
-            ? "tmdb"
-            : "none";
-  const ratingTotal = bgmScore > 0 ? bgmTotal : tmdbVotes;
-  const airDate =
-    // [lc-1727] 多季剧集：首播日期随当前季变化（飞牛季条目的 release_date/air_date）。
-    (isSeries && seasons.length > 1 && seasonDate ? seasonDate : "") ||
-    (overrideActive && overrideDate ? overrideDate : "") ||
-    String(pick(bgmSub ?? {}, ["date"]) ?? "").trim() ||
-    String(pick(tmdb ?? {}, ["airDate"]) ?? "").trim();
+  const ratingScore = sourcePriority.ratingScore;
+  const ratingSource = sourcePriority.ratingSource;
+  const ratingTotal = sourcePriority.ratingTotal;
+  const airDate = sourcePriority.airDate;
   const ratingSubjectId = bgm?.subject_id ?? base.bgm_id ?? null;
   const bgmMeta = parseBgmDetailMeta(bgmSub, ratingSubjectId);
   const bgmCacheKey = multiSeason && seasonNo > 1 ? seasonGuid || `season-${seasonNo}` : base.guid;
@@ -2140,7 +2153,7 @@ export function DetailView({
       histGuidRef.current = base.guid;
       setTmdbHist(null);
     }
-    if (bgmScore > 0 && bgmCounts) return; // BGM 有分布 → 用 BGM 的，不请求
+    if (ratingSource === "bgm" && bgmCounts) return; // 主源为 BGM 且有分布 → 用 BGM 的，不请求
     if (!tmdbIdStr) return; // 没定位到 TMDB 条目 → 保持空态
     let alive = true;
     invoke<{ histogram?: { key?: unknown; count?: unknown }[] }>("tmdb_rating_details", {
@@ -2164,7 +2177,7 @@ export function DetailView({
     return () => {
       alive = false;
     };
-  }, [base.guid, base.type, bgmScore, bgmCounts, tmdbIdStr]);
+  }, [base.guid, base.type, ratingSource, bgmCounts, tmdbIdStr]);
   // [lc-1401] 关联条目按 relation 分组（上游原序即热度序，分组内不重排）
   const relatedGroups: { relation: string; items: BgmRelated[] }[] = (() => {
     const map = new Map<string, BgmRelated[]>();
@@ -3138,6 +3151,7 @@ export function DetailView({
                 title: title || base.title,
                 type: isSeries ? "TV" : "Movie",
                 seriesGuid: base.guid,
+                isAnime: isAnimeItem,
               })
             }
           >
@@ -3292,6 +3306,7 @@ export function DetailView({
                     title: title || base.title,
                     type: isSeries ? "TV" : "Movie",
                     seriesGuid: base.guid,
+                    isAnime: isAnimeItem,
                   }),
             onEpMeta: (ep, num) =>
               setMetaTarget({
@@ -3303,6 +3318,7 @@ export function DetailView({
                 seasonNumber: ep.season_number,
                 episodeNumber: ep.episode_number ?? num,
                 isEpisode: true,
+                isAnime: isAnimeItem,
               }),
             onSubtitle: () => setSubPickerOpen(true),
             favItem: {
@@ -3348,7 +3364,15 @@ export function DetailView({
           playing={playing}
           onPlay={startPlay}
           onBack={onBack}
-          onMeta={() => setMetaTarget({ guid: base.guid, title: title || base.title, type: "Movie", seriesGuid: base.guid })}
+          onMeta={() =>
+            setMetaTarget({
+              guid: base.guid,
+              title: title || base.title,
+              type: "Movie",
+              seriesGuid: base.guid,
+              isAnime: isAnimeItem,
+            })
+          }
           onOpenPerson={
             onOpenPerson
               ? (c) =>
@@ -3413,7 +3437,15 @@ export function DetailView({
           playing={playing}
           onPlay={startPlay}
           onBack={onBack}
-          onMeta={() => setMetaTarget({ guid: base.guid, title: title || base.title, type: "Movie", seriesGuid: base.guid })}
+          onMeta={() =>
+            setMetaTarget({
+              guid: base.guid,
+              title: title || base.title,
+              type: "Movie",
+              seriesGuid: base.guid,
+              isAnime: isAnimeItem,
+            })
+          }
           onOpenPerson={
             onOpenPerson
               ? (c) =>
@@ -3479,10 +3511,10 @@ export function DetailView({
                 score={ratingScore}
                 scoreSource={ratingSource}
                 total={ratingTotal}
-                rank={bgmRank > 0 ? bgmRank : null}
+                rank={ratingSource === "bgm" && bgmRank > 0 ? bgmRank : null}
                 tmdbId={tmdbIdStr}
-                counts={bgmScore > 0 && bgmCounts ? bgmCounts : tmdbHist}
-                countsSource={bgmScore > 0 && bgmCounts ? "bgm" : tmdbHist ? "tmdb" : "none"}
+                counts={ratingSource === "bgm" && bgmCounts ? bgmCounts : tmdbHist}
+                countsSource={ratingSource === "bgm" && bgmCounts ? "bgm" : tmdbHist ? "tmdb" : "none"}
                 autoWatching={hasWatchRecord}
                 /* [lc-1651] 无 BGM 条目时按钮变「收藏」：这里给足收藏卡片渲染字段 */
                 favItem={{
@@ -3914,6 +3946,7 @@ export function DetailView({
                             seasonNumber: ep.season_number,
                             episodeNumber: ep.episode_number ?? num,
                             isEpisode: true,
+                            isAnime: isAnimeItem,
                           });
                         }}
                       >
@@ -4004,6 +4037,7 @@ export function DetailView({
                             seasonNumber: ep.season_number,
                             episodeNumber: ep.episode_number ?? num,
                             isEpisode: true,
+                            isAnime: isAnimeItem,
                           });
                         }}
                       >

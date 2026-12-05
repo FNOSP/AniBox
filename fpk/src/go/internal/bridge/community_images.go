@@ -37,7 +37,7 @@ func (b *Bridge) communityImageUpload(w http.ResponseWriter, r *http.Request) {
 	scope, allowLegacy := communityReqScope(r)
 	s := b.communitySessionGetFor(scope, allowLegacy)
 	if s == nil {
-		writeErr(w, http.StatusOK, "未登录")
+		writeErr(w, http.StatusOK, "请先登录社区账号")
 		return
 	}
 	var body struct {
@@ -140,7 +140,7 @@ func (b *Bridge) communityImageData(w http.ResponseWriter, r *http.Request) {
 	scope, allowLegacy := communityReqScope(r)
 	s := b.communitySessionGetFor(scope, allowLegacy)
 	if s == nil {
-		writeErr(w, http.StatusOK, "未登录")
+		writeErr(w, http.StatusOK, "请先登录社区账号")
 		return
 	}
 	id := strings.TrimSpace(r.URL.Query().Get("id"))

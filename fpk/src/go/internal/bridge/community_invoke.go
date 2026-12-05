@@ -236,7 +236,7 @@ func (b *Bridge) communityRequestFor(scope string, allowLegacy bool, method, pat
 	if authed {
 		s := b.communitySessionGetFor(scope, allowLegacy)
 		if s == nil {
-			return nil, errors.New("未登录")
+			return nil, errors.New("请先登录社区账号")
 		}
 		req.Header.Set("Authorization", "Bearer "+s.Token)
 	}
@@ -289,9 +289,38 @@ func communityParseV2(resp *http.Response) (any, error) {
 	return v["data"], nil
 }
 
-// communityGetFor / communityPostFor 隔离态薄壳。
+// communityRequestOptionalFor 公开只读接口：已登录附带 Bearer，未登录匿名只读（Rust community_auth.rs::maybe_authed 同口径）。
+func (b *Bridge) communityRequestOptionalFor(scope string, allowLegacy bool, method, path string) (any, error) {
+	req, err := http.NewRequest(method, communityBase+path, nil)
+	if err != nil {
+		return nil, communityNetErr(err)
+	}
+	if s := b.communitySessionGetFor(scope, allowLegacy); s != nil {
+		req.Header.Set("Authorization", "Bearer "+s.Token)
+	}
+	client := &http.Client{Timeout: communityReadTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, communityNetErr(classifyHTTPErr(err))
+	}
+	return communityParseV2(resp)
+}
+
+// communityAccountScopeFor 返回「网关用户 + 社区账号」隔离键，防止登录态切换后缓存 mine 串味。
+func (b *Bridge) communityAccountScopeFor(scope string, allowLegacy bool) string {
+	if s := b.communitySessionGetFor(scope, allowLegacy); s != nil && s.AccountID != "" {
+		return scope + ":" + s.AccountID
+	}
+	return scope + ":anon"
+}
+
+// communityGetFor / communityGetOptionalFor / communityPostFor 隔离态薄壳。
 func (b *Bridge) communityGetFor(scope string, allowLegacy bool, path string) (any, error) {
 	return b.communityRequestFor(scope, allowLegacy, http.MethodGet, path, nil, true)
+}
+
+func (b *Bridge) communityGetOptionalFor(scope string, allowLegacy bool, path string) (any, error) {
+	return b.communityRequestOptionalFor(scope, allowLegacy, http.MethodGet, path)
 }
 
 func (b *Bridge) communityPostFor(scope string, allowLegacy bool, path string, payload any) (any, error) {
@@ -578,12 +607,12 @@ func (b *Bridge) communityDispatch(scope string, allowLegacy bool, cmd string, a
 			"code":        strings.TrimSpace(a.str("code")),
 			"newPassword": a.str("newPassword"),
 		}, false)
-	case "community_v2_user_profile": // :475
+	case "community_v2_user_profile": // :475 未登录也可查看公开资料
 		id := strings.TrimSpace(a.str("accountId"))
 		if id == "" || len(id) > 64 || !isProfileID(id) {
 			return nil, errors.New("无效的账号 ID")
 		}
-		return b.communityGetFor(scope, allowLegacy, "/v2/accounts/"+id+"/profile")
+		return b.communityGetOptionalFor(scope, allowLegacy, "/v2/accounts/"+id+"/profile")
 
 	/* ── 举报与管理（community_admin.rs）── */
 	case "community_v2_report": // :44

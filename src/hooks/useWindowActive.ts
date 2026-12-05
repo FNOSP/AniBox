@@ -15,7 +15,7 @@ function readInitialActive(): boolean {
   return typeof document.hasFocus === "function" ? document.hasFocus() : true;
 }
 
-export function useWindowActive(): boolean {
+export function useWindowActive(forcedInactive = false): boolean {
   const [active, setActive] = useState<boolean>(readInitialActive);
 
   useEffect(() => {
@@ -25,12 +25,6 @@ export function useWindowActive(): boolean {
 
     const apply = (next: boolean) => {
       setActive((prev) => (prev === next ? prev : next));
-      const root = document.documentElement;
-      if (next) {
-        delete root.dataset.winInactive;
-      } else {
-        root.dataset.winInactive = "1";
-      }
     };
 
     const clearBlur = () => {
@@ -74,9 +68,23 @@ export function useWindowActive(): boolean {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVisibility);
-      delete document.documentElement.dataset.winInactive;
     };
   }, []);
 
-  return active;
+  const effectiveActive = !forcedInactive && active;
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    if (effectiveActive) {
+      delete root.dataset.winInactive;
+    } else {
+      root.dataset.winInactive = "1";
+    }
+    return () => {
+      delete root.dataset.winInactive;
+    };
+  }, [effectiveActive]);
+
+  return effectiveActive;
 }

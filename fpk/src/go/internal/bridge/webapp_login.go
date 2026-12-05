@@ -3,12 +3,11 @@
 // 身份与授权两层模型（对齐飞牛官方《统一网关》规范）：
 //   1. NAS 登录态：经统一网关（/app/fntvplus → fntvplus.sock）进入的请求，fnOS 已校验会话并注入
 //      X-Trim-Userid / X-Trim-Isadmin / X-Trim-Username（由 internal/gateway 绑定至私有 context）；
-//   2. 飞牛影视 API 凭据（Trim-MC-token）：飞牛影视后端 (/v/api/v1/*) 校验的是影视会话 token。
-//      · 若当前用户浏览器同域已持有有效 Trim-MC-token Cookie → probe_session 真探通过并自动绑定，零跳转秒进；
-//      · 首次未持有影视 token → 走飞牛 OAuth 授权页（/signin?client_id=<app_id>&redirect_uri=<origin>/app/fntvplus/oauth/result），
-//        回调由服务端直接完成 code → token 换取，并按当前 X-Trim-Userid 加密隔离落盘 + 下发同源 Cookie，
-//        随后干净 302 回 /app/fntvplus/web/；
-//      · 多用户隔离：每位 NAS 用户使用独立加密键 webapp_fn_token:uid:<X-Trim-Userid>，绝不跨用户共享凭据。
+//   2. 飞牛影视 API 凭据（Trim-MC-token）：必须通过正规授权流程获取，绝不静默复用浏览器原有同域 Cookie：
+//      · 首次未授权 → 走飞牛 OAuth 授权页（/signin?client_id=<app_id>&redirect_uri=<origin>/app/fntvplus/oauth/result），
+//        回调由服务端直接完成 code → token 换取，并按当前 X-Trim-Userid 加密隔离落盘，随后干净 302 回 /app/fntvplus/web/；
+//      · 多用户隔离：每位 NAS 用户使用独立加密键 webapp_fn_token:uid:<X-Trim-Userid>，绝不跨用户共享凭据，
+//        也不向浏览器 Path=/ 读写全局 Trim-MC-token Cookie（完全隔离飞牛原生影视会话）。
 package bridge
 
 import (
@@ -58,8 +57,8 @@ func (b *Bridge) serverFnToken() string {
 	return strings.TrimSpace(getSetting(b.cfg, legacyFnTokenSetting))
 }
 
-// saveFnTokenFor 将换取到的 Trim-MC-token 绑定保存到当前用户隔离键（config 自动加密落盘），
-// 同时回写同源 Cookie 便于浏览器同域直通。
+// saveFnTokenFor 将换取到的 Trim-MC-token 绑定保存到当前用户隔离键（config 自动加密落盘）。
+// 凭据仅由服务端持有并按 X-Trim-Userid 隔离，不再写入浏览器全局 Path=/ Cookie，避免与飞牛原生影视会话耦合。
 func (b *Bridge) saveFnTokenFor(w http.ResponseWriter, r *http.Request, tok string) {
 	tok = strings.TrimSpace(tok)
 	if tok == "" {
@@ -74,39 +73,57 @@ func (b *Bridge) saveFnTokenFor(w http.ResponseWriter, r *http.Request, tok stri
 	if (!u.ViaGateway || u.IsAdmin) && getSetting(b.cfg, legacyFnTokenSetting) != "" {
 		_ = b.cfg.DeleteSetting(legacyFnTokenSetting)
 	}
-	if w != nil {
-		isHTTPS := requestScheme(r) == "https"
-		http.SetCookie(w, &http.Cookie{
-			Name:     "Trim-MC-token",
-			Value:    tok,
-			Path:     "/",
-			MaxAge:   30 * 24 * 3600,
-			HttpOnly: true,
-			Secure:   isHTTPS,
-			SameSite: http.SameSiteLaxMode,
-		})
-	}
+	_ = w
 }
 
-// clearFnTokenFor 清除当前用户的服务端影视 token 与浏览器同源 Cookie。
+// clearFnTokenFor 清除当前用户的服务端影视授权 token（不触碰浏览器 Path=/ 的飞牛原生影视 Cookie）。
 func (b *Bridge) clearFnTokenFor(w http.ResponseWriter, r *http.Request) {
 	u := gateway.FromContext(r.Context())
 	_ = b.cfg.DeleteSetting(fnTokenKeyFor(u))
 	if !u.ViaGateway || u.IsAdmin {
 		_ = b.cfg.DeleteSetting(legacyFnTokenSetting)
 	}
-	if w != nil {
-		isHTTPS := requestScheme(r) == "https"
-		http.SetCookie(w, &http.Cookie{
-			Name:     "Trim-MC-token",
-			Value:    "",
-			Path:     "/",
-			MaxAge:   -1,
-			HttpOnly: true,
-			Secure:   isHTTPS,
-			SameSite: http.SameSiteLaxMode,
-		})
+	_ = w
+}
+
+// stripFnSessionCookie 从浏览器原始 Cookie 头中彻底剥离 Trim-MC-token，
+// 仅保留访问码等非会话 Cookie（如 os-access-code），杜绝未授权时偷用浏览器原有飞牛影视会话。
+func stripFnSessionCookie(cookieHeader string) string {
+	if strings.TrimSpace(cookieHeader) == "" {
+		return ""
 	}
+	var kept []string
+	for _, part := range strings.Split(cookieHeader, ";") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		kv := strings.SplitN(p, "=", 2)
+		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "Trim-MC-token") {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return strings.Join(kept, "; ")
+}
+
+// authedFnOSCall 仅依据服务端按用户隔离保存的正规授权 token 构造 fnOSCall。
+// 若当前用户尚未完成飞牛授权（TokenForRequest == ""），返回 false，绝不回落或透传浏览器原 Trim-MC-token Cookie。
+func (b *Bridge) authedFnOSCall(r *http.Request) (fnOSCall, bool) {
+	tok := b.TokenForRequest(r)
+	if tok == "" {
+		return fnOSCall{}, false
+	}
+	cleanCookie, host := "", ""
+	if r != nil {
+		cleanCookie = stripFnSessionCookie(r.Header.Get("Cookie"))
+		host = r.Host
+	}
+	return fnOSCall{
+		Cookie:        mergeCookie(cleanCookie, "Trim-MC-token="+tok),
+		Host:          host,
+		Authorization: tok,
+	}, true
 }
 
 // extractCookieToken 从浏览器请求的 Cookie 头中提取 Trim-MC-token（忽略大小写）。
@@ -258,7 +275,7 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 	if r.Host != "" {
 		req.Host = r.Host
 	}
-	if c := r.Header.Get("Cookie"); c != "" {
+	if c := stripFnSessionCookie(r.Header.Get("Cookie")); c != "" {
 		req.Header.Set("Cookie", c)
 	}
 	resp, err := b.client.Do(req)
@@ -339,7 +356,7 @@ func (b *Bridge) HandleWebappOAuthCallback(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	tok, apiCode, msg, err := b.oauthTokenByCode(code, r.Host, r.Header.Get("Cookie"))
+	tok, apiCode, msg, err := b.oauthTokenByCode(code, r.Host, stripFnSessionCookie(r.Header.Get("Cookie")))
 	if err != nil {
 		log.Printf("[webapp-oauth] 换票网络失败 (scope=%s): %v", u.ScopeKey(), err)
 		http.Redirect(w, r, "/app/fntvplus/web/?oauth_err="+url.QueryEscape("连接飞牛授权服务失败："+err.Error()), http.StatusFound)
@@ -425,7 +442,7 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// 兼容前端主动提交 oauth_code 分支
 	if strings.TrimSpace(body.OAuthCode) != "" {
-		tok, code, msg, err := b.oauthTokenByCode(strings.TrimSpace(body.OAuthCode), r.Host, r.Header.Get("Cookie"))
+		tok, code, msg, err := b.oauthTokenByCode(strings.TrimSpace(body.OAuthCode), r.Host, stripFnSessionCookie(r.Header.Get("Cookie")))
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "无法连接飞牛服务："+err.Error())
 			return

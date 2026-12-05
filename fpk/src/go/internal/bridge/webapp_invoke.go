@@ -113,16 +113,18 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	call := browserFnOSCall(r, body.Cookie)
-	// 按当前请求用户（统一网关 X-Trim-Userid 隔离 / TCP 作用域）提取专属 Trim-MC-token：
-	//   · 存在专属 token：以专属 token 覆盖 Authorization 与 Trim-MC-token Cookie（防止多用户串号）；
-	//   · 尚未授权（无专属 token）：绝不静默复用浏览器里飞牛影视残留的 Trim-MC-token Cookie 绕过首次安装网关 OAuth 授权，
-	//     必须由用户先完成飞牛统一网关授权（或账号密码登录）后落盘绑定专属 token。
-	hasStoredToken := false
-	if tok := b.TokenForRequest(r); tok != "" {
-		hasStoredToken = true
-		call.Authorization = tok
-		call.Cookie = mergeCookie(call.Cookie, "Trim-MC-token="+tok)
+	// 严禁透传浏览器原生 Trim-MC-token Cookie：仅认经飞牛 OAuth 授权或显式登录落盘的当前用户专属 token。
+	call, hasStoredToken := b.authedFnOSCall(r)
+
+	// 除会话探针与纯外部 TMDB 公开接口外，其余全部命令均访问飞牛影视资源，未授权一律返回 401 拒绝。
+	switch cmd {
+	case "probe_session", "tmdb_search", "tmdb_mini_batch", "tmdb_polaris_shelf", "tmdb_discover":
+		// 放行（probe_session 内部自行返回 mediaAuthed=false；tmdb_* 仅访问外部 TMDB 不碰飞牛）
+	default:
+		if !hasStoredToken {
+			writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，请先授权登录飞牛影视")
+			return
+		}
 	}
 
 	// fnOS GET / POST 调用的两个薄壳：端点白名单内的路径 + 服务端 Authx 签名。

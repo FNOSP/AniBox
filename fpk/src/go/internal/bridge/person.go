@@ -740,7 +740,12 @@ func (b *Bridge) personCredits(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, c)
 		return
 	}
-	out := b.personCreditsUncached(h, browserFnOSCall(r, req.Cookie))
+	call, authed := b.authedFnOSCall(r)
+	if !authed {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
+	out := b.personCreditsUncached(h, call)
 	// 只缓存已解析出 TMDB 人物的成功结果；未关联/失败不缓存，允许下次带更完整提示重试。
 	if out["error"] == nil && out["unlinked"] != true {
 		personCacheSet(key, out, personCreditsTTL)
@@ -762,7 +767,12 @@ func (b *Bridge) personBrief(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, c)
 		return
 	}
-	out := b.personBriefUncached(h, browserFnOSCall(r, req.Cookie))
+	call, authed := b.authedFnOSCall(r)
+	if !authed {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
+	out := b.personBriefUncached(h, call)
 	if out["error"] == nil {
 		personCacheSet(key, out, personBriefTTL)
 	}

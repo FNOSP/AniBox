@@ -6,6 +6,7 @@ package bridge
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,15 +47,12 @@ func (b *Bridge) desktopInvoke(w http.ResponseWriter, r *http.Request) {
 	if args == nil {
 		args = map[string]any{}
 	}
-	// fnOS 会话（与 webappInvoke 同规：按当前用户作用域取专属 token + 浏览器 Cookie 双带）
-	call := browserFnOSCall(r, body.Cookie)
-	if tok := b.TokenForRequest(r); tok != "" {
-		call.Authorization = tok
-		call.Cookie = mergeCookie(call.Cookie, "Trim-MC-token="+tok)
-	} else if ctok := extractCookieToken(call.Cookie); ctok != "" {
-		call.Authorization = ctok
-	}
+	// fnOS 会话严格收口：仅认服务端按用户隔离保存的正规授权 token，未授权绝不透传浏览器原 Trim-MC-token Cookie。
+	call, hasStoredToken := b.authedFnOSCall(r)
 	fnPost := func(path string, payload any) (map[string]any, error) {
+		if !hasStoredToken {
+			return nil, errors.New("未完成飞牛授权，请先授权登录飞牛影视")
+		}
 		raw, _ := json.Marshal(payload)
 		return b.callFnOSJSON(http.MethodPost, path, json.RawMessage(raw), call)
 	}

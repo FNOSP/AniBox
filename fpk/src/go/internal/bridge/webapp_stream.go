@@ -44,21 +44,19 @@ type streamCreds struct {
 	Host   string // 浏览器原始 Host（访问码门禁按 Web 主机校验）
 }
 
-// credsFromRequest 按当前请求用户作用域提取飞牛影视凭据：
-// 优先使用服务端按 X-Trim-Userid 隔离保存的专属 token（避免多用户共用浏览器 Cookie 串号），
-// 缺失时回落浏览器 Cookie 中的 Trim-MC-token，保证网关 OAuth 登录与端口登录下播放/字幕全通。
+// credsFromRequest 严格按当前请求用户作用域提取经正规飞牛授权保存的专属 token。
+// 未授权（TokenForRequest == ""）时返回空 Token，绝不回落或透传浏览器原生 Trim-MC-token Cookie。
 func (b *Bridge) credsFromRequest(r *http.Request) streamCreds {
-	c := streamCreds{Cookie: r.Header.Get("Cookie"), Host: r.Host}
-	if c.Cookie == "" {
-		c.Cookie = r.URL.Query().Get("cookie")
+	tok := b.TokenForRequest(r)
+	if tok == "" {
+		return streamCreds{Host: r.Host}
 	}
-	if tok := b.TokenForRequest(r); tok != "" {
-		c.Token = tok
-		c.Cookie = mergeCookie(c.Cookie, "Trim-MC-token="+tok)
-		return c
+	cleanCookie := stripFnSessionCookie(r.Header.Get("Cookie"))
+	return streamCreds{
+		Token:  tok,
+		Cookie: mergeCookie(cleanCookie, "Trim-MC-token="+tok),
+		Host:   r.Host,
 	}
-	c.Token = extractCookieToken(c.Cookie)
-	return c
 }
 
 // streamClient 播放链路专用 HTTP 客户端（长超时，自签证书容忍——内网 NAS 常见自签）。
@@ -76,6 +74,9 @@ var streamClient = &http.Client{
 // fnCallSigned 服务端签名 + 凭据的 fnOS JSON 调用（play/stream 族）。
 // dataJSON 必须与实际发送的 body 字节一致（Authx 哈希与请求体严格对齐）。
 func (b *Bridge) fnCallSigned(creds streamCreds, method, path string, bodyJSON string) (map[string]any, error) {
+	if strings.TrimSpace(creds.Token) == "" {
+		return nil, fmt.Errorf("未完成飞牛授权，无法访问飞牛影视资源")
+	}
 	var reader io.Reader
 	if bodyJSON != "" {
 		reader = strings.NewReader(bodyJSON)
@@ -156,6 +157,10 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 		return
 	}
 	creds := b.credsFromRequest(r)
+	if creds.Token == "" {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
 	// ① stream/list：全版本视频流 + 音轨/字幕列表（mediainfo 全量在此）
 	listRaw, err := b.fnCallSigned(creds, http.MethodGet, "/v/api/v1/stream/list/"+guid, "")
 	if err != nil {
@@ -434,6 +439,10 @@ func (b *Bridge) handleStreamTranscode(w http.ResponseWriter, r *http.Request) {
 		channels = 2
 	}
 	creds := b.credsFromRequest(r)
+	if creds.Token == "" {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
 
 	// ① 原地换档主路径（必须还原为飞牛原始 play_link）
 	if req.OldPlayLink != "" {
@@ -545,6 +554,10 @@ func (b *Bridge) handleStreamResetAudio(w http.ResponseWriter, r *http.Request) 
 		ch = 2
 	}
 	creds := b.credsFromRequest(r)
+	if creds.Token == "" {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
 	reqBody := mustJSON(map[string]any{
 		"req":            "media.resetAudio",
 		"reqid":          fmt.Sprintf("webapp-a-%d", time.Now().UnixNano()),
@@ -598,6 +611,10 @@ func (b *Bridge) handleStreamStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	creds := b.credsFromRequest(r)
+	if creds.Token == "" {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
 	req := mustJSON(map[string]any{
 		"req":      "media.quit",
 		"reqid":    fmt.Sprintf("webapp-q-%d", time.Now().UnixNano()),
@@ -682,6 +699,10 @@ func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstrea
 		}
 	}
 
+	if creds.Token == "" {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
 	target := strings.TrimRight(b.effectiveUpstream(), "/") + "/" + strings.TrimLeft(upstream, "/")
 	isPlaylist := strings.HasSuffix(strings.ToLower(strings.SplitN(upstream, "?", 2)[0]), ".m3u8")
 
@@ -857,6 +878,10 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		return
 	}
 	creds := b.credsFromRequest(r)
+	if creds.Token == "" {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
 	mediaGUID := strings.TrimSpace(r.URL.Query().Get("mediaGuid"))
 	if mediaGUID != "" && !gateway.SafePathToken(mediaGUID) {
 		writeErr(w, http.StatusBadRequest, "非法 mediaGuid")
@@ -988,6 +1013,10 @@ func (b *Bridge) handleStreamSubtitle(w http.ResponseWriter, r *http.Request, gu
 		return
 	}
 	creds := b.credsFromRequest(r)
+	if creds.Token == "" {
+		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		return
+	}
 	base := strings.TrimRight(b.effectiveUpstream(), "/")
 	curPath := "/v/api/v1/subtitle/dl/" + url.PathEscape(guid)
 

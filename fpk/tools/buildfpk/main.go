@@ -57,10 +57,13 @@ func normalizeArch(a string) (string, error) {
 	return "", fmt.Errorf("未知架构 %q（仅支持 amd64 / arm64 / all）", a)
 }
 
-// archSuffix 产物文件名后缀（amd64 不加，保持命名 AniBox-<版号>.fpk 不变）。
+// archSuffix 产物文件名后缀（对齐飞牛应用中心平台命名：amd64 → -x86，arm64 → -arm，all 无后缀）。
 func archSuffix(arch string) string {
-	if arch == archARM64 {
-		return "-arm64"
+	switch arch {
+	case archAMD64:
+		return "-x86"
+	case archARM64:
+		return "-arm"
 	}
 	return ""
 }
@@ -235,21 +238,19 @@ func runRelease(relName, relVer, arch string) (string, error) {
 	if strings.TrimSpace(relName) == "" {
 		return "", fmt.Errorf("正式发布需要 --name <显示名>")
 	}
-	if !regexp.MustCompile(`^\d+\.\d+\.\d+(\.\d+)?$`).MatchString(relVer) {
-		return "", fmt.Errorf("版号须为 x.y.z 或 x.y.z.w 四段数字（当前输入: %q）", relVer)
-	}
-	// [v1.6.3] 双轨版号: release_version = 正式版号；version = 本次安装包实际版本号
-	// [1.5.4.1] 四段输入（重出包加后缀，fnOS 覆盖安装按版本比较）：release_version
-	// 取三段基线（商店口径），version 用完整四段（实际安装包版本）。
-	relBase := relVer
-	if i := regexp.MustCompile(`^\d+\.\d+\.\d+`).FindString(relVer); i != "" {
-		relBase = i
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+(-\d+)?$`).MatchString(relVer) {
+		return "", fmt.Errorf("版号须符合 fnpack 1.3.4 规范 x.y.z 或 x.y.z-r（当前输入: %q）", relVer)
 	}
 	if err := manifestSetString("display_name", relName); err != nil {
 		return "", err
 	}
-	if err := manifestSetString("release_version", relBase); err != nil {
-		return "", err
+	// 兼容旧版 manifest（仅当存在 release_version 时才更新；上架标准 manifest 不包含该非标准键）
+	if manifestGetString("release_version", "") != "" {
+		relBase := relVer
+		if i := regexp.MustCompile(`^\d+\.\d+\.\d+`).FindString(relVer); i != "" {
+			relBase = i
+		}
+		_ = manifestSetString("release_version", relBase)
 	}
 	if err := manifestSetString("version", relVer); err != nil {
 		return "", err
@@ -259,7 +260,7 @@ func runRelease(relName, relVer, arch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// [命名统一] 不再用大小写 v/V 区分开发/发布包：发布包 = AniBox-<版号>[-arm64].fpk
+	// [合规命名] 单架构上架包分别命名为 AniBox-<版号>-x86.fpk 与 AniBox-<版号>-arm.fpk
 	named := filepath.Join(root, productName+"-"+relVer+archSuffix(arch)+".fpk")
 	if err := os.Rename(final, named); err != nil {
 		return final, nil // 重命名失败不致命，返回原名
@@ -276,15 +277,15 @@ func buildPackage(kind, arch string) (string, error) {
 	if err := stageLicenses(); err != nil {
 		return "", err
 	}
-	// fnpack 会把 app/ 整个打进去：若残留 build-fpk.sh 时代留下的 fntvplus-arm64，
-	// 每个包都会白胖 ~10MB 且与 manifest platform 语义打架，这里明确提示。
-	// （[lc-2172] arch=all 时 fntvplus-arm64 是有意产物，不告警。）
+	// fnpack 会把 app/ 整个打进去：单架构打包前必须清理残留的 fntvplus-arm64，
+	// 防止单架构 x86/arm 包误夹带另一个架构的 20MB 二进制（违反 fnOS R19）。
 	if arch != archAll {
-		if stale := filepath.Join(root, "app", "server", "fntvplus-arm64"); func() bool {
-			_, err := os.Stat(stale)
-			return err == nil
-		}() {
-			fmt.Printf("[warn] 检测到 %s（旧 build-fpk.sh 产物）：会被一并打进 .fpk，建议删除；ARM 包请用 --arch arm64，双架构合一包请用 --arch all\n", stale)
+		stale := filepath.Join(root, "app", "server", "fntvplus-arm64")
+		if _, err := os.Stat(stale); err == nil {
+			if rmErr := os.Remove(stale); rmErr != nil {
+				return "", fmt.Errorf("清理残留双架构二进制 %s 失败: %w", stale, rmErr)
+			}
+			fmt.Printf("[clean] 单架构打包已移除残留 %s\n", stale)
 		}
 	}
 	if arch == archAll {
@@ -490,6 +491,9 @@ func mirrorSecretLdflags() []string {
 	specs := []spec{
 		{"FNTV_TMDB_SECRET", "tmdb-mirror", ".secret.local", "fntvplus/internal/mirror.TMDBSecret"},
 		{"FNTV_BGM_SECRET", "bgm-mirror", ".secret.local", "fntvplus/internal/mirror.BGMSecret"},
+		// [lc-2548] OpenSubtitles 字幕源内置 key（secrets/opensubtitles.local 单行裸 key）。
+		// 缺失不致命：仅 opensubtitles 源不可用，其余字幕源照常。
+		{"ANIBOX_OPENSUB_KEY", "", "opensubtitles.local", "fntvplus/internal/bridge.OpenSubBuiltinKey"},
 	}
 	var out []string
 	for _, s := range specs {
@@ -720,7 +724,15 @@ func findFnpack() (string, error) {
 // devCommitVersion 开发测试版号 = <发布版基号>-<序号>，严格递增（数字预发布后缀形态）。
 // 序号取三者最大：git 提交数（只数 fpk/ 目录）、历史痕迹最大包号+1、manifest 当前序号。
 func devCommitVersion() string {
-	base := manifestGetString("release_version", "1.0.0")
+	base := manifestGetString("release_version", "")
+	if base == "" {
+		ver := manifestVersion()
+		if m := regexp.MustCompile(`^\d+\.\d+\.\d+`).FindString(ver); m != "" {
+			base = m
+		} else {
+			base = "1.0.0"
+		}
+	}
 	cur := 0
 	if ver := manifestVersion(); strings.HasPrefix(ver, base+"-") {
 		if n, err := strconv.Atoi(strings.TrimPrefix(ver, base+"-")); err == nil {
@@ -777,6 +789,7 @@ func writeVersion(ver string) {
 		return
 	}
 	updated := regexp.MustCompile(`(?m)^(\s*version\s*=\s*)\S+`).ReplaceAllString(string(data), "${1}"+ver)
+	updated = strings.ReplaceAll(strings.ReplaceAll(updated, "\r\n", "\n"), "\r", "\n")
 	_ = os.WriteFile(path, []byte(updated), 0o644)
 }
 
@@ -815,7 +828,7 @@ func manifestSetString(key, value string) error {
 	if !re.Match(data) {
 		return fmt.Errorf("manifest 缺少键: %s", key)
 	}
-	updated := re.ReplaceAllString(string(data), "${1}"+value)
+	updated := strings.ReplaceAll(strings.ReplaceAll(re.ReplaceAllString(string(data), "${1}"+value), "\r\n", "\n"), "\r", "\n")
 	return os.WriteFile(path, []byte(updated), 0o644)
 }
 

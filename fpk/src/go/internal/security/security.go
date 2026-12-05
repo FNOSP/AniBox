@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"fntvplus/internal/config"
+	"fntvplus/internal/gateway"
 )
 
 const (
@@ -143,10 +144,12 @@ func (g *Gate) verifyToken(value string) bool {
 	return subtle.ConstantTimeCompare([]byte(sig), []byte(g.mac(exp))) == 1
 }
 
-// Wrap 给整棵路由树套上门禁。authPath 豁免（否则连验证接口都进不去）。
+// Wrap 给整棵路由树套上门禁。
+//   - 统一网关 Unix Socket 入口已由 fnOS 网关完成 NAS 会话校验，直接豁免；
+//   - authPath 豁免（否则连验证接口都进不去）。
 func (g *Gate) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !g.Enabled() || g.allowed(r) {
+		if gateway.IsGatewayRequest(r) || !g.Enabled() || g.allowed(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -163,9 +166,9 @@ func (g *Gate) Wrap(next http.Handler) http.Handler {
 	})
 }
 
-// allowed 判断请求是否放行：豁免路径或持有效会话 Cookie。
+// allowed 判断请求是否放行：统一网关已校验、豁免路径或持有效会话 Cookie。
 func (g *Gate) allowed(r *http.Request) bool {
-	if r.URL.Path == AuthPath {
+	if gateway.IsGatewayRequest(r) || r.URL.Path == AuthPath {
 		return true
 	}
 	c, err := r.Cookie(CookieName)
@@ -186,8 +189,9 @@ func (g *Gate) API() http.HandlerFunc {
 		switch r.Method {
 		case http.MethodGet:
 			writeJSON(w, http.StatusOK, map[string]any{
-				"enabled": g.Enabled(),
-				"authed":  g.allowed(r),
+				"enabled":    g.Enabled(),
+				"authed":     g.allowed(r),
+				"viaGateway": gateway.IsGatewayRequest(r),
 			})
 		case http.MethodPost:
 			ip, _, _ := net.SplitHostPort(r.RemoteAddr)

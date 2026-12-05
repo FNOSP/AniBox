@@ -72,7 +72,7 @@ export type TraktPlaybackItem = {
 export type TraktCalendarItem = {
   traktId?: number;
   tmdbId: number;
-  mediaType: "tv";
+  mediaType: "tv" | "movie";
   title: string;
   originalTitle?: string;
   rawTitle?: string;
@@ -82,6 +82,7 @@ export type TraktCalendarItem = {
   season: number;
   episode: number;
   episodeTitle: string;
+  fromLibrary?: boolean;
 };
 
 export type TraktWatchlistItem = {
@@ -96,6 +97,9 @@ export type TraktWatchlistItem = {
   nextAirDate?: string;
   lastAirDate?: string;
   releaseDate?: string;
+  status?: string;
+  inProduction?: boolean;
+  fromLibrary?: boolean;
 };
 
 export type TraktWatchHistorySummary = {
@@ -126,6 +130,9 @@ export type TraktUserStats = {
   totalPlays: number;
   ratingsCount: number;
   ratingDist: [number, number, number, number, number];
+  watchedEpisodes?: number;
+  totalMinutes?: number;
+  commentsCount?: number;
 };
 
 export type TraktSyncHistoryResult = {

@@ -1486,12 +1486,16 @@ func (b *Bridge) danmakuPrepare(w http.ResponseWriter, r *http.Request) {
 // [lc-1118] 复刻：只回可直接拉取的（bvid 非空）前 5 条；番剧区（无 bvid）不进候选。
 func (b *Bridge) danmakuCandidates(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title  string `json:"title"`
-		Ep     int64  `json:"ep"`
-		Season int64  `json:"season"`
+		Title   string `json:"title"`
+		Keyword string `json:"keyword"`
+		Ep      int64  `json:"ep"`
+		Season  int64  `json:"season"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req)
 	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = strings.TrimSpace(req.Keyword)
+	}
 	if title == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "缺少搜索关键词"})
 		return
@@ -1536,14 +1540,18 @@ func (b *Bridge) danmakuCandidates(w http.ResponseWriter, r *http.Request) {
 // bvid 支持 `dmapi:<episodeId>`（自建源）与 B站 bvid；选定结果落缓存后下次自动加载直接命中。
 func (b *Bridge) danmakuPick(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title   string `json:"title"`
-		Ep      int64  `json:"ep"`
-		Season  int64  `json:"season"`
-		IsMovie bool   `json:"isMovie"`
-		Bvid    string `json:"bvid"`
+		Title       string `json:"title"`
+		SearchTitle string `json:"searchTitle"`
+		Ep          int64  `json:"ep"`
+		Season      int64  `json:"season"`
+		IsMovie     bool   `json:"isMovie"`
+		Bvid        string `json:"bvid"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req)
 	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = strings.TrimSpace(req.SearchTitle)
+	}
 	bvid := strings.TrimSpace(req.Bvid)
 	if title == "" || bvid == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "缺少 title/bvid"})
@@ -1694,10 +1702,14 @@ func (b *Bridge) danmakuPick(w http.ResponseWriter, r *http.Request) {
 // 前端本地内存清理（展示/会话缓存/在途响应作废）由渲染端自行完成，见 shim danmaku:clear。
 func (b *Bridge) danmakuClear(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title string `json:"title"`
+		Title       string `json:"title"`
+		SearchTitle string `json:"searchTitle"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req)
 	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = strings.TrimSpace(req.SearchTitle)
+	}
 	if title == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "缺少 title"})
 		return

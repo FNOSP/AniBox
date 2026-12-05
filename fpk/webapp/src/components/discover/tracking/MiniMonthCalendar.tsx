@@ -6,7 +6,7 @@
 import { useMemo, useState } from "react";
 import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, RefreshCw as IcoRefresh } from "lucide-react";
 
-export type CalSourceFilter = "all" | "trakt" | "bgm";
+export type CalSourceFilter = "all" | "library" | "trakt" | "bgm";
 
 const WD_HEADS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
@@ -172,6 +172,7 @@ export function MiniMonthCalendar({
             {(
               [
                 { key: "all", label: "全部" },
+                { key: "library", label: "媒体库" },
                 { key: "trakt", label: "Trakt" },
                 { key: "bgm", label: "Bangumi" },
               ] as const

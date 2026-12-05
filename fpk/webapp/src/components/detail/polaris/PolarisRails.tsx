@@ -20,7 +20,7 @@
  *   · 动效比别处慢：0.5s cb(.16,1,.3,1)；hover 只缩图 1.07、浮层淡入
  */
 import { useRef, useState } from "react";
-import { useRailArrows } from "./RailArrows";
+import { useRailArrows, type RailFade } from "./RailArrows";
 import { imgUrl, tmdbImg } from "../../../lib/images";
 import type { TmdbCreditPerson } from "../../../types";
 import type { TmdbRecommendation } from "../tabs/RelatedTab";
@@ -32,13 +32,13 @@ function Rail({
   ariaLabel,
   deps,
 }: {
-  children: (ref: React.RefObject<HTMLDivElement | null>) => React.ReactNode;
+  children: (ref: React.RefObject<HTMLDivElement | null>, fade: RailFade) => React.ReactNode;
   boxClass: string;
   ariaLabel: string;
   deps: unknown[];
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const { atStart, atEnd, scrollBy } = useRailArrows(ref, deps);
+  const { atStart, atEnd, scrollBy, fade } = useRailArrows(ref, deps);
   return (
     <div className={`pdt-rail ${boxClass}-rail`} role="region" aria-label={ariaLabel}>
       <button
@@ -52,7 +52,7 @@ function Rail({
           <polyline points="15 6 9 12 15 18" />
         </svg>
       </button>
-      {children(ref)}
+      {children(ref, fade)}
       <button
         type="button"
         className={`pdt-rail-arrow right${atEnd ? " disabled" : ""}`}
@@ -130,8 +130,8 @@ export function PolarisStills({
         <span className="pdt-section-hint">{stills.length} 张</span>
       </div>
       <Rail boxClass="pdt-stills-scroller" ariaLabel="剧照" deps={[stills.length]}>
-        {(ref) => (
-          <div className="pdt-stills-scroller" ref={ref}>
+        {(ref, fade) => (
+          <div className="pdt-stills-scroller" data-hfade={fade} ref={ref}>
             {stills.map((p) => (
               <StillCard key={p} path={p} onZoom={onZoom} />
             ))}
@@ -146,24 +146,43 @@ export function PolarisStills({
 export function PolarisCast({
   cast,
   onOpenPerson,
+  loading = false,
 }: {
   cast: TmdbCreditPerson[];
   onOpenPerson?: (c: TmdbCreditPerson) => void;
+  loading?: boolean;
 }) {
   const list = cast.filter((c) => String(c.name ?? "").trim()).slice(0, 24);
-  if (list.length === 0) return null;
+  if (list.length === 0) {
+    if (!loading) return null;
+    return (
+      <section className="pdt-cast" aria-label="主演加载中">
+        <div className="pdt-section-head">
+          <span className="pdt-heading">主演</span>
+        </div>
+        <div className="pdt-cast-scroller" aria-hidden="true">
+          {Array.from({ length: 8 }, (_, i) => (
+            <div key={i} className="pdt-c-unit pdt-c-unit-sk">
+              <span className="pdt-sk pdt-c-img-sk" />
+              <span className="pdt-sk pdt-c-name-sk" />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="pdt-cast">
       <div className="pdt-section-head">
         <span className="pdt-heading">主演</span>
       </div>
       <Rail boxClass="pdt-cast-scroller" ariaLabel="主演" deps={[list.length]}>
-        {(ref) => (
+        {(ref, fade) => (
           /* [lc-2410] 类名必须是 `pdt-cast-scroller`（CSS 只定义了这个）。
              原来写的是 `pdt-cast-row`（Polaris 原类的名字），而我们自己的 CSS 里
              没有这个选择器 → 这个 div 拿不到 display:flex / gap:20 / overflow-x:auto，
              演员就被排成了竖列（用户截图实锤）。 */
-          <div className="pdt-cast-scroller" ref={ref}>
+          <div className="pdt-cast-scroller" data-hfade={fade} ref={ref}>
             {list.map((c, i) => {
               const raw = String(c.profile ?? "").trim();
               // profile 有两种形态：TMDB 相对路径（/xx.jpg）与完整代理 URL（见 DetailView 的 castResolved）
@@ -202,20 +221,38 @@ export function PolarisCast({
 export function PolarisRecommendations({
   items,
   onOpen,
+  loading = false,
 }: {
   items: TmdbRecommendation[];
   onOpen?: (r: TmdbRecommendation) => void;
+  loading?: boolean;
 }) {
   const list = items.filter((r) => r.tmdbId).slice(0, 20);
-  if (list.length === 0) return null;
+  if (list.length === 0) {
+    if (!loading) return null;
+    return (
+      <section className="pdt-recs" aria-label="相关推荐加载中">
+        <div className="pdt-section-head">
+          <span className="pdt-heading">相关推荐</span>
+        </div>
+        <div className="pdt-recs-scroller" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, i) => (
+            <div key={i} className="pdt-rec-card pdt-rec-card-sk">
+              <span className="pdt-sk pdt-rec-sk-box" />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="pdt-recs">
       <div className="pdt-section-head">
         <span className="pdt-heading">相关推荐</span>
       </div>
       <Rail boxClass="pdt-recs-scroller" ariaLabel="相关推荐" deps={[list.length]}>
-        {(ref) => (
-          <div className="pdt-recs-scroller" ref={ref}>
+        {(ref, fade) => (
+          <div className="pdt-recs-scroller" data-hfade={fade} ref={ref}>
             {list.map((r) => {
               const src = r.backdrop
                 ? tmdbImg(r.backdrop, "w780")

@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm, Star as IcoStar } from "lucide-react";
 import { tmdbImg } from "../../../lib/images";
+import { useHorizontalFade } from "../../../hooks/useHorizontalFade";
 import type { TmdbDiscoverItem } from "../../../types";
 import { PolarisSegmented } from "./PolarisSegmented";
 
@@ -31,9 +32,13 @@ export function PolarisRankShelf<T extends string>({
 }) {
   const shelfRef = useRef<HTMLDivElement | null>(null);
   const top10 = items.slice(0, 10);
+  const fade = useHorizontalFade(shelfRef, [swapKey, top10.length, loading]);
 
   const scrollBy = (dir: number) => {
-    shelfRef.current?.scrollBy({ left: dir * 640, behavior: "smooth" });
+    const el = shelfRef.current;
+    if (!el) return;
+    const step = Math.max(360, Math.round(el.clientWidth * 0.78));
+    el.scrollBy({ left: dir * step, behavior: "smooth" });
   };
 
   return (
@@ -74,7 +79,7 @@ export function PolarisRankShelf<T extends string>({
           ))}
         </div>
       ) : (
-        <div ref={shelfRef} key={swapKey} className="pdisc-shelf pdisc-shelf--rank is-swap">
+        <div ref={shelfRef} key={swapKey} data-hfade={fade} className="pdisc-shelf pdisc-shelf--rank is-swap">
           {top10.map((it, i) => {
             const img = tmdbImg(it.backdropPath || it.poster, "w780");
             const inLib = libChecker(it);

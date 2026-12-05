@@ -81,6 +81,8 @@ var proxyAllowSuffix = []string{
 type Bridge struct {
 	cfg      *config.Config
 	upstream string
+	varDir   string
+	version  string
 	client   *http.Client
 }
 
@@ -91,6 +93,15 @@ func New(cfg *config.Config, upstream string) *Bridge {
 		upstream: strings.TrimRight(upstream, "/"),
 		client:   &http.Client{Timeout: 20 * time.Second},
 	}
+}
+
+// SetRuntimeInfo 注入运行时日志目录与真实应用版本号（供反馈日志附带与诊断信息使用）。
+func (b *Bridge) SetRuntimeInfo(varDir, version string) {
+	if b == nil {
+		return
+	}
+	b.varDir = strings.TrimSpace(varDir)
+	b.version = strings.TrimSpace(version)
 }
 
 // Mount 注册全部 bridge 路由。
@@ -1585,16 +1596,24 @@ func (b *Bridge) doubanStatus(w http.ResponseWriter, r *http.Request) {
 type fnOSCall struct {
 	Cookie string
 	Host   string
+	// [lc-2513] 服务端登录态：v1 login 拿到的 token（存 config），由 Go 桥以桌面
+	// fnapi.rs 同款头（Authorization + Cookie 双带 + anibox UA）发给上游——
+	// 浏览器 Cookie 通道对影视鉴权无效（v1 login 不发 Set-Cookie，实测三口径全 5000）。
+	Authorization string
 }
 
 // browserFnOSCall 从入站请求构建 fnOSCall：优先浏览器自动附带的全量 Cookie 头
 // （含 HttpOnly 门禁/会话 Cookie），缺失时回落 body 里带来的 cookie（老 payload 兼容）。
 func browserFnOSCall(r *http.Request, fallbackCookie string) fnOSCall {
-	c := r.Header.Get("Cookie")
+	c, host := "", ""
+	if r != nil { // 后台任务（无入站请求）会传 nil，必须容忍
+		c = r.Header.Get("Cookie")
+		host = r.Host
+	}
 	if c == "" {
 		c = fallbackCookie
 	}
-	return fnOSCall{Cookie: c, Host: r.Host}
+	return fnOSCall{Cookie: c, Host: host}
 }
 
 func (b *Bridge) callFnOSJSON(method, path string, body json.RawMessage, call fnOSCall) (map[string]any, error) {
@@ -1608,8 +1627,17 @@ func (b *Bridge) callFnOSJSON(method, path string, body json.RawMessage, call fn
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authx", genAuthx(path, dataJSON))
+	if authx := genAuthx(path, dataJSON); authx != "" {
+		// [lc-2531] 空串不设头——设置空 Authx 头会被上游判 invalid sign（比无头更糟）；
+		// 未注入材料时 v1 login 等端点走免签通道（实测 code=0）
+		req.Header.Set("Authx", authx)
+	}
 	req.Header.Set("Content-Type", "application/json")
+	if call.Authorization != "" {
+		// [lc-2513] 桌面 fnapi.rs:487-493 同款头（Authorization+Cookie+anibox UA）
+		req.Header.Set("Authorization", call.Authorization)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+	}
 	if call.Cookie != "" {
 		req.Header.Set("Cookie", call.Cookie)
 	}

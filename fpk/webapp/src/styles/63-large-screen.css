@@ -1,0 +1,216 @@
+/* ═══════════════════════════════════════════════════════════════
+   63-large-screen.css —— [lc-2569] 大屏（≥1600px CSS 宽）布局适配
+
+   背景：桌面版尺寸是给 Tauri 窗口设计的（主窗物理像素 ×0.75），网页端
+   全屏在 2K/4K 屏上（实测用户屏 1736 CSS px @ DPR 1.5 = 2604 物理像素）
+   同一套 px 会显得「稀疏、字小」：主区一行塞 12 张 148px 海报、详情页
+   左栏内容只占上部一半、侧栏 224px 相对整屏过窄。
+
+   本文件只做**大屏加成**：所有规则都包在 `@media (min-width: 1600px)` 里，
+   1600px 以下完全沿用原有尺寸，一行未改。
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── 全站字号阶梯抬一档（大屏观看距离更远） ──
+   只动 --fs-* 这 7 个 token：全站 888 处 font-size 走 token，一处改全站生效。
+   间距/圆角不动 —— 只抬字号不会让布局变形。 */
+@media (min-width: 1600px) {
+  :root,
+  [data-theme="light"],
+  [data-theme="dark"] {
+    --fs-cap: 13px;      /* 辅助（原 12） */
+    --fs-ctl: 14px;      /* 控件（原 13） */
+    --fs-body: 17px;     /* 正文（原 15） */
+    --fs-subtitle: 19px; /* 小标题（原 17） */
+    --fs-title: 23px;    /* 区块标题（原 20） */
+    --fs-page: 28px;     /* 页面标题（原 24） */
+    --fs-hero: 38px;     /* 展示（原 32） */
+  }
+}
+
+/* ── 侧栏：224 → 260px（大屏下 224 相对整屏过窄，条目挤在一起） ── */
+@media (min-width: 1600px) {
+  .sidebar {
+    width: 260px;
+  }
+}
+
+/* ── 首页横排卡片：148 → 172px ──
+   172px → 卡高约 332px（2:3 海报 + 元信息行），一行约 9~10 张，
+   比原来 12 张更松弛；一屏正好 2.5 行，不需要滚动太多。
+
+   [lc-2571] **必须排除 .continue-card**：继续观看是 16:10 横卡，桌面端在
+   23-scroll-arrows.css:145 单独给了 236px（"同样 148px 宽时横版显得又小又扁"）。
+   本规则与那条特异性同为 (0,0,2,0)，而本文件在 index.css 链尾、后加载 ⇒
+   会反过来把 236px 压成 172px，比桌面端**更小**（用户反馈"继续观看每个卡片都太小"）。
+   排除后继续观看走下面的专属规则。 */
+@media (min-width: 1600px) {
+  .hscroll .card:not(.continue-card),
+  .srow-track > .card:not(.continue-card) {
+    min-width: 172px;
+    width: 172px;
+  }
+}
+
+/* ── 继续观看横卡：236 → 252px（[lc-2571]）──
+   起点是桌面端 236px（16:10 横卡；桌面端特意比海报卡 148 大 1.59 倍，因为
+   同样宽度下横版卡显得又小又扁，见 23-scroll-arrows.css:139 的注释）。
+
+   252 这个值由**实测排布**反推，不是拍脑袋：
+   · 轨道可用宽 = 1686px（1748 视口 − 左右各 31px 的 --home-pad ×zoom1.2）
+   · 卡宽 W + 间距 19px（--sp-4:16 ×1.2），要放满 5 张完整：
+     (1686 − 19) / 5 ≈ 333 —— 放 5 张可以到 333px！但 5 张 333px 的横卡
+     面积过大，一屏只有 5 部剧，翻页成本高。
+   · 取中间值 252px：一行 6 张完整（(1686+19)/271 ≈ 6.3 → 6 张），
+     面积比桌面 236 只放大 7%，比改前 172px（被误压）大 46%。
+   亲测 272px 时实测只完整显示 4 张（第 5 张右缘 1740 > 容器 1717 被裁），
+   252px 才能到 6 张，是「不浪费横向空间」与「卡片够大」的平衡点。 */
+@media (min-width: 1600px) {
+  .hscroll .continue-card {
+    min-width: 252px;
+    width: 252px;
+  }
+  .home-spotlight .home-sec-hero .hscroll .card,
+  .home-spotlight .home-sec-hero .hscroll .continue-card {
+    width: auto;
+    min-width: 0;
+    max-width: 400px;
+  }
+  .hscroll .continue-card .card-title {
+    /* 236px 配 --fs-ctl(14px)；252px 给 15px（略提一档，长标题仍 2 行内） */
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  /* card-sub 保持桌面端的 --fs-cap（12px），**不跟着放大**：
+     它是「第 N 集 · 剩余 X 分钟」这类辅助行，桌面端刻意比标题小两档；
+     上一版我把它提到 --fs-body(17px) 结果比标题 15px 还大，层级反了。
+     大屏下 --fs-cap 已由字号阶梯从 12 抬到 13，够用。 */
+  /* 续播圆钮同步放大：51-play-controls 的 .pl-sm 是 38px，252px 卡上略小。
+     实际 DOM 是 `class="continue-play pl-circle pl-sm"`（同一个元素三个类），
+     所以选择器必须写成 `.continue-play.pl-sm`（复合），不是后代选择器。 */
+  .hscroll .continue-card .continue-play.pl-sm {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* ── 库页海报网格（.grid，07-poster-card.css）：148 → 172 ──
+   与横排同宽，视觉统一。 */
+@media (min-width: 1600px) {
+  .grid {
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  }
+}
+
+/* ── 发现页海报网格（.dpcgrid，19-discover.css）：140 → 164 ── */
+@media (min-width: 1600px) {
+  .dpcgrid {
+    grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  }
+}
+
+/* ── [lc-2575] 删除 `.dv2-body > * { max-width: 1100px }` ──
+   这是我在 lc-2570 里加的「长文本行长上限」，实际效果是**详情页内容卡右侧
+   空出一截**：`.dv2-body` 实测宽 1158，`.dpanel` 被压到 1100，右缘差 58px
+   （用户反馈「右边怎么留空」）。桌面端 `.dv2-body` 的子块是铺满的
+   （22-detail-v2.css 里没有任何 dpanel 宽度上限），这条属于我自造的偏离，
+   整条删除。行长问题由 .dpanel 自身的 padding 控制，不需要额外限宽。 */
+
+/* ── 设置页：920 → 1040px（大屏下设置项一行能放下更长的说明） ── */
+@media (min-width: 1600px) {
+  .settings-page {
+    max-width: 1040px;
+  }
+}
+
+/* ── 发现页网页适配已拆分至 64-discover-web.css（含 ≥1600px / ≥1920px 宽屏与中窄屏规则） ── */
+
+/* ── 详情页右栏选集缩略图：152 → 184px ──
+   右栏从 420 放宽到 480 后，152px 缩略图占比偏小（文字列被挤）；
+   184px 让封面:文字回到舒适的 4:5。 */
+@media (min-width: 1600px) {
+  .dv2e-thumb {
+    width: 184px;
+    min-width: 184px;
+  }
+}
+
+/* ── 首页：Spotlight 放映厅宽屏适配（同步桌面 71-widescreen-adapt.css） ── */
+@media (min-width: 1600px) {
+  .sphot-info-shell {
+    max-width: min(800px, 56vw);
+  }
+  .sphot-overview {
+    max-width: min(540px, 48ch);
+  }
+  .sphot-stage-card {
+    gap: 28px;
+  }
+  .sphot-poster-card {
+    flex: 0 0 clamp(152px, 10vw, 180px);
+  }
+  .sphot-popover {
+    width: 210px;
+  }
+  .pdt-logo {
+    max-width: 420px;
+    max-height: 140px;
+  }
+}
+
+/* ── 首页 hero 轮播信息块（[lc-2570]）──
+   上一版这里写的是 `.mist-info { max-width: 780px }`，是个错误：桌面端
+   `.mist-info` 是 `position:absolute; inset:0`，**全宽、无任何宽度上限**
+   （12-carousel.css:75-98 逐字确认）。这条限宽把标题/简介的百分比基准从
+   1748px 压到 780px（×zoom1.2=936 实测），于是标题右侧还剩一半空位就被
+   `text-overflow: ellipsis` 打成「…」、简介被压成窄条 —— 用户反馈
+   「位置还有很多怎么直接截断」。**宽度上限整条删除，信息块回到全宽**，
+   只保留对「文本行长」的约束（p，行长过宽难读），其余与桌面端一致。 */
+@media (min-width: 1600px) {
+  .mist-meta {
+    /* 桌面上限 1rem → 1.15rem（根字号 14 ⇒ 16.1px，×zoom1.2 ≈ 19px 视觉） */
+    font-size: clamp(0.8rem, 0.5rem + 0.6vw, 1.15rem);
+    letter-spacing: 3px;
+  }
+  .mist-info h1 {
+    /* [lc-2570] 桌面端 `max-width: 80%` 是给窄窗口留右侧构图的；大屏下那 20%
+       是 350px 的纯空白，中文长标题（22 字）要 1456px 却只给 1124px —— 右侧还
+       空三分之一就打省略号，正是用户反馈的「位置还有很多怎么直接截断」。
+       大屏下：① max-width 放到 100%（用满 1405px 可用宽）；
+               ② 字号上限 4.7rem→4.8rem（67.2px，比桌面略大）；
+               ③ **允许折到 2 行**——桌面是 nowrap 单行，28 字以上的超长标题
+                  单行要 2300px、任何屏幕都放不下，只能打省略号；放开 2 行后
+                  两行容量 ≈41 字，站内最长标题也能完整显示，短标题仍单行。
+       1600px 以下这些全部不生效，桌面行为一字未改。 */
+    max-width: 100%;
+    font-size: clamp(2.8rem, -0.2rem + 6.3vw, 4.8rem);
+    line-height: 1.15;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    /* 大字压在亮海报上，桌面那 20% 透明度的阴影不够撑对比度 */
+    text-shadow: 0 3px 18px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.4);
+  }
+  .mist-info p {
+    /* 桌面 47% 是为右侧构图留白；大屏放宽到 min(56%, 860px)：行宽 42 字以内
+       （19.6px×42≈823px）读起来不累，又比原来多放三分之一内容。仍是 2 行截断
+       （-webkit-line-clamp: 2 沿用桌面端，不改成更多行以免顶掉按钮）。 */
+    max-width: min(56%, 860px);
+    font-size: clamp(1rem, 0.55rem + 1.1vw, 1.4rem);
+    line-height: 1.55;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+  }
+  .mist-play,
+  .mist-more {
+    /* 桌面上限 1.05rem → 1.15rem，按钮同步放宽以维持原 em 比例 */
+    font-size: clamp(0.85rem, 0.3rem + 1.4vw, 1.15rem);
+  }
+  .mist-play {
+    width: 9.2em;
+  }
+  .mist-more {
+    width: 6.4em;
+  }
+}

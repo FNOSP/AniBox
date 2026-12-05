@@ -1,22 +1,89 @@
-// LoginGate —— [lc-2507] 未登录引导屏（替代旧行为「自动跳旧页登录链」）。
+// LoginGate —— 统一网关飞牛影视授权页 + 备选影视账号密码登录。
 //
-// 背景（刷新循环血案）：旧实现 SPA 探测未登录就 `location.href = "/v/index.html?redirect=…"`
-// （旧页登录链），而 1.5.5 起旧页 HTML 一律 302 回 SPA → 未登录 → 再跳 → 无限刷新
-// （用户报「安装后屏幕一直闪一直刷新」）。
-// 现改为**引导屏**：不自动跳转，由用户点击「去登录」（带 redirect= 参数穿过 Go 侧
-// 登录链放行闸 → 上游影视登录视图）或「重试」（probe 重新探测）。
-// Go 侧配套：proxy.go 的 302 拦截放行带 redirect 参数的 /v/ HTML（登录链专用通道）。
+// 接入形态：
+//   · 飞牛统一网关模式：已由 fnOS 校验 NAS 登录会话（展示当前 NAS 账号与身份），
+//     点击「飞牛授权登录」跳同域 /signin 一键授权，回调由服务端换票并按 X-Trim-Userid 隔离保存；
+//   · 局域网直连模式：支持飞牛 OAuth 授权或影视账号密码直接登录。
 
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { invoke } from "@/platform";
 
-const SPA_ENTRY = "/app/fntvplus/web/";
-
-/** 登录链入口：redirect= 参数是穿过 Go 302 拦截的通行证（proxy.go 按它放行）。 */
-export function loginChainUrl(): string {
-  return "/v/index.html?redirect=" + encodeURIComponent(SPA_ENTRY);
+export interface GatewayIdentity {
+  uid: string;
+  username: string;
+  isAdmin: boolean;
+  viaGateway: boolean;
 }
 
-export function LoginGate({ detail }: { detail?: string }) {
+type LoginState = "idle" | "busy" | "err";
+
+export function LoginGate({
+  gateway,
+  detail,
+  initialError,
+  onSuccess,
+}: {
+  gateway?: GatewayIdentity | null;
+  detail?: string;
+  initialError?: string;
+  onSuccess: () => void;
+}) {
+  const [username, setUsername] = useState(gateway?.username ?? "");
+  const [password, setPassword] = useState("");
+  const [showPwdForm, setShowPwdForm] = useState(false);
+  const [state, setState] = useState<LoginState>(initialError ? "err" : "idle");
+  const [errMsg, setErrMsg] = useState(initialError ?? "");
+
+  const startOAuth = useCallback(async () => {
+    setState("busy");
+    setErrMsg("");
+    try {
+      const r = await invoke<{ signin_url?: string }>("webapp_oauth_start");
+      if (r?.signin_url) {
+        location.href = r.signin_url;
+        return;
+      }
+      setState("err");
+      setErrMsg("未获取到飞牛授权页地址");
+    } catch (ex) {
+      setState("err");
+      setErrMsg(String(ex));
+    }
+  }, []);
+
+  const submit = useCallback(
+    async (e?: React.FormEvent) => {
+      e?.preventDefault();
+      if (state === "busy") return;
+      const u = username.trim();
+      if (!u || !password) {
+        setState("err");
+        setErrMsg("请填写账号与密码");
+        return;
+      }
+      setState("busy");
+      setErrMsg("");
+      try {
+        const r = await invoke<{ code?: number; error?: string; message?: string }>("webapp_login", {
+          username: u,
+          password,
+        });
+        if (r && typeof r.code === "number" && r.code !== 0) {
+          setState("err");
+          setErrMsg(String(r.error || r.message || `登录失败（code=${r.code}）`));
+          return;
+        }
+        onSuccess();
+      } catch (ex) {
+        setState("err");
+        setErrMsg(String(ex));
+      } finally {
+        setState("idle");
+      }
+    },
+    [username, password, state, onSuccess],
+  );
+
   const style = useMemo(
     () => ({
       wrap: {
@@ -27,63 +94,155 @@ export function LoginGate({ detail }: { detail?: string }) {
         justifyContent: "center",
         background: "var(--bg-1, #101014)",
         zIndex: 1000,
+        padding: 16,
       },
       card: {
         display: "flex",
         flexDirection: "column" as const,
         alignItems: "center",
         gap: 14,
-        maxWidth: 420,
-        padding: "36px 44px",
-        borderRadius: 20,
+        width: 380,
+        maxWidth: "100%",
+        padding: "32px 32px 28px",
+        borderRadius: 16,
         background: "var(--bg-2, #17171c)",
-        border: "1px solid var(--line-1, rgba(255,255,255,.08))",
+        border: "1px solid var(--line, rgba(255,255,255,.1))",
+        boxShadow: "0 24px 64px rgba(0, 0, 0, .42)",
+      },
+      badge: {
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        padding: "4px 12px",
+        borderRadius: 999,
+        fontSize: 12,
+        fontWeight: 500,
+        color: "var(--accent, #4c7dff)",
+        background: "rgb(var(--accent-rgb, 76 125 255) / 0.14)",
+      },
+      title: { fontSize: 18, fontWeight: 600, color: "var(--text-strong, #fff)" },
+      desc: {
+        fontSize: 13,
+        lineHeight: 1.6,
+        color: "var(--text-2, rgba(255,255,255,.66))",
         textAlign: "center" as const,
       },
-      title: { fontSize: 17, fontWeight: 600, color: "var(--text-strong, #fff)" },
-      desc: { fontSize: 13, lineHeight: 1.7, color: "var(--text-2, rgba(255,255,255,.62))" },
-      row: { display: "flex", gap: 10, marginTop: 6 },
+      field: {
+        width: "100%",
+        boxSizing: "border-box" as const,
+        borderRadius: 10,
+        border: "1px solid var(--line-strong, rgba(255,255,255,.14))",
+        background: "var(--bg-3, rgba(255,255,255,.06))",
+        color: "var(--text-strong, #fff)",
+        fontSize: 13,
+        padding: "10px 14px",
+        outline: "none",
+      },
+      err: {
+        fontSize: 12,
+        lineHeight: 1.5,
+        color: "#ff7a7a",
+        width: "100%",
+        padding: "8px 12px",
+        borderRadius: 8,
+        background: "rgba(255, 100, 100, .1)",
+        boxSizing: "border-box" as const,
+      },
+      row: { display: "flex", gap: 10, width: "100%", marginTop: 2 },
       primary: {
         appearance: "none" as const,
         border: "none",
-        borderRadius: 999,
-        padding: "9px 22px",
+        borderRadius: 10,
+        padding: "11px 16px",
+        flex: 1,
         fontSize: 13,
         fontWeight: 600,
         cursor: "pointer",
         color: "#fff",
-        background: "var(--accent, #4c7dff)",
+        background: "var(--accent-solid, #0071e3)",
+        opacity: state === "busy" ? 0.6 : 1,
+        transition: "opacity 150ms ease, filter 150ms ease",
       },
       ghost: {
         appearance: "none" as const,
-        border: "1px solid var(--line-1, rgba(255,255,255,.14))",
-        borderRadius: 999,
-        padding: "9px 22px",
+        border: "1px solid var(--line-strong, rgba(255,255,255,.14))",
+        borderRadius: 10,
+        padding: "10px 16px",
         fontSize: 13,
         cursor: "pointer",
         color: "var(--text-1, rgba(255,255,255,.85))",
         background: "transparent",
       },
+      toggleLink: {
+        appearance: "none" as const,
+        border: "none",
+        background: "transparent",
+        color: "var(--text-2, rgba(255,255,255,.58))",
+        fontSize: 12,
+        cursor: "pointer",
+        padding: "4px 8px",
+      },
     }),
-    [],
+    [state],
   );
 
+  const isGateway = !!gateway?.viaGateway;
+
   return (
-    <div style={style.wrap} role="alertdialog" aria-label="需要登录">
-      <div style={style.card}>
-        <div style={style.title}>需要登录飞牛账号</div>
-        <div style={style.desc}>
-          {detail || "当前浏览器没有有效的登录会话。登录完成后回到本页即可正常使用。"}
-        </div>
-        <div style={style.row}>
-          <button type="button" style={style.primary} onClick={() => (location.href = loginChainUrl())}>
-            去登录
+    <div style={style.wrap} role="alertdialog" aria-label="授权登录飞牛影视">
+      <form style={style.card} onSubmit={submit}>
+        {isGateway && (
+          <div style={style.badge}>
+            <span>飞牛统一网关</span>
+            {gateway?.username ? <span>{gateway.username}</span> : null}
+            {gateway?.isAdmin ? <span>管理员</span> : null}
+          </div>
+        )}
+        <div style={style.title}>授权登录飞牛影视</div>
+        {detail ? <div style={style.desc}>{detail}</div> : null}
+        {state === "err" && errMsg ? <div style={style.err}>{errMsg}</div> : null}
+        <button
+          type="button"
+          style={{ ...style.primary, width: "100%" }}
+          onClick={() => void startOAuth()}
+          disabled={state === "busy"}
+        >
+          {state === "busy" ? "跳转授权中…" : "飞牛授权登录"}
+        </button>
+
+        {!showPwdForm ? (
+          <button type="button" style={style.toggleLink} onClick={() => setShowPwdForm(true)}>
+            使用影视账号密码登录
           </button>
-          <button type="button" style={style.ghost} onClick={() => location.reload()}>
-            重试
-          </button>
-        </div>
-      </div>
+        ) : (
+          <>
+            <input
+              style={style.field}
+              type="text"
+              value={username}
+              autoComplete="username"
+              placeholder="飞牛账号"
+              onChange={(e) => setUsername(e.target.value)}
+            />
+            <input
+              style={style.field}
+              type="password"
+              value={password}
+              autoComplete="current-password"
+              placeholder="密码"
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <div style={style.row}>
+              <button type="submit" style={style.primary} disabled={state === "busy"}>
+                {state === "busy" ? "登录中…" : "账号登录"}
+              </button>
+              <button type="button" style={style.ghost} onClick={() => setShowPwdForm(false)}>
+                收起
+              </button>
+            </div>
+          </>
+        )}
+      </form>
     </div>
   );
 }

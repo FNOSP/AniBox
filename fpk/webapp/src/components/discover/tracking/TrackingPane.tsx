@@ -69,13 +69,44 @@ function epLabelCN(season: number, episode: number): string {
   return "";
 }
 
-// 详情页增删追剧日历后标记为脏，切回追剧页时绕过 3 天缓存立即刷新
+// 详情页增删追剧日历后标记为脏，切回追剧页时绕过持久化缓存立即刷新
+const TRACK_PREFIX = "track.v2.";
 let traktCalDirty = false;
 if (typeof window !== "undefined") {
   window.addEventListener("anibox-trakt-calendar-changed", () => {
     traktCalDirty = true;
-    invalidatePersistPrefix("track.");
+    invalidatePersistPrefix(TRACK_PREFIX);
   });
+}
+
+function addDaysToYmd(ymd: string, delta: number): string {
+  const dt = new Date(`${ymd}T00:00:00`);
+  if (Number.isNaN(dt.getTime())) return ymd;
+  dt.setDate(dt.getDate() + delta);
+  return toYmd(dt);
+}
+
+/** 前端双重防线：严格剔除已完结剧集与已上映旧电影，避免历史老剧出现在「追踪中」 */
+function isOngoingTrackItem(w: TraktWatchlistItem, todayYmd: string): boolean {
+  const status = (w.status || "").trim().toLowerCase();
+  const nextAir = (w.nextAirDate || "").trim().slice(0, 10);
+  const lastAir = (w.lastAirDate || "").trim().slice(0, 10);
+  const rd = (w.releaseDate || "").trim().slice(0, 10);
+
+  if (w.mediaType === "movie") {
+    if (rd && rd >= todayYmd) return true;
+    return status === "planned" || status === "in production" || status === "post production" || status === "rumored";
+  }
+
+  if (nextAir && nextAir >= todayYmd) return true;
+  if (status === "ended" || status === "canceled" || status === "cancelled") return false;
+  if (w.inProduction) return true;
+  if (status === "returning series" || status === "in production" || status === "planned" || status === "pilot") {
+    return true;
+  }
+  if (rd && rd >= todayYmd) return true;
+  if (lastAir && lastAir >= addDaysToYmd(todayYmd, -90)) return true;
+  return false;
 }
 
 type TrackBasePersist = {
@@ -100,7 +131,7 @@ export function TrackingPane({
   const lib = useLibIndex(active);
   const initWeek = useMemo(() => mondayOf(new Date()), []);
   const initWeekStr = toYmd(initWeek);
-  const initBase = useMemo(() => readPersist<TrackBasePersist>("track.base").data, []);
+  const initBase = useMemo(() => readPersist<TrackBasePersist>(`${TRACK_PREFIX}base`).data, []);
 
   const [status, setStatus] = useState<TraktStatus | null>(() => initBase?.status ?? null);
   const [traktStats, setTraktStats] = useState<TraktUserStats | null>(() => initBase?.traktStats ?? null);
@@ -112,7 +143,7 @@ export function TrackingPane({
   const [viewMode, setViewMode] = useState<"week" | "list">("week");
   const [sourceFilter, setSourceFilter] = useState<CalSourceFilter>("all");
   const [traktItems, setTraktItems] = useState<TraktCalendarItem[]>(
-    () => readPersist<TraktCalendarItem[]>(`track.week.${initWeekStr}`).data ?? [],
+    () => readPersist<TraktCalendarItem[]>(`${TRACK_PREFIX}week.${initWeekStr}`).data ?? [],
   );
   const [bgmDays, setBgmDays] = useState<BgmCalendarDay[]>(
     () => readPersist<BgmCalendarDay[]>("bgm.calendar").data ?? [],
@@ -124,7 +155,7 @@ export function TrackingPane({
   );
   const [airMap, setAirMap] = useState<Record<string, { ep: number; at: number; titles: string[] }>>(
     () =>
-      readPersist<Record<string, { ep: number; at: number; titles: string[] }>>(`track.air.${initWeekStr}`)
+      readPersist<Record<string, { ep: number; at: number; titles: string[] }>>(`${TRACK_PREFIX}air.${initWeekStr}`)
         .data ?? {},
   );
   const [watchlist, setWatchlist] = useState<TraktWatchlistItem[]>(() => initBase?.watchlist ?? []);
@@ -140,7 +171,7 @@ export function TrackingPane({
 
   const loadBase = useCallback(async (force = false) => {
     if (!force) {
-      const baseSnap = readPersist<TrackBasePersist>("track.base");
+      const baseSnap = readPersist<TrackBasePersist>(`${TRACK_PREFIX}base`);
       const calSnap = readPersist<BgmCalendarDay[]>("bgm.calendar");
       if (baseSnap.fresh && baseSnap.data && calSnap.fresh && calSnap.data?.length) {
         return;
@@ -177,7 +208,7 @@ export function TrackingPane({
           setTraktStats(null);
         }
       }
-      writePersist<TrackBasePersist>("track.base", {
+      writePersist<TrackBasePersist>(`${TRACK_PREFIX}base`, {
         status: st ?? null,
         traktStats: nextTs,
         bgmAcct: bgmA,
@@ -190,10 +221,10 @@ export function TrackingPane({
   }, []);
 
   const loadWeek = useCallback(async (startStr: string, force = false) => {
-    const wkKey = `track.week.${startStr}`;
+    const wkKey = `${TRACK_PREFIX}week.${startStr}`;
     if (!force) {
       const snap = readPersist<TraktCalendarItem[]>(wkKey);
-      if (snap.fresh && snap.data) {
+      if (snap.fresh && snap.data && snap.data.length > 0) {
         setTraktItems(snap.data);
         return;
       }
@@ -201,13 +232,15 @@ export function TrackingPane({
     setBusy(true);
     setErr("");
     try {
-      // Trakt API 接收 UTC 起始日；提前 1 天拉 9 天再按本地日期过滤，同时合并本地追剧订阅的 TMDB 排期
+      // 提前 1 天拉 9 天再按本地日期过滤，合并 Trakt + 本地订阅 + 飞牛媒体库在更剧集的真实 TMDB 排期
       const d = new Date(`${startStr}T00:00:00`);
       d.setDate(d.getDate() - 1);
       const queryStart = toYmd(d);
       const res = await fetchTraktCalendarWeek(queryStart, 9, force);
       const nextItems = Array.isArray(res?.items) ? res.items : [];
-      writePersist(wkKey, nextItems);
+      if (nextItems.length > 0) {
+        writePersist(wkKey, nextItems);
+      }
       setTraktItems(nextItems);
     } catch (e) {
       setErr(String(e));
@@ -243,10 +276,14 @@ export function TrackingPane({
     );
   }, [active, refreshTick, lastTick, weekStartStr, loadBase, loadWeek, reportBusy]);
 
-  // 为追剧日历里的 Bangumi 正在追番剧补全 AniList 精确放送时刻（3 天持久化）
+  // 为追剧日历里的 Bangumi 正在追番剧 + 飞牛媒体库已命中当季新番补全 AniList 精确放送时刻
   useEffect(() => {
-    if (!active || sourceFilter === "trakt" || !bgmWatching.length || !bgmDays.length) return;
-    const airKey = `track.air.${weekStartStr}`;
+    if (!active || sourceFilter === "trakt" || !bgmDays.length) return;
+    const hasBgmWatch = bgmWatching.length > 0;
+    const hasLib = lib.byTitle.size > 0;
+    if (!hasBgmWatch && !hasLib) return;
+
+    const airKey = `${TRACK_PREFIX}air.${weekStartStr}`;
     const snap = readPersist<Record<string, { ep: number; at: number; titles: string[] }>>(airKey);
     if (snap.fresh && snap.data) {
       setAirMap(snap.data);
@@ -258,12 +295,16 @@ export function TrackingPane({
     for (const dayGroup of bgmDays) {
       const offset = dayGroup.id - 1;
       if (offset < 0 || offset > 6) continue;
-      const followed = (dayGroup.items ?? []).filter(
-        (it) =>
-          subIds.has(String(it.id)) ||
-          libHasTitle(subNames, it.name_cn || it.name) ||
-          (!!it.name && libHasTitle(subNames, it.name)),
-      );
+      const followed = (dayGroup.items ?? []).filter((it) => {
+        const title = it.name_cn || it.name;
+        const inLib = !!resolveLibItem(lib.byTitle, title) || (!!it.name && !!resolveLibItem(lib.byTitle, it.name));
+        const inBgm =
+          hasBgmWatch &&
+          (subIds.has(String(it.id)) ||
+            libHasTitle(subNames, title) ||
+            (!!it.name && libHasTitle(subNames, it.name)));
+        return inLib || inBgm;
+      });
       if (followed.length > 0) matchedDays.push({ offset, items: followed });
     }
     if (!matchedDays.length) return;
@@ -320,9 +361,9 @@ export function TrackingPane({
     return () => {
       alive = false;
     };
-  }, [active, sourceFilter, weekStart, weekStartStr, bgmDays, bgmWatching]);
+  }, [active, sourceFilter, weekStart, weekStartStr, bgmDays, bgmWatching, lib.byTitle]);
 
-  // 合并本周正在追的剧集（Trakt 我的日历 + Bangumi 正在追<kind=3>，同周同剧自动跨源去重）
+  // 合并本周追剧日历：飞牛媒体库在更自动识别（零绑定生效） ∪ Trakt 我的日历 ∪ Bangumi 正在追，跨源自动去重
   const weekEntries = useMemo<WeekCalendarEntry[]>(() => {
     const start = new Date(weekStart);
     const end = new Date(weekStart);
@@ -331,20 +372,24 @@ export function TrackingPane({
     const maxYmd = toYmd(end);
 
     const out: WeekCalendarEntry[] = [];
-    const traktTitlesThisWeek = new Set<string>();
-    const traktByShowDay = new Map<string, WeekCalendarEntry>();
+    const coveredTitlesThisWeek = new Set<string>();
+    const byShowDay = new Map<string, WeekCalendarEntry>();
 
     if (sourceFilter !== "bgm") {
       const inRange = traktItems.filter((c) => {
         const dayYmd = localYmdOf(c.firstAired);
-        return dayYmd >= minYmd && dayYmd <= maxYmd;
+        if (dayYmd < minYmd || dayYmd > maxYmd) return false;
+        const inLib = !!c.fromLibrary || !!resolveLibItem(lib.byTitle, c.title);
+        if (sourceFilter === "trakt" && c.fromLibrary) return false;
+        if (sourceFilter === "library" && !inLib) return false;
+        return true;
       });
-      // 本周已有正片（season > 0）的剧集：剔除同剧附加的 S00 迷你短片/番外，避免同一部番一周出现多次
+      // 本周已有正片（season > 0）的剧集：剔除同剧附加的 S00 迷你短片/番外
       const showsWithRegular = new Set<string>();
       for (const c of inRange) {
         for (const raw of [c.title, c.originalTitle, c.rawTitle]) {
           const n = normTitle(raw);
-          if (n) traktTitlesThisWeek.add(n);
+          if (n) coveredTitlesThisWeek.add(n);
         }
         if (c.season > 0) {
           showsWithRegular.add(c.tmdbId > 0 ? `id:${c.tmdbId}` : `t:${normTitle(c.title)}`);
@@ -358,10 +403,12 @@ export function TrackingPane({
 
         const dayYmd = localYmdOf(c.firstAired);
         const airIso = c.firstAired.trim().length <= 10 ? `${dayYmd}T12:00:00` : c.firstAired;
+        const inLib = !!c.fromLibrary || !!resolveLibItem(lib.byTitle, c.title);
+        const entrySource: WeekCalendarEntry["source"] = c.fromLibrary ? "library" : "trakt";
 
         // 同一部剧同一天有多条（如双集连播）：合并为一张卡片
         const key = `${dayYmd}|${c.tmdbId || norm}`;
-        const existing = traktByShowDay.get(key);
+        const existing = byShowDay.get(key);
         const epText = epLabelCN(c.season, c.episode);
         if (existing) {
           if (c.season > 0 && epText && !existing.epLabel.includes(epText)) {
@@ -371,8 +418,8 @@ export function TrackingPane({
         }
 
         const entry: WeekCalendarEntry = {
-          key: `tr-${c.tmdbId}-${c.season}-${c.episode}-${dayYmd}`,
-          source: "trakt",
+          key: `${entrySource}-${c.tmdbId}-${c.season}-${c.episode}-${dayYmd}`,
+          source: entrySource,
           tmdbId: c.tmdbId,
           title: c.title,
           poster: c.poster,
@@ -382,14 +429,17 @@ export function TrackingPane({
           timeLabel: fmtTime12(c.firstAired),
           epLabel: epText,
           episodeTitle: c.episodeTitle,
-          inLib: !!resolveLibItem(lib.byTitle, c.title),
+          inLib,
         };
-        traktByShowDay.set(key, entry);
+        byShowDay.set(key, entry);
         out.push(entry);
       }
     }
 
-    if (sourceFilter !== "trakt" && bgmWatching.length > 0) {
+    // 当季 Bangumi 公开放送表：
+    // ① 命中飞牛媒体库的在更番剧 → 无需绑定 Trakt/Bangumi 即可自动上日历（作为媒体库兜底补齐）
+    // ② 已绑定 Bangumi 的正在追番剧 → 正常展示
+    if (sourceFilter !== "trakt" && bgmDays.length > 0) {
       const subIds = new Set(bgmWatching.map((e) => e.id));
       const subNames = new Set(bgmWatching.map((e) => normTitle(e.name)).filter(Boolean));
       const seenBgmIds = new Set<number>();
@@ -404,18 +454,25 @@ export function TrackingPane({
           for (const it of dayGroup.items ?? []) {
             if (seenBgmIds.has(it.id)) continue;
             const title = it.name_cn || it.name;
-            const isFollowing =
-              subIds.has(String(it.id)) ||
-              libHasTitle(subNames, title) ||
-              (!!it.name && libHasTitle(subNames, it.name));
-            if (!isFollowing) continue;
+            const inLib =
+              !!resolveLibItem(lib.byTitle, title) ||
+              (!!it.name && !!resolveLibItem(lib.byTitle, it.name));
+            const isBgmFollowing =
+              bgmWatching.length > 0 &&
+              (subIds.has(String(it.id)) ||
+                libHasTitle(subNames, title) ||
+                (!!it.name && libHasTitle(subNames, it.name)));
+
+            if (sourceFilter === "bgm" && !isBgmFollowing) continue;
+            if (sourceFilter === "library" && !inLib) continue;
+            if (sourceFilter === "all" && !inLib && !isBgmFollowing) continue;
 
             const air = airMap[String(it.id)];
-            // 跨源去重：用中译名、日文原名及 AniList 三语别名一起比对 Trakt 本周标题，消除不同译名撞车
+            // 跨源去重：中译名、日文原名与 AniList 别名共同比对本周已上日历标题
             const bgmCandidates = [title, it.name, ...(air?.titles ?? [])].filter(Boolean);
             if (
-              traktTitlesThisWeek.size > 0 &&
-              bgmCandidates.some((cand) => libHasTitle(traktTitlesThisWeek, cand))
+              coveredTitlesThisWeek.size > 0 &&
+              bgmCandidates.some((cand) => libHasTitle(coveredTitlesThisWeek, cand))
             ) {
               continue;
             }
@@ -430,9 +487,13 @@ export function TrackingPane({
             const epLabel = air && air.ep > 0 ? `第${air.ep}集` : "新番更新";
 
             seenBgmIds.add(it.id);
+            for (const cand of bgmCandidates) {
+              const n = normTitle(cand);
+              if (n) coveredTitlesThisWeek.add(n);
+            }
             out.push({
               key: `bgm-${it.id}-${dayYmd}`,
-              source: "bgm",
+              source: inLib && !isBgmFollowing ? "library" : "bgm",
               bgmId: it.id,
               title,
               poster: it.coverLarge || it.cover || "",
@@ -441,9 +502,7 @@ export function TrackingPane({
               timeLabel,
               epLabel,
               episodeTitle: "",
-              inLib:
-                !!resolveLibItem(lib.byTitle, title) ||
-                (!!it.name && !!resolveLibItem(lib.byTitle, it.name)),
+              inLib,
               raw: it,
             });
           }
@@ -454,10 +513,18 @@ export function TrackingPane({
     return out;
   }, [weekStart, sourceFilter, traktItems, bgmDays, bgmWatching, airMap, lib.byTitle]);
 
-  // 已经在当前周日历里呈现的剧集，不再在下方清单重复展示；其余标出最近/下集排期支持一键跳周
+  // 已经在当前周日历里呈现的剧集不再重复展示，同时严格过滤已完结老剧
   const pendingWatchlist = useMemo(() => {
+    const todayYmd = toYmd(new Date());
     const shownTmdbIds = new Set(weekEntries.map((e) => e.tmdbId).filter((id): id is number => !!id && id > 0));
-    return watchlist.filter((w) => !shownTmdbIds.has(w.tmdbId));
+    const shownTitles = new Set(weekEntries.map((e) => normTitle(e.title)).filter(Boolean));
+    return watchlist.filter((w) => {
+      if (!isOngoingTrackItem(w, todayYmd)) return false;
+      if (w.tmdbId > 0 && shownTmdbIds.has(w.tmdbId)) return false;
+      const n = normTitle(w.title);
+      if (n && libHasTitle(shownTitles, w.title)) return false;
+      return true;
+    });
   }, [watchlist, weekEntries]);
 
   const openCalendarEntry = (entry: WeekCalendarEntry) => {
@@ -502,7 +569,7 @@ export function TrackingPane({
 
   const removeWatchlist = async (mediaType: "tv" | "movie", tmdbId: number) => {
     setWatchlist((prev) => prev.filter((w) => !(w.mediaType === mediaType && w.tmdbId === tmdbId)));
-    invalidatePersistPrefix("track.");
+    invalidatePersistPrefix(TRACK_PREFIX);
     try {
       await toggleTraktWatch(mediaType, tmdbId, false);
       await loadWeek(weekStartStr, true);
@@ -616,7 +683,7 @@ export function TrackingPane({
               onSourceChange={setSourceFilter}
               refreshBusy={busy}
               onRefresh={() => {
-                invalidatePersistPrefix("track.");
+                invalidatePersistPrefix(TRACK_PREFIX);
                 void Promise.all([loadBase(true), loadWeek(weekStartStr, true)]);
               }}
             />
@@ -627,24 +694,21 @@ export function TrackingPane({
               bgmStats={bgmStats}
               onOpenTraktConnect={() => setConnectOpen(true)}
               onTraktChanged={(next) => {
-                invalidatePersistPrefix("track.");
+                invalidatePersistPrefix(TRACK_PREFIX);
                 setStatus(next);
                 if (!next.connected) {
                   setTraktStats(null);
-                  setTraktItems([]);
-                  setWatchlist([]);
-                } else {
-                  void loadBase(true);
-                  void loadWeek(weekStartStr, true);
                 }
+                void loadBase(true);
+                void loadWeek(weekStartStr, true);
               }}
               onBgmChanged={(next) => {
-                invalidatePersistPrefix("track.");
+                invalidatePersistPrefix(TRACK_PREFIX);
                 setBgmAcct(next);
                 void loadBase(true);
               }}
               onAfterSync={async () => {
-                invalidatePersistPrefix("track.");
+                invalidatePersistPrefix(TRACK_PREFIX);
                 await Promise.all([loadBase(true), loadWeek(weekStartStr, true)]);
               }}
             />
@@ -662,7 +726,11 @@ export function TrackingPane({
                 <button
                   type="button"
                   className="pdisc-arrow"
-                  onClick={() => wlShelfRef.current?.scrollBy({ left: -600, behavior: "smooth" })}
+                  onClick={() => {
+                    const el = wlShelfRef.current;
+                    if (!el) return;
+                    el.scrollBy({ left: -Math.max(320, Math.round(el.clientWidth * 0.78)), behavior: "smooth" });
+                  }}
                   aria-label="向左滚动"
                 >
                   <IcoLeft size={16} />
@@ -670,7 +738,11 @@ export function TrackingPane({
                 <button
                   type="button"
                   className="pdisc-arrow"
-                  onClick={() => wlShelfRef.current?.scrollBy({ left: 600, behavior: "smooth" })}
+                  onClick={() => {
+                    const el = wlShelfRef.current;
+                    if (!el) return;
+                    el.scrollBy({ left: Math.max(320, Math.round(el.clientWidth * 0.78)), behavior: "smooth" });
+                  }}
                   aria-label="向右滚动"
                 >
                   <IcoRight size={16} />
@@ -734,19 +806,21 @@ export function TrackingPane({
                       ) : (
                         <span className="pdisc-ph"><IcoFilm size={22} /></span>
                       )}
-                      {hit && <span className="pdisc-lib-tag">已在库</span>}
-                      <button
-                        type="button"
-                        className="ptrack-dismiss"
-                        title="移出追剧清单"
-                        aria-label="移出追剧清单"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void removeWatchlist(w.mediaType, w.tmdbId);
-                        }}
-                      >
-                        <IcoX size={13} />
-                      </button>
+                      {(hit || w.fromLibrary) && <span className="pdisc-lib-tag">已在库</span>}
+                      {(!w.fromLibrary || (w.traktId && w.traktId > 0)) && (
+                        <button
+                          type="button"
+                          className="ptrack-dismiss"
+                          title="移出追剧清单"
+                          aria-label="移出追剧清单"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void removeWatchlist(w.mediaType, w.tmdbId);
+                          }}
+                        >
+                          <IcoX size={13} />
+                        </button>
+                      )}
                     </div>
                     <div className="pdisc-mini-info">
                       <div className="pdisc-mini-title">{w.title}</div>

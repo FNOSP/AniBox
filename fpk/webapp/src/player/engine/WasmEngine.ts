@@ -121,6 +121,21 @@ export class WasmEngine implements MediaEngine {
   setVolume(_v: number): void {
     // TODO(libmedia)
   }
+  get volume(): number {
+    return 1;
+  }
+  get muted(): boolean {
+    return false;
+  }
+  get bufferedEnd(): number {
+    return this.positionSec;
+  }
+  get videoWidth(): number {
+    return 0;
+  }
+  get videoHeight(): number {
+    return 0;
+  }
   get position(): number {
     return this.positionSec;
   }

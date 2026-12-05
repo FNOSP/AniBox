@@ -77,8 +77,8 @@
      所以这里必须是 saturate → blur → url(lens)：
        写反成 url(lens) blur(8px) 时，blur 会把折射位移整个抹平 —— 实测差异巨大
        （tests/artifacts/probe_lens_vs_blur_2431.png：反序 = 平整灰面，正序 = 真透镜）。 */
-  backdrop-filter: saturate(1.5) blur(8px) url(#anibox-lens-panel);
   -webkit-backdrop-filter: saturate(1.5) blur(8px) url(#anibox-lens-panel);
+  backdrop-filter: saturate(1.5) blur(8px) url(#anibox-lens-panel);
   /* 原版 onDrawSurface: containerColor —— 深色 0x121212 @40%，浅色 0xFAFAFA @40% */
   background: rgba(18, 18, 18, 0.4);
   /* 顶部高光 ≈ Highlight.Default：SDF 梯度 · 45° 法线，白色 50%，
@@ -100,8 +100,8 @@
 
 /* 透镜不可用（旧内核 / reduce-motion）→ 退回纯模糊玻璃 */
 .nav-cap.nav-cap-plain .nav-cap-glass {
-  backdrop-filter: blur(20px) saturate(1.8);
   -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  backdrop-filter: blur(20px) saturate(1.8);
 }
 
 /* ── 滑块（指示器）───────────────────────────────────────────────

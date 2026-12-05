@@ -1,40 +1,66 @@
-// player/subtitles/JassubSubtitle.ts —— ASS/SSA 字幕前端渲染（计划书 §6.4）。
-// JASSUB（libass WASM）：内嵌/外挂 ASS → 前端渲染；字体文件由 NAS 端下发（占位 URL，
-// 部署时把字体放 fpk 静态目录或经 /v/ 反代）；烧录只留兜底开关（§6.4）。
+// player/subtitles/JassubSubtitle.ts —— ASS/SSA 字幕前端渲染（JASSUB libass WASM）。
 //
-// NOT IMPLEMENTED（如实标注）：
-//   · NAS 字体目录的自动发现（需要 fpk 后端枚举字体文件的端点，阶段 5 一并加）；
-//     当前用 JASSUB 默认字体兜底 + 可选的 fallbackUrl。
+// 字幕下载地址已统一迁移至服务端签名代理：
+//   /app/fntvplus/api/bridge/webapp/stream/subtitle/{guid}
+// （后端按当前 X-Trim-Userid 附带 Trim-MC-token + Authx 签名请求 /v/api/v1/subtitle/dl/{guid}）。
+
 import JASSUB from "jassub";
 
+const EMPTY_ASS = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,30,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+`;
+
 export interface JassubHandle {
-  setTrack(urlOrContent: string | Uint8Array): Promise<void>;
+  setContent(assText: string): void;
+  setTimeOffset(sec: number): void;
+  clear(): void;
   detach(): void;
 }
 
-/** 挂 JASSUB 到 video 元素。返回句柄；ASS 不可用（超时/加载失败）返回 null（回退烧录/无字幕）。 */
+export function subtitleProxyUrl(guid: string): string {
+  return `/app/fntvplus/api/bridge/webapp/stream/subtitle/${encodeURIComponent(guid)}`;
+}
+
+/** 挂 JASSUB 到 video 元素。不可用返回 null。 */
 export async function attachJassub(
   video: HTMLVideoElement,
-  opts: { fallbackUrl?: string; availableFonts?: Record<string, ArrayBuffer> } = {},
+  opts: { availableFonts?: Record<string, ArrayBuffer> } = {},
 ): Promise<JassubHandle | null> {
   try {
     const jassub = new JASSUB({
       video,
+      subContent: EMPTY_ASS,
       workerUrl: new URL("jassub/dist/jassub-worker.js", import.meta.url).href,
       wasmUrl: new URL("jassub/dist/jassub-worker.wasm", import.meta.url).href,
-      // 字体下发（§6.4）：NAS 端下发字体目录（阶段 5）；缺省用 JASSUB 内置默认字体
       availableFonts: (opts.availableFonts ?? {}) as any,
       fallbackFont: "Noto Sans CJK SC",
-      // 主字体：中文字幕优先
-      prescaleFactor: 10,
+      prescaleFactor: 1.0,
     });
     return {
-      async setTrack(urlOrContent) {
-        if (typeof urlOrContent === "string") {
-          const buf = await fetch(urlOrContent, { credentials: "include" }).then((r) => r.arrayBuffer());
-          (jassub as any).setTrack(new Uint8Array(buf));
-        } else {
-          (jassub as any).setTrack(urlOrContent);
+      setContent(assText: string) {
+        (jassub as any).setTrack(assText || EMPTY_ASS);
+      },
+      setTimeOffset(sec: number) {
+        try {
+          (jassub as any).timeOffset = sec;
+        } catch {
+          /* ignore */
+        }
+      },
+      clear() {
+        try {
+          (jassub as any).setTrack(EMPTY_ASS);
+        } catch {
+          /* ignore */
         }
       },
       detach() {
@@ -46,13 +72,7 @@ export async function attachJassub(
       },
     };
   } catch (e) {
-    console.warn("[jassub] 初始化失败（字幕回退烧录/无字幕）:", e);
+    console.warn("[jassub] 初始化失败:", e);
     return null;
   }
-}
-
-/** 从飞牛字幕轨描述取可用的 ASS/SSA 下载地址（若服务端提供 subtitle 文件 URL）。 */
-export function subtitleUrl(guid: string): string {
-  // 字幕文件经 fpk 反代（/v/ 已带 Cookie 转发；Authx 由 JASSUB 的 fetch 手动带）
-  return `/v/api/v1/subtitle/${encodeURIComponent(guid)}`;
 }

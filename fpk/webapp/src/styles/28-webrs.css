@@ -459,8 +459,8 @@
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: linear-gradient(165deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.28) 100%);
-  backdrop-filter: blur(14px) saturate(1.2);
   -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
   box-shadow: 0 4px 14px rgba(96, 130, 190, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
   padding: var(--sp-3) var(--sp-3);
 }

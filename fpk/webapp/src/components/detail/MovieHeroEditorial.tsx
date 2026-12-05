@@ -23,6 +23,7 @@ import { prefersReducedMotion } from "../../lib/motion";
 //   两处各存一份必然漂移）。映射表内容与搬移前完全一致。
 import { STATUS_CN, regionText } from "../../lib/region";
 import { useFavorite } from "./useFavorite";
+import { useHorizontalFade } from "../../hooks/useHorizontalFade";
 import { TmdbCreditPerson } from "../../types";
 
 /** 数据格里的一项：大数字 + 小标签。 */
@@ -200,6 +201,7 @@ export function MovieHeroEditorial({
      · 活动版本自动滚进可视区：版本多时切换/载入后把选中项滚到条中间
        （只改版本条自身 scrollLeft，不牵动页面）。 */
   const versionsRef = useRef<HTMLDivElement | null>(null);
+  const versionsFade = useHorizontalFade(versionsRef, [versions?.length ?? 0]);
   useEffect(() => {
     const el = versionsRef.current;
     if (!el) return;
@@ -502,7 +504,7 @@ export function MovieHeroEditorial({
             {/* ── 版本条：常驻占位（[lc-2264] 没有版本也渲染一行，给下方主创/配音留位）。
                 没取到版本 / 确实没有多版本时显示「默认版本」占位（不可点）；
                 版本多时整条横向滚动，滚轮悬停在条上直接横滚（上方 wheel 监听）。 ── */}
-            <div className="mved-versions" role="group" aria-label="选择版本" ref={versionsRef}>
+            <div className="mved-versions" data-hfade={versionsFade} role="group" aria-label="选择版本" ref={versionsRef}>
               {!versions || versions.length === 0 ? (
                 <button
                   type="button"

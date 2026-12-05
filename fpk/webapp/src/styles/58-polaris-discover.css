@@ -323,8 +323,8 @@
   border-radius: var(--r-full);
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
 }
 
 .pdisc-seg-thumb {
@@ -628,8 +628,8 @@
   background: var(--bg-2);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-card);
-  backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
 }
 
 [data-theme="dark"] .pdisc-amb {
@@ -761,8 +761,8 @@
   background: var(--bg-2);
   box-shadow: var(--shadow-card);
   border: 1px solid var(--line);
-  backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
 }
 
 [data-theme="dark"] .pdisc-chart {

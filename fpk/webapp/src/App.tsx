@@ -5,18 +5,21 @@
 //   · 页面数据下放到各页面容器（src/pages/*）；
 //   · 登录复用 fpk 代理现有机制（Cookie 落 IP + 访问密码门禁，§4.3）；
 //   · 桌面壳专属（窗口控制键/拖拽热区）经 platform/window shim 自动 no-op。
+import { useCommunityUnread } from "./hooks/useCommunityUnread";
+import { useFeedbackUnread } from "./hooks/useFeedbackUnread";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "./platform";
 import { listen } from "./platform/events";
 import { TitleBar } from "./components/shell/TitleBar";
 import { NavCapsule } from "./components/shell/NavCapsule";
-import { LoginGate } from "./components/shell/LoginGate";
+import { LoginGate, type GatewayIdentity } from "./components/shell/LoginGate";
 import { Sidebar } from "./components/sidebar/Sidebar";
 import { DetailView } from "./components/detail/DetailView";
 import { DiscoverView } from "./components/discover/DiscoverView";
 import { WatchHistoryView } from "./components/history/WatchHistoryView";
 import { PersonPage } from "./components/person/PersonPage";
 import { DisclaimerModal } from "./components/disclaimer/DisclaimerModal";
+import { FeedbackPanel } from "./components/feedback/FeedbackPanel";
 import { DISCLAIMER_ACK_KEY } from "./components/disclaimer/DisclaimerText";
 import { PlayerPage } from "./player/PlayerPage";
 import { HomePage } from "./pages/HomePage";
@@ -27,9 +30,11 @@ import { FavPage, CatPage } from "./pages/BrowsePage";
 import { AppToastHost } from "./components/common/AppToastHost";
 import { showAppToast } from "./lib/metaApply";
 import { useDelayedUnmount } from "./hooks/useDelayedUnmount";
+import { RefreshContext, type RefreshBusyReporter } from "./hooks/useRefresh";
 import { classifyError, isAuthExpired, userFacingError } from "./lib/errors";
 import { computeUiAlpha } from "./lib/uiOpacity";
 import { applyThemeToDocument, readStoredTheme, THEME_STORAGE_KEY } from "./lib/theme";
+import { applyAmbientTintToDocument, sampleAmbientRgb } from "./lib/ambientTint";
 import { DEFAULT_SETTINGS } from "./lib/settings";
 import type { AppSettings, Lib, MediaItem, PersonTarget, PlayTarget } from "./types";
 import "./styles/index.css";
@@ -41,19 +46,46 @@ export type WebView =
 
 export type DetailFrom = "lib" | "discover" | "home" | "history" | "person" | "fav" | "cat";
 
+/* [lc-2569] uiScale 迁移：这一项是后加的，老缓存/服务端 config 里可能没有或为 1。
+   没有「用户显式选过」的标记时，缺失或 1 一律升到默认 1.2（桌面尺寸在浏览器全屏下偏小
+   是普遍情况）；用户真在设置里改过就打标记，之后不再迁移。 */
+const UI_SCALE_PICKED_KEY = "fntv-ui-scale-picked";
+function migrateUiScale(s: Partial<AppSettings>): Partial<AppSettings> {
+  let picked = false;
+  try {
+    picked = localStorage.getItem(UI_SCALE_PICKED_KEY) === "1";
+  } catch {
+    /* ignore */
+  }
+  if (!picked && (s.uiScale === undefined || Number(s.uiScale) === 1)) {
+    return { ...s, uiScale: DEFAULT_SETTINGS.uiScale };
+  }
+  return s;
+}
+
+
 export function WebApp() {
   const [view, setView] = useState<WebView>("home");
   const [page, setPage] = useState<"home" | "discover">("home");
+  const [settingsFrom, setSettingsFrom] = useState<WebView>("home");
   const [libs, setLibs] = useState<Lib[]>([]);
   const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
   const [detailFrom, setDetailFrom] = useState<DetailFrom>("home");
   const [personTarget, setPersonTarget] = useState<PersonTarget | null>(null);
   const [playTarget, setPlayTarget] = useState<PlayTarget | null>(null);
+  const [livePlay, setLivePlay] = useState<{ title: string; url: string } | null>(null); // [lc-2540] IPTV 直播（platform iptv_play 改派）
   const [err, setErr] = useState("");
   const [booting, setBooting] = useState(true);
+  const cUnread = useCommunityUnread(); // [lc-2535] 社区通知未读角标（未登录社区时 hook 内部自会回落 0）
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const fbUnread = useFeedbackUnread(feedbackOpen);
+  useEffect(() => {
+    if (fbUnread.toast) showAppToast(fbUnread.toast);
+  }, [fbUnread.toast]);
   const [sessionOk, setSessionOk] = useState(false);
-  // [lc-2507] 未登录引导屏（替代旧「自动跳旧页登录链」——那会被 Go 侧旧页 302 弹回形成刷新循环）
   const [needLogin, setNeedLogin] = useState(false);
+  const [gatewayUser, setGatewayUser] = useState<GatewayIdentity | null>(null);
+  const [oauthErr, setOauthErr] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const closeSidebar = () => setSidebarOpen(false);
   // 侧栏数据（桌面同款：分类计数 / 收藏总数 / 用户行 / 服务器行）
@@ -80,6 +112,7 @@ export function WebApp() {
     root.style.setProperty("--ui-sidebar-alpha", `${sidebar}%`);
   }, []);
 
+
   const [settings, setSettings] = useState<AppSettings>(() => {
     let cached: Partial<AppSettings> = {};
     try {
@@ -88,23 +121,81 @@ export function WebApp() {
     } catch {
       /* ignore */
     }
-    return { ...DEFAULT_SETTINGS, ...cached };
+    /* [lc-2569] 一次性迁移：uiScale 这项是后加的，早期缓存里没有（或被我测试时写成 1）。
+       没有「用户显式选过」的标记可依，所以按值判断 —— 缺失或 1 一律升到默认 1.2
+       （桌面尺寸在浏览器全屏下偏小是普遍情况）；用户真选了 100% 也能在设置里改回，
+       改回后 persisted 值仍是 1，下次启动会被再升一次，故用独立标记键记住用户的显式选择。 */
+    return { ...DEFAULT_SETTINGS, ...migrateUiScale(cached) };
   });
+  // [ambient-tint] 动态海报环境光：对齐桌面 App.tsx:499-522（影院版式且非性能模式时生效）
+  const [homeHeroSrc, setHomeHeroSrc] = useState<string | null>(null);
+  const [detailHeroSrc, setDetailHeroSrc] = useState<string | null>(null);
+  const onHomeHeroSrc = useCallback((src: string | null) => setHomeHeroSrc(src), []);
+  const onDetailAmbientSrc = useCallback((src: string | null) => setDetailHeroSrc(src), []);
+  useEffect(() => {
+    const enabled = (settings.detailStyle ?? "polaris") === "polaris" && !settings.perfMode;
+    if (!enabled) {
+      applyAmbientTintToDocument(null);
+      return;
+    }
+    const targetSrc = view === "detail" ? detailHeroSrc : view === "home" ? homeHeroSrc : null;
+    if (!targetSrc) {
+      applyAmbientTintToDocument(null);
+      return;
+    }
+    let alive = true;
+    void sampleAmbientRgb(targetSrc).then((rgb) => {
+      if (alive) applyAmbientTintToDocument(rgb);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [settings.detailStyle, settings.perfMode, view, homeHeroSrc, detailHeroSrc]);
   useEffect(() => {
     invoke<AppSettings>("get_settings")
       .then((s) => {
         if (!s) return;
-        const next = { ...s, launchPage: s.launchPage === "discover" ? "discover" : "home" } as AppSettings;
+        const next = migrateUiScale({
+          ...s,
+          launchPage: s.launchPage === "discover" ? "discover" : "home",
+        }) as AppSettings;
         setSettings((prev) => ({ ...prev, ...next }));
         try {
           localStorage.setItem("fntv-settings", JSON.stringify(next));
         } catch {
           /* ignore */
         }
+        /* [lc-2569] 迁移结果回写服务端：否则下次拉 get_settings 又是旧值 1，
+           迁移每轮都白做（服务端 config 是权威源，本地只是镜像）。 */
+        if (next.uiScale !== s.uiScale) {
+          invoke("set_settings", { arg: { uiScale: next.uiScale } }).catch(() => {});
+        }
       })
       .catch(() => {});
   }, []);
+  /* [lc-2569] 网页端整体界面缩放：播放页恢复 1:1 原生视口，保证全屏/弹幕/字幕坐标绝对零漂移。 */
+  const uiScale = settings.uiScale;
+  const inPlayer = view === "player" && !!(playTarget || livePlay);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const z = inPlayer ? 1 : Number(uiScale);
+    if (Number.isFinite(z) && z > 1 && z <= 1.5) {
+      root.style.zoom = String(z);
+      root.style.setProperty("--ui-zoom", String(z));
+    } else {
+      root.style.removeProperty("zoom");
+      root.style.setProperty("--ui-zoom", "1");
+    }
+  }, [uiScale, inPlayer]);
   const patchSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    // [lc-2569] 用户显式选过缩放：记下来，之后不再被默认值迁移覆盖
+    if (patch.uiScale !== undefined) {
+      try {
+        localStorage.setItem("fntv-ui-scale-picked", "1");
+      } catch {
+        /* ignore */
+      }
+    }
     setSettings((prev) => ({ ...prev, ...patch }));
     try {
       const saved = await invoke<AppSettings>("set_settings", { arg: patch });
@@ -129,47 +220,136 @@ export function WebApp() {
     }
   });
 
-  /* ── 会话探测（§4.3：SPA 不做登录页）──
-     [lc-2507] 未登录不再自动跳旧页（旧页已 302 回 SPA，自动跳=刷新循环），
-     改置 needLogin 渲染引导屏；登录链入口收进 LoginGate（带 redirect= 穿 Go 放行闸）。 */
-  useEffect(() => {
-    invoke<any>("probe_session")
+  /* ── 会话探测（统一网关身份 + 飞牛影视 API 真实连通校验）── */
+  const OAUTH_AUTO_KEY = "anibox_oauth_auto_tried";
+  const probeSession = useCallback((opts?: { skipAutoOAuth?: boolean }) => {
+    return invoke<any>("probe_session")
       .then((v) => {
-        const data = v?.data ?? v;
-        if (data && (data.username || data.guid || data.user)) {
-          setSessionOk(true);
-          setUsername(String(data.username ?? ""));
-        } else {
-          setNeedLogin(true);
+        const gw: GatewayIdentity | null = v?.gateway && typeof v.gateway === "object" ? v.gateway : null;
+        if (gw) {
+          setGatewayUser(gw);
+          if (gw.username) setUsername((prev) => prev || String(gw.username));
         }
+        const data = v?.data ?? (v && !("mediaAuthed" in v) ? v : null);
+        const mediaAuthed =
+          typeof v?.mediaAuthed === "boolean"
+            ? v.mediaAuthed
+            : !!(data && (data.username || data.guid || data.user));
+
+        if (mediaAuthed) {
+          setSessionOk(true);
+          setUsername(String(data?.username ?? gw?.username ?? ""));
+          setNeedLogin(false);
+          setOauthErr("");
+          try {
+            sessionStorage.removeItem(OAUTH_AUTO_KEY);
+          } catch {
+            /* ignore */
+          }
+          return true;
+        }
+
+        // 未完成飞牛影视授权：单次自动拉起飞牛 OAuth 授权（防死循环；若刚经历授权失败或已尝试过，直接呈现授权页）
+        let alreadyTried = false;
+        try {
+          alreadyTried = sessionStorage.getItem(OAUTH_AUTO_KEY) === "1";
+        } catch {
+          /* ignore */
+        }
+        if (!opts?.skipAutoOAuth && !alreadyTried) {
+          try {
+            sessionStorage.setItem(OAUTH_AUTO_KEY, "1");
+          } catch {
+            /* ignore */
+          }
+          invoke<{ signin_url?: string }>("webapp_oauth_start")
+            .then((r) => {
+              if (r?.signin_url) {
+                location.href = r.signin_url;
+                return;
+              }
+              setNeedLogin(true);
+            })
+            .catch(() => setNeedLogin(true));
+          return false;
+        }
+
+        setNeedLogin(true);
+        return false;
       })
       .catch(() => {
-        setErr("无法连接 fpk 服务（bridge 端点不可用），请检查 AniBox fpk 版本");
-        showAppToast("无法连接 fpk 服务，请检查 AniBox fpk 版本");
+        setErr("无法连接 AniBox 服务，请检查网络或应用运行状态");
+        showAppToast("无法连接 AniBox 服务");
+        return false;
       })
       .finally(() => setBooting(false));
+  }, []);
+  useEffect(() => {
+    const sp = new URLSearchParams(location.search);
+    const errParam = sp.get("oauth_err");
+    const code = sp.get("oauth_code");
+    if (errParam) {
+      setOauthErr(errParam);
+      try {
+        history.replaceState(null, "", location.pathname);
+      } catch {
+        /* ignore */
+      }
+      void probeSession({ skipAutoOAuth: true });
+      return;
+    }
+    if (!code) {
+      void probeSession();
+      return;
+    }
+    // 向后兼容旧式前端换票路径（新回调已在服务端 /app/fntvplus/oauth/result 直接换票落盘）
+    invoke<{ code?: number; error?: string }>("webapp_login", { oauth_code: code })
+      .then((r) => {
+        if (r && typeof r.code === "number" && r.code !== 0) {
+          setOauthErr(r.error || "授权登录失败，请重试");
+        }
+      })
+      .catch(() => setOauthErr("授权登录失败，请重试"))
+      .finally(() => {
+        try {
+          history.replaceState(null, "", location.pathname);
+        } catch {
+          /* ignore */
+        }
+        void probeSession({ skipAutoOAuth: true });
+      });
+  }, [probeSession]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await invoke("webapp_logout");
+    } catch {
+      /* ignore */
+    }
+    try {
+      sessionStorage.removeItem(OAUTH_AUTO_KEY);
+    } catch {
+      /* ignore */
+    }
+    setSessionOk(false);
+    setLibs([]);
+    setOauthErr("");
+    setNeedLogin(true);
   }, []);
 
   const reportErr = useCallback((raw: unknown, context?: string) => {
     const kind = classifyError(raw);
     if (kind === "auth-expired") {
       setErr("");
-      invoke<any>("probe_session")
-        .then((v) => {
-          const data = v?.data ?? v;
-          if (!(data && (data.username || data.guid || data.user))) {
-            setNeedLogin(true);
-          }
-        })
-        .catch(() => {
-          setNeedLogin(true);
-        });
+      void probeSession({ skipAutoOAuth: true }).then((ok) => {
+        if (!ok) setNeedLogin(true);
+      });
       return;
     }
     const msg = userFacingError(raw);
     setErr(context ? `${context}：${msg}` : msg);
     showAppToast(context ? `${context}：${msg}` : msg);
-  }, []);
+  }, [probeSession]);
 
   const loadLibs = useCallback(async (): Promise<Lib[]> => {
     const data = await invoke<any>("get_media_libs");
@@ -247,6 +427,10 @@ export function WebApp() {
   }, []);
   const closePlayer = useCallback(() => {
     setPlayTarget(null);
+    /* [lc-2585] livePlay 也必须清 —— 它此前从不清空，点过一次直播后
+       `view === "player"` 的提前 return 分支会一直命中 livePlay 判空，
+       即使 playTarget 已经清掉。 */
+    setLivePlay(null);
     setView(detailItem ? "detail" : "home");
   }, [detailItem]);
   const navTo = useCallback((v: "home" | "discover") => {
@@ -254,6 +438,21 @@ export function WebApp() {
     setView(v);
     if (v === "discover") location.hash = "#discover";
   }, []);
+  const openSettings = useCallback(() => {
+    setSettingsFrom(view !== "settings" && view !== "player" ? view : page);
+    setView("settings");
+  }, [view, page]);
+  const closeSettings = useCallback(() => {
+    let target: WebView = settingsFrom === "settings" || settingsFrom === "player" ? page : settingsFrom;
+    if (target === "detail" && !detailItem) target = page;
+    else if (target === "cat" && !catTarget) target = page;
+    else if (target === "person" && !personTarget) target = page;
+    if (target === "home" || target === "discover") {
+      navTo(target);
+    } else {
+      setView(target);
+    }
+  }, [settingsFrom, page, detailItem, catTarget, personTarget, navTo]);
 
   // 桌面 play_item 命令的网页端承接（platform 层改派）：导航到网页播放器
   const detailItemRef = useRef<MediaItem | null>(null);
@@ -269,26 +468,43 @@ export function WebApp() {
         guid: e.payload?.guid ?? "",
         title: tvTitle || title || "播放",
         tvTitle: tvTitle || undefined,
+        mediaGuid: e.payload?.mediaGuid || undefined,
       } as PlayTarget);
+      setView("player");
+    });
+    const un2 = listen<{ title: string; url: string }>("webapp-play-live", (e) => {
+      // [lc-2540] IPTV 直播：PlaybackManager.startLive 直播 HLS（不经飞牛会话）
+      setLivePlay({ title: String(e.payload?.title ?? "直播"), url: String(e.payload?.url ?? "") });
       setView("player");
     });
     return () => {
       un.then((f) => f()).catch(() => {});
+      un2.then((f) => f()).catch(() => {});
     };
   }, []);
 
-  // Escape 返回（网页端简化；桌面 focusNav 面向手柄/焦点环）
+  // Escape 返回（player 视图交由播放器内部 usePlayerHotkeys 分层处理：关菜单 → 退全屏 → 返回）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || view === "player") return;
+      if (view === "settings") {
+        // 页面内若有 Trakt / Bangumi / 免责声明 等模态遮罩打开，交由弹窗优先处理 Escape
+        if (document.querySelector('.ddet-mask, .dhub-modal-mask, [aria-modal="true"]')) return;
+        if (sidebarOpen) {
+          setSidebarOpen(false);
+          return;
+        }
+        closeSettings();
+        return;
+      }
       if (view === "person") setView("detail");
       else if (view === "detail") {
         setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : "home");
-      } else if (view === "player") setView("detail");
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, detailFrom]);
+  }, [view, detailFrom, sidebarOpen, closeSettings]);
 
   const toastShown = useDelayedUnmount(err !== "");
   useEffect(() => {
@@ -326,26 +542,134 @@ export function WebApp() {
     return null;
   }, [view, activeLib]);
 
-  // 顶栏刷新（桌面 ⟳ 语义：页面域监听 anibox-page-refresh 自刷）
-  const [refreshing] = useState(false);
+  // 顶栏刷新（桌面 ⟳ 语义：通过 RefreshContext 驱动当前页强制刷新 + 汇总 spinning 旋转态）
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshBusyIds = useRef<Set<string>>(new Set());
+  const refreshPulseTimer = useRef<number | null>(null);
+  const refreshGuardTimer = useRef<number | null>(null);
+  const refreshPulseOn = useRef(false);
+
+  const syncRefreshingState = useCallback(() => {
+    setRefreshing(refreshBusyIds.current.size > 0 || refreshPulseOn.current);
+  }, []);
+
+  const reportRefreshBusy = useCallback<RefreshBusyReporter>(
+    (id, busy) => {
+      if (busy) refreshBusyIds.current.add(id);
+      else refreshBusyIds.current.delete(id);
+      syncRefreshingState();
+    },
+    [syncRefreshingState],
+  );
+
+  // 切换主视图时清空旧视图可能残留的 busy 标记，避免切页后顶栏按钮卡死在旋转态
+  useEffect(() => {
+    refreshBusyIds.current.clear();
+    syncRefreshingState();
+  }, [view, syncRefreshingState]);
+
+  useEffect(
+    () => () => {
+      if (refreshPulseTimer.current) window.clearTimeout(refreshPulseTimer.current);
+      if (refreshGuardTimer.current) window.clearTimeout(refreshGuardTimer.current);
+    },
+    [],
+  );
+
+  const refreshCtx = useMemo(
+    () => ({ tick: refreshTick, reportBusy: reportRefreshBusy }),
+    [refreshTick, reportRefreshBusy],
+  );
+
   const onRefresh = useCallback(() => {
+    setRefreshTick((t) => t + 1);
+    // 短暂脉冲保证秒返页面也有清晰旋转反馈（≥360ms），并设 12s 兜底防止异常滞留
+    refreshPulseOn.current = true;
+    syncRefreshingState();
+    if (refreshPulseTimer.current) window.clearTimeout(refreshPulseTimer.current);
+    refreshPulseTimer.current = window.setTimeout(() => {
+      refreshPulseOn.current = false;
+      syncRefreshingState();
+    }, 360);
+    if (refreshGuardTimer.current) window.clearTimeout(refreshGuardTimer.current);
+    refreshGuardTimer.current = window.setTimeout(() => {
+      refreshBusyIds.current.clear();
+      refreshPulseOn.current = false;
+      setRefreshing(false);
+    }, 12000);
+    // 同步刷新侧边栏计数（分类总数 + 收藏总数）
+    if (sessionOk) {
+      invoke<any>("get_media_sum")
+        .then((v) => {
+          const d = v?.data ?? v;
+          if (d && typeof d === "object") setSum(d);
+        })
+        .catch(() => {});
+      refreshFavTotal();
+    }
     try {
       window.dispatchEvent(new CustomEvent("anibox-page-refresh"));
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [sessionOk, refreshFavTotal, syncRefreshingState]);
 
   const detailItemNonNull = detailItem as MediaItem | null;
 
-  // [lc-2507] 未登录：整屏替换为登录引导（不再渲染空壳应用，也不再自动跳转）
+  // 未完成飞牛影视授权：渲染统一网关授权引导页
   if (needLogin) {
     return (
-      <LoginGate detail="当前浏览器没有有效的登录会话。点「去登录」在新页面完成登录，然后点「重试」或回到本页。" />
+      <LoginGate
+        gateway={gatewayUser}
+        initialError={oauthErr}
+        onSuccess={() => void probeSession({ skipAutoOAuth: true })}
+      />
+    );
+  }
+
+  /* [lc-2585] 启动期兜底：probe_session 未完成前不要渲染空壳。
+     `booting` 之前只声明、从来没人消费 —— 登录探测期间 App 照常渲染，
+     数据全空、只有底色，用户看到的就是「一打开一片黑/一片空」。
+     这里给一个明确的加载态（黑底 + 文案），探测完成即进应用。 */
+  if (booting) {
+    return (
+      <div className="app-shell app-booting">
+        <div className="boot-splash">加载中…</div>
+      </div>
+    );
+  }
+
+  /* [lc-2584] 播放页整屏接管：**不放** TitleBar / Sidebar / NavCapsule。
+     用户反馈「进入播放页面，怎么首页的那些组件还显示」—— 原来播放页只是
+     .view-stack 里的一块，顶栏（40px 浮层）和侧栏照旧渲染，于是播放器上方
+     挂着首页的导航、左上角压着汉堡键。飞牛原生播放页是整页只有 video
+     （实测 1749×980 = 视口、body 无其他可见节点），这里对齐同一形态。
+     退出播放靠播放器内顶部条的返回键。 */
+  if (view === "player" && (playTarget || livePlay)) {
+    return (
+      <div className="app-shell app-shell-player">
+        <PlayerPage
+          target={playTarget ?? ({ guid: "__iptv__", title: livePlay?.title ?? "直播" } as PlayTarget)}
+          liveUrl={livePlay?.url}
+          onBack={closePlayer}
+          reportErr={reportErr}
+          onOpenItem={(it) => openItem(it, detailFrom)}
+        />
+        {disclaimerOpen && (
+          <DisclaimerModal
+            variant="first"
+            onAgree={() => setDisclaimerOpen(false)}
+            onClose={() => setDisclaimerOpen(false)}
+          />
+        )}
+        <AppToastHost />
+      </div>
     );
   }
 
   return (
+    <RefreshContext.Provider value={refreshCtx}>
     <div className="app-shell">
       <AppToastHost />
       <TitleBar
@@ -361,6 +685,11 @@ export function WebApp() {
         onSearchOpenItem={(item: MediaItem) => openItem(item, page === "discover" ? "discover" : "home")}
         searchDisabled={false}
       />
+      {/* [lc-2564] 补上桌面端的 .main-row 层：侧栏是 position:absolute 浮层，
+          定位祖先必须是「顶栏之下、占满剩余高度」的这一层（桌面 App.tsx:1570 同构）。
+          少了它，侧栏的 top:0/bottom:0 会贴到 .app-shell 上（含顶栏那 40px），
+          侧栏头部被顶栏压住。 */}
+      <div className="main-row">
       {sidebarOpen && (
         <div className="sidebar-scrim" aria-hidden="true" onClick={() => setSidebarOpen(false)} />
       )}
@@ -372,7 +701,7 @@ export function WebApp() {
         server={server}
         sum={sum}
         favTotal={favTotal}
-        feedbackUnread={0}
+        feedbackUnread={fbUnread.badge}
         onOpenFav={() => {
           closeSidebar();
           openFav();
@@ -387,15 +716,16 @@ export function WebApp() {
         }}
         onOpenSettings={() => {
           closeSidebar();
-          setView("settings");
+          openSettings();
         }}
         onOpenAccount={() => {
           closeSidebar();
-          setView("settings");
+          openSettings();
         }}
         onOpenFeedback={() => {
           closeSidebar();
-          showAppToast("反馈请到桌面端或 GitHub 仓库提交");
+          setFeedbackOpen(true);
+          fbUnread.ackPanel();
         }}
         onOpenHistory={() => {
           closeSidebar();
@@ -421,18 +751,22 @@ export function WebApp() {
             <NavCapsule page={page} onNav={navTo} />
           </div>
         )}
-        {view === "home" && (
-          <HomePage
-            libs={libs}
-            settings={settings}
-            reportErr={reportErr}
-            onOpenItem={openItem}
-            onOpenLib={openLib}
-            onPlay={openPlayer}
-            onOpenPerson={openPerson}
-            onOpenSettings={() => setView("settings")}
-            onLoadLibs={loadLibs}
-          />
+        {sessionOk && (
+          <div className={`view-pane${view === "home" ? " active" : ""}`}>
+            <HomePage
+              active={view === "home"}
+              libs={libs}
+              settings={settings}
+              reportErr={reportErr}
+              onOpenItem={openItem}
+              onOpenLib={openLib}
+              onPlay={openPlayer}
+              onOpenPerson={openPerson}
+              onOpenSettings={openSettings}
+              onLoadLibs={loadLibs}
+              onHeroSrc={onHomeHeroSrc}
+            />
+          </div>
         )}
         {view === "lib" && (
           <LibraryPage
@@ -451,7 +785,11 @@ export function WebApp() {
         )}
         {view === "detail" && detailItemNonNull && (
           <DetailView
+            key={detailItemNonNull.guid}
             base={detailItemNonNull as any}
+            detailStyle={settings.detailStyle ?? "polaris"}
+            movieDetailStyle={settings.movieDetailStyle === "classic" ? "classic" : "editorial"}
+            onAmbientSrc={onDetailAmbientSrc}
             onBack={() => {
               setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : "home");
             }}
@@ -465,7 +803,7 @@ export function WebApp() {
           <DiscoverView
             active
             guest={false}
-            communityUnread={0}
+            communityUnread={cUnread}
             onOpenDetail={(it: any) => openItem(it as any, "discover")}
             onOpenBgm={(it: any) => openItem(it as any, "discover")}
             onOpenLib={(it: any) => openItem(it as any, "discover")}
@@ -483,7 +821,16 @@ export function WebApp() {
           />
         )}
         {view === "settings" && (
-          <SettingsPage settings={settings} patchSettings={patchSettings} onClose={() => navTo(page)} />
+          <SettingsPage
+            theme={theme}
+            onChangeTheme={setTheme}
+            settings={settings}
+            patchSettings={patchSettings}
+            gatewayUser={gatewayUser}
+            mediaUsername={username}
+            onLogout={handleLogout}
+            onBack={closeSettings}
+          />
         )}
         {view === "person" && personTarget && (
           <PersonPage
@@ -492,14 +839,7 @@ export function WebApp() {
             onOpenWork={(work: any) => openItem(work, "person")}
           />
         )}
-        {view === "player" && playTarget && (
-          <PlayerPage
-            target={playTarget}
-            onBack={closePlayer}
-            reportErr={reportErr}
-            onOpenItem={(it) => openItem(it, detailFrom)}
-          />
-        )}
+      </div>
       </div>
       {toastShown && <AppToastHost />}
       {disclaimerOpen && (
@@ -509,6 +849,18 @@ export function WebApp() {
           onClose={() => setDisclaimerOpen(false)}
         />
       )}
+      {feedbackOpen && (
+        <FeedbackPanel
+          onClose={() => setFeedbackOpen(false)}
+          page={view}
+          items={fbUnread.items}
+          listErr={fbUnread.listErr}
+          refreshList={fbUnread.refresh}
+          unread={fbUnread.unread}
+          onTicketRead={fbUnread.markTicketRead}
+        />
+      )}
     </div>
+    </RefreshContext.Provider>
   );
 }

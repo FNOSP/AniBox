@@ -6,7 +6,7 @@ import { PosterCard } from "../common/PosterCard";
 import { PlayGlyph } from "../common/PlayGlyph";
 import { ScrollRow } from "../common/ScrollRow";
 import { CarouselView } from "./CarouselView";
-import { PolarisHero } from "./PolarisHero";
+import { SpotlightHero } from "./SpotlightHero";
 import { pick } from "../../lib/format";
 import type { HeroMeta } from "../../lib/heroMeta";
 import { imgUrl, pickLargestImg } from "../../lib/images";
@@ -24,8 +24,11 @@ export function HomeView({
   continueList,
   carousel,
   carouselBds,
+  carouselPosters,
   carouselLogos,
   carouselMeta,
+  carouselVisualReady = true,
+  homeActive = true,
   carouselLogoOn,
   carouselStyle,
   launchPage,
@@ -35,6 +38,7 @@ export function HomeView({
   onPlay,
   onOpenItem,
   onHeroTone,
+  onHeroSrc,
   onEditMeta,
   onRefreshMeta,
 }: {
@@ -44,14 +48,20 @@ export function HomeView({
   continueList: PlayItem[];
   carousel: MediaItem[];
   carouselBds: Record<string, string>;
+  /** 首页轮播竖版海报（用户偏好海报 → TMDB 首张海报 → 条目海报兜底） */
+  carouselPosters?: Record<string, string>;
   carouselLogos: Record<string, string>;
   /** [lc-2390] hero 标签行的 TMDB 补充数据（guid → 题材/状态/集数/评分）。
    *  缺项 = 该项不显示；飞牛条目本体的年份/评分始终兜底。 */
   carouselMeta: Record<string, HeroMeta>;
+  /** 轮播首屏视觉是否已就绪（防冷启动未缓存瞬间先拿竖版兜底图填满背景） */
+  carouselVisualReady?: boolean;
+  /** 首页当前是否处于前台激活态（切进详情页时暂停自动轮播，返回后停在原位） */
+  homeActive?: boolean;
   /** [lc-1438] 「轮播透明标题」开关：关时传空表让 CarouselView 走文字标题。
    *  不在这里过滤数据（数据留着，下次打开开关无需重拉）。 */
   carouselLogoOn: boolean;
-  /** [lc-2372] 首页轮播样式："misty"（横滑，原有）| "spotlight"（Polaris 放映厅） */
+  /** 首页轮播样式："misty"（横滑，原有）| "spotlight"（放映厅） */
   carouselStyle: "misty" | "spotlight";
   /** [lc-1439] 启动页设置：`"continue"` = 首页加载后自动滚到「继续观看」 */
   launchPage: "home" | "continue";
@@ -63,6 +73,8 @@ export function HomeView({
   onOpenItem: (item: MediaItem) => void;
   /** [lc-123-rev4] hero 图亮度采样结果上报（App → TitleBar 自适应反色） */
   onHeroTone?: (t: ChromeTone) => void;
+  /** [ambient-tint] 当前轮播主图地址上报（影院模式同步动态海报环境光） */
+  onHeroSrc?: (src: string | null) => void;
   /** [lc-1654] 海报卡「编辑元数据 / 刷新元数据」由 App 注入（弹窗不在卡片内部） */
   onEditMeta?: (item: MediaItem) => void;
   onRefreshMeta?: (item: MediaItem) => void;
@@ -75,17 +87,54 @@ export function HomeView({
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const coverTargetLib = useRef<string | null>(null);
   const shownLibs = libs.filter((l) => !hiddenLibs.includes(l.guid));
+  /* [lc-2628] 媒体库条的边缘渐隐改由 `ScrollRow` 的 `data-fade` 负责
+     （它按真实滚动位置算四态），原来的 `useHorizontalFade` 在这里已无消费者。 */
   // [lc-2047] 只有全屏 hero 的「裸首页」（游客态 / 一个库都没接）：没有下方任何横排时
   // 不该再留尾部空白、也不该能滚动 —— hero 本身就是 100vh，多出的 padding 会撑出
   // 一截可滚动的空白（用户反馈：未登录时首页还能滚，底部一片空）。
+  // [lc-2597] 网盘库现在**就是飞牛库**（后端 get_media_libs 直接并进同一份列表），
+  // 不再需要单独判断 cloudLibs —— libs 非空就说明有内容。
   const bareHome =
-    libs.length === 0 && continueList.length === 0 && !libRows.some((r) => r.items.length > 0);
+    libs.length === 0 &&
+    continueList.length === 0 &&
+    !libRows.some((r) => r.items.length > 0);
   // [lc-1439] 启动页 = 继续观看：等「继续观看」区块渲染出来后把它滚到视口顶部。
   //   用 ref + scrollIntoView 而不是算像素：hero 是 100vh，偏移量随窗口高度变，
   //   算像素就得维护"hero 高度 + 媒体库条高度"这套常量（改版式必忘）。
   //   只在**首次**挂载后执行一次（ref 清空），否则用户手动滚回顶部又会被拽下去。
   const homeRef = useRef<HTMLElement | null>(null);
+  const heroStageRef = useRef<HTMLDivElement | null>(null);
+  const heroContRef = useRef<HTMLElement | null>(null);
   const launchScrolled = useRef(false);
+  const validContinue = continueList.filter(
+    (raw) => String(pick(raw, ["type"]) ?? "") !== "LiveChannel",
+  );
+  const hasContinue = validContinue.length > 0;
+
+  // 放映厅模式：实测首屏底部「继续观看」高度写入 --sphot-cont-h，让主舞台精准避让不重叠
+  useEffect(() => {
+    const stage = heroStageRef.current;
+    const cont = heroContRef.current;
+    if (carouselStyle !== "spotlight" || !stage || !cont || !hasContinue) {
+      stage?.style.removeProperty("--sphot-cont-h");
+      return;
+    }
+    const syncHeight = () => {
+      const h = Math.round(cont.offsetHeight);
+      if (h > 0) stage.style.setProperty("--sphot-cont-h", `${h}px`);
+    };
+    syncHeight();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncHeight);
+      ro.observe(cont);
+    }
+    window.addEventListener("resize", syncHeight);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", syncHeight);
+    };
+  }, [carouselStyle, hasContinue, validContinue.length]);
   useEffect(() => {
     if (launchScrolled.current || launchPage !== "continue") return;
     if (!continueList.length) return; // 没有观看记录就没得滚（保持首页顶部）
@@ -203,22 +252,24 @@ export function HomeView({
     }
   };
 
-  /** [lc-2377] 「继续观看」区块。两种轮播样式位置不同：
-   *  · heroMode = true  —— 叠在 hero 首屏底部（Polaris 的 .pw-content-area 形态），
-   *    自身由 CSS 绝对定位吸附到 hero 底边，所以调用点必须在 .hero-zone 内部。
-   *  · heroMode = false —— 常规流式区块，紧跟 hero 之后（原有位置，行为不变）。
+  /** 「继续观看」区块。两种轮播样式位置不同：
+   *  · heroMode = true  —— 融合在放映厅首屏下缘（玻璃剧场卡 + 内嵌胶囊进度槽），
+   *    通过 ResizeObserver 上报实测高度给 .hero-stage 供主舞台避让；
+   *  · heroMode = false —— 常规流式区块，紧跟 hero 之后（原有横滑模式，行为不变）。
    */
   const continueSection = (heroMode: boolean) => {
-    if (continueList.length === 0) return null;
+    if (!hasContinue) return null;
     return (
-      <section className={`home-sec${heroMode ? " home-sec-hero" : ""}`}>
+      <section
+        ref={heroMode ? heroContRef : undefined}
+        className={`home-sec${heroMode ? " home-sec-hero" : ""}`}
+      >
           <div className="section-head">
             <h3>继续观看</h3>
+            {heroMode && <span className="sphot-sec-count">{validContinue.length}</span>}
           </div>
           <ScrollRow>
-            {continueList
-              .filter((raw) => String(pick(raw, ["type"]) ?? "") !== "LiveChannel")
-              .map((raw) => {
+            {validContinue.map((raw) => {
               const guid = String(pick(raw, ["guid"]) ?? "");
               // [lc-2368] 播放按钮必须用**条目自己的集 guid**：后端为让卡片点进详情
               // 把条目改写成了剧级形态（guid=剧、type=TV），而 `play/info` 对 TV 会回
@@ -253,6 +304,9 @@ export function HomeView({
                     : duration === 0 && ts > 0
                       ? `已看 ${Math.max(1, Math.round(ts / 60))} 分钟`
                       : "";
+              const epCombined =
+                [epLabel, epTitle].filter(Boolean).join(" ") ||
+                (type === "Movie" ? "电影" : "");
               const sub =
                 [epLabel, epTitle, remainLabel].filter(Boolean).join(" · ") ||
                 (type === "Movie" ? "电影" : "");
@@ -261,14 +315,6 @@ export function HomeView({
                   key={guid}
                   className="card continue-card"
                   onClick={() => {
-                    // 点卡片空白处 → 进详情（对齐飞鲸 _handleItemNavigation 的传参口径）：
-                    // · Movie/Video → 自身 guid 进电影页；· Episode/Season → 必须
-                    //   parent_guid（剧级）进剧页，**父 guid 缺失不跳转**——此前
-                    //   `parentGuid || guid` 的兜底会拿集 guid 冒充剧 guid，详情页
-                    //   按 guid 拉到的数据与 TMDB/季定位全部串台（用户实测点所有卡
-                    //   都进同一部错剧 + 电影版式，两层错乱的根源都在这）。
-                    // [lc-1774] 后端 get_continue_watching 已把剧集条目改写为剧级形态
-                    // （guid=剧 guid、type=TV；电影条目原样）—— 前端原样透传即可。
                     onOpenItem({
                       guid,
                       title: mainTitle,
@@ -307,7 +353,7 @@ export function HomeView({
                         续播
                       </span>
                     </div>
-                    {progress > 0 && (
+                    {!heroMode && progress > 0 && (
                       <div className="progress">
                         <div style={{ width: `${progress}%` }} />
                       </div>
@@ -318,8 +364,22 @@ export function HomeView({
                       </span>
                     )}
                   </div>
-                  <div className="card-title">{mainTitle}</div>
-                  {sub && <div className="card-sub">{sub}</div>}
+                  {heroMode ? (
+                    <div className="sphot-cont-dock">
+                      <div className="card-title">{mainTitle}</div>
+                      {(epCombined || remainLabel) && (
+                        <div className="sphot-cont-meta">
+                          {epCombined && <span className="sphot-cont-ep">{epCombined}</span>}
+                          {remainLabel && <span className="sphot-cont-rem">{remainLabel}</span>}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="card-title">{mainTitle}</div>
+                      {sub && <div className="card-sub">{sub}</div>}
+                    </>
+                  )}
                 </div>
               );
             })}
@@ -335,15 +395,34 @@ export function HomeView({
    */
   const libStrip = (floating = true) => {
     if (libs.length === 0) return null;
-    const strip = (
-      <div className={`lib-strip${floating ? "" : " lib-strip-block"}`}>
+    /* [lc-2628] 媒体库条改用 ScrollRow 包裹 —— 用户报「媒体库缺少右滑按钮」。
+       原来 `.lib-strip` 是裸的 `overflow-x: auto`，而本项目全局隐藏了滚动条
+       （`* { scrollbar-width: none }`）、滚轮又只滚纵向 ⇒ **库一多，右边那几个
+       库根本点不到**（实测用户有 8 个库：番剧 / 百度云 / OnlyFans / Tv /
+       夸克网盘 / 百度网盘 / 番剧 / 管理）。
+       复用 `ScrollRow`（首页继续观看、媒体库海报横排、剧照行都用它）：
+       自带左右雪佛龙、到端自动淡出、Hover 才显形，不重复造轮子。
+       · `imgSel=".lsc-bg"`：箭头按**封面高度**垂直居中（默认找 `.poster-box`，
+         媒体库卡片没有那个类）。
+       · `inSec`：这条在大区块里，箭头内收到 14px 不压卡片边框。
+       · **不要**传 `center`：筛选条应当从左边开始排，居中会在库少时把
+         「管理」按钮推到屏幕中间。 */
+    const stripBody = (
+      <>
             {shownLibs.map((lib) => {
-              // [library-cover] 优先级：自定义封面 → 最新条目横图 → 库自带横图 → 库海报。
+              /* [library-cover] 封面优先级：自定义 → 库自带横图 → 库海报 → 条目推导。
+                 [lc-2600] 把「库自带」提到「条目推导(defaultCovers)」**之前**：
+                 · 库自带封面来自 `mediadb/list`，是**服务端权威值**（网盘库由后端
+                   `cloud_as_fn::libs_as_json` 直接给完整 TMDB 代理 URL）；
+                 · `defaultCovers` 是前端按「最新一条条目」自己猜的，还会被 6 小时
+                   localStorage 缓存固化 —— 一旦早期算出空/坏值就会长期盖住好值，
+                   表现为「首页媒体库那个还是没有封面」（用户报障）。
+                 自定义封面始终最高优先（用户手动换的不能被覆盖）。 */
               const cover =
                 customCovers[lib.guid] ||
-                defaultCovers[lib.guid] ||
                 pickLargestImg(lib.backdrops) ||
                 (lib.posters && lib.posters[0]) ||
+                defaultCovers[lib.guid] ||
                 "";
               return (
                 <div key={lib.guid} className="lib-strip-card" onClick={() => onOpenLib(lib)}>
@@ -403,6 +482,16 @@ export function HomeView({
             >
               <IcoGearL size={15} strokeWidth={1.8} /> 管理
             </div>
+      </>
+    );
+    /* ScrollRow 的 `.hscroll` 承载横向滚动，所以内层不再需要 `.lib-strip` 的
+       `overflow-x`；但**保留 `.lib-strip` 这个类名**，因为卡片样式
+       （`.lib-strip-card` 等）与 Polaris 覆盖都挂在它下面。 */
+    const strip = (
+      <div className={`lib-strip${floating ? "" : " lib-strip-block"}`}>
+        <ScrollRow imgSel=".lsc-bg" inSec boxClass="lib-strip-row">
+          {stripBody}
+        </ScrollRow>
       </div>
     );
     // [lc-2387] 新样式：外面只包一层薄壳（带「媒体库」标题 + 吸附点），
@@ -427,25 +516,23 @@ export function HomeView({
     >
       {/* 全屏 hero 轮播 + 底部媒体库条（Emby 布局） */}
       <div className="hero-zone">
-        {/* [lc-2372] 两套轮播样式二选一：misty = 原有横滑（默认，行为不变），
-            spotlight = Polaris 放映厅样式（背景交叉淡入 + 居中信息块 + 右侧竖排点）。
-            [lc-2377] 新样式标题**默认走 Logo**（Polaris 的 Hero 就是「有 logo 用 logo，
-            没有才退回文字」），不受「轮播透明标题」开关影响 —— 那个开关是给原横滑样式
-            的选项，两套样式各按自己的默认走。 */}
+        {/* 两套轮播样式二选一：misty = 原有横滑（默认，行为不变），
+            spotlight = 原创放映厅样式（左下影片信息 + 右侧竖排进度点与玻璃浮板 + 首屏底部继续观看）。 */}
         {carouselStyle === "spotlight" ? (
-          /* [lc-2382] 照 Polaris 源码：继续观看是首屏内的绝对定位层
-             （`.pw-content-area`，main.css:30678 `bottom: clamp(34px,5.4vh,70px)`），
-             所以必须渲染在 hero 的定位上下文里。包一层 `.hero-stage` 提供该上下文
-             （高度 = hero，不裁剪内容）。 */
-          <div className="hero-stage">
-            <PolarisHero
+          <div className="hero-stage" ref={heroStageRef}>
+            <SpotlightHero
               items={carousel}
               bds={carouselBds}
+              posters={carouselPosters}
               logos={carouselLogos}
               meta={carouselMeta}
+              visualReady={carouselVisualReady}
+              active={homeActive}
+              hasContinue={hasContinue}
               onPlay={onPlay}
               onDetail={onOpenItem}
               onTone={onHeroTone}
+              onActiveSrc={onHeroSrc}
             />
             {continueSection(true)}
           </div>
@@ -454,9 +541,12 @@ export function HomeView({
             items={carousel}
             bds={carouselBds}
             logos={carouselLogoOn ? carouselLogos : {}}
+            visualReady={carouselVisualReady}
+            active={homeActive}
             onPlay={onPlay}
             onDetail={onOpenItem}
             onTone={onHeroTone}
+            onActiveSrc={onHeroSrc}
           />
         )}
         {/* [lc-2047] 一个库都没有（游客态）时整条不渲染：否则会浮着一个孤零零的

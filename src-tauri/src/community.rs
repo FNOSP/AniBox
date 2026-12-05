@@ -296,7 +296,10 @@ pub async fn community_list(
         cursor.unwrap_or(0).max(0),
         limit.unwrap_or(20).clamp(1, 50)
     );
-    let req = build(http().get(&url), &device, &nick).timeout(Duration::from_millis(LIST_TIMEOUT_MS));
+    let req = crate::community_auth::maybe_authed(
+        &app,
+        build(http().get(&url), &device, &nick).timeout(Duration::from_millis(LIST_TIMEOUT_MS)),
+    );
     let resp = req
         .send()
         .await
@@ -358,9 +361,12 @@ pub async fn community_post(
     if let Some(p) = parent_id.filter(|p| !p.trim().is_empty()) {
         payload["parentId"] = json!(p);
     }
-    let req = build(http().post(format!("{}/v1/comments", base_url())), &device, &nick)
-        .json(&payload)
-        .timeout(Duration::from_millis(WRITE_TIMEOUT_MS));
+    let req = crate::community_auth::authed(
+        &app,
+        build(http().post(format!("{}/v2/comments", base_url())), &device, &nick)
+            .json(&payload)
+            .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
+    )?;
     let resp = req
         .send()
         .await
@@ -394,12 +400,15 @@ pub async fn community_delete(app: tauri::AppHandle, id: String) -> Result<Value
     }
     let device = device_id(&app);
     let nick = read_nick(&app);
-    let req = build(
-        http().delete(format!("{}/v1/comments/{}", base_url(), id.trim())),
-        &device,
-        &nick,
-    )
-    .timeout(Duration::from_millis(WRITE_TIMEOUT_MS));
+    let req = crate::community_auth::authed(
+        &app,
+        build(
+            http().delete(format!("{}/v1/comments/{}", base_url(), id.trim())),
+            &device,
+            &nick,
+        )
+        .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
+    )?;
     let resp = req
         .send()
         .await
@@ -433,7 +442,10 @@ pub async fn community_mine(
         cursor.unwrap_or(0).max(0),
         limit.unwrap_or(20).clamp(1, 50)
     );
-    let req = build(http().get(&url), &device, &nick).timeout(Duration::from_millis(LIST_TIMEOUT_MS));
+    let req = crate::community_auth::maybe_authed(
+        &app,
+        build(http().get(&url), &device, &nick).timeout(Duration::from_millis(LIST_TIMEOUT_MS)),
+    );
     let resp = req
         .send()
         .await

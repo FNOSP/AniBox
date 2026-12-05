@@ -73,6 +73,7 @@ export function TgChannelPost({
   onChanged,
   onReactionsChange,
   onOpenWork,
+  onRequireAuth,
 }: {
   post: CommunityPost;
   workMeta?: TmdbMiniMeta | null;
@@ -85,6 +86,7 @@ export function TgChannelPost({
   onChanged?: (p: CommunityPost) => void;
   onReactionsChange?: (postId: string, next: PostReactionItem[]) => void;
   onOpenWork?: (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
+  onRequireAuth?: () => void;
 }) {
   const [repliesOpen, setRepliesOpen] = useState(defaultExpandReplies);
   const [replyCount, setReplyCount] = useState<number | null>(null);
@@ -179,7 +181,9 @@ export function TgChannelPost({
     ? "收起评论"
     : replyCount !== null && replyCount > 0
       ? `${replyCount} 条评论`
-      : "发表评论";
+      : canWrite
+        ? "发表评论"
+        : "查看评论";
 
   return (
     <article
@@ -341,6 +345,7 @@ export function TgChannelPost({
                   reactions={reactions ?? []}
                   canWrite={canWrite}
                   onChange={(next) => onReactionsChange?.(post.id, next)}
+                  onRequireAuth={onRequireAuth}
                 />
               )}
               <span
@@ -435,6 +440,7 @@ export function TgChannelPost({
               isAdmin={isAdmin}
               canWrite={canWrite}
               onCountChange={setReplyCount}
+              onRequireAuth={onRequireAuth}
             />
           </div>
         )}

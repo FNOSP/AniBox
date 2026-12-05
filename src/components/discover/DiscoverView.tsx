@@ -87,7 +87,7 @@ export function DiscoverView({
   return (
     <div className="dhub-root">
       <div className="dhub-topbar">
-        <DiscoverTabs tab={tab} onChange={switchTab} communityUnread={guest ? 0 : communityUnread} />
+        <DiscoverTabs tab={tab} onChange={switchTab} communityUnread={communityUnread} />
         {tab === "discover" && (
           /* [lc-2641] 视图模式切换也用「环境融合胶囊」玻璃（与 TopTab 同一套）。
              它没有滑动指示器，选中块直接落在按钮上（.ctab-on）。 */

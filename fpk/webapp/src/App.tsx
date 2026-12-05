@@ -329,7 +329,7 @@ export function WebApp() {
       void probeSession();
       return;
     }
-    // 向后兼容旧式前端换票路径（新回调已在服务端 /app/fntvplus/oauth/result 直接换票落盘）
+    // 向后兼容旧式前端换票路径（新回调已在服务端 /app/anibox/oauth/result 直接换票落盘）
     invoke<{ code?: number; error?: string }>("webapp_login", { oauth_code: code })
       .then((r) => {
         if (r && typeof r.code === "number" && r.code !== 0) {
@@ -397,7 +397,7 @@ export function WebApp() {
         setFavTotal(typeof d?.total === "number" ? d.total : 0);
       })
       .catch(() => {});
-    fetch("/app/fntvplus/api/status", { credentials: "include" })
+    fetch("/app/anibox/api/status", { credentials: "include" })
       .then((r) => r.json())
       .then((j) => {
         const up = String(j?.upstream ?? "");

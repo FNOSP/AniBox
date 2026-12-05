@@ -65,7 +65,7 @@ export function SettingsPage({
 
   const loadStatus = useCallback(async () => {
     try {
-      const r = await fetch("/app/fntvplus/api/status", { credentials: "include" });
+      const r = await fetch("/app/anibox/api/status", { credentials: "include" });
       const d = await r.json();
       if (d && typeof d === "object") setServerInfo(d);
     } catch {

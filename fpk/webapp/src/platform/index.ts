@@ -5,11 +5,11 @@
 //
 // 路由规则：
 //   1. webapp 命令族（媒体库/详情/搜索/收藏/观看状态/进度/元数据编辑）→
-//      POST /app/fntvplus/api/bridge/webapp/invoke {cmd, args}（Go 侧服务端签名 + Cookie 转发，
+//      POST /app/anibox/api/bridge/webapp/invoke {cmd, args}（Go 侧服务端签名 + Cookie 转发，
 //      见 fpk/src/go/internal/bridge/webapp_invoke.go）；
 //   2. bridge 已有通道（trakt/tmdb/bangumi/douban/danmaku/bili/skip/person/...）→
 //      各自的 HTTP 端点（映射表照 shim/electron.js）；
-//   3. 设置类 → /app/fntvplus/api/settings（服务端持久化，localStorage 镜像兜底）；
+//   3. 设置类 → /app/anibox/api/settings（服务端持久化，localStorage 镜像兜底）；
 //   4. 本地状态（我的评分 / 观看进度本地台账）→ localStorage；
 //   5. 桌面壳专属（mpv/窗口/更新器/云盘/JavHub/社区 v2）→ 明确的 no-op 或报错，绝不静默假完成。
 //
@@ -209,58 +209,58 @@ function saveLocalSettings(s: Record<string, unknown>): void {
 }
 
 async function getSettings(): Promise<any> {
-  return apiGet("/app/fntvplus/api/settings").catch(() => loadLocalSettings());
+  return apiGet("/app/anibox/api/settings").catch(() => loadLocalSettings());
 }
 
 /* ───────────────────────── bridge 已有通道映射（照 shim/electron.js） ───────────────────────── */
 
 const BRIDGE_GET: Record<string, string> = {
-  "trakt:get-status": "/app/fntvplus/api/bridge/trakt/status",
-  "trakt:get-credentials": "/app/fntvplus/api/bridge/trakt/credentials",
-  "bangumi:probe": "/app/fntvplus/api/bridge/bangumi/probe",
-  "bangumi:sync-status": "/app/fntvplus/api/bridge/bangumi/sync-status",
-  "bili:cookie-status": "/app/fntvplus/api/bridge/bili/status",
-  "dandanplay:status": "/app/fntvplus/api/bridge/dandanplay/status",
-  "settings:test-danmu-api-diag": "/app/fntvplus/api/bridge/danmu/diag",
+  "trakt:get-status": "/app/anibox/api/bridge/trakt/status",
+  "trakt:get-credentials": "/app/anibox/api/bridge/trakt/credentials",
+  "bangumi:probe": "/app/anibox/api/bridge/bangumi/probe",
+  "bangumi:sync-status": "/app/anibox/api/bridge/bangumi/sync-status",
+  "bili:cookie-status": "/app/anibox/api/bridge/bili/status",
+  "dandanplay:status": "/app/anibox/api/bridge/dandanplay/status",
+  "settings:test-danmu-api-diag": "/app/anibox/api/bridge/danmu/diag",
 };
 
 const BRIDGE_POST: Record<string, string> = {
-  "trakt:save-credentials": "/app/fntvplus/api/bridge/trakt/credentials",
-  "trakt:device-start": "/app/fntvplus/api/bridge/trakt/device/start",
-  "trakt:device-cancel": "/app/fntvplus/api/bridge/trakt/device/cancel",
-  "trakt:disconnect": "/app/fntvplus/api/bridge/trakt/disconnect",
-  "trakt:clear-credentials": "/app/fntvplus/api/bridge/trakt/credentials/clear",
-  "trakt:scrobble": "/app/fntvplus/api/bridge/trakt/scrobble",
-  "trakt:sync-watched": "/app/fntvplus/api/bridge/trakt/sync-watched",
-  "tmdb:logo": "/app/fntvplus/api/bridge/tmdb/logo",
-  "tmdb:show": "/app/fntvplus/api/bridge/tmdb/show",
-  "tmdb:season-episodes": "/app/fntvplus/api/bridge/tmdb/season-episodes",
-  "tmdb:discover": "/app/fntvplus/api/bridge/tmdb/discover",
-  "tmdb:update-ip": "/app/fntvplus/api/bridge/tmdb/update-ip",
-  "fanart:logos": "/app/fntvplus/api/bridge/fanart/logos",
-  "tvmaze:show": "/app/fntvplus/api/bridge/tvmaze/show",
-  "omdb:rating": "/app/fntvplus/api/bridge/omdb/rating",
-  "jav:lookup": "/app/fntvplus/api/bridge/jav/lookup",
-  "douban:discover": "/app/fntvplus/api/bridge/douban/discover",
-  "douban:enrich": "/app/fntvplus/api/bridge/douban/enrich",
-  "douban:status": "/app/fntvplus/api/bridge/douban/status",
-  "bangumi:sync-progress": "/app/fntvplus/api/bridge/bangumi/sync-progress",
-  "douban:sync-progress": "/app/fntvplus/api/bridge/douban/sync-progress",
-  "douban:sync-watched": "/app/fntvplus/api/bridge/douban/sync-watched",
-  "danmaku:prepare": "/app/fntvplus/api/bridge/danmaku/prepare",
-  "danmaku:candidates": "/app/fntvplus/api/bridge/danmaku/candidates",
-  "danmaku:pick": "/app/fntvplus/api/bridge/danmaku/pick",
-  "danmaku:clear": "/app/fntvplus/api/bridge/danmaku/clear",
-  "bili:qr-poll": "/app/fntvplus/api/bridge/bili/qr-poll",
-  "bili:manual-cookie": "/app/fntvplus/api/bridge/bili/manual",
-  "bili:clear": "/app/fntvplus/api/bridge/bili/clear",
-  "skip:external": "/app/fntvplus/api/bridge/skip/external",
-  "person:tmdb-brief": "/app/fntvplus/api/bridge/person/brief",
-  "person:tmdb-credits": "/app/fntvplus/api/bridge/person/credits",
-  "dandanplay:test": "/app/fntvplus/api/bridge/dandanplay/test",
-  "settings:test-custom-proxy": "/app/fntvplus/api/bridge/proxy/test",
-  "settings:diag-danmu-api": "/app/fntvplus/api/bridge/danmu/diag",
-  "settings:test-danmu-api": "/app/fntvplus/api/bridge/danmu/test",
+  "trakt:save-credentials": "/app/anibox/api/bridge/trakt/credentials",
+  "trakt:device-start": "/app/anibox/api/bridge/trakt/device/start",
+  "trakt:device-cancel": "/app/anibox/api/bridge/trakt/device/cancel",
+  "trakt:disconnect": "/app/anibox/api/bridge/trakt/disconnect",
+  "trakt:clear-credentials": "/app/anibox/api/bridge/trakt/credentials/clear",
+  "trakt:scrobble": "/app/anibox/api/bridge/trakt/scrobble",
+  "trakt:sync-watched": "/app/anibox/api/bridge/trakt/sync-watched",
+  "tmdb:logo": "/app/anibox/api/bridge/tmdb/logo",
+  "tmdb:show": "/app/anibox/api/bridge/tmdb/show",
+  "tmdb:season-episodes": "/app/anibox/api/bridge/tmdb/season-episodes",
+  "tmdb:discover": "/app/anibox/api/bridge/tmdb/discover",
+  "tmdb:update-ip": "/app/anibox/api/bridge/tmdb/update-ip",
+  "fanart:logos": "/app/anibox/api/bridge/fanart/logos",
+  "tvmaze:show": "/app/anibox/api/bridge/tvmaze/show",
+  "omdb:rating": "/app/anibox/api/bridge/omdb/rating",
+  "jav:lookup": "/app/anibox/api/bridge/jav/lookup",
+  "douban:discover": "/app/anibox/api/bridge/douban/discover",
+  "douban:enrich": "/app/anibox/api/bridge/douban/enrich",
+  "douban:status": "/app/anibox/api/bridge/douban/status",
+  "bangumi:sync-progress": "/app/anibox/api/bridge/bangumi/sync-progress",
+  "douban:sync-progress": "/app/anibox/api/bridge/douban/sync-progress",
+  "douban:sync-watched": "/app/anibox/api/bridge/douban/sync-watched",
+  "danmaku:prepare": "/app/anibox/api/bridge/danmaku/prepare",
+  "danmaku:candidates": "/app/anibox/api/bridge/danmaku/candidates",
+  "danmaku:pick": "/app/anibox/api/bridge/danmaku/pick",
+  "danmaku:clear": "/app/anibox/api/bridge/danmaku/clear",
+  "bili:qr-poll": "/app/anibox/api/bridge/bili/qr-poll",
+  "bili:manual-cookie": "/app/anibox/api/bridge/bili/manual",
+  "bili:clear": "/app/anibox/api/bridge/bili/clear",
+  "skip:external": "/app/anibox/api/bridge/skip/external",
+  "person:tmdb-brief": "/app/anibox/api/bridge/person/brief",
+  "person:tmdb-credits": "/app/anibox/api/bridge/person/credits",
+  "dandanplay:test": "/app/anibox/api/bridge/dandanplay/test",
+  "settings:test-custom-proxy": "/app/anibox/api/bridge/proxy/test",
+  "settings:diag-danmu-api": "/app/anibox/api/bridge/danmu/diag",
+  "settings:test-danmu-api": "/app/anibox/api/bridge/danmu/test",
 };
 
 /* ───────────────────────── invoke 主入口 ───────────────────────── */
@@ -271,14 +271,14 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   if (cmd === "set_settings") {
     // { arg: patch } —— 服务端 settings API 是全量键值合并（POST 任意键值对）
     const patch = args?.arg ?? args ?? {};
-    const r = await apiPost("/app/fntvplus/api/settings", patch);
+    const r = await apiPost("/app/anibox/api/settings", patch);
     const s = loadLocalSettings();
     saveLocalSettings(Object.assign(s, patch));
     return r as T;
   }
   if (cmd === "save_config") {
     const patch = args?.arg ?? args?.cfg ?? args ?? {};
-    const r = await apiPost("/app/fntvplus/api/settings", patch);
+    const r = await apiPost("/app/anibox/api/settings", patch);
     return r as T;
   }
 
@@ -286,12 +286,12 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   if (cmd === "webapp_oauth_start") {
     const origin = typeof location !== "undefined" ? location.origin : "";
     const qs = origin ? `?origin=${encodeURIComponent(origin)}` : "";
-    return (await apiGet(`/app/fntvplus/api/bridge/webapp/oauth/start${qs}`)) as T;
+    return (await apiGet(`/app/anibox/api/bridge/webapp/oauth/start${qs}`)) as T;
   }
 
   /* 0.48) 退出当前用户的飞牛影视授权（清除服务端隔离 token 与同源 Cookie） */
   if (cmd === "webapp_logout") {
-    return (await apiPost("/app/fntvplus/api/bridge/webapp/logout", {})) as T;
+    return (await apiPost("/app/anibox/api/bridge/webapp/logout", {})) as T;
   }
 
   /* 0.5) [lc-2509] 账号密码登录桥（独立端点：响应带 Set-Cookie，不走 invoke 通道） */
@@ -299,11 +299,11 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     const a = args ?? {};
     // [lc-2518] oauth_code 分支（授权码换 token）与账号密码分支同端点
     if (a.oauth_code) {
-      return (await apiPost("/app/fntvplus/api/bridge/webapp/login", {
+      return (await apiPost("/app/anibox/api/bridge/webapp/login", {
         oauth_code: String(a.oauth_code),
       })) as T;
     }
-    return (await apiPost("/app/fntvplus/api/bridge/webapp/login", {
+    return (await apiPost("/app/anibox/api/bridge/webapp/login", {
       username: a.username ?? "",
       password: a.password ?? "",
     })) as T;
@@ -315,7 +315,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     const payload: any = { cmd };
     const mapped = xform ? xform(args ?? {}) : args;
     if (mapped !== undefined) payload.args = mapped;
-    const r = await apiPost("/app/fntvplus/api/bridge/webapp/invoke", payload);
+    const r = await apiPost("/app/anibox/api/bridge/webapp/invoke", payload);
     if (r && r.ok === false && r.error) throw new Error(String(r.error));
     /* [lc-2568] fnOS 原生响应是 {code,data,...} 包裹（get_seasons / get_episodes /
        get_item_detail / get_items 等直接透传上游），而组件按桌面 Rust 命令的形状消费
@@ -342,28 +342,28 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     // 调用形态兼容：桌面 Tauri 是 invoke(cmd, value) 单值；fpk shim 插件是 invoke(channel, ...args) 变长
     const argv = rest.length > 0 ? [args, ...rest] : Array.isArray(args) ? args : [args];
     if (cmd === "settings:set-custom-proxy") {
-      return apiPost("/app/fntvplus/api/settings", {
+      return apiPost("/app/anibox/api/settings", {
         customProxyEnabled: !!argv[0],
         customProxy: typeof argv[1] === "string" ? argv[1].trim() : "",
       }) as Promise<T>;
     }
     if (cmd === "settings:set-tmdb-direct") {
       const a = argv[0] ?? {};
-      return apiPost("/app/fntvplus/api/settings", {
+      return apiPost("/app/anibox/api/settings", {
         tmdbDirectConnect: !!a.enabled,
         tmdbDirectIp: a.ip || null,
       }) as Promise<T>;
     }
     if (cmd === "settings:set-dandanplay-credentials") {
       const a = argv[0] ?? {};
-      return apiPost("/app/fntvplus/api/settings", {
+      return apiPost("/app/anibox/api/settings", {
         dandanplayAppId: String(a.appId ?? "").trim(),
         dandanplayAppSecret: String(a.appSecret ?? "").trim(),
       }) as Promise<T>;
     }
     if (cmd === "settings:set-bili-danmaku-style") {
       const a = argv[0] ?? {};
-      return apiPost("/app/fntvplus/api/settings", {
+      return apiPost("/app/anibox/api/settings", {
         biliDanmakuBlockTypes: Array.isArray(a.blockTypes) ? a.blockTypes : [],
         biliDanmakuBlacklist: typeof a.blacklist === "string" ? a.blacklist : "",
       }) as Promise<T>;
@@ -371,7 +371,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     if (cmd === "settings:set-danmu-api") {
       const a = argv[0] ?? {};
       const base = String(a.base ?? "").trim().replace(/\/+$/, "");
-      return apiPost("/app/fntvplus/api/settings", {
+      return apiPost("/app/anibox/api/settings", {
         danmuApiEnabled: !!a.enabled,
         danmuApiBase: base,
       }).then((v: any) => {
@@ -383,7 +383,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     }
     const key = settingKey(suffix);
     const value = argv[0];
-    const p = apiPost("/app/fntvplus/api/settings", { [key]: value });
+    const p = apiPost("/app/anibox/api/settings", { [key]: value });
     p.then(() => {
       const s = loadLocalSettings();
       s[key] = value;
@@ -393,7 +393,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   }
   if (typeof cmd === "string" && cmd.startsWith("settings:get-")) {
     if (cmd === "settings:get-custom-proxy") {
-      return apiGet("/app/fntvplus/api/settings").then((s: any) => {
+      return apiGet("/app/anibox/api/settings").then((s: any) => {
         const raw = s ? s.customProxy : undefined;
         const u = typeof raw === "string" ? raw.trim() : "";
         return {
@@ -404,12 +404,12 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
       }) as Promise<T>;
     }
     if (cmd === "settings:get-bili-danmaku-blocktypes-file") {
-      return apiGet("/app/fntvplus/api/settings").then((s: any) => ({
+      return apiGet("/app/anibox/api/settings").then((s: any) => ({
         blockTypes: Array.isArray(s && s.biliDanmakuBlockTypes) ? s.biliDanmakuBlockTypes : [],
       })) as Promise<T>;
     }
     const key = settingKey(cmd.replace("settings:get-", ""));
-    return apiGet("/app/fntvplus/api/settings")
+    return apiGet("/app/anibox/api/settings")
       .then((s: any) => (s && s[key] !== undefined ? s[key] : loadLocalSettings()[key]))
       .catch(() => loadLocalSettings()[key]) as Promise<T>;
   }
@@ -439,44 +439,44 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   /* 5) 其它带特殊形状的通道 */
   if (cmd === "tmdb:image" || cmd === "tmdb:img") {
     const a0 = Array.isArray(args) ? args[0] : args;
-    return fetch("/app/fntvplus/api/bridge/tmdb/img?url=" + encodeURIComponent(String(a0 ?? "")))
+    return fetch("/app/anibox/api/bridge/tmdb/img?url=" + encodeURIComponent(String(a0 ?? "")))
       .then((r) => r.json())
       .catch(() => ({ ok: false })) as Promise<T>;
   }
   if (cmd === "jav:image") {
     const a0 = Array.isArray(args) ? args[0] : args;
-    return fetch("/app/fntvplus/api/bridge/jav/image?url=" + encodeURIComponent(String(a0?.url ?? "")))
+    return fetch("/app/anibox/api/bridge/jav/image?url=" + encodeURIComponent(String(a0?.url ?? "")))
       .then((r) => r.json())
       .catch(() => ({ ok: false })) as Promise<T>;
   }
   if (cmd === "douban:image") {
     const a0 = Array.isArray(args) ? args[0] : args;
-    return fetch("/app/fntvplus/api/bridge/douban/image?url=" + encodeURIComponent(String(a0 ?? "")))
+    return fetch("/app/anibox/api/bridge/douban/image?url=" + encodeURIComponent(String(a0 ?? "")))
       .then((r) => r.json())
       .catch(() => ({ ok: false })) as Promise<T>;
   }
   if (cmd === "bangumi:calendar") {
-    return fetch("/app/fntvplus/api/bridge/bangumi/calendar")
+    return fetch("/app/anibox/api/bridge/bangumi/calendar")
       .then((r) => r.json())
       .catch(() => ({ ok: false, error: "网络错误：无法连接后端" })) as Promise<T>;
   }
-  if (cmd === "bili:qr-generate") return apiPost("/app/fntvplus/api/bridge/bili/qr-generate", {}) as Promise<T>;
+  if (cmd === "bili:qr-generate") return apiPost("/app/anibox/api/bridge/bili/qr-generate", {}) as Promise<T>;
   if (cmd === "bili:qr-lib") {
-    return fetch("/app/fntvplus/api/bridge/bili/qr-lib").then((r) => r.text()) as Promise<T>;
+    return fetch("/app/anibox/api/bridge/bili/qr-lib").then((r) => r.text()) as Promise<T>;
   }
   if (cmd === "trakt:device-token-poll") {
-    return apiPost("/app/fntvplus/api/bridge/trakt/device/token", { device_code: args?.deviceCode ?? args?.[0] }) as Promise<T>;
+    return apiPost("/app/anibox/api/bridge/trakt/device/token", { device_code: args?.deviceCode ?? args?.[0] }) as Promise<T>;
   }
   if (cmd === "trakt:token-save") {
-    return apiPost("/app/fntvplus/api/bridge/trakt/token", {
+    return apiPost("/app/anibox/api/bridge/trakt/token", {
       access_token: args?.accessToken, refresh_token: args?.refreshToken, expires_in: args?.expiresIn,
     }) as Promise<T>;
   }
   if (cmd === "trakt:set-scrobble-enabled") {
-    return apiPost("/app/fntvplus/api/settings", { traktScrobbleEnabled: Array.isArray(args) ? args[0] : args }) as Promise<T>;
+    return apiPost("/app/anibox/api/settings", { traktScrobbleEnabled: Array.isArray(args) ? args[0] : args }) as Promise<T>;
   }
   if (cmd === "trakt:get-scrobble-enabled") {
-    return apiGet("/app/fntvplus/api/settings").then((s: any) => !!s.traktScrobbleEnabled) as Promise<T>;
+    return apiGet("/app/anibox/api/settings").then((s: any) => !!s.traktScrobbleEnabled) as Promise<T>;
   }
   if (cmd === "danmaku:prepare-web") {
     // 网页端弹幕数据链：先直连 play/info 解析元数据，再 bridge danmaku/prepare（对齐 shim）
@@ -498,7 +498,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     const isMovie = type === "movie";
     const title = String(item.tv_title || item.title || "").trim();
     if (!title) return { ok: false, error: "无法解析标题（tv_title 为空）" } as T;
-    const r = await apiPost("/app/fntvplus/api/bridge/danmaku/prepare", {
+    const r = await apiPost("/app/anibox/api/bridge/danmaku/prepare", {
       title,
       ep: isMovie ? 0 : Number(item.episode_number) || 0,
       season: isMovie ? 0 : Number(item.season_number) || 0,
@@ -576,7 +576,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   }
   if (cmd === "community_feedback_image_data") {
     const r = await fetch(
-      "/app/fntvplus/api/bridge/webapp/community/image-data?id=" + encodeURIComponent(String(args?.id ?? args ?? "")),
+      "/app/anibox/api/bridge/webapp/community/image-data?id=" + encodeURIComponent(String(args?.id ?? args ?? "")),
       { credentials: "include" },
     );
     const j = await r.json().catch(() => null);
@@ -614,12 +614,12 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     if (DESKTOP_ARG_WRAP.includes(cmd) && payload.arg && typeof payload.arg === "object") {
       payload = payload.arg as Record<string, unknown>;
     }
-    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", { cmd, args: payload });
+    const r = await apiPost("/app/anibox/api/bridge/webapp/desktop/invoke", { cmd, args: payload });
     if (r && r.ok === false && r.error) throw new Error(String(r.error));
     return r as T;
   }
   if (cmd === "iptv_play") {
-    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", {
+    const r = await apiPost("/app/anibox/api/bridge/webapp/desktop/invoke", {
       cmd: "iptv_play_probe",
       args: args ?? {},
     });
@@ -641,7 +641,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     typeof cmd === "string" &&
     (cmd.startsWith("community_v2_") || cmd.startsWith("community_admin_") || COMMUNITY_V1_CMDS.includes(cmd))
   ) {
-    const r = await apiPost("/app/fntvplus/api/bridge/webapp/community/invoke", { cmd, args: args ?? {} });
+    const r = await apiPost("/app/anibox/api/bridge/webapp/community/invoke", { cmd, args: args ?? {} });
     if (r && r.ok === false && r.error) throw new Error(String(r.error));
     return r as T;
   }
@@ -675,7 +675,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   }
   if (cmd === "subtitle_download") {
     let payload = (args ?? {}) as Record<string, unknown>;
-    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", { cmd, args: payload });
+    const r = await apiPost("/app/anibox/api/bridge/webapp/desktop/invoke", { cmd, args: payload });
     if (r && r.ok === false && r.error) throw new Error(String(r.error));
     const resp = r as { mounted?: boolean; title?: string; data?: string };
     // 网页端无本地缓存目录：base64 留 localStorage（同名字幕下次播放可复用；超出配额静默跳过）
@@ -691,7 +691,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   }
   if (cmd === "tmdb_show_details") {
     const arg = args?.arg && typeof args.arg === "object" ? args.arg : (args ?? {});
-    const r = (await apiPost("/app/fntvplus/api/bridge/tmdb/show", {
+    const r = (await apiPost("/app/anibox/api/bridge/tmdb/show", {
       tmdbId: arg.tmdbId,
       /* [lc-2575] 补 trimId / imdbId 两个锚点。DetailView 的 tmdbAnchor 已经
          算好这两项并作为 invoke 参数传下来，这里却只透传了 tmdbId —— 而飞牛
@@ -737,7 +737,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   /* 6) 杂项 / 会话 */
   if (cmd === "get-version") return { version: "webapp" } as T;
   if (cmd === "version-info") {
-    apiGet("/app/fntvplus/api/status").then((st: any) => {
+    apiGet("/app/anibox/api/status").then((st: any) => {
       const v = st?.version ?? "";
       const disp = /^\d+\.\d+(\.\d+)*$/.test(v) ? v + "-web" : v;
       emitLocal("version-info", { version: disp });
@@ -773,7 +773,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     return undefined as T;
   }
   if (cmd === "app:qr-image") {
-    return fetch("/app/fntvplus/qrcode.png")
+    return fetch("/app/anibox/qrcode.png")
       .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("http " + r.status))))
       .then((blob) => new Promise<any>((resolve) => {
         const fr = new FileReader();

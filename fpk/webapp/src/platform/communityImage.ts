@@ -249,7 +249,7 @@ export async function communitySendUpload(
     fmt: p.fmt,
   };
   if (p.thumb) body.thumb = toBase64(p.thumb);
-  const r = await fetch("/app/fntvplus/api/bridge/webapp/community/image", {
+  const r = await fetch("/app/anibox/api/bridge/webapp/community/image", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

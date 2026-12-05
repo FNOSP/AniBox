@@ -151,7 +151,7 @@ export async function skipChannels(cmd: string, args: any): Promise<any> {
     }
     // ③ 后端外网三级链（AniSkip / theintrodb）
     const { apiPost } = await import("./http");
-    const ext = await apiPost("/app/fntvplus/api/bridge/skip/external", {
+    const ext = await apiPost("/app/anibox/api/bridge/skip/external", {
       trimId, season, episode, duration, title,
     }).catch(() => null);
     if (!ext || !ext.ok || !(Number(ext.skipStart) > 0 || Number(ext.skipEnd) > 0)) {

@@ -1,7 +1,7 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。
    [fpk-webapp] 网页端改基座：桌面端的 fntvimg:// 自定义协议（Tauri imgproto.rs）在浏览器里
    没有协议处理器——此前所有图片全部裂图。现在两条轨：
-   · 外网代理轨（/__tmdb /__bgm /__dj /__cm）→ /app/fntvplus/img/…（Go 后端 imgproxy 包，
+   · 外网代理轨（/__tmdb /__bgm /__dj /__cm）→ /app/anibox/img/…（Go 后端 imgproxy 包，
      磁盘缓存落 VarDir/imgcache，语义对齐桌面 disk_cache）；
    · NAS 图片轨（飞牛相对路径 /f5/04/x.webp 等）→ /v/api/v1/sys/img/…（复用 /v/ 反代，
      浏览器同源 Cookie 自动附带——与桌面 imgproto.rs「WebView 直连 NAS 不带 Cookie 全裂图」
@@ -20,7 +20,7 @@ export function imgUrl(p?: string | null): string {
   //   `imgUrl(poster)` —— 直接传进去会被再包一层 → 404。
   //   上游（如详情页 poster 链路）现在是"TMDB 完整 URL 与飞牛相对路径混在一个变量里"，
   //   在这里兜住比在每个调用点判来源更可靠。
-  if (raw.startsWith("/app/fntvplus/img") || raw.startsWith("/v/api/v1/sys/img")) return raw;
+  if (raw.startsWith("/app/anibox/img") || raw.startsWith("/v/api/v1/sys/img")) return raw;
   // [lc-2532] 外网镜像绝对 URL 直通（tmdbImg 直连形态再进 imgUrl 不重包）
   if (raw.startsWith("https://tmdb.690075.xyz/") || raw.startsWith("https://img.690075.xyz/")) return raw;
   // 其它绝对 URL（http/https）直通：AniList 封面/横图（s4.anilist.co 等）不在代理轨里，
@@ -32,14 +32,14 @@ export function imgUrl(p?: string | null): string {
   //   NAS 应用容器出外网受限时 imgproxy 全裂（真机实测），而用户浏览器访问 CF 镜像
   //   （tmdb.690075.xyz 等）必然可达，且镜像自带长缓存（CDN 30 天）——浏览器 HTTP 缓存
   //   天然承担「拉了不重复拉」，无需服务端落盘。Bangumi 签名轨（/__bgm）例外：镜像要
-  //   签名，浏览器签不了，仍走 /app/fntvplus/img 代理。
+  //   签名，浏览器签不了，仍走 /app/anibox/img 代理。
   // 其余 = NAS 图片轨（/v/ 反代 + Cookie/token 双带）。
   if (path.startsWith("/__tmdb/")) return `https://tmdb.690075.xyz/img${path.slice("/__tmdb".length)}`;
   if (path.startsWith("/__cm/")) return `https://img.690075.xyz/${path.slice("/__cm/".length)}`;
-  if (path.startsWith("/__")) return `/app/fntvplus/img${path}`;
+  if (path.startsWith("/__")) return `/app/anibox/img${path}`;
   // [lc-2533] NAS 图轨走服务端代发（imgproxy nas/，注入桌面同款头）——sys/img 要求
   // 影视 token 鉴权（无凭据返回 200+JSON 43B=裂图），浏览器 img 经反代裸奔没凭据。
-  return `/app/fntvplus/img/nas${path}`;
+  return `/app/anibox/img/nas${path}`;
 }
 
 /** [lc-119] Bangumi 头像/封面：走 fntvimg 代理的 `/__bgm/*`（**拉了即落盘**，下次零网络），
@@ -145,7 +145,7 @@ export function pickLargestImg(v: unknown): string | undefined {
 
 /** [lc-2081] 短剧封面：任意站源的 http(s) 封面走 `/__dj/*` 代理（base64url 全
  *  URL 进路径段）。两重必要：① 封面域名随站源数十个，代理统一落盘缓存；② 免 Referer
- *  防盗链差异。[fpk-webapp] 代理基座=Go 后端 /app/fntvplus/img/__dj/…（SSRF 防护：
+ *  防盗链差异。[fpk-webapp] 代理基座=Go 后端 /app/anibox/img/__dj/…（SSRF 防护：
  *  仅公网 http(s)）。
  *  已知边界：红果封面是 `.heic`，桌面端由 Rust heic.rs 转 JPEG；fpk Go 侧无 heic
  *  解码，原样透传——浏览器不支持 heic 时该图不显示（其余站源不受影响）。
@@ -159,5 +159,5 @@ export function djImg(u?: string | null): string {
   const b64 = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   // [lc-2532] 直连原始外链（不经 NAS imgproxy——NAS 出外网受限时全裂）；防短剧 CDN
   // 防盗链由 <img referrerpolicy="no-referrer"> 承担（DuanjuPane img 已带）。
-  return `/app/fntvplus/img/__dj/${b64}`;
+  return `/app/anibox/img/__dj/${b64}`;
 }

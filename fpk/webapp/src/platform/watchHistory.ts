@@ -1,6 +1,6 @@
 // platform/watchHistory.ts —— 网页端观影记录、年度报告与个人评分通道。
 //
-// 优先直连 Go 服务端（POST /app/fntvplus/api/bridge/webapp/invoke）：
+// 优先直连 Go 服务端（POST /app/anibox/api/bridge/webapp/invoke）：
 //   · get_watch_history：实时拉取飞牛 /v/api/v1/play/list + 服务端多用户隔离台账合并 +
 //     季/剧竖版海报与剧级 guid 富化 + 作品级聚合 + 手动元数据覆盖 + 个人评分/热力图；
 //   · get_watch_report / record_watch_session / get_my_rating / set_my_rating：服务端持久化，
@@ -73,7 +73,7 @@ function saveLocalRatings(store: Record<string, LocalRatingRecord>): void {
 }
 
 async function invokeWebappBridge<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const r = await fetch("/app/fntvplus/api/bridge/webapp/invoke", {
+  const r = await fetch("/app/anibox/api/bridge/webapp/invoke", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",

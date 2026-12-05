@@ -3,7 +3,7 @@
 /** 从服务端状态接口读取真实运行版本号；请求失败或缺失时返回空串，避免兜底值污染版本比对。 */
 export async function getLiveVersion(): Promise<string> {
   try {
-    const r = await fetch("/app/fntvplus/api/status", { credentials: "include" });
+    const r = await fetch("/app/anibox/api/status", { credentials: "include" });
     if (!r.ok) return "";
     const j = await r.json();
     const v = String(j?.version ?? "").trim();

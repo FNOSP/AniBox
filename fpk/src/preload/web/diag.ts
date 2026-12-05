@@ -2,14 +2,14 @@
 //
 // 背景：轮播墙等 embyWall 功能失败时，诊断证据（[CAROUSEL]/[LAYOUT]/异常栈）只存在于
 // 浏览器 console，后端日志看不到，用户也没有 devtools。这里把关键 console 输出与全局
-// 错误批量回传给注入后端（POST /app/fntvplus/api/client-log），后端落 client.log，
+// 错误批量回传给注入后端（POST /app/anibox/api/client-log），后端落 client.log，
 // 管理页「实时日志」即可看到前端发生了什么。
 //
 // 只回传我们自己的输出（[EmbyWall]/[fntv 前缀）与 error 级别，不回传页面自身噪音。
 
 import { setLogSink } from '../core/logger';
 
-const API = '/app/fntvplus/api/client-log';
+const API = '/app/anibox/api/client-log';
 const buf: string[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 

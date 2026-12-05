@@ -2,7 +2,7 @@
 
 > 设计文档：`docs/fpk-webapp-redesign.md`（替代「反代飞牛原网页 + payload 注入」形态）
 
-React + Vite 独立工程，构建产物由 Go 后端 `go:embed` 托管在 `/app/fntvplus/web/`，
+React + Vite 独立工程，构建产物由 Go 后端 `go:embed` 托管在 `/app/anibox/web/`，
 与 `/v/`（旧注入版）共存（应急回退路径保留）。
 
 ## 目录
@@ -10,7 +10,7 @@ React + Vite 独立工程，构建产物由 Go 后端 `go:embed` 托管在 `/app
 ```
 webapp/
   package.json           # 依赖：react/hls.js/artplayer/jassub/lucide-react
-  vite.config.ts         # base=/app/fntvplus/web/；dev proxy → FPK_DEV_TARGET
+  vite.config.ts         # base=/app/anibox/web/；dev proxy → FPK_DEV_TARGET
   src/
     platform/            # Tauri invoke 的网页端实现（命令→bridge HTTP 路由）
       index.ts           #   invoke(cmd, ...args)：webapp 命令族 + bridge 通道 + 设置 + 本地态

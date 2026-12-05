@@ -118,7 +118,7 @@ export function normalizePosterUrl(raw?: string | null): { primary: string; fall
   const s = String(raw ?? "").trim();
   if (!s) return { primary: "" };
 
-  if (s.startsWith("/app/fntvplus/img") || s.startsWith("https://tmdb.690075.xyz/")) {
+  if (s.startsWith("/app/anibox/img") || s.startsWith("https://tmdb.690075.xyz/")) {
     return { primary: s };
   }
 

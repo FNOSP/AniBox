@@ -99,7 +99,7 @@ export function AccountSourcesSection({
             control={
               <a
                 className="spg-btn"
-                href="/app/fntvplus/admin/"
+                href="/app/anibox/admin/"
                 target="_blank"
                 rel="noopener noreferrer"
               >

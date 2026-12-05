@@ -18,7 +18,7 @@ export const PRESET_AVATAR_GROUPS: string[] = Array.from(
   new Set(PRESET_AVATARS.map((item) => item.zh).filter(Boolean)),
 );
 
-/* [lc-2568] 用 Vite base 前缀：生产挂在 /app/fntvplus/web/ 下，
+/* [lc-2568] 用 Vite base 前缀：生产挂在 /app/anibox/web/ 下，
    写死 `/avatars/...`（根路径）在生产环境 404（实测）。 */
 const AVATAR_BASE = `${import.meta.env.BASE_URL}avatars/fluent3d/`;
 

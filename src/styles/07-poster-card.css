@@ -104,24 +104,24 @@
   position: absolute;
   top: 7px;
   left: 7px;
-  background: rgba(10, 12, 18, 0.78);
+  background: rgba(10, 12, 18, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-sm);
   font-size: var(--fs-cap);
   color: var(--gold);
   font-weight: 600;
-  backdrop-filter: blur(6px);
 }
 .ep-badge {
   position: absolute;
   top: 7px;
   right: 7px;
-  background: rgba(10, 12, 18, 0.78);
+  background: rgba(10, 12, 18, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-sm);
   font-size: var(--fs-cap);
-  color: rgba(233, 235, 244, 0.9);
-  backdrop-filter: blur(6px);
+  color: rgba(233, 235, 244, 0.92);
 }
 .watched-badge {
   position: absolute;
@@ -130,10 +130,10 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  /* [lc-1425] 同 .ep-mark.seen：压在海报上，改深色毛玻璃底（不再是主色渐变+反白） */
-  background: rgba(10, 12, 18, 0.72);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  /* [perf-mem] 移除几百张海报卡小角标的 backdrop-filter（每张 3 个即数百个独立 GPU 合成层），
+     改用 84% 深色底 + 1px 细高光边，视觉一致且大幅降低 GPU 进程显存/内存占用。 */
+  background: rgba(10, 12, 18, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   color: rgba(255, 255, 255, 0.94);
   font-size: var(--fs-cap);
   display: flex;
@@ -265,10 +265,15 @@
   align-items: center;
   justify-content: center;
   color: rgba(255, 255, 255, 0.92);
+  background: rgba(10, 12, 18, 0.42);
+  transition: background var(--dur-tap), color var(--dur-tap), transform var(--dur-tap);
+}
+/* [perf-mem] 仅卡片悬停/聚焦可见时启用按钮毛玻璃，避免数百张未悬停卡片的隐藏按钮预建上千个 GPU 合成层 */
+.card:hover .pa-btn,
+.card:focus-within .pa-btn {
   background: rgba(10, 12, 18, 0.35);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
-  transition: background var(--dur-tap), color var(--dur-tap), transform var(--dur-tap);
 }
 .pa-btn:hover {
   background: rgba(255, 255, 255, 0.22);

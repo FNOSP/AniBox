@@ -27,3 +27,18 @@ html[data-win-inactive="1"] .sphot-thumb-fill,
 html[data-win-inactive="1"] .pdisc-mq-bar b {
   animation-play-state: paused !important;
 }
+
+/* ── [perf-mem] 屏幕外大区块与长列表卡片自动回收离屏解码位图与合成层 ───────────
+   仅作用于滚出视口的非首屏区块，视口内渲染、布局与所有动画 100% 不受影响。 */
+.home-sec:not(.home-sec-hero),
+.pdisc-shelf,
+.pdisc-amb,
+.pdisc-charts {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
+.grid > .card {
+  content-visibility: auto;
+  contain-intrinsic-size: 160px 280px;
+}

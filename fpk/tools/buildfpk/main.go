@@ -601,6 +601,8 @@ func readSecretFile(path, key string) string {
 }
 
 // pack 调 fnpack build 打出 .fpk 并本地命名（含架构后缀）。
+// 先将打包必需的目录/文件复制到纯净临时 staging 目录，再执行 `fnpack build -d <stage>`，
+// 避免 fnpack 盲目递归复制 fpk/ 下的 node_modules、src、webapp（或 Windows Junction）导致耗时/报错。
 func pack(arch string) (string, error) {
 	fnpack, err := findFnpack()
 	if err != nil {
@@ -608,18 +610,48 @@ func pack(arch string) (string, error) {
 	}
 	fmt.Printf("[3/3] fnpack 打包 (%s)...\n", fnpack)
 
+	stage, err := os.MkdirTemp("", "anibox-fpk-stage-*")
+	if err != nil {
+		return "", fmt.Errorf("创建打包临时目录失败: %w", err)
+	}
+	defer os.RemoveAll(stage)
+
+	for _, dir := range []string{"app", "cmd", "config", "wizard"} {
+		src := filepath.Join(root, dir)
+		if st, statErr := os.Stat(src); statErr == nil && st.IsDir() {
+			if err := copyDir(src, filepath.Join(stage, dir)); err != nil {
+				return "", fmt.Errorf("准备打包目录 %s 失败: %w", dir, err)
+			}
+		}
+	}
+	for _, file := range []string{"manifest", "LICENSE", "ICON.PNG", "ICON_256.PNG"} {
+		src := filepath.Join(root, file)
+		if _, statErr := os.Stat(src); statErr == nil {
+			if err := copyFile(src, filepath.Join(stage, file)); err != nil {
+				return "", fmt.Errorf("准备打包文件 %s 失败: %w", file, err)
+			}
+		}
+	}
+
 	old := filepath.Join(root, "fntvplus.fpk")
 	_ = os.Remove(old)
 
-	cmd := exec.Command(fnpack, "build")
-	cmd.Dir = root
+	cmd := exec.Command(fnpack, "build", "-d", stage)
+	cmd.Dir = stage
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("fnpack build 失败: %w", err)
 	}
-	out := filepath.Join(root, "fntvplus.fpk")
-	if st, err := os.Stat(out); err != nil || st.Size() < 1024 {
+	stagedOut := filepath.Join(stage, "fntvplus.fpk")
+	if st, err := os.Stat(stagedOut); err != nil || st.Size() < 1024 {
 		return "", fmt.Errorf("fnpack 未产出有效的 fntvplus.fpk（请检查上方报错）")
+	}
+	out := filepath.Join(root, "fntvplus.fpk")
+	if err := os.Rename(stagedOut, out); err != nil {
+		if err2 := copyFile(stagedOut, out); err2 != nil {
+			return "", fmt.Errorf("移动打包产物失败: %v / %v", err, err2)
+		}
+		_ = os.Remove(stagedOut)
 	}
 	if ver := manifestVersion(); strings.Contains(ver, "-") {
 		// [lc-2173] 测试包 = AniBox-<完整版本号>[-arm64].fpk（用户指定：名称用版本号，

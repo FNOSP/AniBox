@@ -13,6 +13,8 @@
      · 被抓住（held）时：眼睛压扁、换哭脸、流汗、整体 90ms 抖动 —— 这部分在 CSS */
 export type OrbFaceController = {
   destroy: () => void;
+  /** 动态启停（页面隐藏/切页时彻底停表与停眨眼，零后台空转） */
+  setActive: (active: boolean) => void;
 };
 
 /** 从引擎读倾角。引擎没暴露公开 getter，用任何可用的途径都行 —— 
@@ -31,19 +33,28 @@ function readPose(packEl: HTMLElement): { ry: number; rx: number } {
 export function createOrbFace(
   orbEl: HTMLElement,
   packEl: HTMLElement,
-  opts: { reducedMotion: boolean },
+  opts: { reducedMotion: boolean; continuousPose?: boolean },
 ): OrbFaceController {
   const eyes = Array.from(orbEl.querySelectorAll<HTMLElement>(".bbox-orb-eye"));
   const pupils = Array.from(orbEl.querySelectorAll<HTMLElement>(".bbox-orb-pupil"));
-  if (eyes.length === 0) return { destroy() {} };
+  if (eyes.length === 0) return { destroy() {}, setActive() {} };
 
   let destroyed = false;
   let rafId = 0;
   let blinkTimer = 0;
+  let externalActive = true;
+  let inViewport = true;
+  let docVisible = !document.hidden;
+  let winFocused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
+  const continuousPose = !!opts.continuousPose;
+
+  function canRun() {
+    return !destroyed && !opts.reducedMotion && externalActive && inViewport && docVisible && winFocused;
+  }
 
   /* ---------------------------------------------------------------- 眨眼 -- */
   function blink(times = 1) {
-    if (destroyed || opts.reducedMotion) return;
+    if (!canRun()) return;
     for (const e of eyes) {
       e.animate(
         [{ scale: "1 1" }, { scale: "1 .08" }, { scale: "1 1" }],
@@ -52,76 +63,197 @@ export function createOrbFace(
     }
   }
 
+  function clearBlink() {
+    if (blinkTimer) {
+      window.clearTimeout(blinkTimer);
+      blinkTimer = 0;
+    }
+  }
+
   function scheduleBlink() {
-    if (destroyed) return;
+    clearBlink();
+    if (!canRun()) return;
     blinkTimer = window.setTimeout(() => {
+      blinkTimer = 0;
+      if (!canRun()) return;
       // 被抓住（held）时不眨眼 —— 那时它是闭着眼在疼
       if (!packEl.classList.contains("held")) blink(Math.random() < 0.25 ? 2 : 1);
       scheduleBlink();
     }, 2200 + Math.random() * 3300);
   }
-  scheduleBlink();
 
   /* -------------------------------------------------- 瞳孔跟随 + 倾角色相 -- */
   let px = window.innerWidth / 2;
   let py = window.innerHeight / 2;
   let inside = false;
   // 弹簧（与参考站同样用一阶阻尼）
-  const eyePos = { x: 0, y: 0, vx: 0, vy: 0 };
+  const eyePos = { x: 0, y: 0 };
   let lastTs = 0;
+  let lastTfStr = "";
+  let lastShStr = "";
+  let cachedRect: DOMRect | null = null;
+  let rectTime = 0;
+
+  function readRect(now: number): DOMRect {
+    if (!cachedRect || now - rectTime > 180) {
+      cachedRect = packEl.getBoundingClientRect();
+      rectTime = now;
+    }
+    return cachedRect;
+  }
+
+  function invalidateRect() {
+    cachedRect = null;
+    rectTime = 0;
+  }
+
+  function stopRaf() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    lastTs = 0;
+  }
+
+  function wake() {
+    if (!canRun()) return;
+    if (!rafId) {
+      lastTs = 0;
+      rafId = requestAnimationFrame(step);
+    }
+  }
+
+  function syncState() {
+    if (canRun()) {
+      if (!blinkTimer) scheduleBlink();
+      if (continuousPose || inside || Math.hypot(eyePos.x, eyePos.y) > 0.05) {
+        wake();
+      }
+    } else {
+      stopRaf();
+      clearBlink();
+    }
+  }
 
   function onMove(e: PointerEvent) {
     px = e.clientX;
     py = e.clientY;
     inside = true;
+    wake();
   }
   function onLeave() {
     inside = false;
+    wake();
   }
+  function onVisibility() {
+    docVisible = !document.hidden;
+    invalidateRect();
+    syncState();
+  }
+  function onFocus() {
+    winFocused = true;
+    invalidateRect();
+    syncState();
+  }
+  function onBlur() {
+    winFocused = false;
+    syncState();
+  }
+
   window.addEventListener("pointermove", onMove, { passive: true });
   window.addEventListener("pointerleave", onLeave, { passive: true });
+  window.addEventListener("resize", invalidateRect, { passive: true });
+  window.addEventListener("scroll", invalidateRect, { passive: true, capture: true });
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("focus", onFocus);
+  window.addEventListener("blur", onBlur);
+
+  const io =
+    typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver(([entry]) => {
+          inViewport = entry ? entry.isIntersecting : true;
+          invalidateRect();
+          syncState();
+        })
+      : null;
+  io?.observe(packEl);
 
   function step(ts: number) {
-    if (destroyed) return;
-    rafId = requestAnimationFrame(step);
+    rafId = 0;
+    if (!canRun()) return;
     const dt = Math.min(0.05, (ts - (lastTs || ts)) / 1000);
     lastTs = ts;
 
     // ---- 瞳孔目标：朝向鼠标，幅度按距离衰减 ----
-    let tx = 0, ty = 0;
+    let tx = 0;
+    let ty = 0;
     if (inside) {
-      const packRect = packEl.getBoundingClientRect();
-      const cx = packRect.left + packRect.width / 2;
-      const cy = packRect.top + packRect.height * 0.48;
-      const dx = px - cx;
-      const dy = py - cy;
-      const dl = Math.hypot(dx, dy) || 1;
-      const k = Math.min(1, dl / 260) * packRect.width * 0.014;
-      tx = (dx / dl) * k;
-      ty = (dy / dl) * k;
+      const packRect = readRect(ts);
+      if (packRect.width > 0 && packRect.height > 0) {
+        const cx = packRect.left + packRect.width / 2;
+        const cy = packRect.top + packRect.height * 0.48;
+        const dx = px - cx;
+        const dy = py - cy;
+        const dl = Math.hypot(dx, dy) || 1;
+        const k = Math.min(1, dl / 260) * packRect.width * 0.014;
+        tx = (dx / dl) * k;
+        ty = (dy / dl) * k;
+      }
     }
     // 一阶阻尼跟随（柔一点，别硬贴）
     const rate = 1 - Math.exp(-dt * 12);
     eyePos.x += (tx - eyePos.x) * rate;
     eyePos.y += (ty - eyePos.y) * rate;
-    for (const p of pupils) {
-      p.style.transform = `translate(${eyePos.x.toFixed(2)}px,${eyePos.y.toFixed(2)}px)`;
+    const settled = Math.hypot(tx - eyePos.x, ty - eyePos.y) < 0.05;
+    if (settled) {
+      eyePos.x = tx;
+      eyePos.y = ty;
+    }
+
+    const tfStr = `translate(${eyePos.x.toFixed(2)}px,${eyePos.y.toFixed(2)}px)`;
+    if (tfStr !== lastTfStr) {
+      lastTfStr = tfStr;
+      for (const p of pupils) {
+        p.style.transform = tfStr;
+      }
     }
 
     // ---- 色相：倾角映射（对应源站 --sh） ----
     const { ry, rx } = readPose(packEl);
     const sh = Math.max(-22, Math.min(22, ry * 1.2 + rx * 0.8));
-    orbEl.style.setProperty("--bbox-sh", sh.toFixed(1));
+    const shStr = sh.toFixed(1);
+    if (shStr !== lastShStr) {
+      lastShStr = shStr;
+      orbEl.style.setProperty("--bbox-sh", shStr);
+    }
+
+    // 未收敛或处于全屏 3D 连续摇晃舞台时继续调度下一帧；稳定静止后立即停表（0 CPU 空转）
+    if (continuousPose || !settled) {
+      rafId = requestAnimationFrame(step);
+    }
   }
-  if (!opts.reducedMotion) rafId = requestAnimationFrame(step);
+
+  syncState();
 
   return {
     destroy() {
       destroyed = true;
-      cancelAnimationFrame(rafId);
-      window.clearTimeout(blinkTimer);
+      stopRaf();
+      clearBlink();
+      io?.disconnect();
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerleave", onLeave);
+      window.removeEventListener("resize", invalidateRect);
+      window.removeEventListener("scroll", invalidateRect, true);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    },
+    setActive(active) {
+      if (destroyed || externalActive === active) return;
+      externalActive = active;
+      invalidateRect();
+      syncState();
     },
   };
 }

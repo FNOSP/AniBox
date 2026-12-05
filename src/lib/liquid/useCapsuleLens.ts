@@ -22,7 +22,7 @@
    ───────────────────────────────────────────────────────────────── */
 
 import { useEffect, useMemo, useState, type RefObject } from "react";
-import { upsertLensFilter, supportsBackdropFilterUrl } from "./lensRegistry";
+import { upsertLensFilter, removeLensFilter, supportsBackdropFilterUrl } from "./lensRegistry";
 import { PANEL_REFRACTION } from "./types";
 import { prefersReducedMotion } from "../motion";
 
@@ -99,6 +99,7 @@ export function useCapsuleLens(ref: RefObject<HTMLElement | null>): CapsuleLens 
       ro?.disconnect();
       window.removeEventListener("resize", onResize);
       if (raf) cancelAnimationFrame(raf);
+      removeLensFilter(id);
     };
   }, [ref, id]);
 

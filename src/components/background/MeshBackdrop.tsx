@@ -24,6 +24,8 @@ export type MeshBackdropProps = {
   theme: "light" | "dark";
   /** 性能模式：与其它动效同一口径，直接不渲染 */
   disabled?: boolean;
+  /** 后台/全屏不透明覆盖时暂停 WebGL 动画，前台瞬间恢复 */
+  paused?: boolean;
 };
 
 export function MeshBackdrop({
@@ -34,6 +36,7 @@ export function MeshBackdrop({
   opacity,
   theme,
   disabled = false,
+  paused = false,
 }: MeshBackdropProps) {
   const palette = resolveMeshPalette(preset, theme, customColors);
   const active = enabled && !disabled;
@@ -43,6 +46,7 @@ export function MeshBackdrop({
     distortion: palette.distortion,
     swirl: palette.swirl,
     speed,
+    paused,
   });
 
   /* [lc-2643] 在 <html> 上挂 `data-mesh-bg="on"`：CSS 侧据此把「浮在色斑之上的卡片」

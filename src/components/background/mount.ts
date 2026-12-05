@@ -27,6 +27,8 @@ export type MeshMountParams = {
   swirl: number;
   /** 动画速度：0 = 完全静止（rAF 停止，零持续开销） */
   speed: number;
+  /** 外部暂停（如窗口失焦、被全屏不透明页面完全遮挡）：彻底取消 rAF */
+  paused?: boolean;
 };
 
 export type MeshMountHandle = {
@@ -34,9 +36,18 @@ export type MeshMountHandle = {
   update: (next: Pick<MeshMountParams, "colors" | "distortion" | "swirl">) => void;
   /** 单独更新速度（0 会让 rAF 停下） */
   setSpeed: (speed: number) => void;
-  /** 释放 WebGL 上下文与两个 observer */
+  /** 暂停/恢复（窗口后台或被全屏不透明页面遮挡时零 GPU/CPU 唤醒） */
+  setPaused: (paused: boolean) => void;
+  /** 释放 WebGL 上下文与全部 observer */
   dispose: () => void;
 };
+
+/** 柔和色斑 + 薄纱背景不需要满屏 1:1 像素：480×300 由硬件双线性插值拉伸，
+ *  肉眼观感与 1440×900 完全一致，但 GPU 片元着色器像素量直降 9 倍。 */
+const MESH_MAX_PIXEL_COUNT = 480 * 300;
+/** 30fps 节流：慢速流动背景在 30fps 下已完全丝滑，同时将 144Hz/165Hz 屏幕下的
+ *  全屏 WebGL + 上层 backdrop-filter 重模糊频率直接压低 75%~82%。 */
+const MESH_FRAME_MS = 1000 / 30;
 
 const HEX_RE = /^#([0-9a-f]{6})$/i;
 
@@ -107,30 +118,102 @@ export function mountMeshGradient(host: HTMLElement, params: MeshMountParams): M
       host,
       meshGradientFragmentShader,
       buildMeshUniforms(params),
-      // 底色只需要铺满，不需要抗锯齿/深度/模板 —— 省显存也省带宽
-      { antialias: false, depth: false, stencil: false, alpha: true },
-      params.speed,
+      // 底色只需要铺满，不需要抗锯齿/深度/模板，且声明 low-power 避免拉起独显高功耗状态
+      { antialias: false, depth: false, stencil: false, alpha: true, powerPreference: "low-power" },
+      // 内部 speed 置 0：由下方 30fps 节流驱动器推进，避免 144/165Hz 满刷与上层 backdrop-filter 雪崩
       0,
-      // 底色是柔和渐变，1x 渲染足够（默认的 2x 会让 4K 屏每帧多写 4 倍像素）
+      0,
       1,
-      // 上限 ≈ 1440x900 的物理像素：再高在这个模糊度下没有可见收益
-      1440 * 900,
+      MESH_MAX_PIXEL_COUNT,
     );
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : String(e) };
   }
 
+  let disposed = false;
+  let speed = params.speed;
+  let paused = !!params.paused;
+  let inViewport = true;
+  let docVisible = typeof document === "undefined" ? true : !document.hidden;
+  let rafId = 0;
+  let lastDrawMs = 0;
+  let currentFrame = 0;
+
+  const shouldAnimate = () => !disposed && speed !== 0 && !paused && inViewport && docVisible;
+
+  const stopLoop = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    lastDrawMs = 0;
+  };
+
+  const tick = (nowMs: number) => {
+    rafId = 0;
+    if (!shouldAnimate()) return;
+    if (lastDrawMs === 0 || nowMs - lastDrawMs >= MESH_FRAME_MS - 1) {
+      const dt = lastDrawMs === 0 ? MESH_FRAME_MS : Math.min(120, nowMs - lastDrawMs);
+      lastDrawMs = nowMs;
+      currentFrame += dt * speed;
+      mount.setFrame(currentFrame);
+    }
+    rafId = requestAnimationFrame(tick);
+  };
+
+  const syncLoop = () => {
+    if (shouldAnimate()) {
+      if (!rafId) {
+        lastDrawMs = 0;
+        rafId = requestAnimationFrame(tick);
+      }
+    } else {
+      stopLoop();
+    }
+  };
+
+  const onVisibility = () => {
+    docVisible = !document.hidden;
+    syncLoop();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+
+  const io =
+    typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver(([entry]) => {
+          inViewport = entry ? entry.isIntersecting : true;
+          syncLoop();
+        })
+      : null;
+  io?.observe(host);
+
+  // 首帧立即画出一帧（静止或刚挂载时保证可见），随后按需启动 30fps 循环
+  mount.setFrame(currentFrame);
+  syncLoop();
+
   return {
     ok: true,
     handle: {
       update(next) {
-        mount.setUniforms(buildMeshUniforms({ ...next, speed: params.speed }));
-        params = { ...next, speed: params.speed };
+        if (disposed) return;
+        mount.setUniforms(buildMeshUniforms({ ...next, speed }));
+        params = { ...next, speed, paused };
       },
-      setSpeed(speed) {
-        mount.setSpeed(speed);
+      setSpeed(nextSpeed) {
+        if (disposed) return;
+        speed = nextSpeed;
+        syncLoop();
+      },
+      setPaused(nextPaused) {
+        if (disposed || paused === nextPaused) return;
+        paused = nextPaused;
+        syncLoop();
       },
       dispose() {
+        disposed = true;
+        stopLoop();
+        io?.disconnect();
+        document.removeEventListener("visibilitychange", onVisibility);
         try {
           mount.dispose();
         } catch {

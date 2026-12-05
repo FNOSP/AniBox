@@ -392,7 +392,9 @@ export function SpotlightHero({
 
   return (
     <div
-      className={`sphot-hero${hasContinue ? " has-continue" : ""}${reduced ? " no-motion" : ""}`}
+      className={`sphot-hero${hasContinue ? " has-continue" : ""}${reduced ? " no-motion" : ""}${
+        !active || docHidden ? " is-inactive" : ""
+      }`}
       data-dir={slideDir}
       style={heroVars}
     >

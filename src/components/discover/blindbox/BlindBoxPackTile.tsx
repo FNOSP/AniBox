@@ -44,12 +44,15 @@ function themePalette(theme: PackTheme): string[] {
 }
 
 export function BlindBoxPackTile({
+  active = true,
   theme,
   unwatchedCount,
   totalCount,
   loading,
   onOpen,
 }: {
+  /** 所在发现页是否处于前台激活态：未进入发现页前不创建 WebGL2/rAF，切走立即休眠 */
+  active?: boolean;
   theme: PackTheme;
   unwatchedCount: number;
   totalCount: number;
@@ -60,38 +63,41 @@ export function BlindBoxPackTile({
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const meshRef = useRef<MeshGradientLayer | null>(null);
   const orbFaceRef = useRef<OrbFaceController | null>(null);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
-  /* WebGL 流动背景：与全屏舞台同一套 shader，色板取当前主题色。
-     首次挂载建一次，后续主题变化只换色板不重建上下文。 */
+  /* WebGL 流动背景 + 活体角色：首次激活才懒创建，切离发现页时立即暂停 rAF/WebGL，零后台占用。 */
   useEffect(() => {
-    if (!bgCanvasRef.current) return;
-    const mesh = createMeshGradient(bgCanvasRef.current, themePalette(theme));
-    meshRef.current = mesh;
-    return () => {
-      mesh.destroy();
-      meshRef.current = null;
-      orbFaceRef.current?.destroy();
-      orbFaceRef.current = null;
-    };
-    // 只在挂载/卸载时建销毁；色板变化由下面那个 effect 处理
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (active) {
+      if (!meshRef.current && bgCanvasRef.current) {
+        meshRef.current = createMeshGradient(bgCanvasRef.current, themePalette(themeRef.current));
+      }
+      meshRef.current?.setActive(true);
+
+      if (!orbFaceRef.current && tileRef.current) {
+        const orbEl = tileRef.current.querySelector<HTMLElement>(".bbox-orb");
+        const packEl = tileRef.current.querySelector<HTMLElement>(".bbox-mini-pack");
+        if (orbEl && packEl) {
+          orbFaceRef.current = createOrbFace(orbEl, packEl, {
+            reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+          });
+        }
+      }
+      orbFaceRef.current?.setActive(true);
+    } else {
+      meshRef.current?.setActive(false);
+      orbFaceRef.current?.setActive(false);
+    }
+  }, [active]);
 
   useEffect(() => {
     meshRef.current?.setPalette(themePalette(theme));
   }, [theme]);
 
-  /* 活体角色：和全屏舞台同一个控制器，读 pack 元素的 transform 取倾角 */
   useEffect(() => {
-    const tile = tileRef.current;
-    if (!tile) return;
-    const orbEl = tile.querySelector<HTMLElement>(".bbox-orb");
-    const packEl = tile.querySelector<HTMLElement>(".bbox-mini-pack");
-    if (!orbEl || !packEl) return;
-    orbFaceRef.current = createOrbFace(orbEl, packEl, {
-      reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-    });
     return () => {
+      meshRef.current?.destroy();
+      meshRef.current = null;
       orbFaceRef.current?.destroy();
       orbFaceRef.current = null;
     };

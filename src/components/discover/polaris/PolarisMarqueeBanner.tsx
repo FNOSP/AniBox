@@ -8,12 +8,14 @@ import type { TmdbDiscoverItem } from "../../../types";
 const CYCLE_MS = 7000;
 
 export function PolarisMarqueeBanner({
+  active = true,
   items,
   libChecker,
   followedIds,
   onOpen,
   onFollow,
 }: {
+  active?: boolean;
   items: TmdbDiscoverItem[];
   libChecker: (it: TmdbDiscoverItem) => boolean;
   followedIds: Set<number>;
@@ -29,12 +31,12 @@ export function PolarisMarqueeBanner({
   }, [list.length]);
 
   useEffect(() => {
-    if (list.length < 2 || hovering) return;
+    if (!active || list.length < 2 || hovering) return;
     const t = window.setTimeout(() => {
       if (!document.hidden) setIdx((i) => (i + 1) % list.length);
     }, CYCLE_MS);
     return () => window.clearTimeout(t);
-  }, [idx, list.length, hovering]);
+  }, [active, idx, list.length, hovering]);
 
   if (!list.length) {
     return <div className="pdisc-mq pdisc-mq-skel" aria-hidden="true" />;

@@ -128,39 +128,22 @@ func NewServer(d Deps) *Server {
 	mux.HandleFunc("/app/fntvplus/api/proxy", proxyAPIStub)
 
 	// 4) 影视反代：优先 /app/fntvplus/v/**（桌面入口走这里），
-	//    同时兼容裸 /v/**（SPA 内若用绝对路径 /v/... 也能命中，提升健壮性）。
-	mux.HandleFunc("/app/fntvplus/v/", makeProxy(d, "/app/fntvplus"))
-	mux.HandleFunc("/v/", makeProxy(d, ""))
-	// 4b) [访问码] 网关前缀下的其余路径（/login、/access-code 等 fnOS 原生页）也一并反代：
-	//     访问码/登录跳转链会被 gatewayLocation 拉回本命名空间（见下），没有这条兜底路由，
-	//     拉回的路径会落进 "/" 兜底反代（前缀不剥离）而 404，登录链断裂。
-	//     [fpk-webapp] 1.5.4：根路径 /app/fntvplus/（fnOS 桌面图标打开形态）精确匹配 →
-	//     302 进自建 SPA；其余子路径照旧反代。1.5.5 起恒定（开关已删）。
+	//    同时兼容裸 /v/**；反代访问 /v/api/ 强制校验当前用户已完成飞牛授权，绝不透传浏览器原 Trim-MC-token。
+	mux.HandleFunc("/app/fntvplus/v/", makeProxy(d, "/app/fntvplus", br.TokenForRequest))
+	mux.HandleFunc("/v/", makeProxy(d, "", br.TokenForRequest))
 	mux.HandleFunc("/app/fntvplus/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/app/fntvplus/" {
 			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
 			return
 		}
-		makeProxy(d, "/app/fntvplus")(w, r)
+		makeProxy(d, "/app/fntvplus", br.TokenForRequest)(w, r)
 	})
 
-	// 5) 兜底：
-	//    - /app/fntvplus 根 → /app/fntvplus/v/（网关入口）；
-	//    - **裸根 "/" → /v/**（端口直连入口）。这一步不能省：上游在 "/" 上返回的是
-	//      **fnOS 系统首页**（不是影视页），原样反代会把 NAS 首页搬过来 —— 用户输入
-	//      http://NAS:端口/ 看到的是 NAS 首页而不是增强影视页（lc-2053 报障）。
-	//      网关模式下浏览器从不访问裸根，所以这个坑此前一直没暴露。
-	//    - 其余全部路径（/assets、/static 等 SPA 资源，影视网页静态资源不一定都在 /v/ 下）
-	//      一律反代给上游——端口服务模式下本服务就是影视网页的完整镜像。
-	// [fpk-webapp] 1.5.5：入口恒定 = 自建 SPA（「旧的全部不要」——webappEnabled 开关
-	// 与旧页回退一并删除）。
 	spaEntry := func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
 	}
 	mux.HandleFunc("/app/fntvplus", spaEntry)
-	// 兜底反代只构造一次：makeProxy 内部会建 Transport，放进 handler 里逐请求重建会
-	// 泄漏连接池（每个请求新开一批连接）。
-	fallbackProxy := makeProxy(d, "")
+	fallbackProxy := makeProxy(d, "", br.TokenForRequest)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
@@ -187,8 +170,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // makeProxy 返回一个反代处理器：
 //   - strip 为要从请求路径中剥离的前缀（"/app/fntvplus" 或 ""）。
-//   - 回环请求 upstream + 剩余路径；HTML 注入 payload，非 HTML 透传。
-func makeProxy(d Deps, strip string) http.HandlerFunc {
+//   - 对 /v/api/ 路径强制校验 fnToken 非空（未授权返回 401），并剥离浏览器原生 Trim-MC-token Cookie。
+func makeProxy(d Deps, strip string, fnToken func(*http.Request) string) http.HandlerFunc {
 	transport := &http.Transport{
 		DisableCompression: true, // 上游不压缩，注入更稳
 		// [lc-2051] 端口直连后上游是同机影视服务，允许复用连接。此前 DisableKeepAlives
@@ -212,6 +195,20 @@ func makeProxy(d Deps, strip string) http.HandlerFunc {
 			rest = "/"
 		}
 
+		// 安全收口：反代访问飞牛影视 API（/v/api/）必须已通过正规飞牛授权，
+		// 严禁未授权时借浏览器原生 Trim-MC-token Cookie 旁路读取飞牛资源。
+		isFnAPI := strings.HasPrefix(rest, "/v/api/")
+		tok := ""
+		if fnToken != nil {
+			tok = strings.TrimSpace(fnToken(r))
+		}
+		if isFnAPI && tok == "" {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"ok":false,"error":"未完成飞牛授权，无法访问飞牛影视资源"}`))
+			return
+		}
+
 		target := *upstream
 		target.Path = singleJoiningSlash(upstream.Path, rest)
 		target.RawQuery = r.URL.RawQuery
@@ -219,6 +216,21 @@ func makeProxy(d Deps, strip string) http.HandlerFunc {
 		// 克隆请求并改写目标。
 		outReq := r.Clone(r.Context())
 		outReq.URL = &target
+		// 始终剥离浏览器原始 Cookie 中的 Trim-MC-token，仅当用户完成 AniBox 正规授权后才注入专属 token。
+		if cleanC := stripFnSessionCookieProxy(outReq.Header.Get("Cookie")); cleanC != "" {
+			if tok != "" {
+				outReq.Header.Set("Cookie", cleanC+"; Trim-MC-token="+tok)
+			} else {
+				outReq.Header.Set("Cookie", cleanC)
+			}
+		} else if tok != "" {
+			outReq.Header.Set("Cookie", "Trim-MC-token="+tok)
+		} else {
+			outReq.Header.Del("Cookie")
+		}
+		if isFnAPI && tok != "" {
+			outReq.Header.Set("Authorization", tok)
+		}
 		// [访问码] Host 头策略：fnOS 的访问码门禁把解锁 Cookie（os-access-code）绑定到
 		// Web 主机校验——实测同一 Cookie，Host=NAS地址 时放行、Host=127.0.0.1:端口 时
 		// 重新拦截。因此回环上游沿用浏览器原始 Host（连接目标仍是回环 upstream，仅改 Host）。
@@ -735,6 +747,26 @@ func copyHeader(dst, src http.Header) {
 			dst.Add(k, v)
 		}
 	}
+}
+
+// stripFnSessionCookieProxy 剥离浏览器原生 Cookie 中的 Trim-MC-token，严禁反代未授权透传飞牛影视会话。
+func stripFnSessionCookieProxy(cookieHeader string) string {
+	if strings.TrimSpace(cookieHeader) == "" {
+		return ""
+	}
+	var kept []string
+	for _, part := range strings.Split(cookieHeader, ";") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		kv := strings.SplitN(p, "=", 2)
+		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "Trim-MC-token") {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return strings.Join(kept, "; ")
 }
 
 // hopHeaders 是必须去除的逐跳头。

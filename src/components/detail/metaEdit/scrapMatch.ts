@@ -243,11 +243,37 @@ function candIsMovie(cand: MirrorCandidate): boolean | null {
   return null;
 }
 
-/** 计算一条飞牛结果与镜像候选的匹配度（低于 60 不采纳，宁缺毋滥）。 */
+function hitLooksAnime(hit: ScrapHit): boolean | undefined {
+  const trim = String(hit.trim_id ?? "").trim();
+  if (/^(?:bg|bgm)\d+$/i.test(trim)) return true;
+  const src = String(hit.source ?? "").trim().toLowerCase();
+  if (src === "bgm" || src === "bangumi") return true;
+  const rawGenres = (hit as Record<string, unknown>).genres;
+  const genres: string[] = Array.isArray(rawGenres)
+    ? rawGenres
+        .map((g) => String(typeof g === "string" ? g : (g as { name?: unknown })?.name ?? ""))
+        .filter(Boolean)
+    : [];
+  if (genres.length > 0) {
+    return genres.some((g) => {
+      const s = g.trim().toLowerCase();
+      return s.includes("动画") || s.includes("动漫") || s.includes("番剧") || s === "animation" || s === "anime";
+    });
+  }
+  return undefined;
+}
+
+/**
+ * 计算一条飞牛结果与镜像候选的匹配度（低于 60 不采纳，宁缺毋滥）。
+ * - `preferBgm === true`（动漫区 / 命中动漫动画标签）：优先 BGM（+12）；
+ * - `preferBgm === false`（其余剧集 / 电影）：优先 TMDB（+8）；
+ * - `preferBgm === undefined`：先从 hit 自身标签探测，仍未知时温和偏向 TMDB（+2）。
+ */
 export function scoreMirrorCandidate(
   hit: ScrapHit,
   cand: MirrorCandidate,
   fallbackType?: "Movie" | "TV",
+  preferBgm?: boolean,
 ): number {
   const hTitles = [hit.title, hit.original_title]
     .map((s) => normalizeTitleForMatch(String(s ?? "")))
@@ -298,7 +324,14 @@ export function scoreMirrorCandidate(
   }
 
   if (cand.poster) total += 4;
-  if (cand.source === "tmdb") total += 2;
+  const wantBgm = preferBgm !== undefined ? preferBgm : hitLooksAnime(hit);
+  if (wantBgm === true) {
+    if (cand.source === "bgm") total += 12;
+  } else if (wantBgm === false) {
+    if (cand.source === "tmdb") total += 8;
+  } else if (cand.source === "tmdb") {
+    total += 2;
+  }
   return total;
 }
 
@@ -318,11 +351,12 @@ function pickBestCandidate(
   hit: ScrapHit,
   candidates: MirrorCandidate[],
   fallbackType?: "Movie" | "TV",
+  preferBgm?: boolean,
 ): MirrorCandidate | null {
   let best: MirrorCandidate | null = null;
   let bestScore = 59; // 阈值 >= 60
   for (const cand of candidates) {
-    const sc = scoreMirrorCandidate(hit, cand, fallbackType);
+    const sc = scoreMirrorCandidate(hit, cand, fallbackType, preferBgm);
     if (sc > bestScore) {
       bestScore = sc;
       best = cand;
@@ -361,6 +395,7 @@ export async function enrichScrapHits(
     keyword: string;
     source: ScrapSource;
     targetType: "Movie" | "TV";
+    preferBgm?: boolean;
     isStale: () => boolean;
   },
 ): Promise<HitDisplayMeta[]> {
@@ -419,7 +454,7 @@ export async function enrichScrapHits(
     if (candidates.length > 0) {
       hits.forEach((h, idx) => {
         if (!needsEnrich(idx)) return;
-        const best = pickBestCandidate(h, candidates, opts.targetType);
+        const best = pickBestCandidate(h, candidates, opts.targetType, opts.preferBgm);
         if (best) out[idx] = mergeCandidate(out[idx], best);
       });
     }
@@ -448,7 +483,7 @@ export async function enrichScrapHits(
     if (mergedPool.length > 0) {
       hits.forEach((h, idx) => {
         if (!needsEnrich(idx)) return;
-        const best = pickBestCandidate(h, mergedPool, opts.targetType);
+        const best = pickBestCandidate(h, mergedPool, opts.targetType, opts.preferBgm);
         if (best) out[idx] = mergeCandidate(out[idx], best);
       });
     }

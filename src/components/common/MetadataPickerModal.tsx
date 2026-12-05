@@ -17,6 +17,8 @@ export type MetadataPickTarget = {
   title: string;
   /** 提示 TMDB 搜索类型；缺省两路都搜 */
   mediaType?: "tv" | "movie";
+  /** 是否属于动漫区或命中动漫/动画标签（true 时将 Bangumi 结果区置顶） */
+  isAnime?: boolean;
 };
 
 type PickResult = {
@@ -252,6 +254,17 @@ export function MetadataPickerModal({
 
           {loading ? (
             <p className="meta-dim">正在搜索…</p>
+          ) : target.isAnime ? (
+            <>
+              <section className="meta-sec">
+                <h4>Bangumi{countSuffix(bgm.length)}</h4>
+                {bgm.length ? <div className="mp-grid">{bgm.map(renderCard)}</div> : <p className="meta-dim">无结果</p>}
+              </section>
+              <section className="meta-sec">
+                <h4>TMDB{countSuffix(tmdb.length)}</h4>
+                {tmdb.length ? <div className="mp-grid">{tmdb.map(renderCard)}</div> : <p className="meta-dim">无结果</p>}
+              </section>
+            </>
           ) : (
             <>
               <section className="meta-sec">

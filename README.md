@@ -17,6 +17,7 @@
 [![Commits](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/FNOSP/AniBox/badge-data/commits.json&logo=git&logoColor=white)](https://github.com/FNOSP/AniBox/commits)
 [![Last Commit](https://img.shields.io/github/last-commit/FNOSP/AniBox/main?logo=git&logoColor=white)](https://github.com/FNOSP/AniBox/commits)
 [![Gitee](https://img.shields.io/badge/Gitee-mirror-F47040?logo=gitee&logoColor=white)](https://gitee.com/YDMY007/fntv-plus)
+[![爱发电](https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-ifdian.net%2Fa%2Fanibox-946ce6)](https://ifdian.net/a/anibox)
 
 <a href="https://star-history.com/#FNOSP/AniBox&Date">
   <picture>
@@ -41,6 +42,8 @@
 > **把飞牛影视，变成你桌面上的私人影院。** AniBox 是一个**为飞牛影视（fnOS / 飞牛私有云）定制的第三方 Windows 桌面客户端**：它不把网页塞进浏览器，而是用 **React 自绘界面**直接调用飞牛影视 API，以**独立 `mpv.exe` 进程**承担播放；再用 Bangumi / TMDB / AniList 元数据聚合、本地弹幕 shim、原生全局手柄、磁盘缓存与双通道更新，把「看片」这件事做成一套完整、可长期维护的桌面体验。
 
 > <img src="https://api.iconify.design/mdi/web.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> **项目地址 / 官网：https://690075.xyz** —— 下载与更新以本仓库 Releases 为唯一官方渠道。
+
+> <img src="https://api.iconify.design/mdi/heart-outline.svg?color=%23946ce6" width="16" height="16" alt="" style="vertical-align:-2px" /> **爱发电主页：https://ifdian.net/a/anibox** —— 如果 AniBox 对你有帮助，欢迎在爱发电支持项目持续维护与服务器开销。
 
 > <img src="https://api.iconify.design/mdi/monitor.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> **网页版入口 —— [AniBox fpk · 飞牛影视网页端增强](fpk/README.md)**：在 fnOS 应用中心装一次 fpk，电视 / 平板 / 手机 / 电脑打开浏览器就是增强版影视网页，影视应用零改动、卸载即还原。实机截图、功能清单与安装步骤见 **[fpk/README.md](fpk/README.md)**。
 
@@ -736,6 +739,7 @@ A：`%APPDATA%\com.anibox.app\` 下的 `config.json`、`cache/`、`history.json`
 ### 项目地址与交流
 
 - 项目地址：**https://690075.xyz**
+- 爱发电：**https://ifdian.net/a/anibox**
 - 交流群：**QQ 群 823166605**
 
 ### 贡献

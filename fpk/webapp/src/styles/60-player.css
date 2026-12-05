@@ -24,9 +24,9 @@
 /* ── mpv 播放器根容器（skin=clear） ── */
 .mpv-player {
   --mpv-font: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  /* 纯不透明深色面板：放弃半透明玻璃，让浏览器对视频层直接做不透明遮挡剔除，彻底降低 GPU 合成开销 */
-  --mpv-clear-bg: #1c1d22;
-  --mpv-clear-bg-hover: #262830;
+  /* 深色微透面板（无 backdrop-filter，保留微透呼吸感同时避免毛玻璃 GPU 重绘开销） */
+  --mpv-clear-bg: rgba(24, 25, 30, 0.88);
+  --mpv-clear-bg-hover: rgba(38, 40, 48, 0.92);
   --mpv-clear-border: rgba(255, 255, 255, 0.11);
   --mpv-clear-fg: #f4f5f8;
   --mpv-clear-muted: rgba(244, 245, 248, 0.58);

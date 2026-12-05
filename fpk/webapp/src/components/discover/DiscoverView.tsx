@@ -83,7 +83,7 @@ export function DiscoverView({
   return (
     <div className="dhub-root">
       <div className="dhub-topbar">
-        <DiscoverTabs tab={tab} onChange={switchTab} communityUnread={guest ? 0 : communityUnread} />
+        <DiscoverTabs tab={tab} onChange={switchTab} communityUnread={communityUnread} />
         {tab === "discover" && (
           <div className="dhub-mode-sw" role="group" aria-label="发现页视图模式">
             <button

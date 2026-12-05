@@ -1,10 +1,7 @@
 /* 社区与个人数据中心：
-   · 强绑定门禁：游客态拦截并引导登录飞牛账号；未登录社区账号仅展示 AuthPanel；
-   · 顶部：PersonalDashboard（WWPlayer/Trakt 风格观影记录与活跃时段 + 追番评分 + 平台连接）；
-   · 主区：
-     - 交流讨论（无图片纯净动态流：作品小海报锚点 + 星级评价 + 筛选搜索 + 直接展开回帖交流）
-     - 反馈建议（官方计划版三列看板 + 反馈池 + 管理员实时更新状态与订选 + 全员跟帖）
-     - 我的动态 / 互动通知 / 管理台 */
+   · 未登录（含游客态与未登录社区账号）可直接浏览交流讨论与反馈建议；
+   · 发言、回帖、表态、提交反馈、查看我的动态与互动通知需登录或注册社区账号；
+   · 顶部：已登录展示 PersonalDashboard，未登录展示紧凑访客登录/注册栏。 */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown as IcoArrowDown,
@@ -20,6 +17,7 @@ import {
   ShieldCheck as IcoShield,
   Sparkles as IcoNew,
   Tv as IcoTv,
+  UserRound as IcoUser,
 } from "lucide-react";
 import {
   communityTagOf,
@@ -40,13 +38,14 @@ import {
   type PostReactionItem,
   type TmdbMiniMeta,
 } from "../../lib/community";
+import { emitCommunitySession, onCommunitySessionChange } from "../../lib/communitySessionBus";
 import { resolveLibItem, useLibIndex } from "../../hooks/useLibIndex";
 import { useCommunityFeedSync } from "../../hooks/useCommunityFeedSync";
 import { useTgChannelScroll } from "../../hooks/useTgChannelScroll";
 import type { MediaItem, TmdbDiscoverItem } from "../../types";
 import { PersonalDashboard } from "../discover/community/PersonalDashboard";
 import { AdminPanel } from "./AdminPanel";
-import { AuthPanel } from "./AuthPanel";
+import { CommunityAuthModal, type CommunityAuthMode } from "./CommunityAuthModal";
 import { FeedbackBoardView } from "./FeedbackBoardView";
 import { PostCard } from "./PostCard";
 import { PostDetail } from "./PostDetail";
@@ -73,7 +72,6 @@ export function CommunityPage({
   active = true,
   guest = false,
   onBack,
-  onRequireLogin,
   onOpenDetail,
   onOpenLib,
 }: {
@@ -129,17 +127,19 @@ export function CommunityPage({
   const [notifUnread, setNotifUnread] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [authModal, setAuthModal] = useState<{ mode: CommunityAuthMode; reason?: string } | null>(null);
   // [community-sync] 缓存交流讨论已拉取列表与最新时间戳：切 Tab 回来秒显并仅做 after 增量拉取
   const talkCacheRef = useRef<{ items: CommunityPost[]; nextCursor: number | null } | null>(null);
   const latestTalkTsRef = useRef<number>(0);
+  const lastAccountKeyRef = useRef<string | null>(null);
+
+  const openAuth = useCallback((mode: CommunityAuthMode = "login", reason?: string) => {
+    setAuthModal({ mode, reason });
+  }, []);
 
   useEffect(() => {
-    if (guest) {
-      setSession(null);
-      return;
-    }
     let alive = true;
-    void fetchSession().then((v) => {
+    const applySession = (v: CommunitySession | null) => {
       if (!alive) return;
       setSession(v);
       if (v) {
@@ -149,17 +149,23 @@ export function CommunityPage({
             setNotifUnread(r.unread ?? 0);
           })
           .catch(() => {});
+      } else {
+        setNotifUnread(0);
+        setNotifs(null);
       }
-    });
+    };
+    void fetchSession().then(applySession);
+    const off = onCommunitySessionChange(applySession);
     return () => {
       alive = false;
+      off();
     };
-  }, [guest]);
+  }, []);
 
   const hydrateListMeta = useCallback(async (items: CommunityPost[]) => {
     const talkPairs = items
       .filter((p): p is CommunityPost & { mediaType: "movie" | "tv" } =>
-        p.board === "talk" && p.mediaType !== "chat" && p.tmdbId > 0 && !p.deleted,
+        p.board === "talk" && (p.mediaType === "movie" || p.mediaType === "tv") && p.tmdbId > 0 && !p.deleted,
       )
       .map((p) => ({ mediaType: p.mediaType, tmdbId: p.tmdbId }));
     const fbIds = items.filter((p) => p.board === "feedback" && !p.deleted).map((p) => p.id);
@@ -184,8 +190,13 @@ export function CommunityPage({
 
   const loadList = useCallback(
     async (cursor: number) => {
-      if (guest || !session || session === "loading") return;
+      if (session === "loading") return;
       if (tab !== "talk" && tab !== "mine") return;
+      if (tab === "mine" && !session) {
+        setPosts(null);
+        setNextCursor(null);
+        return;
+      }
       setFeedErr("");
       if (cursor === 0) setPosts(null);
       try {
@@ -208,12 +219,12 @@ export function CommunityPage({
         if (cursor === 0) setPosts([]);
       }
     },
-    [guest, tab, session, hydrateListMeta],
+    [tab, session, hydrateListMeta],
   );
 
   // [community-sync] 仅拉 created_at > latestTalkTs 的新增消息，按 id 去重合并到顶部
   const syncTalkIncremental = useCallback(async (): Promise<boolean> => {
-    if (guest || !session || session === "loading" || tab !== "talk") return false;
+    if (session === "loading" || tab !== "talk") return false;
     const after = latestTalkTsRef.current;
     if (after <= 0) return false;
     const r = await fetchFeed("new", "talk", 0, after);
@@ -237,23 +248,38 @@ export function CommunityPage({
       return true;
     }
     return false;
-  }, [guest, session, tab, hydrateListMeta]);
+  }, [session, tab, hydrateListMeta]);
 
   const { bumpActive } = useCommunityFeedSync({
     enabled:
       active &&
-      !guest &&
-      !!session &&
       session !== "loading" &&
       tab === "talk" &&
       posts !== null,
     onSync: syncTalkIncremental,
   });
 
+  const accountKey = session && session !== "loading" ? session.accountId : "";
+
   useEffect(() => {
-    if (guest || !session || session === "loading") return;
+    if (session === "loading") return;
+    if (lastAccountKeyRef.current !== null && lastAccountKeyRef.current !== accountKey) {
+      talkCacheRef.current = null;
+      latestTalkTsRef.current = 0;
+      setReactionMap({});
+      if (!session && tab === "admin") {
+        setTab("talk");
+      }
+    }
+    lastAccountKeyRef.current = accountKey;
+
     if (tab === "admin" || tab === "feedback") return;
     if (tab === "notifications") {
+      if (!session) {
+        setNotifs(null);
+        setNextCursor(null);
+        return;
+      }
       void fetchNotifications(0)
         .then((r) => {
           setNotifs(r.items);
@@ -263,6 +289,11 @@ export function CommunityPage({
         .catch((e) => setFeedErr(String(e)));
       return;
     }
+    if (tab === "mine" && !session) {
+      setPosts(null);
+      setNextCursor(null);
+      return;
+    }
     // 切回交流讨论时直接复用缓存，交给 useCommunityFeedSync 做一次轻量 after 增量补拉
     if (tab === "talk" && talkCacheRef.current) {
       setPosts(talkCacheRef.current.items);
@@ -270,7 +301,7 @@ export function CommunityPage({
       return;
     }
     void loadList(0);
-  }, [guest, tab, session, loadList]);
+  }, [tab, session, accountKey, loadList]);
 
   const loadMore = async () => {
     if (loadingMore || nextCursor === null) return;
@@ -325,11 +356,12 @@ export function CommunityPage({
     setErr("");
     try {
       await logoutAccount();
-      setSession(null);
-      setPosts(null);
       talkCacheRef.current = null;
       latestTalkTsRef.current = 0;
+      setReactionMap({});
       setDetailId("");
+      setSession(null);
+      emitCommunitySession(null);
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -362,10 +394,10 @@ export function CommunityPage({
     return [...filteredTalkPosts].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   }, [filteredTalkPosts, tab]);
 
-  const tgAccountId = session && session !== "loading" ? session.accountId : "";
+  const tgAccountId = session && session !== "loading" ? session.accountId : "__guest__";
   const tgScroll = useTgChannelScroll({
     accountId: tgAccountId,
-    active: active && !guest && !!tgAccountId && tab === "talk" && !detailId,
+    active: active && session !== "loading" && tab === "talk" && !detailId,
     posts: tab === "talk" ? chronologicalTalkPosts : null,
     isUnfiltered: talkFilter === "all" && talkQuery.trim() === "",
     viewKey: `${talkFilter}:${talkQuery.trim()}`,
@@ -375,26 +407,6 @@ export function CommunityPage({
   });
 
   const wrapCls = embedded ? "dhub-scroll dhub-cm-wrap" : "content lib-root cv2-page";
-
-  if (guest) {
-    return (
-      <main className={wrapCls}>
-        <div className="cv2-center">
-          <div className="dhub-gate">
-            <span className="dhub-gate-ico" aria-hidden="true">
-              <IcoLock size={22} />
-            </span>
-            <h3>社区与个人中心需登录后使用</h3>
-            {onRequireLogin && (
-              <button type="button" className="pl-solid pl-h-sm" onClick={onRequireLogin}>
-                登录飞牛账号
-              </button>
-            )}
-          </div>
-        </div>
-      </main>
-    );
-  }
 
   if (session === "loading") {
     return (
@@ -410,28 +422,11 @@ export function CommunityPage({
     );
   }
 
-  if (session === null) {
-    return (
-      <main className={wrapCls}>
-        {!embedded && (
-          <div className="page-head">
-            <button className="back" onClick={onBack}>‹</button>
-            <h3>社区</h3>
-          </div>
-        )}
-        <div className="cv2-center">
-          <div className="dhub-auth-gate">
-            <div className="dhub-auth-gate-hd">登录或注册社区账号以开启社区与个人数据面板</div>
-            <AuthPanel onDone={(v) => setSession(v)} />
-          </div>
-        </div>
-      </main>
-    );
-  }
-
-  const banned = "banned" in session && (session as CommunitySession & { banned?: boolean }).banned;
-  const sess = session as CommunitySession & { banned?: boolean };
-  const isAdmin = sess.role === "admin" || sess.badge === "admin";
+  const sess = session ? (session as CommunitySession & { banned?: boolean }) : null;
+  const banned = Boolean(sess?.banned);
+  const isLoggedIn = Boolean(sess);
+  const canWrite = Boolean(sess && !banned);
+  const isAdmin = Boolean(sess && (sess.role === "admin" || sess.badge === "admin"));
   const mainCls = tab === "talk" && !detailId ? `${wrapCls} is-tg-talk` : wrapCls;
 
   return (
@@ -440,28 +435,78 @@ export function CommunityPage({
         <div className="page-head">
           <button className="back" onClick={onBack}>‹</button>
           <h3>社区</h3>
-          <span className="muted">{communityTagOf(sess)}</span>
-          {isAdmin && (
-            <span className="cv2-admin-tag" title="认证账号">
-              <IcoShield size={12} strokeWidth={2} /> 认证
-            </span>
+          {sess ? (
+            <>
+              <span className="muted">{communityTagOf(sess)}</span>
+              {isAdmin && (
+                <span className="cv2-admin-tag" title="认证账号">
+                  <IcoShield size={12} strokeWidth={2} /> 认证
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="muted">游客浏览</span>
           )}
         </div>
       )}
 
       {banned && <div className="set-warn cv2-warn">账号已被封禁，仅可浏览</div>}
 
-      <PersonalDashboard
-        session={sess}
-        onSessionUpdated={(patch) =>
-          setSession((prev) => (prev && prev !== "loading" ? { ...prev, ...patch } : prev))
-        }
-        onLogout={() => void doLogout()}
-        logoutBusy={busy}
-      />
+      {sess ? (
+        <PersonalDashboard
+          session={sess}
+          onSessionUpdated={(patch) =>
+            setSession((prev) => {
+              if (!prev || prev === "loading") return prev;
+              const next = { ...prev, ...patch };
+              emitCommunitySession(next);
+              return next;
+            })
+          }
+          onLogout={() => void doLogout()}
+          logoutBusy={busy}
+        />
+      ) : (
+        <div className="dhub-me dhub-guest-bar">
+          <div className="dhub-me-bar">
+            <div className="cv2-avatar cv2-guest-ava" aria-hidden="true">
+              <IcoUser size={18} strokeWidth={2} />
+            </div>
+            <div className="dhub-me-id">
+              <div className="dhub-me-name">
+                <span>游客浏览</span>
+              </div>
+              <div className="dhub-me-meta">
+                <span>登录后可发言、回帖与管理个人动态</span>
+              </div>
+            </div>
+            <div className="dhub-me-acts">
+              <button
+                type="button"
+                className="dhub-btn-ghost"
+                onClick={() => openAuth("login")}
+              >
+                登录
+              </button>
+              <button
+                type="button"
+                className="pl-solid pl-h-sm"
+                onClick={() => openAuth("register")}
+              >
+                注册账号
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {detailId ? (
-        <PostDetail postId={detailId} onBack={() => setDetailId("")} onOpenWork={canOpenWork ? openWorkItem : undefined} />
+        <PostDetail
+          postId={detailId}
+          onBack={() => setDetailId("")}
+          onOpenWork={canOpenWork ? openWorkItem : undefined}
+          onRequireAuth={!isLoggedIn ? () => openAuth("login") : undefined}
+        />
       ) : (
         <div className="dhub-cm-feed">
           {/* 主分区标签栏 */}
@@ -528,10 +573,32 @@ export function CommunityPage({
           {err && <div className="set-warn cv2-warn">{err}</div>}
 
           {tab === "feedback" ? (
-            <FeedbackBoardView isAdmin={isAdmin} canWrite={!banned} />
-          ) : tab === "admin" ? (
+            <FeedbackBoardView
+              isAdmin={isAdmin}
+              canWrite={canWrite}
+              isLoggedIn={isLoggedIn}
+              accountKey={accountKey}
+              onRequireAuth={!isLoggedIn ? () => openAuth("login", "登录社区账号以提交反馈建议") : undefined}
+            />
+          ) : tab === "admin" && isAdmin ? (
             <AdminPanel />
           ) : tab === "notifications" ? (
+            !isLoggedIn ? (
+              <div className="cv2-tab-gate">
+                <span className="dhub-gate-ico" aria-hidden="true">
+                  <IcoLock size={20} />
+                </span>
+                <h3>登录后查看互动通知</h3>
+                <div className="cv2-tab-gate-acts">
+                  <button type="button" className="dhub-btn-ghost" onClick={() => openAuth("login")}>
+                    登录
+                  </button>
+                  <button type="button" className="pl-solid pl-h-sm" onClick={() => openAuth("register")}>
+                    注册账号
+                  </button>
+                </div>
+              </div>
+            ) : (
             <div className="cv2-notif">
               {(notifs ?? []).length > 0 && notifUnread > 0 && (
                 <button type="button" className="cmlink cv2-notif-readall" onClick={() => void readAll()}>
@@ -562,6 +629,7 @@ export function CommunityPage({
                 </button>
               )}
             </div>
+            )
           ) : (
             /* 交流讨论（Telegram 双栏频道窗口） / 我的动态 */
             <div className="cv2-talk-wrap">
@@ -677,9 +745,9 @@ export function CommunityPage({
                                       post={p}
                                       workMeta={workMetaMap[`${p.mediaType}:${p.tmdbId}`]}
                                       reactions={reactionMap[p.id]}
-                                      canWrite={!banned}
-                                      onDelete={p.mine ? (x) => void remove(x) : undefined}
-                                      canReport={!p.mine}
+                                      canWrite={canWrite}
+                                      onDelete={p.mine && isLoggedIn ? (x) => void remove(x) : undefined}
+                                      canReport={canWrite && !p.mine}
                                       isAdmin={isAdmin}
                                       onChanged={(updated) =>
                                         setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)
@@ -688,6 +756,7 @@ export function CommunityPage({
                                         setReactionMap((prev) => ({ ...prev, [postId]: next }))
                                       }
                                       onOpenWork={canOpenWork ? openWorkItem : undefined}
+                                      onRequireAuth={!isLoggedIn ? () => openAuth("login") : undefined}
                                     />
                                   </Fragment>
                                 ))}
@@ -725,8 +794,8 @@ export function CommunityPage({
                       </button>
                     </div>
 
-                    {/* Telegram 频道底部发送栏（默认发送消息模式，点击切换为剧集动态） */}
-                    {!banned && (
+                    {/* Telegram 频道底部发送栏（已登录且未封禁可发言；未登录展示登录/注册引导条） */}
+                    {canWrite ? (
                       <TgChannelComposer
                         mode={composeMode}
                         onModeChange={setComposeMode}
@@ -745,7 +814,32 @@ export function CommunityPage({
                           bumpActive();
                         }}
                       />
-                    )}
+                    ) : !isLoggedIn ? (
+                      <div className="tg-chan-foot is-guest-gate">
+                        <div className="tg-guest-bar">
+                          <span className="tg-guest-txt">
+                            <IcoLock size={14} strokeWidth={2} aria-hidden="true" />
+                            登录后可发言与发布剧集动态
+                          </span>
+                          <div className="tg-guest-acts">
+                            <button
+                              type="button"
+                              className="dhub-btn-ghost"
+                              onClick={() => openAuth("login")}
+                            >
+                              登录
+                            </button>
+                            <button
+                              type="button"
+                              className="pl-solid pl-h-sm"
+                              onClick={() => openAuth("register")}
+                            >
+                              注册账号
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
 
                   {/* 右侧频道信息与热议作品栏 */}
@@ -754,6 +848,21 @@ export function CommunityPage({
                     workMetaMap={workMetaMap}
                     onOpenWork={canOpenWork ? openWorkItem : undefined}
                   />
+                </div>
+              ) : !isLoggedIn ? (
+                <div className="cv2-tab-gate">
+                  <span className="dhub-gate-ico" aria-hidden="true">
+                    <IcoLock size={20} />
+                  </span>
+                  <h3>登录后查看我的动态</h3>
+                  <div className="cv2-tab-gate-acts">
+                    <button type="button" className="dhub-btn-ghost" onClick={() => openAuth("login")}>
+                      登录
+                    </button>
+                    <button type="button" className="pl-solid pl-h-sm" onClick={() => openAuth("register")}>
+                      注册账号
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <>
@@ -765,7 +874,7 @@ export function CommunityPage({
                         workMeta={p.board === "talk" ? workMetaMap[`${p.mediaType}:${p.tmdbId}`] : null}
                         plan={p.board === "feedback" ? minePlanMap[p.id] : undefined}
                         reactions={reactionMap[p.id]}
-                        canWrite={!banned}
+                        canWrite={canWrite}
                         onDelete={p.mine ? (x) => void remove(x) : undefined}
                         canReport={false}
                         isAdmin={isAdmin}
@@ -797,6 +906,15 @@ export function CommunityPage({
             </div>
           )}
         </div>
+      )}
+
+      {authModal && (
+        <CommunityAuthModal
+          mode={authModal.mode}
+          reason={authModal.reason}
+          onSuccess={(next) => setSession(next)}
+          onClose={() => setAuthModal(null)}
+        />
       )}
     </main>
   );

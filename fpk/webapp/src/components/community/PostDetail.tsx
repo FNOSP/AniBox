@@ -11,6 +11,7 @@ import {
   type PostPlanMeta,
   type TmdbMiniMeta,
 } from "../../lib/community";
+import { onCommunitySessionChange } from "../../lib/communitySessionBus";
 import type { TmdbDiscoverItem } from "../../types";
 import { PostCard } from "./PostCard";
 import { TgChannelPost } from "./TgChannelPost";
@@ -19,10 +20,12 @@ export function PostDetail({
   postId,
   onBack,
   onOpenWork,
+  onRequireAuth,
 }: {
   postId: string;
   onBack: () => void;
   onOpenWork?: (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
+  onRequireAuth?: () => void;
 }) {
   const [data, setData] = useState<CommunityPostDetail | null>(null);
   const [workMeta, setWorkMeta] = useState<TmdbMiniMeta | null>(null);
@@ -36,8 +39,12 @@ export function PostDetail({
     void fetchSession().then((v) => {
       if (alive) setSession(v);
     });
+    const off = onCommunitySessionChange((next) => {
+      if (alive) setSession(next);
+    });
     return () => {
       alive = false;
+      off();
     };
   }, []);
 
@@ -50,7 +57,11 @@ export function PostDetail({
     try {
       const det = await fetchPostDetail(postId);
       setData(det);
-      if (det.post.board === "talk" && det.post.mediaType !== "chat" && det.post.tmdbId > 0) {
+      if (
+        det.post.board === "talk" &&
+        (det.post.mediaType === "movie" || det.post.mediaType === "tv") &&
+        det.post.tmdbId > 0
+      ) {
         const metaMap = await fetchTmdbMiniBatch([
           { mediaType: det.post.mediaType, tmdbId: det.post.tmdbId },
         ]).catch((): Record<string, TmdbMiniMeta> => ({}));
@@ -96,10 +107,11 @@ export function PostDetail({
                 workMeta={workMeta}
                 defaultExpandReplies
                 canWrite={!!session && !banned}
-                canReport={!!session && !data.post.mine}
+                canReport={!!session && !banned && !data.post.mine}
                 isAdmin={!!isAdmin}
                 onChanged={() => void load()}
                 onOpenWork={onOpenWork}
+                onRequireAuth={!session ? onRequireAuth : undefined}
               />
             </div>
           </div>
@@ -110,10 +122,11 @@ export function PostDetail({
             plan={plan}
             defaultExpandReplies
             canWrite={!!session && !banned}
-            canReport={!!session && !data.post.mine}
+            canReport={!!session && !banned && !data.post.mine}
             isAdmin={!!isAdmin}
             onChanged={() => void load()}
             onPlanChanged={(_, next) => setPlan(next)}
+            onRequireAuth={!session ? onRequireAuth : undefined}
           />
         ))}
     </div>

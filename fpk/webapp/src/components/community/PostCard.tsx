@@ -76,6 +76,7 @@ export function PostCard({
   onPlanChanged,
   onReactionsChange,
   onOpenWork,
+  onRequireAuth,
 }: {
   post: CommunityPost;
   workMeta?: TmdbMiniMeta | null;
@@ -90,6 +91,7 @@ export function PostCard({
   onPlanChanged?: (postId: string, next: PostPlanMeta) => void;
   onReactionsChange?: (postId: string, next: PostReactionItem[]) => void;
   onOpenWork?: (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => void;
+  onRequireAuth?: () => void;
 }) {
   const [repliesOpen, setRepliesOpen] = useState(defaultExpandReplies);
   const [replyCount, setReplyCount] = useState<number | null>(null);
@@ -277,7 +279,7 @@ export function PostCard({
       {/* 交流讨论：内嵌影视作品锚点小卡（支持点击直达详情页） */}
       {!isFeedback &&
         post.workTitle &&
-        (onOpenWork && post.tmdbId > 0 ? (
+        (onOpenWork && (post.mediaType === "movie" || post.mediaType === "tv") && post.tmdbId > 0 ? (
           <button
             type="button"
             className="cv2-work-anchor clickable"
@@ -461,6 +463,7 @@ export function PostCard({
               reactions={reactions ?? []}
               canWrite={canWrite}
               onChange={(next) => onReactionsChange?.(post.id, next)}
+              onRequireAuth={onRequireAuth}
             />
           )}
 
@@ -518,6 +521,7 @@ export function PostCard({
           isAdmin={isAdmin}
           canWrite={canWrite}
           onCountChange={setReplyCount}
+          onRequireAuth={onRequireAuth}
         />
       )}
 

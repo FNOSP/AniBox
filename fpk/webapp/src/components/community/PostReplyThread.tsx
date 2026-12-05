@@ -2,7 +2,7 @@
    · 直接在动态卡片下方展开，无需跳走页面即可回帖或 @回复他人
    · 支持二级回复、本人删除、用户举报与管理员撤回 */
 import { useCallback, useEffect, useState } from "react";
-import { CornerDownRight as IcoReply, Flag as IcoFlag, Send as IcoSend, Trash2 as IcoTrash, X as IcoX } from "lucide-react";
+import { CornerDownRight as IcoReply, Flag as IcoFlag, Lock as IcoLock, Send as IcoSend, Trash2 as IcoTrash, X as IcoX } from "lucide-react";
 import {
   adminRetractComment,
   communityTagOf,
@@ -37,11 +37,13 @@ export function PostReplyThread({
   isAdmin = false,
   canWrite = true,
   onCountChange,
+  onRequireAuth,
 }: {
   postId: string;
   isAdmin?: boolean;
   canWrite?: boolean;
   onCountChange?: (total: number) => void;
+  onRequireAuth?: () => void;
 }) {
   const [items, setItems] = useState<PostReplyNode[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -212,7 +214,7 @@ export function PostReplyThread({
                 <IcoTrash size={12} />
               </button>
             )}
-            {!c.deleted && !c.mine && (
+            {!c.deleted && canWrite && !c.mine && (
               <button
                 type="button"
                 className="cv2-ract"
@@ -252,7 +254,7 @@ export function PostReplyThread({
 
   return (
     <div className="cv2-thread" onClick={(e) => e.stopPropagation()}>
-      {canWrite && (
+      {canWrite ? (
         <div className="cv2-thread-compose">
           {replyTo && (
             <div className="cv2-reply-banner">
@@ -287,7 +289,17 @@ export function PostReplyThread({
             </button>
           </div>
         </div>
-      )}
+      ) : onRequireAuth ? (
+        <div className="cv2-thread-auth">
+          <span className="cv2-thread-auth-txt">
+            <IcoLock size={13} aria-hidden="true" />
+            登录后可参与回帖
+          </span>
+          <button type="button" className="pl-solid pl-h-sm" onClick={onRequireAuth}>
+            登录 / 注册
+          </button>
+        </div>
+      ) : null}
 
       {err && <div className="set-warn cv2-warn">{err}</div>}
       {loading && items === null && <div className="cv2-thread-empty">加载讨论中…</div>}

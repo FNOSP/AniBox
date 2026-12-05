@@ -2,12 +2,12 @@
 # build-fpk.sh —— 为飞牛 FPK 构建 Go 后端二进制。
 #
 # 产物（相对 fntvplus 仓库根）：
-#   app/server/fntvplus        linux/amd64 二进制（fnOS x86 包，fnpack 只打包 app/ 目录内容）
-#   app/server/fntvplus-arm64  linux/arm64 二进制（可选，ARM 包用；x86 测试包可不编）
+#   app/server/anibox          linux/amd64 二进制（fnOS x86 包，fnpack 只打包 app/ 目录内容）
+#   app/server/anibox-arm64    linux/arm64 二进制（可选，ARM 包用；x86 测试包可不编）
 #
 # 重要：fnpack build 会把仓库根的 app/ 目录打成 app.tgz 放进 .fpk，
 #       安装后 app/ 内容直接落在 TRIM_APPDEST 根 —— 所以二进制必须在
-#       app/server/fntvplus（对应运行时 $TRIM_APPDEST/server/fntvplus，
+#       app/server/anibox（对应运行时 $TRIM_APPDEST/server/anibox，
 #       与 cmd/main 的 BIN 路径一致）。根目录 server/ 不会进包！
 #
 # 用法（在 AniBox 仓库的 fpk/ 目录执行；脚本按自身位置定位，路径无关）：
@@ -62,13 +62,13 @@ else
   echo "==> [warn] 未找到镜像密钥，运行期将回退直连"
 fi
 
-echo "==> building linux/amd64 -> app/server/fntvplus ..."
+echo "==> building linux/amd64 -> app/server/anibox ..."
 mkdir -p app/server
-( cd src/go && GOOS=linux GOARCH=amd64 "$GO" build ${LD_ARGS[@]+"${LD_ARGS[@]}"} -o ../app/server/fntvplus ./cmd/fntvplus )
+( cd src/go && GOOS=linux GOARCH=amd64 "$GO" build ${LD_ARGS[@]+"${LD_ARGS[@]}"} -o ../app/server/anibox ./cmd/fntvplus )
 
 if [ "${WITH_ARM64:-0}" = "1" ]; then
-  echo "==> building linux/arm64 -> app/server/fntvplus-arm64 ..."
-  ( cd src/go && GOOS=linux GOARCH=arm64 "$GO" build ${LD_ARGS[@]+"${LD_ARGS[@]}"} -o ../app/server/fntvplus-arm64 ./cmd/fntvplus )
+  echo "==> building linux/arm64 -> app/server/anibox-arm64 ..."
+  ( cd src/go && GOOS=linux GOARCH=arm64 "$GO" build ${LD_ARGS[@]+"${LD_ARGS[@]}"} -o ../app/server/anibox-arm64 ./cmd/fntvplus )
 fi
 
 echo "==> done. Files:"

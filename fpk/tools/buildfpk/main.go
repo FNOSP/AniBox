@@ -183,12 +183,12 @@ func run(mode, relName, relVer, outDir, arch string) error {
 		return err
 	}
 
-	// [lc-1387] 包内只有 app/server/fntvplus 一个原生二进制：arm64 构建后把该路径还原为 amd64，
+	// [lc-1387] 包内只有 app/server/<appname> 一个原生二进制：arm64 构建后把该路径还原为 amd64，
 	// 避免工作区里留着一个 ARM 二进制（下次构建本来也会重编，但状态一致更不易误判）。
-	// [lc-2172] arch=all 不还原：fntvplus（amd64）+ fntvplus-arm64 双二进制就是合一包的
+	// [lc-2172] arch=all 不还原：<appname>（amd64）+ <appname>-arm64 双二进制就是合一包的
 	// 预期工作区状态，两个路径都保留。
 	if arch != archAMD64 && arch != archAll {
-		bin := filepath.Join(root, "app", "server", "fntvplus")
+		bin := filepath.Join(root, "app", "server", manifestAppName())
 		if goBin, _ := exec.LookPath("go"); goBin != "" {
 			if err := buildBackend(bin, archAMD64); err != nil {
 				fmt.Printf("[warn] 还原 amd64 后端失败（不影响已完成的 ARM 包）: %v\n", err)
@@ -277,10 +277,11 @@ func buildPackage(kind, arch string) (string, error) {
 	if err := stageLicenses(); err != nil {
 		return "", err
 	}
-	// fnpack 会把 app/ 整个打进去：单架构打包前必须清理残留的 fntvplus-arm64，
+	binName := manifestAppName()
+	// fnpack 会把 app/ 整个打进去：单架构打包前必须清理残留的 <appname>-arm64，
 	// 防止单架构 x86/arm 包误夹带另一个架构的 20MB 二进制（违反 fnOS R19）。
 	if arch != archAll {
-		stale := filepath.Join(root, "app", "server", "fntvplus-arm64")
+		stale := filepath.Join(root, "app", "server", binName+"-arm64")
 		if _, err := os.Stat(stale); err == nil {
 			if rmErr := os.Remove(stale); rmErr != nil {
 				return "", fmt.Errorf("清理残留双架构二进制 %s 失败: %w", stale, rmErr)
@@ -289,14 +290,14 @@ func buildPackage(kind, arch string) (string, error) {
 		}
 	}
 	if arch == archAll {
-		if err := buildBackend(filepath.Join(root, "app", "server", "fntvplus"), archAMD64); err != nil {
+		if err := buildBackend(filepath.Join(root, "app", "server", binName), archAMD64); err != nil {
 			return "", err
 		}
-		if err := buildBackend(filepath.Join(root, "app", "server", "fntvplus-arm64"), archARM64); err != nil {
+		if err := buildBackend(filepath.Join(root, "app", "server", binName+"-arm64"), archARM64); err != nil {
 			return "", err
 		}
 	} else {
-		bin := filepath.Join(root, "app", "server", "fntvplus")
+		bin := filepath.Join(root, "app", "server", binName)
 		if err := buildBackend(bin, arch); err != nil {
 			return "", err
 		}
@@ -421,7 +422,7 @@ func copyDir(src, dst string) error {
 	})
 }
 
-// buildBackend 交叉编译 linux/<arch> 后端到 app/server/fntvplus。
+// buildBackend 交叉编译 linux/<arch> 后端到 app/server/<appname>。
 // 注意：包内只有这一个原生二进制（fnpack 只打 app/ 目录），所以 arm64 构建同样是覆盖同一路径；
 // 缺 go 时只在 amd64 下复用既有二进制（绝不复用 amd64 产物冒充 arm，那会打出装不起来的包）。
 func buildBackend(bin, arch string) error {
@@ -430,7 +431,7 @@ func buildBackend(bin, arch string) error {
 	if goBin == "" {
 		if arch == archAMD64 {
 			if _, err := os.Stat(bin); err == nil {
-				fmt.Println("[skip] 未找到 go，复用已有 app/server/fntvplus（amd64）")
+				fmt.Printf("[skip] 未找到 go，复用已有 app/server/%s（amd64）\n", filepath.Base(bin))
 				return nil
 			}
 		}
@@ -440,7 +441,7 @@ func buildBackend(bin, arch string) error {
 		return err
 	}
 	// 先编译到 src/go 目录内（个别环境下 -o 指向目录外会静默失败），再移动到 app/server/
-	tmpName := "fntvplus_linux_" + arch
+	tmpName := filepath.Base(bin) + "_linux_" + arch
 	tmp := filepath.Join(root, "src", "go", tmpName)
 	// [lc-167] 编译期注入版号兜底；[镜像] 注入内置镜像准入密钥（缺失不失败，运行期回退直连）。
 	args := []string{"build"}
@@ -616,10 +617,22 @@ func pack(arch string) (string, error) {
 	}
 	defer os.RemoveAll(stage)
 
+	appName := manifestAppName()
+	allowedServerBins := map[string]bool{
+		appName: true,
+	}
+	if arch == archAll {
+		allowedServerBins[appName+"-arm64"] = true
+	}
+
 	for _, dir := range []string{"app", "cmd", "config", "wizard"} {
 		src := filepath.Join(root, dir)
 		if st, statErr := os.Stat(src); statErr == nil && st.IsDir() {
-			if err := copyDir(src, filepath.Join(stage, dir)); err != nil {
+			if dir == "app" {
+				if err := copyAppDir(src, filepath.Join(stage, dir), allowedServerBins); err != nil {
+					return "", fmt.Errorf("准备打包目录 %s 失败: %w", dir, err)
+				}
+			} else if err := copyDir(src, filepath.Join(stage, dir)); err != nil {
 				return "", fmt.Errorf("准备打包目录 %s 失败: %w", dir, err)
 			}
 		}
@@ -633,7 +646,8 @@ func pack(arch string) (string, error) {
 		}
 	}
 
-	old := filepath.Join(root, "fntvplus.fpk")
+	fpkName := appName + ".fpk"
+	old := filepath.Join(root, fpkName)
 	_ = os.Remove(old)
 
 	cmd := exec.Command(fnpack, "build", "-d", stage)
@@ -642,11 +656,11 @@ func pack(arch string) (string, error) {
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("fnpack build 失败: %w", err)
 	}
-	stagedOut := filepath.Join(stage, "fntvplus.fpk")
+	stagedOut := filepath.Join(stage, fpkName)
 	if st, err := os.Stat(stagedOut); err != nil || st.Size() < 1024 {
-		return "", fmt.Errorf("fnpack 未产出有效的 fntvplus.fpk（请检查上方报错）")
+		return "", fmt.Errorf("fnpack 未产出有效的 %s（请检查上方报错）", fpkName)
 	}
-	out := filepath.Join(root, "fntvplus.fpk")
+	out := filepath.Join(root, fpkName)
 	if err := os.Rename(stagedOut, out); err != nil {
 		if err2 := copyFile(stagedOut, out); err2 != nil {
 			return "", fmt.Errorf("移动打包产物失败: %v / %v", err, err2)
@@ -835,6 +849,37 @@ func manifestVersion() string {
 		return "?"
 	}
 	return strings.TrimSpace(m[1])
+}
+
+func manifestAppName() string {
+	return manifestGetString("appname", "anibox")
+}
+
+// copyAppDir 复制 app/ 到打包临时目录，其中 server/ 仅保留本次目标二进制，
+// 避免历史遗留二进制（如更名前的 fntvplus 或非当前架构的 *-arm64）被夹带进 .fpk。
+func copyAppDir(src, dst string, allowedServerBins map[string]bool) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		norm := filepath.ToSlash(rel)
+		if !d.IsDir() && strings.HasPrefix(norm, "server/") {
+			base := filepath.Base(p)
+			if !allowedServerBins[base] {
+				fmt.Printf("[skip] staging 忽略非当前包目标二进制: app/%s\n", norm)
+				return nil
+			}
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		return copyFile(p, target)
+	})
 }
 
 func manifestGetString(key, def string) string {

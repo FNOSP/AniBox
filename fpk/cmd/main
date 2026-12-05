@@ -3,18 +3,18 @@
 # 由 fnOS appcenter 在 start/stop/status 时调用；路径一律取自 TRIM_* 环境变量。
 
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
-BIN="$TRIM_APPDEST/server/fntvplus"
+BIN="$TRIM_APPDEST/server/anibox"
 case "$ARCH" in
   aarch64|arm64)
-    if [ -f "$TRIM_APPDEST/server/fntvplus-arm64" ]; then
-      BIN="$TRIM_APPDEST/server/fntvplus-arm64"
+    if [ -f "$TRIM_APPDEST/server/anibox-arm64" ]; then
+      BIN="$TRIM_APPDEST/server/anibox-arm64"
     fi
     ;;
 esac
 
-PIDFILE="$TRIM_PKGVAR/fntvplus.pid"
-LOG="$TRIM_PKGVAR/fntvplus.log"
-SOCK="$TRIM_APPDEST/fntvplus.sock"
+PIDFILE="$TRIM_PKGVAR/anibox.pid"
+LOG="$TRIM_PKGVAR/anibox.log"
+SOCK="$TRIM_APPDEST/anibox.sock"
 
 log() {
   mkdir -p "$TRIM_PKGVAR" 2>/dev/null || true
@@ -69,10 +69,10 @@ start() {
 
   rm -f "$SOCK" 2>/dev/null || true
 
-  # 纯统一网关模式：--port "" 禁用独立 TCP 端口监听，仅通过 ${TRIM_APPDEST}/fntvplus.sock 响应 fnOS 统一网关。
+  # 纯统一网关模式：--port "" 禁用独立 TCP 端口监听，仅通过 ${TRIM_APPDEST}/anibox.sock 响应 fnOS 统一网关。
   nohup "$BIN" \
     --port "" \
-    --socket "fntvplus.sock" \
+    --socket "anibox.sock" \
     --version "${TRIM_APPVER:-}" \
     --etc "$TRIM_PKGETC" \
     --var "$TRIM_PKGVAR" \

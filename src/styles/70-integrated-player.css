@@ -60,7 +60,14 @@ html[data-intp-phase="entering"] .app-shell > .main-row {
   animation: intpRowEnter 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-html[data-intp-phase="playing"] .app-shell > .main-row,
+html[data-intp-phase="playing"] .app-shell > .main-row {
+  transform-origin: center center;
+  transform: scale(1.036);
+  /* [perf] 播片期间主窗已隐藏，移除全屏 filter: blur 避免 WebView2 后台空算离屏高斯模糊；
+     退播进入 exiting（主窗显示前 20ms）再恢复景深柔焦，肉眼过渡零差异。 */
+  filter: none;
+}
+
 html[data-intp-phase="exiting"] .app-shell > .main-row {
   transform-origin: center center;
   transform: scale(1.036);
@@ -135,7 +142,13 @@ html[data-intp-phase="returned"] .app-shell > .main-row {
   animation: intpVeilIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.intp-curtain.is-playing,
+.intp-curtain.is-playing {
+  opacity: 1;
+  background: rgba(12, 14, 20, 0.24);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .intp-curtain.is-exiting {
   opacity: 1;
   background: rgba(12, 14, 20, 0.14);

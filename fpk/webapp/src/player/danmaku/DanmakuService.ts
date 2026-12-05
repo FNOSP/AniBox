@@ -48,17 +48,29 @@ export interface DanmakuMeta {
   sources?: DanmakuSourceDetail[];
 }
 
-/** 屏蔽词/类型过滤（继承 fpk 网页端语义）。 */
-interface FilterConfig {
+/** 屏蔽词/类型过滤（继承 fpk 网页端语义，补齐 mpv danmaku-block 彩色弹幕开关）。 */
+export interface FilterConfig {
   blacklist: string[]; // 屏蔽词（子串匹配，大小写不敏感）
-  blockTypes: number[]; // 类型屏蔽（4=底部 5=顶部；滚动 1/2/3）
+  blockTypes: number[]; // 类型屏蔽（1/2/3=滚动 4=底部 5=顶部）
+  blockColor?: boolean; // 屏蔽非白色彩色弹幕（对齐 modernz.lua:4349）
 }
 
 const LS_FILTER_KEY = "fntv:webapp-danmaku-filter";
 
+export interface DanmakuContextMeta {
+  title: string;
+  ep: number;
+  season: number;
+  isMovie: boolean;
+}
+
 export class DanmakuService {
   private allItems: DanmakuItem[] = [];
+  /** [lc-2579] 未经屏蔽词/类型过滤的原始条目。过滤要能来回切换，
+   *  必须保留一份原样数据，否则「先屏蔽顶部、再取消」时被丢的条目回不来。 */
+  private rawItems: DanmakuItem[] = [];
   private meta: DanmakuMeta | null = null;
+  private contextMeta: DanmakuContextMeta = { title: "", ep: 0, season: 0, isMovie: false };
   private filter: FilterConfig = { blacklist: [], blockTypes: [] };
   private offsetSec = 0; // 时间轴校正（bridge 偏移存储已有，本地镜像）
   /** 当前已喂给渲染核的窗口下标（-1 = 未喂）。 */
@@ -67,23 +79,52 @@ export class DanmakuService {
   private loading = false;
   private inflight = false;
   private lastGuid: string | null = null;
-  /** guid → 结果的内存 LRU（照 danmakuWeb：上限 3，控内存）。 */
-  private cache = new Map<string, { items: DanmakuItem[]; meta: DanmakuMeta | null }>();
+  /** guid → 结果的内存 LRU（照 danmakuWeb：上限 3，控内存）。
+   *  [lc-2579] raw = 原始条目，items = 按当时过滤配置算出的结果；
+   *  命中时用 raw 按**当前**配置重算，屏蔽项切换才不会互相污染。 */
+  private cache = new Map<string, { raw: DanmakuItem[]; items: DanmakuItem[]; meta: DanmakuMeta | null }>();
   private static CACHE_MAX = 3;
 
   onLoaded?: (items: DanmakuItem[], meta: DanmakuMeta | null) => void;
   onError?: (e: string) => void;
 
   constructor() {
+    this.filter = DanmakuService.loadFilter();
+    try {
+      const off = localStorage.getItem(LS_OFFSET_KEY);
+      if (off) this.offsetSec = Number(off) || 0;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /* ── 过滤配置单源持久化（设置页与播放页共享同一份 localStorage 键）── */
+  static loadFilter(): FilterConfig {
+    const out: FilterConfig = { blacklist: [], blockTypes: [], blockColor: false };
     try {
       const raw = localStorage.getItem(LS_FILTER_KEY);
       if (raw) {
         const f = JSON.parse(raw);
-        if (Array.isArray(f.blacklist)) this.filter.blacklist = f.blacklist;
-        if (Array.isArray(f.blockTypes)) this.filter.blockTypes = f.blockTypes;
+        if (Array.isArray(f.blacklist)) out.blacklist = f.blacklist.map(String).filter(Boolean);
+        if (Array.isArray(f.blockTypes)) out.blockTypes = f.blockTypes.map(Number).filter(Number.isFinite);
+        if (typeof f.blockColor === "boolean") out.blockColor = f.blockColor;
       }
-      const off = localStorage.getItem(LS_OFFSET_KEY);
-      if (off) this.offsetSec = Number(off) || 0;
+    } catch {
+      /* ignore */
+    }
+    return out;
+  }
+
+  static saveFilter(filter: FilterConfig): void {
+    try {
+      localStorage.setItem(
+        LS_FILTER_KEY,
+        JSON.stringify({
+          blacklist: Array.isArray(filter.blacklist) ? filter.blacklist : [],
+          blockTypes: Array.isArray(filter.blockTypes) ? filter.blockTypes : [],
+          blockColor: !!filter.blockColor,
+        }),
+      );
     } catch {
       /* ignore */
     }
@@ -116,16 +157,16 @@ export class DanmakuService {
   }
 
   /* ── 屏蔽词（§8.4：即时生效）── */
-  setFilter(blacklist: string[], blockTypes: number[]): void {
-    this.filter = { blacklist, blockTypes };
-    try {
-      localStorage.setItem(LS_FILTER_KEY, JSON.stringify(this.filter));
-    } catch {
-      /* ignore */
-    }
+  setFilter(blacklist: string[], blockTypes: number[], blockColor = this.filter.blockColor): void {
+    this.filter = { blacklist, blockTypes, blockColor: !!blockColor };
+    DanmakuService.saveFilter(this.filter);
   }
   getFilter(): FilterConfig {
-    return { ...this.filter, blacklist: this.filter.blacklist.slice(), blockTypes: this.filter.blockTypes.slice() };
+    return {
+      blacklist: this.filter.blacklist.slice(),
+      blockTypes: this.filter.blockTypes.slice(),
+      blockColor: !!this.filter.blockColor,
+    };
   }
 
   /* ── 时间轴校正 ── */
@@ -145,6 +186,25 @@ export class DanmakuService {
     this.segmentSize = Math.max(30, sec);
   }
 
+  /** 注入播放页已知的片名/集号/季号，供搜索候选、手动选源与清除缓存兜底。 */
+  setContextMeta(patch: Partial<DanmakuContextMeta>): void {
+    this.contextMeta = {
+      title: patch.title !== undefined ? String(patch.title || "").trim() : this.contextMeta.title,
+      ep: patch.ep !== undefined ? Number(patch.ep) || 0 : this.contextMeta.ep,
+      season: patch.season !== undefined ? Number(patch.season) || 0 : this.contextMeta.season,
+      isMovie: patch.isMovie !== undefined ? !!patch.isMovie : this.contextMeta.isMovie,
+    };
+  }
+
+  private resolveContext(overrideTitle?: string, overrideEp?: number): DanmakuContextMeta {
+    const m = this.meta;
+    const title = String(overrideTitle || m?.searchTitle || m?.matchedTitle || this.contextMeta.title || "").trim();
+    const ep = overrideEp && overrideEp > 0 ? overrideEp : Number(m?.ep || this.contextMeta.ep || 0) || 0;
+    const season = Number(m?.season || this.contextMeta.season || 0) || 0;
+    const isMovie = typeof m?.isMovie === "boolean" ? m.isMovie : this.contextMeta.isMovie;
+    return { title, ep, season, isMovie };
+  }
+
   /** 拉取弹幕（同一 guid 单飞 + LRU 命中）。 */
   async load(guid: string, opts: { force?: boolean } = {}): Promise<void> {
     if (!guid) return;
@@ -154,32 +214,45 @@ export class DanmakuService {
     if (hit && !opts.force) {
       this.cache.delete(guid);
       this.cache.set(guid, hit);
-      this.allItems = hit.items;
+      this.rawItems = hit.raw;
+      this.allItems = this.filterItems(hit.raw); // [lc-2579] 命中缓存也按当前过滤重跑
       this.meta = hit.meta;
       this.lastGuid = guid;
       this.fedSegment = -1;
-      this.onLoaded?.(hit.items, hit.meta);
+      this.onLoaded?.(this.allItems, hit.meta);
       return;
     }
     this.loading = true;
     this.inflight = true;
     try {
       const r = await invoke<any>("danmaku:prepare-web", [guid]);
+      const meta = (r?.meta ?? null) as DanmakuMeta | null;
+      if (meta) {
+        this.meta = meta;
+        this.setContextMeta({
+          title: meta.searchTitle || meta.matchedTitle || this.contextMeta.title,
+          ep: meta.ep,
+          season: meta.season,
+          isMovie: meta.isMovie,
+        });
+      }
       if (r && r.ok === false) {
         this.onError?.(String(r.error ?? "弹幕获取失败"));
         return;
       }
-      const items = this.filterItems(toStringItems(r?.items ?? r?.danmaku ?? []));
-      const meta = (r?.meta ?? null) as DanmakuMeta | null;
+      // [lc-2579] 先存原始条目，过滤结果另算（保证屏蔽项可来回切换）
+      const raw = toStringItems(r?.items ?? r?.danmaku ?? []);
+      const items = this.filterItems(raw);
       if (r?.maxScreen) this.onMaxScreen?.(Number(r.maxScreen) || 0);
       // LRU
       this.cache.delete(guid);
-      this.cache.set(guid, { items, meta });
+      this.cache.set(guid, { raw, items, meta });
       while (this.cache.size > DanmakuService.CACHE_MAX) {
         const oldest = this.cache.keys().next().value;
         if (oldest === undefined) break;
         this.cache.delete(oldest);
       }
+      this.rawItems = raw;
       this.allItems = items;
       this.meta = meta;
       this.lastGuid = guid;
@@ -202,12 +275,25 @@ export class DanmakuService {
     return this.meta;
   }
 
+  /** [lc-2579] 未经过滤的原始条目（面板切换屏蔽项时用于重新过滤，不重发请求）。 */
+  get rawAll(): DanmakuItem[] {
+    return this.rawItems;
+  }
+
+  /** [lc-2579] 按当前过滤配置重算 allItems（不发请求）。 */
+  applyFilterTo(raw: DanmakuItem[]): void {
+    this.rawItems = raw;
+    this.allItems = this.filterItems(raw);
+  }
+
   /** 屏蔽词/类型过滤（多源合并重复 ±2s 同文本去重在 bridge 侧已做，本地 ±1s 由渲染核做）。 */
   private filterItems(items: DanmakuItem[]): DanmakuItem[] {
     const bl = this.filter.blacklist.map((s) => s.toLowerCase());
     const bt = new Set(this.filter.blockTypes);
+    const blockColor = !!this.filter.blockColor;
     return items.filter((d) => {
       if (bt.has(d.type)) return false;
+      if (blockColor && (d.color & 0xffffff) !== 0xffffff) return false;
       if (bl.length > 0) {
         const t = d.text.toLowerCase();
         for (const w of bl) {
@@ -218,19 +304,13 @@ export class DanmakuService {
     });
   }
 
-  /** 分段喂（§8.1：60s 窗口，只把当前窗口交给渲染核）。
-   *  返回值 = [segmentStart, segmentEnd) 内的弹幕（已含时间轴校正）；窗口没变返回 null。 */
-  feed(tSec: number): { items: DanmakuItem[]; from: number; to: number } | null {
-    const t = tSec - this.offsetSec;
-    const idx = Math.floor(Math.max(0, t) / this.segmentSize);
-    if (idx === this.fedSegment) return null;
-    this.fedSegment = idx;
-    const from = idx * this.segmentSize;
-    const to = from + this.segmentSize;
-    // 窗口带前后各 2s 预垫，避免切窗瞬间边界弹幕丢
-    const items = this.allItems.filter((d) => d.time >= from - 2 && d.time < to + 2);
-    return { items, from, to };
-  }
+  /* [lc-2579] 分段喂（feed）已移除。
+     原设计按 60s 窗口只把当前窗口交给渲染核，但调用方每跨窗都会调
+     engine.loadItems() —— 而它内部会 resetRenderState（清 active、cursor 归零）。
+     结果是跨窗瞬间在飞的弹幕全部消失，且一旦落进没有弹幕的窗口，engine 的
+     items 被换成空数组后整段都画不出东西（实测 878s 采样零像素，根因即此）。
+     现在改为一次装全量：引擎自带 cursor 二分定位 + 同屏硬顶 200 + 位图按需生成，
+     单集一两万条也无压力。分段窗口下标仍保留在 fedSegment 里仅供兼容。 */
 
   /** 全量（面板统计/导出用）。 */
   get all(): DanmakuItem[] {
@@ -241,28 +321,58 @@ export class DanmakuService {
     return this.allItems.length;
   }
 
-  /** 手动搜索候选（§8.2 面板：来源详情 + 手动搜索语义保留）。 */
+  /** 手动搜索候选（对齐 Go bridge danmaku/candidates：{title, ep, season}）。 */
   async searchCandidates(keyword: string): Promise<any[]> {
-    const r = await invoke<any>("danmaku:candidates", { keyword });
-    return Array.isArray(r?.list) ? r.list : Array.isArray(r?.candidates) ? r.candidates : [];
+    const q = String(keyword || "").trim();
+    if (!q) return [];
+    const ctx = this.resolveContext();
+    const r = await invoke<any>("danmaku:candidates", {
+      title: q,
+      keyword: q,
+      ep: ctx.ep,
+      season: ctx.season,
+    });
+    if (r && r.ok === false) {
+      throw new Error(String(r.error || "弹幕搜索失败"));
+    }
+    return Array.isArray(r?.candidates) ? r.candidates : Array.isArray(r?.list) ? r.list : [];
   }
 
+  /** 手动选定候选源（对齐 Go bridge danmaku/pick：{title, ep, season, isMovie, bvid}，失败绝不清空现有弹幕）。 */
   async pick(bvid: string, ep?: number): Promise<DanmakuItem[]> {
-    const r = await invoke<any>("danmaku:pick", { bvid, ep: ep ?? 0 });
-    const items = this.filterItems(toStringItems(r?.items ?? r?.danmaku ?? []));
+    const ctx = this.resolveContext(undefined, ep);
+    const r = await invoke<any>("danmaku:pick", {
+      title: ctx.title,
+      searchTitle: ctx.title,
+      ep: ctx.ep,
+      season: ctx.season,
+      isMovie: ctx.isMovie,
+      bvid,
+    });
+    if (!r || r.ok === false) {
+      throw new Error(String(r?.error || "选定弹幕源失败"));
+    }
+    const raw = toStringItems(r?.items ?? r?.danmaku ?? []);
+    const items = this.filterItems(raw);
+    this.rawItems = raw;
     this.allItems = items;
     this.fedSegment = -1;
-    this.meta = r?.meta ?? null;
+    this.meta = r?.meta ?? this.meta;
+    if (this.lastGuid) {
+      this.cache.set(this.lastGuid, { raw, items, meta: this.meta });
+    }
     this.onLoaded?.(items, this.meta);
     return items;
   }
 
-  /** 清除弹幕匹配（lc-1307 同语义：后端按剧清缓存 + 本地会话清理）。 */
+  /** 清除弹幕匹配（对齐 Go bridge danmaku/clear：{title}）。 */
   async clearMatch(): Promise<void> {
-    if (this.lastGuid) {
-      await invoke("danmaku:clear", { guid: this.lastGuid }).catch(() => {});
+    const ctx = this.resolveContext();
+    if (ctx.title) {
+      await invoke("danmaku:clear", { title: ctx.title, searchTitle: ctx.title }).catch(() => {});
     }
     this.cache.clear();
+    this.rawItems = [];
     this.allItems = [];
     this.meta = null;
     this.lastGuid = null;

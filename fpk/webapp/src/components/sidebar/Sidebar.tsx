@@ -20,11 +20,13 @@ export const SIDEBAR_CATS = [
 ];
 
 
+const PROJECT_AUTHOR_NAME = "YDMY·彩奈";
+const PROJECT_GITHUB_URL = "https://github.com/FNOSP/AniBox";
+const PROJECT_GITHUB_DISPLAY = "github.com/FNOSP/AniBox";
+
 export function Sidebar({
   activeGuid,
   collapsed,
-  username,
-  server,
   sum,
   favTotal,
   onOpenFav,
@@ -34,7 +36,6 @@ export function Sidebar({
   onOpenGallery,
   onHome,
   onOpenSettings,
-  onOpenAccount,
   onOpenFeedback,
   onOpenHistory,
   feedbackUnread = 0,
@@ -59,8 +60,8 @@ export function Sidebar({
   onHome: () => void;
   /** [lc-128] 打开设置面板（缓存上限 / 占用 / 清理 + 关于） */
   onOpenSettings: () => void;
-  /** [lc-1886] 点击底部用户行（logo + 用户名 + 服务器）→ 打开设置面板并直接落到「账号」页 */
-  onOpenAccount: () => void;
+  /** 保留向后兼容签名，底部卡片已改为跳转项目 GitHub 主页 */
+  onOpenAccount?: () => void;
   /** [lc-1599] 打开反馈面板（工单制：提交 / 我的工单 / 会话） */
   onOpenFeedback: () => void;
   /** [lc-1615] 打开观影记录页（原「阶段3接入」toast 占位改真页面） */
@@ -162,29 +163,21 @@ export function Sidebar({
           </div>
         );
       })}
-      {/* 底部：用户行 + 快捷操作卡 —— 结构与样式逐行复刻主仓库 embyWall.ts injectSettingsUI */}
-      <div
+      {/* 底部：项目署名与 GitHub 仓库入口卡片 + 快捷操作卡 */}
+      <a
         className="side-userrow side-userrow-btn"
-        role="button"
-        tabIndex={0}
-        title="账号设置"
-        onClick={onOpenAccount}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onOpenAccount();
-          }
-        }}
+        href={PROJECT_GITHUB_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={PROJECT_GITHUB_URL}
+        style={{ textDecoration: "none", color: "inherit" }}
       >
-        <img className="side-avatar" src="/anibox-logo.png" alt="AniBox" />
+        <img className="side-avatar" src={`${import.meta.env.BASE_URL}anibox-logo-128.png`} alt="AniBox" />
         <div className="side-usermeta">
-          <div className="side-user-name">{username || "未登录"}</div>
-          {/* 未登录（游客态）时不展示上一次登录残留的服务器地址，避免误导 */}
-          <div className="side-user-server">
-            {username && server ? server.replace(/^https?:\/\//, "") : "未连接"}
-          </div>
+          <div className="side-user-name">{PROJECT_AUTHOR_NAME}</div>
+          <div className="side-user-server">{PROJECT_GITHUB_DISPLAY}</div>
         </div>
-      </div>
+      </a>
       <div className="side-actions" ref={panelRef}>
         {cardFold ? (
           <div className="sa-pane sa-icons" key="icons">

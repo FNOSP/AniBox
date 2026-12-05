@@ -16,10 +16,10 @@ package webapp
 import (
 	"embed"
 	"io/fs"
-	"log"
 	"net/http"
-	"path"
 	"strings"
+
+	"fntvplus/internal/gateway"
 )
 
 //go:embed all:dist
@@ -39,26 +39,16 @@ func Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// §7 路线 B：多线程 wasm 的前提（SharedArrayBuffer 需要 COOP/COEP）
 		h := w.Header()
-		if strings.HasSuffix(r.URL.Path, ".js") || strings.HasSuffix(r.URL.Path, ".html") {
-			// 诊断：embed FS 实际成员（临时，联调用）
-			var names []string
-			_ = fs.WalkDir(distFS, "dist", func(p string, d fs.DirEntry, err error) error {
-				if err == nil && !d.IsDir() && len(names) < 12 {
-					names = append(names, p)
-				}
-				return nil
-			})
-			stErr := "nil"
-			if _, err := fs.Stat(sub, strings.TrimPrefix(upathOf(r), "/")); err != nil {
-				stErr = err.Error()
-			}
-			log.Printf("[webapp-diag] %s | embed成员样例=%v | upath=%s | statErr=%s", r.URL.Path, names, upathOf(r), stErr)
-		}
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Embedder-Policy", "credentialless")
 
-		// 清理路径（防 /../ 穿越；FileServer 自带，但先归一便于 fallback 判断）
-		upath := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/app/fntvplus/web"))
+		// 标准化路径并拒绝目录穿越（统一网关安全规则）
+		rawSub := strings.TrimPrefix(r.URL.Path, "/app/fntvplus/web")
+		upath, ok := gateway.SafeCleanPath(rawSub)
+		if !ok {
+			http.Error(w, "invalid path", http.StatusBadRequest)
+			return
+		}
 		if upath == "/" || upath == "" {
 			serveIndex(w, sub)
 			return
@@ -80,10 +70,6 @@ func Handler() http.HandlerFunc {
 		// SPA fallback：前端路由直达刷新（如 /web/detail）回壳
 		serveIndex(w, sub)
 	}
-}
-
-func upathOf(r *http.Request) string {
-	return path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/app/fntvplus/web"))
 }
 
 func serveIndex(w http.ResponseWriter, sub fs.FS) {

@@ -107,8 +107,8 @@
   border-radius: var(--r-full);
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 .hist-vbtn {
   width: 28px;
@@ -670,6 +670,12 @@
   background-size: cover;
   background-position: center;
 }
+.hist-poster-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .hist-scrim {
   position: absolute;
   inset: 0;
@@ -721,8 +727,8 @@
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--r-sm);
   background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.15);
 }
@@ -835,8 +841,8 @@
   justify-content: center;
   padding: var(--sp-5);
   background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   animation: histOverlayIn var(--dur-tap) ease both;
 }
 @keyframes histOverlayIn {

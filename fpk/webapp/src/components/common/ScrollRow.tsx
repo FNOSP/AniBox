@@ -21,14 +21,15 @@ export function ScrollRow({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [hover, setHover] = useState(false);
   const [atStart, setAtStart] = useState(true);
-  const [atEnd, setAtEnd] = useState(false);
+  const [atEnd, setAtEnd] = useState(true);
 
   const sync = useCallback(() => {
     const el = boxRef.current;
     if (!el) return;
     // 1px 容差：分数缩放（125%/150%）下 scrollLeft 是小数，等于阈值时不该误判成"还能滚"
+    const max = el.scrollWidth - el.clientWidth;
     setAtStart(el.scrollLeft <= 1);
-    setAtEnd(el.scrollLeft + el.clientWidth >= el.scrollWidth - 1);
+    setAtEnd(max <= 1 || el.scrollLeft >= max - 1);
     // [lc-1409] 箭头要**相对图片区域垂直居中**（用户要求），而不是相对整行 ——
     //   整行还含图片下方的标题/副标题，按整行居中会让箭头落到图片偏下的位置。
     //   这里量出第一张卡片的图片高度写进 CSS 变量（.poster-box 有 aspect-ratio，
@@ -69,6 +70,10 @@ export function ScrollRow({
     el.scrollBy({ left: dir * step, behavior: "smooth" });
   };
 
+  /* [lc-2403] 与 Polaris 影院详情页同款边缘渐隐方向：仅在还能继续滚的一侧淡出 */
+  const fade: "none" | "start" | "end" | "both" =
+    atStart && atEnd ? "none" : atStart ? "end" : atEnd ? "start" : "both";
+
   return (
     <div
       className={`srow${inSec ? " insec" : ""}`}
@@ -78,6 +83,7 @@ export function ScrollRow({
     >
       <div
         className={`hscroll${boxClass ? ` ${boxClass}` : ""}${center ? " srow-center" : ""}`}
+        data-fade={fade}
         ref={boxRef}
       >
         {center ? <div className="srow-track">{children}</div> : children}

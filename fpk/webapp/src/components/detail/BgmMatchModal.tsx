@@ -1,4 +1,4 @@
-/* 手动切换 / 纠正 Bangumi 条目匹配弹层（FPK WebApp 同步版）。 */
+/* 手动切换 / 纠正 Bangumi 条目匹配弹层。 */
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@/platform";
@@ -25,6 +25,7 @@ type Props = {
   originalTitle?: string;
   currentSubjectId?: number | null;
   onClose: () => void;
+  /** 选定新条目（m 为 BgmMatch）或解除绑定（m 为 null）后的回调。 */
   onApplied: (m: BgmMatch | null, action: "override" | "clear" | "disable") => void;
 };
 

@@ -88,7 +88,9 @@ export function PlatformConnectCard({
             </div>
             {traktStatus?.connected && traktStats && (
               <div className="dhub-conn-meta">
-                已看电影 {traktStats.watchedMovies} / 剧集 {traktStats.watchedShows} / 播放 {traktStats.totalPlays} 次
+                播放次数 {traktStats.totalPlays.toLocaleString()} / 剧集{" "}
+                {traktStats.watchedShows.toLocaleString()} / 评论{" "}
+                {(traktStats.commentsCount ?? 0).toLocaleString()}
               </div>
             )}
           </div>

@@ -37,7 +37,7 @@
   flex-direction: column;
   /* [lc-1419] gap 归零：头部与列表是**同一张卡片的两块**，留缝就又把它们切开了 */
   gap: 0;
-  max-height: calc(100vh - 70px);
+  max-height: calc(var(--vh) - 70px);
 }
 
 /* ── 左列：封面（含播放入口）+ 右侧信息框 ──
@@ -88,8 +88,8 @@
   border: none;
   border-radius: var(--r-full);
   background: rgba(10, 14, 24, 0.62);
-  backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   color: #fff;
   font-size: var(--fs-ctl);
   font-weight: 700;

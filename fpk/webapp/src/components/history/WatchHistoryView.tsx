@@ -142,7 +142,11 @@ function bucketOf(ts?: number): TimeBucket {
 /** 条目 → 筛选分类（在线源按 source；其余按类型：Movie=电影，其它归剧集） */
 function catOf(it: HistoryItem): Exclude<Filter, "全部"> {
   if (it.source === "webrs") return "在线源";
-  return it.type === "Movie" ? "电影" : "剧集";
+  return String(it.type ?? "").toLowerCase() === "movie" ? "电影" : "剧集";
+}
+
+function isHistoryDone(it: HistoryItem): boolean {
+  return (it.progress ?? 0) >= 0.999;
 }
 
 /** 相对时间（口径照抄原项目 formatAgo；无时间戳 → 未记录时间） */
@@ -307,8 +311,8 @@ export function WatchHistoryView({
   }, [items, filter, showWebrs, showPersonal]);
 
   // 双栏拆分（照抄原项目：已看完 = 进度≥1；其余 = 在观看）
-  const done = useMemo(() => filtered.filter((it) => (it.progress ?? 0) >= 1), [filtered]);
-  const watching = useMemo(() => filtered.filter((it) => (it.progress ?? 0) < 1), [filtered]);
+  const done = useMemo(() => filtered.filter(isHistoryDone), [filtered]);
+  const watching = useMemo(() => filtered.filter((it) => !isHistoryDone(it)), [filtered]);
 
   /** [lc-1620] 时间线视图的分组（今天/昨天/本周/更早；空桶不渲染） */
   const groups = useMemo(() => {
@@ -346,7 +350,7 @@ export function WatchHistoryView({
       if (ts >= monthStart) monthCount++;
     }
     const total = items.length;
-    const doneN = items.filter((it) => (it.progress ?? 0) >= 1).length;
+    const doneN = items.filter(isHistoryDone).length;
     return {
       activeDays: activeDays.size,
       monthCount,
@@ -379,13 +383,14 @@ export function WatchHistoryView({
       showNote("在线源条目暂无可打开的详情页 —— 可在对应作品的「在线资源」面板中继续播放");
       return;
     }
+    const isMovie = String(it.type ?? "").toLowerCase() === "movie";
     setDetail(null);
     onOpenItem({
       guid: it.seriesGuid || it.guid,
       title: it.title,
       poster: it.poster || undefined,
       // 剧集有剧 guid → TV（完整季/集详情）；缺剧 guid 时退化为集条目形态（仍能打开，不会空等选集）
-      type: it.type === "Movie" ? "Movie" : it.seriesGuid ? "TV" : "Episode",
+      type: isMovie ? "Movie" : it.seriesGuid ? "TV" : "Episode",
     });
   };
 
@@ -722,6 +727,37 @@ export function WatchHistoryView({
   );
 }
 
+/* ── 封面图片（带渐变兜底与加载失败平滑降级，杜绝 CSS url() 特殊字符失效或裂图黑块） ── */
+function HistoryPoster({
+  poster,
+  title,
+  className,
+}: {
+  poster?: string;
+  title: string;
+  className: string;
+}) {
+  const src = poster ? imgUrl(poster) : "";
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    setBroken(false);
+  }, [src]);
+  return (
+    <div className={className} style={{ background: artForName(title) }}>
+      {src && !broken && (
+        <img
+          className="hist-poster-img"
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setBroken(true)}
+        />
+      )}
+    </div>
+  );
+}
+
 /* ── 海报卡（照抄原项目 .wh-card：2:3 封面 + 底部渐隐 + 星星/名称/副行 + 进度条 + 来源角标） ── */
 
 function HistoryCard({
@@ -750,14 +786,7 @@ function HistoryCard({
       title={isWebrs && it.sourceName ? `在线源：${it.sourceName}` : it.title}
       style={{ animationDelay: `${Math.min(delay, 11) * 0.03}s` }}
     >
-      <div
-        className="hist-art"
-        style={
-          it.poster
-            ? { backgroundImage: `url(${imgUrl(it.poster)})` }
-            : { background: artForName(it.title || it.guid) }
-        }
-      />
+      <HistoryPoster className="hist-art" poster={it.poster} title={it.title || it.guid} />
       <div className="hist-scrim" />
       <span className={`hist-badge${isWebrs ? " webrs" : ""}`}>{isWebrs ? "在线源" : "飞牛"}</span>
       {pct > 0 && pct < 100 && (
@@ -799,14 +828,7 @@ function HistoryRow({
       title={isWebrs && it.sourceName ? `在线源：${it.sourceName}` : it.title}
       style={{ animationDelay: `${Math.min(delay, 9) * 0.035}s` }}
     >
-      <div
-        className="hist-lposter"
-        style={
-          it.poster
-            ? { backgroundImage: `url(${imgUrl(it.poster)})` }
-            : { background: artForName(it.title || it.guid) }
-        }
-      />
+      <HistoryPoster className="hist-lposter" poster={it.poster} title={it.title || it.guid} />
       <div className="hist-linfo">
         <div className="hist-lhead">
           <span className="hist-ltitle">{it.title || "未知作品"}</span>
@@ -858,6 +880,11 @@ function HistoryDetail({
   const [score, setScore] = useState(rating.score);
   const [review, setReview] = useState(rating.review);
   const [saving, setSaving] = useState(false);
+  const [posterBroken, setPosterBroken] = useState(false);
+  const detailPosterSrc = it.poster ? imgUrl(it.poster) : "";
+  useEffect(() => {
+    setPosterBroken(false);
+  }, [detailPosterSrc]);
   // [lc-1616] 可选：顺带把「看过」状态同步到 BGM（默认关闭；仓库无写 BGM 评分的命令，
   //   只能借已有的 bgm_collect_set 标状态 —— 绝不擅自改用户 BGM 数据）。
   const [syncBgm, setSyncBgm] = useState(false);
@@ -971,8 +998,13 @@ function HistoryDetail({
     <div className="hist-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="hist-detail">
         <div className="hist-detail-hero">
-          {it.poster ? (
-            <img className="hist-detail-poster" src={imgUrl(it.poster)} alt="" />
+          {detailPosterSrc && !posterBroken ? (
+            <img
+              className="hist-detail-poster"
+              src={detailPosterSrc}
+              alt=""
+              onError={() => setPosterBroken(true)}
+            />
           ) : (
             <div className="hist-detail-poster fallback" style={{ background: artForName(it.title || it.guid) }} />
           )}

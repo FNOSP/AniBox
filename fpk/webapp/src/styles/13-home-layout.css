@@ -30,8 +30,21 @@
   z-index: 20;
   display: flex;
   gap: var(--sp-3);
-  overflow-x: auto;
+  /* [lc-2628] **不再自己横向滚动** —— 横向滚动交给内层 ScrollRow 的 `.hscroll`
+     （它带左右雪佛龙）。这里必须保持 visible，否则箭头会被裁掉。 */
+  overflow: visible;
   padding-bottom: 4px;
+}
+.lib-strip .srow {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.lib-strip .hscroll.lib-strip-row {
+  gap: var(--sp-3);
+  padding-bottom: 0;
+}
+.lib-strip .hscroll.lib-strip-row .lib-strip-card {
+  flex: 0 0 auto;
 }
 .lib-strip::-webkit-scrollbar {
   height: 6px;
@@ -211,8 +224,8 @@
   overflow-y: auto;
   border-radius: var(--r-lg);
   background: rgba(30, 34, 52, 0.92);
-  backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.28);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
   padding: var(--sp-3) var(--sp-3);

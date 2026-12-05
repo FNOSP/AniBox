@@ -221,6 +221,26 @@ export type MediaSpecs = {
 };
 
 
+/** [lc-2568] 详情页技术规格区：弹幕单源摘要（照桌面 types.ts 同定义）。 */
+export type DanmakuSourceSummary = {
+  id: "danmu_api" | "bilibili" | "dandanplay" | string;
+  label: string;
+  status: "hit" | "mapped" | "ready" | "miss" | "disabled" | "error" | string;
+  count: number | null;
+  detail: string;
+};
+
+/** [lc-2568] 当前分集弹幕三源数据摘要（danmaku_detail_summary 返回体）。 */
+export type DanmakuSummary = {
+  totalCount: number;
+  hitSources: number;
+  readySources: number;
+  episodeLabel: string;
+  sources: DanmakuSourceSummary[];
+  extraCount: number;
+  biliLoggedIn?: boolean | null;
+};
+
 export type Season = {
   guid: string;
   title: string;
@@ -300,7 +320,7 @@ export type BgmComment = {
 };
 
 
-export type PlayTarget = { guid: string; title: string; tvTitle?: string };
+export type PlayTarget = { guid: string; title: string; tvTitle?: string; mediaGuid?: string };
 
 /** Bangumi 角色（/v0/subjects/{id}/characters，裸数组）：relation=主角/配角/客串；type=分类；
  *  actors=声优列表（取首位展示）；images 与吐槽头像同形（large/grid/medium/small，可相对路径）。 */
@@ -602,6 +622,11 @@ export type AppSettings = {
    *  与 movieDetailStyle 的关系：polaris 生效时它接管整个详情页（电影/剧集都走同一套），
    *  movieDetailStyle 只在 original 下决定电影用 classic 还是 editorial。 */
   detailStyle?: "original" | "polaris";
+  /** [lc-2569] 网页端整体界面缩放（1.0~1.5，默认 1.15）。
+   *  桌面版是给 Tauri 窗口设计的尺寸，网页端全屏（1736 CSS px 宽的大屏）下
+   *  同一套 px 会显得稀疏、字小。用 CSS zoom 等比放大所有尺寸（Chromium 原生、
+   *  100vh/fixed 自动补偿），不改任何组件的 px 值。只在 webapp 生效。 */
+  uiScale?: number;
   launchPage: "home" | "discover";
   autoLogin: boolean;
   /** [player] 播放器选择（默认 mpv = 随包自带）。后端始终返回，旧缓存可能缺省。 */

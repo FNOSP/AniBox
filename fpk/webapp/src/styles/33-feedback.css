@@ -1328,7 +1328,7 @@ a.fbx-btn {
   left: 50%;
   transform: translateX(-50%);
   bottom: 26px;
-  z-index: 90;
+  z-index: 200;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1339,15 +1339,26 @@ a.fbx-btn {
   max-width: min(520px, 86vw);
   padding: var(--sp-3) var(--sp-4);
   border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: var(--hover);
+  border: 1px solid var(--glass-border);
+  background: var(--toast-bg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
   color: var(--text-strong);
-  box-shadow: var(--shadow-card);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
   font-size: var(--fs-ctl);
+  font-weight: 500;
   line-height: 1.5;
   text-align: center;
   white-space: normal;
   animation: app-toast-in var(--dur-move) ease;
+}
+[data-theme="dark"] .app-toast {
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+html.perf .app-toast {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 @keyframes app-toast-in {
   from {
@@ -1364,7 +1375,7 @@ a.fbx-btn {
 @media (max-width: 640px) {
   .fbx-card {
     width: 96vw;
-    max-height: calc(100vh - 84px); /* 扣掉 .ddet-mask 的上下内边距，窄窗口也不溢出 */
+    max-height: calc(var(--vh) - 84px); /* 扣掉 .ddet-mask 的上下内边距，窄窗口也不溢出 */
   }
   .fbx-hd {
     padding: var(--sp-4) var(--sp-4) var(--sp-3);

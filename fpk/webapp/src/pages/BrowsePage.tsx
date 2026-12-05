@@ -3,6 +3,7 @@
 // 分类 = item/list {tags:{type:[...]}}（get_items_global 语义，Sidebar SIDEBAR_CATS 的 types）。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../platform";
+import { useRefresh } from "../hooks/useRefresh";
 import { PosterCard } from "../components/common/PosterCard";
 import type { MediaItem } from "../types";
 
@@ -60,6 +61,15 @@ export function FavPage({
   useEffect(() => {
     void load(1);
   }, [load]);
+
+  const { tick: refreshTick, reportBusy } = useRefresh();
+  const lastRefreshTick = useRef(refreshTick);
+  useEffect(() => {
+    if (refreshTick === lastRefreshTick.current) return;
+    lastRefreshTick.current = refreshTick;
+    reportBusy("fav", true);
+    void load(1).finally(() => reportBusy("fav", false));
+  }, [refreshTick, load, reportBusy]);
 
   return (
     <main className="content browse-page">
@@ -140,6 +150,15 @@ export function CatPage({
     setItems([]);
     void load(1);
   }, [load]);
+
+  const { tick: refreshTick, reportBusy } = useRefresh();
+  const lastRefreshTick = useRef(refreshTick);
+  useEffect(() => {
+    if (refreshTick === lastRefreshTick.current) return;
+    lastRefreshTick.current = refreshTick;
+    reportBusy("cat", true);
+    void load(1).finally(() => reportBusy("cat", false));
+  }, [refreshTick, load, reportBusy]);
 
   return (
     <main className="content browse-page">

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"fntvplus/internal/config"
+	"fntvplus/internal/gateway"
 	"fntvplus/internal/inject"
 )
 
@@ -29,34 +30,153 @@ type Info struct {
 	StartTime time.Time // 进程启动时刻：日志 API 只显示该时刻之后的行（当前版本会话）
 }
 
+// adminOnlySettingKeys 仅 NAS 管理员可修改的系统级/安全类配置键。
+var adminOnlySettingKeys = map[string]bool{
+	"enhancement_enabled": true,
+	"upstream":            true,
+	"inject_css":          true,
+	"securityEnabled":     true,
+	"securityPassword":    true,
+	"customProxyEnabled":  true,
+	"customProxy":         true,
+	"tmdbDirectConnect":   true,
+	"tmdbDirectIp":        true,
+	"tmdbApiKey":          true,
+	"dandanplayAppId":     true,
+	"dandanplayAppSecret": true,
+	"dandanplayEnabled":   true,
+	"danmuApiEnabled":     true,
+	"danmuApiBase":        true,
+	"statsEnabled":        true,
+	"systemPageUrl":       true,
+	"nasProxyEnabled":     true,
+	"downloadProxyEnabled": true,
+}
+
+// userPrefSettingKeys 支持按飞牛用户独立存储的界面/播放偏好键。
+var userPrefSettingKeys = map[string]bool{
+	"uiScale":               true,
+	"detailStyle":           true,
+	"movieDetailStyle":      true,
+	"carouselLogo":          true,
+	"carouselLogoEnabled":   true,
+	"carouselStyle":         true,
+	"launchPage":            true,
+	"detailBoxless":         true,
+	"wheelHScroll":          true,
+	"smartSkipEnabled":      true,
+	"biliDanmakuBlockTypes": true,
+	"biliDanmakuBlacklist":  true,
+	"playerAutoPlayNext":    true,
+	"playerAutoSkip":        true,
+	"playerAspectRatio":     true,
+	"playerSubFontScale":    true,
+	"playerSubBottom":       true,
+}
+
 // SettingsAPI 处理 GET（读配置）/ POST（改配置）。
-// 配置支持任意键（账号 token / 服务开关等平铺持久化，见 config.Extra）。
+// 业务鉴权（统一网关规范）：
+//   - 严禁通过本接口读写内部保留键（webapp_fn_token* / user_pref:*）；
+//   - 统一网关普通用户只能读写自身偏好，禁止修改系统级配置（返回 403），读取时脱敏系统敏感项；
+//   - 统一网关管理员与已通过访问密码验证的 TCP 入口可修改全局配置。
 func SettingsAPI(cfg *config.Config) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		u := gateway.FromContext(r.Context())
 		switch r.Method {
 		case http.MethodGet:
-			writeJSON(w, http.StatusOK, cfg.GetMap())
+			m := cfg.GetMap()
+			if u.ViaGateway {
+				// 合并当前用户专属 UI/播放偏好（多用户隔离）
+				for k, v := range cfg.GetUserPrefs(u.ScopeKey()) {
+					m[k] = v
+				}
+				if !u.IsAdmin {
+					// 普通用户隐藏系统级内部/敏感字段
+					for k := range adminOnlySettingKeys {
+						delete(m, k)
+						delete(m, k+"Set")
+					}
+					delete(m, "statsAnonId")
+					delete(m, "statsAnonIdSet")
+				}
+			}
+			writeJSON(w, http.StatusOK, m)
 		case http.MethodPost:
 			var patch map[string]any
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&patch); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad json"})
 				return
 			}
+			for k := range patch {
+				if config.IsInternalKey(k) {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "禁止直接修改内部凭据键"})
+					return
+				}
+			}
+			if u.ViaGateway && !u.IsAdmin {
+				userPatch := map[string]any{}
+				for k, v := range patch {
+					if adminOnlySettingKeys[k] {
+						writeJSON(w, http.StatusForbidden, map[string]string{"error": "修改系统设置需要 NAS 管理员权限"})
+						return
+					}
+					if userPrefSettingKeys[k] {
+						userPatch[k] = v
+					} else {
+						writeJSON(w, http.StatusForbidden, map[string]string{"error": "当前账号无权修改配置项: " + k})
+						return
+					}
+				}
+				if err := cfg.UpdateUserPrefs(u.ScopeKey(), userPatch); err != nil {
+					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+					return
+				}
+				// 回传当前用户视角配置
+				m := cfg.GetMap()
+				for k, v := range cfg.GetUserPrefs(u.ScopeKey()) {
+					m[k] = v
+				}
+				for k := range adminOnlySettingKeys {
+					delete(m, k)
+					delete(m, k+"Set")
+				}
+				writeJSON(w, http.StatusOK, m)
+				return
+			}
+			// 管理员（网关或 TCP）：把个人偏好同步写入自身作用域，同时更新全局配置保持兼容
+			if u.ViaGateway {
+				userPatch := map[string]any{}
+				for k, v := range patch {
+					if userPrefSettingKeys[k] {
+						userPatch[k] = v
+					}
+				}
+				if len(userPatch) > 0 {
+					_ = cfg.UpdateUserPrefs(u.ScopeKey(), userPatch)
+				}
+			}
 			if err := cfg.Update(patch); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
-			writeJSON(w, http.StatusOK, cfg.GetMap())
+			m := cfg.GetMap()
+			if u.ViaGateway {
+				for k, v := range cfg.GetUserPrefs(u.ScopeKey()) {
+					m[k] = v
+				}
+			}
+			writeJSON(w, http.StatusOK, m)
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	}
 }
 
-// StatusAPI 返回运行自检信息：版本 / 上游连通性 / payload 哈希 / 增强开关 / 日志路径。
-// 上游取「配置生效值」（管理页可热改），info.Upstream 仅作为回退默认值。
+// StatusAPI 返回运行自检信息：版本 / 上游连通性 / 网关身份上下文。
+// 非管理员经统一网关访问时，不暴露服务器内部日志路径与上游内网地址。
 func StatusAPI(cfg *config.Config, info Info) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		u := gateway.FromContext(r.Context())
 		effective := strings.TrimSpace(cfg.Get().Upstream)
 		if effective == "" {
 			effective = info.Upstream
@@ -69,17 +189,21 @@ func StatusAPI(cfg *config.Config, info Info) http.HandlerFunc {
 				_ = resp.Body.Close()
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		resp := map[string]any{
 			"version":             info.Version,
-			"upstream":            effective,
-			"upstream_default":    info.Upstream,
 			"upstream_ok":         upstreamOK,
 			"enhancement_enabled": cfg.Get().EnhancementEnabled,
-			"payload_hash":        info.Injector.Hash(),
-			"payload_bytes":       info.Injector.Len(),
-			"log_file":            filepath.Join(info.VarDir, "fntvplus.log"),
+			"gateway":             u,
 			"now":                 time.Now().Format(time.RFC3339),
-		})
+		}
+		if !u.ViaGateway || u.IsAdmin {
+			resp["upstream"] = effective
+			resp["upstream_default"] = info.Upstream
+			resp["payload_hash"] = info.Injector.Hash()
+			resp["payload_bytes"] = info.Injector.Len()
+			resp["log_file"] = filepath.Join(info.VarDir, "fntvplus.log")
+		}
+		writeJSON(w, http.StatusOK, resp)
 	}
 }
 

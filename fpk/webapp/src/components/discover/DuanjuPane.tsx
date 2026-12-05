@@ -1123,7 +1123,7 @@ export function DuanjuPane() {
                   <button key={d.id} type="button" className="dj-card" onClick={() => openDetail(d)}>
                     <span className="dj-poster">
                       {d.cover ? (
-                        <img src={djImg(d.cover)} alt="" loading="lazy" draggable={false} />
+                        <img src={djImg(d.cover)} referrerPolicy="no-referrer" alt="" loading="lazy" draggable={false} />
                       ) : (
                         <span className="dj-ph" aria-hidden="true" />
                       )}
@@ -1192,7 +1192,7 @@ export function DuanjuPane() {
               <button key={d.id} type="button" className="dj-card" onClick={() => openDetail(d)}>
                 <span className="dj-poster">
                   {d.cover ? (
-                    <img src={djImg(d.cover)} alt="" loading="lazy" draggable={false} />
+                    <img src={djImg(d.cover)} referrerPolicy="no-referrer" alt="" loading="lazy" draggable={false} />
                   ) : (
                     <span className="dj-ph" aria-hidden="true" />
                   )}
@@ -1255,7 +1255,7 @@ export function DuanjuPane() {
               <button key={d.id} type="button" className="dj-card" onClick={() => openDetail(d)}>
                 <span className="dj-poster">
                   {d.cover ? (
-                    <img src={djImg(d.cover)} alt="" loading="lazy" draggable={false} />
+                    <img src={djImg(d.cover)} referrerPolicy="no-referrer" alt="" loading="lazy" draggable={false} />
                   ) : (
                     <span className="dj-ph" aria-hidden="true" />
                   )}

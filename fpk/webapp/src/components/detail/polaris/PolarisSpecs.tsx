@@ -24,6 +24,8 @@
 import type { MediaSpecs, MediaVersion } from "../../../types";
 import { fmtBitrate, fmtBytes, fmtChannels } from "./shared";
 import { PolarisFilePath } from "./PolarisFilePath";
+import { PolarisDanmakuCard } from "./PolarisDanmakuCard";
+import type { DanmakuSummaryState } from "./useDanmakuSummary";
 
 /** 一格显示值：空则「—」。 */
 function v(x?: string | number | null): string {
@@ -35,14 +37,36 @@ export function PolarisSpecs({
   version,
   specs,
   filePath,
+  danmaku,
+  loading = false,
 }: {
-  /** 当前选中的视频流（没有则整块不渲染） */
+  /** 当前选中的视频流（没有且不在加载中则整块不渲染） */
   version: MediaVersion | null;
   specs: MediaSpecs | null;
   /** 当前版本的完整路径（资源详情行；空则不渲染该行） */
   filePath?: string;
+  /** 当前分集的弹幕三源数据摘要（有值则在最右侧展示第 5 张弹幕卡） */
+  danmaku?: DanmakuSummaryState | null;
+  /** 版本与规格是否正在拉取中 */
+  loading?: boolean;
 }) {
-  if (!version) return null;
+  if (!version) {
+    if (!loading) return null;
+    return (
+      <div className="pdt-specs" aria-hidden="true">
+        <div className="pdt-specs-grid">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="pdt-spec-group is-sk">
+              <div className="pdt-sk pdt-sk-spec-head" />
+              <div className="pdt-sk pdt-sk-spec-val" />
+              <div className="pdt-sk pdt-sk-spec-lbl" />
+            </div>
+          ))}
+        </div>
+        <div className="pdt-sk pdt-sk-filepath" />
+      </div>
+    );
+  }
 
   /* 音频：优先 play/info 记住的 audio_guid，其次第一条（与 Polaris 同口径） */
   const audioList = specs?.audio_streams ?? [];
@@ -69,7 +93,7 @@ export function PolarisSpecs({
 
   return (
     <div className="pdt-specs">
-      <div className="pdt-specs-grid">
+      <div className={`pdt-specs-grid${danmaku ? " has-danmaku" : ""}`}>
         <div className="pdt-spec-group">
           <div className="pdt-spec-head">文件信息</div>
           <div className="pdt-spec-item">
@@ -119,6 +143,8 @@ export function PolarisSpecs({
             <span className="pdt-spec-lbl">字幕流</span>
           </div>
         </div>
+
+        {danmaku && <PolarisDanmakuCard danmaku={danmaku} />}
       </div>
 
       {/* [lc-2406] 资源详情：原展开按钮的位置改成完整路径行 */}

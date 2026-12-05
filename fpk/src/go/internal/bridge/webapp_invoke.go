@@ -17,9 +17,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"fntvplus/internal/gateway"
 )
 
 // webappInvokeBody 统一入口请求体。
@@ -78,6 +81,14 @@ func (a webappArgs) raw(key string) json.RawMessage {
 // MountWebapp 把 webapp 命令族挂到 bridge 路由（Mount 末尾调用）。
 func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/invoke", b.webappInvoke)
+	// 账号密码登录桥 + OAuth 授权入口 + 注销接口，见 webapp_login.go
+	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/login", b.handleWebappLogin)
+	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/logout", b.handleWebappLogout)
+	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
+	// [lc-2535] 社区 v2 命令族 + 图片管线（token 服务端持有），见 community_invoke.go
+	b.MountCommunity(mux)
+	// [lc-2540] 桌面命令族（trakt_/bgm_/iptv_ 等下划线命名 → 各 desktop_*.go）
+	b.MountDesktop(mux)
 }
 
 // webappInvoke 统一命令分发。每个 case 对齐 Rust 侧命令注释里的飞牛端点。
@@ -104,6 +115,15 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	call := browserFnOSCall(r, body.Cookie)
+	// 按当前请求用户（统一网关 X-Trim-Userid 隔离 / TCP 作用域）提取专属 Trim-MC-token：
+	//   · 存在专属 token：以专属 token 覆盖 Authorization 与 Trim-MC-token Cookie（防止多用户串号）；
+	//   · 不存在专属 token：透传浏览器原始 Cookie（若用户在同域已登录飞牛影视，probe_session 会真探通过并自动绑定）。
+	if tok := b.TokenForRequest(r); tok != "" {
+		call.Authorization = tok
+		call.Cookie = mergeCookie(call.Cookie, "Trim-MC-token="+tok)
+	} else if ctok := extractCookieToken(call.Cookie); ctok != "" {
+		call.Authorization = ctok
+	}
 
 	// fnOS GET / POST 调用的两个薄壳：端点白名单内的路径 + 服务端 Authx 签名。
 	fnGet := func(path string) (map[string]any, error) {
@@ -170,8 +190,18 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, v)
-	case "get_continue_watching": // GET /v/api/v1/play/list（剧级改写在网页端 api 层做）
-		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/play/list") })
+	case "get_continue_watching": // GET /v/api/v1/play/list → 剧级改写（见 continue_watching.go）
+		b.webappCallFn(w, func() (map[string]any, error) { return b.handleContinueWatching(fnGet) })
+	case "get_watch_history": // 飞牛 play/list ∪ 服务端多用户台账 → 季/剧富化与作品级聚合（见 watch_history.go）
+		writeJSON(w, http.StatusOK, b.handleWatchHistory(r, args, fnGet))
+	case "get_watch_report": // 年度观影报告数据源（服务端多用户台账 + 日级热力图台账，不触网）
+		writeJSON(w, http.StatusOK, b.handleGetWatchReport(r, args))
+	case "record_watch_session": // 播放结束回填真实观看时长/进度/完成态
+		writeJSON(w, http.StatusOK, b.handleRecordWatchSession(r, args))
+	case "get_my_rating": // 读取当前用户对作品的个人评分与评语
+		writeJSON(w, http.StatusOK, b.handleGetMyRating(r, args))
+	case "set_my_rating": // 持久化当前用户对作品的个人评分与评语
+		writeJSON(w, http.StatusOK, b.handleSetMyRating(r, args))
 
 	/* ── 播放元信息 / 版本（lib.rs:1889）── */
 	case "get_media_versions", "get_stream_list": // GET /v/api/v1/stream/list/{guid}（mediainfo 全量字段：video_streams/audio_streams/subtitle_streams/files/file_stream 原样透传）
@@ -248,6 +278,12 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "缺少 payload（play/record 请求体）")
 			return
 		}
+		var meta map[string]any
+		if len(args.raw("meta")) > 0 {
+			_ = json.Unmarshal(args.raw("meta"), &meta)
+		}
+		// 同步落盘本用户服务端观影台账与日级热力图（不把 meta 发往飞牛，仅透传飞牛要求的 payload）
+		b.recordWatchProgressFromReport(r, payload, meta)
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/play/record", payload) })
 
 	/* ── 元数据编辑 / 刮削（lib.rs:1077 起的写接口组）── */
@@ -311,9 +347,60 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/scrap/rescrap", payload) })
 
-	/* ── 会话探针（lib.rs probe_session：play/list 或 user/info 轻探）── */
+	/* ── 会话探针（真实校验飞牛影视会话 + 返回统一网关可信用户上下文）── */
 	case "probe_session":
-		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/user/info") })
+		u := gateway.FromContext(r.Context())
+		v, err := fnGet("/v/api/v1/user/info")
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "无法连接飞牛影视服务："+err.Error())
+			return
+		}
+		codeVal, hasCode := v["code"].(float64)
+		dataObj, _ := v["data"].(map[string]any)
+		// 判定飞牛影视会话真正有效（code==0 且存在用户信息）
+		if (!hasCode || codeVal == 0) && dataObj != nil &&
+			(dataObj["username"] != nil || dataObj["guid"] != nil || dataObj["user"] != nil) {
+			// 若当前用户服务端尚未保存 token、但浏览器同域 Cookie 已携带有效 Trim-MC-token，
+			// 自动绑定加密保存给当前用户作用域，后续海报/流媒体/字幕全部无缝鉴权。
+			if b.TokenForRequest(r) == "" {
+				if ctok := extractCookieToken(r.Header.Get("Cookie")); ctok != "" {
+					b.saveFnTokenFor(w, r, ctok)
+					log.Printf("[webapp-probe] 已自动关联同域飞牛影视会话 (scope=%s)", u.ScopeKey())
+				}
+			}
+			// 兜底补齐显示用户名
+			if s, _ := dataObj["username"].(string); strings.TrimSpace(s) == "" && u.Username != "" {
+				dataObj["username"] = u.Username
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":          true,
+				"code":        0,
+				"mediaAuthed": true,
+				"gateway":     u,
+				"data":        dataObj,
+			})
+			return
+		}
+		// 飞牛影视返回未登录/凭据失效：清理当前用户失效 token，如实告知前端需要完成飞牛影视授权
+		// （绝不再因为 X-Trim-Username 存在就假装已登录导致媒体库全空）
+		if b.TokenForRequest(r) != "" {
+			b.clearFnTokenFor(w, r)
+		}
+		mediaErr := ""
+		if msg, ok := v["msg"].(string); ok {
+			mediaErr = msg
+		} else if msg, ok := v["message"].(string); ok {
+			mediaErr = msg
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":            true,
+			"code":          0,
+			"mediaAuthed":   false,
+			"needMediaAuth": true,
+			"gateway":       u,
+			"data":          nil,
+			"mediaError":    mediaErr,
+		})
 	case "get_media_sum": // GET /v/api/v1/mediadb/sum（lib.rs:1262，侧栏分类计数）
 		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/mediadb/sum") })
 	case "get_favorites_list": // POST /v/api/v1/favorite/list {page}（lib.rs get_favorites 的飞牛半边）
@@ -325,6 +412,76 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 	/* ── 标签维度（lib.rs mdb_tags_get：tags 维度来自 item/list 响应，前端已够用；预留）── */
 	case "mdb_tags_get":
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/tags/list", map[string]any{}) })
+
+	/* ── [lc-2535] TMDB 检索（桌面 tmdb.rs::tmdb_search / tmdb_mini_batch 网页版）── */
+	case "tmdb_search":
+		var arg map[string]any
+		if raw := args.raw("arg"); len(raw) > 0 && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &arg); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad arg: "+err.Error())
+				return
+			}
+		} else if len(args) > 0 {
+			// 兼容无 arg 包裹的传参（PostComposer/SourcePane 传 { arg: {...} }，照桌面 Tauri 形状）
+			arg = map[string]any{}
+			for k, v := range args {
+				var tmp any
+				if json.Unmarshal(v, &tmp) == nil {
+					arg[k] = tmp
+				}
+			}
+		}
+		out, err := b.handleTmdbSearch(arg)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	case "tmdb_mini_batch":
+		var items []any
+		if raw := args.raw("items"); len(raw) > 0 && string(raw) != "null" {
+			// 前端传 { items: [...] }（无 arg 包裹）
+			if err := json.Unmarshal(raw, &items); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad items: "+err.Error())
+				return
+			}
+		}
+		out, err := b.handleTmdbMiniBatch(items)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+
+	/* ── [lc-2540] 桌面 TMDB 命令族（Polaris 书架 / 五模式发现流）── */
+	case "tmdb_polaris_shelf", "tmdb_discover":
+		var arg map[string]any
+		if raw := args.raw("arg"); len(raw) > 0 && string(raw) != "null" {
+			if err := json.Unmarshal(raw, &arg); err != nil {
+				writeErr(w, http.StatusBadRequest, "bad arg: "+err.Error())
+				return
+			}
+		} else if len(args) > 0 {
+			arg = map[string]any{}
+			for k, v := range args {
+				var tmp any
+				if json.Unmarshal(v, &tmp) == nil {
+					arg[k] = tmp
+				}
+			}
+		}
+		var out any
+		var err error
+		if cmd == "tmdb_polaris_shelf" {
+			out, err = b.handleTmdbPolarisShelf(arg)
+		} else {
+			out, err = b.handleTmdbDiscover(arg)
+		}
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 
 	default:
 		writeErr(w, http.StatusBadRequest, "未知 webapp 命令: "+cmd)
@@ -364,6 +521,11 @@ func (b *Bridge) callFnOSGetQuery(path string, query [][2]string, call fnOSCall)
 	}
 	if authx := genAuthx(path, strings.Join(signParts, "&")); authx != "" {
 		req.Header.Set("Authx", authx)
+	}
+	if call.Authorization != "" {
+		// [lc-2513] 桌面 fnapi.rs 同款头（同 callFnOSJSON）
+		req.Header.Set("Authorization", call.Authorization)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	}
 	if call.Cookie != "" {
 		req.Header.Set("Cookie", call.Cookie)

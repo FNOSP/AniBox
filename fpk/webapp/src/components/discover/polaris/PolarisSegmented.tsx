@@ -23,17 +23,28 @@ export function PolarisSegmented<T extends string>({
       const wrap = wrapRef.current;
       const btn = btnRefs.current[value];
       if (!wrap || !btn) return;
-      const wr = wrap.getBoundingClientRect();
-      const br = btn.getBoundingClientRect();
-      setThumb({ left: br.left - wr.left, width: br.width });
+      // 使用 offsetLeft / offsetWidth 而非 getBoundingClientRect()：
+      // 网页端 <html style="zoom: 1.2"> 下 getBoundingClientRect() 会被 zoom 放大一次，
+      // 写回 style 后再被 zoom 放大导致滑块漂移与变宽；offset* 始终处于未缩放 CSS 坐标系。
+      setThumb({ left: btn.offsetLeft, width: btn.offsetWidth });
     };
     measure();
-    const id = requestAnimationFrame(() => setNoAnim(false));
+    const id = requestAnimationFrame(() => {
+      measure();
+      setNoAnim(false);
+    });
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     if (ro && wrapRef.current) ro.observe(wrapRef.current);
+    window.addEventListener("resize", measure);
+    let alive = true;
+    document.fonts?.ready?.then(() => {
+      if (alive) measure();
+    });
     return () => {
+      alive = false;
       cancelAnimationFrame(id);
       ro?.disconnect();
+      window.removeEventListener("resize", measure);
     };
   }, [value, options.length]);
 
@@ -47,7 +58,7 @@ export function PolarisSegmented<T extends string>({
       <span
         className="pdisc-seg-thumb"
         aria-hidden="true"
-        style={thumb ? { transform: `translateX(${thumb.left - 3}px)`, width: `${thumb.width}px` } : undefined}
+        style={thumb ? { left: 0, transform: `translateX(${thumb.left}px)`, width: `${thumb.width}px` } : undefined}
       />
       {options.map((opt) => {
         const on = opt.key === value;

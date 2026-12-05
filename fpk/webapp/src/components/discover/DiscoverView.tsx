@@ -149,7 +149,10 @@ export function DiscoverView({
           <div className={`dhub-pane${tab === "community" ? " on" : ""}`}>
             <CommunityPage
               embedded
+              active={active && tab === "community"}
               guest={guest}
+              onOpenDetail={onOpenDetail}
+              onOpenLib={onOpenLib}
               onRequireLogin={onRequireLogin}
             />
           </div>

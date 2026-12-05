@@ -68,7 +68,7 @@ const WEBAPP_CMDS: Record<string, (args: any) => any> = {
   favorite_get: (a) => ({ guid: a?.guid }),
   favorite_toggle: (a) => ({ payload: a?.payload ?? a }),
   set_item_watched: (a) => ({ guid: a?.guid ?? a?.itemGuid, watched: a?.watched ?? 1 }),
-  report_watch_progress: (a) => ({ payload: a?.payload ?? a }),
+  report_watch_progress: (a) => ({ payload: a?.payload ?? a, meta: a?.meta }),
   get_edit_detail: (a) => ({ guid: a?.guid ?? a?.itemGuid }),
   save_edit_detail: (a) => ({ payload: a?.payload ?? a }),
   refresh_item: (a) => ({ payload: a?.payload ?? a }),
@@ -79,6 +79,13 @@ const WEBAPP_CMDS: Record<string, (args: any) => any> = {
   get_media_sum: () => undefined,
   get_favorites_list: (a) => ({ page: a?.page ?? 1 }),
   mdb_tags_get: () => undefined,
+  // [lc-2535] TMDB 检索（桌面 tmdb.rs::tmdb_search / tmdb_mini_batch 网页版走 Go 镜像取数）。
+  // tmdb_search 传 { arg: {...} } 照桌面 Tauri 形状原样转发；tmdb_mini_batch 传 { items }。
+  tmdb_search: (a) => a,
+  tmdb_mini_batch: (a) => a,
+  // [lc-2542] 桌面 TMDB 命令族（Polaris 书架 / 五模式发现流）：Go webappInvoke 有同名 case。
+  tmdb_polaris_shelf: (a) => a,
+  tmdb_discover: (a) => a,
 };
 
 // item/list 请求体构造（照 Rust get_items lib.rs:736 / get_items_global :1513 /
@@ -205,18 +212,6 @@ async function getSettings(): Promise<any> {
   return apiGet("/app/fntvplus/api/settings").catch(() => loadLocalSettings());
 }
 
-/* ───────────────────────── 我的评分 / 本机观看台账（localStorage） ───────────────────────── */
-
-const LS_RATINGS_KEY = "fntv:webapp-ratings";
-
-function loadRatings(): Record<string, { score: number; review: string; updatedAt?: number }> {
-  try {
-    return JSON.parse(localStorage.getItem(LS_RATINGS_KEY) || "{}");
-  } catch {
-    return {};
-  }
-}
-
 /* ───────────────────────── bridge 已有通道映射（照 shim/electron.js） ───────────────────────── */
 
 const BRIDGE_GET: Record<string, string> = {
@@ -287,6 +282,33 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     return r as T;
   }
 
+  /* 0.45) 飞牛 OAuth 授权登录第一步（携带当前真实 origin，兼容 HTTPS 统一网关与 FN Connect） */
+  if (cmd === "webapp_oauth_start") {
+    const origin = typeof location !== "undefined" ? location.origin : "";
+    const qs = origin ? `?origin=${encodeURIComponent(origin)}` : "";
+    return (await apiGet(`/app/fntvplus/api/bridge/webapp/oauth/start${qs}`)) as T;
+  }
+
+  /* 0.48) 退出当前用户的飞牛影视授权（清除服务端隔离 token 与同源 Cookie） */
+  if (cmd === "webapp_logout") {
+    return (await apiPost("/app/fntvplus/api/bridge/webapp/logout", {})) as T;
+  }
+
+  /* 0.5) [lc-2509] 账号密码登录桥（独立端点：响应带 Set-Cookie，不走 invoke 通道） */
+  if (cmd === "webapp_login") {
+    const a = args ?? {};
+    // [lc-2518] oauth_code 分支（授权码换 token）与账号密码分支同端点
+    if (a.oauth_code) {
+      return (await apiPost("/app/fntvplus/api/bridge/webapp/login", {
+        oauth_code: String(a.oauth_code),
+      })) as T;
+    }
+    return (await apiPost("/app/fntvplus/api/bridge/webapp/login", {
+      username: a.username ?? "",
+      password: a.password ?? "",
+    })) as T;
+  }
+
   /* 1) webapp 媒体库命令族 */
   if (Object.prototype.hasOwnProperty.call(WEBAPP_CMDS, cmd)) {
     const xform = WEBAPP_CMDS[cmd];
@@ -295,6 +317,18 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     if (mapped !== undefined) payload.args = mapped;
     const r = await apiPost("/app/fntvplus/api/bridge/webapp/invoke", payload);
     if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    /* [lc-2568] fnOS 原生响应是 {code,data,...} 包裹（get_seasons / get_episodes /
+       get_item_detail / get_items 等直接透传上游），而组件按桌面 Rust 命令的形状消费
+       （已解包的数组/对象）—— 等价于桌面 Rust 各命令末尾的 `resp["data"].take()`。
+       不解包会让 `Array.isArray(ss)` 恒为 false：详情页「已入库 0 集」+ 骨架屏永不消失。
+       只解「纯 fnOS 包裹」（有 code、没有 ok）——bridge 自建的归一结构原样透传。 */
+    if (r && typeof r === "object" && "code" in (r as any) && !("ok" in (r as any))) {
+      const code = Number((r as any).code);
+      if (Number.isFinite(code) && code !== 0) {
+        throw new Error(String((r as any).msg ?? (r as any).message ?? `code=${code}`));
+      }
+      return (((r as any).data ?? null) as T);
+    }
     return r as T;
   }
 
@@ -380,21 +414,19 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
       .catch(() => loadLocalSettings()[key]) as Promise<T>;
   }
 
-  /* 3) 我的评分（localStorage；桌面落 ratings.json，网页端第一版本地等价） */
+  /* 3) 我的评分（Go 服务端按用户隔离持久化 + localStorage 镜像兜底） */
   if (cmd === "get_my_rating") {
-    const r = loadRatings()[String(args?.key ?? "")];
-    return (r ?? null) as T;
+    const { fetchMyRating } = await import("./watchHistory");
+    return (await fetchMyRating(String(args?.key ?? ""))) as T;
   }
   if (cmd === "set_my_rating") {
-    const store = loadRatings();
+    const { saveMyRatingRemote } = await import("./watchHistory");
     const key = String(args?.key ?? "");
     const score = Math.max(0, Math.min(5, Number(args?.score) || 0));
     const review = String(args?.review ?? "");
-    if (score === 0 && !review) delete store[key];
-    else store[key] = { score, review, updatedAt: Date.now() };
-    saveRatings(store);
+    const res = await saveMyRatingRemote(key, score, review);
     emitLocal("my-rating-updated", { key });
-    return { ok: true } as T;
+    return res as T;
   }
 
   /* 4) bridge 已有通道 */
@@ -452,10 +484,17 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     // DanmakuService.load 调 invoke("danmaku:prepare-web", [guid]) 传字符串数组 → a0 是字符串本体
     const guid = String(typeof a0 === "string" ? a0 : (a0?.guid ?? ""));
     if (!guid) return { ok: false, error: "缺少 guid" } as T;
-    const info = await invoke<any>("play_info", { guid }).catch(() => null);
-    const item = info && info.data && info.data.item;
+    /* [lc-2579] play_info 走上面的 WEBAPP_CMDS 分支时已经**解包过 {code,data}**
+       （platform/index.ts 的「纯 fnOS 包裹」判断），返回的就是 data 本体：
+       `{ audio_guid, item: {...}, ... }`。
+       原代码写的是 `info.data.item`，解包后 info.data 恒为 undefined
+       ⇒ 弹幕链路每次都卡在「获取播放信息失败」（实测 dmDebug 就是这个错误，
+       弹幕一条都拉不到）。这里兼容两种形状，避免再次错位。 */
+    const info: any = await invoke<any>("play_info", { guid }).catch(() => null);
+    const item = info?.item ?? info?.data?.item;
     if (!item) return { ok: false, error: "获取播放信息失败" } as T;
-    const type = String((info.data.type || item.type || "")).toLowerCase();
+    const infoData = info?.data ?? info;
+    const type = String((infoData.type || item.type || "")).toLowerCase();
     const isMovie = type === "movie";
     const title = String(item.tv_title || item.title || "").trim();
     if (!title) return { ok: false, error: "无法解析标题（tv_title 为空）" } as T;
@@ -483,7 +522,8 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
         page: 1,
         pageSize: 200,
       });
-      const list = (r && r.data && Array.isArray(r.data.list)) ? r.data.list : [];
+      // [lc-2568] 解包后形状是 {list,total}；保留旧形状兜底
+      const list = (r && Array.isArray(r.list)) ? r.list : ((r && r.data && Array.isArray(r.data.list)) ? r.data.list : []);
       const season = list.find((c: any) => String(c?.type ?? "").toLowerCase() === "season" && !!c.guid)
         || list.find((c: any) => {
           const t = String(c?.type ?? "").toLowerCase();
@@ -493,6 +533,195 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     } catch (e: any) {
       return { ok: false, error: String(e?.message ?? e) } as T;
     }
+  }
+
+  /* 5.6) [lc-2535] 社区 v2 命令族：Go 服务端持 token 直连 inbox Worker
+     （桌面是 Rust 侧持 token；网页端由 fpk bridge/community_invoke.go 扮演同一角色）。
+     注意 community_prepare_image / community_upload_image / community_v2_set_avatar
+     在下方有浏览器端实现（压缩在 canvas，暂存在内存），不走 Go invoke 通道。 */
+  if (cmd === "community_prepare_image") {
+    const { communityPrepareUpload, communityStageUpload } = await import("./communityImage");
+    const file: File | undefined = args?.file ?? args?.path;
+    if (!(file instanceof File)) {
+      throw new Error("网页端请直接传 File 对象（localStorage 无文件系统路径）");
+    }
+    const p = await communityPrepareUpload(file);
+    const preparedId = communityStageUpload(p);
+    return {
+      preparedId,
+      originalBytes: file.size,
+      finalBytes: p.full.length,
+      w: p.w,
+      h: p.h,
+      fmt: p.fmt,
+      preview: p.preview,
+    } as T;
+  }
+  if (cmd === "community_upload_image") {
+    const { communityTakeUpload, communitySendUpload } = await import("./communityImage");
+    const p = communityTakeUpload(String(args?.preparedId ?? ""));
+    if (!p) throw new Error("暂存已失效，请重新选图");
+    return (await communitySendUpload(args?.scope === "feedback" ? "feedback" : "post", p)) as T;
+  }
+  if (cmd === "community_v2_set_avatar") {
+    const { communityTakeUpload, communitySendUpload } = await import("./communityImage");
+    const p = communityTakeUpload(String(args?.preparedId ?? ""));
+    if (!p) throw new Error("暂存已失效，请重新选图");
+    return (await communitySendUpload("avatar", p)) as T;
+  }
+  if (cmd === "community_discard_prepared") {
+    const { communityDiscardUpload } = await import("./communityImage");
+    communityDiscardUpload(String(args?.preparedId ?? ""));
+    return undefined as T;
+  }
+  if (cmd === "community_feedback_image_data") {
+    const r = await fetch(
+      "/app/fntvplus/api/bridge/webapp/community/image-data?id=" + encodeURIComponent(String(args?.id ?? args ?? "")),
+      { credentials: "include" },
+    );
+    const j = await r.json().catch(() => null);
+    if (j && j.ok === false && j.error) throw new Error(String(j.error));
+    return j as T;
+  }
+
+  /* 5.62) [lc-2540/2548] 桌面命令族（trakt_/bgm_/iptv_/tmdb_credits/metadata_/subtitle_/
+     feedback_list 等 Rust 下划线命名）：拷自桌面的组件调用点零改动，统一转发
+     Go bridge/webapp/desktop/invoke。iptv_play 例外：Go 探速择优后改派本地事件
+     （网页播放器 startLive 直播 HLS）。 */
+  const DESKTOP_CMDS = [
+    "iptv_channels_get", "iptv_sources_test",
+    // 应用内反馈（官网后台 v1 stats.690075.xyz + 社区 v2 inbox.690075.xyz + 日志/诊断/匿名统计）
+    "feedback_submit", "feedback_list", "feedback_thread", "feedback_reply",
+    "feedback_submit_v2", "feedback_mine_v2", "feedback_thread_v2", "feedback_reply_v2",
+    "feedback_log_info", "feedback_read_log", "feedback_diagnostics",
+    "usage_stats_get", "usage_stats_set",
+    "tmdb_credits", "tmdb_season_stills", "tmdb_rating_details",
+    "metadata_search", "metadata_get_override", "metadata_set_override", "metadata_clear_override",
+    "subtitle_search", "subtitle_download",
+    // [lc-2568] 影院版式详情页的弹幕三源摘要卡片（Go bridge/danmaku_summary.go）
+    "danmaku_detail_summary",
+    // [lc-2568] Bangumi 手动纠正匹配（详情页「纠正匹配」弹窗）
+    "bgm_search", "bgm_match_override", "bgm_match_clear",
+    // [lc-2681] 详情页与首页轮播艺术图偏好服务端持久化（Go bridge/desktop_artwork.go）
+    "read_detail_artwork", "read_detail_artwork_batch", "set_detail_artwork",
+  ];
+  const DESKTOP_ARG_WRAP = ["tmdb_credits"]; // 桌面 Tauri { arg: {...} } 包裹族
+  if (
+    typeof cmd === "string" &&
+    (cmd.startsWith("trakt_") || cmd.startsWith("bgm_") || DESKTOP_CMDS.includes(cmd))
+  ) {
+    let payload = (args ?? {}) as Record<string, unknown>;
+    if (DESKTOP_ARG_WRAP.includes(cmd) && payload.arg && typeof payload.arg === "object") {
+      payload = payload.arg as Record<string, unknown>;
+    }
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", { cmd, args: payload });
+    if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    return r as T;
+  }
+  if (cmd === "iptv_play") {
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", {
+      cmd: "iptv_play_probe",
+      args: args ?? {},
+    });
+    if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    const picked = String((r as any)?.picked ?? args?.url ?? "");
+    if (!picked) throw new Error("频道地址为空");
+    // 桌面版此处拉起 mpv；网页端改派本地事件（PlaybackManager.startLive 直播 HLS）
+    emitLocal("webapp-play-live", { title: String(args?.title ?? "直播"), url: picked });
+    return undefined as T;
+  }
+  const COMMUNITY_V1_CMDS = [
+    "community_status",
+    "community_list",
+    "community_post",
+    "community_delete",
+    "community_mine",
+  ];
+  if (
+    typeof cmd === "string" &&
+    (cmd.startsWith("community_v2_") || cmd.startsWith("community_admin_") || COMMUNITY_V1_CMDS.includes(cmd))
+  ) {
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/community/invoke", { cmd, args: args ?? {} });
+    if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    return r as T;
+  }
+
+  /* 5.65) 观影历史与年度报告（直连 Go 服务端拉取飞牛 play/list + 季/剧海报富化 + 多用户台账） */
+  if (cmd === "get_watch_history") {
+    const { fetchWatchHistory } = await import("./watchHistory");
+    return (await fetchWatchHistory()) as T;
+  }
+  if (cmd === "get_watch_report") {
+    const { fetchWatchReport } = await import("./watchHistory");
+    return (await fetchWatchReport()) as T;
+  }
+
+  /* 5.68) 播放结束回填台账（双写服务端多用户台账 + 本地镜像） */
+  if (cmd === "record_watch_session") {
+    const { recordWatchSessionRemote } = await import("./watchHistory");
+    await recordWatchSessionRemote({
+      guid: String(args?.guid ?? ""),
+      watchedMs: Number(args?.watchedMs ?? 0),
+      durationMs: Number(args?.durationMs ?? 0),
+      progress: typeof args?.progress === "number" ? args.progress : undefined,
+      finished: typeof args?.finished === "boolean" ? args.finished : undefined,
+      meta: args?.meta && typeof args.meta === "object" ? args.meta : undefined,
+    });
+    return undefined as T;
+  }
+  if (cmd === "watched_get_all") {
+    // 飞牛可用的卡片走 set_item_watched 回读；本地标记第一版空集（不会误标）
+    return { items: [] as string[] } as T;
+  }
+  if (cmd === "subtitle_download") {
+    let payload = (args ?? {}) as Record<string, unknown>;
+    const r = await apiPost("/app/fntvplus/api/bridge/webapp/desktop/invoke", { cmd, args: payload });
+    if (r && r.ok === false && r.error) throw new Error(String(r.error));
+    const resp = r as { mounted?: boolean; title?: string; data?: string };
+    // 网页端无本地缓存目录：base64 留 localStorage（同名字幕下次播放可复用；超出配额静默跳过）
+    if (resp?.data) {
+      try {
+        localStorage.setItem(`fntv:subtitle:${resp.title ?? "sub"}`, resp.data);
+        return { mounted: false, title: resp.title } as T;
+      } catch {
+        /* 容量超限：仍返回原始响应 */
+      }
+    }
+    return r as T;
+  }
+  if (cmd === "tmdb_show_details") {
+    const arg = args?.arg && typeof args.arg === "object" ? args.arg : (args ?? {});
+    const r = (await apiPost("/app/fntvplus/api/bridge/tmdb/show", {
+      tmdbId: arg.tmdbId,
+      /* [lc-2575] 补 trimId / imdbId 两个锚点。DetailView 的 tmdbAnchor 已经
+         算好这两项并作为 invoke 参数传下来，这里却只透传了 tmdbId —— 而飞牛
+         条目通常只有 trim_id（tm63578 / tt43691408 / bg456080）与 imdb_id，
+         没有 tmdb_id 字段 ⇒ 锚点全丢、只剩标题搜索。
+         后果：TMDB 里没有中文名的日番（如「转生哥布林有问题吗？」）搜索无果
+         ⇒ resolvedCommunityTmdbId=0 ⇒ hasTmdb=false ⇒ **「讨论」页签消失**
+         （用户反馈「少了讨论」）。
+         Go 侧 anchorToTmdbID（tmdbshow.go）用 imdbId 走 /3/find 反查，
+         所以这里只是漏传，补上即可。 */
+      trimId: arg.trimId,
+      imdbId: arg.imdbId,
+      title: arg.title,
+      year: arg.year,
+      mediaType: arg.mediaType,
+      seasonNumber: arg.seasonNumber,
+      force: !!arg.force,
+    })) as any;
+    /* [lc-2575] 解包 {ok,data} —— 与桌面 Rust `tmdb_show_details` 同形状。
+       桌面侧该命令直接返回 normalize_show 的结果（`tmdbId` / `title` / `cast`
+       都在顶层），DetailView 因此写的是 `d.tmdbId`。
+       网页端 Go handler 返回的是 `{ok:true, data:{...}}`，不解包就变成
+       `d.data.tmdbId` ⇒ `resolvedCommunityTmdbId` 恒 0 ⇒ hasTmdb=false
+       ⇒「讨论」页签不出现，且详情页 TMDB 侧（剧照/推荐/演员）全部空。
+       失败时（`ok:false`）把 error 提到顶层，让调用方沿用 `!r.error` 判据。 */
+    if (r && typeof r === "object" && "ok" in r) {
+      if (r.ok === false) return { error: String(r.error ?? "TMDB 请求失败") } as T;
+      return ((r.data ?? null) as T);
+    }
+    return r as T;
   }
 
   /* 5.5) 播放命令：桌面 play_item = 解析 guid → 起 mpv 窗口（Rust 链）；
@@ -575,14 +804,6 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
   throw new Error(`[webapp] 未实现的命令: ${cmd}`);
 }
 
-function saveRatings(store: Record<string, { score: number; review: string; updatedAt?: number }>): void {
-  try {
-    localStorage.setItem(LS_RATINGS_KEY, JSON.stringify(store));
-  } catch {
-    /* ignore */
-  }
-}
-
 function buildBridgePostBody(cmd: string, args: any): any {
   // 形态归一：Tauri 单值 / shim 变长数组 → 取首参
   const a0 = Array.isArray(args) ? args[0] : args;
@@ -636,3 +857,26 @@ function buildBridgePostBody(cmd: string, args: any): any {
 
 // 本地事件别名（组件里的 listen 从 events.ts 走）
 export { emitLocal, onLocal } from "./events";
+
+/* ───────────────────────── 网页端选图（桌面 plugin-dialog 的等价物） ───────────────────────── */
+
+/** [lc-2535] 弹 <input type=file> 选一张图（PersonalDashboard 头像上传用）。
+ *  桌面组件里 openDialog({...}) → file 路径字符串；网页端给 File 对象，prepareImage 消费。 */
+export function pickImageFile(): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/jpeg,image/png,image/gif,image/webp,image/bmp";
+    input.style.display = "none";
+    input.onchange = () => {
+      resolve(input.files && input.files.length > 0 ? input.files[0] : null);
+      input.remove();
+    };
+    input.oncancel = () => {
+      resolve(null);
+      input.remove();
+    };
+    document.body.appendChild(input);
+    input.click();
+  });
+}

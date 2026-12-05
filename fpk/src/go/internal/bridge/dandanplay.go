@@ -796,6 +796,8 @@ func (b *Bridge) ddpTestHandler() http.HandlerFunc {
 }
 
 // ddpCandidates 弹弹play 手动搜索候选（bvid 位为 ddp:<episodeId> 伪 id，与自建源同约定）。
+// 手动搜索放宽规则：先按精确/模糊 tier 排序；若用户输简称未过严格 tier，保留上游原序候选供用户手选；
+// 若 ep<=0 但条目含分集，手动候选回退首集展示而非整条丢弃。
 func (b *Bridge) ddpCandidates(title string, ep, season int64) []map[string]any {
 	if !b.ddpEnabled() {
 		return nil
@@ -809,15 +811,21 @@ func (b *Bridge) ddpCandidates(title string, ep, season int64) []map[string]any 
 		tier int
 	}
 	var ranked []cand
+	var loose []cand
 	for _, a := range animes {
 		if int64(jsNum(a["animeId"])) <= 0 {
 			continue
 		}
 		if tier := ddpTier(title, season, jsStr(a["animeTitle"])); tier >= 0 {
 			ranked = append(ranked, cand{a, tier})
+		} else {
+			loose = append(loose, cand{a, 99})
 		}
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].tier < ranked[j].tier })
+	if len(ranked) < 5 && len(loose) > 0 {
+		ranked = append(ranked, loose...)
+	}
 
 	out := []map[string]any{}
 	for _, c := range ranked {
@@ -830,6 +838,9 @@ func (b *Bridge) ddpCandidates(title string, ep, season int64) []map[string]any 
 			eps = b.ddpAnimeEpisodes(int64(jsNum(c.m["animeId"])))
 			pick = ddpPickEpisode(eps, ep)
 		}
+		if pick == nil && len(eps) > 0 {
+			pick = eps[0]
+		}
 		if pick == nil {
 			continue
 		}
@@ -839,7 +850,7 @@ func (b *Bridge) ddpCandidates(title string, ep, season int64) []map[string]any 
 		}
 		full := jsStr(c.m["animeTitle"])
 		if t := jsStr(pick["episodeTitle"]); t != "" {
-			full += " · " + t
+			full += " " + t
 		}
 		out = append(out, map[string]any{
 			"bvid":           ddpIDPrefix + strconv.FormatInt(id, 10),

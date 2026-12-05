@@ -1,18 +1,21 @@
-// lib/watchHistoryLocal.ts —— 网页端本机观看台账（桌面 history.rs 的 localStorage 等价）。
-// 桌面把本机播放历史落 app_data_dir/history.json；网页端没有本地文件，落 localStorage。
-// 形状与桌面 history.rs 的记录对齐（guid/title/poster/type/positionMs/updatedAt），供
-// WatchHistoryView 与年度报告（watchStats）在前端合并飞牛 play/list 后使用。
+// lib/watchHistoryLocal.ts —— 网页端本机观看台账（作为 Go 服务端多用户台账的本地镜像与离线兜底）。
+// 形状与桌面 history.rs / Go watch_history.go 对齐，同时兼容历史旧数据平滑迁入服务端。
 
 const LS_KEY = "fntv:webapp-history";
 const MAX_ITEMS = 500;
 
 export interface LocalHistoryEntry {
   guid: string;
+  parentGuid?: string;
   seriesGuid?: string;
   title: string;
   tvTitle?: string;
+  episode?: string;
   type: string;
   poster?: string;
+  tmdbId?: string;
+  bgmId?: string;
+  source?: string;
   positionMs: number;
   durationMs: number;
   finished?: boolean;
@@ -44,16 +47,28 @@ export function updateLocalProgress(guid: string, patch: Partial<LocalHistoryEnt
   if (!guid) return;
   const store = load();
   const prev = store[guid];
+  const nextPos = patch.positionMs ?? prev?.positionMs ?? 0;
+  const nextDur = (patch.durationMs && patch.durationMs > 0) ? patch.durationMs : (prev?.durationMs ?? 0);
+  const nextFinished =
+    patch.finished !== undefined
+      ? patch.finished
+      : (prev?.finished || (nextDur > 0 && nextPos >= nextDur * 0.92));
+
   store[guid] = {
     guid,
-    title: patch.title ?? prev?.title ?? "",
-    tvTitle: patch.tvTitle ?? prev?.tvTitle,
-    type: patch.type ?? prev?.type ?? "",
-    poster: patch.poster ?? prev?.poster,
-    seriesGuid: patch.seriesGuid ?? prev?.seriesGuid,
-    positionMs: patch.positionMs ?? prev?.positionMs ?? 0,
-    durationMs: patch.durationMs ?? prev?.durationMs ?? 0,
-    finished: patch.finished ?? prev?.finished,
+    parentGuid: patch.parentGuid || prev?.parentGuid,
+    seriesGuid: patch.seriesGuid || prev?.seriesGuid,
+    title: patch.title || prev?.title || "",
+    tvTitle: patch.tvTitle || prev?.tvTitle,
+    episode: patch.episode || prev?.episode,
+    type: patch.type || prev?.type || "",
+    poster: patch.poster || prev?.poster,
+    tmdbId: patch.tmdbId || prev?.tmdbId,
+    bgmId: patch.bgmId || prev?.bgmId,
+    source: patch.source || prev?.source || (guid.startsWith("webrs:") ? "webrs" : "fnos"),
+    positionMs: nextPos,
+    durationMs: nextDur,
+    finished: !!nextFinished,
     updatedAt: Date.now(),
   };
   save(store);

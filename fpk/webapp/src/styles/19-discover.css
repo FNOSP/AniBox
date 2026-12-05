@@ -3210,7 +3210,7 @@ button.arc-card:hover .arc-cv {
 .dj-detail {
   position: relative;
   width: min(560px, 100%);
-  max-height: calc(100vh - 48px);
+  max-height: calc(var(--vh) - 48px);
   animation: dj-panel-in var(--dur-page) var(--ease-enter);
   display: flex;
   flex-direction: column;

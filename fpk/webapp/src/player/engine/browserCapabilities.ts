@@ -1,0 +1,363 @@
+// player/engine/browserCapabilities.ts —— 1:1 对齐飞牛官方原生网页 /v/ 的浏览器解码与容器直连能力探测。
+//
+// 职责：
+//   1. 探测浏览器原生支持直连的容器（mp4 / m4v / mov / mkv / webm）、视频编码与 Profile（H.264 / HEVC / AV1 / VP9 / VP8）
+//      及音频编码（AAC / MP3 / FLAC / Opus / Vorbis / PCM / AC3 / EAC3）；
+//   2. 对齐飞牛官方 k2 / xfe / Sfe / Va 决策：
+//      · 支持的组合直接走 /v/api/v1/media/range/{mediaGuid} 原画无损直连（零转码、零画质损失）；
+//      · 需转码时按浏览器真实能力选择 video_encoder（hevc / h264）、声道数（2 / 6）与 HDR→SDR 映射。
+
+export interface BrowserEnv {
+  isSafari: boolean;
+  isIOS: boolean;
+  isEdge: boolean;
+  isFirefox: boolean;
+  isChromium: boolean;
+  isMobile: boolean;
+}
+
+export interface BrowserMediaCapabilities {
+  env: BrowserEnv;
+  containers: {
+    mp4: boolean;
+    mov: boolean;
+    mkv: boolean;
+    webm: boolean;
+  };
+  video: {
+    h264: boolean;
+    h264High10: boolean;
+    hevc: boolean;
+    hevcMain10: boolean;
+    av1: boolean;
+    av1Main10: boolean;
+    vp9: boolean;
+    vp8: boolean;
+  };
+  audio: {
+    aac: boolean;
+    mp3: boolean;
+    flac: boolean;
+    opus: boolean;
+    vorbis: boolean;
+    pcm: boolean;
+    ac3: boolean;
+    eac3: boolean;
+    maxChannels: number;
+  };
+  hdrDisplay: boolean;
+}
+
+export interface DirectPlayProbeInput {
+  /** 飞牛 video_stream.wrapper（可能为 ffmpeg format_name 如 "matroska,webm" 或 "mov,mp4,m4a,3gp,3g2,mj2"） */
+  wrapper?: string;
+  /** 文件名扩展名（如 "mkv" / "mp4" / "mov" / "webm"） */
+  container?: string;
+  videoCodec: string;
+  videoProfile?: string;
+  audioCodec?: string;
+  /** 选中的音轨是否为文件默认音轨；非默认音轨浏览器 <video> 无法直接选轨，需走转码切轨 */
+  isDefaultAudio?: boolean;
+}
+
+let cachedCaps: BrowserMediaCapabilities | null = null;
+
+function canPlay(el: HTMLMediaElement | null, mime: string): boolean {
+  if (!el || typeof el.canPlayType !== "function") return false;
+  try {
+    const res = el.canPlayType(mime);
+    return res === "probably" || res === "maybe";
+  } catch {
+    return false;
+  }
+}
+
+export function detectBrowserEnv(): BrowserEnv {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+  const platform = typeof navigator !== "undefined" ? navigator.platform || "" : "";
+  const maxTouch = typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0;
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (platform === "MacIntel" && maxTouch > 1);
+  const isEdge = /Edg\//i.test(ua) || /Edge\//i.test(ua);
+  const isFirefox = /Firefox\//i.test(ua);
+  const isChromium = /Chrome\/|Chromium\/|Edg\/|OPR\//i.test(ua) && !isIOS;
+  const isSafari = /Safari\//i.test(ua) && !/Chrome\/|Chromium\/|Edg\/|OPR\/|Firefox\//i.test(ua);
+  const isMobile = isIOS || /Android|Mobile/i.test(ua);
+  return { isSafari, isIOS, isEdge, isFirefox, isChromium, isMobile };
+}
+
+/** 探测当前浏览器完整媒体能力（结果按会话缓存，零重复 DOM 创建）。 */
+export function detectBrowserCapabilities(): BrowserMediaCapabilities {
+  if (cachedCaps) return cachedCaps;
+  const env = detectBrowserEnv();
+  const v = typeof document !== "undefined" ? document.createElement("video") : null;
+  const a = typeof document !== "undefined" ? document.createElement("audio") : null;
+
+  const mp4 = canPlay(v, "video/mp4");
+  const mov = canPlay(v, "video/quicktime") || mp4;
+  const webm = canPlay(v, "video/webm");
+  // Chrome/Edge 桌面与 Android 原生支持 Matroska(MKV) 封装直连；Safari/iOS/Firefox 不原生支持 MKV
+  const mkv =
+    !env.isSafari &&
+    !env.isIOS &&
+    !env.isFirefox &&
+    (canPlay(v, "video/x-matroska") || canPlay(v, 'video/x-matroska; codecs="avc1.640028"') || env.isChromium);
+
+  const h264 =
+    canPlay(v, 'video/mp4; codecs="avc1.640028"') ||
+    canPlay(v, 'video/mp4; codecs="avc1.4D401E"') ||
+    canPlay(v, 'video/mp4; codecs="avc1.42E01E"');
+  // 对齐飞牛 fnos_helpers.txt:13：仅桌面非 Safari/Edge/iOS 探测 H.264 High 10
+  const h264High10 =
+    !env.isSafari &&
+    !env.isIOS &&
+    !env.isEdge &&
+    !env.isMobile &&
+    canPlay(v, 'video/mp4; codecs="avc1.6e0033"');
+
+  const hevc =
+    canPlay(v, 'video/mp4; codecs="hvc1.1.6.L120.90"') ||
+    canPlay(v, 'video/mp4; codecs="hev1.1.6.L120.90"') ||
+    canPlay(v, 'video/mp4; codecs="hvc1.1.4.L123"') ||
+    canPlay(v, 'video/mp4; codecs="hev1.1.4.L123"') ||
+    canPlay(v, 'video/mp4; codecs="hvc1.1.L120"') ||
+    canPlay(v, 'video/mp4; codecs="hev1.1.L120"');
+  const hevcMain10 =
+    hevc &&
+    (canPlay(v, 'video/mp4; codecs="hvc1.2.4.L123"') ||
+      canPlay(v, 'video/mp4; codecs="hev1.2.4.L123"') ||
+      canPlay(v, 'video/mp4; codecs="hvc1.2.4.L153"') ||
+      canPlay(v, 'video/mp4; codecs="hev1.2.4.L153"') ||
+      canPlay(v, 'video/mp4; codecs="hvc1.2.4.L183"') ||
+      canPlay(v, 'video/mp4; codecs="hev1.2.4.L183"'));
+
+  const av1 =
+    canPlay(v, 'video/mp4; codecs="av01.0.08M.08"') ||
+    canPlay(v, 'video/mp4; codecs="av01.0.15M.08"');
+  const av1Main10 =
+    av1 &&
+    (canPlay(v, 'video/mp4; codecs="av01.0.08M.10"') ||
+      canPlay(v, 'video/mp4; codecs="av01.0.15M.10"'));
+
+  const vp9 =
+    canPlay(v, 'video/webm; codecs="vp9"') ||
+    canPlay(v, 'video/mp4; codecs="vp09.00.10.08"');
+  const vp8 = canPlay(v, 'video/webm; codecs="vp8"');
+
+  const aac = canPlay(a, 'audio/mp4; codecs="mp4a.40.2"') || canPlay(v, 'video/mp4; codecs="mp4a.40.2"');
+  const mp3 = canPlay(a, "audio/mpeg");
+  const flac = canPlay(a, "audio/flac") || canPlay(a, 'audio/mp4; codecs="flac"');
+  const opus =
+    canPlay(a, 'audio/ogg; codecs="opus"') ||
+    canPlay(a, 'audio/webm; codecs="opus"') ||
+    (env.isSafari && canPlay(a, 'audio/x-caf; codecs="opus"'));
+  const vorbis = canPlay(a, 'audio/ogg; codecs="vorbis"') || canPlay(a, 'audio/webm; codecs="vorbis"');
+  const pcm = canPlay(a, "audio/wav");
+  const ac3 = canPlay(a, 'audio/mp4; codecs="ac-3"') || canPlay(v, 'video/mp4; codecs="ac-3"');
+  const eac3 = canPlay(a, 'audio/mp4; codecs="ec-3"') || canPlay(v, 'video/mp4; codecs="ec-3"');
+
+  let maxChannels = 2;
+  if (ac3 || eac3) {
+    maxChannels = 6;
+  } else if (typeof window !== "undefined") {
+    try {
+      const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (typeof AC === "function") {
+        // 避免无用户交互时创建过多 AudioContext，仅探测属性或轻量判断
+        maxChannels = env.isChromium && !env.isMobile ? 2 : 2;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  let hdrDisplay = false;
+  try {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      hdrDisplay = window.matchMedia("(dynamic-range: high)").matches;
+    }
+  } catch {
+    /* ignore */
+  }
+
+  cachedCaps = {
+    env,
+    containers: { mp4, mov, mkv, webm },
+    video: { h264, h264High10, hevc, hevcMain10, av1, av1Main10, vp9, vp8 },
+    audio: { aac, mp3, flac, opus, vorbis, pcm, ac3, eac3, maxChannels },
+    hdrDisplay,
+  };
+  return cachedCaps;
+}
+
+/** 将飞牛 wrapper（如 "matroska,webm" / "mov,mp4,m4a,3gp,3g2,mj2"）与文件扩展名归一为标准容器名。 */
+export function normalizeContainerName(wrapper?: string, container?: string): string {
+  const ext = (container || "").toLowerCase().trim().replace(/^\./, "");
+  if (ext === "mp4" || ext === "m4v") return "mp4";
+  if (ext === "mov") return "mov";
+  if (ext === "mkv") return "mkv";
+  if (ext === "webm") return "webm";
+  if (ext) return ext;
+
+  const w = (wrapper || "").toLowerCase().trim();
+  if (!w) return "";
+  const tokens = w.split(",").map((s) => s.trim()).filter(Boolean);
+  if (tokens.includes("mp4") || tokens.includes("m4v")) return "mp4";
+  if (tokens.includes("matroska") || tokens.includes("mkv")) return "mkv";
+  if (tokens.includes("webm")) return "webm";
+  if (tokens.includes("mov") || tokens.includes("quicktime")) return "mov";
+  return tokens[0] || "";
+}
+
+export function normalizeVideoCodec(codec: string): string {
+  const c = (codec || "").toLowerCase().trim();
+  if (c === "h264" || c === "h.264" || c === "avc" || c === "avc1") return "h264";
+  if (c === "hevc" || c === "h265" || c === "h.265" || c === "hvc1" || c === "hev1") return "hevc";
+  if (c === "av1" || c === "av01") return "av1";
+  if (c === "vp9" || c === "vp09") return "vp9";
+  if (c === "vp8" || c === "vp08") return "vp8";
+  return c;
+}
+
+export function normalizeAudioCodec(codec: string): string {
+  const c = (codec || "").toLowerCase().trim();
+  if (!c) return "";
+  if (c.includes("aac") || c.startsWith("mp4a")) return "aac";
+  if (c === "mp3" || c === "mpeg") return "mp3";
+  if (c === "flac") return "flac";
+  if (c === "opus") return "opus";
+  if (c === "vorbis") return "vorbis";
+  if (c === "eac3" || c === "e-ac-3" || c === "ec-3" || c === "ec3") return "eac3";
+  if (c === "ac3" || c === "ac-3") return "ac3";
+  if (c.startsWith("pcm")) return "pcm";
+  return c;
+}
+
+function isHevcRext(profile?: string): boolean {
+  return (profile || "").toLowerCase().trim() === "rext";
+}
+
+function isH264High10(profile?: string): boolean {
+  const p = (profile || "").toLowerCase().trim();
+  return p === "high 10" || p === "high-10" || p === "high10";
+}
+
+function isHevcMain10(profile?: string): boolean {
+  const p = (profile || "").toLowerCase().trim();
+  return p === "main 10" || p === "main-10" || p === "main10";
+}
+
+/** 飞牛原生网页同源判定：当前片源是否可走 /v/api/v1/media/range/{mediaGuid} 原画无损直连。 */
+export function canDirectPlayNative(
+  input: DirectPlayProbeInput,
+  caps: BrowserMediaCapabilities = detectBrowserCapabilities(),
+): { supported: boolean; reason: string } {
+  const container = normalizeContainerName(input.wrapper, input.container);
+  const vCodec = normalizeVideoCodec(input.videoCodec);
+  const aCodec = normalizeAudioCodec(input.audioCodec ?? "");
+  const profile = (input.videoProfile || "").trim();
+
+  // 1) 容器检查
+  if (container === "mp4") {
+    if (!caps.containers.mp4) return { supported: false, reason: "不支持 MP4 容器" };
+  } else if (container === "mov") {
+    if (!caps.containers.mov) return { supported: false, reason: "不支持 MOV 容器" };
+  } else if (container === "mkv") {
+    if (!caps.containers.mkv) return { supported: false, reason: "浏览器不支持 MKV 原生直连" };
+  } else if (container === "webm") {
+    if (!caps.containers.webm) return { supported: false, reason: "不支持 WebM 容器" };
+  } else {
+    return { supported: false, reason: container ? `容器 ${container.toUpperCase()} 需转码` : "未知容器" };
+  }
+
+  // 2) 视频编码 + Profile 检查（对齐飞牛 k2.isVideoStreamSupported）
+  if (isHevcRext(profile)) {
+    return { supported: false, reason: "RExt 色度采样需转码" };
+  }
+  if (vCodec === "hevc" && container === "mov" && caps.env.isSafari) {
+    return { supported: false, reason: "Safari 不支持 MOV 封装 HEVC 直连" };
+  }
+  if (vCodec === "h264") {
+    if (!caps.video.h264) return { supported: false, reason: "不支持 H.264" };
+    if (isH264High10(profile) && !caps.video.h264High10) {
+      return { supported: false, reason: "H.264 10bit 需转码" };
+    }
+  } else if (vCodec === "hevc") {
+    if (!caps.video.hevc) return { supported: false, reason: "浏览器不支持 HEVC 硬解" };
+    if (isHevcMain10(profile) && !caps.video.hevcMain10) {
+      return { supported: false, reason: "HEVC Main 10 需转码" };
+    }
+  } else if (vCodec === "av1") {
+    if (!caps.video.av1) return { supported: false, reason: "浏览器不支持 AV1" };
+  } else if (vCodec === "vp9") {
+    if (!caps.video.vp9) return { supported: false, reason: "浏览器不支持 VP9" };
+  } else if (vCodec === "vp8") {
+    if (!caps.video.vp8) return { supported: false, reason: "浏览器不支持 VP8" };
+  } else {
+    return { supported: false, reason: `视频编码 ${vCodec || "未知"} 需转码` };
+  }
+
+  // 3) 音频轨道与编码检查（对齐飞牛 k2.isAudioStreamSupported）
+  if (input.isDefaultAudio === false) {
+    return { supported: false, reason: "切换非默认音轨" };
+  }
+  if (aCodec) {
+    const okAudio =
+      (aCodec === "aac" && caps.audio.aac) ||
+      (aCodec === "mp3" && caps.audio.mp3) ||
+      (aCodec === "flac" && caps.audio.flac) ||
+      (aCodec === "opus" && caps.audio.opus) ||
+      (aCodec === "vorbis" && caps.audio.vorbis) ||
+      (aCodec === "pcm" && caps.audio.pcm) ||
+      (aCodec === "ac3" && caps.audio.ac3) ||
+      (aCodec === "eac3" && caps.audio.eac3);
+    if (!okAudio) {
+      return { supported: false, reason: `音频 ${aCodec.toUpperCase()} 需转码` };
+    }
+  }
+
+  return { supported: true, reason: "" };
+}
+
+/** 对齐飞牛官方 xfe：仅当浏览器支持 HEVC、非 RExt 且源属 HEVC/AV1/VP8/VP9 时才请求 hevc 转码，否则回落 h264。 */
+export function pickTranscodeVideoEncoder(
+  videoCodec: string,
+  videoProfile?: string,
+  caps: BrowserMediaCapabilities = detectBrowserCapabilities(),
+): "hevc" | "h264" {
+  if (isHevcRext(videoProfile)) return "h264";
+  const c = normalizeVideoCodec(videoCodec);
+  if (caps.video.hevc && (c === "hevc" || c === "av1" || c === "vp8" || c === "vp9")) {
+    return "hevc";
+  }
+  return "h264";
+}
+
+/** 对齐飞牛官方 Sfe：源声道 >= 6 且浏览器支持多声道时输出 6 声道，否则 2 声道。 */
+export function pickTranscodeChannels(
+  srcChannels?: number,
+  caps: BrowserMediaCapabilities = detectBrowserCapabilities(),
+): 2 | 6 {
+  if (typeof srcChannels === "number" && srcChannels >= 6 && caps.audio.maxChannels >= 6) {
+    return 6;
+  }
+  return 2;
+}
+
+/** 源片为 HDR 且当前屏幕/浏览器非高动态范围时，通知飞牛服务端开启 forced_sdr 色调映射防止画面发灰。 */
+export function shouldForceSdr(
+  colorTransfer?: string,
+  colorRangeType?: string,
+  caps: BrowserMediaCapabilities = detectBrowserCapabilities(),
+): boolean {
+  const s = `${colorTransfer || ""} ${colorRangeType || ""}`.toLowerCase();
+  const isHdr =
+    s.includes("smpte2084") ||
+    s.includes("pq") ||
+    s.includes("arib-std-b67") ||
+    s.includes("hlg") ||
+    s.includes("hdr") ||
+    s.includes("dovi") ||
+    s.includes("dolby");
+  if (!isHdr) return false;
+  return !caps.hdrDisplay;
+}

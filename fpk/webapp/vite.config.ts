@@ -22,6 +22,10 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": resolve(__dirname, "src"),
+      // 永久防呆：即使有组件直接引用桌面 Tauri SDK 路径，网页端也强制收口到自建 platform 适配层
+      "@tauri-apps/api/core": resolve(__dirname, "src/platform/index.ts"),
+      "@tauri-apps/api/app": resolve(__dirname, "src/platform/api-app.ts"),
+      "@tauri-apps/plugin-opener": resolve(__dirname, "src/platform/plugin-opener.ts"),
     },
   },
   build: {
@@ -35,7 +39,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           vendor: ["react", "react-dom"],
-          player: ["hls.js", "artplayer"],
+          player: ["hls.js"],
         },
       },
     },

@@ -1,4 +1,4 @@
-// platform/window.ts —— @tauri-apps/api/window 的网页端替代。
+// platform/window.ts —— @/platform/window 的网页端替代。
 // 网页端没有窗口管理器：getCurrentWindow 提供最小 no-op 面，让桌面拷贝组件能 import。
 // plugin-opener（TraktConnectModal 里 openUrl）在网页端走新标签页。
 

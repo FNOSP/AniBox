@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@/platform";
 import { CalendarDays as IcoCal, ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm } from "lucide-react";
 import { bgmImg } from "../../../lib/images";
+import { useHorizontalFade } from "../../../hooks/useHorizontalFade";
 import { readPersist, writePersist } from "../../../lib/discoverCache";
 import { libHasTitle, normTitle, resolveLibItem, type LibIndex } from "../../../hooks/useLibIndex";
 import type { BgmCalendarDay, BgmCalendarItem, MediaItem } from "../../../types";
@@ -128,6 +129,7 @@ export function PolarisBgmShelf({
     // 已在库优先排在前面
     return [...list.filter((r) => r.inLib), ...list.filter((r) => !r.inLib)];
   }, [dayItems, lib]);
+  const fade = useHorizontalFade(shelfRef, [wd, sortedRows.length]);
 
   const openItem = (it: BgmCalendarItem) => {
     const hit =
@@ -135,6 +137,13 @@ export function PolarisBgmShelf({
       (it.name_cn ? resolveLibItem(lib.byTitle, it.name) : null);
     if (hit) onOpenLib(hit);
     else onOpenBgm(it);
+  };
+
+  const scrollShelf = (dir: number) => {
+    const el = shelfRef.current;
+    if (!el) return;
+    const step = Math.max(320, Math.round(el.clientWidth * 0.78));
+    el.scrollBy({ left: dir * step, behavior: "smooth" });
   };
 
   const wdIdx = Math.max(0, WEEKDAYS.findIndex((w) => w.id === wd));
@@ -192,7 +201,7 @@ export function PolarisBgmShelf({
           <button
             type="button"
             className="pdisc-arrow"
-            onClick={() => shelfRef.current?.scrollBy({ left: -600, behavior: "smooth" })}
+            onClick={() => scrollShelf(-1)}
             aria-label="向左滚动"
           >
             <IcoLeft size={16} />
@@ -200,7 +209,7 @@ export function PolarisBgmShelf({
           <button
             type="button"
             className="pdisc-arrow"
-            onClick={() => shelfRef.current?.scrollBy({ left: 600, behavior: "smooth" })}
+            onClick={() => scrollShelf(1)}
             aria-label="向右滚动"
           >
             <IcoRight size={16} />
@@ -208,7 +217,7 @@ export function PolarisBgmShelf({
         </div>
       </div>
 
-      <div ref={shelfRef} key={`bgm-${wd}`} className="pdisc-shelf pdisc-shelf--bgm is-swap">
+      <div ref={shelfRef} key={`bgm-${wd}`} data-hfade={fade} className="pdisc-shelf pdisc-shelf--bgm is-swap">
         {sortedRows.map(({ it, inLib }, i) => {
           const title = it.name_cn || it.name;
           const a = airMap[String(it.id)];

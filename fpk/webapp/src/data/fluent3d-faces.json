@@ -1,0 +1,800 @@
+[
+ {
+  "key": "alien",
+  "name": "Alien",
+  "glyph": "👽",
+  "subgroup": "face-costume",
+  "zh": "装扮"
+ },
+ {
+  "key": "alien_monster",
+  "name": "Alien monster",
+  "glyph": "👾",
+  "subgroup": "face-costume",
+  "zh": "装扮"
+ },
+ {
+  "key": "angry_face",
+  "name": "Angry face",
+  "glyph": "😠",
+  "subgroup": "face-negative",
+  "zh": "不满"
+ },
+ {
+  "key": "angry_face_with_horns",
+  "name": "Angry face with horns",
+  "glyph": "👿",
+  "subgroup": "face-negative",
+  "zh": "不满"
+ },
+ {
+  "key": "anguished_face",
+  "name": "Anguished face",
+  "glyph": "😧",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "anxious_face_with_sweat",
+  "name": "Anxious face with sweat",
+  "glyph": "😰",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "astonished_face",
+  "name": "Astonished face",
+  "glyph": "😲",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "beaming_face_with_smiling_eyes",
+  "name": "Beaming face with smiling eyes",
+  "glyph": "😁",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "clown_face",
+  "name": "Clown face",
+  "glyph": "🤡",
+  "subgroup": "face-costume",
+  "zh": "装扮"
+ },
+ {
+  "key": "cold_face",
+  "name": "Cold face",
+  "glyph": "🥶",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "confounded_face",
+  "name": "Confounded face",
+  "glyph": "😖",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "confused_face",
+  "name": "Confused face",
+  "glyph": "😕",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "cowboy_hat_face",
+  "name": "Cowboy hat face",
+  "glyph": "🤠",
+  "subgroup": "face-hat",
+  "zh": "戴帽"
+ },
+ {
+  "key": "crying_face",
+  "name": "Crying face",
+  "glyph": "😢",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "disappointed_face",
+  "name": "Disappointed face",
+  "glyph": "😞",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "disguised_face",
+  "name": "Disguised face",
+  "glyph": "🥸",
+  "subgroup": "face-hat",
+  "zh": "戴帽"
+ },
+ {
+  "key": "dotted_line_face",
+  "name": "Dotted line face",
+  "glyph": "🫥",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "downcast_face_with_sweat",
+  "name": "Downcast face with sweat",
+  "glyph": "😓",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "drooling_face",
+  "name": "Drooling face",
+  "glyph": "🤤",
+  "subgroup": "face-sleepy",
+  "zh": "困倦"
+ },
+ {
+  "key": "exploding_head",
+  "name": "Exploding head",
+  "glyph": "🤯",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "expressionless_face",
+  "name": "Expressionless face",
+  "glyph": "😑",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "face_blowing_a_kiss",
+  "name": "Face blowing a kiss",
+  "glyph": "😘",
+  "subgroup": "face-affection",
+  "zh": "喜爱"
+ },
+ {
+  "key": "face_exhaling",
+  "name": "Face exhaling",
+  "glyph": "😮‍💨",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "face_holding_back_tears",
+  "name": "Face holding back tears",
+  "glyph": "🥹",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "face_in_clouds",
+  "name": "Face in clouds",
+  "glyph": "😶‍🌫",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "face_savoring_food",
+  "name": "Face savoring food",
+  "glyph": "😋",
+  "subgroup": "face-tongue",
+  "zh": "调皮"
+ },
+ {
+  "key": "face_screaming_in_fear",
+  "name": "Face screaming in fear",
+  "glyph": "😱",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "face_vomiting",
+  "name": "Face vomiting",
+  "glyph": "🤮",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "face_with_diagonal_mouth",
+  "name": "Face with diagonal mouth",
+  "glyph": "🫤",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "face_with_hand_over_mouth",
+  "name": "Face with hand over mouth",
+  "glyph": "🤭",
+  "subgroup": "face-hand",
+  "zh": "捂嘴"
+ },
+ {
+  "key": "face_with_head_bandage",
+  "name": "Face with head-bandage",
+  "glyph": "🤕",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "face_with_medical_mask",
+  "name": "Face with medical mask",
+  "glyph": "😷",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "face_with_monocle",
+  "name": "Face with monocle",
+  "glyph": "🧐",
+  "subgroup": "face-glasses",
+  "zh": "酷"
+ },
+ {
+  "key": "face_with_open_eyes_and_hand_over_mouth",
+  "name": "Face with open eyes and hand over mouth",
+  "glyph": "🫢",
+  "subgroup": "face-hand",
+  "zh": "捂嘴"
+ },
+ {
+  "key": "face_with_open_mouth",
+  "name": "Face with open mouth",
+  "glyph": "😮",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "face_with_peeking_eye",
+  "name": "Face with peeking eye",
+  "glyph": "🫣",
+  "subgroup": "face-hand",
+  "zh": "捂嘴"
+ },
+ {
+  "key": "face_with_raised_eyebrow",
+  "name": "Face with raised eyebrow",
+  "glyph": "🤨",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "face_with_rolling_eyes",
+  "name": "Face with rolling eyes",
+  "glyph": "🙄",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "face_with_spiral_eyes",
+  "name": "Face with spiral eyes",
+  "glyph": "😵‍💫",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "face_with_steam_from_nose",
+  "name": "Face with steam from nose",
+  "glyph": "😤",
+  "subgroup": "face-negative",
+  "zh": "不满"
+ },
+ {
+  "key": "face_with_symbols_on_mouth",
+  "name": "Face with symbols on mouth",
+  "glyph": "🤬",
+  "subgroup": "face-negative",
+  "zh": "不满"
+ },
+ {
+  "key": "face_with_tears_of_joy",
+  "name": "Face with tears of joy",
+  "glyph": "😂",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "face_with_thermometer",
+  "name": "Face with thermometer",
+  "glyph": "🤒",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "face_with_tongue",
+  "name": "Face with tongue",
+  "glyph": "😛",
+  "subgroup": "face-tongue",
+  "zh": "调皮"
+ },
+ {
+  "key": "face_without_mouth",
+  "name": "Face without mouth",
+  "glyph": "😶",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "fearful_face",
+  "name": "Fearful face",
+  "glyph": "😨",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "flushed_face",
+  "name": "Flushed face",
+  "glyph": "😳",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "frowning_face",
+  "name": "Frowning face",
+  "glyph": "☹️",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "frowning_face_with_open_mouth",
+  "name": "Frowning face with open mouth",
+  "glyph": "😦",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "ghost",
+  "name": "Ghost",
+  "glyph": "👻",
+  "subgroup": "face-costume",
+  "zh": "装扮"
+ },
+ {
+  "key": "goblin",
+  "name": "Goblin",
+  "glyph": "👺",
+  "subgroup": "face-costume",
+  "zh": "装扮"
+ },
+ {
+  "key": "grimacing_face",
+  "name": "Grimacing face",
+  "glyph": "😬",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "grinning_face",
+  "name": "Grinning face",
+  "glyph": "😀",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "grinning_face_with_big_eyes",
+  "name": "Grinning face with big eyes",
+  "glyph": "😃",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "grinning_face_with_smiling_eyes",
+  "name": "Grinning face with smiling eyes",
+  "glyph": "😄",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "grinning_face_with_sweat",
+  "name": "Grinning face with sweat",
+  "glyph": "😅",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "grinning_squinting_face",
+  "name": "Grinning squinting face",
+  "glyph": "😆",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "head_shaking_horizontally",
+  "name": "Head shaking horizontally",
+  "glyph": "🙂‍↔",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "head_shaking_vertically",
+  "name": "Head shaking vertically",
+  "glyph": "🙂‍↕",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "hot_face",
+  "name": "Hot face",
+  "glyph": "🥵",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "hushed_face",
+  "name": "Hushed face",
+  "glyph": "😯",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "kissing_face",
+  "name": "Kissing face",
+  "glyph": "😗",
+  "subgroup": "face-affection",
+  "zh": "喜爱"
+ },
+ {
+  "key": "kissing_face_with_closed_eyes",
+  "name": "Kissing face with closed eyes",
+  "glyph": "😚",
+  "subgroup": "face-affection",
+  "zh": "喜爱"
+ },
+ {
+  "key": "kissing_face_with_smiling_eyes",
+  "name": "Kissing face with smiling eyes",
+  "glyph": "😙",
+  "subgroup": "face-affection",
+  "zh": "喜爱"
+ },
+ {
+  "key": "loudly_crying_face",
+  "name": "Loudly crying face",
+  "glyph": "😭",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "lying_face",
+  "name": "Lying face",
+  "glyph": "🤥",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "melting_face",
+  "name": "Melting face",
+  "glyph": "🫠",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "money_mouth_face",
+  "name": "Money-mouth face",
+  "glyph": "🤑",
+  "subgroup": "face-tongue",
+  "zh": "调皮"
+ },
+ {
+  "key": "nauseated_face",
+  "name": "Nauseated face",
+  "glyph": "🤢",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "nerd_face",
+  "name": "Nerd face",
+  "glyph": "🤓",
+  "subgroup": "face-glasses",
+  "zh": "酷"
+ },
+ {
+  "key": "neutral_face",
+  "name": "Neutral face",
+  "glyph": "😐",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "ogre",
+  "name": "Ogre",
+  "glyph": "👹",
+  "subgroup": "face-costume",
+  "zh": "装扮"
+ },
+ {
+  "key": "partying_face",
+  "name": "Partying face",
+  "glyph": "🥳",
+  "subgroup": "face-hat",
+  "zh": "戴帽"
+ },
+ {
+  "key": "pensive_face",
+  "name": "Pensive face",
+  "glyph": "😔",
+  "subgroup": "face-sleepy",
+  "zh": "困倦"
+ },
+ {
+  "key": "persevering_face",
+  "name": "Persevering face",
+  "glyph": "😣",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "pile_of_poo",
+  "name": "Pile of poo",
+  "glyph": "💩",
+  "subgroup": "face-costume",
+  "zh": "装扮"
+ },
+ {
+  "key": "pleading_face",
+  "name": "Pleading face",
+  "glyph": "🥺",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "relieved_face",
+  "name": "Relieved face",
+  "glyph": "😌",
+  "subgroup": "face-sleepy",
+  "zh": "困倦"
+ },
+ {
+  "key": "robot",
+  "name": "Robot",
+  "glyph": "🤖",
+  "subgroup": "face-costume",
+  "zh": "装扮"
+ },
+ {
+  "key": "rolling_on_the_floor_laughing",
+  "name": "Rolling on the floor laughing",
+  "glyph": "🤣",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "sad_but_relieved_face",
+  "name": "Sad but relieved face",
+  "glyph": "😥",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "saluting_face",
+  "name": "Saluting face",
+  "glyph": "🫡",
+  "subgroup": "face-hand",
+  "zh": "捂嘴"
+ },
+ {
+  "key": "shaking_face",
+  "name": "Shaking face",
+  "glyph": "🫨",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "shushing_face",
+  "name": "Shushing face",
+  "glyph": "🤫",
+  "subgroup": "face-hand",
+  "zh": "捂嘴"
+ },
+ {
+  "key": "skull",
+  "name": "Skull",
+  "glyph": "💀",
+  "subgroup": "face-negative",
+  "zh": "不满"
+ },
+ {
+  "key": "skull_and_crossbones",
+  "name": "Skull and crossbones",
+  "glyph": "☠️",
+  "subgroup": "face-negative",
+  "zh": "不满"
+ },
+ {
+  "key": "sleeping_face",
+  "name": "Sleeping face",
+  "glyph": "😴",
+  "subgroup": "face-sleepy",
+  "zh": "困倦"
+ },
+ {
+  "key": "sleepy_face",
+  "name": "Sleepy face",
+  "glyph": "😪",
+  "subgroup": "face-sleepy",
+  "zh": "困倦"
+ },
+ {
+  "key": "slightly_frowning_face",
+  "name": "Slightly frowning face",
+  "glyph": "🙁",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "slightly_smiling_face",
+  "name": "Slightly smiling face",
+  "glyph": "🙂",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "smiling_face",
+  "name": "Smiling face",
+  "glyph": "☺️",
+  "subgroup": "face-affection",
+  "zh": "喜爱"
+ },
+ {
+  "key": "smiling_face_with_halo",
+  "name": "Smiling face with halo",
+  "glyph": "😇",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "smiling_face_with_heart_eyes",
+  "name": "Smiling face with heart-eyes",
+  "glyph": "😍",
+  "subgroup": "face-affection",
+  "zh": "喜爱"
+ },
+ {
+  "key": "smiling_face_with_hearts",
+  "name": "Smiling face with hearts",
+  "glyph": "🥰",
+  "subgroup": "face-affection",
+  "zh": "喜爱"
+ },
+ {
+  "key": "smiling_face_with_horns",
+  "name": "Smiling face with horns",
+  "glyph": "😈",
+  "subgroup": "face-negative",
+  "zh": "不满"
+ },
+ {
+  "key": "smiling_face_with_smiling_eyes",
+  "name": "Smiling face with smiling eyes",
+  "glyph": "😊",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "smiling_face_with_sunglasses",
+  "name": "Smiling face with sunglasses",
+  "glyph": "😎",
+  "subgroup": "face-glasses",
+  "zh": "酷"
+ },
+ {
+  "key": "smiling_face_with_tear",
+  "name": "Smiling face with tear",
+  "glyph": "🥲",
+  "subgroup": "face-affection",
+  "zh": "喜爱"
+ },
+ {
+  "key": "smirking_face",
+  "name": "Smirking face",
+  "glyph": "😏",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "sneezing_face",
+  "name": "Sneezing face",
+  "glyph": "🤧",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "squinting_face_with_tongue",
+  "name": "Squinting face with tongue",
+  "glyph": "😝",
+  "subgroup": "face-tongue",
+  "zh": "调皮"
+ },
+ {
+  "key": "star_struck",
+  "name": "Star-struck",
+  "glyph": "🤩",
+  "subgroup": "face-affection",
+  "zh": "喜爱"
+ },
+ {
+  "key": "thinking_face",
+  "name": "Thinking face",
+  "glyph": "🤔",
+  "subgroup": "face-hand",
+  "zh": "捂嘴"
+ },
+ {
+  "key": "tired_face",
+  "name": "Tired face",
+  "glyph": "😫",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "unamused_face",
+  "name": "Unamused face",
+  "glyph": "😒",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ },
+ {
+  "key": "upside_down_face",
+  "name": "Upside-down face",
+  "glyph": "🙃",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "weary_face",
+  "name": "Weary face",
+  "glyph": "😩",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "winking_face",
+  "name": "Winking face",
+  "glyph": "😉",
+  "subgroup": "face-smiling",
+  "zh": "开心"
+ },
+ {
+  "key": "winking_face_with_tongue",
+  "name": "Winking face with tongue",
+  "glyph": "😜",
+  "subgroup": "face-tongue",
+  "zh": "调皮"
+ },
+ {
+  "key": "woozy_face",
+  "name": "Woozy face",
+  "glyph": "🥴",
+  "subgroup": "face-unwell",
+  "zh": "不适"
+ },
+ {
+  "key": "worried_face",
+  "name": "Worried face",
+  "glyph": "😟",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "yawning_face",
+  "name": "Yawning face",
+  "glyph": "🥱",
+  "subgroup": "face-concerned",
+  "zh": "担忧"
+ },
+ {
+  "key": "zany_face",
+  "name": "Zany face",
+  "glyph": "🤪",
+  "subgroup": "face-tongue",
+  "zh": "调皮"
+ },
+ {
+  "key": "zipper_mouth_face",
+  "name": "Zipper-mouth face",
+  "glyph": "🤐",
+  "subgroup": "face-neutral-skeptical",
+  "zh": "平静"
+ }
+]

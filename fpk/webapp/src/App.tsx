@@ -40,6 +40,7 @@ import { classifyError, isAuthExpired, userFacingError } from "./lib/errors";
 import { computeUiAlpha } from "./lib/uiOpacity";
 import { applyThemeToDocument, readStoredTheme, THEME_STORAGE_KEY } from "./lib/theme";
 import { applyAmbientTintToDocument, sampleAmbientRgb } from "./lib/ambientTint";
+import { syncServerInstallId } from "./lib/installReset";
 import { DEFAULT_SETTINGS } from "./lib/settings";
 import type { AppSettings, Lib, MediaItem, PersonTarget, PlayTarget } from "./types";
 import "./styles/index.css";
@@ -81,7 +82,7 @@ export function WebApp() {
   const [livePlay, setLivePlay] = useState<{ title: string; url: string } | null>(null); // [lc-2540] IPTV 直播（platform iptv_play 改派）
   const [err, setErr] = useState("");
   const [booting, setBooting] = useState(true);
-  const [bootMsg, setBootMsg] = useState("加载中…");
+  const bootMsg = "加载中…";
   const cUnread = useCommunityUnread(); // [lc-2535] 社区通知未读角标（未登录社区时 hook 内部自会回落 0）
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const fbUnread = useFeedbackUnread(feedbackOpen);
@@ -158,6 +159,7 @@ export function WebApp() {
     };
   }, [settings.detailStyle, settings.perfMode, view, homeHeroSrc, detailHeroSrc]);
   useEffect(() => {
+    if (!sessionOk) return;
     invoke<AppSettings>("get_settings")
       .then((s) => {
         if (!s) return;
@@ -178,7 +180,7 @@ export function WebApp() {
         }
       })
       .catch(() => {});
-  }, []);
+  }, [sessionOk]);
   /* [lc-2569] 网页端整体界面缩放：播放页恢复 1:1 原生视口，保证全屏/弹幕/字幕坐标绝对零漂移。 */
   const uiScale = settings.uiScale;
   const inPlayer = view === "player" && !!(playTarget || livePlay);
@@ -263,8 +265,8 @@ export function WebApp() {
   }, []);
 
   /* ── 会话探测（统一网关身份 + 飞牛影视 API 真实连通校验）── */
-  const OAUTH_AUTO_KEY = "anibox_oauth_auto_tried";
-  const probeSession = useCallback(async (opts?: { skipAutoOAuth?: boolean }) => {
+  // 未完成飞牛授权时绝不静默自动跳转 OAuth，必须停在 LoginGate 由用户亲手点击确认授权。
+  const probeSession = useCallback(async () => {
     try {
       const v = await invoke<any>("probe_session");
       const gw: GatewayIdentity | null = v?.gateway && typeof v.gateway === "object" ? v.gateway : null;
@@ -278,46 +280,23 @@ export function WebApp() {
           ? v.mediaAuthed
           : !!(data && (data.username || data.guid || data.user));
 
+      // 服务端 installId 变更（卸载选删除数据后重装）：精准清空本应用浏览器 localStorage 残留并重置内存态
+      if (syncServerInstallId(v?.installId, mediaAuthed)) {
+        setSettings({ ...DEFAULT_SETTINGS });
+        setTheme("light");
+      }
+
       if (mediaAuthed) {
         setSessionOk(true);
         setUsername(String(data?.username ?? gw?.username ?? ""));
         setNeedLogin(false);
         setOauthErr("");
         setBooting(false);
-        try {
-          sessionStorage.removeItem(OAUTH_AUTO_KEY);
-        } catch {
-          /* ignore */
-        }
         return true;
       }
 
-      // 未完成飞牛影视授权：单次自动拉起飞牛 OAuth 授权（等待 signin_url，跳转期间保持 booting 防止闪出主界面/免责声明）
-      let alreadyTried = false;
-      try {
-        alreadyTried = sessionStorage.getItem(OAUTH_AUTO_KEY) === "1";
-      } catch {
-        /* ignore */
-      }
-      if (!opts?.skipAutoOAuth && !alreadyTried) {
-        try {
-          sessionStorage.setItem(OAUTH_AUTO_KEY, "1");
-        } catch {
-          /* ignore */
-        }
-        setBootMsg("正在前往飞牛授权…");
-        try {
-          const r = await invoke<{ signin_url?: string }>("webapp_oauth_start");
-          if (r?.signin_url) {
-            location.href = r.signin_url;
-            return false;
-          }
-        } catch {
-          /* 拉起失败时降级展示 LoginGate 授权页 */
-        }
-      }
-
       setSessionOk(false);
+      setLibs([]);
       setNeedLogin(true);
       setBooting(false);
       return false;
@@ -343,7 +322,7 @@ export function WebApp() {
       } catch {
         /* ignore */
       }
-      void probeSession({ skipAutoOAuth: true });
+      void probeSession();
       return;
     }
     if (!code) {
@@ -364,18 +343,13 @@ export function WebApp() {
         } catch {
           /* ignore */
         }
-        void probeSession({ skipAutoOAuth: true });
+        void probeSession();
       });
   }, [probeSession]);
 
   const handleLogout = useCallback(async () => {
     try {
       await invoke("webapp_logout");
-    } catch {
-      /* ignore */
-    }
-    try {
-      sessionStorage.removeItem(OAUTH_AUTO_KEY);
     } catch {
       /* ignore */
     }
@@ -389,7 +363,7 @@ export function WebApp() {
     const kind = classifyError(raw);
     if (kind === "auth-expired") {
       setErr("");
-      void probeSession({ skipAutoOAuth: true }).then((ok) => {
+      void probeSession().then((ok) => {
         if (!ok) setNeedLogin(true);
       });
       return;
@@ -671,7 +645,7 @@ export function WebApp() {
       <LoginGate
         gateway={gatewayUser}
         initialError={oauthErr}
-        onSuccess={() => void probeSession({ skipAutoOAuth: true })}
+        onSuccess={() => void probeSession()}
       />
     );
   }

@@ -1,8 +1,8 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useState, type Ref } from "react";
 import { getVersion } from "@/platform/api-app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
-import { Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Settings as IcoGearL } from "lucide-react";
+import { ChevronDown as IcoChevronDownL, ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Settings as IcoGearL } from "lucide-react";
 
 
 export const SIDEBAR_CATS = [
@@ -74,19 +74,11 @@ export function Sidebar({
     () => localStorage.getItem("fntvSidebarActions.collapsed") === "1",
   );
   const [appVer, setAppVer] = useState("4.0.0");
-  // [lc-1665] 快捷操作卡展开/收起：高度补间 + 内容淡入（优雅过渡，不再是硬切）
-  const panelRef = useRef<HTMLDivElement>(null);
-  const prevHeightRef = useRef<number | null>(null);
   useEffect(() => {
     getVersion().then(setAppVer).catch(() => {});
   }, []);
   function setFold(v: boolean) {
     if (v === cardFold) return;
-    const el = panelRef.current;
-    // 切换前先记住当前高度；减少动态偏好时不做补间，直接切换
-    if (el && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      prevHeightRef.current = el.getBoundingClientRect().height;
-    }
     setCardFold(v);
     try {
       localStorage.setItem("fntvSidebarActions.collapsed", v ? "1" : "0");
@@ -94,19 +86,6 @@ export function Sidebar({
       /* ignore */
     }
   }
-  // DOM 更新后把高度从旧值补到新值（Web Animations API，结束后自动回落到 auto）
-  useLayoutEffect(() => {
-    const el = panelRef.current;
-    const from = prevHeightRef.current;
-    prevHeightRef.current = null;
-    if (!el || from == null) return;
-    const to = el.getBoundingClientRect().height;
-    if (Math.abs(to - from) < 1) return;
-    el.animate([{ height: `${from}px` }, { height: `${to}px` }], {
-      duration: 360,
-      easing: "cubic-bezier(0.32, 0.72, 0, 1)",
-    });
-  }, [cardFold]);
   return (
     <aside ref={rootRef} className={`sidebar ${collapsed ? "collapsed" : ""}`}>
       <div className={`side-item ${activeGuid === null ? "active" : ""}`} onClick={onHome}>
@@ -178,85 +157,107 @@ export function Sidebar({
           <div className="side-user-server">{PROJECT_GITHUB_DISPLAY}</div>
         </div>
       </a>
-      <div className="side-actions" ref={panelRef}>
-        {cardFold ? (
-          <div className="sa-pane sa-icons" key="icons">
-            <button type="button" className="sa-ico" title="设置" onClick={onOpenSettings}>
-              <IcoGearL size={15} strokeWidth={1.8} />
-            </button>
-            <button type="button" className="sa-ico" title="观影记录" onClick={onOpenHistory}>
-              <IcoClockL size={15} strokeWidth={1.8} />
-            </button>
-            <button
-              type="button"
-              className="sa-ico"
-              title={feedbackUnread > 0 ? `反馈（${feedbackUnread} 条更新）` : "反馈"}
-              onClick={onOpenFeedback}
-            >
-              <IcoMsgL size={15} strokeWidth={1.8} />
-              {feedbackUnread > 0 && (
-                <span className="sa-badge" aria-label={`${feedbackUnread} 条未读反馈`}>
-                  {feedbackUnread > 99 ? "99+" : feedbackUnread}
+      <div className={`side-actions ${cardFold ? "is-folded" : "is-expanded"}`}>
+        <div className="sa-slot sa-slot-full" aria-hidden={cardFold}>
+          <div className="sa-slot-inner">
+            <div className="sa-full">
+              <button
+                type="button"
+                className="sa-head"
+                title="收起快捷操作"
+                tabIndex={cardFold ? -1 : 0}
+                onClick={() => setFold(true)}
+              >
+                <span>收起</span>
+                <IcoChevronDownL size={14} strokeWidth={1.8} className="sa-chev-ico" />
+              </button>
+              <button type="button" className="sa-btn" tabIndex={cardFold ? -1 : 0} onClick={onOpenSettings}>
+                <IcoGearL size={14} strokeWidth={1.8} />
+                <span>设置</span>
+              </button>
+              <button type="button" className="sa-btn" tabIndex={cardFold ? -1 : 0} onClick={onOpenHistory}>
+                <IcoClockL size={14} strokeWidth={1.8} />
+                <span>观影记录</span>
+              </button>
+              <button
+                type="button"
+                className="sa-btn"
+                title={feedbackUnread > 0 ? `反馈（${feedbackUnread} 条更新）` : "反馈"}
+                tabIndex={cardFold ? -1 : 0}
+                onClick={onOpenFeedback}
+              >
+                <IcoMsgL size={14} strokeWidth={1.8} />
+                <span>反馈</span>
+                {feedbackUnread > 0 && (
+                  <span className="sa-badge" aria-label={`${feedbackUnread} 条未读反馈`}>
+                    {feedbackUnread > 99 ? "99+" : feedbackUnread}
+                  </span>
+                )}
+              </button>
+              <div className="sa-ver">v{appVer}</div>
+              {/* [lc-122] 数据来源署名（关于区=版本行下）：TMDB 条款强制原文 + Bangumi 署名。
+                  链接与详情页外链同款（<a target=_blank>），由 Tauri 交给系统浏览器打开。 */}
+              <div className="sa-attrib">
+                <span>
+                  This product uses the TMDB API but is not endorsed or certified by TMDB.
                 </span>
-              )}
-            </button>
-            <button type="button" className="sa-ico sa-expand" title="展开快捷操作" onClick={() => setFold(false)}>
-              ∧
-            </button>
-          </div>
-        ) : (
-          <div className="sa-pane sa-full" key="full">
-            <div className="sa-head" title="收起快捷操作" onClick={() => setFold(true)}>
-              收起
-              <span className="sa-chev" />
-            </div>
-            <button type="button" className="sa-btn" onClick={onOpenSettings}>
-              <IcoGearL size={14} strokeWidth={1.8} /> 设置
-            </button>
-            <button type="button" className="sa-btn" onClick={onOpenHistory}>
-              <IcoClockL size={14} strokeWidth={1.8} /> 观影记录
-            </button>
-            <button
-              type="button"
-              className="sa-btn"
-              title={feedbackUnread > 0 ? `反馈（${feedbackUnread} 条更新）` : "反馈"}
-              onClick={onOpenFeedback}
-            >
-              <IcoMsgL size={14} strokeWidth={1.8} /> 反馈
-              {feedbackUnread > 0 && (
-                <span className="sa-badge" aria-label={`${feedbackUnread} 条未读反馈`}>
-                  {feedbackUnread > 99 ? "99+" : feedbackUnread}
+                <span>
+                  <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer" tabIndex={cardFold ? -1 : 0}>
+                    themoviedb.org
+                  </a>
                 </span>
-              )}
-            </button>
-            <div className="sa-ver">v{appVer}</div>
-            {/* [lc-122] 数据来源署名（关于区=版本行下）：TMDB 条款强制原文 + Bangumi 署名。
-                链接与详情页外链同款（<a target=_blank>），由 Tauri 交给系统浏览器打开。 */}
-            <div className="sa-attrib">
-              <span>
-                This product uses the TMDB API but is not endorsed or certified by TMDB.
-              </span>
-              <span>
-                <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer">
-                  themoviedb.org
-                </a>
-              </span>
-              <span>
-                数据与部分内容来自{" "}
-                <a href="https://bgm.tv/" target="_blank" rel="noreferrer">
-                  Bangumi 番组计划
-                </a>
-              </span>
-              {/* [lc-123-rev8] 图标库开源致谢（Lucide，ISC） */}
-              <span>
-                Icons by{" "}
-                <a href="https://lucide.dev" target="_blank" rel="noreferrer">
-                  Lucide (ISC)
-                </a>
-              </span>
+                <span>
+                  数据与部分内容来自{" "}
+                  <a href="https://bgm.tv/" target="_blank" rel="noreferrer" tabIndex={cardFold ? -1 : 0}>
+                    Bangumi 番组计划
+                  </a>
+                </span>
+                {/* [lc-123-rev8] 图标库开源致谢（Lucide，ISC） */}
+                <span>
+                  Icons by{" "}
+                  <a href="https://lucide.dev" target="_blank" rel="noreferrer" tabIndex={cardFold ? -1 : 0}>
+                    Lucide (ISC)
+                  </a>
+                </span>
+              </div>
             </div>
           </div>
-        )}
+        </div>
+        <div className="sa-slot sa-slot-icons" aria-hidden={!cardFold}>
+          <div className="sa-slot-inner">
+            <div className="sa-icons">
+              <button type="button" className="sa-ico" title="设置" tabIndex={cardFold ? 0 : -1} onClick={onOpenSettings}>
+                <IcoGearL size={15} strokeWidth={1.8} />
+              </button>
+              <button type="button" className="sa-ico" title="观影记录" tabIndex={cardFold ? 0 : -1} onClick={onOpenHistory}>
+                <IcoClockL size={15} strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                className="sa-ico"
+                title={feedbackUnread > 0 ? `反馈（${feedbackUnread} 条更新）` : "反馈"}
+                tabIndex={cardFold ? 0 : -1}
+                onClick={onOpenFeedback}
+              >
+                <IcoMsgL size={15} strokeWidth={1.8} />
+                {feedbackUnread > 0 && (
+                  <span className="sa-badge" aria-label={`${feedbackUnread} 条未读反馈`}>
+                    {feedbackUnread > 99 ? "99+" : feedbackUnread}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                className="sa-ico sa-expand"
+                title="展开快捷操作"
+                tabIndex={cardFold ? 0 : -1}
+                onClick={() => setFold(false)}
+              >
+                <IcoChevronUpL size={15} strokeWidth={1.8} />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </aside>
   );

@@ -5354,6 +5354,7 @@ pub fn run() {
             libcover::save_library_cover,
             libcover::reset_library_cover,
             get_favorites,
+            favorites::favorites_guids,
             favorites::favorite_get,
             favorites::favorite_toggle,
             // [lc-1654] 海报卡「已看」切换（飞牛 item/watched，失败降级本地 watched.json）

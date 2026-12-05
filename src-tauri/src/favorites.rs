@@ -11,7 +11,16 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
+
+/// [perf] 进程内收藏缓存：首次读盘后驻留内存，写入时同步更新。
+/// 避免首页/媒体库渲染上百张 PosterCard 时并发读盘解析 favorites.json。
+static CACHE: OnceLock<Mutex<Option<HashMap<String, Value>>>> = OnceLock::new();
+
+fn cache_slot() -> &'static Mutex<Option<HashMap<String, Value>>> {
+    CACHE.get_or_init(|| Mutex::new(None))
+}
 
 fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -22,7 +31,7 @@ fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("favorites.json"))
 }
 
-fn load(app: &AppHandle) -> HashMap<String, Value> {
+fn load_from_disk(app: &AppHandle) -> HashMap<String, Value> {
     let Ok(p) = store_path(app) else {
         return HashMap::new();
     };
@@ -32,10 +41,23 @@ fn load(app: &AppHandle) -> HashMap<String, Value> {
     serde_json::from_str::<HashMap<String, Value>>(&text).unwrap_or_default()
 }
 
+fn load(app: &AppHandle) -> HashMap<String, Value> {
+    let mut guard = cache_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(map) = guard.as_ref() {
+        return map.clone();
+    }
+    let map = load_from_disk(app);
+    *guard = Some(map.clone());
+    map
+}
+
 fn save(app: &AppHandle, map: &HashMap<String, Value>) -> Result<(), String> {
     let p = store_path(app)?;
     let text = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-    std::fs::write(&p, text).map_err(|e| format!("写收藏失败: {e}"))
+    std::fs::write(&p, text).map_err(|e| format!("写收藏失败: {e}"))?;
+    let mut guard = cache_slot().lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(map.clone());
+    Ok(())
 }
 
 /// 收藏列表（按加入时间倒序），供 `get_favorites` 合并
@@ -47,10 +69,20 @@ pub fn list(app: &AppHandle) -> Vec<Value> {
     items
 }
 
-/// 是否已收藏
+/// 一次性返回全部已收藏 guid（供前端 PosterCard 单例缓存共享，替代逐卡 IPC）
+#[tauri::command]
+pub async fn favorites_guids(app: AppHandle) -> Result<Vec<String>, String> {
+    let mut guard = cache_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(|| load_from_disk(&app));
+    Ok(map.keys().cloned().collect())
+}
+
+/// 是否已收藏（向后兼容单卡查询；走内存缓存零盘 I/O）
 #[tauri::command]
 pub async fn favorite_get(app: AppHandle, guid: String) -> Result<bool, String> {
-    Ok(load(&app).contains_key(&guid))
+    let mut guard = cache_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(|| load_from_disk(&app));
+    Ok(map.contains_key(&guid))
 }
 
 /// 切换收藏：已收藏则取消，否则加入。返回 `{ favorited: bool }`。

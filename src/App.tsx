@@ -1338,6 +1338,7 @@ function App() {
       type: item.type === "Movie" ? "Movie" : "TV",
       // [lc-1728] 本地覆盖键 = 剧 guid（海报卡条目本身就是剧/电影根，两者一致；集卡兜底用 series_guid）
       seriesGuid: String(item.series_guid || item.guid || "").trim(),
+      initialTab: "edit",
     });
   }, []);
   // [lc-1720] 「刷新元数据」不再让飞牛重刮，而是打开手动获取弹窗：

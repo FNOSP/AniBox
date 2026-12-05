@@ -1,17 +1,31 @@
 /* [lc-1629] 飞牛「每集/条目自定义元数据」操作弹层。
    背景：飞牛有时把集数/条目识别错，用户在飞牛网页端可「编辑元数据 / 手动匹配影片 /
    解除匹配影片 / 刷新元数据」，改完飞牛侧会重新匹配成正确元数据。本弹层把这几件事搬进 App。
-   接口形状见 src-tauri/src/lib.rs 顶部注释（路由来自飞牛 Web bundle 的路由表 + 只读探针实测）。
-   [lc-1632] 「手动匹配影片」已按飞牛网页端 F12 **实测请求**逐字段对齐（不再是推断）：
+   [lc-1632] 「手动匹配影片」已按飞牛网页端 F12 实测请求逐字段对齐：
      POST /scrap/rescrap body = {item_guid, source_id, source, type, media_guids,
                                  season_number, episode_number, scrap_tv_type}
-     关键：`source` 实测为 "trim_id"、`source_id` 即 trim id（如 tt220542）——
-     两者都取自**选中那条搜索结果自带的字段原样透传**，不做映射、不套自造枚举。 */
+     source / source_id 取自选中搜索结果自带字段原样透传，不做映射。 */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { Check as IcoCheckL, Link2Off as IcoUnlinkL, RefreshCw as IcoRefreshL, Search as IcoSearchL, X as IcoXL } from "lucide-react";
+import {
+  Check as IcoCheckL,
+  Link2Off as IcoUnlinkL,
+  Loader2 as IcoLoaderL,
+  RefreshCw as IcoRefreshL,
+  X as IcoXL,
+} from "lucide-react";
 import { showAppToast, writeMetadataOverride } from "../../lib/metaApply";
+import { MetaEditFormTab } from "./metaEdit/MetaEditFormTab";
+import { MetaMatchTab } from "./metaEdit/MetaMatchTab";
+import {
+  enrichScrapHits,
+  extractInitialDisplayMeta,
+  hitDate,
+  type HitDisplayMeta,
+  type ScrapHit,
+  type ScrapSource,
+} from "./metaEdit/scrapMatch";
 
 /** 操作目标：一集、一个季、或整部剧/电影条目 */
 export type MetaTarget = {
@@ -23,25 +37,17 @@ export type MetaTarget = {
   /** [lc-1728] 本地元数据覆盖的键（剧/电影 guid）。集/季目标必传父剧 guid；
       缺省回落到 guid（剧/电影根条目时两者本就相同）。 */
   seriesGuid?: string;
+  /** 集目标可选：所属剧名，用于手动匹配默认搜索词 */
+  seriesTitle?: string;
   /** 集目标才有：用于 rescrap 的 season/episode 号与 scrap_tv_type */
   seasonNumber?: number;
   episodeNumber?: number;
   isEpisode?: boolean;
+  /** 打开时默认页签（详情页默认手动匹配，海报卡编辑入口可指定 edit） */
+  initialTab?: "match" | "edit";
 };
 
-/** 飞牛**搜索**源枚举（bundle `el`：title/tmdb_id/imdb_id）—— 仅用于 `scrap/search` 的入参，
-    与 rescrap 请求体里的 `source` 无关（后者实测为 "trim_id"，取自搜索结果原样透传）。 */
-type ScrapSource = "title" | "tmdb_id" | "imdb_id";
-
-type ScrapHit = {
-  title?: string;
-  source?: string;
-  source_id?: string;
-  type?: string;
-  first_air_date?: string;
-  last_air_date?: string;
-  number_of_seasons?: number;
-};
+type MetaTab = "match" | "edit";
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
@@ -55,6 +61,9 @@ export function MetaEditModal({
   /** 任一写操作成功后调用：让详情页带 force 重取，立刻反映飞牛侧的新数据 */
   onDone: () => void;
 }) {
+  const [tab, setTab] = useState<MetaTab>(target.initialTab ?? "match");
+  const [closing, setClosing] = useState(false);
+
   // ── 编辑元数据 ──
   const [edit, setEdit] = useState<Record<string, unknown> | null>(null);
   const [title, setTitle] = useState("");
@@ -63,71 +72,175 @@ export function MetaEditModal({
   const [saving, setSaving] = useState(false);
 
   // ── 手动匹配 ──
+  const defaultKeyword = (target.isEpisode ? target.seriesTitle || target.title : target.title).trim();
   const [source, setSource] = useState<ScrapSource>("title");
-  const [keyword, setKeyword] = useState("");
+  const [keyword, setKeyword] = useState(defaultKeyword);
   const [hits, setHits] = useState<ScrapHit[] | null>(null);
+  const [displayMetas, setDisplayMetas] = useState<HitDisplayMeta[]>([]);
+  const [selectedIndex, setSelectedIndex] = useState(-1);
   const [searching, setSearching] = useState(false);
-  // [lc-1632] 集级匹配的季节/集号：对齐飞牛网页端弹层里的两个输入框（rescrap 实测会回传这两个值）。
-  // 默认取当前集自己的季/集号，用户可在此改成正确值 —— 手动匹配本就是为了纠错。
-  const [season, setSeason] = useState(0);
-  const [episode, setEpisode] = useState(0);
+  const [enriching, setEnriching] = useState(false);
+  // [lc-1632] 集级匹配的季节/集号：对齐飞牛网页端弹层里的两个输入框（rescrap 实测回传）。
+  const [season, setSeason] = useState(target.seasonNumber ?? 0);
+  const [episode, setEpisode] = useState(target.episodeNumber ?? 0);
 
-  // ── 其它操作 ──
+  // ── 辅助操作与反馈 ──
   const [busy, setBusy] = useState("");
+  const [confirmUnscrap, setConfirmUnscrap] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
-  // 打开即拉一次 getEditDetail 作为编辑初始值（全量对象回传，避免飞牛把未传字段清空）
   const alive = useRef(true);
+  const searchSeq = useRef(0);
+  const autoSearchedKey = useRef("");
+  const msgTimer = useRef<number | null>(null);
+  const unscrapTimer = useRef<number | null>(null);
+
+  const requestClose = useCallback(() => {
+    if (closing || saving || busy === "match") return;
+    setClosing(true);
+    window.setTimeout(() => onClose(), 180);
+  }, [closing, saving, busy, onClose]);
+
   useEffect(() => {
     alive.current = true;
+    return () => {
+      alive.current = false;
+      searchSeq.current += 1;
+      if (msgTimer.current) window.clearTimeout(msgTimer.current);
+      if (unscrapTimer.current) window.clearTimeout(unscrapTimer.current);
+    };
+  }, []);
+
+  // 打开即拉一次 getEditDetail 作为编辑初始值（全量对象回传，避免飞牛把未传字段清空）
+  useEffect(() => {
+    let active = true;
     setEdit(null);
     setLoadErr("");
     invoke<Record<string, unknown>>("get_edit_detail", { guid: target.guid })
       .then((d) => {
-        if (!alive.current) return;
+        if (!active) return;
         setEdit(d ?? {});
         setTitle(str(d?.title));
         setOverview(str(d?.overview));
       })
-      .catch((e) => alive.current && setLoadErr(String(e)));
+      .catch((e) => active && setLoadErr(String(e)));
     return () => {
-      alive.current = false;
+      active = false;
     };
   }, [target.guid]);
 
   useEffect(() => {
-    setKeyword(target.title);
-  }, [target.title]);
+    setKeyword((target.isEpisode ? target.seriesTitle || target.title : target.title).trim());
+    setHits(null);
+    setDisplayMetas([]);
+    setSelectedIndex(-1);
+  }, [target.guid, target.title, target.seriesTitle, target.isEpisode]);
 
-  // 目标集切换时重置季/集号输入框（默认取当前集的真实季/集号）
   useEffect(() => {
     setSeason(target.seasonNumber ?? 0);
     setEpisode(target.episodeNumber ?? 0);
   }, [target.seasonNumber, target.episodeNumber]);
 
-  // Esc 关闭（与详情页其它弹层一致）
+  // Esc 关闭（若处于解除匹配二次确认态，先退回确认态）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      if (confirmUnscrap) {
+        setConfirmUnscrap(false);
+        return;
+      }
+      requestClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [confirmUnscrap, requestClose]);
 
-  const flash = (s: string) => {
+  const flash = useCallback((s: string) => {
     setErr("");
     setMsg(s);
-    window.setTimeout(() => setMsg(""), 2600);
-  };
-  const fail = (e: unknown) => {
+    if (msgTimer.current) window.clearTimeout(msgTimer.current);
+    msgTimer.current = window.setTimeout(() => {
+      if (alive.current) setMsg("");
+    }, 2800);
+  }, []);
+
+  const fail = useCallback((e: unknown) => {
     setMsg("");
     setErr(String(e));
-  };
+  }, []);
+
+  const runSearch = useCallback(
+    async (kwInput?: string, srcInput?: ScrapSource) => {
+      const kw = (kwInput ?? keyword).trim();
+      const src = srcInput ?? source;
+      if (!kw) return;
+
+      const seq = ++searchSeq.current;
+      const isStale = () => !alive.current || searchSeq.current !== seq;
+
+      setSearching(true);
+      setEnriching(false);
+      setErr("");
+      setMsg("");
+      setSelectedIndex(-1);
+      setHits(null);
+      setDisplayMetas([]);
+
+      try {
+        const r = await invoke<ScrapHit[] | { list?: ScrapHit[] }>("scrap_search", {
+          source: src,
+          keyword: kw,
+          lan: "zh-CN",
+          itemGuid: target.guid,
+        });
+        if (isStale()) return;
+
+        const list = Array.isArray(r) ? r : Array.isArray(r?.list) ? r.list : [];
+        const initial = list.map((h) => extractInitialDisplayMeta(h));
+        setHits(list);
+        setDisplayMetas(initial);
+        setSelectedIndex(list.length > 0 ? 0 : -1);
+        setSearching(false);
+
+        if (list.length > 0 && initial.some((m) => !m.poster)) {
+          setEnriching(true);
+          const enriched = await enrichScrapHits(list, initial, {
+            keyword: kw,
+            source: src,
+            targetType: target.type,
+            isStale,
+          });
+          if (!isStale()) {
+            setDisplayMetas(enriched);
+            setEnriching(false);
+          }
+        }
+      } catch (e) {
+        if (!isStale()) {
+          setSearching(false);
+          setEnriching(false);
+          fail(e);
+        }
+      }
+    },
+    [keyword, source, target.guid, target.type, fail],
+  );
+
+  // 进入「手动匹配」页签且有可用标题时自动搜一次，省去多余点击（单集无剧名时不乱搜集名）
+  useEffect(() => {
+    if (tab !== "match") return;
+    const autoKw = (target.isEpisode ? target.seriesTitle || "" : target.title).trim();
+    if (!autoKw) return;
+    const key = `${target.guid}:${autoKw}`;
+    if (autoSearchedKey.current === key) return;
+    autoSearchedKey.current = key;
+    void runSearch(autoKw, "title");
+  }, [tab, target.guid, target.title, target.seriesTitle, target.isEpisode, runSearch]);
 
   // 保存编辑元数据：仅改 title/overview 并置 *_locked（防飞牛下次刮削覆盖），其余原样回传。
   const onSave = useCallback(async () => {
-    if (!edit) return;
+    if (!edit || saving) return;
     setSaving(true);
     setErr("");
     try {
@@ -138,54 +251,26 @@ export function MetaEditModal({
       body.overview_locked = true;
       await invoke("save_edit_detail", { payload: body });
       onDone();
-      flash("已保存，飞牛侧将按新信息更新");
+      flash("已保存到飞牛");
     } catch (e) {
       fail(e);
     } finally {
-      setSaving(false);
+      if (alive.current) setSaving(false);
     }
-  }, [edit, title, overview, onDone]);
+  }, [edit, saving, title, overview, onDone, flash, fail]);
 
-  const onSearch = useCallback(async () => {
-    if (!keyword.trim()) return;
-    setSearching(true);
-    setErr("");
-    setHits(null);
-    try {
-      const r = await invoke<ScrapHit[] | { list?: ScrapHit[] }>("scrap_search", {
-        source,
-        keyword: keyword.trim(),
-        lan: "zh-CN",
-        itemGuid: target.guid,
-      });
-      const list = Array.isArray(r) ? r : Array.isArray(r?.list) ? r.list : [];
-      setHits(list);
-      if (!list.length) flash("没有搜到匹配结果，换个关键词或搜索方式");
-    } catch (e) {
-      fail(e);
-    } finally {
-      setSearching(false);
-    }
-  }, [keyword, source, target.guid]);
-
-  // 应用匹配。
-  // [lc-1728] 剧/电影目标：**本地覆盖先行** —— 先把选中结果写进剧级 metadata override
-  //   （标题/首播日期），成功即刷新详情、覆盖当场可见；再 best-effort 让飞牛 rescrap。
-  // [lc-1862] 集目标：**不再写剧级覆盖**。此前单集匹配写的是「剧 guid」的覆盖，会把
-  //   整部剧的标题（tv_title）改成命中项、而该集自身标题/简介/剧照仍不变 —— 与飞牛
-  //   官方「单集匹配只改该集」的行为不一致（用户报「和飞牛官方版不一样」）。现改为：
-  //   只提交飞牛 `scrap/rescrap`（异步后台刮削，只作用于该集），把**真实失败原因**
-  //   （HTTP 状态码 + 业务 code + msg，见 fnapi::call_inner）显示在弹层内；提交后延时
-  //   多次强制刷新，让异步刮削结果尽快反映到详情页。
-  const onApply = useCallback(
-    async (hit: ScrapHit) => {
+  // 应用匹配：
+  // 剧/电影目标：本地覆盖先行 + best-effort 飞牛 rescrap；
+  // 单集目标：只提交飞牛异步 rescrap（不写剧级覆盖），失败显示具体原因。
+  const onApplyIndex = useCallback(
+    async (idx: number) => {
+      if (!hits || idx < 0 || idx >= hits.length) return;
+      const hit = hits[idx];
+      const meta = displayMetas[idx];
       const seriesGuid = String(target.seriesGuid || target.guid || "").trim();
       const hitTitle = String(hit.title ?? "").trim() || target.title;
-      const hitDate = String(hit.first_air_date ?? "").trim();
+      const dateStr = hitDate(hit);
 
-      // rescrap 请求体逐字段照飞牛网页端实测对齐（source/source_id 原样透传、media_guids 空）。
-      // [lc-1871] TV 类目标**始终**带 season_number / episode_number（空值传 -1 哨兵，
-      // 与官方 `kG()/DG()/OG()` 一致：不是省略、也不是 0）+ scrap_tv_type。
       const buildArgs = (): Record<string, unknown> => {
         const hitType = String(hit.type || target.type || "");
         const args: Record<string, unknown> = {
@@ -203,7 +288,6 @@ export function MetaEditModal({
         return args;
       };
 
-      // ── 集级匹配：只走飞牛异步 rescrap，不写剧级覆盖（避免整部剧被改名）──
       if (target.isEpisode) {
         setBusy("match");
         setErr("");
@@ -211,10 +295,9 @@ export function MetaEditModal({
           await invoke("scrap_rescrap", buildArgs());
         } catch (e) {
           const m = String(e);
-          // 飞牛 rescrap 为异步任务：上一轮还没刮完就再点会返回 `code=-14 Task duplicate`。
           fail(
             /duplicate/i.test(m)
-              ? "飞牛已有刮削任务在进行，请稍后点『刷新元数据』查看结果"
+              ? "飞牛已有刮削任务在进行，请稍后点「刷新元数据」查看结果"
               : `飞牛重新匹配失败：${m}`,
           );
           setBusy("");
@@ -222,24 +305,24 @@ export function MetaEditModal({
         }
         setBusy("");
         onClose();
-        showAppToast("已提交飞牛重新匹配（后台刮削，稍后自动刷新该集）");
-        // 异步刮削：延时多次强制刷新（refreshAll 会带 force 重取季/集），尽快反映结果。
+        showAppToast("已提交飞牛重新匹配，稍后自动刷新该集");
         window.setTimeout(() => onDone(), 2500);
         window.setTimeout(() => onDone(), 7000);
         return;
       }
 
-      // ── 剧/电影级匹配：本地覆盖先行 ──
       setBusy("match");
       setErr("");
       try {
-        // ① 本地覆盖（关键步骤，失败必须在弹层内可见）
         await writeMetadataOverride(seriesGuid, {
           source: String(hit.source ?? "").trim() || "trim_id",
           id: String(hit.source_id ?? "").trim() || seriesGuid,
           title: hitTitle,
-          date: hitDate,
-          year: hitDate.slice(0, 4),
+          originalTitle: meta?.originalTitle,
+          date: dateStr,
+          year: meta?.year || dateStr.slice(0, 4),
+          overview: hit.overview ? String(hit.overview).trim() : undefined,
+          poster: meta?.posterFromHit ? meta.poster : undefined,
         });
       } catch (e) {
         fail(e);
@@ -247,10 +330,8 @@ export function MetaEditModal({
         return;
       }
       setBusy("");
-      onDone(); // 详情页带 force 重取，覆盖立即生效
-      onClose(); // 匹配已应用，关闭弹层
-      // ② best-effort：飞牛按选中结果重新刮削（请求体逐字段照 [lc-1632] 实测）。
-      //    弹层此时已卸载，这里不得再碰任何组件状态；失败只提示真实原因，不影响本地覆盖。
+      onDone();
+      onClose();
       try {
         await invoke("scrap_rescrap", buildArgs());
       } catch (e) {
@@ -263,26 +344,36 @@ export function MetaEditModal({
         console.warn("[MetaEditModal] 飞牛 rescrap 失败（本地覆盖已生效）:", e);
       }
     },
-    [target, season, episode, onDone, onClose],
+    [hits, displayMetas, target, season, episode, onDone, onClose, fail],
   );
 
   const onRefresh = useCallback(async () => {
+    if (busy) return;
     setBusy("refresh");
     setErr("");
     try {
-      // [lc-1871] refresh_mode 是数字枚举：0=替换所有、1=仅补充缺失（官方默认 0）。
       await invoke("refresh_item", { guid: target.guid, mode: 0 });
       onDone();
       flash("已请求刷新元数据");
     } catch (e) {
       fail(e);
     } finally {
-      setBusy("");
+      if (alive.current) setBusy("");
     }
-  }, [target.guid, onDone]);
+  }, [busy, target.guid, onDone, flash, fail]);
 
-  const onUnscrap = useCallback(async () => {
-    if (!window.confirm("解除匹配影片？该条目会与当前刮削结果解除关联（文件不受影响）。")) return;
+  const onUnscrapClick = useCallback(async () => {
+    if (busy) return;
+    if (!confirmUnscrap) {
+      setConfirmUnscrap(true);
+      if (unscrapTimer.current) window.clearTimeout(unscrapTimer.current);
+      unscrapTimer.current = window.setTimeout(() => {
+        if (alive.current) setConfirmUnscrap(false);
+      }, 4000);
+      return;
+    }
+    if (unscrapTimer.current) window.clearTimeout(unscrapTimer.current);
+    setConfirmUnscrap(false);
     setBusy("unscrap");
     setErr("");
     try {
@@ -292,140 +383,173 @@ export function MetaEditModal({
     } catch (e) {
       fail(e);
     } finally {
-      setBusy("");
+      if (alive.current) setBusy("");
     }
-  }, [target.guid, onDone]);
+  }, [busy, confirmUnscrap, target.guid, onDone, flash, fail]);
+
+  const canApplyMatch = Boolean(hits && selectedIndex >= 0 && selectedIndex < hits.length) && busy !== "match";
 
   return createPortal(
-    <div className="meta-mask" onClick={onClose}>
-      <div className="meta-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="meta-h">
-          <h3>元数据{target.isEpisode ? " · 本集" : ""}</h3>
-          <span className="meta-sub" title={target.title}>
-            {target.title}
-          </span>
-          <button className="meta-x" onClick={onClose} title="关闭（Esc）">
-            <IcoXL size={15} strokeWidth={1.8} />
+    <div className={`me-mask${closing ? " is-closing" : ""}`} onClick={requestClose}>
+      <div
+        className={`me-modal${closing ? " is-closing" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="元数据"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="me-head">
+          <div className="me-head-main">
+            <h3 className="me-title">元数据</h3>
+            {target.isEpisode && <span className="me-badge">本集</span>}
+            <span className="me-sub" title={target.title}>
+              {target.title}
+            </span>
+          </div>
+          <button type="button" className="me-close" onClick={requestClose} title="关闭 (Esc)" aria-label="关闭">
+            <IcoXL size={15} strokeWidth={1.9} />
           </button>
+        </header>
+
+        <div className="me-seg-wrap">
+          <div className="me-seg" role="tablist" aria-label="元数据功能">
+            <span className={`me-seg-thumb${tab === "edit" ? " is-right" : ""}`} aria-hidden="true" />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "match"}
+              className={`me-seg-btn${tab === "match" ? " is-active" : ""}`}
+              onClick={() => setTab("match")}
+            >
+              手动匹配
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "edit"}
+              className={`me-seg-btn${tab === "edit" ? " is-active" : ""}`}
+              onClick={() => setTab("edit")}
+            >
+              编辑信息
+            </button>
+          </div>
         </div>
 
-        <div className="meta-b">
-          {/* ① 编辑元数据 */}
-          <section className="meta-sec">
-            <h4>编辑元数据</h4>
-            {loadErr ? (
-              <p className="meta-err">读取当前元数据失败：{loadErr}</p>
-            ) : !edit ? (
-              <p className="meta-dim">读取中…</p>
-            ) : (
-              <>
-                <label className="meta-f">
-                  <span>标题</span>
-                  <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="留空则用飞牛自动刮削结果" />
-                </label>
-                <label className="meta-f">
-                  <span>简介</span>
-                  <textarea
-                    value={overview}
-                    rows={4}
-                    onChange={(e) => setOverview(e.target.value)}
-                    placeholder="自定义简介（会覆盖飞牛自动刮削的简介）"
-                  />
-                </label>
-                <button className="meta-btn primary" disabled={saving} onClick={onSave}>
-                  {saving ? "保存中…" : "保存到飞牛"}
-                </button>
-                <p className="meta-dim">保存后标题/简介会被「锁定」，飞牛下次自动刮削不会覆盖。</p>
-              </>
-            )}
-          </section>
-
-          {/* ② 手动匹配影片 */}
-          <section className="meta-sec">
-            <h4>手动匹配影片</h4>
-            <div className="meta-row">
-              <select value={source} onChange={(e) => setSource(e.target.value as ScrapSource)}>
-                <option value="title">按标题</option>
-                <option value="tmdb_id">按 TMDB ID</option>
-                <option value="imdb_id">按 IMDB ID</option>
-              </select>
-              <input
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && onSearch()}
-                placeholder={source === "title" ? "片名" : source === "tmdb_id" ? "如 12345" : "如 tt1234567"}
-              />
-              <button className="meta-btn" disabled={searching} onClick={onSearch}>
-                <IcoSearchL size={13} strokeWidth={2} /> {searching ? "搜索中…" : "搜索"}
-              </button>
-            </div>
-            {/* [lc-1632] 集级匹配：对齐飞牛网页端的季/集号输入（rescrap 会把这两个值回传给飞牛）。
-                默认是当前集自己的季/集号，识别错时在此改成正确的。 */}
-            {target.isEpisode && (
-              <div className="meta-row">
-                <span className="meta-dim">季</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={season}
-                  onChange={(e) => setSeason(Number(e.target.value) || 0)}
-                />
-                <span className="meta-dim">集</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={episode}
-                  onChange={(e) => setEpisode(Number(e.target.value) || 0)}
-                />
-              </div>
-            )}
-            {hits && (
-              <ul className="meta-hits">
-                {hits.map((h, i) => (
-                  <li key={`${h.source_id}-${i}`}>
-                    <div className="meta-hit-t">
-                      <span className="meta-hit-name">{h.title || "(无标题)"}</span>
-                      <span className="meta-hit-meta">
-                        {[h.first_air_date?.slice(0, 4), h.type, h.source_id].filter(Boolean).join(" · ")}
-                      </span>
-                    </div>
-                    <button className="meta-btn sm" disabled={busy === "match"} onClick={() => onApply(h)}>
-                      用此匹配
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="meta-dim">
-              点「用此匹配」：剧/电影条目先把选中结果写入本地覆盖（立即生效并刷新详情），再让飞牛按该结果重新刮削；
-              单集匹配只提交飞牛重新刮削（后台异步、只改该集，不动整部剧）。飞牛失败时在此显示具体原因
-              （HTTP 状态码 + 业务码 + 消息）；本地剧/电影覆盖不受飞牛失败影响。
-            </p>
-          </section>
-
-          {/* ③ 刷新 / 解除匹配 */}
-          <section className="meta-sec">
-            <h4>其它</h4>
-            <div className="meta-row">
-              <button className="meta-btn" disabled={busy === "refresh"} onClick={onRefresh}>
-                <IcoRefreshL size={13} strokeWidth={2} /> {busy === "refresh" ? "请求中…" : "刷新元数据"}
-              </button>
-              <button className="meta-btn danger" disabled={busy === "unscrap"} onClick={onUnscrap}>
-                <IcoUnlinkL size={13} strokeWidth={2} /> 解除匹配
-              </button>
-            </div>
-          </section>
+        <div className="me-body">
+          {tab === "match" ? (
+            <MetaMatchTab
+              source={source}
+              onSourceChange={setSource}
+              keyword={keyword}
+              onKeywordChange={setKeyword}
+              onSearch={() => void runSearch()}
+              searching={searching}
+              enriching={enriching}
+              hits={hits}
+              displayMetas={displayMetas}
+              selectedIndex={selectedIndex}
+              onSelect={setSelectedIndex}
+              onApplySelected={(idx) => void onApplyIndex(idx)}
+              applying={busy === "match"}
+              isEpisode={Boolean(target.isEpisode)}
+              season={season}
+              episode={episode}
+              onSeasonChange={setSeason}
+              onEpisodeChange={setEpisode}
+              targetType={target.type}
+            />
+          ) : (
+            <MetaEditFormTab
+              loading={!edit && !loadErr}
+              loadErr={loadErr}
+              title={title}
+              overview={overview}
+              onTitleChange={setTitle}
+              onOverviewChange={setOverview}
+            />
+          )}
         </div>
 
         {(msg || err) && (
-          <div className={`meta-foot${err ? " err" : ""}`}>
-            {err ? err : (
+          <div className={`me-status${err ? " is-err" : " is-ok"}`} role="status">
+            {err ? (
+              <span>{err}</span>
+            ) : (
               <>
-                <IcoCheckL size={13} strokeWidth={2.4} /> {msg}
+                <IcoCheckL size={13} strokeWidth={2.4} />
+                <span>{msg}</span>
               </>
             )}
           </div>
         )}
+
+        <footer className="me-foot">
+          <div className="me-foot-left">
+            <button
+              type="button"
+              className="me-btn"
+              disabled={Boolean(busy)}
+              onClick={() => void onRefresh()}
+            >
+              <IcoRefreshL size={13} strokeWidth={2} className={busy === "refresh" ? "me-spin" : ""} />
+              <span>{busy === "refresh" ? "刷新中" : "刷新元数据"}</span>
+            </button>
+
+            {confirmUnscrap ? (
+              <div className="me-confirm-inline">
+                <button
+                  type="button"
+                  className="me-btn is-danger-solid"
+                  disabled={Boolean(busy)}
+                  onClick={() => void onUnscrapClick()}
+                >
+                  确认解除
+                </button>
+                <button
+                  type="button"
+                  className="me-btn is-ghost"
+                  onClick={() => setConfirmUnscrap(false)}
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="me-btn is-danger"
+                disabled={Boolean(busy)}
+                onClick={() => void onUnscrapClick()}
+              >
+                <IcoUnlinkL size={13} strokeWidth={2} />
+                <span>{busy === "unscrap" ? "处理中" : "解除匹配"}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="me-foot-right">
+            {tab === "match" ? (
+              <button
+                type="button"
+                className="me-btn is-primary"
+                disabled={!canApplyMatch}
+                onClick={() => void onApplyIndex(selectedIndex)}
+              >
+                {busy === "match" && <IcoLoaderL size={13} strokeWidth={2.2} className="me-spin" />}
+                <span>{busy === "match" ? "匹配中" : "应用匹配"}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="me-btn is-primary"
+                disabled={!edit || saving}
+                onClick={() => void onSave()}
+              >
+                {saving && <IcoLoaderL size={13} strokeWidth={2.2} className="me-spin" />}
+                <span>{saving ? "保存中" : "保存到飞牛"}</span>
+              </button>
+            )}
+          </div>
+        </footer>
       </div>
     </div>,
     document.body,

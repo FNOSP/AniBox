@@ -27,6 +27,7 @@ mod cloud_parse;
 // [lc-2574] 统一来源抽象：网盘 / WebDAV / 媒体服务器收敛成同一个 list 入口，
 // 扫描器只认 SourceEntry，不再写死某一家（加新来源只补一个分派分支）。
 mod cloud_source;
+mod cloud_match;
 mod cloud_library;
 // [lc-2597] 网盘库冒充飞牛库：guid 分流 + 索引 → 飞牛形状（详见模块头注释）
 mod cloud_as_fn;

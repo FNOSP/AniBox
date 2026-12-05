@@ -190,6 +190,11 @@ function App() {
   const [detailFrom, setDetailFrom] = useState<"lib" | "discover" | "home" | "history" | "person">("home");
   // [lc-1700] 演员页目标（从详情页演职人员点进来）：只存最少字段，资料由 PersonPage 自己拉
   const [personTarget, setPersonTarget] = useState<PersonTarget | null>(null);
+  // 记录进入演职人员页前的详情页快照：防止 作品A → 演员X → 作品B → 返回演员X → 返回时误落到作品B
+  const personOriginRef = useRef<{
+    item: MediaItem | null;
+    from: "lib" | "discover" | "home" | "history" | "person";
+  } | null>(null);
   const [err, setErr] = useState("");
   // [lc-1993] 会话失效后跳登录页时的一次性提示（「登录已过期，请重新登录」）
   const [loginNotice, setLoginNotice] = useState("");
@@ -1806,40 +1811,91 @@ function App() {
   );
 
   // [lc-1700] 详情页演职人员 → 演员页（target 只带 source/id/name/profile）
-  const openPerson = useCallback((t: PersonTarget) => {
-    setPersonTarget(t);
-    setView("person");
-  }, []);
+  const openPerson = useCallback(
+    (t: PersonTarget) => {
+      if (view === "detail" && detailItem) {
+        personOriginRef.current = {
+          item: detailItem,
+          from: detailFrom === "person" ? (personOriginRef.current?.from ?? "home") : detailFrom,
+        };
+      }
+      setPersonTarget(t);
+      setView("person");
+    },
+    [view, detailItem, detailFrom],
+  );
 
-  // [lc-1700] 演员页点作品 → 复用现有详情链路（discover-* 占位条目）。
-  //   detailFrom = "person"：详情页的返回键回到演员页（detailItem 保留不动）。
-  const openPersonWork = useCallback((w: PersonWork) => {
-    if (w.tmdbId) {
-      setDetailItem({
-        guid: `discover-${w.tmdbId}`,
-        title: w.title,
-        release_date: w.year ? `${String(w.year).slice(0, 4)}-01-01` : "",
-        tmdb_id: w.tmdbId,
-        type: w.mediaType === "movie" ? "Movie" : "TV",
-      });
-      setDetailFrom("person");
+  const closePerson = useCallback(() => {
+    const origin = personOriginRef.current;
+    if (origin?.item) {
+      setDetailItem(origin.item);
+      setDetailFrom(origin.from);
       setView("detail");
       return;
     }
-    if (w.bgmId) {
-      setDetailItem({
-        guid: `discover-bgm-${w.bgmId}`,
-        title: w.title,
-        release_date: w.year ? String(w.year) : "",
-        poster: w.poster ? bgmImg(w.poster) : undefined,
-        bgm_id: w.bgmId,
-        type: "TV",
-      });
-      setDetailFrom("person");
-      setView("detail");
-    }
-    // 两种 id 都没有：不做跳转（卡片仍保留 hover 反馈）
-  }, []);
+    setView(detailItem ? "detail" : page);
+  }, [detailItem, page]);
+
+  // [lc-1700] 演员页点作品：
+  //   · 库内已有作品（携带 libraryGuid / libraryItem）：直达库内真实可播详情页
+  //   · 库内无的作品：走 discover-* 占位条目详情页（TMDB / Bangumi 资料与在线搜索）
+  const openPersonWork = useCallback(
+    (w: PersonWork) => {
+      const libGuid = String(w.libraryGuid || w.libraryItem?.guid || "").trim();
+      if (libGuid) {
+        const ownSrc = libGuid.startsWith("fncloud:") || libGuid.startsWith("fnemby:");
+        if (guest && !ownSrc) {
+          setGuestAsk(true);
+          return;
+        }
+        const baseItem: MediaItem = w.libraryItem
+          ? {
+              ...w.libraryItem,
+              guid: libGuid,
+              title: w.libraryItem.title || w.title,
+              tmdb_id: w.libraryItem.tmdb_id ?? w.tmdbId,
+              bgm_id: w.libraryItem.bgm_id ?? w.bgmId,
+            }
+          : {
+              guid: libGuid,
+              title: w.title,
+              release_date: w.year ? `${String(w.year).slice(0, 4)}-01-01` : "",
+              tmdb_id: w.tmdbId,
+              bgm_id: w.bgmId,
+              type: w.mediaType === "movie" ? "Movie" : "TV",
+            };
+        setDetailItem(baseItem);
+        setDetailFrom("person");
+        setView("detail");
+        return;
+      }
+      if (w.tmdbId) {
+        setDetailItem({
+          guid: `discover-${w.tmdbId}`,
+          title: w.title,
+          release_date: w.year ? `${String(w.year).slice(0, 4)}-01-01` : "",
+          tmdb_id: w.tmdbId,
+          type: w.mediaType === "movie" ? "Movie" : "TV",
+        });
+        setDetailFrom("person");
+        setView("detail");
+        return;
+      }
+      if (w.bgmId) {
+        setDetailItem({
+          guid: `discover-bgm-${w.bgmId}`,
+          title: w.title,
+          release_date: w.year ? String(w.year) : "",
+          poster: w.poster ? bgmImg(w.poster) : undefined,
+          bgm_id: w.bgmId,
+          type: "TV",
+        });
+        setDetailFrom("person");
+        setView("detail");
+      }
+    },
+    [guest],
+  );
 
   useEffect(() => {
     // [lc-1600] 启动先看游客标记：是游客 → **跳过登录/会话检查**，直接进首页（游客取数链）。
@@ -2284,7 +2340,7 @@ function App() {
             <div
               className={`view-pane active${personClosing ? " view-out" : " view-in"}${view !== "person" ? " pane-exit" : ""}`}
             >
-              <PersonPage target={personTarget} onBack={() => setView("detail")} onOpenWork={openPersonWork} />
+              <PersonPage target={personTarget} onBack={closePerson} onOpenWork={openPersonWork} />
             </div>
           )}
         </div>
@@ -2304,7 +2360,11 @@ function App() {
         opacity={settings.meshBgOpacity ?? 35}
         theme={theme}
         disabled={settings.perfMode}
-        paused={!winActive || (view === "detail" && (settings.detailStyle ?? "polaris") === "polaris")}
+        paused={
+          !winActive ||
+          view === "person" ||
+          (view === "detail" && (settings.detailStyle ?? "polaris") === "polaris")
+        }
       />
       {/* [lc-118] 播放反馈浮标：轮播/首页没有 err 区域，播放失败必须有可见反馈 */}
       {playMsg && (
@@ -2369,7 +2429,7 @@ function App() {
         // overlay/ghost 两个"底色模式"修饰类随之取消（App.css 里的 .titlebar.overlay/.ghost 已删）。
         // [lc-123-rev4] 首页 hero 是满幅图 → chrome 色按**图上条带亮度采样**自适应；
         // 其余页（发现/库/详情）顶栏底下是应用底色 → "auto" 跟随主题（浅色主题深字 / 深色主题浅字）。
-        chrome={view === "home" ? heroTone : "auto"}
+        chrome={view === "home" ? heroTone : view === "person" ? "dark" : "auto"}
         onToggleTheme={toggleTheme}
         // [lc-1661] 顶栏左上角「首页/发现」可点击：快速回首页（goHome 有内存数据就不重拉）。
         onHome={goHome}

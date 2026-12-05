@@ -28,15 +28,16 @@ type Props = {
   bgmOnly?: boolean;
 };
 export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy, creditsCast, creditsErr, crew, fbCast, moreBusy, moreErr, moreProbed, persons, retryCredits, retryMore, onOpenPerson, bgmOnly = false }: Props) {
-  /** TMDB 人物（cast / crew 通用）：id > 0 才可点 */
+  /** TMDB 人物（cast / crew 通用）：id > 0 或具备姓名时均可点（缺 id 由后端按姓名检索） */
   const openTmdb = (c: any) => {
     const id = Number(c?.id ?? 0);
-    if (!onOpenPerson || !(id > 0)) return undefined;
+    const name = String(c?.name ?? "").trim();
+    if (!onOpenPerson || (!(id > 0) && !name)) return undefined;
     return () =>
       onOpenPerson({
         source: "tmdb",
-        id,
-        name: String(c?.name ?? ""),
+        id: id > 0 ? id : 0,
+        name,
         profile: c?.profile ? String(c.profile) : undefined,
       });
   };
@@ -126,6 +127,17 @@ export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy,
                   tag={c.role ? `饰 ${c.role}` : ""}
                   img={c.avatar ? (c.avatar.startsWith("http") ? c.avatar : imgUrl(c.avatar)) : ""}
                   fallback="未知演员"
+                  onClick={
+                    onOpenPerson && c.name.trim()
+                      ? () =>
+                          onOpenPerson({
+                            source: "tmdb",
+                            id: 0,
+                            name: c.name.trim(),
+                            profile: c.avatar ? (c.avatar.startsWith("http") ? c.avatar : imgUrl(c.avatar)) : undefined,
+                          })
+                      : undefined
+                  }
                 />
               ))}
             </ul>

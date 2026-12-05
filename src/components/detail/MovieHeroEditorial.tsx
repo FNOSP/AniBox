@@ -566,7 +566,7 @@ export function MovieHeroEditorial({
                   /* [lc-2288] 无图占位显示姓氏首字（中文取首字、拉丁取首字母大写）：
                      img 两级回退都失败隐藏后，这层文字自然露出。 */
                   const initial = (String(c.name || "").trim().slice(0, 1) || "?").toUpperCase();
-                  const clickable = !!onOpenPerson && Number(c.id ?? 0) > 0;
+                  const clickable = !!onOpenPerson && (Number(c.id ?? 0) > 0 || Boolean(String(c.name ?? "").trim()));
                   const role = c.character ? `饰 ${c.character}` : c.jobLabel || c.job || "";
                   return (
                     <div

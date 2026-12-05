@@ -749,15 +749,20 @@ func normalizeShow(d map[string]any, mt string, id int64, season any) map[string
 		if m == nil {
 			continue
 		}
-		t := jStr(m, "name")
+		t := firstNonEmpty(jStr(m, "name"), jStr(m, "original_name"))
 		if mt == "movie" {
 			t = firstNonEmpty(jStr(m, "title"), jStr(m, "original_title"))
 		}
 		rid := int64(jNum(m, "id"))
 		if rid > 0 && t != "" {
 			recommendations = append(recommendations, map[string]any{
-				"tmdbId": rid, "title": t, "year": yearOfAny(firstNonEmpty(jStr(m, "release_date"), jStr(m, "first_air_date"))),
-				"url": fmt.Sprintf("https://www.themoviedb.org/%s/%d", mt, rid),
+				"tmdbId":   rid,
+				"title":    t,
+				"year":     yearOfAny(firstNonEmpty(jStr(m, "release_date"), jStr(m, "first_air_date"))),
+				"poster":   jStr(m, "poster_path"),
+				"backdrop": jStr(m, "backdrop_path"),
+				"rating":   jNum(m, "vote_average"),
+				"url":      fmt.Sprintf("https://www.themoviedb.org/%s/%d", mt, rid),
 			})
 		}
 		if len(recommendations) >= 8 {
@@ -954,7 +959,8 @@ func normalizeSeason(s map[string]any, seasonNumber int64) any {
  * （桌面版 TTL 10 年等效）。失败结果不落盘。缓存键含媒体类型/ID(或标题哈希)/季号。 */
 
 // v2：[lc-2681] 对齐桌面 json:show:v2 —— 补齐 zh/ja/ko 图片语种、heroBackdrop/heroPoster/titleLogo/airedEpisodes
-const tmdbCacheVer = "v2"
+// [v3] 补齐 recommendations 的 poster / backdrop / rating 字段，淘汰旧版缺图缓存
+const tmdbCacheVer = "v3"
 
 func (b *Bridge) tmdbCachePath(kind string, keyParts ...string) string {
 	base := b.cfg.Dir()

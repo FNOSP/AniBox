@@ -303,33 +303,32 @@ func writeImg(w http.ResponseWriter, ct string, data []byte) {
 	_, _ = w.Write(data)
 }
 
-// serveNAS [lc-2533] fnOS sys/img 代发：桌面 fnapi.rs 同款头（Authorization+Cookie 双带
-// +anibox UA）——实测无凭据返回 200+JSON 43B（裂图），带凭据 200 image/webp。
+// serveNAS [lc-2533] fnOS sys/img 代发：严格校验当前用户已完成飞牛正规授权（fnToken 非空），
+// 未授权一律返回 401，绝不透传浏览器原生 Trim-MC-token Cookie 绕过授权读取 NAS 海报。
 func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path string, fnToken func(r *http.Request) string) {
+	tok := ""
+	if fnToken != nil {
+		tok = strings.TrimSpace(fnToken(r))
+	}
+	if tok == "" {
+		http.Error(w, "未完成飞牛授权，无法访问影视海报", http.StatusUnauthorized)
+		return
+	}
 	target := strings.TrimRight(upstream, "/") + "/v/api/v1/sys/img" + path
 	req, err := http.NewRequest(http.MethodGet, target, nil)
 	if err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	tok := ""
-	if fnToken != nil {
-		tok = fnToken(r)
-	}
-	// Cookie 双带：浏览器原始 Cookie + 当前用户专属 token 覆盖（防止多用户串号）。
-	if browserCookie := r.Header.Get("Cookie"); browserCookie != "" {
-		cookie := browserCookie
-		if tok != "" {
-			cookie = mergeCookieLocal(browserCookie, "Trim-MC-token="+tok)
-		}
-		req.Header.Set("Cookie", cookie)
-	} else if tok != "" {
+	// 仅保留非会话 Cookie（如访问码）并用当前用户正规授权 token 覆写 Trim-MC-token
+	cleanCookie := stripFnSessionCookieLocal(r.Header.Get("Cookie"))
+	if cleanCookie != "" {
+		req.Header.Set("Cookie", mergeCookieLocal(cleanCookie, "Trim-MC-token="+tok))
+	} else {
 		req.Header.Set("Cookie", "mode=relay; Trim-MC-token="+tok)
 	}
-	if tok != "" {
-		req.Header.Set("Authorization", tok)
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
-	}
+	req.Header.Set("Authorization", tok)
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	if r.Host != "" {
 		req.Host = r.Host
 	}
@@ -456,4 +455,24 @@ func trimCache(cacheDir string) {
 			total -= e.size
 		}
 	}
+}
+
+// stripFnSessionCookieLocal 剥离浏览器原生 Cookie 中的 Trim-MC-token，避免未授权复用飞牛影视会话。
+func stripFnSessionCookieLocal(cookieHeader string) string {
+	if strings.TrimSpace(cookieHeader) == "" {
+		return ""
+	}
+	var kept []string
+	for _, part := range strings.Split(cookieHeader, ";") {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		kv := strings.SplitN(p, "=", 2)
+		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "Trim-MC-token") {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return strings.Join(kept, "; ")
 }

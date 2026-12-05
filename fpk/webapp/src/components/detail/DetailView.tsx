@@ -3129,6 +3129,7 @@ export function DetailView({
                 title: title || base.title,
                 type: isSeries ? "TV" : "Movie",
                 seriesGuid: base.guid,
+                isAnime: detectIsAnime(data, genres) === true,
               })
             }
           >
@@ -3283,6 +3284,7 @@ export function DetailView({
                     title: title || base.title,
                     type: isSeries ? "TV" : "Movie",
                     seriesGuid: base.guid,
+                    isAnime: detectIsAnime(data, genres) === true,
                   }),
             onEpMeta: (ep, num) =>
               setMetaTarget({
@@ -3290,9 +3292,11 @@ export function DetailView({
                 title: `第 ${num} 集${ep.title ? `. ${ep.title}` : ""}`,
                 type: "TV",
                 seriesGuid: base.guid,
+                seriesTitle: title || base.title,
                 seasonNumber: ep.season_number,
                 episodeNumber: ep.episode_number ?? num,
                 isEpisode: true,
+                isAnime: detectIsAnime(data, genres) === true,
               }),
             onSubtitle: () => setSubPickerOpen(true),
             favItem: {
@@ -3338,7 +3342,15 @@ export function DetailView({
           playing={playing}
           onPlay={startPlay}
           onBack={onBack}
-          onMeta={() => setMetaTarget({ guid: base.guid, title: title || base.title, type: "Movie", seriesGuid: base.guid })}
+          onMeta={() =>
+            setMetaTarget({
+              guid: base.guid,
+              title: title || base.title,
+              type: "Movie",
+              seriesGuid: base.guid,
+              isAnime: detectIsAnime(data, genres) === true,
+            })
+          }
           onOpenPerson={
             onOpenPerson
               ? (c) =>
@@ -3403,7 +3415,15 @@ export function DetailView({
           playing={playing}
           onPlay={startPlay}
           onBack={onBack}
-          onMeta={() => setMetaTarget({ guid: base.guid, title: title || base.title, type: "Movie", seriesGuid: base.guid })}
+          onMeta={() =>
+            setMetaTarget({
+              guid: base.guid,
+              title: title || base.title,
+              type: "Movie",
+              seriesGuid: base.guid,
+              isAnime: detectIsAnime(data, genres) === true,
+            })
+          }
           onOpenPerson={
             onOpenPerson
               ? (c) =>
@@ -3853,9 +3873,11 @@ export function DetailView({
                             title: `第 ${num} 集${ep.title ? `. ${ep.title}` : sub ? `. ${sub}` : ""}`,
                             type: "TV",
                             seriesGuid: base.guid,
+                            seriesTitle: title || base.title,
                             seasonNumber: ep.season_number,
                             episodeNumber: ep.episode_number ?? num,
                             isEpisode: true,
+                            isAnime: detectIsAnime(data, genres) === true,
                           });
                         }}
                       >
@@ -3942,9 +3964,11 @@ export function DetailView({
                             title: `第 ${num} 集${ep.title ? `. ${ep.title}` : sub ? `. ${sub}` : ""}`,
                             type: "TV",
                             seriesGuid: base.guid,
+                            seriesTitle: title || base.title,
                             seasonNumber: ep.season_number,
                             episodeNumber: ep.episode_number ?? num,
                             isEpisode: true,
+                            isAnime: detectIsAnime(data, genres) === true,
                           });
                         }}
                       >

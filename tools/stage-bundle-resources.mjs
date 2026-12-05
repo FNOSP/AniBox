@@ -218,6 +218,8 @@ function collect() {
     'patch-smart-skip-auto.mjs',
     // [lc-2341/2338] 处理顺序流（modernz 详情弹窗一行）+ 插帧 ResumePrime
     'patch-anibox-mpv.mjs',
+    // [lc-2719] 弹幕整数分频高刷、倍速防重叠排版、精确小数秒与 hdr_mode 去重
+    'patch-danmaku-smooth.mjs',
   ];
   if (IS_WIN) patchTools.push('patch-mpv-icon.mjs');
   for (const tool of patchTools) {

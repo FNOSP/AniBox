@@ -279,7 +279,7 @@ export function PostCard({
       {/* 交流讨论：内嵌影视作品锚点小卡（支持点击直达详情页） */}
       {!isFeedback &&
         post.workTitle &&
-        (onOpenWork && post.tmdbId > 0 ? (
+        (onOpenWork && (post.mediaType === "movie" || post.mediaType === "tv") && post.tmdbId > 0 ? (
           <button
             type="button"
             className="cv2-work-anchor clickable"

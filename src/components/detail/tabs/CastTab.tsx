@@ -57,7 +57,7 @@ export function CastTab({ cast, castFrom, showCast, chars, credits, creditsBusy,
       <div className="dpanel dmore">
         {/* (1) 演员表（TMDB 主源）：骨架 / 失败重试 / 数据（新版详情页 bgmOnly 模式下跳过，避免与上方主演横排重复） */}
         {!bgmOnly && creditsBusy && !credits && !creditsErr && <BgmListSkeleton />}
-        {!bgmOnly && creditsErr && !creditsCast.length && !showCast.length && (
+        {!bgmOnly && creditsErr && !creditsCast.length && !showCast.length && !chars.length && !persons.length && (
           <div className="bgmc-state">
             <div className="bgmc-state-t">演员表（TMDB）加载失败</div>
             <div className="bgmc-state-d">{creditsErr}</div>

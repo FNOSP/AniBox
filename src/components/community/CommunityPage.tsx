@@ -165,7 +165,7 @@ export function CommunityPage({
   const hydrateListMeta = useCallback(async (items: CommunityPost[]) => {
     const talkPairs = items
       .filter((p): p is CommunityPost & { mediaType: "movie" | "tv" } =>
-        p.board === "talk" && p.mediaType !== "chat" && p.tmdbId > 0 && !p.deleted,
+        p.board === "talk" && (p.mediaType === "movie" || p.mediaType === "tv") && p.tmdbId > 0 && !p.deleted,
       )
       .map((p) => ({ mediaType: p.mediaType, tmdbId: p.tmdbId }));
     const fbIds = items.filter((p) => p.board === "feedback" && !p.deleted).map((p) => p.id);

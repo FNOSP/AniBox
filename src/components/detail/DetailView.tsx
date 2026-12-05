@@ -26,7 +26,7 @@ import {
 import { BGM_PAGE, TAB_LABEL, bgmList, fnosCast, pickGenres } from "./helpers";
 // [GH#8] 播放失败要「看得见」：play-note 在 hero 区易被忽略（mac 用户「点击播放完全没反应」
 // 的反馈即此观感），错误同时走 App 全局 toast。
-import { showAppToast } from "../../lib/metaApply";
+import { showAppToast, writeMetadataOverride } from "../../lib/metaApply";
 import { OverviewTab } from "./tabs/OverviewTab";
 import { RelatedTab, type TmdbRecommendation } from "./tabs/RelatedTab";
 import { CastTab } from "./tabs/CastTab";
@@ -655,6 +655,10 @@ export function DetailView({
   const [bgmMatchErr, setBgmMatchErr] = useState("");
   // 记录每个条目是否已用 TMDB 原名/类型做过补搜（避免重复触发）
   const bgmTmdbRetryRef = useRef("");
+  // 纯 BGM 兜底横图（AniList bannerImage）与跨站桥接/自动本地覆盖去重标记
+  const [animeBanner, setAnimeBanner] = useState("");
+  const animeBridgeGuidRef = useRef("");
+  const autoBgmOverrideGuidRef = useRef("");
   // 单飞去重（single-flight）：同一条目/季在 bgm_match 飞行期间，
   // 多个并发面板（bgm_subject / bgm_episodes / 角色 / 评论 / 吐槽 / 关联）共用同一个 Promise，
   // 防止进页瞬间同时向 Bangumi 发出 4~5 条重复搜索请求触发上游 502。
@@ -1349,6 +1353,7 @@ export function DetailView({
     setBgmEps([]);
     setBgmSub(null);
     setBgmMatchErr("");
+    setAnimeBanner("");
     bgmInflightRef.current = null;
     setZoom("");
   }, [base.guid]);
@@ -1458,6 +1463,69 @@ export function DetailView({
       alive = false;
     };
   }, [tmdb, base, bgmSeasonKey, data, resolveBgm]);
+
+  // 当 TMDB 彻底落空但 BGM 已命中时：调用跨站 ID 桥接（AniList + Fribb/anime-lists）
+  //   · 若桥接出精确 tmdbId → 自动回源拉一次 tmdb_show_details（消除多季/OVA/译名差假落空）
+  //   · 若桥接出 AniList bannerImage → 补齐纯 BGM 条目的高清横图背景
+  useEffect(() => {
+    if (!tmdbDone || tmdb || !bgmSub) return;
+    const bridgeKey = `${base.guid}:${Number(bgm?.subject_id ?? 0)}`;
+    if (animeBridgeGuidRef.current === bridgeKey) return;
+    const titles: string[] = [];
+    const pushT = (s: unknown) => {
+      const t = String(s ?? "").trim();
+      if (t && !titles.includes(t)) titles.push(t);
+    };
+    pushT(pick(bgmSub, ["name"]));
+    pushT(pick(bgmSub, ["name_cn"]));
+    const parsedMeta = parseBgmDetailMeta(bgmSub, bgm?.subject_id ?? base.bgm_id ?? null);
+    if (parsedMeta) {
+      for (const a of parsedMeta.aliases.slice(0, 3)) pushT(a);
+    }
+    pushT(base.title);
+    if (!titles.length) return;
+    animeBridgeGuidRef.current = bridgeKey;
+
+    const yearNum = Number(String(parsedMeta?.date || base.release_date || "").slice(0, 4)) || 0;
+    let alive = true;
+    (async () => {
+      try {
+        const br = await invoke<{
+          found?: boolean;
+          tmdbId?: number;
+          mediaType?: string;
+          bannerImage?: string;
+        }>("anime_bridge_lookup", {
+          titles,
+          year: yearNum >= 1900 ? yearNum : null,
+        });
+        if (!alive || !br?.found) return;
+        if (br.bannerImage) {
+          setAnimeBanner(br.bannerImage);
+        }
+        if (br.tmdbId && br.tmdbId > 0) {
+          const mt = br.mediaType === "movie" ? "movie" : "tv";
+          const d = await invoke<Record<string, unknown>>("tmdb_show_details", {
+            arg: {
+              tmdbId: String(br.tmdbId),
+              mediaType: mt,
+              title: parsedMeta?.nameCn || parsedMeta?.name || base.title,
+            },
+          });
+          if (alive && d && !d.error) {
+            rememberTmdbId(base.guid, br.tmdbId);
+            setCachedTmdb(base.guid, d);
+            setTmdb(d);
+          }
+        }
+      } catch {
+        /* 桥接失败静默，继续纯 BGM 模式 */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [tmdbDone, tmdb, bgmSub, bgm?.subject_id, base.guid, base.bgm_id, base.title, base.release_date]);
 
   // [lc-1412] 评论（长影评）懒加载：与吐槽同款（切到该页才发、复用 bgmRef 匹配、nonce 重试），
   // 数据源换成 /p1/.../reviews。与吐槽**互相独立**：各自有自己的 offset/到底/错误态。
@@ -1948,11 +2016,12 @@ export function DetailView({
     seasonStills[
       `${Number(tmdbAnchor.tmdbId) || 0}:${Number(seasons[seasonIdx]?.season_number ?? seasonIdx + 1) || 1}`
     ] ?? {};
-  /* [单集封面兜底] 剧集横图：TMDB heroBackdrop（面积最大）→ 飞牛 backdrops → 竖版 poster → 空。
+  /* [单集封面兜底] 剧集横图：TMDB heroBackdrop（面积最大）→ AniList 高清横图 → 飞牛 backdrops → 竖版 poster → 空。
      只用于「单集既无飞牛海报、TMDB 也没有该集剧照」时的缩略图兜底。 */
   const episodeThumbFallback = (() => {
     const tb = String((tmdb ?? {}).heroBackdrop ?? "");
     if (tb) return tmdbImg(tb, "w780");
+    if (animeBanner) return animeBanner;
     const fnb =
       pickLargestImg((data ?? {}).backdrops) ||
       String(pick(data ?? {}, ["backdrops", "backdrop"]) ?? "");
@@ -1976,6 +2045,7 @@ export function DetailView({
   const movieBackdrop = (() => {
     const tb = String((tmdb ?? {}).heroBackdrop ?? "");
     if (tb) return tmdbImg(tb, "original");
+    if (animeBanner) return animeBanner;
     const fnb =
       pickLargestImg((data ?? {}).backdrops) ||
       String(pick(data ?? {}, ["backdrops", "backdrop"]) ?? "");
@@ -2054,13 +2124,24 @@ export function DetailView({
   //     0 / undefined / null 一律视为无效。其余四个标签（详情/关联/角色/更多）顺序与行为不变。
   const hasBgmId =
     Number(bgm?.subject_id ?? 0) > 0 || Number(base.bgm_id ?? 0) > 0;
-  // [lc-2332] 「讨论」页（自建公共评论）只需要 TMDB 编号 —— 是唯一跨服务器稳定的作品标识。
-  // 所以它不看 hasBgmId，只看有没有 tmdbId；没有就整页提示不可用而不是藏掉入口
-  // （藏掉的话用户会以为「这软件没有讨论功能」）。
+  // 「讨论」页：有 TMDB ID 时按 movie/tv + tmdbId；TMDB 落空但有 BGM ID 时按 bgm + bgmId 正常开放讨论与聚合评分
   const resolvedCommunityTmdbId =
     Number((tmdb as { tmdbId?: unknown } | null)?.tmdbId || tmdbAnchor.tmdbId || base.tmdb_id || 0);
   const hasTmdb = resolvedCommunityTmdbId > 0;
-  const communityTabIds = hasTmdb ? ["community"] : [];
+  const resolvedCommunityBgmId = Number(bgm?.subject_id || base.bgm_id || 0);
+  const communityMediaType: "movie" | "tv" | "bgm" | null = hasTmdb
+    ? isMovie
+      ? "movie"
+      : "tv"
+    : resolvedCommunityBgmId > 0
+      ? "bgm"
+      : null;
+  const communityWorkId: number | null = hasTmdb
+    ? resolvedCommunityTmdbId
+    : resolvedCommunityBgmId > 0
+      ? resolvedCommunityBgmId
+      : null;
+  const communityTabIds = communityWorkId ? ["community"] : [];
   const tabIds: string[] = hasBgmId
     ? ["overview", "reviews", "comments", "related", "more", "extra", ...communityTabIds]
     : ["overview", "related", "more", "extra", ...communityTabIds];
@@ -2095,6 +2176,52 @@ export function DetailView({
   const airDate = sourcePriority.airDate;
   const ratingSubjectId = bgm?.subject_id ?? base.bgm_id ?? null;
   const bgmMeta = parseBgmDetailMeta(bgmSub, ratingSubjectId);
+
+  // 飞牛 NAS 裸条目（无海报且无简介、TMDB 也无条目、且用户尚未手动覆盖）命中 BGM 后，
+  // 自动将 BGM 资料写入本地 metadata_overrides.json（不改 NAS 原文件，可随时在「刷新元数据」一键恢复）。
+  useEffect(() => {
+    if (noFnOS || !dataReady || overrideActive || !tmdbDone || tmdb || !bgmMeta) return;
+    if (base.guid.startsWith("fncloud:")) return;
+    if (autoBgmOverrideGuidRef.current === base.guid) return;
+    const hasFnosPoster = Boolean(
+      pickLargestImg((data ?? {}).posters) || pick(data ?? {}, ["posters", "poster"]),
+    );
+    const hasFnosOverview = Boolean(String(pick(data ?? {}, ["overview"]) ?? "").trim());
+    if (hasFnosPoster || hasFnosOverview) return;
+    const ovTitle = (bgmMeta.nameCn || bgmMeta.name || "").trim();
+    if (!ovTitle) return;
+    autoBgmOverrideGuidRef.current = base.guid;
+    void writeMetadataOverride(base.guid, {
+      source: "bgm",
+      id: String(bgmMeta.subjectId),
+      title: ovTitle,
+      originalTitle: bgmMeta.name || undefined,
+      year: bgmMeta.date ? bgmMeta.date.slice(0, 4) : undefined,
+      date: bgmMeta.date || undefined,
+      overview: bgmSummary || undefined,
+      rating: bgmMeta.score ?? undefined,
+      poster: bgmCover || undefined,
+      backdrop: animeBanner || undefined,
+    })
+      .then(() => {
+        showAppToast(`已自动应用 Bangumi 资料「${ovTitle}」到本地`);
+      })
+      .catch(() => {
+        /* 写本地覆盖失败静默，不影响当前详情展示 */
+      });
+  }, [
+    noFnOS,
+    dataReady,
+    overrideActive,
+    tmdbDone,
+    tmdb,
+    bgmMeta,
+    base.guid,
+    data,
+    bgmSummary,
+    bgmCover,
+    animeBanner,
+  ]);
   const bgmCacheKey = multiSeason && seasonNo > 1 ? seasonGuid || `season-${seasonNo}` : base.guid;
   const applyManualBgm = useCallback(
     (next: BgmMatch | null, action: "override" | "clear" | "disable") => {
@@ -2821,8 +2948,8 @@ export function DetailView({
       )}
       {activeTab === "community" && (
         <CommunityTab
-          mediaType={isMovie ? "movie" : "tv"}
-          tmdbId={hasTmdb ? resolvedCommunityTmdbId : null}
+          mediaType={communityMediaType}
+          tmdbId={communityWorkId}
           title={title || base.title || ""}
           itemGuid={base.guid}
           /* [lc-2333] BGM 吐槽只读：BGM 官方 API 没有发评论接口，发言统一走自建服务。
@@ -2985,8 +3112,8 @@ export function DetailView({
       )}
       {tab === "community" && (
         <CommunityTab
-          mediaType={isMovie ? "movie" : "tv"}
-          tmdbId={hasTmdb ? resolvedCommunityTmdbId : null}
+          mediaType={communityMediaType}
+          tmdbId={communityWorkId}
           title={title || base.title || ""}
           itemGuid={base.guid}
           /* [lc-2333] BGM 吐槽只读：BGM 官方 API 没有发评论接口，发言统一走自建服务。

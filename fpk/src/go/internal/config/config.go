@@ -6,6 +6,8 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -85,8 +87,43 @@ func IsRedactedKey(key string) bool {
 // IsInternalKey 判断键是否仅供服务端内部使用（严禁客户端经 /api/settings 读写或列出）。
 func IsInternalKey(key string) bool {
 	return key == "webapp_fn_token" ||
+		key == "install_id" ||
 		strings.HasPrefix(key, "webapp_fn_token:") ||
 		strings.HasPrefix(key, "user_pref:")
+}
+
+func newInstallID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("inst-%d", os.Getpid())
+}
+
+// InstallID 返回当前安装实例的唯一标识（每次清数据重装都会生成新值，供前端联动清空浏览器本地残留）。
+func (c *Config) InstallID() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.RLock()
+	if s, ok := c.Extra["install_id"].(string); ok && strings.TrimSpace(s) != "" {
+		c.mu.RUnlock()
+		return strings.TrimSpace(s)
+	}
+	c.mu.RUnlock()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Extra == nil {
+		c.Extra = map[string]any{}
+	}
+	if s, ok := c.Extra["install_id"].(string); ok && strings.TrimSpace(s) != "" {
+		return strings.TrimSpace(s)
+	}
+	id := newInstallID()
+	c.Extra["install_id"] = id
+	_ = c.save()
+	return id
 }
 
 // decryptSetting 密文则解密；明文（历史遗留值）原样返回。
@@ -183,7 +220,8 @@ func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// 首次运行：把默认配置落盘，保证后续读取一致。
+			// 首次运行（或卸载清数据后重装）：生成全新 install_id 并落盘默认配置。
+			c.Extra["install_id"] = newInstallID()
 			_ = c.Save()
 			return c, nil
 		}
@@ -193,6 +231,11 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	c.path = path
+	// 存量老 config.json 补齐一次 install_id（保持既有数据不变，后续卸载清数据重装时会换新 ID）
+	if s, ok := c.Extra["install_id"].(string); !ok || strings.TrimSpace(s) == "" {
+		c.Extra["install_id"] = newInstallID()
+		_ = c.Save()
+	}
 	return c, nil
 }
 

@@ -400,6 +400,10 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 	/* ── 会话探针（真实校验飞牛影视会话 + 返回统一网关可信用户上下文）── */
 	case "probe_session":
 		u := gateway.FromContext(r.Context())
+		installID := ""
+		if b.cfg != nil {
+			installID = b.cfg.InstallID()
+		}
 		// 首次安装或尚未在 AniBox 完成飞牛授权（服务端无当前用户专属 token）：
 		// 直接要求先完成飞牛统一网关 OAuth 授权，不偷用浏览器原有飞牛影视 Cookie 跳过授权流程。
 		if !hasStoredToken {
@@ -408,6 +412,7 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 				"code":          0,
 				"mediaAuthed":   false,
 				"needMediaAuth": true,
+				"installId":     installID,
 				"gateway":       u,
 				"data":          nil,
 				"mediaError":    "",
@@ -432,6 +437,7 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 				"ok":          true,
 				"code":        0,
 				"mediaAuthed": true,
+				"installId":   installID,
 				"gateway":     u,
 				"data":        dataObj,
 			})
@@ -453,6 +459,7 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			"code":          0,
 			"mediaAuthed":   false,
 			"needMediaAuth": true,
+			"installId":     installID,
 			"gateway":       u,
 			"data":          nil,
 			"mediaError":    mediaErr,

@@ -6,11 +6,12 @@
 // → 剧集被当成电影渲染成「杂志风」单页（mved-detail），海报/选题/右栏全丢。
 //
 // 桌面 Rust 的做法（lib.rs:814 → history::enrich_series）：
-//   ① 补 parentGuid（camelCase 别名）；
-//   ② 逐条拉 /v/api/v1/item/{季guid} 拿 parent_guid（= 剧 guid）与竖版海报；
-//   ③ 把 Episode/Season 条目**改写成剧级**：guid=剧 guid、type="TV"；
-//      改写前把原始集 guid 存进 playGuid（卡片中间的播放按钮用它续播 ——
-//      play/info 对 TV/Season 会直接回「没有可播放的具体媒体」）。
+//
+//	① 补 parentGuid（camelCase 别名）；
+//	② 逐条拉 /v/api/v1/item/{季guid} 拿 parent_guid（= 剧 guid）与竖版海报；
+//	③ 把 Episode/Season 条目**改写成剧级**：guid=剧 guid、type="TV"；
+//	   改写前把原始集 guid 存进 playGuid（卡片中间的播放按钮用它续播 ——
+//	   play/info 对 TV/Season 会直接回「没有可播放的具体媒体」）。
 //
 // 网页端此前只在 Go case 注释里写了「剧级改写在网页端 api 层做」，前端一行没实现，
 // 于是集条目原样透传 → 点卡片进详情进错版式（lc-2565 实证）。

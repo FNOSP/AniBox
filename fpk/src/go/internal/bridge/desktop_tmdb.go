@@ -1,11 +1,12 @@
 // desktop_tmdb.go —— [lc-2540] 桌面 tmdb 命令族网页版（下划线命名 → Go 镜像取数）。
 //
 // 与桌面 tmdb.rs::tmdb_polaris_shelf / tmdb_discover 逐条对齐：
-//   · discover_path/popular_path/trending_path/anime_path 四条路径公式原样（language=zh-CN、
-//     vote_count 例外、anime 的 with_genres=16+with_original_language=ja+近半年窗口）；
-//   · discover_payload 归一形状同 tmdb.rs（poster/backdropPath 裸路径 + genres 官方中文表）；
-//   · 缓存：内存 3 天（桌面 DISCOVER_TTL_* 全 3d）；force 跳缓存（网页端不做 ETag 条件请求，
-//     影响仅是 304 省流量——语义不变）。
+//
+//	· discover_path/popular_path/trending_path/anime_path 四条路径公式原样（language=zh-CN、
+//	  vote_count 例外、anime 的 with_genres=16+with_original_language=ja+近半年窗口）；
+//	· discover_payload 归一形状同 tmdb.rs（poster/backdropPath 裸路径 + genres 官方中文表）；
+//	· 缓存：内存 3 天（桌面 DISCOVER_TTL_* 全 3d）；force 跳缓存（网页端不做 ETag 条件请求，
+//	  影响仅是 304 省流量——语义不变）。
 package bridge
 
 import (
@@ -50,7 +51,7 @@ func quarterBounds(y, m int, next bool) (string, string) {
 	if endM == 12 {
 		ny, nm = year+1, 1
 	}
-	lastDay := int(daysFromCivil(ny, nm, 1)-daysFromCivil(year, endM, 1))
+	lastDay := int(daysFromCivil(ny, nm, 1) - daysFromCivil(year, endM, 1))
 	return fmt.Sprintf("%04d-%02d-01", year, startM), fmt.Sprintf("%04d-%02d-%02d", year, endM, lastDay)
 }
 
@@ -379,4 +380,13 @@ func (c *syncMapTTL) put(key string, v any) {
 		c.m = map[string]cacheEntryV2{}
 	}
 	c.m[key] = cacheEntryV2{v: v, at: time.Now()}
+}
+
+// del 删除单个键（用户手动纠正 Bangumi 匹配后要作废自动匹配缓存，见 bgm_manual.go）。
+func (c *syncMapTTL) del(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m != nil {
+		delete(c.m, key)
+	}
 }

@@ -1583,7 +1583,7 @@ export function PlayerPage({
         onHoverChange={setHoverChrome}
       />
 
-      {/* 6. mpv clear 浅灰纱底悬停/右键弹窗 */}
+      {/* 6. mpv 深色微透悬停/右键弹窗 */}
       {hoverMenu.menu && menuData && (
         <MpvMenuPopup
           menu={hoverMenu.menu}
@@ -1591,6 +1591,7 @@ export function PlayerPage({
           containerW={boxSize.w}
           containerH={boxSize.h}
           currentSpeed={rate}
+          danmakuCtrl={danmakuCtrl}
           searchDefaultText={
             danmakuCtrl?.state.meta?.searchTitle ||
             epMeta.showTitle ||
@@ -1602,6 +1603,8 @@ export function PlayerPage({
           onSearchDanmaku={(kw) => void danmakuCtrl?.actions.search(kw)}
           onPushSubmenu={hoverMenu.pushSubmenu}
           onPopSubmenu={hoverMenu.popSubmenu}
+          onPinMenu={hoverMenu.pinMenu}
+          onToast={showOsdText}
           onClose={hoverMenu.closeMenu}
           onMouseEnter={hoverMenu.cancelClose}
           onMouseLeave={hoverMenu.scheduleClose}

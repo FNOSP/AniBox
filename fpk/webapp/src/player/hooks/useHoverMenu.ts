@@ -1,4 +1,10 @@
-// player/hooks/useHoverMenu.ts —— 播放器底栏悬停弹窗状态机（轻量防抖 + 零抖动横切 + 连接桥收起）。
+// player/hooks/useHoverMenu.ts —— 播放器底栏悬停弹窗状态机（轻量防抖 + 零抖动横切 + 子菜单交互驻留）。
+//
+// 交互核心：
+//   · 纯悬停态（sticky=false）：悬停即弹 + 320ms 缓冲收起，鼠标在底栏按钮间滑过走 45ms 微防抖；
+//   · 交互驻留态（sticky=true）：一旦用户点击进入子菜单、返回上级、主动点击打开、或在弹窗内点击 keepOpen
+//     选项 / 聚焦输入框，弹窗进入驻留态——即便子菜单变短使鼠标落到弹窗外部，也绝不会自动消失；
+//     点击视频空白区、按 Esc、点击终态选项、再次点击当前按钮，或悬停切往另一个底栏按钮时关闭/切换。
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -63,10 +69,12 @@ export interface OpenMenuState {
   openedAt: number;
   dir: 1 | -1;
   transition: MenuTransition;
+  /** 进入子菜单或主动点击交互后置 true：鼠标离开弹窗不自动关闭，避免子菜单变短后点不到。 */
+  sticky: boolean;
 }
 
 const HOVER_SWITCH_DELAY_MS = 45;
-const CLOSE_DELAY_MS = 220;
+const CLOSE_DELAY_MS = 320;
 
 export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) {
   const [menu, setMenu] = useState<OpenMenuState | null>(null);
@@ -97,14 +105,21 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
     setMenu(null);
   }, [cancelPendingSwitch, cancelClose]);
 
+  const pinMenu = useCallback(() => {
+    cancelClose();
+    setMenu((cur) => (cur && !cur.sticky ? { ...cur, sticky: true } : cur));
+  }, [cancelClose]);
+
   const scheduleClose = useCallback(() => {
     cancelPendingSwitch();
     cancelClose();
     const cur = menuRef.current;
-    if (!cur || draggingRef.current) return;
+    // 驻留态或拖拽中不因 mouseleave 自动关闭，用户点空白区/按 Esc/切到其他按钮即可关闭
+    if (!cur || cur.sticky || draggingRef.current) return;
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
-      if (!draggingRef.current) {
+      const latest = menuRef.current;
+      if (latest && !latest.sticky && !draggingRef.current) {
         setMenu(null);
       }
     }, CLOSE_DELAY_MS);
@@ -125,7 +140,7 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
   );
 
   const commitOpenForButton = useCallback(
-    (btnId: MpvMenuButtonId, btnEl: HTMLElement | null, isSwitch: boolean) => {
+    (btnId: MpvMenuButtonId, btnEl: HTMLElement | null, isSwitch: boolean, sticky = false) => {
       const kind = SKIN_MENU_BUTTON_KIND[btnId];
       if (!kind) return;
       if (kind === "quality" && performance.now() < qualityLockUntilRef.current) {
@@ -141,6 +156,7 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
         openedAt: performance.now(),
         dir: 1,
         transition: isSwitch ? "switch" : "open",
+        sticky,
       });
     },
     [measureAnchor],
@@ -163,15 +179,15 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
       if (cur && cur.anchor === btnId && !cur.at && !opts?.toggle) {
         return;
       }
-      // 点击立即响应；悬停在多个底栏按钮间快速滑过时走 45ms 微防抖，避免途经按钮连环重建弹窗
+      // 点击打开立即响应并置为交互驻留态；悬停在底栏按钮间滑过时走 45ms 微防抖
       if (opts?.toggle) {
-        commitOpenForButton(btnId, btnEl, Boolean(cur && !cur.at));
+        commitOpenForButton(btnId, btnEl, Boolean(cur && !cur.at), true);
         return;
       }
       const isSwitch = Boolean(cur && !cur.at);
       switchTimerRef.current = window.setTimeout(() => {
         switchTimerRef.current = null;
-        commitOpenForButton(btnId, btnEl, isSwitch);
+        commitOpenForButton(btnId, btnEl, isSwitch, false);
       }, HOVER_SWITCH_DELAY_MS);
     },
     [cancelPendingSwitch, cancelClose, commitOpenForButton],
@@ -196,6 +212,7 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
         openedAt: performance.now(),
         dir: 1,
         transition: "open",
+        sticky: true,
       });
     },
     [cancelPendingSwitch, cancelClose, containerRef],
@@ -215,6 +232,8 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
           openedAt: performance.now(),
           dir: 1,
           transition: "sub-fwd",
+          // 只要点进子菜单就锁定驻留态，子菜单高度变短使鼠标悬空时也绝不自动关闭
+          sticky: true,
         };
       });
     },
@@ -236,6 +255,7 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
         openedAt: performance.now(),
         dir: -1,
         transition: "sub-back",
+        sticky: true,
       };
     });
   }, [cancelPendingSwitch, cancelClose]);
@@ -267,6 +287,7 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
     openContextAt,
     pushSubmenu,
     popSubmenu,
+    pinMenu,
     closeMenu,
     cancelClose,
     scheduleClose,

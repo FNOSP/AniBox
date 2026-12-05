@@ -115,14 +115,16 @@ export function MovieHero({
   const bg = backdrop || (poster ? imgUrl(poster) : "");
   const topCast = cast.filter((c) => c?.name).slice(0, 4);
 
-  // [lc-1662] 头图轮播：backdrop 第一张，4K 剧照依次加入（stills 是 TMDB file_path，
-  //   这里统一拼成 original 代理 URL）。去重 + 去空，保证不会出现空白帧。
+  // [perf-mem] 头图轮播统一使用 w1280（单张解码 ~3.6MB 替代 4K original 的 33~50MB），
+  // 并且下方只挂载当前张与上一张退场层，不再一次性把 15~30 张剧照同时解码进内存。
   const stillUrls = stills
-    .map((p) => (p.startsWith("http") ? p : tmdbImg(p, "original")))
+    .map((p) => (p.startsWith("http") ? p : tmdbImg(p, "w1280")))
     .filter(Boolean);
   const slides = Array.from(new Set([backdrop, ...stillUrls].filter(Boolean)));
   const slideKey = slides.join("|");
   const [slideIdx, setSlideIdx] = useState(0);
+  const prevIdxRef = useRef(-1);
+  const [prevIdx, setPrevIdx] = useState(-1);
 
   // [lc-1709] 与顶栏按钮同款的自适应反色：按头图（当前可见那一层）的亮度，
   //   在 data-tone="light"（亮底→深色文字）/ "dark"（暗底→浅色文字）之间切换。
@@ -144,8 +146,18 @@ export function MovieHero({
 
   // 换片/剧照列表变化 → 回到第一张
   useEffect(() => {
+    prevIdxRef.current = -1;
+    setPrevIdx(-1);
     setSlideIdx(0);
   }, [slideKey]);
+
+  // 记录上一张用于淡出交接，其余非激活剧照不挂进 DOM
+  useEffect(() => {
+    if (prevIdxRef.current !== slideIdx) {
+      setPrevIdx(prevIdxRef.current);
+      prevIdxRef.current = slideIdx;
+    }
+  }, [slideIdx]);
 
   // 自动轮播：约 5.5s 一张；尊重系统「减弱动态效果」（不自动轮换）。
   useEffect(() => {
@@ -157,18 +169,20 @@ export function MovieHero({
   return (
     <>
       <section className="mv-hero" data-tone={tone}>
-        {/* 基础层：backdrop / poster 常驻。轮播的剧照层叠在它上面 —— 某张剧照加载失败时
-            会自然露出这一层，不会出现空白。 */}
+        {/* 基础层：backdrop / poster 常驻。轮播只挂载当前激活层与上一张退场层（最多 2 层），
+            既保持 100% 平滑淡入淡出过渡，又避免 20+ 张大图同时常驻解码内存。 */}
         {bg && <div className="mv-hero-bg" style={{ backgroundImage: `url("${bg}")` }} />}
-        {slides.map((url, i) =>
-          url === bg ? null : (
+        {slides.map((url, i) => {
+          if (url === bg) return null;
+          if (i !== slideIdx && i !== prevIdx) return null;
+          return (
             <div
               key={url}
               className={`mv-hero-bg mv-hero-bg-layer${slideIdx === i ? " on" : ""}`}
               style={{ backgroundImage: `url("${url}")` }}
             />
-          ),
-        )}
+          );
+        })}
         {/* 手动切换头图：复用首页轮播的 .mist-nav 样式（无背景色，悬停出现） */}
         {slides.length > 1 && (
           <>

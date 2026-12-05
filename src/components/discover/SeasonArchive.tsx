@@ -65,9 +65,20 @@ function currentSeason(d = new Date()): SeasonKey {
       invoke 往返（含镜像网络，实测冷启动 3~5s）；② 切年份/季度来回切，每次都走一次 IPC。
    所以这里加一层：**内存 Map（同会话秒切）+ localStorage（重开面板/重启应用也秒开）**。
    命中就先渲染，invoke 在后台继续跑（Rust 命中 TTL 时零网络），返回后再覆盖 —— 即 SWR。 */
+const MAX_SEASON_MEM = 12;
 const MEM = new Map<string, SeasonItem[]>();
 const LS_PREFIX = "anibox.season.v1:";
 const LS_LAST = "anibox.season.last.v1";
+
+function setSeasonMem(key: string, list: SeasonItem[]) {
+  MEM.delete(key);
+  MEM.set(key, list);
+  while (MEM.size > MAX_SEASON_MEM) {
+    const oldest = MEM.keys().next().value;
+    if (oldest === undefined) break;
+    MEM.delete(oldest);
+  }
+}
 
 function cacheKey(year: number, season: SeasonKey): string {
   return `${year}-${SEASON_MONTH[season]}`;
@@ -83,7 +94,7 @@ function readCache(key: string): SeasonItem[] | null {
     const v = JSON.parse(raw) as unknown;
     if (Array.isArray(v)) {
       const list = v as SeasonItem[];
-      MEM.set(key, list);
+      setSeasonMem(key, list);
       return list;
     }
   } catch {
@@ -94,7 +105,7 @@ function readCache(key: string): SeasonItem[] | null {
 
 /** 写缓存：内存 + localStorage（localStorage 失败不影响内存层，本次会话仍秒开）。 */
 function writeCache(key: string, items: SeasonItem[]): void {
-  MEM.set(key, items);
+  setSeasonMem(key, items);
   try {
     localStorage.setItem(LS_PREFIX + key, JSON.stringify(items));
   } catch {

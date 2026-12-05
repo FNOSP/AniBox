@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Film } from "lucide-react";
+import { tmdbThumbUrl } from "../../lib/images";
 import type { MediaItem } from "../../types";
 
 /** 鼠标离开圆点或浮板后的收起宽限（ms），便于平滑移入浮板不闪烁 */
@@ -163,7 +164,10 @@ export function SpotlightDock({
         <div className="sphot-pop-list" ref={listRef}>
           {items.map((item, i) => {
             const active = i === activeIdx;
-            const thumb = backdropOf(item);
+            // [perf-mem] 浮板宽仅 ~160px：仅在浮板打开时渲染缩略图，且 TMDB 图降档 w300，
+            // 避免首页默认关闭态提前把 10~20 张大图全解码钉死在 GPU/渲染进程内存里。
+            const rawThumb = open ? backdropOf(item) : "";
+            const thumb = rawThumb ? tmdbThumbUrl(rawThumb, "w300") : "";
             return (
               <button
                 key={`${item.guid}#pop-${i}`}
@@ -179,7 +183,7 @@ export function SpotlightDock({
               >
                 <span className="sphot-thumb-media">
                   {thumb ? (
-                    <img src={thumb} alt="" loading="lazy" draggable={false} />
+                    <img src={thumb} alt="" loading="lazy" decoding="async" draggable={false} />
                   ) : (
                     <span className="sphot-thumb-empty">
                       <Film size={16} strokeWidth={1.7} aria-hidden="true" />

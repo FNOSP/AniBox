@@ -58,6 +58,14 @@ export function tmdbImg(path: string, size: string): string {
   return imgUrl(`/__tmdb/t/p/${size}${p}`);
 }
 
+/** [perf-mem] 将已拼好的 TMDB 代理图 URL 降档为适合缩略图/小卡槽位的尺寸（如 w300/w500/w780）。
+ *  避免把 4K/1280px 大图直接塞进 140px 缩略图造成数十倍未压缩 RGBA 解码内存浪费。
+ *  非 TMDB 代理 URL 原样返回。 */
+export function tmdbThumbUrl(url: string, size: "w300" | "w500" | "w780" | "w1280"): string {
+  if (!url) return "";
+  return url.replace(/(\/__tmdb\/t\/p\/)(original|w1280|w780|w500)(\/)/, `$1${size}$3`);
+}
+
 /* ── [lc-123-rev4] 顶栏自适应反色（按 hero 海报顶部条带的亮度切 chrome 颜色） ──
    背景：顶栏零背景（lc-123-rev3）后，白字/白图标压在一张**亮**海报上会"消失"（用户截图：亮绿海报）。
    做法：采样 hero 图**顶部条带**（顶栏盖住的那一条，高度 8%）的平均感知亮度 0.2126R+0.7152G+0.0722B，

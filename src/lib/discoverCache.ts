@@ -14,7 +14,18 @@ type Envelope<T> = {
   data: T;
 };
 
+const MAX_MEM_ENTRIES = 32;
 const memStore = new Map<string, Envelope<unknown>>();
+
+function setMemBounded(key: string, val: Envelope<unknown>) {
+  memStore.delete(key);
+  memStore.set(key, val);
+  while (memStore.size > MAX_MEM_ENTRIES) {
+    const oldest = memStore.keys().next().value;
+    if (oldest === undefined) break;
+    memStore.delete(oldest);
+  }
+}
 
 export function readPersist<T>(subKey: string): { data: T | null; fresh: boolean } {
   const fullKey = `${KEY_PREFIX}${subKey}`;
@@ -32,7 +43,7 @@ export function readPersist<T>(subKey: string): { data: T | null; fresh: boolean
     if (!parsed || typeof parsed.ts !== "number" || parsed.data === undefined) {
       return { data: null, fresh: false };
     }
-    memStore.set(fullKey, parsed);
+    setMemBounded(fullKey, parsed);
     return {
       data: parsed.data,
       fresh: Date.now() - parsed.ts < PERSIST_TTL_MS,
@@ -45,7 +56,7 @@ export function readPersist<T>(subKey: string): { data: T | null; fresh: boolean
 export function writePersist<T>(subKey: string, data: T): void {
   const fullKey = `${KEY_PREFIX}${subKey}`;
   const env: Envelope<T> = { ts: Date.now(), data };
-  memStore.set(fullKey, env);
+  setMemBounded(fullKey, env);
   try {
     localStorage.setItem(fullKey, JSON.stringify(env));
   } catch {

@@ -949,7 +949,7 @@ function App() {
               enrich[v.guid] = { ...(enrich[v.guid] ?? {}), tmdb_id: v.tmdbId };
             }
             if (v.backdrop) {
-              const u = tmdbImg(v.backdrop, "original");
+              const u = tmdbImg(v.backdrop, "w1280");
               finalBds[v.guid] = u;
               entry.backdrop = u;
             } else if (fnBds[v.guid]) {
@@ -1140,8 +1140,8 @@ function App() {
           if (!id || !title || used.has(id)) continue;
           used.add(id);
           const guid = `guest-tmdb-${id}`;
-          const posterUrl = it.poster ? tmdbImg(it.poster, "w780") : undefined;
-          const bdUrl = it.backdropPath ? tmdbImg(it.backdropPath, "original") : undefined;
+          const posterUrl = it.poster ? tmdbImg(it.poster, "w500") : undefined;
+          const bdUrl = it.backdropPath ? tmdbImg(it.backdropPath, "w1280") : undefined;
           items.push({
             guid,
             title,
@@ -1173,8 +1173,8 @@ function App() {
           if (!id || !title || used.has(id)) continue;
           used.add(id);
           const guid = `guest-tmdb-${id}`;
-          const posterUrl = it.poster ? tmdbImg(it.poster, "w780") : undefined;
-          const bdUrl = it.backdropPath ? tmdbImg(it.backdropPath, "original") : undefined;
+          const posterUrl = it.poster ? tmdbImg(it.poster, "w500") : undefined;
+          const bdUrl = it.backdropPath ? tmdbImg(it.backdropPath, "w1280") : undefined;
           items.push({
             guid,
             title,

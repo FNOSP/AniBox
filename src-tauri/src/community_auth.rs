@@ -145,10 +145,23 @@ async fn v2_post(path: &str, payload: &Value, timeout_ms: u64) -> Result<Value, 
     parse_v2(resp).await
 }
 
+/// 若已登录则返回当前社区账号 ID（用于按登录态隔离本地缓存）。
+pub(crate) fn current_account_id(app: &AppHandle) -> Option<String> {
+    read_session(app).map(|s| s.account_id)
+}
+
 /// 带 Bearer 的请求构造器；未登录返回 Err。
 pub(crate) fn authed(app: &AppHandle, rb: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder, String> {
-    let s = read_session(app).ok_or_else(|| "未登录".to_string())?;
+    let s = read_session(app).ok_or_else(|| "请先登录社区账号".to_string())?;
     Ok(rb.bearer_auth(crate::config::unseal(&s.token_enc)))
+}
+
+/// 可选带 Bearer 的请求构造器（公开只读接口用）：已登录附带 token，未登录匿名请求。
+pub(crate) fn maybe_authed(app: &AppHandle, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    match read_session(app) {
+        Some(s) => rb.bearer_auth(crate::config::unseal(&s.token_enc)),
+        None => rb,
+    }
 }
 
 async fn v2_authed_json(app: &AppHandle, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
@@ -470,7 +483,7 @@ pub async fn community_v2_reset_confirm(
     .await
 }
 
-/// 讨论区点击头像查看指定用户公开资料（不含邮箱等隐私字段）。
+/// 讨论区点击头像查看指定用户公开资料（不含邮箱等隐私字段；未登录也可查看）。
 #[tauri::command]
 pub async fn community_v2_user_profile(app: AppHandle, account_id: String) -> Result<Value, String> {
     let id = account_id.trim();
@@ -480,13 +493,14 @@ pub async fn community_v2_user_profile(app: AppHandle, account_id: String) -> Re
     {
         return Err("无效的账号 ID".into());
     }
-    v2_authed_json(
+    let rb = maybe_authed(
         &app,
-        reqwest::Method::GET,
-        &format!("/v2/accounts/{id}/profile"),
-        None,
-    )
-    .await
+        http()
+            .get(format!("{}/v2/accounts/{id}/profile", base_url()))
+            .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
+    );
+    let resp = rb.send().await.map_err(|e| net_err(&e))?;
+    parse_v2(resp).await
 }
 
 // ───────────────────────── 测试 ─────────────────────────

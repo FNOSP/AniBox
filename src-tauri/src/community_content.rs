@@ -13,12 +13,12 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 use crate::community::{base_url, http};
-use crate::community_auth::{authed, net_err, parse_v2};
+use crate::community_auth::{authed, current_account_id, maybe_authed, net_err, parse_v2};
 
 const READ_TIMEOUT_MS: u64 = 20_000;
 const WRITE_TIMEOUT_MS: u64 = 25_000;
 
-/// 统一 GET（带鉴权；遇到偶发超时/建连抖动自动重试一次）。
+/// 统一 GET（强制鉴权；遇到偶发超时/建连抖动自动重试一次）。
 async fn get_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String> {
     let url = format!("{}{}", base_url(), path);
     for attempt in 0..2 {
@@ -28,6 +28,27 @@ async fn get_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String>
                 .get(&url)
                 .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
         )?;
+        match rb.send().await {
+            Ok(resp) => return parse_v2(resp).await,
+            Err(e) if attempt == 0 && (e.is_timeout() || e.is_connect()) => {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Err(e) => return Err(net_err(&e)),
+        }
+    }
+    unreachable!()
+}
+
+/// 统一 GET（可选鉴权：已登录附带 Bearer，未登录匿名只读；偶发超时/建连抖动自动重试一次）。
+async fn get_optional_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String> {
+    let url = format!("{}{}", base_url(), path);
+    for attempt in 0..2 {
+        let rb = maybe_authed(
+            app,
+            http()
+                .get(&url)
+                .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
+        );
         match rb.send().await {
             Ok(resp) => return parse_v2(resp).await,
             Err(e) if attempt == 0 && (e.is_timeout() || e.is_connect()) => {
@@ -120,23 +141,23 @@ pub async fn community_v2_feed(
     if let Some(ts) = after.filter(|&v| v > 0) {
         qs.push_str(&format!("&after={ts}"));
     }
-    get_authed(&app, &format!("/v2/feed?{qs}")).await
+    get_optional_authed(&app, &format!("/v2/feed?{qs}")).await
 }
 
-/// 作品聚合（AniBox 评分 + 最近帖子 + 作品短评）。
+/// 作品聚合（AniBox 评分 + 最近帖子 + 作品短评；未登录可只读查看）。
 #[tauri::command]
 pub async fn community_v2_work(app: tauri::AppHandle, media_type: String, tmdb_id: i64) -> Result<Value, String> {
-    get_authed(&app, &format!("/v2/works/{}/{}", media_type.trim(), tmdb_id)).await
+    get_optional_authed(&app, &format!("/v2/works/{}/{}", media_type.trim(), tmdb_id)).await
 }
 
-/// 帖子详情（单帖 + 作品评分摘要 + 作品级短评）。
+/// 帖子详情（单帖 + 作品评分摘要 + 作品级短评；未登录可只读查看）。
 #[tauri::command]
 pub async fn community_v2_post_detail(app: tauri::AppHandle, id: String) -> Result<Value, String> {
     let id = id.trim().to_string();
     if id.is_empty() {
         return Err("缺少帖子 id".into());
     }
-    get_authed(&app, &format!("/v2/posts/{}", id)).await
+    get_optional_authed(&app, &format!("/v2/posts/{}", id)).await
 }
 
 /// 删自己的帖子（软删；别人的返回 404）。
@@ -305,17 +326,21 @@ pub async fn community_v2_post_replies(app: tauri::AppHandle, post_id: String) -
     let dev = crate::community::device_id(&app);
 
     let v1_fut = async {
-        let resp = http()
-            .get(format!("{}/v1/comments?mediaType=tv&tmdbId={ch}&cursor=0&limit=50", base_url()))
-            .header("X-Anibox-Device", &dev)
-            .timeout(Duration::from_millis(READ_TIMEOUT_MS))
+        let rb = maybe_authed(
+            &app,
+            http()
+                .get(format!("{}/v1/comments?mediaType=tv&tmdbId={ch}&cursor=0&limit=50", base_url()))
+                .header("X-Anibox-Device", &dev)
+                .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
+        );
+        let resp = rb
             .send()
             .await
             .map_err(|e| net_err(&e))?;
         parse_v2(resp).await
     };
     let v2_path = format!("/v2/works/tv/{ch}");
-    let v2_fut = get_authed(&app, &v2_path);
+    let v2_fut = get_optional_authed(&app, &v2_path);
     let (v1_res, v2_res) = tokio::join!(v1_fut, v2_fut);
 
     let mut badge_map: std::collections::HashMap<String, (String, String, bool, String, String)> = std::collections::HashMap::new();
@@ -409,18 +434,19 @@ pub async fn community_v2_post_reply_send(
     post_authed(&app, "/v2/comments", &payload).await
 }
 
-/// 删除本人发表的回帖。
+/// 删除本人发表的回帖（需登录社区账号）。
 #[tauri::command]
 pub async fn community_v2_delete_reply(app: tauri::AppHandle, id: String) -> Result<Value, String> {
     let cid = uuid_or_err(&id)?;
     let dev = crate::community::device_id(&app);
-    let resp = http()
-        .delete(format!("{}/v1/comments/{cid}", base_url()))
-        .header("X-Anibox-Device", &dev)
-        .timeout(Duration::from_millis(WRITE_TIMEOUT_MS))
-        .send()
-        .await
-        .map_err(|e| net_err(&e))?;
+    let rb = authed(
+        &app,
+        http()
+            .delete(format!("{}/v1/comments/{cid}", base_url()))
+            .header("X-Anibox-Device", &dev)
+            .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
+    )?;
+    let resp = rb.send().await.map_err(|e| net_err(&e))?;
     parse_v2(resp).await
 }
 
@@ -459,7 +485,7 @@ pub async fn community_v2_plan_batch(
                 "note": "",
                 "updatedAt": 0,
             });
-            if let Ok(w) = get_authed(&app_c, &format!("/v2/works/tv/{ch}")).await {
+            if let Ok(w) = get_optional_authed(&app_c, &format!("/v2/works/tv/{ch}")).await {
                 if let Some(arr) = w.get("comments").and_then(|v| v.as_array()) {
                     // comments 按 created_at DESC 排列，取最新一条 badge == "admin" 的合法状态指令
                     for c in arr {
@@ -554,13 +580,15 @@ pub async fn community_v2_react_batch(
             uniq.push(s);
         }
     }
+    let scope = current_account_id(&app).unwrap_or_else(|| "anon".to_string());
     let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
     let mut futs = Vec::with_capacity(uniq.len());
     for pid in uniq {
         let app_c = app.clone();
         let sem = sem.clone();
+        let scope_c = scope.clone();
         futs.push(async move {
-            let cache_key = format!("json:cm:react:v1:{pid}");
+            let cache_key = format!("json:cm:react:v2:{scope_c}:{pid}");
             if !force {
                 if let Some(cached) = crate::disk_cache::json_get(&cache_key, 45).filter(|v| v.is_array()) {
                     return (pid, cached);
@@ -569,7 +597,7 @@ pub async fn community_v2_react_batch(
             let _permit = sem.acquire().await.ok();
             let ch = post_react_channel_id(&pid);
             let mut resolved = Value::Array(vec![]);
-            if let Ok(w) = get_authed(&app_c, &format!("/v2/works/tv/{ch}")).await {
+            if let Ok(w) = get_optional_authed(&app_c, &format!("/v2/works/tv/{ch}")).await {
                 if let Some(arr) = w.get("comments").and_then(|v| v.as_array()) {
                     resolved = aggregate_reactions(arr);
                 }
@@ -602,18 +630,20 @@ pub async fn community_v2_react_toggle(
     if clean_emoji.is_empty() || clean_emoji.len() > 24 || clean_emoji.chars().count() > 6 {
         return Err("无效的表情符号".into());
     }
-    let cache_key = format!("json:cm:react:v1:{pid}");
+    let scope = current_account_id(&app).ok_or_else(|| "请先登录社区账号".to_string())?;
+    let cache_key = format!("json:cm:react:v2:{scope}:{pid}");
     let ch = post_react_channel_id(&pid);
 
     if let Some(cid) = remove_comment_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         let dev = crate::community::device_id(&app);
-        let resp = http()
-            .delete(format!("{}/v1/comments/{cid}", base_url()))
-            .header("X-Anibox-Device", &dev)
-            .timeout(Duration::from_millis(WRITE_TIMEOUT_MS))
-            .send()
-            .await
-            .map_err(|e| net_err(&e))?;
+        let rb = authed(
+            &app,
+            http()
+                .delete(format!("{}/v1/comments/{cid}", base_url()))
+                .header("X-Anibox-Device", &dev)
+                .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
+        )?;
+        let resp = rb.send().await.map_err(|e| net_err(&e))?;
         parse_v2(resp).await?;
         crate::disk_cache::json_put(&cache_key, &Value::Null);
         return Ok(json!({ "action": "removed", "commentId": Value::Null }));

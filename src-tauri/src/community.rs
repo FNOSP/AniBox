@@ -280,7 +280,7 @@ pub async fn community_list(
     if base_url().is_empty() {
         return Err("评论服务未配置".into());
     }
-    if !matches!(media_type.as_str(), "movie" | "tv") {
+    if !matches!(media_type.as_str(), "movie" | "tv" | "bgm") {
         return Err(format!("mediaType 非法：{media_type}"));
     }
     if tmdb_id <= 0 {
@@ -331,7 +331,7 @@ pub async fn community_post(
     if base_url().is_empty() {
         return Err("评论服务未配置".into());
     }
-    if !matches!(media_type.as_str(), "movie" | "tv") {
+    if !matches!(media_type.as_str(), "movie" | "tv" | "bgm") {
         return Err(format!("mediaType 非法：{media_type}"));
     }
     if tmdb_id <= 0 {

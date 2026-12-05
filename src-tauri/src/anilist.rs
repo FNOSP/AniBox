@@ -243,3 +243,255 @@ pub async fn anilist_season(year: i64, season: String) -> Result<Value, String> 
     crate::libmpv::trace(&format!("[anilist] 往季番表 {year} {s} → {} 条", items.len()));
     Ok(out)
 }
+
+/// 按标题查单条 AniList 媒体（同时拿到 `anilist_id`、`mal_id`、`bannerImage` 与高清封面）。
+const MEDIA_LOOKUP_QUERY: &str = r#"
+query ($s: String) {
+  Page(page: 1, perPage: 6) {
+    media(search: $s, type: ANIME) {
+      id
+      idMal
+      title { native romaji english }
+      synonyms
+      bannerImage
+      coverImage { extraLarge large }
+      seasonYear
+      startDate { year }
+      format
+      episodes
+    }
+  }
+}
+"#;
+
+const MEDIA_LOOKUP_TTL_SECS: u64 = 7 * 24 * 3600;
+
+/// AniList 单条媒体精简信息（供跨站 ID 桥接与纯 BGM 横图补齐复用）。
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AniListMediaInfo {
+    pub anilist_id: i64,
+    pub mal_id: i64,
+    pub banner_image: String,
+    pub cover_image: String,
+    pub title_native: String,
+    pub title_romaji: String,
+    pub title_english: String,
+    pub year: u32,
+}
+
+fn norm_al_title(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn al_title_sim(a: &str, b: &str) -> f64 {
+    let na = norm_al_title(a);
+    let nb = norm_al_title(b);
+    if na.is_empty() || nb.is_empty() {
+        return 0.0;
+    }
+    if na == nb {
+        return 1.0;
+    }
+    let ca: Vec<char> = na.chars().collect();
+    let cb: Vec<char> = nb.chars().collect();
+    let min_l = ca.len().min(cb.len());
+    let max_l = ca.len().max(cb.len());
+    if min_l >= 2 && (na.contains(&nb) || nb.contains(&na)) {
+        return (0.72 + 0.25 * (min_l as f64 / max_l as f64)).min(0.96);
+    }
+    if ca.len() < 2 || cb.len() < 2 {
+        return 0.0;
+    }
+    let mut bag: std::collections::HashMap<(char, char), usize> = Default::default();
+    for w in ca.windows(2) {
+        *bag.entry((w[0], w[1])).or_insert(0) += 1;
+    }
+    let mut overlap = 0usize;
+    for w in cb.windows(2) {
+        if let Some(c) = bag.get_mut(&(w[0], w[1])) {
+            if *c > 0 {
+                overlap += 1;
+                *c -= 1;
+            }
+        }
+    }
+    (2.0 * overlap as f64) / ((ca.len() - 1 + cb.len() - 1) as f64)
+}
+
+/// 从 AniList 候选列表中按标题相似度 + 年份消歧选出最可靠条目（低于阈值返回 None，防错配）。
+pub fn pick_best_anilist_media(
+    candidates: &[Value],
+    queries: &[String],
+    year: u32,
+) -> Option<AniListMediaInfo> {
+    let mut best: Option<(f64, AniListMediaInfo)> = None;
+    for m in candidates {
+        let anilist_id = m.get("id").and_then(|x| x.as_i64()).unwrap_or(0);
+        if anilist_id <= 0 {
+            continue;
+        }
+        let native = m.pointer("/title/native").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let romaji = m.pointer("/title/romaji").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let english = m.pointer("/title/english").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let mut names: Vec<String> = vec![native.clone(), romaji.clone(), english.clone()];
+        if let Some(syns) = m.get("synonyms").and_then(|x| x.as_array()) {
+            for s in syns {
+                if let Some(t) = s.as_str().map(str::trim).filter(|x| !x.is_empty()) {
+                    names.push(t.to_string());
+                }
+            }
+        }
+
+        let mut sim = 0.0_f64;
+        for q in queries {
+            for nm in &names {
+                sim = sim.max(al_title_sim(q, nm));
+            }
+        }
+        if sim < 0.58 {
+            continue;
+        }
+
+        let myear = m
+            .get("seasonYear")
+            .and_then(|x| x.as_u64())
+            .or_else(|| m.pointer("/startDate/year").and_then(|x| x.as_u64()))
+            .unwrap_or(0) as u32;
+        let mut score = sim * 100.0;
+        if year >= 1900 && myear >= 1900 {
+            let diff = year.abs_diff(myear);
+            if diff == 0 {
+                score += 18.0;
+            } else if diff == 1 {
+                score += 6.0;
+            } else if diff >= 3 {
+                score -= 24.0;
+            }
+        }
+        let banner = m.get("bannerImage").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        if !banner.is_empty() {
+            score += 3.0;
+        }
+        if score < 55.0 {
+            continue;
+        }
+        let info = AniListMediaInfo {
+            anilist_id,
+            mal_id: m.get("idMal").and_then(|x| x.as_i64()).unwrap_or(0),
+            banner_image: banner,
+            cover_image: m
+                .pointer("/coverImage/extraLarge")
+                .or_else(|| m.pointer("/coverImage/large"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+            title_native: native,
+            title_romaji: romaji,
+            title_english: english,
+            year: myear,
+        };
+        if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+            best = Some((score, info));
+        }
+    }
+    best.map(|(_, info)| info)
+}
+
+/// 按多候选标题（优先日文原名/罗马音/英文名/中文名）查询 AniList 单条媒体，带 7 天磁盘缓存。
+pub async fn lookup_media_by_titles(titles: &[String], year: u32) -> Option<AniListMediaInfo> {
+    let mut queries: Vec<String> = Vec::new();
+    for t in titles {
+        let s = t.trim();
+        if !s.is_empty() && !queries.iter().any(|x| x.eq_ignore_ascii_case(s)) {
+            queries.push(s.to_string());
+        }
+    }
+    if queries.is_empty() {
+        return None;
+    }
+
+    let cache_key = format!(
+        "json:anilist:media_lookup:v1|{}|{}",
+        norm_al_title(&queries[0]),
+        year
+    );
+    if let Some(cached) = disk_cache::json_get(&cache_key, MEDIA_LOOKUP_TTL_SECS) {
+        if cached.get("miss").and_then(|x| x.as_bool()) == Some(true) {
+            return None;
+        }
+        if let Ok(info) = serde_json::from_value::<AniListMediaInfo>(cached) {
+            if info.anilist_id > 0 {
+                return Some(info);
+            }
+        }
+    }
+
+    let http = client();
+    for q in queries.iter().take(3) {
+        let body = json!({ "query": MEDIA_LOOKUP_QUERY, "variables": { "s": q } });
+        let Ok(resp) = http
+            .post(ENDPOINT)
+            .header("content-type", "application/json")
+            .header("accept", "application/json")
+            .json(&body)
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if resp.status().as_u16() != 200 {
+            continue;
+        }
+        let Ok(v) = resp.json::<Value>().await else {
+            continue;
+        };
+        let Some(arr) = v.pointer("/data/Page/media").and_then(|x| x.as_array()) else {
+            continue;
+        };
+        if let Some(hit) = pick_best_anilist_media(arr, &queries, year) {
+            if let Ok(jv) = serde_json::to_value(&hit) {
+                disk_cache::json_put(&cache_key, &jv);
+            }
+            return Some(hit);
+        }
+    }
+
+    // 未命中也短缓存（同键避免同一番剧反复撞 AniList 限流）
+    disk_cache::json_put(&cache_key, &json!({ "miss": true }));
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pick_best_anilist_prefers_exact_native_and_year() {
+        let cands = vec![
+            json!({
+                "id": 1001,
+                "idMal": 1001,
+                "title": { "native": "葬送のフリーレン 特別編", "romaji": "Sousou no Frieren OVA" },
+                "seasonYear": 2020,
+                "bannerImage": ""
+            }),
+            json!({
+                "id": 154587,
+                "idMal": 52991,
+                "title": { "native": "葬送のフリーレン", "romaji": "Sousou no Frieren", "english": "Frieren" },
+                "synonyms": ["葬送的芙莉莲"],
+                "seasonYear": 2023,
+                "bannerImage": "https://s4.anilist.co/banner/154587.jpg"
+            }),
+        ];
+        let hit = pick_best_anilist_media(&cands, &["葬送のフリーレン".into()], 2023).expect("hit");
+        assert_eq!(hit.anilist_id, 154587);
+        assert_eq!(hit.mal_id, 52991);
+        assert_eq!(hit.banner_image, "https://s4.anilist.co/banner/154587.jpg");
+    }
+}

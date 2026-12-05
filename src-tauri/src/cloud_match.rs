@@ -144,6 +144,8 @@ pub struct BgmHit {
     pub overview: String,
     pub rating: f64,
     pub genres: Vec<String>,
+    /// BGM `infobox` 提取的别名 / 英文名（用于消除 TMDB 译名差异假落空）
+    pub aliases: Vec<String>,
 }
 
 /// 解析 TMDB 搜索单条结果（同时兼容 `backdropPath` 与 `backdrop`，以及 `year` 字符串/数字）。
@@ -411,6 +413,44 @@ pub fn merge_dual_hit(
     }
 }
 
+fn push_unique_ci(list: &mut Vec<String>, raw: &str, max_len: usize) {
+    let s = raw.trim();
+    if s.len() >= 2 && s.len() <= max_len && !list.iter().any(|x| x.eq_ignore_ascii_case(s)) {
+        list.push(s.to_string());
+    }
+}
+
+/// 从 Bangumi `infobox` 中提取「别名 / 英文名 / 中文名」等候选名（纯函数，便于单测）。
+pub fn extract_bgm_aliases(v: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(arr) = v.get("infobox").and_then(|x| x.as_array()) else {
+        return out;
+    };
+    for row in arr {
+        let key = row.get("key").and_then(|x| x.as_str()).unwrap_or("").trim();
+        if !matches!(key, "别名" | "英文名" | "中文名" | "原标题" | "外文名") {
+            continue;
+        }
+        match row.get("value") {
+            Some(Value::String(s)) => push_unique_ci(&mut out, s, 120),
+            Some(Value::Array(items)) => {
+                for it in items {
+                    if let Some(s) = it.as_str() {
+                        push_unique_ci(&mut out, s, 120);
+                    } else if let Some(s) = it.get("v").and_then(|x| x.as_str()) {
+                        push_unique_ci(&mut out, s, 120);
+                    }
+                }
+            }
+            _ => {}
+        }
+        if out.len() >= 8 {
+            break;
+        }
+    }
+    out
+}
+
 /// 把 `bgm_match` / `bgm_subject` 返回的 JSON 归一成 `BgmHit`。
 fn parse_bgm_value(v: &Value) -> Option<BgmHit> {
     let bgm_id = v
@@ -469,6 +509,7 @@ fn parse_bgm_value(v: &Value) -> Option<BgmHit> {
             }
         }
     }
+    let aliases = extract_bgm_aliases(v);
     Some(BgmHit {
         bgm_id,
         title,
@@ -478,6 +519,7 @@ fn parse_bgm_value(v: &Value) -> Option<BgmHit> {
         overview,
         rating,
         genres,
+        aliases,
     })
 }
 
@@ -546,8 +588,8 @@ async fn search_bgm_candidates(
         let Ok(v) = res else { continue };
         let Some(mut hit) = parse_bgm_value(&v) else { continue };
 
-        // 补全 summary 与 tags（走 bgm_subject 6h 磁盘缓存）
-        if hit.overview.is_empty() || hit.genres.is_empty() {
+        // 补全 summary / tags / infobox 别名（走 bgm_subject 6h 磁盘缓存）
+        if hit.overview.is_empty() || hit.genres.is_empty() || hit.aliases.is_empty() {
             if let Ok(full) = crate::bgm::bgm_subject(hit.bgm_id).await {
                 if let Some(fh) = parse_bgm_value(&full) {
                     if hit.title.is_empty() {
@@ -571,12 +613,173 @@ async fn search_bgm_candidates(
                     if hit.genres.is_empty() {
                         hit.genres = fh.genres;
                     }
+                    if hit.aliases.is_empty() {
+                        hit.aliases = fh.aliases;
+                    }
                 }
             }
         }
         return Some(hit);
     }
     None
+}
+
+/// 沿 `bgm_related` 的「前传 / 主线故事」回溯系列第 1 季根条目（最多 3 跳防环），
+/// 解决「BGM 第 2/3 季独立建条、TMDB 合并在第 1 季下」导致的假落空。
+async fn trace_bgm_root_titles(start_bgm_id: i64) -> Vec<String> {
+    let mut visited = std::collections::HashSet::new();
+    let mut cur = start_bgm_id;
+    let mut root_names: Vec<String> = Vec::new();
+    for _ in 0..3 {
+        if cur <= 0 || !visited.insert(cur) {
+            break;
+        }
+        let Ok(rels) = crate::bgm::bgm_related(cur).await else {
+            break;
+        };
+        let Some(arr) = rels.as_array() else {
+            break;
+        };
+        let next = arr.iter().find(|r| {
+            let rel = r.get("relation").and_then(|x| x.as_str()).unwrap_or("");
+            rel.contains("前传") || rel.contains("主线")
+        });
+        let Some(prev) = next else {
+            break;
+        };
+        let prev_id = prev.get("id").and_then(|x| x.as_i64()).unwrap_or(0);
+        if prev_id <= 0 || visited.contains(&prev_id) {
+            break;
+        }
+        cur = prev_id;
+        let nm = prev.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
+        let cn = prev.get("name_cn").and_then(|x| x.as_str()).unwrap_or("").trim();
+        root_names.clear();
+        if !nm.is_empty() {
+            root_names.push(nm.to_string());
+        }
+        if !cn.is_empty() && !root_names.iter().any(|x| x == cn) {
+            root_names.push(cn.to_string());
+        }
+    }
+    root_names
+}
+
+/// 当 BGM 已命中但 TMDB 首搜落空时，走四级消除「假落空」管线，并顺带返回 AniList 高清横图：
+///   1. 跨站 ID 精确桥接（AniList → Fribb/anime-lists 查出精确 `tmdb_id` + `banner_image`）；
+///   2. BGM 日文原名 / 中文名 / `infobox` 别名搜 TMDB；
+///   3. 沿 `bgm_related` 回溯第 1 季根条目搜 TMDB；
+///   4. 跨媒体类型兜底（OVA/剧场版在 TMDB 常归入 TV 特别篇，`movie` ↔ `tv`）。
+async fn resolve_tmdb_and_banner_from_bgm(
+    bh: &BgmHit,
+    media_type: &str,
+) -> (Option<TmdbHit>, String) {
+    let mut alt: Vec<String> = Vec::new();
+    push_unique_ci(&mut alt, &bh.original_title, 200);
+    push_unique_ci(&mut alt, &bh.title, 200);
+    for a in bh.aliases.iter().take(4) {
+        push_unique_ci(&mut alt, a, 200);
+    }
+
+    // 级 1：跨站 ID 精确桥接（AniList + Fribb）
+    let mut banner = String::new();
+    if let Some(bridge) = crate::anime_ids::resolve_by_titles(&alt, bh.year).await {
+        banner = bridge.banner_image.clone();
+        if bridge.tmdb_id > 0 {
+            let mt = if !bridge.media_type.is_empty() {
+                bridge.media_type.as_str()
+            } else {
+                media_type
+            };
+            let arg = json!({
+                "tmdbId": bridge.tmdb_id,
+                "mediaType": mt,
+                "title": bh.title,
+            });
+            if let Ok(d) = crate::tmdb::tmdb_show_details(arg).await {
+                if d.get("error").is_none() {
+                    let hit = TmdbHit {
+                        tmdb_id: bridge.tmdb_id,
+                        media_type: mt.to_string(),
+                        title: d.get("title").and_then(|x| x.as_str()).unwrap_or(&bh.title).to_string(),
+                        original_title: d
+                            .get("originalTitle")
+                            .or_else(|| d.get("original_title"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or(&bh.original_title)
+                            .to_string(),
+                        poster: d
+                            .get("heroPoster")
+                            .or_else(|| d.get("poster"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        backdrop: d
+                            .get("heroBackdrop")
+                            .or_else(|| d.get("backdrop"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        year: d
+                            .get("year")
+                            .and_then(|x| x.as_str())
+                            .and_then(|s| s.get(..4))
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .unwrap_or(bh.year),
+                        overview: d.get("overview").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        rating: d.get("rating").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                        genres: d
+                            .get("genres")
+                            .and_then(|x| x.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|g| g.as_str().map(str::trim))
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    };
+                    return (Some(hit), banner);
+                }
+            }
+        }
+        // 顺手把 AniList 返回的英文/罗马音标题加入后续搜索候选
+        push_unique_ci(&mut alt, &bridge.title_native, 200);
+        push_unique_ci(&mut alt, &bridge.title_english, 200);
+        push_unique_ci(&mut alt, &bridge.title_romaji, 200);
+    }
+
+    // 级 2：BGM 原名 + 中文名 + infobox 别名搜同类型 TMDB
+    if !alt.is_empty() {
+        if let Some(hit) = search_tmdb_candidates(&alt, 0, media_type, true).await {
+            return (Some(hit), banner);
+        }
+    }
+
+    // 级 3：沿 BGM 前传/主线回溯第 1 季根条目再搜 TMDB
+    let root_titles = trace_bgm_root_titles(bh.bgm_id).await;
+    if !root_titles.is_empty() {
+        if let Some(hit) = search_tmdb_candidates(&root_titles, 0, media_type, true).await {
+            return (Some(hit), banner);
+        }
+    }
+
+    // 级 4：跨媒体类型兜底（OVA/特别篇/剧场版在 TMDB 常跨 tv ↔ movie 归档）
+    let alt_media = if media_type == "movie" { "tv" } else { "movie" };
+    let mut cross_cands = alt;
+    for r in root_titles {
+        if !cross_cands.iter().any(|x| x.eq_ignore_ascii_case(&r)) {
+            cross_cands.push(r);
+        }
+    }
+    if !cross_cands.is_empty() {
+        if let Some(hit) = search_tmdb_candidates(&cross_cands, 0, alt_media, true).await {
+            return (Some(hit), banner);
+        }
+    }
+
+    (None, banner)
 }
 
 /// 单个网盘作品组的完整双源刮削入口。
@@ -598,7 +801,7 @@ pub async fn scrape_group_dual(
             search_bgm_candidates(candidates, None, year, media_type, episode_count, Some(true))
         );
 
-        // ② 双向交叉补搜：一边命中一边落空时，用命中方的原名/中文名补搜另一边
+        // ② 双向交叉补搜：一边命中一边落空时，用命中方的原名/中文名/跨站 ID 桥接补搜另一边
         if bgm_hit.is_none() {
             if let Some(ref th) = tmdb_hit {
                 let extra = [th.original_title.clone(), th.title.clone()]
@@ -623,23 +826,20 @@ pub async fn scrape_group_dual(
                 }
             }
         }
+        let mut fallback_banner = String::new();
         if tmdb_hit.is_none() {
             if let Some(ref bh) = bgm_hit {
-                let mut alt: Vec<String> = Vec::new();
-                if !bh.original_title.is_empty() {
-                    alt.push(bh.original_title.clone());
-                }
-                if !bh.title.is_empty() && !alt.contains(&bh.title) {
-                    alt.push(bh.title.clone());
-                }
-                if !alt.is_empty() {
-                    // 不强限年份防错标，提升 TMDB 补齐横图与 tmdb_id 的概率
-                    tmdb_hit = search_tmdb_candidates(&alt, 0, media_type, true).await;
-                }
+                let (resolved_tmdb, al_banner) = resolve_tmdb_and_banner_from_bgm(bh, media_type).await;
+                tmdb_hit = resolved_tmdb;
+                fallback_banner = al_banner;
             }
         }
 
-        return merge_dual_hit(tmdb_hit, bgm_hit, media_type, true);
+        let mut merged = merge_dual_hit(tmdb_hit, bgm_hit, media_type, true)?;
+        if merged.backdrop.is_empty() && !fallback_banner.is_empty() {
+            merged.backdrop = fallback_banner;
+        }
+        return Some(merged);
     }
 
     // 非动漫区：先走 TMDB
@@ -687,7 +887,16 @@ pub async fn scrape_group_dual(
         Some(false),
     )
     .await;
-    merge_dual_hit(None, bgm_hit, media_type, false)
+    if let Some(ref bh) = bgm_hit {
+        // BGM 兜底命中后，同样尝试跨站 ID 桥接 + AniList 高清横图补齐
+        let (resolved_tmdb, al_banner) = resolve_tmdb_and_banner_from_bgm(bh, media_type).await;
+        let mut merged = merge_dual_hit(resolved_tmdb, bgm_hit, media_type, true)?;
+        if merged.backdrop.is_empty() && !al_banner.is_empty() {
+            merged.backdrop = al_banner;
+        }
+        return Some(merged);
+    }
+    None
 }
 
 /// 将 `bgm_episodes` 返回的本篇分集转为 `CloudEpisode` 列表（纯函数，便于单测）。
@@ -830,6 +1039,7 @@ mod tests {
             overview: "BGM 简介".into(),
             rating: 8.6,
             genres: vec!["奇幻".into(), "冒险".into()],
+            aliases: vec![],
         };
         let m = merge_dual_hit(Some(t), Some(b), "tv", true).expect("应产出融合结果");
         assert_eq!(m.source, "bgm", "动漫区 BGM 权限最大");
@@ -853,6 +1063,7 @@ mod tests {
             overview: "BGM 独有简介".into(),
             rating: 7.9,
             genres: vec!["日常".into()],
+            aliases: vec![],
         };
         let m = merge_dual_hit(None, Some(b), "tv", true).expect("TMDB 落空必须按 BGM 来");
         assert_eq!(m.source, "bgm");
@@ -885,6 +1096,7 @@ mod tests {
             overview: "BGM".into(),
             rating: 7.7,
             genres: vec!["热血".into()],
+            aliases: vec![],
         };
         let m = merge_dual_hit(Some(t), Some(b), "tv", false).expect("命中动画标签应优先按 BGM 来");
         assert_eq!(m.source, "bgm");
@@ -975,5 +1187,25 @@ mod tests {
         assert_eq!(seasons[0].episodes[0].name, "冒险的终点");
         assert_eq!(seasons[0].episodes[0].overview, "第一话简介");
         assert_eq!(seasons[0].episodes[0].still, "/ep1_still.jpg", "应保留 TMDB 剧照");
+    }
+
+    #[test]
+    fn extract_bgm_aliases_handles_string_and_array_infobox() {
+        let doc = json!({
+            "infobox": [
+                { "key": "中文名", "value": "葬送的芙莉莲" },
+                { "key": "别名", "value": [
+                    { "v": "Frieren: Beyond Journey's End" },
+                    { "k": "罗马音", "v": "Sousou no Frieren" },
+                    { "v": "Frieren: Beyond Journey's End" }
+                ]},
+                { "key": "话数", "value": "28" }
+            ]
+        });
+        let aliases = extract_bgm_aliases(&doc);
+        assert_eq!(
+            aliases,
+            vec!["葬送的芙莉莲", "Frieren: Beyond Journey's End", "Sousou no Frieren"]
+        );
     }
 }

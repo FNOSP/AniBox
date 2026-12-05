@@ -174,7 +174,7 @@ export function MovieHeroEditorial({
      所以优先用横图：背板 → 剧照（都是 16:9/2.35:1 原生横图），
      竖版海报（2:3）排最后兜底 —— 它被 cover 裁进 16:9 会损失大半画面，
      只在完全没有横图时才用它，避免空白。 */
-  const stillUrls = stills.map((p) => (p.startsWith("http") ? p : tmdbImg(p, "original"))).filter(Boolean);
+  const stillUrls = stills.map((p) => (p.startsWith("http") ? p : tmdbImg(p, "w780"))).filter(Boolean);
   const posterUrl = poster ? imgUrl(poster) : "";
   const slides = Array.from(new Set([backdrop, ...stillUrls, posterUrl].filter(Boolean)));
   const slideKey = slides.join("|");
@@ -471,8 +471,12 @@ export function MovieHeroEditorial({
                     /* [lc-2249] --i 给入场动画做错峰延迟 */
                     style={{ ["--i" as string]: String(diff) }}
                   >
-                    {/* fpk 结构：卡内一层 bg 承载图片 —— Ken Burns 缩放作用在它身上 */}
-                    <div className="mved-card-bg" style={{ backgroundImage: `url("${url}")` }} />
+                    {/* fpk 结构：卡内一层 bg 承载图片 —— 仅对可见 5 层（非 deep）挂背景图，
+                        避免几十张隐藏在堆底的剧照同时解码进内存。 */}
+                    <div
+                      className="mved-card-bg"
+                      style={state !== "deep" ? { backgroundImage: `url("${url}")` } : undefined}
+                    />
                   </div>
                 );
               })}

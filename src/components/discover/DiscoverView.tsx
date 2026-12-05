@@ -59,15 +59,9 @@ export function DiscoverView({
   /* [lc-2641] 视图模式切换胶囊的玻璃透镜（按自身尺寸注册，见 useCapsuleLens） */
   const modeSwRef = useRef<HTMLDivElement | null>(null);
   const modeLens = useCapsuleLens(modeSwRef);
-  const [visited, setVisited] = useState<Record<DiscoverTabKey, boolean>>(() => ({
-    discover: true,
-    tracking: tab === "tracking",
-    community: tab === "community",
-  }));
 
   const switchTab = (next: DiscoverTabKey) => {
     setTab(next);
-    setVisited((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
     try {
       localStorage.setItem(TAB_STORAGE_KEY, next);
     } catch {
@@ -146,8 +140,8 @@ export function DiscoverView({
           )}
         </div>
 
-        {visited.tracking && (
-          <div className={`dhub-pane${tab === "tracking" ? " on" : ""}`}>
+        {tab === "tracking" && (
+          <div className="dhub-pane on">
             <TrackingPane
               active={active && tab === "tracking"}
               onOpenDetail={onOpenDetail}
@@ -157,8 +151,8 @@ export function DiscoverView({
           </div>
         )}
 
-        {visited.community && (
-          <div className={`dhub-pane${tab === "community" ? " on" : ""}`}>
+        {tab === "community" && (
+          <div className="dhub-pane on">
             <CommunityPage
               embedded
               active={active && tab === "community"}

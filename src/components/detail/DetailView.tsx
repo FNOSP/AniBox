@@ -2044,13 +2044,13 @@ export function DetailView({
   //   现在兜底链改为：TMDB 原图竖版海报 → BGM 大图 → 最后才用传入的小图；绝不拿 w500 当整屏底。
   const movieBackdrop = (() => {
     const tb = String((tmdb ?? {}).heroBackdrop ?? "");
-    if (tb) return tmdbImg(tb, "original");
+    if (tb) return tmdbImg(tb, "w1280");
     if (animeBanner) return animeBanner;
     const fnb =
       pickLargestImg((data ?? {}).backdrops) ||
       String(pick(data ?? {}, ["backdrops", "backdrop"]) ?? "");
     if (fnb) return imgUrl(fnb);
-    if (tmdbHeroPoster) return tmdbImg(tmdbHeroPoster, "original");
+    if (tmdbHeroPoster) return tmdbImg(tmdbHeroPoster, "w780");
     if (bgmCover) return bgmCover;
     return poster ? imgUrl(poster) : "";
   })();
@@ -3174,7 +3174,7 @@ export function DetailView({
   const artworkSettled = artworkOwnerStr ? artworkSettledOwner === artworkOwnerStr : tmdbDone;
   const tmdbBackdropImg = (() => {
     const tb = String((tmdb ?? {}).heroBackdrop ?? persistedVisual?.heroBackdrop ?? "");
-    return tb ? tmdbImg(tb, "original") : "";
+    return tb ? tmdbImg(tb, "w1280") : "";
   })();
   const tmdbPosterImg = tmdbHeroPoster ? tmdbImg(tmdbHeroPoster, "w500") : "";
   const seasonOwnPoster =

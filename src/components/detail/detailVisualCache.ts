@@ -8,7 +8,7 @@
  *       避免首屏在「飞牛旧图 → TMDB 大图 → 偏好图」之间连跳闪黑；
  *       超过兜底超时窗口（450ms）仍未就绪才放行飞牛旧图兜底，绝不阻塞慢网首屏。 */
 
-const MAX_CACHE_ENTRIES = 120;
+const MAX_CACHE_ENTRIES = 36;
 const MAX_TMDB_ID_ENTRIES = 400;
 const MAX_VISUAL_SUMMARY_ENTRIES = 200;
 const TMDB_ID_STORAGE_KEY = "anibox-guid-tmdb-v1";

@@ -9,6 +9,7 @@ export const CHROME_STRIP_RATIO = 0.08;
 
 export const CHROME_SAMPLE_WIDTH = 64;
 
+const MAX_TONE_CACHE = 48;
 export const chromeToneCache = new Map<string, ChromeTone>();
 
 /** 采样一张图的顶部条带 → "dark"（亮底）/ "light"（暗底）；任何失败（跨域/解码/404）→ null（走兜底） */
@@ -43,6 +44,10 @@ export async function sampleChromeTone(src: string): Promise<ChromeTone | null> 
     if (!n) return null;
     const tone: ChromeTone = sum / n > CHROME_LUMA_THRESHOLD ? "dark" : "light";
     chromeToneCache.set(src, tone);
+    if (chromeToneCache.size > MAX_TONE_CACHE) {
+      const oldest = chromeToneCache.keys().next().value;
+      if (oldest !== undefined) chromeToneCache.delete(oldest);
+    }
     return tone;
   } catch {
     return null; // 跨域（SecurityError）/解码失败/图片 404：一律交给调用方走兜底分支

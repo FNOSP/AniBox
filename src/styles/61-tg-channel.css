@@ -1621,6 +1621,38 @@ button.tg-scroll-down-btn:active {
   pointer-events: none;
 }
 
+/* 频道底部未登录发言门禁条 */
+.tg-chan-foot.is-guest-gate {
+  padding: 10px 14px;
+}
+
+.tg-guest-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 12px;
+  background: var(--tg-surface-sub);
+  border: 1px solid var(--tg-border);
+}
+
+.tg-guest-txt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--tg-text-secondary);
+}
+
+.tg-guest-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tg-msg,
   .tg-bubble,

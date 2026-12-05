@@ -15,7 +15,12 @@ import { PlaybackManager, type PlaybackSnapshot } from "./PlaybackManager";
 import { formatResolutionLabel, type QualityTier } from "./quality";
 import { DanmakuLayer, type DanmakuController } from "./danmaku/DanmakuLayer";
 import { DanmakuService } from "./danmaku/DanmakuService";
-import { attachJassub, subtitleProxyUrl, type JassubHandle } from "./subtitles/JassubSubtitle";
+import {
+  attachJassub,
+  isBitmapSubtitleCodec,
+  subtitleProxyUrl,
+  type JassubHandle,
+} from "./subtitles/JassubSubtitle";
 import { isAssSubtitle, parseTextSubtitles, type SubtitleCue } from "./subtitles/subtitleParser";
 import { TextSubtitleOverlay } from "./subtitles/TextSubtitleOverlay";
 import { padEp, type EpisodeItem, type SeasonOption } from "./episodeTypes";
@@ -577,20 +582,36 @@ export function PlayerPage({
     } catch { /* ignore */ }
   }, []);
 
-  // 字幕加载（NAS 签名字幕代理 + 本地文件）
+  // 字幕加载（NAS 签名字幕代理 + 本地文件）：带竞态序号锁与会话内存缓存
+  const subLoadSeqRef = useRef(0);
+  const subCacheRef = useRef<Map<string, string>>(new Map());
+
   const mountSubtitleContent = useCallback(
-    async (text: string, formatHint?: string) => {
+    async (text: string, formatHint?: string, expectedSeq?: number) => {
+      const isStale = () => expectedSeq !== undefined && subLoadSeqRef.current !== expectedSeq;
       if (isAssSubtitle(text, formatHint)) {
         setTextCues([]);
         const video = mgrRef.current?.engineRef?.videoElement;
         if (video) {
-          if (!jassubRef.current) {
-            jassubRef.current = await attachJassub(video);
+          // 切集重建 <video> 后若 jassub 仍绑在旧节点上，先安全解绑再重挂
+          if (jassubRef.current && !jassubRef.current.isAttachedTo(video)) {
+            jassubRef.current.detach();
+            jassubRef.current = null;
           }
+          if (!jassubRef.current) {
+            const handle = await attachJassub(video);
+            if (isStale()) {
+              handle?.detach();
+              return;
+            }
+            jassubRef.current = handle;
+          }
+          if (isStale()) return;
           jassubRef.current?.setContent(text);
           jassubRef.current?.setTimeOffset(subOffsetSec);
         }
       } else {
+        if (isStale()) return;
         jassubRef.current?.clear();
         setTextCues(parseTextSubtitles(text));
       }
@@ -600,6 +621,7 @@ export function PlayerPage({
 
   const loadSubtitleTrack = useCallback(
     async (guid: string | null) => {
+      const seq = ++subLoadSeqRef.current;
       setActiveSubGuid(guid);
       setLocalSubName("");
       if (!guid) {
@@ -609,13 +631,32 @@ export function PlayerPage({
         return;
       }
       const track = snap?.subtitleTracks.find((t) => t.guid === guid);
+      const codecHint = track?.format || track?.codec || "";
+      if (isBitmapSubtitleCodec(codecHint)) {
+        jassubRef.current?.clear();
+        setTextCues([]);
+        setActiveSubGuid(null);
+        showOsdText("暂不支持位图字幕（PGS/VobSub），请选择 ASS/SRT 字幕");
+        return;
+      }
       try {
-        const res = await fetch(subtitleProxyUrl(guid), { credentials: "include" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
-        await mountSubtitleContent(text, track?.format || track?.codec);
+        let text = subCacheRef.current.get(guid);
+        if (text === undefined) {
+          const res = await fetch(subtitleProxyUrl(guid), { credentials: "include" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          text = await res.text();
+          if (subCacheRef.current.size >= 16) {
+            const oldestKey = subCacheRef.current.keys().next().value;
+            if (oldestKey) subCacheRef.current.delete(oldestKey);
+          }
+          subCacheRef.current.set(guid, text);
+        }
+        if (subLoadSeqRef.current !== seq) return;
+        await mountSubtitleContent(text, codecHint, seq);
+        if (subLoadSeqRef.current !== seq) return;
         showOsdText(`字幕：${track?.title || track?.language || "已开启"}`);
       } catch (e) {
+        if (subLoadSeqRef.current !== seq) return;
         console.warn("[subtitle] 加载字幕失败:", e);
         showOsdText("字幕加载失败");
         setActiveSubGuid(null);
@@ -626,36 +667,87 @@ export function PlayerPage({
 
   const handleLocalSubtitleFile = useCallback(
     async (file: File) => {
+      const seq = ++subLoadSeqRef.current;
       try {
         const text = await file.text();
+        if (subLoadSeqRef.current !== seq) return;
         setLocalSubName(file.name);
         setActiveSubGuid("__local__");
-        await mountSubtitleContent(text, file.name);
+        await mountSubtitleContent(text, file.name, seq);
+        if (subLoadSeqRef.current !== seq) return;
         showOsdText(`已加载字幕：${file.name}`);
       } catch {
+        if (subLoadSeqRef.current !== seq) return;
         showOsdText("本地字幕解析失败");
       }
     },
     [mountSubtitleContent, showOsdText],
   );
 
-  // 自动挂载首选字幕
+  // 自动挂载首选字幕（优先跳过 PGS/VobSub 等浏览器不支持的位图字幕）
   const autoSubMountedForRef = useRef("");
   useEffect(() => {
     const tracks = snap?.subtitleTracks ?? [];
     if (tracks.length === 0) return;
     if (autoSubMountedForRef.current === activeTarget.guid) return;
     autoSubMountedForRef.current = activeTarget.guid;
+    const renderable = tracks.filter((t) => !isBitmapSubtitleCodec(t.format || t.codec));
+    if (renderable.length === 0) return;
     const picked =
-      tracks.find((t) => t.isDefault) ??
-      tracks.find((t) => /zh|chi|chs|cht|中|简|繁/i.test(`${t.language} ${t.title}`)) ??
-      tracks[0];
+      renderable.find((t) => t.isDefault) ??
+      renderable.find((t) => /zh|chi|chs|cht|中|简|繁/i.test(`${t.language} ${t.title}`)) ??
+      renderable[0];
     if (picked) void loadSubtitleTrack(picked.guid);
   }, [snap?.subtitleTracks, activeTarget.guid, loadSubtitleTrack]);
 
   useEffect(() => {
     jassubRef.current?.setTimeOffset(subOffsetSec);
   }, [subOffsetSec]);
+
+  // 接入浏览器 MediaSession API：支持键盘多媒体键、耳机暂停键与系统播放卡片联动
+  useEffect(() => {
+    const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
+    if (!ms) return;
+    try {
+      if (typeof MediaMetadata !== "undefined") {
+        ms.metadata = new MediaMetadata({
+          title: activeTarget.title || epMeta.showTitle || "AniBox",
+          artist: epMeta.showTitle || activeTarget.tvTitle || "AniBox",
+        });
+      }
+      ms.playbackState = playing ? "playing" : "paused";
+      ms.setActionHandler("play", () => void mgrRef.current?.resume());
+      ms.setActionHandler("pause", () => void mgrRef.current?.pause());
+      ms.setActionHandler("seekbackward", (d) => {
+        const step = d.seekOffset && d.seekOffset > 0 ? d.seekOffset : 10;
+        const cur = mgrRef.current?.engineRef?.position ?? 0;
+        void mgrRef.current?.seekAndReport(Math.max(0, cur - step));
+      });
+      ms.setActionHandler("seekforward", (d) => {
+        const step = d.seekOffset && d.seekOffset > 0 ? d.seekOffset : 10;
+        const cur = mgrRef.current?.engineRef?.position ?? 0;
+        void mgrRef.current?.seekAndReport(cur + step);
+      });
+      ms.setActionHandler("seekto", (d) => {
+        if (typeof d.seekTime === "number") {
+          void mgrRef.current?.seekAndReport(d.seekTime);
+        }
+      });
+    } catch {
+      /* 部分浏览器未实现全部 MediaSession 动作，静默降级 */
+    }
+    return () => {
+      try {
+        ms.setActionHandler("play", null);
+        ms.setActionHandler("pause", null);
+        ms.setActionHandler("seekbackward", null);
+        ms.setActionHandler("seekforward", null);
+        ms.setActionHandler("seekto", null);
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [activeTarget.title, activeTarget.tvTitle, epMeta.showTitle, playing]);
 
   // 有效片头/片尾区间（手动 4 值优先于服务端 2 值）
   const effectiveIntro = useMemo(() => {

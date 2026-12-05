@@ -326,7 +326,9 @@ pub async fn ensure(
     ));
 
     let mut cmd = Command::new(&node);
-    cmd.arg(LAUNCHER)
+    // [perf-mem] 限制内置 danmu_api 的 V8 堆上限，防止默认 2~4GB 堆阈值导致内存只涨不还
+    cmd.arg("--max-old-space-size=128")
+        .arg(LAUNCHER)
         .current_dir(&runtime)
         .env("DANMU_API_PORT", BUILTIN_PORT.to_string())
         .env("DANMU_API_PROXY_PORT", BUILTIN_PROXY_PORT.to_string())

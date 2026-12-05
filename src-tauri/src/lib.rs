@@ -5038,16 +5038,10 @@ pub fn run() {
                 libmpv::trace(&format!("[danmaku-shim] 写自建源配置失败（不影响内置 B站）: {e}"));
             }
             danmaku_shim::sync_lua_gate(&cfg.mpv_path, cfg.danmu_api_enabled, &crate::danmaku::effective_base(&cfg));
-            // [lc-1560] 启动即**预热弹幕 shim**（B站弹幕下载经它，见 danmaku_shim.rs）。
-            // 首次播放时 shim 已在监听，省一次 node 冷启动；失败不影响本地播放。
-            danmaku_shim::spawn_warmup(app.handle().clone());
-            // 内置自建弹幕源 danmu_api：启动即后台预热（首次播放直接可用；失败降级内置 B站）
-            crate::danmaku::builtin::spawn_warmup(app.handle().clone());
-            // [lc-1552] 启动即**预热 Go 代理**：冷启动 proxy.exe 要 2.5s（实测
-            // [play/stage] proxy-ready @3035ms），而它只在首次播放时才被拉起 ⇒
-            // 第一次点播放要白等这 2.5s（后续播放代理已驻留，只要 477ms）。
-            // 这里在后台静默拉起来，用户第一次点播放时它已经在监听了。
-            // 失败无副作用（ensure 内部只 log，不 panic；真播放时还会再试一次）。
+            // [perf-mem] 两个 Node.js 弹幕子进程（danmaku_shim / builtin danmu_api）改为按需懒启动：
+            // 仅在首次进详情查弹幕、起播视频或打开弹幕测试/配置时拉起，浏览首页/片库/发现页时
+            // 不常驻 2 个 Node.js V8 进程（直接节省约 150~250MB 内存）。
+            // [lc-1552] Go 代理冷启动 2.5s 且内存极小（已加 GOMEMLIMIT=64MiB），保留后台预热保障首次起播秒开。
             {
                 let h = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -5178,6 +5172,18 @@ pub fn run() {
                     "tray" => {
                         api.prevent_close();
                         let _ = window.hide();
+                        // [perf-mem] 隐藏到托盘时提示 OS 修剪主进程闲置工作集内存
+                        #[cfg(target_os = "windows")]
+                        unsafe {
+                            use windows_sys::Win32::System::Threading::{
+                                GetCurrentProcess, SetProcessWorkingSetSize,
+                            };
+                            let _ = SetProcessWorkingSetSize(
+                                GetCurrentProcess(),
+                                usize::MAX,
+                                usize::MAX,
+                            );
+                        }
                         libmpv::trace("[lc-1435] CloseRequested → tray（隐藏到托盘）");
                     }
                     _ => {

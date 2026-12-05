@@ -232,7 +232,9 @@ pub async fn ensure(
     let err = out.as_ref().and_then(|f| f.try_clone().ok());
     let child = {
         let mut cmd = std::process::Command::new(node_bin());
-        cmd.arg(&js)
+        // [perf-mem] 限制 Node V8 堆上限，防止长驻弹幕 shim 随请求持续涨到数百 MB
+        cmd.arg("--max-old-space-size=96")
+            .arg(&js)
             .arg(&dir)
             .arg(node_port.to_string())
             // stdin 用 piped：JS 侧监听 stdin end → 父进程（我们）退出时自动跟退，不留孤儿

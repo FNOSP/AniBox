@@ -476,6 +476,9 @@ async fn launch_mpv(
         crate::duanju::restore_modernz_jump_buttons(app);
     }
     crate::libmpv::trace(&format!("[launch/step] 入口 {:.0}ms", t_enter.elapsed().as_millis()));
+    // [perf-mem] 弹幕子进程按需懒启动：起播瞬间后台并行预热（0 阻塞 mpv 启动，播片后弹幕即刻可用）
+    crate::danmaku_shim::spawn_warmup(app.clone());
+    crate::danmaku::builtin::spawn_warmup(app.clone());
     let mut extra = match headers {
         Some(h) if h.needs_relay() => crate::mpv::http_header_args_extra(
             h.referer.as_deref(),

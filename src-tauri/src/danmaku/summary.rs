@@ -50,6 +50,16 @@ pub struct DanmakuSummary {
     pub bili_logged_in: Option<bool>,
 }
 
+fn shared_http() -> &'static reqwest::Client {
+    static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+    HTTP.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(SHIM_TIMEOUT)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
+
 fn cache_store() -> &'static Mutex<HashMap<String, (Instant, DanmakuSummary)>> {
     static C: OnceLock<Mutex<HashMap<String, (Instant, DanmakuSummary)>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
@@ -320,12 +330,16 @@ pub async fn danmaku_detail_summary(
     let dd_enabled: Vec<_> = dd_sources.into_iter().filter(|s| s.enabled).collect();
     let bili_logged_in = read_bili_logged_in(&state).await;
 
-    let http = reqwest::Client::new();
+    // [perf-mem] 弹幕子进程已改为按需懒启动：首次打开详情页查弹幕时异步预热，不阻塞首屏且省去浏览态常驻 Node 进程
+    crate::danmaku_shim::spawn_warmup(app.clone());
+    crate::danmaku::builtin::spawn_warmup(app.clone());
+
+    let http = shared_http();
 
     // 并发：shim 探测（自建源 + B站 + 外部源）与弹弹play 共享映射解析同时跑
     let (shim_res, shared_res) = tokio::join!(
         query_shim_preview(
-            &http,
+            http,
             &title_clean,
             &alt_clean,
             season_num,
@@ -336,7 +350,7 @@ pub async fn danmaku_detail_summary(
         async {
             if season_num > 0 && ep_num > 0 {
                 shared_map::resolve(
-                    &http,
+                    http,
                     shared_map::DEFAULT_BASE,
                     &title_clean,
                     season_num,

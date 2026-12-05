@@ -203,6 +203,25 @@ pub(crate) async fn eval_json(w: &tauri::WebviewWindow, expr: &str) -> Option<St
 
 // ───────────────────────── [lc-1747] 常驻单例管理 ─────────────────────────
 
+/// 泊车闲置自动销毁超时：隐藏 WebView2 单例窗闲置超过 120s 后自动释放渲染进程（80~150MB），
+/// 下次任务通过 `ensure_persistent` 自动透明重建。
+const IDLE_DESTROY_SECS: u64 = 120;
+
+fn park_generations() -> &'static Mutex<HashMap<String, u64>> {
+    static GENS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    GENS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn bump_park_gen(label: &str) -> u64 {
+    if let Ok(mut map) = park_generations().lock() {
+        let entry = map.entry(label.to_string()).or_insert(0);
+        *entry = entry.wrapping_add(1);
+        *entry
+    } else {
+        0
+    }
+}
+
 /// 单例登记：base label → 当前实际 label（create_hidden_webview 重试可能换 `-r1`）。
 fn persistent_slots() -> &'static Mutex<HashMap<String, String>> {
     static SLOTS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
@@ -238,6 +257,8 @@ where
     if let Ok(slots) = persistent_slots().lock() {
         if let Some(label) = slots.get(base_label) {
             if app.get_webview_window(label).is_some() {
+                // 取消可能挂起中的闲置自动销毁任务
+                bump_park_gen(label);
                 return Ok((label.clone(), false));
             }
         }
@@ -257,14 +278,36 @@ where
 }
 
 /// [lc-1747] 任务收尾「泊车」：导航 `about:blank` 释放页面资源（视频 / DOM / JS 上下文），
-/// 并隐藏窗。**不销毁**窗 —— 单例常驻，下次任务直接复用。窗已不存在则静默跳过
-/// （下次 ensure_persistent 会自动重建）。
+/// 并隐藏窗；同时挂起 120s 闲置自动销毁，长时间无嗅探/验证任务时彻底释放隐藏 WebView2 进程内存。
 pub(crate) fn park_webview(app: &AppHandle, label: &str) {
     if let Some(w) = app.get_webview_window(label) {
         let _ = w.hide();
         if let Ok(u) = url::Url::parse("about:blank") {
             let _ = w.navigate(u);
         }
+        let park_gen = bump_park_gen(label);
+        let app_clone = app.clone();
+        let lbl = label.to_string();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(IDLE_DESTROY_SECS)).await;
+            let still_idle = park_generations()
+                .lock()
+                .ok()
+                .and_then(|m| m.get(&lbl).copied())
+                == Some(park_gen);
+            if !still_idle {
+                return;
+            }
+            if let Some(w) = app_clone.get_webview_window(&lbl) {
+                let _ = w.destroy();
+                crate::libmpv::trace(&format!(
+                    "[webrs] 隐藏窗 label={lbl} 闲置超 {IDLE_DESTROY_SECS}s → 已销毁释放 WebView2 内存"
+                ));
+            }
+            if let Ok(mut slots) = persistent_slots().lock() {
+                slots.retain(|_, v| v != &lbl);
+            }
+        });
     }
 }
 

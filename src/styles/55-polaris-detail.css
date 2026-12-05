@@ -211,9 +211,43 @@ html:not(.perf) .pdt-close {
   z-index: 1;
 }
 
+/* [lc-2726] 与 mpv 透明控件（lc-2659）同款柔糊浅阴影（Smooth Scrim）：
+   解决亮色/白底海报下原名、元信息与简介对比度不足的问题，无边界线、无文字描边，
+   底部向下延展 120px 并平滑归零，与玻璃控制台无缝融合。 */
+.pdt-hero::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: -120px;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse 78% 58% at 24% 66%,
+      rgba(0, 0, 0, 0.36) 0%,
+      rgba(0, 0, 0, 0.22) 44%,
+      rgba(0, 0, 0, 0.07) 72%,
+      rgba(0, 0, 0, 0) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0) 26%,
+      rgba(0, 0, 0, 0.14) 44%,
+      rgba(0, 0, 0, 0.32) 60%,
+      rgba(0, 0, 0, 0.44) 76%,
+      rgba(0, 0, 0, 0.24) 90%,
+      rgba(0, 0, 0, 0) 100%
+    );
+}
+
 /* Polaris @5211 `.pw-detail-hero-lockup`：flex / align-items flex-end / gap 50px
    + 入场 pwDetailFadeUp 1.2s cb(.19,1,.22,1) 延迟 .2s（from translateY(30px) opacity 0） */
 .pdt-hero-lockup {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: flex-end;
   gap: 50px;
@@ -302,20 +336,20 @@ html:not(.perf) .pdt-close {
   letter-spacing: 1px;
 }
 
-/* 原名（原始语言标题）：Polaris 没有这一行，但 AniBox 的详情页一直有 ——
-   放在标题下方、与元信息同档颜色，不抢视觉。 */
+/* 原名（原始语言标题）：与 mpv 透明控件（lc-2659）同档柔白与轻阴影，亮画面下保持清晰 */
 .pdt-original {
   font-size: 15px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(235, 240, 245, 0.8);
   margin: -12px 0 16px;
   letter-spacing: 0.5px;
+  text-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.52),
+    0 0 12px rgba(0, 0, 0, 0.24);
 }
 
 /* ── 元信息行 ────────────────────────────────────────────────────────────────
-   Polaris @5961 `.pw-detail-meta`：flex / align-items center / gap 16px / 16px /
-   font-weight 600 / rgba(255,255,255,.6) / margin-bottom 20px
-   `.pw-detail-rating .score`：16px / 700 / 纯白（这行里唯一的视觉焦点） */
+   Polaris @5961 `.pw-detail-meta` + mpv 控件 lc-2659 亮画面对比修正（柔白 + 轻投影） */
 .pdt-meta {
   display: flex;
   align-items: center;
@@ -323,12 +357,15 @@ html:not(.perf) .pdt-close {
   gap: 16px;
   font-size: 16px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(235, 240, 245, 0.86);
   margin-bottom: 20px;
+  text-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.52),
+    0 0 12px rgba(0, 0, 0, 0.24);
 }
 .pdt-meta-item {
   font-size: 16px;
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(235, 240, 245, 0.86);
 }
 .pdt-rating {
   display: flex;
@@ -341,16 +378,17 @@ html:not(.perf) .pdt-close {
   width: auto;
   display: block;
   flex-shrink: 0;
-  color: rgba(255, 255, 255, 0.82);
+  color: rgba(255, 255, 255, 0.92);
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.52));
 }
 .pdt-score {
   font-size: 16px;
   font-weight: 700;
   color: #fff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.56);
 }
 
-/* 状态胶囊：Polaris 没有这个元素（它的连载状态在类型标签里）。
-   这里沿用 AniBox 详情页的状态语义，但按 Polaris 的玻璃胶囊语言重画。 */
+/* 状态胶囊：亮画面下加深半透暗底保证可读性 */
 .pdt-state {
   display: inline-flex;
   align-items: center;
@@ -360,28 +398,25 @@ html:not(.perf) .pdt-close {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.4px;
-  color: rgba(255, 255, 255, 0.9);
-  background: rgba(255, 255, 255, 0.14);
-  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.94);
+  background: rgba(14, 18, 24, 0.44);
+  border: 0.5px solid rgba(255, 255, 255, 0.24);
+  text-shadow: none;
   -webkit-backdrop-filter: blur(12px) saturate(140%);
   backdrop-filter: blur(12px) saturate(140%);
 }
 .pdt-state.airing {
-  color: #7ee0a8;
-  background: rgba(52, 199, 120, 0.16);
-  border-color: rgba(52, 199, 120, 0.3);
+  color: #88f0b3;
+  background: rgba(16, 46, 30, 0.52);
+  border-color: rgba(110, 231, 168, 0.36);
 }
 .pdt-state.done {
-  color: rgba(255, 255, 255, 0.62);
+  color: rgba(235, 240, 245, 0.82);
 }
 
 /* ── 简介（3 行折叠 + 展开圆钮）───────────────────────────────────────────
    Polaris @6034 `.pw-detail-overview`：
-     clamp(13px,0.94vw,18px) / line-height 1.6 / rgba(255,255,255,.85) /
-     max-width 800px / text-shadow(0 2px 4px black.5)
-   @6043 `.pw-detail-overview-container`：max-width 800px / margin-bottom 20px
-   `.collapsed`：-webkit-line-clamp 3
-   @6057 `.pw-detail-overview-toggle`：28px 圆形 / margin-left auto 靠右 / 白 22% 底 */
+     clamp(13px,0.94vw,18px) / line-height 1.6 / max-width 800px + 柔糊轻投影 */
 .pdt-overview-wrap {
   max-width: 800px;
   margin-bottom: 20px;
@@ -390,9 +425,11 @@ html:not(.perf) .pdt-close {
 .pdt-overview {
   font-size: clamp(13px, 0.94vw, 18px);
   line-height: 1.6;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(245, 248, 252, 0.92);
   margin: 0;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  text-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.56),
+    0 2px 12px rgba(0, 0, 0, 0.28);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -585,6 +622,7 @@ html:not(.perf) .pdt-close {
 .pdt-console {
   padding: 40px 80px;
   position: relative;
+  z-index: 2;
 }
 .pdt-console-inner {
   opacity: 0;

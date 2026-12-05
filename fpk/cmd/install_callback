@@ -12,7 +12,7 @@ fi
 touch "$TRIM_PKGVAR/.installed" 2>/dev/null || true
 
 # Windows 打包可能不保留 POSIX 可执行位，安装后显式补齐
-chmod +x "$TRIM_APPDEST/server/fntvplus" "$TRIM_APPDEST/server/fntvplus-arm64" 2>/dev/null || true
+chmod +x "$TRIM_APPDEST/server/anibox" "$TRIM_APPDEST/server/anibox-arm64" 2>/dev/null || true
 
 # 清理历史端口向导遗留（纯统一网关模式不再监听独立端口）
 rm -f "$TRIM_PKGETC/wizard.env" 2>/dev/null || true

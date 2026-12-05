@@ -1,0 +1,2038 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   发现页媒体库盲盒卡包样式（移植自 random-pack-main/src/styles.css）：
+     · .pdisc-hero-row     发现页顶部双栏（左：长条焦点海报，右：镀铝盲盒卡包）
+     · .bbox-tile          右侧入口卡片（热压锯齿 + 激光 V 型易撕口 + 3D 悬停倾角反光）
+     · .bbox-modal         全屏沉浸拆包舞台（96 段撕裂 + 12 段卷曲封条 + 32 道彩虹光流）
+     · .bbox-card          双面 3D 典藏影视盲盒卡（玑镂卡背 + 全息闪膜 + 真实海报 + 铭牌）
+   所有类名统一以 .bbox- 前缀隔离，支持浅色/深色主题与 prefers-reduced-motion。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 发现页顶部双栏 Hero 行 ──────────────────────────────────── */
+.pdisc-hero-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-4);
+}
+
+.pdisc-hero-row > .pdisc-mq {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+/* 缩窄后适当调整长条海报内文字区与缩略图区，避免视觉拥挤 */
+.pdisc-hero-row .pdisc-mq-text {
+  left: 30px;
+  bottom: 28px;
+  width: min(56%, 540px);
+}
+
+.pdisc-hero-row .pdisc-mq-thumbs {
+  right: 22px;
+  bottom: 24px;
+  gap: 8px;
+}
+
+.pdisc-hero-row .pdisc-mq-th {
+  width: 50px;
+}
+
+/* ── 右侧卡包入口卡片（与 .pdisc-mq 等高；浅色白昼展台 / 深色暗房展台） ── */
+button.bbox-tile {
+  --pack-color: #1e38dc;
+  --pack-highlight: #7ba2ff;
+  --pack-shadow: #081042;
+  --bbox-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --bbox-spring: linear(
+    0, 0.055, 0.193, 0.378, 0.577, 0.767, 0.93, 1.056, 1.142, 1.19, 1.205,
+    1.195, 1.167, 1.13, 1.089, 1.05, 1.016, 0.99, 0.972, 0.961, 0.958,
+    0.96, 0.965, 0.973, 0.981, 0.989, 0.996, 1.002, 1.006, 1.008, 1
+  );
+  /* 浅色模式默认：柔和白昼光学展台，衬托中央镀铝金属卡包。
+     底色现在由 .bbox-tile-fluid 的 WebGL 流动背景接管（按主题色动态取色），
+     这里只留一层透明到底的兜底层：WebGL2 不可用时 canvas 内部自己退 2D 渐变。 */
+  --bbox-tile-bg:
+    radial-gradient(88% 68% at 50% 42%, color-mix(in srgb, var(--pack-highlight) 18%, transparent), transparent 72%),
+    linear-gradient(165deg, color-mix(in srgb, var(--pack-color) 8%, #f7f8fb) 0%, color-mix(in srgb, var(--pack-color) 14%, #e6e9f2) 100%);
+  --bbox-tile-border: rgba(15, 23, 42, 0.09);
+  --bbox-tile-border-hover: color-mix(in srgb, var(--pack-color) 34%, rgba(15, 23, 42, 0.16));
+  --bbox-tile-ink: #1d1d1f;
+  --bbox-tile-pill-bg: rgba(255, 255, 255, 0.78);
+  --bbox-tile-pill-border: rgba(15, 23, 42, 0.08);
+  --bbox-tile-pill-ink: #3a3a40;
+  --bbox-tile-cta-bg: color-mix(in srgb, var(--pack-color) 88%, #1d1d1f);
+  --bbox-tile-cta-bg-hover: var(--pack-color);
+  --bbox-tile-cta-ink: #ffffff;
+  --bbox-tile-shadow-hover:
+    0 18px 38px -14px rgba(15, 23, 42, 0.18),
+    0 4px 12px -4px rgba(15, 23, 42, 0.08);
+  position: relative;
+  flex: 0 0 clamp(256px, 23vw, 326px);
+  height: clamp(300px, 25vw, 440px);
+  border-radius: var(--pdisc-r);
+  overflow: hidden;
+  border: 1px solid var(--bbox-tile-border);
+  background: var(--bbox-tile-bg);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 16px 16px;
+  perspective: 960px;
+  user-select: none;
+  -webkit-user-select: none;
+  text-align: left;
+  transition: border-color 180ms ease, box-shadow 220ms var(--bbox-ease);
+}
+
+[data-theme="dark"] button.bbox-tile {
+  --bbox-tile-bg:
+    radial-gradient(85% 65% at 50% 42%, color-mix(in srgb, var(--pack-highlight) 22%, transparent), transparent 72%),
+    linear-gradient(160deg, color-mix(in srgb, var(--pack-color) 18%, #161b2a) 0%, color-mix(in srgb, var(--pack-color) 10%, #131826) 100%);
+  --bbox-tile-border: rgba(255, 255, 255, 0.1);
+  --bbox-tile-border-hover: color-mix(in srgb, var(--pack-highlight) 48%, rgba(255, 255, 255, 0.2));
+  --bbox-tile-ink: rgba(255, 255, 255, 0.9);
+  --bbox-tile-pill-bg: rgba(255, 255, 255, 0.1);
+  --bbox-tile-pill-border: rgba(255, 255, 255, 0.14);
+  --bbox-tile-pill-ink: rgba(255, 255, 255, 0.86);
+  --bbox-tile-cta-bg: color-mix(in srgb, var(--pack-highlight) 82%, #ffffff);
+  --bbox-tile-cta-bg-hover: var(--pack-highlight);
+  --bbox-tile-cta-ink: #111111;
+  --bbox-tile-shadow-hover:
+    0 20px 44px -14px rgba(0, 0, 0, 0.56),
+    0 0 24px -8px color-mix(in srgb, var(--pack-highlight) 42%, transparent);
+}
+
+/* 显式压住全局 11-controls.css 的 button:hover / button:active 背景与缩放，消除悬停闪烁 */
+button.bbox-tile:hover {
+  background: var(--bbox-tile-bg);
+  border-color: var(--bbox-tile-border-hover);
+  box-shadow: var(--bbox-tile-shadow-hover);
+}
+
+button.bbox-tile:active {
+  background: var(--bbox-tile-bg);
+  scale: none;
+}
+
+button.bbox-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 入口卡片底层的主题色流动背景（逻辑在 meshGradient.ts，色板按 theme 动态取色）。
+   压在画布最底层，z-index:0；卡片内容都在 z-index ≥2 之上。 */
+.bbox-tile-fluid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  /* 让流动色只做氛围，不抢卡包主体 */
+  opacity: 0.9;
+}
+
+.bbox-tile-fluid-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+[data-theme="dark"] .bbox-tile-fluid {
+  opacity: 0.55;
+  /* 深色主题下把浅色流动色再压暗一档，避免整块卡片发亮 */
+  filter: brightness(0.62) saturate(1.15);
+}
+
+.bbox-tile-aura {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 210px;
+  height: 240px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--pack-highlight) 36%, transparent), transparent 74%);
+  filter: blur(22px);
+  opacity: 0.38;
+  pointer-events: none;
+  transition: opacity 240ms var(--bbox-ease), scale 280ms var(--bbox-ease);
+}
+
+[data-theme="dark"] .bbox-tile-aura {
+  opacity: 0.52;
+}
+
+button.bbox-tile:hover .bbox-tile-aura {
+  opacity: 0.56;
+  scale: 1.06;
+}
+
+[data-theme="dark"] button.bbox-tile:hover .bbox-tile-aura {
+  opacity: 0.78;
+}
+
+.bbox-tile-head {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.bbox-tile-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--bbox-tile-ink);
+}
+
+.bbox-tile-count {
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--bbox-tile-pill-bg);
+  border: 1px solid var(--bbox-tile-pill-border);
+  color: var(--bbox-tile-pill-ink);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+}
+
+/* 入口卡片里的立体镀铝迷你补充包 */
+.bbox-mini-stage {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 10px;
+  margin-bottom: 14px;
+  transform-style: preserve-3d;
+}
+
+.bbox-mini-pack {
+  --pack-h: clamp(192px, 16.2vw, 272px);
+  --pack-w: calc(var(--pack-h) * 0.69);
+  --crimp-h: calc(var(--pack-h) * 0.068);
+  --tooth-w: calc(var(--pack-w) / 26);
+  position: relative;
+  width: var(--pack-w);
+  height: var(--pack-h);
+  transform-style: preserve-3d;
+  transform: rotateX(var(--tile-rx, 0deg)) rotateY(var(--tile-ry, 0deg)) translateY(0);
+  transition: transform 220ms var(--bbox-ease);
+  filter: drop-shadow(0 18px 24px rgba(0, 0, 0, 0.58));
+}
+
+.bbox-tile:hover .bbox-mini-pack {
+  transform: rotateX(var(--tile-rx, 4deg)) rotateY(var(--tile-ry, -6deg)) translateY(-5px) scale(1.03);
+}
+
+.bbox-mini-face {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0 1px, rgba(255, 255, 255, 0.34) 1px 2px, transparent 3px) 0 var(--crimp-h) / 100% 5px no-repeat,
+    linear-gradient(0deg, rgba(0, 0, 0, 0.46) 0 1px, rgba(255, 255, 255, 0.26) 1px 2px, transparent 3px) 0 calc(100% - var(--crimp-h)) / 100% 5px no-repeat,
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.34) 0 1.2px, rgba(255, 255, 255, 0.22) 1.2px 2.4px, rgba(0, 0, 0, 0.08) 2.4px 4.6px) 0 0 / 100% var(--crimp-h) no-repeat,
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.34) 0 1.2px, rgba(255, 255, 255, 0.2) 1.2px 2.4px, rgba(0, 0, 0, 0.08) 2.4px 4.6px) 0 100% / 100% var(--crimp-h) no-repeat,
+    linear-gradient(90deg, rgba(0, 0, 0, 0.36) 0%, rgba(255, 255, 255, 0.24) 3.4%, transparent 10%, transparent 88%, rgba(255, 255, 255, 0.12) 94.5%, rgba(0, 0, 0, 0.44) 100%) 0 50% / 100% calc(100% - 2 * var(--crimp-h)) no-repeat,
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.028) 0 1px, transparent 1px 3px),
+    radial-gradient(
+      78% 56% at calc(44% + var(--glint-x, 0) * 4%) 47%,
+      color-mix(in srgb, var(--pack-highlight) 58%, #ffffff) 0%,
+      color-mix(in srgb, var(--pack-color) 82%, var(--pack-highlight)) 34%,
+      var(--pack-color) 68%,
+      var(--pack-shadow) 100%
+    );
+  mask:
+    conic-gradient(from 135deg at 50% 0, transparent, #000 1deg 89deg, transparent 90deg) 0 0 / var(--tooth-w) calc(var(--tooth-w) / 2) repeat-x,
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'><path d='M0 0H100V5.6C100 8 97.6 7.6 97.6 10V10.6L95.3 11.4L97.6 12.2V90C97.6 92.4 100 92 100 94.4V100H0V94.4C0 92 2.4 92.4 2.4 90V12.2L4.7 11.4L2.4 10.6V10C2.4 7.6 0 8 0 5.6Z'/></svg>") 0 50% / 100% calc(100% - var(--tooth-w)) no-repeat,
+    conic-gradient(from -45deg at 50% 100%, transparent, #000 1deg 89deg, transparent 90deg) 0 100% / var(--tooth-w) calc(var(--tooth-w) / 2) repeat-x;
+}
+
+.bbox-mini-face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    108deg,
+    transparent 16%,
+    rgba(255, 255, 255, 0.08) 28%,
+    rgba(255, 255, 255, 0.36) 36%,
+    rgba(255, 255, 255, 0.08) 44%,
+    transparent 56%
+  );
+  mask: linear-gradient(transparent 6%, #000 13% 87%, transparent 94%);
+  translate: calc(var(--glint-x, 0) * 7%) 0;
+  mix-blend-mode: soft-light;
+}
+
+.bbox-tile-foot {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.bbox-tile-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--r-full);
+  background: var(--bbox-tile-cta-bg);
+  color: var(--bbox-tile-cta-ink);
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
+  transition: transform 180ms var(--bbox-ease), background 160ms ease;
+}
+
+button.bbox-tile:hover .bbox-tile-cta {
+  background: var(--bbox-tile-cta-bg-hover);
+  transform: scale(1.03);
+}
+
+/* ── 包装袋内部工业级烫金/丝印版式（入口卡包与全屏舞台共用） ── */
+.bbox-tear-label {
+  position: absolute;
+  left: 8.5%;
+  right: 8.5%;
+  top: calc(var(--crimp-h) + 1.1%);
+  font: 700 calc(var(--pack-w) * 0.028) / 1 system-ui, sans-serif;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.84);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.bbox-tear-guide {
+  position: absolute;
+  left: 5%;
+  right: 5%;
+  top: 11.4%;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.52) 0 4px, transparent 4px 7px);
+}
+
+.bbox-pouch-foil-frame {
+  position: absolute;
+  left: 7.5%;
+  right: 7.5%;
+  top: 20.2%;
+  bottom: calc(var(--crimp-h) + 2.8%);
+  border-radius: calc(var(--pack-w) * 0.032);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, transparent 26%, rgba(0, 0, 0, 0.18) 100%);
+  pointer-events: none;
+}
+
+.bbox-pouch-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6.5% 7% 0;
+}
+
+.bbox-brand-mark {
+  font: 800 calc(var(--pack-w) * 0.098) / 0.95 -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, #ffffff 15%, rgba(230, 238, 255, 0.82) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.32));
+}
+
+.bbox-edition-tag {
+  padding: calc(var(--pack-w) * 0.014) calc(var(--pack-w) * 0.026);
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  background: rgba(8, 12, 28, 0.34);
+  font: 700 calc(var(--pack-w) * 0.025) / 1 system-ui, sans-serif;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.92);
+  font-variant-numeric: tabular-nums;
+}
+
+.bbox-pack.god-pack .bbox-edition-tag {
+  border-color: rgba(255, 218, 118, 0.72);
+  background: rgba(34, 24, 8, 0.62);
+  color: #ffe699;
+}
+
+.bbox-pouch-halo-ring {
+  position: absolute;
+  left: 50%;
+  top: 51%;
+  width: 72%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 0 22px rgba(255, 255, 255, 0.14),
+    0 0 0 5px rgba(255, 255, 255, 0.04);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.18) 0%, transparent 68%);
+}
+
+.bbox-pouch-emblem {
+  position: absolute;
+  left: 50%;
+  top: 51%;
+  width: 44%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  color: #ffffff;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.38));
+}
+
+.bbox-pouch-footer {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: calc(var(--crimp-h) + 4.6%);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--pack-w) * 0.016);
+  pointer-events: none;
+}
+
+.bbox-pouch-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: calc(var(--pack-w) * 0.015);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.bbox-pack-foot {
+  font: 700 calc(var(--pack-w) * 0.03) / 1 system-ui, sans-serif;
+  letter-spacing: 0.1em;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.bbox-pack-micro-spec {
+  font: 600 calc(var(--pack-w) * 0.022) / 1 system-ui, sans-serif;
+  letter-spacing: 0.13em;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.66);
+}
+
+/* ── 全屏沉浸拆包舞台弹窗（Portal 至 body） ──────────────────── */
+.bbox-modal {
+  --pack-color: #1e38dc;
+  --pack-highlight: #7ba2ff;
+  --pack-shadow: #081042;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-css: linear(
+    0, 0.055, 0.193, 0.378, 0.577, 0.767, 0.93, 1.056, 1.142, 1.19, 1.205,
+    1.195, 1.167, 1.13, 1.089, 1.05, 1.016, 0.99, 0.972, 0.961, 0.958,
+    0.96, 0.965, 0.973, 0.981, 0.989, 0.996, 1.002, 1.006, 1.008, 1
+  );
+  --pack-h: min(400px, 52vh, 108vw);
+  --pack-w: calc(var(--pack-h) * 0.69);
+  --card-w: calc(var(--pack-w) * 0.84);
+  --card-h: calc(var(--card-w) * 1.4);
+  --crimp-h: calc(var(--pack-h) * 0.068);
+  --pack-depth: 16px;
+  /* 外壳玻璃体系（照抄官网 box.css:266 那组 --box-*）。
+     之前外壳是写死的深色（rgba(16,20,30,.78) / rgba(6,8,14,.92)），
+     在浅色画布上像贴了一块黑胶布；换成随背景取色的半透明白玻璃。 */
+  --box-ink: #0a1f44;
+  --box-ink-2: #4e6a8f;
+  --box-glass: rgba(255, 255, 255, 0.58);
+  --box-glass-strong: rgba(255, 255, 255, 0.76);
+  --box-glass-line: rgba(255, 255, 255, 0.85);
+  --box-shadow-s: 0 4px 16px rgba(31, 80, 160, 0.1);
+  --box-shadow: 0 10px 34px rgba(31, 80, 160, 0.13);
+  --box-hl: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --box-accent: #0090ff;
+  --box-accent-d: #0d74ce;
+  --box-accent-l: #1573c4;
+  --holo-rainbow: repeating-linear-gradient(
+    112deg,
+    #ff75a8 0%,
+    #ffd166 5%,
+    #9eff87 10%,
+    #66e3ff 15%,
+    #9c8aff 20%,
+    #ff75a8 25%
+  );
+  --holo-glitter: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='156' height='156'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.82' seed='11' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 14 0 0 0 -8.5'/></filter><rect width='156' height='156' filter='url(%23n)'/></svg>");
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  overflow: hidden;
+  /* 浅蓝液态静态底（照抄官网 box.css:295）：流动的液态交给 .bbox-fluid 里的
+     WebGL mesh gradient，这层只负责基色与冷暖过渡。 */
+  background: linear-gradient(168deg, #eef4ff 0%, #e6efff 52%, #dfeaff 100%);
+  color: var(--box-ink);
+  animation: bboxModalIn 250ms var(--ease-out);
+}
+
+@keyframes bboxModalIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.bbox-modal i {
+  font-style: normal;
+}
+
+.bbox-topbar {
+  position: fixed;
+  top: 20px;
+  left: 24px;
+  right: 24px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.bbox-top-pill,
+.bbox-top-tools {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--box-glass);
+  border: 1px solid var(--box-glass-line);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: var(--box-shadow-s), var(--box-hl);
+}
+
+.bbox-top-btn {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--box-ink-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, transform 140ms ease;
+}
+
+.bbox-top-btn:hover {
+  background: rgba(255, 255, 255, 0.6);
+  color: var(--box-ink);
+}
+
+/* 选中态：照抄官网用「强调色渐变 + 蓝光晕」，
+   不再用白色半透明块（浅色玻璃底上白块几乎看不见选中）。 */
+.bbox-top-btn.on {
+  background: linear-gradient(140deg, var(--box-accent-l), var(--box-accent-d));
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 144, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.bbox-top-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.bbox-top-btn.icon-only {
+  width: 32px;
+  padding: 0;
+}
+
+/* ── 高罕出货横幅 ────────────────────────────────────────────── */
+.bbox-pull-banner {
+  position: fixed;
+  left: 50%;
+  top: 72px;
+  z-index: 28;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 22px 10px;
+  border-radius: 999px;
+  background: var(--box-glass-strong);
+  border: 1px solid rgba(236, 198, 108, 0.78);
+  color: #6b4a10;
+  white-space: nowrap;
+  box-shadow: 0 18px 40px -10px rgba(31, 80, 160, 0.22), 0 0 28px -6px rgba(255, 198, 76, 0.45), var(--box-hl);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  pointer-events: none;
+  animation: bboxBannerPop 380ms var(--spring-css);
+}
+
+.bbox-banner-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #a97a12;
+}
+
+.bbox-banner-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+@keyframes bboxBannerPop {
+  from { opacity: 0; scale: 0.86; translate: -50% -10px; }
+  to { opacity: 1; scale: 1; translate: -50% 0; }
+}
+
+/* ── 三维拆包舞台 ────────────────────────────────────────────── */
+.bbox-stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  perspective: 1400px;
+  perspective-origin: 50% 40%;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bbox-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: screen;
+}
+
+.bbox-stage.impact-ultra {
+  animation: bboxImpactSm 260ms var(--ease-out);
+}
+.bbox-stage.impact-ultra::after {
+  background: radial-gradient(48% 42% at 50% 48%, rgba(255, 212, 84, 0.24), rgba(92, 230, 255, 0.08) 52%, transparent 78%);
+  animation: bboxFlare 440ms var(--ease-out);
+}
+.bbox-stage.impact-secret {
+  animation: bboxImpactLg 360ms var(--ease-out);
+}
+.bbox-stage.impact-secret::after {
+  background: radial-gradient(56% 48% at 50% 48%, rgba(255, 224, 128, 0.34), rgba(255, 92, 214, 0.18) 42%, rgba(92, 230, 255, 0.1) 66%, transparent 84%);
+  animation: bboxFlare 560ms var(--ease-out);
+}
+
+@keyframes bboxFlare {
+  0% { opacity: 0.96; }
+  100% { opacity: 0; }
+}
+@keyframes bboxImpactSm {
+  0%, 100% { translate: 0 0; }
+  25% { translate: -4px 3px; }
+  55% { translate: 4px -2px; }
+  80% { translate: -2px 1px; }
+}
+@keyframes bboxImpactLg {
+  0%, 100% { translate: 0 0; }
+  18% { translate: -7px 5px; }
+  38% { translate: 7px -4px; }
+  60% { translate: -5px -2px; }
+  82% { translate: 3px 2px; }
+}
+
+.bbox-pack-aura {
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  width: calc(var(--pack-w) * 1.56);
+  height: calc(var(--pack-h) * 1.28);
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--peek-aura, rgba(255, 196, 56, 0.58)), transparent 74%);
+  filter: blur(22px);
+  opacity: 0;
+  scale: 0.86;
+  pointer-events: none;
+  transition: opacity 0.38s var(--ease-out), scale 0.45s var(--ease-out);
+}
+.bbox-pack-aura.active {
+  opacity: 0.92;
+  scale: 1.05;
+}
+.bbox-pack-aura.god-mode {
+  --peek-aura: rgba(255, 198, 64, 0.62);
+  opacity: 0.72;
+  scale: 1;
+}
+
+.bbox-ground-shadow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--pack-w) * 1.02);
+  height: calc(var(--pack-w) * 0.2);
+  margin: calc(var(--pack-w) * -0.1) 0 0 calc(var(--pack-w) * -0.51);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.36) 56%, transparent);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.bbox-scene {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+.bbox-scene.flat {
+  transform-style: flat;
+  perspective: 1400px;
+  perspective-origin: 50% 40%;
+}
+
+.bbox-grab-zone,
+.bbox-card {
+  pointer-events: auto;
+}
+
+.bbox-pack,
+.bbox-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.bbox-pack {
+  width: var(--pack-w);
+  height: var(--pack-h);
+  margin: calc(var(--pack-h) / -2) 0 0 calc(var(--pack-w) / -2);
+}
+
+.bbox-pouch-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: translateZ(calc(var(--pack-depth) / 2));
+  --tooth-w: calc(var(--pack-w) / 28);
+  background:
+    var(--foil-shade, none) 0 0 / 100% 100%,
+    linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0 1px, rgba(255, 255, 255, 0.34) 1px 2px, transparent 3px) 0 var(--crimp-h) / 100% 5px no-repeat,
+    linear-gradient(0deg, rgba(0, 0, 0, 0.46) 0 1px, rgba(255, 255, 255, 0.26) 1px 2px, transparent 3px) 0 calc(100% - var(--crimp-h)) / 100% 5px no-repeat,
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.34) 0 1.2px, rgba(255, 255, 255, 0.22) 1.2px 2.4px, rgba(0, 0, 0, 0.08) 2.4px 4.6px) 0 0 / 100% var(--crimp-h) no-repeat,
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.34) 0 1.2px, rgba(255, 255, 255, 0.2) 1.2px 2.4px, rgba(0, 0, 0, 0.08) 2.4px 4.6px) 0 100% / 100% var(--crimp-h) no-repeat,
+    linear-gradient(90deg, rgba(0, 0, 0, 0.36) 0%, rgba(255, 255, 255, 0.24) 3.4%, transparent 10%, transparent 88%, rgba(255, 255, 255, 0.12) 94.5%, rgba(0, 0, 0, 0.44) 100%) 0 50% / 100% calc(100% - 2 * var(--crimp-h)) no-repeat,
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.026) 0 1px, transparent 1px 3px),
+    radial-gradient(
+      78% 56% at calc(44% + var(--glint-x, 0) * 3%) 47%,
+      color-mix(in srgb, var(--pack-highlight) 58%, #ffffff) 0%,
+      color-mix(in srgb, var(--pack-color) 82%, var(--pack-highlight)) 34%,
+      var(--pack-color) 68%,
+      var(--pack-shadow) 100%
+    );
+  mask:
+    conic-gradient(from 135deg at 50% 0, transparent, #000 1deg 89deg, transparent 90deg) 0 0 / var(--tooth-w) calc(var(--tooth-w) / 2) repeat-x,
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'><path d='M0 0H100V5.6C100 8 97.6 7.6 97.6 10V10.6L95.3 11.4L97.6 12.2V90C97.6 92.4 100 92 100 94.4V100H0V94.4C0 92 2.4 92.4 2.4 90V12.2L4.7 11.4L2.4 10.6V10C2.4 7.6 0 8 0 5.6Z'/></svg>") 0 50% / 100% calc(100% - var(--tooth-w)) no-repeat,
+    conic-gradient(from -45deg at 50% 100%, transparent, #000 1deg 89deg, transparent 90deg) 0 100% / var(--tooth-w) calc(var(--tooth-w) / 2) repeat-x;
+}
+
+.bbox-pouch-face.back {
+  transform: rotateY(180deg) translateZ(calc(var(--pack-depth) / 2));
+}
+
+.bbox-pouch-face::before,
+.bbox-pouch-face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.bbox-pouch-face::before {
+  background: linear-gradient(
+    108deg,
+    transparent 16%,
+    rgba(255, 255, 255, 0.08) 28%,
+    rgba(255, 255, 255, 0.34) 36%,
+    rgba(255, 255, 255, 0.08) 44%,
+    transparent 56%
+  );
+  mask: linear-gradient(transparent 6%, #000 13% 87%, transparent 94%);
+  translate: calc(var(--glint-x, 0) * 6%) 0;
+  opacity: var(--glint-op, 0.82);
+  mix-blend-mode: soft-light;
+}
+
+.bbox-pouch-face::after {
+  background: var(--foil-shine, none) 0 0 / 100% 100%;
+  opacity: var(--shine-op, 0.88);
+  mask: linear-gradient(90deg, rgba(0, 0, 0, 0.45), #000 40% 60%, rgba(0, 0, 0, 0.45)) calc(var(--shine-pos, 50) * 1%) 0 / 250% 100%;
+}
+
+.bbox-pack.god-pack .bbox-pouch-face {
+  background:
+    var(--foil-shade, none) 0 0 / 100% 100%,
+    linear-gradient(180deg, rgba(0, 0, 0, 0.45) 0 1px, rgba(255, 232, 160, 0.5) 1px 2px, transparent 3px) 0 var(--crimp-h) / 100% 5px no-repeat,
+    linear-gradient(0deg, rgba(0, 0, 0, 0.48) 0 1px, rgba(255, 232, 160, 0.4) 1px 2px, transparent 3px) 0 calc(100% - var(--crimp-h)) / 100% 5px no-repeat,
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.38) 0 1.2px, rgba(255, 226, 138, 0.32) 1.2px 2.4px, transparent 2.4px 4.6px) 0 0 / 100% var(--crimp-h) no-repeat,
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.38) 0 1.2px, rgba(255, 226, 138, 0.32) 1.2px 2.4px, transparent 2.4px 4.6px) 0 100% / 100% var(--crimp-h) no-repeat,
+    linear-gradient(128deg, rgba(255, 218, 106, 0.45) 0%, rgba(255, 108, 214, 0.25) 38%, rgba(92, 224, 255, 0.28) 68%, rgba(255, 214, 102, 0.5) 100%),
+    radial-gradient(80% 58% at 45% 46%, #3d3159 0%, #1c172e 58%, #0b0914 100%);
+}
+
+.bbox-gusset-slice {
+  position: absolute;
+}
+
+.bbox-jet-anchor {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--pack-w);
+  height: var(--pack-h);
+  margin: calc(var(--pack-h) / -2) 0 0 calc(var(--pack-w) / -2);
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+
+.bbox-light-jet {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  top: calc(10.5% - var(--pack-w) * 0.6);
+  height: calc(var(--pack-w) * 0.76);
+  overflow: visible;
+  opacity: 0;
+  transform: translateZ(-6px);
+}
+
+.bbox-back-fin {
+  position: absolute;
+  left: 44.5%;
+  width: 11%;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  background:
+    repeating-linear-gradient(rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 4px),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.36), rgba(255, 255, 255, 0.22) 45%, rgba(0, 0, 0, 0.28));
+}
+
+.bbox-back-print-box {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  top: 22%;
+  padding: 8% 6%;
+  border-radius: calc(var(--pack-w) * 0.028);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(6, 10, 24, 0.22);
+  text-align: center;
+}
+
+.bbox-back-blurb {
+  margin: 8px 0;
+  font: 500 calc(var(--pack-w) * 0.04) / 1.55 system-ui, sans-serif;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.bbox-back-spec {
+  display: block;
+  font: 600 calc(var(--pack-w) * 0.022) / 1.2 system-ui, sans-serif;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.bbox-back-barcode {
+  position: absolute;
+  left: 28%;
+  right: 28%;
+  bottom: calc(var(--crimp-h) + 6%);
+  height: 9.2%;
+  padding: 5px 8px;
+  border-radius: 3px;
+  background:
+    repeating-linear-gradient(90deg, #101218 0 2px, transparent 2px 3px, #101218 3px 4px, transparent 4px 7px, #101218 7px 10px, transparent 10px 12px) content-box,
+    rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+.bbox-tear-flap {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  visibility: hidden;
+}
+.bbox-tear-flap.visible {
+  visibility: visible;
+}
+
+.bbox-strip-segment {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform-origin: 0 0;
+}
+.bbox-strip-segment .front {
+  transform: translateZ(0.45px);
+}
+.bbox-pouch-face.bbox-foil-lining {
+  transform: rotateY(180deg) translateZ(0.45px);
+  background: linear-gradient(97deg, #dde4f0, #ffffff 13%, #c3cde0 27%, #ffffff 45%, #d5deed 59%, #ffffff 77%, #c9d4e6);
+}
+.bbox-pouch-face.bbox-foil-lining::before,
+.bbox-pouch-face.bbox-foil-lining::after {
+  display: none;
+}
+
+.bbox-curl-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: #080a16;
+  opacity: 0;
+}
+
+.bbox-lip-shadow {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  filter: drop-shadow(0 1.5px 1.4px rgba(0, 0, 0, 0.48));
+}
+
+.bbox-foil-lip {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  clip-path: polygon(0 0);
+  background: linear-gradient(100deg, #f3f6fb, #ffffff 14%, #b8c2d6 28%, #ffffff 43%, #c5cfe2 58%, #fcfdff 73%, #b2bdd1 87%, #eef1f7);
+}
+
+button.bbox-grab-zone {
+  position: absolute;
+  inset: -24px -16px -8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  appearance: none;
+  cursor: grab;
+  touch-action: none;
+  transform: translateZ(calc(var(--pack-depth) / 2 + 1px));
+}
+button.bbox-grab-zone:hover,
+button.bbox-grab-zone:active {
+  background: none;
+  scale: none;
+}
+.bbox-pack.tearing .bbox-grab-zone,
+.bbox-pack.tugging .bbox-grab-zone {
+  cursor: grabbing;
+}
+
+/* ── 双面 3D 盲盒影视卡 ──────────────────────────────────────── */
+.bbox-card {
+  width: var(--card-w);
+  height: var(--card-h);
+  margin: calc(var(--card-h) / -2) 0 0 calc(var(--card-w) / -2);
+  touch-action: none;
+  cursor: pointer;
+  --px: 50;
+  --py: 50;
+  --hyp: 0;
+  --aura-color: transparent;
+  transition: opacity 220ms var(--ease-out), filter 220ms var(--ease-out);
+}
+.bbox-card.is-dimmed {
+  opacity: 0.32;
+  filter: brightness(0.68) blur(1px);
+  pointer-events: none;
+}
+.bbox-card:focus {
+  outline: none;
+}
+
+.bbox-card-face,
+.bbox-card-back,
+.bbox-card-edge {
+  position: absolute;
+  inset: 0;
+  border-radius: calc(var(--card-w) * 0.052);
+}
+
+.bbox-card-edge {
+  background: var(--card-edge-color, #9b9589);
+  pointer-events: none;
+}
+.bbox-card-edge:nth-child(1) { transform: translateZ(-1.5px); }
+.bbox-card-edge:nth-child(2) { transform: translateZ(-3px); }
+.bbox-card-edge:nth-child(3) {
+  transform: translateZ(-4.5px);
+  box-shadow: 0 28px 46px -14px rgba(0, 0, 0, 0.68);
+}
+
+.bbox-card-back {
+  transform: rotateY(180deg) translateZ(5.2px);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  container-type: inline-size;
+  color: #e4d3a8;
+  background:
+    radial-gradient(circle at 50% 47%, rgba(124, 152, 255, 0.2), transparent 58%),
+    repeating-radial-gradient(circle at 50% 47%, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 9px),
+    linear-gradient(155deg, #171c34 0%, #0b0e1d 52%, #14172b 100%);
+  border: 1.5px solid rgba(228, 211, 168, 0.28);
+  box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.03), 0 24px 42px -14px rgba(0, 0, 0, 0.65);
+  transition: box-shadow 0.28s var(--ease-out), border-color 0.28s var(--ease-out);
+}
+
+.bbox-card-back-guilloche {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.bbox-card-back-crest {
+  position: absolute;
+  left: 50%;
+  top: 47.2%;
+  width: 24%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.2px solid rgba(238, 218, 168, 0.55);
+  background:
+    radial-gradient(circle at 35% 32%, rgba(255, 255, 255, 0.35), rgba(30, 38, 76, 0.85) 68%),
+    var(--holo-rainbow) 50% 50% / 240% 240%;
+  background-blend-mode: normal, soft-light;
+  box-shadow: 0 0 22px -2px var(--aura-color, rgba(228, 211, 168, 0.22)), inset 0 0 10px rgba(255, 255, 255, 0.25);
+  transition: scale 0.3s var(--spring-css), box-shadow 0.25s;
+}
+
+.bbox-card-back-gem {
+  font-size: 8.5cqw;
+  line-height: 1;
+  color: #fff6dc;
+  text-shadow: 0 0 10px rgba(255, 230, 168, 0.65);
+}
+
+.bbox-card-back-top,
+.bbox-card-back-sub {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font: 700 3.1cqw / 1 system-ui, sans-serif;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(236, 222, 186, 0.64);
+}
+.bbox-card-back-top { top: 11.5%; }
+.bbox-card-back-sub { bottom: 11.5%; }
+
+.bbox-card.settled.unrevealed:not(.rarity-n) .bbox-card-back {
+  border-color: var(--aura-color);
+  box-shadow: 0 0 0 1px var(--aura-color), 0 0 26px 3px var(--aura-color), 0 26px 42px -14px rgba(0, 0, 0, 0.72);
+}
+.bbox-card.settled.unrevealed.rarity-hidden .bbox-card-back {
+  animation: bboxSecretPulse 1.5s linear infinite;
+}
+@keyframes bboxSecretPulse {
+  0%, 100% { box-shadow: 0 0 0 1.5px #ff66dc, 0 0 34px 6px rgba(255, 92, 214, 0.82), 0 26px 42px -14px rgba(0, 0, 0, 0.75); }
+  50% { box-shadow: 0 0 0 1.5px #5ce6ff, 0 0 38px 8px rgba(92, 230, 255, 0.86), 0 26px 42px -14px rgba(0, 0, 0, 0.75); }
+}
+.bbox-card.settled.unrevealed.hovered .bbox-card-back-crest {
+  scale: 1.14;
+}
+
+.bbox-card-face {
+  transform: translateZ(0.6px);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  isolation: isolate;
+  container-type: inline-size;
+  background: var(--card-frame-bg);
+  color: var(--card-text-color);
+}
+
+.bbox-card-inner-bevel {
+  position: absolute;
+  inset: 2.8% 3.8%;
+  z-index: 1;
+  border-radius: 3.8cqw;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+
+.bbox-art-window {
+  position: absolute;
+  left: 3.2%;
+  right: 3.2%;
+  top: 3.2%;
+  bottom: 3.2%;
+  z-index: 1;
+  border-radius: 3.4cqw;
+  overflow: hidden;
+  background: var(--card-window-bg);
+  border: 1.2px solid rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.bbox-poster-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.bbox-poster-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  font-size: 18cqw;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.bbox-art-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(80% 70% at 50% 42%, transparent 54%, rgba(0, 0, 0, 0.32) 100%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, transparent 24%, rgba(0, 0, 0, 0.26) 100%);
+  pointer-events: none;
+}
+
+.bbox-status-badge {
+  position: absolute;
+  left: 9%;
+  top: 7.2%;
+  z-index: 5;
+  padding: 1.4cqw 2.8cqw;
+  border-radius: 99px;
+  font: 800 3.4cqw / 1 system-ui, sans-serif;
+  letter-spacing: 0.06em;
+}
+.bbox-status-badge.unwatched {
+  background: linear-gradient(135deg, #ff3d6e, #ff8a3d);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(255, 61, 110, 0.55);
+}
+.bbox-status-badge.trending {
+  background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(99, 102, 241, 0.55);
+}
+.bbox-status-badge.watched {
+  background: rgba(14, 16, 28, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.bbox-rating-stamp {
+  position: absolute;
+  right: 9%;
+  top: 7.2%;
+  z-index: 5;
+  padding: 1.4cqw 2.6cqw;
+  border-radius: 99px;
+  background: rgba(14, 16, 28, 0.82);
+  border: 1px solid rgba(255, 232, 168, 0.55);
+  backdrop-filter: blur(4px);
+  color: #fff3c4;
+  font: 700 3.3cqw / 1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 文字区：浅底玻璃遮罩浮在封面下半部（与官网 /box 一致）。
+   原来是一块不透明的深色牌板（--card-plaque-bg），把封面下半截完全盖住；
+   改成半透明玻璃后封面完整可见，文字靠模糊 + 薄白底保证可读。
+   高度固定占卡片底部 20%：卡高是宽的 1.4 倍（桌面端比例），
+   所以 20% = 宽 × 0.28 = 28cqw；border-box 必须显式写，
+   否则 padding 会把它撑到 22.4%（踩过）。 */
+.bbox-card-plaque {
+  position: absolute;
+  left: 3.2%;
+  right: 3.2%;
+  bottom: 3.2%;
+  height: 28cqw;
+  box-sizing: border-box;
+  z-index: 3;
+  padding: 1.7cqw 3.4cqw 1.5cqw;
+  border-radius: 0 0 3.4cqw 3.4cqw;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.55cqw;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(248, 251, 255, 0.14) 30%,
+    rgba(234, 242, 255, 0.2) 100%
+  );
+  backdrop-filter: blur(10px) saturate(1.7) brightness(1.06);
+  -webkit-backdrop-filter: blur(10px) saturate(1.7) brightness(1.06);
+  border-top: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.2);
+  /* 玻璃是浅的，文字一律白 + 描边阴影，避免糊进封面暗部 */
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(8, 14, 30, 0.55), 0 0 12px rgba(8, 14, 30, 0.28);
+}
+
+/* 玻璃边缘向封面的过渡：一条自上而下的极淡渐隐，避免硬切 */
+.bbox-card-plaque::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -12%;
+  height: 12%;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.14));
+  pointer-events: none;
+}
+
+.bbox-card-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2cqw;
+}
+
+.bbox-card-title {
+  font: 800 6.8cqw / 1.15 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bbox-card-tag {
+  flex-shrink: 0;
+  padding: 1.2cqw 2.2cqw;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font: 700 3.1cqw / 1 system-ui, sans-serif;
+}
+
+.bbox-card-trait {
+  margin: 0;
+  font: 500 3.5cqw / 1.2 system-ui, sans-serif;
+  opacity: 0.74;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bbox-card-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 2cqw;
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  font: 600 3.2cqw / 1 system-ui, sans-serif;
+}
+
+.bbox-card-serial {
+  opacity: 0.68;
+}
+
+.bbox-card-rarity {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.2cqw;
+  font-weight: 700;
+}
+
+.bbox-rarity-gems {
+  color: color-mix(in srgb, currentColor 70%, #d99b26);
+}
+.bbox-card.rarity-ur .bbox-rarity-gems,
+.bbox-card.rarity-hidden .bbox-rarity-gems {
+  color: #e09f1f;
+}
+
+.bbox-foil-holo,
+.bbox-foil-glare {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.bbox-foil-holo {
+  background: var(--holo-rainbow) calc(var(--px) * 1%) calc(var(--py) * 1%) / 400% 400%;
+  mix-blend-mode: color-dodge;
+  opacity: calc(0.24 + var(--hyp) * 0.56);
+  filter: brightness(0.74) contrast(1.42) saturate(1.38);
+}
+
+.bbox-foil-holo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: inherit;
+  mask: var(--holo-glitter) 0 0 / 140px 140px;
+  filter: brightness(1.85);
+}
+
+.bbox-foil-glare {
+  background: radial-gradient(
+    farthest-corner circle at calc(var(--px) * 1%) calc(var(--py) * 1%),
+    rgba(255, 255, 255, 0.72),
+    rgba(255, 255, 255, 0.1) 38%,
+    rgba(0, 0, 0, 0.24)
+  );
+  mix-blend-mode: overlay;
+  opacity: calc(0.2 + var(--hyp) * 0.5);
+}
+
+.bbox-foil-clearcoat {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.34),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.68),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.22);
+}
+
+.bbox-card.rarity-n:not(.variant-reverse) .bbox-foil-holo {
+  inset: 4.8% 6.4% 34.7%;
+  border-radius: 3.2cqw;
+  mask: var(--holo-glitter) 0 0 / 112px 112px;
+  opacity: calc(0.36 + var(--hyp) * 0.38);
+}
+.bbox-card.rarity-n:not(.variant-reverse) .bbox-foil-holo::after {
+  display: none;
+}
+
+.bbox-card.rarity-ur .bbox-foil-holo {
+  mix-blend-mode: overlay;
+  opacity: calc(0.5 + var(--hyp) * 0.42);
+  background:
+    repeating-conic-gradient(from calc(var(--px) * 1deg) at 50% 36%, transparent 0 3deg, rgba(255, 255, 255, 0.48) 4deg 5deg, transparent 6deg 10deg),
+    var(--holo-rainbow) calc(var(--px) * 1%) calc(var(--py) * 1%) / 400% 400%;
+}
+
+.bbox-card.rarity-hidden .bbox-card-face {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 214, 122, 0.72);
+}
+.bbox-card.rarity-hidden .bbox-foil-holo {
+  mix-blend-mode: color-dodge;
+  opacity: calc(0.52 + var(--hyp) * 0.4);
+  filter: brightness(0.86) contrast(1.52) saturate(1.65);
+  background:
+    repeating-conic-gradient(from calc(var(--px) * 1.4deg) at 50% 35%, rgba(255, 110, 218, 0.5) 0 4deg, transparent 4deg 12deg, rgba(92, 230, 255, 0.5) 12deg 16deg, transparent 16deg 24deg),
+    repeating-conic-gradient(from calc((100 - var(--py)) * 1.4deg) at 50% 58%, rgba(255, 216, 102, 0.42) 0 3deg, transparent 3deg 15deg),
+    var(--holo-rainbow) calc(var(--px) * 1%) calc(var(--py) * 1%) / 320% 320%;
+}
+
+.bbox-confetti-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* ── 底部控制台与放大卡操作条 ────────────────────────────────── */
+.bbox-bottom-chrome {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 50;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  pointer-events: none;
+}
+
+.bbox-hint {
+  margin: 0;
+  color: var(--box-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 8px rgba(255, 255, 255, 0.7);
+}
+
+.bbox-dock {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: var(--box-glass);
+  border: 1px solid var(--box-glass-line);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: var(--box-shadow), var(--box-hl);
+}
+
+.bbox-dock-btn {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 150ms ease, background-color 160ms ease, opacity 160ms ease;
+}
+
+.bbox-dock-btn:active {
+  transform: scale(0.96);
+}
+
+.bbox-dock-btn.primary {
+  border: 1px solid var(--box-accent-d);
+  background: linear-gradient(140deg, var(--box-accent-l), var(--box-accent-d));
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(0, 144, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+.bbox-dock-btn.primary:hover {
+  filter: brightness(1.08);
+}
+
+.bbox-dock-btn.secondary {
+  border: 1px solid var(--box-glass-line);
+  background: var(--box-glass-strong);
+  color: var(--box-ink);
+  box-shadow: var(--box-shadow-s), var(--box-hl);
+}
+
+.bbox-dock-btn.secondary:hover {
+  background: #ffffff;
+}
+
+.bbox-empty-box {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: min(380px, calc(100vw - 40px));
+  padding: 28px 24px;
+  border-radius: 20px;
+  background: var(--box-glass-strong);
+  border: 1px solid var(--box-glass-line);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow: var(--box-shadow), var(--box-hl);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.bbox-empty-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--box-ink);
+}
+
+.bbox-empty-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--box-ink-2);
+}
+
+/* ── 响应式适配 ──────────────────────────────────────────────── */
+@media (max-width: 920px) {
+  .pdisc-hero-row {
+    flex-direction: column;
+  }
+  button.bbox-tile {
+    flex: none;
+    width: 100%;
+    height: 260px;
+  }
+  .bbox-mini-pack {
+    --pack-h: 176px;
+  }
+}
+
+/* ── 卡包中心活体角色（移植自官网 .bbox-orb，7 层 webp） ───────── */
+.bbox-orb {
+  position: absolute;
+  inset: 0;
+  transition: scale 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.bbox-orb-body-wrap {
+  position: absolute;
+  inset: 0;
+}
+
+/* 底部投影：同图涂黑 + 模糊 + 下移 */
+.bbox-orb-shade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  translate: 0 3.5%;
+  filter: brightness(0) blur(6px);
+  opacity: 0.34;
+}
+
+/* 本体：随卡片倾角做色相偏移（对应源站 --sh hue-rotate） */
+.bbox-orb-body {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: hue-rotate(calc(var(--bbox-sh, 0) * 1deg));
+}
+
+.bbox-orb-eye {
+  position: absolute;
+  display: block;
+  aspect-ratio: 62 / 81;   /* 源图 62×81 */
+  transition: opacity 0.09s, scale 0.14s ease-out;
+  transform-origin: center;
+}
+
+.bbox-orb-pupil {
+  display: block;
+  width: 100%;
+  height: auto;
+  transition: scale 0.2s ease-out;
+  will-change: transform;
+}
+
+.bbox-orb-smile {
+  position: absolute;
+  height: auto;
+  transition: opacity 0.08s, scale 0.2s ease-out;
+}
+
+.bbox-orb-ouch {
+  position: absolute;
+  height: auto;
+  opacity: 0;
+  scale: 0.6;
+  transition: opacity 0.08s, scale 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.bbox-orb-drip {
+  position: absolute;
+  height: auto;
+  opacity: 0;
+  scale: 0.7;
+  translate: 0 -45%;
+  transition: opacity 0.18s, scale 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), translate 0.5s ease-out;
+}
+
+/* 被抓住/撕扯时：压扁 + 抖动 + 换成哭脸 */
+.bbox-pack.held .bbox-orb {
+  scale: 1.06 0.92;
+  animation: bboxOrbTremble 90ms steps(2) infinite;
+}
+.bbox-pack.held .bbox-orb-eye { scale: 1 0; }
+.bbox-pack.held .bbox-orb-smile { opacity: 0; scale: 0.3; }
+.bbox-pack.held .bbox-orb-ouch { opacity: 1; scale: 1; }
+.bbox-pack.held .bbox-orb-drip { opacity: 1; scale: 1; translate: 0 0; }
+
+@keyframes bboxOrbTremble {
+  50% { translate: 1.2px -0.8px; }
+}
+
+/* 拖动但还没开始撕：只是被拉长，不疼 */
+.bbox-pack.tugging .bbox-orb { scale: 0.95 1.07; }
+
+@media (hover: hover) and (pointer: fine) {
+  .bbox-pack:hover .bbox-orb-pupil { scale: 1.06; }
+  .bbox-pack:hover .bbox-orb-smile { scale: 1.1; }
+}
+
+/* 隐藏款流光边框需要可插值角度变量（官网同名实现） */
+@property --bbox-flow-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+/* ── 六档卡面规格（按用户规格表逐档实现） ──────────────────────
+   每一档要同时表达四件事：卡框、卡名、卡图、动态特效。
+   卡框结构统一用 .bbox-card-inner-bevel（描边）+ .bbox-card-face 的 box-shadow（内发光），
+   卡名统一 .bbox-card-title 的 background-clip 渐变字，
+   卡图特效统一 .bbox-foil-holo（闪膜）与 .bbox-fx-layer（待机特效层）。
+   分档差异只在配色、粗细、动画曲线。 */
+
+/* N：灰白细边框，无内发光；纯白普通字体；无闪膜 —— 全部保持默认。
+   闪膜层必须彻底关掉：默认 .bbox-foil-holo 是 color-dodge + 24%~80% 不透明度，
+   只写 display:none 会被后面它们自己的规则盖回 block，这里用 !important 兜住。 */
+.bbox-card.rarity-n .bbox-foil-holo,
+.bbox-card.rarity-n .bbox-foil-holo::after,
+.bbox-card.rarity-n .bbox-foil-glare,
+.bbox-card.rarity-n .bbox-fx-layer {
+  display: none !important;
+}
+.bbox-card.rarity-n .bbox-card-inner-bevel {
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: none;
+}
+.bbox-card.rarity-n .bbox-card-title {
+  color: #ffffff;
+}
+
+/* R：银色细边框 + 内侧一道浅银描边；银色渐变字；低透明银闪；外沿银色细线缓慢流动 */
+.bbox-card.rarity-r .bbox-card-inner-bevel {
+  border-color: rgba(222, 232, 244, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+.bbox-card.rarity-r .bbox-card-title {
+  background: linear-gradient(180deg, #ffffff 0%, #cfd9e6 48%, #98a6b8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+.bbox-card.rarity-r .bbox-foil-holo {
+  inset: 3.2% 3.2% 40%;
+  border-radius: 3.4cqw;
+  mask: none;
+  opacity: calc(0.1 + var(--hyp) * 0.18);
+  mix-blend-mode: soft-light;
+  background: linear-gradient(108deg, transparent 34%, rgba(226, 236, 248, 0.9) 50%, transparent 66%);
+  background-size: 260% 100%;
+  animation: bboxRSheen 7.5s linear infinite;
+}
+.bbox-card.rarity-r .bbox-foil-holo::after {
+  display: none;
+}
+.bbox-card.rarity-r .bbox-fx-layer {
+  inset: 3.2%;
+  border-radius: 3.4cqw;
+  background: linear-gradient(100deg, transparent 40%, rgba(226, 238, 252, 0.75) 50%, transparent 60%);
+  background-size: 300% 100%;
+  mask: linear-gradient(#000, #000) content-box, linear-gradient(#000, #000);
+  -webkit-mask: linear-gradient(#000, #000) content-box, linear-gradient(#000, #000);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+  padding: 1.2px;
+  opacity: 0.85;
+  animation: bboxRSheen 6s linear infinite;
+}
+@keyframes bboxRSheen {
+  from { background-position: 200% 50%; }
+  to { background-position: -60% 50%; }
+}
+
+/* SR：蓝紫渐变边框 + 内发光；浅蓝渐变字带光晕；卡图细密闪烁颗粒；边缘周期亮起蓝紫光晕 */
+.bbox-card.rarity-sr .bbox-card-inner-bevel {
+  border-color: rgba(150, 160, 255, 0.7);
+  box-shadow:
+    inset 0 0 0 1px rgba(140, 150, 255, 0.45),
+    inset 0 0 14px -4px rgba(120, 130, 255, 0.65);
+  background: linear-gradient(150deg, rgba(120, 130, 255, 0.16), transparent 55%, rgba(90, 100, 230, 0.16));
+}
+.bbox-card.rarity-sr .bbox-card-title {
+  background: linear-gradient(180deg, #eaf2ff 0%, #b9cdff 52%, #8fa8ee 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: drop-shadow(0 0 5px rgba(140, 165, 255, 0.55));
+}
+.bbox-card.rarity-sr .bbox-foil-holo {
+  inset: 3.2% 3.2% 40%;
+  border-radius: 3.4cqw;
+  opacity: calc(0.3 + var(--hyp) * 0.3);
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(circle at 30% 30%, rgba(160, 180, 255, 0.5), transparent 42%),
+    radial-gradient(circle at 70% 62%, rgba(130, 150, 250, 0.42), transparent 44%);
+  mask: var(--holo-glitter) 0 0 / 96px 96px;
+  animation: bboxSrGrain 9s linear infinite;
+}
+.bbox-card.rarity-sr .bbox-foil-holo::after {
+  display: none;
+}
+@keyframes bboxSrGrain {
+  from { mask-position: 0 0; }
+  to { mask-position: 96px 96px; }
+}
+.bbox-card.rarity-sr .bbox-fx-layer {
+  inset: 3.2%;
+  border-radius: 3.4cqw;
+  box-shadow: 0 0 0 1.5px rgba(130, 145, 255, 0.9), 0 0 20px 2px rgba(110, 125, 255, 0.55);
+  opacity: 0.35;
+  animation: bboxSrHalo 3.4s ease-in-out infinite;
+}
+@keyframes bboxSrHalo {
+  0%, 100% { opacity: 0.18; }
+  50% { opacity: 0.62; }
+}
+
+/* SSR：金色粗边框 + 双层描边；金色烫金字持续高光；金色闪膜高光随角度滑动；金色粒子上浮 */
+.bbox-card.rarity-ssr .bbox-card-inner-bevel {
+  border-width: 2px;
+  border-color: rgba(255, 214, 110, 0.92);
+  box-shadow:
+    inset 0 0 0 2.4px rgba(190, 132, 30, 0.55),
+    inset 0 0 16px -4px rgba(255, 200, 90, 0.7),
+    0 0 18px -4px rgba(255, 190, 60, 0.6);
+}
+.bbox-card.rarity-ssr .bbox-card-title {
+  background: linear-gradient(180deg, #fff8dc 0%, #ffd873 38%, #b8802a 62%, #ffe9a8 100%);
+  background-size: 100% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: drop-shadow(0 1px 2px rgba(120, 70, 0, 0.55));
+  animation: bboxSsrGoldShift 4.5s ease-in-out infinite;
+}
+@keyframes bboxSsrGoldShift {
+  0%, 100% { background-position: 50% 0%; }
+  50% { background-position: 50% 100%; }
+}
+.bbox-card.rarity-ssr .bbox-foil-holo {
+  mix-blend-mode: overlay;
+  opacity: calc(0.4 + var(--hyp) * 0.34);
+  background-image:
+    linear-gradient(
+      104deg,
+      transparent 36%,
+      rgba(255, 236, 170, 0.85) 47%,
+      rgba(255, 255, 255, 0.55) 50%,
+      rgba(255, 226, 140, 0.8) 53%,
+      transparent 64%
+    ),
+    var(--holo-rainbow);
+  background-size: 240% 100%, 400% 400%;
+  background-repeat: no-repeat, repeat;
+  animation: bboxSsrSlide 5.2s linear infinite;
+}
+@keyframes bboxSsrSlide {
+  from { background-position: 220% 50%, calc(var(--px) * 1%) calc(var(--py) * 1%); }
+  to { background-position: -80% 50%, calc(var(--px) * 1%) calc(var(--py) * 1%); }
+}
+.bbox-card.rarity-ssr .bbox-fx-layer {
+  inset: 0;
+  border-radius: inherit;
+  background-image:
+    radial-gradient(circle, rgba(255, 224, 140, 0.95) 0 1.4px, transparent 1.8px),
+    radial-gradient(circle, rgba(255, 244, 200, 0.8) 0 1px, transparent 1.4px);
+  background-size: 44px 60px, 30px 46px;
+  background-position: 0 100%, 16px 60%;
+  opacity: 0.6;
+  animation: bboxSsrParticles 6.5s linear infinite;
+}
+@keyframes bboxSsrParticles {
+  from { background-position: 0 120%, 16px 140%; }
+  to { background-position: 0 -40%, 16px -60%; }
+}
+
+/* UR：全卡闪膜 + 彩虹渐变边框；彩虹渐变字高光流动；卡图全息闪膜带彩虹色偏移；
+   全卡彩虹扫光循环 + 边框呼吸发光 */
+.bbox-card.rarity-ur .bbox-card-inner-bevel {
+  border-color: transparent;
+  background:
+    linear-gradient(#0000, #0000) padding-box,
+    var(--holo-rainbow) border-box;
+  border-image: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.5),
+    inset 0 0 20px -6px rgba(255, 150, 240, 0.6),
+    0 0 22px -4px rgba(200, 140, 255, 0.6);
+  animation: bboxUrBreath 3.2s ease-in-out infinite;
+}
+@keyframes bboxUrBreath {
+  0%, 100% { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.42), inset 0 0 16px -6px rgba(255,150,240,0.45), 0 0 16px -6px rgba(200,140,255,0.45); }
+  50% { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.7), inset 0 0 26px -4px rgba(255,150,240,0.85), 0 0 30px -2px rgba(200,140,255,0.85); }
+}
+.bbox-card.rarity-ur .bbox-card-title {
+  background: linear-gradient(
+    100deg,
+    #ff8fd8 0%, #ffd166 18%, #9eff87 34%, #6ee7ff 50%, #a78bfa 68%, #ff8fd8 86%
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: drop-shadow(0 0 6px rgba(255, 180, 240, 0.6));
+  animation: bboxUrRainbow 4.6s linear infinite;
+}
+@keyframes bboxUrRainbow {
+  from { background-position: 0% 50%; }
+  to { background-position: 200% 50%; }
+}
+.bbox-card.rarity-ur .bbox-foil-holo {
+  /* color-dodge 在高光背景上会直接烧成白色。
+     这里降到 overlay + 较低不透明度，保留虹彩偏移又不会糊住封面。
+     背景拆成 background-image + size/position 三段写，避免简写里
+     var(--holo-rainbow) 与斜杠简写混排被整条丢弃。 */
+  mix-blend-mode: overlay;
+  opacity: calc(0.24 + var(--hyp) * 0.28);
+  filter: brightness(0.95) contrast(1.3) saturate(1.5);
+  background-image:
+    repeating-conic-gradient(from calc(var(--px) * 1.2deg) at 50% 34%, rgba(255, 120, 220, 0.3) 0deg, rgba(255, 120, 220, 0.3) 4deg, transparent 4deg, transparent 12deg, rgba(92, 230, 255, 0.28) 12deg, rgba(92, 230, 255, 0.28) 16deg, transparent 16deg, transparent 24deg),
+    repeating-conic-gradient(from calc((100 - var(--py)) * 1.2deg) at 50% 58%, rgba(255, 216, 102, 0.26) 0deg, rgba(255, 216, 102, 0.26) 3deg, transparent 3deg, transparent 15deg),
+    var(--holo-rainbow);
+  background-size: auto, auto, 320% 320%;
+  background-position: 0 0, 0 0, calc(var(--px) * 1%) calc(var(--py) * 1%);
+}
+.bbox-card.rarity-ur .bbox-fx-layer {
+  inset: 0;
+  border-radius: inherit;
+  /* 待机扫光：细窄的一条斜光，普通混合、低不透明度。
+     这里不能用 screen + 50% 白 —— 会把整张卡冲成一片白，看不清封面与卡名。 */
+  background: linear-gradient(
+    102deg,
+    transparent 42%,
+    rgba(255, 255, 255, 0.28) 49%,
+    rgba(255, 210, 250, 0.2) 52%,
+    transparent 58%
+  );
+  background-size: 320% 100%;
+  opacity: 0.85;
+  animation: bboxUrSweep 4.2s linear infinite;
+}
+@keyframes bboxUrSweep {
+  from { background-position: 220% 50%; }
+  to { background-position: -80% 50%; }
+}
+
+/* 隐藏款：真正的流光边框。
+   旧实现只有 hue-rotate 色相旋转 —— 那是整体偏色，不是「光沿边缘跑」，
+   而且橙色旋转后会脏成橄榄绿/浊蓝，观感廉价。
+
+   实现要点（两个坑）：
+     1) 不能旋转伪元素本身 —— mask 的边框圈会跟着斜，边线跑出卡面。
+        必须只转 conic-gradient 的起始角，所以用 @property 把角度注册成
+        可动画的 <angle>（Chrome 85+ / Safari 16.4+ / Firefox 128+）。
+     2) mask 用 content-box 与整体两层做 exclude，才能挖空内部只留一圈。 */
+@property --bbox-flow-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.bbox-card.rarity-hidden .bbox-card-face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border-radius: inherit;
+  padding: 1.6px; /* 光带宽度 */
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--bbox-flow-angle),
+    #ff3d6e 0deg,
+    #ff9a3d 52deg,
+    #ffe07a 104deg,
+    #7dffb0 168deg,
+    #6ee7ff 232deg,
+    #b98bff 292deg,
+    #ff6ec7 336deg,
+    #ff3d6e 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  filter: saturate(1.25) brightness(1.12);
+  opacity: 0.95;
+  /* 外发光让边缘有「溢出来」的辉光感 */
+  box-shadow:
+    0 0 14px -2px rgba(255, 154, 61, 0.62),
+    0 0 30px -8px rgba(185, 139, 255, 0.5);
+  animation: bboxHiddenFlow 4.6s linear infinite;
+}
+
+/* 只转渐变起始角 ⇒ 光带沿边框循环流动，元素与 mask 完全不动 */
+@keyframes bboxHiddenFlow {
+  to {
+    --bbox-flow-angle: 360deg;
+  }
+}
+
+/* 内圈再压一道暗金实线边，给流光一个"嵌在金属框里"的实体感，
+   否则纯发光边框会显得飘、廉价。 */
+.bbox-card.rarity-hidden .bbox-card-inner-bevel {
+  border-width: 1.5px;
+  border-color: rgba(255, 216, 150, 0.92);
+  box-shadow:
+    inset 0 0 0 1px rgba(120, 70, 20, 0.55),
+    inset 0 0 26px -8px rgba(255, 170, 80, 0.6),
+    inset 0 1px 0 rgba(255, 240, 200, 0.5),
+    0 0 20px -6px rgba(255, 160, 70, 0.55);
+  /* 不再整体转色相 —— 那会把金橙转成脏绿 */
+}
+.bbox-card.rarity-hidden .bbox-card-title {
+  /* 香槟金 → 白金 → 浅香槟，低饱和高亮度：贵气来自「克制」而非大红大金。
+     原来 #ff4d4d（正红）配 #ffd166 是喜庆配色，在深色卡上像标签贴纸。 */
+  background: linear-gradient(
+    100deg,
+    #fff4d8 0%,
+    #ffd98a 18%,
+    #fffbe8 34%,
+    #e8c08a 52%,
+    #fff4d8 70%,
+    #ffd98a 86%,
+    #fff4d8 100%
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  /* 双层阴影：一层近距提亮，一层远距暖光，字才有「浮雕在金属上」的厚度 */
+  filter: drop-shadow(0 1px 0 rgba(90, 55, 10, 0.55)) drop-shadow(0 0 9px rgba(255, 200, 120, 0.55));
+  animation: bboxHiddenText 6.5s linear infinite;
+}
+@keyframes bboxHiddenText {
+  from { background-position: 0% 50%; }
+  to { background-position: 200% 50%; }
+}
+.bbox-card.rarity-hidden .bbox-foil-holo {
+  /* 质感关键：不要粗斜条纹。
+     原来 74deg 的 repeating-linear-gradient（2%/5% 宽的实色带）视觉上是
+     「警示胶带」，正是廉价感的直接来源 —— 换成两道极细的 conic 光栅
+     （周期 1.5°，肉眼只见柔和的光晕纹路，像母贝/镭射膜）。
+     混合仍用 overlay：color-dodge 会烧白（踩过）。 */
+  mix-blend-mode: overlay;
+  opacity: calc(0.22 + var(--hyp) * 0.26);
+  filter: brightness(1.02) contrast(1.18) saturate(1.5);
+  background-image:
+    repeating-conic-gradient(
+      from calc(var(--px) * 0.6deg) at 26% 22%,
+      rgba(255, 214, 150, 0.2) 0deg,
+      rgba(255, 214, 150, 0.2) 1.5deg,
+      transparent 1.5deg,
+      transparent 7deg
+    ),
+    repeating-conic-gradient(
+      from calc((100 - var(--py)) * 0.6deg) at 74% 78%,
+      rgba(168, 214, 255, 0.16) 0deg,
+      rgba(168, 214, 255, 0.16) 1.2deg,
+      transparent 1.2deg,
+      transparent 9deg
+    ),
+    var(--holo-rainbow);
+  background-size: auto, auto, 320% 320%;
+  background-position: 0 0, 0 0, calc(var(--px) * 1%) calc(var(--py) * 1%);
+  animation: bboxHiddenHolo 9s linear infinite;
+}
+@keyframes bboxHiddenHolo {
+  from { background-position: 0 0, 0 0, 0% 50%; }
+  to { background-position: 0 0, 0 0, 200% 50%; }
+}
+.bbox-card.rarity-hidden .bbox-fx-layer {
+  inset: 0;
+  border-radius: inherit;
+  /* 同 UR：待机扫光必须普通混合、低强度，否则整卡发白 */
+  background: linear-gradient(
+    98deg,
+    transparent 44%,
+    rgba(255, 236, 180, 0.3) 50%,
+    rgba(255, 170, 90, 0.18) 53%,
+    transparent 60%
+  );
+  background-size: 330% 100%;
+  opacity: 0.8;
+  animation: bboxHiddenSweep 5s linear infinite;
+}
+@keyframes bboxHiddenSweep {
+  from { background-position: 230% 50%; }
+  to { background-position: -90% 50%; }
+}
+
+/* 档位待机特效层的通用定位（官网 box.css:1942）。
+   六个档位规则只改背景/动画，位置、圆角、层级全在这里统一给；
+   少了这一块，各档位的特效层会退化成 static 元素挤在文档流里。 */
+.bbox-fx-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bbox-tile,
+  .bbox-mini-pack,
+  .bbox-card-back,
+  .bbox-modal {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ── Mesh Gradient 背景层（WebGL2，逻辑在 meshGradient.ts） ──────────
+   移植自 https://shaders.paper.design/mesh-gradient
+   四个颜色点沿李萨如轨迹游走，按距离 3.5 次幂加权混合。
+   这里只负责定位与合成；z-index:0 保证在舞台之下。 */
+.bbox-fluid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.bbox-fluid-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

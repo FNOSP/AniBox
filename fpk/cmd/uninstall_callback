@@ -2,18 +2,16 @@
 # 卸载后回调：按卸载向导的用户选择处理数据。
 #   向导（wizard/uninstall）字段 wizard_delete_data：
 #     "no"  = 保留数据（默认）：不删任何数据，重装同名应用后设置/缓存原样恢复
-#     "yes" = 删除数据：清空本应用全部数据目录
+#     "yes" = 删除数据：清空本应用全部配置、加密凭据、缓存与运行日志目录
 #
-# 数据目录全集（旧版只删 VAR，设置/凭证/弹幕/TMDB 缓存全在 ETC → 重装后「数据全都在」）：
-#   $TRIM_PKGETC = /vol[x]/@appetc/fntvplus → config.json（全部设置 + 凭证密文）、
-#                                             凭证加密盐、TMDB 详情缓存、弹幕缓存
-#   $TRIM_PKGVAR = /vol[x]/@appdata/fntvplus → 运行日志（fntvplus.log / client.log）、反馈附件
+# fnOS 真实目录布局：
+#   $TRIM_PKGETC = /var/apps/fntvplus/etc -> 软链指向 /vol[x]/@appconf/fntvplus
+#                  存放 config.json（全部设置 + 加密飞牛授权 token）、.fntvplus-key、TMDB/弹幕缓存
+#   $TRIM_PKGVAR = /var/apps/fntvplus/var -> 软链指向 /vol[x]/@appdata/fntvplus
+#                  存放运行日志（fntvplus.log / client.log）、反馈附件
 #
-# 浏览器本地（fnOS 站点 localStorage）存有少量界面偏好（主题/轮播样式等），
-# 服务端卸载删不到 —— 需用户在浏览器清除站点数据，向导文案已注明。
-#
-# 防误删：仅当路径以 @appetc/fntvplus（或 @appdata/fntvplus/etc）结尾时才执行删除。
-# 动作与路径输出到 fnOS 安装日志（应用中心卸载详情可见），便于核对。
+# 注意：直接 rm -rf 软链只会删除软链本身而不清空真实物理目录；
+# 必须先 readlink -f 解析到物理目录，再清空其下全部内容（含隐藏点文件 .fntvplus-key）。
 
 choice="${wizard_delete_data:-${WIZARD_DELETE_DATA:-}}"
 case "$choice" in
@@ -21,43 +19,102 @@ case "$choice" in
     *) choice="no" ;;
 esac
 
-echo "[fntvplus] 卸载数据处理: wizard_delete_data=${wizard_delete_data:-未设置(按保留处理)}"
-echo "[fntvplus] 数据目录: ETC=${TRIM_PKGETC:-未设置} VAR=${TRIM_PKGVAR:-未设置}"
+echo "[fntvplus] 卸载数据处理: wizard_delete_data=${wizard_delete_data:-未设置(按保留处理)} -> choice=$choice"
+echo "[fntvplus] 环境变量目录: ETC=${TRIM_PKGETC:-未设置} VAR=${TRIM_PKGVAR:-未设置}"
+
+is_safe_etc_dir() {
+    local p="${1%/}"
+    case "$p" in
+        */@appconf/fntvplus | */@appetc/fntvplus | */@appdata/fntvplus/etc | /var/apps/fntvplus/etc)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+is_safe_var_dir() {
+    local p="${1%/}"
+    case "$p" in
+        */@appdata/fntvplus | /var/apps/fntvplus/var)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+purge_dir() {
+    local kind="$1"
+    local raw="${2%/}"
+    [ -n "$raw" ] || return 1
+
+    local real=""
+    if command -v readlink >/dev/null 2>&1; then
+        real="$(readlink -f "$raw" 2>/dev/null || true)"
+    fi
+    real="${real%/}"
+
+    local target=""
+    if [ -n "$real" ] && [ -d "$real" ]; then
+        if [ "$kind" = "etc" ] && is_safe_etc_dir "$real"; then
+            target="$real"
+        elif [ "$kind" = "var" ] && is_safe_var_dir "$real"; then
+            target="$real"
+        fi
+    fi
+    if [ -z "$target" ] && [ -d "$raw" ]; then
+        if [ "$kind" = "etc" ] && is_safe_etc_dir "$raw"; then
+            target="$raw"
+        elif [ "$kind" = "var" ] && is_safe_var_dir "$raw"; then
+            target="$raw"
+        fi
+    fi
+
+    if [ -z "$target" ]; then
+        echo "[fntvplus] 跳过非预期目录 (kind=$kind raw=$raw real=${real:-<empty>})"
+        return 1
+    fi
+
+    echo "[fntvplus] 清空目录内容 (kind=$kind target=$target)"
+    # 清空目录内全部普通文件、子目录与隐藏点文件（如 .fntvplus-key）
+    find "$target" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
+    # 若本身是物理目录而非软链，顺带移除空目录
+    if [ ! -L "$target" ]; then
+        rm -rf -- "$target" 2>/dev/null || true
+    fi
+    return 0
+}
 
 if [ "$choice" = "yes" ]; then
     deleted=0
-    # etc：设置 / 凭证密文 / 加密盐 / TMDB 缓存 / 弹幕缓存 —— 重装后数据残留的主因，必须清
-    if [ -n "$TRIM_PKGETC" ]; then
-        case "$TRIM_PKGETC" in
-            *@appetc/fntvplus | *@appdata/fntvplus/etc)
-                echo "[fntvplus] 删除配置与缓存目录: $TRIM_PKGETC"
-                rm -rf "$TRIM_PKGETC" && deleted=1
-                ;;
-            *)
-                echo "[fntvplus] 配置目录路径异常（$TRIM_PKGETC），跳过删除以策安全"
-                ;;
-        esac
-    else
-        echo "[fntvplus] 未提供配置目录（TRIM_PKGETC），跳过（如重装后设置仍在，请反馈安装日志）"
+
+    # 1. 清理环境变量给出的配置与运行目录（先解析软链到真实目录）
+    if [ -n "${TRIM_PKGETC:-}" ]; then
+        purge_dir etc "$TRIM_PKGETC" && deleted=1
     fi
-    # var：运行日志 / 反馈附件
-    if [ -n "$TRIM_PKGVAR" ]; then
-        case "$TRIM_PKGVAR" in
-            *@appdata/fntvplus)
-                echo "[fntvplus] 删除运行数据目录: $TRIM_PKGVAR"
-                rm -rf "$TRIM_PKGVAR" && deleted=1
-                ;;
-            *)
-                echo "[fntvplus] 运行目录路径异常（$TRIM_PKGVAR），跳过删除以策安全"
-                ;;
-        esac
-    else
-        echo "[fntvplus] 未提供运行目录（TRIM_PKGVAR），跳过"
+    if [ -n "${TRIM_PKGVAR:-}" ]; then
+        purge_dir var "$TRIM_PKGVAR" && deleted=1
     fi
+
+    # 2. 兜底清理标准路径（兼容部分 fnOS 版本卸载回调未传 TRIM_PKGETC 或仅删软链的情形）
+    for d in /var/apps/fntvplus/etc /vol*/@appconf/fntvplus /vol*/@appetc/fntvplus; do
+        if [ -e "$d" ]; then
+            purge_dir etc "$d" && deleted=1
+        fi
+    done
+    for d in /var/apps/fntvplus/var /vol*/@appdata/fntvplus; do
+        if [ -e "$d" ]; then
+            purge_dir var "$d" && deleted=1
+        fi
+    done
+
     if [ "$deleted" = "1" ]; then
-        echo "[fntvplus] 服务端数据已删除；浏览器本地界面偏好（主题/轮播样式等）需清除浏览器站点数据"
+        echo "[fntvplus] 服务端配置、授权凭据与缓存已彻底清空；重装后将自动触发浏览器本地缓存重置并要求重新授权"
     else
-        echo "[fntvplus] 两个数据目录均未删除（路径校验未通过），请在应用中心查看安装日志并反馈"
+        echo "[fntvplus] 未发现待清理的数据目录（可能已为空）"
     fi
 else
     echo "[fntvplus] 用户选择保留数据 -> 未做任何删除（重装 AniBox 后设置与缓存自动恢复）"

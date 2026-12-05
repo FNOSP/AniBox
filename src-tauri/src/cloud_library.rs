@@ -67,6 +67,10 @@ pub struct CloudItem {
     /// 0 = 未命中（未匹配或尚未刮削）。
     #[serde(default)]
     pub tmdb_id: i64,
+    /// 刮削命中后回写的 Bangumi subject_id（动漫区/动画标签优先按 BGM 匹配）。
+    /// 0 = 未命中。
+    #[serde(default)]
+    pub bgm_id: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -383,8 +387,9 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
             year: p.year,
             season: p.season,
             episode: p.episode,
-            // 扫描阶段还没有 TMDB 结果，由 scrape 回写
+            // 扫描阶段还没有元数据匹配结果，由 scrape 回写
             tmdb_id: 0,
+            bgm_id: 0,
         });
     }
     // full + prune_missing=false → 只合并不丢条目（网盘上暂时看不到的文件保留原记录）
@@ -625,6 +630,7 @@ pub async fn cloud_library_title(
     }
 
     let target_tmdb = resolved.as_ref().map(|(_, m)| m.tmdb_id).unwrap_or(0);
+    let target_bgm = resolved.as_ref().map(|(_, m)| m.bgm_id).unwrap_or(0);
     let target_media = resolved
         .as_ref()
         .map(|(_, m)| m.media_type.clone())
@@ -632,7 +638,7 @@ pub async fn cloud_library_title(
 
     let root_prefix = root_name.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-    // 收集属于该剧的所有文件：标题归一化相同，或 tmdbId 相同
+    // 收集属于该剧的所有文件：标题归一化相同，或 tmdbId / bgmId 相同
     let mut files: Vec<Value> = Vec::new();
     for it in &lib.items {
         // [lc-2585] 限定到某个媒体根
@@ -651,6 +657,9 @@ pub async fn cloud_library_title(
         if !belongs && target_tmdb > 0 && it.tmdb_id == target_tmdb {
             belongs = true;
         }
+        if !belongs && target_bgm > 0 && it.bgm_id == target_bgm {
+            belongs = true;
+        }
         if !belongs || media != target_media {
             continue;
         }
@@ -666,6 +675,7 @@ pub async fn cloud_library_title(
             "episode": it.episode,
             "folderPath": it.folder_path,
             "tmdbId": it.tmdb_id,
+            "bgmId": it.bgm_id,
         }));
     }
     files.sort_by(|a, b| {
@@ -710,11 +720,11 @@ pub async fn cloud_library_health() -> Result<Value, String> {
     for l in &st.libs {
         let since_scan = if l.scanned_at_ms == 0 { u64::MAX } else { now.saturating_sub(l.scanned_at_ms) };
         let since_scrape = if l.scraped_at_ms == 0 { u64::MAX } else { now.saturating_sub(l.scraped_at_ms) };
-        // 未刮削数量：索引里有 tmdbId=0 的条目（仅限于有标题的）
+        // 未刮削数量：索引里既没有 tmdbId 也没有 bgmId 的条目（仅限于有标题的）
         let unscraped = l
             .items
             .iter()
-            .filter(|i| !i.title.trim().is_empty() && i.tmdb_id == 0)
+            .filter(|i| !i.title.trim().is_empty() && i.tmdb_id == 0 && i.bgm_id == 0)
             .count();
         rows.push(json!({
             "provider": l.provider,
@@ -1063,6 +1073,18 @@ pub struct CloudMeta {
     pub overview: String,
     #[serde(default)]
     pub rating: f64,
+    /// Bangumi subject_id（动漫区/动画标签双源融合时保留；TMDB 落空时可单独作为主键）
+    #[serde(default)]
+    pub bgm_id: i64,
+    /// 最终裁决主源：`"bgm"` | `"tmdb"`（空串兼容历史缓存，按 TMDB 处理）
+    #[serde(default)]
+    pub source: String,
+    /// 题材/标签（如 `["动画", "奇幻"]`），用于判定是否命中动漫/动画标签
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// 原名（日文/英文原题），用于双源交叉补搜与详情页展示
+    #[serde(default)]
+    pub original_title: String,
 }
 
 /// 一季的元数据（只保留展示需要的字段）
@@ -1141,87 +1163,122 @@ const MAX_SEASON_FETCH_PER_SCRAPE: usize = 40;
 /// 命中即零请求）。季号取索引里该剧实际出现过的季 + TMDB 声明的常规季（1..=N，
 /// 跳过 0 = 特别篇；索引里出现过 0 才拉）。
 async fn fetch_seasons_for_meta(meta: &mut CloudMeta, wanted_seasons: &[u32]) {
-    if meta.media_type != "tv" || meta.tmdb_id <= 0 {
+    if meta.media_type != "tv" || (meta.tmdb_id <= 0 && meta.bgm_id <= 0) {
         return;
     }
-    // 剧级字段（简介/背景/评分）走 show_details 的同一次 append
-    if meta.overview.is_empty() || meta.backdrop.is_empty() {
-        let mut arg = json!({ "tmdbId": meta.tmdb_id, "mediaType": "tv" });
-        // 已知标题时用精确 id 锚（resolve_tmdb_id 优先 trim_id/tmdbId，标题只做兜底）
-        arg["title"] = json!(meta.title);
-        if let Ok(d) = crate::tmdb::tmdb_show_details(arg).await {
-            if meta.overview.is_empty() {
-                meta.overview = d.get("overview").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let bgm_primary = meta.source == "bgm";
+
+    if meta.tmdb_id > 0 {
+        // 剧级字段（简介/背景/评分）走 show_details 的同一次 append
+        // 当 BGM 为主源时，只补缺失字段（尤其是横图 backdrop），绝不覆盖 BGM 的标题/简介/评分/封面
+        if meta.overview.is_empty() || meta.backdrop.is_empty() || meta.genres.is_empty() {
+            let mut arg = json!({ "tmdbId": meta.tmdb_id, "mediaType": "tv" });
+            arg["title"] = json!(meta.title);
+            if let Ok(d) = crate::tmdb::tmdb_show_details(arg).await {
+                if meta.overview.is_empty() {
+                    meta.overview = d.get("overview").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                }
+                if meta.backdrop.is_empty() {
+                    meta.backdrop = d
+                        .get("backdrop")
+                        .or_else(|| d.get("heroBackdrop"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                }
+                if meta.rating == 0.0 {
+                    meta.rating = d
+                        .get("rating")
+                        .and_then(|x| x.as_f64())
+                        .or_else(|| d.get("voteAverage").and_then(|x| x.as_f64()))
+                        .unwrap_or(0.0);
+                }
+                if meta.poster.is_empty() {
+                    meta.poster = d.get("poster").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                }
+                if meta.year == 0 {
+                    meta.year = d
+                        .get("year")
+                        .and_then(|x| x.as_str())
+                        .and_then(|s| s.get(..4))
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .unwrap_or(0);
+                }
+                if meta.original_title.is_empty() {
+                    meta.original_title = d
+                        .get("originalTitle")
+                        .or_else(|| d.get("original_title"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                }
+                if !bgm_primary && meta.genres.is_empty() {
+                    if let Some(arr) = d.get("genres").and_then(|x| x.as_array()) {
+                        meta.genres = arr
+                            .iter()
+                            .filter_map(|x| x.as_str().map(str::trim))
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect();
+                    }
+                }
             }
-            if meta.backdrop.is_empty() {
-                meta.backdrop = d
-                    .get("backdrop")
-                    .or_else(|| d.get("heroBackdrop"))
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string();
+        }
+
+        let mut seasons: Vec<CloudSeason> = Vec::new();
+        for sn in wanted_seasons {
+            let arg = json!({ "tmdbId": meta.tmdb_id, "seasonNumber": *sn });
+            let Ok(season_doc) = crate::tmdb::tmdb_season_stills(arg).await else {
+                continue;
+            };
+            let mut episodes: Vec<CloudEpisode> = Vec::new();
+            if let Some(arr) = season_doc.get("episodes").and_then(|x| x.as_array()) {
+                for e in arr {
+                    let Some(num) = e.get("episodeNumber").and_then(|x| x.as_i64()) else {
+                        continue;
+                    };
+                    if num <= 0 {
+                        continue;
+                    }
+                    episodes.push(CloudEpisode {
+                        episode_number: num as u32,
+                        name: e.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        overview: e.get("overview").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        still: e.get("still").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        air_date: e.get("airDate").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        runtime: 0,
+                    });
+                }
             }
-            if meta.rating == 0.0 {
-                meta.rating = d
-                    .get("rating")
-                    .and_then(|x| x.as_f64())
-                    .or_else(|| d.get("voteAverage").and_then(|x| x.as_f64()))
-                    .unwrap_or(0.0);
+            if episodes.is_empty() {
+                continue;
             }
-            if meta.poster.is_empty() {
-                meta.poster = d.get("poster").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            }
-            if meta.year == 0 {
-                meta.year = d
-                    .get("year")
-                    .and_then(|x| x.as_str())
-                    .and_then(|s| s.get(..4))
-                    .and_then(|s| s.parse::<u32>().ok())
-                    .unwrap_or(0);
-            }
+            seasons.push(CloudSeason {
+                season_number: *sn,
+                name: if *sn == 0 { "特别篇".to_string() } else { format!("第 {sn} 季") },
+                poster: String::new(),
+                overview: String::new(),
+                episodes,
+            });
+        }
+        seasons.sort_by_key(|s| s.season_number);
+        if !seasons.is_empty() {
+            meta.seasons = seasons;
         }
     }
 
-    let mut seasons: Vec<CloudSeason> = Vec::new();
-    for sn in wanted_seasons {
-        let arg = json!({ "tmdbId": meta.tmdb_id, "seasonNumber": *sn });
-        let Ok(season_doc) = crate::tmdb::tmdb_season_stills(arg).await else {
-            continue;
-        };
-        let mut episodes: Vec<CloudEpisode> = Vec::new();
-        if let Some(arr) = season_doc.get("episodes").and_then(|x| x.as_array()) {
-            for e in arr {
-                let Some(num) = e.get("episodeNumber").and_then(|x| x.as_i64()) else {
-                    continue;
-                };
-                if num <= 0 {
-                    continue;
-                }
-                episodes.push(CloudEpisode {
-                    episode_number: num as u32,
-                    name: e.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    overview: e.get("overview").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    still: e.get("still").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    air_date: e.get("airDate").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                    runtime: 0,
-                });
-            }
-        }
-        if episodes.is_empty() {
-            continue;
-        }
-        seasons.push(CloudSeason {
-            season_number: *sn,
-            name: if *sn == 0 { "特别篇".to_string() } else { format!("第 {sn} 季") },
-            poster: String::new(),
-            overview: String::new(),
-            episodes,
-        });
+    // BGM 命中（纯 BGM 或双命中且 BGM 为主源）→ 拉取 BGM 本篇分集：
+    //   · TMDB 落空时：直接构建完整季集（中文集名/简介/播出日）
+    //   · 双命中时：保留 TMDB 单集剧照 still，同时用 BGM 中文集名/简介补齐与升权
+    if meta.bgm_id > 0 && (bgm_primary || meta.seasons.is_empty()) {
+        let target_season = wanted_seasons
+            .iter()
+            .copied()
+            .find(|&s| s > 0)
+            .unwrap_or(1);
+        crate::cloud_match::fetch_bgm_episodes_for_meta(meta, target_season).await;
     }
-    seasons.sort_by_key(|s| s.season_number);
-    if !seasons.is_empty() {
-        meta.seasons = seasons;
-    }
+
     meta.seasons_at_ms = now_ms();
 }
 
@@ -1243,13 +1300,15 @@ pub async fn cloud_library_scrape(provider: String, force: Option<bool>) -> Resu
     let Some(lib_idx) = st.libs.iter().position(|l| l.provider == provider) else {
         return Err("该网盘还没有库索引，请先「加入媒体库」扫描".into());
     };
-    // 分组：key -> (media, 展示标题, 年份, 候选标题列表, 该剧出现过的季号集合)
+    // 分组：key -> (media, 展示标题, 年份, 候选标题列表, 该剧出现过的季号集合, 是否动漫区, 最大集数)
     struct Group {
         media: String,
         title: String,
         year: u32,
         candidates: Vec<String>,
         seasons: std::collections::BTreeSet<u32>,
+        anime_path: bool,
+        max_episode: u32,
     }
     let mut groups: std::collections::BTreeMap<String, Group> = Default::default();
     for it in &st.libs[lib_idx].items {
@@ -1264,6 +1323,8 @@ pub async fn cloud_library_scrape(provider: String, force: Option<bool>) -> Resu
             year: it.year,
             candidates: Vec::new(),
             seasons: Default::default(),
+            anime_path: false,
+            max_episode: 0,
         });
         // 候选来源：search_titles（新索引）+ 主标题（旧索引没有 searchTitles）
         if entry.candidates.is_empty() {
@@ -1273,80 +1334,72 @@ pub async fn cloud_library_scrape(provider: String, force: Option<bool>) -> Resu
                 entry.candidates = it.search_titles.clone();
             }
         }
+        if !entry.anime_path && crate::cloud_match::is_anime_path(&it.folder_path, &it.parent) {
+            entry.anime_path = true;
+        }
         if it.kind == "episode" {
             entry.seasons.insert(it.season.max(1));
             if it.season == 0 {
                 entry.seasons.insert(1);
+            }
+            if it.episode > entry.max_episode {
+                entry.max_episode = it.episode;
             }
         }
     }
     let force = force.unwrap_or(false);
     let mut meta = load_meta();
     let mut matched = 0usize;
+    let mut bgm_matched = 0usize;
+    let mut tmdb_matched = 0usize;
     let mut skipped = 0usize;
     let mut unmatched: Vec<String> = Vec::new();
     let mut seasons_fetched = 0usize;
 
     for (key, group) in &groups {
-        // 已有结果：不重搜，但缺季集的 tv 条目按 TTL 补拉（追更场景）
+        // 已有结果：不重搜，但若属于动漫区或命中动画标签且尚未接入 BGM，则自动升级一次双源匹配；
+        // 其余仅对缺季集的 tv 条目按 TTL 补拉（追更场景）
         if !force {
             if let Some(existing) = meta.get(key) {
-                let stale = existing.media_type == "tv"
-                    && (existing.seasons.is_empty()
-                        || now_ms().saturating_sub(existing.seasons_at_ms) > SEASONS_TTL_MS)
-                    && seasons_fetched < MAX_SEASON_FETCH_PER_SCRAPE;
-                if !stale {
+                let needs_bgm_upgrade = existing.bgm_id == 0
+                    && (group.anime_path || crate::cloud_match::has_anime_tag(&existing.genres));
+                if !needs_bgm_upgrade {
+                    let stale = existing.media_type == "tv"
+                        && (existing.seasons.is_empty()
+                            || now_ms().saturating_sub(existing.seasons_at_ms) > SEASONS_TTL_MS)
+                        && seasons_fetched < MAX_SEASON_FETCH_PER_SCRAPE;
+                    if !stale {
+                        skipped += 1;
+                        continue;
+                    }
+                    let mut m = existing.clone();
+                    let mut wanted: Vec<u32> = group.seasons.iter().copied().collect();
+                    wanted.sort_unstable();
+                    wanted.dedup();
+                    fetch_seasons_for_meta(&mut m, &wanted).await;
+                    seasons_fetched += 1;
+                    meta.insert(key.clone(), m);
                     skipped += 1;
                     continue;
                 }
-                let mut m = existing.clone();
-                let mut wanted: Vec<u32> = group.seasons.iter().copied().collect();
-                // TMDB 声明了更多季就一并拉（用户库里可能只放了一部分）
-                wanted.sort_unstable();
-                wanted.dedup();
-                fetch_seasons_for_meta(&mut m, &wanted).await;
-                seasons_fetched += 1;
-                meta.insert(key.clone(), m);
-                skipped += 1;
-                continue;
             }
         }
 
-        // 多候选 × 带年/无年 = 最多 N*2 次搜索，命中即停
-        let mut hit: Option<CloudMeta> = None;
-        'search: for candidate in &group.candidates {
-            for with_year in [true, false] {
-                if with_year && group.year == 0 {
-                    continue;
-                }
-                let mut arg = json!({ "query": candidate, "mediaType": group.media });
-                if with_year {
-                    arg["year"] = json!(group.year);
-                }
-                let Ok(res) = crate::tmdb::tmdb_search(arg).await else {
-                    continue;
-                };
-                let Some(first) = res.get("items").and_then(|x| x.as_array()).and_then(|a| a.first()) else {
-                    continue;
-                };
-                let id = first.get("tmdbId").and_then(|v| v.as_i64()).unwrap_or(0);
-                if id == 0 {
-                    continue;
-                }
-                hit = Some(CloudMeta {
-                    tmdb_id: id,
-                    media_type: group.media.clone(),
-                    title: first.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    poster: first.get("poster").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    year: first.get("year").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
-                    backdrop: first.get("backdrop").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    overview: first.get("overview").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    rating: first.get("rating").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                    ..Default::default()
-                });
-                break 'search;
-            }
-        }
+        // 双源智能匹配（动漫区 TMDB+BGM 并发 + 交叉补搜 + BGM 权限最大；
+        // 命中动漫/动画标签优先 BGM；其余剧集/电影按 TMDB）
+        let ep_hint = if group.max_episode > 0 {
+            Some(group.max_episode as i64)
+        } else {
+            None
+        };
+        let hit = crate::cloud_match::scrape_group_dual(
+            &group.candidates,
+            group.year,
+            &group.media,
+            ep_hint,
+            group.anime_path,
+        )
+        .await;
 
         if let Some(mut m) = hit {
             // tv 命中 → 立刻补季集（受单次上限约束）
@@ -1360,6 +1413,11 @@ pub async fn cloud_library_scrape(provider: String, force: Option<bool>) -> Resu
                 fetch_seasons_for_meta(&mut m, &wanted).await;
                 seasons_fetched += 1;
             }
+            if m.source == "bgm" || (m.tmdb_id == 0 && m.bgm_id > 0) {
+                bgm_matched += 1;
+            } else {
+                tmdb_matched += 1;
+            }
             meta.insert(key.clone(), m);
             matched += 1;
         } else {
@@ -1368,14 +1426,15 @@ pub async fn cloud_library_scrape(provider: String, force: Option<bool>) -> Resu
     }
     save_meta(&meta)?;
 
-    // 把命中结果回写到索引条目（tmdb_id 供详情页/前端直接定位，免二次搜索）
+    // 把命中结果回写到索引条目（tmdb_id / bgm_id 供详情页/前端直接定位，免二次搜索）
     let mut applied = 0usize;
     for it in st.libs[lib_idx].items.iter_mut() {
         let media = if it.kind == "movie" { "movie" } else { "tv" };
         let key = meta_key(&it.title, media);
         if let Some(m) = meta.get(&key) {
-            if m.tmdb_id > 0 {
+            if m.tmdb_id > 0 || m.bgm_id > 0 {
                 it.tmdb_id = m.tmdb_id;
+                it.bgm_id = m.bgm_id;
                 applied += 1;
             }
         }
@@ -1386,6 +1445,8 @@ pub async fn cloud_library_scrape(provider: String, force: Option<bool>) -> Resu
     }
     Ok(json!({
         "matched": matched,
+        "bgmMatched": bgm_matched,
+        "tmdbMatched": tmdb_matched,
         "skipped": skipped,
         "unmatched": unmatched,
         "seasonsFetched": seasons_fetched,
@@ -1529,6 +1590,7 @@ mod tests {
             search_titles: vec![],
             folder_path: String::new(),
             tmdb_id: 0,
+            bgm_id: 0,
         }
     }
 
@@ -1581,6 +1643,7 @@ mod tests {
                     search_titles: p.search_titles.clone(),
                     folder_path: String::new(),
                     tmdb_id: 7,
+                    bgm_id: 0,
                 }],
                 cursor: vec![],
                 scraped_at_ms: 12345,
@@ -1621,6 +1684,7 @@ mod tests {
                         search_titles: sp.search_titles.clone(),
                         folder_path: String::new(),
                         tmdb_id: 9,
+                        bgm_id: 0,
                     }],
                     111,
                 ),
@@ -1633,6 +1697,22 @@ mod tests {
         assert!(refresh_parsed(&mut st));
         assert_eq!(st.libs[0].scraped_at_ms, 111, "无变化的库不该被清刮削时间");
         assert_eq!(st.libs[1].scraped_at_ms, 0, "有变化的库才清");
+    }
+
+    #[test]
+    fn cloud_item_and_meta_backward_compatible_without_bgm_fields() {
+        let old_item_json = r#"{"provider":"quark","fileId":"f1","parent":"p","name":"a.mkv","kind":"episode","title":"葬送的芙莉莲","tmdbId":209867}"#;
+        let it: CloudItem = serde_json::from_str(old_item_json).expect("旧 CloudItem JSON 应平滑反序列化");
+        assert_eq!(it.tmdb_id, 209867);
+        assert_eq!(it.bgm_id, 0);
+
+        let old_meta_json = r#"{"tmdbId":209867,"mediaType":"tv","title":"葬送的芙莉莲"}"#;
+        let m: CloudMeta = serde_json::from_str(old_meta_json).expect("旧 CloudMeta JSON 应平滑反序列化");
+        assert_eq!(m.tmdb_id, 209867);
+        assert_eq!(m.bgm_id, 0);
+        assert!(m.source.is_empty());
+        assert!(m.genres.is_empty());
+        assert!(m.original_title.is_empty());
     }
 
     /// 拿用户机器上的真实索引跑一次重算，验证「26 集归一成 1 部剧」。

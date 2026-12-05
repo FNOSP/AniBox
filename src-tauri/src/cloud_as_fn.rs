@@ -138,19 +138,28 @@ pub enum CloudGuid {
 /// `file_path`。尺寸取 w500：卡片宽度在 200~320 CSS px，w500 在高 DPI 下也够清晰，
 /// 且比 original 省一个数量级的流量。
 fn tmdb_url(file_path: &str) -> String {
-    if file_path.is_empty() {
+    let raw = file_path.trim();
+    if raw.is_empty() {
         return String::new();
     }
-    // 已经是完整 URL（http/https/已代理）就原样返回，避免重复包一层
-    if file_path.starts_with("http://") || file_path.starts_with("https://") {
-        return file_path.to_string();
+    // Bangumi 封面走内置代理（`http://fntvimg.localhost/__bgm/...`），避免国内直连 lain.bgm.tv 裂图
+    if let Some(rest) = raw
+        .strip_prefix("https://lain.bgm.tv")
+        .or_else(|| raw.strip_prefix("http://lain.bgm.tv"))
+        .or_else(|| raw.strip_prefix("//lain.bgm.tv"))
+    {
+        return format!("http://fntvimg.localhost/__bgm{rest}");
     }
-    let p = if file_path.starts_with('/') {
-        file_path.to_string()
+    // 已经是完整 URL（http/https/已代理）就原样返回，避免重复包一层
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return raw.to_string();
+    }
+    let p = if raw.starts_with('/') {
+        raw.to_string()
     } else {
-        format!("/{file_path}")
+        format!("/{raw}")
     };
-    if p.starts_with("/__tmdb/") {
+    if p.starts_with("/__tmdb/") || p.starts_with("/__bgm/") {
         return format!("http://fntvimg.localhost{p}");
     }
     format!("http://fntvimg.localhost/__tmdb/t/p/w500{p}")
@@ -251,9 +260,12 @@ fn pick_lib_cover(
         let media = if it.kind == "movie" { "movie" } else { "tv" };
         // ① 按索引原标题查（meta key 的天然来源）
         let mut hit = meta.get(&crate::cloud_library::meta_key_pub(&it.title, media));
-        // ② 兜底：按条目上的 tmdbId 反查（重扫后标题可能被规范化成别的写法）
+        // ② 兜底：按条目上的 tmdbId / bgmId 反查（重扫后标题可能被规范化成别的写法）
         if hit.is_none() && it.tmdb_id > 0 {
             hit = meta.values().find(|m| m.tmdb_id == it.tmdb_id);
+        }
+        if hit.is_none() && it.bgm_id > 0 {
+            hit = meta.values().find(|m| m.bgm_id == it.bgm_id);
         }
         let Some(m) = hit else { continue };
         if !m.backdrop.is_empty() || !m.poster.is_empty() {
@@ -291,8 +303,13 @@ pub fn items_as_json(lib_guid_str: &str, page: i64, page_size: i64) -> Option<Va
 
     // 按「作品」聚合成卡片（与前端 groupTitles 同口径：一句话 = 一个剧）
     let mut groups: Vec<ShowGroup> = group_items(&lib.items, &meta);
-    // 稳定顺序：先按标题，再按 tmdbId —— 首页横排与库页需要可预期的顺序
-    groups.sort_by(|a, b| a.title.cmp(&b.title).then(a.tmdb_id.cmp(&b.tmdb_id)));
+    // 稳定顺序：先按标题，再按 tmdbId / bgmId —— 首页横排与库页需要可预期的顺序
+    groups.sort_by(|a, b| {
+        a.title
+            .cmp(&b.title)
+            .then(a.tmdb_id.cmp(&b.tmdb_id))
+            .then(a.bgm_id.cmp(&b.bgm_id))
+    });
 
     let total = groups.len() as i64;
     let start = ((page.max(1) - 1) * page_size.max(1)) as usize;
@@ -325,6 +342,10 @@ pub struct ShowGroup {
     pub year: u32,
     pub media_type: String,
     pub tmdb_id: i64,
+    pub bgm_id: i64,
+    pub genres: Vec<String>,
+    pub source: String,
+    pub original_title: String,
     pub files: Vec<CloudItem>,
 }
 
@@ -371,10 +392,19 @@ pub fn group_items(
             continue;
         }
         let media = if it.kind == "movie" { "movie" } else { "tv" };
-        let m = meta.get(&crate::cloud_library::meta_key_pub(&it.title, media));
+        let mut m = meta.get(&crate::cloud_library::meta_key_pub(&it.title, media));
+        if m.is_none() && it.tmdb_id > 0 {
+            m = meta.values().find(|x| x.tmdb_id == it.tmdb_id);
+        }
+        if m.is_none() && it.bgm_id > 0 {
+            m = meta.values().find(|x| x.bgm_id == it.bgm_id);
+        }
         let tmdb_id = m.map(|x| x.tmdb_id).unwrap_or(0).max(it.tmdb_id);
+        let bgm_id = m.map(|x| x.bgm_id).unwrap_or(0).max(it.bgm_id);
         let key = if tmdb_id > 0 {
             format!("tmdb:{tmdb_id}")
+        } else if bgm_id > 0 {
+            format!("bgm:{bgm_id}")
         } else {
             format!("{media}|{}", crate::cloud_library::normalize_title_key_pub(&it.title))
         };
@@ -400,6 +430,10 @@ pub fn group_items(
             year: m.map(|x| x.year).unwrap_or(0).max(it.year),
             media_type: media.to_string(),
             tmdb_id,
+            bgm_id,
+            genres: m.map(|x| x.genres.clone()).unwrap_or_default(),
+            source: m.map(|x| x.source.clone()).unwrap_or_default(),
+            original_title: m.map(|x| x.original_title.clone()).unwrap_or_default(),
             files: Vec::new(),
         });
         g.files.push(it.clone());
@@ -453,6 +487,21 @@ pub fn show_card_json(provider: &str, g: &ShowGroup) -> Value {
     if g.tmdb_id > 0 {
         v["tmdb_id"] = json!(g.tmdb_id);
     }
+    if g.bgm_id > 0 {
+        v["bgm_id"] = json!(g.bgm_id);
+        if g.tmdb_id == 0 {
+            v["trim_id"] = json!(format!("bg{}", g.bgm_id));
+        }
+    }
+    if !g.genres.is_empty() {
+        v["genres"] = json!(g.genres);
+    }
+    if !g.original_title.is_empty() {
+        v["original_title"] = json!(g.original_title);
+    }
+    if !g.source.is_empty() {
+        v["_match_source"] = json!(g.source);
+    }
     v
 }
 
@@ -497,6 +546,11 @@ fn meta_of(
             return m.clone();
         }
     }
+    if g.bgm_id > 0 {
+        if let Some(m) = meta.values().find(|m| m.bgm_id == g.bgm_id) {
+            return m.clone();
+        }
+    }
     meta.get(&meta_key_pub(&g.title, media)).cloned().unwrap_or_default()
 }
 
@@ -536,8 +590,32 @@ pub fn show_detail_json(provider: &str, title: &str) -> Option<Value> {
         v["backdrop"] = json!(tmdb_url(&m.backdrop));
         v["backdrops"] = json!([tmdb_url(&m.backdrop)]);
     }
-    if g.tmdb_id > 0 {
-        v["tmdb_id"] = json!(g.tmdb_id);
+    let tmdb_id = g.tmdb_id.max(m.tmdb_id);
+    let bgm_id = g.bgm_id.max(m.bgm_id);
+    if tmdb_id > 0 {
+        v["tmdb_id"] = json!(tmdb_id);
+    }
+    if bgm_id > 0 {
+        v["bgm_id"] = json!(bgm_id);
+        if tmdb_id == 0 {
+            v["trim_id"] = json!(format!("bg{bgm_id}"));
+        }
+    }
+    let genres = if !m.genres.is_empty() { &m.genres } else { &g.genres };
+    if !genres.is_empty() {
+        v["genres"] = json!(genres);
+    }
+    let original_title = if !m.original_title.is_empty() {
+        &m.original_title
+    } else {
+        &g.original_title
+    };
+    if !original_title.is_empty() {
+        v["original_title"] = json!(original_title);
+    }
+    let match_source = if !m.source.is_empty() { &m.source } else { &g.source };
+    if !match_source.is_empty() {
+        v["_match_source"] = json!(match_source);
     }
     Some(v)
 }
@@ -860,6 +938,7 @@ mod tests {
             search_titles: vec![],
             folder_path: String::new(),
             tmdb_id: 300126,
+            bgm_id: 0,
         }];
         let groups = group_items(&items, &meta_map);
         assert_eq!(groups.len(), 1);
@@ -935,6 +1014,10 @@ mod tests {
             year: 2020,
             media_type: "tv".into(),
             tmdb_id: 999,
+            bgm_id: 0,
+            genres: vec![],
+            source: String::new(),
+            original_title: String::new(),
             files: vec![],
         };
         let m = meta_of(&meta_map, &g, "tv");
@@ -955,6 +1038,10 @@ mod tests {
             year: 2026,
             media_type: "tv".into(),
             tmdb_id: 300126,
+            bgm_id: 0,
+            genres: vec![],
+            source: "tmdb".into(),
+            original_title: String::new(),
             files: vec![],
         };
         let card = show_card_json("quark", &g);
@@ -1001,8 +1088,98 @@ mod tests {
             search_titles: vec![],
             folder_path: String::new(),
             tmdb_id: 0,
+            bgm_id: 0,
         }];
         let groups = group_items(&items, &meta_map);
         assert_eq!(groups[0].poster, "/bd.jpg", "没有竖版海报时应退回横图");
+    }
+
+    #[test]
+    fn bgm_image_url_rewrites_to_local_proxy() {
+        assert_eq!(
+            tmdb_url("https://lain.bgm.tv/pic/cover/l/ab/cd/12345.jpg"),
+            "http://fntvimg.localhost/__bgm/pic/cover/l/ab/cd/12345.jpg"
+        );
+        assert_eq!(
+            tmdb_url("//lain.bgm.tv/pic/cover/l/ab/cd/12345.jpg"),
+            "http://fntvimg.localhost/__bgm/pic/cover/l/ab/cd/12345.jpg"
+        );
+        assert_eq!(
+            tmdb_url("/__bgm/pic/cover/l/ab/cd/12345.jpg"),
+            "http://fntvimg.localhost/__bgm/pic/cover/l/ab/cd/12345.jpg"
+        );
+    }
+
+    #[test]
+    fn bgm_only_show_aggregates_and_emits_bgm_metadata() {
+        use crate::cloud_library::meta_key_pub;
+        use std::collections::BTreeMap;
+        let mut meta_map: BTreeMap<String, CloudMeta> = BTreeMap::new();
+        meta_map.insert(
+            meta_key_pub("冷门新番", "tv"),
+            CloudMeta {
+                tmdb_id: 0,
+                bgm_id: 512345,
+                source: "bgm".into(),
+                media_type: "tv".into(),
+                title: "冷门新番".into(),
+                original_title: "マイナーアニメ".into(),
+                poster: "https://lain.bgm.tv/pic/cover/l/11/22/512345.jpg".into(),
+                year: 2026,
+                genres: vec!["动画".into(), "奇幻".into()],
+                ..Default::default()
+            },
+        );
+        let items = vec![
+            CloudItem {
+                provider: "quark".into(),
+                file_id: "f1".into(),
+                parent: "冷门新番".into(),
+                name: "01.mkv".into(),
+                size: 1,
+                kind: "episode".into(),
+                title: "冷门新番".into(),
+                ep_title: String::new(),
+                year: 2026,
+                season: 1,
+                episode: 1,
+                search_titles: vec![],
+                folder_path: "动漫/冷门新番".into(),
+                tmdb_id: 0,
+                bgm_id: 512345,
+            },
+            CloudItem {
+                provider: "quark".into(),
+                file_id: "f2".into(),
+                parent: "冷门新番".into(),
+                name: "02.mkv".into(),
+                size: 1,
+                kind: "episode".into(),
+                title: "冷门新番别名".into(),
+                ep_title: String::new(),
+                year: 2026,
+                season: 1,
+                episode: 2,
+                search_titles: vec![],
+                folder_path: "动漫/冷门新番".into(),
+                tmdb_id: 0,
+                bgm_id: 512345,
+            },
+        ];
+        let groups = group_items(&items, &meta_map);
+        assert_eq!(groups.len(), 1, "相同 bgm_id 应聚合成一部作品");
+        let g = &groups[0];
+        assert_eq!(g.bgm_id, 512345);
+        assert_eq!(g.tmdb_id, 0);
+        let card = show_card_json("quark", g);
+        assert_eq!(card.get("bgm_id").and_then(|v| v.as_i64()), Some(512345));
+        assert_eq!(card.get("trim_id").and_then(|v| v.as_str()), Some("bg512345"));
+        assert_eq!(card.get("_match_source").and_then(|v| v.as_str()), Some("bgm"));
+        assert_eq!(
+            card.get("poster").and_then(|v| v.as_str()),
+            Some("http://fntvimg.localhost/__bgm/pic/cover/l/11/22/512345.jpg")
+        );
+        let m = meta_of(&meta_map, g, "tv");
+        assert_eq!(m.bgm_id, 512345);
     }
 }

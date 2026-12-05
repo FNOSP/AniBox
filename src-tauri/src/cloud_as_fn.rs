@@ -322,6 +322,23 @@ pub fn items_as_json(lib_guid_str: &str, page: i64, page_size: i64) -> Option<Va
     Some(json!({ "list": list, "total": total }))
 }
 
+/// 聚合所有本地网盘媒体库的作品卡片（纯本地索引，零网络，供演员页入库匹配复用）。
+pub fn all_show_cards_json() -> Vec<Value> {
+    let store = load_index_for_as_fn();
+    let meta = load_meta_for_as_fn();
+    let mut out = Vec::new();
+    for lib in &store.libs {
+        if lib.items.is_empty() {
+            continue;
+        }
+        let groups = group_items(&lib.items, &meta);
+        for g in &groups {
+            out.push(show_card_json(&lib.provider, g));
+        }
+    }
+    out
+}
+
 /// 一部作品的分组（同剧多集合并成一张卡）。
 pub struct ShowGroup {
     /// 展示标题：优先用刮削后的正式名（`欺诈游戏`），没有才是解析出的标题

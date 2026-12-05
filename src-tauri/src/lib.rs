@@ -1783,6 +1783,56 @@ async fn get_items_global(
 const LIB_MATCH_PAGE_SIZE: usize = 60;
 const LIB_MATCH_MAX_PAGES: usize = 20; // 上限 1200 条（库内影视条目通常远低于此）
 
+fn library_item_summary(it: &Value) -> Value {
+    let s = |keys: &[&str]| -> String {
+        for k in keys {
+            if let Some(v) = it.get(*k).and_then(|x| x.as_str()) {
+                let t = v.trim();
+                if !t.is_empty() {
+                    return t.to_string();
+                }
+            }
+        }
+        String::new()
+    };
+    let guid = s(&["guid", "Guid"]);
+    let title = s(&["title", "name", "tv_title"]);
+    let tv_title = s(&["tv_title", "tvTitle"]);
+    let typ = s(&["type", "media_type"]);
+    let poster = s(&["poster", "poster_path"]);
+    let release_date = s(&["release_date", "air_date", "date"]);
+    let vote_average = it
+        .get("vote_average")
+        .and_then(|v| {
+            v.as_str()
+                .map(|x| x.to_string())
+                .or_else(|| v.as_f64().map(|n| format!("{n:.1}")))
+        })
+        .unwrap_or_default();
+    let tmdb_id = it
+        .get("tmdb_id")
+        .or_else(|| it.get("tmdbId"))
+        .and_then(|v| v.as_i64())
+        .filter(|n| *n > 0);
+    let mut obj = json!({
+        "guid": guid,
+        "title": title,
+        "type": typ,
+        "poster": poster,
+        "release_date": release_date,
+    });
+    if !tv_title.is_empty() {
+        obj["tv_title"] = json!(tv_title);
+    }
+    if !vote_average.is_empty() {
+        obj["vote_average"] = json!(vote_average);
+    }
+    if let Some(tid) = tmdb_id {
+        obj["tmdb_id"] = json!(tid);
+    }
+    obj
+}
+
 #[tauri::command]
 async fn match_library_works(state: State<'_, AppState>, arg: Value) -> Result<Value, String> {
     let works = arg
@@ -1791,52 +1841,91 @@ async fn match_library_works(state: State<'_, AppState>, arg: Value) -> Result<V
         .cloned()
         .unwrap_or_default();
     if works.is_empty() {
-        return Ok(json!({ "owned": [], "guids": [], "libraryCount": 0 }));
+        return Ok(json!({ "owned": [], "guids": [], "items": [], "libraryCount": 0 }));
     }
     let cfg = state.config.read().await.clone();
-    let client = fnapi::new_client();
     let mut items: Vec<Value> = Vec::new();
-    for page in 1..=LIB_MATCH_MAX_PAGES {
-        let v = client
-            .call(
-                &cfg.server,
-                "/v/api/v1/item/list",
-                "POST",
-                &cfg.token,
-                Some(json!({
-                    "tags": { "type": ["Movie", "TV"] },
-                    "sort_type": "DESC",
-                    "sort_column": "create_time",
-                    "exclude_grouped_video": 1,
-                    "page": page,
-                    "page_size": LIB_MATCH_PAGE_SIZE
-                })),
-            )
-            .await?;
-        let list = v
-            .get("list")
-            .and_then(|x| x.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let n = list.len();
-        items.extend(list);
-        // [lc-1727] 空页 / 本页不足一页 → 已到底（与前端 shouldLoadMore 同口径）
-        if n == 0 || !should_load_more(items.len(), None, LIB_MATCH_PAGE_SIZE) {
-            break;
+    let mut fn_err: Option<String> = None;
+    if !cfg.server.trim().is_empty() && !cfg.token.trim().is_empty() {
+        let client = fnapi::new_client();
+        for page in 1..=LIB_MATCH_MAX_PAGES {
+            match client
+                .call(
+                    &cfg.server,
+                    "/v/api/v1/item/list",
+                    "POST",
+                    &cfg.token,
+                    Some(json!({
+                        "tags": { "type": ["Movie", "TV"] },
+                        "sort_type": "DESC",
+                        "sort_column": "create_time",
+                        "exclude_grouped_video": 1,
+                        "page": page,
+                        "page_size": LIB_MATCH_PAGE_SIZE
+                    })),
+                )
+                .await
+            {
+                Ok(v) => {
+                    let list = v
+                        .get("list")
+                        .and_then(|x| x.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let n = list.len();
+                    items.extend(list);
+                    // [lc-1727] 空页 / 本页不足一页 → 已到底（与前端 shouldLoadMore 同口径）
+                    if n == 0 || !should_load_more(items.len(), None, LIB_MATCH_PAGE_SIZE) {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    fn_err = Some(e);
+                    break;
+                }
+            }
         }
     }
+    // 并入本地网盘媒体库作品（纯本地索引，零网络，支持未连飞牛时也能匹配网盘库）
+    let cloud_items = cloud_as_fn::all_show_cards_json();
+    items.extend(cloud_items);
+
+    if items.is_empty() {
+        if let Some(e) = fn_err {
+            return Err(e);
+        }
+    }
+
+    let mut by_guid: std::collections::HashMap<String, Value> =
+        std::collections::HashMap::with_capacity(items.len());
+    for it in &items {
+        if let Some(g) = it
+            .get("guid")
+            .or_else(|| it.get("Guid"))
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
+            by_guid.entry(g.to_string()).or_insert_with(|| library_item_summary(it));
+        }
+    }
+
     let idx = libmatch::build_index(&items);
     let mut owned: Vec<bool> = Vec::with_capacity(works.len());
     let mut guids: Vec<Option<String>> = Vec::with_capacity(works.len());
+    let mut matched_items: Vec<Option<Value>> = Vec::with_capacity(works.len());
     for w in &works {
         let key = libmatch::WorkKey::from_json(w);
         let g = libmatch::match_work(&idx, &key);
+        let summary = g.as_ref().and_then(|guid| by_guid.get(guid).cloned());
         owned.push(g.is_some());
         guids.push(g);
+        matched_items.push(summary);
     }
     Ok(json!({
         "owned": owned,
         "guids": guids,
+        "items": matched_items,
         "libraryCount": items.len()
     }))
 }

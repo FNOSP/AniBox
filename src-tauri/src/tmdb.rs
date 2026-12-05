@@ -2087,13 +2087,61 @@ pub async fn tmdb_search(arg: Value) -> Result<Value, String> {
 ///     knownFor, works[] }
 /// `works` 合并 `combined_credits.cast` + `crew`：按 (media_type, id) 去重（cast 优先保留 character，
 /// crew 保留 job；同一作品两者都有时合并字段），只留 movie/tv，按 vote_count 降序、年份降序。
+/// 按姓名搜索 TMDB 人物（当上游演职人员条目缺 id 时兜底解析，按名字精确命中 → popularity 降序）。
+fn pick_search_person_id(d: &Value, name: &str) -> Option<i64> {
+    let arr = d.get("results").and_then(|v| v.as_array())?;
+    let needle = name.trim().to_lowercase();
+    let mut best: Option<(bool, f64, i64)> = None;
+    for item in arr {
+        let Some(id) = item.get("id").and_then(|v| v.as_i64()).filter(|i| *i > 0) else {
+            continue;
+        };
+        let nm = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+        let orig = item.get("original_name").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+        let exact = !needle.is_empty() && (nm == needle || orig == needle);
+        let pop = item.get("popularity").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let better = match best {
+            None => true,
+            Some((b_exact, b_pop, _)) => (exact && !b_exact) || (exact == b_exact && pop > b_pop),
+        };
+        if better {
+            best = Some((exact, pop, id));
+        }
+    }
+    best.map(|(_, _, id)| id)
+}
+
 #[tauri::command]
 pub async fn tmdb_person(arg: Value) -> Result<Value, String> {
-    let id = arg
+    let mut id = arg
         .get("id")
         .and_then(|v| v.as_i64())
         .filter(|i| *i > 0)
-        .ok_or_else(|| "tmdb_person 缺少合法 id".to_string())?;
+        .unwrap_or(0);
+    if id <= 0 {
+        let name = arg
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "tmdb_person 缺少合法 id 或姓名".to_string())?;
+        let name_key = format!("json:person:name:{}", name.to_lowercase());
+        if let Some(cached) = disk_cache::json_get(&name_key, CREDITS_TTL_SECS) {
+            if let Some(cid) = cached.get("id").and_then(|v| v.as_i64()).filter(|i| *i > 0) {
+                id = cid;
+            }
+        }
+        if id <= 0 {
+            let sp = format!(
+                "/3/search/person?query={}&language={LANG}&page=1",
+                urlencoding::encode(name)
+            );
+            let sr = get_json_person_mirror_first(&sp).await?;
+            id = pick_search_person_id(&sr, name)
+                .ok_or_else(|| format!("未在 TMDB 找到演职人员「{name}」"))?;
+            disk_cache::json_put(&name_key, &json!({ "id": id, "name": name }));
+        }
+    }
     let key = format!("json:person:{id}");
     if let Some(v) = disk_cache::json_get(&key, CREDITS_TTL_SECS) {
         crate::libmpv::trace(&format!("[tmdb] person 命中缓存 {key}"));
@@ -2315,6 +2363,26 @@ fn normalize_person(d: &Value, fallback_id: i64) -> Value {
         })
     });
 
+    let also_known_as: Vec<String> = d
+        .get("also_known_as")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            let mut seen = std::collections::HashSet::new();
+            let mut out = Vec::new();
+            for item in arr {
+                if let Some(s) = item.as_str().map(|x| x.trim()).filter(|x| !x.is_empty()) {
+                    if seen.insert(s.to_string()) {
+                        out.push(s.to_string());
+                        if out.len() >= 4 {
+                            break;
+                        }
+                    }
+                }
+            }
+            out
+        })
+        .unwrap_or_default();
+
     json!({
         "tmdbId": d.get("id").and_then(|v| v.as_i64()).unwrap_or(fallback_id),
         "name": str_of(d, "name"),
@@ -2325,6 +2393,8 @@ fn normalize_person(d: &Value, fallback_id: i64) -> Value {
         "deathday": str_of(d, "deathday"),
         "placeOfBirth": str_of(d, "place_of_birth"),
         "knownFor": str_of(d, "known_for_department"),
+        "gender": d.get("gender").and_then(|v| v.as_i64()).unwrap_or(0),
+        "alsoKnownAs": also_known_as,
         "works": works,
     })
 }
@@ -3576,6 +3646,25 @@ mod tests {
         assert_eq!(works[1]["title"], "权力的游戏");
         assert_eq!(works[1]["year"], "2011");
         assert_eq!(works[1]["episodeCount"], 73);
+    }
+
+    #[test]
+    fn pick_search_person_prefers_exact_name_then_popularity() {
+        let sr = json!({
+            "results": [
+                {"id": 100, "name": "张艺谋助理", "popularity": 90.0},
+                {"id": 200, "name": "张艺谋", "popularity": 25.0},
+                {"id": 300, "name": "张艺谋", "popularity": 42.0}
+            ]
+        });
+        assert_eq!(super::pick_search_person_id(&sr, "张艺谋"), Some(300));
+        let sr2 = json!({
+            "results": [
+                {"id": 11, "name": "Alpha", "popularity": 3.2},
+                {"id": 22, "name": "Beta", "popularity": 18.5}
+            ]
+        });
+        assert_eq!(super::pick_search_person_id(&sr2, "Gamma"), Some(22));
     }
 
     /// 季度剧照归一化（**离线、零网络**）：按 episode_number 升序、still 取 still_path、

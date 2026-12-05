@@ -125,8 +125,8 @@
   border-radius: 50%;
   /* [lc-1425] 同 .ep-mark.seen：压在海报上，改深色毛玻璃底（不再是主色渐变+反白） */
   background: rgba(10, 12, 18, 0.72);
-  backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
   color: rgba(255, 255, 255, 0.94);
   font-size: var(--fs-cap);
   display: flex;
@@ -259,8 +259,8 @@
   justify-content: center;
   color: rgba(255, 255, 255, 0.92);
   background: rgba(10, 12, 18, 0.35);
-  backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
   transition: background var(--dur-tap), color var(--dur-tap), transform var(--dur-tap);
 }
 .pa-btn:hover {
@@ -315,8 +315,8 @@
   color: var(--text-strong);
   border: 1px solid var(--line-strong);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
   z-index: 20;

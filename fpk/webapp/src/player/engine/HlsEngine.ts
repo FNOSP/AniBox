@@ -1,16 +1,19 @@
 // player/engine/HlsEngine.ts —— 原生 HTML5 Video + hls.js 主播放引擎。
 //
-// 取代旧版 ArtPlayer 封装：直接控制 <video> 元素与 hls.js 实例，
-// 零第三方 DOM/CSS 劫持，与 React Emby 风格 OSD、弹幕、双轨字幕无缝协同。
-//
-// 关键约束：
-//   · 飞牛转码 playlist 分片较少 → maxBufferLength=15s、分片 410 由 Go 侧退避重试；
-//   · 持久化音量（fntv:player-volume），绝不持久化静音态（避免每次起播静音）。
+// 核心打磨点：
+//   · 续播直达：HLS 直接传 startPosition，避免先下载第 0 秒分片再二次 seek；
+//   · 内存回收：backBufferLength=30 自动释放 30 秒前历史解码帧，防止 4K/长片 OOM；
+//   · 安全退避恢复：NETWORK_ERROR 最多 3 次指数退避（400/1000/2000ms），MEDIA_ERROR 最多 2 次
+//     （第二次自动 swapAudioCodec），彻底杜绝断网/坏帧死循环；
+//   · 持久化音量（fntv:player-volume），绝不持久化静音态。
 
 import Hls from "hls.js";
 import type { MediaEngine, MediaEngineEvents, EngineKind } from "./MediaEngine";
 
 const LS_VOLUME_KEY = "fntv:player-volume";
+const MAX_NET_RETRIES = 3;
+const MAX_MEDIA_RETRIES = 2;
+const NET_BACKOFF_MS = [400, 1000, 2000];
 
 function readSavedVolume(): number {
   try {
@@ -39,6 +42,10 @@ export class HlsEngine implements MediaEngine {
   private ev: MediaEngineEvents = {};
   private currentUrl = "";
   private pendingMetaCleanup: (() => void) | null = null;
+  private retryTimer: number | null = null;
+  private netRetries = 0;
+  private mediaRetries = 0;
+  private audioSwapped = false;
 
   constructor(events: MediaEngineEvents = {}) {
     this.ev = events;
@@ -65,7 +72,12 @@ export class HlsEngine implements MediaEngine {
       emitBuffered();
     });
     v.addEventListener("progress", emitBuffered);
-    v.addEventListener("playing", () => this.ev.onPlaying?.());
+    v.addEventListener("playing", () => {
+      // 恢复稳定播放后归零退避计数
+      this.netRetries = 0;
+      this.mediaRetries = 0;
+      this.ev.onPlaying?.();
+    });
     v.addEventListener("pause", () => this.ev.onPause?.());
     v.addEventListener("ended", () => this.ev.onEnded?.());
     v.addEventListener("waiting", () => this.ev.onWaiting?.());
@@ -95,6 +107,20 @@ export class HlsEngine implements MediaEngine {
     this.pendingMetaCleanup = null;
   }
 
+  private clearRetryTimer(): void {
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  private resetErrorState(): void {
+    this.clearRetryTimer();
+    this.netRetries = 0;
+    this.mediaRetries = 0;
+    this.audioSwapped = false;
+  }
+
   private scheduleStartSeek(startSec?: number): void {
     this.clearPendingMeta();
     const v = this.video;
@@ -121,6 +147,7 @@ export class HlsEngine implements MediaEngine {
   async openDirect(url: string, opts?: { startSec?: number }): Promise<void> {
     this.teardownHls();
     this.clearPendingMeta();
+    this.resetErrorState();
     this.currentUrl = url;
     if (!this.video) return;
     this.video.src = url;
@@ -131,6 +158,7 @@ export class HlsEngine implements MediaEngine {
     if (!this.video) return;
     this.teardownHls();
     this.clearPendingMeta();
+    this.resetErrorState();
     // 清理上一轮直连残留 src（如直连格式报错自动回退 HLS 转码时），防止残留错误态
     this.currentUrl = "";
     if (this.video.getAttribute("src")) {
@@ -138,14 +166,25 @@ export class HlsEngine implements MediaEngine {
       this.video.load();
     }
     this.currentUrl = url;
+    const startPos = opts?.startSec && opts.startSec > 1 ? opts.startSec : -1;
+
     if (Hls.isSupported()) {
       const hls = new Hls({
-        maxBufferLength: 15,
-        maxMaxBufferLength: 30,
+        startPosition: startPos,
+        maxBufferLength: 20,
+        maxMaxBufferLength: 40,
+        backBufferLength: 30,
         maxBufferSize: 60 * 1000 * 1000,
         liveSyncDurationCount: 3,
         startFragPrefetch: true,
         enableWorker: true,
+        manifestLoadingTimeOut: 15000,
+        manifestLoadingMaxRetry: 3,
+        manifestLoadingRetryDelay: 500,
+        fragLoadingTimeOut: 20000,
+        fragLoadingMaxRetry: 4,
+        fragLoadingRetryDelay: 600,
+        nudgeMaxRetry: 6,
         xhrSetup: (xhr) => {
           xhr.withCredentials = true;
         },
@@ -153,30 +192,52 @@ export class HlsEngine implements MediaEngine {
       this.hls = hls;
       hls.attachMedia(this.video);
       hls.on(Hls.Events.MEDIA_ATTACHED, () => {
-        hls.loadSource(url);
+        if (this.hls === hls) {
+          hls.loadSource(url);
+        }
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
-        if (!data.fatal) return;
+        if (!data.fatal || this.hls !== hls) return;
         switch (data.type) {
-          case Hls.ErrorTypes.NETWORK_ERROR:
-            if (
+          case Hls.ErrorTypes.NETWORK_ERROR: {
+            const isManifestErr =
               data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
-              data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR
-            ) {
-              this.ev.onError?.(new Error(`HLS 播放列表加载失败 (${data.details})`));
-            } else {
-              hls.startLoad();
+              data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR;
+            if (isManifestErr || this.netRetries >= MAX_NET_RETRIES) {
+              this.ev.onError?.(new Error(`HLS 网络加载失败 (${data.details})`));
+              this.teardownHls();
+              return;
             }
+            const delay = NET_BACKOFF_MS[Math.min(this.netRetries, NET_BACKOFF_MS.length - 1)];
+            this.netRetries += 1;
+            this.clearRetryTimer();
+            this.retryTimer = window.setTimeout(() => {
+              this.retryTimer = null;
+              if (this.hls === hls) {
+                hls.startLoad();
+              }
+            }, delay);
             break;
-          case Hls.ErrorTypes.MEDIA_ERROR:
+          }
+          case Hls.ErrorTypes.MEDIA_ERROR: {
+            if (this.mediaRetries >= MAX_MEDIA_RETRIES) {
+              this.ev.onError?.(new Error(`HLS 媒体解码失败 (${data.details})`));
+              this.teardownHls();
+              return;
+            }
+            this.mediaRetries += 1;
+            if (this.mediaRetries === 2 && !this.audioSwapped) {
+              this.audioSwapped = true;
+              hls.swapAudioCodec();
+            }
             hls.recoverMediaError();
             break;
+          }
           default:
             this.ev.onError?.(new Error(`HLS 解码异常 (${data.type}/${data.details})`));
             this.teardownHls();
         }
       });
-      this.scheduleStartSeek(opts?.startSec);
     } else if (this.video.canPlayType("application/vnd.apple.mpegurl")) {
       await this.openDirect(url, opts);
     } else {
@@ -185,6 +246,7 @@ export class HlsEngine implements MediaEngine {
   }
 
   private teardownHls(): void {
+    this.clearRetryTimer();
     if (this.hls) {
       this.hls.destroy();
       this.hls = null;
@@ -295,6 +357,7 @@ export class HlsEngine implements MediaEngine {
 
   destroy(): void {
     this.clearPendingMeta();
+    this.resetErrorState();
     this.teardownHls();
     this.currentUrl = "";
     if (this.video) {

@@ -134,6 +134,8 @@ export class PlaybackManager {
   private directFallbackUsed = false;
   private directStable = false;
   private directFallbackFn: ((err: Error) => Promise<void>) | null = null;
+  private directWatchdogTimer: number | null = null;
+  private seekSeq = 0;
   private badge: PlayBadge = { state: "native", reason: "" };
   private audioTracks: TrackDesc[] = [];
   private subtitleTracks: TrackDesc[] = [];
@@ -158,36 +160,50 @@ export class PlaybackManager {
     this.directFallbackUsed = false;
     this.directStable = false;
     this.directFallbackFn = null;
+    this.clearDirectWatchdog();
 
-    // 包装引擎事件：原画直连起播阶段一旦出现解码/解封装不兼容，立即自动无感切换飞牛原画最高码率转码
+    const triggerDirectFallback = (err: Error) => {
+      if (
+        this.destroyed ||
+        this.isTranscode ||
+        !this.directFallbackArmed ||
+        this.directFallbackUsed ||
+        this.directStable ||
+        !this.directFallbackFn
+      ) {
+        return false;
+      }
+      this.clearDirectWatchdog();
+      this.directFallbackArmed = false;
+      this.directFallbackUsed = true;
+      console.warn("[playback] 原画直连起播受限，自动无缝切换飞牛原画高码率转码:", err);
+      void this.directFallbackFn(err).catch((fallbackErr) => {
+        if (!this.destroyed) {
+          events.onError?.(fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr)));
+        }
+      });
+      return true;
+    };
+
+    // 包装引擎事件：原画直连起播阶段一旦出现解码/解封装不兼容或超时，立即自动无感切换飞牛原画最高码率转码
     const wrappedEvents: MediaEngineEvents = {
       ...events,
+      onCanPlay: () => {
+        if (!this.isTranscode) {
+          this.clearDirectWatchdog();
+        }
+        events.onCanPlay?.();
+      },
       onPlaying: () => {
         if (!this.isTranscode) {
+          this.clearDirectWatchdog();
           this.directStable = true;
           this.directFallbackArmed = false;
         }
         events.onPlaying?.();
       },
       onError: (err: Error) => {
-        if (
-          !this.destroyed &&
-          !this.isTranscode &&
-          this.directFallbackArmed &&
-          !this.directFallbackUsed &&
-          !this.directStable &&
-          this.directFallbackFn
-        ) {
-          this.directFallbackArmed = false;
-          this.directFallbackUsed = true;
-          console.warn("[playback] 原画直连起播受限，自动无缝切换飞牛原画高码率转码:", err);
-          void this.directFallbackFn(err).catch((fallbackErr) => {
-            if (!this.destroyed) {
-              events.onError?.(fallbackErr instanceof Error ? fallbackErr : new Error(String(fallbackErr)));
-            }
-          });
-          return;
-        }
+        if (triggerDirectFallback(err)) return;
         events.onError?.(err);
       },
     };
@@ -197,7 +213,15 @@ export class PlaybackManager {
     this.badge = { state: "transcode", reason: "正在起播" };
     this.emitSnapshot();
 
-    // ① play/info（透传可选 mediaGuid，支持多版本精确起播）
+    // ① play/info 与 qualities 并行起播（绝大多数场景 target.guid 即 itemGuid，直接省掉一轮 RTT）
+    const prefetchedMediaGuid = String(target.mediaGuid ?? "").trim();
+    const prefetchQualitiesP = withTimeout(
+      fetchQualities(target.guid, prefetchedMediaGuid ? { mediaGuid: prefetchedMediaGuid } : { sourceIndex: 0 }),
+      "媒体信息",
+    ).then(
+      (data) => ({ ok: true as const, data }),
+      (err) => ({ ok: false as const, err }),
+    );
     const info = await withTimeout(fetchPlayInfo(target.guid, target.mediaGuid), "播放信息");
     if (this.destroyed) return;
     this.playInfo = info;
@@ -219,14 +243,25 @@ export class PlaybackManager {
       return;
     }
 
-    // ② qualities（mediainfo 全量，精确匹配 mediaGuid）
+    // ② 复用并行预取的 qualities；若 itemGuid 或目标 mediaGuid 与预取不一致再精确重拉
     let qs: any = null;
     let qualitiesErr = "";
     try {
-      qs = await withTimeout(
-        fetchQualities(itemGuid, preferredMediaGuid ? { mediaGuid: preferredMediaGuid } : { sourceIndex: 0 }),
-        "媒体信息",
-      );
+      const pre = await prefetchQualitiesP;
+      if (this.destroyed) return;
+      const preMediaGuid = pre.ok ? String(pre.data?.mediaGuid ?? "").trim() : "";
+      const canReuse =
+        pre.ok &&
+        itemGuid === target.guid &&
+        (!preferredMediaGuid || !preMediaGuid || preMediaGuid === preferredMediaGuid);
+      if (canReuse) {
+        qs = pre.data;
+      } else {
+        qs = await withTimeout(
+          fetchQualities(itemGuid, preferredMediaGuid ? { mediaGuid: preferredMediaGuid } : { sourceIndex: 0 }),
+          "媒体信息",
+        );
+      }
       if (this.destroyed) return;
       this.qualities = qs;
       this.tiers = normalizeTiers(qs?.qualities ?? []);
@@ -363,6 +398,9 @@ export class PlaybackManager {
         await startOriginalTranscode("自动兼容转码", resumeSec);
       };
       await this.engine!.openDirect(url, { startSec: resumeSec });
+      this.armDirectWatchdog(() => {
+        triggerDirectFallback(new Error("原画直连起播超时（8s 未就绪）"));
+      });
       this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();
       this.ev.onEngineReady?.(this.engine!);
@@ -779,13 +817,33 @@ export class PlaybackManager {
     return h > 0 && h <= 1080;
   }
 
+  private clearDirectWatchdog(): void {
+    if (this.directWatchdogTimer !== null) {
+      window.clearTimeout(this.directWatchdogTimer);
+      this.directWatchdogTimer = null;
+    }
+  }
+
+  private armDirectWatchdog(onTimeout: () => void, ms = 8000): void {
+    this.clearDirectWatchdog();
+    this.directWatchdogTimer = window.setTimeout(() => {
+      this.directWatchdogTimer = null;
+      const v = this.engine?.videoElement;
+      // 尚未进入可播态（readyState < 2 且无画面宽高）则判为直连阻塞，自动切兼容转码
+      if (!this.destroyed && !this.isTranscode && !this.directStable && (!v || v.readyState < 2)) {
+        onTimeout();
+      }
+    }, ms);
+  }
+
   async seekAndReport(sec: number): Promise<void> {
     if (!this.engine) return;
+    const seq = ++this.seekSeq;
     this.engine.seek(sec);
     this.reporter.immediate(sec, this.engine.duration);
     const before = this.engine.position;
     await new Promise((r) => setTimeout(r, 1500));
-    if (this.destroyed || !this.engine) return;
+    if (this.destroyed || !this.engine || this.seekSeq !== seq) return;
     const after = this.engine.position;
     if (Math.abs(after - sec) > 5 && Math.abs(after - before) < 1 && this.isTranscode) {
       const itemGuid = String(this.playInfo?.item?.guid ?? this.target?.guid ?? "");
@@ -864,6 +922,8 @@ export class PlaybackManager {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearDirectWatchdog();
+    this.seekSeq += 1;
     this.directFallbackArmed = false;
     this.directFallbackFn = null;
     void this.reporter.stop(this.engine?.position ?? 0, this.engine?.duration ?? 0);

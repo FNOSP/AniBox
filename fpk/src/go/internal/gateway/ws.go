@@ -1,7 +1,7 @@
-// ws.go —— 统一网关 WebSocket 处理器（/app/fntvplus/ws）。
+// ws.go —— 统一网关 WebSocket 处理器（/app/anibox/ws）。
 //
 // 依据飞牛官方《统一网关》文档「WebSocket」章节：
-//   - 复用同一个网关前缀 (/app/fntvplus) 与 Unix Socket，挂载于稳定子路径 /app/fntvplus/ws；
+//   - 复用同一个网关前缀 (/app/anibox) 与 Unix Socket，挂载于稳定子路径 /app/anibox/ws；
 //   - 连接建立时从 context 读取由 fnOS 统一网关注入的可信身份并绑定到连接生命周期（X-Trim-Userid）；
 //   - 绝不信任 WebSocket 消息体中由客户端传入的用户 ID。
 // 零第三方依赖实现标准 RFC 6455 握手与文本/控制帧处理（ping/pong + 状态响应）。

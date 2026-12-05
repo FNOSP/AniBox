@@ -25,7 +25,7 @@ import (
 )
 
 // initPath 设置密码 API（仅当尚未设置密码时放行；已设密码后严禁免鉴权覆盖）。
-const tcpInitPath = "/app/fntvplus/api/security/init"
+const tcpInitPath = "/app/anibox/api/security/init"
 
 var tcpInitMu sync.Mutex
 
@@ -74,7 +74,7 @@ func wantsHTMLReq(r *http.Request) bool {
 
 func isAPIPath(p string) bool {
 	return len(p) >= 4 && p[:4] == "/api" ||
-		len(p) >= 17 && p[:17] == "/app/fntvplus/api"
+		len(p) >= 17 && p[:17] == "/app/anibox/api"
 }
 
 // handleSecurityInit 设置访问密码（一次写入 securityEnabled=1 + 密码）。
@@ -144,6 +144,6 @@ h2{margin:0 0 6px;font-size:17px}p{margin:0 0 18px;font-size:12.5px;line-height:
 input{width:100%;box-sizing:border-box;margin-bottom:10px;padding:10px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#eee;font-size:13.5px;outline:none}
 button{width:100%;padding:10px 0;border:none;border-radius:999px;background:#4c7dff;color:#fff;font-size:13.5px;font-weight:600;cursor:pointer}
 .err{color:#ff7a7a;font-size:12.5px;min-height:18px;margin:0 0 8px}
-</style></head><body><div class="card"><h2>设置访问密码</h2><p>局域网直连入口需要访问密码（安全要求，所有设备共用）。设置后所有入口密码相同；不使用直连入口可忽略本页，通过飞牛桌面图标（统一网关）访问无需密码。</p><div class="err" id="e"></div><form action="/app/fntvplus/api/security/init" method="post" onsubmit="return doInit(event)"><input id="p1" name="password" type="password" placeholder="设置密码（至少 4 位，建议 6 位以上）"><input id="p2" name="password2" type="password" placeholder="确认密码"><button type="submit">保存并进入</button></form></div><script>
-async function doInit(ev){ev.preventDefault();var p1=document.getElementById('p1').value,p2=document.getElementById('p2').value;if(!p1||p1.length<4){document.getElementById('e').textContent='密码至少 4 位（当前 '+p1.length+' 位）';return false}if(p2&&p1!==p2){document.getElementById('e').textContent='两次输入不一致';return false}var r=await fetch('/app/fntvplus/api/security/init',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({password:p1,password2:p2})});var j=await r.json().catch(function(){return{}});if(j.ok){location.href='/';return false}document.getElementById('e').textContent=(j.error||'设置失败');return false}
+</style></head><body><div class="card"><h2>设置访问密码</h2><p>局域网直连入口需要访问密码（安全要求，所有设备共用）。设置后所有入口密码相同；不使用直连入口可忽略本页，通过飞牛桌面图标（统一网关）访问无需密码。</p><div class="err" id="e"></div><form action="/app/anibox/api/security/init" method="post" onsubmit="return doInit(event)"><input id="p1" name="password" type="password" placeholder="设置密码（至少 4 位，建议 6 位以上）"><input id="p2" name="password2" type="password" placeholder="确认密码"><button type="submit">保存并进入</button></form></div><script>
+async function doInit(ev){ev.preventDefault();var p1=document.getElementById('p1').value,p2=document.getElementById('p2').value;if(!p1||p1.length<4){document.getElementById('e').textContent='密码至少 4 位（当前 '+p1.length+' 位）';return false}if(p2&&p1!==p2){document.getElementById('e').textContent='两次输入不一致';return false}var r=await fetch('/app/anibox/api/security/init',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({password:p1,password2:p2})});var j=await r.json().catch(function(){return{}});if(j.ok){location.href='/';return false}document.getElementById('e').textContent=(j.error||'设置失败');return false}
 </script></body></html>`

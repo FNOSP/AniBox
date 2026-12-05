@@ -4,7 +4,7 @@
 // 设计要点：
 //   - 用 //go:embed 把 payload 打进单二进制（满足「零依赖、单文件」目标）。
 //   - 注入的是「外链脚本」而非 795KB 内联：HTML 体积小、payload 可被浏览器独立缓存。
-//   - payload URL 带内容哈希（/app/fntvplus/__payload__/fntv-plus.<hash>.user.js），
+//   - payload URL 带内容哈希（/app/anibox/__payload__/fntv-plus.<hash>.user.js），
 //     内容一变哈希就变 → 天然缓存失效，无需手动版本号。
 //   - 注入带 FNTV_PLUS_INJECT_BEGIN/END 注释标记，便于幂等判断（同一响应不重复注入）。
 package inject
@@ -63,7 +63,7 @@ func (i *Injector) Len() int { return len(i.js) }
 
 // ScriptTag 返回要插入 HTML 的 <script> 引用标签（同源、带哈希版本）。
 func (i *Injector) ScriptTag() string {
-	url := fmt.Sprintf("/app/fntvplus/__payload__/fntv-plus.%s.user.js", i.hash)
+	url := fmt.Sprintf("/app/anibox/__payload__/fntv-plus.%s.user.js", i.hash)
 	return fmt.Sprintf("%s\n<script src=\"%s\"></script>\n%s", markerBegin, url, markerEnd)
 }
 
@@ -73,7 +73,7 @@ func (i *Injector) AlreadyInjected(html string) bool {
 }
 
 // Inject 在 HTML 的 </body> 前插入 payload 脚本引用；gateway=true（统一网关路径
-// /app/fntvplus/v/* 进入）时再在 <head> 最前面注入路径翻译 shim。
+// /app/anibox/v/* 进入）时再在 <head> 最前面注入路径翻译 shim。
 // 返回 (处理后的 HTML, 是否真的做了注入)。
 // 找不到 </body> 时追加到末尾；已注入则原样返回。
 // viewportMarkers 是 viewport 修正的注入标记（独立于 payload/shim，便于单独判幂等）。
@@ -150,7 +150,7 @@ const (
 
 // injectGatewayShim 把网关路径翻译 shim 插到 <head> 最前面（先于页面全部脚本执行）。
 // 背景：影视 SPA 的路由 basename 写死 `/v`，而网关模式下浏览器地址是
-// /app/fntvplus/v/*——路由匹配不到任何页面，#root 空渲染（白屏）。
+// /app/anibox/v/*——路由匹配不到任何页面，#root 空渲染（白屏）。
 // shim 在 SPA 启动前把地址翻译回 /v/*，并在 SPA 内部跳转时把地址翻译回网关前缀，
 // 保证刷新 / 复制链接 / 深链始终从增强入口进来。
 func injectGatewayShim(html string) string {
@@ -170,7 +170,7 @@ func injectGatewayShim(html string) string {
 }
 
 // gatewayShimJS 是网关路径翻译脚本本体。约定：
-//   - 网关前缀 P = /app/fntvplus；影视页真实路径 = 剥掉 P 后的 /v/*。
+//   - 网关前缀 P = /app/anibox；影视页真实路径 = 剥掉 P 后的 /v/*。
 //   - 启动时：地址带 P 前缀 → replaceState 剥掉（SPA 路由才能匹配）。
 //   - pushState/replaceState 包装：SPA 推入的 /v/* 地址 → 加回 P（地址栏保持网关前缀）。
 //   - popstate（capture，且本脚本最先注册 → 先于路由监听执行）：网关地址先剥前缀再让路由读。
@@ -185,7 +185,7 @@ func injectGatewayShim(html string) string {
 // 彻底绕开「网页端无签名材料、回放签名因 body 哈希不一致而 invalid sign」的死结。
 // 只存 authx 非空的请求，避免 payload 自己的未签名调用覆盖捕获值。
 const gatewayShimJS = `(function(){
-var P='/app/fntvplus';
+var P='/app/anibox';
 function isV(p){return p==='/v'||p.indexOf('/v/')===0;}
 function isGw(p){return p===P+'/v'||p.indexOf(P+'/v/')===0;}
 function strip(p){return isGw(p)?p.slice(P.length):p;}
@@ -338,7 +338,7 @@ try{
 }catch(e){}
 })();`
 
-// Handler 返回用于 `/app/fntvplus/__payload__/` 的 http.Handler：
+// Handler 返回用于 `/app/anibox/__payload__/` 的 http.Handler：
 // 不论 URL 中的哈希段是什么，均返回同一份嵌入 payload（哈希仅用于缓存失效）。
 // 设置长缓存 + 正确 JS MIME，让浏览器复用。
 func (i *Injector) Handler() http.Handler {
@@ -352,7 +352,7 @@ func (i *Injector) Handler() http.Handler {
 	})
 }
 
-// QRHandler 返回用于 `/app/fntvplus/qrcode.png` 的 http.Handler：
+// QRHandler 返回用于 `/app/anibox/qrcode.png` 的 http.Handler：
 // 反馈弹窗二维码（桌面版由主进程读 build/qrcode.png，网页端由后端内嵌直出）。
 func QRHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

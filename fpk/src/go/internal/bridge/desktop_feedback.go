@@ -201,7 +201,7 @@ func (b *Bridge) feedbackLogPath() string {
 	if b == nil || strings.TrimSpace(b.varDir) == "" {
 		return ""
 	}
-	return filepath.Join(b.varDir, "fntvplus.log")
+	return filepath.Join(b.varDir, "anibox.log")
 }
 
 func readFileTailSafe(p string, maxBytes int64) string {
@@ -609,7 +609,7 @@ func (b *Bridge) handleFeedbackLogInfo(r *http.Request) (any, error) {
 			size = fi.Size()
 		}
 	}
-	shownPath := "fntvplus.log"
+	shownPath := "anibox.log"
 	if isAdmin && p != "" {
 		shownPath = p
 	}

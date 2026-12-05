@@ -2,10 +2,10 @@
 //
 // 图片管线与桌面 community_images.rs 的分工不同：压缩在浏览器（canvas 十档阶梯，
 // platform/communityImage.ts），本文件只做「收压缩结果 → multipart 转发 Worker」：
-//   · POST /app/fntvplus/api/bridge/webapp/community/image
+//   · POST /app/anibox/api/bridge/webapp/community/image
 //     body {mode: post|feedback|avatar, full, thumb?, w, h, fmt}（base64 JPEG/GIF）
 //     → post/feedback 转发 /v2/images（file+scope+w+h+thumb），avatar 转发 /v2/account/avatar；
-//   · GET  /app/fntvplus/api/bridge/webapp/community/image-data?id=img_xxx
+//   · GET  /app/anibox/api/bridge/webapp/community/image-data?id=img_xxx
 //     → 带鉴权 GET /v2/images/:id/raw → base64 data URL（反馈私有图）。
 // Worker 侧会按魔数重验 full/thumb（jpeg|gif），base64 只是传输封装。
 //

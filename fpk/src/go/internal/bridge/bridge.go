@@ -3,15 +3,15 @@
 // 桌面版的账号同步/外部 API 依赖 Electron 主进程（Node axios + config 持久化）；
 // FPK 网页端没有主进程，由本包在 Go 后端提供等价能力：
 //
-//	POST /app/fntvplus/api/bridge/fnos        通用 fnOS 签名桥（本地 Authx 签名 + 浏览器 cookie 转发）
-//	POST /app/fntvplus/api/bridge/proxy       白名单外部代理（trakt/bgm/tmdb/douban 等域，解决 CORS）
-//	GET  /app/fntvplus/api/bridge/tmdb/img    TMDB 图片代理（image.tmdb.org 直出）
-//	POST /app/fntvplus/api/bridge/trakt/*     Trakt 设备授权/凭证/scrobble/同步
-//	GET  /app/fntvplus/api/bridge/bangumi/calendar  Bangumi 日历
-//	POST /app/fntvplus/api/bridge/bangumi/sync-progress  Bangumi 播放进度标记（在看/看过）
-//	GET  /app/fntvplus/api/bridge/bangumi/sync-status    最近一次同步结果（面板展示失败原因）
-//	GET  /app/fntvplus/api/bridge/bangumi/probe          连接诊断（网络链路 + Token 有效性）
-//	POST /app/fntvplus/api/bridge/douban/status     豆瓣登录状态（网页端暂未适配登录）
+//	POST /app/anibox/api/bridge/fnos        通用 fnOS 签名桥（本地 Authx 签名 + 浏览器 cookie 转发）
+//	POST /app/anibox/api/bridge/proxy       白名单外部代理（trakt/bgm/tmdb/douban 等域，解决 CORS）
+//	GET  /app/anibox/api/bridge/tmdb/img    TMDB 图片代理（image.tmdb.org 直出）
+//	POST /app/anibox/api/bridge/trakt/*     Trakt 设备授权/凭证/scrobble/同步
+//	GET  /app/anibox/api/bridge/bangumi/calendar  Bangumi 日历
+//	POST /app/anibox/api/bridge/bangumi/sync-progress  Bangumi 播放进度标记（在看/看过）
+//	GET  /app/anibox/api/bridge/bangumi/sync-status    最近一次同步结果（面板展示失败原因）
+//	GET  /app/anibox/api/bridge/bangumi/probe          连接诊断（网络链路 + Token 有效性）
+//	POST /app/anibox/api/bridge/douban/status     豆瓣登录状态（网页端暂未适配登录）
 //
 // 安全边界：proxy 域名白名单；fnOS 桥只接受 /v/api/ 开头的路径；cookie 由前端显式转发。
 package bridge
@@ -106,71 +106,71 @@ func (b *Bridge) SetRuntimeInfo(varDir, version string) {
 
 // Mount 注册全部 bridge 路由。
 func (b *Bridge) Mount(mux *http.ServeMux) {
-	mux.HandleFunc("/app/fntvplus/api/bridge/fnos", b.handleFnOS)
-	mux.HandleFunc("/app/fntvplus/api/bridge/fnos/authx", b.handleFnOSAuthx)
-	mux.HandleFunc("/app/fntvplus/api/bridge/proxy", b.handleProxy)
-	mux.HandleFunc("/app/fntvplus/api/bridge/tmdb/img", b.handleTMDBImage)
-	mux.HandleFunc("/app/fntvplus/api/bridge/tmdb/logo", b.tmdbLogo)
-	mux.HandleFunc("/app/fntvplus/api/bridge/tmdb/show", b.tmdbShow)
-	mux.HandleFunc("/app/fntvplus/api/bridge/tmdb/season-episodes", b.tmdbSeasonEpisodes)
-	mux.HandleFunc("/app/fntvplus/api/bridge/tmdb/update-ip", b.tmdbUpdateIP)
-	mux.HandleFunc("/app/fntvplus/api/bridge/tmdb/discover", b.tmdbDiscover)
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/credentials", b.traktCredsHandler())
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/status", b.traktStatusHandler())
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/device/start", b.traktDeviceStart)
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/device/cancel", b.traktDeviceCancel)
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/disconnect", b.traktDisconnect)
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/scrobble", b.traktScrobble)
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/sync-watched", b.traktSyncWatched)
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/credentials/clear", b.traktClearCreds)
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/device/token", b.traktDeviceTokenPoll)
-	mux.HandleFunc("/app/fntvplus/api/bridge/trakt/token", b.traktTokenSave)
-	mux.HandleFunc("/app/fntvplus/api/bridge/bangumi/calendar", b.bangumiCalendar)
-	mux.HandleFunc("/app/fntvplus/api/bridge/bangumi/sync-progress", b.bangumiSyncProgress)
-	mux.HandleFunc("/app/fntvplus/api/bridge/bangumi/sync-status", b.bangumiSyncStatus)
-	mux.HandleFunc("/app/fntvplus/api/bridge/bangumi/probe", b.bangumiProbe)
-	mux.HandleFunc("/app/fntvplus/api/bridge/douban/watched", b.doubanWatched)
-	mux.HandleFunc("/app/fntvplus/api/bridge/douban/enrich", b.doubanEnrich)
-	mux.HandleFunc("/app/fntvplus/api/bridge/douban/status", b.doubanStatus)
-	mux.HandleFunc("/app/fntvplus/api/bridge/douban/discover", b.doubanDiscover)
-	mux.HandleFunc("/app/fntvplus/api/bridge/douban/image", b.doubanImage)
-	mux.HandleFunc("/app/fntvplus/api/bridge/douban/sync-progress", b.doubanSyncProgress)
-	mux.HandleFunc("/app/fntvplus/api/bridge/douban/sync-watched", b.doubanSyncWatched)
-	mux.HandleFunc("/app/fntvplus/api/bridge/person/credits", b.personCredits)
-	mux.HandleFunc("/app/fntvplus/api/bridge/person/brief", b.personBrief)
-	mux.HandleFunc("/app/fntvplus/api/bridge/bili/qr-generate", b.biliQrGenerate)
-	mux.HandleFunc("/app/fntvplus/api/bridge/bili/qr-poll", b.biliQrPoll)
-	mux.HandleFunc("/app/fntvplus/api/bridge/bili/status", b.biliStatusHandler())
-	mux.HandleFunc("/app/fntvplus/api/bridge/bili/manual", b.biliManualCookie)
-	mux.HandleFunc("/app/fntvplus/api/bridge/bili/clear", b.biliClear)
-	mux.HandleFunc("/app/fntvplus/api/bridge/bili/qr-lib", b.biliQrLib)
-	mux.HandleFunc("/app/fntvplus/api/bridge/danmu/test", b.danmuTest)
-	mux.HandleFunc("/app/fntvplus/api/bridge/danmu/diag", b.danmuDiag)
+	mux.HandleFunc("/app/anibox/api/bridge/fnos", b.handleFnOS)
+	mux.HandleFunc("/app/anibox/api/bridge/fnos/authx", b.handleFnOSAuthx)
+	mux.HandleFunc("/app/anibox/api/bridge/proxy", b.handleProxy)
+	mux.HandleFunc("/app/anibox/api/bridge/tmdb/img", b.handleTMDBImage)
+	mux.HandleFunc("/app/anibox/api/bridge/tmdb/logo", b.tmdbLogo)
+	mux.HandleFunc("/app/anibox/api/bridge/tmdb/show", b.tmdbShow)
+	mux.HandleFunc("/app/anibox/api/bridge/tmdb/season-episodes", b.tmdbSeasonEpisodes)
+	mux.HandleFunc("/app/anibox/api/bridge/tmdb/update-ip", b.tmdbUpdateIP)
+	mux.HandleFunc("/app/anibox/api/bridge/tmdb/discover", b.tmdbDiscover)
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/credentials", b.traktCredsHandler())
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/status", b.traktStatusHandler())
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/device/start", b.traktDeviceStart)
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/device/cancel", b.traktDeviceCancel)
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/disconnect", b.traktDisconnect)
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/scrobble", b.traktScrobble)
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/sync-watched", b.traktSyncWatched)
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/credentials/clear", b.traktClearCreds)
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/device/token", b.traktDeviceTokenPoll)
+	mux.HandleFunc("/app/anibox/api/bridge/trakt/token", b.traktTokenSave)
+	mux.HandleFunc("/app/anibox/api/bridge/bangumi/calendar", b.bangumiCalendar)
+	mux.HandleFunc("/app/anibox/api/bridge/bangumi/sync-progress", b.bangumiSyncProgress)
+	mux.HandleFunc("/app/anibox/api/bridge/bangumi/sync-status", b.bangumiSyncStatus)
+	mux.HandleFunc("/app/anibox/api/bridge/bangumi/probe", b.bangumiProbe)
+	mux.HandleFunc("/app/anibox/api/bridge/douban/watched", b.doubanWatched)
+	mux.HandleFunc("/app/anibox/api/bridge/douban/enrich", b.doubanEnrich)
+	mux.HandleFunc("/app/anibox/api/bridge/douban/status", b.doubanStatus)
+	mux.HandleFunc("/app/anibox/api/bridge/douban/discover", b.doubanDiscover)
+	mux.HandleFunc("/app/anibox/api/bridge/douban/image", b.doubanImage)
+	mux.HandleFunc("/app/anibox/api/bridge/douban/sync-progress", b.doubanSyncProgress)
+	mux.HandleFunc("/app/anibox/api/bridge/douban/sync-watched", b.doubanSyncWatched)
+	mux.HandleFunc("/app/anibox/api/bridge/person/credits", b.personCredits)
+	mux.HandleFunc("/app/anibox/api/bridge/person/brief", b.personBrief)
+	mux.HandleFunc("/app/anibox/api/bridge/bili/qr-generate", b.biliQrGenerate)
+	mux.HandleFunc("/app/anibox/api/bridge/bili/qr-poll", b.biliQrPoll)
+	mux.HandleFunc("/app/anibox/api/bridge/bili/status", b.biliStatusHandler())
+	mux.HandleFunc("/app/anibox/api/bridge/bili/manual", b.biliManualCookie)
+	mux.HandleFunc("/app/anibox/api/bridge/bili/clear", b.biliClear)
+	mux.HandleFunc("/app/anibox/api/bridge/bili/qr-lib", b.biliQrLib)
+	mux.HandleFunc("/app/anibox/api/bridge/danmu/test", b.danmuTest)
+	mux.HandleFunc("/app/anibox/api/bridge/danmu/diag", b.danmuDiag)
 	// [v1.11.0] 弹弹play 开放 API（内置凭证 + 可选自定义凭证）：状态回显 / 连通自检
-	mux.HandleFunc("/app/fntvplus/api/bridge/dandanplay/status", b.ddpStatusHandler())
-	mux.HandleFunc("/app/fntvplus/api/bridge/dandanplay/test", b.ddpTestHandler())
-	mux.HandleFunc("/app/fntvplus/api/bridge/logos/", b.handleLogoFile)
-	mux.HandleFunc("/app/fntvplus/api/bridge/danmaku/prepare", b.danmakuPrepare)
-	mux.HandleFunc("/app/fntvplus/api/bridge/skip/external", b.skipExternal)
-	mux.HandleFunc("/app/fntvplus/api/bridge/danmaku/candidates", b.danmakuCandidates)
-	mux.HandleFunc("/app/fntvplus/api/bridge/danmaku/pick", b.danmakuPick)
+	mux.HandleFunc("/app/anibox/api/bridge/dandanplay/status", b.ddpStatusHandler())
+	mux.HandleFunc("/app/anibox/api/bridge/dandanplay/test", b.ddpTestHandler())
+	mux.HandleFunc("/app/anibox/api/bridge/logos/", b.handleLogoFile)
+	mux.HandleFunc("/app/anibox/api/bridge/danmaku/prepare", b.danmakuPrepare)
+	mux.HandleFunc("/app/anibox/api/bridge/skip/external", b.skipExternal)
+	mux.HandleFunc("/app/anibox/api/bridge/danmaku/candidates", b.danmakuCandidates)
+	mux.HandleFunc("/app/anibox/api/bridge/danmaku/pick", b.danmakuPick)
 	// [lc-1307] 清除弹幕（桌面版 lc-1300 同语义）：自动匹配错了按剧重置全部缓存记忆
-	mux.HandleFunc("/app/fntvplus/api/bridge/danmaku/clear", b.danmakuClear)
-	mux.HandleFunc("/app/fntvplus/api/bridge/proxy/test", b.proxyTest)
+	mux.HandleFunc("/app/anibox/api/bridge/danmaku/clear", b.danmakuClear)
+	mux.HandleFunc("/app/anibox/api/bridge/proxy/test", b.proxyTest)
 	// [v1.10.0] 扩展数据源（官方开放 API）：Fanart.tv 高清 Logo / TVMaze 分集兜底 / OMDb IMDb 评分
-	mux.HandleFunc("/app/fntvplus/api/bridge/fanart/logos", b.fanartLogosHandler)
-	mux.HandleFunc("/app/fntvplus/api/bridge/tvmaze/show", b.tvmazeShowHandler)
-	mux.HandleFunc("/app/fntvplus/api/bridge/omdb/rating", b.omdbRatingHandler)
+	mux.HandleFunc("/app/anibox/api/bridge/fanart/logos", b.fanartLogosHandler)
+	mux.HandleFunc("/app/anibox/api/bridge/tvmaze/show", b.tvmazeShowHandler)
+	mux.HandleFunc("/app/anibox/api/bridge/omdb/rating", b.omdbRatingHandler)
 	// [v1.10.x] Jav 番号刮削（个人库整理，默认关）：javbus 抓取 + 封面代理
-	mux.HandleFunc("/app/fntvplus/api/bridge/jav/lookup", b.javLookupHandler)
-	mux.HandleFunc("/app/fntvplus/api/bridge/jav/image", b.javImageHandler)
+	mux.HandleFunc("/app/anibox/api/bridge/jav/lookup", b.javLookupHandler)
+	mux.HandleFunc("/app/anibox/api/bridge/jav/image", b.javImageHandler)
 	// [fpk-webapp] 自建 SPA 的媒体库命令族 + 播放会话层（见 webapp_invoke.go / webapp_stream.go）
 	b.MountWebapp(mux)
 	b.MountWebappStream(mux)
 }
 
 // muxHandler 返回内部路由表（挂好全部 bridge 子路由的 http.Handler），
-// 供 proxy 层统一包鉴权中间件后注册到 /app/fntvplus/api/bridge/ 前缀。
+// 供 proxy 层统一包鉴权中间件后注册到 /app/anibox/api/bridge/ 前缀。
 func (b *Bridge) MuxHandler() http.Handler {
 	mux := http.NewServeMux()
 	b.Mount(mux)

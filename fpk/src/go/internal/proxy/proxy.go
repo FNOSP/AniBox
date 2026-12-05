@@ -3,8 +3,8 @@
 // 链路（真实 fnOS 环境）：
 //
 //	用户点桌面图标「影视 Plus」
-//	  → 官方网关把 /app/fntvplus/* 路由到本后端（127.0.0.1:22350）
-//	  → 本处理器剥离 /app/fntvplus 前缀，回环请求影视网页服务 127.0.0.1:<webport>/v/...
+//	  → 官方网关把 /app/anibox/* 路由到本后端（127.0.0.1:22350）
+//	  → 本处理器剥离 /app/anibox 前缀，回环请求影视网页服务 127.0.0.1:<webport>/v/...
 //	  → text/html 响应注入 payload 引用块后返回；非 HTML（js/css/图片/视频 206）原样透传
 //
 // 设计取舍（对比 httputil.ReverseProxy）：
@@ -61,14 +61,14 @@ func NewServer(d Deps) *Server {
 	mux := http.NewServeMux()
 
 	// 1) payload 端点：返回嵌入的前端脚本（带哈希版本，长缓存）。
-	mux.Handle("/app/fntvplus/__payload__/", d.Injector.Handler())
+	mux.Handle("/app/anibox/__payload__/", d.Injector.Handler())
 	// 1b) 反馈弹窗二维码（桌面版由主进程读本地文件，网页端由后端内嵌直出）。
-	mux.Handle("/app/fntvplus/qrcode.png", inject.QRHandler())
+	mux.Handle("/app/anibox/qrcode.png", inject.QRHandler())
 	// 1c) 服务桥：账号同步/外部 API 的后端网络层（fnOS 签名桥/白名单代理/Trakt/TMDB/Bangumi/豆瓣）。
 	//     这些接口由增强页面调用；端口直连模式下与页面同源，不再单独做身份校验。
 	br := bridge.New(d.Config, d.Upstream.String())
 	br.SetRuntimeInfo(d.VarDir, d.Version)
-	mux.Handle("/app/fntvplus/api/bridge/", br.MuxHandler())
+	mux.Handle("/app/anibox/api/bridge/", br.MuxHandler())
 
 	// 2) 管理页 + 设置/状态/日志 API（管理页 GET 只读；设置/日志可写入）。
 	info := admin.Info{
@@ -82,78 +82,78 @@ func NewServer(d Deps) *Server {
 	adminPage := gateway.RequireAdmin(admin.Page(d.Config))
 	mux.Handle("/admin", adminPage)
 	mux.Handle("/admin/", adminPage)
-	mux.Handle("/app/fntvplus/admin", adminPage)
-	mux.Handle("/app/fntvplus/admin/", adminPage)
-	mux.Handle("/app/fntvplus/api/settings", admin.SettingsAPI(d.Config))
-	mux.Handle("/app/fntvplus/api/status", admin.StatusAPI(d.Config, info))
-	mux.Handle("/app/fntvplus/api/logs", gateway.RequireAdmin(admin.LogsAPI(info)))
+	mux.Handle("/app/anibox/admin", adminPage)
+	mux.Handle("/app/anibox/admin/", adminPage)
+	mux.Handle("/app/anibox/api/settings", admin.SettingsAPI(d.Config))
+	mux.Handle("/app/anibox/api/status", admin.StatusAPI(d.Config, info))
+	mux.Handle("/app/anibox/api/logs", gateway.RequireAdmin(admin.LogsAPI(info)))
 	// 前端日志回传：只收文本，写入 var 目录的诊断日志文件。
-	mux.Handle("/app/fntvplus/api/client-log", admin.ClientLogAPI(info))
-	// 统一网关 WebSocket 通道：复用 /app/fntvplus 前缀与 Unix Socket，连接建立即绑定 X-Trim-Userid。
-	mux.Handle("/app/fntvplus/ws", gateway.WSHandler())
+	mux.Handle("/app/anibox/api/client-log", admin.ClientLogAPI(info))
+	// 统一网关 WebSocket 通道：复用 /app/anibox 前缀与 Unix Socket，连接建立即绑定 X-Trim-Userid。
+	mux.Handle("/app/anibox/ws", gateway.WSHandler())
 
 	// 2b) 匿名使用统计（设置面板「关于」页）：读状态 / 开关 / 立即上报 / 重置匿名 ID。
 	if d.Stats != nil {
 		// [lc-1250] Bug 反馈/日志一键上传（反馈弹窗）：用户显式触发，转发统计服务端。
-		mux.Handle("/app/fntvplus/api/feedback", d.Stats.FeedbackHandler(info.VarDir, info.StartTime))
-		mux.Handle("/app/fntvplus/api/stats", d.Stats.InfoHandler())
-		mux.Handle("/app/fntvplus/api/stats/enabled", d.Stats.EnabledHandler())
-		mux.Handle("/app/fntvplus/api/stats/ping", d.Stats.PingHandler())
-		mux.Handle("/app/fntvplus/api/stats/reset", d.Stats.ResetHandler())
+		mux.Handle("/app/anibox/api/feedback", d.Stats.FeedbackHandler(info.VarDir, info.StartTime))
+		mux.Handle("/app/anibox/api/stats", d.Stats.InfoHandler())
+		mux.Handle("/app/anibox/api/stats/enabled", d.Stats.EnabledHandler())
+		mux.Handle("/app/anibox/api/stats/ping", d.Stats.PingHandler())
+		mux.Handle("/app/anibox/api/stats/reset", d.Stats.ResetHandler())
 	}
 
-	// 2c) [fpk-webapp] 自建 SPA 静态托管：/app/fntvplus/web/。
+	// 2c) [fpk-webapp] 自建 SPA 静态托管：/app/anibox/web/。
 	//      [1.5.5] 用户拍板「旧的全部不要」：SPA 成为唯一页面，webappEnabled 开关删除
 	//      （恒开）；旧注入增强页 /v/ 的 HTML 一律 302 进 SPA（见 makeProxy）。
-	mux.HandleFunc("/app/fntvplus/web/", webapp.Handler())
-	// 裸 /app/fntvplus/web（无尾斜杠）归一到带斜杠形态
-	mux.HandleFunc("/app/fntvplus/web", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+	mux.HandleFunc("/app/anibox/web/", webapp.Handler())
+	// 裸 /app/anibox/web（无尾斜杠）归一到带斜杠形态
+	mux.HandleFunc("/app/anibox/web", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 	})
 
-	// 2e) 飞牛 OAuth 授权回调（位于 gatewayPrefix /app/fntvplus 下）：
+	// 2e) 飞牛 OAuth 授权回调（位于 gatewayPrefix /app/anibox 下）：
 	//      服务端直接用 code 换取 Trim-MC-token 并按当前 X-Trim-Userid 加密绑定存储 + 写同源 Cookie，
-	//      然后干净 302 回 /app/fntvplus/web/（授权码不暴露给浏览器历史）。
-	mux.HandleFunc("/app/fntvplus/oauth/result", br.HandleWebappOAuthCallback)
+	//      然后干净 302 回 /app/anibox/web/（授权码不暴露给浏览器历史）。
+	mux.HandleFunc("/app/anibox/oauth/result", br.HandleWebappOAuthCallback)
 
-	// 2d) [fpk-webapp] 网页端图片代理：/app/fntvplus/img/（按当前用户隔离取 NAS token）。
+	// 2d) [fpk-webapp] 网页端图片代理：/app/anibox/img/（按当前用户隔离取 NAS token）。
 	imgCache := filepath.Join(d.VarDir, "imgcache")
-	mux.Handle("/app/fntvplus/img/", imgproxy.Handler(imgproxy.Deps{
+	mux.Handle("/app/anibox/img/", imgproxy.Handler(imgproxy.Deps{
 		CacheDir: imgCache,
 		Upstream: func() string { return effectiveUpstream(d).String() },
 		FnToken:  br.TokenForRequest,
 	}))
 
 	// 3) 白名单代理（M3 落地，M1 先占位返回 501，避免误开代理面）。
-	mux.HandleFunc("/app/fntvplus/api/proxy", proxyAPIStub)
+	mux.HandleFunc("/app/anibox/api/proxy", proxyAPIStub)
 
-	// 4) 影视反代：优先 /app/fntvplus/v/**（桌面入口走这里），
+	// 4) 影视反代：优先 /app/anibox/v/**（桌面入口走这里），
 	//    同时兼容裸 /v/**；反代访问 /v/api/ 强制校验当前用户已完成飞牛授权，绝不透传浏览器原 Trim-MC-token。
-	mux.HandleFunc("/app/fntvplus/v/", makeProxy(d, "/app/fntvplus", br.TokenForRequest))
+	mux.HandleFunc("/app/anibox/v/", makeProxy(d, "/app/anibox", br.TokenForRequest))
 	mux.HandleFunc("/v/", makeProxy(d, "", br.TokenForRequest))
-	mux.HandleFunc("/app/fntvplus/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/app/fntvplus/" {
-			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+	mux.HandleFunc("/app/anibox/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/app/anibox/" {
+			http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 			return
 		}
-		makeProxy(d, "/app/fntvplus", br.TokenForRequest)(w, r)
+		makeProxy(d, "/app/anibox", br.TokenForRequest)(w, r)
 	})
 
 	spaEntry := func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+		http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 	}
-	mux.HandleFunc("/app/fntvplus", spaEntry)
+	mux.HandleFunc("/app/anibox", spaEntry)
 	fallbackProxy := makeProxy(d, "", br.TokenForRequest)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
-			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+			http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 			return
 		}
 		fallbackProxy(w, r)
 	})
 
 	// 6) 访问密码门禁（可选）：包裹整棵路由树——开启后除验证接口
-	//    /app/fntvplus/api/auth 外，所有请求都要求持有效会话（见 internal/security）。
+	//    /app/anibox/api/auth 外，所有请求都要求持有效会话（见 internal/security）。
 	s.root = mux
 	if d.Gate != nil {
 		mux.Handle(security.AuthPath, d.Gate.API())
@@ -169,7 +169,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // makeProxy 返回一个反代处理器：
-//   - strip 为要从请求路径中剥离的前缀（"/app/fntvplus" 或 ""）。
+//   - strip 为要从请求路径中剥离的前缀（"/app/anibox" 或 ""）。
 //   - 对 /v/api/ 路径强制校验 fnToken 非空（未授权返回 401），并剥离浏览器原生 Trim-MC-token Cookie。
 func makeProxy(d Deps, strip string, fnToken func(*http.Request) string) http.HandlerFunc {
 	transport := &http.Transport{
@@ -236,7 +236,7 @@ func makeProxy(d Deps, strip string, fnToken func(*http.Request) string) http.Ha
 		// 重新拦截。因此回环上游沿用浏览器原始 Host（连接目标仍是回环 upstream，仅改 Host）。
 		//
 		// [lc-2051] 端口直连必须**剥掉端口**：网关模式下浏览器地址形如
-		// https://<域名>/app/fntvplus/v/，Host 不带端口；端口直连是 http://NAS:22350/v/，
+		// https://<域名>/app/anibox/v/，Host 不带端口；端口直连是 http://NAS:22350/v/，
 		// Host 带 :22350。上游影视服务按主机名校验会话与访问码，带端口的 Host 与它自己
 		// 记录的主机名不匹配 → 鉴权/会话校验失败，SPA 停在「加载中…」。
 		// 故：保留主机名、去掉端口。
@@ -282,7 +282,7 @@ func makeProxy(d Deps, strip string, fnToken func(*http.Request) string) http.Ha
 
 		// [lc-1296] 网关模式下改写上游 3xx 的 Location：上游的重定向是原生命名空间
 		// （实测 /v/index.html → 301 绝对地址 http://<host>:<port>/v/），浏览器照单全收
-		// 就会跳出 /app/fntvplus → 落到原生页面、增强失效（强制刷新触发路径漂移的来源之一）。
+		// 就会跳出 /app/anibox → 落到原生页面、增强失效（强制刷新触发路径漂移的来源之一）。
 		// [访问码] 访问码/登录链（上游 302 → /login?redirect=/v/ 等）同样会跳出命名空间，
 		// 登录完成后按 redirect 参数落在裸 /v/（用户报障「输完访问码登录后变成原始网页」）。
 		// 因此同源目标全部拉回命名空间并同步改写回跳参数。
@@ -339,7 +339,7 @@ func makeProxy(d Deps, strip string, fnToken func(*http.Request) string) http.Ha
 			for _, sc := range resp.Header.Values("Set-Cookie") {
 				w.Header().Add("Set-Cookie", sc)
 			}
-			http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+			http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 			return
 		}
 
@@ -439,12 +439,12 @@ const upstreamErrorHTML = `<!doctype html>
       <input id="up" value="%s" placeholder="http://127.0.0.1:端口">
       <button onclick="save()">保存并重试</button>
     </div>
-    <div class="hint">填飞牛影视网页的真实回环地址（常见：浏览器平时打开飞牛的地址）。保存后本页自动刷新；更多设置见 <a href="/app/fntvplus/admin/">管理页</a>。</div>
+    <div class="hint">填飞牛影视网页的真实回环地址（常见：浏览器平时打开飞牛的地址）。保存后本页自动刷新；更多设置见 <a href="/app/anibox/admin/">管理页</a>。</div>
   </div>
   <script>
     async function save() {
       const v = document.getElementById('up').value.trim();
-      await fetch('/app/fntvplus/api/settings', {
+      await fetch('/app/anibox/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ upstream: v })
@@ -709,7 +709,7 @@ func rewriteReturnParams(rawQuery, prefix string) (string, bool) {
 
 // gatewayLocation 把上游 3xx 的 Location 拉回网关命名空间（仅网关前缀模式调用）。
 // [访问码] 覆盖同源全部路径：上游登录链（如 302 /login?redirect=/v/）会把用户甩出
-// /app/fntvplus，登录完成后按 redirect 参数落在裸 /v/ —— 增强永久失效。
+// /app/anibox，登录完成后按 redirect 参数落在裸 /v/ —— 增强永久失效。
 // 规则：
 //   - 根相对路径，或绝对地址指向上游主机 / 原始请求主机（同源）→ 改写为 prefix + path；
 //   - 跨主机目标（外部 OAuth 等）原样返回；

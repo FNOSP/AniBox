@@ -164,11 +164,11 @@ func (b *Bridge) handleMetadataSearch(arg map[string]any) (any, error) {
 			clean = strings.TrimPrefix(clean, "http://lain.bgm.tv")
 			clean = strings.TrimPrefix(clean, "//lain.bgm.tv")
 			if strings.HasPrefix(clean, "/") {
-				poster = "/app/fntvplus/img/__bgm" + clean
+				poster = "/app/anibox/img/__bgm" + clean
 			} else if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
 				poster = raw
 			} else {
-				poster = "/app/fntvplus/img/__bgm/" + strings.TrimPrefix(clean, "/")
+				poster = "/app/anibox/img/__bgm/" + strings.TrimPrefix(clean, "/")
 			}
 		}
 		date := strOf(m["date"])

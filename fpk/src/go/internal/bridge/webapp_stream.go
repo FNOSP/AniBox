@@ -6,16 +6,16 @@
 //   - 凭据：每请求从浏览器 Cookie 提取 Trim-MC-token（Authorization 头 = token 值，
 //     Cookie 原样转发 + mode=relay，与 proxy/pkg/fnapi/request.go 同构）；
 //   - Authx：服务端 genAuthx（打包注入材料）签名，非硬编码 key（fpk 审核红线）；
-//   - HLS 代理前缀 = /app/fntvplus/api/bridge/webapp/stream/hls/（端口直连与网关
+//   - HLS 代理前缀 = /app/anibox/api/bridge/webapp/stream/hls/（端口直连与网关
 //     两种模式下 mux 都能按 path 命中，见 proxy.go 的注册方式）；
 //   - 云盘直链车道不进第一版（裁剪项）：direct 只做 NAS 原始文件直读转发。
 //
 // 端点：
-//   GET  /app/fntvplus/api/bridge/webapp/stream/qualities/{guid}   清晰度档位 + mediainfo 全量
-//   POST /app/fntvplus/api/bridge/webapp/stream/transcode          建/换转码会话（resetQuality 主路径）
-//   POST /app/fntvplus/api/bridge/webapp/stream/stop               显式停止（释放转码会话）
-//   GET  /app/fntvplus/api/bridge/webapp/stream/hls/*upstream      m3u8 重写 + 分片转发（410 退避）
-//   GET  /app/fntvplus/api/bridge/webapp/stream/direct/{guid}      原始文件直读（Range 透传）
+//   GET  /app/anibox/api/bridge/webapp/stream/qualities/{guid}   清晰度档位 + mediainfo 全量
+//   POST /app/anibox/api/bridge/webapp/stream/transcode          建/换转码会话（resetQuality 主路径）
+//   POST /app/anibox/api/bridge/webapp/stream/stop               显式停止（释放转码会话）
+//   GET  /app/anibox/api/bridge/webapp/stream/hls/*upstream      m3u8 重写 + 分片转发（410 退避）
+//   GET  /app/anibox/api/bridge/webapp/stream/direct/{guid}      原始文件直读（Range 透传）
 package bridge
 
 import (
@@ -373,7 +373,7 @@ func sortAndDedupTiers(t []qualityTier) []qualityTier {
 
 /* ───────────────────────── transcode：建/换转码会话 ───────────────────────── */
 
-const hlsProxyPrefix = "/app/fntvplus/api/bridge/webapp/stream/hls/"
+const hlsProxyPrefix = "/app/anibox/api/bridge/webapp/stream/hls/"
 
 // toUpstreamPlayLink 将前端持有的同源 HLS 代理路径还原为飞牛原始 play_link（如 /v/api/v1/media/...）。
 // 修复旧版把代理前缀直接回传给 /v/api/v1/media/p 导致 resetQuality/resetAudio/quit 全部失效的问题。
@@ -606,7 +606,7 @@ func (b *Bridge) handleStreamStop(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body)
 	upstreamLink := toUpstreamPlayLink(body.PlayLink)
-	if upstreamLink == "" || strings.HasPrefix(upstreamLink, "/app/fntvplus/api/bridge/webapp/stream/direct/") {
+	if upstreamLink == "" || strings.HasPrefix(upstreamLink, "/app/anibox/api/bridge/webapp/stream/direct/") {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "noop": true})
 		return
 	}
@@ -734,7 +734,7 @@ func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstrea
 		newSid := newHlsSession(hlsCred{token: creds.Token, cookie: creds.Cookie, host: creds.Host, scope: reqScope})
 		u, _ := url.Parse(target)
 		rewritten := rewriteHlsToProxy(string(body), u,
-			"/app/fntvplus/api/bridge/webapp/stream/hls/", "sid="+newSid)
+			"/app/anibox/api/bridge/webapp/stream/hls/", "sid="+newSid)
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(rewritten))
@@ -1105,7 +1105,7 @@ func (b *Bridge) handleStreamSubtitle(w http.ResponseWriter, r *http.Request, gu
 
 // MountWebappStream 把播放会话层挂到 bridge 路由（webapp_invoke.go 的 MountWebapp 里调用）。
 func (b *Bridge) MountWebappStream(mux *http.ServeMux) {
-	prefix := "/app/fntvplus/api/bridge/webapp/stream/"
+	prefix := "/app/anibox/api/bridge/webapp/stream/"
 	mux.HandleFunc(prefix+"qualities/", func(w http.ResponseWriter, r *http.Request) {
 		guid := strings.Trim(strings.TrimPrefix(r.URL.Path, prefix+"qualities/"), "/")
 		if guid == "" {

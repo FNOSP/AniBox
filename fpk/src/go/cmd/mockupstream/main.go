@@ -7,7 +7,7 @@
 //   GET /v/video.mp4       1MB 可 Range 文件（测试 206 流式透传）
 //
 // 配合 fntvplus 反代：先起本服务，再起 fntvplus --upstream http://127.0.0.1:5666，
-// 然后访问 http://127.0.0.1:22350/app/fntvplus/v/ 即可看到注入后的页面。
+// 然后访问 http://127.0.0.1:22350/app/anibox/v/ 即可看到注入后的页面。
 package main
 
 import (

@@ -1,6 +1,6 @@
 // desktop_invoke.go —— [lc-2540] 桌面命令族统一入口（trakt/bgm/iptv/杂项 → 各 desktop_*.go）。
 //
-// 与 webappInvoke 同构：POST /app/fntvplus/api/bridge/webapp/desktop/invoke {cmd, args}
+// 与 webappInvoke 同构：POST /app/anibox/api/bridge/webapp/desktop/invoke {cmd, args}
 // 带浏览器 Cookie 的 fnOS 会话（供 trakt_sync_history 扫库等需要飞牛身份的命令）。
 package bridge
 
@@ -24,7 +24,7 @@ type desktopInvokeBody struct {
 }
 
 func (b *Bridge) MountDesktop(mux *http.ServeMux) {
-	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/desktop/invoke", b.desktopInvoke)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/desktop/invoke", b.desktopInvoke)
 }
 
 func (b *Bridge) desktopInvoke(w http.ResponseWriter, r *http.Request) {

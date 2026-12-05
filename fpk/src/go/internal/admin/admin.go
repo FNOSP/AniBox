@@ -1,7 +1,7 @@
 // Package admin —— AniBox 影视增强的管理页与设置 API。
 //
-// 管理页运行在 /app/fntvplus/admin/（fnOS 微应用环境，可加载官方 JS SDK 读系统语言/主题），
-// 但本后端不依赖 SDK：管理页通过我们自己的 /app/fntvplus/api/* 读写配置/状态/日志。
+// 管理页运行在 /app/anibox/admin/（fnOS 微应用环境，可加载官方 JS SDK 读系统语言/主题），
+// 但本后端不依赖 SDK：管理页通过我们自己的 /app/anibox/api/* 读写配置/状态/日志。
 // 配置存于 TRIM_PKGETC/config.json（见 internal/config），反代注入逻辑实时读取总开关。
 package admin
 
@@ -24,7 +24,7 @@ import (
 // Info 是状态/日志 API 所需的运行时信息（由 cmd 装配层注入）。
 type Info struct {
 	Version   string // 应用版本（与 manifest version 保持一致）
-	VarDir    string // TRIM_PKGVAR，运行时目录（fntvplus.log 所在）
+	VarDir    string // TRIM_PKGVAR，运行时目录（anibox.log 所在）
 	Upstream  string // 回环上游地址（如 http://127.0.0.1:5666）
 	Injector  *inject.Injector
 	StartTime time.Time // 进程启动时刻：日志 API 只显示该时刻之后的行（当前版本会话）
@@ -201,7 +201,7 @@ func StatusAPI(cfg *config.Config, info Info) http.HandlerFunc {
 			resp["upstream_default"] = info.Upstream
 			resp["payload_hash"] = info.Injector.Hash()
 			resp["payload_bytes"] = info.Injector.Len()
-			resp["log_file"] = filepath.Join(info.VarDir, "fntvplus.log")
+			resp["log_file"] = filepath.Join(info.VarDir, "anibox.log")
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}
@@ -209,7 +209,7 @@ func StatusAPI(cfg *config.Config, info Info) http.HandlerFunc {
 
 // LogsAPI 返回日志尾部（?lines=N，默认 300，最大 2000；?src=backend|web|all，默认 all）。
 // [v0.54.0] 后端日志只显示本次启动（当前版本）之后的行——按 Info.StartTime 过滤，
-// 历史版本启动段（跨版本追加的 fntvplus.log）不再出现。
+// 历史版本启动段（跨版本追加的 anibox.log）不再出现。
 func LogsAPI(info Info) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		lines := 300
@@ -231,7 +231,7 @@ func LogsAPI(info Info) http.HandlerFunc {
 			if src == "all" {
 				sb.WriteString("===== 后端日志 =====\n")
 			}
-			sb.WriteString(tailStrSince(filepath.Join(info.VarDir, "fntvplus.log"), lines, info.StartTime))
+			sb.WriteString(tailStrSince(filepath.Join(info.VarDir, "anibox.log"), lines, info.StartTime))
 			sb.WriteString("\n")
 		}
 		if src == "web" || src == "all" {
@@ -261,7 +261,7 @@ func tailStr(path string, lines int) string {
 	return strings.Join(all, "\n")
 }
 
-// fntvplus.log 行首时间戳的两种写法：Go log 标准前缀（2026/09/08 00:45:23）与
+// anibox.log 行首时间戳的两种写法：Go log 标准前缀（2026/09/08 00:45:23）与
 // cmd/main 启动脚本 date +"%F %T"（2026-09-08 00:58:57）。
 var (
 	reLogTS1 = regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})`)
@@ -392,7 +392,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// adminHTML 是管理页（纯前端，调用 /app/fntvplus/api/*）。
+// adminHTML 是管理页（纯前端，调用 /app/anibox/api/*）。
 const adminHTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -481,7 +481,7 @@ const adminHTML = `<!doctype html>
 
   <script>
     const $ = (s) => document.querySelector(s);
-    const API = '/app/fntvplus/api';
+    const API = '/app/anibox/api';
 
     async function loadSettings() {
       try {

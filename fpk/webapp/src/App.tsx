@@ -9,6 +9,7 @@ import { useCommunityUnread } from "./hooks/useCommunityUnread";
 import { useFeedbackUnread } from "./hooks/useFeedbackUnread";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "./platform";
+import { getLiveVersion } from "./platform/api-app";
 import { listen } from "./platform/events";
 import { TitleBar } from "./components/shell/TitleBar";
 import { NavCapsule } from "./components/shell/NavCapsule";
@@ -20,7 +21,11 @@ import { WatchHistoryView } from "./components/history/WatchHistoryView";
 import { PersonPage } from "./components/person/PersonPage";
 import { DisclaimerModal } from "./components/disclaimer/DisclaimerModal";
 import { FeedbackPanel } from "./components/feedback/FeedbackPanel";
-import { DISCLAIMER_ACK_KEY } from "./components/disclaimer/DisclaimerText";
+import {
+  readAckedDisclaimerVersion,
+  shouldShowDisclaimerForVersion,
+  writeAckedDisclaimerVersion,
+} from "./components/disclaimer/disclaimerAck";
 import { PlayerPage } from "./player/PlayerPage";
 import { HomePage } from "./pages/HomePage";
 import { LibraryPage } from "./pages/LibraryPage";
@@ -76,6 +81,7 @@ export function WebApp() {
   const [livePlay, setLivePlay] = useState<{ title: string; url: string } | null>(null); // [lc-2540] IPTV 直播（platform iptv_play 改派）
   const [err, setErr] = useState("");
   const [booting, setBooting] = useState(true);
+  const [bootMsg, setBootMsg] = useState("加载中…");
   const cUnread = useCommunityUnread(); // [lc-2535] 社区通知未读角标（未登录社区时 hook 内部自会回落 0）
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const fbUnread = useFeedbackUnread(feedbackOpen);
@@ -212,77 +218,119 @@ export function WebApp() {
     }
   }, []);
 
-  const [disclaimerOpen, setDisclaimerOpen] = useState(() => {
-    try {
-      return localStorage.getItem(DISCLAIMER_ACK_KEY) !== "1";
-    } catch {
-      return true;
+  // 免责声明：绝不在未完成飞牛授权前弹出；仅在 sessionOk 就绪后按「首次安装 / 版本更新」判定
+  const [disclaimerOpen, setDisclaimerOpen] = useState(false);
+  const disclaimerVerRef = useRef("");
+
+  const disclaimerScopeKey = gatewayUser?.uid || username || "default";
+
+  useEffect(() => {
+    if (!sessionOk) {
+      setDisclaimerOpen(false);
+      return;
     }
-  });
+    let alive = true;
+    void getLiveVersion().then((ver) => {
+      if (!alive || !ver) return;
+      const acked = readAckedDisclaimerVersion(disclaimerScopeKey);
+      if (shouldShowDisclaimerForVersion(ver, acked)) {
+        disclaimerVerRef.current = ver;
+        setDisclaimerOpen(true);
+      } else {
+        setDisclaimerOpen(false);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [sessionOk, disclaimerScopeKey]);
+
+  const handleDisclaimerAgree = useCallback(() => {
+    if (disclaimerVerRef.current) {
+      writeAckedDisclaimerVersion(disclaimerVerRef.current, disclaimerScopeKey);
+    }
+    setDisclaimerOpen(false);
+  }, [disclaimerScopeKey]);
+
+  const handleDisclaimerExit = useCallback(() => {
+    setDisclaimerOpen(false);
+    try {
+      window.close();
+    } catch {
+      /* ignore */
+    }
+    location.replace("/");
+  }, []);
 
   /* ── 会话探测（统一网关身份 + 飞牛影视 API 真实连通校验）── */
   const OAUTH_AUTO_KEY = "anibox_oauth_auto_tried";
-  const probeSession = useCallback((opts?: { skipAutoOAuth?: boolean }) => {
-    return invoke<any>("probe_session")
-      .then((v) => {
-        const gw: GatewayIdentity | null = v?.gateway && typeof v.gateway === "object" ? v.gateway : null;
-        if (gw) {
-          setGatewayUser(gw);
-          if (gw.username) setUsername((prev) => prev || String(gw.username));
-        }
-        const data = v?.data ?? (v && !("mediaAuthed" in v) ? v : null);
-        const mediaAuthed =
-          typeof v?.mediaAuthed === "boolean"
-            ? v.mediaAuthed
-            : !!(data && (data.username || data.guid || data.user));
+  const probeSession = useCallback(async (opts?: { skipAutoOAuth?: boolean }) => {
+    try {
+      const v = await invoke<any>("probe_session");
+      const gw: GatewayIdentity | null = v?.gateway && typeof v.gateway === "object" ? v.gateway : null;
+      if (gw) {
+        setGatewayUser(gw);
+        if (gw.username) setUsername((prev) => prev || String(gw.username));
+      }
+      const data = v?.data ?? (v && !("mediaAuthed" in v) ? v : null);
+      const mediaAuthed =
+        typeof v?.mediaAuthed === "boolean"
+          ? v.mediaAuthed
+          : !!(data && (data.username || data.guid || data.user));
 
-        if (mediaAuthed) {
-          setSessionOk(true);
-          setUsername(String(data?.username ?? gw?.username ?? ""));
-          setNeedLogin(false);
-          setOauthErr("");
-          try {
-            sessionStorage.removeItem(OAUTH_AUTO_KEY);
-          } catch {
-            /* ignore */
-          }
-          return true;
-        }
-
-        // 未完成飞牛影视授权：单次自动拉起飞牛 OAuth 授权（防死循环；若刚经历授权失败或已尝试过，直接呈现授权页）
-        let alreadyTried = false;
+      if (mediaAuthed) {
+        setSessionOk(true);
+        setUsername(String(data?.username ?? gw?.username ?? ""));
+        setNeedLogin(false);
+        setOauthErr("");
+        setBooting(false);
         try {
-          alreadyTried = sessionStorage.getItem(OAUTH_AUTO_KEY) === "1";
+          sessionStorage.removeItem(OAUTH_AUTO_KEY);
         } catch {
           /* ignore */
         }
-        if (!opts?.skipAutoOAuth && !alreadyTried) {
-          try {
-            sessionStorage.setItem(OAUTH_AUTO_KEY, "1");
-          } catch {
-            /* ignore */
-          }
-          invoke<{ signin_url?: string }>("webapp_oauth_start")
-            .then((r) => {
-              if (r?.signin_url) {
-                location.href = r.signin_url;
-                return;
-              }
-              setNeedLogin(true);
-            })
-            .catch(() => setNeedLogin(true));
-          return false;
-        }
+        return true;
+      }
 
-        setNeedLogin(true);
-        return false;
-      })
-      .catch(() => {
-        setErr("无法连接 AniBox 服务，请检查网络或应用运行状态");
-        showAppToast("无法连接 AniBox 服务");
-        return false;
-      })
-      .finally(() => setBooting(false));
+      // 未完成飞牛影视授权：单次自动拉起飞牛 OAuth 授权（等待 signin_url，跳转期间保持 booting 防止闪出主界面/免责声明）
+      let alreadyTried = false;
+      try {
+        alreadyTried = sessionStorage.getItem(OAUTH_AUTO_KEY) === "1";
+      } catch {
+        /* ignore */
+      }
+      if (!opts?.skipAutoOAuth && !alreadyTried) {
+        try {
+          sessionStorage.setItem(OAUTH_AUTO_KEY, "1");
+        } catch {
+          /* ignore */
+        }
+        setBootMsg("正在前往飞牛授权…");
+        try {
+          const r = await invoke<{ signin_url?: string }>("webapp_oauth_start");
+          if (r?.signin_url) {
+            location.href = r.signin_url;
+            return false;
+          }
+        } catch {
+          /* 拉起失败时降级展示 LoginGate 授权页 */
+        }
+      }
+
+      setSessionOk(false);
+      setNeedLogin(true);
+      setBooting(false);
+      return false;
+    } catch {
+      const msg = "无法连接 AniBox 服务，请检查网络或应用运行状态";
+      setErr(msg);
+      setOauthErr(msg);
+      showAppToast("无法连接 AniBox 服务");
+      setSessionOk(false);
+      setNeedLogin(true);
+      setBooting(false);
+      return false;
+    }
   }, []);
   useEffect(() => {
     const sp = new URLSearchParams(location.search);
@@ -628,14 +676,11 @@ export function WebApp() {
     );
   }
 
-  /* [lc-2585] 启动期兜底：probe_session 未完成前不要渲染空壳。
-     `booting` 之前只声明、从来没人消费 —— 登录探测期间 App 照常渲染，
-     数据全空、只有底色，用户看到的就是「一打开一片黑/一片空」。
-     这里给一个明确的加载态（黑底 + 文案），探测完成即进应用。 */
-  if (booting) {
+  /* [lc-2585] 启动期与未完成飞牛授权兜底：probe_session 未通过前绝不渲染主界面与免责声明。 */
+  if (booting || !sessionOk) {
     return (
       <div className="app-shell app-booting">
-        <div className="boot-splash">加载中…</div>
+        <div className="boot-splash">{bootMsg}</div>
       </div>
     );
   }
@@ -659,8 +704,9 @@ export function WebApp() {
         {disclaimerOpen && (
           <DisclaimerModal
             variant="first"
-            onAgree={() => setDisclaimerOpen(false)}
-            onClose={() => setDisclaimerOpen(false)}
+            onAgree={handleDisclaimerAgree}
+            onExit={handleDisclaimerExit}
+            onClose={handleDisclaimerAgree}
           />
         )}
         <AppToastHost />
@@ -845,8 +891,9 @@ export function WebApp() {
       {disclaimerOpen && (
         <DisclaimerModal
           variant="first"
-          onAgree={() => setDisclaimerOpen(false)}
-          onClose={() => setDisclaimerOpen(false)}
+          onAgree={handleDisclaimerAgree}
+          onExit={handleDisclaimerExit}
+          onClose={handleDisclaimerAgree}
         />
       )}
       {feedbackOpen && (

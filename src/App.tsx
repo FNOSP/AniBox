@@ -201,8 +201,16 @@ function App() {
       return true;
     }
   });
-  // [perf] 窗口前台活跃态：切到后台 / mpv 播片 / 最小化时自动休眠装饰动画与 WebGL 底色
-  const winActive = useWindowActive();
+  // 播放器进出双向过渡幕状态（由 Rust 侧 mpv-integrated-phase 事件驱动）
+  const [integratedCurtain, setIntegratedCurtain] = useState<{
+    phase: IntegratedCurtainPhase;
+    title: string;
+  }>({
+    phase: "idle",
+    title: "",
+  });
+  // [perf] 窗口前台活跃态：切到后台 / mpv 播片隐藏主窗 / 最小化时自动休眠装饰动画与 WebGL 底色
+  const winActive = useWindowActive(integratedCurtain.phase === "playing");
   // [lc-1653] 侧栏启动一律收起：不再读取 localStorage 决定初始展开态，
   // 避免上次的展开状态影响下一次启动（用户反馈：打开软件侧栏不应默认展开）。
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -336,14 +344,6 @@ function App() {
       alive = false;
     };
   }, []);
-  // 播放器进出双向过渡幕状态（由 Rust 侧 mpv-integrated-phase 事件驱动）
-  const [integratedCurtain, setIntegratedCurtain] = useState<{
-    phase: IntegratedCurtainPhase;
-    title: string;
-  }>({
-    phase: "idle",
-    title: "",
-  });
   useEffect(() => {
     let alive = true;
     let un: (() => void) | undefined;

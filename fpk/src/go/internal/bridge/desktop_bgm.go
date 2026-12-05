@@ -551,6 +551,18 @@ func (b *Bridge) bgmCmdMatch(a map[string]any) (any, error) {
 	year := strOf(a["year"])
 	mediaType := strOf(a["mediaType"])
 	cacheKey := strOf(a["cacheKey"])
+	// [lc-2568] 手动纠正优先（照桌面 bgm.rs：match_manual 命中即直接返回，不再走打分）。
+	// disabled → 用户明确解绑，返回空匹配；cleared → 当作没手动过，继续自动匹配。
+	if cacheKey != "" {
+		if manual, ok := b.bgmManualFor(cacheKey); ok {
+			if dis, _ := manual["disabled"].(bool); dis {
+				return nil, nil
+			}
+			if cl, _ := manual["cleared"].(bool); !cl {
+				return manual, nil
+			}
+		}
+	}
 	if cacheKey != "" {
 		if c := bgmMemCache.get("json:bgm:match:"+cacheKey, 30*24*time.Hour); c != nil {
 			return c, nil

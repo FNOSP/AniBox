@@ -30,8 +30,14 @@ const PRIVACY_NOTICE =
 
 type Stage = "login" | "regForm" | "regCode" | "resetForm" | "resetCode";
 
-export function AuthPanel({ onDone }: { onDone: (s: CommunitySession) => void }) {
-  const [stage, setStage] = useState<Stage>("login");
+export function AuthPanel({
+  onDone,
+  initialMode = "login",
+}: {
+  onDone: (s: CommunitySession) => void;
+  initialMode?: "login" | "register";
+}) {
+  const [stage, setStage] = useState<Stage>(initialMode === "register" ? "regForm" : "login");
   const [email, setEmail] = useState("");
   const [pwd, setPwd] = useState("");
   const [pwd2, setPwd2] = useState("");

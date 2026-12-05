@@ -45,9 +45,15 @@ function emptyCols(): Record<PlanStatus, CommunityPost[]> {
 export function FeedbackBoardView({
   isAdmin,
   canWrite,
+  isLoggedIn = true,
+  accountKey = "",
+  onRequireAuth,
 }: {
   isAdmin: boolean;
   canWrite: boolean;
+  isLoggedIn?: boolean;
+  accountKey?: string;
+  onRequireAuth?: () => void;
 }) {
   const [posts, setPosts] = useState<CommunityPost[] | null>(null);
   const [planMap, setPlanMap] = useState<Record<string, PostPlanMeta>>({});
@@ -97,7 +103,7 @@ export function FeedbackBoardView({
 
   useEffect(() => {
     void loadFeedback(0, false);
-  }, [loadFeedback]);
+  }, [loadFeedback, accountKey]);
 
   const loadMore = async () => {
     if (loadingMore || nextCursor === null) return;
@@ -270,11 +276,17 @@ export function FeedbackBoardView({
           ))}
         </div>
 
-        {canWrite && !composing && (
+        {(canWrite || (!isLoggedIn && onRequireAuth)) && !composing && (
           <button
             type="button"
             className="pl-solid pl-h-sm"
-            onClick={() => setComposing(true)}
+            onClick={() => {
+              if (!isLoggedIn) {
+                onRequireAuth?.();
+                return;
+              }
+              setComposing(true);
+            }}
           >
             <IcoEdit size={13} />
             提交反馈建议
@@ -315,8 +327,9 @@ export function FeedbackBoardView({
               reactions={reactionMap[p.id]}
               defaultExpandReplies={focusPostId === p.id}
               canWrite={canWrite}
-              canReport={!p.mine}
+              canReport={isLoggedIn && canWrite && !p.mine}
               isAdmin={isAdmin}
+              onRequireAuth={!isLoggedIn ? onRequireAuth : undefined}
               onDelete={p.mine ? (x) => void handleDelete(x) : undefined}
               onChanged={(updated) =>
                 setPosts((prev) => prev?.map((x) => (x.id === updated.id ? updated : x)) ?? prev)

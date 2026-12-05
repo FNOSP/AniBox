@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check as IcoCheck,
+  Lock as IcoLock,
   MessageSquare as IcoMsgL,
   Send as IcoSendL,
   Star as IcoStar,
@@ -19,11 +20,14 @@ import {
   deletePost,
   fetchSession,
   fetchWorkAgg,
+  postComment,
   type CommunityPost,
   type CommunitySession,
   type CommunityWorkAgg,
 } from "../../../lib/community";
+import { onCommunitySessionChange } from "../../../lib/communitySessionBus";
 import type { BgmComment } from "../../../types";
+import { CommunityAuthModal, type CommunityAuthMode } from "../../community/CommunityAuthModal";
 import { TgChannelPost } from "../../community/TgChannelPost";
 import { CommentsTab } from "./CommentsTab";
 
@@ -79,26 +83,19 @@ function fmtTime(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function newRequestId(): string {
-  const b = new Uint8Array(16);
-  crypto.getRandomValues(b);
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
-
 function CommentRow({
   c,
   onReply,
   onDelete,
   busy,
+  canDelete = false,
   depth = 0,
 }: {
   c: Reply;
   onReply?: (c: Reply) => void;
   onDelete: (c: Reply) => void;
   busy: boolean;
+  canDelete?: boolean;
   depth?: number;
 }) {
   return (
@@ -122,7 +119,7 @@ function CommentRow({
                 回复
               </button>
             )}
-            {c.mine && (
+            {c.mine && canDelete && (
               <button type="button" onClick={() => onDelete(c)} disabled={busy} className="cmdel">
                 <IcoTrashL size={12} strokeWidth={2} />
                 删除
@@ -133,7 +130,7 @@ function CommentRow({
         {c.replies && c.replies.length > 0 && (
           <div className="cmreplies">
             {c.replies.map((r) => (
-              <CommentRow key={r.id} c={r} onDelete={onDelete} busy={busy} depth={depth + 1} />
+              <CommentRow key={r.id} c={r} onDelete={onDelete} busy={busy} canDelete={canDelete} depth={depth + 1} />
             ))}
           </div>
         )}
@@ -156,7 +153,12 @@ export function CommunityTab({
   onBgmRetry,
 }: Props) {
   const [cSession, setCSession] = useState<CommunitySession | null>(null);
+  const [authModal, setAuthModal] = useState<{ mode: CommunityAuthMode; reason?: string } | null>(null);
   const [workAgg, setWorkAgg] = useState<CommunityWorkAgg | null>(null);
+
+  const openAuth = useCallback((mode: CommunityAuthMode = "login", reason?: string) => {
+    setAuthModal({ mode, reason });
+  }, []);
 
   // 我的评分与评价草稿
   const [myScore, setMyScore] = useState<number>(0);
@@ -168,25 +170,29 @@ export function CommunityTab({
   const [pubNote, setPubNote] = useState("");
   const [pubErr, setPubErr] = useState("");
 
-  // 兼容旧版作品短评列表
+  // 作品短评列表（未登录可看，发言与删除需登录社区账号）
   const [page, setPage] = useState<Page>({ items: [], nextCursor: null, total: 0 });
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<Reply | null>(null);
-  const requestIdRef = useRef<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
 
   const enabled = !!mediaType && !!tmdbId && tmdbId > 0;
+  const sessionKey = cSession?.accountId ?? "";
 
   useEffect(() => {
     let alive = true;
     void fetchSession().then((s) => {
       if (alive) setCSession(s);
     });
+    const off = onCommunitySessionChange((next) => {
+      if (alive) setCSession(next);
+    });
     return () => {
       alive = false;
+      off();
     };
   }, []);
 
@@ -209,14 +215,14 @@ export function CommunityTab({
   }, [itemGuid]);
 
   const loadWorkAgg = useCallback(async () => {
-    if (!enabled || !cSession || !mediaType || !tmdbId) return;
+    if (!enabled || !mediaType || !tmdbId) return;
     try {
       const agg = await fetchWorkAgg(mediaType, tmdbId);
       setWorkAgg(agg);
     } catch {
-      /* 未登录或网络波动时不打断详情页 */
+      /* 网络波动时不打断详情页 */
     }
-  }, [enabled, cSession, mediaType, tmdbId]);
+  }, [enabled, mediaType, tmdbId]);
 
   const loadLegacyComments = useCallback(
     async (cursor: number) => {
@@ -252,7 +258,7 @@ export function CommunityTab({
     setPubErr("");
     void loadLegacyComments(0);
     void loadWorkAgg();
-  }, [enabled, loadLegacyComments, loadWorkAgg]);
+  }, [enabled, sessionKey, loadLegacyComments, loadWorkAgg]);
 
   const saveLocalOnly = async () => {
     const key = (itemGuid || `discover-${tmdbId}`).trim();
@@ -277,7 +283,7 @@ export function CommunityTab({
   const publishToCommunity = async () => {
     if (!enabled || !mediaType || !tmdbId || pubBusy) return;
     if (!cSession) {
-      setPubErr("请先在「发现 -> 社区」登录社区账号后再发布动态");
+      openAuth("login", "登录社区账号以发布评价");
       return;
     }
     const text =
@@ -339,25 +345,27 @@ export function CommunityTab({
   };
 
   const submitLegacyReply = async () => {
+    if (!enabled || !mediaType || !tmdbId || busy) return;
+    if (!cSession) {
+      openAuth("login", "登录社区账号以参与讨论");
+      return;
+    }
     const text = draft.trim();
-    if (!text || busy || !enabled) return;
+    if (!text) return;
     if (text.length < 3) {
       setErr("评论至少 3 个字");
       return;
     }
     setBusy(true);
     setErr("");
-    if (!requestIdRef.current) requestIdRef.current = newRequestId();
     try {
-      await invoke("community_post", {
+      await postComment({
         mediaType,
         tmdbId,
-        title,
+        workTitle: title,
         body: text,
-        clientRequestId: requestIdRef.current,
         parentId: replyTo?.id ?? null,
       });
-      requestIdRef.current = null;
       setDraft("");
       setReplyTo(null);
       await loadLegacyComments(0);
@@ -408,7 +416,13 @@ export function CommunityTab({
             {cSession ? (
               <span className="cv2-post-time">当前身份：{communityTagOf(cSession)}</span>
             ) : (
-              <span className="cv2-post-time">登录社区账号后可一键同步至交流区</span>
+              <button
+                type="button"
+                className="cmlink"
+                onClick={() => openAuth("login", "登录社区账号以发布评价")}
+              >
+                登录 / 注册社区账号
+              </button>
             )}
           </div>
 
@@ -510,20 +524,18 @@ export function CommunityTab({
             </div>
           ) : (
             <div className="cv2-agg-empty">
-              {cSession
-                ? "暂未产生社区星级统计，发布第一条带分评价即可点亮"
-                : "登录社区账号后可查看并参与本站评分统计"}
+              暂未产生社区星级统计，发布第一条带分评价即可点亮
             </div>
           )}
         </section>
       </div>
 
-      {/* ── 中部：本作品社区交流动态（可直接回帖互动） ── */}
-      {cSession && (workAgg?.posts?.length ?? 0) > 0 && (
+      {/* ── 中部：本作品社区交流动态（未登录可看，回帖与表态需登录） ── */}
+      {(workAgg?.posts?.length ?? 0) > 0 && (
         <section className="cmsec">
           <h3 className="cmsec-t">
             社区影评动态
-            <span className="cmsec-hint">点击「回帖交流」可直接与作者互动</span>
+            <span className="cmsec-hint">展开评论可查看或参与讨论</span>
           </h3>
           <div className="tg-channel-canvas compact">
             <div className="tg-channel-stream">
@@ -531,11 +543,12 @@ export function CommunityTab({
                 <TgChannelPost
                   key={p.id}
                   post={p}
-                  canWrite={!banned}
-                  canReport={!p.mine}
+                  canWrite={Boolean(cSession && !banned)}
+                  canReport={Boolean(cSession && !banned && !p.mine)}
                   isAdmin={!!isAdmin}
-                  onDelete={p.mine ? (x) => void handleDeletePost(x) : undefined}
+                  onDelete={cSession && p.mine ? (x) => void handleDeletePost(x) : undefined}
                   onChanged={() => void loadWorkAgg()}
+                  onRequireAuth={!cSession ? () => openAuth("login", "登录社区账号以参与互动") : undefined}
                 />
               ))}
             </div>
@@ -543,7 +556,7 @@ export function CommunityTab({
         </section>
       )}
 
-      {/* ── 本站快捷留言区（兼容既有评论流） ── */}
+      {/* ── 本站快捷留言区（未登录可看，发言需登录社区账号） ── */}
       <section className="cmsec">
         <h3 className="cmsec-t">
           快捷短评
@@ -563,7 +576,13 @@ export function CommunityTab({
               <CommentRow
                 key={c.id}
                 c={c}
+                canDelete={Boolean(cSession)}
                 onReply={(target) => {
+                  if (!cSession) {
+                    openAuth("login", "登录社区账号以参与讨论");
+                    return;
+                  }
+                  if (banned) return;
                   setReplyTo(target);
                   textRef.current?.focus();
                 }}
@@ -589,43 +608,72 @@ export function CommunityTab({
           </button>
         )}
 
-        <div className="cmcompose">
-          {replyTo && (
-            <div className="cmreplyto">
-              回复 <b>{replyTo.nick}</b>
-              <button type="button" onClick={() => setReplyTo(null)}>
-                取消
+        {cSession ? (
+          banned ? (
+            <div className="set-warn cmwarn">账号已被封禁，仅可浏览</div>
+          ) : (
+            <div className="cmcompose">
+              {replyTo && (
+                <div className="cmreplyto">
+                  回复 <b>{replyTo.nick}</b>
+                  <button type="button" onClick={() => setReplyTo(null)}>
+                    取消
+                  </button>
+                </div>
+              )}
+              <textarea
+                ref={textRef}
+                className="cminput"
+                value={draft}
+                placeholder="发一条简短留言…（3–2000 字，Ctrl+Enter 发送）"
+                maxLength={2000}
+                rows={2}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void submitLegacyReply();
+                  }
+                }}
+              />
+              <div className="cmcomposerow">
+                <span className="cmcounter">{draft.trim().length} / 2000</span>
+                <button
+                  type="button"
+                  className="pl-solid pl-h-sm"
+                  disabled={busy || draft.trim().length < 3}
+                  onClick={() => void submitLegacyReply()}
+                >
+                  <IcoSendL size={13} strokeWidth={2} />
+                  {busy ? "发送中…" : "发送短评"}
+                </button>
+              </div>
+            </div>
+          )
+        ) : (
+          <div className="cv2-discuss-auth">
+            <span className="cv2-discuss-auth-txt">
+              <IcoLock size={14} strokeWidth={2} aria-hidden="true" />
+              登录后可参与本片讨论
+            </span>
+            <div className="cv2-discuss-auth-acts">
+              <button
+                type="button"
+                className="dhub-btn-ghost"
+                onClick={() => openAuth("login", "登录社区账号以参与讨论")}
+              >
+                登录
+              </button>
+              <button
+                type="button"
+                className="pl-solid pl-h-sm"
+                onClick={() => openAuth("register", "注册社区账号以参与讨论")}
+              >
+                注册账号
               </button>
             </div>
-          )}
-          <textarea
-            ref={textRef}
-            className="cminput"
-            value={draft}
-            placeholder="发一条简短留言…（3–2000 字，Ctrl+Enter 发送）"
-            maxLength={2000}
-            rows={2}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                e.preventDefault();
-                void submitLegacyReply();
-              }
-            }}
-          />
-          <div className="cmcomposerow">
-            <span className="cmcounter">{draft.trim().length} / 2000</span>
-            <button
-              type="button"
-              className="pl-solid pl-h-sm"
-              disabled={busy || draft.trim().length < 3}
-              onClick={() => void submitLegacyReply()}
-            >
-              <IcoSendL size={13} strokeWidth={2} />
-              {busy ? "发送中…" : "发送短评"}
-            </button>
           </div>
-        </div>
+        )}
         {err && <div className="set-warn cmwarn">{err}</div>}
       </section>
 
@@ -650,6 +698,15 @@ export function CommunityTab({
             </button>
           )}
         </section>
+      )}
+
+      {authModal && (
+        <CommunityAuthModal
+          mode={authModal.mode}
+          reason={authModal.reason}
+          onSuccess={(sess) => setCSession(sess)}
+          onClose={() => setAuthModal(null)}
+        />
       )}
     </div>
   );

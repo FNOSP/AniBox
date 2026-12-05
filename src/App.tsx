@@ -74,6 +74,7 @@ import { useFeedbackUnread } from "./hooks/useFeedbackUnread";
 import { useCommunityUnread } from "./hooks/useCommunityUnread";
 import { usePlaybackProgress } from "./hooks/usePlaybackProgress";
 import { RefreshContext } from "./hooks/useRefresh";
+import { useWindowActive } from "./hooks/useWindowActive";
 import { focusNav } from "./lib/focusNav";
 import { fetchLibPage } from "./lib/api";
 // [lc-1993] 错误归类：会话失效不展示内部报文，网络类翻成人话，其它原样保留
@@ -200,6 +201,8 @@ function App() {
       return true;
     }
   });
+  // [perf] 窗口前台活跃态：切到后台 / mpv 播片 / 最小化时自动休眠装饰动画与 WebGL 底色
+  const winActive = useWindowActive();
   // [lc-1653] 侧栏启动一律收起：不再读取 localStorage 决定初始展开态，
   // 避免上次的展开状态影响下一次启动（用户反馈：打开软件侧栏不应默认展开）。
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -2292,7 +2295,7 @@ function App() {
   return (
     <div className={`app-shell${appExiting ? " app-exit" : ""}`}>
       {/* [mesh-bg] 动态底色层：铺在外壳微光之上、所有内容之下（z-index 0）。
-          开关关闭/性能模式返回 null，不创建 WebGL 上下文。 */}
+          开关关闭/性能模式返回 null，不创建 WebGL 上下文；窗口后台或被全屏不透明详情页遮挡时暂停渲染。 */}
       <MeshBackdrop
         enabled={!!settings.meshBgEnabled}
         preset={settings.meshBgPreset ?? MESH_DEFAULT_PRESET}
@@ -2301,6 +2304,7 @@ function App() {
         opacity={settings.meshBgOpacity ?? 35}
         theme={theme}
         disabled={settings.perfMode}
+        paused={!winActive || (view === "detail" && (settings.detailStyle ?? "polaris") === "polaris")}
       />
       {/* [lc-118] 播放反馈浮标：轮播/首页没有 err 区域，播放失败必须有可见反馈 */}
       {playMsg && (

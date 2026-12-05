@@ -199,6 +199,7 @@ export function BlindBoxPackModal({
       orbEl && packRef.current
         ? createOrbFace(orbEl, packRef.current, {
             reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+            continuousPose: true,
           })
         : null;
 

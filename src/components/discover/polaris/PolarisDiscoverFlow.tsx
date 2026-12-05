@@ -329,6 +329,7 @@ export function PolarisDiscoverFlow({
 
       <div className="pdisc-hero-row">
         <PolarisMarqueeBanner
+          active={active}
           items={marqueeItems}
           libChecker={isItemInLib}
           followedIds={followedIds}
@@ -337,6 +338,7 @@ export function PolarisDiscoverFlow({
         />
 
         <BlindBoxPackTile
+          active={active}
           theme={packTheme}
           unwatchedCount={unwatchedCount}
           totalCount={libItems.length}

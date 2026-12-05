@@ -6,7 +6,7 @@
  *   · 收藏 → 本地收藏 favorite_get / favorite_toggle（飞牛 favorite 接口未实现，沿用本地）
  *   · 更多 → 查看详情 / 编辑元数据 / 刷新元数据（编辑弹窗由父组件注入回调，不塞进卡片）
  *   只对真实媒体条目显示（Movie/TV/Episode/Video）；Directory、discover-* 占位条目保持原样。 */
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check as IcoCheckL,
@@ -17,6 +17,7 @@ import {
   Star as IcoStarL,
 } from "lucide-react";
 import { PlayGlyph } from "./PlayGlyph";
+import { loadFavoriteGuids, setFavoriteCached } from "../../lib/favorites";
 import { imgUrl } from "../../lib/images";
 import { loadWatchedOverrides, setWatchedOverride } from "../../lib/watched";
 import { MediaItem } from "../../types";
@@ -116,7 +117,20 @@ export function PosterCard({
   const [busyWatched, setBusyWatched] = useState(false);
   const [busyFavorite, setBusyFavorite] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const posterSrc = item.poster ? imgUrl(item.poster) : "";
+
+  // 图片地址切换时重置骨架显隐（图片本身始终可见，绝不走 opacity:0，无竞态风险）
+  useEffect(() => {
+    setImgLoaded(false);
+  }, [posterSrc]);
+
+  const imgRefCb = useCallback((el: HTMLImageElement | null) => {
+    if (el && el.complete && el.naturalWidth > 0) {
+      setImgLoaded(true);
+    }
+  }, []);
 
   // 换条目（列表复用节点）时重置本地状态
   useEffect(() => {
@@ -125,22 +139,17 @@ export function PosterCard({
     setMenuOpen(false);
   }, [item.guid, item.watched, item.is_favorite]);
 
-  // 首屏：合并本地降级已看标记 + 本地收藏状态
+  // 首屏：合并本地降级已看标记 + 本地收藏状态（全部卡片共享单次 IPC 缓存，避免百次并发读盘）
   useEffect(() => {
     if (!isRealMedia) return;
     let alive = true;
     void loadWatchedOverrides().then((set) => {
       if (alive && set.has(item.guid)) setWatched(true);
     });
-    // [lc-1744] 列表条目自带收藏标记时（收藏页 `get_favorites` 会给每个条目置
-    // `is_favorite: 1`）以列表为准，不再逐卡回查 —— 收藏页里的卡片本来就都是已收藏，
-    // 逐卡 `favorite_get` 一旦失败 / 键不一致就会把已点亮的心形又刷回空心。
     if (item.is_favorite !== 1) {
-      void invoke<boolean>("favorite_get", { guid: item.guid })
-        .then((v) => {
-          if (alive) setFavorited(!!v);
-        })
-        .catch(() => {});
+      void loadFavoriteGuids().then((set) => {
+        if (alive && set.has(item.guid)) setFavorited(true);
+      });
     }
     return () => {
       alive = false;
@@ -200,6 +209,7 @@ export function PosterCard({
         item: { ...item, tvTitle: item.tv_title ?? "" },
       });
       setFavorited(!!r.favorited);
+      setFavoriteCached(item.guid, !!r.favorited);
       onFavoriteChange?.(item, !!r.favorited);
       // [lc-1660] 通知 App 刷新侧栏收藏计数（收藏/取消都派发）
       window.dispatchEvent(new Event("anibox-favorites-changed"));
@@ -236,13 +246,20 @@ export function PosterCard({
       title={item.title}
     >
       <div className="poster-box">
-        {item.poster ? (
+        {posterSrc ? (
           <>
-            {/* [lc-114] 骨架屏放在图片**下层**（纯 CSS 层叠）。此前用 opacity 切换且依赖
-                onLoad，而图片命中 WebView 缓存时常在 React 挂监听前就 complete ⇒ 回调不触发、
-                图片永久 opacity:0 ⇒ "图片出不来"。层叠写法没有这个竞态。 */}
-            <div className="poster-skeleton" />
-            <img src={imgUrl(item.poster)} loading="lazy" alt={item.title} />
+            {/* [lc-114] 图片永远保持可见、绝不靠 opacity:0 隐藏；加载完成后卸载底层骨架屏，
+                避免首页/媒体库上百张已加载海报下方仍持续运行无限 shimmer 重绘动画。 */}
+            {!imgLoaded && <div className="poster-skeleton" />}
+            <img
+              ref={imgRefCb}
+              src={posterSrc}
+              loading="lazy"
+              decoding="async"
+              alt={item.title}
+              onLoad={() => setImgLoaded(true)}
+              onError={() => setImgLoaded(true)}
+            />
           </>
         ) : (
           <div className="poster-empty"><IcoFilmL size={22} strokeWidth={1.8} /></div>

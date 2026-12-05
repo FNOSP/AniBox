@@ -21,6 +21,8 @@ export type MeshLayerInput = {
   swirl: number;
   /** 0 = 静止（rAF 停止） */
   speed: number;
+  /** 外部暂停（如窗口后台/被全屏不透明页遮挡） */
+  paused?: boolean;
 };
 
 export type MeshLayerHandle = {
@@ -45,7 +47,14 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-export function useMeshLayer({ active, colors, distortion, swirl, speed }: MeshLayerInput): MeshLayerHandle {
+export function useMeshLayer({
+  active,
+  colors,
+  distortion,
+  swirl,
+  speed,
+  paused = false,
+}: MeshLayerInput): MeshLayerHandle {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<MeshMountHandle | null>(null);
   const [unsupported, setUnsupported] = useState(false);
@@ -68,13 +77,19 @@ export function useMeshLayer({ active, colors, distortion, swirl, speed }: MeshL
     handleRef.current?.setSpeed(effSpeed);
   }, [active, effSpeed]);
 
+  // 外部暂停（窗口失焦 / 被不透明全屏视图遮挡）→ 彻底停止 rAF
+  useEffect(() => {
+    if (!active) return;
+    handleRef.current?.setPaused(paused);
+  }, [active, paused]);
+
   // 挂载 / 卸载：只在 active 翻转时建销 GL 上下文。
   // 失败（WebGL2 不可用）后置 unsupported，不再重试 —— 调用方应降级成纯主题底色。
   useEffect(() => {
     if (!active) return;
     const host = hostRef.current;
     if (!host) return;
-    const r = mountMeshGradient(host, { colors, distortion, swirl, speed: effSpeed });
+    const r = mountMeshGradient(host, { colors, distortion, swirl, speed: effSpeed, paused });
     if (!r.ok) {
       setUnsupported(true);
       return;

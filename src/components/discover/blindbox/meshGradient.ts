@@ -156,6 +156,8 @@ export type MeshGradientLayer = {
   destroy: () => void;
   /** 运行中换色板（入口卡片按主题色动态取色用）。传 null 恢复默认四色。 */
   setPalette: (hexes: string[] | null) => void;
+  /** 动态启停渲染循环（切页/隐藏时真正取消 rAF，零空转） */
+  setActive: (active: boolean) => void;
   /** 测试用：读回中心像素，确认真的画出了东西 */
   sample: () => { r: number; g: number; b: number } | null;
 };
@@ -175,8 +177,9 @@ const SWIRL = 0;
 const GRAIN_MIXER = 0;
 const GRAIN_OVERLAY = 0;
 
-/** 背景是柔和渐变，不需要满 DPR；封顶 1.25 省合成预算 */
-const MAX_DPR = 1.25;
+/** 背景是柔和渐变，不需要满分辨率；限制物理像素上限并由硬件双线性放大，大幅降低 GPU 片元开销 */
+const MAX_DPR = 1;
+const MAX_PIXELS = 420 * 260;
 /** 30fps 足够（颜色点移动很慢），与 240Hz 的拆包舞台错开 */
 const FRAME_MS = 1000 / 30;
 
@@ -211,7 +214,7 @@ export function createMeshGradient(
       c2.fillStyle = g;
       c2.fillRect(0, 0, canvas.width, canvas.height);
     }
-    return { destroy() {}, setPalette() {}, sample: () => null };
+    return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
   }
 
   /* ------------------------------------------------------------ 编译 shader -- */
@@ -230,16 +233,16 @@ export function createMeshGradient(
 
   const vs = compile(gl.VERTEX_SHADER, VERT);
   const fs = compile(gl.FRAGMENT_SHADER, FRAG);
-  if (!vs || !fs) return { destroy() {}, setPalette() {}, sample: () => null };
+  if (!vs || !fs) return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
 
   const prog = gl.createProgram();
-  if (!prog) return { destroy() {}, setPalette() {}, sample: () => null };
+  if (!prog) return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
   gl.attachShader(prog, vs);
   gl.attachShader(prog, fs);
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
     console.error("[mesh] program link failed:", gl.getProgramInfoLog(prog));
-    return { destroy() {}, setPalette() {}, sample: () => null };
+    return { destroy() {}, setPalette() {}, setActive() {}, sample: () => null };
   }
   gl.useProgram(prog);
 
@@ -293,15 +296,53 @@ export function createMeshGradient(
   let lastMs = 0;
   let elapsedMs = 0;
   let destroyed = false;
-  let visible = true;
+  let externalActive = true;
+  let inViewport = true;
+  let docVisible = !document.hidden;
+  let winFocused = typeof document.hasFocus === "function" ? document.hasFocus() : true;
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  function shouldAnimate() {
+    return !destroyed && !reducedMotion && externalActive && inViewport && docVisible && winFocused && w > 0 && h > 0;
+  }
+
+  function stopLoop() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    lastMs = 0;
+  }
+
+  function syncLoop() {
+    if (shouldAnimate()) {
+      if (!rafId) {
+        lastMs = 0;
+        rafId = requestAnimationFrame(tick);
+      }
+    } else {
+      stopLoop();
+    }
+  }
+
   function resize() {
     const rect = canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) {
+      w = 0;
+      h = 0;
+      stopLoop();
+      return;
+    }
     const dpr = Math.min(MAX_DPR, window.devicePixelRatio || 1);
-    const cw = Math.max(1, Math.round(rect.width * dpr));
-    const ch = Math.max(1, Math.round(rect.height * dpr));
+    let cw = Math.max(1, Math.round(rect.width * dpr));
+    let ch = Math.max(1, Math.round(rect.height * dpr));
+    const pixels = cw * ch;
+    if (pixels > MAX_PIXELS) {
+      const s = Math.sqrt(MAX_PIXELS / pixels);
+      cw = Math.max(1, Math.round(cw * s));
+      ch = Math.max(1, Math.round(ch * s));
+    }
     if (cw === w && ch === h) return;
     w = cw;
     h = ch;
@@ -311,49 +352,86 @@ export function createMeshGradient(
   }
 
   function drawAt(seconds: number) {
-    if (!gl || destroyed) return;
+    if (!gl || destroyed || w <= 0 || h <= 0) return;
     gl.uniform1f(uTime, seconds);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
   function tick(nowMs: number) {
-    if (destroyed) return;
+    rafId = 0;
+    if (!shouldAnimate()) return;
+    if (nowMs - lastMs >= FRAME_MS - 1) {
+      // 用累计时间而不是绝对时间：页面隐藏/恢复时动画不会瞬移
+      if (lastMs) elapsedMs += Math.min(120, nowMs - lastMs);
+      lastMs = nowMs;
+      drawAt(elapsedMs / 1000);
+    }
     rafId = requestAnimationFrame(tick);
-    if (!visible) return;
-    if (nowMs - lastMs < FRAME_MS - 1) return;
-    // 用累计时间而不是绝对时间：页面隐藏/恢复时动画不会瞬移
-    if (lastMs) elapsedMs += nowMs - lastMs;
-    lastMs = nowMs;
-    drawAt(elapsedMs / 1000);
   }
 
   resize();
-  new ResizeObserver(() => {
+  const ro = new ResizeObserver(() => {
     resize();
-    drawAt(elapsedMs / 1000);
-  }).observe(canvas);
+    if (w > 0 && h > 0) drawAt(elapsedMs / 1000);
+    syncLoop();
+  });
+  ro.observe(canvas);
+
+  const io =
+    typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver(([entry]) => {
+          inViewport = entry ? entry.isIntersecting : true;
+          syncLoop();
+        })
+      : null;
+  io?.observe(canvas);
 
   if (reducedMotion) {
     drawAt(12.7);
   } else {
-    rafId = requestAnimationFrame(tick);
+    drawAt(0);
+    syncLoop();
   }
 
   const onVisibility = () => {
-    visible = !document.hidden;
-    if (visible && !reducedMotion) lastMs = 0;
+    docVisible = !document.hidden;
+    syncLoop();
+  };
+  const onFocus = () => {
+    winFocused = true;
+    syncLoop();
+  };
+  const onBlur = () => {
+    winFocused = false;
+    syncLoop();
   };
   document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("focus", onFocus);
+  window.addEventListener("blur", onBlur);
 
   return {
     destroy() {
       destroyed = true;
-      cancelAnimationFrame(rafId);
+      stopLoop();
+      ro.disconnect();
+      io?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
       gl.deleteBuffer(vbo);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    },
+    setActive(active) {
+      if (destroyed || externalActive === active) return;
+      externalActive = active;
+      if (active) {
+        resize();
+        if (w > 0 && h > 0) drawAt(elapsedMs / 1000);
+      }
+      syncLoop();
     },
     setPalette(hexes) {
       if (destroyed) return;

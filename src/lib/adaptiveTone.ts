@@ -106,11 +106,15 @@ function pickBackdrops(cfg: ToneSampleConfig): BackdropCand[] {
   return out;
 }
 
-/** 背景签名：用于避免每秒重复读像素。 */
+/** 背景签名：用于避免重复读像素。
+ *  几何坐标按 48px 粗量化：首页 SpotlightHero / 详情页 PolarisDetail 的 Ken Burns
+ *  缓呼吸动画（scale 1.0→1.045）会让 getBoundingClientRect() 每秒微变几像素，
+ *  不量化会导致每秒击穿签名缓存、每秒新建 Canvas + getImageData 回读整张高清大图。 */
 function backdropSignature(cfg: ToneSampleConfig): string {
+  const q = (n: number) => Math.round(n / 48);
   const parts = pickBackdrops(cfg).map(({ el, kind }) => {
     const r = el.getBoundingClientRect();
-    const box = `${kind}:${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+    const box = `${kind}:${q(r.left)},${q(r.top)},${q(r.width)},${q(r.height)}`;
     if (el instanceof HTMLImageElement) return `${box}:${el.currentSrc || el.src}`;
     const cs = getComputedStyle(el);
     return `${box}:${cs.backgroundImage}:${cs.backgroundColor}`;
@@ -133,7 +137,32 @@ function colorLuma(el: Element): number | null {
   return relLuma(r, g, b);
 }
 
+const MAX_IMAGE_CACHE = 24;
+const MAX_LUMA_CACHE = 64;
 const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
+const lumaCache = new Map<string, number | null>();
+let sharedSampleCanvas: HTMLCanvasElement | null = null;
+let sharedSampleCtx: CanvasRenderingContext2D | null = null;
+
+function getSampleContext(dw: number, dh: number): CanvasRenderingContext2D | null {
+  if (!sharedSampleCanvas) {
+    sharedSampleCanvas = document.createElement("canvas");
+    sharedSampleCtx = sharedSampleCanvas.getContext("2d", { willReadFrequently: true });
+  }
+  if (!sharedSampleCtx) return null;
+  if (sharedSampleCanvas.width !== dw) sharedSampleCanvas.width = dw;
+  if (sharedSampleCanvas.height !== dh) sharedSampleCanvas.height = dh;
+  return sharedSampleCtx;
+}
+
+function setBounded<K, V>(map: Map<K, V>, key: K, val: V, max: number) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  if (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   const hit = imageCache.get(src);
@@ -162,7 +191,7 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
     }, 4000);
     img.src = src;
   });
-  imageCache.set(src, p);
+  setBounded(imageCache, src, p, MAX_IMAGE_CACHE);
   return p;
 }
 
@@ -232,14 +261,17 @@ async function imageLuma(el: Element, band: ToneBand | null): Promise<number | n
   }
   if (sw <= 0 || sh <= 0) return null;
 
+  const lumaKey = `${src}|${fit}|${Math.round(sy / 16)}|${Math.round(sh / 16)}`;
+  if (lumaCache.has(lumaKey)) {
+    return lumaCache.get(lumaKey) ?? null;
+  }
+
   const dw = 64;
   const dh = Math.max(1, Math.min(16, Math.round(dw * (sh / sw))));
-  const cv = document.createElement("canvas");
-  cv.width = dw;
-  cv.height = dh;
-  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  const ctx = getSampleContext(dw, dh);
   if (!ctx) return null;
   try {
+    ctx.clearRect(0, 0, dw, dh);
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
     const { data } = ctx.getImageData(0, 0, dw, dh);
     let sum = 0;
@@ -250,7 +282,9 @@ async function imageLuma(el: Element, band: ToneBand | null): Promise<number | n
       sum += relLuma(data[i], data[i + 1], data[i + 2]) * a;
       n += a;
     }
-    return n > 0 ? sum / n : null;
+    const res = n > 0 ? sum / n : null;
+    setBounded(lumaCache, lumaKey, res, MAX_LUMA_CACHE);
+    return res;
   } catch {
     return null; // 跨域污染（SecurityError）→ 兜底主题
   }
@@ -305,12 +339,20 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
     };
 
     const raf = requestAnimationFrame(() => void run(true));
-    const poll = window.setInterval(() => void run(false), 1000);
+    // 窗口隐藏或切去后台时跳过轮询，避免后台定时触发 elementsFromPoint 强制同步回流
+    const poll = window.setInterval(() => {
+      if (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus())) {
+        return;
+      }
+      void run(false);
+    }, 2500);
     const onResize = () => schedule(200);
+    const onFocus = () => schedule(60);
     window.addEventListener("resize", onResize);
-    // 主题切换 = <html> class 变化；页面/轮播内容变化由轮询签名兜住
+    window.addEventListener("focus", onFocus);
+    // 主题切换 = <html> class / data-theme 变化；页面/轮播内容变化由低频轮询签名兜住
     const mo = new MutationObserver(() => schedule(0));
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
 
     return () => {
       alive = false;
@@ -318,6 +360,7 @@ export function useAdaptiveTone(cfg: ToneSampleConfig, deps: unknown[] = []): To
       window.clearInterval(poll);
       window.clearTimeout(timer);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("focus", onFocus);
       mo.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

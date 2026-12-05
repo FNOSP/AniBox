@@ -11,6 +11,29 @@ const CONTAINER_ID = "anibox-lens-filters";
 
 /** feDisplacementMap 的 scale：位移图按这个跨度编码，两端必须一致 */
 const SPAN = 48;
+/** 位移图 dataURL 有界缓存：相同几何参数的胶囊直接复用，避免重复逐像素 Canvas 生成 */
+const MAX_MAP_CACHE = 32;
+const mapCache = new Map<string, string>();
+
+function cachedDisplacementMap(params: LensParams): string {
+  const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+  const key = `${params.width}x${params.height}:${params.radius}:${params.refractionHeight}:${params.refractionAmount}:${params.depthEffect}:${dpr}`;
+  const hit = mapCache.get(key);
+  if (hit) {
+    mapCache.delete(key);
+    mapCache.set(key, hit);
+    return hit;
+  }
+  const url = buildLensDisplacementMap(params, SPAN);
+  if (url) {
+    mapCache.set(key, url);
+    if (mapCache.size > MAX_MAP_CACHE) {
+      const oldest = mapCache.keys().next().value;
+      if (oldest !== undefined) mapCache.delete(oldest);
+    }
+  }
+  return url;
+}
 
 function ensureContainer(): SVGSVGElement {
   let svg = document.getElementById(CONTAINER_ID) as SVGSVGElement | null;
@@ -37,7 +60,7 @@ export function upsertLensFilter(spec: LensFilterSpec): boolean {
     refractionAmount: spec.refractionAmount,
     depthEffect: spec.depthEffect,
   };
-  const dataUrl = buildLensDisplacementMap(params, SPAN);
+  const dataUrl = cachedDisplacementMap(params);
   if (!dataUrl) return false;
 
   const svg = ensureContainer();
@@ -77,6 +100,15 @@ export function upsertLensFilter(spec: LensFilterSpec): boolean {
   filter.setAttribute("width", String(spec.rect.width));
   filter.setAttribute("height", String(spec.rect.height));
   return true;
+}
+
+/** 卸载胶囊时移除对应的 SVG <filter>，防止切页反复挂载导致 PNG dataURL 与滤镜节点泄漏。 */
+export function removeLensFilter(id: string): void {
+  if (typeof document === "undefined") return;
+  const svg = document.getElementById(CONTAINER_ID);
+  if (!svg) return;
+  const filter = svg.querySelector(`filter[id="${id}"]`);
+  filter?.remove();
 }
 
 

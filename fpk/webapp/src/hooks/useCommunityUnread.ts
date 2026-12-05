@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@/platform";
 import { fetchSession } from "../lib/community";
+import { onCommunitySessionChange } from "../lib/communitySessionBus";
 
 /** 轮询间隔：社区通知不如工单紧急，且要控 D1 读行（design §7.6） */
 const POLL_MS = 180 * 1000;
@@ -14,6 +15,10 @@ export function useCommunityUnread(): number {
     let alive = true;
     let timer: number | undefined;
     const poll = async () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
       try {
         const s = await fetchSession();
         if (!alive) return;
@@ -29,9 +34,18 @@ export function useCommunityUnread(): number {
       }
       if (alive) timer = window.setTimeout(poll, POLL_MS);
     };
+    const off = onCommunitySessionChange((next) => {
+      if (!alive) return;
+      if (!next) {
+        setUnread(0);
+      } else {
+        void poll();
+      }
+    });
     void poll();
     return () => {
       alive = false;
+      off();
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);

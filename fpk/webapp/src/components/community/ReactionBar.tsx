@@ -14,11 +14,13 @@ export function ReactionBar({
   reactions,
   canWrite,
   onChange,
+  onRequireAuth,
 }: {
   postId: string;
   reactions: PostReactionItem[];
   canWrite: boolean;
   onChange: (next: PostReactionItem[]) => void;
+  onRequireAuth?: () => void;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [popEmoji, setPopEmoji] = useState("");
@@ -40,7 +42,11 @@ export function ReactionBar({
   const myReaction = reactions.find((r) => r.mine);
 
   const handleToggle = async (emoji: string) => {
-    if (!canWrite || busy) return;
+    if (!canWrite) {
+      onRequireAuth?.();
+      return;
+    }
+    if (busy) return;
     setPickerOpen(false);
     setErrTip("");
 
@@ -107,10 +113,10 @@ export function ReactionBar({
           <button
             key={r.emoji}
             type="button"
-            disabled={!canWrite || busy}
+            disabled={(!canWrite && !onRequireAuth) || busy}
             className={`cv2-react-pill${r.mine ? " mine" : ""}${popEmoji === r.emoji ? " pop" : ""}`}
             onClick={() => void handleToggle(r.emoji)}
-            title={r.mine ? `取消 ${r.emoji}` : `回应 ${r.emoji}`}
+            title={!canWrite ? "登录后可回应" : r.mine ? `取消 ${r.emoji}` : `回应 ${r.emoji}`}
             aria-pressed={r.mine}
           >
             <span className="cv2-react-emo" aria-hidden="true">

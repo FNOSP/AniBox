@@ -2879,9 +2879,122 @@
   color: var(--muted);
 }
 
+/* ── 游客浏览栏 / 社区登录弹窗 / 未登录写门禁条 ─────────────────── */
+.cv2-guest-ava {
+  background: var(--input-bg);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.cv2-auth-mask {
+  z-index: 1200;
+}
+
+.cv2-auth-modal {
+  width: min(420px, 92vw);
+  animation: cv2-modal-pop 250ms linear(0, 0.25, 0.72, 1.02, 1.01, 1);
+}
+
+@keyframes cv2-modal-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.cv2-auth-modal-body {
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+
+.cv2-auth-modal-body .cv2-auth {
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 0;
+  animation: none;
+}
+
+.cv2-tab-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding: 44px var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-2);
+  text-align: center;
+}
+
+.cv2-tab-gate h3 {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.cv2-tab-gate-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.cv2-thread-auth {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+}
+
+.cv2-thread-auth-txt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cv2-discuss-auth {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+}
+
+.cv2-discuss-auth-txt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.cv2-discuss-auth-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cv2-upop,
-  .cv2-ava-trigger {
+  .cv2-ava-trigger,
+  .cv2-auth-modal {
+    animation: none;
     transition: none;
   }
 }

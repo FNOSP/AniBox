@@ -2,24 +2,56 @@
    [lc-1567] 标签/简介从首屏移入本页（用户要求）：版面 = 标签 → 简介 → 剧照，
    同一容器（.dpanel-single）、节间浅横线分隔。 */
 import { TmdbExtra } from "../TmdbExtra";
+import { BgmDetailSection } from "../BgmDetailSection";
+import { PolarisArtwork, type ImagePools } from "../polaris/PolarisArtwork";
+import type { ArtworkRole } from "../../../lib/detailArtwork";
+import type { BgmDetailMeta } from "../bgmMeta";
 import { BgmTag } from "../../../types";
+
+export type ClassicArtworkConfig = {
+  pools: ImagePools;
+  picks: Partial<Record<ArtworkRole, string>>;
+  pickedSources?: Partial<Record<ArtworkRole, string>>;
+  defaults: Partial<Record<ArtworkRole, string>>;
+  onSave: (role: ArtworkRole, src: string | null) => Promise<string>;
+  onApplied?: (role: ArtworkRole, localPath: string | null) => void;
+};
 
 type Props = {
   bgmTags: BgmTag[];
+  bgmMeta?: BgmDetailMeta | null;
+  bgmCounts?: Record<string, number> | null;
+  showBgmHistogram?: boolean;
+  bgmIsAnime?: boolean;
+  bgmMatchBusy?: boolean;
+  bgmMatchErr?: string;
+  onRetryBgm?: () => void;
+  onRematchBgm?: () => void;
   overview: string;
   setZoom: (u: string) => void;
   tmdb: Record<string, unknown> | null;
   tmdbDone: boolean;
   /** [lc-1655] 是否渲染剧照块（TmdbExtra / 骨架 / 空态）。电影页传 false（剧照改全屏轮播），默认 true。 */
   showStills?: boolean;
+  /** 旧版详情页艺术图模块配置：传入时渲染艺术图选择器（海报/剧照/Logo + 设为默认），替代单一剧照横排 */
+  artwork?: ClassicArtworkConfig;
 };
 export function OverviewTab({
   bgmTags,
+  bgmMeta = null,
+  bgmCounts = null,
+  showBgmHistogram = false,
+  bgmIsAnime = false,
+  bgmMatchBusy = false,
+  bgmMatchErr = "",
+  onRetryBgm,
+  onRematchBgm,
   overview,
   setZoom,
   tmdb,
   tmdbDone,
   showStills = true,
+  artwork,
 }: Props) {
   return (
     <>
@@ -30,9 +62,12 @@ export function OverviewTab({
           <div className="tmdb-sec">
             <div className="tmdb-sec-t">标签</div>
             <div className="dv2-itags">
-              {bgmTags.slice(0, 12).map((t, i) => (
+              {bgmTags.slice(0, 14).map((t, i) => (
                 <span key={`${t.name}-${i}`} className="dtag" title={t.count ? `${t.count} 人标记` : ""}>
-                  {t.name}
+                  <span>{t.name}</span>
+                  {Number(t.count ?? 0) > 0 && (
+                    <span className="dtag-cnt">{Number(t.count).toLocaleString("zh-CN")}</span>
+                  )}
                 </span>
               ))}
             </div>
@@ -50,25 +85,48 @@ export function OverviewTab({
             </div>
           </div>
         )}
-        {/* [lc-1404] 剧照由 TmdbExtra 一处渲染（相似剧集/更多块见「更多」页，lc-1565/1566）。
-            [lc-1655] 电影页（showStills=false）整块不渲染：剧照改由头图「剧照」按钮全屏轮播。 */}
-        {/* [lc-1420] 分块骨架：TMDB 详情没回来之前摆「剧照行」骨架，到位无跳动。
-            [lc-1507] 骨架只在请求**进行中**（!tmdbDone）显示 —— 失败后不再永久转圈。 */}
-        {showStills && !tmdb && !tmdbDone && (
+        {/* 检测到有效的 Bangumi 详情数据时展开制作班底/原名别名/收藏统计；动画暂未命中时提供重试与手动匹配 */}
+        <BgmDetailSection
+          meta={bgmMeta}
+          ratingCounts={bgmCounts}
+          showHistogram={showBgmHistogram}
+          isAnime={bgmIsAnime}
+          busy={bgmMatchBusy}
+          error={bgmMatchErr}
+          onRetry={onRetryBgm}
+          onRematch={onRematchBgm}
+        />
+        {/* 旧版详情页接入艺术图模块（海报/剧照/Logo 切换、全屏预览与设为默认）。
+            传入 artwork 时优先使用艺术图模块；未传入时保留原有剧照横排兼容。 */}
+        {artwork ? (
           <div className="tmdb-sec">
-            <div className="dsk dsk-sec-t" />
-            {/* [lc-1505] 骨架容器用专用类：.dvstill-row 本身没有 flex（真实剧照行的
-                横排布局由 ScrollRow 提供），裸 div 会把骨架块竖着堆成一列 */}
-            <div className="dsk-still-row">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="dsk dsk-dstill" />
-              ))}
-            </div>
+            <PolarisArtwork
+              pools={artwork.pools}
+              picks={artwork.picks}
+              pickedSources={artwork.pickedSources}
+              defaults={artwork.defaults}
+              onSave={artwork.onSave}
+              onApplied={artwork.onApplied}
+              loading={!tmdbDone}
+              variant="classic"
+            />
           </div>
+        ) : (
+          <>
+            {showStills && !tmdb && !tmdbDone && (
+              <div className="tmdb-sec">
+                <div className="dsk dsk-sec-t" />
+                <div className="dsk-still-row">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="dsk dsk-dstill" />
+                  ))}
+                </div>
+              </div>
+            )}
+            {showStills && tmdb && <TmdbExtra tmdb={tmdb} onZoom={setZoom} />}
+            {showStills && !tmdb && tmdbDone && <div className="empty">暂无剧照</div>}
+          </>
         )}
-        {showStills && tmdb && <TmdbExtra tmdb={tmdb} onZoom={setZoom} />}
-        {/* [lc-1507] TMDB 失败：静默降级，剧照位给空态（不永久转圈） */}
-        {showStills && !tmdb && tmdbDone && <div className="empty">暂无剧照</div>}
       </div>
     </>
   );

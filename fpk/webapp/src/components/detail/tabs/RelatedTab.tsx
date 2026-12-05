@@ -29,6 +29,8 @@ type Props = {
   /** 当前详情页的媒体类型，跳转 TMDB 推荐时透传 */
   mediaType: "tv" | "movie";
   onOpenTmdb?: (tmdbId: number, title: string, year: string, mediaType: "tv" | "movie") => void;
+  /** 新版影院详情页下方已有独立「相关推荐」横排，禁用此处的 TMDB 兜底以避免重复 */
+  disableTmdbFallback?: boolean;
 };
 export function RelatedTab({
   related,
@@ -40,10 +42,12 @@ export function RelatedTab({
   tmdbDone,
   mediaType,
   onOpenTmdb,
+  disableTmdbFallback = false,
 }: Props) {
   // [lc-1658] 只有 BGM **确实有**关联时才走原版式；无数据（含请求失败）一律尝试 TMDB 兜底。
+  // 新版详情页（disableTmdbFallback = true）下方已有独立「相关推荐」，此处只展示 BGM 关联条目。
   const hasBgm = related.length > 0;
-  const hasTmdb = tmdbRecs.length > 0;
+  const hasTmdb = !disableTmdbFallback && tmdbRecs.length > 0;
 
   return (
     <>
@@ -109,7 +113,7 @@ export function RelatedTab({
               );
             })}
           </ScrollRow>
-        ) : relatedBusy || !tmdbDone ? (
+        ) : relatedBusy || (!disableTmdbFallback && !tmdbDone) ? (
           // 任一数据源仍在加载 → 骨架
           <BgmListSkeleton />
         ) : relatedErr ? (

@@ -24,6 +24,8 @@
  *   （lc-2402 曾让单版本时只渲染这条路径行，现在连它也不要了：
  *    单版本 = 什么都不渲染。）
  */
+import { useRef } from "react";
+import { useHorizontalFade } from "../../../hooks/useHorizontalFade";
 import { MediaVersion } from "../../../types";
 import { versionLabels, versionMeta } from "./shared";
 
@@ -36,6 +38,9 @@ export function PolarisVersions({
   selected: string;
   onSelect: (mediaGuid: string) => void;
 }) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const fade = useHorizontalFade(scrollerRef, [versions.length]);
+
   /* [lc-2402] 单版本：整块不渲染（[lc-2408] 原这里还有一行文件位置，也已去掉）。 */
   if (versions.length <= 1) return null;
 
@@ -47,7 +52,7 @@ export function PolarisVersions({
         <span className="pdt-section-label">版本</span>
         <span className="pdt-section-hint">{versions.length} 个文件</span>
       </div>
-      <div className="pdt-source-scroller" role="list" aria-label="选择版本">
+      <div className="pdt-source-scroller" data-hfade={fade} ref={scrollerRef} role="list" aria-label="选择版本">
         {versions.map((v, i) => {
           const active = v.media_guid === selected;
           const meta = versionMeta(v);

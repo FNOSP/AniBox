@@ -1,14 +1,17 @@
-// player/components/MpvMenuPopup.tsx —— 高性能不透明深色大尺寸播放器弹窗框架。
-// 性能要点：
+// player/components/MpvMenuPopup.tsx —— 高性能深色微透大尺寸播放器弹窗框架。
+// 交互与性能要点：
 //   · 定位在 useLayoutEffect 内直接写入 DOM style，不触发 setSize 二次 React 重渲染，横切按钮一帧到位零跳动；
-//   · 仅首次打开播入场动效、仅进退子菜单播滑动动效，底栏按钮间横切直接原地替换，无闪跳与 DOM 销毁抖动；
-//   · 底部透明连接桥覆盖按钮间距，防止移向弹窗途中 hover 断层。
+//   · 进入子菜单或主动点击交互后进入驻留态（menu.sticky），鼠标移出弹窗绝不自动消失；
+//   · 同一菜单栈切入较短子菜单时记忆父菜单高度下限（上限 340px），防止弹窗顶部骤然下坠把按钮甩离鼠标；
+//   · 「弹幕样式」直接走同屏胶囊直控面板（MpvDanmakuStylePanel），告别三级嵌套。
 
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MpvIcon } from "../icons/mpvIcons";
 import type { MpvMenuData, MpvMenuItem } from "./MpvMenusContent";
 import type { OpenMenuState } from "../hooks/useHoverMenu";
+import type { DanmakuController } from "../danmaku/DanmakuLayer";
 import { MpvSpeedWheel } from "./MpvSpeedWheel";
+import { MpvDanmakuStylePanel } from "./MpvDanmakuStylePanel";
 
 export interface MpvMenuPopupProps {
   menu: OpenMenuState;
@@ -16,11 +19,14 @@ export interface MpvMenuPopupProps {
   containerW: number;
   containerH: number;
   currentSpeed: number;
+  danmakuCtrl?: DanmakuController | null;
   searchDefaultText?: string;
   onChangeSpeed: (speed: number) => void;
   onSearchDanmaku?: (keyword: string) => void;
   onPushSubmenu: (kind: OpenMenuState["kind"], arg?: string) => void;
   onPopSubmenu: () => void;
+  onPinMenu: () => void;
+  onToast: (msg: string) => void;
   onClose: () => void;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -33,11 +39,14 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
   containerW,
   containerH,
   currentSpeed,
+  danmakuCtrl = null,
   searchDefaultText = "",
   onChangeSpeed,
   onSearchDanmaku,
   onPushSubmenu,
   onPopSubmenu,
+  onPinMenu,
+  onToast,
   onClose,
   onMouseEnter,
   onMouseLeave,
@@ -45,12 +54,23 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
 }: MpvMenuPopupProps) {
   const popupRef = useRef<HTMLDivElement | null>(null);
   const bridgeRef = useRef<HTMLDivElement | null>(null);
+  const lastAnchorRef = useRef<string | null>(null);
+  const stackMinHeightRef = useRef<number>(0);
   const [hoverIdx, setHoverIdx] = useState<number>(-1);
   const [searchVal, setSearchVal] = useState(searchDefaultText);
 
   useEffect(() => {
     setHoverIdx(-1);
   }, [menu.kind, menu.arg]);
+
+  // 切到不同底栏按钮或回到根菜单时重置高度下限记忆
+  const anchorKey = menu.at ? "context" : String(menu.anchor ?? "");
+  if (lastAnchorRef.current !== anchorKey) {
+    lastAnchorRef.current = anchorKey;
+    stackMinHeightRef.current = 0;
+  } else if (menu.stack.length === 0) {
+    stackMinHeightRef.current = 0;
+  }
 
   const autoSearchedRef = useRef<string>("");
   useEffect(() => {
@@ -68,15 +88,31 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
   }, [menu.kind, searchDefaultText]);
 
   const maxW = Math.min(520, Math.max(268, containerW - 24));
+  const isDmStyle = menu.kind === "danmaku-style";
 
   // 直接在 layout 阶段测量并写入坐标，零 React 二次重渲染、零首帧错位跳动
   useLayoutEffect(() => {
     const el = popupRef.current;
     if (!el) return;
+
+    // 同一菜单栈切入子菜单时保持合理最小高度，防止较短子菜单骤缩把控件甩离鼠标
+    if (menu.stack.length > 0 && stackMinHeightRef.current > 0) {
+      const capH = Math.max(200, Math.min(340, containerH - 180));
+      el.style.minHeight = `${Math.round(Math.min(stackMinHeightRef.current, capH))}px`;
+    } else {
+      el.style.minHeight = "";
+    }
+
     const w = el.offsetWidth || 280;
     const h = el.offsetHeight || 260;
-    const marginX = 20;
 
+    if (menu.stack.length === 0) {
+      stackMinHeightRef.current = h;
+    } else {
+      stackMinHeightRef.current = Math.max(stackMinHeightRef.current, Math.min(h, 340));
+    }
+
+    const marginX = 20;
     let left: number;
     let top: number;
     let originX = "50%";
@@ -110,7 +146,17 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
     if (bridgeRef.current) {
       bridgeRef.current.style.height = bridgeH > 0 ? `${Math.round(bridgeH)}px` : "0px";
     }
-  }, [menu.kind, menu.arg, menu.anchorX, menu.anchorY, menu.at, data.items.length, containerW, containerH]);
+  }, [
+    menu.kind,
+    menu.arg,
+    menu.anchorX,
+    menu.anchorY,
+    menu.at,
+    menu.stack.length,
+    data.items.length,
+    containerW,
+    containerH,
+  ]);
 
   const activateItem = (item: MpvMenuItem) => {
     if (item.disabled) return;
@@ -118,7 +164,11 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
       onPushSubmenu(item.submenu, item.submenuArg);
       return;
     }
-    if (!item.keepOpen) onClose();
+    if (item.keepOpen) {
+      onPinMenu();
+    } else {
+      onClose();
+    }
     item.action?.();
   };
 
@@ -137,22 +187,22 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
         e.preventDefault();
         e.stopPropagation();
         onClose();
-      } else if (e.key === "ArrowDown") {
+      } else if (!isDmStyle && e.key === "ArrowDown") {
         e.preventDefault();
         setHoverIdx((i) => Math.min(data.items.length - 1, i + 1));
-      } else if (e.key === "ArrowUp") {
+      } else if (!isDmStyle && e.key === "ArrowUp") {
         e.preventDefault();
         setHoverIdx((i) => Math.max(0, i - 1));
       } else if ((e.key === "ArrowLeft" || e.key === "Backspace") && menu.stack.length > 0) {
         e.preventDefault();
         onPopSubmenu();
-      } else if (e.key === "ArrowRight" && hoverIdx >= 0) {
+      } else if (!isDmStyle && e.key === "ArrowRight" && hoverIdx >= 0) {
         const it = data.items[hoverIdx];
         if (it?.submenu) {
           e.preventDefault();
           onPushSubmenu(it.submenu, it.submenuArg);
         }
-      } else if (e.key === "Enter" && hoverIdx >= 0) {
+      } else if (!isDmStyle && e.key === "Enter" && hoverIdx >= 0) {
         const it = data.items[hoverIdx];
         if (it) {
           e.preventDefault();
@@ -163,7 +213,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.items, hoverIdx, menu.stack.length, onClose, onPopSubmenu, onPushSubmenu]);
+  }, [data.items, hoverIdx, isDmStyle, menu.stack.length, onClose, onPopSubmenu, onPushSubmenu]);
 
   const maxListHeight = data.unlimitedRows
     ? Math.max(200, containerH - 168)
@@ -179,7 +229,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
   return (
     <div
       ref={popupRef}
-      className={`mpv-menu-popup${data.isDetail ? " is-detail" : ""}${menu.kind === "speed-slider" ? " is-speed" : ""}`}
+      className={`mpv-menu-popup${data.isDetail ? " is-detail" : ""}${menu.kind === "speed-slider" ? " is-speed" : ""}${isDmStyle ? " is-dm-style" : ""}`}
       data-mpv-menu={menu.kind}
       role="menu"
       style={{ maxWidth: `${Math.round(maxW)}px` }}
@@ -202,23 +252,47 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
           {(data.title || menu.stack.length > 0) && (
             <div className="mpv-menu-header">
               {menu.stack.length > 0 ? (
-                <button type="button" className="mpv-menu-back-row" onClick={onPopSubmenu}>
-                  <MpvIcon name="back" size={16} className="mpv-menu-back-icon" />
-                  <span className="mpv-menu-heading">{data.title || "返回"}</span>
-                </button>
+                <>
+                  <button type="button" className="mpv-menu-back-row" onClick={onPopSubmenu}>
+                    <MpvIcon name="back" size={16} className="mpv-menu-back-icon" />
+                    <span className="mpv-menu-heading">{data.title || "返回"}</span>
+                  </button>
+                  {menu.sticky && (
+                    <button
+                      type="button"
+                      className="mpv-menu-close-btn"
+                      aria-label="关闭弹窗"
+                      onClick={onClose}
+                    >
+                      <MpvIcon name="close" size={14} />
+                    </button>
+                  )}
+                </>
               ) : (
                 <>
                   <span className="mpv-menu-title">{data.title}</span>
-                  {data.headerLink && (
-                    <button
-                      type="button"
-                      className="mpv-menu-header-link"
-                      onClick={() => onPushSubmenu(data.headerLink!.submenu, data.headerLink!.arg)}
-                    >
-                      <span>{data.headerLink.label}</span>
-                      <MpvIcon name="chevron" size={13} />
-                    </button>
-                  )}
+                  <div className="mpv-menu-head-right">
+                    {data.headerLink && (
+                      <button
+                        type="button"
+                        className="mpv-menu-header-link"
+                        onClick={() => onPushSubmenu(data.headerLink!.submenu, data.headerLink!.arg)}
+                      >
+                        <span>{data.headerLink.label}</span>
+                        <MpvIcon name="chevron" size={13} />
+                      </button>
+                    )}
+                    {menu.sticky && (
+                      <button
+                        type="button"
+                        className="mpv-menu-close-btn"
+                        aria-label="关闭弹窗"
+                        onClick={onClose}
+                      >
+                        <MpvIcon name="close" size={14} />
+                      </button>
+                    )}
+                  </div>
                 </>
               )}
             </div>
@@ -229,6 +303,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
               className="mpv-menu-search-bar"
               onSubmit={(e) => {
                 e.preventDefault();
+                onPinMenu();
                 onSearchDanmaku?.(searchVal);
               }}
             >
@@ -237,6 +312,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
                 className="mpv-menu-search-input"
                 value={searchVal}
                 placeholder="输入片名搜索弹幕源…"
+                onFocus={onPinMenu}
                 onChange={(e) => setSearchVal(e.target.value)}
                 autoFocus
               />
@@ -246,66 +322,75 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
             </form>
           )}
 
-          <div className="mpv-menu-list" style={{ maxHeight: `${maxListHeight}px` }}>
-            {data.items.map((item, idx) => {
-              const isCover = data.coversMode && item.cover !== undefined;
-              const isDetail = !!data.isDetail;
-              return (
-                <div key={item.id}>
-                  {item.sep && <div className="mpv-menu-sep" />}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={item.disabled}
-                    className={[
-                      "mpv-menu-row",
-                      isCover ? "has-cover" : "",
-                      isDetail ? "is-detail-row" : "",
-                      item.active ? "is-active" : "",
-                      item.disabled ? "is-disabled" : "",
-                      hoverIdx === idx ? "is-kb-hover" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                    onMouseEnter={() => setHoverIdx(idx)}
-                    onClick={() => activateItem(item)}
-                  >
-                    {isCover ? (
-                      <span className="mpv-menu-cover">
-                        {item.cover ? <img src={item.cover} alt="" loading="lazy" /> : null}
-                      </span>
-                    ) : data.iconsMode ? (
-                      <span className="mpv-menu-lead-icon">
-                        {item.icon ? <MpvIcon name={item.icon} size={18} /> : null}
-                      </span>
-                    ) : !isDetail ? (
-                      <span className="mpv-menu-check-slot">
-                        {item.active ? <MpvIcon name="check" size={16} /> : null}
-                      </span>
-                    ) : null}
+          {isDmStyle ? (
+            <MpvDanmakuStylePanel
+              ctrl={danmakuCtrl}
+              onPushSubmenu={onPushSubmenu}
+              onPinMenu={onPinMenu}
+              onToast={onToast}
+            />
+          ) : (
+            <div className="mpv-menu-list" style={{ maxHeight: `${maxListHeight}px` }}>
+              {data.items.map((item, idx) => {
+                const isCover = data.coversMode && item.cover !== undefined;
+                const isDetail = !!data.isDetail;
+                return (
+                  <div key={item.id}>
+                    {item.sep && <div className="mpv-menu-sep" />}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={item.disabled}
+                      className={[
+                        "mpv-menu-row",
+                        isCover ? "has-cover" : "",
+                        isDetail ? "is-detail-row" : "",
+                        item.active ? "is-active" : "",
+                        item.disabled ? "is-disabled" : "",
+                        hoverIdx === idx ? "is-kb-hover" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      onMouseEnter={() => setHoverIdx(idx)}
+                      onClick={() => activateItem(item)}
+                    >
+                      {isCover ? (
+                        <span className="mpv-menu-cover">
+                          {item.cover ? <img src={item.cover} alt="" loading="lazy" /> : null}
+                        </span>
+                      ) : data.iconsMode ? (
+                        <span className="mpv-menu-lead-icon">
+                          {item.icon ? <MpvIcon name={item.icon} size={18} /> : null}
+                        </span>
+                      ) : !isDetail ? (
+                        <span className="mpv-menu-check-slot">
+                          {item.active ? <MpvIcon name="check" size={16} /> : null}
+                        </span>
+                      ) : null}
 
-                    <span className="mpv-menu-label">{item.label}</span>
+                      <span className="mpv-menu-label">{item.label}</span>
 
-                    {item.meta && (
-                      <span className={`mpv-menu-meta${isDetail ? " is-detail-val" : ""}`}>
-                        {item.meta}
-                      </span>
-                    )}
-                    {data.iconsMode && item.active && !isCover && (
-                      <span className="mpv-menu-trail-check">
-                        <MpvIcon name="check" size={16} />
-                      </span>
-                    )}
-                    {item.submenu && (
-                      <span className="mpv-menu-chevron">
-                        <MpvIcon name="chevron" size={13} />
-                      </span>
-                    )}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+                      {item.meta && (
+                        <span className={`mpv-menu-meta${isDetail ? " is-detail-val" : ""}`}>
+                          {item.meta}
+                        </span>
+                      )}
+                      {data.iconsMode && item.active && !isCover && (
+                        <span className="mpv-menu-trail-check">
+                          <MpvIcon name="check" size={16} />
+                        </span>
+                      )}
+                      {item.submenu && (
+                        <span className="mpv-menu-chevron">
+                          <MpvIcon name="chevron" size={13} />
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

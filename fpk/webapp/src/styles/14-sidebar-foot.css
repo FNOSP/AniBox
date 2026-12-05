@@ -40,78 +40,101 @@
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   border: 1px solid var(--glass-border);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
   color: var(--glass-text);
   font-size: var(--fs-cap);
   user-select: none;
   overflow: hidden;
 }
-/* [lc-1665] 展开/收起：内容淡入上浮；高度补间由 Sidebar.tsx 用 WAAPI 完成，
-   两者叠加形成「面板长大/收拢 + 内容换气」的过渡，不再是硬切。 */
-.sa-pane {
-  animation: saPaneIn var(--dur-move) var(--ease-enter);
+/* 双槽同步 grid-template-rows 插值：展开与折叠层常驻 DOM，同起同落避免卸载空框与中段鼓包 */
+.sa-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  pointer-events: none;
+}
+.side-actions.is-expanded .sa-slot {
+  transition: grid-template-rows 250ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.side-actions.is-folded .sa-slot {
+  transition: grid-template-rows 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.side-actions.is-expanded .sa-slot-full {
+  grid-template-rows: 1fr;
+  pointer-events: auto;
+}
+.side-actions.is-folded .sa-slot-icons {
+  grid-template-rows: 1fr;
+  pointer-events: auto;
+}
+/* 内层严格零 padding/margin，确保 0fr 轨道真正收敛至 0px 不残留多余间隙 */
+.sa-slot-inner {
+  min-height: 0;
+  overflow: hidden;
 }
 .sa-full {
   display: flex;
   flex-direction: column;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 120ms ease-in, transform 180ms ease-in;
 }
-@keyframes saPaneIn {
-  from {
-    opacity: 0;
-    transform: translateY(7px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sa-pane {
-    animation: none;
-  }
+.side-actions.is-expanded .sa-full {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 210ms ease-out 40ms,
+    transform 240ms cubic-bezier(0.22, 0.61, 0.36, 1) 20ms;
 }
 .sa-head {
-  padding: var(--sp-2) 0 var(--sp-2);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: var(--sp-2) 0;
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   cursor: pointer;
   flex-shrink: 0;
+  font-family: inherit;
   font-size: var(--fs-cap);
   font-weight: 600;
   color: var(--glass-text-2);
-  transition: background-color var(--dur-tap) ease;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 .sa-head:hover {
   background: var(--glass-btn-bg);
   color: var(--glass-text);
 }
-.sa-chev {
-  width: 7px;
-  height: 7px;
-  border-right: 1.5px solid var(--glass-text-dim);
-  border-bottom: 1.5px solid var(--glass-text-dim);
-  transform: rotate(45deg);
-  margin-top: -3px;
+.sa-chev-ico {
+  color: var(--glass-text-dim);
+  transition: transform 150ms ease, color 150ms ease;
+}
+.sa-head:hover .sa-chev-ico {
+  color: var(--glass-text);
+  transform: translateY(1px);
 }
 .sa-btn {
   position: relative;
   box-sizing: border-box;
-  width: calc(100% - 28px);
-  margin: 0 14px;
-  padding: var(--sp-3) var(--sp-3);
-  border-radius: var(--r-md);
+  width: calc(100% - 20px);
+  margin: 0 10px;
+  padding: 10px var(--sp-3);
+  border-radius: calc(var(--r-lg) - 4px);
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   background: var(--glass-btn-bg);
   color: var(--glass-text);
   font-size: var(--fs-ctl);
   font-weight: 600;
   font-family: inherit;
   border: 1px solid var(--glass-border);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
   text-align: center;
-  transition: background-color var(--dur-tap) ease, transform var(--dur-tap) ease;
+  transition: background-color 150ms ease, transform 150ms ease;
 }
 .sa-head + .sa-btn {
   margin-top: 2px;
@@ -121,10 +144,12 @@
 }
 .sa-btn:hover {
   background: var(--glass-btn-hover);
-  transform: translateY(-1px);
+}
+.sa-btn:active {
+  transform: scale(0.98);
 }
 .sa-ver {
-  margin: 10px 14px 12px;
+  margin: 10px 12px 12px;
   padding-top: 8px;
   border-top: 1px solid var(--glass-line);
   text-align: center;
@@ -153,19 +178,28 @@
   color: var(--glass-text);
 }
 .sa-icons {
-  padding: var(--sp-2) var(--sp-3);
-  display: flex;
-  justify-content: center;
+  padding: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
-  gap: var(--sp-1);
-  flex-wrap: wrap;
+  gap: 6px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 110ms ease-in, transform 160ms ease-in;
+}
+.side-actions.is-folded .sa-icons {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 180ms ease-out 45ms,
+    transform 200ms cubic-bezier(0.22, 0.61, 0.36, 1) 30ms;
 }
 .sa-ico {
   position: relative;
   box-sizing: border-box;
-  width: 38px;
+  width: 100%;
   height: 36px;
-  border-radius: var(--r-md);
+  border-radius: calc(var(--r-lg) - 6px);
   cursor: pointer;
   background: var(--glass-btn-bg);
   color: var(--glass-text);
@@ -173,30 +207,46 @@
   font-family: inherit;
   padding: 0;
   border: 1px solid var(--glass-border);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  box-shadow: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background-color var(--dur-tap) ease, transform var(--dur-tap) ease;
+  transition: background-color 150ms ease, color 150ms ease, transform 150ms ease;
 }
 .sa-ico:hover {
   background: var(--glass-btn-hover);
-  transform: translateY(-1px);
+}
+.sa-ico:active {
+  transform: scale(0.96);
 }
 .sa-expand {
   background: transparent;
   color: var(--glass-text-dim);
   font-size: var(--fs-ctl);
-  border: 1px dashed var(--glass-border);
+  border: 1px solid transparent;
   box-shadow: none;
-  transition: background-color var(--dur-tap) ease, color var(--dur-tap) ease;
 }
 .sa-expand:hover {
   background: var(--glass-btn-bg);
   color: var(--glass-text);
-  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-actions.is-expanded .sa-slot,
+  .side-actions.is-folded .sa-slot,
+  .sa-full,
+  .side-actions.is-expanded .sa-full,
+  .sa-icons,
+  .side-actions.is-folded .sa-icons,
+  .sa-head,
+  .sa-chev-ico,
+  .sa-btn,
+  .sa-ico {
+    transition: none;
+  }
+  .sa-full,
+  .sa-icons {
+    transform: none;
+  }
 }
 /* [lc-1701] 反馈未读角标：收起态贴图标右上角，展开态贴按钮右侧居中。
    红底白字 + 与卡片同色的描边环，保证在玻璃底和深浅主题上都清楚。 */

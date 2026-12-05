@@ -278,7 +278,7 @@ export function MovieHero({
                 <div className="mv-cast">
                   {topCast.map((c, i) => {
                     const av = c.profile ? (c.profile.startsWith("/") ? tmdbImg(c.profile, "w185") : imgUrl(c.profile)) : "";
-                    const clickable = !!onOpenPerson && Number(c.id ?? 0) > 0;
+                    const clickable = !!onOpenPerson && (Number(c.id ?? 0) > 0 || Boolean(String(c.name ?? "").trim()));
                     return (
                       <div
                         className={`mv-cast-item${clickable ? " clickable" : ""}`}

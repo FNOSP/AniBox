@@ -595,7 +595,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     "feedback_submit_v2", "feedback_mine_v2", "feedback_thread_v2", "feedback_reply_v2",
     "feedback_log_info", "feedback_read_log", "feedback_diagnostics",
     "usage_stats_get", "usage_stats_set",
-    "tmdb_credits", "tmdb_season_stills", "tmdb_rating_details",
+    "tmdb_credits", "tmdb_person", "match_library_works", "tmdb_season_stills", "tmdb_rating_details",
     "metadata_search", "metadata_get_override", "metadata_set_override", "metadata_clear_override",
     "subtitle_search", "subtitle_download",
     // [lc-2568] 影院版式详情页的弹幕三源摘要卡片（Go bridge/danmaku_summary.go）
@@ -605,7 +605,7 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     // [lc-2681] 详情页与首页轮播艺术图偏好服务端持久化（Go bridge/desktop_artwork.go）
     "read_detail_artwork", "read_detail_artwork_batch", "set_detail_artwork",
   ];
-  const DESKTOP_ARG_WRAP = ["tmdb_credits"]; // 桌面 Tauri { arg: {...} } 包裹族
+  const DESKTOP_ARG_WRAP = ["tmdb_credits", "tmdb_person", "match_library_works", "bgm_person", "bgm_person_works"]; // 桌面 Tauri { arg: {...} } 包裹族
   if (
     typeof cmd === "string" &&
     (cmd.startsWith("trakt_") || cmd.startsWith("bgm_") || DESKTOP_CMDS.includes(cmd))

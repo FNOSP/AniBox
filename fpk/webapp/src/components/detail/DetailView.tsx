@@ -1979,12 +1979,21 @@ export function DetailView({
   //   飞牛媒体库刮削的头像还在 —— 按名字对齐补上。合并后 profile 混两种形态
   //   （TMDB path "/xx.jpg" / 完整代理 URL），消费端按是否以 "/" 开头区分。
   const fbAvatar = new Map(fbCast.filter((f) => f.avatar).map((f) => [f.name, f.avatar]));
-  const castResolved = cast.map((c) => {
-    const own = String(c.profile ?? "");
-    if (own) return c;
-    const fb = fbAvatar.get(String(c.name ?? ""));
-    return fb ? { ...c, profile: imgUrl(fb) } : c;
-  });
+  const castResolved: TmdbCreditPerson[] =
+    cast.length > 0
+      ? cast.map((c) => {
+          const own = String(c.profile ?? "");
+          if (own) return c;
+          const fb = fbAvatar.get(String(c.name ?? ""));
+          return fb ? { ...c, profile: imgUrl(fb) } : c;
+        })
+      : fbCast.map((f, i) => ({
+          id: 0,
+          name: f.name,
+          character: f.role,
+          profile: f.avatar ? (f.avatar.startsWith("http") ? f.avatar : imgUrl(f.avatar)) : "",
+          order: i,
+        }));
   // [lc-1401] 分段栏（用户定稿版式：顺序固定）
   //   详情 / 评论 / 吐槽 / 关联 / 角色 / 更多 —— 全部**恒在**：
   //   版式要求标签条是固定的一条（不是按"有没有数据"增删），所以不再自适应增删项；

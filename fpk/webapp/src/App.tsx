@@ -439,10 +439,81 @@ export function WebApp() {
     setView("cat");
   }, []);
   const openFav = useCallback(() => setView("fav"), []);
-  const openPerson = useCallback((t: PersonTarget) => {
-    setPersonTarget(t);
-    setView("person");
-  }, []);
+  const personOriginRef = useRef<{ item: MediaItem | null; from: DetailFrom } | null>(null);
+  const openPerson = useCallback(
+    (t: PersonTarget) => {
+      if (view === "detail" && detailItem) {
+        personOriginRef.current = {
+          item: detailItem,
+          from: detailFrom === "person" ? (personOriginRef.current?.from ?? "home") : detailFrom,
+        };
+      }
+      setPersonTarget(t);
+      setView("person");
+    },
+    [view, detailItem, detailFrom],
+  );
+  const closePerson = useCallback(() => {
+    const origin = personOriginRef.current;
+    if (origin?.item) {
+      setDetailItem(origin.item);
+      setDetailFrom(origin.from);
+      setView("detail");
+      return;
+    }
+    setView(detailItem ? "detail" : page);
+  }, [detailItem, page]);
+  const openPersonWork = useCallback(
+    (w: any) => {
+      const libGuid = String(w?.libraryGuid || w?.libraryItem?.guid || "").trim();
+      if (libGuid) {
+        const baseItem: MediaItem = w.libraryItem
+          ? {
+              ...w.libraryItem,
+              guid: libGuid,
+              title: w.libraryItem.title || w.title,
+              tmdb_id: w.libraryItem.tmdb_id ?? w.tmdbId,
+              bgm_id: w.libraryItem.bgm_id ?? w.bgmId,
+            }
+          : {
+              guid: libGuid,
+              title: w.title,
+              release_date: w.year ? `${String(w.year).slice(0, 4)}-01-01` : "",
+              tmdb_id: w.tmdbId,
+              bgm_id: w.bgmId,
+              type: w.mediaType === "movie" ? "Movie" : "TV",
+            };
+        openItem(baseItem, "person");
+        return;
+      }
+      if (w?.tmdbId) {
+        openItem(
+          {
+            guid: `discover-${w.tmdbId}`,
+            title: w.title,
+            release_date: w.year ? `${String(w.year).slice(0, 4)}-01-01` : "",
+            tmdb_id: w.tmdbId,
+            type: w.mediaType === "movie" ? "Movie" : "TV",
+          },
+          "person",
+        );
+        return;
+      }
+      if (w?.bgmId) {
+        openItem(
+          {
+            guid: `discover-bgm-${w.bgmId}`,
+            title: w.title,
+            release_date: w.year ? String(w.year) : "",
+            bgm_id: w.bgmId,
+            type: "TV",
+          },
+          "person",
+        );
+      }
+    },
+    [openItem],
+  );
   const openPlayer = useCallback((t: PlayTarget) => {
     setPlayTarget(t);
     setView("player");
@@ -519,14 +590,14 @@ export function WebApp() {
         closeSettings();
         return;
       }
-      if (view === "person") setView("detail");
+      if (view === "person") closePerson();
       else if (view === "detail") {
-        setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : "home");
+        setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : detailFrom === "person" ? "person" : "home");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, detailFrom, sidebarOpen, closeSettings]);
+  }, [view, detailFrom, sidebarOpen, closeSettings, closePerson]);
 
   const toastShown = useDelayedUnmount(err !== "");
   useEffect(() => {
@@ -811,7 +882,21 @@ export function WebApp() {
             movieDetailStyle={settings.movieDetailStyle === "classic" ? "classic" : "editorial"}
             onAmbientSrc={onDetailAmbientSrc}
             onBack={() => {
-              setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : "home");
+              setView(
+                detailFrom === "discover"
+                  ? "discover"
+                  : detailFrom === "lib"
+                    ? "lib"
+                    : detailFrom === "history"
+                      ? "history"
+                      : detailFrom === "fav"
+                        ? "fav"
+                        : detailFrom === "cat"
+                          ? "cat"
+                          : detailFrom === "person"
+                            ? "person"
+                            : "home",
+              );
             }}
             onOpenPerson={openPerson}
             onOpenTmdb={(tmdbId: number, title: string, year: string, mediaType: "tv" | "movie") =>
@@ -855,8 +940,8 @@ export function WebApp() {
         {view === "person" && personTarget && (
           <PersonPage
             target={personTarget}
-            onBack={() => setView("detail")}
-            onOpenWork={(work: any) => openItem(work, "person")}
+            onBack={closePerson}
+            onOpenWork={openPersonWork}
           />
         )}
       </div>

@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -117,12 +116,13 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 	call := browserFnOSCall(r, body.Cookie)
 	// 按当前请求用户（统一网关 X-Trim-Userid 隔离 / TCP 作用域）提取专属 Trim-MC-token：
 	//   · 存在专属 token：以专属 token 覆盖 Authorization 与 Trim-MC-token Cookie（防止多用户串号）；
-	//   · 不存在专属 token：透传浏览器原始 Cookie（若用户在同域已登录飞牛影视，probe_session 会真探通过并自动绑定）。
+	//   · 尚未授权（无专属 token）：绝不静默复用浏览器里飞牛影视残留的 Trim-MC-token Cookie 绕过首次安装网关 OAuth 授权，
+	//     必须由用户先完成飞牛统一网关授权（或账号密码登录）后落盘绑定专属 token。
+	hasStoredToken := false
 	if tok := b.TokenForRequest(r); tok != "" {
+		hasStoredToken = true
 		call.Authorization = tok
 		call.Cookie = mergeCookie(call.Cookie, "Trim-MC-token="+tok)
-	} else if ctok := extractCookieToken(call.Cookie); ctok != "" {
-		call.Authorization = ctok
 	}
 
 	// fnOS GET / POST 调用的两个薄壳：端点白名单内的路径 + 服务端 Authx 签名。
@@ -350,6 +350,20 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 	/* ── 会话探针（真实校验飞牛影视会话 + 返回统一网关可信用户上下文）── */
 	case "probe_session":
 		u := gateway.FromContext(r.Context())
+		// 首次安装或尚未在 AniBox 完成飞牛授权（服务端无当前用户专属 token）：
+		// 直接要求先完成飞牛统一网关 OAuth 授权，不偷用浏览器原有飞牛影视 Cookie 跳过授权流程。
+		if !hasStoredToken {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":            true,
+				"code":          0,
+				"mediaAuthed":   false,
+				"needMediaAuth": true,
+				"gateway":       u,
+				"data":          nil,
+				"mediaError":    "",
+			})
+			return
+		}
 		v, err := fnGet("/v/api/v1/user/info")
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "无法连接飞牛影视服务："+err.Error())
@@ -360,14 +374,6 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		// 判定飞牛影视会话真正有效（code==0 且存在用户信息）
 		if (!hasCode || codeVal == 0) && dataObj != nil &&
 			(dataObj["username"] != nil || dataObj["guid"] != nil || dataObj["user"] != nil) {
-			// 若当前用户服务端尚未保存 token、但浏览器同域 Cookie 已携带有效 Trim-MC-token，
-			// 自动绑定加密保存给当前用户作用域，后续海报/流媒体/字幕全部无缝鉴权。
-			if b.TokenForRequest(r) == "" {
-				if ctok := extractCookieToken(r.Header.Get("Cookie")); ctok != "" {
-					b.saveFnTokenFor(w, r, ctok)
-					log.Printf("[webapp-probe] 已自动关联同域飞牛影视会话 (scope=%s)", u.ScopeKey())
-				}
-			}
 			// 兜底补齐显示用户名
 			if s, _ := dataObj["username"].(string); strings.TrimSpace(s) == "" && u.Username != "" {
 				dataObj["username"] = u.Username

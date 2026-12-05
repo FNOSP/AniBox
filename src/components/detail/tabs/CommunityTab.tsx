@@ -46,7 +46,7 @@ type Reply = {
 type Page = { items: Reply[]; nextCursor: number | null; total: number };
 
 type Props = {
-  mediaType: "movie" | "tv" | null;
+  mediaType: "movie" | "tv" | "bgm" | null;
   tmdbId: number | null;
   title: string;
   itemGuid?: string;

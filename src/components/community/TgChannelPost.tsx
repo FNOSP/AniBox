@@ -148,7 +148,9 @@ export function TgChannelPost({
     badge: post.badge,
   });
 
-  const canOpenWork = Boolean(onOpenWork && post.tmdbId > 0 && post.workTitle);
+  const canOpenWork = Boolean(
+    onOpenWork && (post.mediaType === "movie" || post.mediaType === "tv") && post.tmdbId > 0 && post.workTitle,
+  );
 
   const handleOpenWork = () => {
     if (!canOpenWork || !onOpenWork) return;

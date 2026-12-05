@@ -221,9 +221,9 @@ export type CommunityPost = {
   badge?: CommunityRole;
   /** 仅管理员可用：自定义头像 R2 key */
   avatarKey?: string;
-  /** 板块：talk=交流讨论（可选绑作品；不绑作品时 mediaType="chat" 为自由讨论消息）| feedback=反馈建议 */
+  /** 板块：talk=交流讨论（可选绑作品；不绑作品时 mediaType="chat" 为自由讨论消息；纯 BGM 番剧为 "bgm"）| feedback=反馈建议 */
   board: "talk" | "feedback";
-  mediaType: "movie" | "tv" | "chat";
+  mediaType: "movie" | "tv" | "bgm" | "chat";
   tmdbId: number;
   workTitle: string;
   score: number | null;
@@ -298,7 +298,7 @@ export function newRequestId(): string {
 export const createPost = (
   args: {
     board: "talk" | "feedback";
-    mediaType?: "movie" | "tv" | "chat";
+    mediaType?: "movie" | "tv" | "bgm" | "chat";
     tmdbId?: number;
     workTitle?: string;
     score?: number | null;

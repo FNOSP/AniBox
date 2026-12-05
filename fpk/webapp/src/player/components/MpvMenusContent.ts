@@ -6,13 +6,6 @@ import type { PlaybackSnapshot } from "../PlaybackManager";
 import type { EpisodeItem, SeasonOption } from "../episodeTypes";
 import type { DanmakuController } from "../danmaku/DanmakuLayer";
 import type { ChapterMark } from "./MpvSeekBar";
-import {
-  DEFAULT_VIDEO_VISUAL,
-  VIDEO_PRESETS,
-  describeVideoPreset,
-  type AspectOverride,
-  type VideoVisualState,
-} from "./VideoFilterStyle";
 import { formatBitrate, formatChannels, formatShortTs, formatTime } from "../formatTime";
 import { formatResolutionLabel, tierKey, type QualityTier } from "../quality";
 import { padEp } from "../episodeTypes";
@@ -84,7 +77,6 @@ export interface MenuBuildContext {
   subFontScale: number;
   subBottomPct: number;
   localSubName: string;
-  visual: VideoVisualState;
   chapters: ChapterMark[];
   episodes: EpisodeItem[];
   seasons: SeasonOption[];
@@ -102,10 +94,6 @@ export interface MenuBuildContext {
   onStepSubScale: (delta: number | null) => void;
   onStepSubBottom: (delta: number | null) => void;
   onSelectAudio: (guid: string) => void;
-  onPatchVisual: (patch: Partial<VideoVisualState>) => void;
-  onResetVisual: () => void;
-  onResetEqualizer: () => void;
-  onResetTransform: () => void;
   onSetRate: (rate: number) => void;
   onSelectQuality: (target: number | QualityTier) => void;
   onSeek: (sec: number) => void;
@@ -618,180 +606,6 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
     };
   }
 
-  // ── 5. 着色器 / 画面增强菜单（对应 modernz.lua:4179-4303 + input.conf:72-83, 119-142）──
-  if (kind === "shader") {
-    const desc = describeVideoPreset(ctx.visual);
-    const items: MpvMenuItem[] = [
-      {
-        id: "sh-off",
-        label: "关闭画面增强",
-        active: ctx.visual.preset === "off" && !desc,
-        action: () => {
-          ctx.onResetVisual();
-          ctx.onToast("画面增强与滤镜已重置");
-        },
-      },
-    ];
-    if (desc) {
-      items.push({ id: "sh-cur", label: `当前：${desc}`, disabled: true });
-    }
-    VIDEO_PRESETS.filter((p) => p.id !== "off").forEach((p, idx) => {
-      items.push({
-        id: `sh-preset-${p.id}`,
-        label: p.label,
-        active: ctx.visual.preset === p.id,
-        sep: idx === 0,
-        action: () => {
-          ctx.onPatchVisual({ preset: p.id });
-          ctx.onToast(`画面预设：${p.desc}`);
-        },
-      });
-    });
-    items.push(
-      {
-        id: "sh-eq",
-        label: "视频均衡器（亮度/对比度/饱和度）",
-        sep: true,
-        submenu: "shader-eq",
-      },
-      {
-        id: "sh-transform",
-        label: "画面比例与变换（裁切/旋转/翻转）",
-        submenu: "shader-transform",
-      },
-      {
-        id: "sh-browser-note",
-        label: "网页端不支持 mpv GLSL（Anime4K/FSRCNNX）",
-        sep: true,
-        disabled: true,
-      },
-    );
-    return { title: "着色器 / 画面", items };
-  }
-
-  if (kind === "shader-eq") {
-    const v = ctx.visual;
-    const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
-    return {
-      title: "视频均衡器",
-      items: [
-        {
-          id: "eq-c-plus",
-          label: "对比度 +5",
-          meta: `${v.contrast >= 0 ? "+" : ""}${v.contrast}`,
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ contrast: clamp(v.contrast + 5, -50, 50) }),
-        },
-        {
-          id: "eq-c-minus",
-          label: "对比度 -5",
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ contrast: clamp(v.contrast - 5, -50, 50) }),
-        },
-        {
-          id: "eq-b-plus",
-          label: "亮度 +5",
-          meta: `${v.brightness >= 0 ? "+" : ""}${v.brightness}`,
-          sep: true,
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ brightness: clamp(v.brightness + 5, -50, 50) }),
-        },
-        {
-          id: "eq-b-minus",
-          label: "亮度 -5",
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ brightness: clamp(v.brightness - 5, -50, 50) }),
-        },
-        {
-          id: "eq-s-plus",
-          label: "饱和度 +5",
-          meta: `${v.saturation >= 0 ? "+" : ""}${v.saturation}`,
-          sep: true,
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ saturation: clamp(v.saturation + 5, -50, 50) }),
-        },
-        {
-          id: "eq-s-minus",
-          label: "饱和度 -5",
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ saturation: clamp(v.saturation - 5, -50, 50) }),
-        },
-        {
-          id: "eq-reset",
-          label: "均衡器重置",
-          sep: true,
-          keepOpen: true,
-          action: () => {
-            ctx.onResetEqualizer();
-            ctx.onToast("视频均衡器已重置");
-          },
-        },
-      ],
-    };
-  }
-
-  if (kind === "shader-transform") {
-    const v = ctx.visual;
-    const aspects: Array<{ id: AspectOverride; label: string }> = [
-      { id: "auto", label: "宽高比：自动（原始比例）" },
-      { id: "16:9", label: "宽高比：16:9" },
-      { id: "4:3", label: "宽高比：4:3" },
-      { id: "2.35:1", label: "宽高比：2.35:1" },
-    ];
-    return {
-      title: "画面比例与变换",
-      items: [
-        ...aspects.map((a) => ({
-          id: `tf-asp-${a.id}`,
-          label: a.label,
-          active: v.aspect === a.id,
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ aspect: a.id }),
-        })),
-        {
-          id: "tf-panscan",
-          label: "裁切填充（铺满屏幕）",
-          active: v.panscan,
-          sep: true,
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ panscan: !v.panscan }),
-        },
-        {
-          id: "tf-rot",
-          label: "顺时针旋转 90°",
-          meta: `${v.rotate}°`,
-          keepOpen: true,
-          action: () =>
-            ctx.onPatchVisual({ rotate: (((v.rotate + 90) % 360) as 0 | 90 | 180 | 270) }),
-        },
-        {
-          id: "tf-hflip",
-          label: "水平翻转",
-          active: v.hflip,
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ hflip: !v.hflip }),
-        },
-        {
-          id: "tf-vflip",
-          label: "垂直翻转",
-          active: v.vflip,
-          keepOpen: true,
-          action: () => ctx.onPatchVisual({ vflip: !v.vflip }),
-        },
-        {
-          id: "tf-reset",
-          label: "重置画面变换",
-          sep: true,
-          keepOpen: true,
-          action: () => {
-            ctx.onResetTransform();
-            ctx.onToast("画面变换已重置");
-          },
-        },
-      ],
-    };
-  }
-
   // ── 6. 跳过片头片尾菜单（1:1 复刻 smart_skip/menu.lua:426-521）──
   if (kind === "skip") {
     const sk = ctx.skipState;
@@ -1058,16 +872,11 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
     // 音量（modernz.lua:3972-3973）
     row("vol", "音量", `${Math.round(ctx.volume * 100)}${ctx.muted ? "%（静音）" : "%"}`);
 
-    // 画面增强（替代着色器行）
-    const vdesc = describeVideoPreset(ctx.visual);
-    if (vdesc) row("visual", "画面滤镜", vdesc);
-
     // 处理顺序流（对齐 modernz.lua:4026-4028 lc-2341）
     if (sw && sh && meta?.videoCodec) {
       const pipe = [
         `${sw}×${sh} ${meta.videoCodec}${meta.videoFps ? ` ${meta.videoFps.toFixed(0)}fps` : ""}`,
         badge?.state === "native" ? "浏览器原生直连" : "飞牛 HLS 转码",
-        vdesc || null,
       ]
         .filter(Boolean)
         .join(" → ");
@@ -1246,13 +1055,6 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
       submenu: "danmaku",
     });
     add({
-      id: "ctx-shader",
-      icon: "palette",
-      label: "着色器 / 画面",
-      meta: describeVideoPreset(ctx.visual) || "默认",
-      submenu: "shader",
-    });
-    add({
       id: "ctx-skip",
       icon: "skip",
       label: "跳过片头片尾",
@@ -1310,5 +1112,3 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
 
   return { items: [] };
 }
-
-export { DEFAULT_VIDEO_VISUAL };

@@ -35,7 +35,6 @@ import {
   DEFAULT_VIDEO_VISUAL,
   buildVideoCssFilter,
   buildVideoCssTransform,
-  hasActiveVisualFilter,
   type AspectOverride,
   type VideoVisualState,
 } from "./components/VideoFilterStyle";
@@ -961,19 +960,6 @@ export function PlayerPage({
     });
   }, [hoverMenu, showOsdText]);
 
-  const handleToggleVisualFilter = useCallback(() => {
-    setVisual((v) => {
-      const on = hasActiveVisualFilter(v);
-      hoverMenu.closeMenu();
-      if (on) {
-        showOsdText("画面增强：关");
-        return { ...v, preset: "off", contrast: 0, brightness: 0, gamma: 0, saturation: 0, hue: 0 };
-      }
-      showOsdText("画面增强：动漫鲜明");
-      return { ...v, preset: "anime_crisp" };
-    });
-  }, [hoverMenu, showOsdText]);
-
   const handleCycleSub = useCallback(
     (dir: 1 | -1) => {
       const tracks = snap?.subtitleTracks ?? [];
@@ -1292,7 +1278,6 @@ export function PlayerPage({
       subFontScale,
       subBottomPct,
       localSubName,
-      visual,
       chapters: [],
       episodes,
       seasons,
@@ -1324,11 +1309,6 @@ export function PlayerPage({
           return next;
         }),
       onSelectAudio: handleSelectAudio,
-      onPatchVisual: (patch) => setVisual((v) => ({ ...v, ...patch })),
-      onResetVisual: () => setVisual(DEFAULT_VIDEO_VISUAL),
-      onResetEqualizer: () => setVisual((v) => ({ ...v, contrast: 0, brightness: 0, gamma: 0, saturation: 0, hue: 0 })),
-      onResetTransform: () =>
-        setVisual((v) => ({ ...v, zoom: 0, panscan: false, rotate: 0, hflip: false, vflip: false, aspect: "auto" })),
       onSetRate: handleSetRate,
       onSelectQuality: handleSelectQuality,
       onSeek: handleSeek,
@@ -1365,7 +1345,6 @@ export function PlayerPage({
     subFontScale,
     subBottomPct,
     localSubName,
-    visual,
     episodes,
     seasons,
     activeSeasonGuid,
@@ -1550,7 +1529,6 @@ export function PlayerPage({
         muted={muted}
         rate={rate}
         danmakuOn={dmOn}
-        visualFilterActive={hasActiveVisualFilter(visual)}
         fileLoop={fileLoop}
         playlistLoop={playlistLoop}
         fullscreen={fullscreen}
@@ -1588,7 +1566,6 @@ export function PlayerPage({
         onToggleMute={handleToggleMute}
         onVolumeChange={handleVolumeChange}
         onToggleDanmaku={handleToggleDanmaku}
-        onToggleVisualFilter={handleToggleVisualFilter}
         onResetSpeed={() => handleSetRate(1)}
         onStepSpeed={(d) => handleSetRate(rate + d)}
         onCycleSub={handleCycleSub}

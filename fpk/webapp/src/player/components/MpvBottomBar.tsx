@@ -26,7 +26,6 @@ export interface MpvBottomBarProps {
   muted: boolean;
   rate: number;
   danmakuOn: boolean;
-  visualFilterActive: boolean;
   fileLoop: boolean;
   playlistLoop: boolean;
   fullscreen: boolean;
@@ -60,7 +59,6 @@ export interface MpvBottomBarProps {
   onToggleMute: () => void;
   onVolumeChange: (v: number) => void;
   onToggleDanmaku: () => void;
-  onToggleVisualFilter: () => void;
   onResetSpeed: () => void;
   onStepSpeed: (delta: number) => void;
   onCycleSub: (dir: 1 | -1) => void;
@@ -168,7 +166,6 @@ export function MpvBottomBar(props: MpvBottomBarProps) {
     muted,
     rate,
     danmakuOn,
-    visualFilterActive,
     fileLoop,
     playlistLoop,
     fullscreen,
@@ -202,7 +199,6 @@ export function MpvBottomBar(props: MpvBottomBarProps) {
     onToggleMute,
     onVolumeChange,
     onToggleDanmaku,
-    onToggleVisualFilter,
     onResetSpeed,
     onStepSpeed,
     onCycleSub,
@@ -241,7 +237,6 @@ export function MpvBottomBar(props: MpvBottomBarProps) {
           ["danmaku", 36, 82, !isLive, 4],
           ["sub_track", 36, 80, !isLive, 4],
           ["audio_track", 36, 75, true, 4],
-          ["shader", 36, 72, true, 4],
           ["speed", 44, 65, !isLive, 4],
           ["vol_ctrl", 36, 85, true, 4],
           ["volumebar", 72, 25, true, 4],
@@ -417,21 +412,6 @@ export function MpvBottomBar(props: MpvBottomBarProps) {
                   }}
                 >
                   <MpvIcon name="audio" size={22} />
-                </button>
-              </div>
-            )}
-
-            {kept.has("shader") && (
-              <div className="mpv-btn-wrap">
-                <button
-                  type="button"
-                  data-mpv-btn="shader"
-                  className={`mpv-btn${visualFilterActive ? " is-active" : ""}${activeMenuAnchor === "shader" ? " menu-active" : ""}`}
-                  aria-label="着色器与画面增强"
-                  {...bindMenuHover("shader")}
-                  onClick={() => onToggleVisualFilter()}
-                >
-                  <MpvIcon name="palette" size={22} />
                 </button>
               </div>
             )}

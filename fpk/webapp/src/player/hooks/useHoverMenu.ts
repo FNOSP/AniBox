@@ -18,9 +18,6 @@ export type MpvMenuKind =
   | "danmaku-offset"
   | "sub"
   | "audio"
-  | "shader"
-  | "shader-eq"
-  | "shader-transform"
   | "speed-slider"
   | "chapters"
   | "quality"
@@ -36,7 +33,6 @@ export type MpvMenuButtonId =
   | "danmaku"
   | "sub_track"
   | "audio_track"
-  | "shader"
   | "speed"
   | "chapters"
   | "quality"
@@ -48,7 +44,6 @@ export const SKIN_MENU_BUTTON_KIND: Record<MpvMenuButtonId, MpvMenuKind> = {
   danmaku: "danmaku",
   sub_track: "sub",
   audio_track: "audio",
-  shader: "shader",
   speed: "speed-slider",
   chapters: "chapters",
   quality: "quality",

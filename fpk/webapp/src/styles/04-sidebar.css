@@ -27,6 +27,7 @@
   padding: var(--sp-7) var(--sp-3) var(--sp-3);
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);

@@ -93,6 +93,7 @@ export function MetaEditModal({
   const alive = useRef(true);
   const searchSeq = useRef(0);
   const autoSearchedKey = useRef("");
+  const prevTargetKey = useRef(`${target.guid}:${target.title}:${target.seriesTitle ?? ""}:${target.isEpisode ? 1 : 0}`);
   const msgTimer = useRef<number | null>(null);
   const unscrapTimer = useRef<number | null>(null);
 
@@ -105,8 +106,10 @@ export function MetaEditModal({
   useEffect(() => {
     alive.current = true;
     return () => {
+      // 注意：此处不得递增 searchSeq！React StrictMode 开发模式下会模拟一次 unmount+remount，
+      // 若清理时递增 searchSeq，首次 mount 已发出的自动搜索结果会被误判为过期而丢弃，
+      // 同时 autoSearchedKey 已置位阻止二次请求，导致界面永久卡在「搜索中」。
       alive.current = false;
-      searchSeq.current += 1;
       if (msgTimer.current) window.clearTimeout(msgTimer.current);
       if (unscrapTimer.current) window.clearTimeout(unscrapTimer.current);
     };
@@ -131,10 +134,17 @@ export function MetaEditModal({
   }, [target.guid]);
 
   useEffect(() => {
+    const nextKey = `${target.guid}:${target.title}:${target.seriesTitle ?? ""}:${target.isEpisode ? 1 : 0}`;
+    if (prevTargetKey.current === nextKey) return;
+    prevTargetKey.current = nextKey;
+    searchSeq.current += 1;
+    autoSearchedKey.current = "";
     setKeyword((target.isEpisode ? target.seriesTitle || target.title : target.title).trim());
     setHits(null);
     setDisplayMetas([]);
     setSelectedIndex(-1);
+    setSearching(false);
+    setEnriching(false);
   }, [target.guid, target.title, target.seriesTitle, target.isEpisode]);
 
   useEffect(() => {

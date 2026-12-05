@@ -170,9 +170,13 @@ func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, 
 		}
 		return map[string]any{"picked": iptvPlayProbe(urls)}, nil
 
-	/* ── [lc-2548] TMDB 详情族（演员表/季剧照/评分分布）── */
+	/* ── [lc-2548] TMDB 详情族（演员表/季剧照/评分分布/演员详情与入库匹配）── */
 	case "tmdb_credits":
 		return b.handleTmdbCredits(a)
+	case "tmdb_person":
+		return b.handleTmdbPerson(a)
+	case "match_library_works":
+		return b.handleMatchLibraryWorks(a, fnPost)
 	case "tmdb_season_stills":
 		return b.handleTmdbSeasonStills(a)
 	case "tmdb_rating_details":

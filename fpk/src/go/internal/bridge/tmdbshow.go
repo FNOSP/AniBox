@@ -651,6 +651,7 @@ func normalizeShow(d map[string]any, mt string, id int64, season any) map[string
 		}
 		order := jNum(c, "order")
 		cast = append(cast, map[string]any{
+			"id": int64(jNum(c, "id")),
 			"name": jStr(c, "name"), "character": character,
 			"profile": jStr(c, "profile_path"), "order": order,
 		})

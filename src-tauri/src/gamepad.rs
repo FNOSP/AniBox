@@ -26,7 +26,7 @@ use crate::config::{
 use gilrs::{Button, EventType, Gilrs};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
@@ -34,8 +34,12 @@ use tauri::{AppHandle, Emitter};
 pub const EVENT_INPUT: &str = "gamepad-input";
 pub const EVENT_STATUS: &str = "gamepad-status";
 
-/// 轮询周期：8ms ≈ 125Hz。XInput/WGI 的典型刷新是 4–8ms，再快只是空转。
+/// 有手柄连接且启用时的轮询周期：8ms ≈ 125Hz。XInput 典型刷新 4–8ms，再快只是空转。
 const POLL_INTERVAL: Duration = Duration::from_millis(8);
+/// 启用但当前无任何手柄连接时的热插拔检测周期：350ms（相比 8ms 降低 44 倍无效系统调用与 CPU 唤醒）。
+const IDLE_DISCONNECTED_INTERVAL: Duration = Duration::from_millis(350);
+/// 手柄开关关闭时的低频待机周期：500ms（通过 Condvar 在点「检测」或切开关时 0ms 立即唤醒）。
+const IDLE_DISABLED_INTERVAL: Duration = Duration::from_millis(500);
 /// 连接状态兜底刷新周期（热插拔事件偶发丢失时仍能纠正）
 const STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -100,6 +104,9 @@ struct Shared {
     started: AtomicBool,
     /// `gamepad_detect` 请求立即刷新一次连接状态
     detect_requested: AtomicBool,
+    /// 条件变量：stop / update_settings / gamepad_detect 时立刻唤醒睡眠中的轮询线程
+    wake_mu: Mutex<u64>,
+    wake_cv: Condvar,
 }
 
 impl Shared {
@@ -110,7 +117,20 @@ impl Shared {
             stop: AtomicBool::new(false),
             started: AtomicBool::new(false),
             detect_requested: AtomicBool::new(false),
+            wake_mu: Mutex::new(0),
+            wake_cv: Condvar::new(),
         }
+    }
+
+    fn wake(&self) {
+        let mut seq = self.wake_mu.lock().unwrap_or_else(|e| e.into_inner());
+        *seq = seq.wrapping_add(1);
+        self.wake_cv.notify_all();
+    }
+
+    fn sleep_interruptible(&self, dur: Duration) {
+        let guard = self.wake_mu.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self.wake_cv.wait_timeout(guard, dur);
     }
 
     fn settings(&self) -> GamepadSettings {
@@ -168,10 +188,11 @@ pub fn spawn(app: AppHandle, settings: GamepadSettings) {
     }
 }
 
-/// 请求轮询线程退出（应用退出时调用；线程在 ≤8ms 内自行结束）。
+/// 请求轮询线程退出（应用退出时调用；通过 Condvar 立即唤醒并退出）。
 pub fn stop() {
     if let Some(s) = shared() {
         s.stop.store(true, Ordering::SeqCst);
+        s.wake();
     }
 }
 
@@ -179,6 +200,7 @@ pub fn stop() {
 pub fn update_settings(cfg: &Config) {
     if let Some(s) = shared() {
         *s.settings.write().unwrap_or_else(|e| e.into_inner()) = GamepadSettings::from(cfg);
+        s.wake();
     }
 }
 
@@ -195,6 +217,7 @@ pub fn gamepad_status() -> Value {
 pub fn gamepad_detect() -> Value {
     if let Some(s) = shared() {
         s.detect_requested.store(true, Ordering::SeqCst);
+        s.wake();
     }
     status_json()
 }
@@ -357,14 +380,23 @@ fn run(app: AppHandle, shared: Arc<Shared>) {
             buttons_down.clear();
         }
 
-        // 启用时高频轮询（8ms）；关闭时降到 250ms —— 只维护连接状态，
-        // 不把「手柄关闭」的用户也拖进 125Hz 的 HID 轮询。
-        let idle = if settings.enabled {
+        // [perf] 自适应轮询频率：
+        // - 启用且确实已连接手柄 → 8ms（125Hz，按键/摇杆零延迟）；
+        // - 启用但未插任何手柄 → 350ms 探测热插拔，插上手柄后下一拍立即升回 8ms；
+        // - 开关关闭 → 500ms 低频待机（Condvar 支持设置切换/点击检测/退出时 0ms 唤醒）。
+        let any_connected = shared.status().connected;
+        let idle = if !settings.enabled {
+            IDLE_DISABLED_INTERVAL
+        } else if any_connected {
             POLL_INTERVAL
         } else {
-            Duration::from_millis(250)
+            IDLE_DISCONNECTED_INTERVAL
         };
-        std::thread::sleep(idle);
+        if idle == POLL_INTERVAL {
+            std::thread::sleep(idle);
+        } else {
+            shared.sleep_interruptible(idle);
+        }
     }
 
     shared.started.store(false, Ordering::SeqCst);

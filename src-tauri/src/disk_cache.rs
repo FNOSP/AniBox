@@ -31,9 +31,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// 内存层上限（沿用改造前 imgproto 的 400 张 / 192MB）
-const MEM_MAX_ENTRIES: usize = 400;
-const MEM_MAX_BYTES: usize = 192 << 20;
+/// [perf] 内存热缓存上限（从 400 张 / 192MB 精简为 120 张 / 48MB）：
+/// 本地 SSD 落盘缓存 + OS 文件页缓存 + WebView2 自身图片缓存已提供多重热加速，
+/// Rust 堆中无须长期囤积 192MB 原始图片字节副本，可显著降低主进程常驻内存占用。
+const MEM_MAX_ENTRIES: usize = 120;
+const MEM_MAX_BYTES: usize = 48 << 20;
 /// 磁盘命中后，至少间隔这么久才把「最后访问时间」写回 meta（否则每读一张图都要写一次盘）
 const TOUCH_MIN_INTERVAL_SECS: u64 = 60;
 /// 淘汰目标 = 上限 × 90%（留余量，避免每次 put 都触发一轮淘汰）
@@ -305,18 +307,22 @@ pub fn get(key: &str) -> Option<(String, Vec<u8>)> {
     put_mem(key.to_string(), ct.clone(), bytes.clone());
     let now = now_secs();
     if now.saturating_sub(accessed) >= TOUCH_MIN_INTERVAL_SECS {
-        with_store(|s| {
-            if let Some(e) = s.index.get_mut(key) {
-                e.accessed = now;
-                let (_, meta) = entry_paths(&s.root, key);
-                // 顺带把 etag 一起写回（否则一次「访问时间写回」会把条件请求要用的 ETag 抹掉）
-                let body = match &e.etag {
-                    Some(et) => json!({ "key": key, "ct": e.ct, "t": e.created, "a": e.accessed, "etag": et }),
-                    None => json!({ "key": key, "ct": e.ct, "t": e.created, "a": e.accessed }),
-                };
-                let _ = std::fs::write(meta, body.to_string());
-            }
-        });
+        // 先在锁内更新内存索引并组装 meta 文本，再出锁写盘，避免磁盘 I/O 阻塞其他图片并发读取
+        let meta_write = with_store(|s| {
+            let e = s.index.get_mut(key)?;
+            e.accessed = now;
+            let (_, meta) = entry_paths(&s.root, key);
+            // 顺带把 etag 一起写回（否则一次「访问时间写回」会把条件请求要用的 ETag 抹掉）
+            let body = match &e.etag {
+                Some(et) => json!({ "key": key, "ct": e.ct, "t": e.created, "a": e.accessed, "etag": et }),
+                None => json!({ "key": key, "ct": e.ct, "t": e.created, "a": e.accessed }),
+            };
+            Some((meta, body.to_string()))
+        })
+        .flatten();
+        if let Some((meta, text)) = meta_write {
+            let _ = std::fs::write(meta, text);
+        }
     }
     Some((ct, bytes))
 }

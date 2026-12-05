@@ -3,6 +3,7 @@
 
 mod ai_title;
 mod anilist;
+mod anime_ids;
 mod access_code;
 mod authx;
 mod bgm;
@@ -3017,14 +3018,35 @@ fn build_skip_metadata(
     episode: i64,
     entries: &[PlaylistEntry],
 ) -> Value {
+    build_skip_metadata_with_mal(tmdb_id, 0, current_guid, season, episode, entries)
+}
+
+/// 组装 smart_skip 的 `skip-metadata` 载荷，同时支持 TMDB ID（TheIntroDB）与 MAL ID（AniSkip）：
+/// 即使 TMDB 彻底落空（`tmdb_id == ""`），只要 `mal_id > 0` 仍可下发 `{ mal, season?, episode? }`
+/// 让 mpv 的 `smart_skip` 走 AniSkip 精确跳过 OP/ED。
+fn build_skip_metadata_with_mal(
+    tmdb_id: &str,
+    mal_id: i64,
+    current_guid: &str,
+    season: i64,
+    episode: i64,
+    entries: &[PlaylistEntry],
+) -> Value {
     let tmdb = tmdb_id.trim();
+    let has_tmdb = !tmdb.is_empty() && tmdb.bytes().all(|b| b.is_ascii_digit());
+    let has_mal = mal_id > 0;
     let mut map = serde_json::Map::new();
-    if tmdb.is_empty() || !tmdb.bytes().all(|b| b.is_ascii_digit()) {
+    if !has_tmdb && !has_mal {
         return Value::Object(map);
     }
     let meta = |season: i64, episode: i64| {
         let mut m = serde_json::Map::new();
-        m.insert("tmdb".to_string(), json!(tmdb));
+        if has_tmdb {
+            m.insert("tmdb".to_string(), json!(tmdb));
+        }
+        if has_mal {
+            m.insert("mal".to_string(), json!(mal_id));
+        }
         // 0 = 未知：省略该键，Lua 侧按「无季集号」查询（电影/单集不拼 S0E0）。
         if season > 0 {
             m.insert("season".to_string(), json!(season));
@@ -3566,6 +3588,68 @@ async fn play_item(
             &entries,
         );
         push_skip_metadata(&state, payload).await;
+
+        // 后台异步补齐 AniSkip 所需的 MAL ID（以及无 TMDB 条目时顺带尝试桥接 TMDB ID），
+        // 不阻塞起播；命中后再次推送 skip-metadata，唤醒 smart_skip 的 AniSkip/TheIntroDB 兜底。
+        let app_skip = app.clone();
+        let tmdb_orig = res.tmdb_id.clone();
+        let bgm_orig = res.bgm_id.clone();
+        let play_guid = res.play_guid.clone();
+        let season_no = res.season;
+        let ep_no = res.episode;
+        let is_movie = res.kind == "Movie";
+        let play_title = if !res.tv_title.is_empty() {
+            res.tv_title.clone()
+        } else {
+            res.media_title.clone()
+        };
+        let entries_bg = entries.clone();
+        tokio::spawn(async move {
+            // 若已知 bgm_id，先取 BGM 日文原名提高 AniList/Fribb 桥接命中率
+            let mut orig_title = String::new();
+            if let Ok(bid) = bgm_orig.trim().parse::<i64>() {
+                if bid > 0 {
+                    if let Ok(sub) = crate::bgm::bgm_subject(bid).await {
+                        orig_title = sub
+                            .get("name")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                    }
+                }
+            }
+            let (mal_id, resolved_tmdb) = crate::anime_ids::resolve_skip_ids_for_play(
+                &tmdb_orig,
+                season_no,
+                is_movie,
+                &play_title,
+                &orig_title,
+            )
+            .await;
+            if mal_id > 0 || (tmdb_orig.trim().is_empty() && !resolved_tmdb.is_empty()) {
+                let next_payload = build_skip_metadata_with_mal(
+                    &resolved_tmdb,
+                    mal_id,
+                    &play_guid,
+                    season_no,
+                    ep_no,
+                    &entries_bg,
+                );
+                if next_payload.is_object() {
+                    let st = app_skip.state::<AppState>();
+                    let session = st.mpv.lock().await.clone();
+                    if let Some(m) = session {
+                        m.command_no_reply(json!([
+                            "script-message",
+                            "skip-metadata",
+                            next_payload.to_string()
+                        ]))
+                        .await;
+                    }
+                }
+            }
+        });
     }
 
     // ③ [lc-1557] probe 只在后台跑，**不挡起播**。
@@ -5142,6 +5226,9 @@ pub fn run() {
             anilist::anilist_day_schedule,
             // [lc-1589] AniList：往季番表（「总表查询」弹窗：选年份+季度看该季列表）
             anilist::anilist_season,
+            // 跨站动漫 ID 桥接（AniList + Fribb）与 AniSkip OP/ED 区间查询
+            anime_ids::anime_bridge_lookup,
+            anime_ids::aniskip_times,
             // [lc-1576] 评分分布（详情页「评分透视」兜底：BGM 无 rating.count 时改用 TMDB 的）
             tmdb::tmdb_rating_details,
             // 演员/人物页：TMDB 人物详情 + 参演作品（combined_credits 去重排序）
@@ -6010,6 +6097,12 @@ mod tests {
             let empty = super::build_skip_metadata(bad, "g", 1, 1, &[]);
             assert_eq!(empty.as_object().map(|o| o.len()), Some(0), "{bad:?}");
         }
+
+        // 纯 BGM 无 TMDB 但有 MAL id：仍需产出含 mal 字段的载荷供 AniSkip 精确跳 OP/ED
+        let mal_only = super::build_skip_metadata_with_mal("", 52991, "ep1", 1, 1, &entries);
+        assert!(mal_only.pointer("/ep1/tmdb").is_none());
+        assert_eq!(mal_only.pointer("/ep1/mal").and_then(|v| v.as_i64()), Some(52991));
+        assert_eq!(mal_only.pointer("/ep2/episode").and_then(|v| v.as_i64()), Some(2));
     }
 
     /// [lc-2614] `merge_libs` 必须覆盖飞牛 `mediadb/list` 的**全部**响应形态。

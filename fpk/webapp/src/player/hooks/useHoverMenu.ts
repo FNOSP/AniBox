@@ -1,11 +1,4 @@
-// player/hooks/useHoverMenu.ts —— 1:1 复刻 modernz.lua:2834-3112 的「悬停即弹 + 300ms 连接桥收起 + 按钮秒切」状态机。
-// 真源规则：
-//   · skin_menu_buttons（modernz.lua:2954-2971）：danmaku / sub_track / audio_track / shader / speed /
-//     chapters / quality / skip / detail / playlist 悬停进入即弹出对应菜单；
-//   · 离开「按钮 ∪ 弹窗 ∪ 连接桥」后 300ms 收起；新开窗（含原地刷新）1000ms 内宽限不收起（lc-2040, L3097）；
-//   · 移到另一个菜单按钮时直接切换弹窗，锁定新锚点坐标（lc-2025, L4623）；
-//   · 拖动倍速轮盘期间不判离场（modernz.lua:3090）；
-//   · 清晰度切换后 1.5s 锁定不重弹（lc-2316, L2990, L7636）。
+// player/hooks/useHoverMenu.ts —— 播放器底栏悬停弹窗状态机（轻量防抖 + 零抖动横切 + 连接桥收起）。
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -57,6 +50,8 @@ export interface MenuStackFrame {
   arg?: string;
 }
 
+export type MenuTransition = "open" | "switch" | "sub-fwd" | "sub-back";
+
 export interface OpenMenuState {
   kind: MpvMenuKind;
   arg?: string;
@@ -67,11 +62,16 @@ export interface OpenMenuState {
   stack: MenuStackFrame[];
   openedAt: number;
   dir: 1 | -1;
+  transition: MenuTransition;
 }
+
+const HOVER_SWITCH_DELAY_MS = 45;
+const CLOSE_DELAY_MS = 220;
 
 export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) {
   const [menu, setMenu] = useState<OpenMenuState | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+  const switchTimerRef = useRef<number | null>(null);
   const draggingRef = useRef(false);
   const qualityLockUntilRef = useRef(0);
   const menuRef = useRef<OpenMenuState | null>(null);
@@ -84,25 +84,31 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
     }
   }, []);
 
+  const cancelPendingSwitch = useCallback(() => {
+    if (switchTimerRef.current !== null) {
+      window.clearTimeout(switchTimerRef.current);
+      switchTimerRef.current = null;
+    }
+  }, []);
+
   const closeMenu = useCallback(() => {
+    cancelPendingSwitch();
     cancelClose();
     setMenu(null);
-  }, [cancelClose]);
+  }, [cancelPendingSwitch, cancelClose]);
 
   const scheduleClose = useCallback(() => {
+    cancelPendingSwitch();
     cancelClose();
     const cur = menuRef.current;
     if (!cur || draggingRef.current) return;
-    // 对齐 modernz.lua:3097 (lc-2040)：300ms 常规收起，新开窗 1000ms 宽限期
-    const now = performance.now();
-    const delay = Math.max(300, cur.openedAt + 1000 - now);
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       if (!draggingRef.current) {
         setMenu(null);
       }
-    }, delay);
-  }, [cancelClose]);
+    }, CLOSE_DELAY_MS);
+  }, [cancelPendingSwitch, cancelClose]);
 
   const measureAnchor = useCallback(
     (el: HTMLElement | null): { x: number; y: number } => {
@@ -118,20 +124,11 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
     [containerRef],
   );
 
-  const openForButton = useCallback(
-    (btnId: MpvMenuButtonId, btnEl: HTMLElement | null, opts?: { toggle?: boolean }) => {
+  const commitOpenForButton = useCallback(
+    (btnId: MpvMenuButtonId, btnEl: HTMLElement | null, isSwitch: boolean) => {
       const kind = SKIN_MENU_BUTTON_KIND[btnId];
       if (!kind) return;
       if (kind === "quality" && performance.now() < qualityLockUntilRef.current) {
-        return;
-      }
-      cancelClose();
-      const cur = menuRef.current;
-      if (opts?.toggle && cur && cur.anchor === btnId && !cur.at) {
-        setMenu(null);
-        return;
-      }
-      if (cur && cur.anchor === btnId && !cur.at && !opts?.toggle) {
         return;
       }
       const pt = measureAnchor(btnEl);
@@ -143,13 +140,46 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
         stack: [],
         openedAt: performance.now(),
         dir: 1,
+        transition: isSwitch ? "switch" : "open",
       });
     },
-    [cancelClose, measureAnchor],
+    [measureAnchor],
+  );
+
+  const openForButton = useCallback(
+    (btnId: MpvMenuButtonId, btnEl: HTMLElement | null, opts?: { toggle?: boolean }) => {
+      const kind = SKIN_MENU_BUTTON_KIND[btnId];
+      if (!kind) return;
+      if (kind === "quality" && performance.now() < qualityLockUntilRef.current) {
+        return;
+      }
+      cancelPendingSwitch();
+      cancelClose();
+      const cur = menuRef.current;
+      if (opts?.toggle && cur && cur.anchor === btnId && !cur.at) {
+        setMenu(null);
+        return;
+      }
+      if (cur && cur.anchor === btnId && !cur.at && !opts?.toggle) {
+        return;
+      }
+      // 点击立即响应；悬停在多个底栏按钮间快速滑过时走 45ms 微防抖，避免途经按钮连环重建弹窗
+      if (opts?.toggle) {
+        commitOpenForButton(btnId, btnEl, Boolean(cur && !cur.at));
+        return;
+      }
+      const isSwitch = Boolean(cur && !cur.at);
+      switchTimerRef.current = window.setTimeout(() => {
+        switchTimerRef.current = null;
+        commitOpenForButton(btnId, btnEl, isSwitch);
+      }, HOVER_SWITCH_DELAY_MS);
+    },
+    [cancelPendingSwitch, cancelClose, commitOpenForButton],
   );
 
   const openContextAt = useCallback(
     (clientX: number, clientY: number) => {
+      cancelPendingSwitch();
       cancelClose();
       const host = containerRef.current;
       if (!host) return;
@@ -165,27 +195,34 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
         stack: [],
         openedAt: performance.now(),
         dir: 1,
+        transition: "open",
       });
     },
-    [cancelClose, containerRef],
+    [cancelPendingSwitch, cancelClose, containerRef],
   );
 
-  const pushSubmenu = useCallback((kind: MpvMenuKind, arg?: string) => {
-    cancelClose();
-    setMenu((cur) => {
-      if (!cur) return cur;
-      return {
-        ...cur,
-        kind,
-        arg,
-        stack: [...cur.stack, { kind: cur.kind, arg: cur.arg }],
-        openedAt: performance.now(),
-        dir: 1,
-      };
-    });
-  }, [cancelClose]);
+  const pushSubmenu = useCallback(
+    (kind: MpvMenuKind, arg?: string) => {
+      cancelPendingSwitch();
+      cancelClose();
+      setMenu((cur) => {
+        if (!cur) return cur;
+        return {
+          ...cur,
+          kind,
+          arg,
+          stack: [...cur.stack, { kind: cur.kind, arg: cur.arg }],
+          openedAt: performance.now(),
+          dir: 1,
+          transition: "sub-fwd",
+        };
+      });
+    },
+    [cancelPendingSwitch, cancelClose],
+  );
 
   const popSubmenu = useCallback(() => {
+    cancelPendingSwitch();
     cancelClose();
     setMenu((cur) => {
       if (!cur || cur.stack.length === 0) return cur;
@@ -198,9 +235,10 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
         stack: nextStack,
         openedAt: performance.now(),
         dir: -1,
+        transition: "sub-back",
       };
     });
-  }, [cancelClose]);
+  }, [cancelPendingSwitch, cancelClose]);
 
   const setDragging = useCallback(
     (dragging: boolean) => {
@@ -215,7 +253,13 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
     setMenu((cur) => (cur?.kind === "quality" ? null : cur));
   }, []);
 
-  useEffect(() => () => cancelClose(), [cancelClose]);
+  useEffect(
+    () => () => {
+      cancelPendingSwitch();
+      cancelClose();
+    },
+    [cancelPendingSwitch, cancelClose],
+  );
 
   return {
     menu,

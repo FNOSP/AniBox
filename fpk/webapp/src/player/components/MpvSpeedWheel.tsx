@@ -40,7 +40,7 @@ export function speedToIndex(v: number): number {
 }
 
 const VISIBLE_ROWS = 9;
-const ROW_H = 32;
+const ROW_H = 38;
 
 export function MpvSpeedWheel({
   currentSpeed,
@@ -131,10 +131,10 @@ export function MpvSpeedWheel({
         {visibleItems.map(({ item, idx, row }) => {
           const dist = Math.abs(row - focusRow);
           const isCenter = dist === 0;
-          const fs = isCenter ? 26 : Math.max(13, Math.floor(20 - dist * 2.5));
-          const textOpacity = isCenter ? 1 : Math.max(0.16, 1 - (0x50 + dist * 0x38) / 255);
-          const tickOpacity = isCenter ? 1 : Math.max(0.35, 1 - (0x30 + dist * 0x30) / 255);
-          const tickW = isCenter ? 44 : item.major ? 30 : 20;
+          const fs = isCenter ? 28 : Math.max(14, Math.floor(21 - dist * 2.4));
+          const textOpacity = isCenter ? 1 : Math.max(0.22, 1 - (0x46 + dist * 0x34) / 255);
+          const tickOpacity = isCenter ? 1 : Math.max(0.32, 1 - (0x30 + dist * 0x2e) / 255);
+          const tickW = isCenter ? 52 : item.major ? 34 : 22;
           return (
             <div
               key={item.label}

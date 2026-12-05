@@ -1,14 +1,10 @@
-// player/components/MpvMenuPopup.tsx —— 1:1 复刻 modernz.lua:4725-5204 透明悬浮（clear）浅灰纱底弹窗框架。
-// 真源规格：
-//   · 材质：#C9CDD3 @ 60%（rgba(201,205,211,0.60)，modernz.lua:1499-1507），无描边（edge=0），柔和阴影；
-//   · 文字：clear 皮肤一律浅黑色 #10141C（ASS 1C1410），无描边无阴影，连右侧 meta 也同色保证可读性（lc-2328, L4725-4758）；
-//   · 几何：radius=24px, pad=7px, row_r=17px, row_h=32px（封面模式 46px，缩略图 60×33.75 圆角 6px）, header_h=32px,
-//           w=200~440px, fs=14px, meta_fs=12.5px, title_fs=12.5px, glyph=16px, icon=18px (L3504, L3671-3673, L4794)；
-//   · 定位：锚定按钮上方 10px（L4902），底部带透明连接桥覆盖按钮间距防 hover 断层（L3076-3080）；
-//   · 详情折行（lc-2366, L4797-4826, L5121-5133）：过长 meta 值折行且统一左对齐；
-//   · 支持键盘 ↑/↓/←/→/Enter/Esc 导航（L4526-4553）。
+// player/components/MpvMenuPopup.tsx —— 高性能不透明深色大尺寸播放器弹窗框架。
+// 性能要点：
+//   · 定位在 useLayoutEffect 内直接写入 DOM style，不触发 setSize 二次 React 重渲染，横切按钮一帧到位零跳动；
+//   · 仅首次打开播入场动效、仅进退子菜单播滑动动效，底栏按钮间横切直接原地替换，无闪跳与 DOM 销毁抖动；
+//   · 底部透明连接桥覆盖按钮间距，防止移向弹窗途中 hover 断层。
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MpvIcon } from "../icons/mpvIcons";
 import type { MpvMenuData, MpvMenuItem } from "./MpvMenusContent";
 import type { OpenMenuState } from "../hooks/useHoverMenu";
@@ -31,7 +27,7 @@ export interface MpvMenuPopupProps {
   onDraggingChange: (dragging: boolean) => void;
 }
 
-export function MpvMenuPopup({
+export const MpvMenuPopup = memo(function MpvMenuPopup({
   menu,
   data,
   containerW,
@@ -48,7 +44,7 @@ export function MpvMenuPopup({
   onDraggingChange,
 }: MpvMenuPopupProps) {
   const popupRef = useRef<HTMLDivElement | null>(null);
-  const [size, setSize] = useState<{ w: number; h: number }>({ w: 260, h: 240 });
+  const bridgeRef = useRef<HTMLDivElement | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number>(-1);
   const [searchVal, setSearchVal] = useState(searchDefaultText);
 
@@ -71,20 +67,62 @@ export function MpvMenuPopup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menu.kind, searchDefaultText]);
 
+  const maxW = Math.min(520, Math.max(268, containerW - 24));
+
+  // 直接在 layout 阶段测量并写入坐标，零 React 二次重渲染、零首帧错位跳动
   useLayoutEffect(() => {
     const el = popupRef.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) {
-      setSize((prev) =>
-        Math.abs(prev.w - r.width) < 1 && Math.abs(prev.h - r.height) < 1
-          ? prev
-          : { w: r.width, h: r.height },
-      );
-    }
-  }, [menu.kind, menu.arg, data.items.length, currentSpeed]);
+    const w = el.offsetWidth || 280;
+    const h = el.offsetHeight || 260;
+    const marginX = 20;
 
-  // 键盘导航（modernz.lua:4526-4544）
+    let left: number;
+    let top: number;
+    let originX = "50%";
+    let originY = "100%";
+    let bridgeH = 0;
+
+    if (menu.at) {
+      const floorY = Math.max(120, containerH - 110);
+      const goLeft = menu.at.x + w > containerW - 12;
+      const goUp = menu.at.y + h > floorY;
+      left = Math.max(12, Math.min(containerW - 12 - w, goLeft ? menu.at.x - w : menu.at.x));
+      top = goUp
+        ? Math.max(12, Math.min(floorY - h, menu.at.y - h))
+        : Math.max(12, Math.min(floorY - h, menu.at.y));
+      originX = goLeft ? "100%" : "0%";
+      originY = goUp ? "100%" : "0%";
+    } else {
+      const panelTopY = Math.max(120, containerH - 112);
+      const anchorTopY = Math.min(menu.anchorY, panelTopY);
+      left = Math.max(marginX, Math.min(containerW - marginX - w, menu.anchorX - w / 2));
+      top = Math.max(12, anchorTopY - 12 - h);
+      const oxPx = Math.max(24, Math.min(w - 24, menu.anchorX - left));
+      originX = `${Math.round(oxPx)}px`;
+      originY = "100%";
+      bridgeH = Math.max(16, menu.anchorY - (top + h) + 8);
+    }
+
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
+    el.style.transformOrigin = `${originX} ${originY}`;
+    if (bridgeRef.current) {
+      bridgeRef.current.style.height = bridgeH > 0 ? `${Math.round(bridgeH)}px` : "0px";
+    }
+  }, [menu.kind, menu.arg, menu.anchorX, menu.anchorY, menu.at, data.items.length, containerW, containerH]);
+
+  const activateItem = (item: MpvMenuItem) => {
+    if (item.disabled) return;
+    if (item.submenu) {
+      onPushSubmenu(item.submenu, item.submenuArg);
+      return;
+    }
+    if (!item.keepOpen) onClose();
+    item.action?.();
+  };
+
+  // 键盘导航
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -127,52 +165,16 @@ export function MpvMenuPopup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.items, hoverIdx, menu.stack.length, onClose, onPopSubmenu, onPushSubmenu]);
 
-  const activateItem = (item: MpvMenuItem) => {
-    if (item.disabled) return;
-    if (item.submenu) {
-      onPushSubmenu(item.submenu, item.submenuArg);
-      return;
-    }
-    if (!item.keepOpen) onClose();
-    item.action?.();
-  };
-
-  // 计算坐标（对齐 modernz.lua:4827-4905）
-  const marginX = 20;
-  const maxW = Math.min(440, Math.max(220, containerW - 24));
-  let left: number;
-  let top: number;
-  let originX = "50%";
-  let originY = "100%";
-  let bridgeHeight = 0;
-
-  if (menu.at) {
-    // 右键菜单：按指针所在象限展开，不超过底栏上方（modernz.lua:4833-4846, 4888-4895）
-    const floorY = Math.max(120, containerH - 110);
-    const goLeft = menu.at.x + size.w > containerW - 12;
-    const goUp = menu.at.y + size.h > floorY;
-    left = Math.max(12, Math.min(containerW - 12 - size.w, goLeft ? menu.at.x - size.w : menu.at.x));
-    top = goUp
-      ? Math.max(12, Math.min(floorY - size.h, menu.at.y - size.h))
-      : Math.max(12, Math.min(floorY - size.h, menu.at.y));
-    originX = goLeft ? "100%" : "0%";
-    originY = goUp ? "100%" : "0%";
-  } else {
-    // 按钮悬停弹窗：居中于按钮上方，底部落于进度条面板顶部上 10px（modernz.lua:4864-4903）
-    const panelTopY = Math.max(120, containerH - 110); // panel_h(90) + panel_margin(20) = 110
-    const anchorTopY = Math.min(menu.anchorY, panelTopY);
-    left = Math.max(marginX, Math.min(containerW - marginX - size.w, menu.anchorX - size.w / 2));
-    top = Math.max(12, anchorTopY - 10 - size.h);
-    const oxPx = Math.max(24, Math.min(size.w - 24, menu.anchorX - left));
-    originX = `${Math.round(oxPx)}px`;
-    originY = "100%";
-    // 连接桥：封住弹窗底边到锚点按钮顶边之间的缝隙（modernz.lua:3078）
-    bridgeHeight = Math.max(14, menu.anchorY - (top + size.h) + 6);
-  }
-
   const maxListHeight = data.unlimitedRows
-    ? Math.max(160, containerH - 156)
-    : (data.coversMode ? 46 : 32) * 9 + 4; // modernz.conf:398 menu_max_items=9
+    ? Math.max(200, containerH - 168)
+    : Math.min(Math.max(200, containerH - 180), (data.coversMode ? 58 : 40) * 9 + 6);
+
+  const innerSlideClass =
+    menu.transition === "sub-fwd"
+      ? "mpv-menu-inner slide-fwd"
+      : menu.transition === "sub-back"
+        ? "mpv-menu-inner slide-back"
+        : "mpv-menu-inner";
 
   return (
     <div
@@ -180,12 +182,7 @@ export function MpvMenuPopup({
       className={`mpv-menu-popup${data.isDetail ? " is-detail" : ""}${menu.kind === "speed-slider" ? " is-speed" : ""}`}
       data-mpv-menu={menu.kind}
       role="menu"
-      style={{
-        left: `${Math.round(left)}px`,
-        top: `${Math.round(top)}px`,
-        maxWidth: `${Math.round(maxW)}px`,
-        transformOrigin: `${originX} ${originY}`,
-      }}
+      style={{ maxWidth: `${Math.round(maxW)}px` }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onClick={(e) => e.stopPropagation()}
@@ -199,19 +196,14 @@ export function MpvMenuPopup({
         />
       ) : (
         <div
-          className={`mpv-menu-inner ${menu.dir > 0 ? "slide-fwd" : "slide-back"}`}
-          key={`${menu.kind}:${menu.arg ?? ""}`}
+          className={innerSlideClass}
+          key={menu.transition === "sub-fwd" || menu.transition === "sub-back" ? `${menu.kind}:${menu.arg ?? ""}` : "root"}
         >
-          {/* 标题栏 / 子菜单返回行（modernz.lua:5026-5044） */}
           {(data.title || menu.stack.length > 0) && (
             <div className="mpv-menu-header">
               {menu.stack.length > 0 ? (
-                <button
-                  type="button"
-                  className="mpv-menu-back-row"
-                  onClick={onPopSubmenu}
-                >
-                  <MpvIcon name="back" size={14} className="mpv-menu-back-icon" />
+                <button type="button" className="mpv-menu-back-row" onClick={onPopSubmenu}>
+                  <MpvIcon name="back" size={16} className="mpv-menu-back-icon" />
                   <span className="mpv-menu-heading">{data.title || "返回"}</span>
                 </button>
               ) : (
@@ -224,7 +216,7 @@ export function MpvMenuPopup({
                       onClick={() => onPushSubmenu(data.headerLink!.submenu, data.headerLink!.arg)}
                     >
                       <span>{data.headerLink.label}</span>
-                      <MpvIcon name="chevron" size={12} />
+                      <MpvIcon name="chevron" size={13} />
                     </button>
                   )}
                 </>
@@ -232,7 +224,6 @@ export function MpvMenuPopup({
             </div>
           )}
 
-          {/* 手动搜索弹幕专用输入栏 */}
           {menu.kind === "danmaku-search" && (
             <form
               className="mpv-menu-search-bar"
@@ -255,7 +246,6 @@ export function MpvMenuPopup({
             </form>
           )}
 
-          {/* 列表区（modernz.lua:5049-5138） */}
           <div className="mpv-menu-list" style={{ maxHeight: `${maxListHeight}px` }}>
             {data.items.map((item, idx) => {
               const isCover = data.coversMode && item.cover !== undefined;
@@ -271,6 +261,7 @@ export function MpvMenuPopup({
                       "mpv-menu-row",
                       isCover ? "has-cover" : "",
                       isDetail ? "is-detail-row" : "",
+                      item.active ? "is-active" : "",
                       item.disabled ? "is-disabled" : "",
                       hoverIdx === idx ? "is-kb-hover" : "",
                     ]
@@ -279,7 +270,6 @@ export function MpvMenuPopup({
                     onMouseEnter={() => setHoverIdx(idx)}
                     onClick={() => activateItem(item)}
                   >
-                    {/* 左侧指示：封面缩略图 / 图标 / 勾选 */}
                     {isCover ? (
                       <span className="mpv-menu-cover">
                         {item.cover ? <img src={item.cover} alt="" loading="lazy" /> : null}
@@ -294,10 +284,8 @@ export function MpvMenuPopup({
                       </span>
                     ) : null}
 
-                    {/* 主标签 */}
                     <span className="mpv-menu-label">{item.label}</span>
 
-                    {/* 右侧 meta / 勾选（图标模式） / 子菜单箭头 */}
                     {item.meta && (
                       <span className={`mpv-menu-meta${isDetail ? " is-detail-val" : ""}`}>
                         {item.meta}
@@ -310,7 +298,7 @@ export function MpvMenuPopup({
                     )}
                     {item.submenu && (
                       <span className="mpv-menu-chevron">
-                        <MpvIcon name="chevron" size={12} />
+                        <MpvIcon name="chevron" size={13} />
                       </span>
                     )}
                   </button>
@@ -321,14 +309,7 @@ export function MpvMenuPopup({
         </div>
       )}
 
-      {/* 底部透明连接桥：避免指针从按钮向弹窗移动经过 10px 缝隙时意外关闭（modernz.lua:3078） */}
-      {!menu.at && bridgeHeight > 0 && (
-        <div
-          className="mpv-menu-bridge"
-          style={{ height: `${Math.round(bridgeHeight)}px` }}
-          aria-hidden="true"
-        />
-      )}
+      {!menu.at && <div ref={bridgeRef} className="mpv-menu-bridge" aria-hidden="true" />}
     </div>
   );
-}
+});

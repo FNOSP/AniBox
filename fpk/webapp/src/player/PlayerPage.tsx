@@ -1370,17 +1370,18 @@ export function PlayerPage({
     showOsdText,
   ]);
 
+  const openMenuForButton = hoverMenu.openForButton;
   const handleMenuButtonEnter = useCallback(
     (btnId: MpvMenuButtonId, el: HTMLElement | null) => {
-      hoverMenu.openForButton(btnId, el);
+      openMenuForButton(btnId, el);
     },
-    [hoverMenu],
+    [openMenuForButton],
   );
   const handleMenuButtonClick = useCallback(
     (btnId: MpvMenuButtonId, el: HTMLElement | null) => {
-      hoverMenu.openForButton(btnId, el, { toggle: true });
+      openMenuForButton(btnId, el, { toggle: true });
     },
-    [hoverMenu],
+    [openMenuForButton],
   );
 
   const curSubTrack = snap?.subtitleTracks.find((t) => t.guid === activeSubGuid);

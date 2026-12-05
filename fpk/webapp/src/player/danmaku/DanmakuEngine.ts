@@ -5,8 +5,10 @@
 //      actualBoundingBoxLeft/Right/Ascent/Descent，alphabetic 基线精确落笔，上下左右永不裁字；
 //   2. 轨道按「会不会撞」释放（slotCollides / allocLane）+ 轻量 pending 队列：
 //      顶部/底部/滚动三类轨道互不阻塞，彻底消除高能时刻 FIFO 队头卡死导致的漏画；
-//   3. 首次加载/续播/seek/尺寸变化/样式变化均以真实字号走 relocateCursor 二分定位 + 回填在飞弹幕；
-//   4. 窄屏超长顶部/底部固定弹幕按画布宽等比缩放居中，不裁出画布外。
+//   3. 严格数值清洗（sanitizeDanmakuStyle）：杜绝 localStorage 字符串/异常值把 dur+s.time 拼成字符串锁死全部轨道；
+//   4. 容忍 MSE/HLS 轻微时间回抖（-0.6s 内不误删在飞弹幕，seeked/play/playing 自动唤醒并重对齐游标）；
+//   5. 首次加载/续播/seek/尺寸变化/样式变化均以真实字号走 relocateCursor 二分定位 + 回填在飞弹幕；
+//   6. 窄屏超长顶部/底部固定弹幕按画布宽等比缩放居中，不裁出画布外。
 
 export interface DanmakuItem {
   time: number;   // 秒
@@ -37,6 +39,30 @@ export const DEFAULT_DANMAKU_STYLE: DanmakuStyle = {
   autoScale: false,
 };
 
+function clampNum(v: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+/** 强制清洗弹幕样式为合法数值与布尔值（防字符串拼接锁死轨道或 NaN 导致全屏无弹幕）。 */
+export function sanitizeDanmakuStyle(
+  patch?: Partial<Record<keyof DanmakuStyle, unknown>> | null,
+  base: DanmakuStyle = DEFAULT_DANMAKU_STYLE,
+): DanmakuStyle {
+  const src = patch ?? {};
+  return {
+    bold: typeof src.bold === "boolean" ? src.bold : base.bold,
+    fontScale: clampNum(src.fontScale, base.fontScale, 0.015, 0.09),
+    outline: clampNum(src.outline, base.outline, 0, 3),
+    shadow: clampNum(src.shadow, base.shadow, 0, 3),
+    scrollDuration: clampNum(src.scrollDuration, base.scrollDuration, 3, 24),
+    opacity: clampNum(src.opacity, base.opacity, 0.2, 1),
+    displayArea: clampNum(src.displayArea, base.displayArea, 0.2, 1),
+    autoScale: typeof src.autoScale === "boolean" ? src.autoScale : base.autoScale,
+  };
+}
+
 interface LaneSlot { time: number; width: number }
 
 interface ActiveState {
@@ -52,11 +78,13 @@ interface ActiveState {
 
 const LANE_RATIO = 0.034;
 const MAX_ACTIVE_HARD_CAP = 200;
-const LANE_GRACE_SEC = 1.2;
+const LANE_GRACE_SEC = 1.5;
 const PENDING_QUEUE_MAX = 64;
 const DUP_TEXT_SEC = 1.0;
 const RECENT_TEXTS_MAX = 2048;
 const RECT_SYNC_EVERY = 30;
+const BACKWARD_RELOCATE_SEC = 0.4;
+const BACKWARD_JITTER_DELETE_SEC = -0.6;
 
 /** 返回首条 time > key 的下标。 */
 function binsearchTimes(arr: DanmakuItem[], key: number): number {
@@ -105,6 +133,7 @@ export class DanmakuEngine {
   private lastTime = -1;
   private renderDirty = true;
   private sizeChanged = false;
+  private pendingSeekRelocate = false;
   private lastPausedDraw = false;
   private appliedSignature: string | null = null;
   private autoScaleK = -1;
@@ -125,6 +154,7 @@ export class DanmakuEngine {
     this.needRectSync = true;
     this.sizeChanged = true;
     this.renderDirty = true;
+    this.lastPausedDraw = false;
     this.startRender();
 
     const markDirty = () => {
@@ -132,12 +162,20 @@ export class DanmakuEngine {
       this.renderDirty = true;
     };
     const onSeeked = () => {
+      this.pendingSeekRelocate = true;
       this.renderDirty = true;
+      this.lastPausedDraw = false;
+    };
+    const onPlayWake = () => {
+      this.renderDirty = true;
+      this.lastPausedDraw = false;
+      if (this.enabled && !this.rafId) this.startRender();
     };
     const onLoadedMeta = () => {
       this.needRectSync = true;
       this.sizeChanged = true;
       this.renderDirty = true;
+      this.lastPausedDraw = false;
     };
 
     if (typeof ResizeObserver !== "undefined") {
@@ -145,11 +183,17 @@ export class DanmakuEngine {
       this.rectRO.observe(video);
     }
     video.addEventListener("loadedmetadata", onLoadedMeta);
+    video.addEventListener("loadeddata", onPlayWake);
+    video.addEventListener("play", onPlayWake);
+    video.addEventListener("playing", onPlayWake);
     video.addEventListener("seeked", onSeeked);
     window.addEventListener("resize", markDirty);
     document.addEventListener("fullscreenchange", markDirty);
     this.cleanupListeners = () => {
       video.removeEventListener("loadedmetadata", onLoadedMeta);
+      video.removeEventListener("loadeddata", onPlayWake);
+      video.removeEventListener("play", onPlayWake);
+      video.removeEventListener("playing", onPlayWake);
       video.removeEventListener("seeked", onSeeked);
       window.removeEventListener("resize", markDirty);
       document.removeEventListener("fullscreenchange", markDirty);
@@ -172,11 +216,15 @@ export class DanmakuEngine {
     this.items = ensureAscending(items.slice());
     this.resetRenderState();
     this.renderDirty = true;
+    if (this.enabled && this.canvas && this.video) {
+      this.startRender();
+    }
   }
 
   /** 时间轴校正：正数 = 弹幕提前出现。 */
   setTimeOffset(sec: number): void {
-    const v = Math.max(-30, Math.min(30, Math.round(sec * 10) / 10));
+    const raw = Number(sec);
+    const v = Number.isFinite(raw) ? Math.max(-30, Math.min(30, Math.round(raw * 10) / 10)) : 0;
     if (v === this.timeOffset) return;
     this.timeOffset = v;
     this.pendingOffsetRelocate = true;
@@ -188,7 +236,7 @@ export class DanmakuEngine {
   }
 
   setStyle(patch: Partial<DanmakuStyle>): void {
-    this.style = { ...this.style, ...patch };
+    this.style = sanitizeDanmakuStyle(patch, this.style);
     this.renderDirty = true;
   }
 
@@ -197,13 +245,20 @@ export class DanmakuEngine {
   }
 
   setMaxScreen(n: number): void {
-    this.maxScreen = Math.max(0, Math.round(n));
+    const v = Number(n);
+    this.maxScreen = Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
   }
 
   setEnabled(on: boolean): void {
     this.enabled = on;
-    if (on) this.startRender();
-    else this.stopRender();
+    if (on) {
+      this.needRectSync = true;
+      this.renderDirty = true;
+      this.lastPausedDraw = false;
+      this.startRender();
+    } else {
+      this.stopRender();
+    }
   }
 
   /** seek 后重置（无鬼影）。 */
@@ -302,12 +357,17 @@ export class DanmakuEngine {
     return true;
   }
 
-  /** 「会不会撞」判定。 */
+  /** 「会不会撞」判定（对 MSE 轻微回抖免疫，过期/未来异常槽位自动释放）。 */
   private slotCollides(s: LaneSlot, now: number, cw: number, newW: number, dur: number, fix: boolean): boolean {
-    if (fix) return now - s.time < dur;
+    if (!Number.isFinite(s.time) || !Number.isFinite(dur) || dur <= 0) return false;
+    // 若槽位记录的时间远大于当前播放时间（异常残留），直接视为空闲释放
+    if (s.time > now + 0.5) return false;
+    const dt = Math.max(0, now - s.time);
+    if (fix) return dt < dur;
+    if (dt >= dur) return false;
     const slotTotal = cw + s.width;
-    if (s.width > (slotTotal * (now - s.time)) / dur) return true;
-    const slotLeftTime = dur + s.time - now;
+    if (s.width > (slotTotal * dt) / dur) return true;
+    const slotLeftTime = dur - dt;
     const newArrivalTime = (dur * cw) / (cw + newW);
     return slotLeftTime > newArrivalTime;
   }
@@ -503,15 +563,21 @@ export class DanmakuEngine {
 
     if (this.needRectSync || ++this.rectTicks >= RECT_SYNC_EVERY) {
       this.rectTicks = 0;
+      if (!this.syncCanvasRect()) {
+        // 暂未拿到有效尺寸时保留 needRectSync，下一帧立即重试而非空等 30 帧
+        this.needRectSync = true;
+        return;
+      }
       this.needRectSync = false;
-      if (!this.syncCanvasRect()) return;
     }
 
     const dprNow = window.devicePixelRatio || 1;
     const cw = canvas.width / dprNow;
     const ch = canvas.height / dprNow;
     if (cw < 2 || ch < 2) return;
-    const t = video.currentTime + this.timeOffset;
+    const rawCur = video.currentTime;
+    if (!Number.isFinite(rawCur)) return;
+    const t = rawCur + this.timeOffset;
     const st = this.style;
     const fixDuration = Math.max(3, st.scrollDuration * 0.6);
 
@@ -560,17 +626,17 @@ export class DanmakuEngine {
       this.pendingOffsetRelocate = false;
       needRelocate = true;
     }
-    if (this.lastTime >= 0 && (t < this.lastTime - 0.5 || t > this.lastTime + 1.5)) {
+    if (this.pendingSeekRelocate) {
+      this.pendingSeekRelocate = false;
       needRelocate = true;
-    } else {
-      const sig = this.styleSignature();
-      if (this.appliedSignature === null) {
-        this.appliedSignature = sig;
-        needRelocate = true;
-      } else if (sig !== this.appliedSignature) {
-        this.appliedSignature = sig;
-        needRelocate = true;
-      }
+    }
+    if (this.lastTime >= 0 && (t < this.lastTime - BACKWARD_RELOCATE_SEC || t > this.lastTime + LANE_GRACE_SEC)) {
+      needRelocate = true;
+    }
+    const sig = this.styleSignature();
+    if (this.appliedSignature === null || sig !== this.appliedSignature) {
+      this.appliedSignature = sig;
+      needRelocate = true;
     }
     if (this.ensureLanes(n)) needRelocate = true;
     if (needRelocate) this.relocateCursor(t, fontSize);
@@ -625,15 +691,20 @@ export class DanmakuEngine {
       this.cursor++;
     }
 
-    // ③ 绘制活跃弹幕（逐帧 drawImage；超长固定弹幕自动等比收进画布防裁切）
+    // ③ 绘制活跃弹幕（容忍 MSE 轻微时间回抖，避免刚发射弹幕被误删）
     for (const [i, a] of this.active) {
       const d = this.items[i];
-      const dur = a.fix ? fixDuration : st.scrollDuration;
-      const elapsed = t - a.appear;
-      if (elapsed >= dur || elapsed < 0) {
+      if (!d || a.cvs.width <= 0 || a.cvs.height <= 0) {
         this.active.delete(i);
         continue;
       }
+      const dur = a.fix ? fixDuration : st.scrollDuration;
+      const rawElapsed = t - a.appear;
+      if (rawElapsed >= dur || rawElapsed < BACKWARD_JITTER_DELETE_SEC) {
+        this.active.delete(i);
+        continue;
+      }
+      const elapsed = Math.max(0, rawElapsed);
       let alpha = st.opacity;
       if (a.fix) {
         const y = d.type === 5 ? 6 + a.lane * laneH : ch - 6 - (a.lane + 1) * laneH;

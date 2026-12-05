@@ -10,7 +10,7 @@
 // 屏蔽词即时生效；样式设置持久化（localStorage）。
 
 import { invoke } from "../../platform";
-import type { DanmakuItem } from "./DanmakuEngine";
+import { sanitizeDanmakuStyle, type DanmakuItem } from "./DanmakuEngine";
 
 const SEGMENT_SEC = 60; // 分段喂窗口（§8.1）
 const LS_STYLE_KEY = "fntv:webapp-danmaku-style";
@@ -130,10 +130,12 @@ export class DanmakuService {
     }
   }
 
-  /* ── 样式持久化（§8.4）── */
+  /* ── 样式持久化（§8.4：读出时严格做数值清洗，防止历史字符串污染轨道计算）── */
   static loadStyle(): Record<string, unknown> {
     try {
-      return JSON.parse(localStorage.getItem(LS_STYLE_KEY) || "{}");
+      const parsed = JSON.parse(localStorage.getItem(LS_STYLE_KEY) || "{}");
+      if (!parsed || typeof parsed !== "object") return {};
+      return sanitizeDanmakuStyle(parsed as Record<string, unknown>) as unknown as Record<string, unknown>;
     } catch {
       return {};
     }

@@ -26,7 +26,7 @@ import (
 
 const (
 	headCacheBytes    = 16 << 20 // 文件头缓存大小（与弹幕脚本 --range 0-16777215 对齐）
-	headCacheMaxItems = 2        // 最多缓存的文件数（16MB × 2 = 32MB 内存上限）
+	headCacheMaxItems = 1        // [perf-mem] 桌面单播同时仅需缓存当前播放集文件头（16MB 上限）
 	headCacheTTL      = 30 * time.Minute
 )
 

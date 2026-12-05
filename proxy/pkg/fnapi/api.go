@@ -24,17 +24,18 @@ var (
 func initGlobalCache() {
 	cacheOnce.Do(func() {
 		config := bigcache.DefaultConfig(10 * time.Minute)
-		config.Shards = 1024
-		config.MaxEntriesInWindow = 1000 * 10 * 60
-		config.MaxEntrySize = 500
-		config.HardMaxCacheSize = 512
+		// [perf-mem] 桌面单机代理 API 短时缓存，避免服务端默认 1024 分片 × 60 万条预分配 ~340MB 提交内存
+		config.Shards = 16
+		config.MaxEntriesInWindow = 256
+		config.MaxEntrySize = 2048
+		config.HardMaxCacheSize = 8
 
 		var err error
 		globalCache, err = bigcache.New(context.TODO(), config)
 		if err != nil {
 			log.Printf("初始化全局缓存失败: %v", err)
 			// 如果初始化失败，使用默认配置
-			globalCache, _ = bigcache.New(context.TODO(), bigcache.DefaultConfig(10*time.Minute))
+			fb := bigcache.DefaultConfig(10*time.Minute); fb.Shards = 16; fb.MaxEntriesInWindow = 128; fb.MaxEntrySize = 1024; fb.HardMaxCacheSize = 4; globalCache, _ = bigcache.New(context.TODO(), fb)
 		}
 		log.Println("全局缓存初始化完成")
 	})

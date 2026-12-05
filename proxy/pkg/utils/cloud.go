@@ -39,17 +39,25 @@ func init() {
 // initFileSizeCache 初始化文件大小缓存
 func initFileSizeCache() {
 	cacheOnce.Do(func() {
+		// [perf-mem] 本地桌面代理只服务单机播放（几十~几百个文件元信息），
+		// 原配置（Shards=1024 / MaxEntriesInWindow=600000 / HardMaxCacheSize=512）
+		// 会在进程启动即预分配 ~340MB 提交内存；收紧为桌面合理规模后占用降至数 MB。
 		config := bigcache.DefaultConfig(200 * time.Minute) // 文件大小缓存200分钟
-		config.Shards = 1024
-		config.MaxEntriesInWindow = 1000 * 10 * 60
-		config.MaxEntrySize = 500
-		config.HardMaxCacheSize = 512
+		config.Shards = 16
+		config.MaxEntriesInWindow = 256
+		config.MaxEntrySize = 256
+		config.HardMaxCacheSize = 4
 
 		var err error
 		cache, err = bigcache.New(context.TODO(), config)
 		if err != nil {
-			logger.Warnf("初始化文件大小缓存失败: %v，使用默认配置", err)
-			cache, _ = bigcache.New(context.TODO(), bigcache.DefaultConfig(30*time.Minute))
+			logger.Warnf("初始化文件大小缓存失败: %v，使用紧凑兜底配置", err)
+			fallback := bigcache.DefaultConfig(30 * time.Minute)
+			fallback.Shards = 16
+			fallback.MaxEntriesInWindow = 128
+			fallback.MaxEntrySize = 256
+			fallback.HardMaxCacheSize = 2
+			cache, _ = bigcache.New(context.TODO(), fallback)
 		}
 		logger.Info("文件大小缓存初始化完成")
 	})

@@ -94,6 +94,8 @@
 @import "./58-polaris-discover.css";
 /* [polaris-tracking] Polaris 风格追剧页面 */
 @import "./59-polaris-tracking.css";
+/* [blindbox-pack] 发现页片库盲盒卡包 */
+@import "./60-blindbox-pack.css";
 @import "./60-player.css";
 
 /* [lc-2568] 同步桌面「苹果风三层材质 + 动态海报环境光」（影院详情页同步生效） */

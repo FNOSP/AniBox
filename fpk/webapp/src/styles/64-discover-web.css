@@ -60,6 +60,13 @@
   max-height: calc(var(--vh, 100vh) * 0.52);
 }
 
+@media (min-width: 921px) {
+  button.bbox-tile {
+    height: clamp(300px, 24vw, 450px);
+    max-height: calc(var(--vh, 100vh) * 0.52);
+  }
+}
+
 .pdisc-mq-title {
   font-size: clamp(24px, 2vw, 36px);
 }
@@ -155,6 +162,16 @@
     max-height: calc(var(--vh, 100vh) * 0.54);
   }
 
+  button.bbox-tile {
+    flex: 0 0 clamp(286px, 21vw, 368px);
+    height: clamp(340px, 23vw, 480px);
+    max-height: calc(var(--vh, 100vh) * 0.54);
+  }
+
+  .bbox-modal {
+    --pack-h: min(460px, 52vh, 108vw);
+  }
+
   .pdisc-mq-text {
     left: 40px;
     bottom: 36px;
@@ -216,6 +233,15 @@
   .pdisc-mq {
     height: clamp(380px, 22vw, 520px);
     max-height: calc(var(--vh, 100vh) * 0.55);
+  }
+
+  button.bbox-tile {
+    height: clamp(380px, 22vw, 520px);
+    max-height: calc(var(--vh, 100vh) * 0.55);
+  }
+
+  .bbox-modal {
+    --pack-h: min(490px, 54vh, 108vw);
   }
 
   .tcal-layout {

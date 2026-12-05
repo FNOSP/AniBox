@@ -1,7 +1,7 @@
 // Package config —— AniBox 影视增强后端的运行时配置。
 //
 // 配置文件存于 TRIM_PKGETC（安装目录 etc），由后端读写；前端管理页通过
-// /app/fntvplus/api/settings 读写同一份文件。所有配置均为「增强总开关」级别，
+// /app/anibox/api/settings 读写同一份文件。所有配置均为「增强总开关」级别，
 // 单用户 NAS 场景足够；多用户细粒度权限由 fnOS 桌面入口的 accessPerm 控制。
 package config
 

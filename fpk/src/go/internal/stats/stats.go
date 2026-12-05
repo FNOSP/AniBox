@@ -498,7 +498,7 @@ func (s *Stats) FeedbackHandler(varDir string, startTime time.Time) http.Handler
 		var sb strings.Builder
 		sb.WriteString(ctx + "\n")
 		sb.WriteString("===== 后端日志（本次启动）=====\n")
-		sb.WriteString(tailFileBytes(filepath.Join(varDir, "fntvplus.log"), feedbackMaxLogBytes/2))
+		sb.WriteString(tailFileBytes(filepath.Join(varDir, "anibox.log"), feedbackMaxLogBytes/2))
 		sb.WriteString("\n===== 前端日志（payload console 回传）=====\n")
 		sb.WriteString(tailFileBytes(filepath.Join(varDir, "client.log"), feedbackMaxLogBytes/2))
 		logBody := maskSensitive(sb.String())
@@ -534,7 +534,7 @@ func shortID(id string) string {
 	return id
 }
 
-/* ========== 面板接口（由 proxy 挂到 /app/fntvplus/api/stats*，统一过网关鉴权） ========== */
+/* ========== 面板接口（由 proxy 挂到 /app/anibox/api/stats*，统一过网关鉴权） ========== */
 
 // InfoHandler GET → 当前统计状态（面板「关于」页读取）。
 func (s *Stats) InfoHandler() http.HandlerFunc {

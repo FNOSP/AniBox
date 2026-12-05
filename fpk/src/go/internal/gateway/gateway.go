@@ -1,7 +1,7 @@
 // Package gateway —— 飞牛 fnOS 统一网关身份上下文与业务鉴权。
 //
 // 依据飞牛官方《统一网关》规范（developer.fnnas.com/docs/core-concepts/gateway-registration）：
-//   1. 应用通过 gatewayPrefix (/app/fntvplus) 与 gatewaySocket (fntvplus.sock) 接入统一网关；
+//   1. 应用通过 gatewayPrefix (/app/anibox) 与 gatewaySocket (fntvplus.sock) 接入统一网关；
 //   2. fnOS 网关在转发到 Unix Socket 前校验 NAS 登录会话，并注入可信 Header：
 //        - X-Trim-Userid    当前用户 UID（如 1000）
 //        - X-Trim-Isadmin   是否为管理员（true / false）
@@ -136,7 +136,7 @@ func RequireAdmin(next http.Handler) http.Handler {
 			if strings.Contains(r.Header.Get("Accept"), "text/html") && !strings.Contains(r.URL.Path, "/api/") {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无访问权限</title><style>body{font-family:system-ui,sans-serif;background:#101014;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.card{max-width:380px;padding:28px 32px;border-radius:14px;background:#18181f;border:1px solid rgba(255,255,255,.1)}h2{margin:0 0 8px;font-size:17px}p{margin:0;font-size:13px;line-height:1.6;color:rgba(255,255,255,.68)}</style></head><body><div class="card"><h2>需要管理员权限</h2><p>当前飞牛账号不是 NAS 管理员，无法访问管理台与系统日志。请使用管理员账号登录，或返回 <a href="/app/fntvplus/web/" style="color:#4c7dff">AniBox 主页</a>。</p></div></body></html>`))
+				_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无访问权限</title><style>body{font-family:system-ui,sans-serif;background:#101014;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.card{max-width:380px;padding:28px 32px;border-radius:14px;background:#18181f;border:1px solid rgba(255,255,255,.1)}h2{margin:0 0 8px;font-size:17px}p{margin:0;font-size:13px;line-height:1.6;color:rgba(255,255,255,.68)}</style></head><body><div class="card"><h2>需要管理员权限</h2><p>当前飞牛账号不是 NAS 管理员，无法访问管理台与系统日志。请使用管理员账号登录，或返回 <a href="/app/anibox/web/" style="color:#4c7dff">AniBox 主页</a>。</p></div></body></html>`))
 				return
 			}
 			writeJSON(w, http.StatusForbidden, map[string]any{
@@ -182,8 +182,8 @@ func SafePathToken(s string) bool {
 }
 
 func isProtectedGatewayAPI(p string) bool {
-	return strings.HasPrefix(p, "/app/fntvplus/api/") ||
-		strings.HasPrefix(p, "/app/fntvplus/admin") ||
+	return strings.HasPrefix(p, "/app/anibox/api/") ||
+		strings.HasPrefix(p, "/app/anibox/admin") ||
 		p == "/admin" || strings.HasPrefix(p, "/admin/")
 }
 

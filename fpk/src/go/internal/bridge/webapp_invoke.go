@@ -6,7 +6,7 @@
 // 网页端没有 Rust 进程，由本文件在 Go 后端以「服务端 Authx 签名 + 浏览器 Cookie 转发」
 // 提供同语义端点。命令清单与 Rust 侧逐条对齐（见各 case 注释的 lib.rs 行号）。
 //
-// 统一入口：POST /app/fntvplus/api/bridge/webapp/invoke   body {cmd, args}
+// 统一入口：POST /app/anibox/api/bridge/webapp/invoke   body {cmd, args}
 // 返回：fnOS 原始 JSON（{code,data,...} 或 data 本体），错误统一 {ok:false,error}。
 //
 // Cookie：与 handleFnOS 同规——优先浏览器自动附带的全量 Cookie（含 httpOnly 门禁
@@ -80,11 +80,11 @@ func (a webappArgs) raw(key string) json.RawMessage {
 
 // MountWebapp 把 webapp 命令族挂到 bridge 路由（Mount 末尾调用）。
 func (b *Bridge) MountWebapp(mux *http.ServeMux) {
-	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/invoke", b.webappInvoke)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/invoke", b.webappInvoke)
 	// 账号密码登录桥 + OAuth 授权入口 + 注销接口，见 webapp_login.go
-	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/login", b.handleWebappLogin)
-	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/logout", b.handleWebappLogout)
-	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/login", b.handleWebappLogin)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/logout", b.handleWebappLogout)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
 	// [lc-2535] 社区 v2 命令族 + 图片管线（token 服务端持有），见 community_invoke.go
 	b.MountCommunity(mux)
 	// [lc-2540] 桌面命令族（trakt_/bgm_/iptv_ 等下划线命名 → 各 desktop_*.go）

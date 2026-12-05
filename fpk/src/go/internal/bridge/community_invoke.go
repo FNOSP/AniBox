@@ -9,7 +9,7 @@
 //     （一台 NAS 一个「设备」，与桌面 derive_device_id 的 32hex 形状对齐）；
 //   · 每个命令的方法/路径/请求体与 Rust 侧逐条对齐（各 case 注释给出 Rust 文件）。
 //
-// 统一入口：POST /app/fntvplus/api/bridge/webapp/community/invoke   body {cmd, args}
+// 统一入口：POST /app/anibox/api/bridge/webapp/community/invoke   body {cmd, args}
 // 协议依据：docs/community-v2-design.md §3–§4（服务端源码不入库，文档即协议）。
 package bridge
 
@@ -449,9 +449,9 @@ type communityInvokeBody struct {
 
 // MountCommunity 注册社区 v2 三条路由（在 MountWebapp 里调用）。
 func (b *Bridge) MountCommunity(mux *http.ServeMux) {
-	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/community/invoke", b.communityInvoke)
-	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/community/image", b.communityImageUpload)
-	mux.HandleFunc("/app/fntvplus/api/bridge/webapp/community/image-data", b.communityImageData)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/community/invoke", b.communityInvoke)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/community/image", b.communityImageUpload)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/community/image-data", b.communityImageData)
 }
 
 func (b *Bridge) communityInvoke(w http.ResponseWriter, r *http.Request) {

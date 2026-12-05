@@ -1,11 +1,11 @@
 // webapp_login.go —— 飞牛统一网关 OAuth 授权登录、账号密码登录与多用户 token 隔离存储。
 //
 // 身份与授权两层模型（对齐飞牛官方《统一网关》规范）：
-//   1. NAS 登录态：经统一网关（/app/fntvplus → fntvplus.sock）进入的请求，fnOS 已校验会话并注入
+//   1. NAS 登录态：经统一网关（/app/anibox → fntvplus.sock）进入的请求，fnOS 已校验会话并注入
 //      X-Trim-Userid / X-Trim-Isadmin / X-Trim-Username（由 internal/gateway 绑定至私有 context）；
 //   2. 飞牛影视 API 凭据（Trim-MC-token）：必须通过正规授权流程获取，绝不静默复用浏览器原有同域 Cookie：
-//      · 首次未授权 → 走飞牛 OAuth 授权页（/signin?client_id=<app_id>&redirect_uri=<origin>/app/fntvplus/oauth/result），
-//        回调由服务端直接完成 code → token 换取，并按当前 X-Trim-Userid 加密隔离落盘，随后干净 302 回 /app/fntvplus/web/；
+//      · 首次未授权 → 走飞牛 OAuth 授权页（/signin?client_id=<app_id>&redirect_uri=<origin>/app/anibox/oauth/result），
+//        回调由服务端直接完成 code → token 换取，并按当前 X-Trim-Userid 加密隔离落盘，随后干净 302 回 /app/anibox/web/；
 //      · 多用户隔离：每位 NAS 用户使用独立加密键 webapp_fn_token:uid:<X-Trim-Userid>，绝不跨用户共享凭据，
 //        也不向浏览器 Path=/ 读写全局 Trim-MC-token Cookie（完全隔离飞牛原生影视会话）。
 package bridge
@@ -260,7 +260,7 @@ var (
 // 服务端调 /v/api/v1/sys/config 取 nas_oauth.app_id，使用当前真实协议与域名（支持 HTTPS /
 // FN Connect / 局域网 HTTP）拼出 fnOS 授权页 URL：
 //
-//	{origin}/signin?client_id=<app_id>&redirect_uri=<origin>/app/fntvplus/oauth/result?state=<state>
+//	{origin}/signin?client_id=<app_id>&redirect_uri=<origin>/app/anibox/oauth/result?state=<state>
 func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) {
 	u := gateway.FromContext(r.Context())
 	cfgPath := "/v/api/v1/sys/config"
@@ -311,7 +311,7 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	state := issueOAuthState(u.ScopeKey())
-	callback := origin + "/app/fntvplus/oauth/result?state=" + url.QueryEscape(state)
+	callback := origin + "/app/anibox/oauth/result?state=" + url.QueryEscape(state)
 	signin := signinBase + "/signin?client_id=" + url.QueryEscape(appID) +
 		"&redirect_uri=" + url.QueryEscape(callback) +
 		"&app_name=" + url.QueryEscape("AniBox")
@@ -324,11 +324,11 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// HandleWebappOAuthCallback 飞牛 OAuth 回调端点：GET /app/fntvplus/oauth/result?code=xxx[&state=yyy]。
+// HandleWebappOAuthCallback 飞牛 OAuth 回调端点：GET /app/anibox/oauth/result?code=xxx[&state=yyy]。
 //
-// 按官方《统一网关》安全约定，OAuth 回调位于 gatewayPrefix (/app/fntvplus) 下：
+// 按官方《统一网关》安全约定，OAuth 回调位于 gatewayPrefix (/app/anibox) 下：
 // 服务端直接完成 code → Trim-MC-token 换取并按当前 X-Trim-Userid 加密落盘，
-// 随后 302 回 /app/fntvplus/web/，避免一次性授权码暴露在前端历史记录中。
+// 随后 302 回 /app/anibox/web/，避免一次性授权码暴露在前端历史记录中。
 func (b *Bridge) HandleWebappOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -342,35 +342,35 @@ func (b *Bridge) HandleWebappOAuthCallback(w http.ResponseWriter, r *http.Reques
 	if code == "" {
 		errParam := strings.TrimSpace(q.Get("error"))
 		if errParam != "" {
-			http.Redirect(w, r, "/app/fntvplus/web/?oauth_err="+url.QueryEscape("授权未完成："+errParam), http.StatusFound)
+			http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape("授权未完成："+errParam), http.StatusFound)
 			return
 		}
-		http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+		http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 		return
 	}
 	// state 存在时严格校验作用域归属（防止跨用户/CSRF 注入）；部分 fnOS 版本 /signin 重定向可能剥离
 	// redirect_uri 上自带的 query 参数，故 state 为空且已通过统一网关校验时允许继续换票。
 	if state != "" && !consumeOAuthState(state, u.ScopeKey()) {
 		log.Printf("[webapp-oauth] state 校验失败或已过期 (scope=%s)", u.ScopeKey())
-		http.Redirect(w, r, "/app/fntvplus/web/?oauth_err="+url.QueryEscape("授权状态已过期或不匹配，请重新发起授权"), http.StatusFound)
+		http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape("授权状态已过期或不匹配，请重新发起授权"), http.StatusFound)
 		return
 	}
 
 	tok, apiCode, msg, err := b.oauthTokenByCode(code, r.Host, stripFnSessionCookie(r.Header.Get("Cookie")))
 	if err != nil {
 		log.Printf("[webapp-oauth] 换票网络失败 (scope=%s): %v", u.ScopeKey(), err)
-		http.Redirect(w, r, "/app/fntvplus/web/?oauth_err="+url.QueryEscape("连接飞牛授权服务失败："+err.Error()), http.StatusFound)
+		http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape("连接飞牛授权服务失败："+err.Error()), http.StatusFound)
 		return
 	}
 	if apiCode != 0 || tok == "" {
 		log.Printf("[webapp-oauth] 换票业务失败 (scope=%s): code=%d msg=%s", u.ScopeKey(), apiCode, msg)
-		http.Redirect(w, r, "/app/fntvplus/web/?oauth_err="+url.QueryEscape(fmt.Sprintf("授权码换取凭据失败（code=%d %s），请重试", apiCode, msg)), http.StatusFound)
+		http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape(fmt.Sprintf("授权码换取凭据失败（code=%d %s），请重试", apiCode, msg)), http.StatusFound)
 		return
 	}
 
 	b.saveFnTokenFor(w, r, tok)
 	log.Printf("[webapp-oauth] 授权成功并绑定用户凭据 (scope=%s viaGateway=%v len=%d)", u.ScopeKey(), u.ViaGateway, len(tok))
-	http.Redirect(w, r, "/app/fntvplus/web/", http.StatusFound)
+	http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 }
 
 // oauthTokenByCode 授权码换 token：POST /v/api/v1/auth {source:"Trim-NAS", code}。

@@ -42,7 +42,7 @@ const (
 	// CookieName 是会话 Cookie 名。
 	CookieName = "fntv_auth"
 	// AuthPath 是密码验证接口（门禁唯一豁免路由）。
-	AuthPath = "/app/fntvplus/api/auth"
+	AuthPath = "/app/anibox/api/auth"
 	// sessionDays 是验证通过后的免输天数。
 	sessionDays = 30
 	// maxFails 与 lockout 组成按 IP 的防爆破闸。
@@ -329,7 +329,7 @@ const gateHTML = `<!doctype html>
       const err = document.getElementById('err');
       btn.disabled = true; btn.textContent = '验证中…'; err.textContent = '';
       try {
-        const r = await fetch('/app/fntvplus/api/auth', {
+        const r = await fetch('/app/anibox/api/auth', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ password: document.getElementById('pw').value })

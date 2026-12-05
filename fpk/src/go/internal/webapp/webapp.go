@@ -1,6 +1,6 @@
 // Package webapp —— [fpk-webapp] 自建 SPA 的静态托管（计划书 §4/§5 阶段 5）。
 //
-// 挂载点 /app/fntvplus/web/（网关与端口直连两种模式 mux 都按 path 命中）：
+// 挂载点 /app/anibox/web/（网关与端口直连两种模式 mux 都按 path 命中）：
 //   · index.html：no-store 直出（防浏览器缓存旧壳）；
 //   · /assets/*：内容哈希文件名 → immutable 长缓存；
 //   · SPA fallback：未命中的路径回 index.html（前端 hash 路由 + 直达刷新兜底）；
@@ -43,7 +43,7 @@ func Handler() http.HandlerFunc {
 		h.Set("Cross-Origin-Embedder-Policy", "credentialless")
 
 		// 标准化路径并拒绝目录穿越（统一网关安全规则）
-		rawSub := strings.TrimPrefix(r.URL.Path, "/app/fntvplus/web")
+		rawSub := strings.TrimPrefix(r.URL.Path, "/app/anibox/web")
 		upath, ok := gateway.SafeCleanPath(rawSub)
 		if !ok {
 			http.Error(w, "invalid path", http.StatusBadRequest)

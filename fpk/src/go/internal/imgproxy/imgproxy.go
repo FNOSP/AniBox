@@ -3,9 +3,9 @@
 // 背景：桌面端图片走 Tauri 自定义协议 fntvimg://（imgproto.rs，含三级缓存）；SPA 跑在
 // 浏览器里没有这个协议处理器，所有 fntvimg.localhost / fntvimg:// 地址全部裂图。
 // 本包把四条代理轨搬到 fpk Go 后端，前端 webapp/src/lib/images.ts 统一输出
-// /app/fntvplus/img/<轨>/<rest>（同源，无跨域问题）。
+// /app/anibox/img/<轨>/<rest>（同源，无跨域问题）。
 //
-// 路由（前缀 /app/fntvplus/img/ 由 mux 挂载，本包剥掉）：
+// 路由（前缀 /app/anibox/img/ 由 mux 挂载，本包剥掉）：
 //   __tmdb/<rest> → https://tmdb.690075.xyz/img/<rest>  免签名；失败回 workers.dev 备胎
 //   __bgm/<rest>  → https://bgm.690075.xyz/img/<rest>   签名轨（FNTV_BGM_SECRET，与 API 同密钥）；
 //                   无密钥或镜像 Degradable 时退直连 https://lain.bgm.tv/<rest>
@@ -82,7 +82,7 @@ func Handler(d Deps) http.HandlerFunc {
 		// 用 EscapedPath 取原始编码形态：前端 bgmImg 把 query 编成 %3F 塞进路径，
 		// r.URL.Path 是解码后的（%3F → ?），会破坏「pathWithQuery 与最终请求完全一致」的签名约束。
 		esc := r.URL.EscapedPath()
-		rest := strings.TrimPrefix(esc, "/app/fntvplus/img")
+		rest := strings.TrimPrefix(esc, "/app/anibox/img")
 		rest = strings.TrimPrefix(rest, "/")
 
 		switch {

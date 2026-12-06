@@ -1,4 +1,6 @@
 /** 赞助支持弹窗常量配置（爱发电入口 + 微信赞赏码） */
+export const SIDEBAR_BRAND_TITLE = "Design by 彩奈";
+export const SIDEBAR_SPONSOR_HINT = "赞助支持与赞赏码";
 export const SPONSOR_TITLE = "赞助支持";
 export const AFDIAN_URL = "https://ifdian.net/a/anibox";
 export const AFDIAN_HOST_DISPLAY = "ifdian.net/a/anibox";

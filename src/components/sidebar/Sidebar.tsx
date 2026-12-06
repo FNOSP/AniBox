@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref 
 import { getVersion } from "@tauri-apps/api/app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
 import { ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL } from "lucide-react";
+import { SIDEBAR_BRAND_TITLE, SIDEBAR_SPONSOR_HINT } from "../sponsor/sponsorConfig";
 
 /** 侧边栏单条导航项：统一处理选中态、无障碍角色与键盘回车/空格触发。 */
 function SideNavItem({
@@ -58,8 +59,6 @@ export const SIDEBAR_CATS = [
 export function Sidebar({
   activeGuid,
   collapsed,
-  username,
-  server,
   sum,
   favTotal,
   onOpenFav,
@@ -229,11 +228,8 @@ export function Sidebar({
       >
         <img className="side-avatar" src="/anibox-logo.png" alt="AniBox" />
         <div className="side-usermeta">
-          <div className="side-user-name">{username || "未登录"}</div>
-          {/* 未登录（游客态）时不展示上一次登录残留的服务器地址，避免误导 */}
-          <div className="side-user-server">
-            {username && server ? server.replace(/^https?:\/\//, "") : "未连接"}
-          </div>
+          <div className="side-user-name">{SIDEBAR_BRAND_TITLE}</div>
+          <div className="side-user-server">{SIDEBAR_SPONSOR_HINT}</div>
         </div>
       </div>
       <div className="side-actions" ref={panelRef}>

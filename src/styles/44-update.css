@@ -47,23 +47,6 @@
   }
 }
 
-@keyframes upxStarSheen {
-  0% {
-    opacity: 0;
-    background-position: 145% 0;
-  }
-  20% {
-    opacity: 1;
-  }
-  80% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    background-position: -95% 0;
-  }
-}
-
 .upx-mask {
   position: fixed;
   inset: 0;
@@ -516,10 +499,10 @@ html.perf .upx-modal {
   text-decoration: underline;
 }
 
-/* ── 重点支持双卡：星标（视觉重点）+ 赞赏入口（直达） ── */
+/* ── 底部双入口：一人一半（1fr 1fr），保持克制统一玻璃卡；仅悬停时显示流光外框 ── */
 .upx-support-row {
   display: grid;
-  grid-template-columns: 1.18fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-2);
 }
 
@@ -531,13 +514,33 @@ html.perf .upx-modal {
   gap: 10px;
   padding: 10px 12px;
   border-radius: 12px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    0 2px 10px rgba(15, 23, 42, 0.04);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
   transition:
-    background-color 160ms var(--ease),
-    transform 160ms var(--ease),
-    box-shadow 160ms var(--ease);
+    background-color 150ms var(--ease),
+    transform 150ms var(--ease);
+}
+
+[data-theme="dark"] .upx-support-card {
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+.upx-support-card:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+[data-theme="dark"] .upx-support-card:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .upx-support-card:active:not(:disabled) {
@@ -549,74 +552,9 @@ html.perf .upx-modal {
   cursor: default;
 }
 
-/* 重点：GitHub 星标卡 —— 柔和暖金玻璃高亮胶囊 + 进场扫光 + 暖金旋转流光框 */
-.upx-support-card.is-star {
-  background: linear-gradient(
-    135deg,
-    rgba(255, 250, 236, 0.94) 0%,
-    rgba(255, 240, 200, 0.84) 100%
-  );
-  border: 1px solid rgba(217, 146, 20, 0.36);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 6px 18px rgba(217, 146, 20, 0.14);
-}
-
-[data-theme="dark"] .upx-support-card.is-star {
-  background: linear-gradient(
-    135deg,
-    rgba(255, 212, 121, 0.22) 0%,
-    rgba(240, 166, 60, 0.12) 100%
-  );
-  border-color: rgba(255, 212, 121, 0.42);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 240, 205, 0.28),
-    0 8px 22px rgba(0, 0, 0, 0.32),
-    0 0 18px rgba(255, 212, 121, 0.14);
-}
-
-/* 重点星标卡表面斜向玻璃反光扫光 */
-.upx-support-card.is-star::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background-image: linear-gradient(
-    112deg,
-    transparent 24%,
-    rgba(255, 212, 121, 0.26) 45%,
-    rgba(255, 255, 255, 0.82) 50%,
-    rgba(255, 212, 121, 0.22) 55%,
-    transparent 76%
-  );
-  background-size: 260% 100%;
-  background-position: 145% 0;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 1;
-  animation: upxStarSheen 900ms var(--ease-enter) 180ms 1 forwards;
-}
-
-/* 赞赏支持卡 —— 与侧栏玻璃卡一致 */
-.upx-support-card.is-sponsor {
-  background: rgba(255, 255, 255, 0.58);
-  border: 1px solid rgba(15, 23, 42, 0.09);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    0 4px 14px rgba(15, 23, 42, 0.05);
-}
-
-[data-theme="dark"] .upx-support-card.is-sponsor {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.15);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 6px 18px rgba(0, 0, 0, 0.28);
-}
-
 .upx-support-ico {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
   display: inline-flex;
   align-items: center;
@@ -625,19 +563,23 @@ html.perf .upx-modal {
 }
 
 .upx-support-ico.is-star {
-  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-  color: #ffffff;
-  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.34);
+  background: rgba(245, 158, 11, 0.14);
+  color: #c27803;
+}
+
+[data-theme="dark"] .upx-support-ico.is-star {
+  background: rgba(255, 212, 121, 0.18);
+  color: #ffd479;
 }
 
 .upx-support-ico.is-sponsor {
-  background: rgba(148, 108, 230, 0.16);
+  background: rgba(148, 108, 230, 0.14);
   color: #774ce0;
 }
 
 [data-theme="dark"] .upx-support-ico.is-sponsor {
-  background: rgba(148, 108, 230, 0.24);
-  color: #c0a6ff;
+  background: rgba(148, 108, 230, 0.2);
+  color: #bfa5ff;
 }
 
 .upx-support-text {
@@ -658,14 +600,6 @@ html.perf .upx-modal {
   text-overflow: ellipsis;
 }
 
-.upx-support-card.is-star .upx-support-title {
-  color: #7a4600;
-}
-
-[data-theme="dark"] .upx-support-card.is-star .upx-support-title {
-  color: #ffe3a3;
-}
-
 .upx-support-sub {
   font-size: var(--fs-cap);
   line-height: 1.25;
@@ -675,33 +609,18 @@ html.perf .upx-modal {
   text-overflow: ellipsis;
 }
 
-.upx-support-card.is-star .upx-support-sub {
-  color: rgba(122, 70, 0, 0.76);
-}
-
-[data-theme="dark"] .upx-support-card.is-star .upx-support-sub {
-  color: rgba(255, 227, 163, 0.72);
-}
-
 .upx-support-arrow {
   flex-shrink: 0;
   color: var(--muted);
   transition: transform 150ms var(--ease), color 150ms var(--ease);
 }
 
-.upx-support-card.is-star .upx-support-arrow {
-  color: #b45309;
-}
-
-[data-theme="dark"] .upx-support-card.is-star .upx-support-arrow {
-  color: #ffd479;
-}
-
 .upx-support-card:hover .upx-support-arrow {
+  color: var(--text-strong);
   transform: translateX(2px);
 }
 
-/* ── 侧边栏同款悬停 / 聚焦外扩旋转流光框（::after） ── */
+/* ── 侧边栏同款悬停 / 聚焦外扩旋转流光框（仅鼠标放上或聚焦时显现） ── */
 .upx-support-card::after,
 .upx-btn::after,
 .upx-close::after {
@@ -739,30 +658,7 @@ html.perf .upx-modal {
   border-radius: calc(var(--r-md) + 2px);
 }
 
-/* 星标重点卡：专属暖金高光流光外框，且常驻微弱流光强调焦点 */
-.upx-support-card.is-star::after {
-  background: conic-gradient(
-    from var(--sb-glow-angle),
-    rgba(245, 158, 11, 0.18) 0deg,
-    rgba(255, 226, 138, 0.98) 54deg,
-    rgba(245, 158, 11, 0.94) 118deg,
-    rgba(245, 158, 11, 0.14) 204deg,
-    rgba(255, 240, 186, 0.95) 300deg,
-    rgba(245, 158, 11, 0.18) 360deg
-  );
-  filter: drop-shadow(0 0 7px rgba(245, 158, 11, 0.42));
-  opacity: 0.72;
-  transform: scale(1);
-  animation: sbBorderSpin 3.2s linear infinite;
-}
-
-.upx-support-card.is-star:hover::after,
-.upx-support-card.is-star:focus-visible::after {
-  opacity: 1;
-  animation-duration: 2.2s;
-}
-
-[data-theme="dark"] .upx-support-card.is-sponsor::after,
+[data-theme="dark"] .upx-support-card::after,
 [data-theme="dark"] .upx-btn::after,
 [data-theme="dark"] .upx-close::after {
   /* 深色模式：侧栏同款冷白 + 淡粉紫光晕旋转外框 */
@@ -788,8 +684,8 @@ html.perf .upx-modal {
   }
 }
 
-.upx-support-card.is-sponsor:hover::after,
-.upx-support-card.is-sponsor:focus-visible::after,
+.upx-support-card:hover:not(:disabled)::after,
+.upx-support-card:focus-visible::after,
 .upx-btn:hover:not(:disabled)::after,
 .upx-btn:focus-visible::after,
 .upx-close:hover::after,
@@ -1084,8 +980,8 @@ html.perf .upx-modal {
 }
 
 /* ── 性能模式 & 减弱动效无障碍守卫 ── */
-html.perf .upx-support-card.is-star::before,
-html.perf .upx-support-card::after,
+html.perf .upx-support-card:hover::after,
+html.perf .upx-support-card:focus-visible::after,
 html.perf .upx-btn:hover::after,
 html.perf .upx-btn:focus-visible::after,
 html.perf .upx-close:hover::after,
@@ -1098,7 +994,6 @@ html.perf .upx-close:focus-visible::after {
   .upx-mask.is-closing,
   .upx-modal,
   .upx-modal.is-closing,
-  .upx-support-card.is-star::before,
   .upx-support-card::after,
   .upx-btn::after,
   .upx-close::after {

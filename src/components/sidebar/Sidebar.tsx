@@ -70,7 +70,7 @@ export function Sidebar({
   onOpenGallery,
   onHome,
   onOpenSettings,
-  onOpenAccount,
+  onOpenSponsor,
   onOpenFeedback,
   onOpenHistory,
   feedbackUnread = 0,
@@ -97,8 +97,8 @@ export function Sidebar({
   onHome: () => void;
   /** [lc-128] 打开设置面板（缓存上限 / 占用 / 清理 + 关于） */
   onOpenSettings: () => void;
-  /** [lc-1886] 点击底部用户行（logo + 用户名 + 服务器）→ 打开设置面板并直接落到「账号」页 */
-  onOpenAccount: () => void;
+  /** 点击底部用户行（logo + 用户名 + 服务器）→ 弹出赞助支持界面（爱发电 + 微信赞赏码） */
+  onOpenSponsor: () => void;
   /** [lc-1599] 打开反馈面板（工单制：提交 / 我的工单 / 会话） */
   onOpenFeedback: () => void;
   /** [lc-1615] 打开观影记录页（原「阶段3接入」toast 占位改真页面） */
@@ -212,17 +212,18 @@ export function Sidebar({
           />
         );
       })}
-      {/* 底部：用户行 + 快捷操作卡 —— 结构与样式逐行复刻主仓库 embyWall.ts injectSettingsUI */}
+      {/* 底部：用户行（点击弹出赞助支持界面）+ 快捷操作卡 */}
       <div
         className="side-userrow side-userrow-btn"
         role="button"
         tabIndex={0}
-        title="账号设置"
-        onClick={onOpenAccount}
+        title="赞助支持"
+        aria-label="赞助支持"
+        onClick={onOpenSponsor}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            onOpenAccount();
+            onOpenSponsor();
           }
         }}
       >

@@ -132,3 +132,6 @@
 
 /* [perf-idle] 窗口后台 / 非激活页的常驻无限装饰动画自动休眠（前台 100% 保持原动效） */
 @import "./73-perf-idle.css";
+
+/* 赞助支持弹窗（微信赞赏码 + 爱发电入口） */
+@import "./74-sponsor-modal.css";

@@ -1,23 +1,25 @@
-# AniBox · 飞牛影视第三方桌面客户端
+# AniBox · 飞牛影视与私有云全能桌面客户端
+
+<p align="center">
+  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/version-4.6.0-2ea44f" alt="Version" /></a>
+  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" alt="Tauri" /></a>
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React" /></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white" alt="Rust" /></a>
+  <a href="https://www.fnnas.com/"><img src="https://img.shields.io/badge/%E9%A3%9E%E7%89%9B%E5%BD%B1%E8%A7%86-fnOS-056de2" alt="飞牛影视" /></a>
+  <a href="fpk/README.md"><img src="https://img.shields.io/badge/%E7%BD%91%E9%A1%B5%E7%89%88-AniBox%20fpk-8a6fd6" alt="网页版" /></a>
+  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FFNOSP%2FAniBox%2Fbadge-data%2Fdownloads.json&query=%24.total&label=%E4%B8%8B%E8%BD%BD&suffix=%E6%AC%A1&color=2ea44f&logo=github&logoColor=white" alt="Downloads" /></a>
+  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="Platform" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-green" alt="License" /></a>
+  <a href="https://github.com/FNOSP/AniBox/stargazers"><img src="https://img.shields.io/github/stars/FNOSP/AniBox?style=flat&logo=github&logoColor=white" alt="Stars" /></a>
+  <a href="https://github.com/FNOSP/AniBox/forks"><img src="https://img.shields.io/github/forks/FNOSP/AniBox?style=flat&logo=github&logoColor=white" alt="Forks" /></a>
+  <a href="https://github.com/FNOSP/AniBox/issues"><img src="https://img.shields.io/github/issues/FNOSP/AniBox?logo=github" alt="Issues" /></a>
+  <a href="https://github.com/FNOSP/AniBox/commits"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/FNOSP/AniBox/badge-data/commits.json&logo=git&logoColor=white" alt="Commits" /></a>
+  <a href="https://github.com/FNOSP/AniBox/commits"><img src="https://img.shields.io/github/last-commit/FNOSP/AniBox/main?logo=git&logoColor=white" alt="Last Commit" /></a>
+  <a href="https://gitee.com/YDMY007/fntv-plus"><img src="https://img.shields.io/badge/Gitee-mirror-F47040?logo=gitee&logoColor=white" alt="Gitee" /></a>
+  <a href="https://ifdian.net/a/anibox"><img src="https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-ifdian.net%2Fa%2Fanibox-946ce6?logo=afdian&logoColor=white" alt="爱发电" /></a>
+</p>
 
 <div align="center">
-
-[![Version](https://img.shields.io/badge/version-4.0.0-2ea44f)](https://github.com/FNOSP/AniBox/releases)
-[![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Rust](https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![飞牛影视](https://img.shields.io/badge/%E9%A3%9E%E7%89%9B%E5%BD%B1%E8%A7%86-fnOS-056de2)](https://www.fnnas.com/)
-[![网页版](https://img.shields.io/badge/%E7%BD%91%E9%A1%B5%E7%89%88-AniBox%20fpk-8a6fd6)](fpk/README.md)
-[![Downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FFNOSP%2FAniBox%2Fbadge-data%2Fdownloads.json&query=%24.total&label=%E4%B8%8B%E8%BD%BD&suffix=%E6%AC%A1&color=2ea44f&logo=github&logoColor=white)](https://github.com/FNOSP/AniBox/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/FNOSP/AniBox/releases)
-[![License](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/FNOSP/AniBox?style=flat&logo=github&logoColor=white)](https://github.com/FNOSP/AniBox/stargazers)
-[![Forks](https://img.shields.io/github/forks/FNOSP/AniBox?style=flat&logo=github&logoColor=white)](https://github.com/FNOSP/AniBox/forks)
-[![Issues](https://img.shields.io/github/issues/FNOSP/AniBox?logo=github)](https://github.com/FNOSP/AniBox/issues)
-[![Commits](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/FNOSP/AniBox/badge-data/commits.json&logo=git&logoColor=white)](https://github.com/FNOSP/AniBox/commits)
-[![Last Commit](https://img.shields.io/github/last-commit/FNOSP/AniBox/main?logo=git&logoColor=white)](https://github.com/FNOSP/AniBox/commits)
-[![Gitee](https://img.shields.io/badge/Gitee-mirror-F47040?logo=gitee&logoColor=white)](https://gitee.com/YDMY007/fntv-plus)
-[![爱发电](https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-ifdian.net%2Fa%2Fanibox-946ce6)](https://ifdian.net/a/anibox)
 
 <a href="https://star-history.com/#FNOSP/AniBox&Date">
   <picture>
@@ -26,775 +28,258 @@
   </picture>
 </a>
 
+<br />
+
+**把飞牛影视与你的私有云，变成桌面上的私人影院。**
+
+AniBox 是一款基于 **Tauri 2 + Rust + React** 打造的飞牛影视（fnOS）第三方客户端：以**电影级自绘界面与动效**为核心，搭配**内置开箱即用的独立 mpv 播放引擎**（RTX 超分、Anime4K、三源弹幕、一体播放窗口），并延伸支持主流网盘 / Emby / WebDAV 等多元媒体接入；同时提供 **飞牛微应用（AniBox fpk）**，在 NAS 端安装一次即可在网页端直接享受 95% 以上的核心功能。
+
+<p align="center">
+  🌐 <strong>官网</strong>：<a href="https://690075.xyz">https://690075.xyz</a> &nbsp;｜&nbsp; 📦 <strong>下载</strong>：<a href="https://github.com/FNOSP/AniBox/releases">GitHub Releases</a> &nbsp;｜&nbsp; 🟣 <strong>微应用</strong>：<a href="fpk/README.md">AniBox fpk</a>
+</p>
+
+<p align="center">
+  <a href="https://ifdian.net/a/anibox">
+    <img src="https://cdn.simpleicons.org/afdian/946ce6" width="16" height="16" alt="爱发电" align="absmiddle" />
+    &nbsp;<strong>爱发电赞助支持（ifdian.net/a/anibox）</strong>
+  </a>
+  &nbsp;—&nbsp;
+  <sub>支持项目持续维护与服务器开销</sub>
+</p>
+
 </div>
 
-> ### <img src="https://api.iconify.design/mdi/alert.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 重要警告与声明
+> ### ⚠️ 重要警告与声明
 >
-> **<img src="https://api.iconify.design/mdi/flask-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 本项目是个人开源作品，不代表任何官方立场，与飞牛影视官方无任何关联、合作或背书关系。**
->
-> 使用前请务必知悉以下风险：
-> - **非官方第三方客户端**：AniBox 为**飞牛影视（fnOS / 飞牛私有云）**的媒体库与播放场景定制，**非飞牛官方出品**；可能因飞牛端接口调整而失效、闪退或行为异常，**不保证长期稳定可用**。
-> - **账号与隐私风险**：需登录你自己的飞牛影视 / NAS 账号，登录态与本机配置保存在本地；请仅在可信设备与网络环境使用，后果自负。
-> - **本地播放与代理**：播放依赖你自己提供的 `mpv.exe` 或本机 PotPlayer，并通过本地 Go 代理中转 NAS 流媒体；请确保所播放内容符合所在地法律法规与版权规定。
-> - **更新来源安全**：自动更新与热补丁仅从本项目官方渠道获取；请勿安装来源不明的补丁包，避免运行被篡改的代码。
-> - **按「原样」提供、无担保**：基于 AGPL-3.0 开源，**不提供任何明示或暗示担保**；因使用本项目产生的任何后果由使用者自行承担。
-
-> **把飞牛影视，变成你桌面上的私人影院。** AniBox 是一个**为飞牛影视（fnOS / 飞牛私有云）定制的第三方 Windows 桌面客户端**：它不把网页塞进浏览器，而是用 **React 自绘界面**直接调用飞牛影视 API，以**独立 `mpv.exe` 进程**承担播放；再用 Bangumi / TMDB / AniList 元数据聚合、本地弹幕 shim、原生全局手柄、磁盘缓存与双通道更新，把「看片」这件事做成一套完整、可长期维护的桌面体验。
-
-> <img src="https://api.iconify.design/mdi/web.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> **项目地址 / 官网：https://690075.xyz** —— 下载与更新以本仓库 Releases 为唯一官方渠道。
-
-> <img src="https://api.iconify.design/mdi/heart-outline.svg?color=%23946ce6" width="16" height="16" alt="" style="vertical-align:-2px" /> **爱发电主页：https://ifdian.net/a/anibox** —— 如果 AniBox 对你有帮助，欢迎在爱发电支持项目持续维护与服务器开销。
-
-> <img src="https://api.iconify.design/mdi/monitor.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> **网页版入口 —— [AniBox fpk · 飞牛影视网页端增强](fpk/README.md)**：在 fnOS 应用中心装一次 fpk，电视 / 平板 / 手机 / 电脑打开浏览器就是增强版影视网页，影视应用零改动、卸载即还原。实机截图、功能清单与安装步骤见 **[fpk/README.md](fpk/README.md)**。
-
-> <img src="https://api.iconify.design/mdi/apple.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> **macOS 用户须知**（以下 4 条 Windows 均无）：
->
-> - **安装包按芯片选择**：Apple Silicon（M 系列 / Mac Studio）用 `_aarch64.dmg`，Intel 芯片用 `_x64.dmg`——装错架构会提示「与芯片架构不兼容」。
-> - **首次打开提示「已损坏，无法打开」**：安装包未做 Apple Developer ID 签名与公证，Gatekeeper 会拦截。终端执行以下任一条后再打开即可：
->   ```bash
->   sudo xattr -rd com.apple.quarantine /Applications/AniBox.app
->   ```
->   或在「系统设置 → 隐私与安全性」里对 AniBox 点「仍要打开」。
-> - **登录报「无法连接服务器」（macOS 15 Sequoia 及以上）**：系统把「访问局域网设备」纳入隐私管辖，须在 **系统设置 → 隐私与安全性 → 本地网络** 里允许 AniBox。若系统设置里开关**已是打开状态**却依然报无法连接（常见于升级系统或覆盖安装未公证版后，macOS 15 仍按旧签名缓存导致「假开关」）：
->   1. 先把 **本地网络** 里的 `AniBox` 开关**关闭再重新打开**，然后按 `Cmd+Q` 完全退出并重启 AniBox；
->   2. 若仍无效，请在「终端」执行以下命令重置本应用的本地网络授权记录，再重启并在系统弹窗中点「允许」：
->      ```bash
->      tccutil reset LocalNetwork com.anibox.app
->      ```
-> - **播放依赖系统 mpv**：安装包不含 mpv，请先执行 `brew install mpv`（Homebrew：[brew.sh](https://brew.sh)），或已在「设置 → 播放器」手动指定 mpv 路径；未安装时点播放会提示「未找到 mpv」。
-
-## <img src="https://api.iconify.design/mdi/image-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 界面截图
-
-<div align="center">
-
-![正在展示：桌面端 Windows 实机](https://img.shields.io/badge/%E6%AD%A3%E5%9C%A8%E5%B1%95%E7%A4%BA-%E6%A1%8C%E9%9D%A2%E7%AB%AF%20Windows%20%E5%AE%9E%E6%9C%BA-2ea44f) [![点击切换：网页版 fpk](https://img.shields.io/badge/%E7%82%B9%E5%87%BB%E5%88%87%E6%8D%A2-%E7%BD%91%E9%A1%B5%E7%89%88%20fpk%20%E2%86%92-8a6fd6)](fpk/README.md)
-
-<sub>下方截图均为 <b>桌面端（Windows）</b>实机画面；<b>网页版 fpk</b> 的实机截图在 <a href="fpk/README.md"><b>fpk/README.md</b></a>，点击上方紫色徽章即可切换过去。</sub>
-
-</div>
-
-<div align="center">
-  <img src="docs/pic/home.jpg" width="100%" alt="AniBox 首页：全屏 Hero 轮播、顶栏全局搜索与媒体库横排">
-  <p><em>图：首页全屏 Hero 轮播（顶栏已含全局聚合搜索入口）</em></p>
-</div>
-
-<div align="center">
-<img src="docs/pic/find.jpg" width="100%" alt="AniBox 发现页：TMDB 与 Bangumi 双面板">
-  <p><em>图：发现页 TMDB / Bangumi 双面板</em></p>
-</div>
-
-<div align="center">
-<img src="docs/pic/details.jpg" width="100%" alt="AniBox 详情页：两栏沉浸式布局、选集与标签页">
-  <p><em>图：两栏沉浸式详情页与标签页（含多版本切换、选集自动定位）</em></p>
-</div>
-
-<div align="center">
-<img src="docs/pic/playhistory.jpg" width="100%" alt="AniBox 观影记录与年度报告">
-  <p><em>图：观影记录与年度报告</em></p>
-</div>
-
-<div align="center">
-<img src="docs/pic/mpv.jpg" width="100%" alt="AniBox 调用 mpv 播放并加载多源弹幕">
-  <p><em>图：mpv 三源弹幕丰富影视体验</em></p>
-</div>
-
-<div align="center">
-<img src="docs/pic/potplay.jpg" width="100%" alt="AniBox 调用本机 PotPlayer 播放">
-  <p><em>图：兼容本机自带 PotPlayer 调用</em></p>
-</div>
-
-<div align="center">
-<img src="docs/pic/actor.jpg" width="100%" alt="AniBox 演员页与作品入库信息">
-  <p><em>图：演员信息入库检测</em></p>
-</div>
-
-> 截图均为 AniBox 桌面端实机画面。全局搜索、手动元数据、多版本等新增功能的截图尚未补充，后续会随版本更新。
+> **本项目为个人开源作品，与飞牛影视（fnOS / 飞牛私有云）官方无任何关联、合作或背书关系。**
+> - **非官方第三方客户端**：可能因服务端接口调整而出现异常，不保证长期稳定可用；基于 **AGPL-3.0** 开源，按「原样」提供、无任何担保。
+> - **账号与数据安全**：登录态与本机配置均保存在本地，请仅在可信设备与网络环境下使用。
+> - **内容与合规边界**：本地媒体库、网盘及第三方规则源内容均由用户自行提供与接入，本软件不内置、不存储、不分发任何影视内容。
 
 ---
 
-## <img src="https://api.iconify.design/mdi/source-fork.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 项目缘起与独立声明
+## ✨ 核心一：高颜值自绘界面与沉浸式交互
 
-> **AniBox 是一个独立开发的第三方桌面客户端，产品名统一为 AniBox。**
+AniBox 最核心的竞争力，是彻底告别套壳网页的割裂感，用原生桌面级自绘界面与物理动效重塑家庭影院体验：
 
-### 项目沿革（原 Fntv-Plus → AniBox）
+### 首页「放映厅」× 经典 Misty 双轮播
+- **「放映厅（Spotlight）」主舞台**：无框柔糊浅底搭配物理弹簧（`linear()` Spring）视差推镜，悬浮海报立卡配透明 Logo 与右侧竖排进度点，前景切换丝滑回弹。
+- **双风格自由切换**：保留经典 Misty 横滑满屏海报轮播，可在设置中一键切换；配合「继续观看」横排与自定义媒体库分组，打开即看。
 
-> - **改名**：AniBox 由原 **Fntv-Plus** 项目**改名而来**。
-> - **全面重写**：改名后当前版本已**全面重写 / 重构**（**Tauri 2 + Rust + React + TypeScript + Vite**），与早期 Electron 版本在**架构与代码上相互独立**，并非旧版的延续。
-> - **旧版定位**：旧 Electron 版仅作历史参考，**不代表当前实现**；请勿以旧版代码、界面或行为推断本版本。
+<div align="center">
+  <img src="docs/GIF/首页轮播图.gif" width="100%" alt="AniBox 首页轮播实机演示" />
+  <p><em>首页「放映厅」物理弹簧轮播与媒体库横排实机演示</em></p>
+</div>
 
-### 独立声明
+### 多版式沉浸式详情页
+- **三种视觉版式**：覆盖 **Polaris 全新详情**（集成媒体规格、文件路径、弹幕摘要卡等）、**经典满幅头图** 与 **杂志风（Editorial）双栏**，满足不同审美偏好。
+- **细节体验拉满**：支持**跨季选集自动定位**、**多版本切换**（如 1080p / 4K / 导演剪辑版）、演职人员入库检测、剧照灯箱，以及 **TMDB + Bangumi 本地元数据覆盖**（不改动 NAS 原文件，随时可恢复）。
 
-> - **仓库目录名**：本仓库目录为 `AniBox`，**软件产品名统一为 AniBox**；本文档中的「AniBox」均指本仓库构建的桌面客户端。
-> - **技术路线**：区别于「网页注入」式方案，AniBox 采用 **Tauri 2 + Rust + React + TypeScript** 自绘界面，直连飞牛影视 API，并以独立 mpv 进程播放。
-> - **独立发展**：本项目独立维护、独立发布，不代表任何上游或官方立场。
-> - **许可证**：本项目采用 **AGPL-3.0**，完整条款见 [LICENSE](LICENSE)。
+<div align="center">
+  <img src="docs/GIF/沉浸详情页.gif" width="100%" alt="AniBox 沉浸详情页实机演示" />
+  <p><em>多版式沉浸式详情页、选集定位与多版本切换演示</em></p>
+</div>
 
-> **<img src="https://api.iconify.design/mdi/alert.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 免责声明**：本项目为第三方客户端，与飞牛影视官方无关。本项目仅为个人学习、交流等非商业用途的开源项目，不代表任何官方立场。使用前请确保遵守相关服务条款与版权规定，因使用本项目产生的任何后果由使用者自行承担。
+### 极速检索 × 发现追剧 × 年度报告
+- **全局聚合搜索（`Ctrl + K` / `⌘ + K`）**：顶栏胶囊随时唤起，按「全部 / 电影 / 电视剧 / 直播 / 人物 / 其他」分类过滤，全键盘操作回车直达。
+- **发现页「发现｜追剧｜社区」**：聚合 TMDB 热门、Bangumi 每日放送日历与往季番表（支持账号绑定与单集点格子）、AniList 精确时刻、**Trakt 14 日追剧日历与 92% 自动 Scrobble**，以及专治片荒的**全屏三维片库盲盒拆包**。
+- **观影记录 & 年度报告**：合并服务端与本机历史，提供年/季/月/周热力图、已看/在看海报墙，并支持一键生成导出 **年度观影报告 PNG 长图**。
 
----
-
-## <img src="https://api.iconify.design/mdi/creation.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 主要功能
-
-> 每个功能点下面补充了具体场景说明，方便上手。
-
-### 登录与连接
-
-- **<img src="https://api.iconify.design/mdi/lock-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> NAS 登录与宽容地址输入** — NAS 地址 + 用户名 + 密码登录，地址支持裸 IP、无协议头、全角冒号等宽容写法：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 记不清完整 URL 也没关系，直接填 `192.168.1.10:18888` 这类裸地址即可，客户端会自动补全协议与端口。
-- **<img src="https://api.iconify.design/mdi/content-save-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 登录态与自动登录** — 登录态（token）与可选「记住密码 / 自动登录」保存在本机配置中：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 勾选自动登录后，下次启动会静默重登，省去每次输入。
-- **<img src="https://api.iconify.design/mdi/script-text-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 首次启动免责声明** — 首次启动展示免责声明，同意后方可使用；设置 → 关于可再次查看：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 想重新阅读条款，随时在「设置 → 关于 → 免责声明」里查看。
-- **<img src="https://api.iconify.design/mdi/package-variant-closed.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 数据目录迁移** — 旧 identifier `com.fntv.plus.tauri2` 的配置、缓存与 WebView 数据会自动迁移到 `com.anibox.app`：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 从早期版本升级时无需手动搬配置，首次启动自动完成迁移。
-
-### 首页与界面
-
-- **<img src="https://api.iconify.design/mdi/image-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 全屏 Hero 轮播** — 无限循环轮播，首尾克隆位无缝衔接；支持影片透明 Logo 或文字标题：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 打开客户端即是沉浸式海报墙，鼠标悬停暂停、可手动切换。
-- **<img src="https://api.iconify.design/mdi/play.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 「继续观看」横排** — 首页首屏展示未看完内容，一键续播：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 追到一半的片子直接从这里接着看，不用再翻媒体库。
-- **<img src="https://api.iconify.design/mdi/folder-multiple-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 按媒体库横排与展示管理** — 首页按媒体库分组横排，可隐藏指定库：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 库太多显得杂乱时，在设置里隐藏不常看的库，首页更清爽。
-- **<img src="https://api.iconify.design/mdi/magnify.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 顶栏全局聚合搜索** — 顶栏搜索入口（`Ctrl K` / `⌘ K`）一次检索媒体库全部内容，结果按「全部 / 电影 / 电视剧 / 电视直播 / 人物 / 其他」分页：
-  - 支持键盘上下选择、左右切页、回车直达详情；人物结果进入演员页，可直接续播的条目一键跳转。
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 片名只记得一半时，不用先想它在哪个库，直接 `Ctrl K` 搜。
-- **<img src="https://api.iconify.design/mdi/compass-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 侧栏导航** — 首页、收藏、全部 / 电影 / 电视节目 / 电视直播 / 其他分类；底部为用户信息与快捷操作卡：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 分类切换集中在左侧栏，路径统一。
-- **<img src="https://api.iconify.design/mdi/card-text-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 媒体库卡片信息增强** — 首页媒体库横排的海报卡补充年份 / 季集数 / 更新时间 / 续看剩余等信息，缺失字段自动隐藏：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 不点进详情也能判断「这是第几季、更新到哪、还剩多少没看」。
-- **<img src="https://api.iconify.design/mdi/theme-light-dark.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 外观与性能模式** — 浅色 / 深色主题、界面透明度滑杆（默认 85%）、性能模式（关闭动画与磨砂）：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 性能模式下透明度不再被磨砂层「吃掉」，外壳底色跟随设置正确生效；低配机可关闭动效换流畅度。
-
-### 发现与元数据
-
-- **<img src="https://api.iconify.design/mdi/movie-open-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> TMDB 面板** — 热门 / 发现 / 搜索，条目可直接进入详情：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 想找片时先用 TMDB 面板浏览热门或搜索，点条目直达详情页。
-- **<img src="https://api.iconify.design/mdi/calendar-month-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> Bangumi 面板** — 每日放送日历、当季番表、往季番表查询、番组详情、评论 / 吐槽 / 关联 / 角色：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 追番党看当季 / 往季番表，按天查看放送日历。
-- **<img src="https://api.iconify.design/mdi/clock-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> AniList 放送时刻** — 按天获取番剧的精确放送时刻（Bangumi 仅提供星期与首播日）：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 详情页的放送时间更精确，方便卡点追更。
-- **<img src="https://api.iconify.design/mdi/link-variant.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> Bangumi 账号绑定** — 手动粘贴 Access Token 绑定，支持追番收藏状态同步与冲突策略：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 绑定后追番状态可在客户端与 Bangumi 之间同步。
-- **<img src="https://api.iconify.design/mdi/database-search-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 手动获取元数据（本地覆盖）** — 海报卡「⋯ → 刷新元数据」打开手动匹配弹窗，同时搜索 **TMDB** 与 **Bangumi 镜像**，两路结果分区展示、单选确认：
-  - 选定后**只写本地**（`metadata_overrides.json`），**不调用飞牛任何写接口**；按「剧 guid」统一覆盖该剧在首页 / 媒体库 / 详情页 / 轮播中的标题、简介、评分、海报、季集数等字段。
-  - 可随时「清除覆盖」恢复飞牛原始数据；原始响应不会被修改。
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 飞牛自动刮削匹配错片时，手动选一次正确的 TMDB / Bangumi 条目即可，不必改 NAS 上的文件。
-
-### 媒体库与收藏
-
-- **<img src="https://api.iconify.design/mdi/database-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 媒体库网格与分类** — 网格浏览、分类筛选、文件夹层级、虚拟「收藏」入口：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 大库也能按分类与文件夹层层下钻，快速定位。
-- **<img src="https://api.iconify.design/mdi/check-circle-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 海报卡「已看」切换** — 写回飞牛，接口不可用时降级为本地标记：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 看完随手标「已看」，飞牛接口异常时也不会丢标记。
-- **<img src="https://api.iconify.design/mdi/star-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 本地收藏** — 飞牛收藏接口不可用时由客户端落盘，列表与飞牛收藏合并展示：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 收藏入口始终可用，本地与远端收藏一起看。
-
-### 详情页
-
-- **<img src="https://api.iconify.design/mdi/drama-masks.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 两栏沉浸式详情** — 左侧选集、右侧详情，全屏背景海报：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 点进作品即进入沉浸式布局，选集与信息一屏可见。
-- **<img src="https://api.iconify.design/mdi/format-list-numbered.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 选集自动定位** — 打开剧集详情时，右栏选集自动滚动到「上次观看的那一集」，跨季会先切季再定位：
-  - 每个条目只自动定位一次；用户手动滚动或点选后立即放弃定位，不会把正在翻选的你拉回去。
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 几十集的年番不用再一集集往下翻。
-- **<img src="https://api.iconify.design/mdi/layers-triple-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 多版本切换** — 同一电影 / 剧集存在多个文件（多版本）时显示版本选择器：
-  - 默认选中「上次播放的版本」（服务端记忆）→ 本机记忆 → 第一个版本；电影详情页与剧集选集共用同一套版本盒子，仅版本数 > 1 时显示。
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 同一部片同时有 1080p / 4K / 导演剪辑版时，起播前先挑清楚。
-- **<img src="https://api.iconify.design/mdi/folder-multiple-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 标签页** — 详情 / 评论 / 吐槽 / 关联 / 角色 / 更多（无 Bangumi 条目 id 时隐藏评论与吐槽）：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 想快速看评论、关联作品或角色，切换标签即可。
-- **<img src="https://api.iconify.design/mdi/image-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 剧照灯箱与预告** — 演职人员、角色、关联条目、TMDB 剧照与预告、剧照灯箱：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 点开剧照可放大浏览，预告片可直接播放。
-- **<img src="https://api.iconify.design/mdi/star-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 评分与元数据编辑** — 我的评分 / 评语、Bangumi 评分组件、简介展开、元数据编辑：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 打分、写短评、补全简介都在详情页完成。
-
-### 观影记录
-
-- **<img src="https://api.iconify.design/mdi/cassette.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 合并去重** — 数据 = 飞牛 `play/list` ∪ 本机播放历史，Rust 侧合并去重并按「作品」聚合：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 无论在哪端看过，记录都会汇总到同一条作品下。
-- **<img src="https://api.iconify.design/mdi/chart-box-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 活跃度热力图** — 已看完 / 在观看双栏海报墙，按年 / 季 / 月 / 周切换：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 回看自己的观影密度与习惯，一目了然。
-- **<img src="https://api.iconify.design/mdi/creation.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 年度观影报告** — 总时长、部数、月度节奏、观影时刻、年度 TOP5、连续天数、看完率，可导出 PNG 长图：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 年底翻一翻自己的观影画像，喜欢就导出分享。
-
-### 播放与弹幕
-
-- **<img src="https://api.iconify.design/mdi/video-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> mpv（默认）** — 独立进程 + 命名管道 IPC，uosc 底栏、右键菜单、字幕、着色器原生可用：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 独立进程不进程内嵌，播放器自身的交互与脚本能力完整保留。
-- **<img src="https://api.iconify.design/mdi/window-maximize.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> PotPlayer（可选）** — 命令行起播 + `potctl.exe` 轮询进度；Referer/UA 由本地 relay 代转：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 习惯 PotPlayer 快捷键 / 滤镜的用户可切换为外部播放器。
-- **<img src="https://api.iconify.design/mdi/comment-text-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 弹幕** — 本地 `127.0.0.1:22347` shim 为 uosc_danmaku 提供 B 站弹幕接口；可选自建 `danmu_api` 作为优选源（最多 4 个地址故障转移），未命中自动降级内置 B 站：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 弹幕随视频自动加载；自建源不可用时自动降级，不中断观看。
-- **<img src="https://api.iconify.design/mdi/skip-forward-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 片头片尾跳过** — mpv 内 `smart_skip` 脚本 + **TheIntroDB v4** 自动识别片头 / 片尾并跳过；也支持手动标记：
-  - Rust 侧按「guid → TMDB ID / 季 / 集」下发 `skip-metadata`，无 TMDB 锚点时不误触发；识别不到时保持正常播放。
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 追番连播时不必每次手动拖过 OP / ED。
-- **<img src="https://api.iconify.design/mdi/television-play.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 电视直播直链** — 直播条目直接取 `play/info.live_channels[]` 的可播地址起播（不走 Go 代理的 `playvideo`，该接口对直播返回 500）：
-  - 自动挑选可用线路并记录线路名；直播无剧集概念，不写弹幕匹配元数据，避免空搜。
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 侧栏「电视直播」里的频道现在可以直接点了。
-- **<img src="https://api.iconify.design/mdi/timer-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 播放历史** — 起播即记录到本机 `history.json`，与飞牛记录合并展示：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 本机记录作为飞牛记录的补充，跨端也能对上。
-
-### 手柄与系统
-
-- **<img src="https://api.iconify.design/mdi/gamepad-variant-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 原生全局手柄** — gilrs / XInput 原生监听，mpv 或 PotPlayer 在前台时同样可用：
-  - **标准映射**：方向键焦点导航、A 确认 / 暂停、B 返回 / 停止、LB/RB 切页或 ±5s、LT/RT 调倍速、X 收藏、Start 打开设置。
-  - **可调参数**：摇杆死区、方向阈值、长按首次延迟、连跳间隔。
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 接上手柄即可在沙发上操作；窗口失焦时 WebView 会暂停手柄输入，点回窗口恢复。
-
-### 更新与维护
-
-- **<img src="https://api.iconify.design/mdi/puzzle-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 热补丁** — 只覆盖前端静态资源：下载 → sha256 校验 → 原子切换 → 可回滚：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 小修复无需重装，下载补丁后重载即生效；失败可一键回滚。
-- **<img src="https://api.iconify.design/mdi/package-variant-closed.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 全量更新** — 后台下载安装包（Range 续传），完成后拉起 NSIS 安装器，不跳转 GitHub：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 大版本更新在应用内完成下载与安装。
-- **<img src="https://api.iconify.design/mdi/cog-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 设置内更新面板** — 检查更新、更新说明、下载进度、补丁应用 / 回滚：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 所有更新操作集中在设置面板，状态一目了然。
-
-### 反馈与诊断
-
-- **<img src="https://api.iconify.design/mdi/ticket-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 应用内工单** — 新建反馈、我的工单、会话回复、20 秒轮询状态：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 遇到问题直接在客户端提交工单，无需另开网页。
-- **<img src="https://api.iconify.design/mdi/stethoscope.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 日志与诊断** — 诊断日志、mpv 日志、调试日志开关、组件级过滤、诊断信息导出：
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 反馈内容与日志在提交前做脱敏处理。
-
-### 网页端增强（fpk · 可选）
-
-- **<img src="https://api.iconify.design/mdi/puzzle-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> AniBox fpk 微应用** — 仓库内 `fpk/` 为飞牛影视（fnOS）的网页端增强微应用：在 NAS 应用中心装一次 fpk，电视 / 平板 / 手机 / 电脑打开浏览器就是增强版影视网页，零安装、影视应用文件零改动、卸载即还原：
-  - 已随主仓库统一改名为 **AniBox**，安装包产物为 `AniBox-<版号>.fpk`（ARM64 为 `AniBox-<版号>-arm64.fpk`），与桌面端随同一 Release 发布。
-  - 元数据 / 图片经内置镜像取数（缺密钥时自动降级官方域），并内置弹幕源、界面美化、片头片尾跳过与跨设备播放记忆。
-  - 桌面端与网页端共用同一套前端增强逻辑：桌面版先行开发，确认后移植到 `fpk/src/preload`。
-  - **点这里切换到 → [`fpk/README.md`](fpk/README.md)**：实机截图（存于本仓库 `docs/pic/`）、完整功能清单、安装步骤与 Web 版 vs 桌面版对照表都在那边。
-
-### 在线资源（第三方规则源）
-
-- **<img src="https://api.iconify.design/mdi/movie-search-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 规则源检索与播放** — 无飞牛选集数据的条目，右栏自动换成「在线资源」面板：按标题多源并行搜索 → 按源分组（可直接播放 / 需要验证 / 无结果 / 检索失败）→ 线路与选集 → 解析直链 → 独立 mpv 播放：
-  - 规则采用社区 [Predidit/KazumiRules](https://github.com/Predidit/KazumiRules) 目录格式，面板内可检查更新、逐条安装 / 全部更新；直链解析带嗅探进度提示，反爬验证支持图片验证码与「打开网页手动验证」兜底。
-  - <img src="https://api.iconify.design/mdi/lightbulb-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 内容**全部由用户自行安装的第三方规则（站点）提供**：本软件不内置、不运营任何内容站点，也不提供、不存储、不分发任何影视内容；请遵守当地法律，详见下方「版权与合规」。
+<div align="center">
+  <img src="docs/GIF/发现页.gif" width="100%" alt="AniBox 发现页实机演示" />
+  <p><em>发现页（TMDB / Bangumi 番表 / 追剧与社区）实机演示</em></p>
+</div>
 
 ---
 
-## <img src="https://api.iconify.design/mdi/wall.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 技术栈与架构
+## 🎬 核心二：内置 mpv 开箱即用 × 一体播放、超分与弹幕
 
-### 总览
+### 内置 mpv 开箱即用 × 一体播放窗口
+- **内置 mpv 开箱即用**：Windows 版随包内置预配置完善的独立 `mpv`（集成 modernz / uosc 界面、缩略图与脚本环境），**无需任何手动折腾，安装即可畅享硬解与原盘播放**；不走 `--wid` 进程内嵌，100% 保留原生消息循环、右键菜单与画质扩展能力。
+- **软件内一体播放窗口（默认推荐）**：点播时在主窗口原位无缝交接，由系统 DWM 原生单窗合成拖动与全屏（零双窗残影），关闭播放秒回主界面，并支持 mpv **热驻留**实现二次点播秒开；也可按需切回传统独立窗口。
+- **专业人士支持调用本机 PotPlayer**：针对习惯自定义滤镜、渲染器或专属快捷键的专业玩家，支持在设置中切换调用本机 **PotPlayer**，并通过随包 `potctl.exe` 自动回传播放进度，同样支持续播与连播。
 
-| 层 | 技术 / 实现 |
+### 硬件级画质增强（RTX 超分 × Anime4K × ICC）
+- **NVIDIA RTX 视频增强**：原生驱动级支持 **RTX 超分辨率（VSR）** 与 **SDR→HDR（True HDR）**，通过 `d3d11vpp` 滤镜在显卡驱动内完成放大与 HDR 映射，零额外组件、实时开关生效。
+- **Anime4K 与校色**：内置多种 **Anime4K** 等着色器预设与说明向导，支持一键切换画质方案与 **ICC 校色**，显著提升低码率及老旧片源观感。
+
+### 三源弹幕聚合 × 智能跳过与外挂字幕
+- **三源弹幕自动加载**：本地轻量弹幕 shim 驱动，整合 **弹弹play 开放平台**、**B 站弹幕（扫码登录与番名自动清洗匹配）** 与 **自建 `danmu_api`（最多 4 路故障转移）**，支持关键词/规则过滤。
+- **智能跳过片头片尾**：内置 `smart_skip` 脚本并接入 **TheIntroDB**，自动识别并跳过 OP / ED，同时支持手动标记时间点。
+- **NAS 外挂字幕自动挂载**：针对代理流媒体无法自动加载同目录字幕的痛点，自动从服务端匹配并拉取最佳外挂字幕（`.srt` / `.ass`）挂载至主字幕轨，与弹幕副字幕轨互不冲突，并支持字幕偏好记忆。
+
+<div align="center">
+  <img src="docs/GIF/MPV播放器.gif" width="100%" alt="AniBox 内置 mpv 播放器实机演示" />
+  <p><em>内置 mpv 一体播放窗口、画质增强与三源弹幕实机演示</em></p>
+</div>
+
+---
+
+## 🧩 更多扩展与生态支持
+
+除上述两大核心支柱外，AniBox 还提供了丰富的周边扩展能力，按需开启、开箱可用：
+
+- **主流网盘与多源接入**：除飞牛影视外，亦顺带支持 **115 / 夸克 / 阿里云盘 / 百度网盘 / 123 云盘 / 光鸭盘**、**WebDAV** 以及 **Emby / Jellyfin** 媒体服务器接入，统一界面浏览与播放。
+- **全网资源、TVBox、IPTV 与短剧**：内置 PanHub 全网资源聚合搜索与站点导航；支持 **TVBox 单链接导入**（自动提取苹果 CMS V10 采集源与 M3U 直播源）及 KazumiRules 规则源；提供聚合 IPTV 直播与独立竖屏短剧模式。
+- **原生全局手柄遥控**：基于 Rust `gilrs` / XInput 原生监听，在软件与 mpv / PotPlayer 前台均可使用 Xbox 标准布局手柄遥控看片，支持死区与连跳微调。
+- **社区广场、工单反馈与热更新**：发现页内置讨论交流、**官方动态频道**（类 TG 推送）、公开反馈板、**项目路线图（Roadmap）** 与多设备管理；支持组件级调试日志导出及前端 **热补丁（SHA-256 校验 + 一键回滚）**。
+
+---
+
+## 🌐 飞牛微应用：AniBox fpk（装上网页即享 95%+ 核心功能）
+
+不想在每台设备上都装客户端？AniBox 同步提供面向 **飞牛 fnOS** 的增强微应用 **`AniBox fpk`**（支持 `x86_64` 与 `arm64`）：
+
+- **装一次，全端网页直享**：在 fnOS 应用中心安装一次 `.fpk`，无论电视、平板、手机还是电脑，打开浏览器进入飞牛影视网页端，即可**直接享受桌面端 95% 以上的主打核心功能**（全屏 Hero 轮播、沉浸式详情、TMDB / Bangumi 元数据聚合、网页弹幕、片头片尾跳过、观影记录热力图与年度报告等）。
+- **零侵入、安全可逆**：对飞牛影视应用本体文件**零改动**，卸载微应用即刻完全还原；桌面端与微应用共用同一套核心增强体验并随主仓库同步演进。
+- **完整图文与安装教程**：请前往 **[fpk/README.md](fpk/README.md)** 查看实机截图与使用指南。
+
+<div align="center">
+  <img src="docs/GIF/fpk.gif" width="100%" alt="AniBox fpk 飞牛微应用网页端实机演示" />
+  <p><em>飞牛微应用（AniBox fpk）网页端增强实机演示</em></p>
+</div>
+
+---
+
+## 📦 安装与上手
+
+### 1. 下载预编译版本（推荐）
+
+前往 **[GitHub Releases](https://github.com/FNOSP/AniBox/releases)** 下载对应平台的最新版本：
+
+| 平台 | 包格式 | 说明 |
+| --- | --- | --- |
+| **Windows 10 / 11 (x64)** | `.exe` (NSIS 安装包) | 内置随包 `mpv.exe`、`portable_config`、`proxy.exe` 与运行组件，开箱即用。 |
+| **macOS** | `.dmg` (`_aarch64` / `_x64`) | Apple Silicon 请选 `_aarch64.dmg`，Intel 请选 `_x64.dmg`。 |
+| **飞牛 fnOS (NAS)** | `.fpk` (`x86_64` / `arm64`) | 网页端增强微应用，详见 [`fpk/README.md`](fpk/README.md)。 |
+| **热补丁** | `-hotfix` | 通过客户端「设置 → 关于与维护」在线获取，无需重装全量包。 |
+
+<details>
+<summary><b>🍎 macOS 用户首次安装必读（Gatekeeper / 本地网络权限 / mpv 准备）</b></summary>
+
+1. **架构区分**：M 系列芯片选择 `_aarch64.dmg`，Intel 芯片选择 `_x64.dmg`。
+2. **解除系统拦截**：安装包未做 Apple Developer ID 公证，首次打开若提示「已损坏」，请在终端执行：
+   ```bash
+   sudo xattr -rd com.apple.quarantine /Applications/AniBox.app
+   ```
+   或在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+3. **macOS 15 Sequoia 及以上无法连接局域网 NAS**：需在「系统设置 → 隐私与安全性 → 本地网络」中允许 `AniBox`。若开关已打开仍报无法连接（覆盖安装导致缓存错乱），请先关闭再打开开关，或终端执行：
+   ```bash
+   tccutil reset LocalNetwork com.anibox.app
+   ```
+4. **播放依赖**：macOS 版安装包不含 mpv，请先执行 `brew install mpv`，或在「设置 → 播放与画质」中手动指定 mpv 路径。
+
+</details>
+
+<details>
+<summary><b>🪟 Windows 运行环境说明（WebView2 Runtime）</b></summary>
+
+AniBox 在 Windows 上依赖 **Microsoft Edge WebView2 Runtime（≥ 109）**，缺失时应用可能无法启动或白屏：
+- 安装包已内置联网自动检测与安装兜底（`downloadBootstrapper`）。
+- 如遇完全无法启动，可双击仓库根目录的 `安装WebView2.cmd` 或运行：
+  ```powershell
+  pwsh -NoProfile -File .\tools\ensure-webview2.ps1
+  ```
+
+</details>
+
+### 2. 登录与配置目录
+
+- **宽容地址输入 & 游客模式**：NAS 地址支持 `192.168.1.10:18888` 等裸 IP 写法（自动补全协议与端口），同时支持 **FN Connect / FNID** 等连接方式；暂不连接 NAS 也可直接进入体验发现页、资源聚合与社区等功能。
+- **本机配置落盘**：Windows 位于 `%APPDATA%\com.anibox.app\`（含 `config.json`、`cache/`、`history.json`、`metadata_overrides.json` 等）。
+  > ⚠️ `config.json` 在勾选「记住密码」或绑定账号后可能含本机明文凭据，切勿分享或上传该文件。
+
+---
+
+## 🛠️ 技术栈与本地构建
+
+### 核心架构
+
+| 层级 | 技术选型与实现 |
 | --- | --- |
-| 桌面壳 | **Tauri 2**（Rust 2024 edition） |
-| 前端 | **React 19 + TypeScript + Vite**，Lucide 图标 |
-| 样式 | 原生 CSS 分层（`src/styles/*.css`），浅色 / 深色主题 |
-| 播放内核 | **独立 `mpv.exe` 进程** + `--input-ipc-server` 命名管道（JSON 行协议） |
-| 播放器 UI | mpv 便携配置中的 **uosc** 与弹幕脚本 |
-| 外部播放器 | 本机 **PotPlayer**（可选）+ 随包 `potctl.exe` 进度读取 |
-| 本地代理 | **Go `proxy.exe`**（`127.0.0.1:22346`），负责 NAS 拉流中转 |
-| 弹幕 shim | 系统 Node 运行 `danmaku-shim.cjs`（`127.0.0.1:22347`） |
-| 图片协议 | 自定义 `fntvimg` 协议（NAS / TMDB / Bangumi 图片代理 + 缓存） |
-| 热补丁协议 | 自定义 `fntvweb` 协议（前端资源覆盖层） |
-| 元数据 | Bangumi 自建镜像、TMDB 自建镜像、AniList 官方 GraphQL |
-| 手柄 | Rust **gilrs** 原生监听，事件推送到前端 |
-| 缓存 | 内存 → 磁盘 → 网络三级缓存，磁盘 LRU 淘汰 |
+| **桌面壳与后端** | **Tauri 2**（Rust 2024 edition） |
+| **前端界面** | **React 19 + TypeScript + Vite**，Lucide 图标，分层原生 CSS |
+| **视频播放** | 独立 `mpv.exe` + 命名管道 IPC（JSON 行协议），支持一体窗口引擎与热驻留；可选本机 PotPlayer |
+| **画质与脚本** | `portable_config` 集成 uosc / modernz、Anime4K 着色器、NVIDIA RTX VSR / HDR、`smart_skip` |
+| **本地中转服务** | Go `proxy.exe`（NAS 拉流中转）、弹幕 shim（多源弹幕聚合）、本地续签代理（网盘直链） |
+| **自定义协议** | `fntvimg`（NAS / TMDB / Bangumi 图片三级缓存代理）、`fntvweb`（热补丁资源覆盖层） |
+| **元数据与同步** | Bangumi、TMDB、AniList GraphQL、Trakt OAuth & Scrobble |
 
-> **mpv 说明**：本项目使用**第三方预编译的 mpv 版本**（**非本项目构建 / 编译**），具体来自 [Yaozhil/mpv-Yaozhi](https://github.com/Yaozhil/mpv-Yaozhi) 项目；版权归 **mpv 项目及其构建者**所有，遵循其 **GPL / LGPL** 许可；本项目**不声称拥有 mpv 代码**。Windows 安装包内**随包附带**该预编译 `mpv.exe` 及其 `portable_config`（脚本 / 着色器 / 字体）；分发与源码获取信息见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。本仓库（源码）本身不含 mpv 二进制。
+### 本地开发与构建
 
-### 运行时拓扑
+```bash
+# 1. 克隆仓库并安装前端依赖
+git clone https://github.com/FNOSP/AniBox.git
+cd AniBox
+npm install
 
-```text
-┌──────────────────────────────────────────────┐
-│ WebView2                                     │
-│ React 19 + TypeScript                        │
-│ 首页 / 发现 / 媒体库 / 详情 / 观影记录 / ... │
-└───────────────┬──────────────────────────────┘
-                │ Tauri IPC（invoke / event）
-┌───────────────▼──────────────────────────────┐
-│ Rust 核心（Tauri 2）                          │
-│ config · fnapi/authx · mpv · player · update │
-│ bgm · tmdb · webrs · history · feedback ...  │
-└───┬───────────┬───────────┬───────────┬──────┘
-    │           │           │           │
- mpv.exe     proxy.exe    node shim   WebView 嗅探
- 命名管道     :22346       :22347      :22348+
-    │
- PotPlayer（可选）+ potctl.exe；需要请求头时走 relay :22349
+# 2. 启动开发模式（或使用 dev.cmd 自动清理残留进程后启动）
+npm run tauri dev
+
+# 3. 仅构建前端 / 跑 Rust 单元测试
+npm run build
+cargo test --manifest-path src-tauri/Cargo.toml
+
+# 4. 构建安装包（需本地提前准备 third_party/fntv-mpv 与 third_party/proxy，见下方说明）
+npm run tauri build
 ```
 
-### mpv 播放架构
+> **资源与密钥说明**：
+> - `third_party/` 目录下的 `mpv.exe`、`portable_config`、`proxy.exe` 等二进制组件不入库；发布打包前由 `tools/stage-bundle-resources.mjs` 裁剪并暂存至打包资源目录。
+> - 仓库不包含任何明文密钥、token 或镜像准入密钥；相关凭据仅通过运行时环境变量或本地 `secrets/*.local` 在构建期注入。
 
-- **独立进程，不进程内嵌**：`mpv.exe` 自带消息循环，鼠标 / 键盘 / uosc / 右键菜单 / 缩略图 / 弹幕 Lua 脚本全部原生可用。
-- **控制与事件**：`--input-ipc-server=\\.\pipe\anibox-mpv-<pid>`，前端接收 `mpv-event { event: "property-change", id, data }`。
-- **会话复用**：同一 mpv 进程内 `loadfile replace` 切换剧集，避免反复启动。
-- **请求头**：播放请求可通过 `referrer` / `user-agent` / `http-header-fields` 传入；库内播放会清空残留头。
-- **便携配置**：uosc、input.conf、脚本、着色器来自 `mpv.exe` 同目录的 `portable_config`；Windows 安装包内随包附带该目录（源码仓库不含）。
-- **第三方预编译**：所用 `mpv.exe` 为**第三方预编译版本**（非本项目构建 / 编译），来自 [Yaozhil/mpv-Yaozhi](https://github.com/Yaozhil/mpv-Yaozhi) 项目（本地运行时目录 `third_party/fntv-mpv` 即基于该项目，该目录不入库；构建时经 staging 复制进安装包），版权归 mpv 项目及构建者所有，遵循其 GPL/LGPL 许可。
-
-### 自建镜像与降级
-
-客户端默认优先访问自建镜像（可用环境变量覆盖）：
-
-| 用途 | 默认端点（代码内） | 说明 |
-| --- | --- | --- |
-| Bangumi API / 图片 | `bgm.*****.xyz` | 带准入签名；缺密钥时降级直连官方域 |
-| TMDB API / 图片 | `tmdb.*****.xyz` | 镜像注入服务端 key；缺密钥时降级用户自己的 key |
-| GitHub 下载 | `gh.*****.xyz` | 更新包解析 `/app/resolve` |
-| 匿名统计 / 反馈 | `stats.*****.xyz` | `/ping`、`/feedback` 等 |
-
-- 镜像准入签名：`x-fntv-app` + `x-fntv-ts` + `x-fntv-sign`，密钥**只从运行时环境或编译期 `option_env!` 读取，绝不写入仓库**。
-- 缺密钥 / 网络错误 / 超时 / 5xx / 429 会按模块既定策略降级；401 与其他 4xx 属确定性拒绝，不降级。
-- AniList 官方 GraphQL 直连，按天缓存，遵守其非商业与限流条款。
-
-### 磁盘缓存
-
-- 位置：`<app_data_dir>/cache/`（`img/` 与 `json/` 两池）。
-- 行为：内存命中 → 磁盘命中 → 网络；命中磁盘不回源。
-- LRU：超过 `cache_limit_mb` 后按最后访问时间淘汰到上限的 90%，内存与磁盘同步清理。
-- 设置面板可查看占用、修改上限（1/2/5/10 GB 或不限）、立即清理。
-
----
-
-## <img src="https://api.iconify.design/mdi/folder-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 项目结构
+<details>
+<summary><b>📁 仓库目录结构一览</b></summary>
 
 ```text
-AniBox/                            # 仓库目录名（产品名 AniBox）
-├── src/                           # 前端（React + TypeScript）
-│   ├── App.tsx                    # 应用外壳：视图路由、登录态、主题、全局事件
-│   ├── main.tsx                   # 入口：主题预置、挂载
-│   ├── types.ts                   # 前后端共享类型
-│   ├── icons.tsx                  # 图标封装（Lucide）
-│   ├── components/
-│   │   ├── home/                  # 首页：Hero 轮播、继续观看、媒体库横排
-│   │   ├── discover/              # 发现：TMDB / Bangumi / 番表 / 账号
-│   │   ├── library/               # 媒体库网格与分类
-│   │   ├── detail/                # 详情页、标签页、评分、元数据编辑、剧照灯箱
-│   │   ├── history/               # 观影记录与年度报告
-│   │   ├── webrs/                 # 在线资源面板（规则源搜索 / 选集 / 嗅探播放）
-│   │   ├── feedback/              # 反馈工单与日志诊断
-│   │   ├── settings/              # 设置面板
-│   │   ├── search/                # 顶栏全局聚合搜索（Ctrl K，分页 / 键盘导航）
-│   │   ├── sidebar/ shell/        # 侧栏、标题栏、导航胶囊
-│   │   ├── login/                 # 登录页
-│   │   ├── disclaimer/            # 首次启动免责声明
-│   │   └── common/                # 海报卡、滚动行、元数据手动匹配弹窗、头像兜底等
-│   ├── hooks/                     # useGamepad、useLibIndex、useRefresh 等
-│   ├── lib/                       # api、焦点导航、图片、自适应色调、格式化、主题等
-│   ├── styles/                    # 分层 CSS（tokens、shell、各页面、45-search）
-│   └── assets/                    # 内置字体与静态资源
-├── src-tauri/                     # Rust 桌面端
-│   ├── src/
-│   │   ├── lib.rs                 # Tauri 命令注册与应用启动
-│   │   ├── main.rs                # 二进制入口
-│   │   ├── config.rs              # config.json 读写与迁移兼容
-│   │   ├── fnapi.rs / authx.rs    # 飞牛 API 客户端与 Authx 签名
-│   │   ├── mpv.rs                 # mpv 进程、命名管道 IPC、事件
-│   │   ├── player.rs              # mpv / PotPlayer 统一启动 + 本地 relay
-│   │   ├── proxy.rs               # Go 代理守护（22346）
-│   │   ├── danmaku_shim.rs        # 弹幕 shim（22347）
-│   │   ├── webrs.rs               # 在线资源规则模块（Kazumi 规则兼容）
-│   │   ├── bgm.rs / bgm_account.rs# Bangumi 数据与账号同步
-│   │   ├── tmdb.rs / anilist.rs   # TMDB 元数据 / AniList 放送时刻
-│   │   ├── mirror_sign.rs         # 镜像准入签名（BGM / TMDB 共用）
-│   │   ├── imgproto.rs            # fntvimg 图片协议
-│   │   ├── disk_cache.rs          # 三级缓存与 LRU
-│   │   ├── history.rs             # 本机播放历史、合并、年度报告数据
-│   │   ├── watched.rs / favorites.rs
-│   │   ├── metadata_override.rs   # 手动元数据本地覆盖（按剧 guid 叠加，不写飞牛）
-│   │   ├── feedback.rs            # 反馈工单、日志与诊断
-│   │   ├── usage_stats.rs         # 匿名统计
-│   │   ├── update.rs              # 全量更新 + 热补丁 + fntvweb 协议
-│   │   ├── migrate.rs             # 数据目录迁移
-│   │   └── libmpv.rs              # 诊断日志与崩溃记录
-│   ├── assets/                    # 弹幕 shim 的 Node 源码（include_str!）
-│   ├── resources/potctl.exe       # PotPlayer 进度读取工具（随包）
-│   ├── capabilities/              # Tauri 权限声明
-│   ├── icons/                     # 应用图标
-│   ├── Cargo.toml                 # Rust 依赖与 release 配置
-│   └── tauri.conf.json            # 窗口、打包、资源与 identifier
-├── public/                        # Vite 公共静态资源
-├── fpk/                           # 飞牛影视网页端增强微应用（AniBox fpk，选择性入库）
-├── dev.cmd                        # 开发启动脚本（清残留 → tauri dev）
-├── index.html                     # 前端入口 HTML
-├── package.json                   # 前端依赖与脚本
-├── vite.config.ts                 # Vite 配置（端口 1420）
-├── tsconfig*.json                 # TypeScript 配置
-├── THIRD_PARTY_NOTICES.md         # 随包第三方组件声明（mpv / 脚本 / 字体 / 短剧核心…）
-├── licenses/                      # 随包第三方许可副本（OFL / Apache-2.0）
+AniBox/
+├── src/                           # 前端（React 19 + TypeScript）
+│   ├── components/                # 按功能域拆分：home / discover / library / detail / history /
+│   │                              # cloud115 / webrs / community / feedback / settings / liquid-theme ...
+│   ├── hooks/                     # 手柄、刷新、二维码登录等自定义 Hooks
+│   ├── lib/                       # API 封装、焦点导航、自适应取色、主题与缓存工具
+│   └── styles/                    # 分层样式表
+├── src-tauri/                     # Rust 核心后端
+│   ├── src/                       # fnapi / authx / mpv / mpv_integrated / rtx / nas_subtitle /
+│   │                              # cloud* / emby / webdav / webrs / bgm / tmdb / trakt* /
+│   │                              # danmaku* / duanju / iptv / resource_search / update / community ...
+│   └── tauri.conf.json            # Tauri 窗口与打包配置
+├── fpk/                           # 飞牛影视网页端增强微应用（AniBox fpk）
+├── docs/                          # 文档与实机截图（docs/pic/）
+├── tools/                         # 构建辅助与 WebView2 检测脚本
+├── THIRD_PARTY_NOTICES.md         # 随包第三方组件归属与许可声明
+├── PRIVACY.md                     # 隐私与数据流向说明
 └── LICENSE                        # GNU AGPL-3.0
 ```
 
-> 说明：`mpv.exe`、`proxy.exe` 与 `portable_config` **不在本仓库内**（`third_party/` 按仓库规则不入库）。
-> 发布构建前需在本地准备 `third_party/fntv-mpv/` 与 `third_party/proxy/proxy.exe`：
-> `tauri.conf.json` 的 `beforeBuildCommand` 会调用 `tools/stage-bundle-resources.mjs`，
-> 把它们裁剪（排除 Cookie、播放记录、缓存、日志与备份）后复制到
-> `src-tauri/bundle-resources/`，再由 `bundle.resources` 打进安装包。
-> 缺少 `third_party/` 时发布构建会明确报错；日常 `dev.cmd` 不受影响。
-> 发布 / 运维脚本按仓库规则不入库（本地脚本）。
+</details>
 
 ---
 
-## <img src="https://api.iconify.design/mdi/package-variant-closed.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 安装与下载
+## 📜 版权、合规与特别感谢
 
-### 预编译版本（推荐）
-
-前往本仓库 **Releases** 页面下载最新版本（具体文件名以 Release 页面为准）：
-
-| 平台 | 文件类型 | 说明 |
-|------|----------|------|
-| <img src="https://api.iconify.design/mdi/laptop.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> Windows | NSIS 安装包（`.exe`） | 支持自定义安装路径、创建桌面 / 开始菜单快捷方式。 |
-| <img src="https://api.iconify.design/mdi/server.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> fnOS（NAS） | fpk 应用包（`.fpk`） | 网页端：NAS 装一次，电视 / 平板 / 手机 / 电脑浏览器即用；x86_64 / ARM64 双架构，详见 [`fpk/README.md`](fpk/README.md)。 |
-| <img src="https://api.iconify.design/mdi/puzzle-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 热补丁 | 补丁包（`-hotfix`） | 由应用内更新面板获取，重载即生效，无需下载全量包。 |
-
-> 桌面端当前发布目标为 **Windows 10 / 11 x64**，其他桌面平台未验证；网页端 fpk 面向**飞牛 fnOS**（x86_64 / ARM64）。
-
-### Windows 运行环境：WebView2 Runtime
-
-AniBox（Tauri v2）在 Windows 上依赖 **Microsoft Edge WebView2 Runtime**（Evergreen）。
-**运行时缺失时应用会直接退出或白屏**，连设置面板都打不开。
-
-- **安装包已内置兜底**：`src-tauri/tauri.conf.json` 的
-  `bundle.windows.webviewInstallMode` 设为 `downloadBootstrapper`（`silent: true`）。
-  NSIS/MSI 安装时会自动检测并下载安装 WebView2（需要联网）。
-  如需离线分发，可改为 `offlineInstaller`（安装包 +约 127 MB）或
-  `embedBootstrapper`（+约 1.8 MB，仍需联网下载运行时）。
-- **应用内入口**：设置 →「关于」→「WebView2 运行时」显示已安装版本；
-  未安装或版本低于 109 时提供「下载安装」按钮（打开微软官方 Bootstrapper）。
-- **应用完全无法启动时**：双击仓库根目录的 **`安装WebView2.cmd`**
-  （或手动运行 `tools/ensure-webview2.ps1`）。脚本只做检测 + 下载/启动官方安装器，
-  不随仓库分发任何二进制：
-
-  ```powershell
-  # 只检测（退出码 0=正常，1=缺失/过低）
-  pwsh -NoProfile -File .\tools\ensure-webview2.ps1 -CheckOnly
-
-  # 询问后下载并启动安装器
-  pwsh -NoProfile -File .\tools\ensure-webview2.ps1
-
-  # 静默安装（适合脚本/部署）
-  pwsh -NoProfile -File .\tools\ensure-webview2.ps1 -Silent
-  ```
-
-- 官方下载地址：
-  [Evergreen Bootstrapper](https://go.microsoft.com/fwlink/p/?LinkId=2124703)（约 1.8 MB）、
-  [x64 离线安装包](https://go.microsoft.com/fwlink/?linkid=2124701)。
-  微软未提供官方国内镜像；第三方镜像可能过期或被篡改，本项目不内置。
-
-> 检测口径：注册表
-> `HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F1E7B9A0-…}\pv`
-> （兼容 `HKLM\SOFTWARE\Microsoft\...`，按显示名含 `WebView2` 匹配，不硬编码完整 GUID），
-> 以及 `%ProgramFiles(x86)%\Microsoft\EdgeWebView\Application\<版本>\msedgewebview2.exe`
-> （兼容 `%ProgramFiles%` 与 `%LOCALAPPDATA%` 的按用户安装）。
-
-### 本地构建
-
-```bash
-# 1. 克隆仓库
-git clone <仓库地址>
-cd AniBox
-
-# 2. 安装前端依赖
-npm install
-
-# 3. 开发模式（Vite + Tauri，首次编译较慢）
-npm run tauri dev
-# 或使用仓库脚本（会先清理残留 anibox.exe / proxy.exe）
-dev.cmd
-
-# 4. 仅构建前端
-npm run build
-
-# 5. 构建安装包（NSIS）
-npm run tauri build
-
-# 6. Rust 单元测试
-cargo test --manifest-path src-tauri/Cargo.toml
-```
-
-> **提示**：`tauri dev` 默认使用 `http://localhost:1420`。端口被占用时 Windows 可能返回 `EACCES` 而非 `EADDRINUSE`，`dev.cmd` 已包含清理逻辑。
-
-### 外部资源准备
-
-1. 准备 `mpv.exe` 及其 `portable_config`（含 uosc、`uosc_danmaku` 等）。
-2. 准备 Go 代理 `proxy.exe`。
-3. 在登录页「高级设置」或 `config.json` 中填写 `mpv_path` 与 `proxy_path`。
-4. 若需要镜像（BGM / TMDB），在启动进程的环境中提供准入密钥（见下节）；**不要写入仓库**。
-
-### 环境变量
-
-| 变量 | 作用 |
-| --- | --- |
-| `FNTV_BGM_SECRET` | Bangumi 镜像准入密钥；缺失时降级直连官方域 |
-| `FNTV_TMDB_SECRET` | TMDB 镜像准入密钥；缺失时降级用户自己的 key |
-| `FNTV_BGM_ENDPOINT` | Bangumi 端点列表（逗号分隔） |
-| `FNTV_TMDB_ENDPOINT` | TMDB 端点列表（逗号分隔） |
-| `FNTV_TMDB_KEY` | 用户自己的 TMDB API Key（镜像不可用时直连） |
-| `FNTV_STATS_ENDPOINT` | 匿名统计端点（逗号分隔） |
-| `FNTV_STATS_FORCE` | 开发模式下强制上报（`1`） |
-| `FNTV_UPDATE_MANIFEST` | 更新清单地址覆盖 |
-| `FNTV_GH_MIRROR` | GitHub 下载镜像覆盖 |
-| `FNTV_DEVTOOLS` | `1` 时开发模式自动打开 DevTools |
-| `FNTV_NO_ACRYLIC` | `1` 时关闭亚克力底板 |
-| `FNTV_AUTOPLAY_TEST` | 开发期无人值守自动播放（传条目 guid） |
-| `FNTV_EVAL_JS` | 开发期启动后在 WebView 执行 JS |
-
-> 密钥只在本机进程环境或编译环境中存在，仓库与构建产物均不包含明文密钥文件。
-
----
-
-## <img src="https://api.iconify.design/mdi/cog-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 配置说明
-
-配置落盘位置：
-
-```text
-%APPDATA%\com.anibox.app\config.json
-```
-
-缓存位于同级的 `cache/`，播放历史为 `history.json`，收藏为 `favorites.json`，已看降级标记为 `watched.json`，评分与评语为 `ratings.json`。
-
-| 字段 | 默认值 | 用途 |
-| --- | --- | --- |
-| `server` | 空 | NAS 地址，如 `http://192.168.31.170:18888` |
-| `username` / `token` | 空 | 登录账号与会话 token |
-| `password` | 空 | 勾选「记住密码」时保存（**本机明文，勿分享该文件**） |
-| `auto_login` | `false` | 启动时用记住的密码静默重登 |
-| `mpv_path` | 空（自动解析） | `mpv.exe` 完整路径；空/失效时回落到安装目录 `third_party/fntv-mpv/mpv.exe` |
-| `player_kind` | `"mpv"` | `mpv`（默认）或 `potplayer` |
-| `potplayer_path` | 空 | PotPlayer 路径；空 = 起播时自动探测 |
-| `proxy_path` | 空（自动解析） | Go 代理 `proxy.exe` 路径；空/失效时回落到安装目录 `third_party/proxy/proxy.exe` |
-| `nas_proxy_enabled` | `false` | 是否走 NAS 代理播放链路 |
-| `cache_limit_mb` | `2048` | 磁盘缓存上限（MB）；`0` = 不限 |
-| `exit_mode` | `"ask"` | 关闭按钮行为：`exit` / `tray` / `ask` |
-| `perf_mode` | `false` | 性能模式：关闭动画与磨砂 |
-| `ui_opacity` | `85` | 界面透明度（0–100，设置面板「外观 → 界面透明度」）；性能模式下同样生效 |
-| `carousel_logo` | `true` | 首页轮播优先使用影片透明 Logo |
-| `launch_page` | `"home"` | 登录后进入 `home` 或 `discover` |
-| `bgm_token` | 空 | Bangumi 个人 Access Token |
-| `bgm_remember` | `true` | 是否把 `bgm_token` 落盘 |
-| `bgm_username` | 空 | 最近校验成功的 Bangumi 用户名（缓存） |
-| `danmu_api_enabled` | `false` | 是否启用自建 `danmu_api` 弹幕源 |
-| `danmu_api_base` / `danmu_api_bases` | 空 | 自建弹幕地址（单地址 / 多地址，最多 4 条） |
-| `feedback_aid` | 空 | 反馈工单匿名设备 ID（首次提交时生成） |
-| `log_debug` | `true` | 调试日志总开关（WARN/ERROR 始终写入独立错误日志） |
-| `log_modules` | 空 | 组件级日志开关；空 = 全开 |
-| `usage_stats_enabled` | `true` | 匿名使用统计开关 |
-| `usage_stats_anon_id` | 空 | 机器标识 SHA-256 前 31 位（不可逆）或随机 hex |
-| `usage_stats_last_ping_day` / `_ok` / `_pending_days` | 空 / `false` / 空 | 上报状态与欠报日期 |
-| `gamepad_enabled` | `true` | 手柄总开关（默认开启，可在设置里关闭） |
-| `gamepad_deadzone` | `0.30` | 左摇杆死区（0.10–0.50） |
-| `gamepad_direction_threshold` | `0.40` | 方向触发阈值（0.20–0.80） |
-| `gamepad_repeat_delay` | `320` | 长按首次重复延迟（ms） |
-| `gamepad_repeat_interval` | `130` | 长按重复间隔（ms） |
-
-> 所有新增字段均带 `serde(default)`，旧配置文件无需迁移脚本。
-> 设置面板只读写白名单子集，不会暴露密码 / token。
-> **敏感信息（密码、token、镜像密钥）不应提交到仓库，也不应随日志分享。**
-
----
-
-## <img src="https://api.iconify.design/mdi/sync.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 更新机制
-
-AniBox 使用「**热补丁优先、全量兜底**」的双通道更新：
-
-### 更新清单
-
-- 默认读取公开更新清单（`update-check.json`），可用 `FNTV_UPDATE_MANIFEST` 覆盖。
-- 清单包含版本、日期、更新说明、全量包地址、热补丁地址与项目页地址。
-
-### 热补丁（前端资源）
-
-1. 拉取补丁清单与文件列表。
-2. 下载补丁，逐文件 **sha256 校验**。
-3. 写入暂存目录，校验通过后**原子切换**到 `app_data_dir/web/<version>/`。
-4. 记录 `active.json`（含 `previous` 指针），启动时切换到 `fntvweb` 自定义协议读取覆盖层。
-5. 失败时保留原覆盖层；可一键回滚到上一版本。
-6. 覆盖层缺失或未打补丁时，自动回退内置 `tauri://` 资源。
-
-> 热补丁**只覆盖前端静态资源**。Rust、插件、原生依赖的改动必须发布全量包。
-> 开发模式（Vite）下覆盖层不生效。
-
-### 全量更新
-
-1. 通过自建 GitHub 镜像解析安装包（失败回退清单中的下载地址）。
-2. 流式下载，支持 Range 断点续传与进度事件。
-3. 下载完成后**直接拉起 NSIS 安装器**（GUI 安装），不跳转 GitHub。
-4. 用户可在设置面板取消下载、查看进度、立即安装。
-
----
-
-## <img src="https://api.iconify.design/mdi/help-circle-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 常见问题
-
-**Q：为什么提示找不到 mpv / 点播放没反应？**
-A：正式安装包已内置 `mpv.exe`、`libmpv` 与 `portable_config`（安装目录下的 `third_party/fntv-mpv/`），正常安装无需额外配置。若你使用开发构建，或手动删除了随包资源，请自行准备 `mpv.exe` 与 `portable_config`，在登录页「高级设置」或 `config.json` 的 `mpv_path` 中指定路径。配置为空或路径失效时，启动会自动回落到随包资源。
-
-**Q：TMDB / Bangumi 加载失败怎么办？**
-A：客户端默认优先走自建镜像。缺少镜像准入密钥时会降级（Bangumi 直连官方域、TMDB 使用你自己的 key）；无 key 时 TMDB 相关功能可能不可用。
-
-**Q：热补丁下载了但界面没变化？**
-A：热补丁只覆盖前端静态资源；`tauri dev`（Vite）模式下覆盖层不生效，Rust / 原生依赖改动必须走全量更新。可尝试重启或在更新面板回滚。
-
-**Q：手柄没反应？**
-A：先在设置中打开「手柄」总开关；窗口失焦时 WebView 会暂停手柄输入，点回窗口即恢复。采用 Xbox 布局标准映射。
-
-**Q：PotPlayer 模式和 mpv 有什么区别？**
-A：PotPlayer 模式不支持内置弹幕、uosc 底栏与精确的暂停 / 跳转 / 倍速控制；需要 Referer / UA 的 HLS 源依赖本地 relay，仍可能受目标站限制。
-
-**Q：AniBox 提供在线资源观看吗？**
-A：**提供检索与播放能力，不提供内容。** 在线内容由你自行安装的第三方规则（[Predidit/KazumiRules](https://github.com/Predidit/KazumiRules) 社区目录格式）接入，本软件不内置、不运营任何内容站点；请遵守当地法律与内容平台条款。
-
-**Q：配置和数据存在哪里？**
-A：`%APPDATA%\com.anibox.app\` 下的 `config.json`、`cache/`、`history.json` 等；该目录可能含密码 / token，请勿分享。
-
----
-
-## <img src="https://api.iconify.design/mdi/alert.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 已知限制
-
-1. **平台**：当前主要面向 Windows 10/11 x64；代码含大量 Win32 调用，其他平台未验证。
-2. **PotPlayer 模式**：不支持内置弹幕、uosc 底栏与精确暂停 / 跳转 / 倍速控制；需要 Referer / UA 的 HLS 源依赖本地 relay，仍可能受目标站限制。
-3. **热补丁边界**：只能覆盖前端静态资源；Rust / 原生依赖改动必须全量更新；dev（Vite）模式下覆盖层不生效。
-4. **镜像依赖**：缺少镜像密钥时会降级（Bangumi 直连官方域、TMDB 使用用户自己的 key）；无 key 时 TMDB 相关功能可能不可用。
-5. **在线资源**：检索与播放依赖用户自行安装的第三方规则（KazumiRules 社区目录），站点可用性、直链解析成功率与反爬验证难度由对应站点决定，无法保证始终可播。
-6. **AniList**：直连官方 API，受其限流约束，仅按天缓存，失败时前端静默隐藏放送时刻。
-7. **手柄**：采用 Xbox 布局标准映射；窗口失焦时浏览器 / WebView 会暂停手柄输入，点回窗口恢复；`Y` 键「下一集」直接操作 mpv 播放列表（`playlist-next`）。
-8. **登录方式**：当前为 NAS 地址 + 用户名 / 密码；FN Connect / OAuth 远程登录尚未实现（TODO）。
-9. **播放进度**：客户端记录本机观看历史；「已看」可写回飞牛，接口不可用时降级为本地标记。未实现向飞牛实时回写播放进度（TODO）。
-10. **弹幕**：内置链路依赖 mpv 便携配置中的弹幕脚本与本地 Node shim；脚本缺失时弹幕不可用。
-
----
-
-## <img src="https://api.iconify.design/mdi/shield-check-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 版权与合规
-
-> 本节是发布与二次分发前必须保留的内容。若你修改并分发 AniBox，请同时保留本节与 `LICENSE`。
+> 本节是发布与二次分发时必须保留的声明。若你修改并分发 AniBox，请同时保留本节、`LICENSE` 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 ### 开源许可证（AGPL-3.0）
 
-- AniBox 基于 **GNU Affero General Public License v3.0（AGPL-3.0）** 开源，完整条款见仓库根目录 [`LICENSE`](LICENSE)。
-- 你可以运行、研究、修改和再分发本软件；**衍生分发必须以 AGPL-3.0 开放对应源代码**，并保留原始版权与许可声明。
-- **通过网络提供服务时同样适用**：若你修改本软件并让它对网络用户提供服务（例如部署网页版 / NAS 版），必须向这些用户提供对应源代码（AGPL-3.0 第 13 条）。
-- 本软件按「现状」提供，**不提供任何明示或默示担保**。
-- **随包分发的第三方组件**（mpv 及其脚本 / 着色器 / 字体、guoapp 短剧核心、danmu_api 等）各自遵循其自身许可，归属与源码获取途径见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。二次分发安装包时必须一并保留该文件与各组件自带的许可副本。
+- AniBox 基于 **GNU Affero General Public License v3.0（AGPL-3.0）** 开源，完整条款见 [`LICENSE`](LICENSE)。
+- 衍生分发或通过网络提供服务时（AGPL-3.0 第 13 条），须以 AGPL-3.0 开放对应源代码，并保留原始版权及 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 声明。
 
-### TMDB
+### 数据源与第三方组件声明
 
-本产品使用 TMDB API，但**未获得 TMDB 的认可或认证**。分发与界面中必须保留以下署名：
+- **TMDB**：**This product uses the TMDB API but is not endorsed or certified by TMDB.** 数据与图片来自 [The Movie Database (TMDB)](https://www.themoviedb.org/)。
+- **Trakt**：AniBox uses Trakt but is not endorsed or certified by Trakt. 数据流向与隐私说明见 [`PRIVACY.md`](PRIVACY.md)。
+- **Bangumi & AniList**：番组条目、剧集、角色与评论数据来自 [Bangumi 番组计划](https://bgm.tv/)；放送时刻来自 [AniList](https://anilist.co/) 官方 GraphQL API。
+- **弹幕数据**：弹幕数据来自 [弹弹play 开放平台（Dandanplay）](https://www.dandanplay.com/)，遵循其开放 API 条款与署名要求；内置 B 站弹幕链路与自建 [danmu_api](https://github.com/huangxd-/danmu_api) 仅作为可选来源。
+- **播放内核与 UI**：使用来自 [Yaozhil/mpv-Yaozhi](https://github.com/Yaozhil/mpv-Yaozhi) 的第三方预编译 [mpv](https://github.com/mpv-player/mpv)（非本项目构建，版权归 mpv 项目及构建者所有，遵循 GPL/LGPL）；播放器脚本与界面使用 [uosc](https://github.com/tomasklaen/uosc)、[uosc_danmaku](https://github.com/Tony15246/uosc_danmaku)、[Anime4K](https://github.com/bloc97/Anime4K) 等开源组件；[PotPlayer](https://potplayer.daum.net/) 为第三方专有软件，仅调用用户本机版本、不随包分发。
+- **在线资源、IPTV 与短剧合规边界**：在线检索与播放功能仅提供解析与播放能力，内容全部由用户自行接入的第三方规则（如 [Predidit/KazumiRules](https://github.com/Predidit/KazumiRules) 社区格式）或资源站提供，本软件不内置、不运营、不托管任何内容站点；IPTV 直播聚合参考 [akiralereal/iptv](https://github.com/akiralereal/iptv)（GPL-3.0），短剧核心模块遵循 GPL-3.0 许可（详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)）。
+- **商标声明**：「飞牛影视」「fnOS」「飞牛私有云」等名称与商标归其各自权利人所有。AniBox 为独立第三方客户端，与飞牛官方无任何隶属、合作或背书关系。
 
-> **This product uses the TMDB API but is not endorsed or certified by TMDB.**
->
-> 数据与图片来自 [The Movie Database (TMDB)](https://www.themoviedb.org/)。
+### 反馈与交流
 
-### Bangumi
-
-- 番组条目、剧集、角色、评论、吐槽等数据与部分内容来自 [Bangumi 番组计划](https://bgm.tv/)。
-- 分发时应保留「数据与部分内容来自 Bangumi 番组计划」的署名，并遵守其 API 使用条款。
-- AniList 数据来自 [AniList](https://anilist.co/) 官方 GraphQL API，遵守其非商业与限流条款。
-
-### 在线资源（第三方规则）
-
-- 本软件提供在线资源的**检索与播放能力**：内容全部由用户自行安装的第三方规则（[Predidit/KazumiRules](https://github.com/Predidit/KazumiRules) 社区目录格式）所接入的第三方网站提供。
-- 本软件不内置、不运营、不托管任何内容站点，不提供、不存储、不分发任何影视内容。
-- 任何第三方站点的内容、可用性与合法性均由该站点负责。
-- 请通过合法来源观看内容，并遵守当地法律与内容平台条款。
-
-### 弹幕数据（弹弹play）
-
-- 弹幕数据来自 **弹弹play 开放平台（Dandanplay）**，本项目使用其开放 API 做番剧匹配与弹幕获取。
-- 使用时应遵守弹弹play 开放平台的 API 条款与署名要求；弹幕内容版权归原平台及原作者所有。
-- 内置 B 站弹幕链路与自建 `danmu_api` 仅作为可选来源，不改变上述归属。
-
-### mpv / uosc / 字体 / 图标
-
-- **mpv** 是独立第三方播放器。AniBox 使用**第三方预编译的 mpv 版本**（**非本项目构建 / 编译**），来自 [Yaozhil/mpv-Yaozhi](https://github.com/Yaozhil/mpv-Yaozhi) 项目，其**版权归 mpv 项目及对应构建者所有**，遵循其 **GPL / LGPL** 许可；本项目**不声称拥有 mpv 代码**。Windows 安装包随包附带该 `mpv.exe`（详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)），源码仓库本身不含其二进制。
-- **uosc**、**modernz**、**uosc_danmaku** 等播放器脚本遵循其各自仓库许可（LGPL-2.1 / 各自声明），随 Windows 安装包的 `portable_config` 一并分发，源码见各自上游仓库。
-- **PotPlayer** 为第三方专有软件，本项目**不随包分发**，仅调用用户本机安装的版本。
-- 内置字体使用 **SIL Open Font License** 的开源字体（如 Baloo 2）或系统字体；**不内嵌任何商业字体**。
-- 图标使用 [Lucide](https://lucide.dev)（**ISC 许可**）。
-
-### 内容与版权边界
-
-- AniBox 提供在线资源的检索与播放能力，但本身不存储、不分发任何影视内容；在线内容由用户自行安装的第三方规则（站点）提供，内容版权归原站 / 权利人所有。
-- 媒体库内容由用户自己的 NAS 或合法来源提供。
-- 请勿使用本软件侵犯任何第三方的知识产权。
-
-### 密钥与隐私
-
-- 仓库**不包含任何密钥、token、`.env` 或镜像准入密钥**；镜像密钥只从运行时环境或编译期读取。
-- 匿名统计仅上报：匿名 ID、版本号、系统类型、CPU 架构、日期；**不含账号、IP、媒体库、文件路径或播放内容**。可在设置中随时关闭。
-- 反馈内容与日志提交前脱敏；反馈工单只用于问题跟踪。
-- 本机 `config.json` 可能包含密码 / token，请勿提交、上传或分享该文件。
-
-### 商标与官方关系声明
-
-- **「飞牛影视」「fnOS」「飞牛私有云」等名称、标识与商标，归其各自权利人所有。**
-- AniBox 是**第三方、非官方**客户端，仅用于连接用户自有的飞牛影视 / NAS 媒体库与播放场景；本项目与飞牛官方**无隶属、合作、赞助或背书关系**，不代表、也不得被误认为飞牛官方产品。
-- 本文档提及上述名称仅为说明兼容性与使用场景，不构成任何权利主张或授权。
-- 若相关权利人对名称使用有异议，请联系作者，我们会及时调整或移除。
-
----
-
-## <img src="https://api.iconify.design/mdi/ticket-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 反馈与贡献
-
-### 应用内反馈
-
-- 侧栏「反馈」入口：新建工单、查看我的工单、会话回复。
-- 「日志与诊断」页可查看 / 导出诊断日志、mpv 日志、调试日志开关与系统信息。
-- 提交前请尽量附上：问题现象、复现步骤、版本号、诊断日志最后一段。
-
-### Issue 约定
-
-提交 Issue 时建议包含：
-
-- AniBox 版本、Windows 版本、mpv / PotPlayer 版本；
-- 问题分类（播放 / 元数据 / 更新 / 界面 / 其他）；
-- 复现步骤与预期 / 实际结果；
-- 相关日志（**请先移除账号、token、路径等敏感信息**）。
-
-### 项目地址与交流
-
-- 项目地址：**https://690075.xyz**
-- 爱发电：**https://ifdian.net/a/anibox**
-- 交流群：**QQ 群 823166605**
-
-### 贡献
-
-- 欢迎提交 Issue 与 Pull Request；提交前请确保 `cargo test` 与 `npm run build` 通过。
-- 请勿在 PR 中提交密钥、部署脚本、验证脚本、本地状态或个人数据（详见仓库 `AGENTS.md`）。
-- 一个改动一个 commit，保持提交信息清晰。
-
----
-
-## <img src="https://api.iconify.design/mdi/hand-heart.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 特别感谢
-
-本项目实际使用或依赖以下第三方组件，各自遵循其自身许可：
-
-**播放内核 / 播放器 UI**
-
-- [mpv](https://github.com/mpv-player/mpv) — 独立播放内核（**使用第三方预编译版本，非本项目构建 / 编译**；本项目实际使用的构建来自 [Yaozhil/mpv-Yaozhi](https://github.com/Yaozhil/mpv-Yaozhi)；GPL/LGPL，版权归 mpv 项目及构建者）
-- [uosc](https://github.com/tomasklaen/uosc) — mpv 现代化界面框架（遵循其仓库许可）
-- [uosc_danmaku](https://github.com/Tony15246/uosc_danmaku) — 基于 uosc 的弹幕脚本（遵循其仓库许可）
-- [PotPlayer](https://potplayer.daum.net/) — 可选外部播放器（Kakao/DAUM），本项目仅调用、不随包分发
-
-**弹幕数据**
-
-- [弹弹play 开放平台（Dandanplay）](https://www.dandanplay.com/) — 弹幕数据与番剧匹配 API（遵循其开放 API 条款与署名要求）
-- [huangxd-/danmu_api](https://github.com/huangxd-/danmu_api) — 弹幕聚合 API 参考（自建弹幕源的可选实现思路）
-
-**元数据 / 图片**
-
-- [The Movie Database (TMDB)](https://www.themoviedb.org/) — 影视元数据与图片
-- [Bangumi 番组计划](https://bgm.tv/) — 番组条目、剧集、角色、评论与吐槽数据
-- [AniList](https://anilist.co/) — 放送时刻数据
-
-**框架 / 工具**
-
-- [Tauri](https://tauri.app/) / [React](https://react.dev/) / [Vite](https://vite.dev/) — 应用框架与构建工具
-- [Lucide](https://lucide.dev) — 图标（ISC）
-- [Baloo 2](https://fonts.google.com/specimen/Baloo+2) — 内置开源字体（SIL Open Font License）
-
-> 弹幕数据来自弹弹play 开放平台，遵循其开放 API 条款与署名要求。
-
-> **Trakt 声明**：AniBox uses Trakt but is not endorsed or certified by Trakt.（AniBox 使用 Trakt 服务，但不受 Trakt 认可或认证。）数据流向与隐私说明见 [PRIVACY.md](PRIVACY.md)。
-
----
-
-## <img src="https://api.iconify.design/mdi/file-document-outline.svg?color=%236c9bff" width="16" height="16" alt="" style="vertical-align:-2px" /> 许可证
-
-本项目采用 [AGPL-3.0 许可证](LICENSE)。
-
-- **本仓库署名**：AniBox（为飞牛影视定制的第三方 Windows 桌面客户端，含自绘 React 界面、独立 mpv 播放、Bangumi / TMDB / AniList 元数据聚合、弹幕、原生手柄、磁盘缓存与双通道更新等）
-- 本软件按「现状」提供，不提供任何明示或默示担保。
+- **应用内反馈**：侧栏「反馈」入口可直接提交工单与脱敏日志，无需离开客户端。
+- **官网与交流**：[https://690075.xyz](https://690075.xyz) &nbsp;｜&nbsp; QQ 交流群：**823166605** &nbsp;｜&nbsp; [爱发电支持](https://ifdian.net/a/anibox)
+- **参与贡献**：欢迎提交 Issue 与 Pull Request；提交前请确保 `npm run build` 与 `cargo test --manifest-path src-tauri/Cargo.toml` 通过，切勿提交密钥、本地状态或个人数据。
 
 <p align="center">
   <sub>AniBox · 基于 AGPL-3.0 开源 · 仅供个人学习与自用</sub>

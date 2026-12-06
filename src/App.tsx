@@ -51,6 +51,7 @@ import ChangelogPrompt from "./components/update/ChangelogPrompt";
 import { NavCapsule } from "./components/shell/NavCapsule";
 import { TitleBar } from "./components/shell/TitleBar";
 import { Sidebar } from "./components/sidebar/Sidebar";
+import { SponsorModal } from "./components/sponsor/SponsorModal";
 import { useDelayedUnmount } from "./hooks/useDelayedUnmount";
 import {
   extractTmdbId,
@@ -539,6 +540,8 @@ function App() {
   const [settingsTab, setSettingsTab] = useState<"general" | "account">("general");
   // [lc-1599] 反馈面板（工单制）开关；入口在侧栏快捷操作卡（反馈）
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  // 赞助支持弹窗开关；入口在侧栏底部卡片（原账号跳转改赞助支持）
+  const [sponsorOpen, setSponsorOpen] = useState(false);
   // [lc-1600] 游客模式（未登录也能用）：true = 本会话按游客态走 —— 首页取数走
   // 「AniList 当季 + TMDB 周热门」兜底链；查看详情/播放改为弹登录引导。
   // 初始值从启动标记推导（LoginPage 写入）；登录成功（loadHome）时清掉标记并置回 false。
@@ -2130,11 +2133,10 @@ function App() {
             setSettingsTab("general");
             setSettingsOpen(true);
           }}
-          // [lc-1886] 点击侧栏底部用户行 → 直接打开设置「账号」页
-          onOpenAccount={() => {
+          // 点击侧栏底部卡片 → 弹出赞助支持界面（爱发电入口 + 微信赞赏码）
+          onOpenSponsor={() => {
             closeSidebar();
-            setSettingsTab("account");
-            setSettingsOpen(true);
+            setSponsorOpen(true);
           }}
           onOpenFeedback={() => {
             closeSidebar();
@@ -2620,6 +2622,8 @@ function App() {
       {/* [lc-2064] 版本更新说明：每个版本只弹一次（不依赖联网，热补丁/安装包都覆盖）。
           挂在最末 = 层级高于其它浮层；自身 portal 到 body。 */}
       <ChangelogPrompt />
+      {/* 赞助支持弹窗（爱发电入口 + 微信赞赏码；portal 到 body） */}
+      {sponsorOpen && <SponsorModal onClose={() => setSponsorOpen(false)} />}
       {/* 软件内一体播放起播过渡幕（仅进入播放期间显示，mpv 就绪接管后由后端撤幕） */}
       <IntegratedCurtain
         phase={integratedCurtain.phase}

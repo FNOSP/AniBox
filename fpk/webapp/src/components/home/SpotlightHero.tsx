@@ -25,6 +25,11 @@ import {
   type HeroMeta,
   type HeroMetaSegment,
 } from "../../lib/heroMeta";
+import {
+  buildHeroPlayTarget,
+  formatHeroPlayButton,
+  type HeroResumeInfo,
+} from "../../lib/heroResume";
 import { imgUrl } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";
 import {
@@ -51,7 +56,9 @@ type StageSnapshot = {
   segments: HeroMetaSegment[];
   logoSrc: string;
   posterSrc: string;
+  playTitle: string;
   playSub: string;
+  playProgressPct: number;
 };
 
 function buildSnapshot(
@@ -61,6 +68,7 @@ function buildSnapshot(
   logos: Record<string, string>,
   posters?: Record<string, string>,
   metaMap?: Record<string, HeroMeta>,
+  resumeMap?: Record<string, HeroResumeInfo>,
   visualReady = true,
 ): StageSnapshot {
   const resolvedMeta = resolveHeroMeta(item, metaMap?.[item.guid]);
@@ -70,9 +78,7 @@ function buildSnapshot(
   // 不先塞飞牛旧海报以免闪烁，就绪后若仍无 TMDB 海报再回落飞牛海报。
   const rawPoster = posters?.[item.guid] || (visualReady ? item.poster || "" : "");
   const posterSrc = rawPoster ? imgUrl(rawPoster) : "";
-  const playSub = resolvedMeta.episodes
-    ? resolvedMeta.episodes.replace(/\s*·\s*/g, " ")
-    : [resolvedMeta.year, resolvedMeta.kind].filter(Boolean).join(" ");
+  const playBtn = formatHeroPlayButton(item, resolvedMeta, resumeMap?.[item.guid]);
   return {
     key,
     dir,
@@ -81,7 +87,9 @@ function buildSnapshot(
     segments,
     logoSrc,
     posterSrc,
-    playSub,
+    playTitle: playBtn.title,
+    playSub: playBtn.sub,
+    playProgressPct: playBtn.progressPct,
   };
 }
 
@@ -91,10 +99,14 @@ export function SpotlightHero({
   posters,
   logos,
   meta,
+  resumeMap,
+  playingGuid,
   visualReady = true,
   active = true,
   hasContinue = false,
   onPlay,
+  onPlayHero,
+  onActiveItem,
   onDetail,
   onTone,
   onActiveSrc,
@@ -106,6 +118,10 @@ export function SpotlightHero({
   logos: Record<string, string>;
   /** 标签行的 TMDB 补充数据（题材 / 状态 / 集数 / 评分） */
   meta?: Record<string, HeroMeta>;
+  /** 续播解析表（guid → 上次播放记录 / 下一集 / 首集） */
+  resumeMap?: Record<string, HeroResumeInfo>;
+  /** 正在解析并起播的轮播条目 guid（防连点） */
+  playingGuid?: string | null;
   /** 首屏视觉资源（本地缓存 / TMDB / 偏好图）是否已就绪；未就绪前不拿竖版兜底图填满横屏背景 */
   visualReady?: boolean;
   /** 当前是否正处于首页视图：切进详情页/其它页时暂停自动轮播，返回后原位继续 */
@@ -113,6 +129,10 @@ export function SpotlightHero({
   /** 首屏底部是否存在「继续观看」区块：无时主舞台自然下沉至黄金底缘 */
   hasContinue?: boolean;
   onPlay: (t: PlayTarget) => void;
+  /** 统一续播起播入口（优先上次播放记录，未看过剧集自动播第 1 集而非最新集） */
+  onPlayHero?: (item: MediaItem) => void;
+  /** 当前展示条目变化回调 */
+  onActiveItem?: (item: MediaItem | null) => void;
   onDetail: (item: MediaItem) => void;
   /** 顶栏自适应反色采样回调 */
   onTone?: (t: ChromeTone) => void;
@@ -186,7 +206,7 @@ export function SpotlightHero({
 
       // 非减弱动效模式下，生成旧前景幽灵层顺向抽离
       if (!reduced && items[idx]) {
-        const ghost = buildSnapshot(copyKey, dir, items[idx], logos, posters, meta, visualReady);
+        const ghost = buildSnapshot(copyKey, dir, items[idx], logos, posters, meta, resumeMap, visualReady);
         setExiting(ghost);
         if (exitTimerRef.current != null) window.clearTimeout(exitTimerRef.current);
         exitTimerRef.current = window.setTimeout(() => {
@@ -206,7 +226,7 @@ export function SpotlightHero({
       setFront(back);
       setCopyKey(nextKey);
     },
-    [idx, n, front, items, logos, posters, meta, visualReady, copyKey, reduced, backdropOf],
+    [idx, n, front, items, logos, posters, meta, resumeMap, visualReady, copyKey, reduced, backdropOf],
   );
 
   const step = useCallback((delta: -1 | 1) => goTo(idx + delta, delta), [goTo, idx]);
@@ -278,10 +298,14 @@ export function SpotlightHero({
     };
   }, [n, copyKey, paused]);
 
-  // 上报环境光主图与顶栏亮度反色采样
+  // 上报环境光主图、当前条目（供按需续播解析）与顶栏亮度反色采样
   useEffect(() => {
     onActiveSrc?.(activeSrc || null);
   }, [activeSrc, onActiveSrc]);
+
+  useEffect(() => {
+    onActiveItem?.(activeItem ?? null);
+  }, [activeItem, onActiveItem]);
 
   useEffect(() => {
     if (!onTone) return;
@@ -300,7 +324,16 @@ export function SpotlightHero({
 
   if (n === 0 || !activeItem) return null;
 
-  const currentSnap = buildSnapshot(copyKey, slideDir, activeItem, logos, posters, meta, visualReady);
+  const currentSnap = buildSnapshot(
+    copyKey,
+    slideDir,
+    activeItem,
+    logos,
+    posters,
+    meta,
+    resumeMap,
+    visualReady,
+  );
   const heroVars = {
     "--sphot-bg-fade": `${BG_SPRING_MS}ms`,
     "--sphot-cycle": `${AUTO_MS}ms`,
@@ -360,20 +393,35 @@ export function SpotlightHero({
           <button
             type="button"
             className="sphot-play-pill"
+            disabled={!isGhost && playingGuid === snap.item.guid}
+            aria-label={snap.playTitle}
             tabIndex={isGhost ? -1 : 0}
             onClick={
               isGhost
                 ? undefined
-                : () => onPlay({ guid: snap.item.guid, title: snap.item.title })
+                : () => {
+                    if (onPlayHero) {
+                      onPlayHero(snap.item);
+                    } else {
+                      onPlay(buildHeroPlayTarget(snap.item, resumeMap?.[snap.item.guid]));
+                    }
+                  }
             }
           >
             <span className="sphot-play-circle" aria-hidden="true">
               <PlayGlyph size={16} />
             </span>
             <span className="sphot-play-stack">
-              <span className="sphot-play-title">播放</span>
+              <span className="sphot-play-title">
+                {!isGhost && playingGuid === snap.item.guid ? "打开中…" : snap.playTitle}
+              </span>
               {snap.playSub && <span className="sphot-play-sub">{snap.playSub}</span>}
             </span>
+            {snap.playProgressPct > 0 && (
+              <span className="sphot-play-progress" aria-hidden="true">
+                <i style={{ width: `${snap.playProgressPct}%` }} />
+              </span>
+            )}
           </button>
 
           <button

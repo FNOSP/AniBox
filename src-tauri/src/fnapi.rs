@@ -306,6 +306,16 @@ fn build_query(query: &[(&str, String)]) -> QuerySpec {
  * 日志（trace 的 ERROR 级落盘），返回给上层的是用户可读提示。 */
 pub(crate) const ERR_AUTH_EXPIRED: &str = "登录已过期，请重新登录";
 
+/// `code=5000 invalid sign` 是否还该重试：**最多一次**。
+///
+/// 飞牛的 5000 多是随机数/时序偶发冲突，重试一次通常就好；但如果服务端**持续**回 5000
+/// （例如签名材料缺失/失效的构建），旧实现在同一 `depth` 上无限递归 `call_inner`，
+/// 每一层都再套一层 future，栈一路涨到 `0xC00000FD`（stack overflow）→ 进程闪退。
+/// 这里把「重试一次」真正落到实现上：第二次起不再重试，按普通业务错误上抛。
+fn should_retry_sign(code: i64, already_retried: bool) -> bool {
+    code == 5000 && !already_retried
+}
+
 /// 是否为「会话失效」：飞牛业务码 -2，或 msg 为 Auth Expired（大小写/前后缀容错）。
 fn is_auth_expired(code: i64, msg: &str) -> bool {
     if code == -2 {
@@ -337,7 +347,7 @@ impl FnClient {
                 tokio::time::sleep(std::time::Duration::from_millis(*backoff_ms)).await;
             }
             match self
-                .call_inner(&base, path, method, token, body.clone(), None, 0)
+                .call_inner(&base, path, method, token, body.clone(), None, 0, false)
                 .await
             {
                 Ok(v) => return Ok(v),
@@ -370,7 +380,7 @@ impl FnClient {
                 tokio::time::sleep(std::time::Duration::from_millis(*backoff_ms)).await;
             }
             match self
-                .call_inner(&base, path, "GET", token, None, Some(spec.clone()), 0)
+                .call_inner(&base, path, "GET", token, None, Some(spec.clone()), 0, false)
                 .await
             {
                 Ok(v) => return Ok(v),
@@ -439,6 +449,7 @@ impl FnClient {
         body: Option<Value>,
         query: Option<QuerySpec>,
         depth: u32,
+        sign_retried: bool,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, String>> + Send + 'a>>
     {
         Box::pin(async move {
@@ -533,7 +544,9 @@ impl FnClient {
                 .to_string();
             if !loc.is_empty() {
                 let (nb, np) = split_redirect(base, &loc);
-                return self.call_inner(&nb, &np, method, token, body, query, depth + 1).await;
+                return self
+                .call_inner(&nb, &np, method, token, body, query, depth + 1, sign_retried)
+                .await;
             }
         }
 
@@ -564,9 +577,14 @@ impl FnClient {
             serde_json::from_str(&text).map_err(|_| format!("HTTP {} 返回非 JSON 数据", status))?;
 
         let code = v.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
-        if code == 5000 {
-            // invalid sign：随机数/时序偶发冲突，重试一次（对齐 request.ts 重试逻辑）
-            return self.call_inner(base, path, method, token, body, query, depth).await;
+        if should_retry_sign(code, sign_retried) {
+            // invalid sign：随机数/时序偶发冲突，重试一次（对齐 request.ts 重试逻辑）。
+            // **只重试一次**：服务端持续回 5000 时（例如签名材料缺失/失效的构建），
+            // 原来的同 depth 递归会无限套下去 → 栈溢出（0xC00000FD）→ 进程闪退；
+            // 重试过一次仍失败就落到下面的 `code != 0` 分支，按普通业务错误上抛。
+            return self
+                .call_inner(base, path, method, token, body, query, depth, true)
+                .await;
         }
         if code != 0 {
             // [lc-1654] 飞牛部分未实现路由回的是 `{"message":"Not Implemented..."}`（没有 `msg`），
@@ -673,5 +691,19 @@ mod lc1993_tests {
         assert!(!is_auth_expired(-1, "Invalid Params"));
         assert!(!is_auth_expired(-14, "Task duplicate"));
         assert!(!is_auth_expired(0, "ok"));
+    }
+
+    /// `code=5000 invalid sign` **只重试一次**：重试过仍失败必须放弃。
+    /// 否则服务端持续回 5000 时（签名材料缺失/失效的构建），`call_inner` 会在同一 depth
+    /// 上无限递归 → 栈溢出（0xC00000FD）→ 进程闪退。
+    #[test]
+    fn sign_retry_is_bounded_to_once() {
+        assert!(should_retry_sign(5000, false), "第一次遇到 5000 应重试");
+        assert!(
+            !should_retry_sign(5000, true),
+            "已经重试过一次就必须放弃（否则无限递归 → 栈溢出）"
+        );
+        assert!(!should_retry_sign(0, false), "成功响应不重试");
+        assert!(!should_retry_sign(-6, false), "其它业务码不重试");
     }
 }

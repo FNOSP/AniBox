@@ -668,24 +668,30 @@ function App() {
   );
 
   /* ── dev 调试：真实更新弹窗 ──
-     控制台调用 `__aniboxRealUpdate("3.9.0")` 打开可点击的更新弹窗，
-     按钮会真正调用 update_download / update_install。 */
+     控制台调用 `__aniboxRealUpdate("4.5.0")` 打开可点击的更新弹窗，
+     按钮会真正调用 update_download / update_install（点「稍后提醒」将转后台下载并在完成后自动弹出安装更新页）。 */
   useEffect(() => {
     if (!import.meta.env.DEV) return;
-    const openRealUpdate = (version = "3.9.0", type: "full" | "hotfix" = "full") => {
-      setUpdatePrompt({
-        info: {
-          hasUpdate: true,
-          currentVersion: "v4.0.0",
-          latestVersion: version,
-          updateType: type,
-          notes: "真实下载测试：点击下方按钮将调用 update_download / update_install。",
-          publishedAt: "",
-          downloadUrl: "",
-          patchUrl: "",
-          htmlUrl: "https://github.com/FNOSP/AniBox/releases",
-        },
-      });
+    const openRealUpdate = (version = "4.5.0", type: "full" | "hotfix" = "full") => {
+      const info: UpdateCheckResult = {
+        hasUpdate: true,
+        currentVersion: "4.6.0",
+        latestVersion: version,
+        updateType: type,
+        notes:
+          "## 模拟更新推送测试\n\n" +
+          "- 点击「**稍后提醒**」后，应用将在后台自动静默下载真实安装包；\n" +
+          "- 后台下载完成后，将自动弹出「**新版本已就绪**」安装更新页面；\n" +
+          "- 下载新版本或升级重启后，旧版本安装包会自动清理。",
+        publishedAt: "2026-11-28",
+        downloadUrl: "",
+        patchUrl: "",
+        htmlUrl: "https://github.com/FNOSP/AniBox/releases",
+        source: "自建镜像（模拟触发）",
+      };
+      readyPromptedVersions.current.delete(version);
+      updateManager.syncFromCheck(info);
+      setUpdatePrompt({ info });
     };
     window.__aniboxRealUpdate = openRealUpdate;
     return () => {
@@ -2646,6 +2652,7 @@ function App() {
             if (settings.updateRemindOff === true) return;
             updateManager.deferAndBackgroundDownload(updatePrompt.info);
           }}
+          onOpenSponsor={() => setSponsorOpen(true)}
           onClose={() => setUpdatePrompt(null)}
         />
       )}

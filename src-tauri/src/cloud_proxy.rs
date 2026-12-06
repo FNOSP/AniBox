@@ -130,7 +130,7 @@ pub async fn ensure_proxy() -> Result<u16, String> {
 pub async fn register(
     provider: &str,
     file_id: &str,
-    name: &str,
+    _name: &str,
     referer: &str,
     ua: &str,
     extra_headers: Vec<(String, String)>,

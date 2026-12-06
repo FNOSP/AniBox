@@ -587,7 +587,7 @@ pub fn show_detail_json(provider: &str, title: &str) -> Option<Value> {
         "type": if is_tv { "TV" } else { "Movie" },
         "overview": m.overview,
         "vote_average": if m.rating > 0.0 { format!("{:.1}", m.rating) } else { String::new() },
-        "duration": g.files.first().map(|f| 0).unwrap_or(0),
+        "duration": g.files.first().map(|_f| 0).unwrap_or(0),
     });
     if is_tv {
         v["tv_title"] = json!(g.title);
@@ -727,6 +727,7 @@ pub fn episodes_as_json(provider: &str, title: &str, season: u32) -> Option<Valu
 
 /// 电影（`kind=movie`）在详情页也走「选集」区？不 —— 电影只有一条文件，
 /// 由 `get_episodes` 返回单集即可（`DetailView` 对电影不拉季集，这里仅作兜底）。
+#[allow(dead_code)]
 pub fn movie_file_json(provider: &str, title: &str) -> Option<Value> {
     let (g, _m) = resolve_show(provider, title)?;
     let f = g.files.first()?;

@@ -215,6 +215,7 @@ fn now_ms() -> u64 {
 //     "剧名/S01/01.mkv" 这种只靠文件名出不了标题的结构才能补上。
 
 /// 老签名（无文件夹提示）。等价于不带文件夹调用 parse_with_folder。
+#[allow(dead_code)]
 pub fn parse_name(raw: &str) -> crate::cloud_parse::Parsed {
     crate::cloud_parse::parse(raw, None)
 }

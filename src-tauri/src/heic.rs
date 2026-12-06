@@ -12,7 +12,6 @@
 //! 探针验证：tests/spikes/heic_de265_probe.py（400×572 真实封面全链路 PASS）。
 
 use std::ffi::{c_char, c_int, c_void};
-use std::sync::OnceLock;
 
 /// HEIC 判定：ftyp box 的 brand 含 heic/heix/hevc/hevx（guoapp isHEICImage 同口径）。
 pub fn is_heic(data: &[u8]) -> bool {
@@ -101,6 +100,7 @@ impl<'a> Reader<'a> {
         }
         Ok(v)
     }
+    #[allow(dead_code)]
     fn err(&self) -> bool {
         false // take/uint 失败即返回 Err，无需粘滞标志
     }
@@ -284,7 +284,7 @@ pub fn extract_annexb(data: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
         return Err("HEIC 解码配置无效".into());
     }
     let mut annexb = Vec::with_capacity(item.len() + 64);
-    let mut push_nal = |out: &mut Vec<u8>, nal: &[u8]| -> Result<(), String> {
+    let push_nal = |out: &mut Vec<u8>, nal: &[u8]| -> Result<(), String> {
         if nal.len() < 2 || nal.len() > MAX - 4 - out.len() {
             return Err("HEIC 编码数据长度无效".into());
         }
@@ -336,6 +336,7 @@ struct De265 {
     get_image_width: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     get_image_height: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     get_image_plane: unsafe extern "C" fn(*mut c_void, c_int, *mut c_int) -> *mut u8,
+    #[allow(dead_code)]
     get_error_text: unsafe extern "C" fn(c_int) -> *const c_char,
 }
 

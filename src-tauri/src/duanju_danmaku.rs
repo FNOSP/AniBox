@@ -23,8 +23,10 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// 单页时间窗（毫秒）。80ms 是实测较优值：一集 2 分钟约 12 页，兼顾请求数与丢帧率。
+#[allow(dead_code)]
 const PAGE_WINDOW_MS: i64 = 30_000;
 /// 单集最多翻多少页（防上游 nextMs 异常时死循环）。30s × 100 = 50 分钟，远超短剧单集。
+#[allow(dead_code)]
 const MAX_PAGES: usize = 100;
 /// 单集弹幕上限（防极端剧集把 ASS 撑爆）。
 const MAX_ITEMS: usize = 4000;
@@ -37,6 +39,7 @@ pub struct DanmakuItem {
 }
 
 /// 弹幕失败原因（区分「这集没有弹幕」和「拉取失败」，前端提示不同）。
+#[allow(dead_code)]
 #[derive(Debug)]
 pub enum DanmakuError {
     /// 本集确实没有弹幕（total=0）——不算错误

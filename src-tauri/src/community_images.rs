@@ -157,7 +157,7 @@ fn decode_image(bytes: &[u8]) -> Result<(image::DynamicImage, u32, u32), String>
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| format!("图片读取失败: {e}"))?;
-    let mut limits = image::io::Limits::default();
+    let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_EDGE);
     limits.max_image_height = Some(MAX_EDGE);
     // max_alloc 保持默认 512MiB —— 第二道炸弹防线

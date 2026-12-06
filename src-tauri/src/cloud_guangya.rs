@@ -26,6 +26,7 @@ const CLIENT_ID: &str = "aMe-8VSlkrbQXpUR";
 const ACCOUNT_BASE: &str = "https://account.guangyapan.com";
 const API_BASE: &str = "https://api.guangyapan.com";
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+#[allow(dead_code)]
 const UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36";
 

@@ -2387,9 +2387,9 @@ async fn get_media_versions(state: State<'_, AppState>, guid: String) -> Result<
                 .map(|s| s.trim().to_string())
         })
         .unwrap_or_default();
-    /// [lc-2396] 技术规格区用的**当前版本附加信息**：音频流摘要 + 字幕流数量 + 容器格式。
-    /// 全部来自同一次 `stream/list` 响应的 `audio_streams` / `subtitle_streams` / `files[]`，
-    /// 不额外发请求。取不到的项留空，前端那一格显示「—」（不编数字）。
+    // [lc-2396] 技术规格区用的**当前版本附加信息**：音频流摘要 + 字幕流数量 + 容器格式。
+    // 全部来自同一次 `stream/list` 响应的 `audio_streams` / `subtitle_streams` / `files[]`，
+    // 不额外发请求。取不到的项留空，前端那一格显示「—」（不编数字）。
     let media_specs = {
         // 音频流：优先挑 play/info 记住的 audio_guid；没有就取第一条。
         let audio_arr = data
@@ -4869,8 +4869,6 @@ fn show_main_window(app: &tauri::AppHandle) {
 fn install_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    // default_window_icon 是 Manager trait 的方法（show_main_window 里另有一处局部 use）
-    use tauri::Manager;
 
     let show_i = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
     let quit_i = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;

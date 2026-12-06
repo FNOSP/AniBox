@@ -15,6 +15,7 @@ struct Dict {
     studios: Vec<StudioRec>,
 }
 
+#[allow(dead_code)]
 #[derive(Deserialize, Clone)]
 pub struct StudioRec {
     /// 标准名（一般是英文缩写）
@@ -29,6 +30,7 @@ pub struct StudioRec {
     pub prefixes: Vec<String>,
 }
 
+#[allow(dead_code)]
 struct Data {
     tags: std::collections::BTreeMap<String, String>,
     studios: Vec<StudioRec>,
@@ -80,6 +82,7 @@ pub fn tag_zh_list(tags: &[String]) -> Vec<String> {
 }
 
 /// 厂商名 → (标准名, 中文俗称)。命中别名/番号前缀/标准名都算；查不到返回原名+空中文。
+#[allow(dead_code)]
 pub fn studio_label(name: &str) -> (String, String) {
     let n = name.trim();
     if n.is_empty() {

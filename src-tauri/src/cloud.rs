@@ -2289,7 +2289,7 @@ pub(crate) async fn resolve_play(
         // 123：POST file/download_info（GET 404）+ 文件元数据六项 + K/V 签名
         "123" => {
             let cred = require_cred("123", &["access_token"])?;
-            let token = cred.get("access_token").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let _token = cred.get("access_token").and_then(|x| x.as_str()).unwrap_or("").to_string();
             let meta = crate::cloud_123::p123_metadata(file_id).await?;
             let body = json!({
                 "driveId": 0,

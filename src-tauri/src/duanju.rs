@@ -114,21 +114,23 @@ fn with_core<T>(f: impl FnOnce(&libloading::Library) -> Result<T, String>) -> Re
 
 /// 调用核心并解析 envelope `{ok, error|data}`；ok=false 时 Err(error)。
 unsafe fn core_call(lib: &libloading::Library, body: &str) -> Result<Value, String> {
-    let req = lib
-        .get::<libloading::Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_char>>(
+    let req = unsafe {
+        lib.get::<libloading::Symbol<unsafe extern "C" fn(*const c_char) -> *mut c_char>>(
             b"DuanjuRequest\0",
         )
-        .map_err(|e| format!("短剧核心缺少入口 DuanjuRequest: {e}"))?;
+    }
+    .map_err(|e| format!("短剧核心缺少入口 DuanjuRequest: {e}"))?;
     let input = CString::new(body).map_err(|_| "请求含空字节")?;
-    let ptr = req(input.as_ptr());
+    let ptr = unsafe { req(input.as_ptr()) };
     if ptr.is_null() {
         return Err("短剧核心没有返回结果".into());
     }
-    let out = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-    let free = lib
-        .get::<libloading::Symbol<unsafe extern "C" fn(*mut c_char)>>(b"DuanjuFree\0")
-        .map_err(|e| format!("短剧核心缺少入口 DuanjuFree: {e}"))?;
-    free(ptr);
+    let out = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+    let free = unsafe {
+        lib.get::<libloading::Symbol<unsafe extern "C" fn(*mut c_char)>>(b"DuanjuFree\0")
+    }
+    .map_err(|e| format!("短剧核心缺少入口 DuanjuFree: {e}"))?;
+    unsafe { free(ptr) };
     let v: Value = serde_json::from_str(&out).map_err(|e| format!("短剧核心返回无法解析: {e}"))?;
     if v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) {
         Ok(v.get("data").cloned().unwrap_or(Value::Null))
@@ -695,7 +697,8 @@ async fn play_impl(
         }
     }
     let t0 = std::time::Instant::now();
-    crate::libmpv::trace("[duanju] → player::launch 开始");    crate::player::launch(
+    crate::libmpv::trace("[duanju] → player::launch 开始");
+    let _ = crate::player::launch(
         app,
         state,
         &cfg,

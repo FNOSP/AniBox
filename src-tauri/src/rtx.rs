@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 /// `script-opts/fntv_rtx.conf` 路径。
+#[allow(dead_code)]
 fn conf_path(app: &tauri::AppHandle) -> Option<PathBuf> {
     crate::config::mpv_portable_config_dir(app)
         .map(|d| d.join("script-opts").join("fntv_rtx.conf"))

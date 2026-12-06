@@ -283,6 +283,7 @@ pub fn scannable(source_id: &str) -> bool {
 }
 
 /// 给库索引用的来源展示名（前端不必再拼字符串）。
+#[allow(dead_code)]
 pub fn source_label(source_id: &str) -> String {
     let (kind, real) = SourceKind::split(source_id);
     match kind {

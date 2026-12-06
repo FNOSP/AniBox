@@ -25,6 +25,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// 当前已收编的 mpv 顶层窗口（isize，全仓 HWND 约定；None = 未收编 / 已失效清理）。
 static MPV_HWND: Mutex<Option<isize>> = Mutex::new(None);
 /// 上一次主窗口物理位置（Moved 求位移差用；None = 首跳，忽略绝对跳变）。
+#[allow(dead_code)]
 static LAST_MAIN_POS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 
 // ───────────────────────── 查找 mpv 顶层窗口 ─────────────────────────
@@ -88,6 +89,7 @@ pub fn set_hwnd(hwnd: isize) {
 }
 
 /// 清槽（mpv 退出 / 窗口失效时）。
+#[allow(dead_code)]
 pub fn clear_hwnd() {
     *MPV_HWND.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
@@ -117,6 +119,7 @@ pub fn get_hwnd() -> Option<isize> {
 /// mpv.exe 资源里的 IDI_ICON1 组），Win11 任务栏按钮取类图标而非窗口图标槽，
 /// 所以运行时跨进程 WM_SETICON 改了也看不见效果（实测日志"设成功"、任务栏不变）。
 /// 图标由构建期 tools/patch-mpv-icon.mjs 直接写进 mpv.exe 资源，见该脚本注释。
+#[allow(dead_code)]
 pub fn follow_move(mpv_hwnd: isize, dx: i32, dy: i32) {
     if dx == 0 && dy == 0 {
         return;
@@ -151,6 +154,7 @@ pub fn follow_move(mpv_hwnd: isize, dx: i32, dy: i32) {
 /// 与上次主窗口物理位置求位移差后平移已收编的 mpv 窗口。
 /// 首跳（上次位置为 None）忽略——应用启动 / 从托盘恢复时的绝对跳变不应拖动 mpv。
 /// Moved 事件拖动期高频触发，这里**不做逐事件 trace**（会刷爆诊断日志）。
+#[allow(dead_code)]
 pub fn on_main_moved(x: i32, y: i32) {
     let mut last = LAST_MAIN_POS.lock().unwrap_or_else(|e| e.into_inner());
     let Some((lx, ly)) = *last else {

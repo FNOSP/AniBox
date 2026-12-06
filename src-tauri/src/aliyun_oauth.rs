@@ -369,7 +369,7 @@ pub async fn aliyun_oauth_login(app: tauri::AppHandle) -> Result<Value, String> 
     let nav_tx = tx.clone();
     let nav_state = state.clone();
 
-    let mut b = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(parsed))
+    let b = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(parsed))
         .title("登录阿里云盘")
         .inner_size(520.0, 700.0)
         /* [lc-2619] **不要用 incognito(true)**：Windows 上创建 InPrivate WebView2 会

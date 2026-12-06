@@ -79,6 +79,7 @@ pub const IMG_MIRRORS: &[&str] = &[
 ];
 
 /// 公共镜像兜底列表（自建不可用时前端可据此换源）。
+#[allow(dead_code)]
 pub const IMG_MIRRORS_FALLBACK: &[&str] = &["i.pixiv.re", "i.pixiv.cat", "i.pixiv.nl"];
 
 /// [lc-2361] Pixiv 的硬编码 fallback IP —— **照抄 Pixiv-Shaft 的 `CronetInterceptor`**。
@@ -748,7 +749,7 @@ pub async fn pixiv_login_window(
         let _ = &close_app;
     });
 
-    let window = b.build().map_err(|e| format!("打开登录窗口失败: {e}"))?;
+    let _window = b.build().map_err(|e| format!("打开登录窗口失败: {e}"))?;
 
     // 轮询等待用户登录完成：每 1.5s 检查一次 cookie 里有没有 PHPSESSID。
     // 最多等 5 分钟（够慢的人登录），期间窗口被用户关掉就提前退出。

@@ -21,8 +21,6 @@ use serde_json::{json, Value};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::AppState;
-
 /// 服务根地址。留空则整个评论功能隐藏（自建用户可完全离线）。
 pub const DEFAULT_BASE: &str = "https://inbox.690075.xyz";
 
@@ -159,6 +157,7 @@ pub struct CommentPage {
     pub total: i64,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkRef {
@@ -168,6 +167,7 @@ pub struct WorkRef {
     pub title: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MyComment {

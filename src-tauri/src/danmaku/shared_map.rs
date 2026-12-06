@@ -30,9 +30,11 @@ pub const DEFAULT_BASE: &str = "https://inbox.690075.xyz";
 /// 解析超时。短是刻意的：这是加速层，慢就不该等。
 const RESOLVE_TIMEOUT_MS: u64 = 2500;
 /// 写入超时。用户已经选完了，多等一会儿无所谓，但也不能挂住 UI。
+#[allow(dead_code)]
 const SAVE_TIMEOUT_MS: u64 = 6000;
 
 /// 一次解析的结果。
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SharedMapping {
     pub episode_id: String,
@@ -49,6 +51,7 @@ pub struct SharedMapping {
 ///   ④ 小写
 ///
 /// 不做「去括号」「去季后缀」这类语义归一化 —— 那会把不同作品混成一条。
+#[allow(dead_code)]
 pub fn norm_title(raw: &str) -> String {
     // ① 全角 → 半角
     let mut s = String::with_capacity(raw.len());
@@ -132,6 +135,7 @@ pub async fn resolve(
 ///
 /// 返回值说明：`Ok(true)` = 已共享；`Ok(false)` = 服务端未配置（功能关闭）；
 /// `Err` = 试过了但失败（调用方只记日志，不打扰用户）。
+#[allow(dead_code)]
 pub async fn save(
     http: &reqwest::Client,
     base: &str,
@@ -181,6 +185,7 @@ pub async fn save(
     Err(format!("共享映射写入失败 HTTP {status}: {}", truncate(&body, 200)))
 }
 
+#[allow(dead_code)]
 fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();

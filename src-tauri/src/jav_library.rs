@@ -396,6 +396,7 @@ pub fn extract_physique(texts: &[&str]) -> (String, u32, u32) {
 }
 
 /// 站点评分归一（移植 rating.py）：≤5 视为 5 分制 ×2；≤10 原样；>10 当百分制 ÷10。
+#[allow(dead_code)]
 pub fn rating_to_ten(v: f64) -> f64 {
     if v <= 0.0 {
         return 0.0;
@@ -2456,7 +2457,7 @@ pub async fn jav_ai_translate(
 /// 飞牛媒体库清单 + 各库的 JAV 刮削开关现状
 #[tauri::command]
 pub async fn jav_fnos_libs(
-    app: AppHandle,
+    _app: AppHandle,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
@@ -2510,7 +2511,7 @@ pub async fn jav_fnos_libs(
 
 /// 开/关某个飞牛媒体库的番号刮削
 #[tauri::command]
-pub async fn jav_fnos_set_lib(app: AppHandle, guid: String, title: String, enabled: bool) -> Result<Value, String> {
+pub async fn jav_fnos_set_lib(_app: AppHandle, guid: String, title: String, enabled: bool) -> Result<Value, String> {
     let mut js = crate::jav_settings::load();
     let guid = guid.trim().to_string();
     if guid.is_empty() {
@@ -2541,7 +2542,7 @@ pub async fn jav_fnos_set_lib(app: AppHandle, guid: String, title: String, enabl
 /// 用户勾选库 = 全量入库：番号命中的按番号刮削，没命中的以「无番号」入库，
 /// 刮削成功的每个视频在 JavHub 单独成卡。
 #[tauri::command]
-pub async fn jav_fnos_scan(app: AppHandle, state: tauri::State<'_, crate::AppState>) -> Result<Value, String> {
+pub async fn jav_fnos_scan(_app: AppHandle, state: tauri::State<'_, crate::AppState>) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
     if cfg.token.is_empty() {
         return Err("未登录飞牛".into());
@@ -2631,7 +2632,7 @@ pub async fn jav_fnos_scan(app: AppHandle, state: tauri::State<'_, crate::AppSta
             let mut queue: std::collections::VecDeque<(String, String, usize)> =
                 std::collections::VecDeque::new();
             queue.push_back((guid.clone(), title.clone(), 0));
-            while let Some((fguid, fname, depth)) = queue.pop_front() {
+            while let Some((fguid, _fname, depth)) = queue.pop_front() {
                 if calls >= MAX_CALLS_PER_LIB || depth >= MAX_DEPTH {
                     continue;
                 }
@@ -2754,7 +2755,7 @@ pub async fn jav_local_scan(app: AppHandle) -> Result<Value, String> {
     let skip: Vec<String> = js.scan.skip_dirs.iter().map(|x| x.to_ascii_lowercase()).collect();
     let prefixes: Vec<String> = js.scan.skip_prefixes.iter().map(|x| x.to_ascii_lowercase()).collect();
     let max_depth = js.scan.max_depth as usize;
-    let root_of = |provider: &str| provider.strip_prefix("local:").unwrap_or(provider).to_string();
+    let _root_of = |provider: &str| provider.strip_prefix("local:").unwrap_or(provider).to_string();
 
     let results: Vec<Value> = tauri::async_runtime::spawn_blocking(move || {
         let mut results: Vec<Value> = Vec::new();

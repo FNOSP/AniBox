@@ -291,6 +291,7 @@ fn pipe_path(name: &str) -> String {
 ///     UA 由 `--user-agent` / IPC `user-agent` 单独下发即可（实测 ffmpeg(hls) 的
 ///     **分片**请求同样带上，不需要在 header-fields 里重复）。
 /// 值里含逗号的头一律不进 http-header-fields（进去了必然被撕碎，宁缺毋滥）。
+#[allow(dead_code)]
 pub fn normalize_http_headers(
     referrer: Option<&str>,
     ua: Option<&str>,
@@ -358,6 +359,7 @@ pub fn normalize_http_headers_extra(
 /// 「先 idle 启动 + IPC 设头 + IPC loadfile」的老形态 ⇒ 头常常没设上就 loadfile 了 ⇒
 /// 源站拒流 ⇒ **窗口起来但播不动、且没有任何报错**。改走启动参数后，
 /// mpv 一启动就带着头去加载直链，全程零启动期 IPC。
+#[allow(dead_code)]
 pub fn http_header_args(referrer: Option<&str>, ua: Option<&str>) -> Vec<String> {
     http_header_args_extra(referrer, ua, &[])
 }
@@ -997,6 +999,7 @@ impl MpvSession {
                 let mut vwh_req: Option<u64> = None;
                 let mut vwh_stage = 0u8; // 0=空闲 1=等 video-params/w 2=等 video-params/h
                 let mut vwh_w: i64 = 0;
+                #[allow(unused_assignments)]
                 let mut vwh_h: i64 = 0;
                 // [lc-2233] 读线程改 **Peek 门控**：管道里有数据才发 `read_line`，
                 // 任何时候都不在句柄上留挂起的读 → 同句柄的写不再被串行化阻塞

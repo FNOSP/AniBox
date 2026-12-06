@@ -298,12 +298,12 @@ struct EpMarker {
     season: Option<u32>,
     episode: u32,
     /// 命中形态：0=SxxEyy，1=EPxx，2=第x集
+    #[allow(dead_code)]
     form: u8,
 }
 
 fn ep_marker_at(src: &str) -> Option<EpMarker> {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    static RE_BRACKET_EP: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
         regex::Regex::new(
             r"(?i)[Ss](\d{1,2})\s*[Ee×xX](\d{1,4})|(?:^|[\s._\-\[])E[Pp]?\.?\s*(\d{1,4})(?:[\s._\-\]]|$)|第\s*([一二三四五六七八九十两零〇\d]{1,6})\s*[集话話]",

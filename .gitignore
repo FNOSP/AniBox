@@ -165,5 +165,6 @@ src-tauri/resources/danmu-api/.cache/
 /tools/packager-gui.ps1
 /tools/packager-web.html
 /tools/packager-web.ps1
+/tools/packager/
 /resource/wiki/update-check.json
 /AniBox-logo.png

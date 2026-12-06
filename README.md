@@ -210,7 +210,7 @@ git clone https://github.com/FNOSP/AniBox.git
 cd AniBox
 npm install
 
-# 2. 启动开发模式（或使用 dev.cmd 自动清理残留进程后启动）
+# 2. 启动开发模式
 npm run tauri dev
 
 # 3. 仅构建前端 / 跑 Rust 单元测试

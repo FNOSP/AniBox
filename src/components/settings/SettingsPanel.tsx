@@ -52,6 +52,7 @@ import {
   Webview2Status,
 } from "../../types";
 import { formatSpeed, normalizeCheck } from "../../lib/update";
+import { updateManager, type UpdateRuntimeState } from "../../lib/updateManager";
 // [liquid-theme] 音效试听：只在用户点按钮时创建 AudioContext（Autoplay 政策要求手势内解锁）
 import { auditionLiquidStage, createLiquidAudio, type LiquidAudio } from "../liquid-theme/audio";
 
@@ -757,14 +758,21 @@ export function SettingsPanel({
       setWv2Busy(false);
     }
   }, []);
-  const [upd, setUpd] = useState<UpdateCheckResult | null>(lastCheck);
+  const initMgr = updateManager.getState();
+  const [upd, setUpd] = useState<UpdateCheckResult | null>(() => lastCheck ?? initMgr.checkInfo);
   const [updChecking, setUpdChecking] = useState(false);
   const [updError, setUpdError] = useState("");
-  const [downloading, setDownloading] = useState(false);
-  const [downloaded, setDownloaded] = useState<UpdateDownloadResult | null>(lastDownload);
+  const [downloading, setDownloading] = useState(() => initMgr.phase === "downloading");
+  const [downloaded, setDownloaded] = useState<UpdateDownloadResult | null>(() =>
+    initMgr.downloaded
+      ? { path: initMgr.downloaded.path, size: initMgr.downloaded.size }
+      : lastDownload,
+  );
   const [applying, setApplying] = useState(false);
   const [patchApplied, setPatchApplied] = useState(false);
-  const [progress, setProgress] = useState<{ percent: number; message: string; speed: number } | null>(null);
+  const [progress, setProgress] = useState<{ percent: number; message: string; speed: number } | null>(
+    () => (initMgr.phase === "downloading" ? initMgr.progress : null),
+  );
   const [showNotes, setShowNotes] = useState(false);
   // 「检测源」探测结果与冷却
   const [probe, setProbe] = useState<UpdateProbeReport | null>(null);
@@ -788,8 +796,13 @@ export function SettingsPanel({
     try {
       const raw = await invoke<unknown>("update_check");
       const r = normalizeCheck(raw);
+      updateManager.syncFromCheck(r);
       lastCheck = r;
       setUpd(r);
+      if (r.hasUpdate && r.updateType === "full" && r.cachedDownload?.path) {
+        lastDownload = r.cachedDownload;
+        setDownloaded(r.cachedDownload);
+      }
       // 命中热补丁时再取一次 patch_check 的权威说明（失败不影响主流程）
       if (r.hasUpdate && r.updateType === "hotfix") {
         try {
@@ -819,9 +832,7 @@ export function SettingsPanel({
     setUpdError("");
     setProgress({ percent: 0, message: "准备下载…", speed: 0 });
     try {
-      const r = await invoke<UpdateDownloadResult>("update_download", {
-        version: upd.latestVersion,
-      });
+      const r = await updateManager.startDownload(upd, { background: false });
       lastDownload = r;
       setDownloaded(r);
       setProgress({ percent: 100, message: "下载完成", speed: 0 });
@@ -837,11 +848,13 @@ export function SettingsPanel({
     cancelRequested.current = true;
     setProgress((p) => (p ? { ...p, message: "正在取消…" } : p));
     try {
-      await invoke("update_cancel");
+      await updateManager.cancelDownload(upd?.latestVersion);
+      setDownloading(false);
+      setProgress(null);
     } catch (e) {
       setUpdError(String(e));
     }
-  }, []);
+  }, [upd?.latestVersion]);
 
   const applyPatch = useCallback(async () => {
     if (!upd) return;
@@ -962,10 +975,36 @@ export function SettingsPanel({
     return () => window.removeEventListener("keydown", h);
   }, [requestClose, refresh, showDisclaimer, checkWebview2]);
 
-  /* [更新与维护] 监听下载/补丁进度事件；组件卸载时取消监听。
-     兼容：percent 缺省时用 loaded/total 现算；message 缺省时退回 phase。 */
+  /* [更新与维护] 同步全局更新调度器状态（含后台下载进度与就绪包）+ 监听热补丁 patch-progress。 */
   useEffect(() => {
-    const onProgress = (e: { payload: unknown }) => {
+    const syncMgr = (st: UpdateRuntimeState) => {
+      if (st.checkInfo) {
+        lastCheck = st.checkInfo;
+        setUpd((prev) => prev ?? st.checkInfo);
+      }
+      if (st.phase === "downloading") {
+        setDownloading(true);
+        if (st.progress) setProgress(st.progress);
+      } else {
+        setDownloading(false);
+        if (st.downloaded) {
+          const dl = { path: st.downloaded.path, size: st.downloaded.size };
+          lastDownload = dl;
+          setDownloaded(dl);
+          setProgress({ percent: 100, message: "安装包已就绪", speed: 0 });
+        } else if (st.phase === "idle") {
+          setDownloaded((cur) => {
+            if (!cur) return cur;
+            lastDownload = null;
+            return null;
+          });
+        }
+      }
+    };
+    syncMgr(updateManager.getState());
+    const unsub = updateManager.subscribe(syncMgr);
+
+    const onPatchProgress = (e: { payload: unknown }) => {
       const p = (e.payload ?? {}) as Partial<UpdateProgress> & Record<string, unknown>;
       let percent = Number(p.percent);
       if (!Number.isFinite(percent)) {
@@ -982,10 +1021,9 @@ export function SettingsPanel({
         speed: Number.isFinite(speed) && speed > 0 ? speed : 0,
       });
     };
-    const u1 = listen("update-progress", onProgress);
-    const u2 = listen("patch-progress", onProgress);
+    const u2 = listen("patch-progress", onPatchProgress);
     return () => {
-      u1.then((f) => f()).catch(() => {});
+      unsub();
       u2.then((f) => f()).catch(() => {});
     };
   }, []);

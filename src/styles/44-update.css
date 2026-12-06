@@ -76,6 +76,11 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
 }
+.upx-badge.ready {
+  color: var(--good);
+  background: var(--good-bg);
+  border-color: var(--good-border);
+}
 .upx-hdm {
   flex: 1 1 auto;
   min-width: 0;
@@ -108,6 +113,11 @@
   color: var(--accent);
   font-size: var(--fs-cap);
   font-weight: 600;
+}
+.upx-chip.ready {
+  border-color: var(--good-border);
+  background: var(--good-bg);
+  color: var(--good);
 }
 .upx-chip.hot {
   border-color: color-mix(in srgb, var(--gold) 45%, transparent);

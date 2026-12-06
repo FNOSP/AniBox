@@ -574,6 +574,8 @@ export type UpdateCheckResult = {
   /** >0 表示命中 30s 冷却缓存，未真正请求 */
   cooldownRemaining?: number;
   fromCache?: boolean;
+  /** 本地已下载校验就绪的最新版安装包（命中可直接弹出安装更新，无需重复下载） */
+  cachedDownload?: UpdateDownloadResult | null;
 };
 
 /** [更新与维护] `update_source_probe` 的单源探测结果 */

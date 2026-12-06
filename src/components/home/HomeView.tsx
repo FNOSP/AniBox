@@ -1,5 +1,5 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Clapperboard as IcoClapL, Film as IcoFilmL, ImagePlus as IcoImagePlusL, RotateCcw as IcoRotateL, Settings as IcoGearL, X as IcoXL } from "lucide-react";
 import { PosterCard } from "../common/PosterCard";
@@ -9,6 +9,13 @@ import { CarouselView } from "./CarouselView";
 import { SpotlightHero } from "./SpotlightHero";
 import { pick } from "../../lib/format";
 import type { HeroMeta } from "../../lib/heroMeta";
+import {
+  buildContinueResumeMap,
+  buildHeroPlayTarget,
+  isSeriesMediaItem,
+  resolveHeroSeriesResume,
+  type HeroResumeInfo,
+} from "../../lib/heroResume";
 import { imgUrl, pickLargestImg } from "../../lib/images";
 import { loadCustomCovers, resetLibraryCover, resolveDefaultCover, uploadLibraryCover } from "../../lib/libCovers";
 import { ChromeTone, Lib, MediaItem, PlayItem, PlayTarget } from "../../types";
@@ -106,10 +113,103 @@ export function HomeView({
   const heroStageRef = useRef<HTMLDivElement | null>(null);
   const heroContRef = useRef<HTMLElement | null>(null);
   const launchScrolled = useRef(false);
-  const validContinue = continueList.filter(
-    (raw) => String(pick(raw, ["type"]) ?? "") !== "LiveChannel",
+  const validContinue = useMemo(
+    () => continueList.filter((raw) => String(pick(raw, ["type"]) ?? "") !== "LiveChannel"),
+    [continueList],
   );
   const hasContinue = validContinue.length > 0;
+
+  // 轮播续播映射：
+  // 1) 优先零请求匹配首页 continueList（飞牛 play/list 已含上次播放的剧级 guid + 具体集 playGuid）；
+  // 2) 对未命中 continueList 的剧集，在当前展示或点击播放时按需经 get_seasons + get_episodes
+  //    解析上次播放记录（未看过则回落第 1 集），彻底杜绝传剧级 guid 导致飞牛直接播最新一集。
+  const continueResumeMap = useMemo(
+    () => buildContinueResumeMap(carousel, validContinue),
+    [carousel, validContinue],
+  );
+  const [seriesResumeCache, setSeriesResumeCache] = useState<
+    Record<string, HeroResumeInfo | null>
+  >({});
+  const pendingSeriesRef = useRef<Set<string>>(new Set());
+  const [activeHeroItem, setActiveHeroItem] = useState<MediaItem | null>(null);
+  const [heroPlayingGuid, setHeroPlayingGuid] = useState<string | null>(null);
+
+  // 继续观看列表刷新（如刚播完退出回首页）时清掉按需探测缓存，确保下次读取最新进度
+  useEffect(() => {
+    setSeriesResumeCache({});
+    pendingSeriesRef.current.clear();
+  }, [validContinue]);
+
+  const heroResumeMap = useMemo(() => {
+    const merged: Record<string, HeroResumeInfo> = {};
+    for (const [k, v] of Object.entries(seriesResumeCache)) {
+      if (v) merged[k] = v;
+    }
+    return { ...merged, ...continueResumeMap };
+  }, [seriesResumeCache, continueResumeMap]);
+
+  const fetchHeroSeriesResume = useCallback(async (item: MediaItem) => {
+    return resolveHeroSeriesResume(
+      item,
+      (tvGuid) => invoke("get_seasons", { guid: tvGuid }),
+      (seasonGuid, tvGuid) => invoke("get_episodes", { guid: seasonGuid, seriesGuid: tvGuid }),
+    );
+  }, []);
+
+  // 前台停留在某张未命中 continueList 的轮播剧集时，按需静默探测一次（每部剧仅查一次）
+  useEffect(() => {
+    if (!homeActive || !activeHeroItem?.guid) return;
+    const guid = activeHeroItem.guid;
+    if (!isSeriesMediaItem(activeHeroItem)) return;
+    if (continueResumeMap[guid]) return;
+    if (Object.prototype.hasOwnProperty.call(seriesResumeCache, guid)) return;
+    if (pendingSeriesRef.current.has(guid)) return;
+
+    let alive = true;
+    pendingSeriesRef.current.add(guid);
+    void fetchHeroSeriesResume(activeHeroItem)
+      .then((res) => {
+        if (!alive) return;
+        setSeriesResumeCache((prev) =>
+          Object.prototype.hasOwnProperty.call(prev, guid) ? prev : { ...prev, [guid]: res },
+        );
+      })
+      .finally(() => {
+        pendingSeriesRef.current.delete(guid);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [homeActive, activeHeroItem, continueResumeMap, seriesResumeCache, fetchHeroSeriesResume]);
+
+  const handleHeroPlay = useCallback(
+    async (item: MediaItem) => {
+      if (!item?.guid) return;
+      const direct = heroResumeMap[item.guid];
+      if (direct) {
+        onPlay(buildHeroPlayTarget(item, direct));
+        return;
+      }
+      if (
+        !isSeriesMediaItem(item) ||
+        item.guid.startsWith("guest-") ||
+        item.guid.startsWith("discover-")
+      ) {
+        onPlay({ guid: item.guid, title: item.title });
+        return;
+      }
+      if (heroPlayingGuid === item.guid) return;
+      setHeroPlayingGuid(item.guid);
+      try {
+        const resolved = await fetchHeroSeriesResume(item);
+        setSeriesResumeCache((prev) => ({ ...prev, [item.guid]: resolved }));
+        onPlay(buildHeroPlayTarget(item, resolved));
+      } finally {
+        setHeroPlayingGuid((cur) => (cur === item.guid ? null : cur));
+      }
+    },
+    [heroResumeMap, heroPlayingGuid, fetchHeroSeriesResume, onPlay],
+  );
 
   // 放映厅模式：实测首屏底部「继续观看」高度写入 --sphot-cont-h，让主舞台精准避让不重叠
   useEffect(() => {
@@ -526,10 +626,14 @@ export function HomeView({
               posters={carouselPosters}
               logos={carouselLogos}
               meta={carouselMeta}
+              resumeMap={heroResumeMap}
+              playingGuid={heroPlayingGuid}
               visualReady={carouselVisualReady}
               active={homeActive}
               hasContinue={hasContinue}
               onPlay={onPlay}
+              onPlayHero={handleHeroPlay}
+              onActiveItem={setActiveHeroItem}
               onDetail={onOpenItem}
               onTone={onHeroTone}
               onActiveSrc={onHeroSrc}
@@ -541,9 +645,13 @@ export function HomeView({
             items={carousel}
             bds={carouselBds}
             logos={carouselLogoOn ? carouselLogos : {}}
+            resumeMap={heroResumeMap}
+            playingGuid={heroPlayingGuid}
             visualReady={carouselVisualReady}
             active={homeActive}
             onPlay={onPlay}
+            onPlayHero={handleHeroPlay}
+            onActiveItem={setActiveHeroItem}
             onDetail={onOpenItem}
             onTone={onHeroTone}
             onActiveSrc={onHeroSrc}

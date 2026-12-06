@@ -1,9 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════
-   启动更新与安装就绪弹窗（UpdatePrompt · 新版 Apple 液态玻璃风格）
-   - 对齐 72-meta-edit.css / 74-sponsor-modal.css 的大圆角透光玻璃体系；
+   启动更新与安装就绪弹窗（UpdatePrompt · 侧边栏同款液态玻璃与流光外框）
+   - 完整对齐 68-sidebar-glass.css 的高透光磨砂玻璃渐变、切面内高光、悬停外扩旋转流光框；
+   - 重点突出「给作者点个星标」（暖金流光高亮卡 + 扫光）与「赞赏支持」（直达入口）；
    - 严格 3 档字号：--fs-subtitle(17) / --fs-ctl(13) / --fs-cap(12)；
-   - 同心圆圆角（外框 18px / 内卡 12px / 控件 9px），零 color-mix（兼容 WebView2 109）；
-   - 进场 linear() 轻回弹 Spring（250ms），退场 200ms ease-in，完整支持 html.perf 与 prefers-reduced-motion。
+   - 同心圆圆角（外框 18px / 内卡 12px / 控件 10px），零 color-mix（兼容 WebView2 109）；
+   - 完整支持 html.perf 性能模式与 prefers-reduced-motion 无障碍设置。
    ═══════════════════════════════════════════════════════════════ */
 
 @keyframes upxMaskIn {
@@ -46,16 +47,33 @@
   }
 }
 
+@keyframes upxStarSheen {
+  0% {
+    opacity: 0;
+    background-position: 145% 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    background-position: -95% 0;
+  }
+}
+
 .upx-mask {
   position: fixed;
   inset: 0;
-  /* 高于侧栏(45)与内容层，低于顶栏窗口按钮(50/52) */
+  /* 高于侧栏(45)与内容层，低于顶栏窗口按钮(50/52)与赞助支持弹层(50) */
   z-index: 49;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: var(--sp-7) var(--sp-4) var(--sp-5);
-  background: rgba(6, 9, 15, 0.52);
+  background: rgba(6, 9, 15, 0.44);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   animation: upxMaskIn 250ms ease-out both;
@@ -66,22 +84,31 @@
   pointer-events: none;
 }
 
+/* ── 主面板：与 68-sidebar-glass.css 同源的高透光玻璃渐变 + 切面高光 ── */
 .upx-modal {
   position: relative;
-  width: min(556px, 92vw);
-  max-height: min(84vh, 660px);
+  width: min(560px, 92vw);
+  max-height: min(85vh, 690px);
   display: flex;
   flex-direction: column;
   border-radius: 18px;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  /* 浅色：侧栏同款冷雾透白微渐变 */
+  background: linear-gradient(
+    180deg,
+    rgb(248 250 255 / 0.72) 0%,
+    rgb(238 242 250 / 0.80) 55%,
+    rgb(234 238 248 / 0.84) 100%
+  );
+  -webkit-backdrop-filter: blur(28px) saturate(1.55);
+  backdrop-filter: blur(28px) saturate(1.55);
   border: 1px solid rgba(15, 23, 42, 0.1);
-  background: rgba(255, 255, 255, 0.92);
-  -webkit-backdrop-filter: blur(28px) saturate(1.6);
-  backdrop-filter: blur(28px) saturate(1.6);
   color: var(--text);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 4px 12px rgba(0, 0, 0, 0.08),
-    0 24px 56px rgba(0, 0, 0, 0.24);
+    inset -1px 0 0 rgba(255, 255, 255, 0.72),
+    0 24px 56px rgba(15, 23, 42, 0.22);
   overflow: hidden;
   animation: upxModalIn 250ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
@@ -101,12 +128,20 @@
 }
 
 [data-theme="dark"] .upx-modal {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: rgba(28, 28, 32, 0.92);
+  /* 深色：侧栏同款微紫岩黑透光玻璃 */
+  background: linear-gradient(
+    180deg,
+    rgb(28 28 42 / 0.68) 0%,
+    rgb(19 20 30 / 0.76) 58%,
+    rgb(15 16 24 / 0.82) 100%
+  );
+  -webkit-backdrop-filter: blur(28px) saturate(1.65);
+  backdrop-filter: blur(28px) saturate(1.65);
+  border-color: rgba(255, 255, 255, 0.14);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 8px 20px rgba(0, 0, 0, 0.36),
-    0 28px 64px rgba(0, 0, 0, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset -1px 0 0 rgba(255, 255, 255, 0.08),
+    0 28px 64px rgba(0, 0, 0, 0.56);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -116,7 +151,9 @@
 }
 
 html.perf .upx-mask,
-html.perf .upx-modal {
+html.perf .upx-modal,
+html.perf .upx-notes,
+html.perf .upx-support-card {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -125,7 +162,7 @@ html.perf .upx-modal {
   background: var(--panel);
 }
 
-/* ── 头部：Squircle 图标徽章 + 标题与状态胶囊 + 紧凑单行元信息 + 关闭键 ── */
+/* ── 头部：玻璃图标徽章 + 标题与胶囊 + 单行元信息 + 关闭键 ── */
 .upx-hd {
   display: flex;
   align-items: center;
@@ -143,37 +180,62 @@ html.perf .upx-modal {
   justify-content: center;
   border-radius: 12px;
   color: var(--accent);
-  background: radial-gradient(
-    circle at 30% 25%,
-    rgb(var(--accent-rgb) / 0.2),
-    rgb(var(--accent-rgb) / 0.08)
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgb(var(--accent-rgb) / 0.12) 100%
   );
   border: 1px solid rgb(var(--accent-rgb) / 0.22);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 4px 12px rgba(15, 23, 42, 0.06);
 }
 
 [data-theme="dark"] .upx-badge {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgb(var(--accent-rgb) / 0.18) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 6px 16px rgba(0, 0, 0, 0.3);
 }
 
 .upx-badge.ready {
   color: var(--good);
-  background: radial-gradient(
-    circle at 30% 25%,
-    rgb(var(--good-rgb) / 0.22),
-    rgb(var(--good-rgb) / 0.09)
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgb(var(--good-rgb) / 0.16) 100%
   );
   border-color: var(--good-border);
 }
 
+[data-theme="dark"] .upx-badge.ready {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgb(var(--good-rgb) / 0.2) 100%
+  );
+}
+
 .upx-badge.hot {
   color: var(--warn);
-  background: radial-gradient(
-    circle at 30% 25%,
-    rgb(var(--warn-rgb) / 0.22),
-    rgb(var(--warn-rgb) / 0.09)
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgb(var(--warn-rgb) / 0.16) 100%
   );
   border-color: var(--warn-border);
+}
+
+[data-theme="dark"] .upx-badge.hot {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgb(var(--warn-rgb) / 0.2) 100%
+  );
 }
 
 .upx-hdm {
@@ -238,19 +300,21 @@ html.perf .upx-modal {
 }
 
 .upx-meta-src {
-  max-width: 200px;
+  max-width: 210px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .upx-close {
+  position: relative;
+  isolation: isolate;
   align-self: flex-start;
   width: 30px;
   height: 30px;
   padding: 0;
   border: none;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   background: transparent;
   color: var(--muted);
   display: inline-flex;
@@ -262,20 +326,20 @@ html.perf .upx-modal {
 }
 
 .upx-close:hover {
-  background: var(--hover-strong);
+  background: rgba(15, 23, 42, 0.07);
   color: var(--text-strong);
+}
+
+[data-theme="dark"] .upx-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
 }
 
 .upx-close:active {
   transform: scale(0.94);
 }
 
-.upx-close:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* ── 正文区：更新日志内卡 + 下载进度 + 状态条 ── */
+/* ── 正文区：侧栏同款玻璃日志卡 + 进度/状态 + 重点星标与赞赏入口 ── */
 .upx-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -283,36 +347,42 @@ html.perf .upx-modal {
   flex-direction: column;
   gap: var(--sp-3);
   padding: 0 var(--sp-4) var(--sp-4);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .upx-notes {
   flex: 1 1 auto;
-  min-height: 96px;
-  max-height: min(40vh, 300px);
+  min-height: 92px;
+  max-height: min(36vh, 260px);
   margin: 0;
   overflow-y: auto;
   padding: var(--sp-3) var(--sp-4);
   border-radius: 12px;
-  border: 1px solid var(--line);
-  background: rgba(15, 23, 42, 0.028);
+  /* 同步侧栏 .side-actions 玻璃内卡质感 */
+  background: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 4px 14px rgba(15, 23, 42, 0.04);
   color: var(--text);
   font-family: inherit;
   font-size: var(--fs-ctl);
   line-height: 1.65;
-  /* 关键：mdToHtml 输出 HTML 块级标签，严禁用 pre-wrap，否则标签间换行会变巨大空行 */
   white-space: normal;
   word-break: break-word;
   overscroll-behavior: contain;
 }
 
 [data-theme="dark"] .upx-notes {
-  border-color: rgba(255, 255, 255, 0.09);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 6px 18px rgba(0, 0, 0, 0.24);
 }
 
 .upx-notes::-webkit-scrollbar {
-  width: 5px;
+  width: 4px;
 }
 
 .upx-notes::-webkit-scrollbar-track {
@@ -328,7 +398,7 @@ html.perf .upx-modal {
   background: rgba(255, 255, 255, 0.16);
 }
 
-/* Markdown 内部排版（字号严格控制在 13px / 12px，结构紧凑清晰） */
+/* Markdown 内部排版（字号严格 13px / 12px） */
 .upx-md :where(h2, h3, h4, h5) {
   margin: 12px 0 6px;
   font-size: var(--fs-ctl);
@@ -446,6 +516,295 @@ html.perf .upx-modal {
   text-decoration: underline;
 }
 
+/* ── 重点支持双卡：星标（视觉重点）+ 赞赏入口（直达） ── */
+.upx-support-row {
+  display: grid;
+  grid-template-columns: 1.18fr 1fr;
+  gap: var(--sp-2);
+}
+
+.upx-support-card {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease),
+    transform 160ms var(--ease),
+    box-shadow 160ms var(--ease);
+}
+
+.upx-support-card:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.upx-support-card:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 重点：GitHub 星标卡 —— 柔和暖金玻璃高亮胶囊 + 进场扫光 + 暖金旋转流光框 */
+.upx-support-card.is-star {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 250, 236, 0.94) 0%,
+    rgba(255, 240, 200, 0.84) 100%
+  );
+  border: 1px solid rgba(217, 146, 20, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 6px 18px rgba(217, 146, 20, 0.14);
+}
+
+[data-theme="dark"] .upx-support-card.is-star {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 212, 121, 0.22) 0%,
+    rgba(240, 166, 60, 0.12) 100%
+  );
+  border-color: rgba(255, 212, 121, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 205, 0.28),
+    0 8px 22px rgba(0, 0, 0, 0.32),
+    0 0 18px rgba(255, 212, 121, 0.14);
+}
+
+/* 重点星标卡表面斜向玻璃反光扫光 */
+.upx-support-card.is-star::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: linear-gradient(
+    112deg,
+    transparent 24%,
+    rgba(255, 212, 121, 0.26) 45%,
+    rgba(255, 255, 255, 0.82) 50%,
+    rgba(255, 212, 121, 0.22) 55%,
+    transparent 76%
+  );
+  background-size: 260% 100%;
+  background-position: 145% 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  animation: upxStarSheen 900ms var(--ease-enter) 180ms 1 forwards;
+}
+
+/* 赞赏支持卡 —— 与侧栏玻璃卡一致 */
+.upx-support-card.is-sponsor {
+  background: rgba(255, 255, 255, 0.58);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    0 4px 14px rgba(15, 23, 42, 0.05);
+}
+
+[data-theme="dark"] .upx-support-card.is-sponsor {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.upx-support-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.upx-support-ico.is-star {
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.34);
+}
+
+.upx-support-ico.is-sponsor {
+  background: rgba(148, 108, 230, 0.16);
+  color: #774ce0;
+}
+
+[data-theme="dark"] .upx-support-ico.is-sponsor {
+  background: rgba(148, 108, 230, 0.24);
+  color: #c0a6ff;
+}
+
+.upx-support-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.upx-support-title {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.upx-support-card.is-star .upx-support-title {
+  color: #7a4600;
+}
+
+[data-theme="dark"] .upx-support-card.is-star .upx-support-title {
+  color: #ffe3a3;
+}
+
+.upx-support-sub {
+  font-size: var(--fs-cap);
+  line-height: 1.25;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.upx-support-card.is-star .upx-support-sub {
+  color: rgba(122, 70, 0, 0.76);
+}
+
+[data-theme="dark"] .upx-support-card.is-star .upx-support-sub {
+  color: rgba(255, 227, 163, 0.72);
+}
+
+.upx-support-arrow {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 150ms var(--ease), color 150ms var(--ease);
+}
+
+.upx-support-card.is-star .upx-support-arrow {
+  color: #b45309;
+}
+
+[data-theme="dark"] .upx-support-card.is-star .upx-support-arrow {
+  color: #ffd479;
+}
+
+.upx-support-card:hover .upx-support-arrow {
+  transform: translateX(2px);
+}
+
+/* ── 侧边栏同款悬停 / 聚焦外扩旋转流光框（::after） ── */
+.upx-support-card::after,
+.upx-btn::after,
+.upx-close::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: calc(12px + 2px);
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--sb-glow-angle),
+    rgb(var(--accent-rgb) / 0.16) 0deg,
+    rgb(var(--accent-rgb) / 0.92) 56deg,
+    rgb(112 184 255 / 0.95) 114deg,
+    rgb(var(--accent-rgb) / 0.14) 202deg,
+    rgb(var(--accent-rgb) / 0.85) 298deg,
+    rgb(var(--accent-rgb) / 0.16) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  filter: drop-shadow(0 0 6px rgb(var(--accent-rgb) / 0.28));
+  opacity: 0;
+  transform: scale(0.965);
+  transition:
+    opacity var(--dur-tap) ease-out,
+    transform var(--dur-move) var(--ease-spring);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.upx-btn::after,
+.upx-close::after {
+  border-radius: calc(var(--r-md) + 2px);
+}
+
+/* 星标重点卡：专属暖金高光流光外框，且常驻微弱流光强调焦点 */
+.upx-support-card.is-star::after {
+  background: conic-gradient(
+    from var(--sb-glow-angle),
+    rgba(245, 158, 11, 0.18) 0deg,
+    rgba(255, 226, 138, 0.98) 54deg,
+    rgba(245, 158, 11, 0.94) 118deg,
+    rgba(245, 158, 11, 0.14) 204deg,
+    rgba(255, 240, 186, 0.95) 300deg,
+    rgba(245, 158, 11, 0.18) 360deg
+  );
+  filter: drop-shadow(0 0 7px rgba(245, 158, 11, 0.42));
+  opacity: 0.72;
+  transform: scale(1);
+  animation: sbBorderSpin 3.2s linear infinite;
+}
+
+.upx-support-card.is-star:hover::after,
+.upx-support-card.is-star:focus-visible::after {
+  opacity: 1;
+  animation-duration: 2.2s;
+}
+
+[data-theme="dark"] .upx-support-card.is-sponsor::after,
+[data-theme="dark"] .upx-btn::after,
+[data-theme="dark"] .upx-close::after {
+  /* 深色模式：侧栏同款冷白 + 淡粉紫光晕旋转外框 */
+  background: conic-gradient(
+    from var(--sb-glow-angle),
+    rgb(255 255 255 / 0.2) 0deg,
+    rgb(255 255 255 / 0.98) 54deg,
+    rgb(234 196 255 / 0.9) 114deg,
+    rgb(255 255 255 / 0.16) 202deg,
+    rgb(255 238 250 / 0.92) 300deg,
+    rgb(255 255 255 / 0.2) 360deg
+  );
+  filter: drop-shadow(0 0 8px rgb(236 202 255 / 0.48));
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  .upx-support-card::after,
+  .upx-btn::after,
+  .upx-close::after {
+    transition:
+      opacity var(--dur-tap) ease-out,
+      transform 240ms linear(0, 0.48 24%, 1.05 68%, 1);
+  }
+}
+
+.upx-support-card.is-sponsor:hover::after,
+.upx-support-card.is-sponsor:focus-visible::after,
+.upx-btn:hover:not(:disabled)::after,
+.upx-btn:focus-visible::after,
+.upx-close:hover::after,
+.upx-close:focus-visible::after {
+  opacity: 1;
+  transform: scale(1);
+  animation: sbBorderSpin 2.6s linear infinite;
+}
+
+.upx-support-card:focus-visible,
+.upx-btn:focus-visible,
+.upx-close:focus-visible {
+  outline: none;
+}
+
 /* ── 下载进度条 ── */
 .upx-progress {
   display: flex;
@@ -453,8 +812,13 @@ html.perf .upx-modal {
   gap: 6px;
   padding: 10px 12px;
   border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--hover);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+[data-theme="dark"] .upx-progress {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .upx-progress-meta {
@@ -515,10 +879,14 @@ html.perf .upx-modal {
   padding: 9px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: var(--hover);
+  background: rgba(255, 255, 255, 0.45);
   font-size: var(--fs-cap);
   line-height: 1.45;
   color: var(--text-2);
+}
+
+[data-theme="dark"] .upx-banner {
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .upx-banner.ok {
@@ -562,7 +930,7 @@ html.perf .upx-modal {
   background: rgba(255, 59, 48, 0.14);
 }
 
-/* ── 底栏：左侧轻量 Ghost 链接，右侧主次决策按钮 ── */
+/* ── 底栏：左侧查看详情，右侧玻璃主次决策按钮 ── */
 .upx-acts {
   display: flex;
   align-items: center;
@@ -570,13 +938,13 @@ html.perf .upx-modal {
   gap: var(--sp-3);
   flex-wrap: wrap;
   padding: var(--sp-3) var(--sp-4);
-  border-top: 1px solid var(--line);
-  background: rgba(15, 23, 42, 0.02);
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(255, 255, 255, 0.24);
 }
 
 [data-theme="dark"] .upx-acts {
-  border-top-color: rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.025);
+  border-top-color: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
 }
 
 .upx-acts-links {
@@ -603,13 +971,23 @@ html.perf .upx-modal {
 }
 
 .upx-link-btn:hover:not(:disabled) {
-  background: var(--hover-strong);
+  background: rgba(15, 23, 42, 0.06);
   color: var(--text-strong);
+}
+
+[data-theme="dark"] .upx-link-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
 }
 
 .upx-link-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.upx-link-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .upx-acts-main {
@@ -620,9 +998,11 @@ html.perf .upx-modal {
 }
 
 .upx-btn {
+  position: relative;
+  isolation: isolate;
   height: 36px;
   padding: 0 16px;
-  border-radius: 9px;
+  border-radius: var(--r-md);
   font-family: inherit;
   font-size: var(--fs-ctl);
   font-weight: 600;
@@ -640,7 +1020,7 @@ html.perf .upx-modal {
 }
 
 .upx-btn:active:not(:disabled) {
-  transform: scale(0.975);
+  transform: scale(0.97);
 }
 
 .upx-btn:disabled {
@@ -648,27 +1028,34 @@ html.perf .upx-modal {
   cursor: default;
 }
 
-.upx-btn:focus-visible,
-.upx-link-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .upx-btn.secondary {
-  border: 1px solid var(--line-strong);
-  background: var(--hover);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.55);
   color: var(--text-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .upx-btn.secondary:hover:not(:disabled) {
-  background: var(--hover-strong);
+  background: rgba(255, 255, 255, 0.78);
+}
+
+[data-theme="dark"] .upx-btn.secondary {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+[data-theme="dark"] .upx-btn.secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .upx-btn.primary {
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.24);
   background: var(--accent-solid);
   color: var(--accent-on);
-  box-shadow: 0 4px 14px rgb(var(--accent-rgb) / 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 6px 18px rgb(var(--accent-rgb) / 0.32);
 }
 
 .upx-btn.primary:hover:not(:disabled) {
@@ -677,6 +1064,10 @@ html.perf .upx-modal {
 
 /* ── 窄窗适配 ── */
 @media (max-width: 520px) {
+  .upx-support-row {
+    grid-template-columns: 1fr;
+  }
+
   .upx-acts {
     flex-direction: column;
     align-items: stretch;
@@ -692,19 +1083,37 @@ html.perf .upx-modal {
   }
 }
 
-/* ── 减弱动效无障碍支持 ── */
+/* ── 性能模式 & 减弱动效无障碍守卫 ── */
+html.perf .upx-support-card.is-star::before,
+html.perf .upx-support-card::after,
+html.perf .upx-btn:hover::after,
+html.perf .upx-btn:focus-visible::after,
+html.perf .upx-close:hover::after,
+html.perf .upx-close:focus-visible::after {
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .upx-mask,
   .upx-mask.is-closing,
   .upx-modal,
-  .upx-modal.is-closing {
+  .upx-modal.is-closing,
+  .upx-support-card.is-star::before,
+  .upx-support-card::after,
+  .upx-btn::after,
+  .upx-close::after {
     animation: none;
   }
 
   .upx-close,
   .upx-bar > i,
-  .upx-link-btn,
+  .upx-support-card,
+  .upx-support-arrow,
+  .upx-support-card::after,
   .upx-btn,
+  .upx-btn::after,
+  .upx-close::after,
+  .upx-link-btn,
   .upx-btn-inline {
     transition: none;
   }

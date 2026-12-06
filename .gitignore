@@ -160,3 +160,12 @@ src-tauri/resources/danmu-api/.cache/
 /docs/GIF/*.mp4
 /fpk-webapp-nm-stash/
 **/__pycache__/
+
+# 本地打包 GUI / WebView2 辅助脚本与旧生成清单（不入 GitHub）
+/打包GUI.cmd
+/安装WebView2.cmd
+/tools/packager-gui.ps1
+/tools/packager-web.html
+/tools/packager-web.ps1
+/resource/wiki/update-check.json
+/AniBox-logo.png

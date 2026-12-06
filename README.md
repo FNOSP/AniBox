@@ -176,10 +176,7 @@ AniBox 最核心的竞争力，是彻底告别套壳网页的割裂感，用原�
 
 AniBox 在 Windows 上依赖 **Microsoft Edge WebView2 Runtime（≥ 109）**，缺失时应用可能无法启动或白屏：
 - 安装包已内置联网自动检测与安装兜底（`downloadBootstrapper`）。
-- 如遇完全无法启动，可双击仓库根目录的 `安装WebView2.cmd` 或运行：
-  ```powershell
-  pwsh -NoProfile -File .\tools\ensure-webview2.ps1
-  ```
+- 如遇完全无法启动，可前往微软官方下载并安装 [WebView2 Evergreen Bootstrapper](https://go.microsoft.com/fwlink/p/?LinkId=2124703)（约 1.8 MB）。
 
 </details>
 

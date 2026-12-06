@@ -136,6 +136,8 @@ src-tauri/resources/danmu-api/.cache/
 /docs/wiki/update-check.json
 # 设计稿（本地素材，不入库）
 /design/
+/docs/design/
+/mirrors/
 # 开发辅助脚本（仅本机调试用；构建必需脚本 build-installer.ps1 / build-setup-ui.mjs /
 # stage-bundle-resources.mjs 保留入库）
 /tools/dev-run.ps1

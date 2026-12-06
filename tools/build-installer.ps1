@@ -29,10 +29,22 @@
 param(
     [switch]$StopApp,
     [int]$MaxAttempts = 3,
-    [int]$RetryDelaySeconds = 15
+    [int]$RetryDelaySeconds = 15,
+    [switch]$AllowDegradedAuthx,
+    [switch]$NoCopyToRelease
 )
 
 $ErrorActionPreference = 'Stop'
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+try {
+    [Console]::OutputEncoding = $utf8NoBom
+    [Console]::InputEncoding  = $utf8NoBom
+} catch {}
+$OutputEncoding = $utf8NoBom
+$isRedirected = [Console]::IsOutputRedirected
+if ($isRedirected -and $PSStyle) {
+    $PSStyle.OutputRendering = 'PlainText'
+}
 
 $RepoRoot   = Split-Path -Parent $PSScriptRoot          # tools/ -> 仓库根
 $ReleaseDir = Join-Path $RepoRoot 'release'
@@ -55,7 +67,12 @@ function Write-Log {
         'OK'    { 'Green' }
         default { 'Gray' }
     }
-    Write-Host $line -ForegroundColor $color
+    if ($isRedirected) {
+        [Console]::Out.WriteLine($line)
+        [Console]::Out.Flush()
+    } else {
+        Write-Host $line -ForegroundColor $color
+    }
     # [lc-1817] build.log 被别的进程占用（编辑器/资源管理器预览/上次构建残留）时
     # 重试一次再放弃 —— 日志只是佐证，绝不让它中断构建本身。
     try {
@@ -198,11 +215,90 @@ Write-Log "仓库根目录：$RepoRoot"
 Write-Log "日志文件：$LogFile"
 Write-Log "提示：若频繁出现文件被锁，可把 src-tauri\target 加入 Windows Defender 排除项（需管理员权限，本脚本不自动修改）。"
 
-# --- 1. 密钥注入 -----------------------------------------------------------
-Write-Section '步骤 1/4：注入构建期密钥'
+# --- 1. 密钥注入与预检 -----------------------------------------------------
+Write-Section '步骤 1/4：注入并校验构建期密钥'
 Import-SecretFile -Path (Join-Path $RepoRoot 'secrets/bgm-mirror/.secret.local')  -Name 'FNTV_BGM_SECRET'  -RawValue
 Import-SecretFile -Path (Join-Path $RepoRoot 'secrets/tmdb-mirror/.secret.local') -Name 'FNTV_TMDB_SECRET'
 Import-SecretFile -Path (Join-Path $RepoRoot 'secrets/gh-mirror/.secret.local')   -Name 'FNTV_GH_SECRET'
+
+function Test-KeyValueFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][hashtable]$KeyGroups
+    )
+    $found = @{}
+    foreach ($g in $KeyGroups.Keys) { $found[$g] = $false }
+    if (Test-Path -LiteralPath $Path) {
+        $raw = Get-Content -LiteralPath $Path -Raw -ErrorAction SilentlyContinue
+        if ($raw) {
+            foreach ($line in ($raw -split "`r?`n")) {
+                $t = $line.Trim()
+                if (-not $t -or $t.StartsWith('#')) { continue }
+                if ($t -match '^([^=]+?)=(.*)$') {
+                    $k = $matches[1].Trim()
+                    $v = $matches[2].Trim().Trim('"').Trim("'").Trim()
+                    if ([string]::IsNullOrWhiteSpace($v)) { continue }
+                    foreach ($g in $KeyGroups.Keys) {
+                        foreach ($alias in $KeyGroups[$g]) {
+                            if ($k -ieq $alias) { $found[$g] = $true }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    foreach ($g in $KeyGroups.Keys) {
+        if (-not $found[$g] -and -not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($g, 'Process'))) {
+            $found[$g] = $true
+        }
+    }
+    return $found
+}
+
+# 硬性校验飞牛签名材料（secrets/fn-authx.local -> build.rs 编译期注入）
+$authxPath = Join-Path $RepoRoot 'secrets/fn-authx.local'
+$authxState = Test-KeyValueFile -Path $authxPath -KeyGroups @{
+    'ANIBOX_FN_AUTHX_KEY'    = @('ANIBOX_FN_AUTHX_KEY', 'KEY')
+    'ANIBOX_FN_AUTHX_SECRET' = @('ANIBOX_FN_AUTHX_SECRET', 'SECRET')
+}
+$authxMissing = @($authxState.Keys | Where-Object { -not $authxState[$_] })
+if ($authxMissing.Count -gt 0) {
+    $msg = "缺少飞牛签名材料（$($authxMissing -join ', ')），请检查 secrets/fn-authx.local"
+    if (-not $AllowDegradedAuthx) {
+        Write-Log "$msg —— 已中止构建（禁止降级打包）。" 'ERROR'
+        exit 2
+    }
+    Write-Log "$msg —— 已按参数放行降级打包。" 'WARN'
+} else {
+    Write-Log "ANIBOX_FN_AUTHX_KEY / ANIBOX_FN_AUTHX_SECRET 已就绪 <- $authxPath（值已隐藏）。" 'OK'
+}
+
+# 网盘开放平台凭据（build.rs 编译期注入）
+$cloudPath = Join-Path $RepoRoot 'secrets/cloud-apps.local'
+$cloudState = Test-KeyValueFile -Path $cloudPath -KeyGroups @{
+    'ANIBOX_115_CLIENT_ID'     = @('DRIVE115_CLIENT_ID')
+    'ANIBOX_115_CLIENT_SECRET' = @('DRIVE115_CLIENT_SECRET')
+    'ANIBOX_BAIDU_APP_ID'      = @('BAIDU_APP_ID')
+    'ANIBOX_BAIDU_APP_SECRET'  = @('BAIDU_APP_SECRET')
+    'ANIBOX_123_CLIENT_ID'     = @('CLOUD123_CLIENT_ID')
+    'ANIBOX_123_CLIENT_SECRET' = @('CLOUD123_CLIENT_SECRET')
+}
+$cloudMissing = @($cloudState.Keys | Where-Object { -not $cloudState[$_] })
+if ($cloudMissing.Count -eq 0) {
+    Write-Log "网盘开放平台凭据（6/6）已就绪 <- $cloudPath（值已隐藏）。" 'OK'
+} else {
+    Write-Log ("网盘开放平台凭据缺少 $($cloudMissing.Count)/6 项：" + ($cloudMissing -join ', ')) 'WARN'
+}
+
+# OpenSubtitles 内置 key（可选）
+$openSubPath = Join-Path $RepoRoot 'secrets/opensubtitles.local'
+$openSubOk = (-not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('ANIBOX_OPENSUB_KEY', 'Process'))) -or
+             ((Test-Path -LiteralPath $openSubPath) -and -not [string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $openSubPath -Raw -ErrorAction SilentlyContinue)))
+if ($openSubOk) {
+    Write-Log "ANIBOX_OPENSUB_KEY 已就绪 <- $openSubPath（值已隐藏）。" 'OK'
+} else {
+    Write-Log "ANIBOX_OPENSUB_KEY 未配置（可选功能，其余字幕源不受影响）。" 'WARN'
+}
 
 $missing = @()
 foreach ($n in @('FNTV_BGM_SECRET', 'FNTV_TMDB_SECRET', 'FNTV_GH_SECRET')) {
@@ -211,10 +307,10 @@ foreach ($n in @('FNTV_BGM_SECRET', 'FNTV_TMDB_SECRET', 'FNTV_GH_SECRET')) {
     }
 }
 if ($missing.Count -gt 0) {
-    Write-Log ("缺少密钥：" + ($missing -join ', ') + ' —— 打包仍可继续，但对应镜像功能会降级。') 'WARN'
+    Write-Log ("缺少镜像密钥：" + ($missing -join ', ') + ' —— 打包仍可继续，但对应镜像功能会降级。') 'WARN'
 }
 else {
-    Write-Log '三个密钥均已就绪。' 'OK'
+    Write-Log '三个镜像密钥均已就绪。' 'OK'
 }
 
 # --- 2. 构建前进程检查 -----------------------------------------------------
@@ -237,18 +333,34 @@ while ($attempt -lt $MaxAttempts -and -not $buildSucceeded) {
     Stop-BuildToolProcesses -Reason "第 $attempt 次构建前清理"
 
     $attemptStart = Get-Date
-    # [lc-1818] 实时日志：纯 `$output = … | Tee-Object` 会把整条管道吞进变量，stdout
-    # 一行不出（GUI 日志区全程空白，打包完成才见分晓）。ForEach-Object 每行**到达时**
-    # Write-Host 直出（GUI 的 stdout 管道逐行实时拿到），再传下游写文件 + 存变量。
-    $output = & npm run tauri build -- --bundles nsis 2>&1 | ForEach-Object {
-        Write-Host $_.ToString()
-        $_
-    } | Tee-Object -FilePath $LogFile -Append
+    $lineBuffer = New-Object System.Collections.Generic.List[string]
+    $authxDegradedWarn = $false
+    # 实时逐行直出 stdout + 追加 build.log，确保无缓冲延迟且不丢任何一行
+    & npm run tauri build -- --bundles nsis 2>&1 | ForEach-Object {
+        $s = $_.ToString()
+        [void]$lineBuffer.Add($s)
+        if ($s -match '未注入飞牛签名材料|未注入 ANIBOX_FN_AUTHX_') {
+            $authxDegradedWarn = $true
+        }
+        if ($isRedirected) {
+            [Console]::Out.WriteLine($s)
+            [Console]::Out.Flush()
+        } else {
+            Write-Host $s
+        }
+        try {
+            Add-Content -LiteralPath $LogFile -Value $s -Encoding utf8 -ErrorAction Stop
+        } catch {}
+    }
     $exitCode = $LASTEXITCODE
     $elapsed  = (Get-Date) - $attemptStart
-    $text     = ($output | Out-String)
+    $text     = ($lineBuffer -join "`n")
 
     if ($exitCode -eq 0) {
+        if ($authxDegradedWarn -and -not $AllowDegradedAuthx) {
+            Write-Log '检测到 build.rs 发出「未注入飞牛签名材料」警告，拒绝交付降级产物！' 'ERROR'
+            exit 3
+        }
         $buildSucceeded = $true
         Write-Log "第 $attempt 次构建成功，用时 $([int]$elapsed.TotalSeconds) 秒。" 'OK'
         break
@@ -310,6 +422,19 @@ if (-not (Test-Path -LiteralPath $expected)) {
 if (-not (Test-Path -LiteralPath $expected)) {
     Write-Log "未找到任何安装包：$bundleDir" 'ERROR'
     exit 1
+}
+
+if ($NoCopyToRelease) {
+    $sizeBytes = (Get-Item -LiteralPath $expected).Length
+    $sizeMB    = [math]::Round($sizeBytes / 1MB, 2)
+    $sha256    = (Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash
+    $total     = (Get-Date) - $startedAt
+    Write-Section '构建完成（交由打包器收割）'
+    Write-Log "源安装包：$expected" 'OK'
+    Write-Log "安装包大小：$sizeMB MB ($sizeBytes bytes)"
+    Write-Log "SHA-256：$sha256"
+    Write-Log "总耗时：$([int]$total.TotalMinutes) 分 $($total.Seconds) 秒（尝试 $attempt 次）"
+    exit 0
 }
 
 $destName = Split-Path -Leaf $expected

@@ -24,8 +24,13 @@
  *   ✅ 滚动位置：克隆后按源容器逐个同步；resize 时重新同步。
  */
 
+import {
+  computeBackdropSheenAlpha,
+  computeBackdropWashAlpha,
+  detectOpaqueBackdrop,
+} from "./backdrop.ts";
 import { buildLiquidShape } from "./geometry.ts";
-import { LIQUID_SHEEN } from "./palette.ts";
+import { LIQUID_BACKDROP_SHEEN, LIQUID_SHEEN } from "./palette.ts";
 import { clamp01, stageAt } from "./timeline.ts";
 import type {
   LiquidDirection,
@@ -279,6 +284,10 @@ export function createLiquidReveal(
   let cloneInner: HTMLElement = doc.createElement("div");
   /** 克隆体内被改写成 relative 的 sticky 元素（需要按 scrollY 反向补偿） */
   let stickyClones: HTMLElement[] = [];
+  /** 视口是否被全屏固定暗色海报首屏主导（首页放映厅/横滑/影院详情首屏） */
+  let opaqueBackdrop = false;
+  /** 全屏暗色海报首屏模式下叠在 clipPath 内的液态光泽水幕（普通页面为 null） */
+  let wash: HTMLElement | null = null;
 
   const sourceEl = (): Element => {
     const t = cfg.snapshotTarget ? cfg.snapshotTarget() : doc.getElementById("root");
@@ -438,6 +447,23 @@ export function createLiquidReveal(
        *      已经要被液体覆盖/或者已经覆盖，不会再暴露差异。 */
       const srcAnim = findSourceAnimation(a);
       if (srcAnim && srcAnim.playState === "running") {
+        // 轮播进度条 / 银幕切页等自有持续动画：绝不把源元素强推到终点（否则首页轮播进度条会瞬间拉满），
+        // 只把克隆体冻结在源动画当前同一相位即可。
+        if (isPreservedSourceAnim(a)) {
+          try {
+            if (typeof srcAnim.currentTime === "number") {
+              a.currentTime = srcAnim.currentTime;
+            }
+          } catch {
+            /* noop */
+          }
+          try {
+            a.pause();
+          } catch {
+            /* noop */
+          }
+          continue;
+        }
         /* [lc-2159] 源上这条入场动画**还在播**（典型：刚进发现页就立刻切主题）。
          *
          * 试过三种做法，只有第三种能真正消除"抖一下"：
@@ -559,7 +585,28 @@ export function createLiquidReveal(
     "dweekDot",
     "dlibDotPulse",
     "webrsPulse",
+    "sphotKenBurns",
   ]);
+
+  /** 属于组件自身持续节拍/切图而非页面入场的有限动画：切主题时只冻结克隆体相位，不动源动画 */
+  const PRESERVE_SOURCE_ANIMS = new Set([
+    "sphotDotCycle",
+    "sphotCycleFill",
+    "sphotBgInitFade",
+    "sphotSpringBgSlide",
+    "sphotSpringBgZoom",
+    "sphotSpringBgExit",
+    "sphotAlphaFast",
+    "sphotInitSpring",
+    "sphotStageExit",
+    "sphotPosterSpringIn",
+    "sphotItemSpringIn",
+  ]);
+
+  function isPreservedSourceAnim(a: Animation): boolean {
+    const n = (a as Animation & { animationName?: string }).animationName;
+    return !!n && PRESERVE_SOURCE_ANIMS.has(n);
+  }
 
   function isInfiniteName(a: Animation): boolean {
     const n = (a as Animation & { animationName?: string }).animationName;
@@ -633,6 +680,14 @@ export function createLiquidReveal(
           clip 再算下去只是一条出屏的直线 —— 切成 none 既省掉每帧整屏栅格化，
           也彻底消除"顶部残留锯齿/旧主题竖条"的可能。
           注意必须**先**判断 sealed 才能跳过 d 写入，否则会先画一帧残形。 */
+    if (wash) {
+      wash.style.opacity = computeBackdropWashAlpha(p).toFixed(3);
+    }
+
+    const effectiveSheenAlpha = opaqueBackdrop
+      ? computeBackdropSheenAlpha(h, shape.surfaceY)
+      : shape.sheenAlpha;
+
     if (shape.sealed) {
       if (!sealedApplied) {
         sealedApplied = true;
@@ -652,8 +707,8 @@ export function createLiquidReveal(
       sheenPath.setAttribute("d", shape.sheen);
       haloPath.setAttribute("d", shape.sheen);
       // 湿边不透明度：水面贴到顶边时收到 0（避免白光扫过顶部）
-      haloPath.setAttribute("opacity", (0.55 * shape.sheenAlpha).toFixed(3));
-      sheenPath.setAttribute("opacity", shape.sheenAlpha.toFixed(3));
+      haloPath.setAttribute("opacity", (0.55 * effectiveSheenAlpha).toFixed(3));
+      sheenPath.setAttribute("opacity", effectiveSheenAlpha.toFixed(3));
     }
 
     frame = {
@@ -688,6 +743,8 @@ export function createLiquidReveal(
     if (root.parentNode) root.parentNode.removeChild(root);
     scrollSnaps = [];
     detachFade = null;
+    wash = null;
+    opaqueBackdrop = false;
   }
 
   /** 收尾：**先**回调（调用方在此同步提交主题，此刻液体仍满屏盖着 → 零闪帧），
@@ -829,7 +886,23 @@ export function createLiquidReveal(
         return;
       }
 
+      // 先于 buildSnapshot 探测真实视口（避免扫到即将挂载的克隆体）：
+      // 若视口被不随主题变色的全屏暗色海报首屏铺满（如首页放映厅未滚动时），
+      // 则在液体轮廓内补一层平滑消散的液态水幕并增强湿边，避免新旧两层像素完全重合而看不见液体。
+      opaqueBackdrop = detectOpaqueBackdrop(doc, viewport());
       buildSnapshot();
+      if (opaqueBackdrop) {
+        root.setAttribute("data-lt-backdrop", "opaque");
+        wash = doc.createElement("div");
+        wash.className = "lt-wash";
+        wash.setAttribute("aria-hidden", "true");
+        reveal.appendChild(wash);
+        const sheenColor = LIQUID_BACKDROP_SHEEN[targetTheme];
+        haloPath.setAttribute("stroke", sheenColor);
+        haloPath.setAttribute("stroke-width", "8");
+        sheenPath.setAttribute("stroke", sheenColor);
+        sheenPath.setAttribute("stroke-width", "2");
+      }
       // 视口变化：不重建 DOM（CSS 会随宿主宽度重新排版），只重新对齐尺寸与滚动
       const onResize = () => {
         if (done) return;

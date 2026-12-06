@@ -30,3 +30,10 @@ export const LIQUID_SHEEN = {
   light: "rgba(255, 255, 255, 0.85)",
   dark: "rgba(255, 255, 255, 0.22)",
 } as const;
+
+/** 全屏暗色海报首屏（如首页放映厅）下的湿边高光：
+ *  原深色湿边 0.22 在多彩电影海报上几乎不可见，提高对比度让水柱/水花/波浪轮廓清晰。 */
+export const LIQUID_BACKDROP_SHEEN = {
+  light: "rgba(255, 255, 255, 0.94)",
+  dark: "rgba(196, 218, 255, 0.72)",
+} as const;

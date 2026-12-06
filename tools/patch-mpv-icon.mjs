@@ -199,7 +199,9 @@ function main() {
           `无法原地覆盖（需改走重写资源树方案）`
       );
     }
-    if (bytesInRes !== icon.dataSize) {
+    // 已成功打过补丁的 mpv.exe 会把 bytesInRes 写实为 mine.data.length，而保留原槽位 icon.dataSize，
+    // 属于幂等重跑的预期状态，不再误报长度不一致警告。
+    if (bytesInRes !== icon.dataSize && bytesInRes !== mine.data.length) {
       console.warn(
         `[patch-mpv-icon] 警告：组成员声明的 ${w}px 长度 ${bytesInRes} 与资源实际 ${icon.dataSize} 不一致，以资源实际为准`
       );

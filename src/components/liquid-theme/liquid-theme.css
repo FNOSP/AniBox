@@ -47,6 +47,35 @@
   transform: none;
 }
 
+/* 全屏暗色海报首屏（如首页放映厅）下的液态光泽水幕：
+   与 .lt-host 同处 .lt-reveal 的 clip-path 内，仅在视口被不随主题变色的暗色海报铺满时激活；
+   普通页面（发现页、媒体库等）不挂载，零视觉与性能干扰。 */
+.lt-wash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.lt-stage[data-lt-direction="lighten"] .lt-wash {
+  background: linear-gradient(
+    180deg,
+    rgba(246, 249, 255, 0.42) 0%,
+    rgba(236, 242, 252, 0.3) 48%,
+    rgba(226, 234, 248, 0.36) 100%
+  );
+}
+
+.lt-stage[data-lt-direction="darken"] .lt-wash {
+  background: linear-gradient(
+    180deg,
+    rgba(8, 11, 20, 0.62) 0%,
+    rgba(10, 14, 26, 0.48) 50%,
+    rgba(6, 8, 16, 0.56) 100%
+  );
+}
+
 /* [lc-2158] 揭示层内**关闭所有 backdrop-filter**。
  *
  *  为什么必须关（用户反馈「发现页黑切白左边一整块会闪一下」）：

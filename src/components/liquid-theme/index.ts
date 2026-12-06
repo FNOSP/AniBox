@@ -30,7 +30,15 @@ export {
   directionOf,
   directionPitch,
 } from "./timeline.ts";
-export { LIQUID_PALETTE, LIQUID_BACKING, LIQUID_SHEEN } from "./palette.ts";
+export { LIQUID_PALETTE, LIQUID_BACKING, LIQUID_SHEEN, LIQUID_BACKDROP_SHEEN } from "./palette.ts";
+export {
+  OPAQUE_BACKDROP_SELECTORS,
+  OPAQUE_BACKDROP_COVERAGE_THRESHOLD,
+  viewportOverlapRatio,
+  detectOpaqueBackdrop,
+  computeBackdropWashAlpha,
+  computeBackdropSheenAlpha,
+} from "./backdrop.ts";
 export { loadLiquidAudioPrefs, saveLiquidAudioPrefs, DEFAULT_LIQUID_AUDIO_PREFS } from "./prefs.ts";
 export type { LiquidAudioPrefs } from "./prefs.ts";
 export type {

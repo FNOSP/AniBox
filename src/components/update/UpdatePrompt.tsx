@@ -8,11 +8,18 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Download as IcoDownload, PackageCheck as IcoReady, Sparkles as IcoSparkles, Star as IcoStar, X as IcoXL } from "lucide-react";
+import {
+  CheckCircle2 as IcoCheck,
+  Download as IcoDownload,
+  ExternalLink as IcoExt,
+  PackageCheck as IcoReady,
+  Sparkles as IcoSparkles,
+  Star as IcoStar,
+  X as IcoXL,
+} from "lucide-react";
 import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgress } from "../../types";
 import { asText, formatBytes, formatSpeed, versionLabel } from "../../lib/update";
 import { updateManager, type UpdateRuntimeState } from "../../lib/updateManager";
-import { DUR } from "../../lib/motion";
 
 const STAR_URL = "https://github.com/FNOSP/AniBox";
 
@@ -115,6 +122,8 @@ function normVer(v: string | undefined | null): string {
   return (v ?? "").trim().replace(/^v/i, "");
 }
 
+const UPDATE_CLOSE_MS = 200;
+
 export function UpdatePrompt({
   info,
   initialDownloaded = null,
@@ -162,7 +171,7 @@ export function UpdatePrompt({
       onDefer?.();
     }
     setClosing(true);
-    window.setTimeout(onClose, DUR.tap); // 与 .upx-mask-closing 的动画时长对齐
+    window.setTimeout(onClose, UPDATE_CLOSE_MS); // 与 .upx-mask.is-closing 200ms 退场动画对齐
   }, [closing, busy, isHotfix, downloaded, onDefer, onClose]);
 
   useEffect(() => {
@@ -313,48 +322,57 @@ export function UpdatePrompt({
 
   return createPortal(
     <div
-      className={`ddet-mask${closing ? " upx-mask-closing" : ""}`}
+      className={`upx-mask${closing ? " is-closing" : ""}`}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="upx-modal-title"
       onClick={requestClose}
     >
-      <div className="ddet upx-modal" onClick={(e) => e.stopPropagation()}>
-        <button
-          className="ddet-close"
-          title={done ? "稍后安装（Esc）" : "稍后提醒（Esc）"}
-          aria-label="关闭"
-          onClick={requestClose}
-        >
-          <IcoXL size={15} strokeWidth={2} />
-        </button>
-
+      <div
+        className={`upx-modal${closing ? " is-closing" : ""}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="upx-hd">
-          <div className={`upx-badge${!isHotfix && done ? " ready" : ""}`} aria-hidden="true">
+          <div
+            className={`upx-badge${isHotfix ? " hot" : done ? " ready" : ""}`}
+            aria-hidden="true"
+          >
             {isHotfix ? (
-              <IcoSparkles size={22} strokeWidth={2} />
+              <IcoSparkles size={20} strokeWidth={2} />
             ) : done ? (
-              <IcoReady size={22} strokeWidth={2} />
+              <IcoReady size={20} strokeWidth={2} />
             ) : (
-              <IcoDownload size={22} strokeWidth={2} />
+              <IcoDownload size={20} strokeWidth={2} />
             )}
           </div>
           <div className="upx-hdm">
-            <h3 className="upx-title">
-              {!isHotfix && done ? `新版本已就绪 ${latest || "—"}` : `发现新版本 ${latest || "—"}`}
-            </h3>
-            <div className="upx-meta">
+            <div className="upx-title-row">
+              <h2 id="upx-modal-title" className="upx-title">
+                {!isHotfix && done ? `新版本已就绪 ${latest || "—"}` : `发现新版本 ${latest || "—"}`}
+              </h2>
               <span className={`upx-chip${isHotfix ? " hot" : done ? " ready" : ""}`}>
-                {isHotfix ? "热补丁" : done ? "安装包已就绪" : "全量更新"}
+                {isHotfix ? "热补丁" : done ? "已就绪" : "全量更新"}
               </span>
-              {current && <span>当前版本 {current}</span>}
-              {!isHotfix && downloaded?.size ? <span>大小 {formatBytes(downloaded.size)}</span> : null}
-              {info.publishedAt && <span>发布于 {info.publishedAt}</span>}
-              {info.source && <span>更新源 {info.source}</span>}
+            </div>
+            <div className="upx-meta">
+              {current && latest && <span>{`${current} → ${latest}`}</span>}
+              {!isHotfix && downloaded?.size ? <span>{formatBytes(downloaded.size)}</span> : null}
+              {info.publishedAt && <span>{info.publishedAt}</span>}
+              {info.source && <span className="upx-meta-src">{info.source}</span>}
             </div>
           </div>
+          <button
+            type="button"
+            className="upx-close"
+            title={done ? "稍后安装（Esc）" : "稍后提醒（Esc）"}
+            aria-label="关闭"
+            onClick={requestClose}
+          >
+            <IcoXL size={16} strokeWidth={1.9} />
+          </button>
         </header>
 
         <div className="upx-body">
-          {/* 纯文本渲染：React 默认转义，不解析/执行 HTML */}
-          {/* [lc-1776] 更新日志按 markdown 渲染（此前 <pre> 裸文本暴露 # ** 等符号） */}
           <div
             className="upx-notes upx-md"
             dangerouslySetInnerHTML={{ __html: mdToHtml(info.notes.trim() || "本次更新暂无详细说明。") }}
@@ -362,28 +380,40 @@ export function UpdatePrompt({
 
           {progress && (
             <div className="upx-progress">
+              <div className="upx-progress-meta">
+                <span className="upx-msg">{progress.message || "下载中…"}</span>
+                <div className="upx-progress-nums">
+                  {progress.speed > 0 && <span className="upx-speed">{formatSpeed(progress.speed)}</span>}
+                  <span className="upx-pct">{Math.round(progress.percent)}%</span>
+                </div>
+              </div>
               <div className="upx-bar">
                 <i style={{ width: `${progress.percent}%` }} />
-              </div>
-              <div className="upx-progress-meta">
-                <span className="upx-pct">{Math.round(progress.percent)}%</span>
-                {progress.speed > 0 && <span className="upx-speed">{formatSpeed(progress.speed)}</span>}
-                {progress.message && <span className="upx-msg">{progress.message}</span>}
               </div>
             </div>
           )}
 
-          {installing && <div className="upx-hint">正在启动安装程序，应用即将退出…</div>}
-          {!installing && done && (
-            <div className="upx-hint ok">最新版安装包已准备完成，点击「立即安装」将启动安装程序并退出应用。</div>
+          {installing && (
+            <div className="upx-banner">正在启动安装程序，应用即将退出…</div>
           )}
-          {applied && <div className="upx-hint ok">补丁已应用，重启应用后生效。</div>}
-          {notice && <div className="upx-hint">{notice}</div>}
+          {!installing && done && (
+            <div className="upx-banner ok">
+              <IcoCheck size={15} strokeWidth={2.1} aria-hidden="true" />
+              <span>最新版安装包已就绪，点击「立即安装」将启动安装程序并退出应用。</span>
+            </div>
+          )}
+          {applied && (
+            <div className="upx-banner ok">
+              <IcoCheck size={15} strokeWidth={2.1} aria-hidden="true" />
+              <span>补丁已应用，重启应用后生效。</span>
+            </div>
+          )}
+          {notice && <div className="upx-banner">{notice}</div>}
           {error && (
             <div className="upx-err">
               <span>{error}</span>
               {!isHotfix && !done && (
-                <button type="button" className="set-btn" disabled={busy !== "idle"} onClick={download}>
+                <button type="button" className="upx-btn-inline" disabled={busy !== "idle"} onClick={download}>
                   重试
                 </button>
               )}
@@ -392,55 +422,66 @@ export function UpdatePrompt({
         </div>
 
         <footer className="upx-acts">
-          <button
-            type="button"
-            className="set-btn upx-star"
-            disabled={installing}
-            onClick={() => void openExternal(STAR_URL)}
-            title="在 GitHub 上给 AniBox 点个星标"
-          >
-            <IcoStar size={14} strokeWidth={1.8} />
-            给作者点个星标
-          </button>
-          <button type="button" className="set-btn" disabled={installing} onClick={requestClose}>
-            {done ? "稍后安装" : "稍后提醒"}
-          </button>
-          <button type="button" className="set-btn" disabled={installing} onClick={openDetails}>
-            查看详情
-          </button>
-          {downloading && (
-            <button type="button" className="set-btn" onClick={cancelDownload}>
-              取消下载
-            </button>
-          )}
-          {isHotfix ? (
+          <div className="upx-acts-links">
             <button
               type="button"
-              className="set-btn primary"
-              disabled={applied || busy !== "idle"}
-              onClick={applyPatch}
+              className="upx-link-btn"
+              disabled={installing}
+              onClick={() => void openExternal(STAR_URL)}
+              title="在 GitHub 上给 AniBox 点个星标"
             >
-              {applied ? "补丁已应用" : applying ? "应用中…" : "应用补丁"}
+              <IcoStar size={14} strokeWidth={1.8} />
+              <span>点个星标</span>
             </button>
-          ) : done ? (
             <button
               type="button"
-              className="set-btn primary"
-              disabled={installing || busy !== "idle"}
-              onClick={install}
+              className="upx-link-btn"
+              disabled={installing}
+              onClick={openDetails}
             >
-              {installing ? "安装中…" : "立即安装"}
+              <span>查看详情</span>
+              <IcoExt size={13} strokeWidth={1.8} />
             </button>
-          ) : (
-            <button
-              type="button"
-              className="set-btn primary"
-              disabled={downloading || busy !== "idle"}
-              onClick={download}
-            >
-              {downloading ? "下载中…" : "下载安装包"}
+          </div>
+
+          <div className="upx-acts-main">
+            {downloading && (
+              <button type="button" className="upx-btn secondary" onClick={cancelDownload}>
+                取消下载
+              </button>
+            )}
+            <button type="button" className="upx-btn secondary" disabled={installing} onClick={requestClose}>
+              {done ? "稍后安装" : "稍后提醒"}
             </button>
-          )}
+            {isHotfix ? (
+              <button
+                type="button"
+                className="upx-btn primary"
+                disabled={applied || busy !== "idle"}
+                onClick={applyPatch}
+              >
+                {applied ? "补丁已应用" : applying ? "应用中…" : "应用补丁"}
+              </button>
+            ) : done ? (
+              <button
+                type="button"
+                className="upx-btn primary"
+                disabled={installing || busy !== "idle"}
+                onClick={install}
+              >
+                {installing ? "安装中…" : "立即安装"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="upx-btn primary"
+                disabled={downloading || busy !== "idle"}
+                onClick={download}
+              >
+                {downloading ? "下载中…" : "下载安装包"}
+              </button>
+            )}
+          </div>
         </footer>
       </div>
     </div>,

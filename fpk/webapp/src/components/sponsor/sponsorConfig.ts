@@ -1,0 +1,10 @@
+/** 赞助支持弹窗常量配置（爱发电入口 + 微信赞赏码） */
+export const SPONSOR_TITLE = "赞助支持";
+export const AFDIAN_URL = "https://ifdian.net/a/anibox";
+export const AFDIAN_HOST_DISPLAY = "ifdian.net/a/anibox";
+export const AFDIAN_TITLE = "爱发电";
+export const AFDIAN_ACTION_LABEL = "前往爱发电";
+export const WECHAT_TITLE = "微信赞赏";
+export const WECHAT_HINT = "微信扫一扫";
+/** 与 CSS 退场动画时长（200ms）严格对齐 */
+export const SPONSOR_CLOSE_MS = 200;

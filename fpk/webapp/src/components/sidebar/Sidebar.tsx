@@ -21,7 +21,6 @@ export const SIDEBAR_CATS = [
 
 
 const PROJECT_AUTHOR_NAME = "YDMY·彩奈";
-const PROJECT_GITHUB_URL = "https://github.com/FNOSP/AniBox";
 const PROJECT_GITHUB_DISPLAY = "github.com/FNOSP/AniBox";
 
 export function Sidebar({
@@ -36,6 +35,7 @@ export function Sidebar({
   onOpenGallery,
   onHome,
   onOpenSettings,
+  onOpenSponsor,
   onOpenFeedback,
   onOpenHistory,
   feedbackUnread = 0,
@@ -60,7 +60,9 @@ export function Sidebar({
   onHome: () => void;
   /** [lc-128] 打开设置面板（缓存上限 / 占用 / 清理 + 关于） */
   onOpenSettings: () => void;
-  /** 保留向后兼容签名，底部卡片已改为跳转项目 GitHub 主页 */
+  /** 点击底部卡片 → 弹出赞助支持界面（爱发电 + 微信赞赏码） */
+  onOpenSponsor?: () => void;
+  /** 保留向后兼容签名 */
   onOpenAccount?: () => void;
   /** [lc-1599] 打开反馈面板（工单制：提交 / 我的工单 / 会话） */
   onOpenFeedback: () => void;
@@ -142,21 +144,27 @@ export function Sidebar({
           </div>
         );
       })}
-      {/* 底部：项目署名与 GitHub 仓库入口卡片 + 快捷操作卡 */}
-      <a
+      {/* 底部：署名卡片（点击弹出赞助支持界面）+ 快捷操作卡 */}
+      <div
         className="side-userrow side-userrow-btn"
-        href={PROJECT_GITHUB_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        title={PROJECT_GITHUB_URL}
-        style={{ textDecoration: "none", color: "inherit" }}
+        role="button"
+        tabIndex={0}
+        title="赞助支持"
+        aria-label="赞助支持"
+        onClick={() => onOpenSponsor?.()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onOpenSponsor?.();
+          }
+        }}
       >
         <img className="side-avatar" src={`${import.meta.env.BASE_URL}anibox-logo-128.png`} alt="AniBox" />
         <div className="side-usermeta">
           <div className="side-user-name">{PROJECT_AUTHOR_NAME}</div>
           <div className="side-user-server">{PROJECT_GITHUB_DISPLAY}</div>
         </div>
-      </a>
+      </div>
       <div className={`side-actions ${cardFold ? "is-folded" : "is-expanded"}`}>
         <div className="sa-slot sa-slot-full" aria-hidden={cardFold}>
           <div className="sa-slot-inner">

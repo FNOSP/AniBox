@@ -1,6 +1,7 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 import { useCallback, useEffect, useState } from "react";
 import { sampleChromeTone } from "../../lib/chrome";
+import { buildHeroPlayTarget, type HeroResumeInfo } from "../../lib/heroResume";
 import { imgUrl } from "../../lib/images";
 import { DUR } from "../../lib/motion";
 import { ChromeTone, MediaItem, PlayTarget } from "../../types";
@@ -11,9 +12,13 @@ export function CarouselView({
   items,
   bds,
   logos,
+  resumeMap,
+  playingGuid,
   visualReady = true,
   active = true,
   onPlay,
+  onPlayHero,
+  onActiveItem,
   onDetail,
   onTone,
   onActiveSrc,
@@ -21,11 +26,19 @@ export function CarouselView({
   items: MediaItem[];
   bds: Record<string, string>;
   logos: Record<string, string>;
+  /** 续播解析表（guid → 上次播放记录 / 下一集 / 首集） */
+  resumeMap?: Record<string, HeroResumeInfo>;
+  /** 正在解析并起播的轮播条目 guid（防连点） */
+  playingGuid?: string | null;
   /** 首屏视觉资源是否已就绪（未就绪前不拿竖版 poster 提前撑满横屏背景造成切图） */
   visualReady?: boolean;
   /** 是否正处于首页视图（切进详情页时暂停自动轮播） */
   active?: boolean;
   onPlay: (t: PlayTarget) => void;
+  /** 统一续播起播入口（优先上次播放记录，未看过剧集自动播第 1 集而非最新集） */
+  onPlayHero?: (item: MediaItem) => void;
+  /** 当前展示条目变化回调 */
+  onActiveItem?: (item: MediaItem | null) => void;
   onDetail: (item: MediaItem) => void;
   /** [lc-123-rev4] 上报"当前这张 hero 图的顶栏 chrome 色"（App 透传给 TitleBar；仅首页用） */
   onTone?: (t: ChromeTone) => void;
@@ -163,6 +176,10 @@ export function CarouselView({
   }, [activeSrc, onActiveSrc]);
 
   useEffect(() => {
+    onActiveItem?.(activeItem ?? null);
+  }, [activeItem, onActiveItem]);
+
+  useEffect(() => {
     if (!onTone) return;
     if (!activeSrc) {
       onTone("auto"); // 这一张没有图（垫底色块）→ 交回默认色
@@ -245,9 +262,21 @@ export function CarouselView({
                 <div className="mist-actions">
                   <button
                     className="mist-play"
-                    onClick={() => onPlay({ guid: it.guid, title: it.title })}
+                    disabled={playingGuid === it.guid}
+                    onClick={() => {
+                      if (onPlayHero) {
+                        onPlayHero(it);
+                      } else {
+                        onPlay(buildHeroPlayTarget(it, resumeMap?.[it.guid]));
+                      }
+                    }}
                   >
-                    <PlayGlyph size={15} /> 开始播放
+                    <PlayGlyph size={15} />{" "}
+                    {playingGuid === it.guid
+                      ? "打开中…"
+                      : resumeMap?.[it.guid]?.fromHistory
+                        ? "继续播放"
+                        : "开始播放"}
                   </button>
                   <button className="mist-more" onClick={() => onDetail(it)}>
                     MORE

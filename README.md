@@ -67,8 +67,10 @@ AniBox 最核心的竞争力，是彻底告别套壳网页的割裂感，用原�
 - **双风格自由切换**：保留经典 Misty 横滑满屏海报轮播，可在设置中一键切换；配合「继续观看」横排与自定义媒体库分组，打开即看。
 
 <div align="center">
-  <img src="docs/GIF/home-carousel.gif" width="100%" alt="AniBox 首页轮播实机演示" />
-  <p><em>首页「放映厅」物理弹簧轮播与媒体库横排实机演示</em></p>
+  <a href="docs/GIF/home-carousel.gif">
+    <img src="docs/GIF/home-carousel.gif" width="100%" alt="【GIF 实机演示】首页「放映厅」轮播与媒体库横排（若未自动加载，请点击查看原图）" />
+  </a>
+  <p><em>🎬 实机演示（GIF）：首页「放映厅」物理弹簧轮播与媒体库横排 · 若网络较慢空白请 <a href="docs/GIF/home-carousel.gif">点击直达动图</a></em></p>
 </div>
 
 ### 多版式沉浸式详情页
@@ -76,8 +78,10 @@ AniBox 最核心的竞争力，是彻底告别套壳网页的割裂感，用原�
 - **细节体验拉满**：支持**跨季选集自动定位**、**多版本切换**（如 1080p / 4K / 导演剪辑版）、演职人员入库检测、剧照灯箱，以及 **TMDB + Bangumi 本地元数据覆盖**（不改动 NAS 原文件，随时可恢复）。
 
 <div align="center">
-  <img src="docs/GIF/detail-immersive.gif" width="100%" alt="AniBox 沉浸详情页实机演示" />
-  <p><em>多版式沉浸式详情页、选集定位与多版本切换演示</em></p>
+  <a href="docs/GIF/detail-immersive.gif">
+    <img src="docs/GIF/detail-immersive.gif" width="100%" alt="【GIF 实机演示】多版式沉浸式详情页、选集定位与多版本切换（若未自动加载，请点击查看原图）" />
+  </a>
+  <p><em>🎬 实机演示（GIF）：多版式沉浸式详情页、选集定位与多版本切换 · 若网络较慢空白请 <a href="docs/GIF/detail-immersive.gif">点击直达动图</a></em></p>
 </div>
 
 ### 极速检索 × 发现追剧 × 年度报告
@@ -86,8 +90,10 @@ AniBox 最核心的竞争力，是彻底告别套壳网页的割裂感，用原�
 - **观影记录 & 年度报告**：合并服务端与本机历史，提供年/季/月/周热力图、已看/在看海报墙，并支持一键生成导出 **年度观影报告 PNG 长图**。
 
 <div align="center">
-  <img src="docs/GIF/discover.gif" width="100%" alt="AniBox 发现页实机演示" />
-  <p><em>发现页（TMDB / Bangumi 番表 / 追剧与社区）实机演示</em></p>
+  <a href="docs/GIF/discover.gif">
+    <img src="docs/GIF/discover.gif" width="100%" alt="【GIF 实机演示】发现页（TMDB / Bangumi 番表 / 追剧与社区）（若未自动加载，请点击查看原图）" />
+  </a>
+  <p><em>🎬 实机演示（GIF）：发现页（TMDB / Bangumi 番表 / 追剧与社区） · 若网络较慢空白请 <a href="docs/GIF/discover.gif">点击直达动图</a></em></p>
 </div>
 
 ---
@@ -109,8 +115,10 @@ AniBox 最核心的竞争力，是彻底告别套壳网页的割裂感，用原�
 - **NAS 外挂字幕自动挂载**：针对代理流媒体无法自动加载同目录字幕的痛点，自动从服务端匹配并拉取最佳外挂字幕（`.srt` / `.ass`）挂载至主字幕轨，与弹幕副字幕轨互不冲突，并支持字幕偏好记忆。
 
 <div align="center">
-  <img src="docs/GIF/mpv-player.gif" width="100%" alt="AniBox 内置 mpv 播放器实机演示" />
-  <p><em>内置 mpv 一体播放窗口、画质增强与三源弹幕实机演示</em></p>
+  <a href="docs/GIF/mpv-player.gif">
+    <img src="docs/GIF/mpv-player.gif" width="100%" alt="【GIF 实机演示】内置 mpv 一体播放窗口、画质增强与三源弹幕（若未自动加载，请点击查看原图）" />
+  </a>
+  <p><em>🎬 实机演示（GIF）：内置 mpv 一体播放窗口、画质增强与三源弹幕 · 若网络较慢空白请 <a href="docs/GIF/mpv-player.gif">点击直达动图</a></em></p>
 </div>
 
 ---
@@ -135,8 +143,10 @@ AniBox 最核心的竞争力，是彻底告别套壳网页的割裂感，用原�
 - **完整图文与安装教程**：请前往 **[fpk/README.md](fpk/README.md)** 查看实机截图与使用指南。
 
 <div align="center">
-  <img src="docs/GIF/fpk.gif" width="100%" alt="AniBox fpk 飞牛微应用网页端实机演示" />
-  <p><em>飞牛微应用（AniBox fpk）网页端增强实机演示</em></p>
+  <a href="docs/GIF/fpk.gif">
+    <img src="docs/GIF/fpk.gif" width="100%" alt="【GIF 实机演示】飞牛微应用（AniBox fpk）网页端增强效果（若未自动加载，请点击查看原图）" />
+  </a>
+  <p><em>🎬 实机演示（GIF）：飞牛微应用（AniBox fpk）网页端增强 · 若网络较慢空白请 <a href="docs/GIF/fpk.gif">点击直达动图</a></em></p>
 </div>
 
 ---

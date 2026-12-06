@@ -37,15 +37,19 @@ if not defined DEVMODE set "DEVMODE=2"
 REM OwnConsole: only hide when this console exists solely for the launcher (cmd /c or /k,
 REM i.e. double-click or a shortcut). Typed into an existing terminal, the same window also
 REM hosts your shell -- hiding it would hide your terminal, so we decline instead.
-REM NOTE: CMDCMDLINE is a dynamic pseudo-variable; substring replacement on it does not
-REM       work inline inside an if comparison (silently reports "same"). Copy it into a
-REM       plain variable first -- verified on this machine.
+REM
+REM DO NOT compare CMDCMDLINE with if-string syntax: on a double-click Explorer passes
+REM     cmd.exe /c ""C:\path\dev.cmd" "
+REM so the expanded if-comparison turns into  if not """C:\path"" "=="""C:\path"
+REM -- unbalanced quotes, cmd aborts the whole script with
+REM     ""==""C:\..."" was unexpected at this time
+REM and NOTHING after this point runs (this is why pressing 1 produced an instantly dead
+REM window). Decide with a for/token scan instead, which is quote-safe.
 set "DEV_OWN_CONSOLE=0"
-set "DEV_CMD_LINE=%CMDCMDLINE%"
-if not "%DEV_CMD_LINE:/c =%"=="%DEV_CMD_LINE%" set "DEV_OWN_CONSOLE=1"
-if not "%DEV_CMD_LINE:/k =%"=="%DEV_CMD_LINE%" set "DEV_OWN_CONSOLE=1"
-if not "%DEV_CMD_LINE:/C =%"=="%DEV_CMD_LINE%" set "DEV_OWN_CONSOLE=1"
-if not "%DEV_CMD_LINE:/K =%"=="%DEV_CMD_LINE%" set "DEV_OWN_CONSOLE=1"
+for %%a in (%CMDCMDLINE%) do (
+  if /i "%%~a"=="/c" set "DEV_OWN_CONSOLE=1"
+  if /i "%%~a"=="/k" set "DEV_OWN_CONSOLE=1"
+)
 if "%DEVMODE%"=="1" if "%DEV_OWN_CONSOLE%"=="1" echo [dev] mode 1: this window hides once the app window is up (build output stays visible until then).
 if "%DEVMODE%"=="1" if "%DEV_OWN_CONSOLE%"=="1" echo [dev]   bring it back with: pwsh -NoProfile -ExecutionPolicy Bypass -File tools\dev-console.ps1 -Action show
 if "%DEVMODE%"=="2" echo [dev] mode 2: the console stays visible.

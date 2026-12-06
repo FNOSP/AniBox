@@ -112,7 +112,8 @@ import { applyAmbientTintToDocument, sampleAmbientRgb } from "./lib/ambientTint"
 import { useLiquidThemeReveal } from "./components/liquid-theme";
 import { computeUiAlpha } from "./lib/uiOpacity";
 import { normalizeCheck } from "./lib/update";
-import { AppSettings, BgmCalendarItem, ChromeTone, Config, Lib, MediaItem, PersonTarget, PersonWork, PlayItem, PlayTarget, TmdbDiscoverItem, UpdateCheckResult } from "./types";
+import { updateManager } from "./lib/updateManager";
+import { AppSettings, BgmCalendarItem, ChromeTone, Config, Lib, MediaItem, PersonTarget, PersonWork, PlayItem, PlayTarget, TmdbDiscoverItem, UpdateCheckResult, UpdateDownloadResult } from "./types";
 import "./styles/index.css";
 
 /** 启动页取值归一：历史配置里的 "continue"（已移除）及任何未知值一律回落到首页。 */
@@ -548,14 +549,19 @@ function App() {
   const [guest, setGuest] = useState(() => localStorage.getItem("anibox-guest") === "1");
   // [lc-1600] 「查看详情 / 播放需要登录」引导弹窗
   const [guestAsk, setGuestAsk] = useState(false);
-  // [lc-1710] 启动更新提示弹窗：有更新时在进入主界面后自动弹出
-  const [updatePrompt, setUpdatePrompt] = useState<{ info: UpdateCheckResult } | null>(null);
-  // 启动自动检查只做一次；同一版本本次运行只弹一次（「稍后」后也不再弹）
+  // [lc-1710] 启动更新提示弹窗：发现新版本或后台下载就绪后自动弹出
+  const [updatePrompt, setUpdatePrompt] = useState<{
+    info: UpdateCheckResult;
+    downloaded?: UpdateDownloadResult | null;
+  } | null>(null);
+  // 启动自动检查只做一次；同一版本本次运行只弹一次（「稍后提醒」会转后台下载，下完再弹一次安装页）
   const autoUpdateTimer = useRef<number | null>(null);
   // [lc-1787] 12 小时定时复查句柄（卸载时清理）
   const autoUpdateInterval = useRef<number | null>(null);
   const autoUpdateDone = useRef(false);
   const promptedVersions = useRef<Set<string>>(new Set());
+  /** 本次运行已弹出过「安装包就绪/立即安装」页的版本，避免点「稍后安装」后重复打扰 */
+  const readyPromptedVersions = useRef<Set<string>>(new Set());
   const [sum, setSum] = useState<Record<string, number>>({});
   const [favTotal, setFavTotal] = useState<number | null>(null);
 
@@ -611,10 +617,17 @@ function App() {
       invoke<unknown>("update_check")
         .then((raw) => {
           const r = normalizeCheck(raw);
+          // 同步给全局调度器：若新一版发布会自动淘汰旧版状态/取消旧版下载；若本地已有新版安装包则直接就绪
+          updateManager.syncFromCheck(r);
           if (!r.hasUpdate || !r.latestVersion) return;
           if (promptedVersions.current.has(r.latestVersion)) return;
           promptedVersions.current.add(r.latestVersion);
-          setUpdatePrompt({ info: r });
+          if (r.updateType === "full" && r.cachedDownload?.path) {
+            readyPromptedVersions.current.add(r.latestVersion);
+            setUpdatePrompt({ info: r, downloaded: r.cachedDownload });
+          } else {
+            setUpdatePrompt({ info: r });
+          }
         })
         .catch(() => {
           /* 静默：更新检查失败不打扰用户 */
@@ -633,6 +646,18 @@ function App() {
       }
     };
   }, [booting, view, disclaimerOpen, settings.updateRemindOff]);
+
+  // 后台静默下载完成回调：自动弹出「新版本已就绪 / 立即安装」更新页面
+  useEffect(() => {
+    return updateManager.onBackgroundReady((info, downloaded) => {
+      if (settings.updateRemindOff === true) return;
+      const ver = info.latestVersion;
+      if (!ver || readyPromptedVersions.current.has(ver)) return;
+      readyPromptedVersions.current.add(ver);
+      promptedVersions.current.add(ver);
+      setUpdatePrompt({ info, downloaded });
+    });
+  }, [settings.updateRemindOff]);
 
   // 卸载时清掉还没触发的定时器（组件卸载 = 应用关闭，正常不会发生）
   useEffect(
@@ -2612,10 +2637,15 @@ function App() {
           onClose={() => setDisclaimerOpen(false)}
         />
       )}
-      {/* [lc-1710] 启动更新提示弹窗：启动后检测到新版本自动弹出（portal 到 body，不阻塞主界面） */}
+      {/* [lc-1710] 启动更新提示弹窗：发现新版弹出；点「稍后提醒」后台自动下载，下完再弹出安装更新页面 */}
       {updatePrompt && (
         <UpdatePrompt
           info={updatePrompt.info}
+          initialDownloaded={updatePrompt.downloaded ?? null}
+          onDefer={() => {
+            if (settings.updateRemindOff === true) return;
+            updateManager.deferAndBackgroundDownload(updatePrompt.info);
+          }}
           onClose={() => setUpdatePrompt(null)}
         />
       )}

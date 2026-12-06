@@ -8,9 +8,10 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Download as IcoDownload, Sparkles as IcoSparkles, Star as IcoStar, X as IcoXL } from "lucide-react";
+import { Download as IcoDownload, PackageCheck as IcoReady, Sparkles as IcoSparkles, Star as IcoStar, X as IcoXL } from "lucide-react";
 import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgress } from "../../types";
-import { asText, formatSpeed, versionLabel } from "../../lib/update";
+import { asText, formatBytes, formatSpeed, versionLabel } from "../../lib/update";
+import { updateManager, type UpdateRuntimeState } from "../../lib/updateManager";
 import { DUR } from "../../lib/motion";
 
 const STAR_URL = "https://github.com/FNOSP/AniBox";
@@ -110,21 +111,45 @@ async function openExternal(url: string) {
 
 type BusyPhase = "idle" | "downloading" | "applying" | "installing";
 
+function normVer(v: string | undefined | null): string {
+  return (v ?? "").trim().replace(/^v/i, "");
+}
+
 export function UpdatePrompt({
   info,
+  initialDownloaded = null,
+  onDefer,
   onClose,
 }: {
   info: UpdateCheckResult;
+  /** 后台下载完成或命中本地缓存安装包时直接传入，弹窗将直接呈现「立即安装」态 */
+  initialDownloaded?: UpdateDownloadResult | null;
+  /** 用户在尚未安装就绪时点「稍后提醒」/ 关闭弹窗：交由外层转入后台自动下载 */
+  onDefer?: () => void;
   onClose: () => void;
 }) {
+  const targetVer = normVer(info.latestVersion);
+  const pickReady = (st: UpdateRuntimeState): UpdateDownloadResult | null => {
+    if (st.downloaded && normVer(st.downloaded.version) === targetVer) {
+      return { path: st.downloaded.path, size: st.downloaded.size };
+    }
+    return initialDownloaded ?? info.cachedDownload ?? null;
+  };
+  const initSnap = updateManager.getState();
+  const initReady = pickReady(initSnap);
+  const initDownloading =
+    !initReady && initSnap.phase === "downloading" && normVer(initSnap.downloadingVersion) === targetVer;
+
   const [closing, setClosing] = useState(false);
-  const [busy, setBusy] = useState<BusyPhase>("idle");
-  const [progress, setProgress] = useState<{ percent: number; message: string; speed: number } | null>(null);
-  const [downloaded, setDownloaded] = useState<UpdateDownloadResult | null>(null);
+  const [busy, setBusy] = useState<BusyPhase>(initDownloading ? "downloading" : "idle");
+  const [progress, setProgress] = useState<{ percent: number; message: string; speed: number } | null>(
+    initDownloading ? initSnap.progress : null,
+  );
+  const [downloaded, setDownloaded] = useState<UpdateDownloadResult | null>(initReady);
   const [applied, setApplied] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  // 「取消」是用户主动发起的：此后 update_download 的 reject 不再当成错误展示
+  // 「取消」是用户主动发起的：此后 update_download 的 reject 不再当成错误展示，关窗也不再转后台
   const cancelRequested = useRef(false);
 
   const isHotfix = info.updateType === "hotfix";
@@ -133,9 +158,12 @@ export function UpdatePrompt({
 
   const requestClose = useCallback(() => {
     if (closing || busy === "installing") return;
+    if (!isHotfix && !downloaded && !cancelRequested.current) {
+      onDefer?.();
+    }
     setClosing(true);
     window.setTimeout(onClose, DUR.tap); // 与 .upx-mask-closing 的动画时长对齐
-  }, [closing, busy, onClose]);
+  }, [closing, busy, isHotfix, downloaded, onDefer, onClose]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -145,9 +173,28 @@ export function UpdatePrompt({
     return () => window.removeEventListener("keydown", h);
   }, [requestClose]);
 
-  /* 进度事件：update-progress / patch-progress；percent 缺省时用 loaded/total 现算。 */
+  /* 订阅全局更新调度器（统一接收全量下载进度与就绪态） + 保留热补丁 patch-progress 监听。 */
   useEffect(() => {
-    const onProgress = (e: { payload: unknown }) => {
+    const syncRuntime = (st: UpdateRuntimeState) => {
+      const sameDl = normVer(st.downloadingVersion) === targetVer;
+      const sameReady = st.downloaded && normVer(st.downloaded.version) === targetVer;
+      if (sameReady && st.downloaded) {
+        setDownloaded({ path: st.downloaded.path, size: st.downloaded.size });
+        setProgress(null);
+        setBusy((cur) => (cur === "downloading" ? "idle" : cur));
+        return;
+      }
+      if (st.phase === "downloading" && sameDl) {
+        setBusy((cur) => (cur === "installing" || cur === "applying" ? cur : "downloading"));
+        if (st.progress) setProgress(st.progress);
+      } else if (st.phase === "idle") {
+        setBusy((cur) => (cur === "downloading" ? "idle" : cur));
+      }
+    };
+    syncRuntime(updateManager.getState());
+    const unsub = updateManager.subscribe(syncRuntime);
+
+    const onPatchProgress = (e: { payload: unknown }) => {
       const p = (e.payload ?? {}) as Partial<UpdateProgress> & Record<string, unknown>;
       let percent = Number(p.percent);
       if (!Number.isFinite(percent)) {
@@ -163,13 +210,21 @@ export function UpdatePrompt({
         speed: Number.isFinite(speed) && speed > 0 ? speed : 0,
       });
     };
-    const u1 = listen("update-progress", onProgress);
-    const u2 = listen("patch-progress", onProgress);
+    const u2 = listen("patch-progress", onPatchProgress);
     return () => {
-      u1.then((f) => f()).catch(() => {});
+      unsub();
       u2.then((f) => f()).catch(() => {});
     };
-  }, []);
+  }, [targetVer]);
+
+  // 外层在弹窗已打开状态下切到就绪态（例如同版本后台下载完成）时即时同步
+  useEffect(() => {
+    if (initialDownloaded?.path) {
+      setDownloaded(initialDownloaded);
+      setProgress(null);
+      setBusy((cur) => (cur === "downloading" ? "idle" : cur));
+    }
+  }, [initialDownloaded]);
 
   const download = useCallback(async () => {
     cancelRequested.current = false;
@@ -178,11 +233,9 @@ export function UpdatePrompt({
     setNotice("");
     setProgress({ percent: 0, message: "准备下载…", speed: 0 });
     try {
-      const r = await invoke<UpdateDownloadResult>("update_download", {
-        version: info.latestVersion,
-      });
+      const r = await updateManager.startDownload(info, { background: false });
       setDownloaded(r);
-      setProgress({ percent: 100, message: "下载完成", speed: 0 });
+      setProgress(null);
     } catch (e) {
       if (!cancelRequested.current) {
         setError(String(e));
@@ -193,17 +246,19 @@ export function UpdatePrompt({
     } finally {
       setBusy("idle");
     }
-  }, [info.latestVersion]);
+  }, [info]);
 
   const cancelDownload = useCallback(async () => {
     cancelRequested.current = true;
     setProgress((p) => (p ? { ...p, message: "正在取消…" } : p));
     try {
-      await invoke("update_cancel");
+      await updateManager.cancelDownload(info.latestVersion);
+      setProgress(null);
+      setBusy("idle");
     } catch (e) {
       setError(String(e));
     }
-  }, []);
+  }, [info.latestVersion]);
 
   const install = useCallback(async () => {
     if (!downloaded?.path) return;
@@ -262,19 +317,35 @@ export function UpdatePrompt({
       onClick={requestClose}
     >
       <div className="ddet upx-modal" onClick={(e) => e.stopPropagation()}>
-        <button className="ddet-close" title="稍后（Esc）" aria-label="关闭" onClick={requestClose}>
+        <button
+          className="ddet-close"
+          title={done ? "稍后安装（Esc）" : "稍后提醒（Esc）"}
+          aria-label="关闭"
+          onClick={requestClose}
+        >
           <IcoXL size={15} strokeWidth={2} />
         </button>
 
         <header className="upx-hd">
-          <div className="upx-badge" aria-hidden="true">
-            {isHotfix ? <IcoSparkles size={22} strokeWidth={2} /> : <IcoDownload size={22} strokeWidth={2} />}
+          <div className={`upx-badge${!isHotfix && done ? " ready" : ""}`} aria-hidden="true">
+            {isHotfix ? (
+              <IcoSparkles size={22} strokeWidth={2} />
+            ) : done ? (
+              <IcoReady size={22} strokeWidth={2} />
+            ) : (
+              <IcoDownload size={22} strokeWidth={2} />
+            )}
           </div>
           <div className="upx-hdm">
-            <h3 className="upx-title">发现新版本 {latest || "—"}</h3>
+            <h3 className="upx-title">
+              {!isHotfix && done ? `新版本已就绪 ${latest || "—"}` : `发现新版本 ${latest || "—"}`}
+            </h3>
             <div className="upx-meta">
-              <span className={`upx-chip${isHotfix ? " hot" : ""}`}>{isHotfix ? "热补丁" : "全量更新"}</span>
+              <span className={`upx-chip${isHotfix ? " hot" : done ? " ready" : ""}`}>
+                {isHotfix ? "热补丁" : done ? "安装包已就绪" : "全量更新"}
+              </span>
               {current && <span>当前版本 {current}</span>}
+              {!isHotfix && downloaded?.size ? <span>大小 {formatBytes(downloaded.size)}</span> : null}
               {info.publishedAt && <span>发布于 {info.publishedAt}</span>}
               {info.source && <span>更新源 {info.source}</span>}
             </div>
@@ -304,7 +375,7 @@ export function UpdatePrompt({
 
           {installing && <div className="upx-hint">正在启动安装程序，应用即将退出…</div>}
           {!installing && done && (
-            <div className="upx-hint ok">安装包已下载完成，点击「立即安装」将启动安装程序并退出应用。</div>
+            <div className="upx-hint ok">最新版安装包已准备完成，点击「立即安装」将启动安装程序并退出应用。</div>
           )}
           {applied && <div className="upx-hint ok">补丁已应用，重启应用后生效。</div>}
           {notice && <div className="upx-hint">{notice}</div>}
@@ -332,7 +403,7 @@ export function UpdatePrompt({
             给作者点个星标
           </button>
           <button type="button" className="set-btn" disabled={installing} onClick={requestClose}>
-            稍后
+            {done ? "稍后安装" : "稍后提醒"}
           </button>
           <button type="button" className="set-btn" disabled={installing} onClick={openDetails}>
             查看详情

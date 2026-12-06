@@ -15,7 +15,7 @@ export type SponsorEntry = {
   name: string;
 };
 
-export const SPONSOR_LIST_TITLE = "赞赏列表";
+export const SPONSOR_LIST_TITLE = "赞赏致谢";
 /** 赞助支持者名单（后续新增直接在此追加） */
 export const SPONSOR_LIST: readonly SponsorEntry[] = [
   { name: "Frost October" },

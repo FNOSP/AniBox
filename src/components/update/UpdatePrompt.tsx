@@ -345,11 +345,11 @@ export function UpdatePrompt({
             aria-hidden="true"
           >
             {isHotfix ? (
-              <IcoSparkles size={20} strokeWidth={2} />
+              <IcoSparkles size={22} strokeWidth={2} />
             ) : done ? (
-              <IcoReady size={20} strokeWidth={2} />
+              <IcoReady size={22} strokeWidth={2} />
             ) : (
-              <IcoDownload size={20} strokeWidth={2} />
+              <IcoDownload size={22} strokeWidth={2} />
             )}
           </div>
           <div className="upx-hdm">

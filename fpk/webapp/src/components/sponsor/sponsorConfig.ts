@@ -10,3 +10,13 @@ export const WECHAT_TITLE = "微信赞赏";
 export const WECHAT_HINT = "微信扫一扫";
 /** 与 CSS 退场动画时长（200ms）严格对齐 */
 export const SPONSOR_CLOSE_MS = 200;
+
+export type SponsorEntry = {
+  name: string;
+};
+
+export const SPONSOR_LIST_TITLE = "赞赏列表";
+/** 赞助支持者名单（后续新增直接在此追加） */
+export const SPONSOR_LIST: readonly SponsorEntry[] = [
+  { name: "Frost October" },
+];

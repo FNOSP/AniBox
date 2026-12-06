@@ -25,13 +25,14 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 use tauri::http::{Request, Response};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::AsyncWriteExt;
 
 use crate::libmpv::trace;
+use crate::update_cache;
 
 /// 默认更新清单（Gitee 公开 raw，随发版 push 到 main 分支）—— 三源里的第二源。
 pub const DEFAULT_MANIFEST_URL: &str =
@@ -67,6 +68,27 @@ const MAX_PATCH_FILE_BYTES: usize = 32 * 1024 * 1024;
 // ───────────────────────── 取消标志 / 覆盖层状态 ─────────────────────────
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
+static DOWNLOAD_GEN: AtomicU64 = AtomicU64::new(0);
+
+struct ActiveDownload {
+    version: String,
+    generation: u64,
+    tx: tokio::sync::broadcast::Sender<Result<DownloadResult, String>>,
+}
+
+fn active_download() -> &'static std::sync::Mutex<Option<ActiveDownload>> {
+    static A: OnceLock<std::sync::Mutex<Option<ActiveDownload>>> = OnceLock::new();
+    A.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn download_lock() -> &'static tokio::sync::Mutex<()> {
+    static L: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    L.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn is_download_cancelled(my_gen: u64) -> bool {
+    CANCEL.load(Ordering::SeqCst) || DOWNLOAD_GEN.load(Ordering::SeqCst) != my_gen
+}
 
 /// 检测冷却（内存态，重启即重置）：
 ///   · `check`        —— 整次 update_check（启动自动检测也走这里）
@@ -162,6 +184,9 @@ pub struct UpdateInfo {
     /// 是否来自 30s 冷却缓存（未真正发起网络请求）。
     #[serde(default)]
     pub from_cache: bool,
+    /// 本地已下载校验就绪的最新版安装包（命中则可直接安装，无需重复下载）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_download: Option<DownloadResult>,
 }
 
 /// `update_source_probe` 的单项结果。
@@ -190,7 +215,7 @@ pub struct ProbeReport {
     pub cooldown_remaining: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadResult {
     pub path: String,
@@ -451,7 +476,7 @@ pub fn sanitize_rel_path(target: &str) -> Result<String, String> {
 }
 
 /// 安装包文件名只允许单段安全字符（避免 `../` 与路径分隔符）。
-fn sanitize_file_name(name: &str) -> Result<String, String> {
+pub(crate) fn sanitize_file_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("空文件名".into());
@@ -468,7 +493,7 @@ fn sanitize_file_name(name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-fn normalize_display_version(v: &str) -> String {
+pub(crate) fn normalize_display_version(v: &str) -> String {
     let s = v.trim();
     s.strip_prefix('v')
         .or_else(|| s.strip_prefix('V'))
@@ -1034,6 +1059,22 @@ pub fn init(app: &AppHandle) {
     }
     *web_active().write().unwrap() = active.clone();
 
+    // 启动自检清理 updates/ 目录：已升级完成（<= 当前版本）的旧安装包自动清理；
+    // 若存在更高版本且校验完整的未安装包则保留，清掉其余残留。
+    let cleanup_app = app.clone();
+    let current_ver = app.package_info().version.to_string();
+    tauri::async_runtime::spawn(async move {
+        if let Ok(base) = app_data_dir(&cleanup_app) {
+            let updates_dir = base.join("updates");
+            let removed = update_cache::reconcile_on_startup(&updates_dir, &current_ver).await;
+            if removed > 0 {
+                trace(&format!(
+                    "[update] 启动自动清理过期安装包 {removed} 个（当前版本 {current_ver}）"
+                ));
+            }
+        }
+    });
+
     #[cfg(not(debug_assertions))]
     if active.is_some() {
         // 延迟一点点，避开 WebView 首次加载与 navigate 的竞态（窗口此时仍是隐藏的）
@@ -1249,14 +1290,29 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
     // 冷却：30 秒内重复调用直接返回上次结果（启动自动检测也受此约束）
     let left = cooldown_left("check");
     if left > 0 {
-        if let Ok(cache) = check_cache().lock() {
-            if let Some((_, info)) = cache.as_ref() {
-                let mut info = info.clone();
-                info.cooldown_remaining = left;
-                info.from_cache = true;
-                trace(&format!("[update] 命中冷却缓存（剩余 {left}s），不重复请求更新源"));
-                return Ok(info);
+        let cached_info = check_cache()
+            .lock()
+            .ok()
+            .and_then(|c| c.as_ref().map(|(_, info)| info.clone()));
+        if let Some(mut info) = cached_info {
+            info.cooldown_remaining = left;
+            info.from_cache = true;
+            // 同步刷新本地已下载就绪包状态（避免 30s 内刚下载完或被清理导致状态过期）
+            if info.has_update && !info.latest_version.is_empty() {
+                if let Ok(base) = app_data_dir(&app) {
+                    let updates_dir = base.join("updates");
+                    info.cached_download = update_cache::inspect_ready_installer(
+                        &updates_dir,
+                        &info.latest_version,
+                        0,
+                    )
+                    .await;
+                }
+            } else {
+                info.cached_download = None;
             }
+            trace(&format!("[update] 命中冷却缓存（剩余 {left}s），不重复请求更新源"));
+            return Ok(info);
         }
     }
     cooldown_mark("check");
@@ -1281,6 +1337,7 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
                 source: String::new(),
                 cooldown_remaining: 0,
                 from_cache: false,
+                cached_download: None,
             };
             if let Ok(mut cache) = check_cache().lock() {
                 *cache = Some((std::time::Instant::now(), info.clone()));
@@ -1337,6 +1394,40 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
         REPO_URL_PLACEHOLDER.to_string()
     };
 
+    // 与本地 updates/ 缓存对账：
+    // - 若下一版已发布而本地留着上一版未装的旧包，立即删除旧包；
+    // - 若后台正在下载旧版，同时发出取消信号；
+    // - 若本地已存在当前 latest 的完整安装包，直接随 UpdateInfo 带回。
+    if has_update && !latest.is_empty() {
+        let downloading_stale = active_download()
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|a| compare_versions(&a.version, &latest) != std::cmp::Ordering::Equal))
+            .unwrap_or(false);
+        if downloading_stale {
+            trace(&format!("[update] 发现更新版本 {latest}，中断旧版本后台下载"));
+            CANCEL.store(true, Ordering::SeqCst);
+        }
+    }
+    let cached_download = if let Ok(base) = app_data_dir(&app) {
+        let updates_dir = base.join("updates");
+        let target_ver = if has_update && update_type == "full" && !latest.is_empty() {
+            Some(latest.as_str())
+        } else {
+            None
+        };
+        let (cached, removed) = update_cache::reconcile_for_latest(&updates_dir, &current, target_ver).await;
+        if removed > 0 {
+            trace(&format!(
+                "[update] 检查更新对账清理旧安装包 {removed} 个（目标版本: {}）",
+                target_ver.unwrap_or("无")
+            ));
+        }
+        cached
+    } else {
+        None
+    };
+
     let info = UpdateInfo {
         has_update,
         current_version: current,
@@ -1352,11 +1443,19 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
         source: source.label().to_string(),
         cooldown_remaining: 0,
         from_cache: false,
+        cached_download,
     };
     if let Ok(mut cache) = check_cache().lock() {
         *cache = Some((std::time::Instant::now(), info.clone()));
     }
     Ok(info)
+}
+
+/// 查询本地 `updates/` 目录中是否已存在指定版本且完整校验通过的安装包。
+#[tauri::command]
+pub async fn update_get_ready(app: AppHandle, version: String) -> Result<Option<DownloadResult>, String> {
+    let dir = app_data_dir(&app)?.join("updates");
+    Ok(update_cache::inspect_ready_installer(&dir, &version, 0).await)
 }
 
 // ───────────────────────── 命令：检测源探测 ─────────────────────────
@@ -1571,18 +1670,87 @@ pub async fn update_cancel() {
 
 #[tauri::command]
 pub async fn update_download(app: AppHandle, version: String) -> Result<DownloadResult, String> {
-    CANCEL.store(false, Ordering::SeqCst);
-    emit_progress(&app, PROGRESS_EVENT_UPDATE, "checking", 0, 0, 0, "正在解析安装包…");
+    let norm_ver = normalize_display_version(&version);
 
-    let res = download_inner(&app, &version).await;
+    // 1) 同版本并发下载合并：如果后台已在下同一版本，直接等待复用结果（避免重复流写坏 .part）；
+    //    如果正在下旧版本，则先置位 CANCEL 打断旧版本，待旧锁释放后再清旧包下新版。
+    let existing_rx = {
+        let guard = active_download().lock().ok();
+        match guard.as_deref().and_then(|o| o.as_ref()) {
+            Some(act) if !norm_ver.is_empty() && compare_versions(&act.version, &norm_ver) == std::cmp::Ordering::Equal => {
+                trace(&format!("[update] 复用正在进行的同版本下载: {norm_ver}"));
+                Some(act.tx.subscribe())
+            }
+            Some(act) => {
+                trace(&format!(
+                    "[update] 检测到旧版本下载（{}），取消并切换至新版（{norm_ver}）",
+                    act.version
+                ));
+                CANCEL.store(true, Ordering::SeqCst);
+                None
+            }
+            None => None,
+        }
+    };
+    if let Some(mut rx) = existing_rx {
+        return match rx.recv().await {
+            Ok(res) => res,
+            Err(_) => Err("下载任务已结束，请重试".into()),
+        };
+    }
+
+    // 2) 串行化下载执行：拿到互斥锁后登记新代际，防止并发写同一目录
+    let _dl_guard = download_lock().lock().await;
+
+    // 拿到锁后再查一次本地缓存：可能刚才排队的同版本已落盘就绪
+    if let Ok(base) = app_data_dir(&app) {
+        let updates_dir = base.join("updates");
+        if let Some(ready) = update_cache::inspect_ready_installer(&updates_dir, &version, 0).await {
+            emit_progress(
+                &app,
+                PROGRESS_EVENT_UPDATE,
+                "done",
+                ready.size,
+                ready.size,
+                0,
+                "安装包已就绪",
+            );
+            trace(&format!(
+                "[update] 命中已下载就绪安装包: {}（{} 字节）",
+                ready.path, ready.size
+            ));
+            return Ok(ready);
+        }
+    }
+
+    let my_gen = DOWNLOAD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    CANCEL.store(false, Ordering::SeqCst);
+    let (tx, _) = tokio::sync::broadcast::channel(4);
+    if let Ok(mut slot) = active_download().lock() {
+        *slot = Some(ActiveDownload {
+            version: norm_ver,
+            generation: my_gen,
+            tx: tx.clone(),
+        });
+    }
+
+    emit_progress(&app, PROGRESS_EVENT_UPDATE, "checking", 0, 0, 0, "正在解析安装包…");
+    let res = download_inner(&app, &version, my_gen).await;
     if let Err(e) = &res {
         emit_progress(&app, PROGRESS_EVENT_UPDATE, "error", 0, 0, 0, e.clone());
         trace(&format!("[update] 下载失败: {e}"));
     }
+
+    if let Ok(mut slot) = active_download().lock() {
+        if slot.as_ref().map(|a| a.generation) == Some(my_gen) {
+            *slot = None;
+        }
+    }
+    let _ = tx.send(res.clone());
     res
 }
 
-async fn download_inner(app: &AppHandle, version: &str) -> Result<DownloadResult, String> {
+async fn download_inner(app: &AppHandle, version: &str, my_gen: u64) -> Result<DownloadResult, String> {
     // 1) 镜像解析（逐个 host 试；`/app/resolve` 免签名）
     let mut asset: Option<Asset> = None;
     for host in mirror_hosts() {
@@ -1663,8 +1831,40 @@ async fn download_inner(app: &AppHandle, version: &str) -> Result<DownloadResult
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| format!("创建下载目录失败: {e}"))?;
-    let part = dir.join(format!("{file}.part"));
+    let part_name = format!("{file}.part");
+    let part = dir.join(&part_name);
     let final_path = dir.join(&file);
+
+    // 2.5) 若已存在完整校验通过的同版本缓存包且大小吻合，直接清理多余旧包并秒返
+    if let Some(ready) = update_cache::inspect_ready_installer(&dir, version, size).await {
+        let _ = update_cache::prune_updates_dir(&dir, &[update_cache::READY_META_FILE, &file]).await;
+        emit_progress(
+            app,
+            PROGRESS_EVENT_UPDATE,
+            "done",
+            ready.size,
+            ready.size,
+            0,
+            "安装包已就绪",
+        );
+        trace(&format!(
+            "[update] 复用已就绪安装包: {}（{} 字节）",
+            ready.path, ready.size
+        ));
+        return Ok(ready);
+    }
+
+    // 2.6) 开始下载新版前自动清理旧版本安装包、旧断点与旧元数据（只保留当前目标与当前 .part）
+    let removed_old = update_cache::cleanup_before_download(&dir, &file, &part_name).await;
+    if removed_old > 0 {
+        trace(&format!(
+            "[update] 下载新版 {version} 前自动清理旧安装包/残留 {removed_old} 个"
+        ));
+    }
+
+    if is_download_cancelled(my_gen) {
+        return Err("已取消（断点已保留，可重试续传）".into());
+    }
 
     // 3) 断点续传判定
     let existing = tokio::fs::metadata(&part).await.ok().map(|m| m.len());
@@ -1674,6 +1874,7 @@ async fn download_inner(app: &AppHandle, version: &str) -> Result<DownloadResult
             tokio::fs::rename(&part, &final_path)
                 .await
                 .map_err(|e| format!("保存安装包失败: {e}"))?;
+            let _ = update_cache::mark_installer_ready(&dir, version, &file, size).await;
             emit_progress(
                 app,
                 PROGRESS_EVENT_UPDATE,
@@ -1762,7 +1963,7 @@ async fn download_inner(app: &AppHandle, version: &str) -> Result<DownloadResult
     let mut last_emit = tokio::time::Instant::now();
     let mut last_loaded = start;
     loop {
-        if CANCEL.load(Ordering::SeqCst) {
+        if is_download_cancelled(my_gen) {
             let _ = f.flush().await;
             return Err("已取消（断点已保留，可重试续传）".into());
         }
@@ -1812,11 +2013,16 @@ async fn download_inner(app: &AppHandle, version: &str) -> Result<DownloadResult
         ));
     }
 
-    // 6) 原子收尾
+    // 6) 原子收尾 + 登记 ready.json + 清理其它旧安装包
     let _ = tokio::fs::remove_file(&final_path).await;
     tokio::fs::rename(&part, &final_path)
         .await
         .map_err(|e| format!("保存安装包失败: {e}"))?;
+    if let Ok(removed) = update_cache::mark_installer_ready(&dir, version, &file, got).await {
+        if removed > 0 {
+            trace(&format!("[update] 下载完成后清理冗余旧文件 {removed} 个"));
+        }
+    }
 
     emit_progress(
         app,

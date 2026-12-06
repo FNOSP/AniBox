@@ -1,0 +1,576 @@
+/* ═══════════════════════════════════════════════════════════════
+   赞助支持弹窗（SponsorModal · 微信赞赏码 + 爱发电入口）
+   - 独立前缀 .spn-*，不污染其它弹层；
+   - 字号严格 3 档：--fs-subtitle(17) / --fs-ctl(13) / --fs-cap(12)；
+   - 同心圆圆角，主色调走 01-tokens.css（深浅主题自动跟随），仅保留微信绿与爱发电紫品牌点缀；
+   - 兼容 WebView2 109（不使用 color-mix），完整支持 html.perf 与 prefers-reduced-motion。
+   ═══════════════════════════════════════════════════════════════ */
+
+@keyframes spnMaskIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes spnMaskOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes spnModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes spnModalOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+@keyframes spnZoomIn {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.spn-mask {
+  position: fixed;
+  inset: 0;
+  /* 高于侧栏(45)与内容层，低于顶栏窗口按钮(50/52) */
+  z-index: 49;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-7) var(--sp-4) var(--sp-5);
+  background: rgba(6, 9, 15, 0.52);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  animation: spnMaskIn 250ms ease-out both;
+}
+
+.spn-mask.is-closing {
+  animation: spnMaskOut 200ms ease-in both;
+  pointer-events: none;
+}
+
+.spn-modal {
+  position: relative;
+  width: min(544px, 92vw);
+  max-height: min(86vh, 640px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  border-radius: 18px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  backdrop-filter: blur(28px) saturate(1.6);
+  color: var(--text);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 4px 12px rgba(0, 0, 0, 0.08),
+    0 24px 56px rgba(0, 0, 0, 0.24);
+  overflow-y: auto;
+  animation: spnModalIn 250ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@supports (animation-timing-function: linear(0, 1)) {
+  .spn-modal {
+    animation-timing-function: linear(
+      0, 0.012, 0.048, 0.105, 0.181, 0.272, 0.373, 0.479, 0.585, 0.684,
+      0.774, 0.851, 0.914, 0.962, 0.996, 1.016, 1.024, 1.023, 1.017, 1.01,
+      1.004, 1.001, 1
+    );
+  }
+}
+
+.spn-modal.is-closing {
+  animation: spnModalOut 200ms ease-in both;
+}
+
+[data-theme="dark"] .spn-modal {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(28, 28, 32, 0.92);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 8px 20px rgba(0, 0, 0, 0.36),
+    0 28px 64px rgba(0, 0, 0, 0.55);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .spn-modal {
+    background: var(--panel);
+  }
+}
+
+html.perf .spn-mask,
+html.perf .spn-modal,
+html.perf .spn-zoom-mask {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html.perf .spn-modal {
+  background: var(--panel);
+}
+
+/* ── 顶栏 ── */
+.spn-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 2px 2px 0;
+}
+
+.spn-hd-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.spn-hd-logo {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+}
+
+.spn-title {
+  margin: 0;
+  font-size: var(--fs-subtitle);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--text-strong);
+}
+
+.spn-close {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease), transform 150ms var(--ease);
+}
+
+.spn-close:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+.spn-close:active {
+  transform: scale(0.94);
+}
+
+.spn-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ── 双渠道卡片网格 ── */
+.spn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+.spn-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(15, 23, 42, 0.025);
+  min-width: 0;
+}
+
+[data-theme="dark"] .spn-card {
+  border-color: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.spn-card-hd {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+}
+
+.spn-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.spn-badge-wechat {
+  background: rgba(7, 193, 96, 0.14);
+  color: #069c4d;
+}
+
+[data-theme="dark"] .spn-badge-wechat {
+  background: rgba(7, 193, 96, 0.2);
+  color: #2fd67c;
+}
+
+.spn-badge-afdian {
+  background: rgba(148, 108, 230, 0.15);
+  color: #774ce0;
+}
+
+[data-theme="dark"] .spn-badge-afdian {
+  background: rgba(148, 108, 230, 0.22);
+  color: #b496ff;
+}
+
+.spn-card-name {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  line-height: 1.3;
+}
+
+/* ── 左卡：微信赞赏码 ── */
+.spn-qr-btn {
+  position: relative;
+  width: 196px;
+  max-width: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+  cursor: zoom-in;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: transform 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+
+[data-theme="dark"] .spn-qr-btn {
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+}
+
+.spn-qr-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.14);
+}
+
+.spn-qr-btn:active {
+  transform: scale(0.985);
+}
+
+.spn-qr-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.spn-qr-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+.spn-qr-zoom-ico {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.56);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 150ms var(--ease);
+  pointer-events: none;
+}
+
+.spn-qr-btn:hover .spn-qr-zoom-ico,
+.spn-qr-btn:focus-visible .spn-qr-zoom-ico {
+  opacity: 1;
+}
+
+.spn-card-foot {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  line-height: 1.4;
+  text-align: center;
+}
+
+/* ── 右卡：爱发电入口 ── */
+.spn-afdian-stage {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+}
+
+.spn-afdian-emblem {
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #7c52e0;
+  background: radial-gradient(
+    circle at 30% 25%,
+    rgba(167, 134, 247, 0.24),
+    rgba(124, 82, 224, 0.1)
+  );
+  border: 1px solid rgba(124, 82, 224, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+[data-theme="dark"] .spn-afdian-emblem {
+  color: #bfa5ff;
+  background: radial-gradient(
+    circle at 30% 25%,
+    rgba(167, 134, 247, 0.28),
+    rgba(124, 82, 224, 0.12)
+  );
+  border-color: rgba(180, 150, 255, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.spn-afdian-host {
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: var(--r-full);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spn-afdian-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.spn-btn {
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--sp-3);
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--ease),
+    border-color 150ms var(--ease),
+    color 150ms var(--ease),
+    filter 150ms var(--ease),
+    transform 150ms var(--ease);
+}
+
+.spn-btn:active {
+  transform: scale(0.98);
+}
+
+.spn-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.spn-btn-primary {
+  border: none;
+  background: #774ce0;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(119, 76, 224, 0.28);
+}
+
+.spn-btn-primary:hover {
+  background: #6a3fd6;
+}
+
+[data-theme="dark"] .spn-btn-primary {
+  background: #8459ea;
+  box-shadow: 0 6px 18px rgba(119, 76, 224, 0.36);
+}
+
+[data-theme="dark"] .spn-btn-primary:hover {
+  background: #926bf0;
+}
+
+.spn-btn-secondary {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text);
+}
+
+.spn-btn-secondary:hover {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+.spn-btn-secondary.is-copied {
+  border-color: var(--good-border);
+  background: var(--good-bg);
+  color: var(--good);
+}
+
+/* ── 微信赞赏码放大预览层 ── */
+.spn-zoom-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+  background: rgba(6, 9, 15, 0.74);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  animation: spnMaskIn 200ms ease-out both;
+}
+
+.spn-zoom-frame {
+  position: relative;
+  width: min(360px, 84vw);
+  padding: 10px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  animation: spnZoomIn 250ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@supports (animation-timing-function: linear(0, 1)) {
+  .spn-zoom-frame {
+    animation-timing-function: linear(
+      0, 0.012, 0.048, 0.105, 0.181, 0.272, 0.373, 0.479, 0.585, 0.684,
+      0.774, 0.851, 0.914, 0.962, 0.996, 1.016, 1.024, 1.023, 1.017, 1.01,
+      1.004, 1.001, 1
+    );
+  }
+}
+
+.spn-zoom-img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 10px;
+  display: block;
+}
+
+.spn-zoom-close {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--r-full);
+  background: rgba(24, 24, 28, 0.88);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+  transition: background-color 150ms var(--ease), transform 150ms var(--ease);
+}
+
+.spn-zoom-close:hover {
+  background: rgba(24, 24, 28, 1);
+  transform: scale(1.06);
+}
+
+/* ── 窄屏自适应 ── */
+@media (max-width: 560px) {
+  .spn-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .spn-qr-btn {
+    width: 184px;
+  }
+}
+
+/* ── 减弱动效无障碍支持 ── */
+@media (prefers-reduced-motion: reduce) {
+  .spn-mask,
+  .spn-mask.is-closing,
+  .spn-modal,
+  .spn-modal.is-closing,
+  .spn-zoom-mask,
+  .spn-zoom-frame {
+    animation: none;
+  }
+
+  .spn-close,
+  .spn-qr-btn,
+  .spn-qr-zoom-ico,
+  .spn-btn,
+  .spn-zoom-close {
+    transition: none;
+  }
+}

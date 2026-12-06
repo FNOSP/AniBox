@@ -15,6 +15,7 @@ import { TitleBar } from "./components/shell/TitleBar";
 import { NavCapsule } from "./components/shell/NavCapsule";
 import { LoginGate, type GatewayIdentity } from "./components/shell/LoginGate";
 import { Sidebar } from "./components/sidebar/Sidebar";
+import { SponsorModal } from "./components/sponsor/SponsorModal";
 import { DetailView } from "./components/detail/DetailView";
 import { DiscoverView } from "./components/discover/DiscoverView";
 import { WatchHistoryView } from "./components/history/WatchHistoryView";
@@ -85,6 +86,7 @@ export function WebApp() {
   const bootMsg = "加载中…";
   const cUnread = useCommunityUnread(); // [lc-2535] 社区通知未读角标（未登录社区时 hook 内部自会回落 0）
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [sponsorOpen, setSponsorOpen] = useState(false);
   const fbUnread = useFeedbackUnread(feedbackOpen);
   useEffect(() => {
     if (fbUnread.toast) showAppToast(fbUnread.toast);
@@ -809,9 +811,9 @@ export function WebApp() {
           closeSidebar();
           openSettings();
         }}
-        onOpenAccount={() => {
+        onOpenSponsor={() => {
           closeSidebar();
-          openSettings();
+          setSponsorOpen(true);
         }}
         onOpenFeedback={() => {
           closeSidebar();
@@ -966,6 +968,7 @@ export function WebApp() {
           onTicketRead={fbUnread.markTicketRead}
         />
       )}
+      {sponsorOpen && <SponsorModal onClose={() => setSponsorOpen(false)} />}
     </div>
     </RefreshContext.Provider>
   );

@@ -690,6 +690,7 @@ html[data-ambient="on"] .sphot-ambient-glow {
   padding: 7px 28px 7px 10px;
   border: none;
   border-radius: var(--r-full);
+  overflow: hidden;
   background: #f4f5f7;
   color: #0e1015;
   display: inline-flex;
@@ -719,6 +720,30 @@ html[data-ambient="on"] .sphot-ambient-glow {
   transform: scale(0.965);
   transition-duration: 120ms;
   transition-timing-function: ease-out;
+}
+
+.sphot-play-pill:disabled {
+  opacity: 0.72;
+  cursor: default;
+  transform: none;
+}
+
+.sphot-play-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: transparent;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.sphot-play-progress i {
+  display: block;
+  height: 100%;
+  background: rgba(14, 16, 21, 0.16);
+  transition: width 260ms ease-out;
 }
 
 .sphot-play-circle {

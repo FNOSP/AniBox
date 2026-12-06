@@ -155,3 +155,8 @@ src-tauri/resources/danmu-api/.cache/
 *.user.js
 # 例外：注入载荷是构建必需的源码，保留入库
 !fpk/src/go/internal/inject/payload/fntv-plus.user.js
+
+# 演示原视频与临时缓存不入库（README 仅引用转换后的 .gif）
+/docs/GIF/*.mp4
+/fpk-webapp-nm-stash/
+**/__pycache__/

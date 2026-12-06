@@ -10,8 +10,10 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   CheckCircle2 as IcoCheck,
+  ChevronRight as IcoChevronRight,
   Download as IcoDownload,
   ExternalLink as IcoExt,
+  Heart as IcoHeart,
   PackageCheck as IcoReady,
   Sparkles as IcoSparkles,
   Star as IcoStar,
@@ -20,6 +22,8 @@ import {
 import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgress } from "../../types";
 import { asText, formatBytes, formatSpeed, versionLabel } from "../../lib/update";
 import { updateManager, type UpdateRuntimeState } from "../../lib/updateManager";
+
+import { AFDIAN_URL } from "../sponsor/sponsorConfig";
 
 const STAR_URL = "https://github.com/FNOSP/AniBox";
 
@@ -128,6 +132,7 @@ export function UpdatePrompt({
   info,
   initialDownloaded = null,
   onDefer,
+  onOpenSponsor,
   onClose,
 }: {
   info: UpdateCheckResult;
@@ -135,6 +140,8 @@ export function UpdatePrompt({
   initialDownloaded?: UpdateDownloadResult | null;
   /** 用户在尚未安装就绪时点「稍后提醒」/ 关闭弹窗：交由外层转入后台自动下载 */
   onDefer?: () => void;
+  /** 点击赞赏支持入口：直接打开赞助支持界面（未传入时兜底直达爱发电） */
+  onOpenSponsor?: () => void;
   onClose: () => void;
 }) {
   const targetVer = normVer(info.latestVersion);
@@ -419,20 +426,50 @@ export function UpdatePrompt({
               )}
             </div>
           )}
+
+          {/* 重点支持条：星标（视觉重点）+ 赞赏入口（点击直达） */}
+          <div className="upx-support-row">
+            <button
+              type="button"
+              className="upx-support-card is-star"
+              disabled={installing}
+              onClick={() => void openExternal(STAR_URL)}
+              title="前往 GitHub 为 AniBox 点亮星标"
+            >
+              <span className="upx-support-ico is-star" aria-hidden="true">
+                <IcoStar size={16} strokeWidth={2} fill="currentColor" />
+              </span>
+              <span className="upx-support-text">
+                <span className="upx-support-title">给作者点个星标</span>
+                <span className="upx-support-sub">GitHub Star</span>
+              </span>
+              <IcoExt className="upx-support-arrow" size={14} strokeWidth={2} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className="upx-support-card is-sponsor"
+              disabled={installing}
+              onClick={() => {
+                if (onOpenSponsor) onOpenSponsor();
+                else void openExternal(AFDIAN_URL);
+              }}
+              title="打开赞助支持（爱发电与微信赞赏码）"
+            >
+              <span className="upx-support-ico is-sponsor" aria-hidden="true">
+                <IcoHeart size={15} strokeWidth={2} fill="currentColor" />
+              </span>
+              <span className="upx-support-text">
+                <span className="upx-support-title">赞赏支持</span>
+                <span className="upx-support-sub">爱发电与赞赏码</span>
+              </span>
+              <IcoChevronRight className="upx-support-arrow" size={15} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <footer className="upx-acts">
           <div className="upx-acts-links">
-            <button
-              type="button"
-              className="upx-link-btn"
-              disabled={installing}
-              onClick={() => void openExternal(STAR_URL)}
-              title="在 GitHub 上给 AniBox 点个星标"
-            >
-              <IcoStar size={14} strokeWidth={1.8} />
-              <span>点个星标</span>
-            </button>
             <button
               type="button"
               className="upx-link-btn"

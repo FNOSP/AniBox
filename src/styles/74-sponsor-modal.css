@@ -60,8 +60,8 @@
 .spn-mask {
   position: fixed;
   inset: 0;
-  /* 高于侧栏(45)与内容层，低于顶栏窗口按钮(50/52) */
-  z-index: 49;
+  /* 高于侧栏(45)与更新弹窗(49)，低于顶栏窗口关闭按钮(52) */
+  z-index: 50;
   display: flex;
   align-items: center;
   justify-content: center;

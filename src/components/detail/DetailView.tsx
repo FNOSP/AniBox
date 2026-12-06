@@ -2049,7 +2049,8 @@ export function DetailView({
     const fnb =
       pickLargestImg((data ?? {}).backdrops) ||
       String(pick(data ?? {}, ["backdrops", "backdrop"]) ?? "");
-    if (fnb) return imgUrl(fnb);
+    // 满屏头图按 1920 档取（代理默认 w=500，拉伸必糊）
+    if (fnb) return imgUrl(fnb, 1920);
     if (tmdbHeroPoster) return tmdbImg(tmdbHeroPoster, "w780");
     if (bgmCover) return bgmCover;
     return poster ? imgUrl(poster) : "";

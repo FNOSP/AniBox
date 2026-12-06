@@ -556,6 +556,18 @@ async fn fetch_public_image_once(url: &str) -> Result<(String, Vec<u8>), (u16, S
 pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     // Windows 形态：http://fntvimg.localhost/<poster 路径> → path 即图片相对路径
     let path = request.uri().path().to_string();
+    /* NAS 图的请求宽度（可选）：前端可用 `?w=1920` 要更大的档位（满屏 hero / 详情头图），
+       不给就沿用历史默认 500（卡片/缩略图）。宽度并进缓存键，不同档位互不串。 */
+    let want_w: u32 = request
+        .uri()
+        .query()
+        .and_then(|q| {
+            q.split('&')
+                .find_map(|kv| kv.strip_prefix("w="))
+                .and_then(|v| v.parse::<u32>().ok())
+        })
+        .map(|w| w.clamp(100, 3840))
+        .unwrap_or(500);
     let target = match resolve_target(&path) {
         Ok(t) => t,
         Err((status, msg)) => return plain(status, &msg),
@@ -583,7 +595,7 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
                 None => plain(404, "cover not found"),
             };
         }
-        Target::Nas(p) => (format!("img:nas:{p}"), p),
+        Target::Nas(p) => (format!("img:nas:{p}?w={want_w}"), p),
         Target::Emby { key, account_id, item_id, kind, tag, max_width } => {
             /* [lc-2614] Emby 图片：内存 → 磁盘 → 带 token 抓取。
                失败一律降级成 404（前端走裂图占位），绝不让一张图把整页拖垮。 */
@@ -624,10 +636,11 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
     'nas: loop {
     final_resp = None;
     let mut current = format!(
-        "{}{}{}?w=500",
+        "{}{}{}?w={}",
         cfg.server.trim_end_matches('/'),
         "/v/api/v1/sys/img",
-        nas_path
+        nas_path,
+        want_w
     );
 
     // 手动跟随重定向（带上鉴权头；最多 4 跳）

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { openUrl } from "@/platform/plugin-opener";
-import { Check, Copy, ExternalLink, Maximize2, X, Zap } from "lucide-react";
+import { Check, Copy, ExternalLink, Heart, Maximize2, X, Zap } from "lucide-react";
 import wechatRewardQr from "../../assets/wechat-reward-qr.jpg";
 import {
   AFDIAN_ACTION_LABEL,
@@ -9,6 +9,8 @@ import {
   AFDIAN_TITLE,
   AFDIAN_URL,
   SPONSOR_CLOSE_MS,
+  SPONSOR_LIST,
+  SPONSOR_LIST_TITLE,
   SPONSOR_TITLE,
   WECHAT_HINT,
   WECHAT_TITLE,
@@ -191,6 +193,34 @@ export function SponsorModal({ onClose }: { onClose: () => void }) {
             </div>
           </section>
         </div>
+
+        {/* 赞赏列表 */}
+        {SPONSOR_LIST.length > 0 && (
+          <section className="spn-list-card" aria-label={SPONSOR_LIST_TITLE}>
+            <div className="spn-list-hd">
+              <div className="spn-list-title-wrap">
+                <span className="spn-badge spn-badge-list" aria-hidden="true">
+                  <Heart size={13} strokeWidth={2.2} fill="currentColor" />
+                </span>
+                <span className="spn-card-name">{SPONSOR_LIST_TITLE}</span>
+              </div>
+              <span className="spn-list-count">{SPONSOR_LIST.length}</span>
+            </div>
+            <ul className="spn-list-chips">
+              {SPONSOR_LIST.map((item) => {
+                const initial = Array.from(item.name.trim())[0]?.toUpperCase() ?? "★";
+                return (
+                  <li key={item.name} className="spn-supporter">
+                    <span className="spn-supporter-avatar" aria-hidden="true">
+                      {initial}
+                    </span>
+                    <span className="spn-supporter-name">{item.name}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
       </div>
 
       {/* 微信赞赏码点击放大层 */}

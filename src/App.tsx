@@ -89,7 +89,7 @@ import {
 } from "./lib/errors";
 import { pick } from "./lib/format";
 import { tmdbHeroMeta, MAX_GENRES, type HeroMeta } from "./lib/heroMeta";
-import { bgmImg, pickImgStr, pickLargestImg, tmdbImg } from "./lib/images";
+import { bgmImg, imgUrl, pickImgStr, pickLargestImg, tmdbImg } from "./lib/images";
 import { DUR, prefersReducedMotion } from "./lib/motion";
 import { DEFAULT_SETTINGS, readThemeSoundPrefs, writeThemeSoundPrefs } from "./lib/settings";
 // [mesh-bg] Mesh Gradient 动态底色：纯前端外观偏好（存 localStorage，不进 Rust config）
@@ -878,7 +878,9 @@ function App() {
             if (r.status === "fulfilled") {
               const d = r.value;
               const bd = pickLargestImg(d.backdrops) || pickImgStr(d, ["backdrops", "backdrop"]);
-              if (bd) fnBds[it.guid] = bd;
+              // 飞牛兜底横图按满屏档位取（1920）：代理默认 w=500，铺满 hero 必糊。
+              // imgUrl 幂等（完整协议 URL 原样返回），下游再包一层也无害。
+              if (bd) fnBds[it.guid] = imgUrl(bd, 1920);
               const ps = pickLargestImg(d.posters) || pickImgStr(d, ["posters", "poster"]);
               if (ps) fnPosters[it.guid] = ps;
               const lg = pickImgStr(d, ["logos", "logo"]);

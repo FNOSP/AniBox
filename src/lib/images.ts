@@ -1,6 +1,6 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 
-export function imgUrl(p?: string | null): string {
+export function imgUrl(p?: string | null, w?: number): string {
   if (!p) return "";
   // [lc-1433] 幂等：已经是本协议的完整 URL 就原样返回。
   //   为什么需要：`tmdbImg()` / `bgmImg()` 产出的就是完整代理 URL，而消费处一律写
@@ -19,8 +19,12 @@ export function imgUrl(p?: string | null): string {
   //   与 CastTab 的 `avatar.startsWith("http") ? avatar : imgUrl(avatar)` 是同一语义。
   if (p.startsWith("http://") || p.startsWith("https://")) return p;
   const path = p.startsWith("/") ? p : `/${p}`;
-  if (navigator.userAgent.includes("Windows")) return `http://fntvimg.localhost${path}`;
-  return `fntvimg://localhost${path}`;
+  /* 显式宽度（可选）：只对飞牛相对路径有意义 —— 代理默认按 `w=500` 取图（卡片/缩略图足够），
+     但满屏 hero / 详情头图用 500 宽拉伸必糊，调用方可传 `w` 要更大的档位
+     （代理侧会把宽度并进缓存键，不同档位互不串）。TMDB / Bangumi 走各自档位参数，不经过这里。 */
+  const q = w && w > 0 ? `?w=${Math.round(w)}` : "";
+  if (navigator.userAgent.includes("Windows")) return `http://fntvimg.localhost${path}${q}`;
+  return `fntvimg://localhost${path}${q}`;
 }
 
 /** [lc-119] Bangumi 头像/封面：走 fntvimg 代理的 `/__bgm/*`（**拉了即落盘**，下次零网络），

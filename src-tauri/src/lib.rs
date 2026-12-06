@@ -139,6 +139,7 @@ mod trakt;
 mod trakt_sync;
 // [update] 全量更新（自建下载器 + NSIS）+ 前端资源热补丁覆盖层（fntvweb 协议）
 mod update;
+mod update_cache;
 // [lc-1663] 匿名使用统计（心跳上报，移植自旧项目 usageStats.ts）
 mod usage_stats;
 mod watched;
@@ -5418,6 +5419,7 @@ pub fn run() {
             // [webview2] 设置「关于」页：WebView2 Runtime 检测（缺失时给下载入口）
             webview2::check_webview2,
             update::update_check,
+            update::update_get_ready,
             update::update_source_probe,
             update::update_download,
             update::update_cancel,

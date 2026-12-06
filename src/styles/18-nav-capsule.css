@@ -57,7 +57,7 @@
 /* 浅色主题：外框底比玻璃层更淡 —— 原版浅色 containerColor 是 0xFAFAFA @40%，
    但在浅色页面上这层白会把折射整片压平（实测出图几乎全白）。这里降到 @16%，
    让下方的折射可见；玻璃层自己还有一层白 @40%（见 .nav-cap-glass）。 */
-[data-theme="light"] .nav-cap {
+[data-theme="light"] .nav-cap:not([data-theme="light"] [data-theme="dark"] *) {
   background: rgba(236, 236, 240, 0.18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
@@ -89,7 +89,7 @@
 }
 
 /* 浅色玻璃层同样降到 @22%（原版 40%）：白色压得太实会盖掉折射条纹 */
-[data-theme="light"] .nav-cap-glass {
+[data-theme="light"] .nav-cap-glass:not([data-theme="light"] [data-theme="dark"] *) {
   /* 叠一层中性灰而不是纯白：折射会把背景的色相带进来（红色条纹 → 整片发粉），
      中性灰在视觉上把色偏压下去、又不遮掉折射结构。 */
   background: rgba(236, 236, 240, 0.34);
@@ -150,7 +150,7 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
 
-[data-theme="light"] .nav-cap-ind i {
+[data-theme="light"] .nav-cap-ind i:not([data-theme="light"] [data-theme="dark"] *) {
   background: rgba(0, 0, 0, 0.1);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.9),
@@ -214,7 +214,7 @@ button.nav-cap-l {
   transition: color var(--dur-tap) var(--ease);
 }
 
-[data-theme="light"] .nav-cap-l {
+[data-theme="light"] .nav-cap-l:not([data-theme="light"] [data-theme="dark"] *) {
   color: rgba(0, 0, 0, 0.68);
 }
 
@@ -227,7 +227,7 @@ button.nav-cap-l {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
 }
 
-[data-theme="light"] .nav-cap-l.on {
+[data-theme="light"] .nav-cap-l.on:not([data-theme="light"] [data-theme="dark"] *) {
   color: #000;
   text-shadow: none;
 }
@@ -239,8 +239,8 @@ button.nav-cap-l:active {
   color: #fff;
 }
 
-[data-theme="light"] button.nav-cap-l:hover,
-[data-theme="light"] button.nav-cap-l:active {
+[data-theme="light"] button.nav-cap-l:not([data-theme="light"] [data-theme="dark"] *):hover,
+[data-theme="light"] button.nav-cap-l:not([data-theme="light"] [data-theme="dark"] *):active {
   background: transparent;
   color: #000;
 }

@@ -51,6 +51,8 @@ export interface TrackDesc {
   channels?: number;
   isDefault: boolean;
   isExternal?: boolean;
+  isBitmap?: boolean;
+  mediaGuid?: string;
 }
 
 export interface MediaEngine {

@@ -12,6 +12,8 @@ import type { OpenMenuState } from "../hooks/useHoverMenu";
 import type { DanmakuController } from "../danmaku/DanmakuLayer";
 import { MpvSpeedWheel } from "./MpvSpeedWheel";
 import { MpvDanmakuStylePanel } from "./MpvDanmakuStylePanel";
+import { MpvSubtitleStylePanel } from "./MpvSubtitleStylePanel";
+import type { SubtitleStyle } from "../subtitles/subtitleStyle";
 
 export interface MpvMenuPopupProps {
   menu: OpenMenuState;
@@ -20,6 +22,13 @@ export interface MpvMenuPopupProps {
   containerH: number;
   currentSpeed: number;
   danmakuCtrl?: DanmakuController | null;
+  subStyle?: SubtitleStyle;
+  subOffsetSec?: number;
+  subBurnInActive?: boolean;
+  onPatchSubStyle?: (patch: Partial<SubtitleStyle>) => void;
+  onResetSubStyle?: () => void;
+  onStepSubOffset?: (delta: number | null) => void;
+  onPickLocalSub?: () => void;
   searchDefaultText?: string;
   onChangeSpeed: (speed: number) => void;
   onSearchDanmaku?: (keyword: string) => void;
@@ -40,6 +49,13 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
   containerH,
   currentSpeed,
   danmakuCtrl = null,
+  subStyle,
+  subOffsetSec = 0,
+  subBurnInActive = false,
+  onPatchSubStyle,
+  onResetSubStyle,
+  onStepSubOffset,
+  onPickLocalSub,
   searchDefaultText = "",
   onChangeSpeed,
   onSearchDanmaku,
@@ -89,6 +105,8 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
 
   const maxW = Math.min(520, Math.max(268, containerW - 24));
   const isDmStyle = menu.kind === "danmaku-style";
+  const isSubStyle = menu.kind === "sub-style";
+  const isCustomPanel = isDmStyle || isSubStyle;
 
   // 直接在 layout 阶段测量并写入坐标，零 React 二次重渲染、零首帧错位跳动
   useLayoutEffect(() => {
@@ -187,22 +205,22 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
         e.preventDefault();
         e.stopPropagation();
         onClose();
-      } else if (!isDmStyle && e.key === "ArrowDown") {
+      } else if (!isCustomPanel && e.key === "ArrowDown") {
         e.preventDefault();
         setHoverIdx((i) => Math.min(data.items.length - 1, i + 1));
-      } else if (!isDmStyle && e.key === "ArrowUp") {
+      } else if (!isCustomPanel && e.key === "ArrowUp") {
         e.preventDefault();
         setHoverIdx((i) => Math.max(0, i - 1));
       } else if ((e.key === "ArrowLeft" || e.key === "Backspace") && menu.stack.length > 0) {
         e.preventDefault();
         onPopSubmenu();
-      } else if (!isDmStyle && e.key === "ArrowRight" && hoverIdx >= 0) {
+      } else if (!isCustomPanel && e.key === "ArrowRight" && hoverIdx >= 0) {
         const it = data.items[hoverIdx];
         if (it?.submenu) {
           e.preventDefault();
           onPushSubmenu(it.submenu, it.submenuArg);
         }
-      } else if (!isDmStyle && e.key === "Enter" && hoverIdx >= 0) {
+      } else if (!isCustomPanel && e.key === "Enter" && hoverIdx >= 0) {
         const it = data.items[hoverIdx];
         if (it) {
           e.preventDefault();
@@ -213,7 +231,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.items, hoverIdx, isDmStyle, menu.stack.length, onClose, onPopSubmenu, onPushSubmenu]);
+  }, [data.items, hoverIdx, isCustomPanel, menu.stack.length, onClose, onPopSubmenu, onPushSubmenu]);
 
   const maxListHeight = data.unlimitedRows
     ? Math.max(200, containerH - 168)
@@ -229,7 +247,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
   return (
     <div
       ref={popupRef}
-      className={`mpv-menu-popup${data.isDetail ? " is-detail" : ""}${menu.kind === "speed-slider" ? " is-speed" : ""}${isDmStyle ? " is-dm-style" : ""}`}
+      className={`mpv-menu-popup${data.isDetail ? " is-detail" : ""}${menu.kind === "speed-slider" ? " is-speed" : ""}${isCustomPanel ? " is-dm-style" : ""}`}
       data-mpv-menu={menu.kind}
       role="menu"
       style={{ maxWidth: `${Math.round(maxW)}px` }}
@@ -326,6 +344,18 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
             <MpvDanmakuStylePanel
               ctrl={danmakuCtrl}
               onPushSubmenu={onPushSubmenu}
+              onPinMenu={onPinMenu}
+              onToast={onToast}
+            />
+          ) : isSubStyle && subStyle && onPatchSubStyle && onResetSubStyle && onStepSubOffset && onPickLocalSub ? (
+            <MpvSubtitleStylePanel
+              style={subStyle}
+              offsetSec={subOffsetSec}
+              burnInActive={subBurnInActive}
+              onPatchStyle={onPatchSubStyle}
+              onResetStyle={onResetSubStyle}
+              onStepOffset={onStepSubOffset}
+              onPickLocalSub={onPickLocalSub}
               onPinMenu={onPinMenu}
               onToast={onToast}
             />

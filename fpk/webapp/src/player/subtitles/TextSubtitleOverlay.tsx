@@ -1,22 +1,21 @@
-// player/subtitles/TextSubtitleOverlay.tsx —— SRT / WebVTT 字幕覆盖层。
-// 对齐 mpv sub_margins=yes / dynamic_margins=yes（modernz.conf:114-118）：底栏展开时平滑抬升防遮挡。
+// player/subtitles/TextSubtitleOverlay.tsx —— SRT / WebVTT / ASS 清晰文本字幕覆盖层。
+// 支持顶部/底部双区对齐、自定义字号、底距、颜色、描边、背景底框、透明度、加粗与底栏动态抬升。
 
 import { useMemo } from "react";
 import { findActiveCues, type SubtitleCue } from "./subtitleParser";
+import { buildSubtitleTextShadow, type SubtitleStyle } from "./subtitleStyle";
 
 export function TextSubtitleOverlay({
   cues,
   currentSec,
   offsetSec,
-  fontScale,
-  bottomPct,
+  style,
   osdRaised,
 }: {
   cues: SubtitleCue[];
   currentSec: number;
   offsetSec: number;
-  fontScale: number;
-  bottomPct: number;
+  style: SubtitleStyle;
   osdRaised: boolean;
 }) {
   const active = useMemo(
@@ -26,22 +25,59 @@ export function TextSubtitleOverlay({
 
   if (active.length === 0) return null;
 
+  const topCues = active.filter((c) => c.align === "top");
+  const bottomCues = active.filter((c) => c.align !== "top");
+
+  const lineStyle: React.CSSProperties = {
+    color: style.color,
+    fontWeight: style.bold ? 700 : 500,
+    textShadow: buildSubtitleTextShadow(style.outline),
+    backgroundColor: style.bgOpacity > 0 ? `rgba(0, 0, 0, ${style.bgOpacity})` : "transparent",
+    padding: style.bgOpacity > 0 ? "3px 12px" : "2px 10px",
+  };
+
+  const fontSizePx = `${Math.round(24 * style.fontScale)}px`;
+
   return (
-    <div
-      className={`mpv-sub-overlay${osdRaised ? " osd-up" : ""}`}
-      style={{
-        bottom: `${Math.max(3, Math.min(35, bottomPct))}%`,
-        fontSize: `${Math.round(24 * fontScale)}px`,
-      }}
-      aria-live="off"
-    >
-      {active.map((c, idx) => (
-        <div key={`${c.start}-${idx}`} className="mpv-sub-line">
-          {c.text.split("\n").map((line, li) => (
-            <div key={li}>{line}</div>
+    <>
+      {topCues.length > 0 && (
+        <div
+          className="mpv-sub-overlay is-top"
+          style={{
+            top: `${Math.max(4, Math.min(20, Math.round(style.bottomPct * 0.75)))}%`,
+            fontSize: fontSizePx,
+            opacity: style.opacity,
+          }}
+          aria-live="off"
+        >
+          {topCues.map((c, idx) => (
+            <div key={`t-${c.start}-${idx}`} className="mpv-sub-line" style={lineStyle}>
+              {c.text.split("\n").map((line, li) => (
+                <div key={li}>{line}</div>
+              ))}
+            </div>
           ))}
         </div>
-      ))}
-    </div>
+      )}
+      {bottomCues.length > 0 && (
+        <div
+          className={`mpv-sub-overlay${osdRaised ? " osd-up" : ""}`}
+          style={{
+            bottom: `${Math.max(3, Math.min(35, style.bottomPct))}%`,
+            fontSize: fontSizePx,
+            opacity: style.opacity,
+          }}
+          aria-live="off"
+        >
+          {bottomCues.map((c, idx) => (
+            <div key={`b-${c.start}-${idx}`} className="mpv-sub-line" style={lineStyle}>
+              {c.text.split("\n").map((line, li) => (
+                <div key={li}>{line}</div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/mirror"
 )
 
 // ───────────────────────── 图片上传 ─────────────────────────
@@ -76,6 +78,10 @@ func (b *Bridge) communityImageUpload(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusOK, "请求组装失败")
 			return
 		}
+		if err := mirror.ApplyOwnPathAuth(req); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		req.Header.Set("Authorization", "Bearer "+s.Token)
 		resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
@@ -120,6 +126,10 @@ func (b *Bridge) communityImageUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusOK, "请求组装失败")
 		return
 	}
+	if err := mirror.ApplyOwnPathAuth(req); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	req.Header.Set("Authorization", "Bearer "+s.Token)
 	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
@@ -151,6 +161,10 @@ func (b *Bridge) communityImageData(w http.ResponseWriter, r *http.Request) {
 	req, err := http.NewRequest(http.MethodGet, communityBase+"/v2/images/"+id+"/raw", nil)
 	if err != nil {
 		writeErr(w, http.StatusOK, "请求组装失败")
+		return
+	}
+	if err := mirror.ApplyOwnPathAuth(req); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+s.Token)

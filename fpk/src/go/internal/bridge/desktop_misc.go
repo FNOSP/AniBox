@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/mirror"
 )
 
 // ───────────────────────── iptv_sources_test（iptv.rs 照抄） ─────────────────────────
@@ -26,7 +28,10 @@ func (b *Bridge) handleIptvSourcesTest(arg map[string]any) (any, error) {
 		}
 	}
 	if len(sources) == 0 {
-		sources = []string{iptvDefaultSource}
+		sources = iptvDefaultSources()
+	}
+	if len(sources) == 0 {
+		return nil, errors.New("当前为非官方构建，请先填写自定义 IPTV 源地址")
 	}
 	type resT struct {
 		ok   bool
@@ -43,6 +48,10 @@ func (b *Bridge) handleIptvSourcesTest(arg map[string]any) (any, error) {
 			defer wg.Done()
 			req, e := http.NewRequest(http.MethodGet, src, nil)
 			if e != nil {
+				results[i] = resT{err: e.Error()}
+				return
+			}
+			if e := mirror.ApplyOwnPathAuth(req); e != nil {
 				results[i] = resT{err: e.Error()}
 				return
 			}

@@ -11,9 +11,20 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"fntvplus/internal/mirror"
 )
 
 const iptvDefaultSource = "https://iptv.690075.xyz/interface.m3u"
+
+// iptvDefaultSources 返回内置默认直播源：仅官方构建（含准入密钥）提供自建源，
+// 第三方 fork 构建返回空列表（可由用户在设置中自行配置自定义源）。
+func iptvDefaultSources() []string {
+	if mirror.HasOfficialServiceAccess() {
+		return []string{iptvDefaultSource}
+	}
+	return nil
+}
 
 const iptvMinLiveBps = 300 * 1024
 
@@ -173,7 +184,7 @@ func iptvNormKey(s string) string {
 func (b *Bridge) iptvSources() ([]string, bool) {
 	raw := getSetting(b.cfg, "iptvSources")
 	if strings.TrimSpace(raw) == "" {
-		return []string{iptvDefaultSource}, false
+		return iptvDefaultSources(), false
 	}
 	var out []string
 	for _, line := range strings.Split(raw, "\n") {
@@ -187,7 +198,7 @@ func (b *Bridge) iptvSources() ([]string, bool) {
 		}
 	}
 	if len(out) == 0 {
-		return []string{iptvDefaultSource}, false
+		return iptvDefaultSources(), false
 	}
 	return out, true
 }
@@ -206,6 +217,10 @@ func (b *Bridge) iptvCmdChannelsGet() (any, error) {
 	for _, src := range sources {
 		req, e := http.NewRequest(http.MethodGet, src, nil)
 		if e != nil {
+			lastErr = e
+			continue
+		}
+		if e := mirror.ApplyOwnPathAuth(req); e != nil {
 			lastErr = e
 			continue
 		}

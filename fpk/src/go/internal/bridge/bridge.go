@@ -492,21 +492,24 @@ func (b *Bridge) handleTMDBImage(w http.ResponseWriter, r *http.Request) {
 	attempts = append(attempts, imgAttempt{b.client, "系统直连"})
 
 	// 镜像优先（与桌面端 imgproto 对齐）：
-	//   · image.tmdb.org/t/p/* → tmdb.690075.xyz/img/t/p/*（免签名）
+	//   · image.tmdb.org/t/p/* → tmdb.690075.xyz/img/t/p/*（签名轨，有 TMDB 密钥时）
 	//   · *.bgm.tv             → bgm.690075.xyz/img/<path>（签名轨，有 BGM 密钥时）
-	// 镜像失败再回退原始直连地址。
+	// 无密钥或镜像失败直接回退原始官方直连地址。
 	type imgTarget struct {
 		url      string
+		signTMDB bool
 		signBGM  bool
 		signPath string
 	}
 	var targets []imgTarget
 	if host == "image.tmdb.org" && strings.HasPrefix(u.Path, "/t/p/") && b.tmdbSecret() != "" {
 		tu := mirror.TMDBImageBase + "/img" + u.EscapedPath()
+		signPath := "/img" + u.EscapedPath()
 		if u.RawQuery != "" {
 			tu += "?" + u.RawQuery
+			signPath += "?" + u.RawQuery
 		}
-		targets = append(targets, imgTarget{url: tu})
+		targets = append(targets, imgTarget{url: tu, signTMDB: true, signPath: signPath})
 	}
 	if strings.HasSuffix(host, "bgm.tv") && b.bgmSecret() != "" {
 		mu := mirror.BGMImageBase + "/img" + u.EscapedPath()
@@ -524,7 +527,9 @@ func (b *Bridge) handleTMDBImage(w http.ResponseWriter, r *http.Request) {
 		for _, a := range attempts {
 			req, _ := http.NewRequest(http.MethodGet, tgt.url, nil)
 			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36")
-			if tgt.signBGM {
+			if tgt.signTMDB {
+				mirror.ApplyAuth(req, b.tmdbSecret(), http.MethodGet, tgt.signPath, "")
+			} else if tgt.signBGM {
 				mirror.ApplyAuth(req, b.bgmSecret(), http.MethodGet, tgt.signPath, "")
 			}
 			resp, err := a.c.Do(req)

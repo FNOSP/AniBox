@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"fntvplus/internal/gateway"
+	"fntvplus/internal/mirror"
 )
 
 // ───────────────────────── 常量与 HTTP 核心 ─────────────────────────
@@ -230,6 +231,9 @@ func (b *Bridge) communityRequestFor(scope string, allowLegacy bool, method, pat
 	if err != nil {
 		return nil, communityNetErr(err)
 	}
+	if err := mirror.ApplyOwnPathAuth(req); err != nil {
+		return nil, err
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -294,6 +298,9 @@ func (b *Bridge) communityRequestOptionalFor(scope string, allowLegacy bool, met
 	req, err := http.NewRequest(method, communityBase+path, nil)
 	if err != nil {
 		return nil, communityNetErr(err)
+	}
+	if err := mirror.ApplyOwnPathAuth(req); err != nil {
+		return nil, err
 	}
 	if s := b.communitySessionGetFor(scope, allowLegacy); s != nil {
 		req.Header.Set("Authorization", "Bearer "+s.Token)

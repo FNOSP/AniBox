@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"fntvplus/internal/gateway"
+	"fntvplus/internal/mirror"
 )
 
 // feedbackAPIBase 默认指向冻结的官网后台反馈服务（var 以便单测替换 httptest.Server）。
@@ -339,6 +340,9 @@ func feedbackDoJSON(method, rawURL string, payload any) (map[string]any, error) 
 	req, err := http.NewRequest(method, rawURL, bodyReader)
 	if err != nil {
 		return nil, feedbackNetErr(err)
+	}
+	if err := mirror.ApplyOwnPathAuth(req); err != nil {
+		return nil, err
 	}
 	req.Header.Set("User-Agent", "AniBox/0.1")
 	if payload != nil {

@@ -44,8 +44,10 @@ const (
 	DefaultTMDBEndpoints = "https://tmdb.690075.xyz,https://fntv-tmdb-mirror.122983191.workers.dev"
 	DefaultBGMEndpoints  = "https://bgm.690075.xyz,https://fntv-bgm-mirror.122983191.workers.dev"
 
-	// TMDB 图片镜像（免签名，反代 image.tmdb.org）；对应路径 /img/<rest>。
+	// TMDB 图片镜像（签名轨，反代 image.tmdb.org）；对应路径 /img/<rest>。
 	TMDBImageBase = "https://tmdb.690075.xyz"
+	// TMDB 图片官方直连域（无 FNTV_TMDB_SECRET 时强制直连官网，不走自建镜像）。
+	TMDBImageDirect = "https://image.tmdb.org"
 	// Bangumi 图片镜像（签名轨，与 API 同密钥）；对应路径 /img/<rest>。
 	BGMImageBase = "https://bgm.690075.xyz"
 	// Bangumi 图片直连兜底（无密钥时；客户端侧可能被 DNS 污染，仅作退路）。
@@ -83,6 +85,42 @@ func ResolveSecret(envVar, compiled string) string {
 		return s
 	}
 	return strings.TrimSpace(compiled)
+}
+
+// HasOfficialServiceAccess 判断当前构建是否具备官方自托管服务准入资格
+// （inbox / iptv / stats / img.690075.xyz 等）。第三方 fork 未注入密钥时恒为 false。
+func HasOfficialServiceAccess() bool {
+	return ResolveSecret("FNTV_BGM_SECRET", BGMSecret) != ""
+}
+
+// IsOwnServiceURL 判断目标 URL 是否指向官方自建域（*.690075.xyz 或官方 workers.dev）。
+func IsOwnServiceURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "690075.xyz" ||
+		strings.HasSuffix(h, ".690075.xyz") ||
+		strings.HasSuffix(h, ".122983191.workers.dev")
+}
+
+// ApplyOwnPathAuth 对指向官方自建域的请求强制检查官方准入密钥并附带路径级签名三件套；
+// 对单测（127.0.0.1）或用户自定义的第三方地址直接放行不拦截。
+func ApplyOwnPathAuth(req *http.Request) error {
+	if req == nil || req.URL == nil || !IsOwnServiceURL(req.URL.String()) {
+		return nil
+	}
+	secret := ResolveSecret("FNTV_BGM_SECRET", BGMSecret)
+	if secret == "" {
+		return errors.New("当前为非官方构建，未启用官方自托管服务")
+	}
+	pwq := req.URL.EscapedPath()
+	if req.URL.RawQuery != "" {
+		pwq += "?" + req.URL.RawQuery
+	}
+	ApplyAuth(req, secret, strings.ToUpper(req.Method), pwq, "")
+	return nil
 }
 
 // ResolveEndpoints 端点列表：环境变量（逗号分隔）覆盖 → 默认值；去空白/去尾斜杠/丢空项。

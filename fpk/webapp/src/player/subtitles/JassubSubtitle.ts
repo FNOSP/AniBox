@@ -65,9 +65,11 @@ export async function attachJassub(
     const defaultFontUrl = new URL("jassub/dist/default.woff2", import.meta.url).href;
     const serverCjkUrl = await probeServerCjkFont();
     const fallbackUrl = serverCjkUrl ?? defaultFontUrl;
+    const fallbackFontName = serverCjkUrl ? "go noto current" : "liberation sans";
 
     const availableFonts: Record<string, string | Uint8Array> = {
       "liberation sans": defaultFontUrl,
+      "go noto current": fallbackUrl,
       "sans-serif": fallbackUrl,
       ...(opts.availableFonts ?? {}),
     };
@@ -81,7 +83,7 @@ export async function attachJassub(
       fonts: preloadFonts,
       availableFonts: availableFonts as any,
       useLocalFonts: true,
-      fallbackFont: "sans-serif",
+      fallbackFont: fallbackFontName,
       prescaleFactor: 0.85,
       prescaleHeightLimit: 1080,
       maxRenderHeight: 1080,

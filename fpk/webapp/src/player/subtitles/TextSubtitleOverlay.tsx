@@ -7,12 +7,15 @@ import { buildSubtitleTextShadow, type SubtitleStyle } from "./subtitleStyle";
 
 export function TextSubtitleOverlay({
   cues,
+  liveLines = [],
   currentSec,
   offsetSec,
   style,
   osdRaised,
 }: {
   cues: SubtitleCue[];
+  /** 来自 HLS WebVTT 分片内嵌字幕的实时文本行（与 cues 共用全部自定义样式） */
+  liveLines?: string[];
   currentSec: number;
   offsetSec: number;
   style: SubtitleStyle;
@@ -23,7 +26,8 @@ export function TextSubtitleOverlay({
     [cues, currentSec, offsetSec],
   );
 
-  if (active.length === 0) return null;
+  const hasLive = liveLines.length > 0;
+  if (active.length === 0 && !hasLive) return null;
 
   const topCues = active.filter((c) => c.align === "top");
   const bottomCues = active.filter((c) => c.align !== "top");
@@ -59,7 +63,7 @@ export function TextSubtitleOverlay({
           ))}
         </div>
       )}
-      {bottomCues.length > 0 && (
+      {(bottomCues.length > 0 || hasLive) && (
         <div
           className={`mpv-sub-overlay${osdRaised ? " osd-up" : ""}`}
           style={{
@@ -76,6 +80,13 @@ export function TextSubtitleOverlay({
               ))}
             </div>
           ))}
+          {hasLive && (
+            <div className="mpv-sub-line" style={lineStyle}>
+              {liveLines.map((line, li) => (
+                <div key={`live-${li}`}>{line}</div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </>

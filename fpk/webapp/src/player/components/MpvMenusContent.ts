@@ -223,7 +223,7 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
         metaParts.push("内嵌");
       }
       if (burnInGuid && burnInGuid === t.guid) {
-        metaParts.push("烧录中");
+        metaParts.push(ctx.snap?.currentServerSubMode === "burnin" ? "烧录中" : "已启用");
       } else if (ctx.subLoadingGuid === t.guid) {
         metaParts.push("加载中…");
       }

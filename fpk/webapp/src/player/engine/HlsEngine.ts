@@ -46,6 +46,7 @@ export class HlsEngine implements MediaEngine {
   private netRetries = 0;
   private mediaRetries = 0;
   private audioSwapped = false;
+  private hlsSubEnabled = false;
 
   constructor(events: MediaEngineEvents = {}) {
     this.ev = events;
@@ -178,6 +179,7 @@ export class HlsEngine implements MediaEngine {
         liveSyncDurationCount: 3,
         startFragPrefetch: true,
         enableWorker: true,
+        enableWebVTT: true,
         manifestLoadingTimeOut: 15000,
         manifestLoadingMaxRetry: 3,
         manifestLoadingRetryDelay: 500,
@@ -189,11 +191,30 @@ export class HlsEngine implements MediaEngine {
           xhr.withCredentials = true;
         },
       });
+      // 关闭 hls.js 默认的原生黑底字幕显示，改由 useHlsVttSubtitle 读取 textTracks cues 渲染自定义样式
+      hls.subtitleDisplay = false;
       this.hls = hls;
       hls.attachMedia(this.video);
       hls.on(Hls.Events.MEDIA_ATTACHED, () => {
         if (this.hls === hls) {
           hls.loadSource(url);
+        }
+      });
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
+        if (this.hls !== hls) return;
+        hls.subtitleDisplay = false;
+        const list = data?.subtitleTracks ?? hls.subtitleTracks ?? [];
+        if (this.hlsSubEnabled && list.length > 0) {
+          hls.subtitleTrack = 0;
+        } else {
+          hls.subtitleTrack = -1;
+        }
+      });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (this.hls !== hls) return;
+        hls.subtitleDisplay = false;
+        if (this.hlsSubEnabled && hls.subtitleTracks.length > 0) {
+          hls.subtitleTrack = 0;
         }
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
@@ -243,6 +264,23 @@ export class HlsEngine implements MediaEngine {
     } else {
       this.ev.onError?.(new Error("当前浏览器不支持 MSE 与原生 HLS 播放"));
     }
+  }
+
+  setHlsSubtitleEnabled(enabled: boolean): void {
+    this.hlsSubEnabled = enabled;
+    if (!this.hls) return;
+    this.hls.subtitleDisplay = false;
+    if (enabled && this.hls.subtitleTracks.length > 0) {
+      this.hls.subtitleTrack = 0;
+    } else if (!enabled) {
+      this.hls.subtitleTrack = -1;
+    }
+  }
+
+  reloadHlsForSubtitle(startSec?: number): void {
+    if (!this.currentUrl || !this.video) return;
+    const targetSec = typeof startSec === "number" && Number.isFinite(startSec) ? startSec : this.position;
+    void this.openHls(this.currentUrl, { startSec: targetSec });
   }
 
   private teardownHls(): void {

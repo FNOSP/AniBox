@@ -53,6 +53,8 @@ export interface TrackDesc {
   isExternal?: boolean;
   isBitmap?: boolean;
   mediaGuid?: string;
+  /** 云盘/STRM 外挂字幕直链（飞牛 subtitle_streams.url，非空亦视为外挂字幕） */
+  url?: string;
 }
 
 export interface MediaEngine {
@@ -79,6 +81,10 @@ export interface MediaEngine {
   getDroppedFrames?(): { dropped: number; total: number };
   selectAudioTrack?(guid: string): void;
   selectSubtitleTrack?(guid: string): void;
+  /** 开启/关闭 HLS 內嵌 WebVTT 分片字幕轨（隐藏原生样式，由上层监听 video.textTracks 渲染） */
+  setHlsSubtitleEnabled?(enabled: boolean): void;
+  /** media.resetSubtitle 原地切轨后刷新当前 HLS 播放列表与字幕分片缓冲 */
+  reloadHlsForSubtitle?(startSec?: number): void;
   destroy(): void;
   get videoElement(): HTMLVideoElement | null;
 }

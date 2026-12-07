@@ -28,14 +28,9 @@ export function imgUrl(p?: string | null): string {
   //   与 CastTab 的 `avatar.startsWith("http") ? avatar : imgUrl(avatar)` 是同一语义。
   if (raw.startsWith("http://") || raw.startsWith("https://")) return raw;
   const path = raw.startsWith("/") ? raw : `/${raw}`;
-  // [lc-2532] `__` 前缀 = 外网轨，**浏览器直连外网镜像**（不再经 NAS 的 imgproxy 中转）：
-  //   NAS 应用容器出外网受限时 imgproxy 全裂（真机实测），而用户浏览器访问 CF 镜像
-  //   （tmdb.690075.xyz 等）必然可达，且镜像自带长缓存（CDN 30 天）——浏览器 HTTP 缓存
-  //   天然承担「拉了不重复拉」，无需服务端落盘。Bangumi 签名轨（/__bgm）例外：镜像要
-  //   签名，浏览器签不了，仍走 /app/anibox/img 代理。
-  // 其余 = NAS 图片轨（/v/ 反代 + Cookie/token 双带）。
-  if (path.startsWith("/__tmdb/")) return `https://tmdb.690075.xyz/img${path.slice("/__tmdb".length)}`;
-  if (path.startsWith("/__cm/")) return `https://img.690075.xyz/${path.slice("/__cm/".length)}`;
+  // 统一走同源 Go 后端 imgproxy（/app/anibox/img/__*）：
+  //   · __tmdb / __bgm 由后端按密钥决定走签名镜像或直连官网（密钥绝不暴露到前端，fork 无密钥直连官网）；
+  //   · __cm 社区图由后端做官方服务门禁与磁盘缓存。
   if (path.startsWith("/__")) return `/app/anibox/img${path}`;
   // [lc-2533] NAS 图轨走服务端代发（imgproxy nas/，注入桌面同款头）——sys/img 要求
   // 影视 token 鉴权（无凭据返回 200+JSON 43B=裂图），浏览器 img 经反代裸奔没凭据。

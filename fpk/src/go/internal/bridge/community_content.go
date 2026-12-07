@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"fntvplus/internal/mirror"
 )
 
 // ───────────────────────── 通道映射（Rust community_content.rs:242-266 原样） ─────────────────────────
@@ -141,6 +143,9 @@ func (b *Bridge) communityV1RequestFor(scope string, allowLegacy bool, method, p
 	if err != nil {
 		return nil, communityNetErr(err)
 	}
+	if err := mirror.ApplyOwnPathAuth(req); err != nil {
+		return nil, err
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -178,7 +183,12 @@ func (b *Bridge) communityDispatchContent(scope string, allowLegacy bool, cmd st
 		if s := b.communitySessionGetFor(scope, allowLegacy); s != nil {
 			nick = s.Nick
 		}
-		return map[string]any{"enabled": true, "base": communityBase, "nick": nick}, nil
+		enabled := !mirror.IsOwnServiceURL(communityBase) || mirror.HasOfficialServiceAccess()
+		baseOut := ""
+		if enabled {
+			baseOut = communityBase
+		}
+		return map[string]any{"enabled": enabled, "base": baseOut, "nick": nick}, nil
 	case "community_list":
 		mt := strings.TrimSpace(a.str("mediaType"))
 		if mt != "movie" && mt != "tv" && mt != "bgm" {

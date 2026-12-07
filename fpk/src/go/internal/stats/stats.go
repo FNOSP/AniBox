@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"fntvplus/internal/config"
+	"fntvplus/internal/mirror"
 )
 
 // 统计服务端地址：与桌面版同一接收端（AniBox 仓库的 stats-server/），
@@ -230,7 +231,7 @@ func (s *Stats) Endpoints() []string {
 			raw = strings.TrimSpace(v)
 		}
 	}
-	if raw == "" {
+	if raw == "" && mirror.HasOfficialServiceAccess() {
 		raw = defaultEndpoint
 	}
 	out := []string{}
@@ -661,6 +662,9 @@ func (s *Stats) post(rawURL string, payload map[string]any) error {
 	}
 	req, err := http.NewRequest(http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
+		return err
+	}
+	if err := mirror.ApplyOwnPathAuth(req); err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")

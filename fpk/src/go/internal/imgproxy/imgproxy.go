@@ -46,11 +46,12 @@ import (
 
 // 上游基址（与桌面 imgproto.rs / mirror 包一致）。
 const (
-	tmdbImgBase  = "https://tmdb.690075.xyz"
-	tmdbImgAlt   = "https://fntv-tmdb-mirror.122983191.workers.dev"
-	bgmImgBase   = "https://bgm.690075.xyz"
-	bgmImgDirect = "https://lain.bgm.tv"
-	cmImgBase    = "https://img.690075.xyz"
+	tmdbImgBase   = "https://tmdb.690075.xyz"
+	tmdbImgAlt    = "https://fntv-tmdb-mirror.122983191.workers.dev"
+	tmdbImgDirect = "https://image.tmdb.org"
+	bgmImgBase    = "https://bgm.690075.xyz"
+	bgmImgDirect  = "https://lain.bgm.tv"
+	cmImgBase     = "https://img.690075.xyz"
 
 	cacheLimitBytes = 512 << 20 // 磁盘缓存上限 512MiB（超过按 mtime 清最旧到 80%）
 	cacheTrimTo     = 80        // 清理目标（占上限的百分比）
@@ -93,6 +94,10 @@ func Handler(d Deps) http.HandlerFunc {
 		case strings.HasPrefix(rest, "__dj/"):
 			serveDJ(w, r, rest[len("__dj/"):], d.CacheDir)
 		case strings.HasPrefix(rest, "__cm/"):
+			if !mirror.HasOfficialServiceAccess() {
+				http.Error(w, "community image service disabled", http.StatusNotFound)
+				return
+			}
 			serveUpstream(w, d.CacheDir, cmImgBase+"/"+rest[len("__cm/"):])
 		case strings.HasPrefix(rest, "nas/"):
 			rawPath := rest[len("nas/"):]
@@ -118,11 +123,22 @@ func Handler(d Deps) http.HandlerFunc {
 
 // ── 各轨上游拼装 ──────────────────────────────────────────────────────────
 
-// serveTMDB 免签轨：主端点 Degradable（网络错/5xx）回 workers.dev 备胎。
+// serveTMDB 签名轨（方案 A）：有 FNTV_TMDB_SECRET 时走自建镜像（ApplyAuth 三件套）+ workers.dev 备胎，
+// 失败兜底官网直连；无密钥（第三方 fork 构建）直接跳过镜像、直连官方 https://image.tmdb.org。
 func serveTMDB(w http.ResponseWriter, cacheDir, rest string) {
+	directURL := tmdbImgDirect + "/" + strings.TrimPrefix(rest, "/")
+	secret := mirror.ResolveSecret("FNTV_TMDB_SECRET", mirror.TMDBSecret)
+	if secret == "" {
+		fetchAndServe(w, []upstreamTarget{{url: directURL}}, cacheDir)
+		return
+	}
+	authFn := func(req *http.Request, pathWithQuery string) {
+		mirror.ApplyAuth(req, secret, http.MethodGet, pathWithQuery, "")
+	}
 	fetchAndServe(w, []upstreamTarget{
-		{url: tmdbImgBase + "/img/" + rest},
-		{url: tmdbImgAlt + "/img/" + rest},
+		{url: tmdbImgBase + "/img/" + rest, auth: authFn},
+		{url: tmdbImgAlt + "/img/" + rest, auth: authFn},
+		{url: directURL},
 	}, cacheDir)
 }
 

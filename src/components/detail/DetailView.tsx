@@ -2053,7 +2053,7 @@ export function DetailView({
     if (fnb) return imgUrl(fnb, NAS_HERO_IMG_WIDTH);
     if (tmdbHeroPoster) return tmdbImg(tmdbHeroPoster, "w780");
     if (bgmCover) return bgmCover;
-    return poster ? imgUrl(poster) : "";
+    return poster ? imgUrl(poster, NAS_HERO_IMG_WIDTH) : "";
   })();
   // [lc-1655] 电影剧照：只取后端 `stills4k`（已过滤 width>=3840 并按面积降序）。
   // [lc-1662] 不再截断为 6 张 —— 全部并入头图背景轮播（详情页「剧照」按钮已删除）。

@@ -30,7 +30,7 @@ import {
   formatHeroPlayButton,
   type HeroResumeInfo,
 } from "../../lib/heroResume";
-import { imgUrl } from "../../lib/images";
+import { imgUrl, NAS_HERO_IMG_WIDTH } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";
 import {
   createCycleClock,
@@ -186,10 +186,10 @@ export function SpotlightHero({
     (it?: MediaItem) => {
       if (!it) return "";
       const bd = bds[it.guid];
-      if (bd) return imgUrl(bd);
+      if (bd) return imgUrl(bd, NAS_HERO_IMG_WIDTH);
       // 尚未完成首屏视觉解析前不把竖版 poster 拉伸充当横屏背景，避免加载瞬间多次切图
       if (!visualReady) return "";
-      return it.poster ? imgUrl(it.poster) : "";
+      return it.poster ? imgUrl(it.poster, NAS_HERO_IMG_WIDTH) : "";
     },
     [bds, visualReady],
   );

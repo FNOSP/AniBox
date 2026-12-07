@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { sampleChromeTone } from "../../lib/chrome";
 import { buildHeroPlayTarget, type HeroResumeInfo } from "../../lib/heroResume";
-import { imgUrl } from "../../lib/images";
+import { imgUrl, NAS_HERO_IMG_WIDTH } from "../../lib/images";
 import { DUR } from "../../lib/motion";
 import { ChromeTone, MediaItem, PlayTarget } from "../../types";
 import { PlayGlyph } from "../common/PlayGlyph";
@@ -166,9 +166,9 @@ export function CarouselView({
   const activeItem = seq[Math.min(pos, seq.length - 1)];
   const activeSrc = activeItem
     ? bds[activeItem.guid]
-      ? imgUrl(bds[activeItem.guid])
+      ? imgUrl(bds[activeItem.guid], NAS_HERO_IMG_WIDTH)
       : visualReady && activeItem.poster
-        ? imgUrl(activeItem.poster)
+        ? imgUrl(activeItem.poster, NAS_HERO_IMG_WIDTH)
         : null
     : null;
   useEffect(() => {
@@ -227,7 +227,7 @@ export function CarouselView({
               {bd ? (
                 <img
                   className="mist-cover"
-                  src={imgUrl(bd)}
+                  src={imgUrl(bd, NAS_HERO_IMG_WIDTH)}
                   alt={it.title}
                   draggable={false}
                   loading={i <= 1 ? "eager" : "lazy"}
@@ -237,7 +237,7 @@ export function CarouselView({
                   className="mist-cover mist-cover-fallback"
                   style={
                     visualReady && it.poster
-                      ? { backgroundImage: `url(${imgUrl(it.poster)})` }
+                      ? { backgroundImage: `url(${imgUrl(it.poster, NAS_HERO_IMG_WIDTH)})` }
                       : undefined
                   }
                 />

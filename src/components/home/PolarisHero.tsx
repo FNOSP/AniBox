@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { sampleChromeTone } from "../../lib/chrome";
 import { heroMetaSegments, resolveHeroMeta, type HeroMeta } from "../../lib/heroMeta";
-import { imgUrl } from "../../lib/images";
+import { imgUrl, NAS_HERO_IMG_WIDTH } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";
 import { ChromeTone, MediaItem, PlayTarget } from "../../types";
 
@@ -76,7 +76,7 @@ export function PolarisHero({
 
   const activeItem = items[idx];
   const backdropOf = (it?: MediaItem) =>
-    it ? imgUrl(bds[it.guid] || it.poster || "") : "";
+    it ? imgUrl(bds[it.guid] || it.poster || "", NAS_HERO_IMG_WIDTH) : "";
 
   const clearPickerTimer = () => {
     if (pickerTimer.current != null) {

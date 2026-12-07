@@ -4,16 +4,14 @@
 // GUI：双击 fpk/打包.bat（PowerShell WinForms 界面，调本引擎并实时显示输出）。
 //
 // 用法：
-//	build-fpk.exe build   [--arch amd64|arm64|all] [--out <目录>]                开发测试版（版号自动 = fpk 提交数/痕迹）
-//	build-fpk.exe release --name <显示名> --version x.y.z [--arch amd64|arm64|all] [--out <目录>]   正式发布版（飞牛商店口径）
+//	build-fpk.exe build   [--arch all|amd64|arm64] [--out <目录>]                       开发测试版（版号自动 = fpk 提交数/痕迹）
+//	build-fpk.exe release [--name <显示名>] [--version x.y.z] [--arch all|amd64|arm64] [--out <目录>]   正式发布版（默认二合一 -all，未传 --version 则自动 +0.01）
 //
-// 架构：默认 amd64（manifest platform=x86）；--arch arm64 交叉编译 linux/arm64 并把 manifest platform 写成
-//       arm，产物加 -arm64 后缀（fnOS 商店 platform 三选一：x86 / arm / all，见 lc-1387）。
-//       单架构包内只有 app/server/fntvplus 一个原生二进制，所以 ARM 包 = 同路径放 arm64 二进制 + platform=arm；
-//       单次构建结束时会把该路径还原为 amd64（保持工作区默认形态）。
-//       [lc-2172] --arch all 双架构合一包：platform=all，包内同时放 fntvplus(amd64) +
-//       fntvplus-arm64 两个二进制，cmd/main 按 uname -m 选择（x86_64→fntvplus，
-//       aarch64→fntvplus-arm64）；产物名与 amd64 相同（AniBox-<版号>.fpk，无后缀）。
+// 架构：默认 all（双架构二合一包，manifest platform=all，产物后缀 -all，如 AniBox-1.5.22-all.fpk）：
+//       包内同时放 anibox(amd64) + anibox-arm64 两个二进制，cmd/main 按 uname -m 选择
+//       （x86_64→anibox，aarch64→anibox-arm64）。
+//       单架构可选 --arch amd64（platform=x86，后缀 -x86）或 --arch arm64（platform=arm，后缀 -arm）；
+//       单架构包内只有 app/server/<appname> 一个原生二进制，ARM 单包构建结束时会把该路径还原为 amd64。
 // 流程：重建 payload(esbuild) → 交叉编译后端(linux/<arch>) → fnpack 打包
 //       → 产物移动到 --out 目录（默认 <仓库根>/release）。
 // 任何一步缺工具（node/go/fnpack）都会降级或给出明确提示；退出码 0=成功 1=失败。
@@ -44,26 +42,28 @@ const (
 )
 
 // normalizeArch 归一化 --arch 取值（兼容 aarch64/x86_64/arm 等写法）。
-// [lc-2172] 新增 all：双架构合一包（x86_64 + aarch64 两个二进制同包，启动脚本按 uname -m 选）。
+// 默认 all：双架构合一包（x86_64 + aarch64 两个二进制同包，启动脚本按 uname -m 选）。
 func normalizeArch(a string) (string, error) {
-	switch a {
-	case "", "amd64", "x86_64", "x86":
+	switch strings.ToLower(strings.TrimSpace(a)) {
+	case "", "all", "both", "双架构", "合并":
+		return archAll, nil
+	case "amd64", "x86_64", "x86":
 		return archAMD64, nil
 	case "arm64", "aarch64", "arm":
 		return archARM64, nil
-	case "all", "both", "双架构", "合并":
-		return archAll, nil
 	}
-	return "", fmt.Errorf("未知架构 %q（仅支持 amd64 / arm64 / all）", a)
+	return "", fmt.Errorf("未知架构 %q（仅支持 all / amd64 / arm64）", a)
 }
 
-// archSuffix 产物文件名后缀（对齐飞牛应用中心平台命名：amd64 → -x86，arm64 → -arm，all 无后缀）。
+// archSuffix 产物文件名后缀（对齐飞牛应用中心平台命名：all → -all，amd64 → -x86，arm64 → -arm）。
 func archSuffix(arch string) string {
 	switch arch {
 	case archAMD64:
 		return "-x86"
 	case archARM64:
 		return "-arm"
+	case archAll:
+		return "-all"
 	}
 	return ""
 }
@@ -81,10 +81,10 @@ func platformForArch(arch string) string {
 
 func main() {
 	// 参数解析（手工，保持零依赖）：
-	//   build                          开发测试版
-	//   release --name X --version x.y.z   正式发布版
-	//   --arch amd64|arm64|all         目标架构（默认 amd64；all=双架构合一包）
-	//   --out <dir>                    产物输出目录（默认 <仓库根>/release）
+	//   build                                开发测试版
+	//   release [--name X] [--version x.y.z] 正式发布版（未传 --version 自动 +0.01）
+	//   --arch all|amd64|arm64               目标架构（默认 all=双架构合一包，产物后缀 -all）
+	//   --out <dir>                          产物输出目录（默认 <仓库根>/release）
 	mode := "build"
 	outDir := ""
 	relName := ""
@@ -232,11 +232,36 @@ func runDev(arch string) (string, error) {
 	return buildPackage("dev", arch)
 }
 
-// runRelease 正式发布版：显示名与版号完全由调用方控制（飞牛商店真实展示）。
-// 版号须 x.y.z 三段数字；产物 AniBox-<版号>[-arm64].fpk（不带 v/V 前缀，用户指定统一命名）。
+// nextPatchVersion 将 x.y.z（或 x.y.z-r）的第三段自动 +1（如 1.5.21 -> 1.5.22，即 +0.01）。
+func nextPatchVersion(cur string) (string, error) {
+	m := regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)(?:-\d+)?$`).FindStringSubmatch(strings.TrimSpace(cur))
+	if len(m) < 4 {
+		return "", fmt.Errorf("无法从当前 manifest 版本 %q 自动递增版本号，请通过 --version x.y.z 手动指定", cur)
+	}
+	patch, err := strconv.Atoi(m[3])
+	if err != nil {
+		return "", fmt.Errorf("解析当前版本号 %q 失败: %w", cur, err)
+	}
+	return fmt.Sprintf("%s.%s.%d", m[1], m[2], patch+1), nil
+}
+
+// runRelease 正式发布版：显示名默认取 manifest display_name（兜底 AniBox），
+// 版号未指定时自动在当前 manifest 版本基础上 +0.01（patch 段 +1，如 1.5.21 -> 1.5.22）；
+// 产物命名 AniBox-<版号>-all.fpk / -x86.fpk / -arm.fpk（不带 v/V 前缀）。
 func runRelease(relName, relVer, arch string) (string, error) {
-	if strings.TrimSpace(relName) == "" {
-		return "", fmt.Errorf("正式发布需要 --name <显示名>")
+	relName = strings.TrimSpace(relName)
+	if relName == "" {
+		relName = manifestGetString("display_name", productName)
+	}
+	relVer = strings.TrimSpace(relVer)
+	if relVer == "" {
+		cur := manifestVersion()
+		next, err := nextPatchVersion(cur)
+		if err != nil {
+			return "", err
+		}
+		relVer = next
+		fmt.Printf("未指定版本号，自动递增: %s -> %s（+0.01）\n", cur, relVer)
 	}
 	if !regexp.MustCompile(`^\d+\.\d+\.\d+(-\d+)?$`).MatchString(relVer) {
 		return "", fmt.Errorf("版号须符合 fnpack 1.3.4 规范 x.y.z 或 x.y.z-r（当前输入: %q）", relVer)
@@ -260,7 +285,7 @@ func runRelease(relName, relVer, arch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// [合规命名] 单架构上架包分别命名为 AniBox-<版号>-x86.fpk 与 AniBox-<版号>-arm.fpk
+	// 统一平台后缀命名：all -> -all，amd64 -> -x86，arm64 -> -arm
 	named := filepath.Join(root, productName+"-"+relVer+archSuffix(arch)+".fpk")
 	if err := os.Rename(final, named); err != nil {
 		return final, nil // 重命名失败不致命，返回原名
@@ -686,26 +711,27 @@ func pack(arch string) (string, error) {
 // 只清同架构的包（-arm64 与 amd64 互不干扰）；[lc-2172] arch=all 两族一起清（合一包同时
 // 取代两架构旧测试包）。outDir 可为空（不扫）。
 func cleanOldDevPackages(keep, arch string) {
-	// [lc-2172] 双架构合一包：amd64 与 arm64 两族旧测试包都清
-	if arch == archAll {
-		cleanOldDevPackages(keep, archAMD64)
-		cleanOldDevPackages(keep, archARM64)
-		return
-	}
-	// 兼容三代命名：① Fntv-Plus-v123.fpk / Fntv-Plus-123.fpk；② AniBox-123.fpk /
-	// AniBox-123-arm64.fpk（纯序号）；③ [lc-2173] AniBox-1.4.0-123.fpk（完整版本号+序号，
-	// 可选 -arm64）。发布包 AniBox-x.y.z.fpk（无 -N 尾巴）两族正则都不匹配、绝不误删。
+	// 兼容各代开发包命名（仅匹配纯序号或带 -N 后缀的测试包，绝不匹配正式包 AniBox-x.y.z[-x86|-arm|-all].fpk）。
 	amd64Pats := []string{
-		`^(?:AniBox|Fntv-Plus)-(?:v)?\d+\.fpk$`,
-		`^(?:AniBox|Fntv-Plus)-\d+\.\d+\.\d+-\d+\.fpk$`,
+		`^(?:AniBox|Fntv-Plus)-(?:v)?\d+(?:-x86)?\.fpk$`,
+		`^(?:AniBox|Fntv-Plus)-\d+\.\d+\.\d+-\d+(?:-x86)?\.fpk$`,
 	}
 	arm64Pats := []string{
-		`^(?:AniBox|Fntv-Plus)-(?:v)?\d+-arm64\.fpk$`,
-		`^(?:AniBox|Fntv-Plus)-\d+\.\d+\.\d+-\d+-arm64\.fpk$`,
+		`^(?:AniBox|Fntv-Plus)-(?:v)?\d+(?:-arm64|-arm)\.fpk$`,
+		`^(?:AniBox|Fntv-Plus)-\d+\.\d+\.\d+-\d+(?:-arm64|-arm)\.fpk$`,
 	}
-	pats := amd64Pats
-	if arch == archARM64 {
+	allPats := []string{
+		`^(?:AniBox|Fntv-Plus)-(?:v)?\d+-all\.fpk$`,
+		`^(?:AniBox|Fntv-Plus)-\d+\.\d+\.\d+-\d+-all\.fpk$`,
+	}
+	var pats []string
+	switch arch {
+	case archAll:
+		pats = append(append(append(pats, allPats...), amd64Pats...), arm64Pats...)
+	case archARM64:
 		pats = arm64Pats
+	default:
+		pats = amd64Pats
 	}
 	res := make([]*regexp.Regexp, 0, len(pats))
 	for _, p := range pats {
@@ -806,7 +832,7 @@ func maxHistorySeq() (int, bool) {
 	// 兼容三代命名：Fntv-Plus-v123.fpk、Fntv-Plus-123.fpk、AniBox-123.fpk /
 	// AniBox-123-arm64.fpk，以及 [lc-2173] 版本号形态 AniBox-1.4.0-123.fpk（可选 -arm64）。
 	// 取尾部「-<数字>」为序号；发布包 AniBox-x.y.z.fpk 无序号尾巴，不匹配。
-	re := regexp.MustCompile(`^(?:AniBox|Fntv-Plus)-(?:v)?(?:\d+\.\d+\.\d+-)?(\d+)(?:-arm64)?\.fpk$`)
+	re := regexp.MustCompile(`^(?:AniBox|Fntv-Plus)-(?:v)?(?:\d+\.\d+\.\d+-)?(\d+)(?:-arm64|-arm|-x86|-all)?\.fpk$`)
 	max, ok := 0, false
 	for _, dir := range []string{root, defaultOutDir()} {
 		entries, err := os.ReadDir(dir)

@@ -25,8 +25,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -277,6 +280,10 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 	if fileGUID == "" {
 		fileGUID = mediaGUID
 	}
+	// 字幕流归属过滤：优先采用 POST /v/api/v1/stream 返回的当前版本精确字幕流；
+	// 否则按当前 mediaGUID 过滤 stream/list 字幕流，避免多版本/多文件 STRM 混入其他版本的无效字幕轨。
+	subStreams := filterSubStreamsForMedia(st["subtitle_streams"], list["subtitle_streams"], mediaGUID)
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                  true,
 		"mediaGuid":           mediaGUID,
@@ -295,13 +302,41 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 		"mediainfo": map[string]any{
 			"video_streams":      list["video_streams"],
 			"audio_streams":      list["audio_streams"],
-			"subtitle_streams":   list["subtitle_streams"],
+			"subtitle_streams":   subStreams,
 			"file_stream":        st["file_stream"],
 			"video_stream":       st["video_stream"],
 			"audio_streams_full": st["audio_streams"],
 			"files":              list["files"],
 		},
 	})
+}
+
+// filterSubStreamsForMedia 返回归属当前 mediaGUID 的字幕流列表。
+// 优先使用 /v/api/v1/stream 返回的精确列表；否则从 stream/list 中筛选同 media_guid（或无绑定）的轨道，
+// 若全部带有其他 media_guid 则保守回退全量，避免漏掉合法轨道。
+func filterSubStreamsForMedia(streamSubs, listSubs any, mediaGUID string) any {
+	if arr, ok := streamSubs.([]any); ok && len(arr) > 0 {
+		return arr
+	}
+	arr, ok := listSubs.([]any)
+	if !ok || len(arr) == 0 || mediaGUID == "" {
+		return listSubs
+	}
+	matched := make([]any, 0, len(arr))
+	for _, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		mg := strings.TrimSpace(strAt(m, "media_guid"))
+		if mg == "" || mg == mediaGUID {
+			matched = append(matched, item)
+		}
+	}
+	if len(matched) > 0 {
+		return matched
+	}
+	return listSubs
 }
 
 // parseQualityHeight 解析飞牛全部 resolution 格式："8k"/"4k"/"2k"/"1080p"/"1080"/"720"/"1920x1080" → 高度像素。
@@ -1004,9 +1039,22 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 
 /* ───────────────────────── subtitle：NAS 字幕文件签名代理 ───────────────────────── */
 
+// subtitleStreamClient 字幕下载/内嵌抽取专用客户端：
+// 网盘 STRM 或大体积 MKV 实时抽取内嵌字幕可能需要数十秒，不能沿用 20s 短超时。
+var subtitleStreamClient = &http.Client{
+	Timeout:   90 * time.Second,
+	Transport: streamClient.Transport,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
 // handleStreamSubtitle 代理飞牛真实字幕下载端点 GET /v/api/v1/subtitle/dl/{guid}。
-// 对齐桌面 nas_subtitle.rs：注入 Authx 签名 + 当前用户 Trim-MC-token，并跟随 301/302 重定向。
-// 旧前端直接请求 /v/api/v1/subtitle/{guid} 既缺 /dl/ 又缺签名，在统一网关下也脱离前缀导致全部失败。
+// 对齐桌面 nas_subtitle.rs 与 handleStreamDirect：
+//   - 注入 Authx 签名 + 当前用户 Trim-MC-token，支持跟随 301/302/307/308 重定向；
+//   - 跨主机 302 跳转至外部网盘 CDN / Alist / OpenList 时自动剥离飞牛私密头与 NAS Host，
+//     修复挂载网盘/STRM 字幕重定向后被外部 CDN 400/403/404 拒收的问题；
+//   - 对 202/410/503（内嵌字幕抽取未就绪）做退避重试，并输出诊断日志与上游真实错误文案。
 func (b *Bridge) handleStreamSubtitle(w http.ResponseWriter, r *http.Request, guid string) {
 	if !gateway.SafePathToken(guid) {
 		writeErr(w, http.StatusBadRequest, "非法字幕 guid")
@@ -1017,78 +1065,134 @@ func (b *Bridge) handleStreamSubtitle(w http.ResponseWriter, r *http.Request, gu
 		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
 		return
 	}
-	base := strings.TrimRight(b.effectiveUpstream(), "/")
-	curPath := "/v/api/v1/subtitle/dl/" + url.PathEscape(guid)
 
-	noRedirectClient := &http.Client{
-		Timeout:   20 * time.Second,
-		Transport: streamClient.Transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+	upstreamBase := strings.TrimRight(b.effectiveUpstream(), "/")
+	upstreamParsed, _ := url.Parse(upstreamBase)
+	initPath := "/v/api/v1/subtitle/dl/" + url.PathEscape(guid)
+
+	fetchOnce := func() (*http.Response, error) {
+		curURL := upstreamBase + initPath
+		sameUpstream := true
+		for hop := 0; hop < 6; hop++ {
+			req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, curURL, nil)
+			if reqErr != nil {
+				return nil, reqErr
+			}
+			if sameUpstream {
+				if creds.Token != "" {
+					req.Header.Set("Authorization", creds.Token)
+					req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+				}
+				cookie := strings.TrimRight(creds.Cookie, "; ")
+				if cookie != "" {
+					req.Header.Set("Cookie", cookie+"; mode=relay")
+				} else {
+					req.Header.Set("Cookie", "mode=relay")
+				}
+				if u, perr := url.Parse(curURL); perr == nil {
+					if authx := genAuthx(u.Path, ""); authx != "" {
+						req.Header.Set("Authx", authx)
+					}
+				}
+				if creds.Host != "" {
+					req.Host = creds.Host
+				}
+			} else {
+				// 跨主机 302 至网盘/Alist/CDN：绝不附带 NAS Host、Authx、Authorization 或 Trim-MC-token
+				req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+			}
+			resp, err := subtitleStreamClient.Do(req)
+			if err != nil {
+				return nil, err
+			}
+			if resp.StatusCode == http.StatusMovedPermanently ||
+				resp.StatusCode == http.StatusFound ||
+				resp.StatusCode == http.StatusTemporaryRedirect ||
+				resp.StatusCode == http.StatusPermanentRedirect {
+				loc := strings.TrimSpace(resp.Header.Get("Location"))
+				_ = resp.Body.Close()
+				if loc == "" {
+					return nil, fmt.Errorf("字幕重定向缺少 Location")
+				}
+				nextU, parseErr := url.Parse(loc)
+				if parseErr != nil {
+					return nil, fmt.Errorf("字幕重定向地址非法")
+				}
+				if nextU.Scheme != "" && nextU.Host != "" {
+					curURL = nextU.String()
+					sameUpstream = upstreamParsed != nil && strings.EqualFold(nextU.Host, upstreamParsed.Host)
+				} else if strings.HasPrefix(loc, "/") {
+					if curParsed, cerr := url.Parse(curURL); cerr == nil && curParsed.Scheme != "" && curParsed.Host != "" {
+						curURL = curParsed.Scheme + "://" + curParsed.Host + loc
+					} else {
+						curURL = upstreamBase + loc
+						sameUpstream = true
+					}
+				} else {
+					return nil, fmt.Errorf("非法字幕重定向目标")
+				}
+				continue
+			}
+			return resp, nil
+		}
+		return nil, fmt.Errorf("字幕重定向次数过多")
 	}
 
 	var resp *http.Response
 	var err error
-	for hop := 0; hop < 5; hop++ {
-		target := base + curPath
-		req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
-		if reqErr != nil {
-			writeErr(w, http.StatusInternalServerError, reqErr.Error())
-			return
-		}
-		if creds.Token != "" {
-			req.Header.Set("Authorization", creds.Token)
-			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
-		}
-		req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
-		if authx := genAuthx(curPath, ""); authx != "" {
-			req.Header.Set("Authx", authx)
-		}
-		if creds.Host != "" {
-			req.Host = creds.Host
-		}
-		resp, err = noRedirectClient.Do(req)
+	retryBackoffs := []time.Duration{500 * time.Millisecond, 1200 * time.Millisecond, 2500 * time.Millisecond}
+	for attempt := 0; attempt <= len(retryBackoffs); attempt++ {
+		resp, err = fetchOnce()
 		if err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			log.Printf("[webapp-subtitle] guid=%s 下载异常 (attempt=%d): %v", guid, attempt+1, err)
 			writeErr(w, http.StatusBadGateway, "字幕下载失败: "+err.Error())
 			return
 		}
-		if resp.StatusCode == http.StatusMovedPermanently ||
-			resp.StatusCode == http.StatusFound ||
-			resp.StatusCode == http.StatusTemporaryRedirect ||
-			resp.StatusCode == http.StatusPermanentRedirect {
-			loc := strings.TrimSpace(resp.Header.Get("Location"))
+		if (resp.StatusCode == http.StatusAccepted ||
+			resp.StatusCode == http.StatusGone ||
+			resp.StatusCode == http.StatusServiceUnavailable) && attempt < len(retryBackoffs) {
 			_ = resp.Body.Close()
-			if loc == "" {
-				writeErr(w, http.StatusBadGateway, "字幕重定向缺少 Location")
+			select {
+			case <-r.Context().Done():
 				return
-			}
-			if u, parseErr := url.Parse(loc); parseErr == nil && u.Scheme != "" && u.Host != "" {
-				base = u.Scheme + "://" + u.Host
-				curPath = u.RequestURI()
-			} else if strings.HasPrefix(loc, "/") {
-				curPath = loc
-			} else {
-				writeErr(w, http.StatusBadGateway, "非法字幕重定向目标")
-				return
+			case <-time.After(retryBackoffs[attempt]):
 			}
 			continue
 		}
 		break
 	}
-	if resp == nil {
-		writeErr(w, http.StatusBadGateway, "字幕重定向次数过多")
-		return
-	}
 	defer resp.Body.Close()
+
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
+		log.Printf("[webapp-subtitle] guid=%s 读取正文失败: %v", guid, err)
 		writeErr(w, http.StatusBadGateway, "读取字幕正文失败: "+err.Error())
 		return
 	}
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || strings.Contains(ct, "application/json") {
-		writeErr(w, http.StatusNotFound, fmt.Sprintf("字幕不可用 (HTTP %d)", resp.StatusCode))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || strings.Contains(ct, "application/json") || len(body) == 0 {
+		detail := ""
+		if strings.Contains(ct, "application/json") || (len(body) > 0 && body[0] == '{') {
+			var j map[string]any
+			if json.Unmarshal(body, &j) == nil {
+				detail = strings.TrimSpace(strAt(j, "msg"))
+				if detail == "" {
+					detail = strings.TrimSpace(strAt(j, "message"))
+				}
+			}
+		}
+		if detail == "" && len(body) == 0 {
+			detail = "空字幕内容"
+		}
+		log.Printf("[webapp-subtitle] guid=%s 不可用: status=%d ct=%q len=%d detail=%q", guid, resp.StatusCode, ct, len(body), detail)
+		msg := fmt.Sprintf("字幕不可用 (HTTP %d)", resp.StatusCode)
+		if detail != "" {
+			msg = fmt.Sprintf("字幕不可用 (HTTP %d: %s)", resp.StatusCode, detail)
+		}
+		writeErr(w, http.StatusNotFound, msg)
 		return
 	}
 	outCT := resp.Header.Get("Content-Type")
@@ -1099,6 +1203,72 @@ func (b *Bridge) handleStreamSubtitle(w http.ResponseWriter, r *http.Request, gu
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+/* ───────────────────────── subtitle-font：系统开源中文字体探测（供 JASSUB ASS 特效回退） ───────────────────────── */
+
+var (
+	cjkFontOnce sync.Once
+	cjkFontPath string
+)
+
+func detectSystemCJKFont() string {
+	cjkFontOnce.Do(func() {
+		candidates := []string{
+			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+			"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+			"/usr/share/fonts/truetype/noto/NotoSansSC-Regular.otf",
+			"/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+			"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+			"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+			"/usr/share/fonts/wqy-microhei/wqy-microhei.ttc",
+			"/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc",
+			"/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+		}
+		for _, p := range candidates {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() > 100*1024 {
+				cjkFontPath = p
+				return
+			}
+		}
+		// 兜底浅扫描 /usr/share/fonts 找含 cjk/han/sc/wqy/hei/pingfang 关键字的字体文件
+		roots := []string{"/usr/share/fonts", "/usr/local/share/fonts"}
+		for _, root := range roots {
+			_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+				if err != nil || d == nil || d.IsDir() || cjkFontPath != "" {
+					return nil
+				}
+				low := strings.ToLower(d.Name())
+				ext := filepath.Ext(low)
+				if ext != ".ttf" && ext != ".otf" && ext != ".ttc" && ext != ".woff2" {
+					return nil
+				}
+				if strings.Contains(low, "cjk") || strings.Contains(low, "noto") ||
+					strings.Contains(low, "sourcehan") || strings.Contains(low, "wqy") ||
+					strings.Contains(low, "hei") || strings.Contains(low, "droidsansfallback") {
+					if info, ierr := d.Info(); ierr == nil && info.Size() > 500*1024 {
+						cjkFontPath = p
+						return filepath.SkipAll
+					}
+				}
+				return nil
+			})
+			if cjkFontPath != "" {
+				return
+			}
+		}
+	})
+	return cjkFontPath
+}
+
+func (b *Bridge) handleStreamSubtitleFont(w http.ResponseWriter, r *http.Request) {
+	p := detectSystemCJKFont()
+	if p == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFile(w, r, p)
 }
 
 /* ───────────────────────── 路由注册与小工具 ───────────────────────── */
@@ -1141,6 +1311,7 @@ func (b *Bridge) MountWebappStream(mux *http.ServeMux) {
 		}
 		b.handleStreamSubtitle(w, r, guid)
 	})
+	mux.HandleFunc(prefix+"font", b.handleStreamSubtitleFont)
 }
 
 func atoiSafe(s string) int {

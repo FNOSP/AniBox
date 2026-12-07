@@ -461,6 +461,7 @@ async fn launch_mpv(
     // 目的：防止「短剧播完 → 改看飞牛/IPTV → time-pos 观察回调把别人的进度
     // 写进短剧历史」。
     let t_enter = std::time::Instant::now();
+    #[cfg(not(feature = "store"))]
     if !headers.map(|h| h.vertical).unwrap_or(false) {
         crate::duanju::clear_auto_next();
         // [lc-2301] 非短剧起播：清掉 mpv 侧的清晰度键（否则底栏残留短剧的清晰度按钮）

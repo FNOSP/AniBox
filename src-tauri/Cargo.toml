@@ -18,6 +18,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+default = []
+# Microsoft Store 商店纯净版：屏蔽自更新与热补丁、裁掉成人与内置第三方资源源，保留网盘与核心播放能力
+store = []
+
 [dependencies]
 # [lc-1435] tray-icon：系统托盘（隐藏到托盘 / 托盘退出）
 # [lc-2631] unstable：`Window::add_child` 原生子 webview —— 资源页站点要在**软件内**打开

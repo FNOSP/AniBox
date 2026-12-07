@@ -261,6 +261,7 @@ async fn list_dir_all(
 }
 
 /// 哪些盘配过媒体根目录（定时扫描 / JavHub 设置页用）
+#[cfg_attr(feature = "store", allow(dead_code))]
 pub(crate) fn providers_with_roots() -> Vec<String> {
     load_store().libs.iter().filter(|l| !l.roots.is_empty()).map(|l| l.provider.clone()).collect()
 }
@@ -278,12 +279,43 @@ struct RawFile {
 
 async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (usize, usize, usize, usize, bool) {
     let start = std::time::Instant::now();
-    // [lc-1907] 扫描规则走设置（jav-settings.json）：深度/扩展名/跳过/合并/清理
-    let js = crate::jav_settings::load();
-    let skip_dirs: Vec<String> = js.scan.skip_dirs.iter().map(|x| x.to_ascii_lowercase()).collect();
-    let skip_prefixes: Vec<String> = js.scan.skip_prefixes.iter().map(|x| x.to_ascii_lowercase()).collect();
-    let video_exts: std::collections::HashSet<String> =
-        js.scan.video_exts.iter().map(|x| x.trim_start_matches('.').to_ascii_lowercase()).collect();
+    // 商店纯净版裁掉 jav_settings / jav_library，使用标准视频扫描默认值，完整保留网盘入库能力。
+    #[cfg(not(feature = "store"))]
+    let (max_depth, skip_dirs, skip_prefixes, video_exts, prune_missing, merge_multipart) = {
+        // [lc-1907] 扫描规则走设置（jav-settings.json）：深度/扩展名/跳过/合并/清理
+        let js = crate::jav_settings::load();
+        (
+            js.scan.max_depth as usize,
+            js.scan.skip_dirs.iter().map(|x| x.to_ascii_lowercase()).collect::<Vec<String>>(),
+            js.scan.skip_prefixes.iter().map(|x| x.to_ascii_lowercase()).collect::<Vec<String>>(),
+            js.scan
+                .video_exts
+                .iter()
+                .map(|x| x.trim_start_matches('.').to_ascii_lowercase())
+                .collect::<std::collections::HashSet<String>>(),
+            js.scan.prune_missing,
+            js.scan.merge_multipart,
+        )
+    };
+    #[cfg(feature = "store")]
+    let (max_depth, skip_dirs, skip_prefixes, video_exts) = {
+        let skip_dirs: Vec<String> = [
+            "@eadir", "#recycle", "$recycle.bin", "system volume information",
+            ".trashes", ".thumbnails", "thumbs", "recycle", "回收站",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        let skip_prefixes: Vec<String> = vec!["._".to_string()];
+        let video_exts: std::collections::HashSet<String> = [
+            "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v",
+            "ts", "m2ts", "rmvb", "mpg", "mpeg", "iso", "strm",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        (6usize, skip_dirs, skip_prefixes, video_exts)
+    };
     let should_skip = |name: &str| -> bool {
         let l = name.to_ascii_lowercase();
         l.starts_with('.') || skip_dirs.iter().any(|d| l == *d)
@@ -322,7 +354,7 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
         {
             break;
         }
-        let _ = js.scan.max_depth;
+        let _ = max_depth;
         let Ok((entries, _)) = list_dir_all(app, &lib.provider, &fid, &mut budget).await else {
             continue;
         };
@@ -340,7 +372,7 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
             let is_dir = e.get("isDir").and_then(|x| x.as_bool()).unwrap_or(false);
             if is_dir {
                 // 深度受限下钻（设置可调）+ 跳过回收站/缩略图缓存这类注定没有媒体的目录
-                if depth < js.scan.max_depth as usize && !should_skip(&name) {
+                if depth < max_depth && !should_skip(&name) {
                     queue.push_back((file_id, name.clone(), format!("{parent_path}/{name}"), depth + 1));
                 }
                 continue;
@@ -358,17 +390,36 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
         }
     }
 
-    // ── 分流：番号命中的改道 JAV 库，其余走解析器 → TMDB ──
-    let cands: Vec<crate::jav_library::JavCandidate> = raw
-        .iter()
-        .map(|r| crate::jav_library::JavCandidate {
-            file_id: r.file_id.clone(),
-            parent: r.parent.clone(),
-            name: r.name.clone(),
-            size: r.size,
-        })
-        .collect();
-    let (normal_idx, jav_matched) = crate::jav_library::split_candidates(&cands);
+    // ── 分流：标准版将番号命中改道 JAV 库；商店纯净版全部走普通影视解析 → TMDB ──
+    #[cfg(not(feature = "store"))]
+    let (normal_idx, jav_count) = {
+        let cands: Vec<crate::jav_library::JavCandidate> = raw
+            .iter()
+            .map(|r| crate::jav_library::JavCandidate {
+                file_id: r.file_id.clone(),
+                parent: r.parent.clone(),
+                name: r.name.clone(),
+                size: r.size,
+            })
+            .collect();
+        let (normal_idx, jav_matched) = crate::jav_library::split_candidates(&cands);
+        // full + prune_missing=false → 只合并不丢条目（网盘上暂时看不到的文件保留原记录）
+        let full = !(resume && !lib.cursor.is_empty()) && queue.is_empty();
+        let jav_count = match crate::jav_library::ingest_scan(
+            &lib.provider,
+            &cands,
+            &jav_matched,
+            full && prune_missing,
+            merge_multipart,
+        ) {
+            Ok(n) => n,
+            Err(_) => 0, // 入库失败不挡正常库（下次扫描重试）
+        };
+        (normal_idx, jav_count)
+    };
+    #[cfg(feature = "store")]
+    let (normal_idx, jav_count) = ((0..raw.len()).collect::<Vec<usize>>(), 0usize);
+
     for i in normal_idx {
         let r = &raw[i];
         // [lc-2568] 父目录名参与识别：`剧名/S01/01.mkv` 只有靠目录才能出标题。
@@ -393,12 +444,6 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
             bgm_id: 0,
         });
     }
-    // full + prune_missing=false → 只合并不丢条目（网盘上暂时看不到的文件保留原记录）
-    let full = !(resume && !lib.cursor.is_empty()) && queue.is_empty();
-    let jav_count = match crate::jav_library::ingest_scan(&lib.provider, &cands, &jav_matched, full && js.scan.prune_missing, js.scan.merge_multipart) {
-        Ok(n) => n,
-        Err(_) => 0, // 入库失败不挡正常库（下次扫描重试）
-    };
 
     let resumable = !queue.is_empty()
         && (budget == 0 || start.elapsed() >= std::time::Duration::from_secs(TIME_BUDGET_SECS));

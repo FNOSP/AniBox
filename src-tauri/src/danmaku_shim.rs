@@ -295,6 +295,11 @@ pub fn sync_lua_gate(mpv_path: &str, enabled: bool, base: &str) {
     let Some(portable) = script_dir.parent().and_then(|p| p.parent()) else {
         return;
     };
+    sync_lua_gate_in_dir(portable, enabled, base);
+}
+
+/// 在指定的 `portable_config` 目录下同步自建弹幕源 Lua 闸门（优先使用可写目录，兼容 MSIX 只读安装）。
+pub fn sync_lua_gate_in_dir(portable: &Path, enabled: bool, base: &str) {
     let conf_dir = portable.join("script-opts");
     let target = conf_dir.join("uosc_danmaku.conf");
 
@@ -324,6 +329,15 @@ pub fn sync_lua_gate(mpv_path: &str, enabled: bool, base: &str) {
     if let Err(e) = std::fs::write(&target, body) {
         crate::libmpv::trace(&format!("[danmaku-shim] 写自建源闸门失败: {e}"));
     }
+}
+
+/// 优先向可写 `mpv_portable_config_dir(app)` 同步闸门，缺失时回落按 `mpv_path` 推导。
+pub fn sync_lua_gate_for_app(app: &tauri::AppHandle, mpv_path: &str, enabled: bool, base: &str) {
+    if let Some(portable) = crate::config::mpv_portable_config_dir(app) {
+        sync_lua_gate_in_dir(&portable, enabled, base);
+        return;
+    }
+    sync_lua_gate(mpv_path, enabled, base);
 }
 
 /// 应用启动时后台预热（用户首次播放时 shim 已就绪，省一次冷启动等待）。

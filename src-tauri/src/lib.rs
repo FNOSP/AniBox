@@ -32,12 +32,19 @@ mod cloud_match;
 mod cloud_library;
 // [lc-2597] 网盘库冒充飞牛库：guid 分流 + 索引 → 飞牛形状（详见模块头注释）
 mod cloud_as_fn;
+// Microsoft Store 商店纯净版编译开关 + MSIX 只读安装目录适配
+mod store_edition;
+#[cfg(not(feature = "store"))]
 mod jav_library;
+#[cfg(not(feature = "store"))]
 mod jav_dict;
+#[cfg(not(feature = "store"))]
 mod jav_settings;
 // [lc-2078] 短剧车道（guoapp「红果鉴」Go 核心 duanju_core FFI 接入）
+#[cfg(not(feature = "store"))]
 mod duanju;
 // [lc-2238] 短剧弹幕（核心 danmaku op → ASS 字幕文件，随集缓存）
+#[cfg(not(feature = "store"))]
 mod duanju_danmaku;
 // [lc-1811] WebDAV 媒体源（多账号 + PROPFIND 浏览 + Basic Auth 播放 + 随片字幕）
 mod webdav;
@@ -102,6 +109,7 @@ mod gamepad;
 // [lc-1615] 本地播放历史（观影记录页数据源之一）：history.json 落盘 + 与飞牛 play/list 合并
 mod history;
 // [lc-2190] 发现页 IPTV 栏：自托管 iPTV（akiralereal/iptv）播放列表（取+解析+播，地址可配置）
+#[cfg(not(feature = "store"))]
 mod iptv;
 mod libmpv;
 // [library-cover] 首页媒体库卡片自定义封面：app_data_dir 落盘 + /__cover 协议读取
@@ -144,11 +152,15 @@ mod update_cache;
 mod usage_stats;
 mod watched;
 // [lc-2336] TVBox 配置导入：单链接 → 抽苹果CMS 采集源 + 直播源（csp/jar 源如实跳过）
+#[cfg(not(feature = "store"))]
 mod tvbox;
 // [lc-2629] 资源搜索（PanHub 聚合）+ 资源站点导航，合并自 BoxPlayer 的「搜索全网」与「资源网站」
+#[cfg(not(feature = "store"))]
 mod resource_search;
+#[cfg(not(feature = "store"))]
 mod webrs;
 // [lc-1747] webrs 常驻隐藏 WebView 单例服务（嗅探 / 反爬验证共用基建）
+#[cfg(not(feature = "store"))]
 mod webrs_webview;
 // [webview2] Windows WebView2 Runtime 检测 + 应用内下载兜底（见模块头注释）
 mod webview2;
@@ -235,7 +247,7 @@ async fn open_browser_window(app: AppHandle, url: String, title: String) -> Resu
     .inner_size(980.0, 1040.0)
     .min_inner_size(640.0, 560.0)
     .center();
-    if let Some(args) = crate::webrs_webview::main_window_browser_args(&app) {
+    if let Some(args) = crate::store_edition::main_window_browser_args(&app) {
         b = b.additional_browser_args(&args);
     }
     b.build().map(|_| ()).map_err(|e| format!("打开内置浏览器失败: {e}"))
@@ -328,7 +340,8 @@ async fn save_config(app: AppHandle, state: State<'_, AppState>, config: Config)
     // [lc-1561] 自建弹幕接口配置桥给 Node 侧客户端（改完立即生效，见 write_danmu_config）
     danmaku_shim::write_danmu_config(&config)?;
     // [lc-1561] 同步 Lua 侧闸门（只写开关、绝不写地址，见 sync_lua_gate 注释）
-    danmaku_shim::sync_lua_gate(
+    danmaku_shim::sync_lua_gate_for_app(
+        &app,
         &config.mpv_path,
         config.danmu_api_enabled,
         &crate::danmaku::effective_base(&config),
@@ -3915,6 +3928,7 @@ async fn player_stop(app: AppHandle, state: State<'_, AppState>) -> Result<(), S
     // [lc-2123] 停止播放即清空短剧连播队列：否则用户关掉短剧后去看飞牛/云盘，
     // mpv 的 time-pos 观察回调仍会拿旧短剧的（剧, 集）把**别人的进度写进短剧历史**
     // （current_playing 会一直返回最后那部短剧）。必须在 stop 后立刻清。
+    #[cfg(not(feature = "store"))]
     duanju::clear_auto_next();
     // mpv：回 idle（实例保留）；PotPlayer：无 IPC，直接结束进程并补 ended 事件。
     player::stop_all(&app, &state, true).await;
@@ -4106,7 +4120,17 @@ async fn cache_clear() -> Result<Value, String> {
 /// 设置面板读：只回面板关心的字段（**不含密码/token** —— 面板不需要，也不该拿到）。
 #[tauri::command]
 async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
-    let cfg = state.config.read().await.clone();
+    #[allow(unused_mut)]
+    let mut cfg = state.config.read().await.clone();
+    #[cfg(feature = "store")]
+    {
+        cfg.webrs_panel_enabled = false;
+        cfg.iptv_sources.clear();
+    }
+    #[cfg(not(feature = "store"))]
+    let iptv_defaults = iptv::default_sources();
+    #[cfg(feature = "store")]
+    let iptv_defaults: Vec<String> = Vec::new();
     Ok(json!({
         "exitMode": cfg.exit_mode,
         "perfMode": cfg.perf_mode,
@@ -4165,7 +4189,7 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
         "updateRemindOff": cfg.update_remind_off,
         // [lc-2190] 发现页 IPTV 直播源（空 = 内置公共聚合源；iptvDefaultSources 仅供占位提示）
         "iptvSources": cfg.iptv_sources,
-        "iptvDefaultSources": iptv::default_sources(),
+        "iptvDefaultSources": iptv_defaults,
     }))
 }
 
@@ -4264,9 +4288,10 @@ async fn set_settings(
     // [lc-1561] 自建弹幕接口：多地址（逐行去空/去尾斜杠/去重，上限 4 条 —— 与原项目同口径）。
     // 改完**立即**桥给 Node 客户端并同步 Lua 闸门（不这样得等下次启动才生效）。
     let mut danmu_changed = false;
-    // [lc-1753] 在线资源搜索开关：纯 UI 布尔，无联动副作用。
+    // [lc-1753] 在线资源搜索开关：纯 UI 布尔，无联动副作用。商店纯净版强制关闭。
     if let Some(v) = arg.get("webrsPanelEnabled") {
-        cfg.webrs_panel_enabled = v.as_bool().ok_or("webrsPanelEnabled 必须是布尔值")?;
+        let on = v.as_bool().ok_or("webrsPanelEnabled 必须是布尔值")?;
+        cfg.webrs_panel_enabled = if store_edition::IS_STORE_EDITION { false } else { on };
     }
     if let Some(v) = arg.get("danmuApiEnabled") {
         cfg.danmu_api_enabled = v.as_bool().ok_or("danmuApiEnabled 必须是布尔值")?;
@@ -4398,6 +4423,7 @@ async fn set_settings(
     }
     // [lc-2190] 发现页 IPTV 直播源：逐行归一化（补 http:// / 补 /interface.m3u / /txt 换 m3u）、
     // 去重、最多 4 条；空数组 = 恢复内置默认。非法地址直接报错（不静默存坏值）。
+    #[cfg(not(feature = "store"))]
     if let Some(v) = arg.get("iptvSources") {
         let arr = v.as_array().ok_or("iptvSources 必须是数组")?;
         let raw: Vec<String> = arr
@@ -4406,13 +4432,18 @@ async fn set_settings(
             .collect();
         cfg.iptv_sources = iptv::normalize_sources(&raw)?;
     }
+    #[cfg(feature = "store")]
+    {
+        cfg.webrs_panel_enabled = false;
+        cfg.iptv_sources.clear();
+    }
     config::save(&app, &cfg).await?;
     *state.config.write().await = cfg.clone();
     // [lc-1561] 弹幕接口副作用：只在所有校验通过、配置成功落盘后再同步
     // （否则同一次调用若后续校验失败返回 Err，临时配置/Lua 闸门已改而配置未改，UI 回滚后不一致）
     if danmu_changed {
         danmaku_shim::write_danmu_config(&cfg)?;
-        danmaku_shim::sync_lua_gate(&cfg.mpv_path, cfg.danmu_api_enabled, &crate::danmaku::effective_base(&cfg));
+        danmaku_shim::sync_lua_gate_for_app(&app, &cfg.mpv_path, cfg.danmu_api_enabled, &crate::danmaku::effective_base(&cfg));
         // 内置自建源：地址/开关变化后按需启动或收掉
         crate::danmaku::builtin::spawn_reconfigure(app.clone());
     }
@@ -4437,6 +4468,10 @@ async fn set_settings(
             }
         }
     }
+    #[cfg(not(feature = "store"))]
+    let iptv_defaults = iptv::default_sources();
+    #[cfg(feature = "store")]
+    let iptv_defaults: Vec<String> = Vec::new();
     Ok(json!({
         "exitMode": cfg.exit_mode,
         "perfMode": cfg.perf_mode,
@@ -4477,7 +4512,7 @@ async fn set_settings(
         "updateRemindOff": cfg.update_remind_off,
         // [lc-2190] 发现页 IPTV 直播源
         "iptvSources": cfg.iptv_sources,
-        "iptvDefaultSources": iptv::default_sources(),
+        "iptvDefaultSources": iptv_defaults,
     }))
 }
 
@@ -4716,6 +4751,10 @@ async fn get_launch_page(state: State<'_, AppState>) -> Result<String, String> {
 /// 自启后指向开发构建属预期（用户从 dev 开的自启，就该由 dev 的 exe 承担）。
 #[tauri::command]
 async fn set_autostart(enabled: bool) -> Result<(), String> {
+    if store_edition::IS_STORE_EDITION || store_edition::is_msix_runtime() {
+        let _ = enabled;
+        return Err("商店版请在 Windows「设置 → 应用 → 启动」中管理开机自启。".into());
+    }
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::System::Registry::{
@@ -5039,7 +5078,411 @@ pub fn run() {
         libmpv::trace("[lc-1440] 无需迁移（新目录已存在，或旧目录不存在）");
     }
 
-    tauri::Builder::default()
+    // 商店纯净版（--features store）不注册成人与内置第三方资源源命令，
+    // 公共命令集中放在宏里保证零重复维护（:tt 透传兼容 tauri::generate_handler! 宏解析）。
+    macro_rules! anibox_invoke_handler {
+        ($($extra:tt)*) => {
+            tauri::generate_handler![
+                store_edition::get_store_edition,
+                set_acrylic_tint,
+                get_window_visual_caps,
+                dev_log,
+                mpv_input,
+                tmdb::tmdb_show_details,
+                // [lc-128] 演员表**主源 = TMDB**（trim_id 精确锚点 → IMDb find → 标题搜索带相似度门槛），
+                // 结果落盘缓存；飞牛/Bangumi 侧只在 TMDB 无数据时兜底（前端负责展示优先级）
+                tmdb::tmdb_credits,
+                // [lc-123] 发现页：TMDB 当季热门/即将播出（一条命令带 mode 参数）
+                tmdb::tmdb_discover,
+                tmdb::tmdb_polaris_shelf,
+                // [lc-1577] 发现页左栏「媒体库」搜索框（真实 TMDB 搜索）
+                tmdb::tmdb_search,
+                // [lc-1582] AniList 官方 API：当日放送表（补 BGM 缺的「几点更新」→ 右栏行的「第 N 话 · HH:MM」）
+                anilist::anilist_day_schedule,
+                // [lc-1589] AniList：往季番表（「总表查询」弹窗：选年份+季度看该季列表）
+                anilist::anilist_season,
+                // 跨站动漫 ID 桥接（AniList + Fribb）与 AniSkip OP/ED 区间查询
+                anime_ids::anime_bridge_lookup,
+                anime_ids::aniskip_times,
+                // [lc-1576] 评分分布（详情页「评分透视」兜底：BGM 无 rating.count 时改用 TMDB 的）
+                tmdb::tmdb_rating_details,
+                // 演员/人物页：TMDB 人物详情 + 参演作品（combined_credits 去重排序）
+                tmdb::tmdb_person,
+                // 详情页单集封面兜底：飞牛缺单集海报时按季拉 TMDB 剧照（镜像优先，120 天落盘）
+                tmdb::tmdb_season_stills,
+                // [lc-119] Bangumi（全线走自建镜像，见 bgm.rs 头部说明）
+                bgm::bgm_match,
+                bgm::bgm_search,
+                bgm::bgm_match_override,
+                bgm::bgm_match_clear,
+                bgm::bgm_subject,
+                bgm::bgm_episodes,
+                bgm::bgm_characters,
+                bgm::bgm_persons,
+                // 人物（演员/制作人员）详情 + 参演作品
+                bgm::bgm_person,
+                bgm::bgm_person_works,
+                bgm::bgm_comments,
+                // [lc-2417] 详情页「图片偏好」（照 WWPlayer 的 detailArtworkStore）
+                detail_artwork_cmd::read_detail_artwork,
+                detail_artwork_cmd::set_detail_artwork,
+                detail_artwork_cmd::read_detail_artwork_batch,
+                // [lc-1412] 评论（长影评，/p1/.../reviews）：与「吐槽」分开的两个数据源
+                bgm::bgm_reviews,
+                // [lc-1401] 关联条目（详情页「关联条目」标签页：片头曲/原声集/游戏/画集…按关系分组）
+                bgm::bgm_related,
+                // [lc-123] 发现页右栏：每日新番表（镜像 /calendar 路由，见 bgm.rs）
+                bgm::bgm_calendar,
+                // [lc-1605] 发现页右栏「总表查询」弹窗：往季番表（镜像 /v0/subjects?year&month 路由）
+                bgm::bgm_season,
+                // [lc-1720] 手动获取元数据（TMDB + BGM 镜像搜索；选定后仅本地保存）
+                metadata_override::metadata_search,
+                metadata_override::metadata_get_override,
+                metadata_override::metadata_set_override,
+                metadata_override::metadata_clear_override,
+                get_config,
+                save_config,
+                // [lc-1561] 自建弹幕接口连通测试（设置面板）
+                test_danmu_api,
+                // [bili-account] B 站账号 Cookie 读写/体检 + Node 检测 + 一键自建弹幕源
+                bili_account::bili_account_status,
+                bili_account::bili_set_cookie,
+                bili_account::bili_clear_cookie,
+                bili_account::detect_node,
+                bili_account::setup_builtin_danmaku,
+                // [bili-qr] B 站二维码扫码登录
+                bili_qr::bili_qr_generate,
+                bili_qr::bili_qr_poll,
+                // [danmaku] 自建弹幕源 Rust 版：只跑三跳的调试命令
+                danmaku::danmaku_fetch_selfhosted,
+                // [danmaku-diagnose] 设置面板「诊断」：Node / 自建源 / 业务匹配 / shim / Cookie / 播放上下文
+                danmaku::diagnose::danmaku_diagnose,
+                // 详情页弹幕三源数据摘要（自建源 / B站 / 弹弹play）
+                danmaku::summary::danmaku_detail_summary,
+                // [lc-1434] 设置面板（通用/外观）：白名单子集读写 + 启动页查询
+                get_settings,
+                set_settings,
+                // [gamepad] 全局手柄：当前状态 / 触发一次检测
+                gamepad::gamepad_status,
+                gamepad::gamepad_detect,
+                // [player] 播放器选择：自动探测 / 路径校验
+                detect_mpv_local,
+                shader_settings_get,
+                shader_settings_set,
+                shader_switch_toggle,
+                enhance::ai_enhance_set_tscale,
+                enhance::ai_enhance_check_update,
+                validate_mpv_local_path,
+                detect_potplayer,
+                validate_potplayer_path,
+                get_launch_page,
+                // [lc-1436] 诊断：打开日志/缓存/数据目录；开机自启
+                open_path,
+                set_autostart,
+                // [lc-1599] 应用内反馈（工单制）：提交（日志尾部脱敏 + 环境块）/ 列表（本地索引+远端状态合并）/
+                // 会话（原样透传）/ 回复
+                feedback::feedback_submit,
+                feedback::feedback_list,
+                feedback::feedback_thread,
+                feedback::feedback_reply,
+                // [lc-1599] 设置面板「日志/诊断」迁移到反馈面板：日志信息 / 打开日志或目录 /
+                // 读取脱敏日志（复制）/ 诊断信息 / 导出诊断包 / 手动日志文件上传
+                feedback::feedback_log_info,
+                feedback::feedback_open_log,
+                feedback::feedback_read_log,
+                feedback::feedback_diagnostics,
+                feedback::feedback_export_diagnostics,
+                // [lc-1661] 日志设置（调试开关 + 组件过滤，持久化到 config.json）
+                feedback::feedback_log_settings_get,
+                feedback::feedback_log_settings_set,
+                // [lc-1662] 匿名使用统计开关（默认开）
+                // [lc-1663] 心跳上报链路在 usage_stats 模块内（启动 20s 后首报，之后 6h 检查）
+                usage_stats::usage_stats_get,
+                usage_stats::usage_stats_set,
+                // [lc-1435] 关闭询问的回答（exit → 走 RunEvent::Exit 退场清理）
+                resolve_close,
+                // [update] 应用信息 / 全量更新（自建下载器 + NSIS）/ 前端热补丁（商店版内部已禁用自更新）
+                update::app_info,
+                // [webview2] 设置「关于」页：WebView2 Runtime 检测（缺失时给下载入口）
+                webview2::check_webview2,
+                update::update_check,
+                update::update_get_ready,
+                update::update_source_probe,
+                update::update_download,
+                update::update_cancel,
+                update::update_install,
+                update::patch_check,
+                update::patch_apply,
+                update::patch_rollback,
+                // 缓存面板三要素：占用 / 上限 / 清理
+                cache_stats,
+                cache_set_limit,
+                cache_clear,
+                login,
+                logout,
+                check_session,
+                // [lc-1993] 运行期会话探针：区分「偶发抖动」与「真过期」
+                probe_session,
+                get_media_libs,
+                get_media_sum,
+                // [library-cover] 首页媒体库卡片自定义封面（保存/读取/恢复默认）
+                libcover::get_library_covers,
+                libcover::save_library_cover,
+                libcover::reset_library_cover,
+                get_favorites,
+                favorites::favorites_guids,
+                favorites::favorite_get,
+                favorites::favorite_toggle,
+                // [lc-1654] 海报卡「已看」切换（飞牛 item/watched，失败降级本地 watched.json）
+                watched::watched_get_all,
+                watched::set_item_watched,
+                get_items_global,
+                mdb_tags_get,
+                get_items,
+                // [lc-1725] 全局聚合搜索（顶栏胶囊：GET /v/api/v1/search/list?q=）
+                search_items,
+                // [lc-1701] 演员页「入库状态」批量匹配
+                match_library_works,
+                get_continue_watching,
+                // [lc-1615] 观影记录：飞牛 play/list ∪ 本机播放历史（合并/富化见 history.rs）
+                get_watch_history,
+                get_my_rating,
+                set_my_rating,
+                // [lc-1631] 年度报告数据源 + 播放结束回填真实观看时长
+                get_watch_report,
+                record_watch_session,
+                report_watch_progress,
+                get_seasons,
+                get_episodes,
+                get_edit_detail,
+                save_edit_detail,
+                refresh_item,
+                scrap_search,
+                scrap_rescrap,
+                scrap_unscrap,
+                get_item_detail,
+                get_carousel_items,
+                // [版本] 同一剧/集的多版本（多文件）：stream/list 的 video_streams
+                get_media_versions,
+                play_item,
+                cloud115::cloud115_qr_start,
+                cloud115::cloud115_qr_poll,
+                cloud115::cloud115_status,
+                cloud115::cloud115_logout,
+                cloud115::cloud115_list,
+                cloud115::cloud115_play,
+                // [lc-1810] 多云盘资源库（115 之外六家 + 统一入口）
+                cloud::cloud_providers,
+                cloud::cloud_sources_status,
+                cloud::cloud_qr_start,
+                cloud::cloud_qr_poll,
+                // [lc-2616] 阿里云盘：桌面 OAuth 登录（内嵌 webview + secp256k1 设备签名）。
+                // 网页扫码通道已失效，这是阿里唯一可用的登录路径。
+                aliyun_oauth::aliyun_oauth_login,
+                // [lc-2616] 开放平台登录：115 设备码 + 百度/123 浏览器授权码
+                cloud_oauth::cloud_oauth_start_115,
+                cloud_oauth::cloud_oauth_poll_115,
+                cloud_oauth::cloud_oauth_login_baidu,
+                cloud_oauth::cloud_oauth_login_123,
+                // [lc-2621] 百度设备码模式（不需要回调地址，桌面/无浏览器场景首选）
+                cloud_oauth::cloud_baidu_device_start,
+                cloud_oauth::cloud_baidu_device_poll,
+                cloud::cloud_logout,
+                // [lc-2232] Cookie 手工登录（百度扫码在本机实测被上游回通用 310005，改走可验证路径）
+                cloud::cloud_login_cookie,
+                cloud::cloud_list,
+                cloud::cloud_play,
+                cloud_library::cloud_library_all,
+                cloud_library::cloud_library_items,
+                cloud_library::cloud_library_set_roots,
+                cloud_library::cloud_library_add_root,
+                cloud_library::cloud_library_scan,
+                cloud_library::cloud_library_remove,
+                cloud_library::cloud_library_scrape,
+                // [lc-2572] 媒体库页的网盘虚拟库：总览 + 按剧取详情
+                cloud_library::cloud_library_overview,
+                cloud_library::cloud_library_title,
+                // [lc-2573] 收藏即入库 + 定时重扫的状态查询/触发
+                cloud_library::cloud_library_health,
+                // [lc-2600] 运行时诊断：网盘库映射出来的封面到底是什么
+                cloud_as_fn::cloud_as_fn_debug,
+                // [lc-2614] 运行时诊断：媒体服务器（Emby/Jellyfin）映射出来的库/账号是什么
+                emby_as_fn::emby_as_fn_debug,
+                cloud_library::cloud_library_auto_scan_tick,
+                // [lc-2580] 目录收藏即入库（收藏 = 加入媒体库 + 立刻扫描）
+                cloud_library::cloud_library_favorite_folder,
+                cloud_library::cloud_library_favorites,
+                // [lc-2595] 勾选多个目录一次性刮削入库（替代「收藏此目录」）
+                cloud_library::cloud_library_scrape_paths,
+                // [lc-2588] 文件管理器式的统一浏览：网盘/WebDAV/媒体服务器同形状（带修改时间）
+                cloud_source::cloud_browse,
+                cloud::cloud_rename,
+                cloud_proxy::cloud_ffmpeg_available,
+                fnid::fn_id_login,
+                enhance::ai_enhance_status,
+                enhance::ai_enhance_set_engine,
+                enhance::ai_enhance_set_superres,
+                enhance::ai_enhance_download,
+                enhance::ai_enhance_delete,
+                rtx::rtx_video_status,
+                rtx::rtx_video_set,
+                community::community_status,
+                community::community_list,
+                community::community_post,
+                community::community_delete,
+                community::community_mine,
+                community::community_set_nick,
+                // [lc-2402] 社区 v2 账号（design §4.1–4.3）
+                community_auth::community_v2_register,
+                community_auth::community_v2_resend,
+                community_auth::community_v2_verify,
+                community_auth::community_v2_login,
+                community_auth::community_v2_logout,
+                community_auth::community_v2_session,
+                community_auth::community_v2_set_nick,
+                community_auth::community_v2_set_preset_avatar,
+                community_auth::community_v2_clear_avatar,
+                community_auth::community_v2_devices,
+                community_auth::community_v2_revoke_device,
+                community_auth::community_v2_revoke_others,
+                community_auth::community_v2_change_password,
+                community_auth::community_v2_delete_account,
+                community_auth::community_v2_reset_request,
+                community_auth::community_v2_reset_confirm,
+                community_auth::community_v2_user_profile,
+                // [lc-2442] 社区图片管线
+                community_images::community_prepare_image,
+                community_images::community_upload_image,
+                community_images::community_v2_set_avatar,
+                community_images::community_discard_prepared,
+                community_images::community_feedback_image_data,
+                // [lc-2445] 社区 v2 内容
+                community_content::community_v2_post,
+                community_content::community_v2_feed,
+                community_content::community_v2_work,
+                community_content::community_v2_post_detail,
+                community_content::community_v2_delete_post,
+                community_content::community_v2_comment,
+                community_content::community_v2_mine_posts,
+                community_content::community_v2_notifications,
+                community_content::community_v2_read_notifications,
+                community_content::community_v2_me,
+                community_content::community_v2_post_replies,
+                community_content::community_v2_post_reply_send,
+                community_content::community_v2_delete_reply,
+                community_content::community_v2_plan_batch,
+                community_content::community_v2_react_batch,
+                community_content::community_v2_react_toggle,
+                tmdb::tmdb_mini_batch,
+                // [lc-2446] 社区 v2 P4：举报 + 管理
+                community_admin::community_v2_report,
+                community_admin::community_admin_reports,
+                community_admin::community_admin_report_handle,
+                community_admin::community_admin_retract_post,
+                community_admin::community_admin_unretract_post,
+                community_admin::community_admin_delete_post,
+                community_admin::community_admin_retract_comment,
+                community_admin::community_admin_delete_comment,
+                community_admin::community_admin_delete_image,
+                community_admin::community_admin_ban_account,
+                community_admin::community_admin_unban_account,
+                community_admin::community_admin_mute_account,
+                community_admin::community_admin_ban_device,
+                community_admin::community_admin_audit,
+                community_admin::community_admin_stats,
+                community_admin::community_admin_set_plan,
+                // [lc-2442] v2 反馈（随社区账号；附图）
+                feedback::feedback_submit_v2,
+                feedback::feedback_mine_v2,
+                feedback::feedback_thread_v2,
+                feedback::feedback_reply_v2,
+                webdav::webdav_accounts,
+                webdav::webdav_account_add,
+                webdav::webdav_account_del,
+                webdav::webdav_list,
+                webdav::webdav_play,
+                // [lc-2345] Emby / Jellyfin 媒体服务器
+                emby::media_server_accounts,
+                emby::media_server_login,
+                emby::media_server_del,
+                emby::media_server_views,
+                emby::media_server_list,
+                emby::media_server_play,
+                danmaku_sources::danmaku_sources_get,
+                danmaku_sources::danmaku_sources_set,
+                // [lc-2348] 弹幕屏蔽：类型（top/bottom/scroll/reverse/advanced/color）+ 屏蔽词
+                // （每行一条 Lua pattern）。写盘后 script-message 热通知运行中的会话。
+                danmaku_filter::danmaku_filter_get,
+                danmaku_filter::danmaku_filter_set,
+                danmaku_filter::danmaku_filter_count,
+                // [lc-2354] 画廊：外网图库分页拉取 + 本地图片列举（显示走 fntvimg 的 /__gallery/）
+                gallery::gallery_local,
+                // [lc-2356] Pixiv：排行/搜索（都不需登录）+ 详情（含多图 URL，供图集浏览）
+                pixiv::pixiv_ranking,
+                pixiv::pixiv_search,
+                pixiv::pixiv_detail,
+                pixiv::pixiv_auth_status,
+                pixiv::pixiv_following,
+                pixiv::pixiv_login_window,
+                // [lc-2362] 测试代理/直连是否通（面板上立刻看到结果，不用切页面等加载）
+                pixiv::pixiv_test,
+                pixiv::pixiv_logout,
+                subtitle_sources::subtitle_sources_get,
+                subtitle_sources::subtitle_sources_set,
+                subtitle_sources::subtitle_search,
+                subtitle_sources::subtitle_download,
+                open_browser_window,
+                player_stop,
+                mpv_integrated_cancel,
+                // [lc-2305] 切清晰度（前端收到 anibox-quality-switch 事件后调）
+                apply_quality_switch,
+                mpv_toggle_pause,
+                player_source,
+                lat_trace,
+                mpv_set_ui_fullscreen,
+                mpv_seek,
+                mpv_set_volume,
+                mpv_set_rate,
+                // [playlist] 整季播放列表：上下集操作 + 当前位置查询
+                mpv_next_episode,
+                mpv_prev_episode,
+                mpv_playlist_info,
+                // [lc-1515] Bangumi 账号绑定 + 追番状态同步（Kazumi 同款）
+                bgm_account::bgm_account_status,
+                bgm_account::bgm_account_bind,
+                bgm_account::bgm_account_unbind,
+                bgm_account::bgm_account_set_remember,
+                bgm_account::bgm_collect_set,
+                bgm_account::bgm_collect_get,
+                bgm_account::bgm_sync_now,
+                bgm_account::bgm_collect_stats,
+                bgm_account::bgm_collect_season,
+                bgm_account::bgm_watching_covers,
+                // [lc-1597] 观看进度过 80% → 把该集在 BGM 标「看过」（PUT .../episodes/{id} {type:2}）
+                bgm_account::bgm_episode_watched,
+                // [discover-hub] 桌面端 Trakt 接入
+                trakt::trakt_status,
+                trakt::trakt_set_credentials,
+                trakt::trakt_clear_credentials,
+                trakt::trakt_device_start,
+                trakt::trakt_device_poll,
+                trakt::trakt_disconnect,
+                trakt::trakt_discover,
+                trakt_sync::trakt_tracking_overview,
+                trakt_sync::trakt_calendar_week,
+                trakt_sync::trakt_toggle_watch,
+                trakt_sync::trakt_dismiss_continue,
+                trakt_sync::trakt_watch_history,
+                trakt_sync::trakt_user_stats,
+                trakt_sync::trakt_sync_history,
+                trakt_sync::trakt_scrobble,
+                trakt_sync::trakt_scrobble_guid,
+                $($extra)*
+            ]
+        };
+    }
+
+    let builder = tauri::Builder::default()
         // [lc-2151] 单实例**必须是第一个插件**：插件按注册顺序初始化，而重复启动的那个
         // 实例是在插件的 `setup` 里当场 `process::exit(0)` 的 —— 排在它前面的插件/逻辑
         // 会先跑一遍（抢端口、抢 WebView profile），排在后面才真正"还没轮到就退出了"。
@@ -5094,6 +5537,7 @@ pub fn run() {
             // 都从续签代理等无 AppHandle 的上下文取路径，setup 时固化一次
             cloud::init_app_data(app.handle());
             // [lc-1907] JavHub 定时扫描调度（jav-settings.json 里默认关闭，关闭时零动作）
+            #[cfg(not(feature = "store"))]
             jav_settings::spawn_auto_scan(app.handle().clone());
             // [lc-2001] 覆盖层已退役（播放器改回 lc-1907 独立 mpv 窗口），不再预建窗口/看门狗。
             // [lc-1784] OpenSubtitles 内置共享 Key 落地（供 mpv 侧 sub-assrt.lua 读；空则清理）
@@ -5126,7 +5570,7 @@ pub fn run() {
             if let Err(e) = danmaku_shim::write_danmu_config(&cfg) {
                 libmpv::trace(&format!("[danmaku-shim] 写自建源配置失败（不影响内置 B站）: {e}"));
             }
-            danmaku_shim::sync_lua_gate(&cfg.mpv_path, cfg.danmu_api_enabled, &crate::danmaku::effective_base(&cfg));
+            danmaku_shim::sync_lua_gate_for_app(app.handle(), &cfg.mpv_path, cfg.danmu_api_enabled, &crate::danmaku::effective_base(&cfg));
             // [perf-mem] 两个 Node.js 弹幕子进程（danmaku_shim / builtin danmu_api）改为按需懒启动：
             // 仅在首次进详情查弹幕、起播视频或打开弹幕测试/配置时拉起，浏览首页/片库/发现页时
             // 不常驻 2 个 Node.js V8 进程（直接节省约 150~250MB 内存）。
@@ -5274,493 +5718,96 @@ pub fn run() {
                     }
                 }
             }
-        })
-        .invoke_handler(tauri::generate_handler![
-            set_acrylic_tint,
-            get_window_visual_caps,
-            dev_log,
-            mpv_input,
-            tmdb::tmdb_show_details,
-            // [lc-128] 演员表**主源 = TMDB**（trim_id 精确锚点 → IMDb find → 标题搜索带相似度门槛），
-            // 结果落盘缓存；飞牛/Bangumi 侧只在 TMDB 无数据时兜底（前端负责展示优先级）
-            tmdb::tmdb_credits,
-            // [lc-123] 发现页：TMDB 当季热门/即将播出（一条命令带 mode 参数）
-            tmdb::tmdb_discover,
-            tmdb::tmdb_polaris_shelf,
-            // [lc-1577] 发现页左栏「媒体库」搜索框（真实 TMDB 搜索）
-            tmdb::tmdb_search,
-            // [lc-2190] 发现页 IPTV 栏：自托管 iPTV（akiralereal/iptv）播放列表（取列表 + 播放 + 源测试）
-            iptv::iptv_channels_get,
-            iptv::iptv_play,
-            iptv::iptv_sources_test,
-            // [lc-2336] TVBox 配置导入（单链接 → 苹果CMS 采集源 + 直播源；csp/jar 源如实跳过）
-            tvbox::tvbox_import,
-            // [lc-2629] 资源搜索（PanHub 聚合）+ 资源站点导航
-            resource_search::resource_search,
-            resource_search::resource_hot_searches,
-            // [lc-2634] 预热 /health 源列表，把冷启动挪出搜索路径
-            resource_search::resource_prewarm_sources,
-            resource_search::resource_sites,
-            resource_search::resource_sites_refresh,
-            resource_search::resource_open_site,
-            // [lc-2631] 资源站点**软件内**打开：Tauri 原生子 webview（add_child）
-            resource_search::resource_site_open,
-            resource_search::resource_site_bounds,
-            resource_search::resource_site_close,
-            resource_search::resource_site_nav,
-            // [lc-1582] AniList 官方 API：当日放送表（补 BGM 缺的「几点更新」→ 右栏行的「第 N 话 · HH:MM」）
-            anilist::anilist_day_schedule,
-            // [lc-1589] AniList：往季番表（「总表查询」弹窗：选年份+季度看该季列表）
-            anilist::anilist_season,
-            // 跨站动漫 ID 桥接（AniList + Fribb）与 AniSkip OP/ED 区间查询
-            anime_ids::anime_bridge_lookup,
-            anime_ids::aniskip_times,
-            // [lc-1576] 评分分布（详情页「评分透视」兜底：BGM 无 rating.count 时改用 TMDB 的）
-            tmdb::tmdb_rating_details,
-            // 演员/人物页：TMDB 人物详情 + 参演作品（combined_credits 去重排序）
-            tmdb::tmdb_person,
-            // 详情页单集封面兜底：飞牛缺单集海报时按季拉 TMDB 剧照（镜像优先，120 天落盘）
-            tmdb::tmdb_season_stills,
-            // [lc-119] Bangumi（全线走自建镜像，见 bgm.rs 头部说明）
-            bgm::bgm_match,
-            bgm::bgm_search,
-            bgm::bgm_match_override,
-            bgm::bgm_match_clear,
-            bgm::bgm_subject,
-            bgm::bgm_episodes,
-            bgm::bgm_characters,
-            bgm::bgm_persons,
-            // 人物（演员/制作人员）详情 + 参演作品
-            bgm::bgm_person,
-            bgm::bgm_person_works,
-            bgm::bgm_comments,
-            // [lc-2417] 详情页「图片偏好」（照 WWPlayer 的 detailArtworkStore）
-            detail_artwork_cmd::read_detail_artwork,
-            detail_artwork_cmd::set_detail_artwork,
-            detail_artwork_cmd::read_detail_artwork_batch,
-            // [lc-1412] 评论（长影评，/p1/.../reviews）：与「吐槽」分开的两个数据源
-            bgm::bgm_reviews,
-            // [lc-1401] 关联条目（详情页「关联条目」标签页：片头曲/原声集/游戏/画集…按关系分组）
-            bgm::bgm_related,
-            // [lc-123] 发现页右栏：每日新番表（镜像 /calendar 路由，见 bgm.rs）
-            bgm::bgm_calendar,
-            // [lc-1605] 发现页右栏「总表查询」弹窗：往季番表（镜像 /v0/subjects?year&month 路由）
-            bgm::bgm_season,
-            // [lc-1720] 手动获取元数据（TMDB + BGM 镜像搜索；选定后仅本地保存）
-            metadata_override::metadata_search,
-            metadata_override::metadata_get_override,
-            metadata_override::metadata_set_override,
-            metadata_override::metadata_clear_override,
-            get_config,
-            save_config,
-            // [lc-1561] 自建弹幕接口连通测试（设置面板）
-            test_danmu_api,
-            // [bili-account] B 站账号 Cookie 读写/体检 + Node 检测 + 一键自建弹幕源
-            bili_account::bili_account_status,
-            bili_account::bili_set_cookie,
-            bili_account::bili_clear_cookie,
-            bili_account::detect_node,
-            bili_account::setup_builtin_danmaku,
-            // [bili-qr] B 站二维码扫码登录
-            bili_qr::bili_qr_generate,
-            bili_qr::bili_qr_poll,
-            // [danmaku] 自建弹幕源 Rust 版：只跑三跳的调试命令
-            danmaku::danmaku_fetch_selfhosted,
-            // [danmaku-diagnose] 设置面板「诊断」：Node / 自建源 / 业务匹配 / shim / Cookie / 播放上下文
-            danmaku::diagnose::danmaku_diagnose,
-            // 详情页弹幕三源数据摘要（自建源 / B站 / 弹弹play）
-            danmaku::summary::danmaku_detail_summary,
-            // [lc-1434] 设置面板（通用/外观）：白名单子集读写 + 启动页查询
-            get_settings,
-            set_settings,
-            // [gamepad] 全局手柄：当前状态 / 触发一次检测
-            gamepad::gamepad_status,
-            gamepad::gamepad_detect,
-            // [player] 播放器选择：自动探测 / 路径校验
-            detect_mpv_local,
-            shader_settings_get,
-            shader_settings_set,
-            shader_switch_toggle,
-            enhance::ai_enhance_set_tscale,
-            enhance::ai_enhance_check_update,
-            validate_mpv_local_path,
-            detect_potplayer,
-            validate_potplayer_path,
-            get_launch_page,
-            // [lc-1436] 诊断：打开日志/缓存/数据目录；开机自启
-            open_path,
-            set_autostart,
-            // [lc-1599] 应用内反馈（工单制）：提交（日志尾部脱敏 + 环境块）/ 列表（本地索引+远端状态合并）/
-            // 会话（原样透传）/ 回复
-            feedback::feedback_submit,
-            feedback::feedback_list,
-            feedback::feedback_thread,
-            feedback::feedback_reply,
-            // [lc-1599] 设置面板「日志/诊断」迁移到反馈面板：日志信息 / 打开日志或目录 /
-            // 读取脱敏日志（复制）/ 诊断信息 / 导出诊断包 / 手动日志文件上传
-            feedback::feedback_log_info,
-            feedback::feedback_open_log,
-            feedback::feedback_read_log,
-            feedback::feedback_diagnostics,
-            feedback::feedback_export_diagnostics,
-            // [lc-1661] 日志设置（调试开关 + 组件过滤，持久化到 config.json）
-            feedback::feedback_log_settings_get,
-            feedback::feedback_log_settings_set,
-            // [lc-1662] 匿名使用统计开关（默认开）
-            // [lc-1663] 心跳上报链路在 usage_stats 模块内（启动 20s 后首报，之后 6h 检查）
-            usage_stats::usage_stats_get,
-            usage_stats::usage_stats_set,
-            // [lc-1435] 关闭询问的回答（exit → 走 RunEvent::Exit 退场清理）
-            resolve_close,
-            // [update] 应用信息 / 全量更新（自建下载器 + NSIS）/ 前端热补丁
-            update::app_info,
-            // [webview2] 设置「关于」页：WebView2 Runtime 检测（缺失时给下载入口）
-            webview2::check_webview2,
-            update::update_check,
-            update::update_get_ready,
-            update::update_source_probe,
-            update::update_download,
-            update::update_cancel,
-            update::update_install,
-            update::patch_check,
-            update::patch_apply,
-            update::patch_rollback,
-            // 缓存面板三要素：占用 / 上限 / 清理
-            cache_stats,
-            cache_set_limit,
-            cache_clear,
-            login,
-            logout,
-            check_session,
-            // [lc-1993] 运行期会话探针：区分「偶发抖动」与「真过期」
-            probe_session,
-            get_media_libs,
-            get_media_sum,
-            // [library-cover] 首页媒体库卡片自定义封面（保存/读取/恢复默认）
-            libcover::get_library_covers,
-            libcover::save_library_cover,
-            libcover::reset_library_cover,
-            get_favorites,
-            favorites::favorites_guids,
-            favorites::favorite_get,
-            favorites::favorite_toggle,
-            // [lc-1654] 海报卡「已看」切换（飞牛 item/watched，失败降级本地 watched.json）
-            watched::watched_get_all,
-            watched::set_item_watched,
-            get_items_global,
-            mdb_tags_get,
-            get_items,
-            // [lc-1725] 全局聚合搜索（顶栏胶囊：GET /v/api/v1/search/list?q=）
-            search_items,
-            // [lc-1701] 演员页「入库状态」批量匹配
-            match_library_works,
-            get_continue_watching,
-            // [lc-1615] 观影记录：飞牛 play/list ∪ 本机播放历史（合并/富化见 history.rs）
-            get_watch_history,
-            get_my_rating,
-            set_my_rating,
-            // [lc-1631] 年度报告数据源 + 播放结束回填真实观看时长
-            get_watch_report,
-            record_watch_session,
-            report_watch_progress,
-            get_seasons,
-            get_episodes,
-            get_edit_detail,
-            save_edit_detail,
-            refresh_item,
-            scrap_search,
-            scrap_rescrap,
-            scrap_unscrap,
-            get_item_detail,
-            get_carousel_items,
-            // [版本] 同一剧/集的多版本（多文件）：stream/list 的 video_streams
-            get_media_versions,
-            play_item,
-            cloud115::cloud115_qr_start,
-            cloud115::cloud115_qr_poll,
-            cloud115::cloud115_status,
-            cloud115::cloud115_logout,
-            cloud115::cloud115_list,
-            cloud115::cloud115_play,
-            // [lc-1810] 多云盘资源库（115 之外六家 + 统一入口）
-            cloud::cloud_providers,
-            cloud::cloud_sources_status,
-            cloud::cloud_qr_start,
-            cloud::cloud_qr_poll,
-            // [lc-2616] 阿里云盘：桌面 OAuth 登录（内嵌 webview + secp256k1 设备签名）。
-            // 网页扫码通道已失效，这是阿里唯一可用的登录路径。
-            aliyun_oauth::aliyun_oauth_login,
-            // [lc-2616] 开放平台登录：115 设备码 + 百度/123 浏览器授权码
-            cloud_oauth::cloud_oauth_start_115,
-            cloud_oauth::cloud_oauth_poll_115,
-            cloud_oauth::cloud_oauth_login_baidu,
-            cloud_oauth::cloud_oauth_login_123,
-            // [lc-2621] 百度设备码模式（不需要回调地址，桌面/无浏览器场景首选）
-            cloud_oauth::cloud_baidu_device_start,
-            cloud_oauth::cloud_baidu_device_poll,
-            cloud::cloud_logout,
-            // [lc-2232] Cookie 手工登录（百度扫码在本机实测被上游回通用 310005，改走可验证路径）
-            cloud::cloud_login_cookie,
-            cloud::cloud_list,
-            cloud::cloud_play,
-            cloud_library::cloud_library_all,
-            cloud_library::cloud_library_items,
-            cloud_library::cloud_library_set_roots,
-            cloud_library::cloud_library_add_root,
-            cloud_library::cloud_library_scan,
-            cloud_library::cloud_library_remove,
-            cloud_library::cloud_library_scrape,
-            // [lc-2572] 媒体库页的网盘虚拟库：总览 + 按剧取详情
-            cloud_library::cloud_library_overview,
-            cloud_library::cloud_library_title,
-            // [lc-2573] 收藏即入库 + 定时重扫的状态查询/触发
-            cloud_library::cloud_library_health,
-            // [lc-2600] 运行时诊断：网盘库映射出来的封面到底是什么
-            cloud_as_fn::cloud_as_fn_debug,
-            // [lc-2614] 运行时诊断：媒体服务器（Emby/Jellyfin）映射出来的库/账号是什么
-            emby_as_fn::emby_as_fn_debug,
-            cloud_library::cloud_library_auto_scan_tick,
-            // [lc-2580] 目录收藏即入库（收藏 = 加入媒体库 + 立刻扫描）
-            cloud_library::cloud_library_favorite_folder,
-            cloud_library::cloud_library_favorites,
-            // [lc-2595] 勾选多个目录一次性刮削入库（替代「收藏此目录」）
-            cloud_library::cloud_library_scrape_paths,
-            // [lc-2588] 文件管理器式的统一浏览：网盘/WebDAV/媒体服务器同形状（带修改时间）
-            cloud_source::cloud_browse,
-            jav_library::jav_library_all,
-            jav_settings::jav_settings_get,
-            jav_settings::jav_settings_set,
-            jav_settings::jav_auto_scan_run,
-            jav_library::jav_entry_rate,
-            jav_library::jav_entry_scrape,
-            // [lc-2078] 短剧车道（guoapp 核心 FFI）
-            duanju::duanju_init,
-            duanju::duanju_categories,
-            duanju::duanju_catalog,
-            duanju::duanju_cached,
-            // [lc-2299] 榜单：清单（纯本地）+ 某榜某页
-            duanju::duanju_ranking_boards,
-            duanju::duanju_rankings,
-            duanju::duanju_danmaku_info,
-            duanju::duanju_detail,
-            duanju::duanju_resolve,
-            duanju::duanju_release,
-            duanju::duanju_account_status,
-            duanju::duanju_captcha,
-            duanju::duanju_login,
-            duanju::duanju_logout,
-            duanju::duanju_play,
-            duanju::duanju_history,
-            duanju::duanju_history_one,
-            duanju::duanju_history_remove,
-            duanju::duanju_history_clear,
-            duanju::duanju_history_update,
-            duanju::duanju_auto_next,
-            jav_library::jav_fnos_libs,
-            jav_library::jav_fnos_set_lib,
-            jav_library::jav_fnos_scan,
-            jav_library::jav_local_scan,
-            jav_library::jav_local_play,
-            jav_library::jav_library_items,
-            jav_library::jav_library_scrape,
-            jav_library::jav_ai_translate,
-            cloud::cloud_rename,
-            cloud_proxy::cloud_ffmpeg_available,
-            fnid::fn_id_login,
-            enhance::ai_enhance_status,
-            enhance::ai_enhance_set_engine,
-            enhance::ai_enhance_set_superres,
-            enhance::ai_enhance_download,
-            enhance::ai_enhance_delete,
-            rtx::rtx_video_status,
-            rtx::rtx_video_set,
-            community::community_status,
-            community::community_list,
-            community::community_post,
-            community::community_delete,
-            community::community_mine,
-            community::community_set_nick,
-            // [lc-2402] 社区 v2 账号（design §4.1–4.3）
-            community_auth::community_v2_register,
-            community_auth::community_v2_resend,
-            community_auth::community_v2_verify,
-            community_auth::community_v2_login,
-            community_auth::community_v2_logout,
-            community_auth::community_v2_session,
-            community_auth::community_v2_set_nick,
-            community_auth::community_v2_set_preset_avatar,
-            community_auth::community_v2_clear_avatar,
-            community_auth::community_v2_devices,
-            community_auth::community_v2_revoke_device,
-            community_auth::community_v2_revoke_others,
-            community_auth::community_v2_change_password,
-            community_auth::community_v2_delete_account,
-            community_auth::community_v2_reset_request,
-            community_auth::community_v2_reset_confirm,
-            community_auth::community_v2_user_profile,
-            // [lc-2442] 社区图片管线
-            community_images::community_prepare_image,
-            community_images::community_upload_image,
-            community_images::community_v2_set_avatar,
-            community_images::community_discard_prepared,
-            community_images::community_feedback_image_data,
-            // [lc-2445] 社区 v2 内容
-            community_content::community_v2_post,
-            community_content::community_v2_feed,
-            community_content::community_v2_work,
-            community_content::community_v2_post_detail,
-            community_content::community_v2_delete_post,
-            community_content::community_v2_comment,
-            community_content::community_v2_mine_posts,
-            community_content::community_v2_notifications,
-            community_content::community_v2_read_notifications,
-            community_content::community_v2_me,
-            community_content::community_v2_post_replies,
-            community_content::community_v2_post_reply_send,
-            community_content::community_v2_delete_reply,
-            community_content::community_v2_plan_batch,
-            community_content::community_v2_react_batch,
-            community_content::community_v2_react_toggle,
-            tmdb::tmdb_mini_batch,
-            // [lc-2446] 社区 v2 P4：举报 + 管理
-            community_admin::community_v2_report,
-            community_admin::community_admin_reports,
-            community_admin::community_admin_report_handle,
-            community_admin::community_admin_retract_post,
-            community_admin::community_admin_unretract_post,
-            community_admin::community_admin_delete_post,
-            community_admin::community_admin_retract_comment,
-            community_admin::community_admin_delete_comment,
-            community_admin::community_admin_delete_image,
-            community_admin::community_admin_ban_account,
-            community_admin::community_admin_unban_account,
-            community_admin::community_admin_mute_account,
-            community_admin::community_admin_ban_device,
-            community_admin::community_admin_audit,
-            community_admin::community_admin_stats,
-            community_admin::community_admin_set_plan,
-            // [lc-2442] v2 反馈（随社区账号；附图）
-            feedback::feedback_submit_v2,
-            feedback::feedback_mine_v2,
-            feedback::feedback_thread_v2,
-            feedback::feedback_reply_v2,
-            webdav::webdav_accounts,
-            webdav::webdav_account_add,
-            webdav::webdav_account_del,
-            webdav::webdav_list,
-            webdav::webdav_play,
-            // [lc-2345] Emby / Jellyfin 媒体服务器
-            emby::media_server_accounts,
-            emby::media_server_login,
-            emby::media_server_del,
-            emby::media_server_views,
-            emby::media_server_list,
-            emby::media_server_play,
-            danmaku_sources::danmaku_sources_get,
-            danmaku_sources::danmaku_sources_set,
-            // [lc-2348] 弹幕屏蔽：类型（top/bottom/scroll/reverse/advanced/color）+ 屏蔽词
-            // （每行一条 Lua pattern）。写盘后 script-message 热通知运行中的会话。
-            danmaku_filter::danmaku_filter_get,
-            danmaku_filter::danmaku_filter_set,
-            danmaku_filter::danmaku_filter_count,
-            // [lc-2354] 画廊：外网图库分页拉取 + 本地图片列举（显示走 fntvimg 的 /__gallery/）
-            gallery::gallery_local,
-            // [lc-2356] Pixiv：排行/搜索（都不需登录）+ 详情（含多图 URL，供图集浏览）
-            pixiv::pixiv_ranking,
-            pixiv::pixiv_search,
-            pixiv::pixiv_detail,
-            pixiv::pixiv_auth_status,
-            pixiv::pixiv_following,
-            pixiv::pixiv_login_window,
-            // [lc-2362] 测试代理/直连是否通（面板上立刻看到结果，不用切页面等加载）
-            pixiv::pixiv_test,
-            pixiv::pixiv_logout,
-            subtitle_sources::subtitle_sources_get,
-            subtitle_sources::subtitle_sources_set,
-            subtitle_sources::subtitle_search,
-            subtitle_sources::subtitle_download,
-            open_browser_window,
-            player_stop,
-            mpv_integrated_cancel,
-            // [lc-2305] 切清晰度（前端收到 anibox-quality-switch 事件后调）
-            apply_quality_switch,
-            // [lc-1909] 软件内播放（内嵌模式）：enter / 矩形钉位 / leave（Windows 专属实现，
-            // 非 Windows 命令空转返回 Ok，注册保持全平台一致）
-            // [lc-1949] 视频区鼠标转发（lc-1960 起：穿透默认态下仅服务 hover 翻位后
-            // 可点窗口里的空白区点击与拖动续投）
-            // [lc-1960] hover 事务（Polaris 同款）：穿透位拨动 + 原生样式读回 ack
-            // [lc-1964] 控件带几何热区上报（Rust 探针直翻可点位的保险丝）
-            // [lc-1943] 前端延迟采样落盘（临时诊断）
-            // [lc-1942] 字幕搜索输入框需要临时摘掉 WS_EX_NOACTIVATE
-            mpv_toggle_pause,
-            player_source,
-            lat_trace,
-            mpv_set_ui_fullscreen,
-            mpv_seek,
-            mpv_set_volume,
-            mpv_set_rate,
-            // [lc-1939] 覆盖层（PlayerChrome）专用：窗控 + uosc 菜单 + 状态快照
-            // [lc-1946] 顶栏窗控：零 mpv IPC 的真实窗口动作（置顶 / 最小化 / 最大化）
-            // [lc-1942] 覆盖层磨砂菜单：数据快照 + 通用写属性 + 选集跳转
-            // [playlist] 整季播放列表：上下集操作 + 当前位置查询
-            mpv_next_episode,
-            mpv_prev_episode,
-            mpv_playlist_info,
-            // [lc-1515] Bangumi 账号绑定 + 追番状态同步（Kazumi 同款）
-            bgm_account::bgm_account_status,
-            bgm_account::bgm_account_bind,
-            bgm_account::bgm_account_unbind,
-            bgm_account::bgm_account_set_remember,
-            bgm_account::bgm_collect_set,
-            bgm_account::bgm_collect_get,
-            bgm_account::bgm_sync_now,
-            bgm_account::bgm_collect_stats,
-            bgm_account::bgm_collect_season,
-            bgm_account::bgm_watching_covers,
-            // [lc-1597] 观看进度过 80% → 把该集在 BGM 标「看过」（PUT .../episodes/{id} {type:2}）
-            bgm_account::bgm_episode_watched,
-            // [lc-1500] 在线资源（Kazumi 规则源）：发现页无源条目 → 搜索/选集/解析直链 → mpv
-            // [lc-1501] 多源聚合搜索 + 用户加源/删源（Kazumi「播放来源 / 我的规则」同款）
-            webrs::webrs_rules,
-            webrs::webrs_search,
-            webrs::webrs_search_multi,
-            webrs::webrs_add_rule,
-            webrs::webrs_remove_rule,
-            webrs::webrs_chapters,
-            webrs::webrs_resolve,
-            webrs::webrs_play,
-            // [lc-1606] 反爬验证闭环（图片验证码 / 自动点击 / 自定义 JS）
-            webrs::webrs_captcha_start,
-            webrs::webrs_captcha_submit,
-            webrs::webrs_captcha_cancel,
-            // [lc-1747] 可见窗手动验证兜底（隐藏窗自动验证兜不住的交互挑战）
-            webrs::webrs_captcha_visible,
-            // [lc-1608] 在线规则目录 + 一键更新（拉 KazumiRules index.json / 装/更新单条 / 查可更新）
-            webrs::webrs_catalog,
-            webrs::webrs_install_rule,
-            webrs::webrs_update_rule,
-            webrs::webrs_check_updates,
-            // [lc-1757] 在线采集源目录（TMDB 剧集侧，上游 = 本仓库 docs/maccms-catalog/）
-            webrs::webrs_maccms_catalog,
-            webrs::webrs_maccms_install,
-            // [discover-hub] 桌面端 Trakt 接入
-            trakt::trakt_status,
-            trakt::trakt_set_credentials,
-            trakt::trakt_clear_credentials,
-            trakt::trakt_device_start,
-            trakt::trakt_device_poll,
-            trakt::trakt_disconnect,
-            trakt::trakt_discover,
-            trakt_sync::trakt_tracking_overview,
-            trakt_sync::trakt_calendar_week,
-            trakt_sync::trakt_toggle_watch,
-            trakt_sync::trakt_dismiss_continue,
-            trakt_sync::trakt_watch_history,
-            trakt_sync::trakt_user_stats,
-            trakt_sync::trakt_sync_history,
-            trakt_sync::trakt_scrobble,
-            trakt_sync::trakt_scrobble_guid
-        ])
+        });
+
+    #[cfg(not(feature = "store"))]
+    let builder = builder.invoke_handler(anibox_invoke_handler![
+        // [lc-2190] 发现页 IPTV 栏：自托管 iPTV（akiralereal/iptv）播放列表（取列表 + 播放 + 源测试）
+        iptv::iptv_channels_get,
+        iptv::iptv_play,
+        iptv::iptv_sources_test,
+        // [lc-2336] TVBox 配置导入（单链接 → 苹果CMS 采集源 + 直播源；csp/jar 源如实跳过）
+        tvbox::tvbox_import,
+        // [lc-2629] 资源搜索（PanHub 聚合）+ 资源站点导航
+        resource_search::resource_search,
+        resource_search::resource_hot_searches,
+        // [lc-2634] 预热 /health 源列表，把冷启动挪出搜索路径
+        resource_search::resource_prewarm_sources,
+        resource_search::resource_sites,
+        resource_search::resource_sites_refresh,
+        resource_search::resource_open_site,
+        // [lc-2631] 资源站点**软件内**打开：Tauri 原生子 webview（add_child）
+        resource_search::resource_site_open,
+        resource_search::resource_site_bounds,
+        resource_search::resource_site_close,
+        resource_search::resource_site_nav,
+        jav_library::jav_library_all,
+        jav_settings::jav_settings_get,
+        jav_settings::jav_settings_set,
+        jav_settings::jav_auto_scan_run,
+        jav_library::jav_entry_rate,
+        jav_library::jav_entry_scrape,
+        // [lc-2078] 短剧车道（guoapp 核心 FFI）
+        duanju::duanju_init,
+        duanju::duanju_categories,
+        duanju::duanju_catalog,
+        duanju::duanju_cached,
+        // [lc-2299] 榜单：清单（纯本地）+ 某榜某页
+        duanju::duanju_ranking_boards,
+        duanju::duanju_rankings,
+        duanju::duanju_danmaku_info,
+        duanju::duanju_detail,
+        duanju::duanju_resolve,
+        duanju::duanju_release,
+        duanju::duanju_account_status,
+        duanju::duanju_captcha,
+        duanju::duanju_login,
+        duanju::duanju_logout,
+        duanju::duanju_play,
+        duanju::duanju_history,
+        duanju::duanju_history_one,
+        duanju::duanju_history_remove,
+        duanju::duanju_history_clear,
+        duanju::duanju_history_update,
+        duanju::duanju_auto_next,
+        jav_library::jav_fnos_libs,
+        jav_library::jav_fnos_set_lib,
+        jav_library::jav_fnos_scan,
+        jav_library::jav_local_scan,
+        jav_library::jav_local_play,
+        jav_library::jav_library_items,
+        jav_library::jav_library_scrape,
+        jav_library::jav_ai_translate,
+        // [lc-1500] 在线资源（Kazumi 规则源）：发现页无源条目 → 搜索/选集/解析直链 → mpv
+        // [lc-1501] 多源聚合搜索 + 用户加源/删源（Kazumi「播放来源 / 我的规则」同款）
+        webrs::webrs_rules,
+        webrs::webrs_search,
+        webrs::webrs_search_multi,
+        webrs::webrs_add_rule,
+        webrs::webrs_remove_rule,
+        webrs::webrs_chapters,
+        webrs::webrs_resolve,
+        webrs::webrs_play,
+        // [lc-1606] 反爬验证闭环（图片验证码 / 自动点击 / 自定义 JS）
+        webrs::webrs_captcha_start,
+        webrs::webrs_captcha_submit,
+        webrs::webrs_captcha_cancel,
+        // [lc-1747] 可见窗手动验证兜底（隐藏窗自动验证兜不住的交互挑战）
+        webrs::webrs_captcha_visible,
+        // [lc-1608] 在线规则目录 + 一键更新（拉 KazumiRules index.json / 装/更新单条 / 查可更新）
+        webrs::webrs_catalog,
+        webrs::webrs_install_rule,
+        webrs::webrs_update_rule,
+        webrs::webrs_check_updates,
+        // [lc-1757] 在线采集源目录（TMDB 剧集侧，上游 = 本仓库 docs/maccms-catalog/）
+        webrs::webrs_maccms_catalog,
+        webrs::webrs_maccms_install
+    ]);
+
+    #[cfg(feature = "store")]
+    let builder = builder.invoke_handler(anibox_invoke_handler![]);
+
+    builder
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
@@ -5776,8 +5823,11 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 libmpv::trace("[lc-1901] RunEvent::Exit 清理开始");
                 // [lc-1747] 销毁 webrs 常驻隐藏窗（嗅探 / 验证单例），别把 WebView2 进程留到退出后
-                webrs_webview::shutdown_webviews(app_handle);
-                libmpv::trace("[lc-1901] webrs 隐藏窗已销毁");
+                #[cfg(not(feature = "store"))]
+                {
+                    webrs_webview::shutdown_webviews(app_handle);
+                    libmpv::trace("[lc-1901] webrs 隐藏窗已销毁");
+                }
                 // [lc-1900] 会话结束（关机/注销）路径：跳过需要联网的进度 flush（上限 3s），
                 // 先保证会话能尽快结束 —— 系统给应用的关机时间窗很短，拖过时限就会被列进
                 // 「这些应用阻止关机」。正常退出（RunEvent::Exit）仍照旧 flush。

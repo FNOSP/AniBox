@@ -523,7 +523,7 @@ pub async fn fn_id_login(
         });
 
     // 与主窗口传同一套 additionalBrowserArgs（WebView2 一致性，红线同 webrs_webview）
-    if let Some(args) = crate::webrs_webview::main_window_browser_args(&app) {
+    if let Some(args) = crate::store_edition::main_window_browser_args(&app) {
         b = b.additional_browser_args(&args);
     }
     b.build().map_err(|e| format!("创建 FN ID 登录窗口失败: {e}"))?;

@@ -18,6 +18,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -171,32 +172,207 @@ func requestScheme(r *http.Request) string {
 }
 
 // resolvePublicOrigin 计算供浏览器跳转/回调的公开 origin。
-// 优先采用同主机的前端显式 origin 参数（避免多层代理未透传 X-Forwarded-Proto 时落回 http）。
+// 优先采用同主机的前端显式 origin 参数（避免多层代理未透传 X-Forwarded-Proto 时落回 http）；
+// 若反向代理未透传公网 Host（reqHost 为空或为回环/内网地址），在同源 Referer/Origin 校验通过或
+// Sec-Fetch-Site=same-origin 时采纳浏览器真实 origin，防止公网域名访问退回到 127.0.0.1。
 func resolvePublicOrigin(r *http.Request) string {
-	reqHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
-	if reqHost != "" {
-		reqHost = strings.TrimSpace(strings.SplitN(reqHost, ",", 2)[0])
-	}
+	reqHost := forwardedHost(r)
 	if reqHost == "" {
 		reqHost = strings.TrimSpace(r.Host)
 	}
 	scheme := requestScheme(r)
+	headerOrigin := extractHeaderOrigin(r)
+	sameOriginFetch := strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "same-origin")
 
 	if qOrig := strings.TrimSpace(r.URL.Query().Get("origin")); qOrig != "" {
 		if u, err := url.Parse(qOrig); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			normalized := u.Scheme + "://" + u.Host
 			if reqHost == "" || strings.EqualFold(u.Host, reqHost) || strings.EqualFold(u.Hostname(), hostOnly(reqHost)) {
-				return u.Scheme + "://" + u.Host
+				return normalized
+			}
+			// 反向代理未透传公网 Host（常见：Nginx/Lucky 默认 Host 为 127.0.0.1 或局域网 IP）时，
+			// 浏览器原生 Sec-Fetch-Site=same-origin 或指向本应用路径的 Referer/Origin 可佐证真实公网源。
+			if sameOriginFetch && (headerOrigin == "" || strings.EqualFold(headerOrigin, normalized)) {
+				return normalized
+			}
+			if isPrivateOrLocalHost(reqHost) {
+				if headerOrigin != "" && strings.EqualFold(headerOrigin, normalized) && isAppRefererOrOrigin(r) {
+					return normalized
+				}
+				if isLoopbackHost(reqHost) && headerOrigin == "" {
+					return normalized
+				}
 			}
 		}
+	}
+	if (reqHost == "" || isLoopbackHost(reqHost)) && headerOrigin != "" && !isLoopbackHost(originHost(headerOrigin)) {
+		if sameOriginFetch || isAppRefererOrOrigin(r) {
+			return headerOrigin
+		}
+	}
+	if reqHost == "" {
+		return ""
 	}
 	return scheme + "://" + reqHost
 }
 
+func forwardedHost(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if h := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); h != "" {
+		return strings.TrimSpace(strings.SplitN(h, ",", 2)[0])
+	}
+	if h := strings.TrimSpace(r.Header.Get("X-Original-Host")); h != "" {
+		return strings.TrimSpace(strings.SplitN(h, ",", 2)[0])
+	}
+	if fwd := strings.TrimSpace(r.Header.Get("Forwarded")); fwd != "" {
+		first := strings.SplitN(fwd, ",", 2)[0]
+		for _, part := range strings.Split(first, ";") {
+			kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+			if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "host") {
+				v := strings.Trim(strings.TrimSpace(kv[1]), `"`)
+				if v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func extractHeaderOrigin(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	for _, raw := range []string{r.Header.Get("Origin"), r.Header.Get("Referer")} {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || strings.EqualFold(raw, "null") {
+			continue
+		}
+		if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			return u.Scheme + "://" + u.Host
+		}
+	}
+	return ""
+}
+
+func isAppRefererOrOrigin(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		if u, err := url.Parse(ref); err == nil && strings.HasPrefix(u.Path, "/app/anibox/") {
+			return true
+		}
+		return false
+	}
+	return strings.TrimSpace(r.Header.Get("Origin")) != ""
+}
+
+func originHost(rawOrigin string) string {
+	if u, err := url.Parse(rawOrigin); err == nil {
+		return u.Host
+	}
+	return ""
+}
+
 func hostOnly(hostPort string) string {
-	if i := strings.LastIndex(hostPort, ":"); i > 0 && !strings.Contains(hostPort[i+1:], "]") {
-		return strings.Trim(hostPort[:i], "[]")
+	hostPort = strings.TrimSpace(hostPort)
+	if strings.HasPrefix(hostPort, "[") {
+		if end := strings.Index(hostPort, "]"); end > 0 {
+			return hostPort[1:end]
+		}
+	}
+	if i := strings.LastIndex(hostPort, ":"); i > 0 && !strings.Contains(hostPort[i+1:], "]") && !strings.Contains(hostPort[:i], ":") {
+		return hostPort[:i]
 	}
 	return strings.Trim(hostPort, "[]")
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(hostOnly(host)))
+	if h == "" {
+		return false
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsUnspecified()
+}
+
+func isPrivateOrLocalHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(hostOnly(host)))
+	if h == "" {
+		return false
+	}
+	if isLoopbackHost(h) {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast()
+}
+
+// resolveSigninBase 决定浏览器跳转飞牛 OAuth /signin 授权页的基准地址。
+//
+// 核心原则：
+//  1. 统一网关模式（viaGateway=true）：当前 origin 本身即 fnOS 系统 Web 网关入口，
+//     /signin 与 /app/anibox/* 同源并共享 NAS 登录态 Cookie，必须直接使用 origin，
+//     防止上游 /v/api/v1/sys/config 在回环视角返回的 127.0.0.1 / 内网 IP / HTTP 端口覆盖公网域名。
+//  2. 非统一网关模式（如本地 TCP 调试端口）：默认同样使用 origin，仅当 nas_oauth.url 为合法
+//     http(s) 地址、非回环/非越界内网、未将 HTTPS 降级为 HTTP 且与当前 origin 同主机名时才采纳。
+func resolveSigninBase(origin, rawOAuthURL string, viaGateway bool) string {
+	origin = strings.TrimRight(strings.TrimSpace(origin), "/")
+	if viaGateway && origin != "" {
+		return origin
+	}
+
+	rawBase := strings.TrimSpace(rawOAuthURL)
+	if rawBase == "" {
+		return origin
+	}
+	u2, err := url.Parse(rawBase)
+	if err != nil || (u2.Scheme != "http" && u2.Scheme != "https") || u2.Host == "" {
+		return origin
+	}
+	candidate := strings.TrimRight(u2.Scheme+"://"+u2.Host+u2.Path, "/")
+
+	if origin == "" {
+		if isLoopbackHost(u2.Hostname()) {
+			return ""
+		}
+		return candidate
+	}
+	origURL, err := url.Parse(origin)
+	if err != nil || origURL.Host == "" {
+		if isLoopbackHost(u2.Hostname()) {
+			return origin
+		}
+		return candidate
+	}
+
+	if isLoopbackHost(u2.Hostname()) && !isLoopbackHost(origURL.Hostname()) {
+		return origin
+	}
+	if isPrivateOrLocalHost(u2.Hostname()) && !isPrivateOrLocalHost(origURL.Hostname()) {
+		return origin
+	}
+	if strings.EqualFold(origURL.Scheme, "https") && !strings.EqualFold(u2.Scheme, "https") {
+		return origin
+	}
+	if !strings.EqualFold(u2.Hostname(), origURL.Hostname()) {
+		return origin
+	}
+	return candidate
 }
 
 /* ───────────────────────── OAuth state 防 CSRF 缓存 ───────────────────────── */
@@ -272,7 +448,12 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 	if authx := genAuthx(cfgPath, ""); authx != "" {
 		req.Header.Set("Authx", authx)
 	}
-	if r.Host != "" {
+	origin := resolvePublicOrigin(r)
+	if origURL, perr := url.Parse(origin); perr == nil && origURL.Host != "" {
+		req.Host = origURL.Host
+		req.Header.Set("X-Forwarded-Host", origURL.Host)
+		req.Header.Set("X-Forwarded-Proto", origURL.Scheme)
+	} else if r.Host != "" {
 		req.Host = r.Host
 	}
 	if c := stripFnSessionCookie(r.Header.Get("Cookie")); c != "" {
@@ -302,14 +483,7 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadGateway, "fnOS 未返回 nas_oauth.app_id（系统版本可能不支持授权登录）")
 		return
 	}
-	origin := resolvePublicOrigin(r)
-	signinBase := origin
-	// 对齐飞牛官方 OAuth：仅当 nas_oauth.url 为合法 http(s)://host 时才优先采用，过滤掉 "://" 等无效占位
-	if rawBase := strings.TrimSpace(out.Data.NasOauth.URL); rawBase != "" {
-		if u2, perr := url.Parse(rawBase); perr == nil && (u2.Scheme == "http" || u2.Scheme == "https") && u2.Host != "" {
-			signinBase = strings.TrimRight(u2.Scheme+"://"+u2.Host+u2.Path, "/")
-		}
-	}
+	signinBase := resolveSigninBase(origin, out.Data.NasOauth.URL, u.ViaGateway)
 	state := issueOAuthState(u.ScopeKey())
 	callback := origin + "/app/anibox/oauth/result?state=" + url.QueryEscape(state)
 	signin := signinBase + "/signin?client_id=" + url.QueryEscape(appID) +

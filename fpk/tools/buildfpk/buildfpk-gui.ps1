@@ -33,13 +33,13 @@ $gbMode.Location    = New-Object System.Drawing.Point(16, 12)
 $gbMode.Size        = New-Object System.Drawing.Size(710, 128)
 
 $rbDev             = New-Object System.Windows.Forms.RadioButton
-$rbDev.Text        = '测试包（版号自动 x.y.z-N；包名 AniBox-x.y.z-N.fpk）'
+$rbDev.Text        = '测试包（版号自动 x.y.z-N；包名 AniBox-x.y.z-N-all.fpk）'
 $rbDev.Location    = New-Object System.Drawing.Point(14, 24)
 $rbDev.Size        = New-Object System.Drawing.Size(680, 20)
 $rbDev.Checked     = $true
 
 $rbRel             = New-Object System.Windows.Forms.RadioButton
-$rbRel.Text        = '正式发布包（需指定版号，包名 AniBox-X.Y.Z.fpk）'
+$rbRel.Text        = '正式发布包（版号留空自动 +0.01，包名 AniBox-X.Y.Z-all.fpk）'
 $rbRel.Location    = New-Object System.Drawing.Point(14, 52)
 $rbRel.Size        = New-Object System.Drawing.Size(680, 20)
 
@@ -64,29 +64,34 @@ $txtVer.Enabled    = $false
 
 $gbMode.Controls.AddRange(@($rbDev, $rbRel, $lblName, $txtName, $lblVer, $txtVer))
 
-# ── 目标架构（lc-1387：x86 / ARM64 / 两者连打；对应引擎 --arch amd64|arm64） ──
+# ── 目标架构（默认双架构二合一 -all，可选单独 x86 / ARM64 / 分别打两个单包） ──
 $gbArch             = New-Object System.Windows.Forms.GroupBox
 $gbArch.Text        = '目标架构'
 $gbArch.Location    = New-Object System.Drawing.Point(16, 146)
 $gbArch.Size        = New-Object System.Drawing.Size(710, 56)
 
+$rbAll             = New-Object System.Windows.Forms.RadioButton
+$rbAll.Text        = '双架构二合一（默认，-all）'
+$rbAll.Location    = New-Object System.Drawing.Point(14, 22)
+$rbAll.Size        = New-Object System.Drawing.Size(200, 20)
+$rbAll.Checked     = $true
+
 $rbX86             = New-Object System.Windows.Forms.RadioButton
-$rbX86.Text        = 'x86（默认，飞牛 x86 主机）'
-$rbX86.Location    = New-Object System.Drawing.Point(14, 22)
-$rbX86.Size        = New-Object System.Drawing.Size(196, 20)
-$rbX86.Checked     = $true
+$rbX86.Text        = 'x86（-x86）'
+$rbX86.Location    = New-Object System.Drawing.Point(220, 22)
+$rbX86.Size        = New-Object System.Drawing.Size(116, 20)
 
 $rbArm             = New-Object System.Windows.Forms.RadioButton
-$rbArm.Text        = 'ARM64（ARM 主机）'
-$rbArm.Location    = New-Object System.Drawing.Point(214, 22)
-$rbArm.Size        = New-Object System.Drawing.Size(180, 20)
+$rbArm.Text        = 'ARM64（-arm）'
+$rbArm.Location    = New-Object System.Drawing.Point(340, 22)
+$rbArm.Size        = New-Object System.Drawing.Size(128, 20)
 
 $rbBoth            = New-Object System.Windows.Forms.RadioButton
-$rbBoth.Text       = 'x86 + ARM64（依次打两个包）'
-$rbBoth.Location   = New-Object System.Drawing.Point(398, 22)
-$rbBoth.Size       = New-Object System.Drawing.Size(300, 20)
+$rbBoth.Text       = 'x86 + ARM64（分别打两包）'
+$rbBoth.Location   = New-Object System.Drawing.Point(474, 22)
+$rbBoth.Size       = New-Object System.Drawing.Size(226, 20)
 
-$gbArch.Controls.AddRange(@($rbX86, $rbArm, $rbBoth))
+$gbArch.Controls.AddRange(@($rbAll, $rbX86, $rbArm, $rbBoth))
 
 # ── 输出目录 ──
 $lblOut           = New-Object System.Windows.Forms.Label
@@ -150,6 +155,7 @@ function Set-UiRunning {
         $btnStart.Enabled = -not $Busy
         $rbDev.Enabled = -not $Busy
         $rbRel.Enabled = -not $Busy
+        $rbAll.Enabled = -not $Busy
         $rbX86.Enabled = -not $Busy
         $rbArm.Enabled = -not $Busy
         $rbBoth.Enabled = -not $Busy
@@ -174,17 +180,19 @@ function Ensure-Engine {
     return $false
 }
 
-# [lc-1387] 目标架构 → 引擎参数队列（'' = amd64/x86；'--arch arm64' = ARM64）
+# 目标架构 → 引擎参数队列（'--arch all' = 双架构二合一；'--arch amd64' = x86；'--arch arm64' = ARM64）
 function Get-ArchTasks {
+    if ($rbX86.Checked)  { return @('--arch amd64') }
     if ($rbArm.Checked)  { return @('--arch arm64') }
-    if ($rbBoth.Checked) { return @('', '--arch arm64') }
-    return @('')
+    if ($rbBoth.Checked) { return @('--arch amd64', '--arch arm64') }
+    return @('--arch all')
 }
 
 function Build-EngineArgs {
     param([string]$ArchFlag)
     if ($script:isRel) {
-        $a = 'release --name "' + $script:relName + '" --version "' + $script:relVer + '" --out "' + $releaseDir + '"'
+        $a = 'release --name "' + $script:relName + '" --out "' + $releaseDir + '"'
+        if ($script:relVer -ne '') { $a = $a + ' --version "' + $script:relVer + '"' }
     } else {
         $a = 'build --out "' + $releaseDir + '"'
     }
@@ -192,12 +200,14 @@ function Build-EngineArgs {
     return $a
 }
 
-# 逐架构串行执行（x86 + ARM64 时连打两个包；任一失败则停止队列）
+# 逐架构串行执行（任一失败则停止队列）
 function Start-NextBuild {
     if ($script:pending.Count -eq 0) { Set-UiRunning $false; Append-Log '全部打包任务结束。'; return }
     $archFlag = $script:pending[0]
     $script:pending = @($script:pending | Select-Object -Skip 1)
-    if ($archFlag -eq '') { $label = 'x86 (amd64)' } else { $label = 'ARM64' }
+    if ($archFlag -eq '--arch all' -or $archFlag -eq '') { $label = '双架构二合一 (-all)' }
+    elseif ($archFlag -eq '--arch amd64') { $label = 'x86 (amd64)' }
+    else { $label = 'ARM64' }
     Append-Log ''
     Append-Log ('---- 开始打包：' + $label + ' ----')
 
@@ -265,7 +275,7 @@ $btnStart.Add_Click({
     $isRel = $rbRel.Checked
     $ver = $txtVer.Text.Trim()
     if ($isRel -and ($txtName.Text.Trim() -eq '')) { Append-Log '[X] 正式发布需要填写显示名。'; return }
-    if ($isRel -and ($ver -notmatch '^\d+\.\d+\.\d+$')) { Append-Log '[X] 正式版号须为 x.y.z 三段数字（如 1.3.1）。'; return }
+    if ($isRel -and ($ver -ne '') -and ($ver -notmatch '^\d+\.\d+\.\d+$')) { Append-Log '[X] 正式版号留空可自动 +0.01，若填写须为 x.y.z 三段数字（如 1.5.22）。'; return }
     if (-not (Ensure-Engine)) { return }
 
     Set-UiRunning $true

@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { imgUrl } from "../../lib/images";
 import {
   Image as IcoImageL,
   FolderOpen as IcoFolderL,
@@ -355,18 +356,18 @@ export function GalleryPage({ onBack }: { onBack: () => void }) {
                               { id: it.id },
                             );
                             setPreview({
-                              src: d.images[0] || it.full,
+                              src: imgUrl(d.images[0] || it.full),
                               label: d.title || it.title,
                               sub: `${d.user}${d.pages > 1 ? ` · ${d.pages} 张` : ""}`,
-                              gallery: d.images,
+                              gallery: d.images.map((u) => imgUrl(u)),
                             });
                           } catch {
                             // 详情失败就退回单图（不打断浏览）
-                            setPreview({ src: it.full, label: it.title, sub: it.user });
+                            setPreview({ src: imgUrl(it.full), label: it.title, sub: it.user });
                           }
                         }}
                       >
-                        <img src={it.thumb} alt="" loading="lazy" draggable={false} />
+                        <img src={imgUrl(it.thumb)} alt="" loading="lazy" draggable={false} />
                         <div className="gal-card-foot">
                           <span className="gal-card-title">{it.title || it.tags[0] || `#${it.id}`}</span>
                         </div>

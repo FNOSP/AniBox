@@ -40,6 +40,7 @@ const STAMP = path.join(OUT, '.stamp');
 
 const DEV = process.argv.includes('--dev');
 const OPTIONAL = process.argv.includes('--optional');
+const STORE = process.argv.includes('--store') || process.env.VITE_STORE_EDITION === '1';
 
 const PC = path.join(SRC_MPV, 'portable_config');
 
@@ -269,19 +270,22 @@ function collect() {
   // 2.5) [lc-2078] 短剧核心（guoapp duanju_core.dll；Windows amd64 随包，
   //      Linux/macOS 上游核心待供给——见 tools/fetch-duanju-core.py）。
   //      [lc-2180] v2 架构站源 = JS 模块（third_party/duanju/modules/<id>/…），
-  //      随核心一并随包，运行时按版本部署到数据目录 modules/。
-  const duanjuDir = path.join(ROOT, 'third_party', 'duanju');
-  if (fs.existsSync(duanjuDir)) {
-    for (const ent of fs.readdirSync(duanjuDir, { withFileTypes: true })) {
-      if (ent.isFile() && /\.(dll|so|dylib)$/i.test(ent.name)) {
-        items.push({ abs: path.join(duanjuDir, ent.name), rel: `third_party/duanju/${ent.name}` });
+  //      随核心一并随包，运行时按版本部署到数据目录。
+  //      Microsoft Store 商店纯净版（--store）彻底跳过短剧核心与站源模块。
+  if (!STORE) {
+    const duanjuDir = path.join(ROOT, 'third_party', 'duanju');
+    if (fs.existsSync(duanjuDir)) {
+      for (const ent of fs.readdirSync(duanjuDir, { withFileTypes: true })) {
+        if (ent.isFile() && /\.(dll|so|dylib)$/i.test(ent.name)) {
+          items.push({ abs: path.join(duanjuDir, ent.name), rel: `third_party/duanju/${ent.name}` });
+        }
       }
-    }
-    const duanjuModules = path.join(duanjuDir, 'modules');
-    if (fs.existsSync(duanjuModules)) {
-      const nested = [];
-      walk(duanjuModules, 'third_party/duanju/modules', nested);
-      items.push(...nested);
+      const duanjuModules = path.join(duanjuDir, 'modules');
+      if (fs.existsSync(duanjuModules)) {
+        const nested = [];
+        walk(duanjuModules, 'third_party/duanju/modules', nested);
+        items.push(...nested);
+      }
     }
   }
 
@@ -294,6 +298,7 @@ function collect() {
 
 function signature(items) {
   const h = crypto.createHash('sha256');
+  h.update(`edition=${STORE ? 'store' : 'full'}\n`);
   for (const it of items) {
     const st = fs.statSync(it.abs);
     h.update(`${it.rel}\0${st.size}\0${st.mtimeMs}\n`);

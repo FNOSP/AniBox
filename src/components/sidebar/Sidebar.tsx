@@ -4,6 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
 import { ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL } from "lucide-react";
 import { SIDEBAR_BRAND_TITLE, SIDEBAR_SPONSOR_HINT } from "../sponsor/sponsorConfig";
+import { ALLOW_ADULT_MODULES, ALLOW_THIRD_PARTY_SOURCES } from "../../lib/storeEdition";
 
 /** 侧边栏单条导航项：统一处理选中态、无障碍角色与键盘回车/空格触发。 */
 function SideNavItem({
@@ -168,18 +169,17 @@ export function Sidebar({
           onSelect={onOpenGallery}
         />
       )}
-      {/* [lc-1907] JavHub：番号识别 + 番号刮削的条目页（扫描分流结果都在这） */}
-      <SideNavItem
-        active={activeGuid === "_javhub"}
-        icon={<IcoJavHubL size={15} strokeWidth={1.8} />}
-        label="JavHub"
-        trailing={<span className="side-devtag">开发中</span>}
-        onSelect={onOpenJavHub}
-      />
-      {/* [lc-1779] 云盘接入：扫码登录后浏览/播放网盘媒体（直链或服务端转码）。
-          [lc-2577] 名称改「网盘」并去掉「开发中」标记 —— 网盘库现在已能入库成媒体库，
-          与 JavHub 那种半成品状态不同，再挂「开发中」会让用户以为不可用。
-          [lc-2644] 用户要求把「开发中」加回来（网盘接入仍未收敛完）。 */}
+      {/* [lc-1907] JavHub：番号识别 + 番号刮削的条目页（扫描分流结果都在这）；商店版移除 */}
+      {ALLOW_ADULT_MODULES && (
+        <SideNavItem
+          active={activeGuid === "_javhub"}
+          icon={<IcoJavHubL size={15} strokeWidth={1.8} />}
+          label="JavHub"
+          trailing={<span className="side-devtag">开发中</span>}
+          onSelect={onOpenJavHub}
+        />
+      )}
+      {/* [lc-1779] 云盘接入：扫码登录后浏览/播放网盘媒体（直链或服务端转码）。商店版完整保留。 */}
       <SideNavItem
         active={activeGuid === "_cloud115"}
         icon={<IcoCloudL size={15} strokeWidth={1.8} />}
@@ -187,15 +187,15 @@ export function Sidebar({
         trailing={<span className="side-devtag">开发中</span>}
         onSelect={onOpenCloud115}
       />
-      {/* [lc-2629] 资源页（入口紧贴「网盘」下面）：PanHub 聚合搜索 + 93 个资源站点导航，
-          合并自 BoxPlayer 的「搜索 → 搜索全网」与「分享 → 资源网站」两块（见
-          src-tauri/src/resource_search.rs 头注释）。 */}
-      <SideNavItem
-        active={activeGuid === "_resource"}
-        icon={<IcoSearchL size={15} strokeWidth={1.8} />}
-        label="资源"
-        onSelect={onOpenResource}
-      />
+      {/* [lc-2629] 资源页（入口紧贴「网盘」下面）：PanHub 聚合搜索 + 93 个资源站点导航；商店版移除 */}
+      {ALLOW_THIRD_PARTY_SOURCES && (
+        <SideNavItem
+          active={activeGuid === "_resource"}
+          icon={<IcoSearchL size={15} strokeWidth={1.8} />}
+          label="资源"
+          onSelect={onOpenResource}
+        />
+      )}
       <div className="side-head">分类</div>
       {SIDEBAR_CATS.map((c) => {
         const cnt = sum[c.sumKey];

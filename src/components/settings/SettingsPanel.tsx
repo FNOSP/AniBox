@@ -53,6 +53,13 @@ import {
 } from "../../types";
 import { formatSpeed, normalizeCheck } from "../../lib/update";
 import { updateManager, type UpdateRuntimeState } from "../../lib/updateManager";
+import {
+  ALLOW_ADULT_MODULES,
+  ALLOW_REGISTRY_AUTOSTART,
+  ALLOW_SELF_UPDATE,
+  ALLOW_THIRD_PARTY_SOURCES,
+  STORE_UPDATE_URL,
+} from "../../lib/storeEdition";
 // [liquid-theme] 音效试听：只在用户点按钮时创建 AudioContext（Autoplay 政策要求手势内解锁）
 import { auditionLiquidStage, createLiquidAudio, type LiquidAudio } from "../liquid-theme/audio";
 
@@ -1725,39 +1732,55 @@ export function SettingsPanel({
                   <div className="set-row">
                     <div>
                       <span className="set-k">开机自启</span>
-                      <div className="set-desc">登录系统后自动启动本程序</div>
+                      <div className="set-desc">
+                        {ALLOW_REGISTRY_AUTOSTART
+                          ? "登录系统后自动启动本程序"
+                          : "Microsoft Store 版本请在系统启动应用设置中管理开机自启"}
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      className={`set-sw${autostart ? " on" : ""}`}
-                      disabled={busy}
-                      aria-pressed={autostart}
-                      aria-label="开机自启"
-                      onClick={toggleAutostart}
-                    />
+                    {ALLOW_REGISTRY_AUTOSTART ? (
+                      <button
+                        type="button"
+                        className={`set-sw${autostart ? " on" : ""}`}
+                        disabled={busy}
+                        aria-pressed={autostart}
+                        aria-label="开机自启"
+                        onClick={toggleAutostart}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className="set-btn"
+                        onClick={() => void openUrl("ms-settings:startupapps").catch(() => {})}
+                      >
+                        打开系统设置
+                      </button>
+                    )}
                   </div>
-                  {/* [lc-2090] 更新提醒开关：关闭 = 完全停止检测更新，需二次确认（旧版本问题不予处理） */}
-                  <div className="set-row">
-                    <div>
-                      <span className="set-k">更新提醒</span>
-                      <div className="set-desc">新版本发布时弹窗提醒（启动自动检查加定时复查）</div>
+                  {/* [lc-2090] 更新提醒开关：关闭 = 完全停止检测更新，需二次确认；商店版由 Microsoft Store 自动管理 */}
+                  {ALLOW_SELF_UPDATE && (
+                    <div className="set-row">
+                      <div>
+                        <span className="set-k">更新提醒</span>
+                        <div className="set-desc">新版本发布时弹窗提醒（启动自动检查加定时复查）</div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`set-sw${!settings.updateRemindOff ? " on" : ""}`}
+                        disabled={busy}
+                        aria-pressed={!settings.updateRemindOff}
+                        aria-label="更新提醒"
+                        onClick={() => {
+                          if (settings.updateRemindOff) {
+                            onSettings({ updateRemindOff: false });
+                            return;
+                          }
+                          // 关闭走玻璃二次确认浮层（confirmUpdateOff），不再用原生 window.confirm
+                          setConfirmUpdateOff(true);
+                        }}
+                      />
                     </div>
-                    <button
-                      type="button"
-                      className={`set-sw${!settings.updateRemindOff ? " on" : ""}`}
-                      disabled={busy}
-                      aria-pressed={!settings.updateRemindOff}
-                      aria-label="更新提醒"
-                      onClick={() => {
-                        if (settings.updateRemindOff) {
-                          onSettings({ updateRemindOff: false });
-                          return;
-                        }
-                        // 关闭走玻璃二次确认浮层（confirmUpdateOff），不再用原生 window.confirm
-                        setConfirmUpdateOff(true);
-                      }}
-                    />
-                  </div>
+                  )}
                   <div className="set-row">
                     <div>
                       <span className="set-k">关闭按钮</span>
@@ -2372,89 +2395,97 @@ export function SettingsPanel({
               {/* ── 内容源（[lc-2218] 归位：发现页数据源 + 在线资源 + 字幕源） ── */}
               {tab === "sources" && (
                 <>
-                  <div className="set-sec">发现页数据源</div>
-                  {/* [lc-2194] IPTV 直播源：放在「通用」页顶部，用户直接可见（原来在最底部被漏看） */}
-                  <div className="set-row set-row-col">
-                    <span className="set-k">IPTV 直播源</span>
-                    <textarea
-                      className="set-ta"
-                      rows={2}
-                      placeholder={
-                        settings.iptvDefaultSources?.length
-                          ? `留空使用内置公共聚合源（${settings.iptvDefaultSources.length} 个）；也可填自己的部署地址`
-                          : "留空使用内置公共聚合源；也可填自己的部署地址"
-                      }
-                      value={iptvText}
-                      disabled={busy}
-                      onChange={(e) => setIptvText(e.target.value)}
-                    />
-                    <div className="set-actions">
+                  {ALLOW_THIRD_PARTY_SOURCES && (
+                    <>
+                      <div className="set-sec">发现页数据源</div>
+                      {/* [lc-2194] IPTV 直播源：放在「通用」页顶部，用户直接可见（原来在最底部被漏看） */}
+                      <div className="set-row set-row-col">
+                        <span className="set-k">IPTV 直播源</span>
+                        <textarea
+                          className="set-ta"
+                          rows={2}
+                          placeholder={
+                            settings.iptvDefaultSources?.length
+                              ? `留空使用内置公共聚合源（${settings.iptvDefaultSources.length} 个）；也可填自己的部署地址`
+                              : "留空使用内置公共聚合源；也可填自己的部署地址"
+                          }
+                          value={iptvText}
+                          disabled={busy}
+                          onChange={(e) => setIptvText(e.target.value)}
+                        />
+                        <div className="set-actions">
+                          <button
+                            className="set-btn"
+                            disabled={iptvTesting}
+                            onClick={() => void testIptv()}
+                          >
+                            {iptvTesting ? "测试中…" : "测试连接"}
+                          </button>
+                          <button className="set-btn" disabled={busy} onClick={() => void saveIptv()}>
+                            保存
+                          </button>
+                          <span className="set-note">{iptvNote}</span>
+                        </div>
+                        <div className="set-desc">
+                          发现页 IPTV 栏的数据源。每行一条、最多 4 条；可填部署根地址（自动补
+                          /interface.m3u）或完整 M3U 地址（支持 ?relay=1/2、?profile=xxx 与密码路径）；
+                          留空使用内置公共聚合源。
+                        </div>
+                      </div>
+                      {ALLOW_ADULT_MODULES && (
+                        /* [lc-2217] 短剧 18+ 站源：默认只显示红果；开启需二次确认 + 手动输入确认语 */
+                        <div className="set-row">
+                          <div>
+                            <span className="set-k">短剧 18+ 站源</span>
+                            <div className="set-desc">
+                              默认只显示红果（公开短剧内容）。开启后才会出现剧果、野果、黑桃等成人站源，
+                              仅限年满 18 周岁用户；开启时需手动输入确认语。
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className={`set-sw${adultOn ? " on" : ""}`}
+                            aria-pressed={adultOn}
+                            aria-label="短剧 18+ 站源"
+                            title="仅限年满 18 周岁用户；开启后出现成人站源"
+                            onClick={() => {
+                              if (adultOn) {
+                                setAdultSourcesEnabled(false);
+                                setAdultOn(false);
+                                return;
+                              }
+                              setAdultText("");
+                              setAdultAsk(true);
+                            }}
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div className="set-sec">{ALLOW_THIRD_PARTY_SOURCES ? "在线资源与字幕" : "字幕源"}</div>
+                  {/* [lc-1753] 在线资源搜索：默认关闭；声明「不存储不分发」后手动开启；商店版移除 */}
+                  {ALLOW_THIRD_PARTY_SOURCES && (
+                    <div className="set-row">
+                      <div>
+                        <span className="set-k">在线资源搜索</span>
+                        <div className="set-desc">
+                          本软件不存储、不分发任何影视资源；搜索与播放的内容均由第三方采集接口/规则站点
+                          提供（内置少量公共采集接口模板，可自行增删）。 开启即表示你已知悉并同意遵守
+                          当地法律法规。 开启后，没有资源的剧集/动漫详情页会显示在线资源搜索面板。
+                        </div>
+                      </div>
                       <button
-                        className="set-btn"
-                        disabled={iptvTesting}
-                        onClick={() => void testIptv()}
-                      >
-                        {iptvTesting ? "测试中…" : "测试连接"}
-                      </button>
-                      <button className="set-btn" disabled={busy} onClick={() => void saveIptv()}>
-                        保存
-                      </button>
-                      <span className="set-note">{iptvNote}</span>
-                    </div>
-                    <div className="set-desc">
-                      发现页 IPTV 栏的数据源。每行一条、最多 4 条；可填部署根地址（自动补
-                      /interface.m3u）或完整 M3U 地址（支持 ?relay=1/2、?profile=xxx 与密码路径）；
-                      留空使用内置公共聚合源。
-                    </div>
-                  </div>
-                  {/* [lc-2217] 短剧 18+ 站源：默认只显示红果；开启需二次确认 + 手动输入确认语 */}
-                  <div className="set-row">
-                    <div>
-                      <span className="set-k">短剧 18+ 站源</span>
-                      <div className="set-desc">
-                        默认只显示红果（公开短剧内容）。开启后才会出现剧果、野果、黑桃等成人站源，
-                        仅限年满 18 周岁用户；开启时需手动输入确认语。
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className={`set-sw${adultOn ? " on" : ""}`}
-                      aria-pressed={adultOn}
-                      aria-label="短剧 18+ 站源"
-                      title="仅限年满 18 周岁用户；开启后出现成人站源"
-                      onClick={() => {
-                        if (adultOn) {
-                          setAdultSourcesEnabled(false);
-                          setAdultOn(false);
-                          return;
+                        type="button"
+                        className={`set-sw${settings.webrsPanelEnabled ? " on" : ""}`}
+                        aria-pressed={!!settings.webrsPanelEnabled}
+                        aria-label="在线资源搜索"
+                        title="本软件不存储、不分发任何影视资源；内容来自你自行添加的第三方源"
+                        onClick={() =>
+                          onSettings({ webrsPanelEnabled: !settings.webrsPanelEnabled })
                         }
-                        setAdultText("");
-                        setAdultAsk(true);
-                      }}
-                    />
-                  </div>
-                  <div className="set-sec">在线资源与字幕</div>
-                  {/* [lc-1753] 在线资源搜索：默认关闭；声明「不存储不分发」后手动开启 */}
-                  <div className="set-row">
-                    <div>
-                      <span className="set-k">在线资源搜索</span>
-                      <div className="set-desc">
-                        本软件不存储、不分发任何影视资源；搜索与播放的内容均由第三方采集接口/规则站点
-                        提供（内置少量公共采集接口模板，可自行增删）。 开启即表示你已知悉并同意遵守
-                        当地法律法规。 开启后，没有资源的剧集/动漫详情页会显示在线资源搜索面板。
-                      </div>
+                      />
                     </div>
-                    <button
-                      type="button"
-                      className={`set-sw${settings.webrsPanelEnabled ? " on" : ""}`}
-                      aria-pressed={!!settings.webrsPanelEnabled}
-                      aria-label="在线资源搜索"
-                      title="本软件不存储、不分发任何影视资源；内容来自你自行添加的第三方源"
-                      onClick={() =>
-                        onSettings({ webrsPanelEnabled: !settings.webrsPanelEnabled })
-                      }
-                    />
-                  </div>
+                  )}
 
                   {/* [lc-1781] 字幕源外置管理（subtitle-sources.json）：迅雷哈希/assrt/OpenSubtitles。
                       播放器字幕菜单（uosc「下载字幕」）按列表扇出搜索；哈希匹配仅本地文件可用。 */}
@@ -3579,168 +3610,186 @@ export function SettingsPanel({
                   <div className="set-sec">版本与更新</div>
                   <div className="set-row">
                     <span className="set-k">当前版本</span>
-                    <span className="set-v">v{ver}</span>
+                    <span className="set-v">v{ver}{ALLOW_SELF_UPDATE ? "" : " (Microsoft Store)"}</span>
                   </div>
-                  <div className="set-row">
-                    <div>
-                      <span className="set-k">检查更新</span>
-                      <div className="set-desc">
-                        {settings.updateRemindOff
-                          ? "更新提醒已关闭（通用页可重新打开），手动检查一并停用"
-                          : "热补丁无需重装；全量更新后台下载，完成后提示安装"}
+                  {!ALLOW_SELF_UPDATE ? (
+                    <div className="set-row">
+                      <div>
+                        <span className="set-k">应用更新</span>
+                        <div className="set-desc">当前为 Microsoft Store 版本，更新由商店自动管理</div>
                       </div>
+                      <button
+                        type="button"
+                        className="set-btn"
+                        onClick={() => void openUrl(STORE_UPDATE_URL).catch(() => {})}
+                      >
+                        打开 Microsoft Store
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="set-btn"
-                      disabled={updBusy || settings.updateRemindOff === true}
-                      onClick={checkUpdate}
-                    >
-                      {updChecking ? "检查中…" : "检查更新"}
-                    </button>
-                  </div>
-
-                  <div className="set-row">
-                    <div>
-                      <span className="set-k">检测源</span>
-                      <div className="set-desc">
-                        依次探测 自建镜像 → Gitee → 原生 GitHub（只读，不改变更新状态；每源 30 秒冷却）
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="set-btn"
-                      disabled={probeBusy || probeCooldown > 0}
-                      onClick={() => void runProbe()}
-                    >
-                      {probeBusy ? "检测中…" : probeCooldown > 0 ? `冷却 ${probeCooldown}s` : "检测源"}
-                    </button>
-                  </div>
-
-                  {(probe || probeError) && (
-                    <div className="set-row set-row-col set-upd">
-                      <div className="set-upd-status">
-                        <span className="set-upd-status-text">源探测结果</span>
-                        {probe && (
-                          <button type="button" className="set-btn" onClick={() => void copyProbe()}>
-                            {probeCopied ? "已复制" : "复制结果"}
-                          </button>
-                        )}
-                      </div>
-                      {probeError && <div className="set-upd-err"><span>{probeError}</span></div>}
-                      {probe?.items.map((it) => (
-                        <div key={it.id} className="set-row" style={{ padding: "4px 0" }}>
-                          <div>
-                            <span className="set-k">{it.label}</span>
-                            <div className="set-desc">{it.url}</div>
+                  ) : (
+                    <>
+                      <div className="set-row">
+                        <div>
+                          <span className="set-k">检查更新</span>
+                          <div className="set-desc">
+                            {settings.updateRemindOff
+                              ? "更新提醒已关闭（通用页可重新打开），手动检查一并停用"
+                              : "热补丁无需重装；全量更新后台下载，完成后提示安装"}
                           </div>
-                          <span className="set-v">
-                            {it.skipped
-                              ? `冷却中 ${it.cooldownRemaining}s`
-                              : it.ok
-                                ? `正常 · ${it.elapsedMs}ms${it.version ? ` · v${it.version.replace(/^v/i, "")}` : ""}`
-                                : `${it.status ? `HTTP ${it.status} · ` : ""}${it.elapsedMs}ms${it.error ? ` · ${it.error}` : ""}`}
-                          </span>
                         </div>
-                      ))}
-                    </div>
+                        <button
+                          type="button"
+                          className="set-btn"
+                          disabled={updBusy || settings.updateRemindOff === true}
+                          onClick={checkUpdate}
+                        >
+                          {updChecking ? "检查中…" : "检查更新"}
+                        </button>
+                      </div>
+
+                      <div className="set-row">
+                        <div>
+                          <span className="set-k">检测源</span>
+                          <div className="set-desc">
+                            依次探测 自建镜像 → Gitee → 原生 GitHub（只读，不改变更新状态；每源 30 秒冷却）
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="set-btn"
+                          disabled={probeBusy || probeCooldown > 0}
+                          onClick={() => void runProbe()}
+                        >
+                          {probeBusy ? "检测中…" : probeCooldown > 0 ? `冷却 ${probeCooldown}s` : "检测源"}
+                        </button>
+                      </div>
+
+                      {(probe || probeError) && (
+                        <div className="set-row set-row-col set-upd">
+                          <div className="set-upd-status">
+                            <span className="set-upd-status-text">源探测结果</span>
+                            {probe && (
+                              <button type="button" className="set-btn" onClick={() => void copyProbe()}>
+                                {probeCopied ? "已复制" : "复制结果"}
+                              </button>
+                            )}
+                          </div>
+                          {probeError && <div className="set-upd-err"><span>{probeError}</span></div>}
+                          {probe?.items.map((it) => (
+                            <div key={it.id} className="set-row" style={{ padding: "4px 0" }}>
+                              <div>
+                                <span className="set-k">{it.label}</span>
+                                <div className="set-desc">{it.url}</div>
+                              </div>
+                              <span className="set-v">
+                                {it.skipped
+                                  ? `冷却中 ${it.cooldownRemaining}s`
+                                  : it.ok
+                                    ? `正常 · ${it.elapsedMs}ms${it.version ? ` · v${it.version.replace(/^v/i, "")}` : ""}`
+                                    : `${it.status ? `HTTP ${it.status} · ` : ""}${it.elapsedMs}ms${it.error ? ` · ${it.error}` : ""}`}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {(updStatus || updError) && (
+                        <div className="set-row set-row-col set-upd">
+                          <div className="set-upd-status">
+                            {updStatus && <span className={`set-upd-dot ${updStatus.tone}`} />}
+                            <span className="set-upd-status-text">{updStatus?.text}</span>
+                            {upd?.publishedAt && <span className="set-upd-date">发布于 {upd.publishedAt}</span>}
+                            {upd?.source && <span className="set-upd-date">更新源 {upd.source}</span>}
+                            {!!upd?.fromCache && upd.cooldownRemaining ? (
+                              <span className="set-upd-date">冷却缓存（{upd.cooldownRemaining}s）</span>
+                            ) : null}
+                          </div>
+
+                          {!!upd?.notes && (
+                            <div className="set-upd-notes-wrap">
+                              <button
+                                type="button"
+                                className="set-btn set-upd-notes-toggle"
+                                onClick={() => setShowNotes((v) => !v)}
+                              >
+                                {showNotes ? "收起更新说明" : "查看更新说明"}
+                              </button>
+                              {/* 纯文本渲染：React 默认转义，不解析/执行 HTML */}
+                              {showNotes && <pre className="set-upd-notes">{upd?.notes}</pre>}
+                            </div>
+                          )}
+
+                          {showProgress && progress && (
+                            <div className="set-upd-progress">
+                              <div className="set-upd-bar">
+                                <i style={{ width: `${progress.percent}%` }} />
+                              </div>
+                              <div className="set-upd-progress-meta">
+                                <span className="set-upd-pct">{Math.round(progress.percent)}%</span>
+                                {progress.speed > 0 && <span className="set-upd-msg">{formatSpeed(progress.speed)}</span>}
+                                {progress.message && <span className="set-upd-msg">{progress.message}</span>}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="set-actions">
+                            {downloading && (
+                              <button type="button" className="set-btn" onClick={cancelDownload}>
+                                取消
+                              </button>
+                            )}
+                            {isHotfix && !patchApplied && (
+                              <button
+                                type="button"
+                                className="set-btn primary"
+                                disabled={applying || downloading}
+                                onClick={applyPatch}
+                              >
+                                {applying ? "应用中…" : "应用补丁"}
+                              </button>
+                            )}
+                            {isHotfix && patchApplied && (
+                              <>
+                                <span className="set-upd-ok">补丁已应用</span>
+                                <button type="button" className="set-btn" onClick={rollbackPatch}>
+                                  回滚补丁
+                                </button>
+                              </>
+                            )}
+                            {isFull && !downloaded && (
+                              <button
+                                type="button"
+                                className="set-btn primary"
+                                disabled={downloading}
+                                onClick={downloadUpdate}
+                              >
+                                {downloading ? "下载中…" : "下载安装包"}
+                              </button>
+                            )}
+                            {isFull && downloaded && (
+                              <button
+                                type="button"
+                                className="set-btn primary"
+                                disabled={applying}
+                                onClick={installUpdate}
+                              >
+                                {applying ? "安装中…" : "立即安装"}
+                              </button>
+                            )}
+                          </div>
+
+                          {updError && (
+                            <div className="set-upd-err">
+                              <span>{updError}</span>
+                              <button type="button" className="set-btn" disabled={updBusy} onClick={checkUpdate}>
+                                重试
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
                   )}
-
-                  {(updStatus || updError) && (
-                    <div className="set-row set-row-col set-upd">
-                      <div className="set-upd-status">
-                        {updStatus && <span className={`set-upd-dot ${updStatus.tone}`} />}
-                        <span className="set-upd-status-text">{updStatus?.text}</span>
-                        {upd?.publishedAt && <span className="set-upd-date">发布于 {upd.publishedAt}</span>}
-                        {upd?.source && <span className="set-upd-date">更新源 {upd.source}</span>}
-                        {!!upd?.fromCache && upd.cooldownRemaining ? (
-                          <span className="set-upd-date">冷却缓存（{upd.cooldownRemaining}s）</span>
-                        ) : null}
-                      </div>
-
-                      {!!upd?.notes && (
-                        <div className="set-upd-notes-wrap">
-                          <button
-                            type="button"
-                            className="set-btn set-upd-notes-toggle"
-                            onClick={() => setShowNotes((v) => !v)}
-                          >
-                            {showNotes ? "收起更新说明" : "查看更新说明"}
-                          </button>
-                          {/* 纯文本渲染：React 默认转义，不解析/执行 HTML */}
-                          {showNotes && <pre className="set-upd-notes">{upd?.notes}</pre>}
-                        </div>
-                      )}
-
-                      {showProgress && progress && (
-                        <div className="set-upd-progress">
-                          <div className="set-upd-bar">
-                            <i style={{ width: `${progress.percent}%` }} />
-                          </div>
-                          <div className="set-upd-progress-meta">
-                            <span className="set-upd-pct">{Math.round(progress.percent)}%</span>
-                            {progress.speed > 0 && <span className="set-upd-msg">{formatSpeed(progress.speed)}</span>}
-                            {progress.message && <span className="set-upd-msg">{progress.message}</span>}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="set-actions">
-                        {downloading && (
-                          <button type="button" className="set-btn" onClick={cancelDownload}>
-                            取消
-                          </button>
-                        )}
-                        {isHotfix && !patchApplied && (
-                          <button
-                            type="button"
-                            className="set-btn primary"
-                            disabled={applying || downloading}
-                            onClick={applyPatch}
-                          >
-                            {applying ? "应用中…" : "应用补丁"}
-                          </button>
-                        )}
-                        {isHotfix && patchApplied && (
-                          <>
-                            <span className="set-upd-ok">补丁已应用</span>
-                            <button type="button" className="set-btn" onClick={rollbackPatch}>
-                              回滚补丁
-                            </button>
-                          </>
-                        )}
-                        {isFull && !downloaded && (
-                          <button
-                            type="button"
-                            className="set-btn primary"
-                            disabled={downloading}
-                            onClick={downloadUpdate}
-                          >
-                            {downloading ? "下载中…" : "下载安装包"}
-                          </button>
-                        )}
-                        {isFull && downloaded && (
-                          <button
-                            type="button"
-                            className="set-btn primary"
-                            disabled={applying}
-                            onClick={installUpdate}
-                          >
-                            {applying ? "安装中…" : "立即安装"}
-                          </button>
-                        )}
-                      </div>
-
-                      {updError && (
-                        <div className="set-upd-err">
-                          <span>{updError}</span>
-                          <button type="button" className="set-btn" disabled={updBusy} onClick={checkUpdate}>
-                            重试
-                          </button>
-                        </div>
-                      )}
-                    </div>
-              )}
 
                 </>
               )}
@@ -3918,7 +3967,7 @@ export function SettingsPanel({
         onChainChange={setShaderChain}
       />
       {/* [lc-2217] 短剧 18+ 站源：二次确认浮层 + 手动输入确认语（输入一字不差才允许开启） */}
-      {adultAsk && (
+      {ALLOW_THIRD_PARTY_SOURCES && ALLOW_ADULT_MODULES && adultAsk && (
         <div className="close-ask" onClick={() => setAdultAsk(false)}>
           <div className="close-ask-box" onClick={(e) => e.stopPropagation()}>
             <h3>开启短剧 18+ 站源</h3>
@@ -3950,7 +3999,7 @@ export function SettingsPanel({
       )}
       {/* [lc-2091] 关闭更新提醒的二次确认（玻璃浮层，复用 .close-ask 同套样式 —— 原生
           window.confirm 是系统白框，与整体视觉不符）。确定才真正写配置。 */}
-      {confirmUpdateOff && (
+      {ALLOW_SELF_UPDATE && confirmUpdateOff && (
         <div className="close-ask" onClick={() => setConfirmUpdateOff(false)}>
           <div className="close-ask-box" onClick={(e) => e.stopPropagation()}>
             <h3>关闭更新提醒</h3>

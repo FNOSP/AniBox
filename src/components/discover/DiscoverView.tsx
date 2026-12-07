@@ -10,6 +10,7 @@ import { SourcePane } from "./SourcePane";
 import { PolarisDiscoverFlow } from "./polaris/PolarisDiscoverFlow";
 import { TrackingPane } from "./tracking/TrackingPane";
 import { CommunityPage } from "../community/CommunityPage";
+import { ALLOW_THIRD_PARTY_SOURCES } from "../../lib/storeEdition";
 import { BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../types";
 
 const TAB_STORAGE_KEY = "anibox.discover.tab";
@@ -105,10 +106,10 @@ export function DiscoverView({
               type="button"
               className={`dhub-mode-btn ctab-btn${mode === "classic" ? " on ctab-on" : ""}`}
               onClick={() => switchMode("classic")}
-              title="高级检索、IPTV 与短剧源"
+              title={ALLOW_THIRD_PARTY_SOURCES ? "高级检索、IPTV 与短剧源" : "高级检索与新番索引"}
             >
               <IcoClassic size={13} />
-              检索与源
+              {ALLOW_THIRD_PARTY_SOURCES ? "检索与源" : "高级检索"}
             </button>
           </div>
         )}

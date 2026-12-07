@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { ALLOW_ADULT_MODULES } from "../../lib/storeEdition";
 import { tmdbImg } from "../../lib/images";
 import { useCloudQrLogin } from "../../hooks/useCloudQrLogin";
 import {
@@ -657,7 +658,7 @@ export function CloudPanel({
           : "";
         setLibNote(
           `已入库 ${scan.count} 项（电影 ${scan.movies} / 剧集文件 ${scan.episodes}）${scrapeNote}`
-            + (scan.jav > 0 ? `，JAV 识别 ${scan.jav} 条（侧边栏 JavHub 查看）` : "")
+            + (ALLOW_ADULT_MODULES && scan.jav > 0 ? `，JAV 识别 ${scan.jav} 条（侧边栏 JavHub 查看）` : "")
             + (scan.resumable ? "；没扫完，再点一次「继续扫描」接着跑" : ""),
         );
       } else {

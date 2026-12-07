@@ -15,8 +15,8 @@ export const PLAYER_PREF_KEYS = {
 } as const;
 
 export const PLAYER_PREF_BOUNDS = {
-  subScale: { def: 1, min: 0.7, max: 1.8, step: 0.05 },
-  subBottom: { def: 7, min: 3, max: 30, step: 1 },
+  subScale: { def: 1, min: 0.6, max: 2.0, step: 0.05 },
+  subBottom: { def: 7, min: 3, max: 35, step: 1 },
 } as const;
 
 export function readPrefBool(key: string, def: boolean): boolean {

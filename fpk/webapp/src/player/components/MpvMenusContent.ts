@@ -73,6 +73,7 @@ export interface MenuBuildContext {
   danmakuOn: boolean;
   danmakuCtrl: DanmakuController | null;
   activeSubGuid: string | null;
+  subLoadingGuid: string | null;
   subOffsetSec: number;
   subFontScale: number;
   subBottomPct: number;
@@ -185,8 +186,9 @@ function dmScaleFromFontPx(px: number): number {
 export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
   const { kind, arg } = ctx;
 
-  // ── 1. 字幕菜单（对齐 modernz.lua:3769-3808）──
+  // ── 1. 字幕菜单（顶部固定样式调节入口 + 全量轨道 + 本地加载）──
   if (kind === "sub") {
+    const burnInGuid = ctx.snap?.currentBurnInSubGuid || "";
     const items: MpvMenuItem[] = [
       {
         id: "sub-off",
@@ -199,7 +201,7 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
       items.push({
         id: "sub-local",
         label: ctx.localSubName,
-        meta: "外部",
+        meta: "本地",
         active: ctx.activeSubGuid === "__local__",
         sep: true,
         keepOpen: true,
@@ -213,72 +215,54 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
       if (t.title && lang && t.title !== lang) metaParts.push(lang);
       const c = codecName(t.format || t.codec);
       if (c) metaParts.push(c);
-      if (t.isExternal) metaParts.push("外部");
+      if (t.isExternal) {
+        metaParts.push("外挂");
+      } else if (t.isBitmap) {
+        metaParts.push("内嵌位图");
+      } else {
+        metaParts.push("内嵌");
+      }
+      if (burnInGuid && burnInGuid === t.guid) {
+        metaParts.push("烧录中");
+      } else if (ctx.subLoadingGuid === t.guid) {
+        metaParts.push("加载中…");
+      }
       items.push({
         id: `sub-${t.guid}`,
         label,
-        meta: metaParts.join(" · ") || undefined,
+        meta: metaParts.join(" ") || undefined,
         active: ctx.activeSubGuid === t.guid,
         sep: idx === 0 && !ctx.localSubName,
         action: () => ctx.onSelectSub(t.guid),
       });
     });
-    // 对齐 modernz.lua:3798-3807 字幕功能行
+    const styleSummaryParts = [`${Math.round(ctx.subFontScale * 100)}%`];
+    if (Math.abs(ctx.subOffsetSec) >= 0.05) {
+      styleSummaryParts.push(`${ctx.subOffsetSec > 0 ? "+" : ""}${ctx.subOffsetSec.toFixed(1)}s`);
+    }
     items.push(
       {
-        id: "sub-load-file",
-        label: "加载字幕文件…",
+        id: "sub-style",
+        label: "字幕样式与时间偏移",
+        meta: styleSummaryParts.join(" "),
+        submenu: "sub-style",
         sep: true,
+      },
+      {
+        id: "sub-load-file",
+        label: "加载本地字幕文件…",
         action: () => ctx.onPickLocalSub(),
       },
-      {
-        id: "sub-delay-up",
-        label: "字幕延迟 +1 秒",
-        meta: ctx.subOffsetSec !== 0 ? `${ctx.subOffsetSec > 0 ? "+" : ""}${ctx.subOffsetSec.toFixed(1)}s` : undefined,
-        keepOpen: true,
-        action: () => ctx.onStepSubOffset(1),
-      },
-      {
-        id: "sub-delay-down",
-        label: "字幕延迟 -1 秒",
-        keepOpen: true,
-        action: () => ctx.onStepSubOffset(-1),
-      },
-      {
-        id: "sub-delay-reset",
-        label: "字幕延迟清零",
-        keepOpen: true,
-        action: () => ctx.onStepSubOffset(null),
-      },
-      {
-        id: "sub-scale-up",
-        label: "字幕字号 +10%",
-        meta: `${Math.round(ctx.subFontScale * 100)}%`,
-        sep: true,
-        keepOpen: true,
-        action: () => ctx.onStepSubScale(0.1),
-      },
-      {
-        id: "sub-scale-down",
-        label: "字幕字号 -10%",
-        keepOpen: true,
-        action: () => ctx.onStepSubScale(-0.1),
-      },
-      {
-        id: "sub-pos-up",
-        label: "字幕上移",
-        meta: `底距 ${ctx.subBottomPct}%`,
-        keepOpen: true,
-        action: () => ctx.onStepSubBottom(2),
-      },
-      {
-        id: "sub-pos-down",
-        label: "字幕下移",
-        keepOpen: true,
-        action: () => ctx.onStepSubBottom(-2),
-      },
     );
-    return { title: "字幕", items };
+    return {
+      title: "字幕",
+      headerLink: { label: "样式调节", submenu: "sub-style" },
+      items,
+    };
+  }
+
+  if (kind === "sub-style") {
+    return { title: "字幕样式", items: [] };
   }
 
   // ── 2. 音轨菜单（对齐 modernz.lua:3769-3794）──

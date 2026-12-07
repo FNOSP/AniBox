@@ -16,6 +16,7 @@ export type MpvMenuKind =
   | "danmaku-block"
   | "danmaku-offset"
   | "sub"
+  | "sub-style"
   | "audio"
   | "speed-slider"
   | "chapters"

@@ -82,6 +82,18 @@
   outline: none;
   transition: transform 180ms ease-out;
 }
+/* 强修正 JASSUB 自动插入容器的定位，避免在 flex 舞台内被水平挤出视口右侧 */
+.mpv-stage > .JASSUB {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  pointer-events: none;
+  z-index: 4;
+}
+.mpv-stage > .JASSUB > canvas {
+  pointer-events: none;
+}
 .mpv-stage video.ep-video[data-panscan="1"] {
   object-fit: cover;
 }
@@ -137,6 +149,9 @@
 }
 .mpv-sub-overlay.osd-up {
   transform: translateY(-96px);
+}
+.mpv-sub-overlay.is-top {
+  transform: none;
 }
 .mpv-sub-line {
   display: inline-block;
@@ -844,6 +859,82 @@
   display: flex;
   flex-direction: column;
   margin: 0 -6px;
+}
+
+/* 字幕自定义样式直控面板补充控件 */
+.mpv-sub-style-panel {
+  max-height: min(540px, calc(100vh - 200px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+.mpv-sub-burnin-tip {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(78, 161, 255, 0.14);
+  color: #a8d1ff;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.mpv-sub-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.mpv-sub-step-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--mpv-clear-fg);
+  width: 24px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.mpv-sub-step-btn:hover {
+  background: var(--mpv-clear-hover);
+}
+.mpv-sub-range-wrap {
+  display: flex;
+  align-items: center;
+  padding: 2px 0;
+}
+.mpv-sub-range {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--mpv-clear-accent);
+  cursor: pointer;
+}
+.mpv-sub-color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 2px;
+}
+.mpv-sub-color-dot {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 130ms ease, box-shadow 130ms ease, border-color 130ms ease;
+}
+.mpv-sub-color-dot:hover {
+  transform: scale(1.1);
+}
+.mpv-sub-color-dot.is-active {
+  border-color: var(--mpv-clear-accent);
+  box-shadow: 0 0 0 2px rgba(78, 161, 255, 0.35);
+  transform: scale(1.12);
 }
 
 /* 手动搜索弹幕输入框 */

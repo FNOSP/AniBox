@@ -779,25 +779,32 @@ fn manifest_candidates() -> Vec<(ManifestSource, String)> {
     out
 }
 
-fn mirror_hosts() -> Vec<String> {
+fn mirror_hosts_with_secret(custom_env: Option<String>, has_secret: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    if let Ok(h) = std::env::var("FNTV_GH_MIRROR") {
+    if let Some(h) = custom_env {
         let h = h.trim().trim_end_matches('/').to_string();
         if !h.is_empty() {
             out.push(h);
         }
     }
-    for d in DEFAULT_MIRRORS {
-        if !out.iter().any(|x| x == d) {
-            out.push(d.to_string());
+    // 仅持有官方 GitHub 镜像密钥时才纳入自建镜像；无密钥（fork 构建）跳过自建镜像直走 Gitee / GitHub 官方源
+    if has_secret {
+        for d in DEFAULT_MIRRORS {
+            if !out.iter().any(|x| x == d) {
+                out.push(d.to_string());
+            }
         }
     }
     out
 }
 
-/// 镜像 `/version` 走签名轨；未配置 `FNTV_GH_SECRET` 时不签名（镜像会 401，随后回退下一源）。
+fn mirror_hosts() -> Vec<String> {
+    mirror_hosts_with_secret(std::env::var("FNTV_GH_MIRROR").ok(), gh_secret().is_some())
+}
+
+/// 镜像 `/version` 走签名轨；未配置 `FNTV_GH_SECRET` 时跳过自建镜像直走官方源。
 fn gh_secret() -> Option<String> {
-    crate::mirror_sign::resolve_secret("FNTV_GH_SECRET", option_env!("FNTV_GH_SECRET"))
+    crate::mirror_sign::gh_secret()
 }
 
 fn manifest_request(source: ManifestSource, url: &str) -> reqwest::RequestBuilder {
@@ -2708,9 +2715,19 @@ mod tests {
     #[test]
     fn candidate_urls_follow_naming_rule() {
         let urls = candidate_asset_urls("1.2.3", "mac", "arm64");
-        assert!(urls.iter().any(|u| u.ends_with("/app/v1.2.3/AniBox_1.2.3_mac_arm64.dmg")));
-        assert!(urls.iter().any(|u| u.ends_with("/app/v1.2.3/Fntv-Plus_1.2.3_mac_arm64.dmg")));
-        assert!(urls.iter().any(|u| u.contains("github.com/FNOSP/AniBox/releases/download/v1.2.3/")));
+        assert!(urls.iter().any(|u| u.contains("github.com/FNOSP/AniBox/releases/download/v1.2.3/AniBox_1.2.3_mac_arm64.dmg")));
+        assert!(urls.iter().any(|u| u.contains("github.com/FNOSP/AniBox/releases/download/v1.2.3/Fntv-Plus_1.2.3_mac_arm64.dmg")));
+        if gh_secret().is_some() {
+            assert!(urls.iter().any(|u| u.ends_with("/app/v1.2.3/AniBox_1.2.3_mac_arm64.dmg")));
+            assert!(urls.iter().any(|u| u.ends_with("/app/v1.2.3/Fntv-Plus_1.2.3_mac_arm64.dmg")));
+        } else {
+            assert!(!urls.iter().any(|u| u.contains("gh.690075.xyz")));
+        }
+        // 显式双向验证：有密钥包含默认镜像，无密钥跳过默认镜像
+        let with_secret = mirror_hosts_with_secret(None, true);
+        assert!(with_secret.iter().any(|h| h.contains("gh.690075.xyz")));
+        let without_secret = mirror_hosts_with_secret(None, false);
+        assert!(without_secret.is_empty());
         // 去掉 v 前缀，不重复
         assert_eq!(candidate_asset_urls("v1.2.3", "win", "x64"), candidate_asset_urls("1.2.3", "win", "x64"));
         assert!(candidate_asset_urls("", "win", "x64").is_empty());

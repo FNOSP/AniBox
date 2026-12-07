@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-use crate::community::{base_url, device_id, http};
+use crate::community::{device_id, req};
 
 const WRITE_TIMEOUT_MS: u64 = 25_000;
 const READ_TIMEOUT_MS: u64 = 20_000;
@@ -135,8 +135,7 @@ pub(crate) async fn parse_v2(resp: reqwest::Response) -> Result<Value, String> {
 }
 
 async fn v2_post(path: &str, payload: &Value, timeout_ms: u64) -> Result<Value, String> {
-    let resp = http()
-        .post(format!("{}{}", base_url(), path))
+    let resp = req(reqwest::Method::POST, path)?
         .json(payload)
         .timeout(Duration::from_millis(timeout_ms))
         .send()
@@ -165,8 +164,7 @@ pub(crate) fn maybe_authed(app: &AppHandle, rb: reqwest::RequestBuilder) -> reqw
 }
 
 async fn v2_authed_json(app: &AppHandle, method: reqwest::Method, path: &str, body: Option<Value>) -> Result<Value, String> {
-    let rb = http()
-        .request(method, format!("{}{}", base_url(), path))
+    let rb = req(method, path)?
         .timeout(Duration::from_millis(if body.is_some() { WRITE_TIMEOUT_MS } else { READ_TIMEOUT_MS }));
     let rb = authed(app, rb)?;
     let rb = match body {
@@ -495,8 +493,7 @@ pub async fn community_v2_user_profile(app: AppHandle, account_id: String) -> Re
     }
     let rb = maybe_authed(
         &app,
-        http()
-            .get(format!("{}/v2/accounts/{id}/profile", base_url()))
+        req(reqwest::Method::GET, &format!("/v2/accounts/{id}/profile"))?
             .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
     );
     let resp = rb.send().await.map_err(|e| net_err(&e))?;

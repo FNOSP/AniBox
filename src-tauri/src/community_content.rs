@@ -12,7 +12,7 @@
 use serde_json::{json, Value};
 use std::time::Duration;
 
-use crate::community::{base_url, http};
+use crate::community::req;
 use crate::community_auth::{authed, current_account_id, maybe_authed, net_err, parse_v2};
 
 const READ_TIMEOUT_MS: u64 = 20_000;
@@ -20,12 +20,10 @@ const WRITE_TIMEOUT_MS: u64 = 25_000;
 
 /// 统一 GET（强制鉴权；遇到偶发超时/建连抖动自动重试一次）。
 async fn get_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String> {
-    let url = format!("{}{}", base_url(), path);
     for attempt in 0..2 {
         let rb = authed(
             app,
-            http()
-                .get(&url)
+            req(reqwest::Method::GET, path)?
                 .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
         )?;
         match rb.send().await {
@@ -41,12 +39,10 @@ async fn get_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String>
 
 /// 统一 GET（可选鉴权：已登录附带 Bearer，未登录匿名只读；偶发超时/建连抖动自动重试一次）。
 async fn get_optional_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String> {
-    let url = format!("{}{}", base_url(), path);
     for attempt in 0..2 {
         let rb = maybe_authed(
             app,
-            http()
-                .get(&url)
+            req(reqwest::Method::GET, path)?
                 .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
         );
         match rb.send().await {
@@ -64,8 +60,7 @@ async fn get_optional_authed(app: &tauri::AppHandle, path: &str) -> Result<Value
 async fn post_authed(app: &tauri::AppHandle, path: &str, payload: &Value) -> Result<Value, String> {
     let rb = authed(
         app,
-        http()
-            .post(format!("{}{}", base_url(), path))
+        req(reqwest::Method::POST, path)?
             .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
     )?;
     let resp = rb.json(payload).send().await.map_err(|e| net_err(&e))?;
@@ -169,8 +164,7 @@ pub async fn community_v2_delete_post(app: tauri::AppHandle, id: String) -> Resu
     }
     let rb = authed(
         &app,
-        http()
-            .delete(format!("{}{}", base_url(), &format!("/v2/posts/{id}")))
+        req(reqwest::Method::DELETE, &format!("/v2/posts/{id}"))?
             .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
     )?;
     let resp = rb.send().await.map_err(|e| net_err(&e))?;
@@ -328,10 +322,12 @@ pub async fn community_v2_post_replies(app: tauri::AppHandle, post_id: String) -
     let v1_fut = async {
         let rb = maybe_authed(
             &app,
-            http()
-                .get(format!("{}/v1/comments?mediaType=tv&tmdbId={ch}&cursor=0&limit=50", base_url()))
-                .header("X-Anibox-Device", &dev)
-                .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
+            req(
+                reqwest::Method::GET,
+                &format!("/v1/comments?mediaType=tv&tmdbId={ch}&cursor=0&limit=50"),
+            )?
+            .header("X-Anibox-Device", &dev)
+            .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
         );
         let resp = rb
             .send()
@@ -441,8 +437,7 @@ pub async fn community_v2_delete_reply(app: tauri::AppHandle, id: String) -> Res
     let dev = crate::community::device_id(&app);
     let rb = authed(
         &app,
-        http()
-            .delete(format!("{}/v1/comments/{cid}", base_url()))
+        req(reqwest::Method::DELETE, &format!("/v1/comments/{cid}"))?
             .header("X-Anibox-Device", &dev)
             .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
     )?;
@@ -638,8 +633,7 @@ pub async fn community_v2_react_toggle(
         let dev = crate::community::device_id(&app);
         let rb = authed(
             &app,
-            http()
-                .delete(format!("{}/v1/comments/{cid}", base_url()))
+            req(reqwest::Method::DELETE, &format!("/v1/comments/{cid}"))?
                 .header("X-Anibox-Device", &dev)
                 .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
         )?;

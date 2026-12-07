@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 use std::time::Duration;
 
-use crate::community::{base_url, http};
+use crate::community::req;
 use crate::community_auth::{authed, net_err, parse_v2};
 
 const READ_TIMEOUT_MS: u64 = 20_000;
@@ -16,8 +16,7 @@ const WRITE_TIMEOUT_MS: u64 = 25_000;
 async fn get_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String> {
     let rb = authed(
         app,
-        http()
-            .get(format!("{}{}", base_url(), path))
+        req(reqwest::Method::GET, path)?
             .timeout(Duration::from_millis(READ_TIMEOUT_MS)),
     )?;
     let resp = rb.send().await.map_err(|e| net_err(&e))?;
@@ -27,8 +26,7 @@ async fn get_authed(app: &tauri::AppHandle, path: &str) -> Result<Value, String>
 async fn post_authed(app: &tauri::AppHandle, path: &str, payload: &Value) -> Result<Value, String> {
     let rb = authed(
         app,
-        http()
-            .post(format!("{}{}", base_url(), path))
+        req(reqwest::Method::POST, path)?
             .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
     )?;
     let resp = rb.json(payload).send().await.map_err(|e| net_err(&e))?;

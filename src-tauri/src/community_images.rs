@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
-use crate::community::{base_url, http};
+use crate::community::req;
 use crate::community_auth::authed;
 
 pub const MAX_ORIGINAL: u64 = 50 * 1024 * 1024; // 原文件 50MB
@@ -482,7 +482,10 @@ pub async fn community_upload_image(app: AppHandle, prepared_id: String, scope: 
         );
     }
 
-    let rb = authed(&app, http().post(format!("{}{}", base_url(), "/v2/images")).timeout(Duration::from_millis(20_000)))?;
+    let rb = authed(
+        &app,
+        req(reqwest::Method::POST, "/v2/images")?.timeout(Duration::from_millis(20_000)),
+    )?;
     let resp = rb
         .multipart(form)
         .send()
@@ -510,9 +513,7 @@ pub async fn community_v2_set_avatar(app: AppHandle, prepared_id: String) -> Res
 
     let rb = authed(
         &app,
-        http()
-            .post(format!("{}{}", base_url(), "/v2/account/avatar"))
-            .timeout(Duration::from_millis(20_000)),
+        req(reqwest::Method::POST, "/v2/account/avatar")?.timeout(Duration::from_millis(20_000)),
     )?;
     let resp = rb
         .multipart(form)
@@ -541,8 +542,7 @@ pub async fn community_feedback_image_data(app: AppHandle, id: String) -> Result
     }
     let rb = authed(
         &app,
-        http()
-            .get(format!("{}{}/v2/images/{}/raw", base_url(), "", id))
+        req(reqwest::Method::GET, &format!("/v2/images/{id}/raw"))?
             .timeout(Duration::from_millis(15_000)),
     )?;
     let resp = rb.send().await.map_err(|e| crate::community_auth::net_err(&e))?;

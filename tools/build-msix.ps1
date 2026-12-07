@@ -29,6 +29,7 @@
 param(
     [switch]$SelfSign,
     [switch]$SkipFrontend,
+    [switch]$SkipCargo,
     [switch]$AllowPlaceholderIdentity,
     [switch]$AllowDegradedAuthx
 )
@@ -269,16 +270,31 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 7. 构建商店纯净版 Rust release 二进制
-Write-Log "--- 步骤 4/6：构建商店纯净版 Rust 主程序（cargo build --release --features store） ---"
-$cargoOut = & cargo build --manifest-path (Join-Path $TauriDir 'Cargo.toml') --release --features store 2>&1 | Tee-Object -Variable buildLines
-if ($LASTEXITCODE -ne 0) {
-    Write-Log "Rust 构建失败（exit=$LASTEXITCODE）。" 'ERROR'
-    exit $LASTEXITCODE
-}
-$joinedLog = ($buildLines | Out-String)
-if (-not $AllowDegradedAuthx -and $joinedLog -match '未注入飞牛签名材料|未注入 ANIBOX_FN_AUTHX_') {
-    Write-Log "硬性阻断：cargo 输出出现未注入飞牛签名材料 warning，中止打包！" 'ERROR'
-    exit 1
+# 必须走 `tauri build --no-bundle`（而非裸 `cargo build --release`）：
+# Tauri v2 只有通过 CLI（自动启用 custom-protocol）才会把 ../dist 生产前端嵌入 anibox.exe；
+# 裸跑 cargo build 会退回 devUrl (http://localhost:1420) 导致打开提示「localhost 拒绝连接」。
+# 前面步骤 2/3 已以商店模式完成前端与资源 staging，这里通过 --config 跳过重复的 beforeBuildCommand。
+Write-Log "--- 步骤 4/6：构建商店纯净版 Rust 主程序（tauri build --no-bundle --features store） ---"
+if (-not $SkipCargo) {
+    $tauriCfgOverride = Join-Path $MsixDir '.tauri-store-override.json'
+    '{"build":{"beforeBuildCommand":""}}' | Set-Content -LiteralPath $tauriCfgOverride -Encoding utf8NoBOM
+    try {
+        $cargoOut = & npx tauri build --no-bundle --features store --config $tauriCfgOverride 2>&1 | Tee-Object -Variable buildLines
+        $buildRc = $LASTEXITCODE
+    } finally {
+        if (Test-Path -LiteralPath $tauriCfgOverride) { Remove-Item -LiteralPath $tauriCfgOverride -Force }
+    }
+    if ($buildRc -ne 0) {
+        Write-Log "Rust 构建失败（exit=$buildRc）。" 'ERROR'
+        exit $buildRc
+    }
+    $joinedLog = ($buildLines | Out-String)
+    if (-not $AllowDegradedAuthx -and $joinedLog -match '未注入飞牛签名材料|未注入 ANIBOX_FN_AUTHX_') {
+        Write-Log "硬性阻断：cargo 输出出现未注入飞牛签名材料 warning，中止打包！" 'ERROR'
+        exit 1
+    }
+} else {
+    Write-Log "已跳过 Rust 编译（-SkipCargo），复用现有 target/release/anibox.exe。" 'WARN'
 }
 
 $exeSrc = Join-Path $TauriDir 'target/release/anibox.exe'
@@ -291,7 +307,14 @@ if (-not (Test-Path -LiteralPath $exeSrc)) {
 Write-Log "--- 步骤 5/6：校验商店版产物标记 ---"
 $binBytes = [System.IO.File]::ReadAllBytes($exeSrc)
 $binAscii = [System.Text.Encoding]::Latin1.GetString($binBytes)
-$mustHave = @('progress-pending.json', 'AniBox Player')
+# 精准校验生产前端已通过 Tauri custom-protocol 嵌入 anibox.exe（检查本次 dist/assets/index-*.js 文件名与 index.html）
+$distJs = Get-ChildItem -Path (Join-Path $RepoRoot 'dist/assets') -Filter 'index-*.js' -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $distJs -or -not $binAscii.Contains($distJs.Name) -or -not $binAscii.Contains('index.html')) {
+    Write-Log "硬性阻断：anibox.exe 未包含本次构建的前端生产资产（期望命中 $($distJs.Name) 与 index.html），请确认通过 tauri build 激活了 custom-protocol！" 'ERROR'
+    exit 1
+}
+Write-Log "前端生产内嵌校验通过（已命中 index.html 与 $($distJs.Name)）。" 'OK'
+$mustHave = @('progress-pending.json')
 foreach ($mark in $mustHave) {
     if (-not $binAscii.Contains($mark)) {
         Write-Log "产物校验告警：未在二进制中命中标记 $mark" 'WARN'
@@ -325,7 +348,6 @@ $resMap = @(
     @{ Src = (Join-Path $bundleRes 'LICENSE');                  Dst = (Join-Path $StagedDir 'LICENSE') },
     @{ Src = (Join-Path $bundleRes 'THIRD_PARTY_NOTICES.md');   Dst = (Join-Path $StagedDir 'THIRD_PARTY_NOTICES.md') },
     @{ Src = (Join-Path $bundleRes 'licenses');                 Dst = (Join-Path $StagedDir 'licenses') },
-    @{ Src = (Join-Path $TauriDir  'resources/danmu-api');      Dst = (Join-Path $StagedDir 'danmu-api') },
     @{ Src = (Join-Path $TauriDir  'resources/ca-bundle.crt');  Dst = (Join-Path $StagedDir 'ca-bundle.crt') },
     @{ Src = (Join-Path $bundleRes 'third_party/fntv-mpv');     Dst = (Join-Path $StagedDir 'third_party/fntv-mpv') },
     @{ Src = (Join-Path $bundleRes 'third_party/proxy');        Dst = (Join-Path $StagedDir 'third_party/proxy') }
@@ -339,10 +361,18 @@ foreach ($item in $resMap) {
     New-Item -ItemType Directory -Force -Path $dstParent | Out-Null
     Copy-Item -LiteralPath $item.Src -Destination $item.Dst -Recurse -Force
 }
-# 清理 danmu-api 中不应进包的本地运行态（如 node_modules / .env / .cache）
-foreach ($junk in @('danmu-api/node_modules', 'danmu-api/config/.env', 'danmu-api/.cache')) {
-    $jp = Join-Path $StagedDir $junk
-    if (Test-Path -LiteralPath $jp) { Remove-Item -LiteralPath $jp -Recurse -Force }
+# danmu-api 使用 robocopy 直接跳过 node_modules / .cache / .env（避免白拷数万小文件）
+$danmuSrc = Join-Path $TauriDir 'resources/danmu-api'
+$danmuDst = Join-Path $StagedDir 'danmu-api'
+if (-not (Test-Path -LiteralPath $danmuSrc)) {
+    Write-Log "缺少必须随包资源：$danmuSrc" 'ERROR'
+    exit 1
+}
+New-Item -ItemType Directory -Force -Path $danmuDst | Out-Null
+& robocopy $danmuSrc $danmuDst /E /XD node_modules .cache /XF .env /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) {
+    Write-Log "robocopy 复制 danmu-api 失败（exit=$LASTEXITCODE）。" 'ERROR'
+    exit $LASTEXITCODE
 }
 
 # 磁贴图标（复制已有 PNG + 自动合成 Wide310x150Logo.png）
@@ -414,6 +444,6 @@ if ($SelfSign) {
             exit $LASTEXITCODE
         }
         Write-Log "已生成本地自签名测试包：$signedOut" 'OK'
-        Write-Log "本地安装前需先把 $cerPath 导入「本地计算机 -> 受信任人（Trusted People）」。" 'INFO'
+        Write-Log "本地安装前需先把 $cerPath 导入「本地计算机 -> 受信任的根证书颁发机构（LocalMachine\Root）」。" 'INFO'
     }
 }

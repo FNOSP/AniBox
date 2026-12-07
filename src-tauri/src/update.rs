@@ -1039,6 +1039,11 @@ async fn write_active(app: &AppHandle, ptr: &ActivePointer) -> Result<(), String
 
 /// 启动时载入覆盖层指针；release 且存在补丁时切到自定义协议。
 pub fn init(app: &AppHandle) {
+    // Microsoft Store 商店版（政策 10.2.5）：严禁从商店外加载热更新前端资源，直接早退。
+    if crate::store_edition::IS_STORE_EDITION {
+        trace("[update] 商店版已禁用前端热补丁覆盖层");
+        return;
+    }
     if let Some(win) = app.get_webview_window("main") {
         if let Ok(u) = win.url() {
             *original_window_url().write().unwrap() = Some(u.to_string());
@@ -1286,6 +1291,25 @@ fn format_local_minute(unix_secs: i64) -> String {
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
     let current = app.package_info().version.to_string();
+    if crate::store_edition::IS_STORE_EDITION {
+        return Ok(UpdateInfo {
+            has_update: false,
+            current_version: current.clone(),
+            latest_version: current,
+            update_type: "full".into(),
+            notes: "当前为 Microsoft Store 版本，应用更新由商店自动管理。".into(),
+            published_at: String::new(),
+            download_url: None,
+            patch_url: None,
+            html_url: String::new(),
+            platform: target_os_slug().into(),
+            arch: target_arch_slug().into(),
+            source: "Microsoft Store".into(),
+            cooldown_remaining: 0,
+            from_cache: false,
+            cached_download: None,
+        });
+    }
 
     // 冷却：30 秒内重复调用直接返回上次结果（启动自动检测也受此约束）
     let left = cooldown_left("check");
@@ -1454,6 +1478,9 @@ pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, String> {
 /// 查询本地 `updates/` 目录中是否已存在指定版本且完整校验通过的安装包。
 #[tauri::command]
 pub async fn update_get_ready(app: AppHandle, version: String) -> Result<Option<DownloadResult>, String> {
+    if crate::store_edition::IS_STORE_EDITION {
+        return Ok(None);
+    }
     let dir = app_data_dir(&app)?.join("updates");
     Ok(update_cache::inspect_ready_installer(&dir, &version, 0).await)
 }
@@ -1581,6 +1608,9 @@ async fn probe_one(
 /// 依次探测三个源（镜像主址 → workers 兜底 → Gitee → 原生 GitHub），只读、不改更新状态。
 #[tauri::command]
 pub async fn update_source_probe() -> Result<ProbeReport, String> {
+    if crate::store_edition::IS_STORE_EDITION {
+        return Err("商店版更新由 Microsoft Store 自动管理，不支持外部更新源探测。".into());
+    }
     let mut items: Vec<ProbeItem> = Vec::new();
 
     // 自建镜像：主址失败再试 workers 兜底（同属一个「源」）
@@ -1670,6 +1700,9 @@ pub async fn update_cancel() {
 
 #[tauri::command]
 pub async fn update_download(app: AppHandle, version: String) -> Result<DownloadResult, String> {
+    if crate::store_edition::IS_STORE_EDITION {
+        return Err("商店版已禁用应用内自更新下载，请通过 Microsoft Store 获取更新。".into());
+    }
     let norm_ver = normalize_display_version(&version);
 
     // 1) 同版本并发下载合并：如果后台已在下同一版本，直接等待复用结果（避免重复流写坏 .part）；
@@ -2047,6 +2080,9 @@ async fn download_inner(app: &AppHandle, version: &str, my_gen: u64) -> Result<D
 
 #[tauri::command]
 pub async fn update_install(app: AppHandle, path: String) -> Result<(), String> {
+    if crate::store_edition::IS_STORE_EDITION {
+        return Err("商店版已禁用应用内自更新安装，请通过 Microsoft Store 获取更新。".into());
+    }
     let p = PathBuf::from(&path);
     if !p.is_file() {
         return Err(format!("安装包不存在: {path}"));
@@ -2119,6 +2155,13 @@ async fn clear_web_overlay(app: &AppHandle) {
 
 #[tauri::command]
 pub async fn patch_check(app: AppHandle) -> Result<PatchCheck, String> {
+    if crate::store_edition::IS_STORE_EDITION {
+        return Ok(PatchCheck {
+            has_patch: false,
+            version: String::new(),
+            notes: String::new(),
+        });
+    }
     let current = app.package_info().version.to_string();
     let m = fetch_manifest().await?;
     let patch_url = m.patch_url.trim().to_string();
@@ -2150,6 +2193,9 @@ pub async fn patch_check(app: AppHandle) -> Result<PatchCheck, String> {
 
 #[tauri::command]
 pub async fn patch_apply(app: AppHandle, version: String) -> Result<PatchApplyResult, String> {
+    if crate::store_edition::IS_STORE_EDITION {
+        return Err("商店版已禁用前端热补丁，请通过 Microsoft Store 获取更新。".into());
+    }
     CANCEL.store(false, Ordering::SeqCst);
     let res = patch_apply_inner(&app, &version).await;
     match &res {
@@ -2300,6 +2346,9 @@ async fn write_patch_files(staging: &std::path::Path, patch: &PatchManifest) -> 
 
 #[tauri::command]
 pub async fn patch_rollback(app: AppHandle) -> Result<(), String> {
+    if crate::store_edition::IS_STORE_EDITION {
+        return Err("商店版未启用前端热补丁。".into());
+    }
     let ptr = read_active(&app).await;
     let root = web_root(&app)?;
 

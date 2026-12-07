@@ -770,6 +770,11 @@ impl MpvSession {
         // [lc-1559] 启动即加载（可选）：命令行直接带 M3U8/URL ⇒ 无 idle 空窗，
         // 不依赖 IPC（启动头几秒 IPC 命令会卡，见 lib.rs lc-1559 注释）。
         let mut args = args.to_vec();
+        // [store/msix] MSIX 安装目录严格只读（C:\Program Files\WindowsApps\...），
+        // 需显式将 mpv 配置目录指向可写的 <app_data_dir>/mpv-portable-config。
+        if let Some(cfg_dir) = crate::store_edition::mpv_config_dir_arg(&app) {
+            args.push(format!("--config-dir={}", cfg_dir.to_string_lossy()));
+        }
         // [lc-2365] 续播存档固定放**应用数据目录**，不再用安装目录下的
         // `portable_config/watch_later`。
         //
@@ -1253,6 +1258,7 @@ impl MpvSession {
                                 // [lc-2123] 短剧独立观看记录：直接用真实的 time-pos，
                                 // 不用前端估算。节流到 ≥5s 增量才落盘（time-pos 默认
                                 // 每 ~250ms 一次，不节流会把磁盘写爆）。
+                                #[cfg(not(feature = "store"))]
                                 if let Some((drama, index)) = crate::duanju::current_playing() {
                                     let key = drama
                                         .get("id")
@@ -1271,6 +1277,8 @@ impl MpvSession {
                                         }
                                     }
                                 }
+                                #[cfg(feature = "store")]
+                                let _ = &duanju_hist_tick;
                             }
                         }
                         2 => {
@@ -1387,6 +1395,7 @@ impl MpvSession {
                             // true，逐次触发会疯狂推进集数（实测刷屏几十次「已自动播放下一集」、
                             // 画面直接乱跳）。用 prev 记录上一次的值，只认跳变。
                             let was = eof_prev.swap(reached, Ordering::AcqRel);
+                            #[cfg(not(feature = "store"))]
                             if reached && !was {
                                 let cur = crate::duanju::current_playing();
                                 let has_next = crate::duanju::has_next();
@@ -1407,6 +1416,8 @@ impl MpvSession {
                                     let _ = app2.emit("duanju-eof", json!({}));
                                 }
                             }
+                            #[cfg(feature = "store")]
+                            let _ = (reached, was);
                         }
                         _ => {}
                     }

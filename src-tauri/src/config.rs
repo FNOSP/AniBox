@@ -639,10 +639,23 @@ fn find_bundled_file(app: &tauri::AppHandle, rel: &str) -> Option<std::path::Pat
         .find(|p| p.is_file())
 }
 
-/// [lc-1822] 随包 mpv 的 portable_config 目录（设置面板写 script-opts 用；
-/// 开发态指向 third_party，安装态指向资源目录）。
-pub fn mpv_portable_config_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+/// 随包只读 `portable_config` 目录（不经过 MSIX 可写重定向，供同步源与路径探测使用）。
+pub fn bundled_mpv_portable_config_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     find_bundled_dir(app, "third_party/fntv-mpv/portable_config")
+}
+
+/// [lc-1822] 随包 mpv 的 portable_config 目录（设置面板写 script-opts 用；
+/// 开发态指向 third_party，常规安装态指向资源目录；
+/// MSIX / 商店版或只读安装目录下自动指向可写的 `<app_data_dir>/mpv-portable-config`）。
+pub fn mpv_portable_config_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let bundled = bundled_mpv_portable_config_dir(app)?;
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(writable) = crate::store_edition::active_writable_mpv_config_dir(app, &bundled) {
+            return Some(writable);
+        }
+    }
+    Some(bundled)
 }
 
 /// [lc-2195] mpv 的 CA 证书包（Mozilla CA bundle，随包 `resources/ca-bundle.crt`）。
@@ -683,6 +696,7 @@ pub fn duanju_core_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
 /// 数据目录 `modules/<id>/{manifest.json,main.js}` 加载。随包文件由
 /// tools/fetch-duanju-core.py 拉到 third_party/duanju/modules/，staging 随包分发；
 /// 运行时由 duanju::deploy_modules 按版本部署到数据目录）。
+#[cfg_attr(feature = "store", allow(dead_code))]
 pub fn duanju_modules_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     find_bundled_dir(app, "third_party/duanju/modules")
 }
@@ -856,7 +870,11 @@ fn copy_dir_missing(src: &std::path::Path, dst: &std::path::Path) {
 pub fn ensure_portable_config(app: &tauri::AppHandle, _cfg: &Config) {
     #[cfg(target_os = "windows")]
     {
-        let _ = app;
+        // MSIX / Store 版（C:\Program Files\WindowsApps\...）或只读 Program Files 目录下，
+        // 同步一份可写副本到 <app_data_dir>/mpv-portable-config，确保 mpv 与设置面板均可正常写入。
+        if let Some(src) = bundled_mpv_portable_config_dir(app) {
+            crate::store_edition::ensure_writable_mpv_config(app, &src);
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {

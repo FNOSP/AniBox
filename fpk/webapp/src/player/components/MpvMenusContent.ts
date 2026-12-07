@@ -228,7 +228,7 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
         metaParts.push("加载中…");
       }
       items.push({
-        id: `sub-${t.guid}`,
+        id: `sub-${t.guid}-${idx}`,
         label,
         meta: metaParts.join(" ") || undefined,
         active: ctx.activeSubGuid === t.guid,

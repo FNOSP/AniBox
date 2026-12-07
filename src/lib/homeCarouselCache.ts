@@ -23,6 +23,7 @@ import {
   type ArtworkRole,
 } from "./detailArtwork";
 import type { HeroMeta } from "./heroMeta";
+import { imgUrl, NAS_HERO_IMG_WIDTH } from "./images";
 import { getCachedTmdbId, rememberTmdbId } from "../components/detail/detailVisualCache";
 import type { MediaItem } from "../types";
 
@@ -191,7 +192,10 @@ export function hydrateCarouselFromCache(
   hydratedGuids: Set<string>;
 } {
   ensureLoaded();
-  const bds: Record<string, string> = { ...(seed?.bds ?? {}) };
+  const bds: Record<string, string> = {};
+  for (const [guid, u] of Object.entries(seed?.bds ?? {})) {
+    if (u) bds[guid] = imgUrl(u, NAS_HERO_IMG_WIDTH);
+  }
   const posters: Record<string, string> = { ...(seed?.posters ?? {}) };
   const logos: Record<string, string> = { ...(seed?.logos ?? {}) };
   const meta: Record<string, HeroMeta> = { ...(seed?.meta ?? {}) };
@@ -205,7 +209,11 @@ export function hydrateCarouselFromCache(
       knownTmdbId > 0 && !it.tmdb_id ? { ...it, tmdb_id: knownTmdbId } : it;
 
     if (cached) {
-      if (cached.backdrop && !bds[it.guid]) bds[it.guid] = cached.backdrop;
+      // 老版本缓存若存的是飞牛相对路径，经 imgUrl(..., NAS_HERO_IMG_WIDTH) 首帧即升级为高清档；
+      // TMDB / BGM / artwork 等完整协议 URL 幂等直通不受影响。
+      if (cached.backdrop && !bds[it.guid]) {
+        bds[it.guid] = imgUrl(cached.backdrop, NAS_HERO_IMG_WIDTH);
+      }
       if (cached.poster && !posters[it.guid]) posters[it.guid] = cached.poster;
       if (cached.logo && !logos[it.guid]) logos[it.guid] = cached.logo;
       if (cached.meta && Object.keys(cached.meta).length > 0 && !meta[it.guid]) {

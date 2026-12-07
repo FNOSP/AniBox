@@ -1,6 +1,9 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 
-export function imgUrl(p?: string | null): string {
+/** 满屏 Hero / 详情通栏头图回落到飞牛兜底横图时请求的代理宽度档位（默认卡片档为 500）。 */
+export const NAS_HERO_IMG_WIDTH = 1920;
+
+export function imgUrl(p?: string | null, w?: number): string {
   if (!p) return "";
   // [lc-1433] 幂等：已经是本协议的完整 URL 就原样返回。
   //   为什么需要：`tmdbImg()` / `bgmImg()` 产出的就是完整代理 URL，而消费处一律写
@@ -19,8 +22,13 @@ export function imgUrl(p?: string | null): string {
   //   与 CastTab 的 `avatar.startsWith("http") ? avatar : imgUrl(avatar)` 是同一语义。
   if (p.startsWith("http://") || p.startsWith("https://")) return p;
   const path = p.startsWith("/") ? p : `/${p}`;
-  if (navigator.userAgent.includes("Windows")) return `http://fntvimg.localhost${path}`;
-  return `fntvimg://localhost${path}`;
+  /* 显式宽度（可选）：仅对飞牛相对路径生效 —— 代理默认按 `w=500` 缩放（卡片/缩略图足够），
+     满屏 hero / 详情头图可传更大档位（如 `NAS_HERO_IMG_WIDTH`）；代理侧默认 500 沿用旧缓存键，
+     非默认档独立按 `?w=` 缓存互不串图。TMDB / Bangumi 走各自档位参数，不经此分支。 */
+  const validW = typeof w === "number" && Number.isFinite(w) && w > 0 ? Math.round(w) : 0;
+  const q = validW > 0 ? `${path.includes("?") ? "&" : "?"}w=${validW}` : "";
+  if (navigator.userAgent.includes("Windows")) return `http://fntvimg.localhost${path}${q}`;
+  return `fntvimg://localhost${path}${q}`;
 }
 
 /** [lc-119] Bangumi 头像/封面：走 fntvimg 代理的 `/__bgm/*`（**拉了即落盘**，下次零网络），

@@ -35,6 +35,33 @@ const BGM_MIRROR_BASE: &str = "https://bgm.690075.xyz";
 /// [lc-2442] 社区图公开域（anibox-public 自定义域；c/=full t/=thumb，30 天生命周期）
 const CM_IMG_BASE: &str = "https://img.690075.xyz";
 
+/// NAS 图片代理缩放档位约束：缺省 500（卡片/缩略图），显式 `?w=` 夹紧到 100..=3840。
+const NAS_DEFAULT_WIDTH: u32 = 500;
+const NAS_MIN_WIDTH: u32 = 100;
+const NAS_MAX_WIDTH: u32 = 3840;
+
+/// 解析请求 URI query 中的 `w=<u32>` 宽度参数；缺失或非法时回落默认 500，有效值夹紧到 100..=3840。
+fn parse_nas_width(query: Option<&str>) -> u32 {
+    query
+        .and_then(|q| {
+            q.split('&')
+                .find_map(|kv| kv.strip_prefix("w="))
+                .and_then(|v| v.parse::<u32>().ok())
+        })
+        .map(|w| w.clamp(NAS_MIN_WIDTH, NAS_MAX_WIDTH))
+        .unwrap_or(NAS_DEFAULT_WIDTH)
+}
+
+/// 构造 NAS 图片磁盘缓存键：默认档（500）沿用历史键 `img:nas:{path}`，避免老用户既有海报缓存全量失效；
+/// 非默认档（如满屏 hero / 详情头图 `?w=1920`）追加 `?w={want_w}` 隔离存储，不同档位互不串图。
+fn nas_cache_key(nas_path: &str, want_w: u32) -> String {
+    if want_w == NAS_DEFAULT_WIDTH {
+        format!("img:nas:{nas_path}")
+    } else {
+        format!("img:nas:{nas_path}?w={want_w}")
+    }
+}
+
 fn http_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -556,6 +583,8 @@ async fn fetch_public_image_once(url: &str) -> Result<(String, Vec<u8>), (u16, S
 pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     // Windows 形态：http://fntvimg.localhost/<poster 路径> → path 即图片相对路径
     let path = request.uri().path().to_string();
+    // NAS 图可选宽度档位：满屏 hero / 详情头图可传 `?w=1920`，未传沿用默认 500
+    let want_w = parse_nas_width(request.uri().query());
     let target = match resolve_target(&path) {
         Ok(t) => t,
         Err((status, msg)) => return plain(status, &msg),
@@ -583,7 +612,7 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
                 None => plain(404, "cover not found"),
             };
         }
-        Target::Nas(p) => (format!("img:nas:{p}"), p),
+        Target::Nas(p) => (nas_cache_key(&p, want_w), p),
         Target::Emby { key, account_id, item_id, kind, tag, max_width } => {
             /* [lc-2614] Emby 图片：内存 → 磁盘 → 带 token 抓取。
                失败一律降级成 404（前端走裂图占位），绝不让一张图把整页拖垮。 */
@@ -616,7 +645,8 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
     // [lc-1765] 服务端缩放（借鉴飞鲸 `?w=400`）：sys/img 支持 w 参数出缩略图。
     // 此前拉原图（海报 webp 常见 1~5MB），公网 NAS 一次列表几百张直接把出带宽打爆，
     // NAS 回「System busy」限流（用户实测 play/info 都被连坐）→ 整片裂图。
-    // 卡片/详情封面场景 w=500 足够；缓存键不变（全局只有这一档尺寸）。
+    // 默认档（卡片/缩略图）走 w=500 且沿用旧缓存键 `img:nas:{p}`；满屏 hero / 详情头图等
+    // 大尺寸场景允许显式传 `?w=1920`（独立缓存键 `img:nas:{p}?w=1920`，互不串图）。
     // [lc-1765] 外层是 busy 限流重试轮（continue 'nas 回到这里重新起一轮含重定向的请求），
     // 内层循环手动跟随重定向（带上鉴权头；最多 4 跳）。
     let mut busy_retries = 0u8;
@@ -624,10 +654,11 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
     'nas: loop {
     final_resp = None;
     let mut current = format!(
-        "{}{}{}?w=500",
+        "{}{}{}?w={}",
         cfg.server.trim_end_matches('/'),
         "/v/api/v1/sys/img",
-        nas_path
+        nas_path,
+        want_w
     );
 
     // 手动跟随重定向（带上鉴权头；最多 4 跳）
@@ -921,5 +952,32 @@ mod tests {
             Ok(super::Target::Emby { max_width, .. }) => assert_eq!(max_width, 3840),
             _ => panic!("超大宽度应被夹"),
         }
+    }
+
+    /// NAS 图片代理宽度参数解析与缓存键兼容：
+    /// - 缺省/非法 → 默认 500，缓存键沿用历史 `img:nas:{path}`（老用户缓存零失效）；
+    /// - 有效非默认档 → 夹紧到 100..=3840，缓存键追加 `?w={w}` 与默认档隔离。
+    #[test]
+    fn nas_width_query_and_cache_key() {
+        use super::{nas_cache_key, parse_nas_width};
+
+        assert_eq!(parse_nas_width(None), 500);
+        assert_eq!(parse_nas_width(Some("")), 500);
+        assert_eq!(parse_nas_width(Some("foo=1")), 500);
+        assert_eq!(parse_nas_width(Some("w=")), 500);
+        assert_eq!(parse_nas_width(Some("w=abc")), 500);
+        assert_eq!(parse_nas_width(Some("w=-100")), 500);
+
+        assert_eq!(parse_nas_width(Some("w=1920")), 1920);
+        assert_eq!(parse_nas_width(Some("foo=1&w=1280&bar=2")), 1280);
+        assert_eq!(parse_nas_width(Some("w=0")), 100);
+        assert_eq!(parse_nas_width(Some("w=50")), 100);
+        assert_eq!(parse_nas_width(Some("w=99999")), 3840);
+
+        assert_eq!(nas_cache_key("/f5/04/abc.webp", 500), "img:nas:/f5/04/abc.webp");
+        assert_eq!(
+            nas_cache_key("/f5/04/abc.webp", 1920),
+            "img:nas:/f5/04/abc.webp?w=1920"
+        );
     }
 }

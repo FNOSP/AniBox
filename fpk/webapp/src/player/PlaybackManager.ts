@@ -813,6 +813,7 @@ export class PlaybackManager {
         oldPlayLink: "",
       }),
       nextGuid ? "内嵌字幕转码加载" : "关闭烧录字幕",
+      45000,
     );
     if (prevLink) void stopStream(prevLink);
 
@@ -1061,7 +1062,7 @@ function toSubtitleDescs(list: any, currentMediaGuid = ""): TrackDesc[] {
       codec: String(s?.codec_name ?? s?.format ?? ""),
       format: String(s?.format ?? s?.codec_name ?? ""),
       isDefault: Number(s?.is_default) === 1,
-      isExternal: Number(s?.extra_file ?? s?.is_external ?? 0) === 1,
+      isExternal: Number(s?.extra_file ?? 0) === 1 || Number(s?.is_external ?? s?.isExternal ?? 0) === 1,
       isBitmap: Number(s?.is_bitmap ?? 0) === 1,
       mediaGuid: String(s?.media_guid ?? "").trim() || undefined,
     }));

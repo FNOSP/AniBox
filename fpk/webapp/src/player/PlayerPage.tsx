@@ -605,11 +605,20 @@ export function PlayerPage({
 
   // 字幕加载（NAS 签名字幕代理 + 编码自动识别 + 本地文件 + 内嵌/位图服务端烧录兜底）
   const subLoadSeqRef = useRef(0);
+  const subAbortRef = useRef<AbortController | null>(null);
   const subCacheRef = useRef<Map<string, string>>(new Map());
   const subAssModeRef = useRef<SubtitleAssMode>(subStyle.assMode);
   const subOpacityRef = useRef<number>(subStyle.opacity);
   subAssModeRef.current = subStyle.assMode;
   subOpacityRef.current = subStyle.opacity;
+
+  // 组件卸载时中止尚未完成的字幕代理请求，避免残留占用连接槽
+  useEffect(() => {
+    return () => {
+      subAbortRef.current?.abort();
+      subAbortRef.current = null;
+    };
+  }, []);
 
   const disableNativeVideoTracks = useCallback(() => {
     const v = mgrRef.current?.engineRef?.videoElement;
@@ -674,6 +683,9 @@ export function PlayerPage({
   const loadSubtitleTrack = useCallback(
     async (guid: string | null, opts?: { auto?: boolean }) => {
       const seq = ++subLoadSeqRef.current;
+      // 立即取消上一条仍在进行的字幕拉取，避免连续切换内嵌/STRM 字幕占满浏览器连接池
+      subAbortRef.current?.abort();
+      subAbortRef.current = null;
       const isAuto = !!opts?.auto;
       setLocalSubName("");
 
@@ -735,10 +747,25 @@ export function PlayerPage({
         showOsdText(`正在加载字幕：${trackLabel}…`, 2500);
       }
 
+      const ac = new AbortController();
+      subAbortRef.current = ac;
+      // 内嵌字幕（尤其 STRM 远程 MKV）直取超过 15s 尚未出正文则立即中止并回退服务端转码烧录，
+      // 避免用户点击后干等 90s 无反应；自动挂载与外挂分别给 10s / 30s 上限。
+      const isEmbedded = !!track && !track.isExternal;
+      const fetchTimeoutMs = isAuto ? 10000 : isEmbedded ? 15000 : 30000;
+      let timedOut = false;
+      const timer = window.setTimeout(() => {
+        timedOut = true;
+        ac.abort();
+      }, fetchTimeoutMs);
+
       try {
         let text = subCacheRef.current.get(guid);
         if (text === undefined) {
-          const res = await fetch(subtitleProxyUrl(guid), { credentials: "include" });
+          const res = await fetch(subtitleProxyUrl(guid), {
+            credentials: "include",
+            signal: ac.signal,
+          });
           if (!res.ok) {
             let errDetail = `HTTP ${res.status}`;
             try {
@@ -774,7 +801,7 @@ export function PlayerPage({
 
         if (!mounted.ok) {
           // 文本内容未能解析出任何有效时间轴：内嵌轨自动回退转码烧录，外挂轨明确提示
-          if (track && !track.isExternal && !isAuto) {
+          if (isEmbedded && !isAuto) {
             await fallbackToBurnIn("内嵌字幕未提取到有效文本");
             return;
           }
@@ -789,17 +816,22 @@ export function PlayerPage({
       } catch (e: any) {
         if (subLoadSeqRef.current !== seq) return;
         console.warn("[subtitle] 前端拉取字幕失败:", e);
-        // 内嵌字幕（尤其是挂载网盘 STRM 远程 MKV）若无法通过 /subtitle/dl 直接提取，自动回退飞牛转码烧录
-        if (track && !track.isExternal && !isAuto) {
-          await fallbackToBurnIn("内嵌字幕直取不可用");
+        // 内嵌字幕（尤其是挂载网盘 STRM 远程 MKV）若直取失败或超时，自动回退飞牛转码烧录
+        if (isEmbedded && !isAuto) {
+          await fallbackToBurnIn(timedOut ? "内嵌字幕直取超时" : "内嵌字幕直取不可用");
           return;
         }
         activeSubRawRef.current = null;
         setSubLoadingGuid(null);
         setActiveSubGuid(null);
         if (!isAuto) {
-          const reason = String(e?.message || "加载失败");
+          const reason = timedOut ? "请求超时" : String(e?.message || "加载失败");
           showOsdText(`字幕加载失败：${reason}`, 3200);
+        }
+      } finally {
+        window.clearTimeout(timer);
+        if (subAbortRef.current === ac) {
+          subAbortRef.current = null;
         }
       }
     },
@@ -835,7 +867,7 @@ export function PlayerPage({
     [mountSubtitleContent, showOsdText],
   );
 
-  // 自动挂载首选字幕（优先中文/默认文本字幕，跳过位图字幕避免刚起播就强转码）
+  // 自动挂载首选字幕（优先外挂中文/默认文本字幕，避免刚起播就卡远程 STRM 内嵌抽取或强转码）
   const autoSubMountedForRef = useRef("");
   useEffect(() => {
     const tracks = snap?.subtitleTracks ?? [];
@@ -844,10 +876,12 @@ export function PlayerPage({
     autoSubMountedForRef.current = activeTarget.guid;
     const renderable = tracks.filter((t) => !t.isBitmap && !isBitmapSubtitleCodec(t.format || t.codec));
     if (renderable.length === 0) return;
+    const externalPool = renderable.filter((t) => t.isExternal);
+    const pool = externalPool.length > 0 ? externalPool : renderable;
     const picked =
-      renderable.find((t) => t.isDefault) ??
-      renderable.find((t) => /zh|chi|chs|cht|中|简|繁/i.test(`${t.language} ${t.title}`)) ??
-      renderable[0];
+      pool.find((t) => t.isDefault) ??
+      pool.find((t) => /zh|chi|chs|cht|中|简|繁/i.test(`${t.language} ${t.title}`)) ??
+      pool[0];
     if (picked) void loadSubtitleTrack(picked.guid, { auto: true });
   }, [snap?.subtitleTracks, activeTarget.guid, loadSubtitleTrack]);
 

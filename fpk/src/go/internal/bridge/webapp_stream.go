@@ -280,6 +280,8 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 	if fileGUID == "" {
 		fileGUID = mediaGUID
 	}
+	// 缓存当前媒体的 STRM / 云盘直链（按用户作用域隔离，供 handleStreamDirect / direct-hls 零转码代理）
+	cacheDirectLinkFromStream(gateway.FromContext(r.Context()).ScopeKey(), mediaGUID, st)
 	// 字幕流归属过滤：优先采用 POST /v/api/v1/stream 返回的当前版本精确字幕流；
 	// 否则按当前 mediaGUID 过滤 stream/list 字幕流，避免多版本/多文件 STRM 混入其他版本的无效字幕轨。
 	subStreams := filterSubStreamsForMedia(st["subtitle_streams"], list["subtitle_streams"], mediaGUID)
@@ -820,6 +822,10 @@ func serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request, target str
 		case http.StatusOK, http.StatusPartialContent:
 			defer resp.Body.Close()
 			copyHeader(w.Header(), resp.Header)
+			ct := strings.ToLower(w.Header().Get("Content-Type"))
+			if strings.HasSuffix(strings.ToLower(signPath), ".vtt") && (ct == "" || strings.Contains(ct, "octet-stream")) {
+				w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+			}
 			w.WriteHeader(resp.StatusCode)
 			_, _ = io.Copy(w, resp.Body)
 			return true
@@ -849,7 +855,11 @@ func rewriteHlsToProxy(content string, base *url.URL, selfBase, qp string) strin
 			return raw
 		}
 		abs := base.ResolveReference(u)
-		return selfBase + strings.TrimLeft(abs.Path, "/") + "?" + qp
+		q := qp
+		if abs.RawQuery != "" {
+			q = abs.RawQuery + "&" + qp
+		}
+		return selfBase + strings.TrimLeft(abs.Path, "/") + "?" + q
 	}
 	lines := strings.Split(content, "\n")
 	for i, line := range lines {
@@ -885,16 +895,37 @@ var directStreamClient = &http.Client{
 }
 
 func mimeForVideoExt(ext string) string {
-	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), ".")) {
-	case "mp4", "m4v":
+	raw := strings.ToLower(strings.TrimSpace(ext))
+	if raw == "" {
+		return ""
+	}
+	tokens := make([]string, 0, 4)
+	for _, tok := range strings.Split(raw, ",") {
+		if t := strings.TrimPrefix(strings.TrimSpace(tok), "."); t != "" {
+			tokens = append(tokens, t)
+		}
+	}
+	has := func(names ...string) bool {
+		for _, tok := range tokens {
+			for _, n := range names {
+				if tok == n {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	// 与前端 normalizeContainerName 保持同优先级（ffmpeg MP4 wrapper 为 "mov,mp4,m4a,..."，mp4 优先于 mov）
+	switch {
+	case has("mp4", "m4v"):
 		return "video/mp4"
-	case "mkv":
+	case has("mkv", "matroska"):
 		return "video/x-matroska"
-	case "webm":
+	case has("webm"):
 		return "video/webm"
-	case "mov":
+	case has("mov", "quicktime"):
 		return "video/quicktime"
-	case "flv":
+	case has("flv"):
 		return "video/x-flv"
 	default:
 		return ""
@@ -958,10 +989,37 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		curURL += "?" + encoded
 	}
 
+	// STRM（cloud_storage_type=9001）与显式 directLink=1：优先代理飞牛 stream 返回的真实直链，
+	// 零转码、无 Mixed Content / CORS 拦截；未命中直链时回退 /v/api/v1/media/range/{mediaGuid}。
+	sameUpstream := true
+	extUA := ""
+	extCookie := ""
+	reqScope := gateway.FromContext(r.Context()).ScopeKey()
+	wantDirectLink := r.URL.Query().Get("directLink") == "1"
+	var dlEntry directLinkEntry
+	var hasDL bool
+	if wantDirectLink {
+		dlEntry, hasDL = b.resolveDirectLinkForMedia(r, creds, reqScope, mediaGUID)
+	} else {
+		dlEntry, hasDL = lookupDirectLink(reqScope, mediaGUID)
+		if hasDL && dlEntry.CloudType != fnCloudTypeSTRM {
+			hasDL = false
+		}
+	}
+	if hasDL && dlEntry.URL != "" && !dlEntry.IsM3u8 {
+		curURL = dlEntry.URL
+		if parsedDL, perr := url.Parse(curURL); perr == nil && upstreamParsed != nil {
+			sameUpstream = strings.EqualFold(parsedDL.Host, upstreamParsed.Host)
+		} else {
+			sameUpstream = false
+		}
+		extUA = dlEntry.UserAgent
+		extCookie = dlEntry.Cookie
+	}
+
 	var resp *http.Response
 	var err error
-	sameUpstream := true
-	for hop := 0; hop < 5; hop++ {
+	for hop := 0; hop < 6; hop++ {
 		req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, curURL, nil)
 		if reqErr != nil {
 			writeErr(w, http.StatusInternalServerError, reqErr.Error())
@@ -982,7 +1040,14 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 				req.Host = creds.Host
 			}
 		} else {
-			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+			if extUA != "" {
+				req.Header.Set("User-Agent", extUA)
+			} else {
+				req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+			}
+			if hop == 0 && extCookie != "" {
+				req.Header.Set("Cookie", extCookie)
+			}
 		}
 		if rg := r.Header.Get("Range"); rg != "" {
 			req.Header.Set("Range", rg)
@@ -1011,8 +1076,12 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 				curURL = nextU.String()
 				sameUpstream = upstreamParsed != nil && strings.EqualFold(nextU.Host, upstreamParsed.Host)
 			} else if strings.HasPrefix(loc, "/") {
-				curURL = upstreamBase + loc
-				sameUpstream = true
+				if curParsed, cerr := url.Parse(curURL); cerr == nil && curParsed.Scheme != "" && curParsed.Host != "" {
+					curURL = curParsed.Scheme + "://" + curParsed.Host + loc
+				} else {
+					curURL = upstreamBase + loc
+					sameUpstream = true
+				}
 			} else {
 				writeErr(w, http.StatusBadGateway, "非法重定向目标")
 				return
@@ -1262,6 +1331,11 @@ func detectSystemCJKFont() string {
 }
 
 func (b *Bridge) handleStreamSubtitleFont(w http.ResponseWriter, r *http.Request) {
+	// 优先代理飞牛影视内置全量 CJK 字体（/v/font/GoNotoCurrent.woff2），确保所有飞牛主机均有中文字形；
+	// 若上游不可用再回落探测本机 /usr/share/fonts 开源中文字体。
+	if b.proxyUpstreamFnFont(w, r) {
+		return
+	}
 	p := detectSystemCJKFont()
 	if p == "" {
 		http.NotFound(w, r)
@@ -1286,6 +1360,7 @@ func (b *Bridge) MountWebappStream(mux *http.ServeMux) {
 	})
 	mux.HandleFunc(prefix+"transcode", b.handleStreamTranscode)
 	mux.HandleFunc(prefix+"reset-audio", b.handleStreamResetAudio)
+	mux.HandleFunc(prefix+"reset-subtitle", b.handleStreamResetSubtitle)
 	mux.HandleFunc(prefix+"stop", b.handleStreamStop)
 	mux.HandleFunc(prefix+"hls/", func(w http.ResponseWriter, r *http.Request) {
 		upstream := strings.TrimPrefix(r.URL.Path, prefix+"hls/")
@@ -1295,6 +1370,15 @@ func (b *Bridge) MountWebappStream(mux *http.ServeMux) {
 		}
 		b.handleStreamHls(w, r, upstream)
 	})
+	mux.HandleFunc(prefix+"direct-hls/", func(w http.ResponseWriter, r *http.Request) {
+		guid := strings.Trim(strings.TrimPrefix(r.URL.Path, prefix+"direct-hls/"), "/")
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
+			return
+		}
+		b.handleStreamDirectHls(w, r, guid)
+	})
+	mux.HandleFunc(prefix+"ext-hls", b.handleStreamExtHls)
 	mux.HandleFunc(prefix+"direct/", func(w http.ResponseWriter, r *http.Request) {
 		guid := strings.Trim(strings.TrimPrefix(r.URL.Path, prefix+"direct/"), "/")
 		if guid == "" {

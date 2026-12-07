@@ -113,6 +113,11 @@ import { useLiquidThemeReveal } from "./components/liquid-theme";
 import { computeUiAlpha } from "./lib/uiOpacity";
 import { normalizeCheck } from "./lib/update";
 import { updateManager } from "./lib/updateManager";
+import {
+  ALLOW_ADULT_MODULES,
+  ALLOW_SELF_UPDATE,
+  ALLOW_THIRD_PARTY_SOURCES,
+} from "./lib/storeEdition";
 import { AppSettings, BgmCalendarItem, ChromeTone, Config, Lib, MediaItem, PersonTarget, PersonWork, PlayItem, PlayTarget, TmdbDiscoverItem, UpdateCheckResult, UpdateDownloadResult } from "./types";
 import "./styles/index.css";
 
@@ -598,6 +603,7 @@ function App() {
      同一版本本次运行只弹一次（promptedVersions 在弹出时即记账，「稍后」后 12 小时
      后的复查也不会再弹同版本；出了更新的版本号才再弹）。 */
   useEffect(() => {
+    if (!ALLOW_SELF_UPDATE) return;
     if (booting || view === "login" || disclaimerOpen) return;
     // [lc-2090] 用户关闭更新提醒：**立即停掉一切**（未触发的 5s 定时器、12h 复查 interval
     // 一并清掉），本 effect 直接退出；重新打开开关时 deps 变化会重新走下面的调度。
@@ -649,6 +655,7 @@ function App() {
 
   // 后台静默下载完成回调：自动弹出「新版本已就绪 / 立即安装」更新页面
   useEffect(() => {
+    if (!ALLOW_SELF_UPDATE) return;
     return updateManager.onBackgroundReady((info, downloaded) => {
       if (settings.updateRemindOff === true) return;
       const ver = info.latestVersion;
@@ -671,7 +678,7 @@ function App() {
      控制台调用 `__aniboxRealUpdate("4.5.0")` 打开可点击的更新弹窗，
      按钮会真正调用 update_download / update_install（点「稍后提醒」将转后台下载并在完成后自动弹出安装更新页）。 */
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
+    if (!import.meta.env.DEV || !ALLOW_SELF_UPDATE) return;
     const openRealUpdate = (version = "4.5.0", type: "full" | "hotfix" = "full") => {
       const info: UpdateCheckResult = {
         hasUpdate: true,
@@ -2294,8 +2301,8 @@ function App() {
               <WatchHistoryView onBack={goHome} onOpenItem={openHistoryItem} />
             </div>
           )}
-          {/* [lc-1907] JavHub 页：番号刮削条目（与网盘接入同款条件挂载），返回走 goHome。 */}
-          {view === "javhub" && (
+          {/* [lc-1907] JavHub 页：番号刮削条目（与网盘接入同款条件挂载），返回走 goHome。商店版移除。 */}
+          {ALLOW_ADULT_MODULES && view === "javhub" && (
             <div className="view-pane active view-in">
               <JavHubPage onBack={goHome} />
             </div>
@@ -2315,9 +2322,8 @@ function App() {
               <NetdiskPage onBack={goHome} />
             </div>
           )}
-          {/* [lc-2629] 资源页：PanHub 全网资源搜索 + 资源站点导航（两 tab 一页）。
-              入口在侧栏「网盘」下面；与网盘页同款条件挂载 + view-in 转场。 */}
-          {view === "resource" && (
+          {/* [lc-2629] 资源页：PanHub 全网资源搜索 + 资源站点导航（两 tab 一页）。商店版移除。 */}
+          {ALLOW_THIRD_PARTY_SOURCES && view === "resource" && (
             <div className="view-pane active view-in">
               <ResourcePage onBack={goHome} />
             </div>
@@ -2337,7 +2343,7 @@ function App() {
                 key={detailItem.guid}
                 base={detailItem}
                 continueList={continueList}
-                webrsOn={!!settings.webrsPanelEnabled}
+                webrsOn={ALLOW_THIRD_PARTY_SOURCES && !!settings.webrsPanelEnabled}
                 movieDetailStyle={settings.movieDetailStyle ?? "editorial"}
                 /* [lc-2396] 详情页版式（剧集/电影共用）：original（原有，默认）| polaris（Polaris 全屏详情页） */
                 detailStyle={settings.detailStyle ?? "polaris"}
@@ -2643,8 +2649,8 @@ function App() {
           onClose={() => setDisclaimerOpen(false)}
         />
       )}
-      {/* [lc-1710] 启动更新提示弹窗：发现新版弹出；点「稍后提醒」后台自动下载，下完再弹出安装更新页面 */}
-      {updatePrompt && (
+      {/* [lc-1710] 启动更新提示弹窗：商店纯净版禁用应用内自更新 */}
+      {ALLOW_SELF_UPDATE && updatePrompt && (
         <UpdatePrompt
           info={updatePrompt.info}
           initialDownloaded={updatePrompt.downloaded ?? null}

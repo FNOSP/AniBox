@@ -23,6 +23,7 @@ import { imgUrl } from "../../lib/images";
 import { buildHeat, fmtDay, heatLevel, type HistoryHeatDay } from "../../lib/watchStats";
 import { useRefresh } from "../../hooks/useRefresh";
 import { MediaItem } from "../../types";
+import { ALLOW_THIRD_PARTY_SOURCES } from "../../lib/storeEdition";
 import { WatchReport } from "./WatchReport";
 
 /** 一条作品播放记录（详情浮层「播放记录」用；Rust aggregate_by_series 产出） */
@@ -89,7 +90,9 @@ type HistoryResp = {
    该筛选会计数为 0 —— 需 Rust 侧同口径放开后才有条目。 */
 type Filter = "全部" | "电影" | "剧集" | "在线源";
 
-const FILTERS: Filter[] = ["全部", "电影", "剧集", "在线源"];
+const FILTERS: Filter[] = ALLOW_THIRD_PARTY_SOURCES
+  ? ["全部", "电影", "剧集", "在线源"]
+  : ["全部", "电影", "剧集"];
 
 /* ── [lc-1620] 展示方式：海报网格（默认）/ 紧凑列表 / 时间线 ──
    口径照抄发现页「媒体库」左栏 TmdbPane 的三视图（timeline/grid/list）+ `.dlib-vbtn` 切换钮。
@@ -221,7 +224,9 @@ export function WatchHistoryView({
   /** [lc-1620] 展示方式（默认海报网格；从 localStorage 恢复） */
   const [view, setView] = useState<ViewMode>(readView);
   /** [lc-1770] 数据源开关：在线源 / 个人视频 是否展示（默认都展示） */
-  const [showWebrs, setShowWebrs] = useState(() => readToggle(TOGGLE_WBRS_KEY));
+  const [showWebrs, setShowWebrs] = useState(
+    () => ALLOW_THIRD_PARTY_SOURCES && readToggle(TOGGLE_WBRS_KEY),
+  );
   const [showPersonal, setShowPersonal] = useState(() => readToggle(TOGGLE_PERSONAL_KEY));
   const [note, setNote] = useState("");
   /** 我的评分/评语（作品键 → 值）；从 items 初始化，保存后就地更新，卡片星星随之刷新 */
@@ -444,19 +449,21 @@ export function WatchHistoryView({
                 {f} ({counts[f]})
               </button>
             ))}
-            {/* [lc-1770] 数据源开关：在线源 / 个人视频 是否展示（on=展示，点击切换；持久化） */}
-            <button
-              className={`hist-pill hist-toggle${showWebrs ? "" : " off"}`}
-              aria-pressed={showWebrs}
-              title="点击切换：观影记录里是否展示在线源（第三方源）播放的条目"
-              onClick={() => {
-                const v = !showWebrs;
-                setShowWebrs(v);
-                try { localStorage.setItem(TOGGLE_WBRS_KEY, v ? "1" : "0"); } catch { /* ignore */ }
-              }}
-            >
-              在线源
-            </button>
+            {/* [lc-1770] 数据源开关：在线源 / 个人视频 是否展示（on=展示，点击切换；持久化）；商店版隐藏在线源 */}
+            {ALLOW_THIRD_PARTY_SOURCES && (
+              <button
+                className={`hist-pill hist-toggle${showWebrs ? "" : " off"}`}
+                aria-pressed={showWebrs}
+                title="点击切换：观影记录里是否展示在线源（第三方源）播放的条目"
+                onClick={() => {
+                  const v = !showWebrs;
+                  setShowWebrs(v);
+                  try { localStorage.setItem(TOGGLE_WBRS_KEY, v ? "1" : "0"); } catch { /* ignore */ }
+                }}
+              >
+                在线源
+              </button>
+            )}
             <button
               className={`hist-pill hist-toggle${showPersonal ? "" : " off"}`}
               aria-pressed={showPersonal}

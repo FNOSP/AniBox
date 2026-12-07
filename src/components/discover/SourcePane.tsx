@@ -37,6 +37,7 @@ import { DuanjuPane } from "./DuanjuPane";
 import { tmdbImg } from "../../lib/images";
 import { readPersist, writePersist } from "../../lib/discoverCache";
 import { fetchTraktDiscover } from "../../lib/trakt";
+import { ALLOW_THIRD_PARTY_SOURCES } from "../../lib/storeEdition";
 import { useRefresh } from "../../hooks/useRefresh";
 import { TmdbDiscoverItem } from "../../types";
 
@@ -77,6 +78,9 @@ const SRC_META: Record<Source, { label: string; tone: string }> = {
   iptv: { label: "IPTV", tone: "iptv" },
   duanju: { label: "短剧", tone: "duanju" },
 };
+const AVAILABLE_SOURCES: Source[] = ALLOW_THIRD_PARTY_SOURCES
+  ? ["tmdb", "trakt", "iptv", "duanju"]
+  : ["tmdb", "trakt"];
 
 /** 「更新于」：形如「周三 下午 9:12」（本机时区、12 小时制；中文上午/下午，非设计稿的 AM/PM） */
 function nowLabel(ts: number): string {
@@ -782,7 +786,7 @@ export function SourcePane({
         {/* ① 顶行：源徽标（TMDB / IPTV / 短剧）—— 点击切换左栏内容源（lc-2076） */}
         <header className="dpane-hd dlib-hd">
           <div className="dlib-row1">
-            {(Object.keys(SRC_META) as Source[]).map((s) => (
+            {AVAILABLE_SOURCES.map((s) => (
               <button
                 key={s}
                 type="button"
@@ -801,14 +805,16 @@ export function SourcePane({
                 {SRC_META[s].label}
               </button>
             ))}
-            {/* 源徽标后的浅字说明（用户定稿文案）：IPTV/短剧是测试功能 + 版权风险规避
-                （第三方公开渠道、本应用不存储） */}
-            <span
-              className="dlib-note"
-              title="IPTV 与短剧为测试功能，内容来自第三方公开渠道，本应用不存储任何节目。"
-            >
-              IPTV 与短剧为测试功能，内容来自第三方公开渠道，本应用不存储任何节目。
-            </span>
+            {ALLOW_THIRD_PARTY_SOURCES && (
+              /* 源徽标后的浅字说明（用户定稿文案）：IPTV/短剧是测试功能 + 版权风险规避
+                 （第三方公开渠道、本应用不存储） */
+              <span
+                className="dlib-note"
+                title="IPTV 与短剧为测试功能，内容来自第三方公开渠道，本应用不存储任何节目。"
+              >
+                IPTV 与短剧为测试功能，内容来自第三方公开渠道，本应用不存储任何节目。
+              </span>
+            )}
           </div>
 
           {/* ②③ 次行/第三行：TMDB 与 Trakt 共用媒体类型 + 排序/视图/统计栏 */}
@@ -953,10 +959,10 @@ export function SourcePane({
 
         {/* ④ 内容区（独立滚动；头部固定）：IPTV / 短剧 = 真面板，TMDB 走三视图 */}
         <div className="dscroll dlib-scroll">
-          {src === "iptv" ? (
+          {ALLOW_THIRD_PARTY_SOURCES && src === "iptv" ? (
             /* [lc-2190] IPTV 已转真面板：自托管 iPTV（akiralereal/iptv）聚合播放列表（见 IptvPane.tsx / iptv.rs） */
             <IptvPane active={active} />
-          ) : src === "duanju" ? (
+          ) : ALLOW_THIRD_PARTY_SOURCES && src === "duanju" ? (
             /* [lc-2078] 短剧已转真面板：guoapp Go 核心 FFI 接入（见 DuanjuPane.tsx / duanju.rs） */
             <DuanjuPane />
           ) : (

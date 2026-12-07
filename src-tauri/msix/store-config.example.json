@@ -1,0 +1,9 @@
+{
+  "_comment": "复制本文件为同目录 store-config.local.json（已加入 .gitignore，绝不入库），填入 Partner Center「产品管理 -> 产品标识」中的真实字段。",
+  "displayName": "AniBox Player",
+  "identityName": "替换为PartnerCenter分配的Package/Identity/Name",
+  "publisher": "CN=替换为PartnerCenter分配的PublisherGUID",
+  "publisherDisplayName": "替换为你的开发者显示名",
+  "description": "AniBox Player —— 面向私有云媒体库与多云盘的 Windows 桌面播放器，内置 mpv 硬件解码与元数据增强。",
+  "storeProductId": ""
+}

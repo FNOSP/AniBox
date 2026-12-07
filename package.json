@@ -17,7 +17,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:msix": "pwsh -NoProfile -ExecutionPolicy Bypass -File tools/build-msix.ps1"
   },
   "dependencies": {
     "@paper-design/shaders": "^0.0.83",

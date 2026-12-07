@@ -167,3 +167,10 @@ src-tauri/resources/danmu-api/.cache/
 /tools/packager-web.ps1
 /tools/packager/
 /AniBox-logo.png
+
+# Microsoft Store MSIX 本地配置、staging 与证书产物（不入库）
+/src-tauri/msix/store-config.local.json
+/src-tauri/msix/staged/
+*.msix
+*.cer
+*.pfx

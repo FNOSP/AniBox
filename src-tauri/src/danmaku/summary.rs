@@ -351,7 +351,7 @@ pub async fn danmaku_detail_summary(
             if season_num > 0 && ep_num > 0 {
                 shared_map::resolve(
                     http,
-                    shared_map::DEFAULT_BASE,
+                    shared_map::effective_base(),
                     &title_clean,
                     season_num,
                     ep_num,

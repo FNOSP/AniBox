@@ -255,18 +255,24 @@ async fn get_json(url: &str, proxy: Option<&str>) -> Result<Value, String> {
 ///   1. 自建镜像的 `/pixiv-api/` 前缀（Cloudflare 出口解析干净，但可能撞 pixiv WAF）
 ///   2. 公共图片镜像域（它们只反代图片，不能用于 API）
 /// 只有第 1 条对 API 有效，所以候选是「镜像 → 直连」两条，谁通就用谁。
-fn api_candidates(url: &str) -> Vec<String> {
+fn api_candidates_with_secret(url: &str, has_secret: bool) -> Vec<String> {
     let mut out = Vec::new();
-    // 镜像候选：https://pixiv.690075.xyz/pixiv-api/<rest>
-    if let Some(rest) = url.strip_prefix("https://www.pixiv.net/") {
-        out.push(format!(
-            "https://{}{}{}",
-            IMG_MIRRORS[0], API_MIRROR_PREFIX, rest
-        ));
+    // 仅持有官方镜像密钥时才尝试自建镜像；无密钥（fork 构建）直接走官网 www.pixiv.net
+    if has_secret {
+        if let Some(rest) = url.strip_prefix("https://www.pixiv.net/") {
+            out.push(format!(
+                "https://{}{}{}",
+                IMG_MIRRORS[0], API_MIRROR_PREFIX, rest
+            ));
+        }
     }
     // 直连兜底（DNS 干净的环境下这条路最快）
     out.push(url.to_string());
     out
+}
+
+fn api_candidates(url: &str) -> Vec<String> {
+    api_candidates_with_secret(url, crate::mirror_sign::bgm_secret().is_some())
 }
 
 async fn get_json_with_cookie(
@@ -299,6 +305,7 @@ async fn get_json_once(
     proxy: Option<&str>,
 ) -> Result<Value, String> {
     let mut req = client(proxy).await?.get(url).headers(web_headers());
+    req = crate::mirror_sign::maybe_apply_own_auth(req, url, "GET", "");
     // 只在有非空 cookie 时附加，且走 header（不经 URL，避免落进访问日志）
     if let Some(c) = cookie.map(str::trim).filter(|s| !s.is_empty()) {
         match reqwest::header::HeaderValue::from_str(c) {
@@ -345,6 +352,7 @@ async fn get_json_once(
 /// 把 `i.pximg.net` 的 URL 换成镜像 host（路径原样保留）。
 ///
 /// `s.pximg.net` 必须排除 —— 那些镜像不服务该子域（实测 NXDOMAIN）。
+#[cfg_attr(not(test), allow(dead_code))]
 fn to_mirror(url: &str, mirror: &str) -> String {
     if !url.starts_with("https://i.pximg.net/") {
         return url.to_string();
@@ -352,7 +360,17 @@ fn to_mirror(url: &str, mirror: &str) -> String {
     url.replacen("https://i.pximg.net", &format!("https://{mirror}"), 1)
 }
 
+/// 把 `i.pximg.net` 的 URL 转为应用内 `/__px/<rest>` 代理路径（交由 `imgproto` 统一处理：
+/// 有 `FNTV_BGM_SECRET` 时签名走 `pixiv.690075.xyz`，无密钥时直接走官网 `i.pximg.net` + Referer）。
+fn to_proxy_img(url: &str) -> String {
+    if let Some(rest) = url.strip_prefix("https://i.pximg.net/") {
+        return format!("/__px/{rest}");
+    }
+    url.to_string()
+}
+
 /// 当前生效的图片镜像 host（设置面板可覆盖；默认第一个）。
+#[allow(dead_code)]
 fn effective_mirror() -> String {
     // 目前只有内置候选；后续可在 config 里加自定义项
     IMG_MIRRORS[0].to_string()
@@ -367,14 +385,13 @@ fn map_ranking_item(c: &Value) -> Option<Value> {
     if raw_url.is_empty() {
         return None;
     }
-    let mirror = effective_mirror();
-    let thumb = to_mirror(raw_url, &mirror);
+    let thumb = to_proxy_img(raw_url);
     // 原图：把 ranking 给的 `/c/480x960/img-master/...master1200.jpg` 换成原图路径。
     // ranking 的 url 带 `/c/480x960` 缩放段，原图要去掉该段并把 `_master1200` → 无后缀。
     let original = raw_url
         .replace("/c/480x960/img-master/", "/img-original/")
         .replace("_master1200", "");
-    let full = to_mirror(&original, &mirror);
+    let full = to_proxy_img(&original);
 
     let tags: Vec<String> = c
         .get("tags")
@@ -501,7 +518,6 @@ pub async fn pixiv_search(
             if thumb.is_empty() {
                 return None;
             }
-            let mirror = effective_mirror();
             let full = thumb
                 .replace("/c/250x250_80_a2/img-master/", "/img-original/")
                 .replace("/c/540x540_70/img-master/", "/img-original/")
@@ -513,8 +529,8 @@ pub async fn pixiv_search(
                 "user": c.get("userName").and_then(|v| v.as_str()).unwrap_or(""),
                 "w": c.get("width").and_then(|v| v.as_i64()).unwrap_or(0),
                 "h": c.get("height").and_then(|v| v.as_i64()).unwrap_or(0),
-                "thumb": to_mirror(thumb, &mirror),
-                "full": to_mirror(&full, &mirror),
+                "thumb": to_proxy_img(thumb),
+                "full": to_proxy_img(&full),
                 "tags": c.get("tags").and_then(|t| t.as_array())
                     .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>())
                     .unwrap_or_default(),
@@ -562,7 +578,6 @@ pub async fn pixiv_detail(
     if orig.is_empty() {
         return Err("Pixiv 详情未返回原图地址（可能已删除或受限）".into());
     }
-    let mirror = effective_mirror();
     // 生成每张图的 URL：`..._p0.jpg` → `_p{0..pages-1}.jpg`
     let all: Vec<String> = (0..pages)
         .map(|i| {
@@ -571,7 +586,7 @@ pub async fn pixiv_detail(
             } else {
                 orig.replace("_p0.", &format!("_p{i}."))
             };
-            to_mirror(&u, &mirror)
+            to_proxy_img(&u)
         })
         .collect();
     let tags: Vec<Value> = b
@@ -655,7 +670,6 @@ pub async fn pixiv_following(
         .and_then(|d| d.as_array())
         .cloned()
         .unwrap_or_default();
-    let mirror = effective_mirror();
     let items: Vec<Value> = thumbs
         .iter()
         .filter_map(|c| {
@@ -675,8 +689,8 @@ pub async fn pixiv_following(
                 "user": c.get("userName").and_then(|v| v.as_str()).unwrap_or(""),
                 "w": c.get("width").and_then(|v| v.as_i64()).unwrap_or(0),
                 "h": c.get("height").and_then(|v| v.as_i64()).unwrap_or(0),
-                "thumb": to_mirror(thumb, &mirror),
-                "full": to_mirror(&full, &mirror),
+                "thumb": to_proxy_img(thumb),
+                "full": to_proxy_img(&full),
                 "tags": c.get("tags").and_then(|t| t.as_array())
                     .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>())
                     .unwrap_or_default(),
@@ -893,6 +907,18 @@ mod tests {
             to_mirror("https://www.pixiv.net/x", "i.pixiv.re"),
             "https://www.pixiv.net/x"
         );
+        assert_eq!(
+            to_proxy_img("https://i.pximg.net/img-original/img/x_p0.jpg"),
+            "/__px/img-original/img/x_p0.jpg"
+        );
+        // 无密钥时跳过自建镜像，只直连官网
+        assert_eq!(
+            api_candidates_with_secret("https://www.pixiv.net/ranking.php", false),
+            vec!["https://www.pixiv.net/ranking.php"]
+        );
+        let with_sec = api_candidates_with_secret("https://www.pixiv.net/ranking.php", true);
+        assert_eq!(with_sec.len(), 2);
+        assert!(with_sec[0].starts_with("https://pixiv.690075.xyz/pixiv-api/"));
     }
 
     #[test]

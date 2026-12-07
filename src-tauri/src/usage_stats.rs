@@ -57,13 +57,19 @@ pub fn parse_endpoints(raw: &str) -> Vec<String> {
         .collect()
 }
 
-/// 实际使用的端点：`FNTV_STATS_ENDPOINT`（非空）优先，否则用旧项目默认值。
+/// 实际使用的端点：`FNTV_STATS_ENDPOINT`（非空）优先；否则仅官方构建（持有准入密钥）
+/// 上报至默认自建端点，第三方 fork 构建返回空列表（不上报至官方服务）。
 pub fn endpoints() -> Vec<String> {
-    let raw = std::env::var("FNTV_STATS_ENDPOINT")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_ENDPOINTS.to_string());
-    parse_endpoints(&raw)
+    if let Ok(raw) = std::env::var("FNTV_STATS_ENDPOINT") {
+        if !raw.trim().is_empty() {
+            return parse_endpoints(&raw);
+        }
+    }
+    if crate::mirror_sign::has_official_service_access() {
+        parse_endpoints(DEFAULT_ENDPOINTS)
+    } else {
+        Vec::new()
+    }
 }
 
 // ───────────────────────── 匿名 ID ─────────────────────────
@@ -288,9 +294,13 @@ pub async fn ping(app: &AppHandle, force: bool) -> Result<bool, String> {
     let mut last_err = String::new();
     for base in &eps {
         let url = format!("{base}{PING_PATH}");
-        match http()
-            .post(&url)
-            .timeout(Duration::from_secs(TIMEOUT_SECS))
+        let rb = crate::mirror_sign::maybe_apply_own_auth(
+            http().post(&url).timeout(Duration::from_secs(TIMEOUT_SECS)),
+            &url,
+            "POST",
+            "",
+        );
+        match rb
             .json(&payload)
             .send()
             .await

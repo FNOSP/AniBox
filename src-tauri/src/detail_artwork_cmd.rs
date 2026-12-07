@@ -129,7 +129,10 @@ pub fn resolve_source(src: &str) -> Result<String, String> {
     } else {
         format!("/t/p/original{p}")
     };
-    Ok(format!("{}/img{tail}", crate::imgproto::TMDB_IMG_BASE))
+    Ok(crate::imgproto::tmdb_img_url(
+        &tail,
+        crate::imgproto::tmdb_secret().is_some(),
+    ))
 }
 
 /// 下载图片字节。复用与 `/__tmdb/` 相同的上游抓取实现（超时/UA/重试口径一致），
@@ -144,9 +147,13 @@ async fn fetch_image_bytes(url: &str) -> Result<(String, Vec<u8>), String> {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     });
-    let resp = c
-        .get(url)
-        .header("accept", "image/*,*/*")
+    let mut rb = c.get(url).header("accept", "image/*,*/*");
+    if let Some(rest) = url.strip_prefix(crate::imgproto::TMDB_IMG_BASE) {
+        if let Some(secret) = crate::imgproto::tmdb_secret() {
+            rb = crate::mirror_sign::apply_auth(rb, &secret, "GET", rest, "");
+        }
+    }
+    let resp = rb
         .send()
         .await
         .map_err(|e| format!("艺术图下载失败: {e}"))?;
@@ -183,25 +190,26 @@ mod tests {
     /// 正确输入是 TMDB file_path（`/abc.jpg`），由后端拼镜像地址。
     #[test]
     fn resolve_source_accepts_tmdb_file_path() {
+        let has_secret = crate::imgproto::tmdb_secret().is_some();
         // ① 纯 TMDB file_path（前端现在传的形态）
         assert_eq!(
             resolve_source("/abc123.jpg").unwrap(),
-            "https://tmdb.690075.xyz/img/t/p/original/abc123.jpg"
+            crate::imgproto::tmdb_img_url("/t/p/original/abc123.jpg", has_secret)
         );
         // ② 已经是 t/p/<size> 形态：不再套一层
         assert_eq!(
             resolve_source("/t/p/w780/abc.jpg").unwrap(),
-            "https://tmdb.690075.xyz/img/t/p/w780/abc.jpg"
+            crate::imgproto::tmdb_img_url("/t/p/w780/abc.jpg", has_secret)
         );
         // ③ 本项目代理路径：去掉 /__tmdb 前缀后处理
         assert_eq!(
             resolve_source("/__tmdb/t/p/w780/abc.jpg").unwrap(),
-            "https://tmdb.690075.xyz/img/t/p/w780/abc.jpg"
+            crate::imgproto::tmdb_img_url("/t/p/w780/abc.jpg", has_secret)
         );
         // ④ 无前导斜杠也接受（容错）
         assert_eq!(
             resolve_source("abc.jpg").unwrap(),
-            "https://tmdb.690075.xyz/img/t/p/original/abc.jpg"
+            crate::imgproto::tmdb_img_url("/t/p/original/abc.jpg", has_secret)
         );
     }
 

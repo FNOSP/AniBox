@@ -25,13 +25,19 @@ use tauri::{AppHandle, Manager};
 use crate::disk_cache;
 use crate::AppState;
 
-/// TMDB 图片域（镜像反代 image.tmdb.org；**免签名**，见 tmdb-mirror worker.js 注释）
+/// TMDB 图片域（镜像反代 image.tmdb.org；签名轨，与 API 同密钥 `FNTV_TMDB_SECRET`）
 /// [lc-2418] pub：detail_artwork_cmd 拼「图片偏好」的下载地址时复用同一个基址
 pub const TMDB_IMG_BASE: &str = "https://tmdb.690075.xyz";
+/// TMDB 图片官方直连域（无 `FNTV_TMDB_SECRET` 时强制直连官网，不走自建镜像）
+pub const TMDB_IMG_DIRECT: &str = "https://image.tmdb.org";
 /// Bangumi 图片域（直连 —— 仅作无密钥时的退路；[lc-1569] 客户端侧已被 DNS 污染，正常走镜像）
 const BGM_IMG_BASE: &str = "https://lain.bgm.tv";
 /// [lc-1569] BGM 图片镜像（自建，签名轨）：`/img/*` → lain.bgm.tv，边缘缓存 30 天
 const BGM_MIRROR_BASE: &str = "https://bgm.690075.xyz";
+/// Pixiv 图片镜像（自建，签名轨，复用 `FNTV_BGM_SECRET`）
+const PIXIV_MIRROR_BASE: &str = "https://pixiv.690075.xyz";
+/// Pixiv 官方图片域（无密钥时直连官网并补官方 Referer）
+const PIXIV_IMG_DIRECT: &str = "https://i.pximg.net";
 /// [lc-2442] 社区图公开域（anibox-public 自定义域；c/=full t/=thumb，30 天生命周期）
 const CM_IMG_BASE: &str = "https://img.690075.xyz";
 
@@ -117,6 +123,33 @@ enum Target {
     },
 }
 
+/// TMDB 图片的取图 URL：有 `FNTV_TMDB_SECRET` → 自建镜像 `/img/*`（签名轨）；
+/// 无密钥（第三方 fork 构建）→ 直接走官网 `https://image.tmdb.org/*`。
+pub fn tmdb_img_url(rest: &str, has_secret: bool) -> String {
+    let clean = rest.trim_start_matches('/');
+    if has_secret {
+        format!("{TMDB_IMG_BASE}/img/{clean}")
+    } else {
+        format!("{TMDB_IMG_DIRECT}/{clean}")
+    }
+}
+
+/// TMDB 准入密钥（与 tmdb.rs 同一来源：运行时 env → 编译期注入）。
+pub fn tmdb_secret() -> Option<String> {
+    crate::mirror_sign::tmdb_secret()
+}
+
+/// Pixiv 图片的取图 URL：有 `FNTV_BGM_SECRET` → 自建镜像（签名轨）；
+/// 无密钥（第三方 fork 构建）→ 直接走官网 `https://i.pximg.net/*`（请求时附官方 Referer）。
+fn pixiv_img_url(rest: &str, has_secret: bool) -> String {
+    let clean = rest.trim_start_matches('/');
+    if has_secret {
+        format!("{PIXIV_MIRROR_BASE}/{clean}")
+    } else {
+        format!("{PIXIV_IMG_DIRECT}/{clean}")
+    }
+}
+
 /// [lc-1569] BGM 图片的取图 URL：有镜像密钥 → 自建镜像 `/img/*`（签名轨，与 API 同密钥）；
 /// 无密钥 → 退回直连（其它网络环境/未配置时仍可用，与 bgm.rs 的「缺密钥降级」同哲学）。
 fn bgm_img_url(rest: &str, has_secret: bool) -> String {
@@ -129,7 +162,7 @@ fn bgm_img_url(rest: &str, has_secret: bool) -> String {
 
 /// BGM 准入密钥（与 bgm.rs 同一来源：运行时 env → 编译期注入）。
 fn bgm_secret() -> Option<String> {
-    crate::mirror_sign::resolve_secret("FNTV_BGM_SECRET", option_env!("FNTV_BGM_SECRET"))
+    crate::mirror_sign::bgm_secret()
 }
 
 /// 相对路径安全闸：拒绝空段、`..`、反斜杠、控制字符（防穿透到上游别的路径）。
@@ -231,13 +264,25 @@ fn resolve_target(path: &str) -> Result<Target, (u16, String)> {    if path.is_e
         }
         return Ok(Target::Public {
             key: format!("img:tmdb:{rest}"),
-            url: format!("{TMDB_IMG_BASE}/img/{rest}"),
+            url: tmdb_img_url(rest, tmdb_secret().is_some()),
+        });
+    }
+    if let Some(rest) = path.strip_prefix("/__px/") {
+        if !safe_rel(rest) {
+            return Err((400, "bad pixiv path".into()));
+        }
+        return Ok(Target::Public {
+            key: format!("img:px:{rest}"),
+            url: pixiv_img_url(rest, bgm_secret().is_some()),
         });
     }
     if let Some(rest) = path.strip_prefix("/__cm/") {
         // [lc-2442] 社区图（img.690075.xyz 公开桶 c/ t/）：必须走本代理 —— 否则
         // <img> 直连外部 HTTP 图完全绕开 disk_cache，30 天后云端删了本地什么都没有。
-        // rest 形如 "c/img_x.jpg" / "t/img_x.jpg"；私有图（f/）不走这里（raw 端点带鉴权）。
+        // 非官方构建（无自有服务密钥）直接拒绝，避免 fork 占用自建图床带宽。
+        if !crate::mirror_sign::has_official_service_access() {
+            return Err((404, "community image service disabled".into()));
+        }
         if !safe_rel(rest) {
             return Err((400, "bad community path".into()));
         }
@@ -557,6 +602,16 @@ async fn fetch_public_image_once(url: &str) -> Result<(String, Vec<u8>), (u16, S
         if let Some(secret) = bgm_secret() {
             rb = crate::mirror_sign::apply_auth(rb, &secret, "GET", &url[BGM_MIRROR_BASE.len()..], "");
         }
+    } else if url.starts_with(TMDB_IMG_BASE) {
+        if let Some(secret) = tmdb_secret() {
+            rb = crate::mirror_sign::apply_auth(rb, &secret, "GET", &url[TMDB_IMG_BASE.len()..], "");
+        }
+    } else if url.starts_with(PIXIV_MIRROR_BASE) {
+        if let Some(secret) = bgm_secret() {
+            rb = crate::mirror_sign::apply_auth(rb, &secret, "GET", &url[PIXIV_MIRROR_BASE.len()..], "");
+        }
+    } else if url.starts_with(PIXIV_IMG_DIRECT) {
+        rb = rb.header("referer", "https://www.pixiv.net/");
     }
     let resp = rb.send().await.map_err(|e| (502, format!("img upstream: {e}")))?;
     let status = resp.status().as_u16();
@@ -846,17 +901,28 @@ mod tests {
         assert!(ct2.starts_with("image/") && bytes2.len() > 100, "头像应是有效图片");
     }
 
-    /// 路径闸门（不触网）：`__tmdb/__bgm` 前缀解析 + `..`/反斜杠/空段一律拒绝。
+    /// 路径闸门（不触网）：`__tmdb/__bgm/__px` 前缀解析 + `..`/反斜杠/空段一律拒绝。
     #[test]
     fn target_resolution_and_path_guard() {
         use super::{resolve_target, Target};
         match resolve_target("/__tmdb/t/p/w500/a.jpg").expect("应解析") {
             Target::Public { key, url } => {
                 assert_eq!(key, "img:tmdb:t/p/w500/a.jpg");
-                assert_eq!(url, format!("{TMDB_IMG_BASE}/img/t/p/w500/a.jpg"));
+                assert_eq!(url, super::tmdb_img_url("t/p/w500/a.jpg", super::tmdb_secret().is_some()));
             }
             _ => panic!("应是 Public 目标"),
         }
+        match resolve_target("/__px/img-master/img/x_p0_master1200.jpg").expect("应解析") {
+            Target::Public { key, url } => {
+                assert_eq!(key, "img:px:img-master/img/x_p0_master1200.jpg");
+                assert_eq!(
+                    url,
+                    super::pixiv_img_url("img-master/img/x_p0_master1200.jpg", super::bgm_secret().is_some())
+                );
+            }
+            _ => panic!("应是 Public 目标"),
+        }
+        assert!(resolve_target("/__px/../secret.jpg").is_err(), "Pixiv 必须拒绝 ..");
         match resolve_target("/__bgm/pic/user/l/1.jpg").expect("应解析") {
             Target::Public { key, url } => {
                 assert_eq!(key, "img:bgm:pic/user/l/1.jpg");
@@ -873,23 +939,44 @@ mod tests {
         assert!(resolve_target("/__tmdb/../secret").is_err(), "必须拒绝 ..");
         assert!(resolve_target("/__tmdb/a//b.jpg").is_err(), "必须拒绝空段");
         assert!(resolve_target("/").is_err());
-        // [lc-2442] 社区图分支：key 带分组段 img:cm:（disk_cache 子限额用），URL 走公开域
-        match resolve_target("/__cm/c/img_ABCDEFGHIJKLMNOPQRSTUVWXYZ1.jpg").expect("应解析") {
-            Target::Public { key, url } => {
-                assert_eq!(key, "img:cm:c/img_ABCDEFGHIJKLMNOPQRSTUVWXYZ1.jpg");
-                assert_eq!(url, format!("{CM_IMG_BASE}/c/img_ABCDEFGHIJKLMNOPQRSTUVWXYZ1.jpg"));            }
-            _ => panic!("应是 Public 目标"),
+        // [lc-2442] 社区图分支：仅在具备官方服务密钥时放行，无密钥（fork 构建）一律拒绝
+        if crate::mirror_sign::has_official_service_access() {
+            match resolve_target("/__cm/c/img_ABCDEFGHIJKLMNOPQRSTUVWXYZ1.jpg").expect("应解析") {
+                Target::Public { key, url } => {
+                    assert_eq!(key, "img:cm:c/img_ABCDEFGHIJKLMNOPQRSTUVWXYZ1.jpg");
+                    assert_eq!(url, format!("{CM_IMG_BASE}/c/img_ABCDEFGHIJKLMNOPQRSTUVWXYZ1.jpg"));
+                }
+                _ => panic!("应是 Public 目标"),
+            }
+        } else {
+            assert!(resolve_target("/__cm/c/img_ABCDEFGHIJKLMNOPQRSTUVWXYZ1.jpg").is_err());
         }
         assert!(resolve_target("/__cm/../f/secret.jpg").is_err(), "社区分支同样拒绝 ..");
     }
 
-    /// [lc-1569] BGM 图片两分支（纯函数、不依赖环境）：有密钥 → 镜像 `/img/*`；无 → 直连。
+    /// [lc-1569] 镜像/直连两分支（纯函数、不依赖环境）：有密钥 → 自建镜像；无密钥 → 官方直连。
     #[test]
     fn bgm_img_url_branches() {
         assert_eq!(bgm_img_url("pic/x.jpg", false), format!("{BGM_IMG_BASE}/pic/x.jpg"));
         assert_eq!(
             bgm_img_url("pic/x.jpg?r=1&hd=1", true),
             format!("{BGM_MIRROR_BASE}/img/pic/x.jpg?r=1&hd=1")
+        );
+        assert_eq!(
+            super::tmdb_img_url("t/p/w500/a.jpg", false),
+            format!("{}/t/p/w500/a.jpg", super::TMDB_IMG_DIRECT)
+        );
+        assert_eq!(
+            super::tmdb_img_url("t/p/w500/a.jpg", true),
+            format!("{TMDB_IMG_BASE}/img/t/p/w500/a.jpg")
+        );
+        assert_eq!(
+            super::pixiv_img_url("img-original/img/a.jpg", false),
+            format!("{}/img-original/img/a.jpg", super::PIXIV_IMG_DIRECT)
+        );
+        assert_eq!(
+            super::pixiv_img_url("img-original/img/a.jpg", true),
+            format!("{}/img-original/img/a.jpg", super::PIXIV_MIRROR_BASE)
         );
     }
 

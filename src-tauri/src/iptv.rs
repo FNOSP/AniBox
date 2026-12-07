@@ -113,9 +113,14 @@ pub fn normalize_sources(list: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// 内置默认源列表（给设置面板回显/占位用；`DEFAULT_SOURCES` 的 owned 形式）。
+/// 内置默认源列表（给设置面板回显/占位用）。
+/// 仅持有官方镜像密钥时返回自建托管源；第三方 fork 构建返回空列表（可由用户自行配置自定义源）。
 pub fn default_sources() -> Vec<String> {
-    DEFAULT_SOURCES.iter().map(|s| s.to_string()).collect()
+    if crate::mirror_sign::has_official_service_access() {
+        DEFAULT_SOURCES.iter().map(|s| s.to_string()).collect()
+    } else {
+        Vec::new()
+    }
 }
 
 /// 当前生效的源集合 → `(sources, custom)`：
@@ -269,8 +274,8 @@ fn now_ms() -> u64 {
 
 /// 拉一个源并解析（失败返回 Err 供调用方记录）。
 async fn fetch_one(src: &str) -> Result<Vec<Value>, String> {
-    let resp = client()
-        .get(src)
+    let rb = crate::mirror_sign::maybe_apply_own_auth(client().get(src), src, "GET", "");
+    let resp = rb
         .send()
         .await
         .map_err(|e| format!("{src}: {e}"))?;

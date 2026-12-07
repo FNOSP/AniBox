@@ -84,6 +84,65 @@ pub fn resolve_secret(runtime_var: &str, compile_time: Option<&'static str>) -> 
     None
 }
 
+/// TMDB 镜像准入密钥（运行时 `FNTV_TMDB_SECRET` → 编译期注入 → None）。
+pub fn tmdb_secret() -> Option<String> {
+    resolve_secret("FNTV_TMDB_SECRET", option_env!("FNTV_TMDB_SECRET"))
+}
+
+/// Bangumi / Trakt / JAV / Pixiv 与自托管服务共用的准入密钥（运行时 `FNTV_BGM_SECRET` → 编译期注入 → None）。
+pub fn bgm_secret() -> Option<String> {
+    resolve_secret("FNTV_BGM_SECRET", option_env!("FNTV_BGM_SECRET"))
+}
+
+/// GitHub 镜像准入密钥（运行时 `FNTV_GH_SECRET` → 编译期注入 → None）。
+pub fn gh_secret() -> Option<String> {
+    resolve_secret("FNTV_GH_SECRET", option_env!("FNTV_GH_SECRET"))
+}
+
+/// 是否具备官方自托管服务准入资格（含 `inbox/iptv/ai/stats/img.690075.xyz`）。
+///
+/// 第三方 fork 在未注入官方密钥时构建出的包，此函数恒为 `false`：
+/// - 第三方镜像轨（TMDB/BGM/Trakt/JAV/Pixiv/GitHub）一律直连官方域名；
+/// - 自托管业务域默认不连接，避免非官方构建占用自建服务器额度。
+pub fn has_official_service_access() -> bool {
+    bgm_secret().is_some()
+}
+
+/// 判断 URL 是否指向自建镜像/服务域（`*.690075.xyz` 或官方 `122983191.workers.dev`）。
+pub fn is_own_service_url(raw_url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(raw_url) else {
+        return false;
+    };
+    let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+    host == "690075.xyz"
+        || host.ends_with(".690075.xyz")
+        || host.ends_with(".122983191.workers.dev")
+}
+
+/// 若请求指向自建域且持有 `FNTV_BGM_SECRET`，自动附带准入三件套签名头。
+/// 对自定义自建地址或单测 `127.0.0.1` 不加干扰头。
+pub fn maybe_apply_own_auth(
+    rb: reqwest::RequestBuilder,
+    raw_url: &str,
+    method: &str,
+    body: &str,
+) -> reqwest::RequestBuilder {
+    if !is_own_service_url(raw_url) {
+        return rb;
+    }
+    let Some(secret) = bgm_secret() else {
+        return rb;
+    };
+    let Ok(u) = reqwest::Url::parse(raw_url) else {
+        return rb;
+    };
+    let pwq = match u.query() {
+        Some(q) if !q.is_empty() => format!("{}?{q}", u.path()),
+        _ => u.path().to_string(),
+    };
+    apply_auth(rb, &secret, &method.to_ascii_uppercase(), &pwq, body)
+}
+
 /// 端点列表：环境变量 `var`（逗号分隔）覆盖 → 默认值；去空白/去尾斜杠/丢空项。
 pub fn resolve_endpoints(var: &str, default: &str) -> Vec<String> {
     let raw = std::env::var(var).unwrap_or_default();
@@ -221,5 +280,14 @@ mod tests {
         // 不依赖真实环境变量（避免测试间串扰）：只验证默认值分支的解析行为
         let eps = resolve_endpoints("FNTV_TEST_ENDPOINT_UNSET_XYZ", "https://a.example/, https://b.example/");
         assert_eq!(eps, vec!["https://a.example", "https://b.example"]);
+    }
+
+    #[test]
+    fn own_service_url_detection() {
+        assert!(is_own_service_url("https://tmdb.690075.xyz/img/t/p/w500/a.jpg"));
+        assert!(is_own_service_url("https://inbox.690075.xyz/v2/feed"));
+        assert!(is_own_service_url("https://fntv-stats.122983191.workers.dev/ping"));
+        assert!(!is_own_service_url("https://image.tmdb.org/t/p/w500/a.jpg"));
+        assert!(!is_own_service_url("http://127.0.0.1:8080/ping"));
     }
 }

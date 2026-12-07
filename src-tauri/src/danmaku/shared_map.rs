@@ -25,7 +25,13 @@ use std::time::Duration;
 ///
 /// 与 `bgm.690075.xyz` / `tmdb.690075.xyz` 同一套自托管模式。留空则该功能**整体关闭**
 /// （不发起任何请求），便于自建用户完全离线使用。
+#[allow(dead_code)]
 pub const DEFAULT_BASE: &str = "https://inbox.690075.xyz";
+
+/// 当前生效的共享映射根地址：无官方服务密钥时返回空串，自动静默关闭（不连官方服务）。
+pub fn effective_base() -> &'static str {
+    crate::community::base_url()
+}
 
 /// 解析超时。短是刻意的：这是加速层，慢就不该等。
 const RESOLVE_TIMEOUT_MS: u64 = 2500;
@@ -95,14 +101,18 @@ pub async fn resolve(
         return None;
     }
     let url = format!("{}/v1/map/resolve", base.trim().trim_end_matches('/'));
-    let resp = http
-        .post(&url)
+    let rb = crate::mirror_sign::maybe_apply_own_auth(
+        http.post(&url).timeout(Duration::from_millis(RESOLVE_TIMEOUT_MS)),
+        &url,
+        "POST",
+        "",
+    );
+    let resp = rb
         .json(&json!({
             "title": title.trim(),
             "season": season,
             "episode": episode,
         }))
-        .timeout(Duration::from_millis(RESOLVE_TIMEOUT_MS))
         .send()
         .await
         .ok()?;
@@ -163,10 +173,15 @@ pub async fn save(
     if let Some(t) = episode_title.filter(|t| !t.trim().is_empty()) {
         sel["episodeTitle"] = json!(t.trim());
     }
-    let resp = http
-        .post(&url)
-        .header("X-Anibox-Token", token.trim())
-        .header("X-Anibox-Device", device)
+    let rb = crate::mirror_sign::maybe_apply_own_auth(
+        http.post(&url)
+            .header("X-Anibox-Token", token.trim())
+            .header("X-Anibox-Device", device),
+        &url,
+        "POST",
+        "",
+    );
+    let resp = rb
         .json(&json!({
             "title": title.trim(),
             "season": season,

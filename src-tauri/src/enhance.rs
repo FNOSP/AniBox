@@ -33,6 +33,22 @@ use crate::AppState;
 /// 占位指向 AniBox 官方桶的约定路径，桶未就绪时下载入口报「服务未配置」而不是空转。
 pub const AI_ENHANCE_MANIFEST_URL: &str = "https://ai.690075.xyz/manifest.json";
 
+/// 实际使用的远端 manifest 地址：优先环境变量 `ANIBOX_AI_MANIFEST_URL`；
+/// 否则仅官方构建（含准入密钥）使用 `AI_ENHANCE_MANIFEST_URL`，fork 构建不连官方桶。
+fn resolve_manifest_url() -> Result<String, String> {
+    if let Ok(v) = std::env::var("ANIBOX_AI_MANIFEST_URL") {
+        let t = v.trim();
+        if !t.is_empty() {
+            return Ok(t.to_string());
+        }
+    }
+    if crate::mirror_sign::has_official_service_access() {
+        Ok(AI_ENHANCE_MANIFEST_URL.to_string())
+    } else {
+        Err("当前为非官方构建，未启用官方 AI 增强组件源；如需使用请自行部署并设置环境变量 ANIBOX_AI_MANIFEST_URL".into())
+    }
+}
+
 /// 组件根目录。
 pub fn enhance_root(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("ai-enhance"))
@@ -473,7 +489,8 @@ pub async fn ai_enhance_download(
             }
         }
     }
-    // 1) 远端 manifest
+    // 1) 远端 manifest（非官方构建无密钥时不请求官方桶）
+    let manifest_url = resolve_manifest_url()?;
     let client = reqwest::Client::builder()
         // CF 边缘会拦无 UA 的请求（实测 Python 裸 UA 403）——客户端固定 UA
         .user_agent(concat!("Mozilla/5.0 AniBox/", env!("CARGO_PKG_VERSION")))
@@ -482,12 +499,17 @@ pub async fn ai_enhance_download(
         .timeout(Duration::from_secs(600))
         .build()
         .map_err(|e| format!("构建下载客户端失败: {e}"))?;
-    let manifest: Value = client
-        .get(AI_ENHANCE_MANIFEST_URL)
+    let manifest_req = crate::mirror_sign::maybe_apply_own_auth(
+        client.get(&manifest_url),
+        &manifest_url,
+        "GET",
+        "",
+    );
+    let manifest: Value = manifest_req
         .send()
         .await
         .map_err(|e| {
-            format!("网络连接失败：拉不到组件清单（{e}）。请检查网络后重试；若持续失败，可在浏览器打开 https://ai.690075.xyz/manifest.json 对照")
+            format!("网络连接失败：拉不到组件清单（{e}）。请检查网络后重试")
         })?
         .json()
         .await

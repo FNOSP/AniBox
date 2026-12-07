@@ -30,6 +30,28 @@ use crate::{config, libmpv, AppState};
 
 /// 反馈服务基址（任务规格冻结）
 const API_BASE: &str = "https://stats.690075.xyz";
+
+/// v1 反馈服务基址：优先 `FNTV_FEEDBACK_ENDPOINT`，否则仅官方构建（持有准入密钥）启用。
+fn v1_api_base() -> Result<String, String> {
+    if let Ok(v) = std::env::var("FNTV_FEEDBACK_ENDPOINT") {
+        let t = v.trim().trim_end_matches('/').to_string();
+        if !t.is_empty() {
+            return Ok(t);
+        }
+    }
+    if crate::mirror_sign::has_official_service_access() {
+        Ok(API_BASE.to_string())
+    } else {
+        Err("当前为非官方构建，未启用官方反馈服务".into())
+    }
+}
+
+fn v1_req(method: reqwest::Method, path: &str) -> Result<reqwest::RequestBuilder, String> {
+    let base = v1_api_base()?;
+    let url = format!("{base}{path}");
+    let rb = http().request(method.clone(), &url);
+    Ok(crate::mirror_sign::maybe_apply_own_auth(rb, &url, method.as_str(), ""))
+}
 /// 单次请求超时：15s（任务规格）
 const TIMEOUT_SECS: u64 = 15;
 /// 日志尾部默认读取量：512KB
@@ -461,7 +483,7 @@ pub fn redact(text: &str) -> String {
 
 /// 统一提交入口：POST /feedback → 返回工单号（feedback_submit / 手动日志上传共用）。
 async fn post_feedback(body: &Value) -> Result<String, String> {
-    let v = send_json(http().post(format!("{API_BASE}/feedback")).json(body)).await?;
+    let v = send_json(v1_req(reqwest::Method::POST, "/feedback")?.json(body)).await?;
     v.get("id")
         .and_then(|x| x.as_str())
         .filter(|s| !s.is_empty())
@@ -576,7 +598,7 @@ async fn fetch_mine(ids: &[String]) -> Result<Value, String> {
         .iter()
         .map(|s| urlencoding::encode(s).into_owned())
         .collect();
-    send_json(http().get(format!("{API_BASE}/feedback/mine?ids={}", q.join(",")))).await
+    send_json(v1_req(reqwest::Method::GET, &format!("/feedback/mine?ids={}", q.join(",")))?).await
 }
 
 /// 合并单条：本地 id/ts/title + 远端 status/updated/lastRole/lastTs（远端缺失 → unknown/null）
@@ -600,10 +622,10 @@ pub async fn feedback_thread(id: String) -> Result<Value, String> {
     if id.is_empty() {
         return Err("缺少工单号".into());
     }
-    send_json(http().get(format!(
-        "{API_BASE}/feedback/ticket?id={}",
-        urlencoding::encode(id)
-    )))
+    send_json(v1_req(
+        reqwest::Method::GET,
+        &format!("/feedback/ticket?id={}", urlencoding::encode(id)),
+    )?)
     .await
 }
 
@@ -619,7 +641,7 @@ pub async fn feedback_reply(id: String, text: String) -> Result<Value, String> {
         return Err("回复内容不能为空".into());
     }
     let body = json!({ "id": id, "text": text });
-    send_json(http().post(format!("{API_BASE}/feedback/reply")).json(&body)).await
+    send_json(v1_req(reqwest::Method::POST, "/feedback/reply")?.json(&body)).await
 }
 
 // ───────────────────────── 日志 / 诊断工具（设置面板迁移） ─────────────────────────
@@ -1052,8 +1074,7 @@ pub async fn feedback_submit_v2(
     }
     let rb = crate::community_auth::authed(
         &app,
-        crate::community::http()
-            .post(format!("{}/v2/feedback", crate::community::base_url()))
+        crate::community::req(reqwest::Method::POST, "/v2/feedback")?
             .timeout(Duration::from_secs(20)),
     )?;
     let resp = rb.json(&body).send().await.map_err(|e| net_err(&e))?;
@@ -1065,8 +1086,7 @@ pub async fn feedback_submit_v2(
 pub async fn feedback_mine_v2(app: AppHandle) -> Result<Value, String> {
     let rb = crate::community_auth::authed(
         &app,
-        crate::community::http()
-            .get(format!("{}/v2/feedback/mine", crate::community::base_url()))
+        crate::community::req(reqwest::Method::GET, "/v2/feedback/mine")?
             .timeout(Duration::from_secs(TIMEOUT_SECS)),
     )?;
     let resp = rb.send().await.map_err(|e| net_err(&e))?;
@@ -1082,8 +1102,7 @@ pub async fn feedback_thread_v2(app: AppHandle, id: String) -> Result<Value, Str
     }
     let rb = crate::community_auth::authed(
         &app,
-        crate::community::http()
-            .get(format!("{}/v2/feedback/{}", crate::community::base_url(), id))
+        crate::community::req(reqwest::Method::GET, &format!("/v2/feedback/{id}"))?
             .timeout(Duration::from_secs(TIMEOUT_SECS)),
     )?;
     let resp = rb.send().await.map_err(|e| net_err(&e))?;
@@ -1103,8 +1122,7 @@ pub async fn feedback_reply_v2(app: AppHandle, id: String, text: String) -> Resu
     }
     let rb = crate::community_auth::authed(
         &app,
-        crate::community::http()
-            .post(format!("{}/v2/feedback/{}/reply", crate::community::base_url(), id))
+        crate::community::req(reqwest::Method::POST, &format!("/v2/feedback/{id}/reply"))?
             .timeout(Duration::from_secs(20)),
     )?;
     let resp = rb

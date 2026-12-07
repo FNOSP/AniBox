@@ -251,8 +251,36 @@ fn build(
 }
 
 /// [lc-2402] v2 与 v1 同一服务根（inbox.690075.xyz）。
+/// 优先环境变量 `ANIBOX_COMMUNITY_BASE`；未设置时仅官方构建（持有准入密钥）启用，
+/// 第三方 fork 构建返回空串（自动关闭社区/弹幕共享映射，绝不连官方服务）。
 pub(crate) fn base_url() -> &'static str {
-    DEFAULT_BASE
+    static RESOLVED: OnceLock<String> = OnceLock::new();
+    let s = RESOLVED.get_or_init(|| {
+        if let Ok(v) = std::env::var("ANIBOX_COMMUNITY_BASE") {
+            let t = v.trim().trim_end_matches('/').to_string();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+        if crate::mirror_sign::has_official_service_access() {
+            DEFAULT_BASE.to_string()
+        } else {
+            String::new()
+        }
+    });
+    s.as_str()
+}
+
+/// 统一构造发往社区服务的请求：无官方密钥（base_url 为空）直接返回错误不发网，
+/// 指向官方自建域时自动附带路径级准入签名头。
+pub(crate) fn req(method: reqwest::Method, path: &str) -> Result<reqwest::RequestBuilder, String> {
+    let base = base_url();
+    if base.is_empty() {
+        return Err("当前为非官方构建，未启用官方社区服务".into());
+    }
+    let url = format!("{base}{path}");
+    let rb = http().request(method.clone(), &url);
+    Ok(crate::mirror_sign::maybe_apply_own_auth(rb, &url, method.as_str(), ""))
 }
 
 // ───────────────────────── 命令 ─────────────────────────
@@ -288,17 +316,17 @@ pub async fn community_list(
     }
     let device = device_id(&app);
     let nick = read_nick(&app);
-    let url = format!(
-        "{}/v1/comments?mediaType={}&tmdbId={}&cursor={}&limit={}",
-        base_url(),
+    let path = format!(
+        "/v1/comments?mediaType={}&tmdbId={}&cursor={}&limit={}",
         media_type,
         tmdb_id,
         cursor.unwrap_or(0).max(0),
         limit.unwrap_or(20).clamp(1, 50)
     );
+    let rb = req(reqwest::Method::GET, &path)?;
     let req = crate::community_auth::maybe_authed(
         &app,
-        build(http().get(&url), &device, &nick).timeout(Duration::from_millis(LIST_TIMEOUT_MS)),
+        build(rb, &device, &nick).timeout(Duration::from_millis(LIST_TIMEOUT_MS)),
     );
     let resp = req
         .send()
@@ -361,9 +389,10 @@ pub async fn community_post(
     if let Some(p) = parent_id.filter(|p| !p.trim().is_empty()) {
         payload["parentId"] = json!(p);
     }
+    let rb = req(reqwest::Method::POST, "/v2/comments")?;
     let req = crate::community_auth::authed(
         &app,
-        build(http().post(format!("{}/v2/comments", base_url())), &device, &nick)
+        build(rb, &device, &nick)
             .json(&payload)
             .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
     )?;
@@ -400,14 +429,11 @@ pub async fn community_delete(app: tauri::AppHandle, id: String) -> Result<Value
     }
     let device = device_id(&app);
     let nick = read_nick(&app);
+    let rb = req(reqwest::Method::DELETE, &format!("/v1/comments/{}", id.trim()))?;
     let req = crate::community_auth::authed(
         &app,
-        build(
-            http().delete(format!("{}/v1/comments/{}", base_url(), id.trim())),
-            &device,
-            &nick,
-        )
-        .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
+        build(rb, &device, &nick)
+            .timeout(Duration::from_millis(WRITE_TIMEOUT_MS)),
     )?;
     let resp = req
         .send()
@@ -436,15 +462,15 @@ pub async fn community_mine(
     }
     let device = device_id(&app);
     let nick = read_nick(&app);
-    let url = format!(
-        "{}/v1/comments/mine?cursor={}&limit={}",
-        base_url(),
+    let path = format!(
+        "/v1/comments/mine?cursor={}&limit={}",
         cursor.unwrap_or(0).max(0),
         limit.unwrap_or(20).clamp(1, 50)
     );
+    let rb = req(reqwest::Method::GET, &path)?;
     let req = crate::community_auth::maybe_authed(
         &app,
-        build(http().get(&url), &device, &nick).timeout(Duration::from_millis(LIST_TIMEOUT_MS)),
+        build(rb, &device, &nick).timeout(Duration::from_millis(LIST_TIMEOUT_MS)),
     );
     let resp = req
         .send()

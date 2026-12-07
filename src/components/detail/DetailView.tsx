@@ -51,7 +51,7 @@ import { SubtitlePickerModal } from "../common/SubtitlePickerModal";
 import { fmtDur, pick } from "../../lib/format";
 // [lc-1832] 单集手动「已看」：飞牛接口降级时标记落 watched.json，这里拉本地覆盖集合
 import { loadWatchedOverrides, setWatchedOverride } from "../../lib/watched";
-import { bgmImg, imgUrl, pickLargestImg, tmdbImg } from "../../lib/images";
+import { bgmImg, imgUrl, NAS_HERO_IMG_WIDTH, pickLargestImg, tmdbImg } from "../../lib/images";
 import { DUR, prefersReducedMotion } from "../../lib/motion";
 import {
   artworkOwner,
@@ -2049,7 +2049,8 @@ export function DetailView({
     const fnb =
       pickLargestImg((data ?? {}).backdrops) ||
       String(pick(data ?? {}, ["backdrops", "backdrop"]) ?? "");
-    if (fnb) return imgUrl(fnb);
+    // 满屏头图回落飞牛横图时按 1920 档取，避免默认 w=500 拉伸发糊
+    if (fnb) return imgUrl(fnb, NAS_HERO_IMG_WIDTH);
     if (tmdbHeroPoster) return tmdbImg(tmdbHeroPoster, "w780");
     if (bgmCover) return bgmCover;
     return poster ? imgUrl(poster) : "";

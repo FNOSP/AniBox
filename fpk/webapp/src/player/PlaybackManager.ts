@@ -28,6 +28,7 @@ import {
   fetchPlayInfo,
   fetchQualities,
   requestResetAudio,
+  requestResetSubtitle,
   requestTranscode,
   stopStream,
 } from "../api/detailData";
@@ -47,7 +48,7 @@ export type PlayBadge =
   | { state: "native"; reason: "" }
   | { state: "transcode"; reason: string }
   | { state: "wasm"; reason: string }
-  | { state: "direct-proxy"; reason: "" };
+  | { state: "direct-proxy"; reason: string };
 
 export interface MediaSourceStats {
   container: string;
@@ -81,6 +82,9 @@ export interface PlaybackSnapshot {
   canDirectOriginal: boolean;
   currentAudioGuid: string;
   currentBurnInSubGuid: string;
+  /** 服务端内嵌字幕模式：none=无，vtt=HLS WebVTT 分片轨（可自定义样式），burnin=位图硬烧录 */
+  currentServerSubMode: "none" | "vtt" | "burnin";
+  isStrm: boolean;
   audioTracks: TrackDesc[];
   subtitleTracks: TrackDesc[];
   positionSec: number;
@@ -128,6 +132,10 @@ export class PlaybackManager {
   private currentTierKey = "original";
   private currentAudioGuid = "";
   private currentBurnInSubGuid = "";
+  private currentServerSubMode: "none" | "vtt" | "burnin" = "none";
+  private isStrm = false;
+  private hasDirectLink = false;
+  private directLinkIsM3u8 = false;
   private currentLink = "";
   private isTranscode = false;
   private isLive = false;
@@ -158,6 +166,10 @@ export class PlaybackManager {
     this.target = target;
     this.isLive = false;
     this.currentBurnInSubGuid = "";
+    this.currentServerSubMode = "none";
+    this.isStrm = false;
+    this.hasDirectLink = false;
+    this.directLinkIsM3u8 = false;
     this.canDirectOriginal = false;
     this.directFallbackArmed = false;
     this.directFallbackUsed = false;
@@ -294,9 +306,16 @@ export class PlaybackManager {
     }
 
     const fileName = String((qs?.mediainfo?.file_stream as any)?.file_name ?? "");
-    const ext = fileName.includes(".") ? (fileName.split(".").pop() ?? "").trim() : "";
+    const rawExt = fileName.includes(".") ? (fileName.split(".").pop() ?? "").trim() : "";
+    const ext = rawExt.toLowerCase() === "strm" ? "" : rawExt;
     const vStream = (qs?.mediainfo?.video_stream as any) ?? {};
     const wrapper = String(qs?.wrapper ?? vStream.wrapper ?? "").trim();
+    const cloudType = Number(qs?.cloudStorageInfo?.cloud_storage_type ?? 0) || 0;
+    const dlList = Array.isArray(qs?.directLinkQualities) ? qs.directLinkQualities : [];
+    const firstDL = dlList.find((q: any) => typeof q?.url === "string" && q.url.trim() !== "");
+    this.isStrm = cloudType === 9001 || rawExt.toLowerCase() === "strm";
+    this.hasDirectLink = !!firstDL;
+    this.directLinkIsM3u8 = !!firstDL?.is_m3u8;
     const rawAudioList = qs?.mediainfo?.audio_streams_full ?? qs?.mediainfo?.audio_streams ?? [];
     const selectedAudioRaw =
       (Array.isArray(rawAudioList) ? rawAudioList.find((a: any) => String(a?.guid ?? "") === audioGuid) : null) ??
@@ -315,7 +334,7 @@ export class PlaybackManager {
     const srcBitrate = Number(vStream.bps ?? this.tiers[0]?.bitrate ?? 0) || 0;
 
     this.sourceMeta = {
-      container: ext.toUpperCase() || wrapper.toUpperCase(),
+      container: ext.toUpperCase() || wrapper.toUpperCase() || (this.isStrm ? "STRM" : ""),
       wrapper,
       videoCodec: vCodec.toUpperCase(),
       videoProfile: vProfile,
@@ -335,7 +354,7 @@ export class PlaybackManager {
       fileName,
     };
 
-    // ③ 飞牛同源流决策：判断当前片源 + 浏览器能否走原画无损直连
+    // ③ 飞牛同源流决策：判断当前片源 + 浏览器能否走原画无损直连（含 STRM / 网盘直链零转码）
     const directProbe = canDirectPlayNative({
       wrapper,
       container: ext,
@@ -343,8 +362,10 @@ export class PlaybackManager {
       videoProfile: vProfile,
       audioCodec: aCodec,
       isDefaultAudio,
+      isStrm: this.isStrm,
+      hasDirectLink: this.hasDirectLink,
     });
-    this.canDirectOriginal = directProbe.supported;
+    this.canDirectOriginal = directProbe.supported || (this.isStrm && this.directLinkIsM3u8);
 
     const startOriginalTranscode = async (reason: string, atSec: number) => {
       const remuxTier = this.tiers[0];
@@ -386,9 +407,35 @@ export class PlaybackManager {
       this.engine?.play();
     };
 
+    // 0) STRM / 网盘直链为 HLS m3u8 时直接走同源外部 HLS 代理，零转码
+    if (this.isStrm && this.hasDirectLink && this.directLinkIsM3u8 && isDefaultAudio) {
+      const url = directHlsUrl(itemGuid, mediaGuid);
+      this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+      this.currentLink = url;
+      this.isTranscode = false;
+      this.currentHeight = 0;
+      this.currentTierKey = this.tiers[0] ? tierKey(this.tiers[0]) : "original";
+      this.directStable = false;
+      this.directFallbackArmed = true;
+      this.directFallbackFn = async () => {
+        this.canDirectOriginal = false;
+        this.directLinkIsM3u8 = false;
+        await startOriginalTranscode("自动兼容转码", resumeSec);
+      };
+      await this.engine!.openHls(url, { startSec: resumeSec });
+      this.armDirectWatchdog(() => {
+        triggerDirectFallback(new Error("STRM 直连起播超时（12s 未就绪）"));
+      }, 12000);
+      this.startReporting(itemGuid, resumeSec);
+      this.emitSnapshot();
+      this.ev.onEngineReady?.(this.engine!);
+      this.engine?.play();
+      return;
+    }
+
     if (directProbe.supported) {
-      // ① 原画无损直连（与飞牛官方网页 RawFile 同源，挂载自动高码率转码回退）
-      const url = directUrl(itemGuid, mediaGuid, ext || wrapper);
+      // ① 原画无损直连（含 STRM 云盘直链透传；挂载自动高码率转码回退）
+      const url = directUrl(itemGuid, mediaGuid, ext || wrapper, this.isStrm && this.hasDirectLink);
       this.badge = { state: "native", reason: "" };
       this.currentLink = url;
       this.isTranscode = false;
@@ -401,9 +448,13 @@ export class PlaybackManager {
         await startOriginalTranscode("自动兼容转码", resumeSec);
       };
       await this.engine!.openDirect(url, { startSec: resumeSec });
-      this.armDirectWatchdog(() => {
-        triggerDirectFallback(new Error("原画直连起播超时（8s 未就绪）"));
-      });
+      // STRM 远端网盘首包建立连接耗时较长，看门狗放宽至 15s；本地文件维持 8s
+      this.armDirectWatchdog(
+        () => {
+          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（15s 未就绪）" : "原画直连起播超时（8s 未就绪）"));
+        },
+        this.isStrm ? 15000 : 8000,
+      );
       this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();
       this.ev.onEngineReady?.(this.engine!);
@@ -602,10 +653,13 @@ export class PlaybackManager {
       if (this.isTranscode && this.currentLink) {
         void stopStream(this.currentLink);
       }
-      const ext = this.sourceMeta.fileName.includes(".")
+      const rawExt = this.sourceMeta.fileName.includes(".")
         ? this.sourceMeta.fileName.split(".").pop() ?? ""
-        : this.sourceMeta.wrapper;
-      const url = directUrl(itemGuid, mediaGuid, ext);
+        : "";
+      const ext = rawExt.toLowerCase() === "strm" ? this.sourceMeta.wrapper : rawExt || this.sourceMeta.wrapper;
+      const url = this.isStrm && this.directLinkIsM3u8
+        ? directHlsUrl(itemGuid, mediaGuid)
+        : directUrl(itemGuid, mediaGuid, ext, this.isStrm && this.hasDirectLink);
       this.directStable = false;
       this.directFallbackUsed = false;
       this.directFallbackArmed = true;
@@ -613,13 +667,18 @@ export class PlaybackManager {
         this.canDirectOriginal = false;
         await this.switchTo(0);
       };
-      await this.engine.openDirect(url, { startSec: pos });
+      if (this.isStrm && this.directLinkIsM3u8) {
+        await this.engine.openHls(url, { startSec: pos });
+        this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+      } else {
+        await this.engine.openDirect(url, { startSec: pos });
+        this.badge = { state: "native", reason: "" };
+      }
       this.currentLink = url;
       this.isTranscode = false;
       this.currentHeight = 0;
       this.currentTierKey = nextKey;
       this.sourceMeta = { ...this.sourceMeta, activeBitrate: this.sourceMeta.videoBitrate };
-      this.badge = { state: "native", reason: "" };
     } else {
       this.directFallbackArmed = false;
       await this.engine.openHls(r.playLink!, { startSec: pos });
@@ -649,9 +708,10 @@ export class PlaybackManager {
     const nextAudioCodec = picked?.codec || this.sourceMeta.audioCodec;
     const nextChannels = pickTranscodeChannels(picked?.channels ?? this.sourceMeta.audioChannels);
 
-    const ext = this.sourceMeta.fileName.includes(".")
+    const rawExt = this.sourceMeta.fileName.includes(".")
       ? this.sourceMeta.fileName.split(".").pop() ?? ""
-      : this.sourceMeta.wrapper;
+      : "";
+    const ext = rawExt.toLowerCase() === "strm" ? "" : rawExt;
     const nextDirectProbe = canDirectPlayNative({
       wrapper: this.sourceMeta.wrapper,
       container: ext,
@@ -659,19 +719,28 @@ export class PlaybackManager {
       videoProfile: this.sourceMeta.videoProfile,
       audioCodec: nextAudioCodec,
       isDefaultAudio: this.audioTracks.length <= 1 ? true : !!picked?.isDefault,
+      isStrm: this.isStrm,
+      hasDirectLink: this.hasDirectLink,
     });
 
-    // ① 若切回默认音轨且当前在原画档、无服务端烧录字幕且浏览器可直连 → 直接无损切回原画直连
+    // ① 若切回默认音轨且当前在原画档、无服务端内嵌字幕且浏览器可直连 → 直接无损切回原画直连
     if (nextDirectProbe.supported && this.currentHeight === 0 && !this.directFallbackUsed && !this.currentBurnInSubGuid) {
       if (prevLink) void stopStream(prevLink);
       this.canDirectOriginal = true;
       this.currentAudioGuid = audioGuid;
       this.applyPickedAudioMeta(picked);
-      const url = directUrl(itemGuid, mediaGuid, ext);
-      await this.engine.openDirect(url, { startSec: pos });
+      const url = this.isStrm && this.directLinkIsM3u8
+        ? directHlsUrl(itemGuid, mediaGuid)
+        : directUrl(itemGuid, mediaGuid, ext || this.sourceMeta.wrapper, this.isStrm && this.hasDirectLink);
+      if (this.isStrm && this.directLinkIsM3u8) {
+        await this.engine.openHls(url, { startSec: pos });
+        this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+      } else {
+        await this.engine.openDirect(url, { startSec: pos });
+        this.badge = { state: "native", reason: "" };
+      }
       this.currentLink = url;
       this.isTranscode = false;
-      this.badge = { state: "native", reason: "" };
       this.sourceMeta = { ...this.sourceMeta, activeBitrate: this.sourceMeta.videoBitrate };
       this.reporter.immediate(pos, this.engine.duration);
       if (wasPlaying) this.engine.play();
@@ -752,10 +821,23 @@ export class PlaybackManager {
     this.emitSnapshot();
   }
 
-  /** 切换服务端转码烧录字幕（用于 STRM 远程内嵌字幕无法 /subtitle/dl 提取，或 PGS/VobSub 位图字幕兜底）。 */
-  async switchBurnInSubtitle(subtitleGuid: string | null): Promise<void> {
+  /** 切换服务端内嵌字幕（对齐飞牛官方协议）：
+   *  - mode="vtt"：内嵌文本字幕（ASS/SSA/SRT/VTT），飞牛通过 HLS preset.m3u8 下发 WebVTT 分片轨；
+   *  - mode="burnin"：内嵌位图字幕（PGS/SUP/VobSub），飞牛直接硬烧录进视频帧；
+   *  - 已有转码会话时优先调 media.resetSubtitle 原地切轨（零重建转码），关闭且原画可直连时自动恢复无损直连。 */
+  async switchBurnInSubtitle(
+    subtitleGuid: string | null,
+    opts?: { mode?: "vtt" | "burnin"; subtitleIndex?: number },
+  ): Promise<void> {
     const nextGuid = (subtitleGuid ?? "").trim();
-    if (nextGuid === this.currentBurnInSubGuid || !this.target || !this.qualities || !this.engine) {
+    const nextMode: "none" | "vtt" | "burnin" = nextGuid ? (opts?.mode ?? "burnin") : "none";
+    if (
+      nextGuid === this.currentBurnInSubGuid &&
+      nextMode === this.currentServerSubMode
+    ) {
+      return;
+    }
+    if (!this.target || !this.qualities || !this.engine) {
       return;
     }
     const itemGuid = String(this.playInfo?.item?.guid ?? this.target.guid);
@@ -764,18 +846,28 @@ export class PlaybackManager {
     const wasPlaying = !this.engine.paused;
     const prevLink = this.isTranscode ? this.currentLink : "";
 
-    // 关闭服务端烧录且原画支持直连时，自动恢复原画无损直连
+    // ① 关闭服务端内嵌字幕且原画支持直连时，自动恢复无损直连
     if (!nextGuid && this.canDirectOriginal && this.currentHeight === 0 && !this.directFallbackUsed) {
       if (prevLink) void stopStream(prevLink);
       this.currentBurnInSubGuid = "";
-      const ext = this.sourceMeta.fileName.includes(".")
+      this.currentServerSubMode = "none";
+      this.engine.setHlsSubtitleEnabled?.(false);
+      const rawExt = this.sourceMeta.fileName.includes(".")
         ? this.sourceMeta.fileName.split(".").pop() ?? ""
-        : this.sourceMeta.wrapper;
-      const url = directUrl(itemGuid, mediaGuid, ext);
-      await this.engine.openDirect(url, { startSec: pos });
+        : "";
+      const ext = rawExt.toLowerCase() === "strm" ? this.sourceMeta.wrapper : rawExt || this.sourceMeta.wrapper;
+      const url = this.isStrm && this.directLinkIsM3u8
+        ? directHlsUrl(itemGuid, mediaGuid)
+        : directUrl(itemGuid, mediaGuid, ext, this.isStrm && this.hasDirectLink);
+      if (this.isStrm && this.directLinkIsM3u8) {
+        await this.engine.openHls(url, { startSec: pos });
+        this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+      } else {
+        await this.engine.openDirect(url, { startSec: pos });
+        this.badge = { state: "native", reason: "" };
+      }
       this.currentLink = url;
       this.isTranscode = false;
-      this.badge = { state: "native", reason: "" };
       this.sourceMeta = { ...this.sourceMeta, activeBitrate: this.sourceMeta.videoBitrate };
       this.reporter.immediate(pos, this.engine.duration);
       if (wasPlaying) this.engine.play();
@@ -783,6 +875,44 @@ export class PlaybackManager {
       return;
     }
 
+    // ② 已在转码会话中：优先调用飞牛官方 media.resetSubtitle 原地切内嵌字幕轨
+    const pickedTrack = nextGuid ? this.subtitleTracks.find((t) => t.guid === nextGuid) : undefined;
+    const subIdx = nextGuid
+      ? typeof opts?.subtitleIndex === "number"
+        ? opts.subtitleIndex
+        : typeof pickedTrack?.index === "number"
+          ? pickedTrack.index
+          : -1
+      : -1;
+    if (this.isTranscode && prevLink && (!nextGuid || subIdx >= 0)) {
+      try {
+        await withTimeout(
+          requestResetSubtitle({
+            playLink: prevLink,
+            subtitleIndex: subIdx,
+            startSeconds: Math.floor(pos),
+          }),
+          nextGuid ? "原地切换内嵌字幕" : "关闭内嵌字幕",
+          30000,
+        );
+        this.currentBurnInSubGuid = nextGuid;
+        this.currentServerSubMode = nextMode;
+        this.engine.setHlsSubtitleEnabled?.(nextMode === "vtt");
+        await this.engine.openHls(prevLink, { startSec: pos });
+        this.badge = {
+          state: "transcode",
+          reason: nextMode === "burnin" ? "位图字幕烧录" : nextMode === "vtt" ? "内嵌字幕" : "原画转码",
+        };
+        this.reporter.immediate(pos, this.engine.duration);
+        if (wasPlaying) this.engine.play();
+        this.emitSnapshot();
+        return;
+      } catch (e) {
+        console.warn("[playback] media.resetSubtitle 失败，改用重建转码会话切字幕:", e);
+      }
+    }
+
+    // ③ 直连态转内嵌字幕或原地切轨失败 → 通过 play/play 创建携带 subtitle_guid 的转码会话
     const activeTier = this.resolveCurrentTier();
     const srcH = this.sourceMeta.sourceHeight || 1080;
     const resolution = activeTier?.resolution || fnResolutionForHeight(this.currentHeight || srcH);
@@ -812,17 +942,22 @@ export class PlaybackManager {
         startSeconds: Math.floor(pos),
         oldPlayLink: "",
       }),
-      nextGuid ? "内嵌字幕转码加载" : "关闭烧录字幕",
+      nextGuid ? "内嵌字幕转码加载" : "关闭内嵌字幕",
       45000,
     );
     if (prevLink) void stopStream(prevLink);
 
     this.currentBurnInSubGuid = nextGuid;
+    this.currentServerSubMode = nextMode;
     this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
+    this.engine.setHlsSubtitleEnabled?.(nextMode === "vtt");
     await this.engine.openHls(r.playLink, { startSec: pos });
     this.currentLink = r.playLink;
     this.isTranscode = true;
-    this.badge = { state: "transcode", reason: nextGuid ? "字幕转码" : "原画转码" };
+    this.badge = {
+      state: "transcode",
+      reason: nextMode === "burnin" ? "位图字幕烧录" : nextMode === "vtt" ? "内嵌字幕" : "原画转码",
+    };
     this.reporter.immediate(pos, this.engine.duration);
     if (wasPlaying) this.engine.play();
     this.emitSnapshot();
@@ -872,6 +1007,8 @@ export class PlaybackManager {
       canDirectOriginal: this.canDirectOriginal,
       currentAudioGuid: this.currentAudioGuid,
       currentBurnInSubGuid: this.currentBurnInSubGuid,
+      currentServerSubMode: this.currentServerSubMode,
+      isStrm: this.isStrm,
       audioTracks: this.audioTracks,
       subtitleTracks: this.subtitleTracks,
       positionSec: this.engine?.position ?? 0,
@@ -1021,13 +1158,21 @@ export class PlaybackManager {
   }
 }
 
-function directUrl(guid: string, mediaGuid?: string, ext?: string): string {
+function directUrl(guid: string, mediaGuid?: string, ext?: string, useDirectLink = false): string {
   const params = new URLSearchParams();
   if (mediaGuid) params.set("mediaGuid", mediaGuid);
-  const cleanExt = (ext || "").toLowerCase().trim().split(",")[0];
-  if (cleanExt) params.set("ext", cleanExt);
+  const cleanExt = (ext || "").toLowerCase().trim();
+  if (cleanExt && cleanExt !== "strm") params.set("ext", cleanExt);
+  if (useDirectLink) params.set("directLink", "1");
   const qs = params.toString();
   return `/app/anibox/api/bridge/webapp/stream/direct/${encodeURIComponent(guid)}${qs ? `?${qs}` : ""}`;
+}
+
+function directHlsUrl(guid: string, mediaGuid?: string): string {
+  const params = new URLSearchParams();
+  if (mediaGuid) params.set("mediaGuid", mediaGuid);
+  const qs = params.toString();
+  return `/app/anibox/api/bridge/webapp/stream/direct-hls/${encodeURIComponent(guid)}${qs ? `?${qs}` : ""}`;
 }
 
 function toTrackDescs(list: any): TrackDesc[] {
@@ -1062,9 +1207,13 @@ function toSubtitleDescs(list: any, currentMediaGuid = ""): TrackDesc[] {
       codec: String(s?.codec_name ?? s?.format ?? ""),
       format: String(s?.format ?? s?.codec_name ?? ""),
       isDefault: Number(s?.is_default) === 1,
-      isExternal: Number(s?.extra_file ?? 0) === 1 || Number(s?.is_external ?? s?.isExternal ?? 0) === 1,
+      isExternal:
+        Number(s?.extra_file ?? 0) === 1 ||
+        Number(s?.is_external ?? s?.isExternal ?? 0) === 1 ||
+        Boolean(String(s?.url ?? "").trim()),
       isBitmap: Number(s?.is_bitmap ?? 0) === 1,
       mediaGuid: String(s?.media_guid ?? "").trim() || undefined,
+      url: String(s?.url ?? "").trim() || undefined,
     }));
 }
 

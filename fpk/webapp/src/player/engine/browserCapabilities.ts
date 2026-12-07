@@ -51,13 +51,17 @@ export interface BrowserMediaCapabilities {
 export interface DirectPlayProbeInput {
   /** 飞牛 video_stream.wrapper（可能为 ffmpeg format_name 如 "matroska,webm" 或 "mov,mp4,m4a,3gp,3g2,mj2"） */
   wrapper?: string;
-  /** 文件名扩展名（如 "mkv" / "mp4" / "mov" / "webm"） */
+  /** 文件名扩展名（如 "mkv" / "mp4" / "mov" / "webm" / "strm"） */
   container?: string;
   videoCodec: string;
   videoProfile?: string;
   audioCodec?: string;
   /** 选中的音轨是否为文件默认音轨；非默认音轨浏览器 <video> 无法直接选轨，需走转码切轨 */
   isDefaultAudio?: boolean;
+  /** 是否为 STRM（cloud_storage_type=9001 或 .strm 文件）或拥有云盘直链 */
+  isStrm?: boolean;
+  /** 是否具备直接可播的云盘/STRM 直链 URL */
+  hasDirectLink?: boolean;
 }
 
 let cachedCaps: BrowserMediaCapabilities | null = null;
@@ -189,23 +193,27 @@ export function detectBrowserCapabilities(): BrowserMediaCapabilities {
   return cachedCaps;
 }
 
-/** 将飞牛 wrapper（如 "matroska,webm" / "mov,mp4,m4a,3gp,3g2,mj2"）与文件扩展名归一为标准容器名。 */
+/** 将飞牛 wrapper（如 "matroska,webm" / "mov,mp4,m4a,3gp,3g2,mj2"）与文件扩展名归一为标准容器名。
+ *  注意：.strm 是指向远程流媒体的虚拟文本文件而非视频封装，必须回落解析真实 wrapper！ */
 export function normalizeContainerName(wrapper?: string, container?: string): string {
   const ext = (container || "").toLowerCase().trim().replace(/^\./, "");
   if (ext === "mp4" || ext === "m4v") return "mp4";
   if (ext === "mov") return "mov";
   if (ext === "mkv") return "mkv";
   if (ext === "webm") return "webm";
-  if (ext) return ext;
 
   const w = (wrapper || "").toLowerCase().trim();
-  if (!w) return "";
-  const tokens = w.split(",").map((s) => s.trim()).filter(Boolean);
-  if (tokens.includes("mp4") || tokens.includes("m4v")) return "mp4";
-  if (tokens.includes("matroska") || tokens.includes("mkv")) return "mkv";
-  if (tokens.includes("webm")) return "webm";
-  if (tokens.includes("mov") || tokens.includes("quicktime")) return "mov";
-  return tokens[0] || "";
+  if (w) {
+    const tokens = w.split(",").map((s) => s.trim()).filter(Boolean);
+    if (tokens.includes("mp4") || tokens.includes("m4v")) return "mp4";
+    if (tokens.includes("matroska") || tokens.includes("mkv")) return "mkv";
+    if (tokens.includes("webm")) return "webm";
+    if (tokens.includes("mov") || tokens.includes("quicktime")) return "mov";
+    if (tokens[0]) return tokens[0];
+  }
+
+  if (ext && ext !== "strm") return ext;
+  return "";
 }
 
 export function normalizeVideoCodec(codec: string): string {
@@ -246,7 +254,7 @@ function isHevcMain10(profile?: string): boolean {
   return p === "main 10" || p === "main-10" || p === "main10";
 }
 
-/** 飞牛原生网页同源判定：当前片源是否可走 /v/api/v1/media/range/{mediaGuid} 原画无损直连。 */
+/** 飞牛原生网页同源判定：当前片源是否可走原画无损直连（含 STRM / 网盘直链优先策略）。 */
 export function canDirectPlayNative(
   input: DirectPlayProbeInput,
   caps: BrowserMediaCapabilities = detectBrowserCapabilities(),
@@ -255,6 +263,35 @@ export function canDirectPlayNative(
   const vCodec = normalizeVideoCodec(input.videoCodec);
   const aCodec = normalizeAudioCodec(input.audioCodec ?? "");
   const profile = (input.videoProfile || "").trim();
+
+  // 0) 音频轨道检查：切换非默认音轨时浏览器 <video> 无法直接选轨，必须转码切轨
+  if (input.isDefaultAudio === false) {
+    return { supported: false, reason: "切换非默认音轨" };
+  }
+
+  // 0b) STRM 直连放行（对齐飞牛官方 A2/FZ(9001)）：
+  //     许多 STRM 文件未完全探测出 wrapper/codec，或经云盘直链下发标准 MP4/MKV；
+  //     除明确不可直连的致命组合外，优先放行原画直连（起播失败仍有 8s 看门狗与 onerror 自动无感回退转码）。
+  if (input.isStrm) {
+    if (isHevcRext(profile)) return { supported: false, reason: "RExt 色度采样需转码" };
+    if (container === "mkv" && !caps.containers.mkv) {
+      return { supported: false, reason: "浏览器不支持 MKV 原生直连" };
+    }
+    if (vCodec === "hevc" && container === "mov" && caps.env.isSafari) {
+      return { supported: false, reason: "Safari 不支持 MOV 封装 HEVC 直连" };
+    }
+    if (!container && !vCodec && input.hasDirectLink) {
+      return { supported: true, reason: "" };
+    }
+    if (container && ["mp4", "mov", "mkv", "webm"].includes(container)) {
+      if (!vCodec || vCodec === "h264" || (vCodec === "hevc" && caps.video.hevc) || (vCodec === "av1" && caps.video.av1) || (vCodec === "vp9" && caps.video.vp9) || (vCodec === "vp8" && caps.video.vp8)) {
+        return { supported: true, reason: "" };
+      }
+    }
+    if (!container && input.hasDirectLink) {
+      return { supported: true, reason: "" };
+    }
+  }
 
   // 1) 容器检查
   if (container === "mp4") {
@@ -297,9 +334,6 @@ export function canDirectPlayNative(
   }
 
   // 3) 音频轨道与编码检查（对齐飞牛 k2.isAudioStreamSupported）
-  if (input.isDefaultAudio === false) {
-    return { supported: false, reason: "切换非默认音轨" };
-  }
   if (aCodec) {
     const okAudio =
       (aCodec === "aac" && caps.audio.aac) ||

@@ -806,10 +806,25 @@ func (b *Bridge) serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request
 		}
 		switch resp.StatusCode {
 		case http.StatusOK, http.StatusPartialContent:
+			ct := strings.ToLower(resp.Header.Get("Content-Type"))
+			isVtt := strings.HasSuffix(strings.ToLower(signPath), ".vtt")
+			// 守卫：飞牛分片未就绪/异常时偶尔以 200 返回 JSON/HTML 错误文本或 0 字节，
+			// 若直接透传给 hls.js 会立即触发 MEDIA_ERROR(fragParsingError)；此处拦截并退避重试。
+			if !isVtt && (strings.Contains(ct, "application/json") ||
+				strings.Contains(ct, "text/html") ||
+				strings.Contains(ct, "text/plain") ||
+				resp.ContentLength == 0) {
+				_ = resp.Body.Close()
+				if attempt == maxTries {
+					writeErr(w, http.StatusBadGateway, "segment invalid or empty")
+					return true
+				}
+				time.Sleep(time.Duration(attempt) * 400 * time.Millisecond)
+				continue
+			}
 			defer resp.Body.Close()
 			copyHeader(w.Header(), resp.Header)
-			ct := strings.ToLower(w.Header().Get("Content-Type"))
-			if strings.HasSuffix(strings.ToLower(signPath), ".vtt") && (ct == "" || strings.Contains(ct, "octet-stream")) {
+			if isVtt && (ct == "" || strings.Contains(ct, "octet-stream")) {
 				w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 			}
 			w.WriteHeader(resp.StatusCode)

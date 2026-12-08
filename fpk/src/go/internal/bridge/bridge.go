@@ -79,12 +79,17 @@ var proxyAllowSuffix = []string{
 
 // Bridge 持有配置与上游地址。
 type Bridge struct {
-	cfg      *config.Config
-	upstream string
-	varDir   string
-	version  string
-	client   *http.Client // 外网请求客户端（严格 TLS 校验 + 尊重代理）
-	fnClient *http.Client // 飞牛上游专用客户端（直连无代理 + 容忍内网自签证书 + 保留 POST/凭据重放重定向）
+	cfg                 *config.Config
+	upstreamMu          sync.RWMutex
+	upstream            string
+	selfPort            int
+	healMu              sync.Mutex
+	lastHealAt          time.Time
+	healExtraCandidates []string
+	varDir              string
+	version             string
+	client              *http.Client // 外网请求客户端（严格 TLS 校验 + 尊重代理）
+	fnClient            *http.Client // 飞牛上游专用客户端（直连无代理 + 容忍内网自签证书 + 保留 POST/凭据重放重定向）
 }
 
 // New 构造 Bridge。
@@ -104,6 +109,16 @@ func (b *Bridge) SetRuntimeInfo(varDir, version string) {
 	}
 	b.varDir = strings.TrimSpace(varDir)
 	b.version = strings.TrimSpace(version)
+}
+
+// SetSelfPort 注入 AniBox 自身监听 TCP 端口，供运行时上游自愈扫描排除自身端口。
+func (b *Bridge) SetSelfPort(port int) {
+	if b == nil || port <= 0 {
+		return
+	}
+	b.upstreamMu.Lock()
+	b.selfPort = port
+	b.upstreamMu.Unlock()
 }
 
 // Mount 注册全部 bridge 路由。
@@ -1157,10 +1172,15 @@ func (b *Bridge) tmdbDirectIPs() (apiIP, imgIP string) {
 // [v0.73.0] 修复：bridge 此前固定用启动推导值（如 127.0.0.1:5666），而用户配置的上游覆盖
 // （如 18888）只作用于反代主链路 → fnOS 桥（演员作品/跳过片头/播放同步等）连错端口被拒。
 func (b *Bridge) effectiveUpstream() string {
-	if s := strings.TrimSpace(b.cfg.Get().Upstream); s != "" {
-		return strings.TrimRight(s, "/")
+	if b != nil && b.cfg != nil {
+		if s := strings.TrimSpace(b.cfg.Get().Upstream); s != "" {
+			return strings.TrimRight(s, "/")
+		}
 	}
-	return strings.TrimRight(b.upstream, "/")
+	b.upstreamMu.RLock()
+	u := b.upstream
+	b.upstreamMu.RUnlock()
+	return strings.TrimRight(u, "/")
 }
 
 // tmdbDirectClient 免梯子直连专属客户端（CheckTMDB IP + 域名 SNI）。

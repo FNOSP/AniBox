@@ -31,11 +31,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"fntvplus/internal/config"
+	"fntvplus/internal/fnos"
 	"fntvplus/internal/gateway"
 	"fntvplus/internal/inject"
 	"fntvplus/internal/proxy"
@@ -76,18 +78,12 @@ func main() {
 	}
 	log.Printf("[fntvplus] payload ready: %d bytes, hash=%s", inj.Len(), inj.Hash())
 
-	upstream, err := resolveUpstream(*upstreamFlag)
+	tcpPortNum, _ := strconv.Atoi(strings.TrimSpace(*port))
+	upstream, upstreamVerified, err := resolveStartupUpstream(*upstreamFlag, cfg, tcpPortNum)
 	if err != nil {
 		log.Fatalf("resolve upstream: %v", err)
 	}
-	log.Printf("[fntvplus] upstream = %s", upstream.String())
-
-	// 把解析到的上游写回配置（仅当用户未在管理页自定义时），便于管理页/调试查看。
-	if cfg.Get().Upstream == "" {
-		_ = cfg.Update(map[string]any{"upstream": upstream.String()})
-	} else {
-		log.Printf("[fntvplus] using config upstream override: %s", cfg.Get().Upstream)
-	}
+	log.Printf("[fntvplus] upstream = %s (verified=%v)", upstream.String(), upstreamVerified)
 
 	// [v1.12.0] 匿名使用统计：以「今天确实有人打开了增强页面」（反代注入成功）为触发，
 	// 每天最多一次心跳；未配置服务端地址 / 用户关闭开关 / 开发版号（dev）都不会往外发。
@@ -107,6 +103,7 @@ func main() {
 		Gate:     gate,
 		VarDir:   *varDir,
 		Version:  appVersion,
+		SelfPort: tcpPortNum,
 	})
 
 	// 纯统一网关主模式（fnOS 上架合规口径）：
@@ -284,53 +281,71 @@ func listenSocket(sockPath string, h http.Handler) (net.Listener, *http.Server, 
 	return ln, &http.Server{Handler: h}, nil
 }
 
-// resolveUpstream 推导回环上游地址：候选按优先级排列，做 TCP 活性探测择优。
-//
-// [lc-2517] 向导已删除「影视端口」字段（用户实测填错值也不影响——存量配置的 upstream
-// 覆盖了它；但全新安装会把错误的 5666 写进 config，是隐藏地雷）。现在上游完全自动推导：
-// fnOS 注入的 TRIM_SYS_WEB_PORT 就是真实系统 Web 端口（影视挂其 /v/ 下），17777/5666
-// 作为兜底候选；多候选间用 TCP dial 择活（500ms 超时），全死时回退第一个可解析的
-// （不因影视服务未起而拒绝启动，启动后管理页可热改）。
-func resolveUpstream(flagVal string) (*url.URL, error) {
-	candidates := []string{
-		flagVal,
-		os.Getenv("FNTV_UPSTREAM"),
-	}
-	if p := strings.TrimSpace(os.Getenv("TRIM_SYS_WEB_PORT")); p != "" {
-		candidates = append(candidates, "http://127.0.0.1:"+p)
-	}
-	candidates = append(candidates,
-		"http://127.0.0.1:17777", // fnOS 8.x 系统 Web 实测端口
-		"http://127.0.0.1:5666",  // 老 fnOS 影视独立端口兜底
-	)
+// resolveStartupUpstream 启动期智能解析飞牛影视上游，并自动解除旧版写死死端口（如 127.0.0.1:17777）的死锁：
+//  1. 若 config.json 已有 upstream 且当前可达 → 直接采用；
+//  2. 若 config.json 中的回环地址不可达（如旧版自动落盘的 127.0.0.1:17777 或用户修改了飞牛 Web 端口）→
+//     重新全量发现真实飞牛端口，一旦命中则清除死配置并切换到真实地址；
+//  3. 若 config.json 未配置 upstream → 自动发现（5666/5667/环境变量/本机监听端口），不再把推导值写死进 config.json，
+//     避免日后用户改端口或开机竞态再次锁死。
+func resolveStartupUpstream(flagVal string, cfg *config.Config, selfPort int) (*url.URL, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
 
-	parsed := make([]*url.URL, 0, len(candidates))
-	for _, c := range candidates {
-		if strings.TrimSpace(c) == "" {
-			continue
-		}
-		u, err := url.Parse(c)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			continue
-		}
-		parsed = append(parsed, u)
+	var exclude []int
+	if selfPort > 0 {
+		exclude = append(exclude, selfPort)
 	}
-	if len(parsed) == 0 {
-		return nil, fmt.Errorf("no valid upstream address")
+	opts := fnos.DiscoverOptions{
+		Explicit:     strings.TrimSpace(flagVal),
+		EnvUpstream:  strings.TrimSpace(os.Getenv("FNTV_UPSTREAM")),
+		ExcludePorts: exclude,
+		ScanProcNet:  true,
 	}
-	// 活性探测：dial 500ms，第一个可连的胜出
-	for _, u := range parsed {
-		conn, err := net.DialTimeout("tcp", u.Host, 500*time.Millisecond)
-		if err == nil {
-			_ = conn.Close()
-			if u.String() != parsed[0].String() {
-				log.Printf("[fntvplus] upstream probe: %s 活性命中（首选 %s 不可达）", u.Host, parsed[0].Host)
+
+	if cfg != nil && opts.Explicit == "" && opts.EnvUpstream == "" {
+		if saved := strings.TrimRight(strings.TrimSpace(cfg.Get().Upstream), "/"); saved != "" {
+			if resolved, ok := fnos.ProbeUpstream(ctx, saved); ok {
+				if resolved != saved && fnos.IsLoopbackURL(saved) {
+					log.Printf("[fntvplus] config upstream %s 重定向指向 %s，已自动优化直达地址", saved, resolved)
+					_ = cfg.Update(map[string]any{"upstream": resolved})
+				} else {
+					log.Printf("[fntvplus] using verified config upstream: %s", resolved)
+				}
+				u, err := url.Parse(resolved)
+				return u, true, err
 			}
-			return u, nil
+			// 仅对本机回环死地址自动重新探测解死锁；跨机自定义局域网地址尊重用户配置
+			if fnos.IsLoopbackURL(saved) {
+				discovered, verified := fnos.DiscoverUpstream(ctx, opts)
+				if verified && discovered != "" && discovered != saved {
+					log.Printf("[fntvplus] 检测到历史配置上游 %s 不可达，已自动切换为真实飞牛服务 %s", saved, discovered)
+					// 清除死掉的历史自动落盘值，改为自动推导，避免日后改端口再次锁死
+					_ = cfg.Update(map[string]any{"upstream": ""})
+					u, err := url.Parse(discovered)
+					return u, true, err
+				}
+				log.Printf("[fntvplus] WARN: config upstream %s 当前不可达，且自动探测暂未命中（运行期将继续按需自愈）", saved)
+			} else {
+				log.Printf("[fntvplus] using custom non-loopback config upstream: %s", saved)
+			}
+			if u, err := url.Parse(saved); err == nil && u.Scheme != "" && u.Host != "" {
+				return u, false, nil
+			}
 		}
 	}
-	log.Printf("[fntvplus] upstream probe: 全部候选不可达，按优先级取 %s（影视服务可能未启动）", parsed[0].Host)
-	return parsed[0], nil
+
+	discovered, verified := fnos.DiscoverUpstream(ctx, opts)
+	u, err := url.Parse(discovered)
+	if err != nil {
+		return nil, false, err
+	}
+	return u, verified, nil
+}
+
+// resolveUpstream 保持简洁导出封装，供单元测试与简单调用复用（优先级：--upstream > FNTV_UPSTREAM > TRIM_SYS_WEB_PORT > 自动发现/默认 5666）。
+func resolveUpstream(flagVal string) (*url.URL, error) {
+	u, _, err := resolveStartupUpstream(flagVal, nil, 0)
+	return u, err
 }
 
 // buildVersion 由打包器编译时注入（-ldflags "-X main.buildVersion=<manifest version>"），

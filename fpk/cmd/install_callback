@@ -1,5 +1,5 @@
 #!/bin/bash
-# 安装/升级后置回调（纯统一网关模式）：幂等初始化数据目录并确保二进制具备可执行权限。
+# 安装/升级后置回调（独立端口直连模式）：初始化数据目录、补齐可执行权限并同步服务端口配置。
 set -u
 
 if ! mkdir -p "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>/dev/null; then
@@ -14,7 +14,53 @@ touch "$TRIM_PKGVAR/.installed" 2>/dev/null || true
 # Windows 打包可能不保留 POSIX 可执行位，安装后显式补齐
 chmod +x "$TRIM_APPDEST/server/anibox" "$TRIM_APPDEST/server/anibox-arm64" 2>/dev/null || true
 
-# 清理历史端口向导遗留（纯统一网关模式不再监听独立端口）
-rm -f "$TRIM_PKGETC/wizard.env" 2>/dev/null || true
+# 清理历史统一网关遗留 socket
+rm -f "$TRIM_APPDEST/anibox.sock" "$TRIM_APPDEST/fntvplus.sock" 2>/dev/null || true
+
+# ── 安装/升级向导端口配置落盘 ──
+ENVFILE="$TRIM_PKGETC/wizard.env"
+LOGFILE="$TRIM_PKGVAR/wizard_install.log"
+CUR_SVC=""
+if [ -f "$ENVFILE" ]; then
+  # shellcheck disable=SC1090
+  . "$ENVFILE" 2>/dev/null || true
+  CUR_SVC="${FNTV_SERVICE_PORT:-}"
+fi
+
+WIZ_PORT="${wizard_service_port:-}"
+{
+  echo "==== install_callback ($(date '+%Y-%m-%d %H:%M:%S')) ===="
+  echo "wizard_service_port=${WIZ_PORT:-<unset>} existing=${CUR_SVC:-<unset>}"
+} >> "$LOGFILE" 2>&1
+
+# 覆盖安装时如果向导传的是默认 22350 且用户此前已改过其他端口，仅当向导非空且（尚无旧值或明确改值）时更新：
+# 若用户此前改过非默认端口且本次升级直接点下一步，保留原端口；若用户手动填了新端口则生效。
+NEW_SVC="$CUR_SVC"
+if [ -n "$WIZ_PORT" ]; then
+  if [ -z "$CUR_SVC" ] || [ "$WIZ_PORT" != "22350" ] || [ "$CUR_SVC" = "22350" ]; then
+    NEW_SVC="$WIZ_PORT"
+  fi
+fi
+if [ -z "$NEW_SVC" ]; then
+  NEW_SVC="${TRIM_SERVICE_PORT:-22350}"
+fi
+
+{
+  echo "# AniBox 服务端口配置（由 cmd/install_callback 生成，供 cmd/main 启动读取）"
+  echo "# 手动改动本文件后重启应用即可生效。"
+  echo "FNTV_SERVICE_PORT=$NEW_SVC"
+} > "$ENVFILE"
+
+# 同步桌面入口 ui/config 中的 port 与最终生效端口一致
+UI_DIR="ui"
+if [ -f "$TRIM_APPDEST/manifest" ]; then
+  d="$(grep -E '^[[:space:]]*desktop_uidir[[:space:]]*=' "$TRIM_APPDEST/manifest" 2>/dev/null | head -1 | cut -d= -f2 | tr -d ' \r')"
+  [ -n "$d" ] && UI_DIR="$d"
+fi
+UICONF="$TRIM_APPDEST/$UI_DIR/config"
+if [ -f "$UICONF" ] && grep -q '"port"' "$UICONF"; then
+  sed -i -E "s/\"port\"[[:space:]]*:[[:space:]]*\"[^\"]*\"/\"port\": \"$NEW_SVC\"/" "$UICONF" 2>>"$LOGFILE" \
+    && echo "ui/config port -> $NEW_SVC" >> "$LOGFILE" 2>&1
+fi
 
 exit 0

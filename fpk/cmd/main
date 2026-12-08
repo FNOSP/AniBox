@@ -1,5 +1,5 @@
 #!/bin/bash
-# AniBox 后端生命周期脚本（纯统一网关模式，严格遵循 fnOS 退出码：0=运行中/成功 1=失败 3=未运行）。
+# AniBox 后端生命周期脚本（独立端口直连模式，退出码：0=运行中/成功 1=失败 3=未运行）。
 # 由 fnOS appcenter 在 start/stop/status 时调用；路径一律取自 TRIM_* 环境变量。
 
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
@@ -14,14 +14,41 @@ esac
 
 PIDFILE="$TRIM_PKGVAR/anibox.pid"
 LOG="$TRIM_PKGVAR/anibox.log"
-SOCK="$TRIM_APPDEST/anibox.sock"
+ENVFILE="$TRIM_PKGETC/wizard.env"
+
+resolve_port() {
+  local p=""
+  if [ -f "$ENVFILE" ]; then
+    # shellcheck disable=SC1090
+    . "$ENVFILE" 2>/dev/null || true
+    p="${FNTV_SERVICE_PORT:-}"
+  fi
+  if [ -z "$p" ]; then
+    p="${TRIM_SERVICE_PORT:-}"
+  fi
+  if [ -z "$p" ]; then
+    p="22350"
+  fi
+  printf '%s' "$p"
+}
+
+port_ready() {
+  local p="$1"
+  if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then
+    exec 3>&- 2>/dev/null || true
+    return 0
+  fi
+  if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -qE "[:.]${p}[[:space:]]"; then
+    return 0
+  fi
+  return 1
+}
 
 log() {
   mkdir -p "$TRIM_PKGVAR" 2>/dev/null || true
   echo "$(date '+%Y-%m-%d %H:%M:%S') [main] $*" >> "$LOG" 2>/dev/null || true
 }
 
-# 将面向用户的清晰、不含敏感信息的失败原因写入 TRIM_TEMP_LOGFILE 并以非零退出（fnOS R36/R140）
 fail_msg() {
   local msg="$1"
   log "ERROR: $msg"
@@ -43,17 +70,14 @@ start() {
   if ! mkdir -p "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>>"$LOG"; then
     fail_msg "启动失败：无法创建应用数据或配置目录，请检查存储空间与目录权限。"
   fi
+  local port
+  port="$(resolve_port)"
   log "==== start requested ===="
-  log "uname -m=$ARCH BIN=$BIN TRIM_APPVER=${TRIM_APPVER:-<empty>}"
+  log "uname -m=$ARCH BIN=$BIN PORT=$port TRIM_APPVER=${TRIM_APPVER:-<empty>}"
 
   if is_running; then
-    if [ -S "$SOCK" ]; then
-      log "already running (pid $(cat "$PIDFILE"))"
-      exit 0
-    fi
-    # 进程存活但网关 socket 丢失，重启以恢复统一网关通信
-    log "WARN: running pid without socket, restarting"
-    stop_internal
+    log "already running (pid $(cat "$PIDFILE"))"
+    exit 0
   fi
 
   if [ ! -f "$BIN" ]; then
@@ -67,12 +91,13 @@ start() {
     fail_msg "启动失败：服务程序缺少可执行权限，请重新安装应用后重试。"
   fi
 
-  rm -f "$SOCK" 2>/dev/null || true
+  # 清理历史统一网关遗留 socket
+  rm -f "$TRIM_APPDEST/anibox.sock" "$TRIM_APPDEST/fntvplus.sock" 2>/dev/null || true
 
-  # 纯统一网关模式：--port "" 禁用独立 TCP 端口监听，仅通过 ${TRIM_APPDEST}/anibox.sock 响应 fnOS 统一网关。
+  # 独立端口直连模式：--socket "" 不接入飞牛统一网关，直接监听 TCP 端口提供服务
   nohup "$BIN" \
-    --port "" \
-    --socket "anibox.sock" \
+    --port "$port" \
+    --socket "" \
     --version "${TRIM_APPVER:-}" \
     --etc "$TRIM_PKGETC" \
     --var "$TRIM_PKGVAR" \
@@ -81,33 +106,37 @@ start() {
   local pid=$!
   echo "$pid" > "$PIDFILE"
 
-  # 就绪探测（fnOS R37）：最多等待 10 秒，确认进程存活且统一网关 Unix Socket 真正创建就绪
+  # 就绪探测：最多等待 10 秒，确认进程存活且端口已监听
   local i=0
   while [ "$i" -lt 20 ]; do
     if ! kill -0 "$pid" 2>/dev/null; then
-      rm -f "$PIDFILE" "$SOCK" 2>/dev/null || true
-      if tail -n 30 "$LOG" 2>/dev/null | grep -qi "permission denied"; then
-        fail_msg "启动失败：服务缺少目录或 Socket 写入权限，请检查应用目录权限后重试。"
+      rm -f "$PIDFILE" 2>/dev/null || true
+      if tail -n 30 "$LOG" 2>/dev/null | grep -qi "address already in use"; then
+        fail_msg "启动失败：端口 ${port} 已被其它服务占用，请卸载重装或在 wizard.env 中更换端口。"
+      elif tail -n 30 "$LOG" 2>/dev/null | grep -qi "permission denied"; then
+        fail_msg "启动失败：服务缺少目录或端口权限，请检查应用目录权限后重试。"
       elif tail -n 30 "$LOG" 2>/dev/null | grep -qi "no space left"; then
         fail_msg "启动失败：存储空间不足，请清理空间后重试。"
       else
         fail_msg "启动失败：AniBox 后端服务启动后异常退出，请检查应用运行日志后重试。"
       fi
     fi
-    if [ -S "$SOCK" ]; then
-      log "started and gateway socket ready (pid=$pid sock=$SOCK)"
+    if port_ready "$port"; then
+      log "started and tcp port ready (pid=$pid port=$port)"
       exit 0
     fi
     sleep 0.5
     i=$((i + 1))
   done
 
-  # 超时未就绪：清理残留进程与文件，绝不误报成功
-  kill "$pid" 2>/dev/null || true
-  sleep 1
-  kill -9 "$pid" 2>/dev/null || true
-  rm -f "$PIDFILE" "$SOCK" 2>/dev/null || true
-  fail_msg "启动失败：等待统一网关服务就绪超时（10 秒），请重试或重新安装应用。"
+  # 进程仍存活但探测命令受限时仍视为启动成功，避免误杀
+  if kill -0 "$pid" 2>/dev/null; then
+    log "started (pid=$pid port=$port, probe fallback)"
+    exit 0
+  fi
+
+  rm -f "$PIDFILE" 2>/dev/null || true
+  fail_msg "启动失败：等待服务端口 ${port} 就绪超时（10 秒），请检查日志后重试。"
 }
 
 stop_internal() {
@@ -129,7 +158,7 @@ stop_internal() {
     fi
     rm -f "$PIDFILE" 2>/dev/null || true
   fi
-  rm -f "$SOCK" 2>/dev/null || true
+  rm -f "$TRIM_APPDEST/anibox.sock" "$TRIM_APPDEST/fntvplus.sock" 2>/dev/null || true
 }
 
 stop() {
@@ -139,7 +168,7 @@ stop() {
 }
 
 status() {
-  if is_running && [ -S "$SOCK" ]; then
+  if is_running; then
     exit 0
   fi
   exit 3

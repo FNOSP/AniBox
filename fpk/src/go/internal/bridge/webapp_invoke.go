@@ -81,9 +81,10 @@ func (a webappArgs) raw(key string) json.RawMessage {
 // MountWebapp 把 webapp 命令族挂到 bridge 路由（Mount 末尾调用）。
 func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/invoke", b.webappInvoke)
-	// 账号密码直连登录桥与注销接口，见 webapp_login.go
+	// 账号密码直连登录桥、飞牛快捷授权入口与注销接口
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/login", b.handleWebappLogin)
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/logout", b.handleWebappLogout)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
 	// [lc-2535] 社区 v2 命令族 + 图片管线（token 服务端持有），见 community_invoke.go
 	b.MountCommunity(mux)
 	// [lc-2540] 桌面命令族（trakt_/bgm_/iptv_ 等下划线命名 → 各 desktop_*.go）

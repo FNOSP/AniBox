@@ -227,11 +227,6 @@ var (
 	loginFailUntil = map[string]loginFailEntry{}
 )
 
-// HandleWebappOAuthCallback 兼容旧书签或缓存访问：不再走统一网关 OAuth，直接 302 回到主页面。
-func (b *Bridge) HandleWebappOAuthCallback(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
-}
-
 // handleWebappLogout POST 退出当前飞牛影视登录态（清除服务端持久化 token 与浏览器 Cookie）。
 func (b *Bridge) handleWebappLogout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

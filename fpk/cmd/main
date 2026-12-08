@@ -94,6 +94,13 @@ start() {
   # 清理历史统一网关遗留 socket
   rm -f "$TRIM_APPDEST/anibox.sock" "$TRIM_APPDEST/fntvplus.sock" 2>/dev/null || true
 
+  # 启动前先检查目标端口是否已被其它进程占用（防止误把旧进程监听当作本次启动成功，随后 7 秒巡检报异常退出）
+  local pre_occupied=0
+  if port_ready "$port"; then
+    pre_occupied=1
+    log "WARN: tcp port ${port} already listening before launch (may conflict with existing service)"
+  fi
+
   # 独立端口直连模式：--socket "" 不接入飞牛统一网关，直接监听 TCP 端口提供服务
   nohup "$BIN" \
     --port "$port" \
@@ -106,7 +113,7 @@ start() {
   local pid=$!
   echo "$pid" > "$PIDFILE"
 
-  # 就绪探测：最多等待 10 秒，确认进程存活且端口已监听
+  # 就绪探测：最多等待 10 秒，确认进程存活且端口已监听；启动前已被占用时强制延后校验进程存活避免假成功
   local i=0
   while [ "$i" -lt 20 ]; do
     if ! kill -0 "$pid" 2>/dev/null; then
@@ -121,9 +128,13 @@ start() {
         fail_msg "启动失败：AniBox 后端服务启动后异常退出，请检查应用运行日志后重试。"
       fi
     fi
-    if port_ready "$port"; then
-      log "started and tcp port ready (pid=$pid port=$port)"
-      exit 0
+    if [ "$pre_occupied" -eq 0 ] && port_ready "$port"; then
+      sleep 0.3
+      if kill -0 "$pid" 2>/dev/null; then
+        log "started and tcp port ready (pid=$pid port=$port)"
+        exit 0
+      fi
+      continue
     fi
     sleep 0.5
     i=$((i + 1))

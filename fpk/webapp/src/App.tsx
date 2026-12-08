@@ -41,9 +41,18 @@ import { classifyError, isAuthExpired, userFacingError } from "./lib/errors";
 import { computeUiAlpha } from "./lib/uiOpacity";
 import { applyThemeToDocument, readStoredTheme, THEME_STORAGE_KEY } from "./lib/theme";
 import { applyAmbientTintToDocument, sampleAmbientRgb } from "./lib/ambientTint";
+import { bgmImg } from "./lib/images";
 import { syncServerInstallId } from "./lib/installReset";
 import { DEFAULT_SETTINGS } from "./lib/settings";
-import type { AppSettings, Lib, MediaItem, PersonTarget, PlayTarget } from "./types";
+import type {
+  AppSettings,
+  BgmCalendarItem,
+  Lib,
+  MediaItem,
+  PersonTarget,
+  PlayTarget,
+  TmdbDiscoverItem,
+} from "./types";
 import "./styles/index.css";
 
 // [lc-1615 同构] 网页端视图路由：+ player（网页播放器）+ fav/cat（侧栏收藏/分类浏览）
@@ -301,11 +310,13 @@ export function WebApp() {
       setNeedLogin(true);
       setBooting(false);
       return false;
-    } catch {
-      const msg = "无法连接 AniBox 服务，请检查网络或应用运行状态";
+    } catch (ex) {
+      const raw = ex instanceof Error ? ex.message : String(ex ?? "");
+      const isNetErr = !raw || /failed to fetch|networkerror|load failed|network request failed/i.test(raw);
+      const msg = isNetErr ? "无法连接 AniBox 服务，请检查网络或应用运行状态" : raw;
       setErr(msg);
       setLoginErr(msg);
-      showAppToast("无法连接 AniBox 服务");
+      showAppToast(isNetErr ? "无法连接 AniBox 服务" : msg);
       setSessionOk(false);
       setNeedLogin(true);
       setBooting(false);
@@ -313,6 +324,16 @@ export function WebApp() {
     }
   }, []);
   useEffect(() => {
+    const sp = new URLSearchParams(location.search);
+    const errParam = sp.get("oauth_err");
+    if (errParam) {
+      setLoginErr(errParam);
+      try {
+        history.replaceState(null, "", location.pathname);
+      } catch {
+        /* ignore */
+      }
+    }
     void probeSession();
   }, [probeSession]);
 
@@ -397,6 +418,63 @@ export function WebApp() {
       setView("detail");
     },
     [page],
+  );
+  // 与桌面端对齐：发现页 TMDB 卡片合成 discover-<tmdbId> 占位 MediaItem，避免 DetailView 误请求飞牛 get_item_detail
+  const openDiscoverDetail = useCallback(
+    (it: TmdbDiscoverItem, mediaType: "tv" | "movie") => {
+      openItem(
+        {
+          guid: `discover-${it.tmdbId}`,
+          title: it.title,
+          overview: it.overview,
+          release_date: it.date || (it.year ? `${it.year}-01-01` : ""),
+          tmdb_id: it.tmdbId,
+          type: mediaType === "movie" ? "Movie" : "TV",
+        } as MediaItem,
+        "discover",
+      );
+    },
+    [openItem],
+  );
+  // 发现页 Bangumi 新番卡片合成 discover-bgm-<id> 占位 MediaItem
+  const openDiscoverBgm = useCallback(
+    (it: BgmCalendarItem) => {
+      openItem(
+        {
+          guid: `discover-bgm-${it.id}`,
+          title: it.name_cn || it.name,
+          release_date: it.air_date,
+          poster: bgmImg(it.cover),
+          bgm_id: it.id,
+          type: "TV",
+        } as MediaItem,
+        "discover",
+      );
+    },
+    [openItem],
+  );
+  // 发现页已在库条目直接使用真实 guid 进入库内详情
+  const openDiscoverLib = useCallback(
+    (item: MediaItem) => {
+      openItem(item, "discover");
+    },
+    [openItem],
+  );
+  // 详情页「关联」TMDB 推荐卡片同样使用 discover-<tmdbId> 占位条目
+  const openTmdbRecommendation = useCallback(
+    (tmdbId: number, title: string, year: string, mediaType: "tv" | "movie") => {
+      openItem(
+        {
+          guid: `discover-${tmdbId}`,
+          title,
+          release_date: year ? `${year}-01-01` : "",
+          tmdb_id: tmdbId,
+          type: mediaType === "movie" ? "Movie" : "TV",
+        } as MediaItem,
+        detailFrom,
+      );
+    },
+    [openItem, detailFrom],
   );
   const openLib = useCallback((lib: Lib) => {
     setPage("home");
@@ -868,9 +946,7 @@ export function WebApp() {
               );
             }}
             onOpenPerson={openPerson}
-            onOpenTmdb={(tmdbId: number, title: string, year: string, mediaType: "tv" | "movie") =>
-              openItem({ guid: String(tmdbId), title, type: mediaType === "movie" ? "Movie" : "TV", tmdb_id: tmdbId } as any)
-            }
+            onOpenTmdb={openTmdbRecommendation}
           />
         )}
         {view === "discover" && (
@@ -878,9 +954,9 @@ export function WebApp() {
             active
             guest={false}
             communityUnread={cUnread}
-            onOpenDetail={(it: any) => openItem(it as any, "discover")}
-            onOpenBgm={(it: any) => openItem(it as any, "discover")}
-            onOpenLib={(it: any) => openItem(it as any, "discover")}
+            onOpenDetail={openDiscoverDetail}
+            onOpenBgm={openDiscoverBgm}
+            onOpenLib={openDiscoverLib}
             onRequireLogin={() => {}}
           />
         )}

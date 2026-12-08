@@ -774,23 +774,14 @@ async fn launch_mpv(
                     .command_no_reply(json!(["set", "start", format_seek(resume_secs)]))
                     .await;
             }
-            match playlist_start {
-                Some(idx) => {
-                    // loadlist 会整体替换播放列表；随后把播放位置定到点击的那一集。
-                    m.command_no_reply(json!(["loadlist", url.to_string(), "replace"]))
-                        .await;
-                    let _ = m
-                        .command_no_reply(json!(["set", "playlist-pos", idx]))
-                        .await;
-                }
-                None => {
-                    // [lc-2131] loadfile 必须 **fire-and-forget**：`.command().await` 会等
-                    // mpv 回包，而 mpv 在 eof+keep-open 状态下（连播正是从这一刻触发）命令
-                    // 队列极慢 —— 实测等 45s 才返回，用户看到「标题变了但画面不动」。
-                    // 成败由事件侧兜底（file-loaded / end-file error），与 lc-1558 同设计。
-                    m.command_no_reply(json!(["loadfile", url.to_string(), "replace"]))
-                        .await;
-                }
+            // [fix] 复用会话加载：
+            // 1. 必须先经 `set_property` 重置 `playlist-start`（冷启动时的 `--playlist-start=N`
+            //    会永久残留在热驻留 mpv 进程里，旧逻辑未重置且紧接着发 `["set","playlist-pos",idx]`
+            //    ——mpv 的 `set` 命令只认字符串，传 JSON 数字被 `incompatible type` 静默拒收，
+            //    导致选第 1 集却按残留的 `--playlist-start` 蹦去播其它集）。
+            // 2. [lc-2131] loadlist/loadfile 保持 fire-and-forget，避免 eof+keep-open 下等回包卡死。
+            for cmd in reuse_load_commands(url, playlist_start) {
+                m.command_no_reply(cmd).await;
             }
             let _ = m.command_no_reply(json!(["set", "pause", "no"])).await;
             // [lc-2238] 复用会话的外挂字幕（短剧弹幕 ASS）：`sub-files` 是启动期选项，
@@ -2597,10 +2588,56 @@ mod tests {
         let resp = reqwest::Client::new().get(relay_url(&plain_id)).send().await.unwrap();
         assert_eq!(resp.status(), reqwest::StatusCode::OK);
         let body = resp.text().await.unwrap();
-        assert!(
+        assert_eq!(
             body.contains(&format!("http://{plain_addr}/hls/seg-x.ts")),
+            true,
             "相对分片应绝对化为源站地址: {body}"
         );
         assert!(!body.contains("~u/"), "无头场景不应包 ~u: {body}");
+    }
+
+    #[test]
+    fn reuse_load_commands_resets_playlist_start_before_loading() {
+        let multi = reuse_load_commands(r"C:\Temp\anibox-playlist.m3u", Some(0));
+        assert_eq!(
+            multi,
+            vec![
+                json!(["set_property", "playlist-start", 0]),
+                json!(["loadlist", r"C:\Temp\anibox-playlist.m3u", "replace"]),
+            ]
+        );
+
+        let multi_ep3 = reuse_load_commands(r"C:\Temp\anibox-playlist.m3u", Some(2));
+        assert_eq!(
+            multi_ep3,
+            vec![
+                json!(["set_property", "playlist-start", 2]),
+                json!(["loadlist", r"C:\Temp\anibox-playlist.m3u", "replace"]),
+            ]
+        );
+
+        let single = reuse_load_commands(r"C:\Temp\anibox-play.m3u8", None);
+        assert_eq!(
+            single,
+            vec![
+                json!(["set_property", "playlist-start", "auto"]),
+                json!(["loadfile", r"C:\Temp\anibox-play.m3u8", "replace"]),
+            ]
+        );
+    }
+}
+
+/// 纯函数：生成复用 mpv 会话时的加载 IPC 命令序列（先重置 `playlist-start` 再加载，
+/// 杜绝上次冷启动 `--playlist-start=N` 残留与 `set playlist-pos <number>` 类型被拒）。
+fn reuse_load_commands(url: &str, playlist_start: Option<usize>) -> Vec<serde_json::Value> {
+    match playlist_start {
+        Some(idx) => vec![
+            json!(["set_property", "playlist-start", idx]),
+            json!(["loadlist", url, "replace"]),
+        ],
+        None => vec![
+            json!(["set_property", "playlist-start", "auto"]),
+            json!(["loadfile", url, "replace"]),
+        ],
     }
 }

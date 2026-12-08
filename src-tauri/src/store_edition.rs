@@ -118,9 +118,14 @@ pub fn active_writable_mpv_config_dir(app: &AppHandle, bundled_dir: &Path) -> Op
     writable_mpv_config_dir(app)
 }
 
+/// 判定可写 mpv 配置目录是否真正就绪（不能仅看目录存在：同步中途失败会留下空壳目录）。
+pub fn is_writable_mpv_config_ready(dst: &Path) -> bool {
+    dst.is_dir() && dst.join("mpv.conf").is_file()
+}
+
 /// 启动 `mpv.exe` 时是否需要显式传入 `--config-dir=<path>`。
 ///
-/// 只有在启用可写 mpv 配置目录且该目录已就绪时返回 `Some(path)`；
+/// 只有在启用可写 mpv 配置目录且该目录已就绪（含 `mpv.conf`）时返回 `Some(path)`；
 /// 普通可写安装目录仍沿用 mpv 同目录自动发现 `portable_config` 的原行为。
 #[cfg(target_os = "windows")]
 pub fn mpv_config_dir_arg(app: &AppHandle) -> Option<PathBuf> {
@@ -129,10 +134,10 @@ pub fn mpv_config_dir_arg(app: &AppHandle) -> Option<PathBuf> {
         return None;
     }
     let dst = writable_mpv_config_dir(app)?;
-    if !dst.is_dir() {
+    if !is_writable_mpv_config_ready(&dst) {
         let _ = sync_readonly_mpv_config(&bundled, &dst);
     }
-    if dst.is_dir() {
+    if is_writable_mpv_config_ready(&dst) {
         Some(dst)
     } else {
         None
@@ -166,6 +171,27 @@ fn compute_dir_stamp(src: &Path) -> String {
     format!("v={}|n={}|b={}", env!("CARGO_PKG_VERSION"), count, bytes)
 }
 
+/// 以普通文件流方式拷贝单个文件（不走 Win32 `CopyFileExW`）。
+///
+/// 为什么不用 `std::fs::copy`：Microsoft Store / MSIX 安装包位于 `WindowsApps` 目录，
+/// 其中的文件常带有 NTFS EFS / AppX 加密属性与只读位。`std::fs::copy` 底层调用 `CopyFileExW`
+/// 时会尝试把加密属性一并复制到目标路径，在家庭版 / 未启用 EFS / 跨盘复制（如 `D:\WindowsApps`
+/// → `C:\Users\...\AppData\Roaming`）时会触发 `ERROR_ENCRYPTION_FAILED (os error 6000)`，
+/// 导致整棵 `mpv-portable-config` 同步中断、mpv 丢失 `mpv.conf` 与全部脚本。
+/// 改用普通流式读写仅复制文件内容，不继承源文件的加密与只读属性。
+fn copy_file_plain(src: &Path, dst: &Path) -> std::io::Result<u64> {
+    if let Ok(meta) = std::fs::metadata(dst) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(dst, perms);
+        }
+    }
+    let mut reader = std::fs::File::open(src)?;
+    let mut writer = std::fs::File::create(dst)?;
+    std::io::copy(&mut reader, &mut writer)
+}
+
 /// 递归同步随包 `portable_config` 到可写目录。
 ///
 /// 策略（兼顾升级更新与用户配置保留）：
@@ -191,7 +217,7 @@ fn sync_tree(src: &Path, dst: &Path, preserve_existing: bool) -> Result<(), Stri
             if let Some(parent) = dp.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            std::fs::copy(&sp, &dp).map_err(|e| {
+            copy_file_plain(&sp, &dp).map_err(|e| {
                 format!(
                     "同步 mpv 配置文件失败（{} -> {}）: {e}",
                     sp.display(),
@@ -212,7 +238,7 @@ pub fn sync_readonly_mpv_config(src: &Path, dst: &Path) -> Result<bool, String> 
     }
     let stamp = compute_dir_stamp(src);
     let stamp_file = dst.join(SYNC_STAMP_FILE);
-    if dst.is_dir() {
+    if is_writable_mpv_config_ready(dst) {
         if let Ok(prev) = std::fs::read_to_string(&stamp_file) {
             if prev.trim() == stamp {
                 return Ok(false);
@@ -325,6 +351,37 @@ mod tests {
             std::fs::read_to_string(dst.join("script-opts/fntv_rtx.conf")).unwrap(),
             "vsr=yes\nhdr=yes\n"
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sync_recovers_from_partial_empty_dir_and_clears_readonly_target() {
+        let base = std::env::temp_dir().join(format!(
+            "anibox-store-sync-recover-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src");
+        let dst = base.join("dst");
+
+        std::fs::create_dir_all(src.join("fonts")).unwrap();
+        std::fs::write(src.join("mpv.conf"), "hwdec=auto\n").unwrap();
+        std::fs::write(src.join("fonts/test.ttc"), b"font-bytes-v2").unwrap();
+
+        // 模拟历史同步中断留下的空壳目录（有目录和只读残片，但缺少 mpv.conf）
+        std::fs::create_dir_all(dst.join("fonts")).unwrap();
+        let ro_file = dst.join("fonts/test.ttc");
+        std::fs::write(&ro_file, b"old-readonly").unwrap();
+        let mut perms = std::fs::metadata(&ro_file).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&ro_file, perms).unwrap();
+
+        assert!(!is_writable_mpv_config_ready(&dst));
+        assert_eq!(sync_readonly_mpv_config(&src, &dst).unwrap(), true);
+        assert!(is_writable_mpv_config_ready(&dst));
+        assert_eq!(std::fs::read(&ro_file).unwrap(), b"font-bytes-v2");
+        assert!(!std::fs::metadata(&ro_file).unwrap().permissions().readonly());
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -81,10 +81,9 @@ func (a webappArgs) raw(key string) json.RawMessage {
 // MountWebapp 把 webapp 命令族挂到 bridge 路由（Mount 末尾调用）。
 func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/invoke", b.webappInvoke)
-	// 账号密码登录桥 + OAuth 授权入口 + 注销接口，见 webapp_login.go
+	// 账号密码直连登录桥与注销接口，见 webapp_login.go
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/login", b.handleWebappLogin)
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/logout", b.handleWebappLogout)
-	mux.HandleFunc("/app/anibox/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
 	// [lc-2535] 社区 v2 命令族 + 图片管线（token 服务端持有），见 community_invoke.go
 	b.MountCommunity(mux)
 	// [lc-2540] 桌面命令族（trakt_/bgm_/iptv_ 等下划线命名 → 各 desktop_*.go）
@@ -114,16 +113,16 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// 严禁透传浏览器原生 Trim-MC-token Cookie：仅认经飞牛 OAuth 授权或显式登录落盘的当前用户专属 token。
+	// 优先复用浏览器已有 Trim-MC-token Cookie，其次使用服务端持久化保存的 token。
 	call, hasStoredToken := b.authedFnOSCall(r)
 
-	// 除会话探针与纯外部 TMDB 公开接口外，其余全部命令均访问飞牛影视资源，未授权一律返回 401 拒绝。
+	// 除会话探针与纯外部 TMDB 公开接口外，其余全部命令均访问飞牛影视资源，未登录返回 401。
 	switch cmd {
 	case "probe_session", "tmdb_search", "tmdb_mini_batch", "tmdb_polaris_shelf", "tmdb_discover":
-		// 放行（probe_session 内部自行返回 mediaAuthed=false；tmdb_* 仅访问外部 TMDB 不碰飞牛）
+		// 放行（probe_session 内部自行校验并自动同步凭据；tmdb_* 仅访问外部 TMDB 不碰飞牛）
 	default:
 		if !hasStoredToken {
-			writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，请先授权登录飞牛影视")
+			writeErr(w, http.StatusUnauthorized, "尚未登录飞牛影视，请先登录")
 			return
 		}
 	}
@@ -397,16 +396,23 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 		b.webappCallFn(w, func() (map[string]any, error) { return fnDelete("/v/api/v1/scrap/" + url.PathEscape(guid)) })
 
-	/* ── 会话探针（真实校验飞牛影视会话 + 返回统一网关可信用户上下文）── */
+	/* ── 会话探针（依次探测浏览器 Cookie 与服务端持久化 token，有效即自动双向同步）── */
 	case "probe_session":
 		u := gateway.FromContext(r.Context())
 		installID := ""
 		if b.cfg != nil {
 			installID = b.cfg.InstallID()
 		}
-		// 首次安装或尚未在 AniBox 完成飞牛授权（服务端无当前用户专属 token）：
-		// 直接要求先完成飞牛统一网关 OAuth 授权，不偷用浏览器原有飞牛影视 Cookie 跳过授权流程。
-		if !hasStoredToken {
+		cookieTok := extractCookieToken(r.Header.Get("Cookie"))
+		storedTok := b.storedFnToken()
+		var candidates []string
+		if cookieTok != "" {
+			candidates = append(candidates, cookieTok)
+		}
+		if storedTok != "" && storedTok != cookieTok {
+			candidates = append(candidates, storedTok)
+		}
+		if len(candidates) == 0 {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":            true,
 				"code":          0,
@@ -419,41 +425,48 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		v, err := fnGet("/v/api/v1/user/info")
-		if err != nil {
-			writeErr(w, http.StatusBadGateway, "无法连接飞牛影视服务："+err.Error())
-			return
-		}
-		codeVal, hasCode := v["code"].(float64)
-		dataObj, _ := v["data"].(map[string]any)
-		// 判定飞牛影视会话真正有效（code==0 且存在用户信息）
-		if (!hasCode || codeVal == 0) && dataObj != nil &&
-			(dataObj["username"] != nil || dataObj["guid"] != nil || dataObj["user"] != nil) {
-			// 兜底补齐显示用户名
-			if s, _ := dataObj["username"].(string); strings.TrimSpace(s) == "" && u.Username != "" {
-				dataObj["username"] = u.Username
+
+		var (
+			lastErr  error
+			mediaErr string
+		)
+		for _, cand := range candidates {
+			c := buildFnOSCallWithToken(r, cand)
+			v, err := b.callFnOSJSON(http.MethodGet, "/v/api/v1/user/info", nil, c)
+			if err != nil {
+				lastErr = err
+				continue
 			}
-			writeJSON(w, http.StatusOK, map[string]any{
-				"ok":          true,
-				"code":        0,
-				"mediaAuthed": true,
-				"installId":   installID,
-				"gateway":     u,
-				"data":        dataObj,
-			})
+			codeVal, hasCode := v["code"].(float64)
+			dataObj, _ := v["data"].(map[string]any)
+			if (!hasCode || codeVal == 0) && dataObj != nil &&
+				(dataObj["username"] != nil || dataObj["guid"] != nil || dataObj["user"] != nil) {
+				// 双向同步：同域 Cookie 有效时同步落盘供其他设备复用；服务端有效时补发 Cookie 刷新当前浏览器
+				if cand != storedTok || cand != cookieTok {
+					b.saveFnTokenFor(w, r, cand)
+				}
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":          true,
+					"code":        0,
+					"mediaAuthed": true,
+					"installId":   installID,
+					"gateway":     u,
+					"data":        dataObj,
+				})
+				return
+			}
+			if msg, ok := v["msg"].(string); ok && msg != "" {
+				mediaErr = msg
+			} else if msg, ok := v["message"].(string); ok && msg != "" {
+				mediaErr = msg
+			}
+		}
+		if lastErr != nil && mediaErr == "" {
+			writeErr(w, http.StatusBadGateway, "无法连接飞牛影视服务："+lastErr.Error())
 			return
 		}
-		// 飞牛影视返回未登录/凭据失效：清理当前用户失效 token，如实告知前端需要完成飞牛影视授权
-		// （绝不再因为 X-Trim-Username 存在就假装已登录导致媒体库全空）
-		if b.TokenForRequest(r) != "" {
-			b.clearFnTokenFor(w, r)
-		}
-		mediaErr := ""
-		if msg, ok := v["msg"].(string); ok {
-			mediaErr = msg
-		} else if msg, ok := v["message"].(string); ok {
-			mediaErr = msg
-		}
+		// 全部候选凭据均失效：清理旧 token 并通知前端展示账号密码登录页
+		b.clearFnTokenFor(w, r)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,
 			"code":          0,

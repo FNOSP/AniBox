@@ -195,8 +195,6 @@ func makeProxy(d Deps, strip string, fnToken func(*http.Request) string) http.Ha
 			rest = "/"
 		}
 
-		// 安全收口：反代访问飞牛影视 API（/v/api/）必须已通过正规飞牛授权，
-		// 严禁未授权时借浏览器原生 Trim-MC-token Cookie 旁路读取飞牛资源。
 		isFnAPI := strings.HasPrefix(rest, "/v/api/")
 		tok := ""
 		if fnToken != nil {
@@ -205,7 +203,7 @@ func makeProxy(d Deps, strip string, fnToken func(*http.Request) string) http.Ha
 		if isFnAPI && tok == "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"ok":false,"error":"未完成飞牛授权，无法访问飞牛影视资源"}`))
+			_, _ = w.Write([]byte(`{"ok":false,"error":"尚未登录飞牛影视，请先登录"}`))
 			return
 		}
 

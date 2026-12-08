@@ -47,11 +47,10 @@ func (b *Bridge) desktopInvoke(w http.ResponseWriter, r *http.Request) {
 	if args == nil {
 		args = map[string]any{}
 	}
-	// fnOS 会话严格收口：仅认服务端按用户隔离保存的正规授权 token，未授权绝不透传浏览器原 Trim-MC-token Cookie。
 	call, hasStoredToken := b.authedFnOSCall(r)
 	fnPost := func(path string, payload any) (map[string]any, error) {
 		if !hasStoredToken {
-			return nil, errors.New("未完成飞牛授权，请先授权登录飞牛影视")
+			return nil, errors.New("尚未登录飞牛影视，请先登录")
 		}
 		raw, _ := json.Marshal(payload)
 		return b.callFnOSJSON(http.MethodPost, path, json.RawMessage(raw), call)

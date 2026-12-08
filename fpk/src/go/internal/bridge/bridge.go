@@ -257,7 +257,7 @@ func (b *Bridge) handleFnOS(w http.ResponseWriter, r *http.Request) {
 	}
 	call, authed := b.authedFnOSCall(r)
 	if !authed {
-		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法访问飞牛影视资源")
+		writeErr(w, http.StatusUnauthorized, "尚未登录飞牛影视，请先登录")
 		return
 	}
 	method := strings.ToUpper(req.Method)
@@ -324,7 +324,7 @@ func (b *Bridge) handleFnOSAuthx(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.TokenForRequest(r) == "" {
-		writeErr(w, http.StatusUnauthorized, "未完成飞牛授权，无法签名飞牛影视请求")
+		writeErr(w, http.StatusUnauthorized, "尚未登录飞牛影视，请先登录")
 		return
 	}
 	authx := genAuthx(req.Path, req.DataJSON)

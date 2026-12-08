@@ -44,25 +44,15 @@ import (
 )
 
 func main() {
-	// 纯统一网关合规模式：默认不监听独立 TCP 端口（仅在显式传入 --port 或设置 TRIM_SERVICE_PORT 时启用调试/兼容 TCP）。
-	port := flag.String("port", envOr("TRIM_SERVICE_PORT", ""), "可选调试 TCP 端口（留空=纯统一网关 Unix Socket 模式，不暴露独立端口）")
-	sock := flag.String("socket", "", "飞牛网关 Unix socket 文件名（置于 destDir 下；空则从 ui/config 的 gatewaySocket 读取）")
+	// 独立端口直连模式：默认监听 TCP 22350（或 TRIM_SERVICE_PORT），不再强制接入飞牛统一网关。
+	port := flag.String("port", envOr("TRIM_SERVICE_PORT", "22350"), "服务监听 TCP 端口（默认 22350）")
+	sock := flag.String("socket", "", "可选 Unix socket 文件名（默认留空，不启用统一网关）")
 	etcDir := flag.String("etc", envOr("TRIM_PKGETC", "."), "配置目录（config.json 所在）")
 	varDir := flag.String("var", envOr("TRIM_PKGVAR", "."), "运行时数据目录")
 	destDir := flag.String("dest", envOr("TRIM_APPDEST", "."), "应用安装目录（payload 来源）")
 	upstreamFlag := flag.String("upstream", "", "回环上游地址覆盖（如 http://127.0.0.1:5666）")
 	versionFlag := flag.String("version", "", "应用版本号（缺省时按 TRIM_APPVER → manifest → 编译期注入 依次兜底）")
 	flag.Parse()
-
-	// socket 文件名兜底：显式 --socket（cmd/main 传）> ui/config 的 gatewaySocket >
-	// 环境变量 TRIM_GATEWAY_SOCKET（非官方注入项，仅兼容）。都取不到则不监听 socket，
-	// 只留 TCP 端口入口——TCP 永远可用，不会因此整体不可用。
-	if *sock == "" {
-		*sock = resolveGatewaySocketName(*destDir)
-	}
-	if *sock == "" {
-		*sock = os.Getenv("TRIM_GATEWAY_SOCKET")
-	}
 
 	// [v1.8.0] 版本号不再写常量，运行时解析（打包器自动维护 manifest）。
 	// [lc-167] 旧实现只读 <TRIM_APPDEST>/manifest —— FPK 安装后 manifest 落在「应用根目录」，
@@ -198,7 +188,9 @@ func main() {
 	addr := ":" + tcpPort
 	tcpSrv := &http.Server{
 		Addr:    addr,
-		Handler: gateway.StripMiddleware(tcpAuthGate(srv, cfg)),
+		// 独立端口直连模式：剥离伪造的 X-Trim-* 头，不再强加首次强制设访问密码门禁；
+		// 若用户在设置/管理页自行开启了访问密码，由 srv 内部的 security.Gate 自动把关。
+		Handler: gateway.StripMiddleware(srv),
 	}
 	go func() {
 		sig := <-sigCh

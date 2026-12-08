@@ -47,18 +47,18 @@ type streamCreds struct {
 	Host   string // 浏览器原始 Host（访问码门禁按 Web 主机校验）
 }
 
-// credsFromRequest 严格按当前请求用户作用域提取经正规飞牛授权保存的专属 token。
-// 未授权（TokenForRequest == ""）时返回空 Token，绝不回落或透传浏览器原生 Trim-MC-token Cookie。
+// credsFromRequest 从浏览器 Cookie 或服务端持久化凭据中提取飞牛影视 token。
 func (b *Bridge) credsFromRequest(r *http.Request) streamCreds {
 	tok := b.TokenForRequest(r)
+	host := stripHostPort(r.Host)
 	if tok == "" {
-		return streamCreds{Host: r.Host}
+		return streamCreds{Host: host}
 	}
 	cleanCookie := stripFnSessionCookie(r.Header.Get("Cookie"))
 	return streamCreds{
 		Token:  tok,
 		Cookie: mergeCookie(cleanCookie, "Trim-MC-token="+tok),
-		Host:   r.Host,
+		Host:   host,
 	}
 }
 
@@ -78,7 +78,7 @@ var streamClient = &http.Client{
 // dataJSON 必须与实际发送的 body 字节一致（Authx 哈希与请求体严格对齐）。
 func (b *Bridge) fnCallSigned(creds streamCreds, method, path string, bodyJSON string) (map[string]any, error) {
 	if strings.TrimSpace(creds.Token) == "" {
-		return nil, fmt.Errorf("未完成飞牛授权，无法访问飞牛影视资源")
+		return nil, fmt.Errorf("尚未登录飞牛影视，请先登录")
 	}
 	var reader io.Reader
 	if bodyJSON != "" {

@@ -319,15 +319,14 @@ func writeImg(w http.ResponseWriter, ct string, data []byte) {
 	_, _ = w.Write(data)
 }
 
-// serveNAS [lc-2533] fnOS sys/img 代发：严格校验当前用户已完成飞牛正规授权（fnToken 非空），
-// 未授权一律返回 401，绝不透传浏览器原生 Trim-MC-token Cookie 绕过授权读取 NAS 海报。
+// serveNAS fnOS sys/img 代发：通过 fnToken 获取当前有效飞牛影视 token（Cookie 或服务端持久化）。
 func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path string, fnToken func(r *http.Request) string) {
 	tok := ""
 	if fnToken != nil {
 		tok = strings.TrimSpace(fnToken(r))
 	}
 	if tok == "" {
-		http.Error(w, "未完成飞牛授权，无法访问影视海报", http.StatusUnauthorized)
+		http.Error(w, "尚未登录飞牛影视，无法访问影视海报", http.StatusUnauthorized)
 		return
 	}
 	target := strings.TrimRight(upstream, "/") + "/v/api/v1/sys/img" + path
@@ -336,7 +335,6 @@ func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path s
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	// 仅保留非会话 Cookie（如访问码）并用当前用户正规授权 token 覆写 Trim-MC-token
 	cleanCookie := stripFnSessionCookieLocal(r.Header.Get("Cookie"))
 	if cleanCookie != "" {
 		req.Header.Set("Cookie", mergeCookieLocal(cleanCookie, "Trim-MC-token="+tok))
@@ -346,7 +344,11 @@ func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path s
 	req.Header.Set("Authorization", tok)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	if r.Host != "" {
-		req.Host = r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			req.Host = h
+		} else {
+			req.Host = r.Host
+		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {

@@ -377,6 +377,46 @@ func (c *Config) DeleteSetting(key string) error {
 	return c.Update(map[string]any{key: nil})
 }
 
+// FirstSettingByPrefix 返回第一个匹配指定前缀的非空设置值（自动透明解密），用于平滑迁移历史隔离 token。
+func (c *Config) FirstSettingByPrefix(prefix string) string {
+	if c == nil || prefix == "" {
+		return ""
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for k, v := range c.Extra {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		if s, ok := decryptSetting(v).(string); ok {
+			if s = strings.TrimSpace(s); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// DeleteSettingsByPrefix 批量删除匹配前缀的所有设置键并落盘（线程安全）。
+func (c *Config) DeleteSettingsByPrefix(prefix string) error {
+	if c == nil || prefix == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	changed := false
+	for k := range c.Extra {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.Extra, k)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return c.save()
+}
+
 // GetUserPrefs 返回指定用户作用域下的 UI 偏好映射副本。
 func (c *Config) GetUserPrefs(scope string) map[string]any {
 	c.mu.RLock()

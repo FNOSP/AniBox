@@ -4,10 +4,9 @@
       "title": "AniBox",
       "icon": "images/fntv_v10_{0}.png",
       "type": "url",
-      "protocol": "",
-      "gatewayPrefix": "/app/anibox",
-      "gatewaySocket": "anibox.sock",
-      "url": "/app/anibox",
+      "protocol": "http",
+      "port": "22350",
+      "url": "/app/anibox/web/",
       "allUsers": true,
       "control": { "accessPerm": "editable" }
     }

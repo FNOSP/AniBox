@@ -94,7 +94,7 @@ export function WebApp() {
   const [sessionOk, setSessionOk] = useState(false);
   const [needLogin, setNeedLogin] = useState(false);
   const [gatewayUser, setGatewayUser] = useState<GatewayIdentity | null>(null);
-  const [oauthErr, setOauthErr] = useState("");
+  const [loginErr, setLoginErr] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const closeSidebar = () => setSidebarOpen(false);
   // 侧栏数据（桌面同款：分类计数 / 收藏总数 / 用户行 / 服务器行）
@@ -266,8 +266,7 @@ export function WebApp() {
     location.replace("/");
   }, []);
 
-  /* ── 会话探测（统一网关身份 + 飞牛影视 API 真实连通校验）── */
-  // 未完成飞牛授权时绝不静默自动跳转 OAuth，必须停在 LoginGate 由用户亲手点击确认授权。
+  /* ── 会话探测（自动复用有效 Cookie 或服务端已保存凭据；无有效会话时展示直登表单）── */
   const probeSession = useCallback(async () => {
     try {
       const v = await invoke<any>("probe_session");
@@ -292,7 +291,7 @@ export function WebApp() {
         setSessionOk(true);
         setUsername(String(data?.username ?? gw?.username ?? ""));
         setNeedLogin(false);
-        setOauthErr("");
+        setLoginErr("");
         setBooting(false);
         return true;
       }
@@ -305,7 +304,7 @@ export function WebApp() {
     } catch {
       const msg = "无法连接 AniBox 服务，请检查网络或应用运行状态";
       setErr(msg);
-      setOauthErr(msg);
+      setLoginErr(msg);
       showAppToast("无法连接 AniBox 服务");
       setSessionOk(false);
       setNeedLogin(true);
@@ -314,39 +313,7 @@ export function WebApp() {
     }
   }, []);
   useEffect(() => {
-    const sp = new URLSearchParams(location.search);
-    const errParam = sp.get("oauth_err");
-    const code = sp.get("oauth_code");
-    if (errParam) {
-      setOauthErr(errParam);
-      try {
-        history.replaceState(null, "", location.pathname);
-      } catch {
-        /* ignore */
-      }
-      void probeSession();
-      return;
-    }
-    if (!code) {
-      void probeSession();
-      return;
-    }
-    // 向后兼容旧式前端换票路径（新回调已在服务端 /app/anibox/oauth/result 直接换票落盘）
-    invoke<{ code?: number; error?: string }>("webapp_login", { oauth_code: code })
-      .then((r) => {
-        if (r && typeof r.code === "number" && r.code !== 0) {
-          setOauthErr(r.error || "授权登录失败，请重试");
-        }
-      })
-      .catch(() => setOauthErr("授权登录失败，请重试"))
-      .finally(() => {
-        try {
-          history.replaceState(null, "", location.pathname);
-        } catch {
-          /* ignore */
-        }
-        void probeSession();
-      });
+    void probeSession();
   }, [probeSession]);
 
   const handleLogout = useCallback(async () => {
@@ -357,7 +324,7 @@ export function WebApp() {
     }
     setSessionOk(false);
     setLibs([]);
-    setOauthErr("");
+    setLoginErr("");
     setNeedLogin(true);
   }, []);
 
@@ -712,12 +679,12 @@ export function WebApp() {
 
   const detailItemNonNull = detailItem as MediaItem | null;
 
-  // 未完成飞牛影视授权：渲染统一网关授权引导页
+  // 未登录飞牛影视：渲染账号密码直登表单
   if (needLogin) {
     return (
       <LoginGate
         gateway={gatewayUser}
-        initialError={oauthErr}
+        initialError={loginErr}
         onSuccess={() => void probeSession()}
       />
     );

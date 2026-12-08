@@ -61,37 +61,23 @@ export function AccountSourcesSection({
     }
   };
 
-  const viaGateway = !!gateway?.viaGateway;
-  const isAdmin = !!gateway?.isAdmin;
+  const isAdmin = !gateway?.viaGateway || !!gateway?.isAdmin;
 
   return (
     <div className="spg-section">
-      <SettingsGroup title="飞牛接入与会话">
+      <SettingsGroup title="飞牛影视账号">
         <SettingsRow
-          label="接入方式"
+          label="连接方式"
           control={
             <span className="spg-status-pill">
-              <i className={`spg-dot${viaGateway ? " ok" : ""}`} />
-              {viaGateway ? "飞牛统一网关" : "局域网直连"}
+              <i className="spg-dot ok" />
+              独立端口直连
             </span>
           }
         />
-        {viaGateway && (
-          <SettingsRow
-            label="系统账号"
-            control={
-              <span className="spg-inline-group">
-                <span className="spg-val-text">{gateway?.username || "已验证"}</span>
-                <span className={`spg-role-tag${isAdmin ? " is-admin" : ""}`}>
-                  {isAdmin ? "管理员" : "普通用户"}
-                </span>
-              </span>
-            }
-          />
-        )}
         <SettingsRow
-          label="飞牛影视账号"
-          control={<span className="spg-val-text">{mediaUsername || "已授权"}</span>}
+          label="当前账号"
+          control={<span className="spg-val-text">{mediaUsername || "已登录"}</span>}
         />
         {isAdmin && (
           <SettingsRow
@@ -112,11 +98,11 @@ export function AccountSourcesSection({
         )}
         {onLogout && (
           <SettingsRow
-            label="影视会话"
+            label="账号会话"
             control={
               <button type="button" className="spg-btn is-danger" onClick={onLogout}>
                 <IcoLogout size={13} />
-                重新授权 / 退出
+                切换账号 / 退出
               </button>
             }
           />

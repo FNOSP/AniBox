@@ -282,27 +282,14 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     return r as T;
   }
 
-  /* 0.45) 飞牛 OAuth 授权登录第一步（携带当前真实 origin，兼容 HTTPS 统一网关与 FN Connect） */
-  if (cmd === "webapp_oauth_start") {
-    const origin = typeof location !== "undefined" ? location.origin : "";
-    const qs = origin ? `?origin=${encodeURIComponent(origin)}` : "";
-    return (await apiGet(`/app/anibox/api/bridge/webapp/oauth/start${qs}`)) as T;
-  }
-
-  /* 0.48) 退出当前用户的飞牛影视授权（清除服务端隔离 token 与同源 Cookie） */
+  /* 0.48) 退出飞牛影视登录（清除服务端持久化 token 与同源 Cookie） */
   if (cmd === "webapp_logout") {
     return (await apiPost("/app/anibox/api/bridge/webapp/logout", {})) as T;
   }
 
-  /* 0.5) [lc-2509] 账号密码登录桥（独立端点：响应带 Set-Cookie，不走 invoke 通道） */
+  /* 0.5) 飞牛账号密码直连登录桥 */
   if (cmd === "webapp_login") {
     const a = args ?? {};
-    // [lc-2518] oauth_code 分支（授权码换 token）与账号密码分支同端点
-    if (a.oauth_code) {
-      return (await apiPost("/app/anibox/api/bridge/webapp/login", {
-        oauth_code: String(a.oauth_code),
-      })) as T;
-    }
     return (await apiPost("/app/anibox/api/bridge/webapp/login", {
       username: a.username ?? "",
       password: a.password ?? "",

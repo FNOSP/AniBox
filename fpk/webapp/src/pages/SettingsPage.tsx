@@ -97,8 +97,8 @@ export function SettingsPage({
   };
 
   const effectiveGateway = gatewayUser ?? serverInfo.gateway ?? null;
-  const isAdmin = !!effectiveGateway?.isAdmin;
-  const canEditSources = !effectiveGateway?.viaGateway || isAdmin;
+  const isAdmin = !effectiveGateway?.viaGateway || !!effectiveGateway?.isAdmin;
+  const canEditSources = isAdmin;
 
   return (
     <div className="spg-scroll">

@@ -217,6 +217,8 @@ function collect() {
     'patch-modernz-scrim.mjs',
     // [lc-2660] smart_skip 片头片尾识别到直接自动跳过设置
     'patch-smart-skip-auto.mjs',
+    // [lc-2767] smart_skip 空路径防护（避免起播前 skip-metadata 早到导致脚本崩溃、弹窗消失）
+    'patch-smart-skip-nil-guard.mjs',
     // [lc-2341/2338] 处理顺序流（modernz 详情弹窗一行）+ 插帧 ResumePrime
     'patch-anibox-mpv.mjs',
     // [lc-2719] 弹幕整数分频高刷、倍速防重叠排版、精确小数秒与 hdr_mode 去重

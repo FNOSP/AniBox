@@ -127,7 +127,11 @@ export function detectBrowserCapabilities(): BrowserMediaCapabilities {
     canPlay(v, 'video/mp4; codecs="hev1.1.L120"');
   const hevcMain10 =
     hevc &&
-    (canPlay(v, 'video/mp4; codecs="hvc1.2.4.L123"') ||
+    (canPlay(v, 'video/mp4; codecs="hvc1.2.4.L120.B0"') ||
+      canPlay(v, 'video/mp4; codecs="hev1.2.4.L120.B0"') ||
+      canPlay(v, 'video/mp4; codecs="hvc1.2.4.L150.B0"') ||
+      canPlay(v, 'video/mp4; codecs="hev1.2.4.L150.B0"') ||
+      canPlay(v, 'video/mp4; codecs="hvc1.2.4.L123"') ||
       canPlay(v, 'video/mp4; codecs="hev1.2.4.L123"') ||
       canPlay(v, 'video/mp4; codecs="hvc1.2.4.L153"') ||
       canPlay(v, 'video/mp4; codecs="hev1.2.4.L153"') ||
@@ -352,15 +356,20 @@ export function canDirectPlayNative(
   return { supported: true, reason: "" };
 }
 
-/** 对齐飞牛官方 xfe：仅当浏览器支持 HEVC、非 RExt 且源属 HEVC/AV1/VP8/VP9 时才请求 hevc 转码，否则回落 h264。 */
+/** 转码视频编码器选择：
+ *  飞牛转码默认产出 MPEG-TS (.ts) 分片；标准 hls.js 的 TS demuxer 仅支持 H.264/AVC，
+ *  收到 HEVC TS 分片会直接报 MEDIA_ERROR / fragParsingError！
+ *  因此仅 Safari / iOS 原生 HLS 且支持 HEVC 时使用 hevc，其余浏览器统一走 h264 保证 100% 可解。 */
 export function pickTranscodeVideoEncoder(
   videoCodec: string,
   videoProfile?: string,
   caps: BrowserMediaCapabilities = detectBrowserCapabilities(),
 ): "hevc" | "h264" {
   if (isHevcRext(videoProfile)) return "h264";
+  const nativeHlsHevc = (caps.env.isSafari || caps.env.isIOS) && caps.video.hevc;
+  if (!nativeHlsHevc) return "h264";
   const c = normalizeVideoCodec(videoCodec);
-  if (caps.video.hevc && (c === "hevc" || c === "av1" || c === "vp8" || c === "vp9")) {
+  if (c === "hevc" || c === "av1" || c === "vp8" || c === "vp9") {
     return "hevc";
   }
   return "h264";

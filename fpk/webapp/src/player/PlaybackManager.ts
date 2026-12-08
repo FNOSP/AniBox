@@ -144,6 +144,8 @@ export class PlaybackManager {
   private directFallbackUsed = false;
   private directStable = false;
   private directFallbackFn: ((err: Error) => Promise<void>) | null = null;
+  private transcodeSafeRetryUsed = false;
+  private transcodeSafeRetryFn: ((err: Error) => Promise<void>) | null = null;
   private directWatchdogTimer: number | null = null;
   private seekSeq = 0;
   private badge: PlayBadge = { state: "native", reason: "" };
@@ -175,7 +177,33 @@ export class PlaybackManager {
     this.directFallbackUsed = false;
     this.directStable = false;
     this.directFallbackFn = null;
+    this.transcodeSafeRetryUsed = false;
+    this.transcodeSafeRetryFn = null;
     this.clearDirectWatchdog();
+
+    const triggerTranscodeSafeFallback = (err: Error) => {
+      if (
+        this.destroyed ||
+        !this.isTranscode ||
+        this.isLive ||
+        this.transcodeSafeRetryUsed ||
+        !this.transcodeSafeRetryFn
+      ) {
+        return false;
+      }
+      const msg = String(err?.message ?? err ?? "");
+      if (!/fragParsingError|bufferAddCodecError|bufferAppendError|媒体解码失败/i.test(msg)) {
+        return false;
+      }
+      this.transcodeSafeRetryUsed = true;
+      console.warn("[playback] HLS 分片解码失败，自动切至安全兼容模式（H.264 + AAC 2ch + SDR）重建转码:", err);
+      void this.transcodeSafeRetryFn(err).catch((retryErr) => {
+        if (!this.destroyed) {
+          events.onError?.(retryErr instanceof Error ? retryErr : new Error(String(retryErr)));
+        }
+      });
+      return true;
+    };
 
     const triggerDirectFallback = (err: Error) => {
       if (
@@ -219,6 +247,7 @@ export class PlaybackManager {
       },
       onError: (err: Error) => {
         if (triggerDirectFallback(err)) return;
+        if (triggerTranscodeSafeFallback(err)) return;
         events.onError?.(err);
       },
     };
@@ -367,13 +396,31 @@ export class PlaybackManager {
     });
     this.canDirectOriginal = directProbe.supported || (this.isStrm && this.directLinkIsM3u8);
 
-    const startOriginalTranscode = async (reason: string, atSec: number) => {
+    const startOriginalTranscode = async (
+      reason: string,
+      atSec: number,
+      opts?: { forceSafeH264?: boolean },
+    ) => {
       const remuxTier = this.tiers[0];
       const srcH = this.sourceMeta.sourceHeight || 1080;
-      const resolution = remuxTier?.resolution || fnResolutionForHeight(srcH);
-      const bitrate = ensureBps(remuxTier?.bitrate || this.sourceMeta.videoBitrate, remuxTier?.height || srcH);
-      const channels = pickTranscodeChannels(this.sourceMeta.audioChannels);
-      const forcedSdr = shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType) ? 1 : 0;
+      const safeMode = !!opts?.forceSafeH264;
+      const safeTier =
+        safeMode && this.tiers.length > 1
+          ? (this.tiers.find((t) => !t.isRemux && t.height > 0 && t.height <= Math.min(srcH, 1080)) ?? remuxTier)
+          : remuxTier;
+      const resolution = safeTier?.resolution || fnResolutionForHeight(safeMode ? Math.min(srcH, 1080) : srcH);
+      const bitrate = ensureBps(safeTier?.bitrate || this.sourceMeta.videoBitrate, safeTier?.height || srcH);
+      const channels = safeMode ? 2 : pickTranscodeChannels(this.sourceMeta.audioChannels);
+      const forcedSdr = safeMode
+        ? 1
+        : shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType)
+          ? 1
+          : 0;
+      const videoEncoder = safeMode ? "h264" : pickTranscodeVideoEncoder(vCodec, vProfile);
+
+      if (safeMode && this.currentLink && this.isTranscode) {
+        void stopStream(this.currentLink);
+      }
 
       this.badge = { state: "transcode", reason };
       this.emitSnapshot();
@@ -385,8 +432,8 @@ export class PlaybackManager {
           fileGuid,
           videoGuid,
           audioGuid: this.currentAudioGuid || audioGuid,
-          subtitleGuid: "", // 字幕走前端 JASSUB / 文本层独立渲染，不强烧录画质
-          videoEncoder: pickTranscodeVideoEncoder(vCodec, vProfile),
+          subtitleGuid: this.currentBurnInSubGuid || "",
+          videoEncoder,
           resolution,
           bitrate,
           channels,
@@ -400,11 +447,17 @@ export class PlaybackManager {
         void stopStream(r.playLink);
         return;
       }
-      this.currentHeight = 0;
-      this.currentTierKey = remuxTier ? tierKey(remuxTier) : "original";
+      this.currentHeight = safeTier && !safeTier.isRemux ? safeTier.height : 0;
+      this.currentTierKey = safeTier ? tierKey(safeTier) : "original";
       this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
       await this.startHls(r.playLink, engineHost, wrappedEvents, itemGuid, atSec, reason);
       this.engine?.play();
+    };
+
+    // 注册 HLS 转码解码失败（如 fragParsingError）一次性安全降级回调：强制 H.264 + AAC 2ch + SDR 重建
+    this.transcodeSafeRetryFn = async () => {
+      const pos = this.engine?.position || resumeSec;
+      await startOriginalTranscode("兼容模式转码", pos, { forceSafeH264: true });
     };
 
     // 0) STRM / 网盘直链为 HLS m3u8 时直接走同源外部 HLS 代理，零转码
@@ -448,12 +501,12 @@ export class PlaybackManager {
         await startOriginalTranscode("自动兼容转码", resumeSec);
       };
       await this.engine!.openDirect(url, { startSec: resumeSec });
-      // STRM 远端网盘首包建立连接耗时较长，看门狗放宽至 15s；本地文件维持 8s
+      // STRM 远端网盘首包建立连接耗时较长，看门狗放宽至 15s；本地文件放宽至 12s（兼容硬盘唤醒与 moov 在尾部的 MP4）
       this.armDirectWatchdog(
         () => {
-          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（15s 未就绪）" : "原画直连起播超时（8s 未就绪）"));
+          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（15s 未就绪）" : "原画直连起播超时（12s 未就绪）"));
         },
-        this.isStrm ? 15000 : 8000,
+        this.isStrm ? 15000 : 12000,
       );
       this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();

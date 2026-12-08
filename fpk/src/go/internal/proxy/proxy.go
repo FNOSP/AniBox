@@ -49,6 +49,7 @@ type Deps struct {
 	Gate     *security.Gate // 访问密码门禁（nil = 不启用，端口直连默认开放）
 	VarDir   string         // TRIM_PKGVAR（日志所在目录，供管理页日志查看）
 	Version  string         // 应用版本（展示用）
+	SelfPort int            // 本服务监听 TCP 端口（上游自动发现时排除自身）
 }
 
 // Server 持有全部路由。
@@ -69,6 +70,7 @@ func NewServer(d Deps) *Server {
 	//     这些接口由增强页面调用；端口直连模式下与页面同源，不再单独做身份校验。
 	br := bridge.New(d.Config, d.Upstream.String())
 	br.SetRuntimeInfo(d.VarDir, d.Version)
+	br.SetSelfPort(d.SelfPort)
 	mux.Handle("/app/anibox/api/bridge/", br.MuxHandler())
 
 	// 2) 管理页 + 设置/状态/日志 API（管理页 GET 只读；设置/日志可写入）。

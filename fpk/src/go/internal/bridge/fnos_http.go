@@ -15,12 +15,15 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
 	"time"
+
+	"fntvplus/internal/fnos"
 )
 
 const maxFnOSRedirects = 4
@@ -128,16 +131,33 @@ func (b *Bridge) doFnOSRequest(
 		ctx = context.Background()
 	}
 	cli := b.effectiveFnClient(client)
-	upstreamU, _ := url.Parse(b.effectiveUpstream())
+	origBase := strings.TrimRight(b.effectiveUpstream(), "/")
+	upstreamU, _ := url.Parse(origBase)
 
 	curURL := rawURL
 	sendWithCreds := true
+	healedOnce := false
 	for hop := 0; hop <= maxFnOSRedirects; hop++ {
 		curU, err := url.Parse(curURL)
 		if err != nil {
 			return nil, err
 		}
 		resp, err := sendFnOSOnce(ctx, cli, method, curURL, body, headers, host, sendWithCreds)
+		if err != nil && hop == 0 && !healedOnce && origBase != "" && strings.HasPrefix(curURL, origBase) && fnos.IsLoopbackURL(origBase) {
+			// 本机回环上游连接失败（例如旧配置残留死端口 127.0.0.1:17777、用户改了飞牛端口、或开机晚启动）：
+			// 触发一次自动发现真实飞牛上游并透明重试本次请求。
+			if newBase, ok := b.tryHealUpstream(ctx, origBase); ok && newBase != "" && newBase != origBase {
+				healedOnce = true
+				healedURL := newBase + strings.TrimPrefix(curURL, origBase)
+				if hResp, hErr := sendFnOSOnce(ctx, cli, method, healedURL, body, headers, host, sendWithCreds); hErr == nil {
+					resp, err = hResp, nil
+					curURL = healedURL
+					curU, _ = url.Parse(healedURL)
+					origBase = newBase
+					upstreamU, _ = url.Parse(newBase)
+				}
+			}
+		}
 		if err != nil && hop > 0 && curU != nil && !isLoopbackHostname(curU.Hostname()) {
 			// 重定向指向局域网 IP（如 https://192.168.0.201:5667）但本机无法直拨自身外网卡 IP 时，
 			// 回退同端口 127.0.0.1（保留原 Host）重试一次。
@@ -189,6 +209,61 @@ func isLoopbackHostname(host string) bool {
 		return addr.Unmap().IsLoopback()
 	}
 	return false
+}
+
+// tryHealUpstream 在本机回环飞牛上游不可达时按需重新探测真实飞牛端口并热更新内存与死配置。
+// 带 10 秒冷却节流，防并发风暴；仅针对本机回环地址生效，不覆盖用户手动配置的跨机局域网地址。
+func (b *Bridge) tryHealUpstream(ctx context.Context, failedBase string) (string, bool) {
+	if b == nil || !fnos.IsLoopbackURL(failedBase) {
+		return "", false
+	}
+	failedBase = strings.TrimRight(strings.TrimSpace(failedBase), "/")
+
+	b.healMu.Lock()
+	defer b.healMu.Unlock()
+
+	// 若已被其他并发请求修好，直接复用新地址
+	if cur := strings.TrimRight(b.effectiveUpstream(), "/"); cur != "" && cur != failedBase {
+		return cur, true
+	}
+	if !b.lastHealAt.IsZero() && time.Since(b.lastHealAt) < 10*time.Second {
+		return "", false
+	}
+	b.lastHealAt = time.Now()
+
+	b.upstreamMu.RLock()
+	selfPort := b.selfPort
+	extra := append([]string(nil), b.healExtraCandidates...)
+	b.upstreamMu.RUnlock()
+
+	var exclude []int
+	if selfPort > 0 {
+		exclude = append(exclude, selfPort)
+	}
+	healCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	defer cancel()
+	discovered, verified := fnos.DiscoverUpstream(healCtx, fnos.DiscoverOptions{
+		ExcludePorts:    exclude,
+		ExtraCandidates: extra,
+		ScanProcNet:     true,
+	})
+	discovered = strings.TrimRight(strings.TrimSpace(discovered), "/")
+	if !verified || discovered == "" || discovered == failedBase {
+		return "", false
+	}
+
+	b.upstreamMu.Lock()
+	b.upstream = discovered
+	b.upstreamMu.Unlock()
+
+	if b.cfg != nil {
+		if cfgUp := strings.TrimRight(strings.TrimSpace(b.cfg.Get().Upstream), "/"); cfgUp == failedBase && fnos.IsLoopbackURL(cfgUp) {
+			// 同步替换 config.json 里死掉的历史自动落盘地址，让反代/图片代理/管理页一并恢复
+			_ = b.cfg.Update(map[string]any{"upstream": discovered})
+		}
+	}
+	log.Printf("[fntvplus] 上游自愈成功: %s -> %s", failedBase, discovered)
+	return discovered, true
 }
 
 func sendFnOSOnce(

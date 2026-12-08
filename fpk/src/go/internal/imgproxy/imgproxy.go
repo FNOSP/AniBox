@@ -26,6 +26,7 @@ package imgproxy
 
 import (
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -65,6 +66,40 @@ var client = &http.Client{
 		MaxIdleConns:        100,
 		MaxIdleConnsPerHost: 20,
 		IdleConnTimeout:     90 * time.Second,
+	},
+}
+
+// nasClient 专用于请求本机/内网飞牛影视海报：直连无代理、容忍自签或无 IP SAN 证书，
+// 且在飞牛 5666→5667 强制 HTTPS 跳转时保留 Authorization / Cookie / Host。
+var nasClient = &http.Client{
+	Timeout: 20 * time.Second,
+	Transport: &http.Transport{
+		Proxy:               nil,
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
+	},
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects")
+		}
+		if len(via) > 0 {
+			prev := via[0]
+			if auth := prev.Header.Get("Authorization"); auth != "" {
+				req.Header.Set("Authorization", auth)
+			}
+			if c := prev.Header.Get("Cookie"); c != "" {
+				req.Header.Set("Cookie", c)
+			}
+			if ua := prev.Header.Get("User-Agent"); ua != "" {
+				req.Header.Set("User-Agent", ua)
+			}
+			if prev.Host != "" {
+				req.Host = prev.Host
+			}
+		}
+		return nil
 	},
 }
 
@@ -350,7 +385,7 @@ func serveNAS(w http.ResponseWriter, r *http.Request, cacheDir, upstream, path s
 			req.Host = r.Host
 		}
 	}
-	resp, err := client.Do(req)
+	resp, err := nasClient.Do(req)
 	if err != nil {
 		log.Printf("[imgproxy] nas upstream error: %v", err)
 		http.Error(w, "img upstream: "+err.Error(), http.StatusBadGateway)

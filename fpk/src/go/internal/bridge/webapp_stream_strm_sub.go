@@ -432,11 +432,7 @@ func (b *Bridge) proxyUpstreamFnFont(w http.ResponseWriter, r *http.Request) boo
 		method = http.MethodHead
 	}
 	target := upstreamBase + "/v/font/GoNotoCurrent.woff2"
-	req, err := http.NewRequestWithContext(r.Context(), method, target, nil)
-	if err != nil {
-		return false
-	}
-	resp, err := streamClient.Do(req)
+	resp, err := b.doFnOSRequest(r.Context(), fnStreamNoRedirectClient, method, target, nil, nil, stripHostPort(r.Host))
 	if err != nil {
 		log.Printf("[webapp-font] 上游飞牛字体探测失败: %v", err)
 		return false

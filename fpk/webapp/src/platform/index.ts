@@ -282,6 +282,13 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     return r as T;
   }
 
+  /* 0.45) 飞牛快捷授权登录（免输账号密码，兼容独立端口与反代） */
+  if (cmd === "webapp_oauth_start") {
+    const origin = typeof location !== "undefined" ? location.origin : "";
+    const qs = origin ? `?origin=${encodeURIComponent(origin)}` : "";
+    return (await apiGet(`/app/anibox/api/bridge/webapp/oauth/start${qs}`)) as T;
+  }
+
   /* 0.48) 退出飞牛影视登录（清除服务端持久化 token 与同源 Cookie） */
   if (cmd === "webapp_logout") {
     return (await apiPost("/app/anibox/api/bridge/webapp/logout", {})) as T;

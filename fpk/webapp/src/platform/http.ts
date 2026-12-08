@@ -2,7 +2,16 @@
 
 export async function apiGet(path: string): Promise<any> {
   const r = await fetch(path, { credentials: "include" });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (!r.ok) {
+    let detail = "";
+    try {
+      const j = await r.json();
+      detail = j && (j.error || j.message) ? String(j.error || j.message) : "";
+    } catch {
+      /* 非 JSON 错误体 */
+    }
+    throw new Error(detail || `HTTP ${r.status}`);
+  }
   return r.json();
 }
 

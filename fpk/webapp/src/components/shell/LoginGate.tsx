@@ -1,6 +1,6 @@
-// LoginGate —— 飞牛影视账号密码直登页（不依赖飞牛统一网关与 OAuth 授权跳转）。
+// LoginGate —— 飞牛影视登录页：飞牛一键快捷授权 + 账号密码直登同屏并存，永不卡死。
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@/platform";
 
 export interface GatewayIdentity {
@@ -10,7 +10,7 @@ export interface GatewayIdentity {
   viaGateway: boolean;
 }
 
-type LoginState = "idle" | "busy" | "err";
+type LoginState = "idle" | "busy" | "oauth" | "err";
 
 export function LoginGate({
   gateway,
@@ -28,10 +28,37 @@ export function LoginGate({
   const [state, setState] = useState<LoginState>(initialError ? "err" : "idle");
   const [errMsg, setErrMsg] = useState(initialError ?? "");
 
+  useEffect(() => {
+    if (initialError) {
+      setState("err");
+      setErrMsg(initialError);
+    }
+  }, [initialError]);
+
+  const busy = state === "busy" || state === "oauth";
+
+  const startQuickAuth = useCallback(async () => {
+    if (busy) return;
+    setState("oauth");
+    setErrMsg("");
+    try {
+      const r = await invoke<{ signin_url?: string; error?: string }>("webapp_oauth_start");
+      if (r?.signin_url) {
+        location.href = r.signin_url;
+        return;
+      }
+      setState("err");
+      setErrMsg(r?.error || "未获取到飞牛授权地址，请直接使用账号密码登录");
+    } catch (ex) {
+      setState("err");
+      setErrMsg(ex instanceof Error ? ex.message : String(ex));
+    }
+  }, [busy]);
+
   const submit = useCallback(
     async (e?: React.FormEvent) => {
       e?.preventDefault();
-      if (state === "busy") return;
+      if (busy) return;
       const u = username.trim();
       if (!u || !password) {
         setState("err");
@@ -58,7 +85,7 @@ export function LoginGate({
         setState((prev) => (prev === "busy" ? "idle" : prev));
       }
     },
-    [username, password, state, onSuccess],
+    [username, password, busy, onSuccess],
   );
 
   const style = useMemo(
@@ -125,18 +152,45 @@ export function LoginGate({
         border: "none",
         borderRadius: 10,
         padding: "11px 16px",
-        marginTop: 4,
+        marginTop: 2,
         width: "100%",
         fontSize: 13,
         fontWeight: 600,
-        cursor: state === "busy" ? "default" : "pointer",
+        cursor: busy ? "default" : "pointer",
         color: "#fff",
         background: "var(--accent-solid, #0071e3)",
-        opacity: state === "busy" ? 0.6 : 1,
+        opacity: busy ? 0.6 : 1,
         transition: "opacity 150ms ease, filter 150ms ease",
       },
+      divider: {
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        margin: "2px 0",
+        color: "var(--text-3, rgba(255,255,255,.38))",
+        fontSize: 12,
+      },
+      dividerLine: {
+        flex: 1,
+        height: 1,
+        background: "var(--line, rgba(255,255,255,.1))",
+      },
+      secondary: {
+        appearance: "none" as const,
+        border: "1px solid var(--line-strong, rgba(255,255,255,.16))",
+        borderRadius: 10,
+        padding: "10px 16px",
+        width: "100%",
+        fontSize: 13,
+        fontWeight: 500,
+        cursor: busy ? "default" : "pointer",
+        color: "var(--text-strong, #fff)",
+        background: "var(--bg-3, rgba(255,255,255,.05))",
+        opacity: busy ? 0.6 : 1,
+        transition: "opacity 150ms ease, background 150ms ease",
+      },
     }),
-    [state],
+    [busy],
   );
 
   return (
@@ -145,12 +199,24 @@ export function LoginGate({
         <div style={style.title}>登录飞牛影视</div>
         {detail ? <div style={style.desc}>{detail}</div> : null}
         {state === "err" && errMsg ? <div style={style.err}>{errMsg}</div> : null}
+        <button
+          type="button"
+          style={style.primary}
+          onClick={() => void startQuickAuth()}
+          disabled={busy}
+        >
+          {state === "oauth" ? "跳转授权中…" : "飞牛一键授权登录"}
+        </button>
+        <div style={style.divider} aria-hidden="true">
+          <span style={style.dividerLine} />
+          <span>或使用账号密码</span>
+          <span style={style.dividerLine} />
+        </div>
         <input
           style={style.field}
           type="text"
           value={username}
           autoComplete="username"
-          autoFocus
           placeholder="飞牛账号"
           onChange={(e) => setUsername(e.target.value)}
         />
@@ -162,8 +228,8 @@ export function LoginGate({
           placeholder="密码"
           onChange={(e) => setPassword(e.target.value)}
         />
-        <button type="submit" style={style.primary} disabled={state === "busy"}>
-          {state === "busy" ? "登录中…" : "登录"}
+        <button type="submit" style={style.secondary} disabled={busy}>
+          {state === "busy" ? "登录中…" : "账号密码登录"}
         </button>
       </form>
     </div>

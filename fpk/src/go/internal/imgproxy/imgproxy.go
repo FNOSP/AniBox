@@ -25,6 +25,7 @@
 package imgproxy
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
@@ -51,6 +52,7 @@ const (
 	tmdbImgAlt    = "https://fntv-tmdb-mirror.122983191.workers.dev"
 	tmdbImgDirect = "https://image.tmdb.org"
 	bgmImgBase    = "https://bgm.690075.xyz"
+	bgmImgAlt     = "https://fntv-bgm-mirror.122983191.workers.dev"
 	bgmImgDirect  = "https://lain.bgm.tv"
 	cmImgBase     = "https://img.690075.xyz"
 
@@ -177,18 +179,21 @@ func serveTMDB(w http.ResponseWriter, cacheDir, rest string) {
 	}, cacheDir)
 }
 
-// serveBGM 签名轨：有密钥走镜像（ApplyAuth 三件套），Degradable 或无密钥退直连。
+// serveBGM 签名轨：优先走主镜像（偶发抖动自动重试 1 次）→ workers.dev 备胎 → 官方直连快速兜底（6s 超时，避免国内超时卡住 20s）。
 func serveBGM(w http.ResponseWriter, cacheDir, rest string) {
 	secret := mirror.ResolveSecret("FNTV_BGM_SECRET", mirror.BGMSecret)
 	if secret == "" {
-		fetchAndServe(w, []upstreamTarget{{url: bgmImgDirect + "/" + rest}}, cacheDir)
+		fetchAndServe(w, []upstreamTarget{{url: bgmImgDirect + "/" + rest, timeout: 8 * time.Second}}, cacheDir)
 		return
 	}
+	authFn := func(req *http.Request, pathWithQuery string) {
+		mirror.ApplyAuth(req, secret, http.MethodGet, pathWithQuery, "")
+	}
 	fetchAndServe(w, []upstreamTarget{
-		{url: bgmImgBase + "/img/" + rest, auth: func(req *http.Request, pathWithQuery string) {
-			mirror.ApplyAuth(req, secret, http.MethodGet, pathWithQuery, "")
-		}},
-		{url: bgmImgDirect + "/" + rest}, // 直连退路（无签名）
+		{url: bgmImgBase + "/img/" + rest, auth: authFn, timeout: 8 * time.Second},
+		{url: bgmImgBase + "/img/" + rest, auth: authFn, timeout: 10 * time.Second}, // 主镜像偶发抖动重试一次
+		{url: bgmImgAlt + "/img/" + rest, auth: authFn, timeout: 8 * time.Second},
+		{url: bgmImgDirect + "/" + rest, timeout: 6 * time.Second}, // 直连退路（短超时防止国内 DNS 污染卡死）
 	}, cacheDir)
 }
 
@@ -241,8 +246,9 @@ type authFn func(req *http.Request, pathWithQuery string)
 
 // upstreamTarget 一个待尝试的上游端点（按序 Degradable 回退）。
 type upstreamTarget struct {
-	url  string
-	auth authFn
+	url     string
+	auth    authFn
+	timeout time.Duration // 可选单次请求超时，0 表示沿用 client 默认超时
 }
 
 // serveUpstream 单端点形态（__cm / __dj 用）。
@@ -305,7 +311,13 @@ func fetchAndServe(w http.ResponseWriter, targets []upstreamTarget, cacheDir ...
 //   - 网络错 / 5xx / 429 → degraded=true（换端点重试）
 //   - 4xx / 非图片响应 → status+errText 落笔（确定性失败，不重试）
 func fetchUpstream(t upstreamTarget) fetchResult {
-	req, err := http.NewRequest(http.MethodGet, t.url, nil)
+	ctx := context.Background()
+	var cancel context.CancelFunc
+	if t.timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, t.timeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.url, nil)
 	if err != nil {
 		return fetchResult{status: http.StatusBadRequest, errText: "bad upstream url: " + err.Error()}
 	}

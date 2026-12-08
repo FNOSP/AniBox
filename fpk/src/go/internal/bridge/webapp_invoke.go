@@ -591,25 +591,19 @@ func (b *Bridge) callFnOSGetQuery(path string, query [][2]string, call fnOSCall)
 	if len(urlParts) > 0 {
 		full += "?" + strings.Join(urlParts, "&")
 	}
-	req, err := http.NewRequest(http.MethodGet, full, nil)
-	if err != nil {
-		return nil, err
-	}
+	hdr := make(http.Header)
 	if authx := genAuthx(path, strings.Join(signParts, "&")); authx != "" {
-		req.Header.Set("Authx", authx)
+		hdr.Set("Authx", authx)
 	}
 	if call.Authorization != "" {
 		// [lc-2513] 桌面 fnapi.rs 同款头（同 callFnOSJSON）
-		req.Header.Set("Authorization", call.Authorization)
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+		hdr.Set("Authorization", call.Authorization)
+		hdr.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	}
 	if call.Cookie != "" {
-		req.Header.Set("Cookie", call.Cookie)
+		hdr.Set("Cookie", call.Cookie)
 	}
-	if call.Host != "" {
-		req.Host = call.Host
-	}
-	resp, err := b.client.Do(req)
+	resp, err := b.doFnOSRequest(nil, b.fnClient, http.MethodGet, full, nil, hdr, call.Host)
 	if err != nil {
 		return nil, err
 	}

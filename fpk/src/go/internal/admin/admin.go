@@ -6,6 +6,7 @@
 package admin
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -183,7 +184,13 @@ func StatusAPI(cfg *config.Config, info Info) http.HandlerFunc {
 		}
 		upstreamOK := false
 		if effective != "" {
-			client := &http.Client{Timeout: 2 * time.Second}
+			client := &http.Client{
+				Timeout: 2 * time.Second,
+				Transport: &http.Transport{
+					Proxy:           nil,
+					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+				},
+			}
 			if resp, err := client.Get(strings.TrimRight(effective, "/") + "/v/"); err == nil {
 				upstreamOK = resp.StatusCode < 500
 				_ = resp.Body.Close()

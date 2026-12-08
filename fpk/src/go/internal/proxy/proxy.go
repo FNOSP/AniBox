@@ -16,6 +16,7 @@
 package proxy
 
 import (
+	"crypto/tls"
 	"fmt"
 	"html"
 	"io"
@@ -181,8 +182,9 @@ func makeProxy(d Deps, strip string, fnToken func(*http.Request) string) http.Ha
 		MaxIdleConns:        200,
 		MaxIdleConnsPerHost: 100,
 		IdleConnTimeout:     90 * time.Second,
-		// 直连回环，不使用系统 HTTP 代理：
-		Proxy: nil,
+		// 直连回环，不使用系统 HTTP 代理，容忍飞牛内网自签/无 IP SAN 证书：
+		Proxy:           nil,
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {

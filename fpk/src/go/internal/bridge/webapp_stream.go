@@ -19,6 +19,7 @@
 package bridge
 
 import (
+	"context"
 	"crypto/sha1"
 	"crypto/tls"
 	"encoding/hex"
@@ -80,37 +81,31 @@ func (b *Bridge) fnCallSigned(creds streamCreds, method, path string, bodyJSON s
 	if strings.TrimSpace(creds.Token) == "" {
 		return nil, fmt.Errorf("尚未登录飞牛影视，请先登录")
 	}
-	var reader io.Reader
+	var bodyBytes []byte
 	if bodyJSON != "" {
-		reader = strings.NewReader(bodyJSON)
+		bodyBytes = []byte(bodyJSON)
 	}
-	req, err := http.NewRequest(method, b.effectiveUpstream()+path, reader)
-	if err != nil {
-		return nil, err
-	}
+	hdr := make(http.Header)
 	// ⚠ GET（bodyJSON 为空）也必须带 Authx——签名数据 = md5("")，与桌面 fnapi
 	// authx(path, None) 同口径。实测缺 Authx 的 GET 返回 code=5000 invalid sign
 	// （stream/list 首次联调翻车点；POST 不受影响是因为当时恰好都有 body）。
 	if authx := genAuthx(path, bodyJSON); authx != "" {
-		req.Header.Set("Authx", authx)
+		hdr.Set("Authx", authx)
 	}
 	if bodyJSON != "" {
-		req.Header.Set("Content-Type", "application/json")
+		hdr.Set("Content-Type", "application/json")
 	}
 	if creds.Token != "" {
-		req.Header.Set("Authorization", creds.Token)
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+		hdr.Set("Authorization", creds.Token)
+		hdr.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	}
 	cookie := strings.TrimRight(creds.Cookie, "; ")
 	if cookie != "" {
-		req.Header.Set("Cookie", cookie+"; mode=relay")
+		hdr.Set("Cookie", cookie+"; mode=relay")
 	} else {
-		req.Header.Set("Cookie", "mode=relay")
+		hdr.Set("Cookie", "mode=relay")
 	}
-	if creds.Host != "" {
-		req.Host = creds.Host // 访问码门禁按 Web 主机校验（同 makeProxy）
-	}
-	resp, err := streamClient.Do(req)
+	resp, err := b.doFnOSRequest(context.Background(), fnStreamNoRedirectClient, method, b.effectiveUpstream()+path, bodyBytes, hdr, creds.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -744,19 +739,16 @@ func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstrea
 	isPlaylist := strings.HasSuffix(strings.ToLower(strings.SplitN(upstream, "?", 2)[0]), ".m3u8")
 
 	if isPlaylist {
-		req, _ := http.NewRequest(http.MethodGet, target, nil)
+		hdr := make(http.Header)
 		if creds.Token != "" {
-			req.Header.Set("Authorization", creds.Token)
-			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+			hdr.Set("Authorization", creds.Token)
+			hdr.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 		}
-		req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
+		hdr.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
 		if authx := genAuthx("/"+strings.TrimLeft(upstream, "/"), ""); authx != "" {
-			req.Header.Set("Authx", authx)
+			hdr.Set("Authx", authx)
 		}
-		if creds.Host != "" {
-			req.Host = creds.Host
-		}
-		resp, err := streamClient.Do(req)
+		resp, err := b.doFnOSRequest(r.Context(), fnStreamNoRedirectClient, http.MethodGet, target, nil, hdr, creds.Host)
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "拉取播放列表失败: "+err.Error())
 			return
@@ -779,31 +771,25 @@ func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstrea
 	}
 
 	// 分片：410/404 退避重试（转码顺序产出，提前拉取是「还没产出」不是「不存在」）
-	serveHlsSegmentWithRetry(w, r, target, creds, "/"+strings.TrimLeft(upstream, "/"))
+	b.serveHlsSegmentWithRetry(w, r, target, creds, "/"+strings.TrimLeft(upstream, "/"))
 }
 
 // serveHlsSegmentWithRetry 照桌面 playvideo.go:646（lc-2319）。
-func serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request, target string, creds streamCreds, signPath string) bool {
+func (b *Bridge) serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request, target string, creds streamCreds, signPath string) bool {
 	send := func() (*http.Response, error) {
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
-		if err != nil {
-			return nil, err
-		}
+		hdr := make(http.Header)
 		if creds.Token != "" {
-			req.Header.Set("Authorization", creds.Token)
-			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+			hdr.Set("Authorization", creds.Token)
+			hdr.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 		}
-		req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
+		hdr.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
 		if authx := genAuthx(signPath, ""); authx != "" {
-			req.Header.Set("Authx", authx)
-		}
-		if creds.Host != "" {
-			req.Host = creds.Host
+			hdr.Set("Authx", authx)
 		}
 		if rg := r.Header.Get("Range"); rg != "" {
-			req.Header.Set("Range", rg)
+			hdr.Set("Range", rg)
 		}
-		return streamClient.Do(req)
+		return b.doFnOSRequest(r.Context(), fnStreamNoRedirectClient, http.MethodGet, target, nil, hdr, creds.Host)
 	}
 	const maxTries = 6
 	for attempt := 1; attempt <= maxTries; attempt++ {
@@ -1073,8 +1059,10 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 				return
 			}
 			if nextU.Scheme != "" && nextU.Host != "" {
+				curParsed, _ := url.Parse(curURL)
 				curURL = nextU.String()
-				sameUpstream = upstreamParsed != nil && strings.EqualFold(nextU.Host, upstreamParsed.Host)
+				sameUpstream = sameUpstream && ((upstreamParsed != nil && strings.EqualFold(nextU.Host, upstreamParsed.Host)) ||
+					isSameFnOSUpgrade(nextU, curParsed, upstreamParsed, creds.Host))
 			} else if strings.HasPrefix(loc, "/") {
 				if curParsed, cerr := url.Parse(curURL); cerr == nil && curParsed.Scheme != "" && curParsed.Host != "" {
 					curURL = curParsed.Scheme + "://" + curParsed.Host + loc

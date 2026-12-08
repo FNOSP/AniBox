@@ -288,21 +288,14 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 		"username": username,
 		"password": body.Password,
 	})
-	req, err := http.NewRequest(http.MethodPost, b.effectiveUpstream()+"/v/api/v1/login", strings.NewReader(string(payload)))
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "build request: "+err.Error())
-		return
-	}
+	hdr := make(http.Header)
 	if authx := genAuthx("/v/api/v1/login", string(payload)); authx != "" {
-		req.Header.Set("Authx", authx)
+		hdr.Set("Authx", authx)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
-	if h := stripHostPort(r.Host); h != "" {
-		req.Host = h
-	}
+	hdr.Set("Content-Type", "application/json")
+	hdr.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 
-	resp, err := b.client.Do(req)
+	resp, err := b.doFnOSRequest(r.Context(), b.fnClient, http.MethodPost, b.effectiveUpstream()+"/v/api/v1/login", payload, hdr, stripHostPort(r.Host))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "无法连接飞牛影视服务："+err.Error())
 		return

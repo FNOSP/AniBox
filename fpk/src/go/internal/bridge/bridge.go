@@ -83,7 +83,8 @@ type Bridge struct {
 	upstream string
 	varDir   string
 	version  string
-	client   *http.Client
+	client   *http.Client // 外网请求客户端（严格 TLS 校验 + 尊重代理）
+	fnClient *http.Client // 飞牛上游专用客户端（直连无代理 + 容忍内网自签证书 + 保留 POST/凭据重放重定向）
 }
 
 // New 构造 Bridge。
@@ -92,6 +93,7 @@ func New(cfg *config.Config, upstream string) *Bridge {
 		cfg:      cfg,
 		upstream: strings.TrimRight(upstream, "/"),
 		client:   &http.Client{Timeout: 20 * time.Second},
+		fnClient: newFnOSClient(20 * time.Second),
 	}
 }
 
@@ -264,30 +266,23 @@ func (b *Bridge) handleFnOS(w http.ResponseWriter, r *http.Request) {
 	if method == "" {
 		method = http.MethodGet
 	}
-	var bodyReader io.Reader
+	var bodyBytes []byte
 	dataJSON := ""
 	if len(req.Body) > 0 && string(req.Body) != "null" {
-		bodyReader = strings.NewReader(string(req.Body))
+		bodyBytes = []byte(req.Body)
 		dataJSON = string(req.Body)
 	}
-	req2, err := http.NewRequest(method, b.effectiveUpstream()+req.Path, bodyReader)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "bad request: "+err.Error())
-		return
-	}
+	hdr := make(http.Header)
 	if authx := genAuthx(req.Path, dataJSON); authx != "" {
-		req2.Header.Set("Authx", authx)
+		hdr.Set("Authx", authx)
 	}
-	req2.Header.Set("Content-Type", "application/json")
-	req2.Header.Set("Authorization", call.Authorization)
-	req2.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+	hdr.Set("Content-Type", "application/json")
+	hdr.Set("Authorization", call.Authorization)
+	hdr.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	if call.Cookie != "" {
-		req2.Header.Set("Cookie", call.Cookie)
+		hdr.Set("Cookie", call.Cookie)
 	}
-	if call.Host != "" {
-		req2.Host = call.Host
-	}
-	resp, err := b.client.Do(req2)
+	resp, err := b.doFnOSRequest(r.Context(), b.fnClient, method, b.effectiveUpstream()+req.Path, bodyBytes, hdr, call.Host)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "upstream error: "+err.Error())
 		return
@@ -1634,35 +1629,28 @@ func browserFnOSCall(r *http.Request, fallbackCookie string) fnOSCall {
 }
 
 func (b *Bridge) callFnOSJSON(method, path string, body json.RawMessage, call fnOSCall) (map[string]any, error) {
-	var bodyReader io.Reader
+	var bodyBytes []byte
 	dataJSON := ""
 	if len(body) > 0 {
-		bodyReader = strings.NewReader(string(body))
+		bodyBytes = []byte(body)
 		dataJSON = string(body)
 	}
-	req, err := http.NewRequest(method, b.effectiveUpstream()+path, bodyReader)
-	if err != nil {
-		return nil, err
-	}
+	hdr := make(http.Header)
 	if authx := genAuthx(path, dataJSON); authx != "" {
 		// [lc-2531] 空串不设头——设置空 Authx 头会被上游判 invalid sign（比无头更糟）；
 		// 未注入材料时 v1 login 等端点走免签通道（实测 code=0）
-		req.Header.Set("Authx", authx)
+		hdr.Set("Authx", authx)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	hdr.Set("Content-Type", "application/json")
 	if call.Authorization != "" {
 		// [lc-2513] 桌面 fnapi.rs:487-493 同款头（Authorization+Cookie+anibox UA）
-		req.Header.Set("Authorization", call.Authorization)
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+		hdr.Set("Authorization", call.Authorization)
+		hdr.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 	}
 	if call.Cookie != "" {
-		req.Header.Set("Cookie", call.Cookie)
+		hdr.Set("Cookie", call.Cookie)
 	}
-	// [访问码] 保留浏览器原始 Host：上游按 Web 主机校验解锁 Cookie（同 makeProxy）
-	if call.Host != "" {
-		req.Host = call.Host
-	}
-	resp, err := b.client.Do(req)
+	resp, err := b.doFnOSRequest(context.Background(), b.fnClient, method, b.effectiveUpstream()+path, bodyBytes, hdr, call.Host)
 	if err != nil {
 		return nil, err
 	}

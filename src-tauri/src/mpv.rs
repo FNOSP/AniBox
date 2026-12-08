@@ -1204,8 +1204,16 @@ impl MpvSession {
                                     let _ = app2.emit("mpv-end", json!({ "reason": reason, "error": err }));
                                     // ② 同时用 mpv 自己的 OSD 显示 —— 全页/全屏时「挖洞 = 整窗」，
                                     //    WebView 被整块裁掉，页面 HTML 一律不可见，只有 mpv 画的才看得见。
+                                    //    同时发送 `stop keep-playlist` 立即中止 mpv 在多集 M3U 中遇到
+                                    //    单集错误后自动顺延跳播后续剧集的行为（保留列表供用户手动选集）。
                                     let mut g = tx.lock().unwrap();
                                     if let Some(f) = g.as_mut() {
+                                        let stop_line = json!({
+                                            "command": ["stop", "keep-playlist"]
+                                        })
+                                        .to_string()
+                                            + "\n";
+                                        let _ = f.write_all(stop_line.as_bytes());
                                         let line = json!({
                                             "command": ["show-text", msg, 8000]
                                         })

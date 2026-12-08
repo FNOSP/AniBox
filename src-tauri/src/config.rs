@@ -985,15 +985,42 @@ pub fn resolve_bundled_paths(app: &tauri::AppHandle, cfg: &mut Config) {
             }
         }
     }
-    if !path_is_file(&cfg.proxy_path) {
-        #[cfg(target_os = "windows")]
-        let rel = "third_party/proxy/proxy.exe";
-        #[cfg(not(target_os = "windows"))]
-        let rel = "third_party/proxy/proxy";
-        if let Some(p) = find_bundled(app, rel) {
-            cfg.proxy_path = p.to_string_lossy().into_owned();
+    #[cfg(target_os = "windows")]
+    let proxy_rel = "third_party/proxy/proxy.exe";
+    #[cfg(not(target_os = "windows"))]
+    let proxy_rel = "third_party/proxy/proxy";
+    let bundled_proxy = find_bundled(app, proxy_rel).map(|p| p.to_string_lossy().into_owned());
+    if let Some((next, stale)) = reconcile_bundled_proxy_path(&cfg.proxy_path, bundled_proxy.as_deref()) {
+        if let Some(old) = stale {
+            crate::libmpv::trace(&format!(
+                "[proxy] 检测到旧版残留代理路径（{old}），已重置为当前随包版本（{next}）"
+            ));
         }
+        cfg.proxy_path = next;
+    } else if !path_is_file(&cfg.proxy_path) {
+        cfg.proxy_path.clear();
     }
+}
+
+/// 纯函数：将配置里的 `proxy_path` 收敛到当前安装目录随包版本（便于单测）。
+///
+/// 返回 `Some((新路径, 旧残留路径))` 表示应更新；`bundled` 不存在时返回 `None`。
+/// Go 代理的接口与当前应用强绑定，重装或换装商店版后若继续沿用旧目录残留的 `proxy.exe`，
+/// 会出现版本错配或代理不可达（与 `mpv_path` 收敛口径一致）。
+fn reconcile_bundled_proxy_path(
+    current: &str,
+    bundled: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let b = bundled?.trim();
+    if b.is_empty() {
+        return None;
+    }
+    let cur = current.trim();
+    if cur == b {
+        return None;
+    }
+    let stale = (!cur.is_empty()).then(|| cur.to_string());
+    Some((b.to_string(), stale))
 }
 
 pub async fn load(app: &tauri::AppHandle) -> Config {
@@ -1437,5 +1464,22 @@ mod tests {
         }
         let raw: Config = serde_json::from_str(r#"{"player_skin":"uosc"}"#).expect("应能反序列化");
         assert_eq!(from_disk(raw).player_skin, "clear");
+    }
+
+    #[test]
+    fn reconcile_bundled_proxy_path_replaces_stale_install_dir() {
+        let bundled = r"D:\WindowsApps\YDMY007.AniBoxPlayer_4.6.0.0\third_party\proxy\proxy.exe";
+        let stale = r"D:\AnZhusng\AniBox\third_party\proxy\proxy.exe";
+
+        assert_eq!(
+            reconcile_bundled_proxy_path(stale, Some(bundled)),
+            Some((bundled.to_string(), Some(stale.to_string())))
+        );
+        assert_eq!(
+            reconcile_bundled_proxy_path("", Some(bundled)),
+            Some((bundled.to_string(), None))
+        );
+        assert_eq!(reconcile_bundled_proxy_path(bundled, Some(bundled)), None);
+        assert_eq!(reconcile_bundled_proxy_path(stale, None), None);
     }
 }

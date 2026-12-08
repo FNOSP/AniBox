@@ -27,6 +27,10 @@ export function LoginGate({
   const [password, setPassword] = useState("");
   const [state, setState] = useState<LoginState>(initialError ? "err" : "idle");
   const [errMsg, setErrMsg] = useState(initialError ?? "");
+  const [showUpstreamBox, setShowUpstreamBox] = useState(false);
+  const [upstreamVal, setUpstreamVal] = useState("");
+  const [upstreamBusy, setUpstreamBusy] = useState(false);
+  const [upstreamSaved, setUpstreamSaved] = useState("");
 
   useEffect(() => {
     if (initialError) {
@@ -34,6 +38,57 @@ export function LoginGate({
       setErrMsg(initialError);
     }
   }, [initialError]);
+
+  const isConnError = useMemo(
+    () =>
+      state === "err" &&
+      /无法连接飞牛|connection refused|dial tcp|no such host|deadline exceeded/i.test(errMsg),
+    [state, errMsg],
+  );
+
+  const openUpstreamBox = useCallback(async () => {
+    const next = !showUpstreamBox;
+    setShowUpstreamBox(next);
+    setUpstreamSaved("");
+    if (next && !upstreamVal) {
+      try {
+        const res = await fetch("/app/anibox/api/settings", { credentials: "same-origin" });
+        if (res.ok) {
+          const data = (await res.json()) as { upstream?: string };
+          if (typeof data?.upstream === "string") setUpstreamVal(data.upstream);
+        }
+      } catch {
+        // 忽略拉取失败，用户仍可直接手填
+      }
+    }
+  }, [showUpstreamBox, upstreamVal]);
+
+  const saveUpstream = useCallback(async () => {
+    if (upstreamBusy) return;
+    setUpstreamBusy(true);
+    setUpstreamSaved("");
+    try {
+      const val = upstreamVal.trim().replace(/\/+$/, "");
+      const res = await fetch("/app/anibox/api/settings", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ upstream: val }),
+      });
+      if (!res.ok) {
+        const t = await res.text().catch(() => "");
+        setUpstreamSaved(t || `保存失败（HTTP ${res.status}）`);
+        return;
+      }
+      setErrMsg("");
+      setState("idle");
+      setUpstreamSaved(val ? "已保存，请重新点击登录" : "已恢复自动探测，请重新点击登录");
+    } catch (ex) {
+      setUpstreamSaved(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setUpstreamBusy(false);
+    }
+  }, [upstreamBusy, upstreamVal]);
 
   const busy = state === "busy" || state === "oauth";
 
@@ -167,13 +222,47 @@ export function LoginGate({
         alignItems: "center",
         gap: 10,
         margin: "2px 0",
-        color: "var(--text-3, rgba(255,255,255,.38))",
+        color: "var(--text-muted, var(--text-2, #8e8e93))",
         fontSize: 12,
       },
       dividerLine: {
         flex: 1,
         height: 1,
-        background: "var(--line, rgba(255,255,255,.1))",
+        background: "var(--line, rgba(128,128,128,.22))",
+      },
+      upstreamLink: {
+        appearance: "none" as const,
+        border: "none",
+        background: "transparent",
+        padding: 0,
+        marginTop: 6,
+        fontSize: 12,
+        color: "var(--accent-solid, #0071e3)",
+        cursor: "pointer",
+        textDecoration: "underline",
+      },
+      upstreamRow: {
+        display: "flex",
+        gap: 8,
+        marginTop: 8,
+      },
+      upstreamSave: {
+        appearance: "none" as const,
+        border: "none",
+        borderRadius: 8,
+        padding: "0 12px",
+        fontSize: 12,
+        fontWeight: 600,
+        cursor: upstreamBusy ? "default" : "pointer",
+        color: "#fff",
+        background: "var(--accent-solid, #0071e3)",
+        whiteSpace: "nowrap" as const,
+        opacity: upstreamBusy ? 0.6 : 1,
+      },
+      upstreamNote: {
+        fontSize: 12,
+        color: "var(--text-2, #8e8e93)",
+        marginTop: 6,
       },
       secondary: {
         appearance: "none" as const,
@@ -190,7 +279,7 @@ export function LoginGate({
         transition: "opacity 150ms ease, background 150ms ease",
       },
     }),
-    [busy],
+    [busy, upstreamBusy],
   );
 
   return (
@@ -198,7 +287,33 @@ export function LoginGate({
       <form style={style.card} onSubmit={submit}>
         <div style={style.title}>登录飞牛影视</div>
         {detail ? <div style={style.desc}>{detail}</div> : null}
-        {state === "err" && errMsg ? <div style={style.err}>{errMsg}</div> : null}
+        {state === "err" && errMsg ? (
+          <div style={style.err}>
+            <div>{errMsg}</div>
+            {isConnError ? (
+              <button type="button" style={style.upstreamLink} onClick={() => void openUpstreamBox()}>
+                {showUpstreamBox ? "收起飞牛服务地址设置" : "修改飞牛影视服务地址"}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {showUpstreamBox ? (
+          <div>
+            <div style={style.upstreamRow}>
+              <input
+                style={style.field}
+                type="text"
+                value={upstreamVal}
+                placeholder="如 http://127.0.0.1:5666 或留空自动探测"
+                onChange={(e) => setUpstreamVal(e.target.value)}
+              />
+              <button type="button" style={style.upstreamSave} onClick={() => void saveUpstream()} disabled={upstreamBusy}>
+                保存
+              </button>
+            </div>
+            {upstreamSaved ? <div style={style.upstreamNote}>{upstreamSaved}</div> : null}
+          </div>
+        ) : null}
         <button
           type="button"
           style={style.primary}

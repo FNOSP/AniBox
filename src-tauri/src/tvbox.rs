@@ -1,18 +1,14 @@
 //! [lc-2336] TVBox 配置导入（单链接）。
 //!
-//! 背景：用户希望像 TVBox 一样「填一个链接就自动出很多资源」。实测结论必须先说清：
-//!   · TVBox 生态（CatVod / FongMi）的绝大多数源是 **`type:3` 的 `csp_xxx` 插件源 /
-//!     `jar` 源 / `drpy` JS 源**，它们依赖 **Android Dalvik + DexClassLoader** 以及
-//!     随包 native 库才能执行（实测 `饭太硬` 的 spider 包内是
-//!     `classes.dex` + `libftyguard_v7/v8.so` + 1.2MB 加密 `ftyshinidie.guard`）。
-//!     AniBox 是 Tauri + Rust，**没有 Java 运行时**，这类源无法接入，也不打算为此引入
-//!     一个 Android 运行时。
-//!   · 配置里真正能被 AniBox 直接消费的只有两类：
-//!       1. **苹果CMS V10 采集源**（`type:1` 的 `api.php/provide/vod`）→ 我们的
-//!          delimited 采集源体系（搜索/选集/直链全套现成）；
-//!       2. **`lives` 段的 M3U 直播源**（`type:0` 的 url）→ 发现页 IPTV 源。
+//! 支持提取并落库的 TVBox 源类型（无需 Android 运行时）：
+//!   1. 苹果CMS JSON 采集源（`type:1`，`api.php/provide/vod`）→ delimited 规则；
+//!   2. 苹果CMS XML 采集源（`type:0`，`at/xml` 等标准 XML 采集接口）→ `tvbox-xml`；
+//!   3. T4 远程爬虫源（`type:4`，hipy / drpy-node 等标准 HTTP T4 网关）→ `tvbox-t4`；
+//!   4. drpy / CatVod 纯 JS 源（`type:3`，`.js` / `drpy`）→ `tvbox-drpy`（本地 WebView2 沙箱执行）；
+//!   5. `lives` 直播源（`type:0`，支持 M3U / TXT `#genre#` / `.php` 网关 + 自定义 `ua`）→ 发现页 IPTV。
 //!
-//! 所以本模块只做**最简单的解析**：抓 → 解隐写 → 解析 JSON → 抽这两类 → 如实报告跳过的数量。
+//! 真正无法原生接入的只有 `csp_*` / `jar` 安卓插件源（依赖 Android Dalvik + ARM `.so` 加壳，
+//! 如实统计并在界面展示跳过数量）。
 //!
 //! 抓取契约（实测于 2026-11-24）：
 //!   · 该站按 UA 分流：浏览器 UA 得到导航 HTML，`okhttp/*` 得到一张 JPEG；
@@ -217,17 +213,85 @@ pub struct MacSource {
     pub referer: String,
 }
 
-/// 判断是不是苹果CMS V10 标准的 `api.php/provide/vod` 接口。
+/// 抽出的苹果CMS XML 采集源（`type: 0`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XmlSource {
+    pub name: String,
+    pub api: String,
+    pub referer: String,
+}
+
+/// 抽出的 TVBox T4 远程爬虫源（`type: 4`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct T4Source {
+    pub name: String,
+    pub api: String,
+    pub ext: String,
+    pub referer: String,
+}
+
+/// 抽出的 drpy / CatVod 纯 JS 源。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrpySource {
+    pub name: String,
+    pub api: String,
+    pub ext: String,
+    pub referer: String,
+}
+
+/// 抽出的直播源条目（保留自定义 UA）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveSource {
+    pub name: String,
+    pub url: String,
+    pub ua: String,
+}
+
+/// 基于 TVBox 配置链接把相对路径（如 `./js/a.js`）补全为绝对 http(s) URL。
+pub fn resolve_rel_url(base_url: &str, raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        return s.to_string();
+    }
+    if s.starts_with("assets://") || s.starts_with("file://") {
+        return s.to_string();
+    }
+    if let Ok(base) = url::Url::parse(base_url) {
+        if let Ok(joined) = base.join(s) {
+            return joined.to_string();
+        }
+    }
+    s.to_string()
+}
+
+/// 判断是不是苹果CMS V10 XML 采集接口（`type:0` 且 http(s)，或路径含 `/at/xml`）。
+pub fn is_xml_site(site: &Value, api: &str) -> bool {
+    let low = api.to_ascii_lowercase();
+    if !(low.starts_with("http://") || low.starts_with("https://")) {
+        return false;
+    }
+    let ty = site.get("type").and_then(|v| v.as_i64()).unwrap_or(-1);
+    if ty == 0 {
+        return true;
+    }
+    low.contains("/at/xml")
+}
+
+/// 判断是不是苹果CMS V10 标准的 `api.php/provide/vod` JSON 接口。
 ///
 /// 只看路径（允许 `?ac=…` 查询串与尾斜杠），且 `vod` 之后必须是边界 ——
 /// `provide/vod2` 这类变体不是标准接口，收进来只会得到一个必然失败的源。
+/// `/at/xml` 走 XML 分支，不落进 JSON 采集源。
 pub fn is_maccms_api(api: &str) -> bool {
     let low = api.to_ascii_lowercase();
     if !(low.starts_with("http://") || low.starts_with("https://")) {
         return false;
     }
     let path = low.split(['?', '#']).next().unwrap_or("");
-    if !path.contains("api.php") {
+    if !path.contains("api.php") || path.contains("/at/xml") {
         return false;
     }
     let Some(idx) = path.find("/provide/vod") else {
@@ -241,6 +305,10 @@ pub fn is_maccms_api(api: &str) -> bool {
 /// `type:1` 站点的 `api` 是接口地址本身；`ext` 可能是字符串（接口）或对象（带 `siteUrl`）。
 /// 另外兼容 `api` 直接写接口、`ext` 写接口的两种社区写法。
 fn maccms_api_of(site: &Value) -> Option<String> {
+    let ty = site.get("type").and_then(|v| v.as_i64()).unwrap_or(-1);
+    if ty == 0 || ty == 4 {
+        return None;
+    }
     let cand = |v: Option<&Value>| -> Option<String> {
         let s = v?.as_str()?.trim();
         if is_maccms_api(s) {
@@ -253,6 +321,126 @@ fn maccms_api_of(site: &Value) -> Option<String> {
         return Some(a);
     }
     cand(site.get("ext"))
+}
+
+fn site_name_or_host(s: &Value, fallback_url: &str) -> String {
+    s.get("name")
+        .and_then(|n| n.as_str())
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(clean_source_name)
+        .unwrap_or_else(|| host_of(fallback_url))
+}
+
+fn site_referer(s: &Value) -> String {
+    s.get("ext")
+        .and_then(|e| e.get("siteUrl"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+fn site_ext_string(s: &Value) -> String {
+    match s.get("ext") {
+        Some(Value::String(t)) => t.trim().to_string(),
+        Some(Value::Object(m)) if !m.is_empty() => serde_json::to_string(m).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// 抽取苹果CMS XML 采集源（`type: 0`）。
+pub fn extract_xml_sources(cfg: &Value) -> Vec<XmlSource> {
+    let mut out: Vec<XmlSource> = Vec::new();
+    let Some(sites) = cfg.get("sites").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for s in sites {
+        let api = s.get("api").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if !is_xml_site(s, api) {
+            continue;
+        }
+        if out.iter().any(|x| x.api == api) {
+            continue;
+        }
+        out.push(XmlSource {
+            name: site_name_or_host(s, api),
+            api: api.to_string(),
+            referer: site_referer(s),
+        });
+    }
+    out
+}
+
+/// 抽取 T4 远程爬虫源（`type: 4` 且 `api` 为 http(s) 地址）。
+pub fn extract_t4_sources(cfg: &Value) -> Vec<T4Source> {
+    let mut out: Vec<T4Source> = Vec::new();
+    let Some(sites) = cfg.get("sites").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for s in sites {
+        let ty = s.get("type").and_then(|v| v.as_i64()).unwrap_or(-1);
+        let api = s.get("api").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if ty != 4 || !(api.starts_with("http://") || api.starts_with("https://")) {
+            continue;
+        }
+        let ext = site_ext_string(s);
+        if out.iter().any(|x| x.api == api && x.ext == ext) {
+            continue;
+        }
+        out.push(T4Source {
+            name: site_name_or_host(s, api),
+            api: api.to_string(),
+            ext,
+            referer: site_referer(s),
+        });
+    }
+    out
+}
+
+/// 判断并抽取 drpy / CatVod 纯 JS 源（`api` 含 `.js` 或 `drpy`）。
+fn is_js_api(api: &str) -> bool {
+    let low = api.to_ascii_lowercase();
+    low.contains(".js") || low.contains("drpy")
+}
+
+pub fn extract_drpy_sources(cfg: &Value, config_url: &str) -> Vec<DrpySource> {
+    let mut out: Vec<DrpySource> = Vec::new();
+    let Some(sites) = cfg.get("sites").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for s in sites {
+        let raw_api = s.get("api").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if !is_js_api(raw_api) {
+            continue;
+        }
+        let api = resolve_rel_url(config_url, raw_api);
+        let raw_ext = site_ext_string(s);
+        let ext = if raw_ext.starts_with("./")
+            || raw_ext.starts_with("../")
+            || raw_ext.starts_with('/')
+            || raw_ext.ends_with(".js")
+        {
+            resolve_rel_url(config_url, &raw_ext)
+        } else {
+            raw_ext
+        };
+        // 至少要有可远程拉取的脚本（ext 或 api 为 http(s)），纯 Android assets:// 且无外部脚本跳过
+        let (target_script, _) = crate::tvbox_drpy::resolve_target_script_url(&api, &ext);
+        if !(target_script.starts_with("http://") || target_script.starts_with("https://")) {
+            continue;
+        }
+        if out.iter().any(|x| x.api == api && x.ext == ext) {
+            continue;
+        }
+        out.push(DrpySource {
+            name: site_name_or_host(s, &target_script),
+            api,
+            ext,
+            referer: site_referer(s),
+        });
+    }
+    out
 }
 
 /// 从配置 JSON 抽苹果CMS 采集源（`type:1`，以及少数把接口写在 `ext` 的站点）。
@@ -322,12 +510,9 @@ fn host_of(url: &str) -> String {
 
 // ───────────────────────── 抽取：直播源 ─────────────────────────
 
-/// 抽 `lives` 段里**可直接当 M3U 订阅**的地址：
-///   · `type:0` + 以 `.m3u`/`.m3u8` 结尾 → 原样；
-///   · `type:0` + 其它（`.txt` / `.php` 网关）→ 也算候选，交由 IPTV 解析时判活。
-/// `lives` 里 `type:1` 是 TVBox 的 txt 频道写法（`url#分组#频道`），不是订阅地址，跳过。
-pub fn extract_live_sources(cfg: &Value) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+/// 抽 `lives` 段里可用的订阅地址（保留 `name` 与自定义 `ua`），相对路径基于配置链接补全。
+pub fn extract_live_entries(cfg: &Value, config_url: &str) -> Vec<LiveSource> {
+    let mut out: Vec<LiveSource> = Vec::new();
     let Some(lives) = cfg.get("lives").and_then(|v| v.as_array()) else {
         return out;
     };
@@ -336,53 +521,101 @@ pub fn extract_live_sources(cfg: &Value) -> Vec<String> {
         if ty != 0 {
             continue;
         }
-        let Some(u) = l.get("url").and_then(|v| v.as_str()).map(str::trim) else {
+        let Some(raw_u) = l.get("url").and_then(|v| v.as_str()).map(str::trim) else {
             continue;
         };
-        // 相对路径（./list.txt）依赖 spider jar 的基址，我们没有那个上下文，跳过
+        let u = resolve_rel_url(config_url, raw_u);
         if !(u.starts_with("http://") || u.starts_with("https://")) {
             continue;
         }
-        if out.iter().any(|x| x == u) {
+        if out.iter().any(|x| x.url == u) {
             continue;
         }
-        out.push(u.to_string());
+        let name = l
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(clean_source_name)
+            .unwrap_or_else(|| host_of(&u));
+        let ua = l
+            .get("ua")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        out.push(LiveSource { name, url: u, ua });
     }
     out
 }
 
+/// 兼容旧调用：只返回 URL 列表。
+#[allow(dead_code)]
+pub fn extract_live_sources(cfg: &Value) -> Vec<String> {
+    extract_live_entries(cfg, "")
+        .into_iter()
+        .map(|x| x.url)
+        .collect()
+}
+
 // ───────────────────────── 抽取：统计（如实报告跳过） ─────────────────────────
 
-/// 源类型统计：告诉用户「为什么只有这么几个」而不是静默丢。
+/// 源类型统计：区分可导入（maccms / xml / t4 / drpy）与需 Android 运行时跳过（csp / jar / other）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SiteStats {
-    /// 苹果CMS 采集源（可导入）
+    /// 苹果CMS JSON 采集源（可导入）
     pub maccms: usize,
+    /// 苹果CMS XML 采集源（可导入）
+    pub xml: usize,
+    /// T4 远程爬虫源（可导入）
+    pub t4: usize,
+    /// drpy / CatVod 纯 JS 源（可导入）
+    pub drpy: usize,
     /// CSP 插件源（`csp_*`，需要 Android 运行时）
     pub csp: usize,
     /// jar 源（spider dict 里的 key，需要 Android 运行时）
     pub jar: usize,
-    /// drpy / js 源（需要 JS 引擎 + 站点的 drpy 运行时）
+    /// 兼容旧字段名：无法拉取或纯本地 assets 的 JS 源计数
     pub js: usize,
-    /// 其它（xml 站点、无法判定）
+    /// 其它（无法判定）
     pub other: usize,
 }
 
-pub fn site_stats(cfg: &Value) -> SiteStats {
+pub fn site_stats(cfg: &Value, config_url: &str) -> SiteStats {
     let mut st = SiteStats::default();
     let Some(sites) = cfg.get("sites").and_then(|v| v.as_array()) else {
         return st;
     };
     for s in sites {
+        let ty = s.get("type").and_then(|v| v.as_i64()).unwrap_or(-1);
         let api = s.get("api").and_then(|v| v.as_str()).unwrap_or("").trim();
         if maccms_api_of(s).is_some() {
             st.maccms += 1;
+        } else if is_xml_site(s, api) {
+            st.xml += 1;
+        } else if ty == 4 && (api.starts_with("http://") || api.starts_with("https://")) {
+            st.t4 += 1;
+        } else if is_js_api(api) {
+            let abs_api = resolve_rel_url(config_url, api);
+            let raw_ext = site_ext_string(s);
+            let abs_ext = if raw_ext.starts_with("./")
+                || raw_ext.starts_with("../")
+                || raw_ext.starts_with('/')
+                || raw_ext.ends_with(".js")
+            {
+                resolve_rel_url(config_url, &raw_ext)
+            } else {
+                raw_ext
+            };
+            let (target, _) = crate::tvbox_drpy::resolve_target_script_url(&abs_api, &abs_ext);
+            if target.starts_with("http://") || target.starts_with("https://") {
+                st.drpy += 1;
+            } else {
+                st.js += 1;
+            }
         } else if api.starts_with("csp_") {
             st.csp += 1;
-        } else if api.contains(".js") || api.to_ascii_lowercase().contains("drpy") {
-            st.js += 1;
         } else if !api.is_empty() && !api.starts_with("http") {
-            // 形如 "douban" / "magnet" 的 key = 引用配置自身 spider dict 的 jar 源
             st.jar += 1;
         } else {
             st.other += 1;
@@ -456,14 +689,72 @@ fn mac_rule_json(src: &MacSource) -> Value {
     })
 }
 
+fn xml_rule_json(src: &XmlSource, config_url: &str) -> Value {
+    let base = url::Url::parse(&src.api)
+        .map(|u| u.origin().ascii_serialization())
+        .unwrap_or_default();
+    json!({
+        "name": src.name,
+        "version": "1.0.0",
+        "baseURL": base,
+        "referer": src.referer,
+        "searchMode": "tvbox-xml",
+        "chapterMode": "tvbox-xml",
+        "tvboxConfig": {
+            "kind": "xml",
+            "api": src.api,
+            "ext": "",
+            "configUrl": config_url
+        }
+    })
+}
+
+fn t4_rule_json(src: &T4Source, config_url: &str) -> Value {
+    let base = url::Url::parse(&src.api)
+        .map(|u| u.origin().ascii_serialization())
+        .unwrap_or_default();
+    json!({
+        "name": src.name,
+        "version": "1.0.0",
+        "baseURL": base,
+        "referer": src.referer,
+        "searchMode": "tvbox-t4",
+        "chapterMode": "tvbox-t4",
+        "tvboxConfig": {
+            "kind": "t4",
+            "api": src.api,
+            "ext": src.ext,
+            "configUrl": config_url
+        }
+    })
+}
+
+fn drpy_rule_json(src: &DrpySource, config_url: &str) -> Value {
+    let (target, _) = crate::tvbox_drpy::resolve_target_script_url(&src.api, &src.ext);
+    let base = url::Url::parse(&target)
+        .map(|u| u.origin().ascii_serialization())
+        .unwrap_or_default();
+    json!({
+        "name": src.name,
+        "version": "1.0.0",
+        "baseURL": base,
+        "referer": src.referer,
+        "searchMode": "tvbox-drpy",
+        "chapterMode": "tvbox-drpy",
+        "tvboxConfig": {
+            "kind": "drpy",
+            "api": src.api,
+            "ext": src.ext,
+            "configUrl": config_url
+        }
+    })
+}
+
 /// [lc-2336] TVBox 配置导入（单链接）。`apply=false` 只预览，`apply=true` 落库。
 ///
 /// 落库口径（**不新增存储**）：
-///   · 苹果CMS 采集源 → 复用 `webrs` 的 delimited 规则模板，写进 webrs-maccms/；
-///   · 直播源 → 追加进 `config.iptv_sources`（受 IPTV 的 4 条上限约束，超出的如实报告）。
-///
-/// 返回结构给前端直接渲染：
-/// `{ url, rawBytes, stego, stats, maccms:[{name,api,installed}], lives:[...], iptvAdded, skipped }`
+///   · 苹果CMS JSON / XML / T4 / drpy JS 源 → 写进 webrs-maccms/；
+///   · 直播源 → 追加进 `config.iptv_sources`（并把自定义 `ua` 写入 `config.iptv_source_uas`）。
 #[tauri::command]
 pub async fn tvbox_import(
     app: tauri::AppHandle,
@@ -471,65 +762,90 @@ pub async fn tvbox_import(
     url: String,
     apply: Option<bool>,
 ) -> Result<Value, String> {
-    let (cfg, raw_len, stego) = fetch_config(&url).await?;
-    let stats = site_stats(&cfg);
+    let norm_url = normalize_url(&url)?;
+    let (cfg, raw_len, stego) = fetch_config(&norm_url).await?;
+    let stats = site_stats(&cfg, &norm_url);
     let macs = extract_maccms_sources(&cfg);
-    let lives = extract_live_sources(&cfg);
+    let xmls = extract_xml_sources(&cfg);
+    let t4s = extract_t4_sources(&cfg);
+    let drpys = extract_drpy_sources(&cfg, &norm_url);
+    let live_entries = extract_live_entries(&cfg, &norm_url);
+    let lives: Vec<String> = live_entries.iter().map(|l| l.url.clone()).collect();
     let apply = apply.unwrap_or(false);
 
     // 已装判定：按源名（与 webrs 的落盘文件名同一口径）
     let existing = crate::webrs::load_rules(&app).await.unwrap_or_default();
-    let mut installed: Vec<String> = Vec::new();
+    let mut installed: Vec<String> = existing.iter().map(|r| r.name.clone()).collect();
+    let mut added_vod = 0usize;
+
     if apply {
+        let mut to_install: Vec<(String, Value)> = Vec::new();
         for src in &macs {
-            let rule = mac_rule_json(src);
-            // 复用现有入库路径（含重名检查）；已存在则跳过，不覆盖用户改动
+            to_install.push((src.name.clone(), mac_rule_json(src)));
+        }
+        for src in &xmls {
+            to_install.push((src.name.clone(), xml_rule_json(src, &norm_url)));
+        }
+        for src in &t4s {
+            to_install.push((src.name.clone(), t4_rule_json(src, &norm_url)));
+        }
+        for src in &drpys {
+            to_install.push((src.name.clone(), drpy_rule_json(src, &norm_url)));
+        }
+        for (name, rule) in to_install {
             match crate::webrs::webrs_add_rule(app.clone(), rule.to_string()).await {
-                Ok(n) => installed.push(n),
+                Ok(n) => {
+                    added_vod += 1;
+                    if !installed.iter().any(|x| x == &n) {
+                        installed.push(n);
+                    }
+                }
                 Err(e) => {
                     if e.contains("已存在") {
-                        installed.push(src.name.clone());
+                        if !installed.iter().any(|x| x == &name) {
+                            installed.push(name);
+                        }
                     } else {
-                        return Err(format!("导入「{}」失败：{e}", src.name));
+                        return Err(format!("导入「{name}」失败：{e}"));
                     }
                 }
             }
         }
-    } else {
-        installed = macs
-            .iter()
-            .filter(|s| existing.iter().any(|r| r.name == s.name))
-            .map(|s| s.name.clone())
-            .collect();
     }
 
-    // 直播源：合并进现有 IPTV 源（去重、上限由 iptv::normalize_sources 统一裁）
+    // 直播源：合并进现有 IPTV 源（保留 .php/.txt 网关，不强拼 /interface.m3u，并持久化自定义 UA）
     let mut iptv_added = 0usize;
     let mut iptv_overflow = 0usize;
-    if apply && !lives.is_empty() {
+    if apply && !live_entries.is_empty() {
         let mut cfg_now = state.config.read().await.clone();
         let (current, _custom) = crate::iptv::resolve_sources(&cfg_now);
-        // 逐条归一化后再比对：配置里的地址和我们落盘形态可能差一个 /interface.m3u
-        let norm_lives: Vec<String> = lives
-            .iter()
-            .filter_map(|u| crate::iptv::normalize_source(u).ok())
-            .collect();
+        let mut norm_lives: Vec<(String, String)> = Vec::new();
+        for entry in &live_entries {
+            if let Ok(nu) = crate::iptv::normalize_source(&entry.url) {
+                norm_lives.push((nu, entry.ua.clone()));
+            }
+        }
         let mut merged = current.clone();
-        for u in &norm_lives {
+        for (u, ua) in &norm_lives {
             if !merged.iter().any(|x| x == u) {
                 merged.push(u.clone());
+            }
+            if !ua.is_empty() {
+                cfg_now.iptv_source_uas.insert(u.clone(), ua.clone());
             }
         }
         let normalized = crate::iptv::normalize_sources(&merged)?;
         iptv_added = norm_lives
             .iter()
-            .filter(|u| normalized.contains(u) && !current.contains(u))
+            .filter(|(u, _)| normalized.contains(u) && !current.contains(u))
             .count();
         iptv_overflow = merged.len().saturating_sub(normalized.len());
         cfg_now.iptv_sources = normalized;
         crate::config::save(&app, &cfg_now).await?;
         *state.config.write().await = cfg_now;
     }
+
+    let is_inst = |name: &str| installed.iter().any(|n| n == name);
 
     let mac_out: Vec<Value> = macs
         .iter()
@@ -538,12 +854,49 @@ pub async fn tvbox_import(
                 "name": s.name,
                 "api": s.api,
                 "referer": s.referer,
-                "installed": installed.iter().any(|n| n == &s.name),
+                "installed": is_inst(&s.name),
             })
         })
         .collect();
+    let xml_out: Vec<Value> = xmls
+        .iter()
+        .map(|s| {
+            json!({
+                "name": s.name,
+                "api": s.api,
+                "referer": s.referer,
+                "installed": is_inst(&s.name),
+            })
+        })
+        .collect();
+    let t4_out: Vec<Value> = t4s
+        .iter()
+        .map(|s| {
+            json!({
+                "name": s.name,
+                "api": s.api,
+                "ext": s.ext,
+                "installed": is_inst(&s.name),
+            })
+        })
+        .collect();
+    let drpy_out: Vec<Value> = drpys
+        .iter()
+        .map(|s| {
+            let (target, _) = crate::tvbox_drpy::resolve_target_script_url(&s.api, &s.ext);
+            json!({
+                "name": s.name,
+                "api": target,
+                "installed": is_inst(&s.name),
+            })
+        })
+        .collect();
+    let lives_detail: Vec<Value> = live_entries
+        .iter()
+        .map(|l| json!({ "name": l.name, "url": l.url, "ua": l.ua }))
+        .collect();
 
-    // 跳过说明：让用户看到「为什么只有这么几个」，而不是以为解析失败
+    // 跳过说明：只列出真正依赖 Android 运行时或缺少有效外部脚本的源
     let mut skipped: Vec<String> = Vec::new();
     if stats.csp > 0 {
         skipped.push(format!("{} 个 csp 插件源（需 Android 运行时，无法接入）", stats.csp));
@@ -552,23 +905,34 @@ pub async fn tvbox_import(
         skipped.push(format!("{} 个 jar 源（需 Android 运行时，无法接入）", stats.jar));
     }
     if stats.js > 0 {
-        skipped.push(format!("{} 个 drpy/JS 源（需 TVBox 的 JS 运行时，无法接入）", stats.js));
+        skipped.push(format!("{} 个本地 assets JS 源（缺少外部脚本地址）", stats.js));
     }
     if stats.other > 0 {
-        skipped.push(format!("{} 个其它类型源（非苹果CMS 接口）", stats.other));
+        skipped.push(format!("{} 个其它类型源（非标准接口）", stats.other));
     }
 
     Ok(json!({
-        "url": url,
+        "url": norm_url,
         "rawBytes": raw_len,
         "stego": stego,
         "applied": apply,
+        "addedVod": added_vod,
         "stats": {
-            "maccms": stats.maccms, "csp": stats.csp, "jar": stats.jar,
-            "js": stats.js, "other": stats.other,
+            "maccms": stats.maccms,
+            "xml": stats.xml,
+            "t4": stats.t4,
+            "drpy": stats.drpy,
+            "csp": stats.csp,
+            "jar": stats.jar,
+            "js": stats.js,
+            "other": stats.other,
         },
         "maccms": mac_out,
+        "xml": xml_out,
+        "t4": t4_out,
+        "drpy": drpy_out,
         "lives": lives,
+        "livesDetail": lives_detail,
         "iptvAdded": iptv_added,
         "iptvOverflow": iptv_overflow,
         "skipped": skipped,
@@ -624,28 +988,45 @@ mod tests {
         assert_eq!(strip_json_comments(raw), raw);
     }
 
-    /// 只抽苹果CMS 采集源，csp / jar / js 一律跳过并计数。
+    /// 按类型分别抽出苹果CMS JSON / XML / T4 / drpy JS，csp / jar 如实跳过并计数。
     #[test]
-    fn extracts_only_maccms_sources() {
+    fn extracts_all_supported_tvbox_source_types() {
         let cfg: Value = serde_json::from_str(
             r#"{"sites":[
                 {"name":"🌞光影┃不卡","type":3,"api":"csp_T4Guard","ext":"AAAA"},
                 {"name":"量子资源","type":1,"api":"https://cj.lziapi.com/api.php/provide/vod/"},
                 {"name":"重复同接口","type":1,"api":"https://cj.lziapi.com/api.php/provide/vod/"},
+                {"name":"经典XML","type":0,"api":"https://xml.ex.com/api.php/provide/vod/at/xml/"},
+                {"name":"远程T4","type":4,"api":"https://t4.ex.com/vod/site","ext":"abc"},
                 {"name":"虎牙js","type":3,"api":"./lib/drpy2.min.js","ext":"./js/huya.js"},
                 {"name":"内置key","type":3,"api":"douban"}
             ]}"#,
         )
         .unwrap();
+        let base = "https://cfg.ex.com/tv/box.json";
         let srcs = extract_maccms_sources(&cfg);
         assert_eq!(srcs.len(), 1, "同接口应去重：{srcs:?}");
         assert_eq!(srcs[0].name, "量子资源");
-        assert_eq!(srcs[0].api, "https://cj.lziapi.com/api.php/provide/vod/");
 
-        let st = site_stats(&cfg);
-        assert_eq!(st.maccms, 2); // 含被去重的那条（统计口径按站点数）
+        let xmls = extract_xml_sources(&cfg);
+        assert_eq!(xmls.len(), 1);
+        assert_eq!(xmls[0].name, "经典XML");
+
+        let t4s = extract_t4_sources(&cfg);
+        assert_eq!(t4s.len(), 1);
+        assert_eq!(t4s[0].ext, "abc");
+
+        let drpys = extract_drpy_sources(&cfg, base);
+        assert_eq!(drpys.len(), 1);
+        assert_eq!(drpys[0].api, "https://cfg.ex.com/tv/lib/drpy2.min.js");
+        assert_eq!(drpys[0].ext, "https://cfg.ex.com/tv/js/huya.js");
+
+        let st = site_stats(&cfg, base);
+        assert_eq!(st.maccms, 2);
+        assert_eq!(st.xml, 1);
+        assert_eq!(st.t4, 1);
+        assert_eq!(st.drpy, 1);
         assert_eq!(st.csp, 1);
-        assert_eq!(st.js, 1);
         assert_eq!(st.jar, 1);
     }
 
@@ -660,22 +1041,23 @@ mod tests {
         assert!(!is_maccms_api("/api.php/provide/vod"));
     }
 
-    /// 直播源：只收 type 0 的绝对地址，相对路径与 txt 频道写法跳过。
+    /// 直播源：保留自定义 UA 与相对路径补全，跳过 type:1 非订阅格式。
     #[test]
-    fn extracts_live_sources_only_absolute_type0() {
+    fn extracts_live_sources_with_ua_and_rel_join() {
         let cfg: Value = serde_json::from_str(
             r#"{"lives":[
-                {"name":"A","type":0,"url":"https://sub.ottiptv.cc/a.m3u"},
+                {"name":"A","type":0,"url":"https://sub.ottiptv.cc/a.m3u","ua":"okHttp/Mod-1.5"},
                 {"name":"B","type":0,"url":"https://sub.ottiptv.cc/a.m3u"},
                 {"name":"C","type":0,"url":"./list.txt"},
                 {"name":"D","type":1,"url":"http://h/x#组#频道"}
             ]}"#,
         )
         .unwrap();
-        assert_eq!(
-            extract_live_sources(&cfg),
-            vec!["https://sub.ottiptv.cc/a.m3u".to_string()]
-        );
+        let entries = extract_live_entries(&cfg, "https://cfg.ex.com/tv/box.json");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].url, "https://sub.ottiptv.cc/a.m3u");
+        assert_eq!(entries[0].ua, "okHttp/Mod-1.5");
+        assert_eq!(entries[1].url, "https://cfg.ex.com/tv/list.txt");
     }
 
     /// 源名清洗：去 emoji 与竖线装饰，保留可读中文。

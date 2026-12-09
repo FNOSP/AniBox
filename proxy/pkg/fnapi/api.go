@@ -356,6 +356,14 @@ func IsStreamInflight(mediaGUID, account string) bool {
 	return ok
 }
 
+// InvalidateStreamCache 主动驱逐已失效的直链缓存（例如 115/网盘返回 403/410 时触发重签）。
+func (s *ApiService) InvalidateStreamCache(mediaGUID, account string) {
+	if globalCache == nil {
+		return
+	}
+	_ = globalCache.Delete(streamCacheKey(mediaGUID, account))
+}
+
 // [lc-2305] 请求转码播放链接（照抄 FlyNarwhal 的 playVideo）。
 //
 // 返回 `play_link`（相对路径 `/v/media/<ID>/preset.m3u8`），这是 HLS 转码流。

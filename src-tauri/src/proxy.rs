@@ -77,6 +77,8 @@ pub async fn probe(url: &str) -> Result<(), String> {
         .map_err(|e| format!("构建探测客户端失败: {e}"))?;
     let resp = client
         .get(url)
+        // 只探首字节（206/200 均算成功），避免对 115/网盘额外拉起一条整文件下载连接触发并发风控
+        .header("Range", "bytes=0-0")
         .send()
         .await
         .map_err(|e| format!("直链不可达（Go 代理 127.0.0.1:22346 在跑吗？）: {e}"))?;

@@ -1873,6 +1873,44 @@ export function SettingsPanel({
                   {playerKind === "mpv" && (
                     <div className="set-row">
                       <div>
+                        <span className="set-k">渲染画质</span>
+                        <div className="set-desc">
+                          {(() => {
+                            const tierLabel: Record<string, string> = {
+                              low: "流畅兼容",
+                              balanced: "均衡",
+                              quality: "高画质",
+                            };
+                            const hw = settings.mpvHardware;
+                            const eff = tierLabel[hw?.effectiveTier ?? ""] ?? "自动";
+                            if (hw?.primaryGpu) {
+                              return `显卡：${hw.primaryGpu}，当前生效：${eff}`;
+                            }
+                            return `当前生效：${eff}`;
+                          })()}
+                        </div>
+                      </div>
+                      <SetSelect
+                        label="渲染画质"
+                        value={settings.mpvRenderProfile ?? "auto"}
+                        disabled={busy}
+                        options={[
+                          { value: "auto", label: "自动（按硬件自适应）" },
+                          { value: "low", label: "流畅兼容（老核显/低配）" },
+                          { value: "balanced", label: "均衡" },
+                          { value: "quality", label: "高画质（中高端独显）" },
+                        ]}
+                        onChange={(v) =>
+                          onSettings({
+                            mpvRenderProfile: v as "auto" | "low" | "balanced" | "quality",
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+                  {playerKind === "mpv" && (
+                    <div className="set-row">
+                      <div>
                         <span className="set-k">玻璃模糊</span>
                         <div className="set-desc">
                           玻璃面板后面的画面磨砂效果。若播放画面整体偏色（如发蓝），

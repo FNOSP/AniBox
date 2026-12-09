@@ -802,11 +802,27 @@ impl MpvSession {
         } else if let Some(geo) = startup_geometry(&app, vertical) {
             args.push(geo);
         }
-        // [lc-2075] 玻璃模糊关：modernz 不再挂载玻璃 shader（发蓝机器的自救开关；
-        // clear 本身不装 shader，这里一并传 no 保持一致口径）
-        if modernz_skin && !glass_blur {
-            args.push("--script-opts-append=modernz-glass_blur=no".to_string());
-        }
+        // [adaptive-profile] 硬件自适应渲染档位：按本机显卡/内存/CPU 及用户偏好生成覆盖参数
+        // （命令行 flags=8 优先于 mpv.conf / mpv-user.conf 的 flags=4，确保低配机自动降级生效）。
+        let hw = crate::mpv_profile::detect_hardware();
+        let render_tier = crate::mpv_profile::resolve_tier(
+            &cfg_now.mpv_render_profile,
+            &hw,
+            cfg_now.perf_mode,
+        );
+        crate::libmpv::trace(&format!(
+            "[mpv/profile] gpu=\"{}\" mem={}MB cores={} requested={} perf_mode={} -> effective={}",
+            hw.primary_gpu,
+            hw.memory_mb,
+            hw.cpu_cores,
+            cfg_now.mpv_render_profile,
+            cfg_now.perf_mode,
+            render_tier.as_str()
+        ));
+        args.extend(crate::mpv_profile::build_mpv_profile_args(
+            render_tier,
+            glass_blur,
+        ));
         // [lc-2320] 系统 HDR 状态传给 fntv_rtx.lua。
         // 为什么不在 Lua 里读：mpv 的 video-target-params/gamma 在 SDR 片源上恒为 srgb
         // ——即便系统 HDR 开着也不会变成 pq（它描述的是「这次输出用什么」，而 mpv 在

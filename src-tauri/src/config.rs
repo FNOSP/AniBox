@@ -391,6 +391,10 @@ pub struct Config {
     /// false = 保持原有独立 mpv 窗口形态（已显式保存 false 的老配置不受影响）。
     #[serde(default = "default_true")]
     pub player_integrated: bool,
+    /// mpv 渲染画质档位："auto"（默认，按本机显卡/内存/CPU 自适应降级）|
+    /// "low"（流畅兼容，老核显/低配）| "balanced"（均衡）| "quality"（高画质，中高端独显）。
+    #[serde(default = "default_mpv_render_profile")]
+    pub mpv_render_profile: String,
 }
 
 fn default_cache_limit_mb() -> u64 {
@@ -463,6 +467,10 @@ fn default_proxy() -> String {
 
 fn default_danmu_engine() -> String {
     "node".into()
+}
+
+fn default_mpv_render_profile() -> String {
+    crate::mpv_profile::PROFILE_AUTO.into()
 }
 
 // [gamepad] 取值边界集中在这里：config 默认值、set_settings 的 clamp、gamepad 运行时共用。
@@ -566,6 +574,7 @@ impl Default for Config {
             iptv_sources: Vec::new(),
             mpv_window_owner: false,
             player_integrated: default_true(),
+            mpv_render_profile: default_mpv_render_profile(),
         }
     }
 }

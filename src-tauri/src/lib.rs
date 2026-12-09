@@ -72,6 +72,8 @@ mod zip_extract;
 // [lc-2244] 显卡名探测：原先同样外调 pwsh（查注册表显示适配器），改走 Win32
 // EnumDisplayDevicesW，去掉最后一个运行期 pwsh 依赖。
 mod gpu_info;
+// mpv 硬件自适应渲染档位与低配自动降级
+mod mpv_profile;
 // [bili-account] B 站账号（Cookie 读写/体检）+ Node 检测 + 一键自建弹幕源
 mod bili_account;
 // [bili-qr] B 站二维码扫码登录（generate/poll，Cookie 落盘复用 bili_account）
@@ -4131,7 +4133,17 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
     let iptv_defaults = iptv::default_sources();
     #[cfg(feature = "store")]
     let iptv_defaults: Vec<String> = Vec::new();
-    Ok(json!({
+    let hw = mpv_profile::detect_hardware();
+    let effective_render_tier =
+        mpv_profile::resolve_tier(&cfg.mpv_render_profile, &hw, cfg.perf_mode);
+    let mpv_hw = json!({
+        "primaryGpu": hw.primary_gpu,
+        "memoryMb": hw.memory_mb,
+        "cpuCores": hw.cpu_cores,
+        "recommendedTier": hw.recommended_tier.as_str(),
+        "effectiveTier": effective_render_tier.as_str(),
+    });
+    let mut out = json!({
         "exitMode": cfg.exit_mode,
         "perfMode": cfg.perf_mode,
         "carouselLogo": cfg.carousel_logo,
@@ -4190,7 +4202,15 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
         // [lc-2190] 发现页 IPTV 直播源（空 = 内置公共聚合源；iptvDefaultSources 仅供占位提示）
         "iptvSources": cfg.iptv_sources,
         "iptvDefaultSources": iptv_defaults,
-    }))
+    });
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert(
+            "mpvRenderProfile".into(),
+            json!(mpv_profile::normalize_profile(&cfg.mpv_render_profile)),
+        );
+        obj.insert("mpvHardware".into(), mpv_hw);
+    }
+    Ok(out)
 }
 
 /// 设置面板写：接受上述键的**任意子集**（前端只发改动的那个），逐个白名单校验后落盘。
@@ -4206,6 +4226,8 @@ async fn set_settings(
     let old_integrated = cfg.player_integrated;
     let old_skin = cfg.player_skin.clone();
     let old_glass_blur = cfg.player_glass_blur;
+    let old_render_profile = cfg.mpv_render_profile.clone();
+    let old_perf_mode = cfg.perf_mode;
     if let Some(v) = arg.get("exitMode") {
         let s = v.as_str().unwrap_or("");
         if !matches!(s, "exit" | "tray" | "ask") {
@@ -4417,6 +4439,16 @@ async fn set_settings(
     if let Some(v) = arg.get("playerIntegrated") {
         cfg.player_integrated = v.as_bool().ok_or("playerIntegrated 必须是布尔值")?;
     }
+    // mpv 渲染画质档位：auto / low / balanced / quality
+    if let Some(v) = arg.get("mpvRenderProfile") {
+        let s = v.as_str().unwrap_or("").trim();
+        if !mpv_profile::is_valid_profile(s) {
+            return Err(format!(
+                "mpvRenderProfile 非法：{s}（只允许 auto/low/balanced/quality）"
+            ));
+        }
+        cfg.mpv_render_profile = s.to_string();
+    }
     // [lc-2090] 更新提醒关闭（前端关闭动作自带二次确认；后端只存布尔）。
     if let Some(v) = arg.get("updateRemindOff") {
         cfg.update_remind_off = v.as_bool().ok_or("updateRemindOff 必须是布尔值")?;
@@ -4454,10 +4486,12 @@ async fn set_settings(
     }
     // [gamepad] 热更新后台轮询线程的阈值/开关（无需重启）
     gamepad::update_settings(&cfg);
-    // 切换一体模式 / 皮肤 / 玻璃模糊时，若后台存在停车的隐藏一体会话则顺手收掉，让下次起播立刻应用新参数
+    // 切换一体模式 / 皮肤 / 玻璃模糊 / 渲染档位 / 性能模式时，若后台存在停车的隐藏一体会话则顺手收掉，让下次起播立刻应用新参数
     let player_visual_changed = old_integrated != cfg.player_integrated
         || old_skin != cfg.player_skin
-        || old_glass_blur != cfg.player_glass_blur;
+        || old_glass_blur != cfg.player_glass_blur
+        || old_render_profile != cfg.mpv_render_profile
+        || old_perf_mode != cfg.perf_mode;
     if player_visual_changed && !mpv_integrated::is_active() && mpv_integrated::has_session() {
         let mut slot = state.mpv.lock().await;
         if let Some(m) = slot.as_ref() {
@@ -4472,7 +4506,17 @@ async fn set_settings(
     let iptv_defaults = iptv::default_sources();
     #[cfg(feature = "store")]
     let iptv_defaults: Vec<String> = Vec::new();
-    Ok(json!({
+    let hw = mpv_profile::detect_hardware();
+    let effective_render_tier =
+        mpv_profile::resolve_tier(&cfg.mpv_render_profile, &hw, cfg.perf_mode);
+    let mpv_hw = json!({
+        "primaryGpu": hw.primary_gpu,
+        "memoryMb": hw.memory_mb,
+        "cpuCores": hw.cpu_cores,
+        "recommendedTier": hw.recommended_tier.as_str(),
+        "effectiveTier": effective_render_tier.as_str(),
+    });
+    let mut out = json!({
         "exitMode": cfg.exit_mode,
         "perfMode": cfg.perf_mode,
         "carouselLogo": cfg.carousel_logo,
@@ -4513,7 +4557,15 @@ async fn set_settings(
         // [lc-2190] 发现页 IPTV 直播源
         "iptvSources": cfg.iptv_sources,
         "iptvDefaultSources": iptv_defaults,
-    }))
+    });
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert(
+            "mpvRenderProfile".into(),
+            json!(mpv_profile::normalize_profile(&cfg.mpv_render_profile)),
+        );
+        obj.insert("mpvHardware".into(), mpv_hw);
+    }
+    Ok(out)
 }
 
 /// [player] 自动探测本机 PotPlayer：返回 `{ path }`（未找到时 path 为空串）。

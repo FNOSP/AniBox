@@ -273,7 +273,39 @@ func PlayVideoHandler(c *gin.Context) {
 		handler.HandleRequest(c)
 	default:
 		// 透明代理 (本地 NAS 或 115/阿里等直链)
-		utils.DynamicProxy(c, targetUrl, extraHeaders, skipVerify)
+		var refresh utils.UpstreamRefreshFunc
+		if useCloudDirect {
+			cloudType := cloudInfo.CloudType
+			baseReq := c.Request
+			refresh = func() (string, map[string]string, bool) {
+				fnApi.InvalidateStreamCache(targetMediaGuid, params.Account)
+				if cloudType == Cloud115Pan {
+					// 115 瞬时并发风控（如 pmt 3-2）先短暂退避再走速率限制器重取直链
+					time.Sleep(350 * time.Millisecond)
+					_ = waitLimiter()
+				}
+				refreshed, rerr := fetchStream(fnApi, targetMediaGuid, params.Account)
+				if rerr != nil || refreshed == nil || !refreshed.Success {
+					logger.Errorf("重签云盘直链失败: %v", rerr)
+					return "", nil, false
+				}
+				newCloud := ParseCloudInfo(refreshed.Data)
+				if newCloud == nil || newCloud.DownloadURL == "" {
+					return "", nil, false
+				}
+				newHeaders := utils.PassthroughHeaders(baseReq)
+				if newCloud.Cookie != "" {
+					newHeaders["Cookie"] = newCloud.Cookie
+				}
+				if ua := getStreamUserAgent(refreshed.Data); ua != "" {
+					newHeaders["User-Agent"] = ua
+				} else {
+					newHeaders["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+				}
+				return newCloud.DownloadURL, newHeaders, true
+			}
+		}
+		utils.DynamicProxyWithRefresh(c, targetUrl, extraHeaders, skipVerify, refresh)
 	}
 }
 

@@ -134,8 +134,17 @@ func upstreamClient(skipVerify bool) *http.Client {
 // maxUpstreamRedirects 跟随上游重定向的最大跳数
 const maxUpstreamRedirects = 5
 
-// DynamicProxy 透明代理
+// DynamicProxy 透明代理（向后兼容入口，不带 403 自动重签回调）。
 func DynamicProxy(c *gin.Context, targetURL string, extraHeaders map[string]string, skipVerify bool) {
+	DynamicProxyWithRefresh(c, targetURL, extraHeaders, skipVerify, nil)
+}
+
+// UpstreamRefreshFunc 上游云盘直链返回 403/410 时调用的重签回调：
+// 驱逐旧缓存并重新向 NAS 获取最新直链与附加头，返回 ok=true 时用新地址重试一次。
+type UpstreamRefreshFunc func() (newTargetURL string, newExtraHeaders map[string]string, ok bool)
+
+// DynamicProxyWithRefresh 透明代理（支持云盘直链 403/410 自动重签重试，避免短错误体污染 mpv 流长度）。
+func DynamicProxyWithRefresh(c *gin.Context, targetURL string, extraHeaders map[string]string, skipVerify bool, refresh UpstreamRefreshFunc) {
 	// 使用recover来捕获可能的panic
 	defer func() {
 		if err := recover(); err != nil {
@@ -203,10 +212,12 @@ func DynamicProxy(c *gin.Context, targetURL string, extraHeaders map[string]stri
 
 	// 首个请求：若有请求体先缓冲（播放场景为 GET/HEAD 通常无 body；缓冲是为了
 	// 跟随重定向时能重放 body）
+	var bodyBytes []byte
 	var bodyReader io.Reader
 	if c.Request.Body != nil && c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
-		bodyBytes, err := io.ReadAll(io.LimitReader(c.Request.Body, 8<<20))
-		if err == nil && len(bodyBytes) > 0 {
+		b, err := io.ReadAll(io.LimitReader(c.Request.Body, 8<<20))
+		if err == nil && len(b) > 0 {
+			bodyBytes = b
 			bodyReader = bytes.NewReader(bodyBytes)
 		}
 	}
@@ -261,6 +272,50 @@ func DynamicProxy(c *gin.Context, targetURL string, extraHeaders map[string]stri
 		logger.Errorf("代理上游请求失败: %v", err)
 		c.JSON(502, gin.H{"error": "Proxy error", "details": err.Error()})
 		return
+	}
+
+	// 上游云盘直链返回 403/410（如 115 直链过期或瞬时风控 pmt 3-2）：
+	// 切勿直接把 79 字节错误体透传给 mpv（FFmpeg 收到 seek 403 后会把流总长度改写成错误体大小，
+	// 导致 MKV 瞬间判定 EOF 并直接蹦到电影最后一帧卡死）。先尝试重签新直链重试一次。
+	if (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusGone) && refresh != nil {
+		logger.Warnf("上游返回 %s，尝试驱逐缓存并重签直链重试", resp.Status)
+		_ = resp.Body.Close()
+		if newURL, newHeaders, ok := refresh(); ok && newURL != "" {
+			nt, perr := url.Parse(newURL)
+			if perr != nil {
+				logger.Errorf("重签直链 URL 解析失败: %v", perr)
+				c.JSON(http.StatusBadGateway, gin.H{"error": "invalid refreshed url"})
+				return
+			}
+			target = nt
+			targetNoUser = *nt
+			targetNoUser.User = nil
+			if newHeaders != nil {
+				extraHeaders = newHeaders
+			}
+			var retryBody io.Reader
+			if len(bodyBytes) > 0 {
+				retryBody = bytes.NewReader(bodyBytes)
+			}
+			retryReq, rerr := buildUpstream(targetNoUser.String(), retryBody)
+			if rerr != nil {
+				logger.Errorf("构造重签重试请求失败: %v", rerr)
+				c.JSON(http.StatusBadGateway, gin.H{"error": "build retry request failed"})
+				return
+			}
+			retryResp, derr := client.Do(retryReq)
+			if derr != nil {
+				logger.Errorf("重签直链重试请求失败: %v", derr)
+				c.JSON(http.StatusBadGateway, gin.H{"error": "Proxy retry error", "details": derr.Error()})
+				return
+			}
+			resp = retryResp
+			logger.Infof("重签重试后上游响应: %s, len=%s, range=%s",
+				resp.Status, resp.Header.Get("Content-Length"), resp.Header.Get("Content-Range"))
+		} else {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "upstream forbidden and refresh failed"})
+			return
+		}
 	}
 	defer resp.Body.Close()
 

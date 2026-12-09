@@ -618,6 +618,17 @@ export type UpdateProgress = {
 /** [player] 播放器类型：mpv = 随包自带（默认）；potplayer = 本机安装的 PotPlayer */
 export type PlayerKind = "mpv" | "mpv-local" | "potplayer";
 
+/** mpv 渲染画质档位：auto = 按显卡/内存/CPU 自动降级，low = 流畅兼容，balanced = 均衡，quality = 高画质 */
+export type MpvRenderProfile = "auto" | "low" | "balanced" | "quality";
+
+export type MpvHardwareInfo = {
+  primaryGpu: string;
+  memoryMb: number;
+  cpuCores: number;
+  recommendedTier: "low" | "balanced" | "quality";
+  effectiveTier: "low" | "balanced" | "quality";
+};
+
 export type ChromeTone = "auto" | "dark" | "light" | "fallback";
 /** [lc-1437] 设置面板的项（Rust 侧 `get_settings`/`set_settings` 的白名单子集）。
  *  放在 App 顶层持有：性能模式（html.perf 类）与轮播 Logo（CarouselView 入参）
@@ -656,6 +667,10 @@ export type AppSettings = {
   /** [lc-2075] 玻璃模糊：玻璃面板后面视频的磨砂模糊（glass_blur）。个别显卡/驱动上
    *  该 shader 的输出中间 pass 会整体偏色（画面发蓝），关掉即恢复与原生皮肤相同的渲染路径。 */
   playerGlassBlur?: boolean;
+  /** mpv 渲染画质档位（默认 auto：按本机显卡与硬件能力自适应降级） */
+  mpvRenderProfile?: MpvRenderProfile;
+  /** 后端探测到的本机硬件信息与当前生效渲染档位（只读展示） */
+  mpvHardware?: MpvHardwareInfo;
   /** [player] PotPlayer 可执行文件路径；空串 = 播放时自动探测常见安装路径 */
   potplayerPath?: string;
   /** [lc-1561] 自建弹幕接口（danmu_api）开关 —— 对齐主仓库同名设置 */

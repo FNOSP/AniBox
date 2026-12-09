@@ -8,19 +8,15 @@
 //! 改走 user32 的 `EnumDisplayDevicesW`：系统自带 API、零外部进程、随取随用。
 //! 非 Windows 平台返回空串（该提示只对 Windows 的 AI 组件有意义）。
 
-/// 返回主显示适配器名（如 `NVIDIA GeForce RTX 5070`）。取不到返回空串。
-///
-/// 只认**物理挂载**的适配器：跳过 `DISPLAY_DEVICE_MIRRORING_DRIVER`（镜像驱动，
-/// 名字常是空或 "Mirror Driver"）与 `DISPLAY_DEVICE_ATTACHED_TO_DESKTOP` 之外的项。
-/// 多卡机器取第一块，与原先注册表实现的取数口径一致。
+/// 返回所有物理挂载的显示适配器名称（去重、跳过镜像/虚拟/基础适配器）。
 #[cfg(target_os = "windows")]
-pub fn gpu_name() -> String {
+pub fn gpu_names() -> Vec<String> {
     use windows_sys::Win32::Graphics::Gdi::{
         EnumDisplayDevicesW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP,
         DISPLAY_DEVICE_MIRRORING_DRIVER,
     };
 
-    let mut out = String::new();
+    let mut out: Vec<String> = Vec::new();
     let mut i = 0u32;
     loop {
         let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
@@ -35,23 +31,74 @@ pub fn gpu_name() -> String {
         if flags & DISPLAY_DEVICE_MIRRORING_DRIVER != 0 {
             continue;
         }
-        if flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP == 0 {
-            continue;
-        }
-        // DeviceString 是显卡名（UTF-16、NUL 结尾、定长缓冲）
+        // 注：双显卡笔记本中独显可能未直接挂桌面输出（Optimus/Hybrid），
+        // 这里优先记录挂载桌面的适配器，同时也允许读取其它非镜像物理适配器名。
+        let attached = (flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0;
         let name = decode_wide(&dd.DeviceString);
         if name.is_empty() {
             continue;
         }
         let low = name.to_lowercase();
-        // 虚拟 / 远程 / 基础显示适配器一律跳过（与原先的过滤口径一致）
-        if low.contains("virtual") || low.contains("remote") || low.contains("basic") {
+        if low.contains("virtual")
+            || low.contains("remote")
+            || low.contains("basic")
+            || low.contains("idd")
+            || low.contains("parsec")
+        {
             continue;
         }
-        out = name;
-        break;
+        if !attached && out.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        if !out.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
     }
     out
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn gpu_names() -> Vec<String> {
+    Vec::new()
+}
+
+/// 返回系统物理内存总量（MB），获取失败返回 0。
+#[cfg(target_os = "windows")]
+pub fn total_memory_mb() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut st: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    st.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    let ok = unsafe { GlobalMemoryStatusEx(&mut st) };
+    if ok == 0 {
+        return 0;
+    }
+    st.ullTotalPhys / (1024 * 1024)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn total_memory_mb() -> u64 {
+    0
+}
+
+/// 返回 CPU 逻辑核心数，获取失败返回 0。
+pub fn cpu_logical_cores() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(0)
+}
+
+/// 返回主显示适配器名（如 `NVIDIA GeForce RTX 5070`）。取不到返回空串。
+///
+/// 多卡机器（如核显+独显笔记本）优先返回独立显卡名称，单卡直接返回第一块。
+#[cfg(target_os = "windows")]
+pub fn gpu_name() -> String {
+    let list = gpu_names();
+    if list.is_empty() {
+        return String::new();
+    }
+    crate::mpv_profile::pick_primary_gpu(&list)
+        .unwrap_or(&list[0])
+        .to_string()
 }
 
 #[cfg(not(target_os = "windows"))]

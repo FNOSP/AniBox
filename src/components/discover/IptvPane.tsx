@@ -11,7 +11,7 @@ import { Star as IcoStar, Tv as IcoTv } from "lucide-react";
 import { DState } from "./shared";
 
 /** urls = 该频道的全部线路（[lc-2096] 同频道多条线路合并；url = 首条，兼容旧缓存） */
-type IptvChan = { name: string; logo: string; url: string; urls?: string[] };
+type IptvChan = { name: string; logo: string; url: string; urls?: string[]; ua?: string };
 type IptvGroup = { name: string; channels: IptvChan[] };
 /** stale=true = 全部数据源拉取失败，回吐的是过期缓存（旧数据比报错强，但要如实说明）；
     custom=true = 用的是设置面板里自定义的源（非内置默认） */
@@ -135,7 +135,9 @@ export function IptvPane({ active }: { active: boolean }) {
     for (const g of groups) for (const c of g.channels) live.set(c.name, c);
     const merged = favs.map((f) => {
       const now = live.get(f.name);
-      return now ? { ...f, logo: f.logo || now.logo, url: now.url, urls: now.urls } : f;
+      return now
+        ? { ...f, logo: f.logo || now.logo, url: now.url, urls: now.urls, ua: now.ua || f.ua }
+        : f;
     });
     const t = term.trim().toLowerCase();
     return t ? merged.filter((c) => c.name.toLowerCase().includes(t)) : merged;
@@ -147,7 +149,12 @@ export function IptvPane({ active }: { active: boolean }) {
     setPlaying(ch.name);
     try {
       // [lc-2096] 带全部线路：后端并行探活后挑第一条真能播的（同频道合并的多条备线）
-      await invoke("iptv_play", { title: ch.name, url: ch.url, urls: ch.urls ?? [ch.url] });
+      await invoke("iptv_play", {
+        title: ch.name,
+        url: ch.url,
+        urls: ch.urls ?? [ch.url],
+        ua: ch.ua || undefined,
+      });
     } catch (e) {
       setPlayErr(String(e));
     } finally {

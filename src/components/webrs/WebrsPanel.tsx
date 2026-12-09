@@ -1205,6 +1205,9 @@ export function WebrsPanel({
                       <input type="checkbox" checked={isEnabled(r.name)} onChange={() => toggleSource(r.name)} />
                       <span className="webrs-mgr-name">{r.name}</span>
                       {r.mode === "api" && <span className="webrs-mgr-mode">API</span>}
+                      {r.mode === "tvbox-xml" && <span className="webrs-mgr-mode">XML</span>}
+                      {r.mode === "tvbox-t4" && <span className="webrs-mgr-mode">T4</span>}
+                      {r.mode === "tvbox-drpy" && <span className="webrs-mgr-mode">JS</span>}
                     </label>
                     {t && (
                       <span

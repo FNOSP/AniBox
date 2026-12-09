@@ -74,6 +74,8 @@ mod zip_extract;
 mod gpu_info;
 // mpv 硬件自适应渲染档位与低配自动降级
 mod mpv_profile;
+// 着色器持久化配置文件解析、治愈与格式化
+mod shader_config;
 // [bili-account] B 站账号（Cookie 读写/体检）+ Node 检测 + 一键自建弹幕源
 mod bili_account;
 // [bili-qr] B 站二维码扫码登录（generate/poll，Cookie 落盘复用 bili_account）
@@ -4594,7 +4596,7 @@ fn shader_preset_table() -> Vec<(&'static str, &'static str, &'static str)> {
         ("fsrcnnx_8", "真人 FSRCNNX：2x8+Krig（均衡·推荐）", "~~/shaders/FSRCNNX_x2_8-0-4-1.glsl;~~/shaders/KrigBilateral.glsl"),
         ("fsrcnnx_16", "真人 FSRCNNX：2x16+SSim+Krig（高质量）", "~~/shaders/FSRCNNX_x2_16-0-4-1.glsl;~~/shaders/SSimSuperRes_RT.glsl;~~/shaders/KrigBilateral.glsl"),
         ("fsrcnnx_56", "真人 FSRCNNX：2x56+SSim+Krig（极致·高配置）", "~~/shaders/FSRCNNX_x2_56_16_4_1.glsl;~~/shaders/SSimSuperRes_RT.glsl;~~/shaders/KrigBilateral.glsl"),
-        ("artcnn_32_ravu4", "artcnn_32_ravu4", "~~/shaders/ArtCNN/ArtCNN_C4F32.glsl;~~/shaders/ravu-lite-ar-r4.hook"),
+        ("artcnn_32_ravu4", "ArtCNN：/32+RAVU-LITE-R4", "~~/shaders/ArtCNN/ArtCNN_C4F32.glsl;~~/shaders/ravu-lite-ar-r4.hook"),
         ("artcnn_16", "ArtCNN：/16（中等）", "~~/shaders/ArtCNN/ArtCNN_C4F16.glsl"),
         ("artcnn_16ds", "ArtCNN：/16DS（降噪+锐化）", "~~/shaders/ArtCNN/ArtCNN_C4F16_DS.glsl"),
         ("artcnn_16dn", "ArtCNN：/16DN（强降噪）", "~~/shaders/ArtCNN/ArtCNN_C4F16_DN.glsl"),
@@ -4641,18 +4643,21 @@ fn shader_conf_path(app: &AppHandle) -> Option<std::path::PathBuf> {
 /// custom=true 表示链不匹配任何预设（播放器菜单/外部设置的自定义链，仅展示）。
 #[tauri::command]
 async fn shader_settings_get(app: AppHandle) -> Result<Value, String> {
-    let raw = shader_conf_path(&app)
+    let path = shader_conf_path(&app);
+    let (raw, needs_heal) = path
+        .as_ref()
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|text| {
-            let mut v: Option<String> = None;
-            for line in text.lines() {
-                if let Some(x) = line.trim().strip_prefix("glsl-shaders=") {
-                    v = Some(x.trim().to_string());
-                }
-            }
-            v
+        .map(|text| {
+            let (parsed, heal) = shader_config::parse_shader_conf(&text);
+            (parsed.unwrap_or_default(), heal)
         })
-        .unwrap_or_default();
+        .unwrap_or((String::new(), false));
+    // 发现旧版 `\\n` 损坏文件或残留运行时玻璃 shader 时原地治愈，避免后续 mpv 恢复失败
+    if needs_heal {
+        if let Some(p) = &path {
+            let _ = std::fs::write(p, shader_config::format_shader_conf(&raw));
+        }
+    }
     let table = shader_preset_table();
     let hit = table.iter().find(|(_, _, chain)| *chain == raw);
     Ok(json!({
@@ -4678,33 +4683,10 @@ async fn shader_switch_toggle(
     let path = shader_conf_path(&app).ok_or("拿不到 app_data_dir")?;
     let raw = std::fs::read_to_string(&path)
         .ok()
-        .and_then(|text| {
-            let mut v: Option<String> = None;
-            for line in text.lines() {
-                if let Some(x) = line.trim().strip_prefix("glsl-shaders=") {
-                    v = Some(x.trim().to_string());
-                }
-            }
-            v
-        })
+        .and_then(|text| shader_config::parse_shader_conf(&text).0)
         .unwrap_or_default();
-    // 链由本应用写入、统一 `~~/` 写法，原文对比即可（不做 shell 展开）
-    let mut parts: Vec<String> = Vec::new();
-    let mut removed = false;
-    for p in raw.split(';').filter(|s| !s.trim().is_empty()) {
-        if p.trim() == frag {
-            removed = true;
-        } else {
-            parts.push(p.trim().to_string());
-        }
-    }
-    if !removed {
-        parts.push(frag.clone());
-    }
-    let chain = parts.join(";");
-    let body = format!(
-        "# AniBox 着色器持久化（设置面板 / 播放器菜单共用；删除本文件即恢复默认）\\nglsl-shaders={chain}\\n"
-    );
+    let (chain, removed) = shader_config::toggle_shader_fragment(&raw, &frag);
+    let body = shader_config::format_shader_conf(&chain);
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("建目录失败: {e}"))?;
     }
@@ -4736,9 +4718,7 @@ async fn shader_settings_set(
             .map(|(_, _, c)| c.to_string())
             .ok_or_else(|| format!("未知着色器预设: {preset}"))?
     };
-    let body = format!(
-        "# AniBox 着色器持久化（设置面板 / 播放器菜单共用；删除本文件即恢复默认）\\nglsl-shaders={chain}\\n"
-    );
+    let body = shader_config::format_shader_conf(&chain);
     let p = shader_conf_path(&app).ok_or("拿不到 app_data_dir")?;
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("建目录失败: {e}"))?;
@@ -4753,7 +4733,7 @@ async fn shader_settings_set(
             .await
             .is_ok();
     }
-    Ok(json!({ "applied": applied, "preset": preset }))
+    Ok(json!({ "applied": applied, "preset": preset, "chain": chain }))
 }
 
 // [lc-2015] set_picture_preset 已删除：设置页与播放器菜单两处「画面预设」入口均已移除，

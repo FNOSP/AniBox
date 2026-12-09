@@ -352,6 +352,10 @@ pub fn build_mpv_profile_args(tier: MpvRenderTier, glass_blur_enabled: bool) -> 
         "--script-opts-append=fntv_perf_guard-tier={}",
         tier.as_str()
     ));
+    args.push(format!(
+        "--script-opts-append=fntv_shader-tier={}",
+        tier.as_str()
+    ));
 
     match tier {
         MpvRenderTier::Low => {
@@ -370,6 +374,8 @@ pub fn build_mpv_profile_args(tier: MpvRenderTier, glass_blur_enabled: bool) -> 
             args.push("--demuxer-readahead-secs=60".into());
             // 脚本与 UI 特效全面降载
             args.push("--script-opts-append=fntv_aq-tier=low".into());
+            args.push("--script-opts-append=fntv_aq-smart_deband=no".into());
+            args.push("--script-opts-append=fntv_aq-auto_chroma=no".into());
             args.push("--script-opts-append=thumbz-network=no".into());
             args.push("--script-opts-append=thumbz-precise=no".into());
             args.push("--script-opts-append=thumbfast-network=no".into());
@@ -379,6 +385,8 @@ pub fn build_mpv_profile_args(tier: MpvRenderTier, glass_blur_enabled: bool) -> 
             args.push("--script-opts-append=modernz-window_fade_blur_strength=0".into());
             args.push("--script-opts-append=modernz-reduce_motion=yes".into());
             args.push("--script-opts-append=menu_style-glass_enabled=no".into());
+            args.push("--script-opts-append=menu_style-glass_blur=no".into());
+            args.push("--script-opts-append=menu_style-glass_refraction=no".into());
         }
         MpvRenderTier::Balanced => {
             // 均衡档：面向现代核显（Iris Xe / 780M / Vega 8）与入门/中端独显
@@ -397,6 +405,8 @@ pub fn build_mpv_profile_args(tier: MpvRenderTier, glass_blur_enabled: bool) -> 
             if !glass_blur_enabled {
                 args.push("--script-opts-append=modernz-glass_blur=no".into());
                 args.push("--script-opts-append=modernz-glass_refraction=no".into());
+                args.push("--script-opts-append=menu_style-glass_blur=no".into());
+                args.push("--script-opts-append=menu_style-glass_refraction=no".into());
             }
         }
         MpvRenderTier::Quality => {
@@ -420,6 +430,8 @@ pub fn build_mpv_profile_args(tier: MpvRenderTier, glass_blur_enabled: bool) -> 
             if !glass_blur_enabled {
                 args.push("--script-opts-append=modernz-glass_blur=no".into());
                 args.push("--script-opts-append=modernz-glass_refraction=no".into());
+                args.push("--script-opts-append=menu_style-glass_blur=no".into());
+                args.push("--script-opts-append=menu_style-glass_refraction=no".into());
             }
         }
     }

@@ -155,9 +155,15 @@ mod update_cache;
 // [lc-1663] 匿名使用统计（心跳上报，移植自旧项目 usageStats.ts）
 mod usage_stats;
 mod watched;
-// [lc-2336] TVBox 配置导入：单链接 → 抽苹果CMS 采集源 + 直播源（csp/jar 源如实跳过）
+// [lc-2336] TVBox 配置导入：单链接 → 抽苹果CMS(JSON/XML) + T4 + drpy JS + 直播源
 #[cfg(not(feature = "store"))]
 mod tvbox;
+#[cfg(not(feature = "store"))]
+mod tvbox_drpy;
+#[cfg(not(feature = "store"))]
+mod tvbox_t4;
+#[cfg(not(feature = "store"))]
+mod tvbox_xml;
 // [lc-2629] 资源搜索（PanHub 聚合）+ 资源站点导航，合并自 BoxPlayer 的「搜索全网」与「资源网站」
 #[cfg(not(feature = "store"))]
 mod resource_search;

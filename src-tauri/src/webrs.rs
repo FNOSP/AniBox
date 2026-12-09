@@ -85,6 +85,9 @@ pub struct Rule {
     /// [lc-1606] 反爬验证配置（对齐 Kazumi AntiCrawlerConfig）。
     #[serde(rename = "antiCrawlerConfig")]
     pub anti_crawler_config: AntiCrawlerConfig,
+    /// TVBox 扩展源配置（XML / T4 / drpy JS）。
+    #[serde(rename = "tvboxConfig")]
+    pub tvbox_config: Option<crate::tvbox_t4::TvboxRuleConfig>,
 }
 
 /// [lc-1606] 反爬验证配置（逐字段对齐 Kazumi `lib/plugins/anti_crawler_config.dart`）。
@@ -320,8 +323,16 @@ fn rule_home_dir(app: &AppHandle, v: &Value) -> Result<std::path::PathBuf, Strin
 }
 
 /// [lc-1755] delimited 选集格式 = 苹果CMS 采集源（TMDB 剧集侧），与 webrs_rules 的
-/// kind 标记同一判定口径。
+/// kind 标记同一判定口径。TVBox 导入的 xml / t4 / drpy 源同样归入采集源目录。
 fn is_maccms_rule(v: &Value) -> bool {
+    if v.get("tvboxConfig").and_then(|c| c.as_object()).is_some() {
+        return true;
+    }
+    if let Some(m) = v.get("searchMode").and_then(|s| s.as_str()) {
+        if matches!(m, "tvbox-xml" | "tvbox-t4" | "tvbox-drpy") {
+            return true;
+        }
+    }
     v.get("chapterApiConfig")
         .and_then(|c| c.get("format"))
         .and_then(|f| f.as_str())
@@ -1257,11 +1268,15 @@ pub async fn webrs_rules(app: AppHandle) -> Result<Vec<Value>, String> {
             // [lc-1754] 源分组：delimited 选集 = 苹果CMS 采集源（剧集类）；
             // 其余（xpath / api+nested）= Kazumi 规则源（番剧类）。前端按条目
             // 有无 BGM 编号决定挂哪组：有编号走 kazumi、无编号走 maccms。
-            let kind = if r
-                .chapter_api_config
-                .as_ref()
-                .map(|c| c.format.eq_ignore_ascii_case("delimited"))
-                .unwrap_or(false)
+            let kind = if r.tvbox_config.is_some()
+                || matches!(
+                    r.search_mode.as_str(),
+                    "tvbox-xml" | "tvbox-t4" | "tvbox-drpy"
+                )
+                || r.chapter_api_config
+                    .as_ref()
+                    .map(|c| c.format.eq_ignore_ascii_case("delimited"))
+                    .unwrap_or(false)
             {
                 "maccms"
             } else {
@@ -1343,11 +1358,43 @@ impl From<&str> for SearchError {
 }
 
 /// [lc-1501] 规则搜索核心（单源）：返回 [{name, src}]。api 模式走 JSONPath 子集，
-/// xpath 模式走 HTML 解析。webrs_search / webrs_search_multi 共用。
-async fn rule_search(rule: &Rule, keyword: &str) -> Result<Vec<(String, String)>, SearchError> {
+/// tvbox-xml / tvbox-t4 / tvbox-drpy 分别委托对应独立模块，xpath 模式走 HTML 解析。
+async fn rule_search(
+    app: &AppHandle,
+    rule: &Rule,
+    keyword: &str,
+) -> Result<Vec<(String, String)>, SearchError> {
     let ua = effective_ua(rule);
     let referer = rule_referer(rule);
     let encoded = urlencoding::encode(keyword).to_string();
+
+    if rule.search_mode == "tvbox-xml" {
+        let cfg = rule
+            .tvbox_config
+            .as_ref()
+            .ok_or("XML 规则缺少 tvboxConfig")?;
+        return crate::tvbox_xml::search(&cfg.api, keyword, &ua, &referer)
+            .await
+            .map_err(SearchError::Other);
+    }
+    if rule.search_mode == "tvbox-t4" {
+        let cfg = rule
+            .tvbox_config
+            .as_ref()
+            .ok_or("T4 规则缺少 tvboxConfig")?;
+        return crate::tvbox_t4::search(&cfg.api, &cfg.ext, keyword, &ua, &referer)
+            .await
+            .map_err(SearchError::Other);
+    }
+    if rule.search_mode == "tvbox-drpy" {
+        let cfg = rule
+            .tvbox_config
+            .as_ref()
+            .ok_or("drpy 规则缺少 tvboxConfig")?;
+        return crate::tvbox_drpy::search(app, &cfg.api, &cfg.ext, keyword)
+            .await
+            .map_err(SearchError::Other);
+    }
 
     let items: Vec<(String, String)> = if rule.search_mode == "api" {
         let cfg = rule
@@ -1446,7 +1493,7 @@ pub async fn webrs_search(app: AppHandle, rule_name: String, keyword: String) ->
             .map(|(name, url)| json!({ "name": name, "url": url }))
             .collect::<Vec<_>>()));
     }
-    let items = match rule_search(&rule, &keyword).await {
+    let items = match rule_search(&app, &rule, &keyword).await {
         Ok(v) => v,
         Err(SearchError::Captcha) => {
             return Err("该源需要人机验证，请在前端完成验证后重试".into())
@@ -1490,6 +1537,7 @@ pub async fn webrs_search_multi(
     let mut set: tokio::task::JoinSet<Value> = tokio::task::JoinSet::new();
     for rule in rules {
         let keyword = keyword.clone();
+        let app_c = app.clone();
         set.spawn(async move {
             let name = rule.name.clone();
             // [lc-1747] 收割缓存命中（一次性消费）：验证通过后的自动重搜直接返回
@@ -1508,7 +1556,7 @@ pub async fn webrs_search_multi(
                         .collect::<Vec<_>>()
                 });
             }
-            match rule_search(&rule, &keyword).await {
+            match rule_search(&app_c, &rule, &keyword).await {
                 Ok(items) if items.is_empty() => json!({ "name": name, "status": "empty", "error": "", "items": [] }),
                 Ok(items) => json!({
                     "name": name,
@@ -2197,6 +2245,29 @@ pub async fn webrs_chapters(app: AppHandle, rule_name: String, url: String) -> R
     let rules = load_rules(&app).await?;
     let rule = find_rule(&rules, &rule_name)?.clone();
 
+    // ── TVBox 扩展选集（XML / T4 / drpy JS）──
+    if rule.chapter_mode == "tvbox-xml" {
+        let cfg = rule
+            .tvbox_config
+            .as_ref()
+            .ok_or("XML 规则缺少 tvboxConfig")?;
+        return crate::tvbox_xml::chapters(&cfg.api, &url, &effective_ua(&rule), &rule_referer(&rule)).await;
+    }
+    if rule.chapter_mode == "tvbox-t4" {
+        let cfg = rule
+            .tvbox_config
+            .as_ref()
+            .ok_or("T4 规则缺少 tvboxConfig")?;
+        return crate::tvbox_t4::chapters(&cfg.api, &cfg.ext, &url, &effective_ua(&rule), &rule_referer(&rule)).await;
+    }
+    if rule.chapter_mode == "tvbox-drpy" {
+        let cfg = rule
+            .tvbox_config
+            .as_ref()
+            .ok_or("drpy 规则缺少 tvboxConfig")?;
+        return crate::tvbox_drpy::chapters(&app, &cfg.api, &cfg.ext, &url).await;
+    }
+
     // ── api 选集（sorani / xfdmnext）：模板请求拿 JSON，roadsPath/episodesPath 逐层抽取 ──
     if rule.chapter_mode == "api" {
         let cfg = rule
@@ -2451,12 +2522,37 @@ pub async fn webrs_resolve(
 ) -> Result<Value, String> {
     let rules = load_rules(&app).await?;
     let rule = find_rule(&rules, &rule_name)?.clone();
-    let ua = effective_ua(&rule);
+    let mut ua = effective_ua(&rule);
     let referer = rule_referer(&rule);
     // [lc-1748] 回传给播放器的 Referer 用「仅显式配置」口径（play_referer），
     // 与 Kazumi 的播放头一致；页面请求仍用 rule_referer（baseURL 兜底）。
-    let out_referer = play_referer(&rule);
-    let page_url = join_url(&rule.base_url, &url).ok_or("播放页 URL 无效")?;
+    let mut out_referer = play_referer(&rule);
+
+    // TVBox T4 / drpy 源：先经对应引擎把 `t4play://` 解析为直链或待嗅探播放页
+    let mut resolved_target = url.clone();
+    if let Some(tb) = &rule.tvbox_config {
+        if tb.kind == "t4" {
+            let r = crate::tvbox_t4::resolve_play(&tb.api, &tb.ext, &url, &ua, &out_referer).await?;
+            if !r.needs_parse {
+                crate::libmpv::trace(&format!("[webrs] T4 直出: {}", r.url));
+                return Ok(json!({ "url": r.url, "referer": r.referer, "ua": r.ua, "via": "t4" }));
+            }
+            resolved_target = r.url;
+            ua = r.ua;
+            out_referer = r.referer;
+        } else if tb.kind == "drpy" {
+            let r = crate::tvbox_drpy::resolve_play(&app, &tb.api, &tb.ext, &url, &ua, &out_referer).await?;
+            if !r.needs_parse {
+                crate::libmpv::trace(&format!("[webrs] drpy 直出: {}", r.url));
+                return Ok(json!({ "url": r.url, "referer": r.referer, "ua": r.ua, "via": "drpy" }));
+            }
+            resolved_target = r.url;
+            ua = r.ua;
+            out_referer = r.referer;
+        }
+    }
+
+    let page_url = join_url(&rule.base_url, &resolved_target).ok_or("播放页 URL 无效")?;
     // [lc-1606] useLegacyParser：该站的播放器藏在 iframe 里，外层页拿不到直链
     let legacy = rule.use_legacy_parser;
 

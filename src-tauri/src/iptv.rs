@@ -89,6 +89,11 @@ pub fn normalize_source(raw: &str) -> Result<String, String> {
         url.set_path(&format!("{base}/interface.m3u"));
         return Ok(url.to_string());
     }
+    // 含文件扩展名（如 .php / .txt / .jsp / .json）或自带查询参数（如 ?token=xxx）：
+    // 视为外部动态/静态直播网关（常见于 TVBox lives），保留原路径不强拼 /interface.m3u。
+    if tail.contains('.') || url.query().is_some() {
+        return Ok(url.to_string());
+    }
     url.set_path(&format!("{path}/interface.m3u"));
     Ok(url.to_string())
 }
@@ -272,9 +277,101 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 拉一个源并解析（失败返回 Err 供调用方记录）。
-async fn fetch_one(src: &str) -> Result<Vec<Value>, String> {
-    let rb = crate::mirror_sign::maybe_apply_own_auth(client().get(src), src, "GET", "");
+/// 解析 TVBox TXT 频道列表格式：
+///   `央视频道,#genre#`
+///   `CCTV1,http://...`（支持 `#` 拆分多条线路）
+fn parse_txt_channels(text: &str) -> Vec<Value> {
+    let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+    let mut at: HashMap<(String, String), (usize, usize)> = HashMap::new();
+    let mut cur_group = "直播频道".to_string();
+    for raw_line in text.lines() {
+        let line = raw_line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((left, right)) = line.split_once(',') else {
+            continue;
+        };
+        let left = left.trim();
+        let right = right.trim();
+        if right.eq_ignore_ascii_case("#genre#") {
+            if !left.is_empty() {
+                cur_group = left.to_string();
+            }
+            continue;
+        }
+        if left.is_empty() || right.is_empty() {
+            continue;
+        }
+        if cur_group == "更新时间" || cur_group == "公告" || left.contains("支持作者") {
+            continue;
+        }
+        // TVBox TXT 允许用 `#` 在同一行拼多条备线
+        let line_urls: Vec<String> = right
+            .split('#')
+            .map(str::trim)
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+            .map(str::to_string)
+            .collect();
+        if line_urls.is_empty() {
+            continue;
+        }
+        let key = (cur_group.clone(), left.to_string());
+        if let Some(&(gi, ci)) = at.get(&key) {
+            if let Some(arr) = groups[gi].1[ci].get_mut("urls").and_then(|v| v.as_array_mut()) {
+                for u in line_urls {
+                    if !arr.iter().any(|x| x.as_str() == Some(u.as_str())) {
+                        arr.push(json!(u));
+                    }
+                }
+            }
+            continue;
+        }
+        let first = line_urls[0].clone();
+        let entry = json!({
+            "name": left,
+            "logo": "",
+            "url": first,
+            "urls": line_urls,
+        });
+        let gi = match groups.iter().position(|(g, _)| *g == cur_group) {
+            Some(i) => i,
+            None => {
+                groups.push((cur_group.clone(), Vec::new()));
+                groups.len() - 1
+            }
+        };
+        groups[gi].1.push(entry);
+        at.insert(key, (gi, groups[gi].1.len() - 1));
+    }
+    groups
+        .into_iter()
+        .map(|(name, channels)| json!({ "name": name, "channels": channels }))
+        .collect()
+}
+
+/// 给解析出的全部频道挂上源级自定义 User-Agent（若有）。
+fn attach_ua_to_groups(groups: &mut [Value], ua: Option<&str>) {
+    let Some(u) = ua.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    for g in groups.iter_mut() {
+        if let Some(chs) = g.get_mut("channels").and_then(|v| v.as_array_mut()) {
+            for ch in chs.iter_mut() {
+                if let Some(obj) = ch.as_object_mut() {
+                    obj.insert("ua".into(), json!(u));
+                }
+            }
+        }
+    }
+}
+
+/// 拉一个源并解析（支持 M3U 与 TVBox TXT `#genre#` 格式，失败返回 Err）。
+async fn fetch_one(src: &str, custom_ua: Option<&str>) -> Result<Vec<Value>, String> {
+    let mut rb = crate::mirror_sign::maybe_apply_own_auth(client().get(src), src, "GET", "");
+    if let Some(ua) = custom_ua.map(str::trim).filter(|s| !s.is_empty()) {
+        rb = rb.header("user-agent", ua);
+    }
     let resp = rb
         .send()
         .await
@@ -283,13 +380,15 @@ async fn fetch_one(src: &str) -> Result<Vec<Value>, String> {
         return Err(format!("{src}: HTTP {}", resp.status()));
     }
     let text = resp.text().await.map_err(|e| format!("{src}: {e}"))?;
-    if !text.contains("#EXTINF") {
-        return Err(format!("{src}: 返回内容不是 m3u"));
-    }
-    let groups = parse_m3u(&text);
+    let mut groups = if text.contains("#EXTINF") {
+        parse_m3u(&text)
+    } else {
+        parse_txt_channels(&text)
+    };
     if groups.is_empty() {
-        return Err(format!("{src}: 频道解析为空"));
+        return Err(format!("{src}: 返回内容不是有效的 m3u/txt 直播源"));
     }
+    attach_ua_to_groups(&mut groups, custom_ua);
     Ok(groups)
 }
 
@@ -353,6 +452,13 @@ fn merge_groups(mut acc: Vec<Value>, incoming: Vec<Value>) -> Vec<Value> {
                             }
                         }
                     }
+                    if cur.get("ua").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                        if let Some(u) = ch.get("ua").and_then(|v| v.as_str()) {
+                            if !u.is_empty() {
+                                cur["ua"] = json!(u);
+                            }
+                        }
+                    }
                 }
                 None => dst.push(ch),
             }
@@ -370,9 +476,10 @@ fn merge_groups(mut acc: Vec<Value>, incoming: Vec<Value>) -> Vec<Value> {
 #[tauri::command]
 pub async fn iptv_channels_get(state: tauri::State<'_, crate::AppState>) -> Result<Value, String> {
     // [lc-2190] 源集合来自配置（设置面板可自定义；空 = 内置公共聚合源）
-    let (sources, custom) = {
+    let (sources, custom, source_uas) = {
         let cfg = state.config.read().await;
-        resolve_sources(&cfg)
+        let (s, c) = resolve_sources(&cfg);
+        (s, c, cfg.iptv_source_uas.clone())
     };
     let key = cache_key(&sources);
     if let Some(v) = crate::disk_cache::json_get(&key, IPTV_TTL_SECS) {
@@ -382,7 +489,8 @@ pub async fn iptv_channels_get(state: tauri::State<'_, crate::AppState>) -> Resu
     let mut set = tokio::task::JoinSet::new();
     for (i, src) in sources.iter().enumerate() {
         let src = src.clone();
-        set.spawn(async move { (i, fetch_one(&src).await) });
+        let ua = source_uas.get(&src).cloned();
+        set.spawn(async move { (i, fetch_one(&src, ua.as_deref()).await) });
     }
     // 按源顺序收集（JoinSet 完成顺序不定，必须按索引排 —— 主源线路要排在最前）
     let mut got: Vec<(usize, Result<Vec<Value>, String>)> = Vec::new();
@@ -453,15 +561,20 @@ pub async fn iptv_channels_get(state: tauri::State<'_, crate::AppState>) -> Resu
 /// [lc-2190] 设置面板「发现页直播源」的连通测试：按当前输入（空 = 内置默认）并行拉取，
 /// 汇总可用源数与频道/分组数；不写缓存。逐条失败原因原样带回，便于用户改地址。
 #[tauri::command]
-pub async fn iptv_sources_test(sources: Vec<String>) -> Result<String, String> {
+pub async fn iptv_sources_test(
+    state: tauri::State<'_, crate::AppState>,
+    sources: Vec<String>,
+) -> Result<String, String> {
     let mut list = normalize_sources(&sources)?;
     if list.is_empty() {
         list = default_sources();
     }
+    let source_uas = state.config.read().await.iptv_source_uas.clone();
     let mut set = tokio::task::JoinSet::new();
     for (i, src) in list.iter().enumerate() {
         let src = src.clone();
-        set.spawn(async move { (i, fetch_one(&src).await) });
+        let ua = source_uas.get(&src).cloned();
+        set.spawn(async move { (i, fetch_one(&src, ua.as_deref()).await) });
     }
     let mut got: Vec<(usize, Result<Vec<Value>, String>)> = Vec::new();
     while let Some(r) = set.join_next().await {
@@ -509,9 +622,13 @@ pub async fn iptv_sources_test(sources: Vec<String>) -> Result<String, String> {
 /// [lc-2102] 从「能不能播」升级为「**跑多快**」：合并多源后一个频道常有 2～20 条备线，
 /// 只挑「第一条能通」可能挑到 43KB/s 的死链（实测 CCTV8 就是），必须按实测速度择优。
 /// 直播至少需要 ~300KB/s（1080p 约 2-4Mbps），低于阈值的线路不选。
-async fn probe_speed(url: &str) -> u64 {
+async fn probe_speed(url: &str, custom_ua: Option<&str>) -> u64 {
     let c = client();
-    let resp = match c.get(url).timeout(std::time::Duration::from_secs(6)).send().await {
+    let mut req = c.get(url).timeout(std::time::Duration::from_secs(6));
+    if let Some(ua) = custom_ua.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.header("user-agent", ua);
+    }
+    let resp = match req.send().await {
         Ok(r) => r,
         Err(_) => return 0,
     };
@@ -542,13 +659,14 @@ async fn probe_speed(url: &str) -> u64 {
     let Some(seg) = seg else { return 0 };
     let Ok(full) = final_url.join(seg) else { return 0 };
     let t1 = std::time::Instant::now();
-    let seg_resp = match c
+    let mut seg_req = c
         .get(full.as_str())
         .timeout(std::time::Duration::from_secs(8))
-        .header("Range", "bytes=0-131071")
-        .send()
-        .await
-    {
+        .header("Range", "bytes=0-131071");
+    if let Some(ua) = custom_ua.map(str::trim).filter(|s| !s.is_empty()) {
+        seg_req = seg_req.header("user-agent", ua);
+    }
+    let seg_resp = match seg_req.send().await {
         Ok(r) => r,
         Err(_) => return 0,
     };
@@ -585,8 +703,12 @@ pub async fn iptv_play(
     title: String,
     url: String,
     urls: Option<Vec<String>>,
+    ua: Option<String>,
 ) -> Result<(), String> {
     let cfg = state.config.read().await.clone();
+    let eff_ua = ua
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     crate::fnos_progress::begin("", "");
     // 候选线路：urls 非空则用它（含点中的那条），否则只有 url。
     let mut cands: Vec<String> = urls.unwrap_or_default();
@@ -604,7 +726,8 @@ pub async fn iptv_play(
         let mut set = tokio::task::JoinSet::new();
         for (i, u) in cands.iter().take(PROBE_MAX).enumerate() {
             let u = u.clone();
-            set.spawn(async move { (i, probe_speed(&u).await) });
+            let ua_c = eff_ua.clone();
+            set.spawn(async move { (i, probe_speed(&u, ua_c.as_deref()).await) });
         }
         let mut best: Option<(usize, u64)> = None;
         while let Some(r) = set.join_next().await {
@@ -641,8 +764,10 @@ pub async fn iptv_play(
             }
         }
     }
+    let headers = crate::player::HttpHeaders::new(None, eff_ua);
+    let header_ref = if headers.needs_relay() { Some(&headers) } else { None };
     crate::player::launch(
-        &app, &state, &cfg, &picked, title.trim(), 0.0, 0.0, None, &[], None, true,
+        &app, &state, &cfg, &picked, title.trim(), 0.0, 0.0, header_ref, &[], None, true,
     )
     .await
 }
@@ -854,7 +979,7 @@ mod tests {
         };
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let groups = fetch_one(&src).await.expect("真实源应拉取成功");
+            let groups = fetch_one(&src, None).await.expect("真实源应拉取成功");
             let total: usize = groups
                 .iter()
                 .map(|g| {
@@ -876,9 +1001,44 @@ mod tests {
                 .find(|u| u.starts_with("http"))
                 .expect("至少有一条频道地址")
                 .to_string();
-            let bps = probe_speed(&first).await;
+            let bps = probe_speed(&first, None).await;
             println!("[lc-2190] 探活 {first} → {}KB/s", bps / 1024);
             assert!(bps > 0, "302 网关线路探活失败：{first}");
         });
+    }
+
+    #[test]
+    fn normalize_source_preserves_php_and_query_gateways() {
+        assert_eq!(
+            normalize_source("http://193.123.86.190:14888/TV/iptv.php").unwrap(),
+            "http://193.123.86.190:14888/TV/iptv.php"
+        );
+        assert_eq!(
+            normalize_source("https://sub.ex/list.txt").unwrap(),
+            "https://sub.ex/list.txt"
+        );
+        assert_eq!(
+            normalize_source("https://sub.ex/live?token=abc").unwrap(),
+            "https://sub.ex/live?token=abc"
+        );
+    }
+
+    #[test]
+    fn parse_txt_channels_handles_genre_and_multi_urls() {
+        let txt = concat!(
+            "央视频道,#genre#\n",
+            "CCTV1,http://a/1.m3u8#http://a/2.m3u8\n",
+            "CCTV1,http://a/3.m3u8\n",
+            "卫视频道,#genre#\n",
+            "湖南卫视,https://b/hn.m3u8\n",
+        );
+        let mut groups = parse_txt_channels(txt);
+        attach_ua_to_groups(&mut groups, Some("okHttp/Mod-1.5"));
+        assert_eq!(groups.len(), 2);
+        let c1 = &groups[0]["channels"][0];
+        assert_eq!(c1["name"], "CCTV1");
+        assert_eq!(c1["urls"].as_array().unwrap().len(), 3);
+        assert_eq!(c1["ua"], "okHttp/Mod-1.5");
+        assert_eq!(groups[1]["name"], "卫视频道");
     }
 }

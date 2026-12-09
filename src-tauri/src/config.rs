@@ -379,6 +379,10 @@ pub struct Config {
     #[serde(default)]
     pub iptv_sources: Vec<String>,
 
+    /// TVBox 直播源自定义 User-Agent 映射（归一化后的源 URL -> UA）。
+    #[serde(default)]
+    pub iptv_source_uas: std::collections::HashMap<String, String>,
+
     /* ── [lc-1907] mpv 窗口 owner 收编（实验开关）──
        true = mpv 独立窗口挂成主窗口的 owned window（跟随主窗口移动 + DWM 系统圆角）。
        **默认 false**：独立窗口模式保持 lc-1906 之前的原生形态（不挂 owner、不跟随），
@@ -572,6 +576,7 @@ impl Default for Config {
             hide_main_on_play: false,
             update_remind_off: false,
             iptv_sources: Vec::new(),
+            iptv_source_uas: std::collections::HashMap::new(),
             mpv_window_owner: false,
             player_integrated: default_true(),
             mpv_render_profile: default_mpv_render_profile(),

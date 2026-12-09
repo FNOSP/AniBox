@@ -30,6 +30,8 @@ use tauri::{AppHandle, Manager};
 pub(crate) const SNIFFER_LABEL: &str = "webrs-sniffer";
 /// 反爬验证常驻单例窗 label。
 pub(crate) const CAPTCHA_LABEL: &str = "webrs-captcha";
+/// TVBox drpy/JS 规则执行常驻单例窗 label。
+pub(crate) const DRPY_LABEL: &str = "webrs-drpy";
 
 /// [lc-1747] 常驻窗固定 UA。clearance cookie 与签发它的 UA 绑定——单例窗跨任务复用，
 /// UA 必须恒定不变；收割时存 `navigator.userAgent`（= 本 UA），HTTP 重放用同一个，
@@ -184,6 +186,15 @@ where
 /// 在隐藏窗里 eval 一段 JS 表达式并取回 JSON 序列化结果（超时 5s 返回 None）。
 /// 表达式异常时返回 null（Windows 下 eval 的异常会被吞掉，故 JS 里自带 try/catch）。
 pub(crate) async fn eval_json(w: &tauri::WebviewWindow, expr: &str) -> Option<String> {
+    eval_json_timeout(w, expr, 5).await
+}
+
+/// 带自定义超时秒数的 eval_json（drpy JS 沙箱内部同步 HTTP 请求可能需要 >5s）。
+pub(crate) async fn eval_json_timeout(
+    w: &tauri::WebviewWindow,
+    expr: &str,
+    timeout_secs: u64,
+) -> Option<String> {
     let js = format!("(function(){{ try {{ return {expr}; }} catch (e) {{ return null; }} }})()");
     // 用 std mpsc（Sender::send 取 &self，闭包可 Fn 重复调用；oneshot 会 move self 不适用）
     let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -195,10 +206,13 @@ pub(crate) async fn eval_json(w: &tauri::WebviewWindow, expr: &str) -> Option<St
     {
         return None;
     }
-    tokio::task::spawn_blocking(move || rx.recv_timeout(std::time::Duration::from_secs(5)).ok())
-        .await
-        .ok()
-        .flatten()
+    tokio::task::spawn_blocking(move || {
+        rx.recv_timeout(std::time::Duration::from_secs(timeout_secs))
+            .ok()
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 // ───────────────────────── [lc-1747] 常驻单例管理 ─────────────────────────
@@ -314,7 +328,7 @@ pub(crate) fn park_webview(app: &AppHandle, label: &str) {
 /// [lc-1747] App 退出统一清理（lib.rs `RunEvent::Exit` 调用）：销毁全部常驻单例窗
 /// （含建窗重试可能用过的 `-r1` 变体）。best-effort，失败不阻塞退出。
 pub(crate) fn shutdown_webviews(app: &AppHandle) {
-    for base in [SNIFFER_LABEL, CAPTCHA_LABEL] {
+    for base in [SNIFFER_LABEL, CAPTCHA_LABEL, DRPY_LABEL] {
         for l in [base.to_string(), format!("{base}-r1")] {
             if let Some(w) = app.get_webview_window(&l) {
                 let _ = w.destroy();

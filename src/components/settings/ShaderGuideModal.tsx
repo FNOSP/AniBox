@@ -11,6 +11,7 @@ import {
   SERIES_GROUPS,
   SWITCH_GROUP,
   compileOf,
+  isSwitchInChain,
   timingOf,
   type GuideRow,
   type ShaderTimings,
@@ -115,7 +116,7 @@ export function ShaderGuideModal({ open, onClose, onApply, chain, onChainChange 
     }
   };
 
-  const chipActive = (key: string) => chainParts.some((p) => p.includes(key));
+  const chipActive = (key: string) => isSwitchInChain(chainParts, key);
 
   const renderChips = (row: GuideRow, toggle: boolean) => (
     row.chips?.map((c) => {

@@ -194,6 +194,37 @@ export const SWITCH_GROUP: GuideGroup = {
   ],
 };
 
+/** 单开关 key → 对应 shader 文件名（用于根据真实 glsl-shaders 链精确判断激活态） */
+export const SWITCH_SHADER_FILES: Record<string, string> = {
+  sw_nnedi3_x4: "nnedi3_nns128_win8x4.glsl",
+  sw_nnedi3_x6: "nnedi3_nns128_win8x6.glsl",
+  sw_fsrcnnx_16: "FSRCNNX_x2_16-0-4-1.glsl",
+  sw_ravu_r2: "ravu_zoom_r2.glsl",
+  sw_ravu_r3: "ravu-zoom-ar-r3.hook",
+  sw_ravu_r4: "ravu-lite-ar-r4.hook",
+  sw_ssim_sr: "SSimSuperRes_RT.glsl",
+  sw_ssim_ds: "SSimDownscaler_RT.glsl",
+  sw_cfl: "CfL_Prediction_RT.glsl",
+  sw_krig: "KrigBilateral.glsl",
+  sw_fsr_easu: "AMD_FSR_EASU_rgb_RT.glsl",
+  sw_fsr_rgb: "AMD_FSR_rgb_RT.glsl",
+  sw_aq_restore: "Anime4K_Restore_CNN_M.glsl",
+  sw_aq_gan: "Anime4K_Upscale_GAN_x2_M.glsl",
+  sw_sharpen: "adaptive_sharpen_RT.glsl",
+  sw_fakehdr: "fake_hdr.glsl",
+};
+
+/** 判断某个单开关（sw_*）对应的着色器文件是否已在当前 glsl-shaders 链中 */
+export function isSwitchInChain(chainParts: string[], key: string): boolean {
+  const file = SWITCH_SHADER_FILES[key];
+  if (!file) return false;
+  const target = file.toLowerCase();
+  return chainParts.some((raw) => {
+    const norm = raw.trim().replace(/\\/g, "/").toLowerCase();
+    return norm === target || norm.endsWith("/" + target);
+  });
+}
+
 /** 通用建议（弹窗底部固定提示，照抄 mpv.config「通用建议」要点） */
 export const GUIDE_TIPS = [
   "色度放大优先：CfL 或 KrigBilateral 叠加在链首，提升色彩边缘。",

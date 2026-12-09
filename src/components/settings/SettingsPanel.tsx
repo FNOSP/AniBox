@@ -607,7 +607,8 @@ export function SettingsPanel({
     setShaderPreset(preset);
     setShaderCustom(false);
     try {
-      const r = await invoke<{ applied: boolean }>("shader_settings_set", { preset });
+      const r = await invoke<{ applied: boolean; chain?: string }>("shader_settings_set", { preset });
+      if (typeof r?.chain === "string") setShaderChain(r.chain);
       setShaderNote(
         preset === ""
           ? "已关闭着色器（恢复默认）" + (r?.applied ? "，本次播放已生效" : "")
@@ -1975,6 +1976,7 @@ export function SettingsPanel({
                         { value: "artcnn_16ds", label: "ArtCNN：/16DS（降噪+锐化）" },
                         { value: "artcnn_16dn", label: "ArtCNN：/16DN（强降噪）" },
                         { value: "artcnn_32", label: "ArtCNN：/32（高质量）" },
+                        { value: "artcnn_32_ravu4", label: "ArtCNN：/32+RAVU-LITE-R4" },
                         { value: "artcnn_32ds", label: "ArtCNN：/32DS（降噪+锐化）" },
                         { value: "artcnn_32dn", label: "ArtCNN：/32DN（强降噪）" },
                         { value: "artcnn_48", label: "ArtCNN：/48（极高质量·高配置）" },
@@ -4002,7 +4004,16 @@ export function SettingsPanel({
         onClose={() => setGuideOpen(false)}
         onApply={setShader}
         chain={shaderChain}
-        onChainChange={setShaderChain}
+        onChainChange={(nextChain) => {
+          setShaderChain(nextChain);
+          invoke<{ preset?: string; custom?: boolean; raw?: string }>("shader_settings_get")
+            .then((r) => {
+              setShaderPreset(r?.preset ?? "");
+              setShaderCustom(!!r?.custom);
+              setShaderChain(r?.raw ?? nextChain);
+            })
+            .catch(() => {});
+        }}
       />
       {/* [lc-2217] 短剧 18+ 站源：二次确认浮层 + 手动输入确认语（输入一字不差才允许开启） */}
       {ALLOW_THIRD_PARTY_SOURCES && ALLOW_ADULT_MODULES && adultAsk && (

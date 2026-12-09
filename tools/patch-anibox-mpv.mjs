@@ -196,33 +196,35 @@ ${PRIME}`,
 // 等于什么都没改。真正的口径修正需要 mpv 逐帧 pts 差分，成本远超收益（本文件的
 // bpppf 只用于开关去色带，不是精确预算）。留此说明，避免后来者按老清单再走一遍。
 
-// ── ④ mpv-user.conf：去色带参数（动漫档 3/24/12/12）──────────────────────
-// 取值来自 Tigerest-Theater 的 mpv.default.conf（数值本身不受版权保护）。
-// 我们原来是 mpv 默认的 iterations=2，其余全走默认；实测证明调到这一档的代价
-// 可以忽略，见下面注释里的 A/B 数字。
-ok = patchFile(
-  path.join(root, "third_party", "fntv-mpv", "portable_config", "mpv-user.conf"),
-  "lc-2343",
-  [
-    {
-      name: "渲染预设块改去色带参数",
-      from: `deband=yes
+// ── ④ mpv-user.conf：出厂安全均衡底线（lc-2768 起取代旧 lc-2343 锁死高配）──
+// 实际运行时由 src-tauri/src/mpv_profile.rs 按本机显卡/内存/CPU 经命令行动态覆盖三档：
+//   low（老核显） / balanced（现代核显与入门独显） / quality（中高端独显：仍保留
+//   ewa_lanczossharp + deband=yes(3/48/18/6) + icc-profile-auto + hdr-compute-peak）。
+// 此处只确保本地/CI 解压出的 mpv-user.conf 不再把老电脑锁死在高配参数上。
+{
+  const mpvUserPath = path.join(root, "third_party", "fntv-mpv", "portable_config", "mpv-user.conf");
+  if (fs.existsSync(mpvUserPath)) {
+    const cur = fs.readFileSync(mpvUserPath, "utf8");
+    if (cur.includes("AniBox 渲染底线") || cur.includes("preset=balanced")) {
+      console.log("[patch-anibox-mpv] mpv-user.conf 已含 lc-2768 渲染底线，跳过");
+    } else {
+      ok = patchFile(
+        mpvUserPath,
+        "lc-2768",
+        [
+          {
+            name: "旧高配渲染预设收敛为均衡底线",
+            from: `deband=yes
 deband-iterations=2
 hdr-compute-peak=yes`,
-      to: `deband=yes
-# [lc-2343] 去色带参数取自 Tigerest-Theater 的动漫档（3/24/12/12，纯取值不受许可限制）。
-# 本机 A/B 实测（RTX 5070，vo=gpu-next + ewa_lanczossharp 不变）：
-#   1080p 输出：it2 0.410ms / it3(新档) 0.418ms / it4 0.425ms
-#   4K   输出：it2 1.995ms / it4 2.194ms
-# 即从最保守调到最激进，每帧只多 8μs~0.2ms —— 成本可以忽略；而默认 2 次迭代
-# 在天空/暗部渐变上留下的色带是能看出来的。所以直接 3 次 + threshold 48 / range 18 / grain 6。
-deband-iterations=3
-deband-threshold=48
-deband-range=18
-deband-grain=6
-hdr-compute-peak=yes`,
-    },
-  ],
-) && ok;
+            to: `# [lc-2768] 渲染底线收敛为安全均衡档（实际档位由 mpv_profile.rs 按硬件命令行注入）
+deband=no
+hdr-compute-peak=no`,
+          },
+        ],
+      ) && ok;
+    }
+  }
+}
 
 process.exit(ok ? 0 : 1);

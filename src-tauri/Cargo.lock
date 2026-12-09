@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "anibox"
-version = "4.6.1"
+version = "4.6.2"
 dependencies = [
  "aes",
  "aes-gcm",

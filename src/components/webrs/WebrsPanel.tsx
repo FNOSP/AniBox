@@ -512,6 +512,17 @@ export function WebrsPanel({
     };
   }, []);
 
+  // 监听设置页「源」标签页的增删/勾选变更，实时同步列表与勾选态
+  useEffect(() => {
+    const sync = () => {
+      setEnKaz(readEnabledKey(WEBRS_ENABLED_KEY));
+      setEnMac(readEnabledKey(WEBRS_MACCMS_KEY));
+      void refreshRules();
+    };
+    window.addEventListener("anibox:webrs-changed", sync);
+    return () => window.removeEventListener("anibox:webrs-changed", sync);
+  }, [refreshRules]);
+
   // 进面板：拉源列表 + 自动按标题搜一次（只搜勾选的）
   const autoDone = useRef(false);
   useEffect(() => {

@@ -698,6 +698,8 @@ export type AppSettings = {
   iptvSources?: string[];
   /** [lc-2190] 内置默认直播源列表（后端回显，仅供设置面板占位提示） */
   iptvDefaultSources?: string[];
+  /** IPTV 直播源自定义 User-Agent 映射（归一化后的源 URL -> UA） */
+  iptvSourceUas?: Record<string, string>;
   /** [lc-1753] 在线资源搜索开关（默认关闭）：开启后无资源的剧集/动漫详情页显示在线
    *  资源搜索面板；内容全部来自用户自行添加的第三方源，本软件不存储、不分发资源。 */
   webrsPanelEnabled?: boolean;

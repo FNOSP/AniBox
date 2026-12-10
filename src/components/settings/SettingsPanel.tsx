@@ -13,7 +13,8 @@ import {
   X as IcoXL,
   Settings2 as IcoSettings,
   Play as IcoPlay,
-  Database as IcoDb,
+  Layers as IcoLayers,
+  Subtitles as IcoSubtitles,
   MessageSquare as IcoMsg,
   User as IcoUser,
   Info as IcoInfo,
@@ -21,6 +22,8 @@ import {
 import { DisclaimerModal } from "../disclaimer/DisclaimerModal";
 // [lc-2009] 滤镜速查弹窗（折叠块版式，数据在 src/lib/shaderGuide.ts，可随新版 UI 同步搬走）
 import { ShaderGuideModal } from "./ShaderGuideModal";
+import { SourcesTab } from "./sources/SourcesTab";
+import { SubtitlesTab } from "./SubtitlesTab";
 import {
   GAMEPAD_DEFAULTS,
   GAMEPAD_KEY_TABLE,
@@ -30,12 +33,6 @@ import {
   type GamepadStatusPayload,
 } from "../../hooks/useGamepad";
 import { fmtSize } from "../../lib/format";
-// [lc-2217] 短剧 18+ 站源开关（默认关，开启需手动输入确认语）
-import {
-  ADULT_SOURCES_PHRASE,
-  adultSourcesEnabled,
-  setAdultSourcesEnabled,
-} from "../../lib/adultSources";
 import { DUR } from "../../lib/motion";
 // [mesh-bg] 动态底色：预设色表（托盘选项/默认值来源）+ 设置页实时预览
 import { MESH_DEFAULT_COLORS, MESH_DEFAULT_PRESET, MESH_PRESETS, resolveMeshPalette } from "../background/palette";
@@ -54,7 +51,6 @@ import {
 import { formatSpeed, normalizeCheck } from "../../lib/update";
 import { updateManager, type UpdateRuntimeState } from "../../lib/updateManager";
 import {
-  ALLOW_ADULT_MODULES,
   ALLOW_REGISTRY_AUTOSTART,
   ALLOW_SELF_UPDATE,
   ALLOW_THIRD_PARTY_SOURCES,
@@ -93,17 +89,19 @@ let lastDownload: UpdateDownloadResult | null = null;
 
 /** 设置面板的标签分类。顺序即展示顺序；新增分类时同时补上对应面板内容，
  *  避免设置项「无处可去」或重复渲染。 */
-/* [lc-2218] 设置分类重排为 6 个：同类合并（外观 → 通用/播放、AI 增强 → 播放与画质、
-   存储与诊断 → 关于与维护），串门的项归位（IPTV/短剧/在线资源/字幕 → 内容源、手柄 → 通用）。 */
-const SET_TABS = [
+const ALL_SET_TABS = [
   { key: "general", label: "通用", icon: IcoSettings },
   { key: "playback", label: "播放与画质", icon: IcoPlay },
-  { key: "sources", label: "内容源", icon: IcoDb },
+  { key: "sources", label: "源", icon: IcoLayers },
   { key: "danmu", label: "弹幕", icon: IcoMsg },
+  { key: "subtitles", label: "字幕", icon: IcoSubtitles },
   { key: "account", label: "账号", icon: IcoUser },
   { key: "about", label: "关于与维护", icon: IcoInfo },
 ] as const;
-type SetTabKey = (typeof SET_TABS)[number]["key"];
+type SetTabKey = (typeof ALL_SET_TABS)[number]["key"];
+const SET_TABS = ALLOW_THIRD_PARTY_SOURCES
+  ? ALL_SET_TABS
+  : ALL_SET_TABS.filter((t) => t.key !== "sources");
 
 /** [bili-account] B 站账号体检结果（Rust `bili_account_status` 返回）。 */
 type BiliStatus = {
@@ -432,18 +430,6 @@ export function SettingsPanel({
   const [confirmLogout, setConfirmLogout] = useState(false);
   // [lc-2091] 关闭更新提醒的二次确认浮层（玻璃 .close-ask，替代原生 window.confirm）
   const [confirmUpdateOff, setConfirmUpdateOff] = useState(false);
-  // [lc-2217] 短剧 18+ 站源：默认关；开启要过二次确认浮层并手动输入确认语
-  const [adultOn, setAdultOn] = useState(adultSourcesEnabled);
-  const [adultAsk, setAdultAsk] = useState(false);
-  const [adultText, setAdultText] = useState("");
-  const adultOk = adultText.trim() === ADULT_SOURCES_PHRASE;
-  const enableAdult = () => {
-    if (!adultOk) return;
-    setAdultSourcesEnabled(true);
-    setAdultOn(true);
-    setAdultAsk(false);
-    setAdultText("");
-  };
   // [lc-1607] 设置 → 关于 → 免责声明：打开只读态弹窗（只有「关闭」）
   const [showDisclaimer, setShowDisclaimer] = useState(false);
   // 关闭动画：先挂 class 让遮罩淡出 + 卡片缩下沉，动画走完再真正卸载
@@ -1091,36 +1077,6 @@ export function SettingsPanel({
   const [ddNewUrl, setDdNewUrl] = useState("");
   const [ddCredId, setDdCredId] = useState("");
   const [ddCredSecret, setDdCredSecret] = useState("");
-  // [lc-2166] ddFallbackBelow（兜底阈值）已随「三源全拉」退役删除
-  /* [lc-1789] 字幕源添加区 + 自定义密钥输入（值不回填，仅 Set 状态回显） */
-  const [subKeyId, setSubKeyId] = useState("");
-  const [subKeyOsub, setSubKeyOsub] = useState("");
-  // [lc-1792] 固定五行布局：按 kind 取启停（缺省 true），开关写回 JSON 全量
-  const subEnabled = (kind: string) => subSources.find((x) => x.kind === kind)?.enabled ?? true;
-  const toggleSub = (kind: string) => {
-    const FIXED: SubSource[] = [
-      { kind: "xunlei", name: "迅雷", token: "", useBuiltin: false, enabled: true },
-      { kind: "assrt", name: "assrt.net", token: "", useBuiltin: true, enabled: true },
-      { kind: "opensubtitles", name: "OpenSubtitles", token: "", useBuiltin: true, enabled: true },
-      { kind: "acgrip", name: "ACG 论坛", token: "", useBuiltin: false, enabled: true },
-      { kind: "subhd", name: "SubHD", token: "", useBuiltin: false, enabled: true },
-      // [lc-2230] 光鸭匿名源（无需账号，按番号匹配）
-      { kind: "guangya", name: "光鸭（匿名）", token: "", useBuiltin: false, enabled: true },
-    ];
-    const cur = new Map(subSources.map((x) => [x.kind, x]));
-    const next = FIXED.map((f) => {
-      const c = cur.get(f.kind);
-      return c ? { ...c, enabled: f.kind === kind ? !c.enabled : c.enabled } : { ...f, enabled: f.kind === kind ? false : true };
-    });
-    setSubSources(next);
-    void saveSubSources(next);
-  };
-  const [acgUser, setAcgUser] = useState("");
-  const [acgPass, setAcgPass] = useState("");
-  const [sbEmail, setSbEmail] = useState("");
-  const [sbPass, setSbPass] = useState("");
-  // [lc-1793] 行右侧凭证按钮的展开态（同一时间只展开一行）
-  const [credOpen, setCredOpen] = useState<"assrt" | "osub" | "acg" | "subhd" | null>(null);
   const [ddNote, setDdNote] = useState("");
   const ddLoaded = useRef(false);
 
@@ -1163,34 +1119,6 @@ export function SettingsPanel({
         if (Array.isArray(r?.sources)) setDdSources(r.sources);
       })
       .catch((e) => setDdNote(String(e)));
-  }, []);
-
-  // [lc-2166] 兜底阈值回填 effect 已随「三源全拉」退役删除
-
-  /* [lc-1781] 字幕源（subtitle-sources.json）：kind ∈ xunlei/assrt/opensubtitles。
-     mpv 侧 sub-assrt.lua 同读这份文件扇出搜索；迅雷无需 token。 */
-  type SubSource = { kind: string; name: string; token: string; useBuiltin: boolean; enabled: boolean };
-  const [subSources, setSubSources] = useState<SubSource[]>([]);
-  const [subNote, setSubNote] = useState("");
-  const subLoaded = useRef(false);
-
-  const saveSubSources = async (list: SubSource[]) => {
-    try {
-      await invoke("subtitle_sources_set", { sources: list });
-      setSubNote(`已保存 ${list.length} 条`);
-    } catch (e) {
-      setSubNote(String(e));
-    }
-  };
-
-  useEffect(() => {
-    if (subLoaded.current) return;
-    subLoaded.current = true;
-    invoke<{ sources: SubSource[] }>("subtitle_sources_get")
-      .then((r) => {
-        if (Array.isArray(r?.sources)) setSubSources(r.sources);
-      })
-      .catch((e) => setSubNote(String(e)));
   }, []);
 
   /* [danmaku-diagnose] 手动诊断：一次后端调用返回全部检查项，前端只展示。
@@ -1290,41 +1218,6 @@ export function SettingsPanel({
       danmuApiBases: parseBases(text),
       danmuEngine: engine ?? settings.danmuEngine ?? "node",
     });
-  };
-
-  /* [lc-2190] 发现页 IPTV 直播源（自托管 iPTV）：多行地址 + 连通测试。
-     留空 = 内置默认；保存由 Rust 侧归一化（补协议 / 补 /interface.m3u / /txt 换 m3u）后落盘，
-     后端缓存键按源集合哈希，回到发现页即取新源。 */
-  const [iptvText, setIptvText] = useState(() => (settings.iptvSources || []).join("\n"));
-  const [iptvNote, setIptvNote] = useState("");
-  const [iptvTesting, setIptvTesting] = useState(false);
-
-  const parseIptvLines = () =>
-    iptvText
-      .split(/[\n;；]/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 4);
-
-  const saveIptv = async () => {
-    const list = parseIptvLines();
-    // 等配置真正落盘后再通知发现页重拉（否则后端可能读到的还是旧源，命中旧缓存）
-    await onSettings({ iptvSources: list });
-    setIptvNote(list.length ? `已保存 ${list.length} 条` : "已恢复内置默认源");
-    // 通知发现页 IPTV 栏重拉（浮层不改变 active，否则会停在旧源的频道表）
-    window.dispatchEvent(new Event("anibox:iptv-changed"));
-  };
-
-  const testIptv = async () => {
-    setIptvTesting(true);
-    setIptvNote("");
-    try {
-      setIptvNote(await invoke<string>("iptv_sources_test", { sources: parseIptvLines() }));
-    } catch (e) {
-      setIptvNote(String(e));
-    } finally {
-      setIptvTesting(false);
-    }
   };
 
   const testDanmu = async () => {
@@ -1657,7 +1550,7 @@ export function SettingsPanel({
 
   return (
     <div className={`ddet-mask${closing ? " set-mask-closing" : ""}`} onClick={requestClose}>
-      <div className="ddet set-card" onClick={(e) => e.stopPropagation()}>
+      <div className="ddet set-card set-redesign" onClick={(e) => e.stopPropagation()}>
         <button className="ddet-close" title="关闭（Esc）" onClick={requestClose}>
           <IcoXL size={15} strokeWidth={1.8} />
         </button>
@@ -1710,6 +1603,9 @@ export function SettingsPanel({
           >
             {/* key=tab：切换标签时整块重挂载，触发 CSS 入场动画（淡入 + 轻微上移） */}
             <div className="set-tabpane" key={tab}>
+              <div className="set-pane-title">
+                {SET_TABS.find((t) => t.key === tab)?.label ?? "设置"}
+              </div>
               {/* ── 通用 ── */}
               {tab === "general" && (
                 <>
@@ -2432,338 +2328,14 @@ export function SettingsPanel({
                 </>
               )}
 
-              {/* ── 内容源（[lc-2218] 归位：发现页数据源 + 在线资源 + 字幕源） ── */}
-              {tab === "sources" && (
-                <>
-                  {ALLOW_THIRD_PARTY_SOURCES && (
-                    <>
-                      <div className="set-sec">发现页数据源</div>
-                      {/* [lc-2194] IPTV 直播源：放在「通用」页顶部，用户直接可见（原来在最底部被漏看） */}
-                      <div className="set-row set-row-col">
-                        <span className="set-k">IPTV 直播源</span>
-                        <textarea
-                          className="set-ta"
-                          rows={2}
-                          placeholder={
-                            settings.iptvDefaultSources?.length
-                              ? `留空使用内置公共聚合源（${settings.iptvDefaultSources.length} 个）；也可填自己的部署地址`
-                              : "留空使用内置公共聚合源；也可填自己的部署地址"
-                          }
-                          value={iptvText}
-                          disabled={busy}
-                          onChange={(e) => setIptvText(e.target.value)}
-                        />
-                        <div className="set-actions">
-                          <button
-                            className="set-btn"
-                            disabled={iptvTesting}
-                            onClick={() => void testIptv()}
-                          >
-                            {iptvTesting ? "测试中…" : "测试连接"}
-                          </button>
-                          <button className="set-btn" disabled={busy} onClick={() => void saveIptv()}>
-                            保存
-                          </button>
-                          <span className="set-note">{iptvNote}</span>
-                        </div>
-                        <div className="set-desc">
-                          发现页 IPTV 栏的数据源。每行一条、最多 4 条；可填部署根地址（自动补
-                          /interface.m3u）或完整 M3U 地址（支持 ?relay=1/2、?profile=xxx 与密码路径）；
-                          留空使用内置公共聚合源。
-                        </div>
-                      </div>
-                      {ALLOW_ADULT_MODULES && (
-                        /* [lc-2217] 短剧 18+ 站源：默认只显示红果；开启需二次确认 + 手动输入确认语 */
-                        <div className="set-row">
-                          <div>
-                            <span className="set-k">短剧 18+ 站源</span>
-                            <div className="set-desc">
-                              默认只显示红果（公开短剧内容）。开启后才会出现剧果、野果、黑桃等成人站源，
-                              仅限年满 18 周岁用户；开启时需手动输入确认语。
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className={`set-sw${adultOn ? " on" : ""}`}
-                            aria-pressed={adultOn}
-                            aria-label="短剧 18+ 站源"
-                            title="仅限年满 18 周岁用户；开启后出现成人站源"
-                            onClick={() => {
-                              if (adultOn) {
-                                setAdultSourcesEnabled(false);
-                                setAdultOn(false);
-                                return;
-                              }
-                              setAdultText("");
-                              setAdultAsk(true);
-                            }}
-                          />
-                        </div>
-                      )}
-                    </>
-                  )}
-                  <div className="set-sec">{ALLOW_THIRD_PARTY_SOURCES ? "在线资源与字幕" : "字幕源"}</div>
-                  {/* [lc-1753] 在线资源搜索：默认关闭；声明「不存储不分发」后手动开启；商店版移除 */}
-                  {ALLOW_THIRD_PARTY_SOURCES && (
-                    <div className="set-row">
-                      <div>
-                        <span className="set-k">在线资源搜索</span>
-                        <div className="set-desc">
-                          本软件不存储、不分发任何影视资源；搜索与播放的内容均由第三方采集接口/规则站点
-                          提供（内置少量公共采集接口模板，可自行增删）。 开启即表示你已知悉并同意遵守
-                          当地法律法规。 开启后，没有资源的剧集/动漫详情页会显示在线资源搜索面板。
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className={`set-sw${settings.webrsPanelEnabled ? " on" : ""}`}
-                        aria-pressed={!!settings.webrsPanelEnabled}
-                        aria-label="在线资源搜索"
-                        title="本软件不存储、不分发任何影视资源；内容来自你自行添加的第三方源"
-                        onClick={() =>
-                          onSettings({ webrsPanelEnabled: !settings.webrsPanelEnabled })
-                        }
-                      />
-                    </div>
-                  )}
+              {/* ── 源（统一在线资源管理：点播源、IPTV 直播、短剧、全网资源站） ── */}
+              {tab === "sources" && ALLOW_THIRD_PARTY_SOURCES && (
+                <SourcesTab settings={settings} busy={busy} onSettings={onSettings} />
+              )}
 
-                  {/* [lc-1781] 字幕源外置管理（subtitle-sources.json）：迅雷哈希/assrt/OpenSubtitles。
-                      播放器字幕菜单（uosc「下载字幕」）按列表扇出搜索；哈希匹配仅本地文件可用。 */}
-                  <div className="set-row set-row-col">
-                    <span className="set-k">字幕源</span>
-                    <div className="set-desc">
-                      每行固定一个源：开关=启停；右侧按钮点击展开填写**自己的凭证**（留空保存=用
-                      应用内置共享凭证，填写即直接顶掉内置，优先级最高）。五路并行搜索，失败自动跳过。
-                    </div>
-                    {/* 迅雷：免账号，只有开关 */}
-                    <div className="set-row">
-                      <button
-                        type="button"
-                        className={`set-sw${subEnabled("xunlei") ? " on" : ""}`}
-                        aria-pressed={subEnabled("xunlei")}
-                        aria-label="迅雷源启停"
-                        onClick={() => toggleSub("xunlei")}
-                      />
-                      <span className="sp-badge sp-xunlei" style={{ flex: "0 0 96px", textAlign: "center" }}>迅雷</span>
-                      <span className="set-desc" style={{ flex: 1 }}>官方接口 · 按文件哈希精确匹配 · 免账号</span>
-                    </div>
-                    {/* assrt */}
-                    <div className="set-row set-row-col" style={{ gap: 6 }}>
-                      <div className="set-row" style={{ flex: 1, gap: 10 }}>
-                        <button
-                          type="button"
-                          className={`set-sw${subEnabled("assrt") ? " on" : ""}`}
-                          aria-pressed={subEnabled("assrt")}
-                          aria-label="assrt 源启停"
-                          onClick={() => toggleSub("assrt")}
-                        />
-                        <span className="sp-badge sp-assrt" style={{ flex: "0 0 96px", textAlign: "center" }}>assrt</span>
-                        <span className="set-desc" style={{ flex: 1 }}>中文字幕库</span>
-                        <button
-                          type="button"
-                          className={`sub-cred-btn${settings.subAssrtTokenSet ? " on" : ""}`}
-                          onClick={() => setCredOpen(credOpen === "assrt" ? null : "assrt")}
-                        >
-                          {settings.subAssrtTokenSet ? "自定义密钥已保存 · 点击修改" : "默认内置 · 点击使用自定义密钥"}
-                        </button>
-                      </div>
-                      {credOpen === "assrt" && (
-                        <div className="set-row" style={{ gap: 8, paddingLeft: 40 }}>
-                          <input
-                            className="set-input"
-                            style={{ flex: 1 }}
-                            autoFocus
-                            placeholder="assrt 自定义 token"
-                            value={subKeyId}
-                            onChange={(e) => setSubKeyId(e.target.value)}
-                          />
-                          <button
-                            className="set-btn"
-                            onClick={() => {
-                              onSettings({ subAssrtToken: subKeyId.trim() });
-                              setSubKeyId("");
-                              setCredOpen(null);
-                              setSubNote(subKeyId.trim() ? "assrt：自定义密钥已启用（优先于内置）" : "assrt：已恢复内置共享");
-                            }}
-                          >
-                            保存
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    {/* OpenSubtitles */}
-                    <div className="set-row set-row-col" style={{ gap: 6 }}>
-                      <div className="set-row" style={{ flex: 1, gap: 10 }}>
-                        <button
-                          type="button"
-                          className={`set-sw${subEnabled("opensubtitles") ? " on" : ""}`}
-                          aria-pressed={subEnabled("opensubtitles")}
-                          aria-label="OpenSubtitles 源启停"
-                          onClick={() => toggleSub("opensubtitles")}
-                        />
-                        <span className="sp-badge sp-osub" style={{ flex: "0 0 96px", textAlign: "center" }}>OpenSubs</span>
-                        <span className="set-desc" style={{ flex: 1 }}>国际库 · 哈希精确</span>
-                        <button
-                          type="button"
-                          className={`sub-cred-btn${settings.subOsubKeySet ? " on" : ""}`}
-                          onClick={() => setCredOpen(credOpen === "osub" ? null : "osub")}
-                        >
-                          {settings.subOsubKeySet ? "自定义密钥已保存 · 点击修改" : "默认内置 · 点击使用自定义密钥"}
-                        </button>
-                      </div>
-                      {credOpen === "osub" && (
-                        <div className="set-row" style={{ gap: 8, paddingLeft: 40 }}>
-                          <input
-                            className="set-input"
-                            style={{ flex: 1 }}
-                            autoFocus
-                            placeholder="OpenSubtitles 自定义 Api-Key"
-                            value={subKeyOsub}
-                            onChange={(e) => setSubKeyOsub(e.target.value)}
-                          />
-                          <button
-                            className="set-btn"
-                            onClick={() => {
-                              onSettings({ subOsubKey: subKeyOsub.trim() });
-                              setSubKeyOsub("");
-                              setCredOpen(null);
-                              setSubNote(subKeyOsub.trim() ? "OpenSubtitles：自定义密钥已启用" : "OpenSubtitles：已恢复内置共享");
-                            }}
-                          >
-                            保存
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    {/* ACG 论坛 */}
-                    <div className="set-row set-row-col" style={{ gap: 6 }}>
-                      <div className="set-row" style={{ flex: 1, gap: 10 }}>
-                        <button
-                          type="button"
-                          className={`set-sw${subEnabled("acgrip") ? " on" : ""}`}
-                          aria-pressed={subEnabled("acgrip")}
-                          aria-label="ACG 论坛源启停"
-                          onClick={() => toggleSub("acgrip")}
-                        />
-                        <span className="sp-badge sp-assrt" style={{ flex: "0 0 96px", textAlign: "center" }}>ACG</span>
-                        <span className="set-desc" style={{ flex: 1 }}>bbs.acgrip.com · 附件下载需账号</span>
-                        <button
-                          type="button"
-                          className={`sub-cred-btn${settings.acgUserSet ? " on" : ""}`}
-                          onClick={() => setCredOpen(credOpen === "acg" ? null : "acg")}
-                        >
-                          {settings.acgUserSet ? "账号已保存 · 点击修改" : "点击填写账号（游客可搜索）"}
-                        </button>
-                      </div>
-                      {credOpen === "acg" && (
-                        <div className="set-row" style={{ gap: 8, paddingLeft: 40 }}>
-                          <input
-                            className="set-input"
-                            style={{ flex: 1 }}
-                            autoFocus
-                            placeholder="论坛用户名"
-                            value={acgUser}
-                            onChange={(e) => setAcgUser(e.target.value)}
-                          />
-                          <input
-                            className="set-input"
-                            style={{ flex: 1 }}
-                            type="password"
-                            placeholder="论坛密码"
-                            value={acgPass}
-                            onChange={(e) => setAcgPass(e.target.value)}
-                          />
-                          <button
-                            className="set-btn"
-                            onClick={() => {
-                              if (acgUser.trim() !== "" && acgPass.trim() === "") {
-                                setSubNote("ACG：密码不能为空");
-                                return;
-                              }
-                              onSettings({ acgUser: acgUser.trim(), acgPass: acgPass.trim() });
-                              setAcgUser("");
-                              setAcgPass("");
-                              setCredOpen(null);
-                              setSubNote(acgUser.trim() ? "ACG：账号已保存（下载时自动登录）" : "ACG：已登出（游客模式）");
-                            }}
-                          >
-                            保存
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    {/* SubHD */}
-                    <div className="set-row set-row-col" style={{ gap: 6 }}>
-                      <div className="set-row" style={{ flex: 1, gap: 10 }}>
-                        <button
-                          type="button"
-                          className={`set-sw${subEnabled("subhd") ? " on" : ""}`}
-                          aria-pressed={subEnabled("subhd")}
-                          aria-label="SubHD 源启停"
-                          onClick={() => toggleSub("subhd")}
-                        />
-                        <span className="sp-badge sp-assrt" style={{ flex: "0 0 96px", textAlign: "center" }}>SubHD</span>
-                        <span className="set-desc" style={{ flex: 1 }}>subhd.me · 下载需账号</span>
-                        <button
-                          type="button"
-                          className={`sub-cred-btn${settings.subhdEmailSet ? " on" : ""}`}
-                          onClick={() => setCredOpen(credOpen === "subhd" ? null : "subhd")}
-                        >
-                          {settings.subhdEmailSet ? "账号已保存 · 点击修改" : "点击填写账号（游客可搜索）"}
-                        </button>
-                      </div>
-                      {credOpen === "subhd" && (
-                        <div className="set-row" style={{ gap: 8, paddingLeft: 40 }}>
-                          <input
-                            className="set-input"
-                            style={{ flex: 1 }}
-                            autoFocus
-                            placeholder="SubHD 邮箱"
-                            value={sbEmail}
-                            onChange={(e) => setSbEmail(e.target.value)}
-                          />
-                          <input
-                            className="set-input"
-                            style={{ flex: 1 }}
-                            type="password"
-                            placeholder="SubHD 密码"
-                            value={sbPass}
-                            onChange={(e) => setSbPass(e.target.value)}
-                          />
-                          <button
-                            className="set-btn"
-                            onClick={() => {
-                              if (sbEmail.trim() !== "" && sbPass.trim() === "") {
-                                setSubNote("SubHD：密码不能为空");
-                                return;
-                              }
-                              onSettings({ subhdEmail: sbEmail.trim(), subhdPass: sbPass.trim() });
-                              setSbEmail("");
-                              setSbPass("");
-                              setCredOpen(null);
-                              setSubNote(sbEmail.trim() ? "SubHD：账号已保存（下载时自动登录）" : "SubHD：已清空账号（仅游客搜索）");
-                            }}
-                          >
-                            保存
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    {/* [lc-2230] 光鸭匿名源：无需账号，只有启停 */}
-                    <div className="set-row" style={{ gap: 10 }}>
-                      <button
-                        type="button"
-                        className={`set-sw${subEnabled("guangya") ? " on" : ""}`}
-                        aria-pressed={subEnabled("guangya")}
-                        aria-label="光鸭字幕源启停"
-                        onClick={() => toggleSub("guangya")}
-                      />
-                      <span className="sp-badge sp-guangya" style={{ flex: "0 0 96px", textAlign: "center" }}>光鸭</span>
-                      <span className="set-desc" style={{ flex: 1 }}>匿名接口 · 按番号匹配</span>
-                    </div>
-                    {subNote && <span className="set-note">{subNote}</span>}
-                  </div>
-                </>
+              {/* ── 字幕（独立标签页：迅雷 / assrt / OpenSubtitles / ACG / SubHD / 光鸭） ── */}
+              {tab === "subtitles" && (
+                <SubtitlesTab settings={settings} onSettings={onSettings} />
               )}
 
               {/* [lc-2218] 性能（从「外观」并入播放与画质） */}
@@ -4015,37 +3587,6 @@ export function SettingsPanel({
             .catch(() => {});
         }}
       />
-      {/* [lc-2217] 短剧 18+ 站源：二次确认浮层 + 手动输入确认语（输入一字不差才允许开启） */}
-      {ALLOW_THIRD_PARTY_SOURCES && ALLOW_ADULT_MODULES && adultAsk && (
-        <div className="close-ask" onClick={() => setAdultAsk(false)}>
-          <div className="close-ask-box" onClick={(e) => e.stopPropagation()}>
-            <h3>开启短剧 18+ 站源</h3>
-            <p>
-              开启后站源列表会出现含成人内容的站点，仅限年满 18 周岁的用户访问，且需遵守你所在
-              地区的法律法规。请在下方输入 <b>{ADULT_SOURCES_PHRASE}</b> 以确认。
-            </p>
-            <input
-              className="close-ask-in"
-              value={adultText}
-              autoFocus
-              placeholder={ADULT_SOURCES_PHRASE}
-              aria-label={`输入 ${ADULT_SOURCES_PHRASE} 以开启`}
-              onChange={(e) => setAdultText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") enableAdult();
-              }}
-            />
-            <div className="close-ask-acts">
-              <button type="button" className="set-btn" onClick={() => setAdultAsk(false)}>
-                取消
-              </button>
-              <button type="button" className="set-btn danger" disabled={!adultOk} onClick={enableAdult}>
-                确认开启
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       {/* [lc-2091] 关闭更新提醒的二次确认（玻璃浮层，复用 .close-ask 同套样式 —— 原生
           window.confirm 是系统白框，与整体视觉不符）。确定才真正写配置。 */}
       {ALLOW_SELF_UPDATE && confirmUpdateOff && (

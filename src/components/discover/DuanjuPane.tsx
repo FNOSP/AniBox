@@ -253,6 +253,14 @@ export function DuanjuPane() {
   // 解锁入口在 设置 → 通用 → 短剧 18+ 站源（需手动输入确认语），这里只订阅状态。
   const [adultOn, setAdultOn] = useState(adultSourcesEnabled);
   useEffect(() => onAdultSourcesChange(() => setAdultOn(adultSourcesEnabled())), []);
+  useEffect(() => {
+    const onChanged = () => {
+      setHealth(readHealth());
+      setAdultOn(adultSourcesEnabled());
+    };
+    window.addEventListener("anibox:duanju-changed", onChanged);
+    return () => window.removeEventListener("anibox:duanju-changed", onChanged);
+  }, []);
   // 锁上时若当前正停在 18+ 站源（比如刚在设置里关掉）→ 退回红果
   useEffect(() => {
     if (!adultOn && isAdultSource(source)) setSource("hongguo");

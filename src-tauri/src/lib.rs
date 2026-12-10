@@ -4136,6 +4136,7 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
     {
         cfg.webrs_panel_enabled = false;
         cfg.iptv_sources.clear();
+        cfg.iptv_source_uas.clear();
     }
     #[cfg(not(feature = "store"))]
     let iptv_defaults = iptv::default_sources();
@@ -4210,6 +4211,7 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
         // [lc-2190] 发现页 IPTV 直播源（空 = 内置公共聚合源；iptvDefaultSources 仅供占位提示）
         "iptvSources": cfg.iptv_sources,
         "iptvDefaultSources": iptv_defaults,
+        "iptvSourceUas": cfg.iptv_source_uas,
     });
     if let Some(obj) = out.as_object_mut() {
         obj.insert(
@@ -4472,10 +4474,26 @@ async fn set_settings(
             .collect();
         cfg.iptv_sources = iptv::normalize_sources(&raw)?;
     }
+    #[cfg(not(feature = "store"))]
+    if let Some(v) = arg.get("iptvSourceUas") {
+        let obj = v.as_object().ok_or("iptvSourceUas 必须是对象")?;
+        let mut next = std::collections::HashMap::new();
+        for (raw_url, ua_val) in obj {
+            let ua = ua_val.as_str().unwrap_or("").trim();
+            if ua.is_empty() {
+                continue;
+            }
+            if let Ok(norm) = iptv::normalize_source(raw_url) {
+                next.insert(norm, ua.to_string());
+            }
+        }
+        cfg.iptv_source_uas = next;
+    }
     #[cfg(feature = "store")]
     {
         cfg.webrs_panel_enabled = false;
         cfg.iptv_sources.clear();
+        cfg.iptv_source_uas.clear();
     }
     config::save(&app, &cfg).await?;
     *state.config.write().await = cfg.clone();
@@ -4565,6 +4583,7 @@ async fn set_settings(
         // [lc-2190] 发现页 IPTV 直播源
         "iptvSources": cfg.iptv_sources,
         "iptvDefaultSources": iptv_defaults,
+        "iptvSourceUas": cfg.iptv_source_uas,
     });
     if let Some(obj) = out.as_object_mut() {
         obj.insert(

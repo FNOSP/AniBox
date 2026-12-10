@@ -135,3 +135,6 @@
 
 /* 赞助支持弹窗（微信赞赏码 + 爱发电入口） */
 @import "./74-sponsor-modal.css";
+
+/* 设置面板重做与「源」管理中心 */
+@import "./75-settings-redesign.css";

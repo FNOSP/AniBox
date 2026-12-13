@@ -115,6 +115,8 @@ mod history;
 // [lc-2190] 发现页 IPTV 栏：自托管 iPTV（akiralereal/iptv）播放列表（取+解析+播，地址可配置）
 #[cfg(not(feature = "store"))]
 mod iptv;
+#[cfg(not(feature = "store"))]
+mod iptv_parser;
 mod libmpv;
 // [library-cover] 首页媒体库卡片自定义封面：app_data_dir 落盘 + /__cover 协议读取
 mod libcover;

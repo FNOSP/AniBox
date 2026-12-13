@@ -20,6 +20,9 @@
 //! NOT IMPLEMENTED（后续接入）：EPG 节目单（m3u 头部 x-tvg-url 有现成地址）、回看（catchup 参数）。
 
 use serde_json::{json, Value};
+use crate::iptv_parser::{self, ParsedSource};
+#[cfg(test)]
+use crate::iptv_parser::{attach_headers_to_groups, parse_m3u, parse_txt_channels};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -171,105 +174,6 @@ fn cache_key(sources: &[String]) -> String {
 }
 
 
-/// 读 `key="value"` 形态的 EXTINF 属性（tvg-name / tvg-logo / group-title）。
-fn ext_attr(attrs: &str, key: &str) -> String {
-    let pat = format!("{key}=\"");
-    if let Some(i) = attrs.find(&pat) {
-        let rest = &attrs[i + pat.len()..];
-        if let Some(j) = rest.find('"') {
-            return rest[..j].trim().to_string();
-        }
-    }
-    String::new()
-}
-
-/// 解析 m3u 文本 → 分组频道列表（保持出现顺序）。
-/// 同组同名只留第一条：上游已是「每频道择优」，后面的重复多为备用线路（换台都用不上）。
-fn parse_m3u(text: &str) -> Vec<Value> {
-    // [lc-2096] 同一频道**收集全部线路**（`urls` 数组），不再只留第一条 ——
-    // 实测上游大量首条线路已死（CCTV8 43KB/s、CCTV5 切片 404），必须有多条可回退。
-    let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
-    // (group, name) → (group_idx, chan_idx)
-    let mut at: HashMap<(String, String), (usize, usize)> = HashMap::new();
-    // cur = 上一条 #EXTINF 解析出的（频道名, 台标, 分组），等下一行非注释行给 URL。
-    let mut cur: Option<(String, String, String)> = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("#EXTINF") {
-            // 标准形态：#EXTINF:-1 tvg-name="…" tvg-logo="…" group-title="…", 频道名
-            let after = rest.split_once(':').map(|x| x.1).unwrap_or(rest);
-            let (attrs, name) = match after.split_once(',') {
-                Some((a, n)) => (a, n.trim()),
-                None => (after, ""),
-            };
-            let name = if name.is_empty() {
-                ext_attr(attrs, "tvg-name")
-            } else {
-                name.to_string()
-            };
-            let logo = ext_attr(attrs, "tvg-logo");
-            let group = {
-                let g = ext_attr(attrs, "group-title");
-                if g.is_empty() { "其他".to_string() } else { g }
-            };
-            // 上游把「更新时间」元数据、以及部署方自己的「公告 / 教程」短视频都伪装成频道分组 ——
-            // 不是电视频道，整组滤掉（akiralereal/iptv 的公告组里是入群/登录教程 mp4）。
-            if group == "更新时间" || group == "公告" {
-                cur = None;
-                continue;
-            }
-            // [lc-2096] 「支持作者」是作者的打赏广告位（tvg-id=izbds，URL 指向百度网盘的
-            // 宣传 mp4），不是电视频道 —— 无论落在哪个分组都剔除。
-            if name.contains("支持作者") || ext_attr(attrs, "tvg-id") == "izbds" {
-                cur = None;
-                continue;
-            }
-            cur = Some((name, logo, group));
-            continue;
-        }
-        if line.starts_with('#') {
-            continue;
-        }
-        // 非注释非空行 = 上一条 EXTINF 的播放地址。
-        if let Some((name, logo, group)) = cur.take() {
-            if name.is_empty() || line.is_empty() {
-                continue;
-            }
-            let key = (group.clone(), name.clone());
-            if let Some(&(gi, ci)) = at.get(&key) {
-                // 同频道再来一条 = 备用线路：追加进 urls（去重），并补首个非空台标
-                let ch = &mut groups[gi].1[ci];
-                if let Some(arr) = ch.get_mut("urls").and_then(|v| v.as_array_mut()) {
-                    if !arr.iter().any(|x| x.as_str() == Some(line)) {
-                        arr.push(json!(line));
-                    }
-                }
-                if ch.get("logo").and_then(|v| v.as_str()).unwrap_or("").is_empty() && !logo.is_empty() {
-                    ch["logo"] = json!(logo);
-                }
-                continue;
-            }
-            let entry = json!({ "name": name, "logo": logo, "url": line, "urls": [line] });
-            let gi = match groups.iter().position(|(g, _)| *g == group) {
-                Some(i) => i,
-                None => {
-                    groups.push((group.clone(), Vec::new()));
-                    groups.len() - 1
-                }
-            };
-            groups[gi].1.push(entry);
-            at.insert(key, (gi, groups[gi].1.len() - 1));
-        }
-    }
-    groups
-        .into_iter()
-        .map(|(name, channels)| json!({ "name": name, "channels": channels }))
-        .collect()
-}
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -277,119 +181,96 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 解析 TVBox TXT 频道列表格式：
-///   `央视频道,#genre#`
-///   `CCTV1,http://...`（支持 `#` 拆分多条线路）
-fn parse_txt_channels(text: &str) -> Vec<Value> {
-    let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
-    let mut at: HashMap<(String, String), (usize, usize)> = HashMap::new();
-    let mut cur_group = "直播频道".to_string();
-    for raw_line in text.lines() {
-        let line = raw_line.trim().trim_start_matches('\u{feff}');
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((left, right)) = line.split_once(',') else {
-            continue;
-        };
-        let left = left.trim();
-        let right = right.trim();
-        if right.eq_ignore_ascii_case("#genre#") {
-            if !left.is_empty() {
-                cur_group = left.to_string();
-            }
-            continue;
-        }
-        if left.is_empty() || right.is_empty() {
-            continue;
-        }
-        if cur_group == "更新时间" || cur_group == "公告" || left.contains("支持作者") {
-            continue;
-        }
-        // TVBox TXT 允许用 `#` 在同一行拼多条备线
-        let line_urls: Vec<String> = right
-            .split('#')
-            .map(str::trim)
-            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-            .map(str::to_string)
-            .collect();
-        if line_urls.is_empty() {
-            continue;
-        }
-        let key = (cur_group.clone(), left.to_string());
-        if let Some(&(gi, ci)) = at.get(&key) {
-            if let Some(arr) = groups[gi].1[ci].get_mut("urls").and_then(|v| v.as_array_mut()) {
-                for u in line_urls {
-                    if !arr.iter().any(|x| x.as_str() == Some(u.as_str())) {
-                        arr.push(json!(u));
-                    }
-                }
-            }
-            continue;
-        }
-        let first = line_urls[0].clone();
-        let entry = json!({
-            "name": left,
-            "logo": "",
-            "url": first,
-            "urls": line_urls,
-        });
-        let gi = match groups.iter().position(|(g, _)| *g == cur_group) {
-            Some(i) => i,
-            None => {
-                groups.push((cur_group.clone(), Vec::new()));
-                groups.len() - 1
-            }
-        };
-        groups[gi].1.push(entry);
-        at.insert(key, (gi, groups[gi].1.len() - 1));
+/// 空壳软件常用 UA：上游拦截 `AniBox/1.0` 返回 401/403 且用户未填自定义 UA 时自动重试一次。
+const FALLBACK_SHELL_UA: &str = "okHttp/Mod-1.5.0.0";
+
+/// 用指定 UA/Referer 发送一次 GET 请求。
+async fn send_get(
+    url: &str,
+    ua: Option<&str>,
+    referer: Option<&str>,
+) -> Result<reqwest::Response, String> {
+    let mut rb = crate::mirror_sign::maybe_apply_own_auth(client().get(url), url, "GET", "");
+    if let Some(u) = ua.map(str::trim).filter(|s| !s.is_empty()) {
+        rb = rb.header("user-agent", u);
     }
-    groups
-        .into_iter()
-        .map(|(name, channels)| json!({ "name": name, "channels": channels }))
-        .collect()
+    if let Some(r) = referer.map(str::trim).filter(|s| !s.is_empty()) {
+        rb = rb.header("referer", r);
+    }
+    rb.send().await.map_err(|e| format!("{url}: {e}"))
 }
 
-/// 给解析出的全部频道挂上源级自定义 User-Agent（若有）。
-fn attach_ua_to_groups(groups: &mut [Value], ua: Option<&str>) {
-    let Some(u) = ua.map(str::trim).filter(|s| !s.is_empty()) else {
-        return;
-    };
-    for g in groups.iter_mut() {
-        if let Some(chs) = g.get_mut("channels").and_then(|v| v.as_array_mut()) {
-            for ch in chs.iter_mut() {
-                if let Some(obj) = ch.as_object_mut() {
-                    obj.insert("ua".into(), json!(u));
-                }
+/// 拉取一个源并解析（支持 M3U / TVBox TXT `#genre#` / JSON / 单路 HLS）。
+/// 允许通过管道符在源地址后附带请求头：`url|User-Agent=...&Referer=...`。
+async fn fetch_one_inner(
+    src: &str,
+    custom_ua: Option<&str>,
+    custom_ref: Option<&str>,
+    allow_follow_refs: bool,
+) -> Result<Vec<Value>, String> {
+    let (clean_src, inline_hdr) = iptv_parser::split_url_and_headers(src);
+    let eff_ua = custom_ua
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(inline_hdr.ua.as_deref());
+    let eff_ref = custom_ref
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(inline_hdr.referer.as_deref());
+
+    let mut resp = send_get(&clean_src, eff_ua, eff_ref).await?;
+    // 未显式指定自定义 UA 且被 401/403 拒绝 → 用空壳常见 UA 重试一次
+    if eff_ua.is_none()
+        && matches!(resp.status().as_u16(), 401 | 403)
+    {
+        if let Ok(retry_resp) = send_get(&clean_src, Some(FALLBACK_SHELL_UA), eff_ref).await {
+            if retry_resp.status().is_success() {
+                resp = retry_resp;
             }
         }
     }
-}
-
-/// 拉一个源并解析（支持 M3U 与 TVBox TXT `#genre#` 格式，失败返回 Err）。
-async fn fetch_one(src: &str, custom_ua: Option<&str>) -> Result<Vec<Value>, String> {
-    let mut rb = crate::mirror_sign::maybe_apply_own_auth(client().get(src), src, "GET", "");
-    if let Some(ua) = custom_ua.map(str::trim).filter(|s| !s.is_empty()) {
-        rb = rb.header("user-agent", ua);
-    }
-    let resp = rb
-        .send()
-        .await
-        .map_err(|e| format!("{src}: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("{src}: HTTP {}", resp.status()));
+        return Err(format!("{clean_src}: HTTP {}", resp.status()));
     }
-    let text = resp.text().await.map_err(|e| format!("{src}: {e}"))?;
-    let mut groups = if text.contains("#EXTINF") {
-        parse_m3u(&text)
-    } else {
-        parse_txt_channels(&text)
+    let text = resp.text().await.map_err(|e| format!("{clean_src}: {e}"))?;
+    let Some(parsed) = iptv_parser::parse_playlist(&clean_src, &text) else {
+        return Err(format!(
+            "{clean_src}: 返回内容不是有效的 M3U/TXT/JSON/HLS 直播源"
+        ));
     };
-    if groups.is_empty() {
-        return Err(format!("{src}: 返回内容不是有效的 m3u/txt 直播源"));
+    match parsed {
+        ParsedSource::Groups(mut groups) => {
+            iptv_parser::attach_headers_to_groups(&mut groups, eff_ua, eff_ref);
+            Ok(groups)
+        }
+        ParsedSource::LiveRefs(refs) => {
+            if !allow_follow_refs {
+                return Err(format!("{clean_src}: 嵌套的 lives 引用超过 1 层，已跳过"));
+            }
+            let mut merged: Vec<Value> = Vec::new();
+            let mut sub_errs: Vec<String> = Vec::new();
+            for r in refs.into_iter().take(MAX_SOURCES) {
+                let sub_ua = r.ua.as_deref().or(eff_ua);
+                let sub_ref = r.referer.as_deref().or(eff_ref);
+                match Box::pin(fetch_one_inner(&r.url, sub_ua, sub_ref, false)).await {
+                    Ok(g) => merged = merge_groups(merged, g),
+                    Err(e) => sub_errs.push(e),
+                }
+            }
+            if merged.is_empty() {
+                return Err(format!(
+                    "{clean_src}: lives 子源全部失败（{}）",
+                    sub_errs.join("；")
+                ));
+            }
+            Ok(merged)
+        }
     }
-    attach_ua_to_groups(&mut groups, custom_ua);
-    Ok(groups)
+}
+
+/// 拉一个源并解析（外部入口，允许跟进一层 TVBox `lives` JSON 引用）。
+async fn fetch_one(src: &str, custom_ua: Option<&str>) -> Result<Vec<Value>, String> {
+    fetch_one_inner(src, custom_ua, None, true).await
 }
 
 /// 把多个源的解析结果合并成一份：按 (分组名, 频道名) 归并，线路全部并进 `urls`
@@ -456,6 +337,13 @@ fn merge_groups(mut acc: Vec<Value>, incoming: Vec<Value>) -> Vec<Value> {
                         if let Some(u) = ch.get("ua").and_then(|v| v.as_str()) {
                             if !u.is_empty() {
                                 cur["ua"] = json!(u);
+                            }
+                        }
+                    }
+                    if cur.get("referer").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                        if let Some(r) = ch.get("referer").and_then(|v| v.as_str()) {
+                            if !r.is_empty() {
+                                cur["referer"] = json!(r);
                             }
                         }
                     }
@@ -564,12 +452,21 @@ pub async fn iptv_channels_get(state: tauri::State<'_, crate::AppState>) -> Resu
 pub async fn iptv_sources_test(
     state: tauri::State<'_, crate::AppState>,
     sources: Vec<String>,
+    uas: Option<HashMap<String, String>>,
 ) -> Result<String, String> {
     let mut list = normalize_sources(&sources)?;
     if list.is_empty() {
         list = default_sources();
     }
-    let source_uas = state.config.read().await.iptv_source_uas.clone();
+    let mut source_uas = state.config.read().await.iptv_source_uas.clone();
+    if let Some(overrides) = uas {
+        for (k, v) in overrides {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                source_uas.insert(k, trimmed.to_string());
+            }
+        }
+    }
     let mut set = tokio::task::JoinSet::new();
     for (i, src) in list.iter().enumerate() {
         let src = src.clone();
@@ -622,11 +519,14 @@ pub async fn iptv_sources_test(
 /// [lc-2102] 从「能不能播」升级为「**跑多快**」：合并多源后一个频道常有 2～20 条备线，
 /// 只挑「第一条能通」可能挑到 43KB/s 的死链（实测 CCTV8 就是），必须按实测速度择优。
 /// 直播至少需要 ~300KB/s（1080p 约 2-4Mbps），低于阈值的线路不选。
-async fn probe_speed(url: &str, custom_ua: Option<&str>) -> u64 {
+async fn probe_speed(url: &str, custom_ua: Option<&str>, custom_ref: Option<&str>) -> u64 {
     let c = client();
     let mut req = c.get(url).timeout(std::time::Duration::from_secs(6));
     if let Some(ua) = custom_ua.map(str::trim).filter(|s| !s.is_empty()) {
         req = req.header("user-agent", ua);
+    }
+    if let Some(rf) = custom_ref.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.header("referer", rf);
     }
     let resp = match req.send().await {
         Ok(r) => r,
@@ -666,6 +566,9 @@ async fn probe_speed(url: &str, custom_ua: Option<&str>) -> u64 {
     if let Some(ua) = custom_ua.map(str::trim).filter(|s| !s.is_empty()) {
         seg_req = seg_req.header("user-agent", ua);
     }
+    if let Some(rf) = custom_ref.map(str::trim).filter(|s| !s.is_empty()) {
+        seg_req = seg_req.header("referer", rf);
+    }
     let seg_resp = match seg_req.send().await {
         Ok(r) => r,
         Err(_) => return 0,
@@ -704,9 +607,13 @@ pub async fn iptv_play(
     url: String,
     urls: Option<Vec<String>>,
     ua: Option<String>,
+    referer: Option<String>,
 ) -> Result<(), String> {
     let cfg = state.config.read().await.clone();
     let eff_ua = ua
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let eff_ref = referer
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     crate::fnos_progress::begin("", "");
@@ -727,7 +634,8 @@ pub async fn iptv_play(
         for (i, u) in cands.iter().take(PROBE_MAX).enumerate() {
             let u = u.clone();
             let ua_c = eff_ua.clone();
-            set.spawn(async move { (i, probe_speed(&u, ua_c.as_deref()).await) });
+            let rf_c = eff_ref.clone();
+            set.spawn(async move { (i, probe_speed(&u, ua_c.as_deref(), rf_c.as_deref()).await) });
         }
         let mut best: Option<(usize, u64)> = None;
         while let Some(r) = set.join_next().await {
@@ -764,7 +672,7 @@ pub async fn iptv_play(
             }
         }
     }
-    let headers = crate::player::HttpHeaders::new(None, eff_ua);
+    let headers = crate::player::HttpHeaders::new(eff_ref, eff_ua);
     let header_ref = if headers.needs_relay() { Some(&headers) } else { None };
     crate::player::launch(
         &app, &state, &cfg, &picked, title.trim(), 0.0, 0.0, header_ref, &[], None, true,
@@ -1001,7 +909,7 @@ mod tests {
                 .find(|u| u.starts_with("http"))
                 .expect("至少有一条频道地址")
                 .to_string();
-            let bps = probe_speed(&first, None).await;
+            let bps = probe_speed(&first, None, None).await;
             println!("[lc-2190] 探活 {first} → {}KB/s", bps / 1024);
             assert!(bps > 0, "302 网关线路探活失败：{first}");
         });
@@ -1033,7 +941,7 @@ mod tests {
             "湖南卫视,https://b/hn.m3u8\n",
         );
         let mut groups = parse_txt_channels(txt);
-        attach_ua_to_groups(&mut groups, Some("okHttp/Mod-1.5"));
+        attach_headers_to_groups(&mut groups, Some("okHttp/Mod-1.5"), None);
         assert_eq!(groups.len(), 2);
         let c1 = &groups[0]["channels"][0];
         assert_eq!(c1["name"], "CCTV1");

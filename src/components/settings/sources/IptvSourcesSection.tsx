@@ -90,7 +90,13 @@ export function IptvSourcesSection({
     setNote(null);
     try {
       const urls = entries.map((e) => e.url.trim()).filter(Boolean);
-      const res = await invoke<string>("iptv_sources_test", { sources: urls });
+      const uas: Record<string, string> = {};
+      for (const e of entries) {
+        const u = e.url.trim();
+        const ua = e.ua.trim();
+        if (u && ua) uas[u] = ua;
+      }
+      const res = await invoke<string>("iptv_sources_test", { sources: urls, uas });
       setNote({ tone: "ok", text: res });
     } catch (e) {
       setNote({ tone: "err", text: String(e) });
@@ -191,7 +197,7 @@ export function IptvSourcesSection({
           <div className="src-form-grid">
             <input
               className="set-input"
-              placeholder="直播源地址（支持 M3U、TXT 频道表、.php 网关或自托管根地址）"
+              placeholder="直播源地址（支持 M3U、TXT、JSON/lives、.php 网关或单路 .m3u8）"
               value={newUrl}
               disabled={busy || saving}
               onChange={(e) => setNewUrl(e.target.value)}

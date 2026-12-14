@@ -1,0 +1,674 @@
+package com.anibox.core.network
+
+import com.anibox.core.model.FnEpisode
+import com.anibox.core.model.FnHomeData
+import com.anibox.core.model.FnLibrary
+import com.anibox.core.model.FnMediaItem
+import com.anibox.core.model.FnPagedItems
+import com.anibox.core.model.FnPlayInfo
+import com.anibox.core.model.FnSeason
+import com.anibox.core.model.FnSession
+import com.anibox.core.model.FnStreamInfo
+import com.anibox.core.model.FnTrackItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import java.io.File
+import java.net.URI
+import java.net.URLEncoder
+import java.security.MessageDigest
+import kotlin.math.roundToLong
+import okhttp3.Cache
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+
+/**
+ * 飞牛影视媒体数据仓库（媒体库、继续观看、媒体项列表、详情 Logo 补齐、鉴权海报字节）。
+ */
+class FnMediaRepository(
+    private val apiClient: FnApiClient,
+    private val bgmSecret: String = "",
+    cacheDir: File? = null,
+) {
+    private val imgDiskDir: File? = cacheDir?.let { File(it, "img_disk_7d").apply { mkdirs() } }
+    private val dataDiskCache: DiscoverDiskCache? = cacheDir?.let { DiscoverDiskCache(it) }
+    private val imageHttp: OkHttpClient = buildImageClient(cacheDir)
+
+    suspend fun loadHomeData(session: FnSession): Result<FnHomeData> = coroutineScope {
+        runCatching {
+            val libsDeferred = async { fetchLibraries(session) }
+            val continueDeferred = async { runCatching { fetchContinueWatching(session) }.getOrDefault(emptyList()) }
+
+            val libraries = libsDeferred.await()
+            val itemsMap = linkedMapOf<String, List<FnMediaItem>>()
+            libraries.take(6).forEach { lib ->
+                val list = runCatching { fetchLibraryItems(session, lib.guid, pageSize = 18) }
+                    .getOrDefault(emptyList())
+                itemsMap[lib.guid] = list
+            }
+
+            // 轮播图只取真实剧集 / 电影（Movie / TV），不拿 continueWatching 的单集截图
+            val heroCandidates = itemsMap.values
+                .flatten()
+                .distinctBy { it.guid }
+                .filter { it.type != "Episode" && (!it.backdropPath.isNullOrBlank() || !it.posterPath.isNullOrBlank()) }
+                .take(6)
+
+            // 并发拉取前 6 张轮播图的详情，补齐清晰的 backdrops 与透明底 logo
+            val enrichedHeroes = heroCandidates.map { candidate ->
+                async { enrichHeroDetail(session, candidate) }
+            }.awaitAll()
+
+            FnHomeData(
+                libraries = libraries,
+                continueWatching = continueDeferred.await(),
+                itemsByLibrary = itemsMap,
+                heroItems = enrichedHeroes,
+            )
+        }
+    }
+
+    private suspend fun enrichHeroDetail(session: FnSession, item: FnMediaItem): FnMediaItem {
+        val resp = runCatching {
+            apiClient.call(session.server, "/v/api/v1/item/${item.guid}", "GET", session.token, null)
+        }.getOrNull() ?: return item
+        val data = resp["data"] as? JsonObject ?: resp
+        val backdrop = extractImagePath(data, listOf("backdrops", "backdrop", "backdrop_path")) ?: item.backdropPath
+        val poster = extractImagePath(data, listOf("poster", "posters")) ?: item.posterPath
+        val logo = extractImagePath(data, listOf("logo", "logo_path", "clearlogo")) ?: item.logoPath
+        val overview = data.str("overview") ?: item.overview
+        val score = data.double("vote_average") ?: item.voteAverage
+        return item.copy(
+            backdropPath = backdrop,
+            posterPath = poster,
+            logoPath = logo,
+            overview = overview,
+            voteAverage = score,
+        )
+    }
+
+    suspend fun fetchLibraries(session: FnSession): List<FnLibrary> {
+        val resp = apiClient.call(session.server, "/v/api/v1/mediadb/list", "GET", session.token, null)
+        val arr = extractArray(resp)
+        return arr.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val guid = obj.str("guid") ?: obj.str("id") ?: return@mapNotNull null
+            val name = obj.str("name") ?: obj.str("title") ?: "媒体库"
+            FnLibrary(
+                guid = guid,
+                name = name,
+                category = obj.str("category").orEmpty(),
+            )
+        }
+    }
+
+    suspend fun fetchContinueWatching(session: FnSession): List<FnMediaItem> {
+        val resp = apiClient.call(session.server, "/v/api/v1/play/list", "GET", session.token, null)
+        val arr = extractArray(resp)
+        return arr.mapNotNull { parseMediaItem(it) }
+    }
+
+    suspend fun fetchLibraryItems(
+        session: FnSession,
+        ancestorGuid: String,
+        page: Int = 1,
+        pageSize: Int = 18,
+    ): List<FnMediaItem> = fetchLibraryPage(session, ancestorGuid, page, pageSize).items
+
+    suspend fun fetchLibraryPage(
+        session: FnSession,
+        ancestorGuid: String,
+        page: Int = 1,
+        pageSize: Int = 24,
+    ): FnPagedItems {
+        val body = buildJsonObject {
+            put("ancestor_guid", JsonPrimitive(ancestorGuid))
+            put("exclude_grouped_video", JsonPrimitive(1))
+            put("sort_type", JsonPrimitive("DESC"))
+            put("sort_column", JsonPrimitive("create_time"))
+            put("page", JsonPrimitive(page))
+            put("page_size", JsonPrimitive(pageSize))
+            put(
+                "tags",
+                buildJsonObject {
+                    put("type", JsonArray(listOf(JsonPrimitive("Movie"), JsonPrimitive("TV"))))
+                },
+            )
+        }
+        val resp = apiClient.call(session.server, "/v/api/v1/item/list", "POST", session.token, body)
+        val items = extractArray(resp).mapNotNull { parseMediaItem(it) }
+        val dataObj = resp["data"] as? JsonObject
+        val total = dataObj?.int("total") ?: items.size
+        val hasMore = (page * pageSize) < total && items.isNotEmpty()
+        return FnPagedItems(items = items, total = total, page = page, hasMore = hasMore)
+    }
+
+    suspend fun fetchItemDetail(session: FnSession, guid: String): FnMediaItem? {
+        val resp = apiClient.call(session.server, "/v/api/v1/item/$guid", "GET", session.token, null)
+        val data = resp["data"] as? JsonObject ?: return null
+        return parseMediaItem(data)
+    }
+
+    suspend fun fetchSeasons(session: FnSession, seriesGuid: String): List<FnSeason> {
+        val resp = apiClient.call(session.server, "/v/api/v1/season/list/$seriesGuid", "GET", session.token, null)
+        return extractArray(resp).mapIndexedNotNull { idx, el ->
+            val obj = el as? JsonObject ?: return@mapIndexedNotNull null
+            val guid = obj.str("guid") ?: return@mapIndexedNotNull null
+            val num = obj.int("season_number") ?: obj.int("seasonNumber") ?: (idx + 1)
+            val rawTitle = obj.str("title").orEmpty()
+            val title = rawTitle.ifBlank { "第 $num 季" }
+            val epCount = obj.int("episode_count") ?: obj.int("child_count") ?: obj.int("number_of_episodes") ?: 0
+            FnSeason(
+                guid = guid,
+                title = title,
+                seasonNumber = num,
+                episodeCount = epCount,
+                posterPath = extractImagePath(obj, listOf("poster", "cover")),
+            )
+        }
+    }
+
+    suspend fun fetchEpisodes(session: FnSession, seasonGuid: String): List<FnEpisode> {
+        val resp = apiClient.call(session.server, "/v/api/v1/episode/list/$seasonGuid", "GET", session.token, null)
+        return extractArray(resp).mapIndexedNotNull { idx, el ->
+            val obj = el as? JsonObject ?: return@mapIndexedNotNull null
+            val guid = obj.str("guid") ?: return@mapIndexedNotNull null
+            val seasonNum = obj.int("season_number") ?: obj.int("seasonNumber") ?: 1
+            val epNum = obj.int("episode_number") ?: obj.int("episodeNumber") ?: (idx + 1)
+            val title = obj.str("title") ?: obj.str("name") ?: "第 $epNum 集"
+            FnEpisode(
+                guid = guid,
+                title = title,
+                seasonNumber = seasonNum,
+                episodeNumber = epNum,
+                overview = obj.str("overview").orEmpty(),
+                stillPath = extractImagePath(obj, listOf("poster", "still_path", "cover", "backdrops")),
+                watchedSec = obj.double("ts") ?: obj.double("watched_time") ?: 0.0,
+                durationSec = obj.double("duration") ?: 0.0,
+                watched = (obj["watched"] as? JsonPrimitive)?.booleanOrNull == true ||
+                    (obj.int("watched") == 1),
+            )
+        }
+    }
+
+    suspend fun fetchStreamInfo(session: FnSession, itemGuid: String): FnStreamInfo? {
+        val resp = runCatching {
+            apiClient.call(session.server, "/v/api/v1/stream/list/$itemGuid", "GET", session.token, null)
+        }.getOrNull() ?: return null
+        val data = (resp["data"] as? JsonObject) ?: resp
+
+        val files = (data["files"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val firstFile = files.firstOrNull()
+        val filePath = firstFile?.str("path").orEmpty()
+        val fileName = filePath.substringAfterLast('/').substringAfterLast('\\')
+            .ifBlank { firstFile?.str("name").orEmpty() }
+        val fileSize = (firstFile?.get("size") as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+        val container = firstFile?.str("format").orEmpty()
+            .ifBlank { fileName.substringAfterLast('.', "") }
+            .uppercase()
+        val fileDuration = (firstFile?.get("duration") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: 0.0
+        val fileBitrate = (firstFile?.get("bitrate") as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+
+        val videoArr = (data["video_streams"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val firstVideo = videoArr.firstOrNull()
+        val vw = (firstVideo?.get("width") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+        val vh = (firstVideo?.get("height") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+        val resolutionPx = if (vw > 0 && vh > 0) "${vw}×${vh}" else ""
+        val fpsLabel = formatFps(
+            firstVideo?.str("avg_frame_rate").orEmpty()
+                .ifBlank { firstVideo?.str("r_frame_rate").orEmpty() }
+        )
+        val rawBits = (firstVideo?.get("bits_per_raw_sample") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+        val bitDepth = if (rawBits > 0) "${rawBits}-bit" else ""
+        val aspectRatio = firstVideo?.str("display_aspect_ratio").orEmpty()
+        val videoBps = (firstVideo?.get("bps") as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+
+        val videos = videoArr.map { o ->
+            val res = o.str("resolution_type") ?: o.str("resolution").orEmpty()
+            val codec = o.str("codec_name") ?: o.str("codec").orEmpty()
+            val hdr = o.str("color_range_type").orEmpty()
+            FnTrackItem(
+                guid = o.str("media_guid") ?: o.str("guid").orEmpty(),
+                title = listOf(res, codec.uppercase(), hdr).filter { it.isNotBlank() }.joinToString("  "),
+                codec = codec,
+                detail = o.str("display_aspect_ratio").orEmpty(),
+            )
+        }
+        val audios = (data["audio_streams"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val lang = o.str("language").orEmpty()
+            val codec = o.str("codec_name") ?: o.str("codec").orEmpty()
+            val ch = o.str("channel_layout").orEmpty()
+            FnTrackItem(
+                guid = o.str("guid").orEmpty(),
+                title = o.str("title").orEmpty().ifBlank {
+                    listOf(lang.uppercase(), codec.uppercase(), ch).filter { it.isNotBlank() }.joinToString("  ")
+                },
+                language = lang,
+                codec = codec,
+            )
+        }
+        val subs = (data["subtitle_streams"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val lang = o.str("language").orEmpty()
+            val codec = o.str("codec_name") ?: o.str("format").orEmpty()
+            FnTrackItem(
+                guid = o.str("guid").orEmpty(),
+                title = o.str("title").orEmpty().ifBlank {
+                    listOf(lang.uppercase(), codec.uppercase()).filter { it.isNotBlank() }.joinToString("  ")
+                },
+                language = lang,
+                codec = codec,
+            )
+        }
+
+        return FnStreamInfo(
+            fileName = fileName,
+            filePath = filePath,
+            fileSizeBytes = fileSize,
+            containerFormat = container,
+            bitrateBps = if (fileBitrate > 0L) fileBitrate else videoBps,
+            resolutionPx = resolutionPx,
+            fpsLabel = fpsLabel,
+            bitDepth = bitDepth,
+            aspectRatio = aspectRatio,
+            durationSec = fileDuration,
+            videoTracks = videos,
+            audioTracks = audios,
+            subtitleTracks = subs,
+        )
+    }
+
+    private fun formatFps(raw: String): String {
+        val text = raw.trim()
+        if (text.isBlank() || text == "0/0") return ""
+        val fps = if (text.contains('/')) {
+            val parts = text.split('/')
+            val num = parts.getOrNull(0)?.toDoubleOrNull() ?: 0.0
+            val den = parts.getOrNull(1)?.toDoubleOrNull() ?: 1.0
+            if (den > 0.0) num / den else 0.0
+        } else {
+            text.toDoubleOrNull() ?: 0.0
+        }
+        if (fps <= 0.0) return ""
+        return if (kotlin.math.abs(fps - fps.roundToLong()) < 0.05) {
+            "${fps.roundToLong()} fps"
+        } else {
+            String.format(java.util.Locale.US, "%.2f fps", fps)
+        }
+    }
+
+    /**
+     * 真实播放取链：POST /v/api/v1/play/info -> 构造无损直链 /v/api/v1/media/range/{media_guid} + 鉴权头。
+     * 若传入的是剧级 guid（TV），自动降钻取第 1 季第 1 集再取链。
+     */
+    suspend fun fetchPlayInfo(session: FnSession, targetGuid: String): Result<FnPlayInfo> = runCatching {
+        var resolvedGuid = targetGuid.trim()
+        var infoObj = callPlayInfoRaw(session, resolvedGuid)
+        var mediaGuid = infoObj?.str("media_guid").orEmpty()
+
+        // 剧级 / 季级 guid 直接调 play/info 可能没有 media_guid -> 自动查第一季第一集
+        if (mediaGuid.isEmpty()) {
+            val seasons = runCatching { fetchSeasons(session, resolvedGuid) }.getOrDefault(emptyList())
+            val firstSeasonGuid = seasons.firstOrNull()?.guid ?: resolvedGuid
+            val episodes = runCatching { fetchEpisodes(session, firstSeasonGuid) }.getOrDefault(emptyList())
+            val firstEp = episodes.firstOrNull()
+                ?: error("该条目下暂无可播放的视频剧集")
+            resolvedGuid = firstEp.guid
+            infoObj = callPlayInfoRaw(session, resolvedGuid)
+            mediaGuid = infoObj?.str("media_guid").orEmpty()
+        }
+
+        if (infoObj == null || mediaGuid.isEmpty()) {
+            error("飞牛 play/info 未返回可播放的 media_guid")
+        }
+
+        val finalItemGuid = infoObj.str("guid") ?: resolvedGuid
+        val itemObj = infoObj["item"] as? JsonObject
+        val tvTitle = itemObj?.str("tv_title") ?: itemObj?.str("parent_title").orEmpty()
+        val epTitle = itemObj?.str("title") ?: infoObj.str("title").orEmpty()
+        val epNum = itemObj?.int("episode_number") ?: 0
+        val displayTitle = when {
+            tvTitle.isNotBlank() && epNum > 0 -> "$tvTitle 第${epNum}集"
+            tvTitle.isNotBlank() && epTitle.isNotBlank() && tvTitle != epTitle -> "$tvTitle · $epTitle"
+            epTitle.isNotBlank() -> epTitle
+            else -> tvTitle.ifBlank { "AniBox 播放" }
+        }
+
+        val streamPath = "/v/api/v1/media/range/$mediaGuid"
+        val streamUrl = "${FnServerUrl.normalize(session.server)}$streamPath"
+        val headers = apiClient.buildDirectStreamHeaders(session.token, streamPath)
+
+        FnPlayInfo(
+            itemGuid = finalItemGuid,
+            mediaGuid = mediaGuid,
+            videoGuid = infoObj.str("video_guid").orEmpty(),
+            audioGuid = infoObj.str("audio_guid").orEmpty(),
+            subtitleGuid = infoObj.str("subtitle_guid").orEmpty(),
+            title = displayTitle,
+            streamUrl = streamUrl,
+            headers = headers,
+            resumeSec = infoObj.double("ts") ?: itemObj?.double("ts") ?: 0.0,
+            durationSec = infoObj.double("duration") ?: itemObj?.double("duration") ?: 0.0,
+        )
+    }
+
+    private suspend fun callPlayInfoRaw(session: FnSession, itemGuid: String): JsonObject? {
+        val body = buildJsonObject { put("item_guid", JsonPrimitive(itemGuid)) }
+        val resp = runCatching {
+            apiClient.call(session.server, "/v/api/v1/play/info", "POST", session.token, body)
+        }.getOrNull() ?: return null
+        return (resp["data"] as? JsonObject) ?: resp
+    }
+
+    /**
+     * 播放进度回传飞牛（对齐 src-tauri/src/fnos_progress.rs:128-154）。
+     */
+    suspend fun reportPlayProgress(
+        session: FnSession,
+        playInfo: FnPlayInfo,
+        positionSec: Double,
+        durationSec: Double,
+    ): Result<Unit> = runCatching {
+        if (playInfo.itemGuid.isBlank() || playInfo.mediaGuid.isBlank()) return@runCatching
+        val host = runCatching { URI(FnServerUrl.normalize(session.server)).host.orEmpty() }
+            .getOrDefault("")
+            .ifBlank {
+                session.server.substringAfter("://").substringBefore("/").substringBefore(":")
+            }
+        val body = buildJsonObject {
+            put("item_guid", JsonPrimitive(playInfo.itemGuid))
+            put("media_guid", JsonPrimitive(playInfo.mediaGuid))
+            put("video_guid", JsonPrimitive(playInfo.videoGuid))
+            put("audio_guid", JsonPrimitive(playInfo.audioGuid))
+            put("subtitle_guid", JsonPrimitive(playInfo.subtitleGuid))
+            put("play_link", JsonPrimitive(host))
+            put("ts", JsonPrimitive(positionSec.coerceAtLeast(0.0).roundToLong()))
+            put("duration", JsonPrimitive(durationSec.coerceAtLeast(0.0).roundToLong()))
+        }
+        apiClient.call(session.server, "/v/api/v1/play/record", "POST", session.token, body)
+    }
+
+    /**
+     * 下载飞牛 NAS 外挂/内嵌字幕（对齐 webapp_stream.go:1130 GET /v/api/v1/subtitle/dl/{guid}）。
+     * 跨主机 302 重定向自动剥离飞牛私密头，落盘到 targetFile 供 libmpv/libass 原生渲染。
+     */
+    suspend fun downloadSubtitle(
+        session: FnSession,
+        subtitleGuid: String,
+        targetFile: File,
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = FnServerUrl.normalize(session.server)
+            val baseHost = runCatching { URI(base).host.orEmpty() }.getOrDefault("")
+            val noRedirectHttp = imageHttp.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .build()
+
+            var curUrl = "$base/v/api/v1/subtitle/dl/${URLEncoder.encode(subtitleGuid, "UTF-8")}"
+            var sameUpstream = true
+            var bytes: ByteArray? = null
+
+            for (hop in 0 until 6) {
+                val reqBuilder = Request.Builder().url(curUrl).get()
+                if (sameUpstream) {
+                    val path = runCatching { URI(curUrl).rawPath }.getOrDefault("/v/api/v1/subtitle/dl/$subtitleGuid")
+                    val headers = apiClient.buildDirectStreamHeaders(session.token, path)
+                    headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                } else {
+                    reqBuilder.header("User-Agent", "Mozilla/5.0 (Linux; Android) AniBoxAndroid/0.1")
+                }
+                noRedirectHttp.newCall(reqBuilder.build()).execute().use { resp ->
+                    val code = resp.code
+                    if (code in listOf(301, 302, 307, 308)) {
+                        val loc = resp.header("Location")?.trim().orEmpty()
+                        if (loc.isBlank()) error("字幕重定向地址为空")
+                        curUrl = if (loc.startsWith("http://") || loc.startsWith("https://")) loc else "$base$loc"
+                        val nextHost = runCatching { URI(curUrl).host.orEmpty() }.getOrDefault("")
+                        sameUpstream = nextHost.equals(baseHost, ignoreCase = true)
+                    } else if (resp.isSuccessful) {
+                        val body = resp.body?.bytes() ?: ByteArray(0)
+                        if (body.isEmpty()) error("字幕文件为空")
+                        bytes = body
+                    } else {
+                        error("字幕下载失败 HTTP $code")
+                    }
+                }
+                if (bytes != null) break
+            }
+
+            val data = bytes ?: error("字幕重定向次数超限")
+            targetFile.parentFile?.mkdirs()
+            targetFile.writeBytes(data)
+            targetFile
+        }
+    }
+
+    /**
+     * 拉取用户飞牛所有媒体库下的全量条目（用于发现页「已在库」标注与库内关键词搜索）。
+     */
+    suspend fun fetchAllLibraryItems(session: FnSession, force: Boolean = false): List<FnMediaItem> = coroutineScope {
+        val cacheKey = "fn_lib_${session.server}_${session.username}"
+        if (!force) {
+            dataDiskCache?.read<List<FnMediaItem>>(cacheKey)?.takeIf { it.isNotEmpty() }
+                ?.let { return@coroutineScope it }
+        }
+        val fetched = runCatching {
+            val libs = fetchLibraries(session)
+            libs.take(8).map { lib ->
+                async {
+                    runCatching { fetchLibraryItems(session, lib.guid, page = 1, pageSize = 120) }
+                        .getOrDefault(emptyList())
+                }
+            }.awaitAll()
+                .flatten()
+                .filter { it.type != "Episode" && it.title.isNotBlank() }
+                .distinctBy { it.guid }
+        }.getOrDefault(emptyList())
+        if (fetched.isNotEmpty()) {
+            dataDiskCache?.write(cacheKey, fetched)
+        }
+        fetched
+    }
+
+    suspend fun fetchImageBytes(
+        session: FnSession?,
+        rawPath: String,
+        width: Int = 500,
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        val path = rawPath.trim()
+        if (path.isEmpty()) return@withContext null
+        val isExternal = path.startsWith("http://") || path.startsWith("https://")
+        val url = if (isExternal) {
+            path
+        } else {
+            val activeSession = session ?: return@withContext null
+            val normalized = if (path.startsWith("/")) path else "/$path"
+            "${FnServerUrl.normalize(activeSession.server)}/v/api/v1/sys/img$normalized?w=$width"
+        }
+
+        val diskFile = imgDiskDir?.let { dir ->
+            val key = MessageDigest.getInstance("SHA-256")
+                .digest("$url|$width".toByteArray())
+                .joinToString("") { "%02x".format(it) }
+                .take(32)
+            File(dir, "$key.bin")
+        }
+        if (diskFile != null && diskFile.isFile &&
+            (System.currentTimeMillis() - diskFile.lastModified()) < 7L * 24L * 3600L * 1000L
+        ) {
+            val cached = runCatching { diskFile.readBytes() }.getOrNull()
+            if (cached != null && cached.isNotEmpty()) return@withContext cached
+        }
+
+        runCatching {
+            val builder = Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android) AniBoxAndroid/0.1")
+            if (!isExternal && session != null) {
+                builder
+                    .header("Authorization", session.token)
+                    .header("Cookie", "mode=relay; Trim-MC-token=${session.token}")
+            } else if (url.startsWith("https://bgm.690075.xyz/") && bgmSecret.isNotBlank()) {
+                val parsedUri = URI(url)
+                val pathWithQuery = buildString {
+                    append(parsedUri.rawPath)
+                    if (!parsedUri.rawQuery.isNullOrBlank()) {
+                        append("?").append(parsedUri.rawQuery)
+                    }
+                }
+                val ts = System.currentTimeMillis() / 1000L
+                val sig = MirrorSigner.sign(bgmSecret, ts, "GET", pathWithQuery, "")
+                builder
+                    .header("x-fntv-app", MirrorSigner.APP_ID)
+                    .header("x-fntv-ts", ts.toString())
+                    .header("x-fntv-sign", sig)
+            }
+            val req = builder.build()
+            imageHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val ct = resp.header("Content-Type").orEmpty().lowercase()
+                if (ct.contains("json") || ct.contains("html")) return@use null
+                val bytes = resp.body?.bytes()
+                if (bytes != null && bytes.isNotEmpty() && diskFile != null) {
+                    runCatching { diskFile.writeBytes(bytes) }
+                }
+                bytes
+            }
+        }.getOrNull()
+    }
+
+    private fun extractArray(resp: JsonObject): JsonArray {
+        val data = resp["data"]
+        return when (data) {
+            is JsonArray -> data
+            is JsonObject -> (data["list"] as? JsonArray)
+                ?: (data["items"] as? JsonArray)
+                ?: JsonArray(emptyList())
+            else -> JsonArray(emptyList())
+        }
+    }
+
+    private fun extractImagePath(obj: JsonObject, keys: List<String>): String? {
+        for (k in keys) {
+            val el = obj[k] ?: continue
+            when (el) {
+                is JsonPrimitive -> {
+                    val s = el.contentOrNull?.trim().orEmpty()
+                    if (s.isNotEmpty() && s != "null") return s
+                }
+                is JsonArray -> {
+                    val first = el.firstOrNull()
+                    if (first is JsonPrimitive) {
+                        val s = first.contentOrNull?.trim().orEmpty()
+                        if (s.isNotEmpty() && s != "null") return s
+                    } else if (first is JsonObject) {
+                        val s = first.str("path") ?: first.str("url")
+                        if (!s.isNullOrBlank()) return s
+                    }
+                }
+                is JsonObject -> {
+                    val s = el.str("path") ?: el.str("url")
+                    if (!s.isNullOrBlank()) return s
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parseMediaItem(el: JsonElement): FnMediaItem? {
+        val obj = el as? JsonObject ?: return null
+        val guid = obj.str("guid") ?: obj.str("item_guid") ?: return null
+        val type = obj.str("type").orEmpty()
+        // 对齐桌面端 HomeView.tsx:380-393：主标题永远优先取剧名 tv_title / tvTitle
+        val tvTitle = obj.str("tv_title") ?: obj.str("tvTitle") ?: obj.str("parent_title").orEmpty()
+        val rawTitle = obj.str("title").orEmpty()
+        val mainTitle = tvTitle.ifBlank { rawTitle.ifBlank { "未命名" } }
+        val episodeTitle = if (type == "Episode" && rawTitle != mainTitle) rawTitle else ""
+
+        val poster = extractImagePath(obj, listOf("poster", "still_path", "cover"))
+        val backdrop = extractImagePath(obj, listOf("backdrops", "backdrop", "backdrop_path")) ?: poster
+        val logo = extractImagePath(obj, listOf("logo", "logo_path", "clearlogo"))
+        val airDate = obj.str("air_date") ?: obj.str("release_date") ?: ""
+        val year = airDate.take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }.orEmpty()
+
+        return FnMediaItem(
+            guid = guid,
+            title = mainTitle,
+            episodeTitle = episodeTitle,
+            type = type,
+            parentGuid = obj.str("parent_guid") ?: obj.str("parentGuid").orEmpty(),
+            posterPath = poster,
+            backdropPath = backdrop,
+            logoPath = logo,
+            overview = obj.str("overview").orEmpty(),
+            voteAverage = obj.double("vote_average") ?: 0.0,
+            releaseYear = year,
+            resolution = obj.str("resolution").orEmpty(),
+            seasonNumber = obj.int("season_number") ?: obj.int("seasonNumber") ?: 0,
+            episodeNumber = obj.int("episode_number") ?: obj.int("episodeNumber") ?: 0,
+            watchedSec = obj.double("ts") ?: obj.double("watched_time") ?: 0.0,
+            durationSec = obj.double("duration") ?: 0.0,
+        )
+    }
+
+    private fun JsonObject.str(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+
+    private fun JsonObject.int(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.intOrNull
+
+    private fun JsonObject.double(key: String): Double? =
+        (this[key] as? JsonPrimitive)?.doubleOrNull
+
+    private fun buildImageClient(cacheDir: File?): OkHttpClient {
+        val trustAll = arrayOf<TrustManager>(
+            object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            }
+        )
+        val ssl = SSLContext.getInstance("TLS").apply {
+            init(null, trustAll, SecureRandom())
+        }
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 48
+            maxRequestsPerHost = 16
+        }
+        val builder = OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .sslSocketFactory(ssl.socketFactory, trustAll[0] as X509TrustManager)
+            .hostnameVerifier { _, _ -> true }
+            .followRedirects(true)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+        if (cacheDir != null) {
+            val imgCacheDir = File(cacheDir, "img_http_cache").apply { mkdirs() }
+            builder.cache(Cache(imgCacheDir, 80L * 1024L * 1024L))
+        }
+        return builder.build()
+    }
+}

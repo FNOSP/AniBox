@@ -332,6 +332,7 @@ class BlindBoxStageController(
     private var dragAccumX: Float = 0f
     private var dragAccumY: Float = 0f
     private var dragMoved: Boolean = false
+    private var dragStartedInTearZone: Boolean = true
 
     fun updateStageSize(widthPx: Float, heightPx: Float, packW: Float, packH: Float) {
         if (widthPx <= 1f || heightPx <= 1f) return
@@ -490,7 +491,7 @@ class BlindBoxStageController(
         }
     }
 
-    fun onPackDragStart(touchInStage: Offset) {
+    fun onPackDragStart(touchInStage: Offset, localYFrac: Float = 0.15f) {
         if (phase == BlindBoxStagePhase.ENTER) {
             phase = BlindBoxStagePhase.IDLE
             squeeze.v -= 6f
@@ -503,6 +504,8 @@ class BlindBoxStageController(
         dragAccumX = 0f
         dragAccumY = 0f
         dragMoved = false
+        // 顶部 34% 封口区域（或已经撕开一部分）直接进入撕拉；中下部允许先 3D 立体倾斜把玩，大幅横向划动同样触发撕拉
+        dragStartedInTearZone = localYFrac <= 0.34f || tearP.to > 0.02f
         sound.grab()
     }
 
@@ -518,8 +521,16 @@ class BlindBoxStageController(
             tearP.configure(0.10f, 0f)
         }
 
+        // 中下部按住把玩时，只有在明显横向大幅滑动（> 42px）时才开始撕口，否则自由 3D 倾斜赏玩
+        if (!dragStartedInTearZone && tearP.to <= 0.001f) {
+            if (abs(dragAccumX) < 44f || abs(dragAccumX) < abs(dragAccumY) * 1.15f) {
+                return
+            }
+            dragStartedInTearZone = true
+        }
+
         if (tearP.to <= 0.001f) {
-            if (abs(dragAccumX) < 14f || abs(dragAccumX) < abs(dragAccumY) * 0.5f) return
+            if (abs(dragAccumX) < 12f || abs(dragAccumX) < abs(dragAccumY) * 0.5f) return
             tearDir = if (dragAccumX < 0f) -1 else 1
         }
 
@@ -1010,8 +1021,8 @@ class BlindBoxStageController(
         if (phase == BlindBoxStagePhase.ENTER || phase == BlindBoxStagePhase.IDLE) {
             val tiltDamp = if (isTearing) 0.35f else 1f
             packY.to = sin(clockSec * 1.4f) * 14f
-            packRy.to = if (pointerActive) pointerNormX * 22f * tiltDamp else sin(clockSec * 0.7f) * 4f
-            packRx.to = if (pointerActive) -pointerNormY * 14f * tiltDamp - squeeze.x * 5f else cos(clockSec * 0.6f) * 2.5f
+            packRy.to = if (pointerActive) pointerNormX * 28f * tiltDamp else sin(clockSec * 0.75f) * 7.5f
+            packRx.to = if (pointerActive) -pointerNormY * 18f * tiltDamp - squeeze.x * 5f else cos(clockSec * 0.6f) * 3.5f
             packRz.to = sin(clockSec * 0.9f) * 1.8f - if (isTearing && tearP.x > 0f) tearDir * tearP.x * 3.2f else 0f
 
             if (phase == BlindBoxStagePhase.IDLE && !pointerActive && tearP.to < 1f && clockSec > nextIdleNudgeSec) {

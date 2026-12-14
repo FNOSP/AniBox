@@ -5,11 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,9 +33,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,9 +49,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * 1:1 复刻桌面端 BlindBoxStageEngine.ts buildCardBackMarkup() + buildMediaCardMarkup() + 60-blindbox-pack.css：
- * - 背面：深蓝玄色玑镂纹（双框、切角、双同心圆、交叉椭圆、双层八角星芒、中央菱形徽章、ANIBOX VAULT）
- * - 正面：6 档稀有度金属/流金/全息/玄黑香槟金卡框 + 状态徽标 + 评分/闪卡印章 + 随倾角流动全息光泽 + 典藏铭牌
+ * 1:1 复刻桌面端 60-blindbox-pack.css:962-1371 双面 3D 典藏影视卡：
+ * - 背面：深蓝玄色玑镂纹（双框、切角、双同心圆、交叉椭圆、八角星芒、中央菱形徽章）+ 稀有度外发光
+ * - 正面：全幅海报内窗 + 浮于底部的半透明浅色玻璃铭牌（占底 21%）+ 渐变状态徽标 + 全息光泽 + 清漆高光倒角
  */
 @Composable
 fun BlindBoxCardView(
@@ -68,7 +72,7 @@ fun BlindBoxCardView(
         modifier = modifier
             .aspectRatio(1f / 1.4f)
             .shadow(
-                elevation = if (rarity.rank >= 4) 18.dp else 12.dp,
+                elevation = if (rarity.rank >= 4) 20.dp else 14.dp,
                 shape = RoundedCornerShape(cornerRadius),
                 ambientColor = rarity.auraColor,
                 spotColor = rarity.auraColor,
@@ -76,7 +80,6 @@ fun BlindBoxCardView(
             .clip(RoundedCornerShape(cornerRadius)),
     ) {
         if (!showingFront) {
-            // 卡背（额外 180° Y 轴镜像以保证文字正向）
             BlindBoxCardBack(
                 rarity = rarity,
                 modifier = Modifier
@@ -84,7 +87,6 @@ fun BlindBoxCardView(
                     .graphicsLayer { rotationY = 180f },
             )
         } else {
-            // 卡面
             BlindBoxCardFront(
                 session = session,
                 repository = repository,
@@ -104,7 +106,7 @@ private fun BlindBoxCardBack(
     modifier: Modifier = Modifier,
 ) {
     val borderColor = if (rarity.rank >= 2) {
-        rarity.auraColor.copy(alpha = 0.82f)
+        rarity.auraColor.copy(alpha = 0.88f)
     } else {
         Color(0x52E4D3A8)
     }
@@ -117,16 +119,14 @@ private fun BlindBoxCardBack(
                     listOf(Color(0xFF171C34), Color(0xFF0B0E1D), Color(0xFF14172B))
                 )
             )
-            .border(1.5.dp, borderColor, RoundedCornerShape(15.dp)),
+            .border(if (rarity.rank >= 4) 2.dp else 1.5.dp, borderColor, RoundedCornerShape(15.dp)),
     ) {
-        // 1:1 复刻桌面端 SVG 玑镂纹（viewBox 200x280）
         Canvas(modifier = Modifier.fillMaxSize()) {
             val sx = size.width / 200f
             val sy = size.height / 280f
             val cx = 100f * sx
             val cy = 132f * sy
 
-            // 外框与内虚线框
             drawRoundRect(
                 color = ink.copy(alpha = 0.26f),
                 topLeft = Offset(14f * sx, 14f * sy),
@@ -142,7 +142,6 @@ private fun BlindBoxCardBack(
                 style = Stroke(width = 0.9f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f))),
             )
 
-            // 四角切角线
             val corners = listOf(
                 Offset(14f * sx, 34f * sy) to Offset(34f * sx, 14f * sy),
                 Offset(166f * sx, 14f * sy) to Offset(186f * sx, 34f * sy),
@@ -153,7 +152,6 @@ private fun BlindBoxCardBack(
                 drawLine(ink.copy(alpha = 0.34f), a, b, strokeWidth = 1.1f)
             }
 
-            // 双同心圆
             drawCircle(
                 color = ink.copy(alpha = 0.18f),
                 radius = 64f * sx,
@@ -167,7 +165,6 @@ private fun BlindBoxCardBack(
                 style = Stroke(width = 1.0f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f))),
             )
 
-            // 正负 32° 交叉椭圆
             listOf(-32f, 32f).forEach { deg ->
                 rotate(deg, pivot = Offset(cx, cy)) {
                     drawOval(
@@ -179,7 +176,6 @@ private fun BlindBoxCardBack(
                 }
             }
 
-            // 外八角星芒 + 内星芒
             fun starPath(rx: Float, ry: Float, innerR: Float): Path = Path().apply {
                 moveTo(cx, cy - ry)
                 lineTo(cx + innerR, cy - innerR)
@@ -198,15 +194,14 @@ private fun BlindBoxCardBack(
             val innerStar = starPath(48f * sx, 48f * sy, 6f * sx)
             drawPath(innerStar, color = ink.copy(alpha = 0.28f), style = Stroke(width = 0.85f))
 
-            // 高稀有度卡背微光暗涌
             if (rarity.rank >= 3) {
                 drawCircle(
                     brush = Brush.radialGradient(
-                        listOf(rarity.auraColor.copy(alpha = 0.24f), Color.Transparent),
+                        listOf(rarity.auraColor.copy(alpha = 0.28f), Color.Transparent),
                         center = Offset(cx, cy),
-                        radius = size.width * 0.62f,
+                        radius = size.width * 0.65f,
                     ),
-                    radius = size.width * 0.62f,
+                    radius = size.width * 0.65f,
                     center = Offset(cx, cy),
                 )
             }
@@ -223,7 +218,6 @@ private fun BlindBoxCardBack(
                 .padding(top = 20.dp),
         )
 
-        // 中央 .bbox-card-back-crest 菱形宝石徽章
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -232,7 +226,7 @@ private fun BlindBoxCardBack(
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.30f), Color(0xD91E264C))
+                        listOf(Color.White.copy(alpha = 0.32f), Color(0xD91E264C))
                     )
                 )
                 .border(1.2.dp, Color(0x8CEFDAA8), CircleShape),
@@ -273,7 +267,6 @@ private fun BlindBoxCardFront(
     val isHolo = rarity.rank >= 3 || entry.foilVariant != null
 
     val borderBrush = if (isHidden) {
-        // 隐藏款玄黑香槟金 + 彩虹流光边框
         Brush.sweepGradient(
             listOf(
                 Color(0xFFFF5CD6),
@@ -287,195 +280,126 @@ private fun BlindBoxCardFront(
         Brush.linearGradient(listOf(rarity.edgeColor, rarity.auraColor, rarity.edgeColor))
     }
 
-    Box(
+    val textShadow = Shadow(
+        color = Color(0x99080E1E),
+        offset = Offset(0f, 1.5f),
+        blurRadius = 6f,
+    )
+
+    BoxWithConstraints(
         modifier = modifier
             .background(Brush.linearGradient(rarity.frameColors))
             .border(
-                width = if (isHidden) 2.2.dp else 1.6.dp,
+                width = if (isHidden) 2.2.dp else 1.5.dp,
                 brush = borderBrush,
                 shape = RoundedCornerShape(15.dp),
             )
-            .padding(6.dp),
+            .padding(5.dp),
     ) {
+        val innerH = maxHeight
+        // 全幅海报内窗（对应 .bbox-art-window inset 3.2%）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(RoundedCornerShape(10.dp))
-                .background(Brush.verticalGradient(listOf(rarity.windowStart, rarity.windowEnd))),
+                .background(Brush.verticalGradient(listOf(rarity.windowStart, rarity.windowEnd)))
+                .border(1.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(10.dp)),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // 海报视窗（.bbox-art-window）
+            if (!entry.posterPath.isNullOrBlank()) {
+                FnPosterImage(
+                    repository = repository,
+                    session = session,
+                    path = entry.posterPath,
+                    width = 500,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(listOf(Color(0xFF283044), Color(0xFF141824)))),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    if (!entry.posterPath.isNullOrBlank()) {
-                        FnPosterImage(
-                            repository = repository,
-                            session = session,
-                            path = entry.posterPath,
-                            width = 480,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Brush.linearGradient(listOf(Color(0xFF283044), Color(0xFF141824)))),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = entry.title.take(2),
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White.copy(alpha = 0.65f),
-                            )
-                        }
-                    }
-
-                    // 底部压暗暗角（.bbox-art-vignette）
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color(0x38000000),
-                                    0.25f to Color.Transparent,
-                                    0.70f to Color.Transparent,
-                                    1f to Color(0xD80A0C14),
-                                )
-                            ),
+                    Text(
+                        text = entry.title.take(2),
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White.copy(alpha = 0.55f),
                     )
-
-                    // 左上角状态徽标（未看 / 已看 / 热门新剧）
-                    val (statusText, statusBg) = when {
-                        entry.source == BlindBoxSource.TRENDING -> "热门新剧" to Color(0xD68B3DFF)
-                        entry.watched -> "已看" to Color(0xB83A4152)
-                        else -> "未看" to Color(0xD92563EB)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(statusBg)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = statusText,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                    }
-
-                    // 右上角评分或闪卡印章
-                    val stampText = when {
-                        entry.realRating > 0.1 -> String.format(Locale.US, "%.1f", entry.realRating)
-                        entry.foilLabel != null -> entry.foilLabel!!
-                        else -> String.format(Locale.US, "%.1f", entry.cardScore)
-                    }
-                    val showStar = entry.realRating > 0.1 || entry.foilLabel == null
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xC80B0E17))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (showStar) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = Color(0xFFF5B400),
-                                modifier = Modifier.size(10.dp),
-                            )
-                        }
-                        Text(
-                            text = stampText,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
-                    }
-                }
-
-                // 底部典藏铭牌（.bbox-card-plaque）
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xF010131C))
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = entry.title,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = rarity.textColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                        ) {
-                            Text(
-                                text = entry.kindLabel,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White.copy(alpha = 0.85f),
-                            )
-                        }
-                    }
-
-                    if (entry.metaLine.isNotBlank()) {
-                        Text(
-                            text = entry.metaLine,
-                            fontSize = 9.sp,
-                            color = Color.White.copy(alpha = 0.64f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = entry.serialText,
-                            fontSize = 8.5.sp,
-                            color = Color.White.copy(alpha = 0.56f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = rarity.label,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (rarity.rank >= 4) rarity.auraColor else rarity.edgeColor,
-                        )
-                    }
                 }
             }
 
-            // 随 3D 倾角流动的全息扫光层（.bbox-foil-holo + .bbox-foil-glare）
+            // 封面暗角（.bbox-art-vignette）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0x28000000),
+                            0.25f to Color.Transparent,
+                            0.65f to Color.Transparent,
+                            1f to Color(0x88080C18),
+                        )
+                    ),
+            )
+
+            // 左上角状态徽标（1:1 对齐 60-blindbox-pack.css:1153-1167）
+            val (statusText, statusBrush) = when {
+                entry.source == BlindBoxSource.TRENDING -> "热门新剧" to Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF8B5CF6)))
+                entry.watched -> "已看" to Brush.linearGradient(listOf(Color(0xC70E101C), Color(0xC71D2234)))
+                else -> "未看" to Brush.linearGradient(listOf(Color(0xFFFF3D6E), Color(0xFFFF8A3D)))
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(7.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(statusBrush)
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+            ) {
+                Text(
+                    text = statusText,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                )
+            }
+
+            // 右上角评分或闪卡印章（.bbox-rating-stamp）
+            val stampText = when {
+                entry.realRating > 0.1 -> String.format(Locale.US, "%.1f", entry.realRating)
+                entry.foilLabel != null -> entry.foilLabel!!
+                else -> String.format(Locale.US, "%.1f", entry.cardScore)
+            }
+            val showStar = entry.realRating > 0.1 || entry.foilLabel == null
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xD10E101C))
+                    .border(0.8.dp, Color(0x8CFFE8A8), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (showStar) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = Color(0xFFFFF3C4),
+                        modifier = Modifier.size(10.dp),
+                    )
+                }
+                Text(
+                    text = stampText,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFFF3C4),
+                )
+            }
+
+            // 随 3D 倾角流动的全息扫光层 + 镜面高光 + 顶部清漆反光（.bbox-foil-holo / glare / clearcoat）
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val nx = (tiltY / 24f).coerceIn(-1f, 1f)
                 val ny = (tiltX / 24f).coerceIn(-1f, 1f)
@@ -486,8 +410,8 @@ private fun BlindBoxCardFront(
                 if (isHolo) {
                     val holoShift = (nx * 0.35f + holoPhase * 0.25f) * size.width
                     val holoAlpha = when (rarity) {
-                        BlindBoxRarity.HIDDEN -> 0.26f + hyp * 0.18f
-                        BlindBoxRarity.UR -> 0.22f + hyp * 0.16f
+                        BlindBoxRarity.HIDDEN -> 0.28f + hyp * 0.20f
+                        BlindBoxRarity.UR -> 0.24f + hyp * 0.18f
                         BlindBoxRarity.SSR -> 0.18f + hyp * 0.14f
                         else -> 0.12f + hyp * 0.10f
                     }
@@ -507,20 +431,113 @@ private fun BlindBoxCardFront(
                     )
                 }
 
-                // 镜面高光点（.bbox-foil-glare）
-                val glareAlpha = 0.08f + abs(nx) * 0.14f + abs(ny) * 0.10f
+                val glareAlpha = (0.10f + abs(nx) * 0.16f + abs(ny) * 0.10f).coerceAtMost(0.36f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = glareAlpha.coerceAtMost(0.32f)),
-                            Color.Transparent,
-                        ),
+                        colors = listOf(Color.White.copy(alpha = glareAlpha), Color.Transparent),
                         center = Offset(gx, gy),
-                        radius = size.width * 0.85f,
+                        radius = size.width * 0.88f,
                     ),
-                    radius = size.width * 0.85f,
+                    radius = size.width * 0.88f,
                     center = Offset(gx, gy),
                 )
+
+                // .bbox-foil-clearcoat 顶边清漆白高光 + 底边暗影
+                drawLine(Color.White.copy(alpha = 0.65f), Offset(0f, 1f), Offset(size.width, 1f), strokeWidth = 2f)
+                drawLine(Color.Black.copy(alpha = 0.28f), Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), strokeWidth = 2.5f)
+            }
+
+            // 浮在海报底部的半透明玻璃铭牌（1:1 对齐 .bbox-card-plaque 60-blindbox-pack.css:1190-1272）
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height((innerH * 0.23f).coerceAtLeast(56.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color(0x28FFFFFF),
+                            0.35f to Color(0x3CF8FBFF),
+                            1.0f to Color(0x66121A2C),
+                        )
+                    )
+                    .border(0.8.dp, Color.White.copy(alpha = 0.42f), RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = entry.title,
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            shadow = textShadow,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.18f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = entry.kindLabel,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
+                }
+
+                if (entry.metaLine.isNotBlank()) {
+                    Text(
+                        text = entry.metaLine,
+                        style = TextStyle(
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.86f),
+                            shadow = textShadow,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = entry.serialText,
+                        style = TextStyle(
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.78f),
+                            shadow = textShadow,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = rarity.label,
+                        style = TextStyle(
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (rarity.rank >= 4) Color(0xFFFFE599) else Color.White,
+                            shadow = textShadow,
+                        ),
+                    )
+                }
             }
         }
     }

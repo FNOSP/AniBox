@@ -116,8 +116,9 @@ fun HomeGuestView(
                     color = palette.text0,
                 )
                 Text(
-                    text = "连接飞牛影视，开启高清追番与私享影库",
-                    fontSize = 12.5.sp,
+                    text = "飞牛影视移动客户端",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                     color = palette.text2,
                     textAlign = TextAlign.Center,
                 )

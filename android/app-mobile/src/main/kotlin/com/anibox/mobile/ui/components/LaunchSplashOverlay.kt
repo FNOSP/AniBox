@@ -138,8 +138,8 @@ fun LaunchSplashOverlay(
                             letterSpacing = 0.5.sp,
                         )
                         Text(
-                            text = "私人影视与追番中心",
-                            fontSize = 12.5.sp,
+                            text = "飞牛影视移动客户端",
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.text2,
                         )

@@ -126,7 +126,6 @@ fun LoginScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var showFnIdDialog by remember { mutableStateOf(false) }
-    var showPrivacyDialog by remember { mutableStateOf(false) }
 
     AtmosphereBackground {
         Column(
@@ -467,50 +466,7 @@ fun LoginScreen(
                 }
             }
 
-            // 3. 紧凑隐私与数据安全说明卡（点击查看完整隐私说明弹窗）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .liquidGlassSurface(cornerRadius = 14.dp, isDark = palette.isDark)
-                    .clickable { showPrivacyDialog = true }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = null,
-                    tint = Color(0xFF30A46C),
-                    modifier = Modifier.size(17.dp),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "隐私与数据安全说明",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.text0,
-                    )
-                    Text(
-                        text = "账号与令牌仅存本机直连您的设备，不上传第三方",
-                        fontSize = 11.sp,
-                        color = palette.text2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = "查看详情",
-                    tint = palette.text3,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-
-            // 4. 弹性占位 + 底部轻量返回入口（严格一屏固定展示，不滚动）
+            // 3. 弹性占位 + 底部轻量返回入口（严格一屏固定展示，不滚动）
             Spacer(modifier = Modifier.weight(1f))
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -548,10 +504,6 @@ fun LoginScreen(
                 showFnIdDialog = false
             },
         )
-    }
-
-    if (showPrivacyDialog) {
-        PrivacyNoticeDialog(onDismiss = { showPrivacyDialog = false })
     }
 }
 

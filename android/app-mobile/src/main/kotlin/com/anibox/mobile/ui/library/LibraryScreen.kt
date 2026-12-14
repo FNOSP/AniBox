@@ -471,9 +471,9 @@ fun LibraryScreen(
             }
         }
 
-        // 悬浮液态玻璃顶栏 + 浅灰/深海蓝灰微透磨砂遮罩（对齐主页深浅色系）
+        // 悬浮液态玻璃顶栏 + 浅灰/深海蓝灰微透磨砂遮罩（对齐首页深浅玻璃微透底色）
         val headerPalette = AniBoxColors.palette
-        val frostBase = if (headerPalette.isDark) Color(0xFF162033) else Color(0xFFEBEFF5)
+        val frostBase = if (headerPalette.isDark) Color(0xFF162033) else Color(0xFFEBF2FC)
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -482,8 +482,8 @@ fun LibraryScreen(
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to frostBase.copy(alpha = 0.92f),
-                            0.74f to frostBase.copy(alpha = 0.80f),
+                            0.0f to frostBase.copy(alpha = 0.84f),
+                            0.74f to frostBase.copy(alpha = 0.68f),
                             1.0f to frostBase.copy(alpha = 0.0f),
                         )
                     )

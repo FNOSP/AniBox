@@ -40,7 +40,7 @@ fun ProfileAccountHeroCard(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
-    val cardSurface = if (palette.isDark) Color.White.copy(alpha = 0.10f) else palette.bg1.copy(alpha = 0.82f)
+    val cardSurface = if (palette.isDark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.56f)
 
     Row(
         modifier = modifier

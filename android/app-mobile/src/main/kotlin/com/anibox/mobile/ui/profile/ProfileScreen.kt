@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
+import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.network.AniBoxAccountClient
 import com.anibox.core.network.FnMediaRepository
@@ -100,6 +101,7 @@ fun ProfileScreen(
     onOpenLogin: () -> Unit,
     onLogout: () -> Unit,
     onOpenPlayer: () -> Unit,
+    onOpenDirectPlayer: (PlaybackRequest) -> Unit = {},
     onOpenDetail: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -449,6 +451,7 @@ fun ProfileScreen(
             onSelectShader = onSelectShader,
             onToggleHwdec = onToggleHwdec,
             onLaunchTestPlayer = onOpenPlayer,
+            onLaunchDirectRequest = onOpenDirectPlayer,
             onOpenFeedback = { showFeedbackDialog = true },
             onDismiss = { showDiagnosticsLab = false },
         )

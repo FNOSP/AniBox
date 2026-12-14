@@ -1,0 +1,506 @@
+package com.anibox.core.player
+
+import android.content.Context
+import android.system.Os
+import android.util.Log
+import android.view.Surface
+import com.anibox.core.model.MpvMediaStats
+import com.anibox.core.model.MpvTrack
+import com.anibox.core.model.PlaybackRequest
+import com.anibox.core.model.ShaderPreset
+import com.anibox.core.model.VideoAspectMode
+import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import java.io.File
+
+data class PlayerUiState(
+    val isReady: Boolean = false,
+    val isLoading: Boolean = false,
+    val isBuffering: Boolean = false,
+    val isPlaying: Boolean = false,
+    val positionSec: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val speed: Double = 1.0,
+    val aspectMode: VideoAspectMode = VideoAspectMode.FIT,
+    val audioTracks: List<MpvTrack> = emptyList(),
+    val subtitleTracks: List<MpvTrack> = emptyList(),
+    val currentAid: Int = -1,
+    val currentSid: Int = -1,
+    val backend: MpvRenderBackend = MpvRenderBackend.OPENGL,
+    val shaderPreset: ShaderPreset = ShaderPreset.A4K_FAST_A,
+    val hwdecCurrent: String = "",
+    val debandEnabled: Boolean = false,
+    val toneMapping: String = "auto",
+    val brightness: Int = 0,
+    val contrast: Int = 0,
+    val saturation: Int = 0,
+    val gamma: Int = 0,
+    val lastLog: String = "",
+    val error: String? = null,
+)
+
+/**
+ * libmpv 1.0.0 播放器核心控制器（含完整 fontconfig / libass 字幕后端、精准断点续播、音轨/字幕切换与 Anime4K）。
+ */
+class MpvPlayerController(
+    context: Context,
+    private val isTv: Boolean = false,
+) {
+    private val appContext = context.applicationContext
+    private val shaderDir: File = ShaderInstaller.ensureInstalled(appContext)
+    private val fontInfo = SubtitleFontProvider.ensureFontReady(appContext)
+    val subtitleFontFamily: String get() = fontInfo.fontFamily
+
+    private var mpv: MPVLib? = null
+    private var currentSurface: Surface? = null
+    private var pendingRequest: PlaybackRequest? = null
+    @Volatile
+    private var pendingResumeSec: Double = 0.0
+
+    private val _state = MutableStateFlow(
+        PlayerUiState(
+            backend = MpvRenderBackend.detectPreferred(appContext),
+            shaderPreset = if (isTv) ShaderPreset.OFF else ShaderPreset.A4K_FAST_A,
+        )
+    )
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val eventObserver = object : MPVLib.EventObserver {
+        override fun event(eventId: Int) {
+            when (eventId) {
+                MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                    if (currentSurface == null) {
+                        // 异步加载完成时用户已退出播放器，立即拦截停止，杜绝后台偷跑声音
+                        stop()
+                        return
+                    }
+                    val resumeTarget = pendingResumeSec
+                    pendingResumeSec = 0.0
+                    if (resumeTarget > 5.0) {
+                        runCatching {
+                            mpv?.command(arrayOf("seek", resumeTarget.toString(), "absolute"))
+                        }
+                    }
+                    refreshTracks()
+                    _state.value = _state.value.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = !(mpv?.getPropertyBoolean("pause") ?: false),
+                        error = null,
+                        hwdecCurrent = mpv?.getPropertyString("hwdec-current").orEmpty(),
+                    )
+                }
+
+                MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                    _state.value = _state.value.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        hwdecCurrent = mpv?.getPropertyString("hwdec-current").orEmpty(),
+                    )
+                }
+
+                MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
+                    _state.value = _state.value.copy(
+                        isLoading = false,
+                        isBuffering = false,
+                        isPlaying = false,
+                    )
+                }
+            }
+        }
+
+        override fun eventProperty(property: String) = Unit
+
+        override fun eventProperty(property: String, value: Long) = Unit
+
+        override fun eventProperty(property: String, value: Double) {
+            when (property) {
+                "time-pos" -> _state.value = _state.value.copy(positionSec = value)
+                "duration" -> _state.value = _state.value.copy(durationSec = value)
+                "speed" -> _state.value = _state.value.copy(speed = value)
+            }
+        }
+
+        override fun eventProperty(property: String, value: Boolean) {
+            when (property) {
+                "pause" -> _state.value = _state.value.copy(isPlaying = !value)
+                "paused-for-cache" -> _state.value = _state.value.copy(isBuffering = value)
+            }
+        }
+
+        override fun eventProperty(property: String, value: String) {
+            if (property == "hwdec-current") {
+                _state.value = _state.value.copy(hwdecCurrent = value)
+            }
+        }
+    }
+
+    private val logObserver = object : MPVLib.LogObserver {
+        override fun logMessage(prefix: String, level: Int, text: String) {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return
+            if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) {
+                Log.e(TAG, "[$prefix] $trimmed")
+                _state.value = _state.value.copy(lastLog = "[$prefix] $trimmed")
+            } else if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_WARN) {
+                Log.w(TAG, "[$prefix] $trimmed")
+            }
+        }
+    }
+
+    fun initialize(backend: MpvRenderBackend = _state.value.backend) {
+        if (mpv != null) return
+        runCatching {
+            Os.setenv("FONTCONFIG_FILE", fontInfo.fontsConf.absolutePath, true)
+            Os.setenv("FONTCONFIG_PATH", fontInfo.configDir.absolutePath, true)
+        }
+        val instance = MPVLib.create(appContext) ?: error("MPVLib.create returned null")
+        instance.setOptionString("config", "no")
+        instance.setOptionString("config-dir", fontInfo.configDir.absolutePath)
+        instance.setOptionString("sub-fonts-dir", fontInfo.fontsDir.absolutePath)
+        instance.setOptionString("sub-font", fontInfo.fontFamily)
+        instance.setOptionString("sub-font-provider", "fontconfig")
+        instance.setOptionString("sub-visibility", "yes")
+        instance.setOptionString("sub-ass-override", "no")
+        instance.setOptionString("embeddedfonts", "yes")
+        instance.setOptionString("blend-subtitles", "yes")
+        instance.setOptionString("osd-level", "0")
+        instance.setOptionString("vo", backend.vo)
+        instance.setOptionString("gpu-context", "android")
+        instance.setOptionString("gpu-api", backend.gpuApi)
+        // 使用 16bit 半精度浮点 FBO 保留 HDR10 / HLG / Dolby Vision 10bit 色彩精度，避免 8bit 截断色带
+        instance.setOptionString("fbo-format", "rgba16f")
+        instance.setOptionString("tone-mapping", "bt.2446a")
+        instance.setOptionString("hdr-compute-peak", "auto")
+        instance.setOptionString("gamut-mapping-mode", "perceptual")
+        instance.setOptionString("target-colorspace-hint", "yes")
+        instance.setOptionString("opengl-pbo", "no")
+        instance.setOptionString("hwdec", "mediacodec-copy")
+        instance.setOptionString("hwdec-codecs", "all")
+        instance.setOptionString("keep-open", "yes")
+        instance.setOptionString("cache", "yes")
+        instance.setOptionString("demuxer-max-bytes", "67108864")
+        instance.setOptionString("demuxer-readahead-secs", "20")
+        instance.setOptionString("network-timeout", "20")
+        instance.setOptionString("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
+        instance.setOptionString("sub-auto", "fuzzy")
+        instance.setOptionString("tls-verify", "no")
+        instance.setOptionString("profile", "fast")
+
+        val initialChain = ShaderChainBuilder.buildChain(shaderDir, _state.value.shaderPreset)
+        if (initialChain.isNotEmpty()) {
+            instance.setOptionString("glsl-shaders", initialChain)
+        }
+
+        instance.init()
+        instance.addObserver(eventObserver)
+        instance.addLogObserver(logObserver)
+        instance.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("speed", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("hwdec-current", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+
+        mpv = instance
+        _state.value = _state.value.copy(isReady = true, backend = backend, error = null)
+
+        currentSurface?.let { instance.attachSurface(it) }
+        pendingRequest?.let {
+            pendingRequest = null
+            load(it)
+        }
+    }
+
+    fun attachSurface(surface: Surface) {
+        currentSurface = surface
+        val instance = mpv ?: run {
+            initialize()
+            mpv
+        } ?: return
+        instance.attachSurface(surface)
+        instance.setPropertyString("vo", _state.value.backend.vo)
+        instance.setPropertyString("force-window", "yes")
+    }
+
+    fun detachSurface() {
+        currentSurface = null
+        mpv?.let {
+            it.setPropertyString("vo", "null")
+            it.setPropertyString("force-window", "no")
+            it.detachSurface()
+        }
+    }
+
+    fun load(request: PlaybackRequest) {
+        val instance = mpv ?: run {
+            pendingRequest = request
+            initialize()
+            return
+        }
+        applyShader(request.initialShader)
+
+        // 每次加载前重置 HTTP 头，防止上次飞牛内网鉴权头污染 STRM / 外部 CDN 直链
+        instance.setPropertyString("user-agent", request.userAgent?.takeIf { it.isNotBlank() } ?: "AniBox-Mobile/1.0")
+        instance.setPropertyString("referrer", request.referer.orEmpty())
+        val headerValue = if (request.headers.isNotEmpty()) {
+            request.headers.entries.joinToString(",") { "${it.key}: ${it.value}" }
+        } else {
+            ""
+        }
+        instance.setPropertyString("http-header-fields", headerValue)
+        pendingResumeSec = request.startPositionSec.coerceAtLeast(0.0)
+        instance.setPropertyBoolean("pause", false)
+
+        _state.value = _state.value.copy(
+            isLoading = true,
+            isBuffering = false,
+            positionSec = pendingResumeSec,
+            durationSec = 0.0,
+            audioTracks = emptyList(),
+            subtitleTracks = emptyList(),
+            error = null,
+        )
+        instance.command(arrayOf("loadfile", request.url, "replace"))
+
+        request.subtitlePaths.forEach { path ->
+            instance.command(arrayOf("sub-add", path, "auto"))
+        }
+        request.danmakuAssPath?.takeIf { it.isNotBlank() }?.let { path ->
+            instance.command(arrayOf("sub-add", path, "select", "Danmaku"))
+        }
+    }
+
+    fun refreshTracks() {
+        val instance = mpv ?: return
+        val raw = runCatching { instance.getPropertyString("track-list") }.getOrNull() ?: return
+        runCatching {
+            val arr = JSONArray(raw)
+            val audios = mutableListOf<MpvTrack>()
+            val subs = mutableListOf<MpvTrack>()
+            var activeAid = -1
+            var activeSid = -1
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val type = obj.optString("type")
+                val id = obj.optInt("id", -1)
+                if (id <= 0) continue
+                val selected = obj.optBoolean("selected", false)
+                val track = MpvTrack(
+                    id = id,
+                    type = type,
+                    title = obj.optString("title", ""),
+                    lang = obj.optString("lang", ""),
+                    codec = obj.optString("codec", ""),
+                    selected = selected,
+                )
+                when (type) {
+                    "audio" -> {
+                        audios += track
+                        if (selected) activeAid = id
+                    }
+                    "sub" -> {
+                        subs += track
+                        if (selected) activeSid = id
+                    }
+                }
+            }
+            _state.value = _state.value.copy(
+                audioTracks = audios,
+                subtitleTracks = subs,
+                currentAid = activeAid,
+                currentSid = activeSid,
+            )
+        }
+    }
+
+    fun selectAudioTrack(trackId: Int) {
+        val instance = mpv ?: return
+        instance.setPropertyString("aid", trackId.toString())
+        refreshTracks()
+    }
+
+    fun selectSubtitleTrack(trackId: Int?) {
+        val instance = mpv ?: return
+        if (trackId == null || trackId <= 0) {
+            instance.setPropertyString("sid", "no")
+            instance.setPropertyBoolean("sub-visibility", false)
+            _state.value = _state.value.copy(currentSid = -1)
+        } else {
+            instance.setPropertyString("sid", trackId.toString())
+            instance.setPropertyBoolean("sub-visibility", true)
+        }
+        refreshTracks()
+    }
+
+    fun setAspectMode(mode: VideoAspectMode) {
+        val instance = mpv ?: return
+        when (mode) {
+            VideoAspectMode.FIT -> {
+                instance.setPropertyString("panscan", "0")
+                instance.setPropertyString("video-aspect-override", "-1")
+            }
+            VideoAspectMode.FILL -> {
+                instance.setPropertyString("video-aspect-override", "-1")
+                instance.setPropertyString("panscan", "1")
+            }
+            VideoAspectMode.RATIO_16_9 -> {
+                instance.setPropertyString("panscan", "0")
+                instance.setPropertyString("video-aspect-override", "16:9")
+            }
+            VideoAspectMode.RATIO_4_3 -> {
+                instance.setPropertyString("panscan", "0")
+                instance.setPropertyString("video-aspect-override", "4:3")
+            }
+        }
+        _state.value = _state.value.copy(aspectMode = mode)
+    }
+
+    fun togglePause() {
+        val instance = mpv ?: return
+        val paused = instance.getPropertyBoolean("pause") ?: false
+        instance.setPropertyBoolean("pause", !paused)
+    }
+
+    fun pause() {
+        mpv?.setPropertyBoolean("pause", true)
+        _state.value = _state.value.copy(isPlaying = false)
+    }
+
+    fun stop() {
+        pendingRequest = null
+        pendingResumeSec = 0.0
+        mpv?.let {
+            it.setPropertyBoolean("pause", true)
+            it.command(arrayOf("stop"))
+        }
+        _state.value = _state.value.copy(
+            isLoading = false,
+            isBuffering = false,
+            isPlaying = false,
+        )
+    }
+
+    fun seekTo(positionSec: Double) {
+        val clamped = positionSec.coerceAtLeast(0.0)
+        mpv?.command(arrayOf("seek", clamped.toString(), "absolute"))
+        _state.value = _state.value.copy(positionSec = clamped)
+    }
+
+    fun seekRelative(deltaSec: Double) {
+        mpv?.command(arrayOf("seek", deltaSec.toString(), "relative"))
+    }
+
+    fun setSpeed(speed: Double) {
+        val clamped = speed.coerceIn(0.25, 4.0)
+        mpv?.setPropertyDouble("speed", clamped)
+        _state.value = _state.value.copy(speed = clamped)
+    }
+
+    fun setHwdec(mode: String) {
+        val instance = mpv ?: return
+        instance.setPropertyString("hwdec", mode)
+        _state.value = _state.value.copy(hwdecCurrent = instance.getPropertyString("hwdec-current").orEmpty())
+    }
+
+    fun setDeband(enabled: Boolean) {
+        val instance = mpv ?: return
+        instance.setPropertyBoolean("deband", enabled)
+        _state.value = _state.value.copy(debandEnabled = enabled)
+    }
+
+    fun setToneMapping(mode: String) {
+        val instance = mpv ?: return
+        instance.setPropertyString("tone-mapping", mode)
+        _state.value = _state.value.copy(toneMapping = mode)
+    }
+
+    fun setColorEq(
+        brightness: Int = _state.value.brightness,
+        contrast: Int = _state.value.contrast,
+        saturation: Int = _state.value.saturation,
+        gamma: Int = _state.value.gamma,
+    ) {
+        val instance = mpv ?: return
+        val b = brightness.coerceIn(-50, 50)
+        val c = contrast.coerceIn(-50, 50)
+        val s = saturation.coerceIn(-50, 50)
+        val g = gamma.coerceIn(-50, 50)
+        instance.setPropertyInt("brightness", b)
+        instance.setPropertyInt("contrast", c)
+        instance.setPropertyInt("saturation", s)
+        instance.setPropertyInt("gamma", g)
+        _state.value = _state.value.copy(brightness = b, contrast = c, saturation = s, gamma = g)
+    }
+
+    fun resetColorEq() = setColorEq(0, 0, 0, 0)
+
+    fun applyShader(preset: ShaderPreset) {
+        val chain = ShaderChainBuilder.buildChain(shaderDir, preset)
+        mpv?.setPropertyString("glsl-shaders", chain)
+        _state.value = _state.value.copy(shaderPreset = preset)
+        Log.i(TAG, "applyShader=${preset.key} files=${preset.shaderFiles.size}")
+    }
+
+    fun addAssSubtitle(path: String, select: Boolean = true) {
+        val instance = mpv ?: return
+        val mode = if (select) "select" else "auto"
+        runCatching {
+            val currentSid = instance.getPropertyString("sid")
+            if (!currentSid.isNullOrBlank() && currentSid != "no" && currentSid != "auto") {
+                instance.command(arrayOf("sub-remove", currentSid))
+            }
+        }
+        instance.command(arrayOf("sub-add", path, mode, "Sub"))
+        instance.setPropertyBoolean("sub-visibility", true)
+        refreshTracks()
+    }
+
+    fun readMediaStats(): MpvMediaStats {
+        val instance = mpv ?: return MpvMediaStats()
+        fun str(prop: String) = runCatching { instance.getPropertyString(prop) }.getOrNull().orEmpty()
+        fun dbl(prop: String) = runCatching { instance.getPropertyDouble(prop) }.getOrNull() ?: 0.0
+        fun lng(prop: String) = runCatching { instance.getPropertyInt(prop)?.toLong() }.getOrNull() ?: 0L
+
+        val fps = dbl("estimated-vf-fps").takeIf { it > 0.1 } ?: dbl("container-fps")
+        return MpvMediaStats(
+            width = lng("video-params/w").toInt(),
+            height = lng("video-params/h").toInt(),
+            videoCodec = str("video-format").ifBlank { str("video-codec") },
+            fps = fps,
+            videoBitrateBps = dbl("video-bitrate"),
+            audioBitrateBps = dbl("audio-bitrate"),
+            hwdec = str("hwdec-current").ifBlank { "软件" },
+            pixelFormat = str("video-params/hw-pixelformat").ifBlank { str("video-params/pixelformat") },
+            colorPrimaries = str("video-params/primaries"),
+            colorGamma = str("video-params/gamma"),
+            bitsPerComponent = lng("video-params/bits-per-component").toInt(),
+            droppedFrames = lng("frame-drop-count"),
+            decoderDroppedFrames = lng("decoder-frame-drop-count"),
+            audioCodec = str("audio-codec-name"),
+            audioChannels = lng("audio-params/channel-count").toInt(),
+            audioSampleRate = lng("audio-params/samplerate").toInt(),
+            cacheSpeedBytesPerSec = dbl("cache-speed"),
+            cacheDurationSec = dbl("demuxer-cache-duration"),
+            avSyncSec = dbl("avsync"),
+        )
+    }
+
+    fun destroy() {
+        detachSurface()
+        mpv?.let {
+            it.removeObserver(eventObserver)
+            it.removeLogObserver(logObserver)
+            it.destroy()
+        }
+        mpv = null
+        _state.value = _state.value.copy(isReady = false, isPlaying = false)
+    }
+
+    private companion object {
+        const val TAG = "AniBoxPlayer"
+    }
+}

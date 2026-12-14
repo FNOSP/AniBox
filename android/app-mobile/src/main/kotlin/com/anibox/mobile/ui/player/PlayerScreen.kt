@@ -86,6 +86,7 @@ fun FullPlayerScreen(
     repository: FnMediaRepository? = null,
     initialGuid: String? = null,
     initialEpisodes: List<FnEpisode> = emptyList(),
+    directRequest: PlaybackRequest? = null,
     onProgressReported: () -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -202,7 +203,16 @@ fun FullPlayerScreen(
     }
 
     // 自动解析飞牛直链开播 + 提取「第几季第几集 - 集标题」（不显示剧名）
-    LaunchedEffect(currentGuid, session?.token) {
+    LaunchedEffect(currentGuid, session?.token, directRequest) {
+        if (directRequest != null) {
+            episodeTag = "联调测试"
+            episodeTitle = directRequest.title.ifBlank { "自定义流" }
+            statusText = null
+            controller.load(
+                directRequest.copy(initialShader = state.shaderPreset)
+            )
+            return@LaunchedEffect
+        }
         val guid = currentGuid
         if (guid.isNullOrBlank() || session == null || repository == null) {
             episodeTag = "示例视频"

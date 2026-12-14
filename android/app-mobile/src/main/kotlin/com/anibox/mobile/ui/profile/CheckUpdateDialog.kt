@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -47,29 +47,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.theme.AniBoxColors
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-
-private const val RELEASE_API_URL = "https://api.github.com/repos/FNOSP/AniBox/releases/latest"
-private const val RELEASES_PAGE_URL = "https://github.com/FNOSP/AniBox/releases"
-
-private data class ReleaseInfo(
-    val tag: String,
-    val title: String,
-    val notes: String,
-    val htmlUrl: String,
-)
 
 /**
- * 独立检查更新页面弹窗：
- * 真实请求 GitHub Releases 获取最新版本信息，展示当前版本/编译时间、更新说明与前往下载入口。
+ * 手机端专属检查更新弹窗：
+ * 仅联动 GitHub FNOSP/AniBox 中包含手机端 APK 或 mobile/android 标签的 Release，
+ * 过滤桌面端版本，只有真正发布更高版本手机端时才提示更新并提供 APK 直链下载。
  */
 @Composable
 fun CheckUpdateDialog(
+    onResult: (MobileReleaseResult) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -77,25 +64,24 @@ fun CheckUpdateDialog(
     val scope = rememberCoroutineScope()
 
     var checking by remember { mutableStateOf(true) }
-    var release by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var release by remember { mutableStateOf<MobileReleaseResult?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    fun runCheck() {
+    fun runCheck(force: Boolean) {
         checking = true
         errorMsg = null
         scope.launch {
-            val res = withContext(Dispatchers.IO) { fetchLatestRelease() }
-            res.onSuccess { release = it }
+            MobileUpdateChecker.check(context, force = force)
+                .onSuccess { res ->
+                    release = res
+                    onResult(res)
+                }
                 .onFailure { errorMsg = it.message ?: "检查更新失败，请稍后重试" }
             checking = false
         }
     }
 
-    LaunchedEffect(Unit) { runCheck() }
-
-    val currentVer = BuildConfig.VERSION_NAME
-    val remoteVer = release?.tag?.removePrefix("v")?.removePrefix("V").orEmpty()
-    val hasUpdate = remoteVer.isNotBlank() && compareVersion(remoteVer, currentVer) > 0
+    LaunchedEffect(Unit) { runCheck(force = true) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -115,7 +101,7 @@ fun CheckUpdateDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "检查更新",
+                    text = "检查手机端更新",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.text0,
@@ -137,7 +123,7 @@ fun CheckUpdateDialog(
                 }
             }
 
-            // 当前版本信息卡
+            // 当前版本信息
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -147,7 +133,7 @@ fun CheckUpdateDialog(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "当前版本  v$currentVer (Build ${BuildConfig.VERSION_CODE})",
+                    text = "当前手机端  v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.text0,
@@ -159,7 +145,6 @@ fun CheckUpdateDialog(
                 )
             }
 
-            // 检测状态区
             when {
                 checking -> {
                     Row(
@@ -178,7 +163,7 @@ fun CheckUpdateDialog(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "正在检查最新版本...",
+                            text = "正在检查 GitHub 手机端发版...",
                             fontSize = 13.sp,
                             color = palette.text1,
                         )
@@ -195,7 +180,7 @@ fun CheckUpdateDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "未能获取远程版本信息",
+                            text = "暂时无法连接 GitHub",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.danger,
@@ -215,7 +200,7 @@ fun CheckUpdateDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(
-                                if (hasUpdate) palette.primarySoft else palette.success.copy(alpha = 0.12f)
+                                if (info.hasUpdate) palette.primarySoft else palette.success.copy(alpha = 0.12f)
                             )
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -225,19 +210,30 @@ fun CheckUpdateDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = if (hasUpdate) Icons.Rounded.NewReleases else Icons.Rounded.CheckCircle,
+                                imageVector = if (info.hasUpdate) Icons.Rounded.NewReleases else Icons.Rounded.CheckCircle,
                                 contentDescription = null,
-                                tint = if (hasUpdate) palette.primary else palette.success,
+                                tint = if (info.hasUpdate) palette.primary else palette.success,
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = if (hasUpdate) "发现新版本 ${info.tag}" else "当前已是最新版本 (${info.tag})",
+                                text = when {
+                                    info.hasUpdate -> "发现手机端新版本 v${info.latestVersion}"
+                                    info.hasMobileRelease -> "已是最新手机端版本 (v${info.latestVersion})"
+                                    else -> "当前已是最新手机版"
+                                },
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.text0,
                             )
                         }
-                        if (info.notes.isNotBlank()) {
+                        if (!info.hasMobileRelease) {
+                            Text(
+                                text = "GitHub 仓库当前暂未发布更新的手机端 APK，已自动忽略桌面端发版。",
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = palette.text2,
+                            )
+                        } else if (info.notes.isNotBlank()) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -256,7 +252,6 @@ fun CheckUpdateDialog(
                 }
             }
 
-            // 底部按钮行
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -267,19 +262,19 @@ fun CheckUpdateDialog(
                         .height(42.dp)
                         .clip(RoundedCornerShape(13.dp))
                         .background(palette.bg2.copy(alpha = 0.7f))
-                        .clickable(enabled = !checking) { runCheck() },
+                        .clickable(enabled = !checking) { runCheck(force = true) },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = palette.text0,
-                        modifier = Modifier.size(15.dp),
-                    )
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = palette.text0, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(5.dp))
                     Text("重新检查", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.text0)
                 }
+
+                val info = release
+                val downloadUrl = info?.apkDownloadUrl?.takeIf { info.hasUpdate && it.isNotBlank() }
+                val targetUrl = downloadUrl ?: info?.htmlUrl?.ifBlank { MobileReleaseResult.RELEASES_PAGE_URL }
+                    ?: MobileReleaseResult.RELEASES_PAGE_URL
 
                 Row(
                     modifier = Modifier
@@ -288,7 +283,6 @@ fun CheckUpdateDialog(
                         .clip(RoundedCornerShape(13.dp))
                         .background(palette.primary)
                         .clickable {
-                            val targetUrl = release?.htmlUrl?.ifBlank { RELEASES_PAGE_URL } ?: RELEASES_PAGE_URL
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
                             }
@@ -296,60 +290,21 @@ fun CheckUpdateDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
+                    Icon(
+                        imageVector = if (downloadUrl != null) Icons.Rounded.Download else Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = palette.primaryOn,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = if (hasUpdate) "前往下载" else "发布主页",
+                        text = if (downloadUrl != null) "下载 APK" else "GitHub 发版页",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.primaryOn,
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        tint = palette.primaryOn,
-                        modifier = Modifier.size(14.dp),
                     )
                 }
             }
         }
     }
-}
-
-private fun fetchLatestRelease(): Result<ReleaseInfo> = runCatching {
-    val conn = (URL(RELEASE_API_URL).openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"
-        connectTimeout = 8000
-        readTimeout = 10000
-        setRequestProperty("Accept", "application/vnd.github+json")
-        setRequestProperty("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}")
-    }
-    try {
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) {
-            error("HTTP $code")
-        }
-        val obj = JSONObject(text)
-        ReleaseInfo(
-            tag = obj.optString("tag_name", "").ifBlank { "v${BuildConfig.VERSION_NAME}" },
-            title = obj.optString("name", ""),
-            notes = obj.optString("body", "").trim().take(1200),
-            htmlUrl = obj.optString("html_url", RELEASES_PAGE_URL),
-        )
-    } finally {
-        conn.disconnect()
-    }
-}
-
-private fun compareVersion(a: String, b: String): Int {
-    val pa = a.split('.', '-', '_').mapNotNull { it.toIntOrNull() }
-    val pb = b.split('.', '-', '_').mapNotNull { it.toIntOrNull() }
-    val len = maxOf(pa.size, pb.size)
-    for (i in 0 until len) {
-        val va = pa.getOrElse(i) { 0 }
-        val vb = pb.getOrElse(i) { 0 }
-        if (va != vb) return va.compareTo(vb)
-    }
-    return 0
 }

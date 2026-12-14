@@ -512,7 +512,7 @@ private fun BorderlessModuleTile(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
-    val baseSurface = palette.bg1.copy(alpha = if (palette.isDark) 0.58f else 0.80f)
+    val baseSurface = if (palette.isDark) Color.White.copy(alpha = 0.09f) else palette.bg1.copy(alpha = 0.80f)
     val iconBgAlpha = when {
         spec.hasAlert -> 0.24f
         spec.configured -> if (palette.isDark) 0.24f else 0.16f
@@ -602,7 +602,7 @@ private fun ExternalLinkTile(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(palette.bg1.copy(alpha = if (palette.isDark) 0.58f else 0.80f))
+            .background(if (palette.isDark) Color.White.copy(alpha = 0.09f) else palette.bg1.copy(alpha = 0.80f))
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

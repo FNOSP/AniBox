@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,7 +40,7 @@ fun ProfileAccountHeroCard(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
-    val cardSurface = palette.bg1.copy(alpha = if (palette.isDark) 0.62f else 0.82f)
+    val cardSurface = if (palette.isDark) Color.White.copy(alpha = 0.10f) else palette.bg1.copy(alpha = 0.82f)
 
     Row(
         modifier = modifier

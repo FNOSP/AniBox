@@ -211,10 +211,7 @@ fun LibraryDetailScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(if (palette.isDark) Color.White.copy(0.12f) else Color.White.copy(0.76f))
-                            .border(0.8.dp, palette.border, CircleShape)
+                            .size(38.dp)
                             .clickable {
                                 if (searchOpen) {
                                     searchOpen = false
@@ -229,7 +226,7 @@ fun LibraryDetailScreen(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "返回",
                             tint = palette.text0,
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
 

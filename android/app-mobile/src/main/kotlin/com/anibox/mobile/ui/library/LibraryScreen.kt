@@ -1,5 +1,7 @@
 package com.anibox.mobile.ui.library
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.core.model.BgmCalendarDay
 import com.anibox.core.model.BgmCalendarItem
@@ -207,8 +210,8 @@ fun LibraryScreen(
         }
     }
 
-    // 高级检索 Tab：未输入关键词时按筛选条件加载 TMDB
-    LaunchedEffect(activeTab, classicMediaType, classicSubTab, classicSortByRating) {
+    // 高级检索 Tab：未输入关键词时按筛选条件加载 TMDB（支持顶部刷新按钮强制重拉）
+    LaunchedEffect(activeTab, classicMediaType, classicSubTab, classicSortByRating, refreshNonce) {
         if (activeTab == DiscoverTab.SEARCH && searchQuery.trim().isEmpty()) {
             classicSearching = true
             classicResults = discoverClient.fetchClassicDiscover(
@@ -283,31 +286,22 @@ fun LibraryScreen(
         bgmDays.firstOrNull { it.weekdayId == today }?.items.orEmpty()
     }
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // 顶部标题栏 + 随下滑平滑收起到「发现」右侧的液态玻璃分段胶囊
-        DiscoverCollapsibleHeader(
-            activeTab = activeTab,
-            collapsed = headerCollapsed,
-            onSelectTab = { tab ->
-                activeTab = tab
-                headerCollapsed = false
-            },
-            onClickSearch = {
-                activeTab = DiscoverTab.SEARCH
-                headerCollapsed = false
-            },
-            onClickRefresh = { refreshNonce++ },
-        )
+    val contentTopPad by animateDpAsState(
+        targetValue = if (headerCollapsed) 52.dp else 104.dp,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+        label = "discover_content_top_pad",
+    )
 
-        // 内容区（挂载 nestedScroll，全 Tab 滚动自动触发顶部胶囊收起/展开）
+    // 悬浮液态玻璃顶栏 + 底层全屏内容（与底部悬浮 Tab 栏一致）
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(headerNestedScroll),
+    ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .nestedScroll(headerNestedScroll),
+                .fillMaxSize()
+                .padding(top = contentTopPad),
         ) {
             when (activeTab) {
                 DiscoverTab.FLOW -> DiscoverFlowContent(
@@ -449,5 +443,24 @@ fun LibraryScreen(
                 )
             }
         }
+
+        // 悬浮液态玻璃顶栏（与底部 BottomNavBar 同款悬浮叠层）
+        DiscoverCollapsibleHeader(
+            activeTab = activeTab,
+            collapsed = headerCollapsed,
+            refreshing = loadingKeys.isNotEmpty() || classicSearching,
+            onSelectTab = { tab ->
+                activeTab = tab
+                headerCollapsed = false
+            },
+            onClickSearch = {
+                activeTab = DiscoverTab.SEARCH
+                headerCollapsed = false
+            },
+            onClickRefresh = { refreshNonce++ },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(10f),
+        )
     }
 }

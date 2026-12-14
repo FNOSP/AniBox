@@ -100,15 +100,27 @@ private data class VideoFormatSample(
 
 private val FORMAT_TEST_SAMPLES = listOf(
     VideoFormatSample(
-        title = "HDR10 / HEVC 10bit",
-        badge = "HDR10",
-        desc = "测试 BT.2020 10bit HDR 色调映射与 16bit FBO 渲染",
+        title = "Dolby Vision 杜比视界 (HLS)",
+        badge = "DV",
+        desc = "测试杜比视界 Profile 5/8 与 16bit FBO 色调映射",
         url = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8",
     ),
     VideoFormatSample(
-        title = "HLG HDR (HLS 多轨)",
-        badge = "HLG",
-        desc = "测试 HLG 高动态范围与多音轨/字幕自适应流",
+        title = "Dolby Digital Plus (E-AC-3 5.1)",
+        badge = "EAC3",
+        desc = "测试杜比数字+ 多声道环绕音轨解码与声道混音",
+        url = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_adv_example_hevc/master.m3u8",
+    ),
+    VideoFormatSample(
+        title = "DTS / AC-3 5.1 环绕音效测试",
+        badge = "DTS",
+        desc = "测试 libmpv FFmpeg 原生 DTS/AC-3 5.1 多声道输出",
+        url = "https://media.w3.org/2010/05/sintel/trailer.mp4",
+    ),
+    VideoFormatSample(
+        title = "HDR10 / HEVC 10bit",
+        badge = "HDR10",
+        desc = "测试 BT.2020 10bit HDR 色调映射与 16bit FBO 渲染",
         url = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",
     ),
     VideoFormatSample(
@@ -122,12 +134,6 @@ private val FORMAT_TEST_SAMPLES = listOf(
         badge = "AV1",
         desc = "测试 Android MediaCodec AV1 硬解或 dav1d 软解回退",
         url = "https://storage.googleapis.com/exoplayer-test-media-1/mp4/frame-counter-one-hour.mp4",
-    ),
-    VideoFormatSample(
-        title = "SDR 基准测试流 (MP4)",
-        badge = "SDR",
-        desc = "Sintel 基准片源，用于对比超分前后边缘锐度",
-        url = "https://media.w3.org/2010/05/sintel/trailer.mp4",
     ),
 )
 
@@ -313,7 +319,7 @@ fun DiagnosticsLabDialog(
                         }
 
                         // 主流格式测试流列表
-                        Text("主流视频格式真机测试（HDR / 4K / AV1 / HLS）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text2)
+                        Text("主流视音频格式测试（杜比 / DTS / HDR / AV1）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text2)
                         FORMAT_TEST_SAMPLES.forEach { sample ->
                             Row(
                                 modifier = Modifier
@@ -829,11 +835,12 @@ private fun detectMediaCodecCapabilities(): String {
             return "软解 (${sw.name.substringAfterLast('.')})"
         }
         listOf(
-            "HEVC 10bit：${probe("video/hevc", requireMain10 = true)}",
-            "AV1：${probe("video/av01")}",
-            "VP9：${probe("video/x-vnd.on2.vp9")}",
-            "Dolby Vision：${probe("video/dolby-vision")}",
-            "H.264：${probe("video/avc")}",
+            "视频  HEVC 10bit：${probe("video/hevc", requireMain10 = true)}",
+            "视频  Dolby Vision：${probe("video/dolby-vision")}",
+            "视频  AV1：${probe("video/av01")}  VP9：${probe("video/x-vnd.on2.vp9")}",
+            "音频  Dolby AC-3：${probe("audio/ac3")}  E-AC-3：${probe("audio/eac3")}",
+            "音频  DTS：${probe("audio/vnd.dts")}  TrueHD：${probe("audio/true-hd")}",
+            "音频  FLAC：${probe("audio/flac")}  Opus：${probe("audio/opus")}（libmpv 内置软解兜底）",
         ).joinToString("\n")
     }.getOrElse { "解码器检测失败：${it.message}" }
 }

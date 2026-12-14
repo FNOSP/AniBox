@@ -224,6 +224,9 @@ fun AppShell(
                                 currentTab = MainTab.HOME
                             },
                             onOpenPlayer = { route = AppRoute.Player(targetGuid = null, backTo = AppRoute.Main) },
+                            onOpenDetail = { itemGuid ->
+                                route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
+                            },
                             modifier = Modifier.statusBarsPadding(),
                         )
                     }

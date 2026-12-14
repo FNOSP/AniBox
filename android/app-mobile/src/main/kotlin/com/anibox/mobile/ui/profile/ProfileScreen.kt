@@ -1,7 +1,7 @@
 package com.anibox.mobile.ui.profile
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,16 +16,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,31 +38,37 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.ShaderPreset
+import com.anibox.core.network.AniBoxAccountClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.BuildConfig
-import com.anibox.mobile.R
 import com.anibox.mobile.ui.components.GlassCard
 import com.anibox.mobile.ui.components.ThemeToggleButton
-import com.anibox.mobile.ui.player.DanmakuConfig
 import com.anibox.mobile.ui.player.DanmakuConfigStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 /**
- * 「我的与设置」页：
- * 采用 FlClash 分组卡片信息架构 + AniBox 液态玻璃材质与深浅氛围配色。
+ * 「我的」个人中心（全面重排优化）：
+ * 1. 顶部大标题 + 深浅主题切换钮
+ * 2. 双层统一账号名片（AniBox 软件账号 + 飞牛影视连接）
+ * 3. 观影记录模块（横向海报预览 + 完整记录与个人评分弹窗）
+ * 4. 平台连接与同步（Trakt + Bangumi）
+ * 5. 播放与画质
+ * 6. 弹幕与源（B站登录 / 弹弹play默认与自定义源 / 弹幕微调与屏蔽）
+ * 7. 赞赏支持专属卡片
+ * 8. 存储与关于 + 底部品牌落款
  */
 @Composable
 fun ProfileScreen(
@@ -77,18 +83,41 @@ fun ProfileScreen(
     onOpenLogin: () -> Unit,
     onLogout: () -> Unit,
     onOpenPlayer: () -> Unit,
+    onOpenDetail: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val palette = AniBoxColors.palette
     val scope = rememberCoroutineScope()
-    val danmakuStore = remember(context) { DanmakuConfigStore(context) }
 
+    val danmakuStore = remember(context) { DanmakuConfigStore(context) }
+    val accountStore = remember(context) { AniBoxAccountStore(context) }
+    val accountClient = remember { AniBoxAccountClient(bgmSecret = BuildConfig.FNTV_BGM_SECRET) }
+    val historyStore = remember(context) { WatchHistoryStore(context) }
+
+    var aniboxAccount by remember { mutableStateOf(accountStore.load()) }
     var danmakuConfig by remember { mutableStateOf(danmakuStore.load()) }
+    var watchHistory by remember { mutableStateOf<List<FnMediaItem>>(emptyList()) }
+    var historyLoading by remember { mutableStateOf(false) }
+    var watchRatings by remember { mutableStateOf(historyStore.loadAllRatings()) }
+
+    var showAccountDialog by remember { mutableStateOf(false) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
+    var showSponsorDialog by remember { mutableStateOf(false) }
     var showShaderDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var cacheClearedHint by remember { mutableStateOf<String?>(null) }
+
+    fun reloadWatchHistory() {
+        val s = session ?: return
+        val repo = repository ?: return
+        historyLoading = true
+        scope.launch {
+            watchHistory = runCatching { repo.fetchContinueWatching(s) }.getOrDefault(emptyList())
+            historyLoading = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         cacheBytes = withContext(Dispatchers.IO) {
@@ -96,21 +125,31 @@ fun ProfileScreen(
         }
     }
 
+    LaunchedEffect(session?.token, session?.server) {
+        if (session != null && repository != null) {
+            reloadWatchHistory()
+        } else {
+            watchHistory = emptyList()
+        }
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 116.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         // 顶部标题栏
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "我的",
-                    fontSize = 22.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.text0,
                 )
@@ -118,85 +157,31 @@ fun ProfileScreen(
             }
         }
 
-        // 账户卡片
+        // 1. 双层统一账号名片（AniBox 软件账号 + 飞牛影视）
         item {
-            GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp, strong = true) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.anibox_logo),
-                        contentDescription = "AniBox",
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp)),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = session?.username ?: "未连接飞牛影视",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.text0,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (session != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(palette.success.copy(alpha = 0.16f))
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        text = "已连接",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = palette.success,
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = session?.server ?: "登录后同步媒体库、历史进度与外挂字幕",
-                            fontSize = 12.sp,
-                            color = palette.text2,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (session != null) palette.danger.copy(alpha = 0.14f) else palette.primarySoft
-                            )
-                            .clickable(onClick = if (session != null) onLogout else onOpenLogin)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = if (session != null) "退出" else "登录",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (session != null) palette.danger else palette.primary,
-                        )
-                    }
-                }
-            }
+            ProfileAccountHeroCard(
+                aniboxAccount = aniboxAccount,
+                fnSession = session,
+                onOpenAniBoxAccount = { showAccountDialog = true },
+                onOpenFnLogin = onOpenLogin,
+                onFnLogout = onLogout,
+            )
         }
 
-        // 平台连接与同步（Trakt + Bangumi，对齐桌面端 PlatformConnectCard）
+        // 2. 观影记录模块
+        item {
+            ProfileWatchHistoryCard(
+                session = session,
+                repository = repository,
+                items = watchHistory,
+                loading = historyLoading,
+                onOpenAll = { showHistoryDialog = true },
+                onOpenDetail = onOpenDetail,
+                onOpenLogin = onOpenLogin,
+            )
+        }
+
+        // 3. 平台连接与同步（Trakt + Bangumi）
         item {
             ProfilePlatformCard(
                 session = session,
@@ -204,7 +189,7 @@ fun ProfileScreen(
             )
         }
 
-        // 分组一：播放与画质
+        // 4. 播放与画质
         item {
             Column {
                 ProfileSectionHeader("播放与画质")
@@ -213,7 +198,6 @@ fun ProfileScreen(
                         icon = Icons.Rounded.AutoAwesome,
                         iconTint = Color(0xFF5B7FFF),
                         title = "默认超分档位",
-                        subtitle = "起播自动应用画质增强",
                         trailingText = defaultShader.displayName,
                         onClick = { showShaderDialog = true },
                     )
@@ -222,7 +206,6 @@ fun ProfileScreen(
                         icon = Icons.Rounded.Memory,
                         iconTint = Color(0xFF34B37E),
                         title = "硬件解码加速",
-                        subtitle = "兼容全部超分着色器",
                         checked = hwdecEnabled,
                         onCheckedChange = onToggleHwdec,
                     )
@@ -230,15 +213,14 @@ fun ProfileScreen(
                     ProfileMenuItem(
                         icon = Icons.Rounded.PlayCircleOutline,
                         iconTint = Color(0xFFE06388),
-                        title = "播放器与超分联调台",
-                        subtitle = "测试播放器与着色器",
+                        title = "播放器联调台",
                         onClick = onOpenPlayer,
                     )
                 }
             }
         }
 
-        // 独立分组：弹幕与源（B站登录 / 弹弹play默认与自定义源 / 弹幕微调与屏蔽）
+        // 5. 弹幕与源（B站登录 / 弹弹play默认与自定义源 / 弹幕微调与屏蔽）
         item {
             ProfileDanmakuSection(
                 danmakuConfig = danmakuConfig,
@@ -249,26 +231,14 @@ fun ProfileScreen(
             )
         }
 
-        // 分组二：外观
+        // 6. 赞赏支持专属模块
         item {
-            Column {
-                ProfileSectionHeader("外观与显示")
-                ProfileSectionCard {
-                    ProfileSwitchItem(
-                        icon = Icons.Rounded.DarkMode,
-                        iconTint = Color(0xFF8C72EE),
-                        title = "深色主题",
-                        subtitle = if (isDark) "当前为暗夜深蓝玻璃主题" else "当前为清透冰川浅色主题",
-                        checked = isDark,
-                        onCheckedChange = { wantDark ->
-                            if (wantDark != isDark) onToggleTheme()
-                        },
-                    )
-                }
-            }
+            ProfileSponsorBanner(
+                onClick = { showSponsorDialog = true },
+            )
         }
 
-        // 分组三：存储与关于
+        // 7. 存储与关于
         item {
             Column {
                 ProfileSectionHeader("存储与关于")
@@ -277,7 +247,7 @@ fun ProfileScreen(
                         icon = Icons.Rounded.CleaningServices,
                         iconTint = Color(0xFF28A3C7),
                         title = "清理本地缓存",
-                        subtitle = cacheClearedHint ?: "海报与临时外挂字幕",
+                        subtitle = cacheClearedHint,
                         trailingText = formatCacheSize(cacheBytes),
                         onClick = {
                             scope.launch {
@@ -299,13 +269,68 @@ fun ProfileScreen(
                         icon = Icons.Rounded.Info,
                         iconTint = palette.text1,
                         title = "关于 AniBox",
-                        subtitle = "libmpv 1.0.0 / Anime4K / 飞牛影视",
                         trailingText = "v${BuildConfig.VERSION_NAME}",
                         onClick = { showAboutDialog = true },
                     )
                 }
             }
         }
+
+        // 8. 底部品牌落款
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "AniBox v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.text2,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "Design by 彩奈",
+                    fontSize = 11.sp,
+                    color = palette.text3,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+
+    if (showAccountDialog) {
+        AniBoxAccountDialog(
+            client = accountClient,
+            store = accountStore,
+            session = aniboxAccount,
+            onSessionChanged = { aniboxAccount = it },
+            onDismiss = { showAccountDialog = false },
+        )
+    }
+
+    if (showHistoryDialog) {
+        WatchHistoryDialog(
+            items = watchHistory,
+            loading = historyLoading,
+            session = session,
+            repository = repository,
+            ratings = watchRatings,
+            onRefresh = { reloadWatchHistory() },
+            onSaveRating = { guid, entry ->
+                historyStore.saveRating(guid, entry)
+                watchRatings = historyStore.loadAllRatings()
+            },
+            onOpenDetail = onOpenDetail,
+            onDismiss = { showHistoryDialog = false },
+        )
+    }
+
+    if (showSponsorDialog) {
+        SponsorDialog(onDismiss = { showSponsorDialog = false })
     }
 
     if (showShaderDialog) {
@@ -318,5 +343,82 @@ fun ProfileScreen(
 
     if (showAboutDialog) {
         AboutAniBoxDialog(onDismiss = { showAboutDialog = false })
+    }
+}
+
+/**
+ * 赞赏支持专属柔光玻璃入口卡片。
+ */
+@Composable
+private fun ProfileSponsorBanner(
+    onClick: () -> Unit,
+) {
+    val palette = AniBoxColors.palette
+    val accentStart = Color(0xFFF58EB5)
+    val accentEnd = Color(0xFF946CE6)
+
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        cornerRadius = 20.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            accentStart.copy(alpha = if (palette.isDark) 0.14f else 0.10f),
+                            accentEnd.copy(alpha = if (palette.isDark) 0.14f else 0.10f),
+                        )
+                    )
+                )
+                .border(
+                    width = 0.6.dp,
+                    color = accentStart.copy(alpha = 0.28f),
+                    shape = RoundedCornerShape(20.dp),
+                )
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brush.linearGradient(listOf(accentStart, accentEnd))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "赞助支持",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.text0,
+                )
+                Text(
+                    text = "微信赞赏码与爱发电",
+                    fontSize = 12.sp,
+                    color = palette.text2,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = palette.text2,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }

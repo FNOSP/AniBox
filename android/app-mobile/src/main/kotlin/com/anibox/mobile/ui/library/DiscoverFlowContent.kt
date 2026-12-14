@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.BgmCalendarItem
@@ -83,13 +84,14 @@ fun DiscoverFlowContent(
     onJumpToCalendar: () -> Unit,
     onClickTmdb: (DiscoverMediaItem) -> Unit,
     onClickBgm: (BgmCalendarItem) -> Unit,
+    topContentPadding: Dp = 4.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(top = topContentPadding, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         // 1. 今日焦点趋势横幅轮播

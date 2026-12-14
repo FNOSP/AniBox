@@ -8,9 +8,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -286,23 +290,21 @@ fun LibraryScreen(
         bgmDays.firstOrNull { it.weekdayId == today }?.items.orEmpty()
     }
 
-    val contentTopPad by animateDpAsState(
-        targetValue = if (headerCollapsed) 52.dp else 104.dp,
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val expandedHeaderInset = statusTop + 104.dp
+    val subScreenTopPad by animateDpAsState(
+        targetValue = statusTop + if (headerCollapsed) 52.dp else 104.dp,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-        label = "discover_content_top_pad",
+        label = "discover_subscreen_top_pad",
     )
 
-    // 悬浮液态玻璃顶栏 + 底层全屏内容（与底部悬浮 Tab 栏一致）
+    // 真悬浮液态玻璃顶栏 + 底层全屏内容（与底部悬浮 Tab 栏一致，海报滚动直接穿透顶栏背后）
     Box(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(headerNestedScroll),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = contentTopPad),
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             when (activeTab) {
                 DiscoverTab.FLOW -> DiscoverFlowContent(
                     session = session,
@@ -334,11 +336,16 @@ fun LibraryScreen(
                     onJumpToCalendar = { activeTab = DiscoverTab.CALENDAR },
                     onClickTmdb = handleClickTmdb,
                     onClickBgm = handleClickBgm,
+                    topContentPadding = expandedHeaderInset,
                 )
 
                 DiscoverTab.CALENDAR -> {
                     val palette = AniBoxColors.palette
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = subScreenTopPad),
+                    ) {
                         // 每日放送内置二级切换：新番放送表 / 我的追剧周历
                         Row(
                             modifier = Modifier
@@ -440,11 +447,12 @@ fun LibraryScreen(
                     onSelectSortByRating = { classicSortByRating = it },
                     onOpenLocalItem = { local -> onOpenDetail(local.guid) },
                     onClickTmdb = handleClickTmdb,
+                    modifier = Modifier.padding(top = subScreenTopPad),
                 )
             }
         }
 
-        // 悬浮液态玻璃顶栏（与底部 BottomNavBar 同款悬浮叠层）
+        // 悬浮液态玻璃顶栏（贴齐状态栏悬浮置顶，下方内容全屏滚动穿透）
         DiscoverCollapsibleHeader(
             activeTab = activeTab,
             collapsed = headerCollapsed,
@@ -460,6 +468,7 @@ fun LibraryScreen(
             onClickRefresh = { refreshNonce++ },
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .statusBarsPadding()
                 .zIndex(10f),
         )
     }

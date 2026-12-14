@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -46,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.anibox.core.model.FnSession
+import com.anibox.core.model.ShaderPreset
 import com.anibox.core.network.FeedbackClient
 import com.anibox.core.network.FeedbackThread
 import com.anibox.core.network.FeedbackTicketSummary
@@ -130,6 +134,9 @@ class FeedbackLocalStore(context: Context) {
  */
 @Composable
 fun FeedbackDialog(
+    session: FnSession? = null,
+    defaultShader: ShaderPreset = ShaderPreset.OFF,
+    hwdecEnabled: Boolean = true,
     onTicketsChanged: (Int) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -142,6 +149,7 @@ fun FeedbackDialog(
     var tabIndex by remember { mutableIntStateOf(0) } // 0: 新建反馈, 1: 我的工单
     var message by remember { mutableStateOf("") }
     var contact by remember { mutableStateOf("") }
+    var includeLog by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var tip by remember { mutableStateOf<String?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
@@ -268,11 +276,34 @@ fun FeedbackDialog(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
                     )
-                    Text(
-                        text = "自动附带环境：Android ${Build.VERSION.RELEASE}  v${BuildConfig.VERSION_NAME}",
-                        fontSize = 11.5.sp,
-                        color = palette.text2,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.bg2.copy(alpha = 0.50f))
+                            .clickable { includeLog = !includeLog }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = includeLog,
+                            onCheckedChange = { includeLog = it },
+                            colors = CheckboxDefaults.colors(checkedColor = palette.primary),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "附带本机诊断日志（自动脱敏）",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.text0,
+                            )
+                            Text(
+                                text = "包含设备环境与最近 500 行进程日志，已遮蔽密码与令牌",
+                                fontSize = 11.sp,
+                                color = palette.text2,
+                            )
+                        }
+                    }
 
                     if (!tip.isNullOrBlank()) Text(tip!!, fontSize = 12.sp, color = palette.success)
                     if (!err.isNullOrBlank()) Text(err!!, fontSize = 12.sp, color = palette.danger)
@@ -290,6 +321,17 @@ fun FeedbackDialog(
                                 tip = null
                                 val content = message.trim()
                                 scope.launch {
+                                    val logPayload = if (includeLog) {
+                                        MobileDiagnosticsCollector.collect(
+                                            context = context,
+                                            session = session,
+                                            shader = defaultShader,
+                                            hwdecEnabled = hwdecEnabled,
+                                            maxLines = 500,
+                                        ).combinedForUpload
+                                    } else {
+                                        ""
+                                    }
                                     client.submit(
                                         message = content,
                                         contact = contact,
@@ -297,12 +339,17 @@ fun FeedbackDialog(
                                         appVersion = BuildConfig.VERSION_NAME,
                                         osDesc = "Android ${Build.VERSION.RELEASE}",
                                         arch = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64",
+                                        logText = logPayload,
                                     ).onSuccess { ticketId ->
                                         store.prependTicket(ticketId, content)
                                         tickets = store.loadTickets()
                                         onTicketsChanged(tickets.size)
                                         message = ""
-                                        tip = "反馈已提交（工单号 $ticketId）"
+                                        tip = if (includeLog) {
+                                            "反馈与脱敏日志已提交（工单号 $ticketId）"
+                                        } else {
+                                            "反馈已提交（工单号 $ticketId）"
+                                        }
                                     }.onFailure {
                                         err = it.message ?: "提交失败"
                                     }

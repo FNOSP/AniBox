@@ -30,7 +30,10 @@ import androidx.compose.ui.unit.dp
 import com.anibox.mobile.ui.theme.AniBoxColors
 
 /**
- * 氛围渐变背景（对齐参考图深/浅双模式的通透蓝绿柔光底）。
+ * 全站统一氛围玻璃微透背景（1:1 对齐首页 HomeShowcaseLayout 的深/浅玻璃微透氛围底）：
+ * - 底层：与首页逐字节一致的底色（深色 #141C2B / 浅色 #E7EFFC）
+ * - 中层：多组超大半径柔和弥散彩光（青蓝 / 淡紫 / 柔粉），还原首页 62dp 模糊海报的微光层次
+ * - 顶层：与首页逐字节一致的整屏半透明玻璃雾罩（浅色通透柔光白雾 / 深色通透深海蓝灰雾）
  */
 @Composable
 fun AtmosphereBackground(
@@ -41,54 +44,78 @@ fun AtmosphereBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                if (palette.isDark) {
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFF162033), Color(0xFF141C2B), Color(0xFF0F1624))
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        colors = listOf(palette.bgTop, palette.bgMid, palette.bgBottom)
-                    )
-                }
-            ),
+            .background(if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            // 1. 左上柔和青蓝弥散光
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(palette.bgGlow.copy(alpha = if (palette.isDark) 0.30f else 0.22f), Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.22f),
-                    radius = size.width * 1.15f,
+                    colors = listOf(
+                        Color(0xFF5EC8E8).copy(alpha = if (palette.isDark) 0.34f else 0.36f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.18f, size.height * 0.16f),
+                    radius = size.width * 0.95f,
                 ),
-                radius = size.width * 1.15f,
-                center = Offset(size.width * 0.5f, size.height * 0.22f),
+                radius = size.width * 0.95f,
+                center = Offset(size.width * 0.18f, size.height * 0.16f),
             )
+            // 2. 右上品牌蓝紫弥散光
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(palette.bgGlowSecondary.copy(alpha = if (palette.isDark) 0.18f else 0.14f), Color.Transparent),
-                    center = Offset(size.width * 0.85f, size.height * 0.78f),
-                    radius = size.width * 0.9f,
+                    colors = listOf(
+                        Color(0xFF7B8FE8).copy(alpha = if (palette.isDark) 0.38f else 0.32f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.82f, size.height * 0.24f),
+                    radius = size.width * 1.05f,
                 ),
-                radius = size.width * 0.9f,
+                radius = size.width * 1.05f,
+                center = Offset(size.width * 0.82f, size.height * 0.24f),
+            )
+            // 3. 中部柔紫粉光晕
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFC77BD8).copy(alpha = if (palette.isDark) 0.22f else 0.24f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.32f, size.height * 0.56f),
+                    radius = size.width * 0.92f,
+                ),
+                radius = size.width * 0.92f,
+                center = Offset(size.width * 0.32f, size.height * 0.56f),
+            )
+            // 4. 右下暖粉/深紫光晕
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFF58EB5).copy(alpha = if (palette.isDark) 0.18f else 0.22f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.85f, size.height * 0.78f),
+                    radius = size.width * 0.95f,
+                ),
+                radius = size.width * 0.95f,
                 center = Offset(size.width * 0.85f, size.height * 0.78f),
             )
         }
-        // 对齐主页 HomeShowcaseLayout 的深海蓝灰/浅雾通透罩层
+        // 整屏柔和半透明玻璃雾罩（与首页 HomeShowcaseLayout.kt:186-198 逐字节一致）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     if (palette.isDark) {
                         Brush.verticalGradient(
-                            0f to Color(0x52162033),
-                            0.45f to Color(0x82131B2B),
-                            1f to Color(0xA80F1624),
+                            0f to Color(0x66162033),
+                            0.45f to Color(0x94131B2B),
+                            1f to Color(0xBA0F1624),
                         )
                     } else {
                         Brush.verticalGradient(
-                            0f to Color(0x38EBF2FC),
-                            0.5f to Color(0x4CEEF3FA),
-                            1f to Color(0x5CE8EEF9),
+                            0f to Color(0x6AEBF2FC),
+                            0.45f to Color(0x9CEEF3FA),
+                            1f to Color(0xBCE8EEF9),
                         )
                     }
                 ),

@@ -16,11 +16,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,10 +35,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.anibox.core.model.ShaderPreset
+import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.theme.AniBoxColors
 
 /**
- * 独立设置页面弹窗：集中收纳播放画质、外观主题、播放器联调与缓存清理。
+ * 独立设置页面弹窗：集中收纳播放画质、播放器与系统联调台、外观主题、缓存清理与关于信息。
  */
 @Composable
 fun ProfileSettingsDialog(
@@ -49,8 +51,9 @@ fun ProfileSettingsDialog(
     onToggleTheme: () -> Unit,
     onOpenShaderPicker: () -> Unit,
     onToggleHwdec: (Boolean) -> Unit,
-    onOpenPlayer: () -> Unit,
+    onOpenDiagnosticsLab: () -> Unit,
     onClearCache: () -> Unit,
+    onOpenAbout: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = AniBoxColors.palette
@@ -98,12 +101,12 @@ fun ProfileSettingsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ProfileSectionHeader("播放与画质")
+                    ProfileSectionHeader("播放与调试")
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -127,12 +130,13 @@ fun ProfileSettingsDialog(
                         )
                         ProfileSectionDivider()
                         ProfileMenuItem(
-                            icon = Icons.Rounded.PlayCircleOutline,
+                            icon = Icons.Rounded.BugReport,
                             iconTint = Color(0xFFE06388),
-                            title = "播放器联调台",
+                            title = "播放器与系统联调台",
+                            subtitle = "超分测试、镜像探活、实时日志与诊断包",
                             onClick = {
                                 onDismiss()
-                                onOpenPlayer()
+                                onOpenDiagnosticsLab()
                             },
                         )
                     }
@@ -163,6 +167,17 @@ fun ProfileSettingsDialog(
                             subtitle = cacheHint,
                             trailingText = cacheSizeText,
                             onClick = onClearCache,
+                        )
+                        ProfileSectionDivider()
+                        ProfileMenuItem(
+                            icon = Icons.Rounded.Info,
+                            iconTint = palette.text1,
+                            title = "关于 AniBox",
+                            trailingText = "v${BuildConfig.VERSION_NAME}",
+                            onClick = {
+                                onDismiss()
+                                onOpenAbout()
+                            },
                         )
                     }
                 }

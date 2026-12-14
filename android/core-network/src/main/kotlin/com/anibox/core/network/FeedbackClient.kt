@@ -64,11 +64,13 @@ class FeedbackClient(
         appVersion: String,
         osDesc: String,
         arch: String,
+        logText: String = "",
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = buildJsonObject {
                 put("message", JsonPrimitive(message.trim()))
                 if (contact.isNotBlank()) put("contact", JsonPrimitive(contact.trim()))
+                if (logText.isNotBlank()) put("log", JsonPrimitive(logText))
                 if (aid.isNotBlank()) put("aid", JsonPrimitive(aid))
                 put("v", JsonPrimitive(appVersion))
                 put("os", JsonPrimitive(osDesc))

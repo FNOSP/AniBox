@@ -471,9 +471,9 @@ fun LibraryScreen(
             }
         }
 
-        // 悬浮液态玻璃顶栏 + 浅灰色微透磨砂遮罩（柔化穿透到顶栏与状态栏背后的文字，绝不打架）
+        // 悬浮液态玻璃顶栏 + 浅灰/深海蓝灰微透磨砂遮罩（对齐主页深浅色系）
         val headerPalette = AniBoxColors.palette
-        val frostBase = if (headerPalette.isDark) Color(0xFF121722) else Color(0xFFEBEFF5)
+        val frostBase = if (headerPalette.isDark) Color(0xFF162033) else Color(0xFFEBEFF5)
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)

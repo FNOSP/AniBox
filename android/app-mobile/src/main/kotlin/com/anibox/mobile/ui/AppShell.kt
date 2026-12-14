@@ -204,7 +204,6 @@ fun AppShell(
                                     backTo = AppRoute.Main,
                                 )
                             },
-                            modifier = Modifier.statusBarsPadding(),
                         )
 
                         MainTab.PROFILE -> ProfileScreen(

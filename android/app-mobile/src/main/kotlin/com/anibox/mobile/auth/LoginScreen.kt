@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -59,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,12 +103,14 @@ fun LoginScreen(
 
     var historyList by remember { mutableStateOf(historyStore.load()) }
     var tab by remember { mutableStateOf(LoginTab.DIRECT) }
-    var server by remember {
-        mutableStateOf(
-            initialSession?.server?.takeIf { it.isNotBlank() }
-                ?: historyList.firstOrNull { it.mode == "direct" }?.server.orEmpty()
-        )
+    val initialRawServer = remember {
+        initialSession?.server?.takeIf { it.isNotBlank() }
+            ?: historyList.firstOrNull { it.mode == "direct" }?.server.orEmpty()
     }
+    val initialParts = remember(initialRawServer) { parseServerParts(initialRawServer) }
+    var useHttps by remember { mutableStateOf(initialParts.first) }
+    var serverHost by remember { mutableStateOf(initialParts.second) }
+    var serverPort by remember { mutableStateOf(initialParts.third) }
     var username by remember {
         mutableStateOf(
             initialSession?.username?.takeIf { it.isNotBlank() }
@@ -267,7 +272,10 @@ fun LoginScreen(
                                                     accessCode = item.accessCode
                                                 } else {
                                                     tab = LoginTab.DIRECT
-                                                    server = item.server
+                                                    val parts = parseServerParts(item.server)
+                                                    useHttps = parts.first
+                                                    serverHost = parts.second
+                                                    serverPort = parts.third
                                                     username = item.username
                                                 }
                                             }
@@ -317,7 +325,7 @@ fun LoginScreen(
                         )
                         Text(
                             text = when (tab) {
-                                LoginTab.DIRECT -> "填写局域网 IP:端口（如 192.168.1.10:5666）或域名直连"
+                                LoginTab.DIRECT -> "选择 http/https 并填写 IP 或域名，端口不填默认 5666"
                                 LoginTab.FN_ID -> "输入 6–30 位 FN ID，通过飞牛官方安全页远程授权"
                             },
                             fontSize = 11.5.sp,
@@ -328,11 +336,25 @@ fun LoginScreen(
 
                     when (tab) {
                         LoginTab.DIRECT -> {
-                            CompactGlassInput(
-                                value = server,
-                                onValueChange = { server = it },
-                                icon = Icons.Rounded.Language,
-                                placeholder = "服务器地址（如 192.168.1.10:5666 或域名）",
+                            ServerAddressSplitInput(
+                                useHttps = useHttps,
+                                host = serverHost,
+                                port = serverPort,
+                                onToggleHttps = { useHttps = !useHttps },
+                                onHostChange = { raw ->
+                                    if (raw.contains("://") || raw.contains(":")) {
+                                        val parsed = parseServerParts(raw)
+                                        if (raw.contains("://")) useHttps = parsed.first
+                                        serverHost = parsed.second
+                                        if (parsed.third.isNotBlank()) serverPort = parsed.third
+                                    } else {
+                                        serverHost = raw.trim()
+                                    }
+                                },
+                                onPortChange = { p ->
+                                    val digits = p.filter { it.isDigit() }.take(5)
+                                    serverPort = digits
+                                },
                             )
                             CompactGlassInput(
                                 value = username,
@@ -350,7 +372,7 @@ fun LoginScreen(
                                 onTogglePasswordVisible = { passwordVisible = !passwordVisible },
                             )
 
-                            val canSubmit = !isLoading && server.isNotBlank() && username.isNotBlank() && password.isNotBlank()
+                            val canSubmit = !isLoading && serverHost.isNotBlank() && username.isNotBlank() && password.isNotBlank()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -360,8 +382,9 @@ fun LoginScreen(
                                     .clickable(enabled = canSubmit) {
                                         errorMsg = null
                                         isLoading = true
+                                        val finalServerInput = composeServerUrl(useHttps, serverHost, serverPort)
                                         scope.launch {
-                                            apiClient.loginDirect(server, username, password)
+                                            apiClient.loginDirect(finalServerInput, username, password)
                                                 .onSuccess { (finalBase, token) ->
                                                     isLoading = false
                                                     historyList = historyStore.recordDirect(finalBase, username.trim())
@@ -573,4 +596,142 @@ private fun CompactGlassInput(
             )
         }
     }
+}
+
+/**
+ * 三段式服务器地址输入槽：[http / https 切换胶囊] + [IP / 域名] + [: 端口（留空默认 5666）]
+ */
+@Composable
+private fun ServerAddressSplitInput(
+    useHttps: Boolean,
+    host: String,
+    port: String,
+    onToggleHttps: () -> Unit,
+    onHostChange: (String) -> Unit,
+    onPortChange: (String) -> Unit,
+) {
+    val palette = AniBoxColors.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .liquidGlassSurface(cornerRadius = 13.dp, isDark = palette.isDark)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // 左侧 http / https 一键切换胶囊
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(9.dp))
+                .background(
+                    if (useHttps) palette.success.copy(alpha = 0.16f)
+                    else palette.primary.copy(alpha = 0.13f)
+                )
+                .clickable(onClick = onToggleHttps)
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (useHttps) "https://" else "http://",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (useHttps) palette.success else palette.primary,
+            )
+        }
+
+        // 中间 IP / 域名输入
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (host.isEmpty()) {
+                Text(
+                    text = "IP 或域名",
+                    fontSize = 13.sp,
+                    color = palette.text3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = host,
+                onValueChange = onHostChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    fontSize = 13.5.sp,
+                    color = palette.text0,
+                    fontWeight = FontWeight.Medium,
+                ),
+                cursorBrush = SolidColor(palette.primary),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        // 冒号分隔 + 右侧端口号输入（默认 5666）
+        Text(
+            text = ":",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.text2,
+        )
+        Box(
+            modifier = Modifier
+                .width(56.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(palette.bg2.copy(alpha = 0.50f))
+                .padding(horizontal = 7.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (port.isEmpty()) {
+                Text(
+                    text = "5666",
+                    fontSize = 12.5.sp,
+                    color = palette.text3,
+                    maxLines = 1,
+                )
+            }
+            BasicTextField(
+                value = port,
+                onValueChange = onPortChange,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                textStyle = TextStyle(
+                    fontSize = 13.sp,
+                    color = palette.text0,
+                    fontWeight = FontWeight.Medium,
+                ),
+                cursorBrush = SolidColor(palette.primary),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+private fun parseServerParts(raw: String): Triple<Boolean, String, String> {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return Triple(false, "", "")
+    val https = trimmed.startsWith("https://", ignoreCase = true)
+    val noScheme = trimmed
+        .removePrefix("https://")
+        .removePrefix("HTTPS://")
+        .removePrefix("http://")
+        .removePrefix("HTTP://")
+        .substringBefore("/")
+        .trim()
+    val colonIdx = noScheme.lastIndexOf(':')
+    return if (colonIdx > 0 && colonIdx < noScheme.length - 1) {
+        val h = noScheme.substring(0, colonIdx).trim()
+        val p = noScheme.substring(colonIdx + 1).filter { it.isDigit() }.take(5)
+        Triple(https, h, p)
+    } else {
+        Triple(https, noScheme, "")
+    }
+}
+
+private fun composeServerUrl(useHttps: Boolean, host: String, port: String): String {
+    val scheme = if (useHttps) "https://" else "http://"
+    val cleanHost = host.trim().trimEnd('/')
+    val cleanPort = port.trim().ifBlank { "5666" }
+    return "$scheme$cleanHost:$cleanPort"
 }

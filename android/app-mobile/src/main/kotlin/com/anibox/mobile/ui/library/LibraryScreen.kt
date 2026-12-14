@@ -1,22 +1,10 @@
 package com.anibox.mobile.ui.library
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,13 +14,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.anibox.core.model.BgmCalendarDay
 import com.anibox.core.model.BgmCalendarItem
 import com.anibox.core.model.DiscoverMediaItem
@@ -42,14 +27,11 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.network.DiscoverClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.BuildConfig
-import com.anibox.mobile.ui.components.liquidGlassSurface
-import com.anibox.mobile.ui.theme.AniBoxColors
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-private enum class DiscoverTab(val label: String) {
+internal enum class DiscoverTab(val label: String) {
     FLOW("精选流"),
     CALENDAR("每日放送"),
     SEARCH("高级检索"),
@@ -78,7 +60,6 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val palette = AniBoxColors.palette
     val scope = rememberCoroutineScope()
     val discoverClient = remember(context) {
         DiscoverClient(
@@ -89,7 +70,12 @@ fun LibraryScreen(
     }
 
     var activeTab by remember { mutableStateOf(DiscoverTab.FLOW) }
+    var headerCollapsed by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
+    val headerNestedScroll = rememberDiscoverHeaderNestedScroll(
+        collapsed = headerCollapsed,
+        onCollapsedChange = { headerCollapsed = it },
+    )
 
     // 飞牛库全量索引（用于「已在库」标签与快速检索）
     var libItems by remember { mutableStateOf(DiscoverMemoryCache.libItems) }
@@ -255,94 +241,29 @@ fun LibraryScreen(
 
     Column(
         modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 顶部标题栏 + 快捷搜索 / 刷新按钮
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "发现",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.text0,
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
-                        .clickable { activeTab = DiscoverTab.SEARCH },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "搜索",
-                        tint = palette.text0,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
-                        .clickable { refreshNonce++ },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新",
-                        tint = palette.text0,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
+        // 顶部标题栏 + 随下滑平滑收起到「发现」右侧的液态玻璃分段胶囊
+        DiscoverCollapsibleHeader(
+            activeTab = activeTab,
+            collapsed = headerCollapsed,
+            onSelectTab = { tab ->
+                activeTab = tab
+                headerCollapsed = false
+            },
+            onClickSearch = {
+                activeTab = DiscoverTab.SEARCH
+                headerCollapsed = false
+            },
+            onClickRefresh = { refreshNonce++ },
+        )
 
-        // 3 枚液态玻璃分段胶囊：精选流 / 每日放送 / 高级检索
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .liquidGlassSurface(cornerRadius = 18.dp, isDark = palette.isDark, strong = true)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            DiscoverTab.entries.forEach { tab ->
-                val selected = activeTab == tab
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) palette.primary else androidx.compose.ui.graphics.Color.Transparent)
-                        .clickable { activeTab = tab }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = tab.label,
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) palette.primaryOn else palette.text1,
-                    )
-                }
-            }
-        }
-
-        // 内容区
+        // 内容区（挂载 nestedScroll，全 Tab 滚动自动触发顶部胶囊收起/展开）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .nestedScroll(headerNestedScroll),
         ) {
             when (activeTab) {
                 DiscoverTab.FLOW -> DiscoverFlowContent(

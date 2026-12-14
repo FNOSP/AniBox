@@ -3,6 +3,9 @@ package com.anibox.mobile.ui.profile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
+import android.view.Display
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,11 +33,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -59,7 +64,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.anibox.core.model.FnSession
+import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
+import com.anibox.core.network.StrmResolveTrace
+import com.anibox.core.network.StrmResolver
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.Dispatchers
@@ -71,10 +79,7 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
-private data class ProbeEndpoint(
-    val name: String,
-    val url: String,
-)
+private data class ProbeEndpoint(val name: String, val url: String)
 
 private data class ProbeResult(
     val name: String,
@@ -84,12 +89,52 @@ private data class ProbeResult(
     val note: String,
 )
 
+private data class VideoFormatSample(
+    val title: String,
+    val badge: String,
+    val desc: String,
+    val url: String,
+)
+
+private val FORMAT_TEST_SAMPLES = listOf(
+    VideoFormatSample(
+        title = "HDR10 / HEVC 10bit",
+        badge = "HDR10",
+        desc = "测试 BT.2020 10bit HDR 色调映射与 16bit FBO 渲染",
+        url = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8",
+    ),
+    VideoFormatSample(
+        title = "HLG HDR (HLS 多轨)",
+        badge = "HLG",
+        desc = "测试 HLG 高动态范围与多音轨/字幕自适应流",
+        url = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8",
+    ),
+    VideoFormatSample(
+        title = "4K UHD H.264 / 60fps",
+        badge = "4K 60",
+        desc = "测试高码率高帧率硬解吞吐与 Anime4K 着色器负载",
+        url = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+    ),
+    VideoFormatSample(
+        title = "AV1 现代编码测试",
+        badge = "AV1",
+        desc = "测试 Android MediaCodec AV1 硬解或 dav1d 软解回退",
+        url = "https://storage.googleapis.com/exoplayer-test-media-1/mp4/frame-counter-one-hour.mp4",
+    ),
+    VideoFormatSample(
+        title = "SDR 基准测试流 (MP4)",
+        badge = "SDR",
+        desc = "Sintel 基准片源，用于对比超分前后边缘锐度",
+        url = "https://media.w3.org/2010/05/sintel/trailer.mp4",
+    ),
+)
+
 /**
  * 全面升级版「播放器与系统联调台」：
- * - Tab 0：播放与超分测试（一键拉起 libmpv 测试流、即时切换全部着色器与硬解模式）
- * - Tab 1：网络与镜像探活（并行探测飞牛 / TMDB / BGM / Trakt / 社区 / 反馈 / 弹弹play / GitHub）
- * - Tab 2：实时进程日志（Logcat 抓取、级别筛选、清空缓冲区、一键复制脱敏日志）
- * - Tab 3：设备诊断与 ZIP 导出（完整环境摘要、密钥注入布尔状态、打包脱敏诊断 ZIP）
+ * - Tab 0：格式与 STRM（本机硬件 HDR 能力检测、HDR10/HLG/4K60/AV1/SDR 主流测试流、STRM/302 链探测与直播）
+ * - Tab 1：播放超分（硬解切换、全部 Anime4K 超分着色器即时切换）
+ * - Tab 2：网络探活（8 路核心服务并行延迟与状态实测）
+ * - Tab 3：日志与诊断（实时进程 Logcat 筛选/清空/复制、设备摘要与脱敏 ZIP 诊断包打包）
  */
 @Composable
 fun DiagnosticsLabDialog(
@@ -99,6 +144,7 @@ fun DiagnosticsLabDialog(
     onSelectShader: (ShaderPreset) -> Unit,
     onToggleHwdec: (Boolean) -> Unit,
     onLaunchTestPlayer: () -> Unit,
+    onLaunchDirectRequest: (PlaybackRequest) -> Unit,
     onOpenFeedback: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -110,10 +156,18 @@ fun DiagnosticsLabDialog(
     var probeBusy by remember { mutableStateOf(false) }
     var probeResults by remember { mutableStateOf<List<ProbeResult>>(emptyList()) }
 
+    // STRM / 302 探测状态
+    var strmInput by remember { mutableStateOf("") }
+    var strmBusy by remember { mutableStateOf(false) }
+    var strmTrace by remember { mutableStateOf<StrmResolveTrace?>(null) }
+
+    // 日志与诊断状态
     var logLoading by remember { mutableStateOf(false) }
     var logFilter by remember { mutableStateOf("ALL") }
     var snapshot by remember { mutableStateOf<DiagnosticsSnapshot?>(null) }
     var actionHint by remember { mutableStateOf<String?>(null) }
+
+    val hdrSummary = remember(context) { detectDeviceHdrCapabilities(context) }
 
     fun refreshSnapshot() {
         logLoading = true
@@ -154,8 +208,8 @@ fun DiagnosticsLabDialog(
     }
 
     LaunchedEffect(tab) {
-        if (tab == 1 && probeResults.isEmpty() && !probeBusy) runProbes()
-        if ((tab == 2 || tab == 3) && snapshot == null && !logLoading) refreshSnapshot()
+        if (tab == 2 && probeResults.isEmpty() && !probeBusy) runProbes()
+        if (tab == 3 && snapshot == null && !logLoading) refreshSnapshot()
     }
 
     Dialog(
@@ -204,7 +258,7 @@ fun DiagnosticsLabDialog(
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                listOf("播放超分", "网络探活", "实时日志", "诊断打包").forEachIndexed { idx, label ->
+                listOf("格式STRM", "超分硬解", "网络探活", "日志诊断").forEachIndexed { idx, label ->
                     val active = tab == idx
                     Box(
                         modifier = Modifier
@@ -229,9 +283,175 @@ fun DiagnosticsLabDialog(
                 }
             }
 
-            // 内容区
             when (tab) {
+                // Tab 0：HDR / 主流格式测试 + STRM / 302 链探测与直播
                 0 -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        // 本机硬件 HDR 能力检测卡
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.bg2.copy(alpha = 0.55f))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text("本机屏幕 HDR 硬件能力", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text0)
+                            Text(hdrSummary, fontSize = 11.5.sp, lineHeight = 16.sp, color = palette.text2)
+                        }
+
+                        // 主流格式测试流列表
+                        Text("主流视频格式真机测试（HDR / 4K / AV1 / HLS）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text2)
+                        FORMAT_TEST_SAMPLES.forEach { sample ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(palette.bg2.copy(alpha = 0.48f))
+                                    .clickable {
+                                        onDismiss()
+                                        onLaunchDirectRequest(
+                                            PlaybackRequest(
+                                                url = sample.url,
+                                                title = sample.title,
+                                                initialShader = defaultShader,
+                                            )
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(palette.primarySoft)
+                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                ) {
+                                    Text(sample.badge, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = palette.primary)
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(sample.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.text0)
+                                    Text(sample.desc, fontSize = 11.sp, color = palette.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "播放", tint = palette.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        // STRM / 302 重定向链实战适配与测试
+                        Text("STRM / 302 网盘直链解析与实机测试", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text2)
+                        OutlinedTextField(
+                            value = strmInput,
+                            onValueChange = { strmInput = it },
+                            label = { Text("输入 .strm 链接、STRM 文本或 302 直链") },
+                            placeholder = { Text("https://.../video.strm 或 115/Alist 302 链接") },
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(13.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(palette.bg2.copy(alpha = 0.72f))
+                                    .clickable(enabled = strmInput.isNotBlank() && !strmBusy) {
+                                        strmBusy = true
+                                        scope.launch {
+                                            strmTrace = StrmResolver.resolve(strmInput.trim())
+                                            strmBusy = false
+                                        }
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                if (strmBusy) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, color = palette.primary, modifier = Modifier.size(14.dp))
+                                } else {
+                                    Icon(Icons.Rounded.Link, contentDescription = null, tint = palette.text0, modifier = Modifier.size(15.dp))
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (strmBusy) "解析中..." else "探测 302/STRM", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.text0)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(if (strmInput.isNotBlank()) palette.primary else palette.primary.copy(alpha = 0.38f))
+                                    .clickable(enabled = strmInput.isNotBlank() && !strmBusy) {
+                                        scope.launch {
+                                            strmBusy = true
+                                            val trace = strmTrace?.takeIf { it.inputUrl == strmInput.trim() }
+                                                ?: StrmResolver.resolve(strmInput.trim())
+                                            strmTrace = trace
+                                            strmBusy = false
+                                            val playUrl = trace.finalUrl.ifBlank { strmInput.trim() }
+                                            onDismiss()
+                                            onLaunchDirectRequest(
+                                                PlaybackRequest(
+                                                    url = playUrl,
+                                                    title = if (trace.isStrmText) "STRM 直链测试" else "自定义直链测试",
+                                                    initialShader = defaultShader,
+                                                )
+                                            )
+                                        }
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.primaryOn, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("真机直播", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.primaryOn)
+                            }
+                        }
+
+                        val trace = strmTrace
+                        if (trace != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.bg2.copy(alpha = 0.50f))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                val statusLine = if (trace.error != null) {
+                                    "解析异常：${trace.error}"
+                                } else {
+                                    "HTTP ${trace.statusCode}  ${trace.latencyMs}ms  " +
+                                        (if (trace.isStrmText) "STRM已解析  " else "") +
+                                        (if (trace.isExternalRedirect) "跨外域(自动剥离飞牛头)" else "同域直连")
+                                }
+                                Text(statusLine, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = if (trace.error != null) palette.danger else palette.success)
+                                if (trace.hops.isNotEmpty()) {
+                                    Text("跳转链：${trace.hops.size} 跳", fontSize = 11.sp, color = palette.text2)
+                                }
+                                Text(
+                                    text = "最终流：${trace.finalUrl}",
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = palette.text1,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Tab 1：超分与硬解
+                1 -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -239,7 +459,6 @@ fun DiagnosticsLabDialog(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // 一键拉起播放器测试流
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -255,10 +474,9 @@ fun DiagnosticsLabDialog(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = palette.primaryOn, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("拉起 libmpv 测试流实机联调", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = palette.primaryOn)
+                            Text("拉起默认基准流测试超分", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = palette.primaryOn)
                         }
 
-                        // 硬解开关
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -271,7 +489,7 @@ fun DiagnosticsLabDialog(
                             Column {
                                 Text("硬件解码（mediacodec-copy）", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.text0)
                                 Text(
-                                    text = if (hwdecEnabled) "当前：硬解加速已开启" else "当前：纯软件解码模式",
+                                    text = if (hwdecEnabled) "当前：硬解加速已开启（16bit HDR FBO）" else "当前：纯软件解码模式",
                                     fontSize = 11.sp,
                                     color = palette.text2,
                                 )
@@ -286,7 +504,6 @@ fun DiagnosticsLabDialog(
                             )
                         }
 
-                        // 全部超分着色器快捷切换
                         Text("超分着色器即时切换", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text2)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             ShaderPreset.entries.forEach { preset ->
@@ -316,7 +533,8 @@ fun DiagnosticsLabDialog(
                     }
                 }
 
-                1 -> {
+                // Tab 2：网络探活
+                2 -> {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -389,7 +607,9 @@ fun DiagnosticsLabDialog(
                     }
                 }
 
-                2 -> {
+                // Tab 3：实时日志 + 诊断包打包
+                3 -> {
+                    val snap = snapshot
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -418,7 +638,7 @@ fun DiagnosticsLabDialog(
                                     refreshSnapshot()
                                 }
                                 SmallIconBtn(Icons.Rounded.ContentCopy, "复制") {
-                                    val text = snapshot?.combinedForUpload.orEmpty()
+                                    val text = snap?.combinedForUpload.orEmpty()
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     cm?.setPrimaryClip(ClipData.newPlainText("AniBox 诊断日志", text))
                                     actionHint = "已复制脱敏日志（${text.length} 字符）"
@@ -426,7 +646,7 @@ fun DiagnosticsLabDialog(
                             }
                         }
 
-                        val rawLines = snapshot?.logcatText?.lines().orEmpty()
+                        val rawLines = snap?.logcatText?.lines().orEmpty()
                         val filteredLines = remember(rawLines, logFilter) {
                             if (logFilter == "ALL") rawLines
                             else rawLines.filter { it.contains(" $logFilter/") || it.contains("$logFilter/") }
@@ -435,7 +655,7 @@ fun DiagnosticsLabDialog(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(340.dp)
+                                .height(270.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF0E131D))
                                 .padding(10.dp),
@@ -465,27 +685,6 @@ fun DiagnosticsLabDialog(
                                 }
                             }
                         }
-                    }
-                }
-
-                3 -> {
-                    val snap = snapshot
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.bg2.copy(alpha = 0.55f))
-                                .padding(12.dp),
-                        ) {
-                            Text(
-                                text = snap?.headerText ?: "正在采集设备与构建环境信息...",
-                                fontSize = 11.5.sp,
-                                lineHeight = 17.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = palette.text0,
-                            )
-                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -494,8 +693,8 @@ fun DiagnosticsLabDialog(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(13.dp))
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(palette.primary)
                                     .clickable {
                                         scope.launch {
@@ -517,16 +716,15 @@ fun DiagnosticsLabDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
-                                Icon(Icons.Rounded.Archive, contentDescription = null, tint = palette.primaryOn, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Archive, contentDescription = null, tint = palette.primaryOn, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("打包诊断 ZIP", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.primaryOn)
+                                Text("打包诊断 ZIP", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = palette.primaryOn)
                             }
-
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(13.dp))
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(palette.bg2.copy(alpha = 0.72f))
                                     .clickable {
                                         onDismiss()
@@ -535,7 +733,7 @@ fun DiagnosticsLabDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
-                                Text("去反馈提交日志", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.text0)
+                                Text("提交反馈并附日志", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.text0)
                             }
                         }
                     }
@@ -565,6 +763,33 @@ private fun SmallIconBtn(
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = desc, tint = palette.text1, modifier = Modifier.size(15.dp))
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun detectDeviceHdrCapabilities(context: Context): String {
+    val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return "无法读取显示设备信息"
+    val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        runCatching { context.display }.getOrNull() ?: wm.defaultDisplay
+    } else {
+        wm.defaultDisplay
+    } ?: return "未检测到主屏幕"
+    val caps = display.hdrCapabilities ?: return "当前屏幕仅支持 SDR（libmpv 将自动启用 BT.2446a 色调映射）"
+    val types = caps.supportedHdrTypes.map { t ->
+        when (t) {
+            Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> "Dolby Vision"
+            Display.HdrCapabilities.HDR_TYPE_HDR10 -> "HDR10"
+            Display.HdrCapabilities.HDR_TYPE_HLG -> "HLG"
+            Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS -> "HDR10+"
+            else -> "HDR($t)"
+        }
+    }
+    val peak = caps.desiredMaxLuminance.toInt()
+    return if (types.isEmpty()) {
+        "当前屏幕仅支持 SDR（libmpv 自动启用 BT.2446a 16bit 色调映射）"
+    } else {
+        val peakText = if (peak > 0) "  峰值亮度 ${peak} nits" else ""
+        "硬件支持：${types.joinToString(" / ")}$peakText"
     }
 }
 

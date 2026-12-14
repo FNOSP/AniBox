@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
+import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.network.FnApiClient
 import com.anibox.core.network.FnMediaRepository
@@ -52,6 +53,7 @@ private sealed interface AppRoute {
     data class Player(
         val targetGuid: String?,
         val episodes: List<FnEpisode> = emptyList(),
+        val directRequest: PlaybackRequest? = null,
         val backTo: AppRoute = Main,
     ) : AppRoute
     data object Login : AppRoute
@@ -132,6 +134,7 @@ fun AppShell(
             repository = mediaRepository,
             initialGuid = r.targetGuid,
             initialEpisodes = r.episodes,
+            directRequest = r.directRequest,
             onProgressReported = { homeRefreshSignal++ },
             onBack = {
                 route = r.backTo
@@ -224,6 +227,9 @@ fun AppShell(
                                 currentTab = MainTab.HOME
                             },
                             onOpenPlayer = { route = AppRoute.Player(targetGuid = null, backTo = AppRoute.Main) },
+                            onOpenDirectPlayer = { req ->
+                                route = AppRoute.Player(targetGuid = null, directRequest = req, backTo = AppRoute.Main)
+                            },
                             onOpenDetail = { itemGuid ->
                                 route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
                             },

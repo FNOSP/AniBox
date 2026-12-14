@@ -355,8 +355,36 @@ class FnMediaRepository(
         }
 
         val streamPath = "/v/api/v1/media/range/$mediaGuid"
-        val streamUrl = "${FnServerUrl.normalize(session.server)}$streamPath"
-        val headers = apiClient.buildDirectStreamHeaders(session.token, streamPath)
+        val defaultStreamUrl = "${FnServerUrl.normalize(session.server)}$streamPath"
+        val defaultHeaders = apiClient.buildDirectStreamHeaders(session.token, streamPath)
+
+        // STRM / 外链直链适配：
+        // 1) 若 play/info 直接返回外部直链（direct_link_qualities / play_url / url）优先取用；
+        // 2) 否则对 media/range/{mediaGuid} 做轻探解析，若为 .strm 文本或 302 外域重定向，自动提取最终直链并剥离飞牛内网鉴权头。
+        val directExternalUrl = extractDirectLinkFromPlayInfo(infoObj)
+        val (resolvedUrl, resolvedHeaders) = if (!directExternalUrl.isNullOrBlank()) {
+            val trace = StrmResolver.resolve(
+                inputUrl = directExternalUrl,
+                headers = defaultHeaders,
+                originHostUrl = defaultStreamUrl,
+            )
+            val target = trace.finalUrl.ifBlank { directExternalUrl }
+            val hdrs = if (StrmResolver.isDifferentHost(defaultStreamUrl, target)) emptyMap() else defaultHeaders
+            target to hdrs
+        } else {
+            val trace = StrmResolver.resolve(
+                inputUrl = defaultStreamUrl,
+                headers = defaultHeaders,
+                originHostUrl = defaultStreamUrl,
+            )
+            if (trace.isStrmText || trace.isExternalRedirect) {
+                val target = trace.finalUrl.ifBlank { defaultStreamUrl }
+                val hdrs = if (StrmResolver.isDifferentHost(defaultStreamUrl, target)) emptyMap() else defaultHeaders
+                target to hdrs
+            } else {
+                defaultStreamUrl to defaultHeaders
+            }
+        }
 
         FnPlayInfo(
             itemGuid = finalItemGuid,
@@ -365,11 +393,29 @@ class FnMediaRepository(
             audioGuid = infoObj.str("audio_guid").orEmpty(),
             subtitleGuid = infoObj.str("subtitle_guid").orEmpty(),
             title = displayTitle,
-            streamUrl = streamUrl,
-            headers = headers,
+            streamUrl = resolvedUrl,
+            headers = resolvedHeaders,
             resumeSec = infoObj.double("ts") ?: itemObj?.double("ts") ?: 0.0,
             durationSec = infoObj.double("duration") ?: itemObj?.double("duration") ?: 0.0,
         )
+    }
+
+    private fun extractDirectLinkFromPlayInfo(infoObj: JsonObject): String? {
+        listOf("direct_url", "play_url", "stream_url", "url").forEach { key ->
+            val u = infoObj.str(key)
+            if (!u.isNullOrBlank() && (u.startsWith("http://", true) || u.startsWith("https://", true))) {
+                return u
+            }
+        }
+        val qualities = infoObj["direct_link_qualities"] as? JsonArray ?: return null
+        for (el in qualities) {
+            val obj = el as? JsonObject ?: continue
+            val u = obj.str("url") ?: obj.str("play_url")
+            if (!u.isNullOrBlank() && (u.startsWith("http://", true) || u.startsWith("https://", true))) {
+                return u
+            }
+        }
+        return null
     }
 
     private suspend fun callPlayInfoRaw(session: FnSession, itemGuid: String): JsonObject? {

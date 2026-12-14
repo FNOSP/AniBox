@@ -112,7 +112,6 @@ fun LoginScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -419,7 +418,8 @@ fun LoginScreen(
                 )
             }
 
-            // 4. 底部轻量返回入口
+            // 4. 弹性占位 + 底部轻量返回入口（严格一屏固定展示，不滚动）
+            Spacer(modifier = Modifier.weight(1f))
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,

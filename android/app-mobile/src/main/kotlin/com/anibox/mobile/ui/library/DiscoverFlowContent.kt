@@ -19,6 +19,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Movie
@@ -27,9 +30,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,11 +50,12 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 /**
  * 手机端 Polaris 精选发现流：
- * 1. 片库盲盒横幅（左卡包右信息区，替换原趋势横幅）
+ * 1. 今日焦点趋势横幅轮播
  * 2. 热门排行榜（带大号排名角标）
  * 3. 今日新番放送（Bangumi 实时同步）
  * 4. 地区与高分精选
@@ -59,9 +65,7 @@ import java.util.Locale
 fun DiscoverFlowContent(
     session: FnSession?,
     repository: FnMediaRepository?,
-    blindBoxTheme: BlindBoxPackTheme,
-    unwatchedCount: Int,
-    totalLibCount: Int,
+    marqueeItems: List<DiscoverMediaItem>,
     rankTab: DiscoverShelfDef,
     rankItems: List<DiscoverMediaItem>,
     todayBgmItems: List<BgmCalendarItem>,
@@ -75,8 +79,6 @@ fun DiscoverFlowContent(
     onSelectAmbientTab: (DiscoverShelfDef) -> Unit,
     onSelectBrandTab: (DiscoverShelfDef) -> Unit,
     onJumpToCalendar: () -> Unit,
-    onCycleBlindBoxTheme: () -> Unit,
-    onOpenBlindBox: () -> Unit,
     onClickTmdb: (DiscoverMediaItem) -> Unit,
     onClickBgm: (BgmCalendarItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -88,15 +90,21 @@ fun DiscoverFlowContent(
         contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // 1. 片库盲盒横幅（左卡包右信息区）
-        item {
-            BlindBoxPackCard(
-                theme = blindBoxTheme,
-                unwatchedCount = unwatchedCount,
-                totalCount = totalLibCount,
-                onCycleTheme = onCycleBlindBoxTheme,
-                onOpen = onOpenBlindBox,
-            )
+        // 1. 今日焦点趋势横幅轮播
+        if (marqueeItems.isNotEmpty()) {
+            item {
+                MarqueeBannerPager(
+                    session = session,
+                    repository = repository,
+                    items = marqueeItems.take(6),
+                    libIndex = libIndex,
+                    onClickItem = onClickTmdb,
+                )
+            }
+        } else if (DiscoverClient.MARQUEE_SHELF.key in loadingKeys) {
+            item {
+                DiscoverShelfSkeleton(heightDp = 190)
+            }
         }
 
         // 2. 热门排行榜书架
@@ -260,6 +268,125 @@ fun DiscoverFlowContent(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarqueeBannerPager(
+    session: FnSession?,
+    repository: FnMediaRepository?,
+    items: List<DiscoverMediaItem>,
+    libIndex: Map<String, FnMediaItem>,
+    onClickItem: (DiscoverMediaItem) -> Unit,
+) {
+    val pagerState = rememberPagerState(pageCount = { items.size })
+    LaunchedEffect(items.size) {
+        if (items.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(5200L)
+            if (!pagerState.isScrollInProgress) {
+                pagerState.animateScrollToPage((pagerState.currentPage + 1) % items.size)
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            pageSpacing = 12.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) { page ->
+            val item = items[page]
+            val inLib = DiscoverMatcher.findInLib(libIndex, item) != null
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(AniBoxColors.palette.bg2)
+                    .clickable { onClickItem(item) },
+            ) {
+                val img = item.backdropUrl ?: item.posterUrl
+                if (!img.isNullOrBlank()) {
+                    FnPosterImage(
+                        repository = repository,
+                        session = session,
+                        path = img,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.42f to Color(0x22000000),
+                                1f to Color(0xD80A0D14),
+                            )
+                        ),
+                )
+                if (inLib) {
+                    InLibraryBadge(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = item.title,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (item.voteAverage > 0.1) {
+                            ScorePill(score = item.voteAverage)
+                        }
+                    }
+                    if (item.overview.isNotBlank()) {
+                        Text(
+                            text = item.overview,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.82f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            repeat(items.size) { i ->
+                val active = pagerState.currentPage == i
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 3.dp)
+                        .height(4.dp)
+                        .width(if (active) 16.dp else 5.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (active) AniBoxColors.palette.primary else AniBoxColors.palette.text3.copy(alpha = 0.45f)
+                        ),
+                )
             }
         }
     }

@@ -115,10 +115,6 @@ fun LibraryScreen(
     var classicSearching by remember { mutableStateOf(false) }
     var classicResults by remember { mutableStateOf<List<DiscoverMediaItem>>(emptyList()) }
 
-    // 盲盒弹窗状态
-    var blindBoxThemeIdx by remember { mutableIntStateOf(0) }
-    var blindBoxOpen by remember { mutableStateOf(false) }
-
     val loadShelfIfNeeded: (DiscoverShelfDef, Boolean) -> Unit = { def, force ->
         if (force || !shelvesMap.containsKey(def.key)) {
             scope.launch {
@@ -352,9 +348,7 @@ fun LibraryScreen(
                 DiscoverTab.FLOW -> DiscoverFlowContent(
                     session = session,
                     repository = repository,
-                    blindBoxTheme = BLIND_BOX_THEMES[blindBoxThemeIdx % BLIND_BOX_THEMES.size],
-                    unwatchedCount = libItems.count { it.watchedSec <= 5.0 },
-                    totalLibCount = libItems.size,
+                    marqueeItems = marqueeItems,
                     rankTab = selectedRankTab,
                     rankItems = shelvesMap[selectedRankTab.key].orEmpty(),
                     todayBgmItems = todayBgmItems,
@@ -377,8 +371,6 @@ fun LibraryScreen(
                         loadShelfIfNeeded(it, false)
                     },
                     onJumpToCalendar = { activeTab = DiscoverTab.CALENDAR },
-                    onCycleBlindBoxTheme = { blindBoxThemeIdx = (blindBoxThemeIdx + 1) % BLIND_BOX_THEMES.size },
-                    onOpenBlindBox = { blindBoxOpen = true },
                     onClickTmdb = handleClickTmdb,
                     onClickBgm = handleClickBgm,
                 )
@@ -440,26 +432,5 @@ fun LibraryScreen(
                 )
             }
         }
-    }
-
-    if (blindBoxOpen) {
-        val trendingPool = remember(marqueeItems, shelvesMap.size) {
-            (marqueeItems + shelvesMap.values.flatten()).distinctBy { "${it.mediaType}_${it.tmdbId}" }
-        }
-        BlindBoxPackModal(
-            session = session,
-            repository = repository,
-            theme = BLIND_BOX_THEMES[blindBoxThemeIdx % BLIND_BOX_THEMES.size],
-            libItems = libItems,
-            trendingItems = trendingPool,
-            libIndex = libIndex,
-            onThemeChange = { nextTheme ->
-                val idx = BLIND_BOX_THEMES.indexOf(nextTheme)
-                if (idx >= 0) blindBoxThemeIdx = idx
-            },
-            onOpenLib = { item -> onOpenDetail(item.guid) },
-            onOpenTmdb = handleClickTmdb,
-            onDismiss = { blindBoxOpen = false },
-        )
     }
 }

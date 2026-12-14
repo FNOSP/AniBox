@@ -1,0 +1,483 @@
+package com.anibox.mobile.ui.library
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.core.model.BgmCalendarItem
+import com.anibox.core.model.DiscoverMediaItem
+import com.anibox.core.model.DiscoverShelfDef
+import com.anibox.core.model.FnMediaItem
+import com.anibox.core.model.FnSession
+import com.anibox.core.network.DiscoverClient
+import com.anibox.core.network.FnMediaRepository
+import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.theme.AniBoxColors
+import java.util.Locale
+
+/**
+ * 手机端 Polaris 精选发现流：
+ * 1. 片库盲盒横幅（左卡包右信息区，替换原趋势横幅）
+ * 2. 热门排行榜（带大号排名角标）
+ * 3. 今日新番放送（Bangumi 实时同步）
+ * 4. 地区与高分精选
+ * 5. 平台与片厂精选
+ */
+@Composable
+fun DiscoverFlowContent(
+    session: FnSession?,
+    repository: FnMediaRepository?,
+    blindBoxTheme: BlindBoxPackTheme,
+    unwatchedCount: Int,
+    totalLibCount: Int,
+    rankTab: DiscoverShelfDef,
+    rankItems: List<DiscoverMediaItem>,
+    todayBgmItems: List<BgmCalendarItem>,
+    ambientTab: DiscoverShelfDef,
+    ambientItems: List<DiscoverMediaItem>,
+    brandTab: DiscoverShelfDef,
+    brandItems: List<DiscoverMediaItem>,
+    loadingKeys: Set<String>,
+    libIndex: Map<String, FnMediaItem>,
+    onSelectRankTab: (DiscoverShelfDef) -> Unit,
+    onSelectAmbientTab: (DiscoverShelfDef) -> Unit,
+    onSelectBrandTab: (DiscoverShelfDef) -> Unit,
+    onJumpToCalendar: () -> Unit,
+    onCycleBlindBoxTheme: () -> Unit,
+    onOpenBlindBox: () -> Unit,
+    onClickTmdb: (DiscoverMediaItem) -> Unit,
+    onClickBgm: (BgmCalendarItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        // 1. 片库盲盒横幅（左卡包右信息区）
+        item {
+            BlindBoxPackCard(
+                theme = blindBoxTheme,
+                unwatchedCount = unwatchedCount,
+                totalCount = totalLibCount,
+                onCycleTheme = onCycleBlindBoxTheme,
+                onOpen = onOpenBlindBox,
+            )
+        }
+
+        // 2. 热门排行榜书架
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DiscoverShelfHeader(
+                    title = "热门排行榜",
+                    tabs = DiscoverClient.RANK_TABS,
+                    selected = rankTab,
+                    onSelect = onSelectRankTab,
+                )
+                if (rankItems.isEmpty() && rankTab.key in loadingKeys) {
+                    DiscoverShelfSkeleton(heightDp = 186)
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        itemsIndexed(rankItems.take(15), key = { _, it -> "rank_${it.tmdbId}" }) { idx, item ->
+                            DiscoverPosterTile(
+                                session = session,
+                                repository = repository,
+                                title = item.title,
+                                subtitle = item.year.ifBlank { if (item.mediaType == "movie") "电影" else "剧集" },
+                                posterUrl = item.posterUrl,
+                                score = item.voteAverage,
+                                rankNumber = idx + 1,
+                                inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
+                                onClick = { onClickTmdb(item) },
+                                modifier = Modifier.width(114.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. 今日新番放送横向书架
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "今日新番放送",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.text0,
+                    )
+                    Text(
+                        text = "全部时间表",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.primary,
+                        modifier = Modifier
+                            .clickable(onClick = onJumpToCalendar)
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+                if (todayBgmItems.isEmpty() && "bgm" in loadingKeys) {
+                    DiscoverShelfSkeleton(heightDp = 186)
+                } else if (todayBgmItems.isEmpty()) {
+                    Text(
+                        text = "今日暂无放送数据",
+                        fontSize = 12.sp,
+                        color = palette.text2,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(todayBgmItems, key = { "bgm_${it.id}" }) { bgm ->
+                            DiscoverPosterTile(
+                                session = session,
+                                repository = repository,
+                                title = bgm.displayTitle,
+                                subtitle = if (bgm.rank > 0) "Rank #${bgm.rank}" else bgm.airDate,
+                                posterUrl = bgm.imageUrl,
+                                score = bgm.score,
+                                rankNumber = null,
+                                inLibrary = DiscoverMatcher.findInLib(libIndex, bgm) != null,
+                                onClick = { onClickBgm(bgm) },
+                                modifier = Modifier.width(114.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. 地区与高分精选
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DiscoverShelfHeader(
+                    title = "地区与高分精选",
+                    tabs = DiscoverClient.AMBIENT_TABS,
+                    selected = ambientTab,
+                    onSelect = onSelectAmbientTab,
+                )
+                if (ambientItems.isEmpty() && ambientTab.key in loadingKeys) {
+                    DiscoverShelfSkeleton(heightDp = 186)
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(ambientItems, key = { "amb_${it.tmdbId}" }) { item ->
+                            DiscoverPosterTile(
+                                session = session,
+                                repository = repository,
+                                title = item.title,
+                                subtitle = item.year,
+                                posterUrl = item.posterUrl,
+                                score = item.voteAverage,
+                                rankNumber = null,
+                                inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
+                                onClick = { onClickTmdb(item) },
+                                modifier = Modifier.width(114.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. 平台与片厂精选
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DiscoverShelfHeader(
+                    title = "平台与片厂精选",
+                    tabs = DiscoverClient.BRAND_TABS,
+                    selected = brandTab,
+                    onSelect = onSelectBrandTab,
+                )
+                if (brandItems.isEmpty() && brandTab.key in loadingKeys) {
+                    DiscoverShelfSkeleton(heightDp = 186)
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(brandItems, key = { "brand_${it.tmdbId}" }) { item ->
+                            DiscoverPosterTile(
+                                session = session,
+                                repository = repository,
+                                title = item.title,
+                                subtitle = item.year,
+                                posterUrl = item.posterUrl,
+                                score = item.voteAverage,
+                                rankNumber = null,
+                                inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
+                                onClick = { onClickTmdb(item) },
+                                modifier = Modifier.width(114.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverShelfHeader(
+    title: String,
+    tabs: List<DiscoverShelfDef>,
+    selected: DiscoverShelfDef,
+    onSelect: (DiscoverShelfDef) -> Unit,
+) {
+    val palette = AniBoxColors.palette
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.text0,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(tabs, key = { it.key }) { def ->
+                val active = def.key == selected.key
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .then(
+                            if (active) {
+                                Modifier.background(palette.primary)
+                            } else {
+                                Modifier.liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
+                            }
+                        )
+                        .clickable { onSelect(def) }
+                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = def.label,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (active) palette.primaryOn else palette.text1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DiscoverPosterTile(
+    session: FnSession?,
+    repository: FnMediaRepository?,
+    title: String,
+    subtitle: String,
+    posterUrl: String?,
+    score: Double,
+    rankNumber: Int?,
+    inLibrary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+    Column(
+        modifier = modifier.clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.bg2),
+        ) {
+            if (!posterUrl.isNullOrBlank()) {
+                FnPosterImage(
+                    repository = repository,
+                    session = session,
+                    path = posterUrl,
+                    width = 360,
+                    modifier = Modifier.matchParentSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Movie,
+                    contentDescription = null,
+                    tint = palette.text3,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(28.dp),
+                )
+            }
+
+            if (rankNumber != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(
+                            when (rankNumber) {
+                                1 -> Color(0xFFE5A000)
+                                2 -> Color(0xFF7D8FA3)
+                                3 -> Color(0xFFB86B35)
+                                else -> Color(0xB312151C)
+                            }
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = rankNumber.toString(),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
+
+            if (inLibrary) {
+                InLibraryBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp),
+                )
+            }
+
+            if (score > 0.1) {
+                ScorePill(
+                    score = score,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp),
+                )
+            }
+        }
+
+        Text(
+            text = title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.text0,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (subtitle.isNotBlank()) {
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                color = palette.text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun InLibraryBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xD92B8A4E))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = "已在库",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+        )
+    }
+}
+
+@Composable
+private fun ScorePill(
+    score: Double,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xB80E1118))
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Star,
+            contentDescription = null,
+            tint = Color(0xFFF5B400),
+            modifier = Modifier.size(11.dp),
+        )
+        Text(
+            text = String.format(Locale.US, "%.1f", score),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+        )
+    }
+}
+
+@Composable
+private fun DiscoverShelfSkeleton(heightDp: Int) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp.dp)
+            .padding(horizontal = 16.dp)
+            .liquidGlassSurface(cornerRadius = 16.dp, isDark = AniBoxColors.palette.isDark),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(22.dp),
+            color = AniBoxColors.palette.primary,
+            strokeWidth = 2.2.dp,
+        )
+    }
+}

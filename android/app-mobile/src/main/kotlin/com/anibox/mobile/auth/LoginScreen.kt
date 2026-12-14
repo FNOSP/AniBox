@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Dns
@@ -37,8 +39,6 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,11 +51,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
@@ -73,11 +76,10 @@ private enum class LoginTab(val label: String, val icon: ImageVector) {
 }
 
 /**
- * 飞牛影视登录页（Apple 液态玻璃风格）：
- * - AniBox 品牌 Logo 与返回按钮
- * - 两段式登录方式切换（地址直连 / FN ID 远程）+ 清晰简洁的登录说明
- * - 带前缀图标的输入框与密码显隐切换
- * - 隐私与数据安全说明卡（支持查看完整隐私说明弹窗）
+ * 飞牛影视登录页（Apple 液态玻璃紧凑一屏布局）：
+ * - 顶部单行返回 + Logo + 标题，零多余留白
+ * - 紧凑液态玻璃输入槽（46dp），默认状态下完整一屏全览，仅弹软键盘时支持滚动避让
+ * - 内置简明登录说明与隐私安全说明卡（可展开完整隐私说明弹窗）
  */
 @Composable
 fun LoginScreen(
@@ -111,10 +113,10 @@ fun LoginScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 8.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 顶部单行：返回按钮 + AniBox Logo + 标题（紧凑无多余顶部留白）
+            // 1. 顶部单行：返回 + Logo + 标题
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -158,7 +160,7 @@ fun LoginScreen(
                 }
             }
 
-            // 主表单液态玻璃卡片
+            // 2. 主表单液态玻璃卡片
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 20.dp,
@@ -174,8 +176,8 @@ fun LoginScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlassSurface(cornerRadius = 16.dp, isDark = palette.isDark)
-                            .padding(4.dp),
+                            .liquidGlassSurface(cornerRadius = 14.dp, isDark = palette.isDark)
+                            .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         LoginTab.entries.forEach { item ->
@@ -183,13 +185,13 @@ fun LoginScreen(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(if (selected) palette.primary else Color.Transparent)
                                     .clickable {
                                         tab = item
                                         errorMsg = null
                                     }
-                                    .padding(vertical = 9.dp),
+                                    .padding(vertical = 8.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -197,12 +199,12 @@ fun LoginScreen(
                                     imageVector = item.icon,
                                     contentDescription = null,
                                     tint = if (selected) palette.primaryOn else palette.text1,
-                                    modifier = Modifier.size(15.dp),
+                                    modifier = Modifier.size(14.dp),
                                 )
-                                Spacer(modifier = Modifier.size(6.dp))
+                                Spacer(modifier = Modifier.size(5.dp))
                                 Text(
                                     text = item.label,
-                                    fontSize = 13.sp,
+                                    fontSize = 12.5.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selected) palette.primaryOn else palette.text1,
                                 )
@@ -214,84 +216,58 @@ fun LoginScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(palette.primary.copy(alpha = if (palette.isDark) 0.16f else 0.08f))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.Top,
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Info,
                             contentDescription = null,
                             tint = palette.primary,
-                            modifier = Modifier
-                                .padding(top = 1.dp)
-                                .size(15.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = when (tab) {
-                                LoginTab.DIRECT -> "填写局域网 IP 与端口（如 192.168.1.10:5666）或自建域名，使用飞牛影视账号密码直接连接。"
-                                LoginTab.FN_ID -> "输入您的 FN Connect 标识（6–30 位字母或数字），将通过飞牛官方安全页完成远程授权。"
+                                LoginTab.DIRECT -> "填写局域网 IP:端口（如 192.168.1.10:5666）或域名直连"
+                                LoginTab.FN_ID -> "输入 6–30 位 FN ID，通过飞牛官方安全页远程授权"
                             },
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
                             color = palette.text1,
                         )
                     }
 
                     when (tab) {
                         LoginTab.DIRECT -> {
-                            OutlinedTextField(
+                            CompactGlassInput(
                                 value = server,
                                 onValueChange = { server = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Language, contentDescription = null, tint = palette.text2, modifier = Modifier.size(18.dp))
-                                },
-                                label = { Text("服务器地址", fontSize = 12.sp) },
-                                placeholder = { Text("192.168.1.10:5666 或域名", fontSize = 13.sp) },
-                                shape = RoundedCornerShape(14.dp),
+                                icon = Icons.Rounded.Language,
+                                placeholder = "服务器地址（如 192.168.1.10:5666 或域名）",
                             )
-                            OutlinedTextField(
+                            CompactGlassInput(
                                 value = username,
                                 onValueChange = { username = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Person, contentDescription = null, tint = palette.text2, modifier = Modifier.size(18.dp))
-                                },
-                                label = { Text("账号", fontSize = 12.sp) },
-                                shape = RoundedCornerShape(14.dp),
+                                icon = Icons.Rounded.Person,
+                                placeholder = "飞牛影视账号",
                             )
-                            OutlinedTextField(
+                            CompactGlassInput(
                                 value = password,
                                 onValueChange = { password = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = palette.text2, modifier = Modifier.size(18.dp))
-                                },
-                                trailingIcon = {
-                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                        Icon(
-                                            imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
-                                            tint = palette.text2,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                },
-                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                                label = { Text("密码", fontSize = 12.sp) },
-                                shape = RoundedCornerShape(14.dp),
+                                icon = Icons.Rounded.Lock,
+                                placeholder = "密码",
+                                isPassword = true,
+                                passwordVisible = passwordVisible,
+                                onTogglePasswordVisible = { passwordVisible = !passwordVisible },
                             )
 
                             val canSubmit = !isLoading && server.isNotBlank() && username.isNotBlank() && password.isNotBlank()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .height(46.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (canSubmit) palette.primary else palette.primary.copy(alpha = 0.45f))
                                     .clickable(enabled = canSubmit) {
@@ -329,7 +305,7 @@ fun LoginScreen(
                                 }
                                 Text(
                                     text = if (isLoading) "正在连接..." else "连接飞牛影视",
-                                    fontSize = 14.5.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = palette.primaryOn,
                                 )
@@ -337,36 +313,24 @@ fun LoginScreen(
                         }
 
                         LoginTab.FN_ID -> {
-                            OutlinedTextField(
+                            CompactGlassInput(
                                 value = fnId,
                                 onValueChange = { fnId = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.CloudQueue, contentDescription = null, tint = palette.text2, modifier = Modifier.size(18.dp))
-                                },
-                                label = { Text("FN ID", fontSize = 12.sp) },
-                                placeholder = { Text("输入飞牛远程 ID", fontSize = 13.sp) },
-                                shape = RoundedCornerShape(14.dp),
+                                icon = Icons.Rounded.CloudQueue,
+                                placeholder = "输入飞牛远程 FN ID",
                             )
-                            OutlinedTextField(
+                            CompactGlassInput(
                                 value = accessCode,
                                 onValueChange = { accessCode = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Key, contentDescription = null, tint = palette.text2, modifier = Modifier.size(18.dp))
-                                },
-                                label = { Text("应用访问码（可选）", fontSize = 12.sp) },
-                                placeholder = { Text("未开启门禁请留空", fontSize = 13.sp) },
-                                shape = RoundedCornerShape(14.dp),
+                                icon = Icons.Rounded.Key,
+                                placeholder = "应用访问码（未开启门禁请留空）",
                             )
 
                             val canSubmit = fnId.trim().isNotEmpty()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .height(46.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (canSubmit) palette.primary else palette.primary.copy(alpha = 0.45f))
                                     .clickable(enabled = canSubmit) {
@@ -378,7 +342,7 @@ fun LoginScreen(
                             ) {
                                 Text(
                                     text = "前往 FN Connect 授权登录",
-                                    fontSize = 14.5.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = palette.primaryOn,
                                 )
@@ -390,21 +354,21 @@ fun LoginScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(palette.danger.copy(alpha = 0.14f))
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
                                 tint = palette.danger,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                             Text(
                                 text = msg,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 color = palette.danger,
                             )
                         }
@@ -412,66 +376,63 @@ fun LoginScreen(
                 }
             }
 
-            // 隐私与安全说明卡片
+            // 3. 紧凑隐私与数据安全说明卡（点击查看完整隐私说明弹窗）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .liquidGlassSurface(cornerRadius = 16.dp, isDark = palette.isDark)
+                    .clip(RoundedCornerShape(14.dp))
+                    .liquidGlassSurface(cornerRadius = 14.dp, isDark = palette.isDark)
                     .clickable { showPrivacyDialog = true }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Shield,
                     contentDescription = null,
                     tint = Color(0xFF30A46C),
-                    modifier = Modifier
-                        .padding(top = 1.dp)
-                        .size(18.dp),
+                    modifier = Modifier.size(17.dp),
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
                         text = "隐私与数据安全说明",
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.text0,
                     )
                     Text(
-                        text = "您的服务器地址、账号与访问令牌仅保存在本机应用私有存储中，直连您的飞牛设备，绝不上传至第三方服务器。",
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.5.sp,
+                        text = "账号与令牌仅存本机直连您的设备，不上传第三方",
+                        fontSize = 11.sp,
                         color = palette.text2,
-                    )
-                    Text(
-                        text = "查看完整隐私说明",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "查看详情",
+                    tint = palette.text3,
+                    modifier = Modifier.size(16.dp),
+                )
             }
 
-            // 底部轻量次级返回入口
+            // 4. 底部轻量返回入口
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "暂不登录，先返回首页",
-                    fontSize = 13.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     color = palette.text2,
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .clickable(onClick = onSkipToPlayer)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
         }
@@ -498,5 +459,75 @@ fun LoginScreen(
 
     if (showPrivacyDialog) {
         PrivacyNoticeDialog(onDismiss = { showPrivacyDialog = false })
+    }
+}
+
+@Composable
+private fun CompactGlassInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    icon: ImageVector,
+    placeholder: String,
+    isPassword: Boolean = false,
+    passwordVisible: Boolean = false,
+    onTogglePasswordVisible: (() -> Unit)? = null,
+) {
+    val palette = AniBoxColors.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .liquidGlassSurface(cornerRadius = 13.dp, isDark = palette.isDark)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.text2,
+            modifier = Modifier.size(17.dp),
+        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    fontSize = 13.sp,
+                    color = palette.text3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                visualTransformation = if (isPassword && !passwordVisible) {
+                    PasswordVisualTransformation()
+                } else {
+                    VisualTransformation.None
+                },
+                textStyle = TextStyle(
+                    fontSize = 13.5.sp,
+                    color = palette.text0,
+                    fontWeight = FontWeight.Medium,
+                ),
+                cursorBrush = SolidColor(palette.primary),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (isPassword && onTogglePasswordVisible != null) {
+            Icon(
+                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                tint = palette.text2,
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable(onClick = onTogglePasswordVisible),
+            )
+        }
     }
 }

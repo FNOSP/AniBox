@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.R
 import com.anibox.mobile.auth.PrivacyNoticeDialog
+import com.anibox.mobile.ui.components.AniBoxBrandWordmark
 import com.anibox.mobile.ui.components.GlassCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
@@ -107,12 +108,7 @@ fun HomeGuestView(
                 )
             }
 
-            Text(
-                text = "AniBox",
-                fontSize = 23.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = palette.text0,
-            )
+            AniBoxBrandWordmark(fontSize = 26.sp)
             Text(
                 text = "连接飞牛影视，开启你的私人影院",
                 fontSize = 12.5.sp,

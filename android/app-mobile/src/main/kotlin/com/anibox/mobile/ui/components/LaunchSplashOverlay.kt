@@ -130,13 +130,7 @@ fun LaunchSplashOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            text = "AniBox",
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = palette.text0,
-                            letterSpacing = 0.5.sp,
-                        )
+                        AniBoxBrandWordmark(fontSize = 28.sp)
                         Text(
                             text = "连接飞牛影视，开启你的私人影院",
                             fontSize = 13.sp,

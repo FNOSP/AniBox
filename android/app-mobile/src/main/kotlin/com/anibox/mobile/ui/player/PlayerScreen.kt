@@ -58,6 +58,7 @@ import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnPlayInfo
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnTrackItem
+import com.anibox.core.model.MpvMediaStats
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.network.DandanplayClient
 import com.anibox.core.network.FnMediaRepository
@@ -148,6 +149,8 @@ fun FullPlayerScreen(
     var danmakuStatus by remember { mutableStateOf("正在匹配弹幕...") }
     var danmakuMatchTitle by remember { mutableStateOf("") }
     var danmakuReloadTick by remember { mutableIntStateOf(0) }
+    var hudMediaStats by remember { mutableStateOf<MpvMediaStats?>(null) }
+    var hudOverlayVisible by remember { mutableStateOf(false) }
 
     var nasSubtitles by remember { mutableStateOf<List<FnTrackItem>>(emptyList()) }
     var activeNasSubGuid by remember { mutableStateOf<String?>(null) }
@@ -200,6 +203,20 @@ fun FullPlayerScreen(
             delay(4000L)
             controlsVisible = false
         }
+    }
+
+    // 起播后轮询读取真实视频/音频格式统计，并触发左右上角 HUD 展示 7 秒后优雅淡出
+    LaunchedEffect(state.isPlaying, currentGuid, directRequest, state.shaderPreset, danmakuItems.size, danmakuStatus) {
+        if (!state.isPlaying) return@LaunchedEffect
+        hudOverlayVisible = true
+        repeat(6) {
+            val s = controller.readMediaStats()
+            hudMediaStats = s
+            if (s.width > 0 && s.audioCodec.isNotBlank()) return@repeat
+            delay(500L)
+        }
+        delay(6500L)
+        hudOverlayVisible = false
     }
 
     // 自动解析飞牛直链开播 + 提取「第几季第几集 - 集标题」（不显示剧名）
@@ -453,6 +470,29 @@ fun FullPlayerScreen(
             config = danmakuConfig,
             playbackSpeed = state.speed,
             modifier = Modifier.fillMaxSize(),
+        )
+
+        // 2b. 起播信息角标（左上角：弹幕平台与数据 + 着色器模式；右上角：视频格式 + 音频格式）
+        val dmSourceCfg = remember(context, danmakuReloadTick) {
+            com.anibox.mobile.ui.profile.DanmakuSourceStore(context).load()
+        }
+        val dmPlatformName = when {
+            !danmakuConfig.enabled -> "弹幕"
+            dmSourceCfg.useCustomDandanplay -> "自定义弹弹play"
+            else -> "弹弹play"
+        }
+        val dmSummaryText = when {
+            !danmakuConfig.enabled -> "已关闭"
+            danmakuItems.isNotEmpty() -> "${filteredDanmaku.size} 条"
+            else -> danmakuStatus.take(12)
+        }
+        PlayerPlaybackHudBadges(
+            visible = (hudOverlayVisible || controlsVisible) && !screenLocked && activeSheet == null,
+            controlsVisible = controlsVisible,
+            danmakuPlatform = dmPlatformName,
+            danmakuSummary = dmSummaryText,
+            shaderPreset = state.shaderPreset,
+            mediaStats = hudMediaStats,
         )
 
         // 3. 手势交互层（单击显隐、双击暂停、滑动快进/亮度/音量）

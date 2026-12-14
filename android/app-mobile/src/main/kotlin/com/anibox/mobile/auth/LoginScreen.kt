@@ -145,9 +145,7 @@ fun LoginScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
+                        .size(38.dp)
                         .clickable(onClick = onSkipToPlayer),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -155,7 +153,7 @@ fun LoginScreen(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
                         tint = palette.text0,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
                 Image(

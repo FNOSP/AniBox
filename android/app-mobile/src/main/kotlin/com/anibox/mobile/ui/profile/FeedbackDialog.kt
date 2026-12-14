@@ -194,13 +194,11 @@ fun FeedbackDialog(
                     if (activeThread != null) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(palette.bg2.copy(alpha = 0.7f))
+                                .size(32.dp)
                                 .clickable { activeThread = null },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.text0, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.text0, modifier = Modifier.size(20.dp))
                         }
                     }
                     Text(

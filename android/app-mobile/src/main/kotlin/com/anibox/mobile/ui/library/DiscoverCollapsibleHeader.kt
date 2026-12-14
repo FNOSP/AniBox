@@ -1,9 +1,15 @@
 package com.anibox.mobile.ui.library
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -101,12 +107,23 @@ internal fun rememberDiscoverHeaderNestedScroll(
 internal fun DiscoverCollapsibleHeader(
     activeTab: DiscoverTab,
     collapsed: Boolean,
+    refreshing: Boolean = false,
     onSelectTab: (DiscoverTab) -> Unit,
     onClickSearch: () -> Unit,
     onClickRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+
+    val refreshSpin by rememberInfiniteTransition(label = "discover_refresh_spin").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "discover_refresh_angle",
+    )
 
     // Apple 风格轻微阻尼 Spring，过渡自然流畅不生硬
     val p by animateFloatAsState(
@@ -153,10 +170,11 @@ internal fun DiscoverCollapsibleHeader(
             )
         }
 
-        // 2. 右侧搜索 / 刷新按钮：收起时搜索钮平滑缩放淡出，刷新钮稳居最右侧
+        // 2. 右侧搜索 / 刷新按钮：收起时搜索钮平滑缩放淡出，刷新钮稳居最右侧且置顶可点
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .zIndex(4f)
                 .height(topRowHeight),
             horizontalArrangement = Arrangement.spacedBy(lerp(8.dp, 0.dp, p)),
             verticalAlignment = Alignment.CenterVertically,
@@ -173,7 +191,7 @@ internal fun DiscoverCollapsibleHeader(
                             scaleY = sc
                         }
                         .clip(CircleShape)
-                        .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
+                        .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark, strong = true)
                         .clickable(enabled = !collapsed, onClick = onClickSearch),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -190,15 +208,19 @@ internal fun DiscoverCollapsibleHeader(
                 modifier = Modifier
                     .size(refreshBtnSize)
                     .clip(CircleShape)
-                    .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
+                    .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark, strong = true)
                     .clickable(onClick = onClickRefresh),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
                     contentDescription = "刷新",
-                    tint = palette.text0,
-                    modifier = Modifier.size(lerp(18.dp, 17.dp, p)),
+                    tint = if (refreshing) palette.primary else palette.text0,
+                    modifier = Modifier
+                        .size(lerp(18.dp, 17.dp, p))
+                        .graphicsLayer {
+                            rotationZ = if (refreshing) refreshSpin else 0f
+                        },
                 )
             }
         }

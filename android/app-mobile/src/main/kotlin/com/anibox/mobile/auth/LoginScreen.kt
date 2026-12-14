@@ -111,17 +111,18 @@ fun LoginScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 顶部返回按钮
+            // 顶部单行：返回按钮 + AniBox Logo + 标题（紧凑无多余顶部留白）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
                         .clickable(onClick = onSkipToPlayer),
@@ -131,37 +132,27 @@ fun LoginScreen(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "返回",
                         tint = palette.text0,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
-            }
-
-            // 品牌 Logo 与标题
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
                 Image(
                     painter = painterResource(id = R.drawable.anibox_logo),
                     contentDescription = "AniBox",
                     modifier = Modifier
-                        .size(56.dp)
-                        .shadow(12.dp, RoundedCornerShape(16.dp))
-                        .clip(RoundedCornerShape(16.dp)),
+                        .size(40.dp)
+                        .shadow(8.dp, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp)),
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
                         text = "连接飞牛影视",
-                        fontSize = 22.sp,
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = palette.text0,
                     )
                     Text(
-                        text = "登录您的 NAS，同步片库、字幕与播放进度",
-                        fontSize = 12.5.sp,
+                        text = "同步片库、字幕与播放进度",
+                        fontSize = 11.5.sp,
                         color = palette.text2,
                     )
                 }
@@ -170,14 +161,14 @@ fun LoginScreen(
             // 主表单液态玻璃卡片
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 22.dp,
+                cornerRadius = 20.dp,
                 strong = true,
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     // 登录方式两段切换胶囊
                     Row(

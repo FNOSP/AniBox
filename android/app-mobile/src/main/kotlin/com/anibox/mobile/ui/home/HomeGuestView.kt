@@ -44,10 +44,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.R
 import com.anibox.mobile.auth.PrivacyNoticeDialog
 import com.anibox.mobile.ui.components.GlassCard
-import com.anibox.mobile.ui.components.ThemeToggleButton
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 
@@ -73,15 +73,6 @@ fun HomeGuestView(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // 右上角悬浮主题切换钮（不占独立行高）
-        ThemeToggleButton(
-            isDark = isDark,
-            onToggle = onToggleTheme,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 16.dp),
-        )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -247,6 +238,27 @@ fun HomeGuestView(
                         color = palette.text2,
                     )
                 }
+            }
+
+            // 底部版本与 APK 编译时间详细信息
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "AniBox v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.text2,
+                )
+                Text(
+                    text = "编译时间 ${BuildConfig.BUILD_TIME}  ${BuildConfig.BUILD_TYPE}",
+                    fontSize = 10.5.sp,
+                    color = palette.text3,
+                )
             }
         }
     }

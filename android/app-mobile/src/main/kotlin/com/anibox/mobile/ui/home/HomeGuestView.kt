@@ -19,10 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -46,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.R
-import com.anibox.mobile.auth.PrivacyNoticeDialog
 import com.anibox.mobile.ui.components.AniBoxBrandWordmark
 import com.anibox.mobile.ui.components.GlassCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
@@ -67,7 +64,6 @@ fun HomeGuestView(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
-    var privacyOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -207,72 +203,26 @@ fun HomeGuestView(
 
         Spacer(modifier = Modifier.weight(0.5f))
 
-        // 3. 底部隐私提示条 + 版本与编译时间信息（固定一屏内展示）
+        // 3. 底部品牌署名与版本编译时间信息（固定一屏内展示）
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .liquidGlassSurface(cornerRadius = 14.dp, isDark = isDark)
-                    .clickable { privacyOpen = true }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.VerifiedUser,
-                    contentDescription = null,
-                    tint = Color(0xFF30A46C),
-                    modifier = Modifier.size(16.dp),
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = "本地直连与隐私保护",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.text0,
-                    )
-                    Text(
-                        text = "账号与令牌仅存本机，点击查看隐私说明",
-                        fontSize = 10.5.sp,
-                        color = palette.text2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = palette.text3,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "AniBox v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.text2,
-                )
-                Text(
-                    text = "编译时间 ${BuildConfig.BUILD_TIME}  ${BuildConfig.BUILD_TYPE}",
-                    fontSize = 10.sp,
-                    color = palette.text3,
-                )
-            }
+            Text(
+                text = "AniBox Design by 彩奈  v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.text2,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "编译时间 ${BuildConfig.BUILD_TIME}  ${BuildConfig.BUILD_TYPE}",
+                fontSize = 10.sp,
+                color = palette.text3,
+                textAlign = TextAlign.Center,
+            )
         }
-    }
-
-    if (privacyOpen) {
-        PrivacyNoticeDialog(onDismiss = { privacyOpen = false })
     }
 }
 

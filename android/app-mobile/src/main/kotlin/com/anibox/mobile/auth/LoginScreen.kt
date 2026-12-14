@@ -17,18 +17,20 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
@@ -53,6 +55,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -91,15 +94,35 @@ fun LoginScreen(
     BackHandler(onBack = onSkipToPlayer)
 
     val palette = AniBoxColors.palette
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val historyStore = remember(context) { LoginHistoryStore(context) }
 
+    var historyList by remember { mutableStateOf(historyStore.load()) }
     var tab by remember { mutableStateOf(LoginTab.DIRECT) }
-    var server by remember { mutableStateOf(initialSession?.server.orEmpty()) }
-    var username by remember { mutableStateOf(initialSession?.username.orEmpty()) }
+    var server by remember {
+        mutableStateOf(
+            initialSession?.server?.takeIf { it.isNotBlank() }
+                ?: historyList.firstOrNull { it.mode == "direct" }?.server.orEmpty()
+        )
+    }
+    var username by remember {
+        mutableStateOf(
+            initialSession?.username?.takeIf { it.isNotBlank() }
+                ?: historyList.firstOrNull { it.mode == "direct" }?.username.orEmpty()
+        )
+    }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var fnId by remember { mutableStateOf("") }
-    var accessCode by remember { mutableStateOf(initialSession?.accessCode.orEmpty()) }
+    var fnId by remember {
+        mutableStateOf(historyList.firstOrNull { it.mode == "fn_id" }?.fnId.orEmpty())
+    }
+    var accessCode by remember {
+        mutableStateOf(
+            initialSession?.accessCode?.takeIf { it.isNotBlank() }
+                ?: historyList.firstOrNull { it.mode == "fn_id" }?.accessCode.orEmpty()
+        )
+    }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var showFnIdDialog by remember { mutableStateOf(false) }
@@ -211,6 +234,74 @@ fun LoginScreen(
                         }
                     }
 
+                    // 最近登录历史快捷胶囊（一键回填服务器/账号或 FN ID，支持单条删除）
+                    if (historyList.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = palette.text2,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "最近登录",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.text2,
+                                )
+                            }
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(historyList, key = { it.id }) { item ->
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
+                                            .clickable {
+                                                errorMsg = null
+                                                if (item.mode == "fn_id") {
+                                                    tab = LoginTab.FN_ID
+                                                    fnId = item.fnId
+                                                    accessCode = item.accessCode
+                                                } else {
+                                                    tab = LoginTab.DIRECT
+                                                    server = item.server
+                                                    username = item.username
+                                                }
+                                            }
+                                            .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            text = item.displayLabel,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.text0,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "删除记录",
+                                            tint = palette.text3,
+                                            modifier = Modifier
+                                                .size(13.dp)
+                                                .clickable {
+                                                    historyList = historyStore.remove(item.id)
+                                                },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // 简明登录说明条
                     Row(
                         modifier = Modifier
@@ -276,6 +367,7 @@ fun LoginScreen(
                                             apiClient.loginDirect(server, username, password)
                                                 .onSuccess { (finalBase, token) ->
                                                     isLoading = false
+                                                    historyList = historyStore.recordDirect(finalBase, username.trim())
                                                     onLoginSuccess(
                                                         FnSession(
                                                             server = finalBase,
@@ -445,6 +537,7 @@ fun LoginScreen(
             apiClient = apiClient,
             onSuccess = { session ->
                 showFnIdDialog = false
+                historyList = historyStore.recordFnId(fnId, accessCode)
                 onLoginSuccess(session)
             },
             onError = { msg ->

@@ -54,6 +54,7 @@ private sealed interface AppRoute {
         val targetGuid: String?,
         val episodes: List<FnEpisode> = emptyList(),
         val directRequest: PlaybackRequest? = null,
+        val returnToDiagnosticsLab: Boolean = false,
         val backTo: AppRoute = Main,
     ) : AppRoute
     data object Login : AppRoute
@@ -84,6 +85,7 @@ fun AppShell(
     var tabCollapsed by remember { mutableStateOf(false) }
     var scrollToTopSignal by remember { mutableIntStateOf(0) }
     var homeRefreshSignal by remember { mutableIntStateOf(0) }
+    var reopenDiagnosticsLab by remember { mutableStateOf(false) }
 
     val tabScrollConnection = remember {
         object : NestedScrollConnection {
@@ -137,6 +139,9 @@ fun AppShell(
             directRequest = r.directRequest,
             onProgressReported = { homeRefreshSignal++ },
             onBack = {
+                if (r.returnToDiagnosticsLab) {
+                    reopenDiagnosticsLab = true
+                }
                 route = r.backTo
                 homeRefreshSignal++
             },
@@ -226,10 +231,23 @@ fun AppShell(
                                 onClearSession()
                                 currentTab = MainTab.HOME
                             },
-                            onOpenPlayer = { route = AppRoute.Player(targetGuid = null, backTo = AppRoute.Main) },
-                            onOpenDirectPlayer = { req ->
-                                route = AppRoute.Player(targetGuid = null, directRequest = req, backTo = AppRoute.Main)
+                            onOpenPlayer = {
+                                route = AppRoute.Player(
+                                    targetGuid = null,
+                                    returnToDiagnosticsLab = true,
+                                    backTo = AppRoute.Main,
+                                )
                             },
+                            onOpenDirectPlayer = { req ->
+                                route = AppRoute.Player(
+                                    targetGuid = null,
+                                    directRequest = req,
+                                    returnToDiagnosticsLab = true,
+                                    backTo = AppRoute.Main,
+                                )
+                            },
+                            reopenDiagnosticsLab = reopenDiagnosticsLab,
+                            onConsumeReopenDiagnosticsLab = { reopenDiagnosticsLab = false },
                             onOpenDetail = { itemGuid ->
                                 route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
                             },

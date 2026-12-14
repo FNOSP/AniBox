@@ -102,6 +102,8 @@ fun ProfileScreen(
     onLogout: () -> Unit,
     onOpenPlayer: () -> Unit,
     onOpenDirectPlayer: (PlaybackRequest) -> Unit = {},
+    reopenDiagnosticsLab: Boolean = false,
+    onConsumeReopenDiagnosticsLab: () -> Unit = {},
     onOpenDetail: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -135,6 +137,12 @@ fun ProfileScreen(
     var showDanmakuDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showDiagnosticsLab by remember { mutableStateOf(false) }
+    LaunchedEffect(reopenDiagnosticsLab) {
+        if (reopenDiagnosticsLab) {
+            showDiagnosticsLab = true
+            onConsumeReopenDiagnosticsLab()
+        }
+    }
     var showShaderDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
     var showSponsorDialog by remember { mutableStateOf(false) }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -103,6 +104,7 @@ fun PrivacyNoticeDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -127,10 +129,10 @@ fun PrivacyNoticeDialog(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(44.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(palette.primary)
-                    .clickable(onClick = onDismiss)
-                    .padding(vertical = 11.dp),
+                    .clickable(onClick = onDismiss),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

@@ -73,6 +73,8 @@ fun DiscoverFlowContent(
     ambientItems: List<DiscoverMediaItem>,
     brandTab: DiscoverShelfDef,
     brandItems: List<DiscoverMediaItem>,
+    traktShows: List<DiscoverMediaItem>,
+    traktMovies: List<DiscoverMediaItem>,
     loadingKeys: Set<String>,
     libIndex: Map<String, FnMediaItem>,
     onSelectRankTab: (DiscoverShelfDef) -> Unit,
@@ -269,6 +271,19 @@ fun DiscoverFlowContent(
                     }
                 }
             }
+        }
+
+        // 6. Trakt 实时风向标（热门剧集 Top 10 / 热门电影 Top 10）
+        item {
+            DiscoverTraktChartsSection(
+                session = session,
+                repository = repository,
+                shows = traktShows,
+                movies = traktMovies,
+                loading = "trakt" in loadingKeys,
+                libIndex = libIndex,
+                onClickItem = onClickTmdb,
+            )
         }
     }
 }

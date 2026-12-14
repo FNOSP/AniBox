@@ -208,18 +208,18 @@ internal fun DiscoverCollapsibleHeader(
         val expandedY = topRowHeight + gapExpanded
         val expandedW = availWidth
 
-        val collapsedX = titleSlotWidth + 8.dp
+        val collapsedX = titleSlotWidth + 6.dp
         val collapsedY = (topRowHeight - collapsedPillHeight) / 2f
-        val collapsedW = (availWidth - collapsedX - refreshBtnSize - 8.dp).coerceAtLeast(168.dp)
+        val collapsedW = (availWidth - collapsedX - refreshBtnSize - 6.dp).coerceAtLeast(186.dp)
 
         val pillX = lerp(expandedX, collapsedX, p)
         val pillY = lerp(expandedY, collapsedY, p)
         val pillW = lerp(expandedW, collapsedW, p)
         val pillH = lerp(expandedPillHeight, collapsedPillHeight, p)
         val pillRadius = lerp(18.dp, 17.dp, p)
-        val innerPad = lerp(4.dp, 3.dp, p)
+        val innerPad = lerp(4.dp, 2.5.dp, p)
         val innerRadius = (pillRadius - innerPad).coerceAtLeast(12.dp)
-        val tabFontSize = (13f + (11.5f - 13f) * p).sp
+        val tabFontSize = (12.5f + (11f - 12.5f) * p).sp
 
         Box(
             modifier = Modifier
@@ -268,7 +268,7 @@ internal fun DiscoverCollapsibleHeader(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = tab.label,
+                                text = if (p > 0.55f) tab.shortLabel else tab.label,
                                 fontSize = tabFontSize,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (selected) palette.primaryOn else palette.text1,

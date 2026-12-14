@@ -26,15 +26,17 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.DiscoverClient
 import com.anibox.core.network.FnMediaRepository
+import com.anibox.core.network.TraktClient
 import com.anibox.mobile.BuildConfig
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-internal enum class DiscoverTab(val label: String) {
-    FLOW("精选流"),
-    CALENDAR("每日放送"),
-    SEARCH("高级检索"),
+internal enum class DiscoverTab(val label: String, val shortLabel: String) {
+    FLOW("精选流", "精选"),
+    TRACKING("追剧", "追剧"),
+    CALENDAR("每日放送", "放送"),
+    SEARCH("高级检索", "检索"),
 }
 
 private object DiscoverMemoryCache {
@@ -42,6 +44,8 @@ private object DiscoverMemoryCache {
     var marqueeItems: List<DiscoverMediaItem> = emptyList()
     val shelves: MutableMap<String, List<DiscoverMediaItem>> = mutableMapOf()
     var bgmDays: List<BgmCalendarDay> = emptyList()
+    var traktShows: List<DiscoverMediaItem> = emptyList()
+    var traktMovies: List<DiscoverMediaItem> = emptyList()
 }
 
 /**
@@ -65,6 +69,14 @@ fun LibraryScreen(
         DiscoverClient(
             tmdbSecret = BuildConfig.FNTV_TMDB_SECRET,
             bgmSecret = BuildConfig.FNTV_BGM_SECRET,
+            cacheDir = context.cacheDir,
+        )
+    }
+    val traktClient = remember(context) {
+        TraktClient(
+            tmdbSecret = BuildConfig.FNTV_TMDB_SECRET,
+            bgmSecret = BuildConfig.FNTV_BGM_SECRET,
+            sessionStore = TraktSessionPrefs(context),
             cacheDir = context.cacheDir,
         )
     }
@@ -92,6 +104,10 @@ fun LibraryScreen(
     // Bangumi 每日放送状态
     var bgmDays by remember { mutableStateOf(DiscoverMemoryCache.bgmDays) }
     var selectedWeekday by remember { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
+
+    // Trakt 实时风向标榜单状态
+    var traktShows by remember { mutableStateOf(DiscoverMemoryCache.traktShows) }
+    var traktMovies by remember { mutableStateOf(DiscoverMemoryCache.traktMovies) }
 
     // 高级检索状态
     var searchQuery by remember { mutableStateOf("") }
@@ -160,6 +176,22 @@ fun LibraryScreen(
             launch { loadShelfIfNeeded(selectedRankTab, force) }
             launch { loadShelfIfNeeded(selectedAmbientTab, force) }
             launch { loadShelfIfNeeded(selectedBrandTab, force) }
+            if (force || traktShows.isEmpty() || traktMovies.isEmpty()) {
+                launch {
+                    loadingKeys = loadingKeys + "trakt"
+                    val shows = traktClient.fetchDiscover(mediaType = "tv", mode = "trending", limit = 12, force = force)
+                    val movies = traktClient.fetchDiscover(mediaType = "movie", mode = "trending", limit = 12, force = force)
+                    if (shows.isNotEmpty()) {
+                        traktShows = shows
+                        DiscoverMemoryCache.traktShows = shows
+                    }
+                    if (movies.isNotEmpty()) {
+                        traktMovies = movies
+                        DiscoverMemoryCache.traktMovies = movies
+                    }
+                    loadingKeys = loadingKeys - "trakt"
+                }
+            }
         }
     }
 
@@ -277,6 +309,8 @@ fun LibraryScreen(
                     ambientItems = shelvesMap[selectedAmbientTab.key].orEmpty(),
                     brandTab = selectedBrandTab,
                     brandItems = shelvesMap[selectedBrandTab.key].orEmpty(),
+                    traktShows = traktShows,
+                    traktMovies = traktMovies,
                     loadingKeys = loadingKeys,
                     libIndex = libIndex,
                     onSelectRankTab = {
@@ -292,6 +326,16 @@ fun LibraryScreen(
                         loadShelfIfNeeded(it, false)
                     },
                     onJumpToCalendar = { activeTab = DiscoverTab.CALENDAR },
+                    onClickTmdb = handleClickTmdb,
+                    onClickBgm = handleClickBgm,
+                )
+
+                DiscoverTab.TRACKING -> DiscoverTrackingContent(
+                    session = session,
+                    repository = repository,
+                    traktClient = traktClient,
+                    bgmDays = bgmDays,
+                    libIndex = libIndex,
                     onClickTmdb = handleClickTmdb,
                     onClickBgm = handleClickBgm,
                 )

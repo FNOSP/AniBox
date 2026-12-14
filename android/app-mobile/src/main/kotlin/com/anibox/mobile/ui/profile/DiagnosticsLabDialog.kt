@@ -3,6 +3,8 @@ package com.anibox.mobile.ui.profile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.os.Build
 import android.view.Display
 import android.view.WindowManager
@@ -168,6 +170,7 @@ fun DiagnosticsLabDialog(
     var actionHint by remember { mutableStateOf<String?>(null) }
 
     val hdrSummary = remember(context) { detectDeviceHdrCapabilities(context) }
+    val codecSummary = remember { detectMediaCodecCapabilities() }
 
     fun refreshSnapshot() {
         logLoading = true
@@ -293,17 +296,20 @@ fun DiagnosticsLabDialog(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // 本机硬件 HDR 能力检测卡
+                        // 本机硬件 HDR 与 MediaCodec 解码能力检测卡
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(palette.bg2.copy(alpha = 0.55f))
                                 .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Text("本机屏幕 HDR 硬件能力", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text0)
                             Text(hdrSummary, fontSize = 11.5.sp, lineHeight = 16.sp, color = palette.text2)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text("MediaCodec 视频解码器支持", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text0)
+                            Text(codecSummary, fontSize = 11.sp, lineHeight = 16.sp, color = palette.text1)
                         }
 
                         // 主流格式测试流列表
@@ -791,6 +797,45 @@ private fun detectDeviceHdrCapabilities(context: Context): String {
         val peakText = if (peak > 0) "  峰值亮度 ${peak} nits" else ""
         "硬件支持：${types.joinToString(" / ")}$peakText"
     }
+}
+
+private fun detectMediaCodecCapabilities(): String {
+    return runCatching {
+        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
+        fun probe(mime: String, requireMain10: Boolean = false): String {
+            val matched = codecs.filter { info ->
+                info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+            }
+            if (matched.isEmpty()) return "不支持"
+            val hw = matched.firstOrNull { info ->
+                val isHw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    info.isHardwareAccelerated
+                } else {
+                    val n = info.name.lowercase()
+                    !n.startsWith("omx.google.") && !n.startsWith("c2.android.") && !n.contains("sw")
+                }
+                if (!isHw) return@firstOrNull false
+                if (!requireMain10) return@firstOrNull true
+                runCatching {
+                    info.getCapabilitiesForType(mime).profileLevels.any {
+                        it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 ||
+                            it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 ||
+                            it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus
+                    }
+                }.getOrDefault(false)
+            }
+            if (hw != null) return "硬解 (${hw.name.substringAfterLast('.')})"
+            val sw = matched.first()
+            return "软解 (${sw.name.substringAfterLast('.')})"
+        }
+        listOf(
+            "HEVC 10bit：${probe("video/hevc", requireMain10 = true)}",
+            "AV1：${probe("video/av01")}",
+            "VP9：${probe("video/x-vnd.on2.vp9")}",
+            "Dolby Vision：${probe("video/dolby-vision")}",
+            "H.264：${probe("video/avc")}",
+        ).joinToString("\n")
+    }.getOrElse { "解码器检测失败：${it.message}" }
 }
 
 private fun probeOnce(ep: ProbeEndpoint): ProbeResult {

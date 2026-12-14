@@ -168,10 +168,10 @@ fun BlindBoxPackModal(
         ),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 1. 桌面端同款 4 色李萨如动态网格渐变背景
+            // 1. 桌面端同款通透浅色 4 色李萨如动态网格渐变背景（60-blindbox-pack.css:491，无黑幕遮罩）
             BlindBoxMeshBackground(
                 colors = BLIND_BOX_STAGE_MESH_PALETTE,
-                darkScrimAlpha = 0.24f,
+                darkScrimAlpha = 0f,
                 active = true,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -421,7 +421,8 @@ fun BlindBoxPackModal(
                                                         stageW * 0.5f - packWPx * 0.5f + pos.x,
                                                         stageH * 0.46f - packHPx * 0.5f + pos.y,
                                                     )
-                                                    controller.onPackDragStart(inStage)
+                                                    val localYFrac = (pos.y / packHPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                    controller.onPackDragStart(inStage, localYFrac)
                                                 },
                                                 onDragEnd = { controller.onPackDragEnd() },
                                                 onDragCancel = { controller.onPackDragEnd() },
@@ -439,11 +440,11 @@ fun BlindBoxPackModal(
                                     FoilPouchFace(
                                         theme = activeTheme,
                                         tagText = if (rollIsGod) "GOD PACK" else "${activeTheme.name} ${activeTheme.code}",
-                                        orbSize = 84.dp,
                                         compact = false,
                                         ouch = controller.isHoldingTear,
                                         isGodPack = rollIsGod,
-                                        glintX = (-controller.packRy.x * 0.06f).coerceIn(-1.4f, 1.4f),
+                                        glintX = (-controller.packRy.x * 0.08f).coerceIn(-1.5f, 1.5f),
+                                        rotationYDeg = controller.packRy.x,
                                         gazeOffset = controller.gazeOffset,
                                         tearProgress = controller.tearP.x,
                                         tearDir = controller.tearDir,
@@ -502,7 +503,14 @@ fun BlindBoxPackModal(
                     }
                 }
 
-                // 3. 顶部工具条（三档模式胶囊 + 静音 / 关闭）
+                // 3. 顶部工具条（1:1 复刻桌面端半透明白玻璃胶囊 + 蓝渐变高亮，60-blindbox-pack.css:517-571）
+                val boxInk = Color(0xFF0A1F44)
+                val boxInk2 = Color(0xFF4E6A8F)
+                val boxGlass = Color(0xADFFFFFF)
+                val boxGlassStrong = Color(0xD6FFFFFF)
+                val boxGlassLine = Color(0xE0FFFFFF)
+                val accentBrush = Brush.linearGradient(listOf(Color(0xFF1573C4), Color(0xFF0D74CE)))
+
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -514,8 +522,8 @@ fun BlindBoxPackModal(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x8A101420))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                            .background(boxGlass)
+                            .border(1.dp, boxGlassLine, RoundedCornerShape(999.dp))
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -524,7 +532,10 @@ fun BlindBoxPackModal(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) activeTheme.color else Color.Transparent)
+                                    .then(
+                                        if (selected) Modifier.background(accentBrush)
+                                        else Modifier.background(Color.Transparent)
+                                    )
                                     .clickable {
                                         if (!selected) {
                                             mode = m
@@ -538,38 +549,39 @@ fun BlindBoxPackModal(
                                     text = m.label,
                                     fontSize = 11.5.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+                                    color = if (selected) Color.White else boxInk2,
                                 )
                             }
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(boxGlass)
+                            .border(1.dp, boxGlassLine, RoundedCornerShape(999.dp))
+                            .padding(3.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x8A101420))
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                                 .clickable { muted = soundPlayer.toggleMute() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                 contentDescription = if (muted) "取消静音" else "静音",
-                                tint = Color.White,
+                                tint = boxInk,
                                 modifier = Modifier.size(16.dp),
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x8A101420))
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                                 .clickable {
                                     soundPlayer.click()
                                     onDismiss()
@@ -579,29 +591,29 @@ fun BlindBoxPackModal(
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "关闭拆包舞台",
-                                tint = Color.White,
+                                tint = boxInk,
                                 modifier = Modifier.size(16.dp),
                             )
                         }
                     }
                 }
 
-                // 4. 荣耀横幅（神包 / UR / 隐藏款）
+                // 4. 荣耀横幅（神包 / UR / 隐藏款，60-blindbox-pack.css:574-608）
                 AnimatedVisibility(
                     visible = controller.banner != null,
                     enter = fadeIn() + slideInVertically { -it / 2 },
                     exit = fadeOut() + slideOutVertically { -it / 2 },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 52.dp),
+                        .padding(top = 54.dp),
                 ) {
                     controller.banner?.let { b ->
                         Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xBA111524))
-                                .border(1.dp, Color(0x88FFD86B), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(boxGlassStrong)
+                                .border(1.dp, Color(0xC7ECC66C), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 20.dp, vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
@@ -609,13 +621,13 @@ fun BlindBoxPackModal(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.6.sp,
-                                color = Color(0xFFFFD86B),
+                                color = Color(0xFFA97A12),
                             )
                             Text(
                                 text = b.title,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF6B4A10),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -623,14 +635,14 @@ fun BlindBoxPackModal(
                     }
                 }
 
-                // 5. 底部提示与操作 Dock
+                // 5. 底部提示与白玻璃操作 Dock（60-blindbox-pack.css:1382-1457）
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
                         text = if (zoomedEntry != null) {
@@ -639,36 +651,35 @@ fun BlindBoxPackModal(
                             controller.hint
                         },
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.88f),
+                        fontWeight = FontWeight.SemiBold,
+                        color = boxInk,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x660E1220))
-                            .padding(horizontal = 14.dp, vertical = 5.dp),
                     )
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(boxGlass)
+                            .border(1.dp, boxGlassLine, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         when {
                             zoomedEntry != null -> {
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(activeTheme.color)
+                                        .background(accentBrush)
                                         .clickable {
                                             soundPlayer.click()
                                             onDismiss()
                                             zoomedEntry.libraryItem?.let(onOpenLib)
                                                 ?: zoomedEntry.discoverItem?.let(onOpenTmdb)
                                         }
-                                        .padding(vertical = 12.dp),
+                                        .padding(horizontal = 18.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Row(
@@ -676,46 +687,43 @@ fun BlindBoxPackModal(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                        Text("查看详情", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                        Text("查看详情", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                     }
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0x99121626))
-                                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                                        .background(boxGlassStrong)
+                                        .border(1.dp, boxGlassLine, RoundedCornerShape(999.dp))
                                         .clickable { controller.clearZoom() }
-                                        .padding(vertical = 12.dp),
+                                        .padding(horizontal = 18.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("返回卡组", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Text("返回卡组", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = boxInk)
                                 }
                             }
 
                             controller.phase == BlindBoxStagePhase.ENTER || controller.phase == BlindBoxStagePhase.IDLE -> {
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0x99121626))
-                                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                                        .background(boxGlassStrong)
+                                        .border(1.dp, boxGlassLine, RoundedCornerShape(999.dp))
                                         .clickable { controller.shakePackPeek() }
-                                        .padding(vertical = 12.dp),
+                                        .padding(horizontal = 20.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("摇包验包", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Text("摇包验包", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = boxInk)
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(activeTheme.color)
+                                        .background(accentBrush)
                                         .clickable { controller.onPackTap() }
-                                        .padding(vertical = 12.dp),
+                                        .padding(horizontal = 20.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("直接拆包", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    Text("直接拆包", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 }
                             }
 
@@ -724,9 +732,8 @@ fun BlindBoxPackModal(
                                 if (remaining > 0) {
                                     Box(
                                         modifier = Modifier
-                                            .weight(1f)
                                             .clip(RoundedCornerShape(999.dp))
-                                            .background(activeTheme.color)
+                                            .background(accentBrush)
                                             .clickable {
                                                 soundPlayer.click()
                                                 val pending = controller.cards
@@ -739,7 +746,7 @@ fun BlindBoxPackModal(
                                                     }
                                                 }
                                             }
-                                            .padding(vertical = 12.dp),
+                                            .padding(horizontal = 18.dp, vertical = 10.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Row(
@@ -747,19 +754,18 @@ fun BlindBoxPackModal(
                                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         ) {
                                             Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                            Text("一键翻开 ($remaining)", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                            Text("一键翻开 ($remaining)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                         }
                                     }
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(if (remaining == 0) activeTheme.color else Color(0x99121626))
-                                        .border(
-                                            width = if (remaining == 0) 0.dp else 1.dp,
-                                            color = Color.White.copy(alpha = 0.18f),
-                                            shape = RoundedCornerShape(999.dp),
+                                        .then(
+                                            if (remaining == 0) Modifier.background(accentBrush)
+                                            else Modifier
+                                                .background(boxGlassStrong)
+                                                .border(1.dp, boxGlassLine, RoundedCornerShape(999.dp))
                                         )
                                         .clickable {
                                             soundPlayer.click()
@@ -767,15 +773,25 @@ fun BlindBoxPackModal(
                                             val nextTheme = candidates.randomOrNull() ?: BLIND_BOX_THEMES.first()
                                             dealNextPack(mode, nextTheme)
                                         }
-                                        .padding(vertical = 12.dp),
+                                        .padding(horizontal = 18.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
-                                        Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                        Text("再来一包", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                        Icon(
+                                            Icons.Rounded.Refresh,
+                                            null,
+                                            tint = if (remaining == 0) Color.White else boxInk,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            "再来一包",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (remaining == 0) Color.White else boxInk,
+                                        )
                                     }
                                 }
                             }

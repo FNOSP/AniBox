@@ -228,21 +228,24 @@ fun AppShell(
                         )
                     }
                 }
-                BottomNavBar(
-                    currentTab = currentTab,
-                    collapsed = tabCollapsed,
-                    backdropLayer = backdropLayer,
-                    backdropOriginInRoot = contentOriginInRoot,
-                    onExpand = {
-                        tabCollapsed = false
-                        scrollToTopSignal++
-                    },
-                    onSelect = {
-                        currentTab = it
-                        tabCollapsed = false
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
+                // 未登录且处于首页引导页时隐藏底部导航胶囊，保证全屏一屏展示
+                if (!(session == null && currentTab == MainTab.HOME)) {
+                    BottomNavBar(
+                        currentTab = currentTab,
+                        collapsed = tabCollapsed,
+                        backdropLayer = backdropLayer,
+                        backdropOriginInRoot = contentOriginInRoot,
+                        onExpand = {
+                            tabCollapsed = false
+                            scrollToTopSignal++
+                        },
+                        onSelect = {
+                            currentTab = it
+                            tabCollapsed = false
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
             }
         }
 

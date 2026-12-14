@@ -180,6 +180,7 @@ fun AppShell(
                                 route = AppRoute.Library(guid = libGuid, name = libName)
                             },
                             onOpenLogin = { route = AppRoute.Login },
+                            onJumpToDiscover = { currentTab = MainTab.DISCOVER },
                         )
 
                         MainTab.DISCOVER -> LibraryScreen(

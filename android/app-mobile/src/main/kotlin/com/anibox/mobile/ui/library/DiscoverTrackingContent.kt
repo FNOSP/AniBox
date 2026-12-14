@@ -48,8 +48,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.core.model.BgmAccountState
 import com.anibox.core.model.BgmCalendarDay
 import com.anibox.core.model.BgmCalendarItem
+import com.anibox.core.model.BgmCollectStats
 import com.anibox.core.model.DiscoverMediaItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
@@ -57,11 +59,14 @@ import com.anibox.core.model.TraktCalendarItem
 import com.anibox.core.model.TraktStatus
 import com.anibox.core.model.TraktUserStats
 import com.anibox.core.model.TraktWatchlistItem
+import com.anibox.core.network.BgmAccountClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.TraktClient
+import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -110,13 +115,25 @@ fun DiscoverTrackingContent(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
     val todayMonday = remember { today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) }
     val ymdFmt = remember { DateTimeFormatter.ISO_LOCAL_DATE }
 
+    val bgmClient = remember(context) {
+        BgmAccountClient(
+            bgmSecret = BuildConfig.FNTV_BGM_SECRET,
+            sessionStore = BgmSessionPrefs(context),
+            cacheDir = context.cacheDir,
+        )
+    }
+
     var traktStatus by remember { mutableStateOf(traktClient.getStatus()) }
     var traktStats by remember { mutableStateOf<TraktUserStats?>(null) }
+    var bgmAcct by remember { mutableStateOf(bgmClient.getAccountState()) }
+    var bgmStats by remember { mutableStateOf(bgmClient.getCachedStats()) }
+    var bgmSettingsOpen by remember { mutableStateOf(false) }
     var weekStart by remember { mutableStateOf(todayMonday) }
     // -1 表示「本周全部」，0..6 表示周一到周日
     var selectedDayOffset by remember { mutableIntStateOf(-1) }
@@ -158,8 +175,8 @@ fun DiscoverTrackingContent(
         loadingWeek = false
     }
 
-    // 融合 Trakt 周历 + 飞牛库内在更 Bangumi 新番
-    val weekEntries = remember(weekStart, sourceFilter, calendarItems, bgmDays, libIndex) {
+    // 融合 Trakt 周历 + Bangumi 在看追番 + 飞牛库内在更番剧
+    val weekEntries = remember(weekStart, sourceFilter, calendarItems, bgmDays, bgmStats, libIndex) {
         val minYmd = weekStart.format(ymdFmt)
         val maxYmd = weekStart.plusDays(6).format(ymdFmt)
         val out = mutableListOf<TrackWeekEntry>()
@@ -195,13 +212,23 @@ fun DiscoverTrackingContent(
         }
 
         if (sourceFilter != TrackSourceFilter.TRAKT && (weekStart == todayMonday || sourceFilter == TrackSourceFilter.BGM)) {
+            val bgmDoingIds = bgmStats.entries.filter { it.type == 3 }.mapTo(mutableSetOf()) { it.subjectId }
+            val bgmDoingNames = bgmStats.entries
+                .filter { it.type == 3 }
+                .flatMap { listOf(it.displayTitle, it.name) }
+                .map { it.lowercase().trim() }
+                .filter { it.isNotBlank() }
+                .toSet()
             for (day in bgmDays) {
                 val offset = day.weekdayId - 1
                 if (offset !in 0..6) continue
                 val dayYmd = weekStart.plusDays(offset.toLong()).format(ymdFmt)
                 for (bgm in day.items) {
                     val inLib = DiscoverMatcher.findInLib(libIndex, bgm) != null
-                    if (!inLib) continue
+                    val inBgmDoing = bgm.id in bgmDoingIds ||
+                        bgm.displayTitle.lowercase().trim() in bgmDoingNames ||
+                        bgm.name.lowercase().trim() in bgmDoingNames
+                    if (!inLib && !inBgmDoing) continue
                     if (bgm.displayTitle.lowercase().trim() in traktNormTitles) continue
                     val key = "bgm_${bgm.id}_$dayYmd"
                     if (!seenKeys.add(key)) continue
@@ -215,7 +242,7 @@ fun DiscoverTrackingContent(
                         dayYmd = dayYmd,
                         timeLabel = bgm.airTimeLabel,
                         epLabel = bgm.nextEpisodeLabel.ifBlank { "新番更新" },
-                        inLib = true,
+                        inLib = inLib,
                         rawBgm = bgm,
                     )
                 }
@@ -330,6 +357,41 @@ fun DiscoverTrackingContent(
                         TrackStatCell(value = s.watchedShows.toString(), label = "追看剧集", modifier = Modifier.weight(1f))
                         TrackStatCell(value = s.watchedMovies.toString(), label = "观看电影", modifier = Modifier.weight(1f))
                     }
+                }
+
+                // Bangumi 追番账号状态行（与个人页共用同一份本地凭证）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(if (bgmAcct.bound) Color(0xFF30A46C) else palette.text3),
+                        )
+                        Text("Bangumi", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.text0)
+                        Text(
+                            text = if (bgmAcct.bound) {
+                                "${bgmAcct.nickname.ifBlank { bgmAcct.username }}  在看 ${bgmStats.doing}"
+                            } else "未连接",
+                            fontSize = 12.sp,
+                            color = palette.text2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    SmallActionPill(
+                        icon = if (bgmAcct.bound) Icons.Rounded.Refresh else Icons.Rounded.Link,
+                        label = if (bgmAcct.bound) "同步/设置" else "登录",
+                    ) { bgmSettingsOpen = true }
                 }
             }
         }
@@ -711,6 +773,19 @@ fun DiscoverTrackingContent(
         TraktHistoryDialog(
             traktClient = traktClient,
             onDismiss = { historyOpen = false },
+        )
+    }
+
+    if (bgmSettingsOpen) {
+        BgmSettingsDialog(
+            bgmClient = bgmClient,
+            acct = bgmAcct,
+            stats = bgmStats,
+            onAccountChanged = { nextAcct, nextStats ->
+                bgmAcct = nextAcct
+                bgmStats = nextStats
+            },
+            onDismiss = { bgmSettingsOpen = false },
         )
     }
 }

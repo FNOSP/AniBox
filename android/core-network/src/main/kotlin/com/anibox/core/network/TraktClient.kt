@@ -1,14 +1,17 @@
 package com.anibox.core.network
 
 import com.anibox.core.model.DiscoverMediaItem
+import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.TraktCalendarItem
 import com.anibox.core.model.TraktDeviceCode
 import com.anibox.core.model.TraktHistoryTopTitle
 import com.anibox.core.model.TraktPollResult
 import com.anibox.core.model.TraktStatus
+import com.anibox.core.model.TraktSyncProgress
 import com.anibox.core.model.TraktUserStats
 import com.anibox.core.model.TraktWatchHistorySummary
 import com.anibox.core.model.TraktWatchlistItem
+import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -428,6 +431,132 @@ class TraktClient(
             activeDays = days.size,
             topTitles = topTitles,
         )
+    }
+
+    /**
+     * 扫描飞牛媒体库中已观看的作品并同步到 Trakt（POST /sync/history），支持实时阶段进度回调。
+     */
+    suspend fun syncLibraryHistory(
+        libItems: List<FnMediaItem>,
+        onProgress: (TraktSyncProgress) -> Unit = {},
+    ): TraktSyncProgress = withContext(Dispatchers.IO) {
+        if (sessionStore.load().accessToken.isBlank()) {
+            return@withContext TraktSyncProgress("error", "请先连接 Trakt 账号", 0).also(onProgress)
+        }
+        onProgress(TraktSyncProgress("scanning", "正在扫描媒体库已观看作品…", 5))
+        val watched = libItems.filter { it.watchedSec > 5.0 && it.title.isNotBlank() }.distinctBy { it.guid }
+        if (watched.isEmpty()) {
+            return@withContext TraktSyncProgress("done", "媒体库暂无可同步的已看记录", 100).also(onProgress)
+        }
+
+        val movieIds = mutableListOf<Int>()
+        val showIds = mutableListOf<Int>()
+        val sem = Semaphore(5)
+        var doneScan = 0
+
+        coroutineScope {
+            watched.take(80).map { item ->
+                async {
+                    val isMovie = item.type.equals("Movie", ignoreCase = true)
+                    val mt = if (isMovie) "movie" else "tv"
+                    val tmdbId = sem.withPermit { searchTmdbIdByTitle(item.title, item.releaseYear, mt) }
+                    synchronized(movieIds) {
+                        doneScan++
+                        val pct = 5 + (doneScan * 55) / watched.take(80).size.coerceAtLeast(1)
+                        onProgress(TraktSyncProgress("scanning", "匹配作品 $doneScan / ${watched.take(80).size}", pct))
+                        if (tmdbId != null && tmdbId > 0) {
+                            if (isMovie) movieIds += tmdbId else showIds += tmdbId
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val uniqMovies = movieIds.distinct()
+        val uniqShows = showIds.distinct()
+        if (uniqMovies.isEmpty() && uniqShows.isEmpty()) {
+            return@withContext TraktSyncProgress("done", "未匹配到可同步的 TMDB 作品 ID", 100).also(onProgress)
+        }
+
+        onProgress(
+            TraktSyncProgress(
+                stage = "uploading",
+                message = "正在上传 ${uniqMovies.size} 部电影与 ${uniqShows.size} 部剧集到 Trakt…",
+                percent = 72,
+            )
+        )
+
+        val payload = buildJsonObject {
+            if (uniqMovies.isNotEmpty()) {
+                put(
+                    "movies",
+                    buildJsonArray {
+                        uniqMovies.forEach { id ->
+                            add(buildJsonObject { putJsonObject("ids") { put("tmdb", id) } })
+                        }
+                    }
+                )
+            }
+            if (uniqShows.isNotEmpty()) {
+                put(
+                    "shows",
+                    buildJsonArray {
+                        uniqShows.forEach { id ->
+                            add(buildJsonObject { putJsonObject("ids") { put("tmdb", id) } })
+                        }
+                    }
+                )
+            }
+        }.toString()
+
+        val (code, text) = authedRequest("POST", "/sync/history", payload)
+        if (code !in 200..299) {
+            return@withContext TraktSyncProgress("error", "同步到 Trakt 失败（HTTP $code）", 0).also(onProgress)
+        }
+        val respObj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+        val added = respObj?.get("added") as? JsonObject
+        val notFoundObj = respObj?.get("not_found") as? JsonObject
+        val addedMovies = added?.int("movies") ?: 0
+        val addedEpisodes = added?.int("episodes") ?: 0
+        val nfCount = ((notFoundObj?.get("movies") as? JsonArray)?.size ?: 0) +
+            ((notFoundObj?.get("shows") as? JsonArray)?.size ?: 0)
+
+        val msg = "已同步电影 $addedMovies 部 / 剧集 $addedEpisodes 集" +
+            if (nfCount > 0) "（未匹配 $nfCount）" else ""
+        TraktSyncProgress(
+            stage = "done",
+            message = msg,
+            percent = 100,
+            addedMovies = addedMovies,
+            addedEpisodes = addedEpisodes,
+            notFound = nfCount,
+        ).also(onProgress)
+    }
+
+    private fun searchTmdbIdByTitle(title: String, year: String, mediaType: String): Int? {
+        if (tmdbSecret.isBlank() || title.isBlank()) return null
+        val enc = URLEncoder.encode(title.trim(), "UTF-8")
+        val yearParam = if (year.length == 4) {
+            if (mediaType == "movie") "&year=$year" else "&first_air_date_year=$year"
+        } else ""
+        val path = "/3/search/$mediaType?language=zh-CN&query=$enc$yearParam"
+        val ts = System.currentTimeMillis() / 1000L
+        val sig = MirrorSigner.sign(tmdbSecret, ts, "GET", path, "")
+        val req = Request.Builder()
+            .url("${TmdbLogoClient.TMDB_MIRROR_BASE}$path")
+            .get()
+            .header("x-fntv-app", MirrorSigner.APP_ID)
+            .header("x-fntv-ts", ts.toString())
+            .header("x-fntv-sign", sig)
+            .build()
+        val obj = runCatching {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+            }
+        }.getOrNull() ?: return null
+        val first = (obj["results"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return null
+        return first.int("id")
     }
 
     // ───────────────────────── 内部认证与刷新 ─────────────────────────

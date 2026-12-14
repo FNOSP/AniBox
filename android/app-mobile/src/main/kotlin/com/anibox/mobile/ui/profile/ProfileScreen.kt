@@ -86,7 +86,6 @@ fun ProfileScreen(
 
     var danmakuConfig by remember { mutableStateOf(danmakuStore.load()) }
     var showShaderDialog by remember { mutableStateOf(false) }
-    var showDanmakuDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var cacheClearedHint by remember { mutableStateOf<String?>(null) }
@@ -229,15 +228,6 @@ fun ProfileScreen(
                     )
                     ProfileSectionDivider()
                     ProfileMenuItem(
-                        icon = Icons.Rounded.ChatBubbleOutline,
-                        iconTint = Color(0xFFF09837),
-                        title = "弹幕默认设置",
-                        subtitle = "字号 ${danmakuConfig.fontSizeSp.roundToInt()}sp / 不透明度 ${(danmakuConfig.opacity * 100).roundToInt()}%",
-                        trailingText = if (danmakuConfig.enabled) "已开启" else "已关闭",
-                        onClick = { showDanmakuDialog = true },
-                    )
-                    ProfileSectionDivider()
-                    ProfileMenuItem(
                         icon = Icons.Rounded.PlayCircleOutline,
                         iconTint = Color(0xFFE06388),
                         title = "播放器与超分联调台",
@@ -246,6 +236,17 @@ fun ProfileScreen(
                     )
                 }
             }
+        }
+
+        // 独立分组：弹幕与源（B站登录 / 弹弹play默认与自定义源 / 弹幕微调与屏蔽）
+        item {
+            ProfileDanmakuSection(
+                danmakuConfig = danmakuConfig,
+                onUpdateDanmakuConfig = { nextCfg ->
+                    danmakuConfig = nextCfg
+                    danmakuStore.save(nextCfg)
+                },
+            )
         }
 
         // 分组二：外观
@@ -312,17 +313,6 @@ fun ProfileScreen(
             selected = defaultShader,
             onSelect = onSelectShader,
             onDismiss = { showShaderDialog = false },
-        )
-    }
-
-    if (showDanmakuDialog) {
-        DanmakuDefaultDialog(
-            config = danmakuConfig,
-            onUpdate = { nextCfg: DanmakuConfig ->
-                danmakuConfig = nextCfg
-                danmakuStore.save(nextCfg)
-            },
-            onDismiss = { showDanmakuDialog = false },
         )
     }
 

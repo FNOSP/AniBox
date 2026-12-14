@@ -1,0 +1,758 @@
+package com.anibox.mobile.ui.player
+
+import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.pm.ActivityInfo
+import android.os.Build
+import android.util.Log
+import android.util.Rational
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.anibox.core.model.DanmakuItem
+import com.anibox.core.model.FnEpisode
+import com.anibox.core.model.FnPlayInfo
+import com.anibox.core.model.FnSession
+import com.anibox.core.model.FnTrackItem
+import com.anibox.core.model.PlaybackRequest
+import com.anibox.core.network.DandanplayClient
+import com.anibox.core.network.FnMediaRepository
+import com.anibox.core.player.MpvPlayerController
+import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.player.DanmakuOverlay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+
+private const val DEFAULT_SAMPLE_URL =
+    "https://media.w3.org/2010/05/sintel/trailer.mp4"
+
+/**
+ * AniBox 完整全屏手势播放器：
+ * - 顶栏：返回 - 第几季第几集 - 集标题（不显示剧名） | 最右：超分展示 - 省略号（视频详情/媒体统计弹窗）
+ * - 中间右侧：居中右置锁定/解锁按钮
+ * - 底栏：进度条 + 左（倍速-字幕-音频）| 中（快退10s-播放/暂停-快进10s-下一集）| 右（超分-弹幕-选集）
+ */
+@Composable
+fun FullPlayerScreen(
+    controller: MpvPlayerController,
+    session: FnSession? = null,
+    repository: FnMediaRepository? = null,
+    initialGuid: String? = null,
+    initialEpisodes: List<FnEpisode> = emptyList(),
+    onProgressReported: () -> Unit = {},
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val scope = rememberCoroutineScope()
+    val state by controller.state.collectAsState()
+    val danmakuSourceSettings = remember(context) {
+        com.anibox.mobile.ui.profile.DanmakuSourceStore(context).load()
+    }
+    val dandanplayClient = remember(danmakuSourceSettings) {
+        val useCustom = danmakuSourceSettings.useCustomDandanplay
+        val effAppId = if (useCustom && danmakuSourceSettings.customDandanAppId.isNotBlank()) {
+            danmakuSourceSettings.customDandanAppId
+        } else {
+            BuildConfig.DANDANPLAY_APP_ID
+        }
+        val effSecret = if (useCustom && danmakuSourceSettings.customDandanAppSecret.isNotBlank()) {
+            danmakuSourceSettings.customDandanAppSecret
+        } else {
+            BuildConfig.DANDANPLAY_APP_SECRET
+        }
+        val effBase = if (useCustom && danmakuSourceSettings.customDandanBaseUrl.isNotBlank()) {
+            danmakuSourceSettings.customDandanBaseUrl
+        } else {
+            "https://api.dandanplay.net"
+        }
+        DandanplayClient(
+            appId = effAppId,
+            appSecret = effSecret,
+            baseUrl = effBase,
+        )
+    }
+    val skipStore = remember(context) { SkipConfigStore(context) }
+    val danmakuStore = remember(context) { DanmakuConfigStore(context) }
+
+    var currentGuid by remember(initialGuid) { mutableStateOf(initialGuid) }
+    var episodes by remember(initialEpisodes) { mutableStateOf(initialEpisodes) }
+    var seriesTitle by remember { mutableStateOf("") }
+    var activeSeasonNum by remember { mutableIntStateOf(1) }
+    var activeEpisodeNum by remember { mutableIntStateOf(1) }
+    var episodeTag by remember { mutableStateOf("") }
+    var episodeTitle by remember { mutableStateOf("") }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var activePlayInfo by remember { mutableStateOf<FnPlayInfo?>(null) }
+
+    var skipConfig by remember { mutableStateOf(SkipConfig()) }
+    var introSkippedForGuid by remember { mutableStateOf<String?>(null) }
+    var outroSkippedForGuid by remember { mutableStateOf<String?>(null) }
+    var skipToast by remember { mutableStateOf<String?>(null) }
+
+    var controlsVisible by remember { mutableStateOf(true) }
+    var activeSheet by remember { mutableStateOf<PlayerPanelSheet?>(null) }
+    var screenLocked by remember { mutableStateOf(false) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+
+    var danmakuItems by remember { mutableStateOf<List<DanmakuItem>>(emptyList()) }
+    var danmakuConfig by remember(context) { mutableStateOf(danmakuStore.load()) }
+    var danmakuStatus by remember { mutableStateOf("正在匹配弹幕...") }
+    var danmakuMatchTitle by remember { mutableStateOf("") }
+    var danmakuReloadTick by remember { mutableIntStateOf(0) }
+
+    var nasSubtitles by remember { mutableStateOf<List<FnTrackItem>>(emptyList()) }
+    var activeNasSubGuid by remember { mutableStateOf<String?>(null) }
+    var loadingNasSubGuid by remember { mutableStateOf<String?>(null) }
+
+    val handleExit = {
+        controller.stop()
+        onBack()
+    }
+
+    BackHandler {
+        when {
+            activeSheet != null -> activeSheet = null
+            screenLocked -> {
+                controlsVisible = true
+                interactionTick++
+            }
+            else -> handleExit()
+        }
+    }
+
+    // 进入自动横屏全屏沉浸 + 屏幕常亮；退出恢复竖屏与系统栏
+    DisposableEffect(activity) {
+        val win = activity?.window
+        if (activity != null && win != null) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val insetsController = WindowCompat.getInsetsController(win, win.decorView)
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            controller.stop()
+            if (activity != null && win != null) {
+                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val lp = win.attributes
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                win.attributes = lp
+                WindowCompat.getInsetsController(win, win.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
+
+    // 控件无操作 4 秒自动隐藏（打开抽屉或暂停时保持可见）
+    LaunchedEffect(controlsVisible, interactionTick, activeSheet, state.isPlaying) {
+        if (controlsVisible && activeSheet == null && state.isPlaying) {
+            delay(4000L)
+            controlsVisible = false
+        }
+    }
+
+    // 自动解析飞牛直链开播 + 提取「第几季第几集 - 集标题」（不显示剧名）
+    LaunchedEffect(currentGuid, session?.token) {
+        val guid = currentGuid
+        if (guid.isNullOrBlank() || session == null || repository == null) {
+            episodeTag = "示例视频"
+            episodeTitle = ""
+            statusText = null
+            controller.load(
+                PlaybackRequest(
+                    url = DEFAULT_SAMPLE_URL,
+                    title = "示例视频",
+                    initialShader = state.shaderPreset,
+                )
+            )
+            return@LaunchedEffect
+        }
+
+        // 先从传入的 episodes 解析「第几季第几集 + 集标题」
+        val matchedEp = episodes.firstOrNull { it.guid == guid }
+        if (matchedEp != null) {
+            activeSeasonNum = matchedEp.seasonNumber.coerceAtLeast(1)
+            activeEpisodeNum = matchedEp.episodeNumber.coerceAtLeast(1)
+            episodeTag = "第${activeSeasonNum}季 第${activeEpisodeNum}集"
+            episodeTitle = cleanEpisodeTitle(matchedEp.title, matchedEp.episodeNumber)
+        } else {
+            // 若从首页直接续播进入，补查该集元数据拿到季/集/集标题 + 自动拉取同季选集列表
+            runCatching { repository.fetchItemDetail(session, guid) }.getOrNull()?.let { item ->
+                if (item.title.isNotBlank()) seriesTitle = item.title
+                if (item.episodeNumber > 0) {
+                    activeSeasonNum = item.seasonNumber.coerceAtLeast(1)
+                    activeEpisodeNum = item.episodeNumber
+                    episodeTag = "第${activeSeasonNum}季 第${activeEpisodeNum}集"
+                } else {
+                    episodeTag = ""
+                }
+                episodeTitle = cleanEpisodeTitle(item.episodeTitle.ifBlank { item.title }, item.episodeNumber)
+                if (episodes.isEmpty() && item.parentGuid.isNotBlank()) {
+                    val siblingEps = runCatching { repository.fetchEpisodes(session, item.parentGuid) }
+                        .getOrDefault(emptyList())
+                    if (siblingEps.isNotEmpty()) {
+                        episodes = siblingEps
+                    }
+                }
+            }
+        }
+
+        // 重置本集外挂字幕状态并拉取飞牛 NAS 真实字幕轨
+        nasSubtitles = emptyList()
+        activeNasSubGuid = null
+        loadingNasSubGuid = null
+
+        statusText = "正在连接飞牛视频流..."
+        repository.fetchPlayInfo(session, guid)
+            .onSuccess { info ->
+                activePlayInfo = info
+                if (seriesTitle.isBlank() && info.title.isNotBlank()) {
+                    seriesTitle = info.title
+                }
+                if (episodeTag.isBlank() && episodeTitle.isBlank()) {
+                    episodeTitle = info.title
+                }
+                statusText = null
+                Log.d("AniBoxPlay", "play/info ok guid=${info.itemGuid} resume=${info.resumeSec}")
+                controller.load(
+                    PlaybackRequest(
+                        url = info.streamUrl,
+                        title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
+                        startPositionSec = info.resumeSec,
+                        headers = info.headers,
+                        initialShader = state.shaderPreset,
+                    )
+                )
+            }
+            .onFailure { err ->
+                statusText = "加载失败：${err.message ?: "未知错误"}"
+                Log.w("AniBoxPlay", "play/info failed: ${err.message}")
+            }
+
+        // 后台拉取飞牛真实 NAS 字幕轨道列表
+        runCatching { repository.fetchStreamInfo(session, guid) }.getOrNull()?.let { stream ->
+            nasSubtitles = stream.subtitleTracks.filter { it.guid.isNotBlank() }
+        }
+    }
+
+    // 真实弹幕自动匹配：按剧名 + 季/集号从弹弹play 拉取全网整合弹幕
+    LaunchedEffect(currentGuid, seriesTitle, activeSeasonNum, activeEpisodeNum, danmakuReloadTick) {
+        val queryTitle = seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() }.trim()
+        if (queryTitle.isBlank()) return@LaunchedEffect
+        danmakuItems = emptyList()
+        danmakuStatus = "正在匹配弹弹play 弹幕..."
+        danmakuMatchTitle = ""
+        val res = dandanplayClient.fetchDanmakuForEpisode(
+            seriesTitle = queryTitle,
+            episodeNumber = activeEpisodeNum,
+            seasonNumber = activeSeasonNum,
+        )
+        danmakuItems = res.items
+        danmakuStatus = res.statusNote
+        danmakuMatchTitle = listOf(res.animeTitle, res.episodeTitle).filter { it.isNotBlank() }.joinToString("  ")
+        Log.i("AniBoxDanmaku", "match query=$queryTitle S${activeSeasonNum}E${activeEpisodeNum} -> epId=${res.episodeId} count=${res.items.size} note=${res.statusNote}")
+    }
+
+    // 播放中每 10 秒自动回传进度给飞牛
+    LaunchedEffect(activePlayInfo?.itemGuid, session?.token) {
+        val info = activePlayInfo ?: return@LaunchedEffect
+        if (session == null || repository == null) return@LaunchedEffect
+        while (true) {
+            delay(10_000L)
+            val s = controller.state.value
+            if (s.positionSec > 1.0 && s.durationSec > 1.0) {
+                repository.reportPlayProgress(session, info, s.positionSec, s.durationSec)
+                    .onSuccess { onProgressReported() }
+            }
+        }
+    }
+
+    // 切集或退出时立刻回传最终观看进度
+    DisposableEffect(activePlayInfo?.itemGuid) {
+        onDispose {
+            val info = activePlayInfo
+            val s = controller.state.value
+            if (info != null && session != null && repository != null && s.positionSec > 1.0 && s.durationSec > 1.0) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    repository.reportPlayProgress(session, info, s.positionSec, s.durationSec)
+                        .onSuccess { onProgressReported() }
+                }
+            }
+        }
+    }
+
+    val currentIndex = remember(episodes, currentGuid) {
+        episodes.indexOfFirst { it.guid == currentGuid }
+    }
+    val nextEpisode = remember(episodes, currentIndex) {
+        if (currentIndex >= 0 && currentIndex + 1 < episodes.size) episodes[currentIndex + 1] else null
+    }
+
+    // 加载当前作品持久化的片头/片尾跳过配置
+    LaunchedEffect(seriesTitle) {
+        val key = seriesTitle.ifBlank { currentGuid.orEmpty() }
+        if (key.isNotBlank()) {
+            skipConfig = skipStore.load(key)
+        }
+    }
+
+    // 自动跳过提示胶囊 2.6 秒自动淡出
+    LaunchedEffect(skipToast) {
+        if (skipToast != null) {
+            delay(2600L)
+            skipToast = null
+        }
+    }
+
+    // 播放中实时落实「自动跳过片头」与「自动跳过片尾连播下一集」
+    LaunchedEffect(
+        state.positionSec,
+        state.durationSec,
+        state.isPlaying,
+        skipConfig,
+        currentGuid,
+        nextEpisode?.guid,
+    ) {
+        val guid = currentGuid ?: return@LaunchedEffect
+        if (!state.isPlaying || state.durationSec < 30.0) return@LaunchedEffect
+
+        if (skipConfig.skipIntroEnabled && skipConfig.introSec >= 5 && introSkippedForGuid != guid) {
+            val targetIntro = skipConfig.introSec.toDouble()
+            if (state.positionSec in 0.5..(targetIntro - 2.0) && targetIntro < state.durationSec - 10.0) {
+                introSkippedForGuid = guid
+                controller.seekTo(targetIntro)
+                skipToast = "已自动跳过片头 (${formatPlayerTime(targetIntro)})"
+                return@LaunchedEffect
+            }
+        }
+
+        if (skipConfig.skipOutroEnabled && skipConfig.outroSec >= 5 && outroSkippedForGuid != guid) {
+            val triggerPoint = state.durationSec - skipConfig.outroSec.toDouble()
+            if (triggerPoint > 30.0 && state.positionSec >= triggerPoint) {
+                outroSkippedForGuid = guid
+                val next = nextEpisode
+                if (next != null) {
+                    skipToast = "已跳过片尾，即将播放第 ${next.episodeNumber} 集"
+                    currentGuid = next.guid
+                } else {
+                    skipToast = "已到达片尾"
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        // 1. 底层 libmpv 渲染 Surface
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            controller.attachSurface(holder.surface)
+                        }
+
+                        override fun surfaceChanged(
+                            holder: SurfaceHolder,
+                            format: Int,
+                            width: Int,
+                            height: Int,
+                        ) = Unit
+
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            controller.detachSurface()
+                        }
+                    })
+                }
+            },
+        )
+
+        // 2. 弹幕覆盖层（独立原生 DanmakuView + 持久化自定义配置 + 彩色/关键词屏蔽过滤）
+        val filteredDanmaku = remember(danmakuItems, danmakuConfig.blockColor, danmakuConfig.blockedKeywords) {
+            val kws = danmakuConfig.blockedKeywords.map { it.lowercase() }.filter { it.isNotEmpty() }
+            if (!danmakuConfig.blockColor && kws.isEmpty()) {
+                danmakuItems
+            } else {
+                danmakuItems.filter { dm ->
+                    val colorPass = !danmakuConfig.blockColor || (dm.colorRgb and 0xFFFFFF) == 0xFFFFFF
+                    if (!colorPass) return@filter false
+                    if (kws.isEmpty()) return@filter true
+                    val lower = dm.text.lowercase()
+                    kws.none { lower.contains(it) }
+                }
+            }
+        }
+        DanmakuOverlay(
+            items = filteredDanmaku,
+            positionSec = state.positionSec,
+            isPlaying = state.isPlaying,
+            config = danmakuConfig,
+            playbackSpeed = state.speed,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // 3. 手势交互层（单击显隐、双击暂停、滑动快进/亮度/音量）
+        PlayerGestureOverlay(
+            locked = screenLocked,
+            positionSec = state.positionSec,
+            durationSec = state.durationSec,
+            onSingleTap = {
+                if (activeSheet != null) {
+                    activeSheet = null
+                } else {
+                    controlsVisible = !controlsVisible
+                    if (controlsVisible) interactionTick++
+                }
+            },
+            onDoubleTap = {
+                controller.togglePause()
+                interactionTick++
+            },
+            onSeekCommit = { targetSec ->
+                controller.seekTo(targetSec)
+                interactionTick++
+            },
+        )
+
+        // 4. 居中加载/缓冲悬浮胶囊
+        if (state.isLoading || state.isBuffering) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xBA17181C))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = if (state.isBuffering) "正在缓冲..." else (statusText ?: "正在加载视频..."),
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        // 4b. 跳过片头/片尾轻量提示胶囊（左下角浮现 2.6s 自动淡出）
+        AnimatedVisibility(
+            visible = skipToast != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .displayCutoutPadding()
+                .padding(start = 20.dp, bottom = 92.dp),
+        ) {
+            skipToast?.let { toastText ->
+                Box(
+                    modifier = Modifier
+                        .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xBA17181C))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = toastText,
+                        color = PlayerGlassTokens.SeekFg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+
+        // 5a. 中间左置（与锁屏按钮镜像对称）：画中画（PiP）按钮
+        AnimatedVisibility(
+            visible = controlsVisible && !screenLocked && activeSheet == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .displayCutoutPadding()
+                .padding(start = 18.dp),
+        ) {
+            MpvControlButton(
+                onClick = {
+                    if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        controlsVisible = false
+                        activeSheet = null
+                        val params = PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(16, 9))
+                            .build()
+                        runCatching { activity.enterPictureInPictureMode(params) }
+                    }
+                },
+                size = 42.dp,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                    contentDescription = "画中画",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+
+        // 5b. 中间部分（居中右置）锁定/解锁按钮
+        AnimatedVisibility(
+            visible = controlsVisible && activeSheet == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .displayCutoutPadding()
+                .padding(end = 18.dp),
+        ) {
+            MpvControlButton(
+                onClick = {
+                    screenLocked = !screenLocked
+                    if (screenLocked) {
+                        activeSheet = null
+                    }
+                    controlsVisible = true
+                    interactionTick++
+                },
+                size = 42.dp,
+            ) {
+                Icon(
+                    imageVector = if (screenLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    contentDescription = if (screenLocked) "解锁屏幕" else "锁定屏幕",
+                    tint = if (screenLocked) PlayerGlassTokens.SeekFg else Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+
+        // 6. 顶部无框透明栏：返回 - 第几季第几集 - 集标题 | 最右：超分展示 - 省略号
+        AnimatedVisibility(
+            visible = controlsVisible && !screenLocked && activeSheet == null,
+            enter = fadeIn() + slideInVertically { -it / 2 },
+            exit = fadeOut() + slideOutVertically { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .displayCutoutPadding(),
+        ) {
+            PlayerTopBar(
+                episodeTag = episodeTag,
+                episodeTitle = episodeTitle,
+                shaderPreset = state.shaderPreset,
+                onBack = handleExit,
+                onOpenShader = {
+                    activeSheet = PlayerPanelSheet.SHADER
+                    interactionTick++
+                },
+                onOpenStats = {
+                    activeSheet = PlayerPanelSheet.STATS
+                    interactionTick++
+                },
+            )
+        }
+
+        // 7. 底部无框透明栏：进度条 + 左(弹幕-字幕-音频) | 中(倍速-播放/暂停-下一集) | 右(超分-跳过片头片尾-选集)
+        AnimatedVisibility(
+            visible = controlsVisible && !screenLocked && activeSheet == null,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .displayCutoutPadding(),
+        ) {
+            PlayerBottomPanel(
+                positionSec = state.positionSec,
+                durationSec = state.durationSec,
+                isPlaying = state.isPlaying,
+                speed = state.speed,
+                shaderPreset = state.shaderPreset,
+                danmakuEnabled = danmakuConfig.enabled,
+                skipActive = skipConfig.skipIntroEnabled || skipConfig.skipOutroEnabled,
+                hasNextEpisode = nextEpisode != null,
+                hasEpisodes = episodes.size > 1,
+                activeSheet = activeSheet,
+                onSeek = { controller.seekTo(it) },
+                onTogglePause = { controller.togglePause() },
+                onNextEpisode = {
+                    nextEpisode?.let { currentGuid = it.guid }
+                },
+                onOpenSheet = { sheet ->
+                    if (sheet == PlayerPanelSheet.AUDIO || sheet == PlayerPanelSheet.SUBTITLE) {
+                        controller.refreshTracks()
+                    }
+                    activeSheet = sheet
+                },
+                onInteraction = { interactionTick++ },
+            )
+        }
+
+        // 8. 全部弹窗统一从右侧滑出展开（视频详情 / 超分 / 倍速 / 字幕 / 音轨 / 弹幕 / 选集）
+        AnimatedVisibility(
+            visible = activeSheet != null && !screenLocked,
+            enter = fadeIn() + slideInHorizontally { it },
+            exit = fadeOut() + slideOutHorizontally { it },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .displayCutoutPadding(),
+        ) {
+            activeSheet?.let { sheet ->
+                PlayerSideSheet(
+                    sheet = sheet,
+                    controller = controller,
+                    playerState = state,
+                    dandanplayClient = dandanplayClient,
+                    defaultDanmakuQuery = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() }),
+                    activeEpisodeNum = activeEpisodeNum,
+                    danmakuConfig = danmakuConfig,
+                    danmakuStatus = danmakuStatus,
+                    danmakuMatchTitle = danmakuMatchTitle,
+                    nasSubtitles = nasSubtitles,
+                    activeNasSubGuid = activeNasSubGuid,
+                    loadingNasSubGuid = loadingNasSubGuid,
+                    skipConfig = skipConfig,
+                    episodes = episodes,
+                    currentGuid = currentGuid,
+                    onSelectShader = { controller.applyShader(it) },
+                    onSelectAspect = { controller.setAspectMode(it) },
+                    onSetHwdec = { controller.setHwdec(it) },
+                    onToggleDeband = { controller.setDeband(it) },
+                    onSelectToneMapping = { controller.setToneMapping(it) },
+                    onUpdateColorEq = { b, c, s, g -> controller.setColorEq(b, c, s, g) },
+                    onResetColorEq = { controller.resetColorEq() },
+                    onSelectSpeed = { controller.setSpeed(it) },
+                    onUpdateSkipConfig = { nextCfg ->
+                        skipConfig = nextCfg
+                        val key = seriesTitle.ifBlank { currentGuid.orEmpty() }
+                        if (key.isNotBlank()) skipStore.save(key, nextCfg)
+                    },
+                    onSkipIntroNow = {
+                        val target = skipConfig.introSec.coerceAtLeast(15).toDouble()
+                        controller.seekTo(target)
+                        skipToast = "已跳过片头 (${formatPlayerTime(target)})"
+                        activeSheet = null
+                    },
+                    onSelectAudio = { controller.selectAudioTrack(it) },
+                    onSelectSubtitle = { tid ->
+                        activeNasSubGuid = null
+                        controller.selectSubtitleTrack(tid)
+                    },
+                    onSelectNasSubtitle = { sub ->
+                        if (session != null && repository != null) {
+                            loadingNasSubGuid = sub.guid
+                            scope.launch {
+                                val ext = sub.codec.lowercase().takeIf { it in listOf("ass", "ssa", "srt", "vtt") } ?: "sub"
+                                val outFile = File(context.cacheDir, "subs/${sub.guid}.$ext")
+                                repository.downloadSubtitle(session, sub.guid, outFile)
+                                    .onSuccess { file ->
+                                        controller.addAssSubtitle(file.absolutePath, select = true)
+                                        activeNasSubGuid = sub.guid
+                                    }
+                                    .onFailure { err ->
+                                        Log.w("AniBoxPlay", "NAS subtitle dl failed: ${err.message}")
+                                    }
+                                loadingNasSubGuid = null
+                            }
+                        }
+                    },
+                    onUpdateDanmakuConfig = { nextCfg ->
+                        danmakuConfig = nextCfg
+                        danmakuStore.save(nextCfg)
+                    },
+                    onApplyManualDanmaku = { res ->
+                        danmakuItems = res.items
+                        danmakuStatus = res.statusNote
+                        danmakuMatchTitle = listOf(res.animeTitle, res.episodeTitle)
+                            .filter { it.isNotBlank() }
+                            .joinToString("  ")
+                        val nextCfg = danmakuConfig.copy(enabled = true)
+                        danmakuConfig = nextCfg
+                        danmakuStore.save(nextCfg)
+                        skipToast = res.statusNote
+                        activeSheet = null
+                    },
+                    onReloadDanmaku = { danmakuReloadTick++ },
+                    onSelectEpisode = { ep ->
+                        currentGuid = ep.guid
+                        activeSheet = null
+                    },
+                    onDismiss = { activeSheet = null },
+                )
+            }
+        }
+    }
+}
+
+private fun cleanSeriesQuery(raw: String): String {
+    return raw.trim()
+        .replace(Regex("\\s*第\\s*\\d+\\s*[集话話].*$"), "")
+        .replace(Regex("\\s*S\\d+E\\d+.*$", RegexOption.IGNORE_CASE), "")
+        .trim()
+}
+
+private fun cleanEpisodeTitle(rawTitle: String, episodeNumber: Int): String {
+    val clean = rawTitle.trim()
+    if (clean.isBlank()) return ""
+    val compact = clean.replace(" ", "")
+    if (episodeNumber > 0 && (compact == "第${episodeNumber}集" || compact.equals("Episode$episodeNumber", true))) {
+        return ""
+    }
+    return if (episodeNumber > 0 && compact.startsWith("第${episodeNumber}集")) {
+        clean.replaceFirst(Regex("^第\\s*$episodeNumber\\s*集\\s*"), "").trim()
+    } else {
+        clean
+    }
+}

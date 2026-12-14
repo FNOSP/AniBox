@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -102,6 +103,7 @@ fun LibraryScreen(
     var activeTab by remember { mutableStateOf(DiscoverTab.FLOW) }
     var headerCollapsed by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
+    var manualRefreshing by remember { mutableStateOf(false) }
     val headerNestedScroll = rememberDiscoverHeaderNestedScroll(
         collapsed = headerCollapsed,
         onCollapsedChange = { headerCollapsed = it },
@@ -140,12 +142,15 @@ fun LibraryScreen(
         if (force || !shelvesMap.containsKey(def.key)) {
             scope.launch {
                 loadingKeys = loadingKeys + def.key
-                val res = discoverClient.fetchShelf(def, force = force)
-                if (res.isNotEmpty()) {
-                    shelvesMap[def.key] = res
-                    DiscoverMemoryCache.shelves[def.key] = res
+                try {
+                    val res = discoverClient.fetchShelf(def, force = force)
+                    if (res.isNotEmpty()) {
+                        shelvesMap[def.key] = res
+                        DiscoverMemoryCache.shelves[def.key] = res
+                    }
+                } finally {
+                    loadingKeys = loadingKeys - def.key
                 }
-                loadingKeys = loadingKeys - def.key
             }
         }
     }
@@ -153,64 +158,78 @@ fun LibraryScreen(
     // 7 天磁盘缓存 + 内存缓存：冷启动直接本地秒读，7 天内不再全量重拉（仅手动刷新重拉）
     LaunchedEffect(session?.token, refreshNonce) {
         val force = refreshNonce > 0
-        coroutineScope {
-            if (session != null && repository != null && (force || libItems.isEmpty())) {
-                launch {
-                    val fetched = repository.fetchAllLibraryItems(session, force = force)
-                    if (fetched.isNotEmpty()) {
-                        libItems = fetched
-                        DiscoverMemoryCache.libItems = fetched
-                    }
-                }
-            }
-            if (force || marqueeItems.isEmpty()) {
-                launch {
-                    loadingKeys = loadingKeys + DiscoverClient.MARQUEE_SHELF.key
-                    val res = discoverClient.fetchShelf(DiscoverClient.MARQUEE_SHELF, force = force)
-                    if (res.isNotEmpty()) {
-                        marqueeItems = res
-                        DiscoverMemoryCache.marqueeItems = res
-                    }
-                    loadingKeys = loadingKeys - DiscoverClient.MARQUEE_SHELF.key
-                }
-            }
-            if (force || bgmDays.isEmpty()) {
-                launch {
-                    loadingKeys = loadingKeys + "bgm"
-                    val cal = discoverClient.fetchBgmCalendar(force = force)
-                    if (cal.isNotEmpty()) {
-                        bgmDays = cal
-                        DiscoverMemoryCache.bgmDays = cal
-                        loadingKeys = loadingKeys - "bgm"
-                        val enriched = discoverClient.enrichBgmAiringTimes(cal, force = force)
-                        if (enriched.isNotEmpty()) {
-                            bgmDays = enriched
-                            DiscoverMemoryCache.bgmDays = enriched
+        if (force) manualRefreshing = true
+        try {
+            coroutineScope {
+                if (session != null && repository != null && (force || libItems.isEmpty())) {
+                    launch {
+                        runCatching {
+                            val fetched = repository.fetchAllLibraryItems(session, force = force)
+                            if (fetched.isNotEmpty()) {
+                                libItems = fetched
+                                DiscoverMemoryCache.libItems = fetched
+                            }
                         }
-                    } else {
-                        loadingKeys = loadingKeys - "bgm"
+                    }
+                }
+                if (force || marqueeItems.isEmpty()) {
+                    launch {
+                        loadingKeys = loadingKeys + DiscoverClient.MARQUEE_SHELF.key
+                        try {
+                            val res = discoverClient.fetchShelf(DiscoverClient.MARQUEE_SHELF, force = force)
+                            if (res.isNotEmpty()) {
+                                marqueeItems = res
+                                DiscoverMemoryCache.marqueeItems = res
+                            }
+                        } finally {
+                            loadingKeys = loadingKeys - DiscoverClient.MARQUEE_SHELF.key
+                        }
+                    }
+                }
+                if (force || bgmDays.isEmpty()) {
+                    launch {
+                        loadingKeys = loadingKeys + "bgm"
+                        try {
+                            val cal = discoverClient.fetchBgmCalendar(force = force)
+                            if (cal.isNotEmpty()) {
+                                bgmDays = cal
+                                DiscoverMemoryCache.bgmDays = cal
+                                val enriched = discoverClient.enrichBgmAiringTimes(cal, force = force)
+                                if (enriched.isNotEmpty()) {
+                                    bgmDays = enriched
+                                    DiscoverMemoryCache.bgmDays = enriched
+                                }
+                            }
+                        } finally {
+                            loadingKeys = loadingKeys - "bgm"
+                        }
+                    }
+                }
+                launch { loadShelfIfNeeded(selectedRankTab, force) }
+                launch { loadShelfIfNeeded(selectedAmbientTab, force) }
+                launch { loadShelfIfNeeded(selectedBrandTab, force) }
+                if (force || traktShows.isEmpty() || traktMovies.isEmpty()) {
+                    launch {
+                        loadingKeys = loadingKeys + "trakt"
+                        try {
+                            val shows = traktClient.fetchDiscover(mediaType = "tv", mode = "trending", limit = 12, force = force)
+                            val movies = traktClient.fetchDiscover(mediaType = "movie", mode = "trending", limit = 12, force = force)
+                            if (shows.isNotEmpty()) {
+                                traktShows = shows
+                                DiscoverMemoryCache.traktShows = shows
+                            }
+                            if (movies.isNotEmpty()) {
+                                traktMovies = movies
+                                DiscoverMemoryCache.traktMovies = movies
+                            }
+                        } finally {
+                            loadingKeys = loadingKeys - "trakt"
+                        }
                     }
                 }
             }
-            launch { loadShelfIfNeeded(selectedRankTab, force) }
-            launch { loadShelfIfNeeded(selectedAmbientTab, force) }
-            launch { loadShelfIfNeeded(selectedBrandTab, force) }
-            if (force || traktShows.isEmpty() || traktMovies.isEmpty()) {
-                launch {
-                    loadingKeys = loadingKeys + "trakt"
-                    val shows = traktClient.fetchDiscover(mediaType = "tv", mode = "trending", limit = 12, force = force)
-                    val movies = traktClient.fetchDiscover(mediaType = "movie", mode = "trending", limit = 12, force = force)
-                    if (shows.isNotEmpty()) {
-                        traktShows = shows
-                        DiscoverMemoryCache.traktShows = shows
-                    }
-                    if (movies.isNotEmpty()) {
-                        traktMovies = movies
-                        DiscoverMemoryCache.traktMovies = movies
-                    }
-                    loadingKeys = loadingKeys - "trakt"
-                }
-            }
+        } finally {
+            manualRefreshing = false
         }
     }
 
@@ -452,24 +471,40 @@ fun LibraryScreen(
             }
         }
 
-        // 悬浮液态玻璃顶栏（贴齐状态栏悬浮置顶，下方内容全屏滚动穿透）
-        DiscoverCollapsibleHeader(
-            activeTab = activeTab,
-            collapsed = headerCollapsed,
-            refreshing = loadingKeys.isNotEmpty() || classicSearching,
-            onSelectTab = { tab ->
-                activeTab = tab
-                headerCollapsed = false
-            },
-            onClickSearch = {
-                activeTab = DiscoverTab.SEARCH
-                headerCollapsed = false
-            },
-            onClickRefresh = { refreshNonce++ },
+        // 悬浮液态玻璃顶栏 + 浅灰色微透磨砂遮罩（柔化穿透到顶栏与状态栏背后的文字，绝不打架）
+        val headerPalette = AniBoxColors.palette
+        val frostBase = if (headerPalette.isDark) Color(0xFF121722) else Color(0xFFEBEFF5)
+        Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .zIndex(10f)
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to frostBase.copy(alpha = 0.92f),
+                            0.74f to frostBase.copy(alpha = 0.80f),
+                            1.0f to frostBase.copy(alpha = 0.0f),
+                        )
+                    )
+                )
                 .statusBarsPadding()
-                .zIndex(10f),
-        )
+                .padding(bottom = 12.dp),
+        ) {
+            DiscoverCollapsibleHeader(
+                activeTab = activeTab,
+                collapsed = headerCollapsed,
+                refreshing = manualRefreshing || classicSearching,
+                onSelectTab = { tab ->
+                    activeTab = tab
+                    headerCollapsed = false
+                },
+                onClickSearch = {
+                    activeTab = DiscoverTab.SEARCH
+                    headerCollapsed = false
+                },
+                onClickRefresh = { refreshNonce++ },
+            )
+        }
     }
 }

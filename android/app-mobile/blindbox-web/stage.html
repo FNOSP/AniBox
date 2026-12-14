@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>AniBox BlindBox Stage</title>
+    <style>
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Roboto", system-ui, sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      /* 手机竖屏安全区微调：保留 100% 原版 3D 样式，仅避让状态栏与手势条 */
+      .bbox-modal {
+        --safe-top: 0px;
+        --safe-bottom: 0px;
+      }
+      .bbox-topbar {
+        top: calc(12px + var(--safe-top));
+        left: 14px;
+        right: 14px;
+      }
+      .bbox-top-pill,
+      .bbox-top-tools {
+        gap: 3px;
+        padding: 3px;
+      }
+      .bbox-top-btn {
+        height: 30px;
+        padding: 0 10px;
+        font-size: 11.5px;
+      }
+      .bbox-top-btn.icon-only {
+        width: 30px;
+      }
+      .bbox-pull-banner {
+        top: calc(58px + var(--safe-top));
+      }
+      .bbox-bottom-chrome {
+        bottom: calc(16px + var(--safe-bottom));
+      }
+      .bbox-dock-btn {
+        height: 36px;
+        padding: 0 16px;
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="modalRoot" class="bbox-modal" role="dialog" aria-modal="true" aria-label="片库盲盒拆包舞台">
+      <div class="bbox-fluid" aria-hidden="true">
+        <canvas id="fluidCanvas" class="bbox-fluid-canvas"></canvas>
+      </div>
+
+      <header class="bbox-topbar">
+        <div class="bbox-top-pill" role="group" aria-label="盲盒抽取范围">
+          <button id="modeUnwatched" type="button" class="bbox-top-btn on">片库未看</button>
+          <button id="modeMixed" type="button" class="bbox-top-btn">混合盲盒</button>
+          <button id="modeTrending" type="button" class="bbox-top-btn">热门新剧</button>
+        </div>
+
+        <div class="bbox-top-tools">
+          <button id="muteBtn" type="button" class="bbox-top-btn icon-only" aria-label="静音">
+            <svg id="icoVolOn" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+            <svg id="icoVolOff" hidden width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <line x1="22" y1="9" x2="16" y2="15"></line>
+              <line x1="16" y1="9" x2="22" y2="15"></line>
+            </svg>
+          </button>
+          <button id="closeBtn" type="button" class="bbox-top-btn icon-only" aria-label="关闭拆包舞台">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="pullBanner" class="bbox-pull-banner" hidden aria-live="polite">
+        <span id="bannerKicker" class="bbox-banner-kicker"></span>
+        <strong id="bannerTitle" class="bbox-banner-title"></strong>
+      </div>
+
+      <main id="stage" class="bbox-stage">
+        <i id="packAura" class="bbox-pack-aura" aria-hidden="true"></i>
+        <i id="groundShadow" class="bbox-ground-shadow" aria-hidden="true"></i>
+
+        <div id="scene" class="bbox-scene">
+          <div id="jetAnchor" class="bbox-jet-anchor" aria-hidden="true">
+            <svg id="lightJet" class="bbox-light-jet" viewBox="0 0 100 76"></svg>
+          </div>
+
+          <div id="pack" class="bbox-pack">
+            <div class="bbox-pouch-face front" aria-hidden="true">
+              <span class="bbox-tear-label">◀ TEAR SEAL ⟶</span>
+              <i class="bbox-tear-guide"></i>
+              <span class="bbox-lip-shadow">
+                <i id="bodyLip" class="bbox-foil-lip"></i>
+              </span>
+
+              <div class="bbox-pouch-foil-frame">
+                <div class="bbox-pouch-header">
+                  <b class="bbox-brand-mark">ANIBOX</b>
+                  <span id="editionTag" class="bbox-edition-tag">COBALT · CBL-01</span>
+                </div>
+                <i class="bbox-pouch-halo-ring"></i>
+                <div class="bbox-pouch-emblem">
+                  <div id="orb" class="bbox-orb">
+                    <div class="bbox-orb-body-wrap">
+                      <img class="bbox-orb-shade" src="https://anibox.assets/box-emblem/body.webp" alt="" />
+                      <img class="bbox-orb-body" src="https://anibox.assets/box-emblem/body.webp" alt="" />
+                    </div>
+                    <i class="bbox-orb-eye" style="left: 33.05%; top: 45.52%; width: 13.91%">
+                      <img class="bbox-orb-pupil" src="https://anibox.assets/box-emblem/eye0.webp" alt="" />
+                    </i>
+                    <i class="bbox-orb-eye" style="left: 52.94%; top: 42.95%; width: 14.37%">
+                      <img class="bbox-orb-pupil" src="https://anibox.assets/box-emblem/eye1.webp" alt="" />
+                    </i>
+                    <img class="bbox-orb-smile" style="left: 45.79%; top: 55.74%; width: 10%" src="https://anibox.assets/box-emblem/mouth.webp" alt="" />
+                    <img class="bbox-orb-ouch" style="left: 34.01%; top: 44.62%; width: 32.03%" src="https://anibox.assets/box-emblem/ouch.webp" alt="" />
+                    <img class="bbox-orb-drip" style="left: 60.12%; top: 29.9%; width: 14.84%" src="https://anibox.assets/box-emblem/sweat.webp" alt="" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="bbox-pouch-footer">
+                <div class="bbox-pouch-foot-row">
+                  <span class="bbox-pack-foot">MEDIA VAULT</span>
+                  <span class="bbox-pack-foot">5 BLIND CARDS</span>
+                </div>
+                <span class="bbox-pack-micro-spec">UNWATCHED BLIND BOX · RANDOM PICK</span>
+              </div>
+            </div>
+
+            <div class="bbox-pouch-face back" aria-hidden="true">
+              <i class="bbox-back-fin"></i>
+              <div class="bbox-back-print-box">
+                <b class="bbox-brand-mark">ANIBOX</b>
+                <p class="bbox-back-blurb">
+                  随机抽取片库未看与热门新剧
+                  <br />
+                  发掘下一部想看的好作品
+                </p>
+                <span class="bbox-back-spec">ANIBOX FOIL PACK · LIBRARY EDITION</span>
+              </div>
+              <i class="bbox-back-barcode"></i>
+            </div>
+
+            <div id="tearFlap" class="bbox-tear-flap" aria-hidden="true"></div>
+            <button id="grabZone" class="bbox-grab-zone" type="button" aria-label="盲盒补充包"></button>
+          </div>
+        </div>
+
+        <canvas id="confettiCanvas" class="bbox-confetti-canvas" aria-hidden="true"></canvas>
+      </main>
+
+      <div class="bbox-bottom-chrome">
+        <p id="hintText" class="bbox-hint">按住顶部封口横向拖动撕开，或直接点击拆包</p>
+        <footer id="dock" class="bbox-dock"></footer>
+      </div>
+    </div>
+    <script type="module" src="./stage.ts"></script>
+  </body>
+</html>

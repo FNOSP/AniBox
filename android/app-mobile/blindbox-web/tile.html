@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>AniBox BlindBox Tile</title>
+    <style>
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Roboto", system-ui, sans-serif;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      /* 发现页横版盲盒卡片（左边 100% 原版 3D 镀铝卡包，右边信息区） */
+      .m-tile {
+        --pack-color: #1e38dc;
+        --pack-highlight: #7ba2ff;
+        --pack-shadow: #081042;
+        --ink-0: #111827;
+        --ink-1: #374151;
+        --pill-bg: rgba(255, 255, 255, 0.80);
+        --pill-bd: rgba(15, 23, 42, 0.09);
+        --cta-bg: color-mix(in srgb, var(--pack-color) 88%, #1d1d1f);
+        --cta-ink: #ffffff;
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        padding: 12px 16px;
+        gap: 16px;
+        cursor: pointer;
+        border: 0;
+        background: transparent;
+        text-align: left;
+      }
+      [data-theme="dark"] .m-tile {
+        --ink-0: rgba(255, 255, 255, 0.94);
+        --ink-1: rgba(255, 255, 255, 0.72);
+        --pill-bg: rgba(15, 20, 34, 0.48);
+        --pill-bd: rgba(255, 255, 255, 0.16);
+        --cta-bg: color-mix(in srgb, var(--pack-highlight) 82%, #ffffff);
+        --cta-ink: #101218;
+      }
+      .m-left {
+        position: relative;
+        z-index: 2;
+        flex: 0 0 124px;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        perspective: 960px;
+      }
+      .m-left .bbox-mini-pack {
+        --pack-h: 162px;
+        --pack-w: calc(var(--pack-h) * 0.69);
+        --crimp-h: calc(var(--pack-h) * 0.068);
+        --tooth-w: calc(var(--pack-w) / 26);
+        --pack-depth: 11px;
+        animation: mPackFloat 4.6s ease-in-out infinite;
+      }
+      @keyframes mPackFloat {
+        0%, 100% { transform: rotateY(-10deg) rotateX(4deg) rotateZ(-2.5deg) translateY(0px); }
+        50% { transform: rotateY(8deg) rotateX(-3deg) rotateZ(-1.5deg) translateY(-3px); }
+      }
+      .m-left .bbox-mini-face {
+        transform: translateZ(calc(var(--pack-depth) / 2));
+      }
+      .m-right {
+        position: relative;
+        z-index: 3;
+        flex: 1 1 0%;
+        min-width: 0;
+        height: 100%;
+        padding: 4px 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        align-items: flex-start;
+      }
+      .m-head {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .m-pill {
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--pill-bg);
+        border: 1px solid var(--pill-bd);
+        color: var(--ink-0);
+        font-size: 11.5px;
+        font-weight: 600;
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+      }
+      .m-palette-btn {
+        width: 30px;
+        height: 30px;
+        border-radius: 999px;
+        border: 1px solid var(--pill-bd);
+        background: var(--pill-bg);
+        color: var(--ink-0);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        cursor: pointer;
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+      }
+      .m-palette-btn:active { transform: scale(0.92); }
+      .m-mid {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+        width: 100%;
+      }
+      .m-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 800;
+        letter-spacing: -0.01em;
+        color: var(--ink-0);
+        line-height: 1.2;
+      }
+      .m-sub {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--ink-1);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .m-cta {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 34px;
+        padding: 0 16px;
+        border-radius: 999px;
+        background: var(--cta-bg);
+        color: var(--cta-ink);
+        font-size: 13px;
+        font-weight: 700;
+        box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="tile" class="m-tile" role="button" tabindex="0">
+      <div class="bbox-tile-fluid" aria-hidden="true">
+        <canvas id="bgCanvas" class="bbox-tile-fluid-canvas"></canvas>
+      </div>
+      <i class="bbox-tile-aura" style="left: 74px; top: 50%;" aria-hidden="true"></i>
+
+      <div class="m-left" aria-hidden="true">
+        <div id="miniPack" class="bbox-mini-pack">
+          <div class="bbox-mini-face">
+            <span class="bbox-tear-label">◀ TEAR SEAL ⟶</span>
+            <i class="bbox-tear-guide"></i>
+
+            <div class="bbox-pouch-foil-frame">
+              <div class="bbox-pouch-header">
+                <b class="bbox-brand-mark">ANIBOX</b>
+                <span id="editionTag" class="bbox-edition-tag">CBL-01</span>
+              </div>
+              <i class="bbox-pouch-halo-ring"></i>
+              <div class="bbox-pouch-emblem">
+                <div id="orb" class="bbox-orb">
+                  <div class="bbox-orb-body-wrap">
+                    <img class="bbox-orb-shade" src="https://anibox.assets/box-emblem/body.webp" alt="" />
+                    <img class="bbox-orb-body" src="https://anibox.assets/box-emblem/body.webp" alt="" />
+                  </div>
+                  <i class="bbox-orb-eye" style="left: 33.05%; top: 45.52%; width: 13.91%">
+                    <img class="bbox-orb-pupil" src="https://anibox.assets/box-emblem/eye0.webp" alt="" />
+                  </i>
+                  <i class="bbox-orb-eye" style="left: 52.94%; top: 42.95%; width: 14.37%">
+                    <img class="bbox-orb-pupil" src="https://anibox.assets/box-emblem/eye1.webp" alt="" />
+                  </i>
+                  <img class="bbox-orb-smile" style="left: 45.79%; top: 55.74%; width: 10%" src="https://anibox.assets/box-emblem/mouth.webp" alt="" />
+                  <img class="bbox-orb-ouch" style="left: 34.01%; top: 44.62%; width: 32.03%" src="https://anibox.assets/box-emblem/ouch.webp" alt="" />
+                  <img class="bbox-orb-drip" style="left: 60.12%; top: 29.9%; width: 14.84%" src="https://anibox.assets/box-emblem/sweat.webp" alt="" />
+                </div>
+              </div>
+            </div>
+
+            <div class="bbox-pouch-footer">
+              <div class="bbox-pouch-foot-row">
+                <span class="bbox-pack-foot">MEDIA VAULT</span>
+                <span class="bbox-pack-foot">5 CARDS</span>
+              </div>
+              <span class="bbox-pack-micro-spec">UNWATCHED BLIND BOX</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="m-right">
+        <div class="m-head">
+          <span id="countPill" class="m-pill">片库盲盒</span>
+          <button id="paletteBtn" type="button" class="m-palette-btn" aria-label="切换卡包主题">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle>
+              <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle>
+              <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle>
+              <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle>
+              <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div class="m-mid">
+          <h2 class="m-title">片库盲盒</h2>
+          <p id="subText" class="m-sub">COBALT CBL-01 5 张典藏卡</p>
+        </div>
+
+        <span class="m-cta">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path>
+          </svg>
+          拆一包
+        </span>
+      </div>
+    </div>
+    <script type="module" src="./tile.ts"></script>
+  </body>
+</html>

@@ -1,10 +1,16 @@
 package com.anibox.mobile.ui.library
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,10 +20,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.core.model.BgmCalendarDay
 import com.anibox.core.model.BgmCalendarItem
 import com.anibox.core.model.DiscoverMediaItem
@@ -34,7 +46,6 @@ import java.time.LocalDate
 
 internal enum class DiscoverTab(val label: String, val shortLabel: String) {
     FLOW("精选流", "精选"),
-    TRACKING("追剧", "追剧"),
     CALENDAR("每日放送", "放送"),
     SEARCH("高级检索", "检索"),
 }
@@ -101,9 +112,10 @@ fun LibraryScreen(
     val shelvesMap = remember { mutableStateMapOf<String, List<DiscoverMediaItem>>().apply { putAll(DiscoverMemoryCache.shelves) } }
     var loadingKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    // Bangumi 每日放送状态
+    // Bangumi 每日放送状态（含「放送表 / 我的追剧」二级切换）
     var bgmDays by remember { mutableStateOf(DiscoverMemoryCache.bgmDays) }
     var selectedWeekday by remember { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
+    var calendarSubMode by remember { mutableIntStateOf(0) } // 0: 放送表, 1: 追剧周历
 
     // Trakt 实时风向标榜单状态
     var traktShows by remember { mutableStateOf(DiscoverMemoryCache.traktShows) }
@@ -330,26 +342,66 @@ fun LibraryScreen(
                     onClickBgm = handleClickBgm,
                 )
 
-                DiscoverTab.TRACKING -> DiscoverTrackingContent(
-                    session = session,
-                    repository = repository,
-                    traktClient = traktClient,
-                    bgmDays = bgmDays,
-                    libIndex = libIndex,
-                    onClickTmdb = handleClickTmdb,
-                    onClickBgm = handleClickBgm,
-                )
+                DiscoverTab.CALENDAR -> {
+                    val palette = AniBoxColors.palette
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // 每日放送内置二级切换：新番放送表 / 我的追剧周历
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.56f else 0.78f))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf("新番放送表", "我的追剧").forEachIndexed { idx, label ->
+                                val active = calendarSubMode == idx
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (active) palette.primary else Color.Transparent)
+                                        .clickable { calendarSubMode = idx }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (active) palette.primaryOn else palette.text1,
+                                    )
+                                }
+                            }
+                        }
 
-                DiscoverTab.CALENDAR -> DiscoverCalendarContent(
-                    session = session,
-                    repository = repository,
-                    days = bgmDays,
-                    selectedWeekday = selectedWeekday,
-                    loading = "bgm" in loadingKeys,
-                    libIndex = libIndex,
-                    onSelectWeekday = { selectedWeekday = it },
-                    onClickBgm = handleClickBgm,
-                )
+                        if (calendarSubMode == 0) {
+                            DiscoverCalendarContent(
+                                session = session,
+                                repository = repository,
+                                days = bgmDays,
+                                selectedWeekday = selectedWeekday,
+                                loading = "bgm" in loadingKeys,
+                                libIndex = libIndex,
+                                onSelectWeekday = { selectedWeekday = it },
+                                onClickBgm = handleClickBgm,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            DiscoverTrackingContent(
+                                session = session,
+                                repository = repository,
+                                traktClient = traktClient,
+                                bgmDays = bgmDays,
+                                libIndex = libIndex,
+                                onClickTmdb = handleClickTmdb,
+                                onClickBgm = handleClickBgm,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
 
                 DiscoverTab.SEARCH -> DiscoverSearchContent(
                     session = session,

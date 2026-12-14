@@ -315,7 +315,7 @@ fun ProfilePlatformCard(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(Icons.Rounded.Link, null, tint = palette.primaryOn, modifier = Modifier.size(14.dp))
-                            Text("登录", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.primaryOn)
+                            Text("连接", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.primaryOn)
                         }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

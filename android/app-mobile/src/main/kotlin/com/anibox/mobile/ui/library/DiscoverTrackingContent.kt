@@ -318,12 +318,12 @@ fun DiscoverTrackingContent(
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(palette.primary)
                                 .clickable { connectOpen = true }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                                .padding(horizontal = 13.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Icon(Icons.Rounded.Link, null, tint = palette.primaryOn, modifier = Modifier.size(14.dp))
-                            Text("连接 Trakt", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = palette.primaryOn)
+                            Text("连接", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.primaryOn)
                         }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -377,7 +377,7 @@ fun DiscoverTrackingContent(
                                 .clip(CircleShape)
                                 .background(if (bgmAcct.bound) Color(0xFF30A46C) else palette.text3),
                         )
-                        Text("Bangumi", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = palette.text0)
+                        Text("Bangumi", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = palette.text0)
                         Text(
                             text = if (bgmAcct.bound) {
                                 "${bgmAcct.nickname.ifBlank { bgmAcct.username }}  在看 ${bgmStats.doing}"
@@ -388,10 +388,25 @@ fun DiscoverTrackingContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    SmallActionPill(
-                        icon = if (bgmAcct.bound) Icons.Rounded.Refresh else Icons.Rounded.Link,
-                        label = if (bgmAcct.bound) "同步/设置" else "登录",
-                    ) { bgmSettingsOpen = true }
+                    if (!bgmAcct.bound) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.primary)
+                                .clickable { bgmSettingsOpen = true }
+                                .padding(horizontal = 13.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Link, null, tint = palette.primaryOn, modifier = Modifier.size(14.dp))
+                            Text("连接", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.primaryOn)
+                        }
+                    } else {
+                        SmallActionPill(
+                            icon = Icons.Rounded.Refresh,
+                            label = "同步",
+                        ) { bgmSettingsOpen = true }
+                    }
                 }
             }
         }

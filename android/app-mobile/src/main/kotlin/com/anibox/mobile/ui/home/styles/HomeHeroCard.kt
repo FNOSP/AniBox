@@ -23,10 +23,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -37,21 +37,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
+import com.anibox.core.network.MultiRatingItem
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.detail.MultiRatingsRow
+import com.anibox.mobile.ui.profile.ALL_RATING_SOURCES
 import com.anibox.mobile.ui.profile.RatingDisplayPrefStore
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.AniBoxSpace
 
 /**
- * 新版手机端首页沉浸式轮播卡：
- *   · 背景：16:11 全宽横幅高清剧照 + 丝滑渐进暗角（上半通透，底部保障文字与评分对比度）
- *   · 左下：2:3 竖版封面海报小卡（72x106dp，细白描边 + 轻投影，拉开空间景深）
- *   · 右侧信息纵列（与封面光学底对齐）：
- *       1. 透明片名 Logo（无 Logo 时显示 18sp 粗体标题）
- *       2. 状态胶囊（更新中 / 已完结 / 已上映）+ 集数或片长 + 年份（无中点分隔）
- *       3. 多平台评分徽章条（实时响应设置页「多平台评分显示」）
- *   · 最底部居中：极简胶囊分页指示器
+ * 极简电影感首页轮播横幅：
+ *   · 16:10 全宽高清剧照，上半部完全通透，底部柔黑渐进暗角
+ *   · 左下两层精简信息（无叠加竖封面）：
+ *       1. 透明片名 Logo（无 Logo 时显示 20sp 粗体白字标题）
+ *       2. 单平台主评分徽章 + 连载状态胶囊（更新中/已完结）+ 集数或片长 + 年份
+ *   · 右下与信息行同线排布极简分页胶囊点
  */
 @Composable
 internal fun HomeHeroBanner(
@@ -69,13 +69,27 @@ internal fun HomeHeroBanner(
             state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 11f),
+                .aspectRatio(16f / 10f),
         ) { page ->
             val s = slides[page]
-            val showMultiRatings = ratingPref.showOnHomeBanner &&
-                ratingPref.enabledSources.isNotEmpty() &&
-                (s.ratings.any { it.source in ratingPref.enabledSources } ||
-                    (s.voteAverage > 0.0 && "tmdb" in ratingPref.enabledSources))
+            // 首页横幅只取一个主评分（按用户设置中勾选的平台优先级取首个命中）
+            val primaryRating = remember(s.ratings, s.voteAverage, ratingPref) {
+                if (!ratingPref.showOnHomeBanner || ratingPref.enabledSources.isEmpty()) {
+                    null
+                } else {
+                    val candidates = buildList {
+                        addAll(s.ratings)
+                        if (none { it.source == "tmdb" } && s.voteAverage > 0.0) {
+                            add(0, MultiRatingItem(source = "tmdb", value = s.voteAverage))
+                        }
+                    }
+                    ALL_RATING_SOURCES
+                        .asSequence()
+                        .filter { it in ratingPref.enabledSources }
+                        .mapNotNull { src -> candidates.firstOrNull { it.source == src } }
+                        .firstOrNull()
+                }
+            }
 
             val countText = when {
                 s.subtitle == "Movie" && s.runtimeMin > 0 -> "${s.runtimeMin} 分钟"
@@ -88,7 +102,6 @@ internal fun HomeHeroBanner(
                     .fillMaxSize()
                     .clickable { onOpenDetail(s.id) },
             ) {
-                // 底层横幅剧照
                 FnPosterImage(
                     repository = repository,
                     session = session,
@@ -99,169 +112,130 @@ internal fun HomeHeroBanner(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                // 顶部极轻状态栏暗角 + 底部丝滑深影，保持剧照主体通透
+                // 顶部极淡状态栏保护 + 底部柔黑渐进暗角
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.24f),
-                                0.26f to Color.Transparent,
-                                0.46f to Color.Black.copy(alpha = 0.14f),
-                                0.74f to Color.Black.copy(alpha = 0.58f),
-                                1f to Color.Black.copy(alpha = 0.86f),
+                                0f to Color.Black.copy(alpha = 0.22f),
+                                0.28f to Color.Transparent,
+                                0.52f to Color.Transparent,
+                                0.78f to Color.Black.copy(alpha = 0.48f),
+                                1f to Color.Black.copy(alpha = 0.80f),
                             )
                         ),
                 )
 
-                // 左封面海报 + 右信息纵列
-                Row(
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(start = AniBoxSpace.lg, end = AniBoxSpace.lg, bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Bottom,
+                        .padding(horizontal = AniBoxSpace.lg, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // 2:3 竖版封面小卡
-                    Box(
-                        modifier = Modifier
-                            .width(72.dp)
-                            .height(106.dp)
-                            .shadow(
-                                elevation = 10.dp,
-                                shape = RoundedCornerShape(12.dp),
-                                ambientColor = Color.Black.copy(alpha = 0.55f),
-                                spotColor = Color.Black.copy(alpha = 0.55f),
-                            )
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(
-                                width = 0.75.dp,
-                                color = Color.White.copy(alpha = 0.26f),
-                                shape = RoundedCornerShape(12.dp),
-                            ),
-                    ) {
+                    // 1. 透明片名 Logo 或标题
+                    if (!s.logoPath.isNullOrBlank()) {
                         FnPosterImage(
                             repository = repository,
                             session = session,
-                            path = s.posterPath ?: s.imagePath,
-                            width = 400,
-                            fallbackColorA = s.dominant,
-                            fallbackColorB = s.deep,
-                            modifier = Modifier.fillMaxSize(),
+                            path = s.logoPath,
+                            width = 800,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.CenterStart,
+                            fallbackColorA = Color.Transparent,
+                            fallbackColorB = Color.Transparent,
+                            modifier = Modifier
+                                .fillMaxWidth(0.56f)
+                                .height(46.dp),
+                        )
+                    } else {
+                        Text(
+                            text = s.title,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(0.76f),
                         )
                     }
 
-                    // 右侧三层结构：Logo -> 状态/集数/年份 -> 多平台评分
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(bottom = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    // 2. 底部同线：左侧 [单评分 + 状态胶囊 + 集数 + 年份] | 右侧 [分页胶囊点]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // 1. 透明片名 Logo 或标题
-                        if (!s.logoPath.isNullOrBlank()) {
-                            FnPosterImage(
-                                repository = repository,
-                                session = session,
-                                path = s.logoPath,
-                                width = 800,
-                                contentScale = ContentScale.Fit,
-                                alignment = Alignment.CenterStart,
-                                fallbackColorA = Color.Transparent,
-                                fallbackColorB = Color.Transparent,
-                                modifier = Modifier
-                                    .fillMaxWidth(0.76f)
-                                    .height(38.dp),
-                            )
-                        } else {
-                            Text(
-                                text = s.title,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                maxLines = 2,
-                                lineHeight = 22.sp,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (primaryRating != null) {
+                                MultiRatingsRow(
+                                    ratings = listOf(primaryRating),
+                                    enabledSources = setOf(primaryRating.source),
+                                    textColor = Color.White,
+                                )
+                            }
+                            if (s.statusLabel.isNotBlank()) {
+                                HeroStatusBadge(
+                                    label = s.statusLabel,
+                                    isOngoing = s.isOngoing,
+                                )
+                            }
+                            if (countText.isNotBlank()) {
+                                Text(
+                                    text = countText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (s.releaseYear.isNotBlank()) {
+                                Text(
+                                    text = s.releaseYear,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.74f),
+                                    maxLines = 1,
+                                )
+                            }
                         }
 
-                        // 2. 连载状态胶囊 + 集数/片长 + 年份
-                        val hasMetaRow = s.statusLabel.isNotBlank() || countText.isNotBlank() || s.releaseYear.isNotBlank()
-                        if (hasMetaRow) {
+                        if (slides.size > 1) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (s.statusLabel.isNotBlank()) {
-                                    HeroStatusBadge(
-                                        label = s.statusLabel,
-                                        isOngoing = s.isOngoing,
+                                repeat(slides.size) { i ->
+                                    val active = pagerState.currentPage == i
+                                    val dotWidth by animateDpAsState(
+                                        targetValue = if (active) 14.dp else 4.dp,
+                                        animationSpec = tween(220),
+                                        label = "heroDotW",
                                     )
-                                }
-                                if (countText.isNotBlank()) {
-                                    Text(
-                                        text = countText,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White.copy(alpha = 0.92f),
-                                        maxLines = 1,
+                                    val dotColor by animateColorAsState(
+                                        targetValue = if (active) Color.White else Color.White.copy(alpha = 0.42f),
+                                        animationSpec = tween(220),
+                                        label = "heroDotC",
                                     )
-                                }
-                                if (s.releaseYear.isNotBlank()) {
-                                    Text(
-                                        text = s.releaseYear,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color.White.copy(alpha = 0.74f),
-                                        maxLines = 1,
+                                    Box(
+                                        modifier = Modifier
+                                            .height(3.5.dp)
+                                            .width(dotWidth)
+                                            .clip(RoundedCornerShape(AniBoxRadius.pill))
+                                            .background(dotColor),
                                     )
                                 }
                             }
                         }
-
-                        // 3. 多平台评分条（实时受设置控制）
-                        if (showMultiRatings) {
-                            MultiRatingsRow(
-                                ratings = s.ratings,
-                                fallbackTmdb = s.voteAverage.takeIf { it > 0.0 },
-                                enabledSources = ratingPref.enabledSources,
-                                textColor = Color.White,
-                            )
-                        }
                     }
-                }
-            }
-        }
-
-        // 底部居中极简分页指示器
-        if (slides.size > 1) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 9.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                repeat(slides.size) { i ->
-                    val active = pagerState.currentPage == i
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (active) 16.dp else 4.dp,
-                        animationSpec = tween(220),
-                        label = "heroDotW",
-                    )
-                    val dotColor by animateColorAsState(
-                        targetValue = if (active) Color.White else Color.White.copy(alpha = 0.40f),
-                        animationSpec = tween(220),
-                        label = "heroDotC",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .height(3.5.dp)
-                            .width(dotWidth)
-                            .clip(RoundedCornerShape(AniBoxRadius.pill))
-                            .background(dotColor),
-                    )
                 }
             }
         }
@@ -283,7 +257,7 @@ private fun HeroStatusBadge(
             .clip(RoundedCornerShape(AniBoxRadius.pill))
             .background(bg)
             .border(0.6.dp, borderColor, RoundedCornerShape(AniBoxRadius.pill))
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

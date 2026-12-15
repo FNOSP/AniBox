@@ -74,11 +74,12 @@ class TmdbLogoClient(
         title: String,
         isMovie: Boolean = false,
         year: String = "",
+        tmdbIdHint: Int = 0,
     ): TmdbHeroEnrich = withContext(Dispatchers.IO) {
-        if (!isConfigured || title.isBlank()) return@withContext TmdbHeroEnrich()
+        if (!isConfigured || (title.isBlank() && tmdbIdHint <= 0)) return@withContext TmdbHeroEnrich()
         runCatching {
             val mt = if (isMovie) "movie" else "tv"
-            val id = searchTmdbId(title, mt) ?: return@runCatching TmdbHeroEnrich()
+            val id = if (tmdbIdHint > 0) tmdbIdHint else searchTmdbId(title, mt, year) ?: return@runCatching TmdbHeroEnrich()
             val detailPath = "/3/$mt/$id?language=zh-CN&append_to_response=images&include_image_language=zh-CN,zh,en,ja,ko,null"
             val detail = getSigned(detailPath) ?: return@runCatching TmdbHeroEnrich(tmdbId = id)
             val logos = (detail["images"] as? JsonObject)?.get("logos") as? JsonArray
@@ -205,13 +206,34 @@ class TmdbLogoClient(
         }.getOrDefault(emptyMap())
     }
 
-    private fun searchTmdbId(title: String, mt: String): Int? {
+    private fun searchTmdbId(title: String, mt: String, year: String = ""): Int? {
         val q = URLEncoder.encode(title.trim(), "UTF-8").replace("+", "%20")
-        val searchPath = "/3/search/$mt?query=$q&language=zh-CN"
-        val searchRes = getSigned(searchPath) ?: return null
-        val results = searchRes["results"] as? JsonArray ?: return null
-        val first = results.firstOrNull() as? JsonObject ?: return null
-        return (first["id"] as? JsonPrimitive)?.intOrNull
+        val targetYear = year.trim().take(4).toIntOrNull()
+        val yearParam = when {
+            targetYear == null -> ""
+            mt == "movie" -> "&year=$targetYear"
+            else -> "&first_air_date_year=$targetYear"
+        }
+        val searchRes = getSigned("/3/search/$mt?query=$q&language=zh-CN$yearParam")
+            ?: return null
+        var results = searchRes["results"] as? JsonArray ?: return null
+        if (results.isEmpty() && yearParam.isNotEmpty()) {
+            // 年份精确过滤为空时，回退无年份搜索但仍校验年份差 <= 1 防止错配同名老片
+            val fallbackRes = getSigned("/3/search/$mt?query=$q&language=zh-CN") ?: return null
+            results = fallbackRes["results"] as? JsonArray ?: return null
+        }
+        if (results.isEmpty()) return null
+        val picked = if (targetYear != null) {
+            results.firstOrNull { el ->
+                val obj = el as? JsonObject ?: return@firstOrNull false
+                val dateStr = obj.str("first_air_date") ?: obj.str("release_date") ?: ""
+                val y = dateStr.take(4).toIntOrNull() ?: return@firstOrNull false
+                kotlin.math.abs(y - targetYear) <= 1
+            } as? JsonObject
+        } else {
+            results.firstOrNull() as? JsonObject
+        } ?: return null
+        return (picked["id"] as? JsonPrimitive)?.intOrNull
     }
 
     private fun parseCast(detail: JsonObject, isMovie: Boolean): List<TmdbCastMember> {

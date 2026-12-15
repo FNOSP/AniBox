@@ -97,12 +97,16 @@ class FnMediaRepository(
         val logo = extractImagePath(data, listOf("logo", "logo_path", "clearlogo")) ?: item.logoPath
         val overview = data.str("overview") ?: item.overview
         val score = data.double("vote_average") ?: item.voteAverage
+        val tmdbId = data.int("tmdb_id")
+            ?: data.str("tmdb_id")?.toIntOrNull()
+            ?: item.tmdbId
         return item.copy(
             backdropPath = backdrop,
             posterPath = poster,
             logoPath = logo,
             overview = overview,
             voteAverage = score,
+            tmdbId = tmdbId,
         )
     }
 

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,7 +49,9 @@ fun ProfileSettingsDialog(
     hwdecEnabled: Boolean,
     cacheSizeText: String,
     cacheHint: String?,
+    ratingSummaryText: String,
     onToggleTheme: () -> Unit,
+    onOpenRatingDisplay: () -> Unit,
     onOpenShaderPicker: () -> Unit,
     onToggleHwdec: (Boolean) -> Unit,
     onOpenDiagnosticsLab: () -> Unit,
@@ -158,6 +161,14 @@ fun ProfileSettingsDialog(
                             onCheckedChange = { want ->
                                 if (want != isDark) onToggleTheme()
                             },
+                        )
+                        ProfileSectionDivider()
+                        ProfileMenuItem(
+                            icon = Icons.Rounded.Star,
+                            iconTint = Color(0xFFF5B724),
+                            title = "多平台评分显示",
+                            trailingText = ratingSummaryText,
+                            onClick = onOpenRatingDisplay,
                         )
                         ProfileSectionDivider()
                         ProfileMenuItem(

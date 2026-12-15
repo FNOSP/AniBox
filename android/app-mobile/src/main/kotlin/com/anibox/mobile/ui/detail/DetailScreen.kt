@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,7 @@ import com.anibox.core.network.TmdbLogoClient
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.profile.RatingDisplayPrefStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.AniBoxSpace
@@ -92,6 +94,7 @@ fun DetailScreen(
 
     val palette = AniBoxColors.palette
     val context = LocalContext.current
+    val ratingPref by RatingDisplayPrefStore.observe(context).collectAsState()
     val artworkPrefStore = remember(context) { DetailArtworkPrefStore(context) }
     val tmdbLogoClient = remember { TmdbLogoClient(BuildConfig.FNTV_TMDB_SECRET) }
     val bgmClient = remember { BgmDetailClient(BuildConfig.FNTV_BGM_SECRET) }
@@ -357,10 +360,12 @@ fun DetailScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            val metaLine = remember(detail, streamInfo, multiRatings) {
+                            val hasVisibleMultiRatings = ratingPref.enabledSources.isNotEmpty() &&
+                                multiRatings.any { it.source in ratingPref.enabledSources }
+                            val metaLine = remember(detail, streamInfo, hasVisibleMultiRatings) {
                                 buildList {
                                     detail?.releaseYear?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                    if (multiRatings.isEmpty()) {
+                                    if (!hasVisibleMultiRatings) {
                                         detail?.voteAverage?.takeIf { it > 0.0 }?.let { add(String.format("%.1f 分", it)) }
                                     }
                                     when (detail?.type) {
@@ -379,11 +384,12 @@ fun DetailScreen(
                                     color = Color.White.copy(alpha = 0.88f),
                                 )
                             }
-                            if (multiRatings.isNotEmpty()) {
+                            if (hasVisibleMultiRatings) {
                                 MultiRatingsRow(
                                     ratings = multiRatings,
                                     fallbackTmdb = tmdbExtras?.voteAverage?.takeIf { it > 0.0 }
                                         ?: detail?.voteAverage?.takeIf { it > 0.0 },
+                                    enabledSources = ratingPref.enabledSources,
                                 )
                             }
                         }

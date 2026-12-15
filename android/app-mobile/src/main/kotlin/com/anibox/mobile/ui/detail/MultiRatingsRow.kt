@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,33 +30,54 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.network.MultiRatingItem
+import com.anibox.mobile.ui.profile.ALL_RATING_SOURCES
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * 手机端详情页多平台评分条（对齐桌面端 MultiRatingsBar）：
+ * 手机端详情页 / 首页横幅多平台评分条（对齐桌面端 MultiRatingsBar）：
  * 顺序：TMDB / IMDb / 烂番茄 / Letterboxd / Trakt。
  */
 @Composable
 fun MultiRatingsRow(
     ratings: List<MultiRatingItem>,
     fallbackTmdb: Double? = null,
+    enabledSources: Set<String> = ALL_RATING_SOURCES.toSet(),
+    textColor: Color = Color.White,
+    centered: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val displayList = remember(ratings, fallbackTmdb) {
-        if (ratings.isEmpty()) return@remember emptyList()
-        val hasTmdb = ratings.any { it.source == "tmdb" }
-        if (!hasTmdb && fallbackTmdb != null && fallbackTmdb > 0.0) {
-            listOf(MultiRatingItem(source = "tmdb", value = fallbackTmdb)) + ratings
+    val displayList = remember(ratings, fallbackTmdb, enabledSources) {
+        if (enabledSources.isEmpty()) return@remember emptyList()
+        val base = if (ratings.isEmpty()) {
+            emptyList()
         } else {
-            ratings
+            val hasTmdb = ratings.any { it.source == "tmdb" }
+            if (!hasTmdb && fallbackTmdb != null && fallbackTmdb > 0.0) {
+                listOf(MultiRatingItem(source = "tmdb", value = fallbackTmdb)) + ratings
+            } else {
+                ratings
+            }
         }
+        base.filter { it.source in enabledSources }
     }
     if (displayList.isEmpty()) return
 
+    val rowModifier = if (centered) {
+        modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+    } else {
+        modifier.horizontalScroll(rememberScrollState())
+    }
+
     Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = rowModifier,
+        horizontalArrangement = if (centered) {
+            Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+        } else {
+            Arrangement.spacedBy(12.dp)
+        },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (item in displayList) {
@@ -69,7 +91,7 @@ fun MultiRatingsRow(
                     style = TextStyle(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = textColor,
                         fontFeatureSettings = "tnum",
                     ),
                 )
@@ -85,7 +107,7 @@ private fun formatScore(item: MultiRatingItem): String = when (item.source) {
 }
 
 @Composable
-private fun RatingBadgeIcon(source: String, value: Double) {
+internal fun RatingBadgeIcon(source: String, value: Double) {
     when (source) {
         "tmdb" -> {
             Box(

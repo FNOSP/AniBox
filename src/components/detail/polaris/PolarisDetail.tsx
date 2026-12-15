@@ -39,6 +39,7 @@ import { PolarisSpecs } from "./PolarisSpecs";
 import { PolarisCast, PolarisRecommendations } from "./PolarisRails";
 import { PolarisArtwork } from "./PolarisArtwork";
 import { PolarisBgmPanel } from "./PolarisBgmPanel";
+import { TraktReviewsSection } from "../TraktReviewsSection";
 import { useDanmakuSummary } from "./useDanmakuSummary";
 import type { PolarisModel } from "./model";
 
@@ -218,6 +219,12 @@ export function PolarisDetail({
                 {m.tabsBody}
               </section>
             )}
+
+            {/* Trakt 热门公开影评（免登录，走自建镜像边缘缓存；无数据时不占空壳） */}
+            <TraktReviewsSection
+              tmdbId={Number(m.tmdbId || m.base.tmdb_id || 0)}
+              mediaType={m.isSeries ? "tv" : "movie"}
+            />
 
             {/* 相关推荐（Polaris 的 .pw-detail-more-content 区 → 这里用 TMDB 推荐） */}
             <PolarisRecommendations

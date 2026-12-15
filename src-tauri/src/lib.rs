@@ -5529,6 +5529,7 @@ pub fn run() {
                 trakt::trakt_device_poll,
                 trakt::trakt_disconnect,
                 trakt::trakt_discover,
+                trakt::trakt_comments,
                 trakt_sync::trakt_tracking_overview,
                 trakt_sync::trakt_calendar_week,
                 trakt_sync::trakt_toggle_watch,

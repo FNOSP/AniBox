@@ -196,8 +196,8 @@ internal fun HomeHeroBanner(
                             fallbackColorA = Color.Transparent,
                             fallbackColorB = Color.Transparent,
                             modifier = Modifier
-                                .fillMaxWidth(0.72f)
-                                .height(64.dp),
+                                .fillMaxWidth(0.84f)
+                                .height(100.dp),
                         )
                     } else {
                         Text(

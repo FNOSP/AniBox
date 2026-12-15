@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,9 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -161,7 +162,20 @@ internal fun HomeHeroBanner(
                         )
                     }
 
-                    // 2. 底部同线：左侧 [单评分 + 状态胶囊 + 集数 + 年份] | 右侧 [分页胶囊点]
+                    // 1.5 官方一句话概括（TMDB tagline，有则优雅展示，无则不占位）
+                    if (s.tagline.isNotBlank()) {
+                        Text(
+                            text = s.tagline,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = Color.White.copy(alpha = 0.86f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(0.86f),
+                        )
+                    }
+
+                    // 2. 底部同线：左侧 [单评分 + 无边框状态 + 集数 + 年份] | 右侧 [分页胶囊点]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -247,25 +261,26 @@ private fun HeroStatusBadge(
     label: String,
     isOngoing: Boolean,
 ) {
-    val bg = if (isOngoing) Color(0xCC123C27) else Color(0x88141820)
-    val fg = if (isOngoing) Color(0xFF88F2B4) else Color.White.copy(alpha = 0.90f)
-    val borderColor = if (isOngoing) Color(0x666FEBA3) else Color.White.copy(alpha = 0.24f)
+    val fg = if (isOngoing) Color(0xFF7BF2AE) else Color.White.copy(alpha = 0.88f)
 
-    Box(
-        modifier = Modifier
-            .height(20.dp)
-            .clip(RoundedCornerShape(AniBoxRadius.pill))
-            .background(bg)
-            .border(0.6.dp, borderColor, RoundedCornerShape(AniBoxRadius.pill))
-            .padding(horizontal = 7.dp),
-        contentAlignment = Alignment.Center,
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (isOngoing) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF7BF2AE)),
+            )
+        }
         Text(
             text = label,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = fg,
-            lineHeight = 12.sp,
+            maxLines = 1,
         )
     }
 }

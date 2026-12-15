@@ -24,6 +24,7 @@ data class TmdbHeroEnrich(
     val tmdbId: Int? = null,
     val logoUrl: String? = null,
     val posterUrl: String? = null,
+    val tagline: String = "",
     val statusLabel: String = "",
     val isOngoing: Boolean = false,
     val episodeCount: Int = 0,
@@ -97,11 +98,13 @@ class TmdbLogoClient(
             val episodeCount = detail.int("number_of_episodes") ?: 0
             val runtimeMin = detail.int("runtime") ?: 0
             val voteAverage = detail.double("vote_average") ?: 0.0
+            val tagline = detail.str("tagline")?.trim().orEmpty()
 
             TmdbHeroEnrich(
                 tmdbId = id,
                 logoUrl = logoUrl,
                 posterUrl = posterUrl,
+                tagline = tagline,
                 statusLabel = statusLabel,
                 isOngoing = isOngoing,
                 episodeCount = episodeCount,

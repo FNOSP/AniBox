@@ -234,13 +234,11 @@ fun HomeShowcaseLayout(
                         onOpenDetail = { onOpenDetail(activeSlide.id) },
                     )
 
-                    HomeStyle.PORTRAIT_FULL -> PortraitFullBleedHero(
+                    HomeStyle.PORTRAIT_FULL -> HomeHeroBanner(
                         slides = feed.slides,
                         pagerState = pagerState,
-                        baseBg = baseBg,
                         repository = repository,
                         session = session,
-                        onOpenPlayer = { onOpenPlayer(activeSlide.id) },
                         onOpenDetail = onOpenDetail,
                     )
                 }

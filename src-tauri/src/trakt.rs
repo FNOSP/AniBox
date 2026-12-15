@@ -933,6 +933,136 @@ pub async fn trakt_discover(app: AppHandle, arg: Value) -> Result<Value, String>
     Ok(out)
 }
 
+const COMMENTS_TTL_SECS: u64 = 6 * 3600;
+
+fn parse_trakt_comment_items(arr: &[Value]) -> Vec<Value> {
+    let mut out = Vec::with_capacity(arr.len());
+    for entry in arr {
+        let comment = entry
+            .get("comment")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if comment.is_empty() {
+            continue;
+        }
+        let id = entry.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let user_obj = entry.get("user");
+        let name = user_obj
+            .and_then(|u| u.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let username = user_obj
+            .and_then(|u| u.get("username"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let author = if !name.is_empty() {
+            name
+        } else if !username.is_empty() {
+            username
+        } else {
+            "Trakt 用户"
+        };
+        let rating = entry
+            .get("user_stats")
+            .and_then(|s| s.get("rating"))
+            .and_then(|v| v.as_i64())
+            .or_else(|| entry.get("user_rating").and_then(|v| v.as_i64()))
+            .filter(|&r| r > 0);
+        let spoiler = entry.get("spoiler").and_then(|v| v.as_bool()).unwrap_or(false);
+        let likes = entry.get("likes").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+        let replies = entry.get("replies").and_then(|v| v.as_i64()).unwrap_or(0).max(0);
+        let created_at = entry
+            .get("created_at")
+            .and_then(|v| v.as_str())
+            .map(|s| s.chars().take(10).collect::<String>())
+            .unwrap_or_default();
+
+        out.push(json!({
+            "id": id,
+            "author": author,
+            "username": username,
+            "rating": rating,
+            "comment": comment,
+            "spoiler": spoiler,
+            "likes": likes,
+            "replies": replies,
+            "createdAt": created_at,
+        }));
+    }
+    out
+}
+
+/// 获取指定 TMDB 条目的 Trakt 热门公开影评（免登录，走自建镜像 + 6h 落盘缓存）。
+#[tauri::command]
+pub async fn trakt_comments(
+    app: AppHandle,
+    tmdb_id: u64,
+    media_type: String,
+    limit: Option<u32>,
+) -> Result<Value, String> {
+    if tmdb_id == 0 {
+        return Ok(json!({ "ok": false, "items": [] }));
+    }
+    let mt = media_type.trim().to_ascii_lowercase();
+    let is_movie = mt == "movie" || mt == "film";
+    let search_type = if is_movie { "movie" } else { "show" };
+    let plural = if is_movie { "movies" } else { "shows" };
+    let cap = limit.unwrap_or(12).clamp(1, 30);
+
+    let cache_key = format!("json:trakt:comments:v1|{search_type}|{tmdb_id}|{cap}");
+    if let Some(cached) = disk_cache::json_get(&cache_key, COMMENTS_TTL_SECS) {
+        return Ok(cached);
+    }
+
+    let search_path = format!("/search/tmdb/{tmdb_id}?type={search_type}");
+    let search_raw = match trakt_public_get(Some(&app), &search_path).await {
+        Ok(v) => v,
+        Err(_) => return Ok(json!({ "ok": false, "items": [] })),
+    };
+
+    let trakt_slug = search_raw
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|first| first.get(search_type))
+        .and_then(|obj| {
+            obj.pointer("/ids/slug")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    obj.pointer("/ids/trakt")
+                        .and_then(|v| v.as_i64())
+                        .filter(|&id| id > 0)
+                        .map(|id| id.to_string())
+                })
+        });
+
+    let Some(id_or_slug) = trakt_slug else {
+        let empty = json!({ "ok": true, "items": [] });
+        disk_cache::json_put(&cache_key, &empty);
+        return Ok(empty);
+    };
+
+    let comments_path = format!("/{plural}/{id_or_slug}/comments/likes?limit={cap}");
+    let comments_raw = match trakt_public_get(Some(&app), &comments_path).await {
+        Ok(v) => v,
+        Err(_) => return Ok(json!({ "ok": false, "items": [] })),
+    };
+
+    let items = parse_trakt_comment_items(comments_raw.as_array().map(Vec::as_slice).unwrap_or(&[]));
+    let out = json!({
+        "ok": true,
+        "tmdbId": tmdb_id,
+        "mediaType": search_type,
+        "items": items,
+    });
+    disk_cache::json_put(&cache_key, &out);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,6 +12,8 @@ import { imgUrl, tmdbImg } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";
 import { useAdaptiveTone } from "../../lib/adaptiveTone";
 import { TmdbCreditPerson } from "../../types";
+import { MultiRatingsBar } from "./MultiRatingsBar";
+import { useMultiRatings } from "./useMultiRatings";
 
 /* [lc-1709] 详情页头图的采样区域 = 正文区（标题/元信息/简介）矩形。
    在该矩形内布点，配合 elementsFromPoint 穿透文字/玻璃层，拿到背后真正显示的头图，
@@ -55,6 +57,7 @@ type Props = {
   selectedVersion?: string;
   onVersionChange?: (mediaGuid: string) => void;
   favItem: Record<string, unknown> | null;
+  tmdbId?: number;
 };
 
 export function MovieHero({
@@ -80,7 +83,9 @@ export function MovieHero({
   selectedVersion,
   onVersionChange,
   favItem,
+  tmdbId,
 }: Props) {
+  const multiRatings = useMultiRatings(tmdbId, "movie");
   const favGuid = String((favItem?.guid as string) ?? "").trim();
   const [fav, setFav] = useState(false);
   const [favBusy, setFavBusy] = useState(false);
@@ -224,16 +229,26 @@ export function MovieHero({
             {originalTitle && originalTitle !== title && <div className="mv-subtitle">{originalTitle}</div>}
 
             <div className="mv-meta-row">
-              {rating != null && rating > 0 && (
-                <span className="mv-rating">
-                  <IcoStarL size={13} strokeWidth={0} className="mv-rating-star" aria-hidden="true" />{" "}
-                  {rating.toFixed(1)}
-                </span>
+              {multiRatings.length > 0 ? (
+                <MultiRatingsBar
+                  ratings={multiRatings}
+                  fallbackTmdb={rating}
+                  fallbackTmdbVotes={votes}
+                  variant="hero"
+                />
+              ) : (
+                rating != null &&
+                rating > 0 && (
+                  <span className="mv-rating">
+                    <IcoStarL size={13} strokeWidth={0} className="mv-rating-star" aria-hidden="true" />{" "}
+                    {rating.toFixed(1)}
+                  </span>
+                )
               )}
               {year && <span>{year}</span>}
               {runtimeMin > 0 && <span>{runtimeMin} 分钟</span>}
               {genres.length > 0 && <span>{genres.slice(0, 3).join(" / ")}</span>}
-              {votes > 0 && <span className="mv-votes">{votes} 人评分</span>}
+              {multiRatings.length === 0 && votes > 0 && <span className="mv-votes">{votes} 人评分</span>}
             </div>
 
             <div className="mv-actions">

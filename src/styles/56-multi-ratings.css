@@ -1,0 +1,77 @@
+/* [mdblist] 详情页多平台评分条（TMDB / IMDb / 烂番茄 / Letterboxd / Trakt） */
+
+.mrb-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  line-height: 1;
+}
+
+.mrb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.mrb-ico {
+  display: block;
+  flex-shrink: 0;
+  height: 18px;
+  width: auto;
+}
+
+.mrb-val {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* ── Polaris / 经典电影全幅首屏 ── */
+.mrb-hero .mrb-ico {
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.42));
+}
+
+.mrb-hero .mrb-val {
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.56);
+}
+
+/* MovieHero 亮底自适应反色适配 */
+.mv-hero[data-tone="light"] .mrb-hero .mrb-ico {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.14));
+}
+
+.mv-hero[data-tone="light"] .mrb-hero .mrb-val {
+  color: var(--mv-fg, #111418);
+  text-shadow: none;
+}
+
+/* ── 杂志风电影双栏版式 ── */
+.mrb-editorial {
+  margin-top: 10px;
+  gap: 12px;
+}
+
+.mrb-editorial .mrb-ico {
+  height: 16px;
+}
+
+.mrb-editorial .mrb-val {
+  font-size: 14px;
+  color: var(--text, #1a1d21);
+}
+
+@media (max-width: 720px) {
+  .mrb-bar {
+    gap: 10px;
+  }
+  .mrb-ico {
+    height: 16px;
+  }
+  .mrb-val {
+    font-size: 14px;
+  }
+}

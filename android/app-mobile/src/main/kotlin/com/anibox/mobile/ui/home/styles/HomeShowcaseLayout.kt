@@ -237,6 +237,7 @@ fun HomeShowcaseLayout(
                     HomeStyle.PORTRAIT_FULL -> HomeHeroBanner(
                         slides = feed.slides,
                         pagerState = pagerState,
+                        baseBg = baseBg,
                         repository = repository,
                         session = session,
                         onOpenDetail = onOpenDetail,

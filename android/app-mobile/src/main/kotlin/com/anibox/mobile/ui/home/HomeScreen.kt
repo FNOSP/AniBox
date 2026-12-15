@@ -87,6 +87,7 @@ fun HomeScreen(
                                     title = hero.title,
                                     isMovie = isMovie,
                                     year = hero.releaseYear,
+                                    tmdbIdHint = hero.tmdbId,
                                 )
                                 Log.d(
                                     "AniBoxLogo",

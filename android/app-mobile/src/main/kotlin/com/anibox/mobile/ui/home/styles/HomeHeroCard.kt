@@ -58,6 +58,7 @@ import com.anibox.mobile.ui.theme.AniBoxSpace
 internal fun HomeHeroBanner(
     slides: List<ShowcaseSlide>,
     pagerState: PagerState,
+    baseBg: Color,
     repository: FnMediaRepository?,
     session: FnSession?,
     onOpenDetail: (String) -> Unit,
@@ -113,17 +114,18 @@ internal fun HomeHeroBanner(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                // 顶部极淡状态栏保护 + 底部柔黑渐进暗角
+                // 顶部极淡状态栏保护 + 底部柔黑渐进暗角 + 最底端与页面底色 baseBg 无缝融合（消除硬切线）
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.22f),
+                                0f to Color.Black.copy(alpha = 0.20f),
                                 0.28f to Color.Transparent,
-                                0.52f to Color.Transparent,
-                                0.78f to Color.Black.copy(alpha = 0.48f),
-                                1f to Color.Black.copy(alpha = 0.80f),
+                                0.50f to Color.Transparent,
+                                0.76f to Color.Black.copy(alpha = 0.44f),
+                                0.92f to baseBg.copy(alpha = 0.78f),
+                                1f to baseBg,
                             )
                         ),
                 )
@@ -132,7 +134,7 @@ internal fun HomeHeroBanner(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = AniBoxSpace.lg, vertical = 14.dp),
+                        .padding(start = AniBoxSpace.lg, end = AniBoxSpace.lg, bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     // 1. 透明片名 Logo 或标题
@@ -181,11 +183,12 @@ internal fun HomeHeroBanner(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val hasMetaDetails = s.statusLabel.isNotBlank() || countText.isNotBlank() || s.releaseYear.isNotBlank()
                         Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(end = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (primaryRating != null) {
@@ -194,6 +197,14 @@ internal fun HomeHeroBanner(
                                     enabledSources = setOf(primaryRating.source),
                                     textColor = Color.White,
                                 )
+                                if (hasMetaDetails) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .height(10.dp)
+                                            .background(Color.White.copy(alpha = 0.28f)),
+                                    )
+                                }
                             }
                             if (s.statusLabel.isNotBlank()) {
                                 HeroStatusBadge(
@@ -205,8 +216,8 @@ internal fun HomeHeroBanner(
                                 Text(
                                     text = countText,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.88f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -215,8 +226,8 @@ internal fun HomeHeroBanner(
                                 Text(
                                     text = s.releaseYear,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White.copy(alpha = 0.74f),
+                                    fontWeight = FontWeight.Normal,
+                                    color = Color.White.copy(alpha = 0.66f),
                                     maxLines = 1,
                                 )
                             }

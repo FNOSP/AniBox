@@ -24,8 +24,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.ui.text.TextStyle
-import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,11 +31,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,13 +55,25 @@ import com.anibox.mobile.ui.profile.ALL_RATING_SOURCES
 import com.anibox.mobile.ui.profile.RatingDisplayPrefStore
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.AniBoxSpace
+import java.util.Locale
+
+private val HERO_META_BASE_STYLE = TextStyle(
+    fontSize = 12.sp,
+    lineHeight = 14.sp,
+    fontFeatureSettings = "tnum",
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.Both,
+    ),
+)
 
 /**
- * 极简电影感首页轮播横幅：
- *   · 16:10 全宽高清剧照，上半部完全通透，底部柔黑渐进暗角
- *   · 左下两层精简信息（无叠加竖封面）：
- *       1. 透明片名 Logo（无 Logo 时显示 20sp 粗体白字标题）
- *       2. 单平台主评分徽章 + 连载状态胶囊（更新中/已完结）+ 集数或片长 + 年份
+ * 极简无边框首页轮播横幅：
+ *   · 16:10 全宽高清剧照，底部采用 Alpha 羽化遮罩（DstIn）无缝融入真实氛围背景，彻底消除底边接缝线
+ *   · 左下两层光学对齐信息：
+ *       1. 透明片名 Logo（下方加强柔和暗影托底保证清晰度）+ 可选 TMDB tagline 一句话概括
+ *       2. 严格光学齐平的轻信息行：[更新中/已完结]  [N 集 / N 分钟]  [年份]  [★ 分数]
  *   · 右下与信息行同线排布极简分页胶囊点
  */
 @Composable
@@ -98,10 +115,10 @@ internal fun HomeHeroBanner(
                 }
             }
 
+            // 简洁无重复词：前面已有「更新中 / 已完结」，这里直接写「11 集」或电影片长
             val countText = when {
                 s.subtitle == "Movie" && s.runtimeMin > 0 -> "${s.runtimeMin} 分钟"
-                s.episodeCount > 0 && s.isOngoing -> "更新至 ${s.episodeCount} 集"
-                s.episodeCount > 0 -> "共 ${s.episodeCount} 集"
+                s.episodeCount > 0 -> "${s.episodeCount} 集"
                 else -> ""
             }
 
@@ -110,37 +127,54 @@ internal fun HomeHeroBanner(
                     .fillMaxSize()
                     .clickable { onOpenDetail(s.id) },
             ) {
-                FnPosterImage(
-                    repository = repository,
-                    session = session,
-                    path = s.imagePath ?: s.posterPath,
-                    width = 1280,
-                    fallbackColorA = s.dominant,
-                    fallbackColorB = s.deep,
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                // 顶部极淡状态栏保护 + 底部柔黑渐进暗角 + 最底端与页面底色 baseBg 无缝融合（消除硬切线）
+                // 剧照层 + 底部 Alpha 羽化（DstIn）：让图片底端平滑透明化，与下方真实氛围背景 100% 无缝融为一体
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.20f),
-                                0.28f to Color.Transparent,
-                                0.50f to Color.Transparent,
-                                0.76f to Color.Black.copy(alpha = 0.44f),
-                                0.92f to baseBg.copy(alpha = 0.78f),
-                                1f to baseBg,
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Black,
+                                    0.80f to Color.Black,
+                                    1f to Color.Transparent,
+                                ),
+                                blendMode = BlendMode.DstIn,
                             )
-                        ),
-                )
+                        },
+                ) {
+                    FnPosterImage(
+                        repository = repository,
+                        session = session,
+                        path = s.imagePath ?: s.posterPath,
+                        width = 1280,
+                        fallbackColorA = s.dominant,
+                        fallbackColorB = s.deep,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // 顶部轻保护 + 下半部柔黑渐变托底（保证透明 Logo 与底部文字在花色画面上依然清晰）
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.22f),
+                                    0.24f to Color.Transparent,
+                                    0.40f to Color.Black.copy(alpha = 0.08f),
+                                    0.66f to Color.Black.copy(alpha = 0.46f),
+                                    0.88f to Color.Black.copy(alpha = 0.72f),
+                                    1f to Color.Black.copy(alpha = 0.78f),
+                                )
+                            ),
+                    )
+                }
 
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(start = AniBoxSpace.lg, end = AniBoxSpace.lg, bottom = 18.dp),
+                        .padding(start = AniBoxSpace.lg, end = AniBoxSpace.lg, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     // 1. 透明片名 Logo 或标题
@@ -174,16 +208,17 @@ internal fun HomeHeroBanner(
                     if (s.tagline.isNotBlank()) {
                         Text(
                             text = s.tagline,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = Color.White.copy(alpha = 0.86f),
+                            style = HERO_META_BASE_STYLE.copy(
+                                fontWeight = FontWeight.Normal,
+                                color = Color.White.copy(alpha = 0.84f),
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth(0.86f),
                         )
                     }
 
-                    // 2. 底部同线：左侧 [更新状态 -> 飞牛真实集数 -> 年份 -> 评分(无TMDB大标)] | 右侧 [分页胶囊点]
+                    // 2. 底部同线（统一关闭 includeFontPadding 实现严格水平光学对齐）
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -192,12 +227,12 @@ internal fun HomeHeroBanner(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 10.dp),
+                                .padding(end = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (s.statusLabel.isNotBlank()) {
-                                HeroStatusBadge(
+                                HeroStatusText(
                                     label = s.statusLabel,
                                     isOngoing = s.isOngoing,
                                 )
@@ -205,9 +240,10 @@ internal fun HomeHeroBanner(
                             if (countText.isNotBlank()) {
                                 Text(
                                     text = countText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White.copy(alpha = 0.88f),
+                                    style = HERO_META_BASE_STYLE.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                    ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -215,15 +251,15 @@ internal fun HomeHeroBanner(
                             if (s.releaseYear.isNotBlank()) {
                                 Text(
                                     text = s.releaseYear,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    color = Color.White.copy(alpha = 0.68f),
+                                    style = HERO_META_BASE_STYLE.copy(
+                                        fontWeight = FontWeight.Normal,
+                                        color = Color.White.copy(alpha = 0.68f),
+                                    ),
                                     maxLines = 1,
                                 )
                             }
                             if (primaryRating != null) {
                                 if (primaryRating.source == "tmdb") {
-                                    // 首页轮播去掉彩色 TMDB 大方块标，改用极简金星 + 等宽分数
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -236,12 +272,11 @@ internal fun HomeHeroBanner(
                                         )
                                         Text(
                                             text = String.format(Locale.US, "%.1f", primaryRating.value),
-                                            style = TextStyle(
-                                                fontSize = 12.sp,
+                                            style = HERO_META_BASE_STYLE.copy(
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color.White.copy(alpha = 0.94f),
-                                                fontFeatureSettings = "tnum",
+                                                color = Color.White.copy(alpha = 0.96f),
                                             ),
+                                            maxLines = 1,
                                         )
                                     }
                                 } else {
@@ -289,7 +324,7 @@ internal fun HomeHeroBanner(
 }
 
 @Composable
-private fun HeroStatusBadge(
+private fun HeroStatusText(
     label: String,
     isOngoing: Boolean,
 ) {
@@ -309,9 +344,10 @@ private fun HeroStatusBadge(
         }
         Text(
             text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = fg,
+            style = HERO_META_BASE_STYLE.copy(
+                fontWeight = FontWeight.SemiBold,
+                color = fg,
+            ),
             maxLines = 1,
         )
     }

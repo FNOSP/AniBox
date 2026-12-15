@@ -49,15 +49,11 @@ fun MultiRatingsRow(
 ) {
     val displayList = remember(ratings, fallbackTmdb, enabledSources) {
         if (enabledSources.isEmpty()) return@remember emptyList()
-        val base = if (ratings.isEmpty()) {
-            emptyList()
+        val hasTmdb = ratings.any { it.source == "tmdb" }
+        val base = if (!hasTmdb && fallbackTmdb != null && fallbackTmdb > 0.0) {
+            listOf(MultiRatingItem(source = "tmdb", value = fallbackTmdb)) + ratings
         } else {
-            val hasTmdb = ratings.any { it.source == "tmdb" }
-            if (!hasTmdb && fallbackTmdb != null && fallbackTmdb > 0.0) {
-                listOf(MultiRatingItem(source = "tmdb", value = fallbackTmdb)) + ratings
-            } else {
-                ratings
-            }
+            ratings
         }
         base.filter { it.source in enabledSources }
     }

@@ -538,6 +538,9 @@ private fun PortraitFullBleedHero(
     onOpenPlayer: () -> Unit,
     onOpenDetail: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val ratingPref by RatingDisplayPrefStore.observe(context).collectAsState()
+
     Box(modifier = Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
@@ -546,9 +549,15 @@ private fun PortraitFullBleedHero(
                 .aspectRatio(16f / 10f),
         ) { page ->
             val s = slides[page]
-            val lineText = remember(s.meta, s.subtitle, s.overview) {
+            val showMultiRatings = ratingPref.showOnHomeBanner &&
+                ratingPref.enabledSources.isNotEmpty() &&
+                (s.ratings.any { it.source in ratingPref.enabledSources } ||
+                    (s.voteAverage > 0.0 && "tmdb" in ratingPref.enabledSources))
+            val lineText = remember(s.meta, s.subtitle, s.overview, showMultiRatings) {
                 buildList {
-                    s.meta.split("  ").map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) }
+                    s.meta.split("  ").map { it.trim() }.filter { it.isNotEmpty() }.forEach { part ->
+                        if (!showMultiRatings || !part.endsWith("分")) add(part)
+                    }
                     val typeLabel = when (s.subtitle) {
                         "TV" -> "剧集"
                         "Movie" -> "电影"
@@ -617,6 +626,15 @@ private fun PortraitFullBleedHero(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth(0.68f),
+                        )
+                    }
+
+                    if (showMultiRatings) {
+                        MultiRatingsRow(
+                            ratings = s.ratings,
+                            fallbackTmdb = s.voteAverage.takeIf { it > 0.0 },
+                            enabledSources = ratingPref.enabledSources,
+                            textColor = Color.White,
                         )
                     }
 

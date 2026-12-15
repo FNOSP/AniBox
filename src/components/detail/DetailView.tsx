@@ -3553,6 +3553,7 @@ export function DetailView({
           crew={crew}
           /* [lc-2258] kicker 第二段从条目类型动态取（之前硬编码「动画长片」） */
           typeLabel={base.type === "Movie" ? "电影" : "剧集"}
+          tmdbId={Number((tmdb as { tmdbId?: unknown } | null)?.tmdbId || tmdbAnchor.tmdbId || base.tmdb_id || 0) || undefined}
         />
       )}
 
@@ -3570,6 +3571,7 @@ export function DetailView({
           overview={overview}
           cast={castResolved}
           stills={movieStills}
+          tmdbId={Number((tmdb as { tmdbId?: unknown } | null)?.tmdbId || tmdbAnchor.tmdbId || base.tmdb_id || 0) || undefined}
           resumeAt={!!resumeAt}
           playing={playing}
           onPlay={startPlay}

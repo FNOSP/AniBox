@@ -24,6 +24,8 @@ import { prefersReducedMotion } from "../../lib/motion";
 import { STATUS_CN, regionText } from "../../lib/region";
 import { useHorizontalFade } from "../../hooks/useHorizontalFade";
 import { useFavorite } from "./useFavorite";
+import { MultiRatingsBar } from "./MultiRatingsBar";
+import { useMultiRatings } from "./useMultiRatings";
 import { TmdbCreditPerson } from "../../types";
 
 /** 数据格里的一项：大数字 + 小标签。 */
@@ -70,6 +72,7 @@ type Props = {
    *  点击标签切换下方内容（经典版同款交互）。不传则退化为纯简介段落。 */
   tabsNav?: ReactNode;
   tabsBody?: ReactNode;
+  tmdbId?: number;
 };
 
 /** 从 tmdb 详情里取作品标题 logo（后端 [lc-2247] 已按「中文优先 + 面积最大」挑好）。
@@ -163,7 +166,9 @@ export function MovieHeroEditorial({
   typeLabel,
   tabsNav,
   tabsBody,
+  tmdbId,
 }: Props) {
+  const multiRatings = useMultiRatings(tmdbId, "movie");
   /* [lc-2396] 收藏状态/写盘提到 useFavorite（Polaris 详情页共用同一实现）：
      本组件内的调用点与变量名保持不变，行为与搬移前一致。 */
   const { fav, favGuid, busy: favBusy, note, toggle: toggleFav } = useFavorite(favItem);
@@ -369,6 +374,12 @@ export function MovieHeroEditorial({
                       ))}
                     </div>
                   )}
+                  <MultiRatingsBar
+                    ratings={multiRatings}
+                    fallbackTmdb={rating}
+                    fallbackTmdbVotes={votes}
+                    variant="editorial"
+                  />
 
                   {/* [lc-2267] 条目类型（电影/剧集）挪进补充行最前：原 kicker「2026 · 电影」
                       删除——年份与上方数据格重复，类型是唯一有信息量的部分。 */}

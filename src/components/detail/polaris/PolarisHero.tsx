@@ -23,7 +23,9 @@ import {
 import { PlayGlyph } from "../../common/PlayGlyph";
 import { STATUS_CN } from "../../../lib/region";
 import { DetailReviewModal } from "../DetailReviewModal";
+import { MultiRatingsBar } from "../MultiRatingsBar";
 import { useFavorite } from "../useFavorite";
+import { useMultiRatings } from "../useMultiRatings";
 import { useTraktWatch } from "../useTraktWatch";
 import { epLabel } from "./shared";
 import type { PolarisModel } from "./model";
@@ -59,6 +61,7 @@ export function PolarisHero({
   const { fav, favGuid, busy: favBusy, toggle: toggleFav } = useFavorite(m.favItem);
   const tmdbId = Number(m.tmdbId || m.base.tmdb_id || 0);
   const mediaType = m.isSeries ? "tv" : "movie";
+  const multiRatings = useMultiRatings(tmdbId, mediaType);
   const traktWatch = useTraktWatch({
     tmdbId,
     mediaType,
@@ -110,7 +113,7 @@ export function PolarisHero({
 
           {/* ── 元信息行：评分 · 年份 · 时长 · 题材 · 画质标签（Polaris main.css:5961） ── */}
           <div className="pdt-meta">
-            {m.rating != null && m.rating > 0 && (
+            {m.rating != null && m.rating > 0 && (m.ratingSource === "bgm" || multiRatings.length === 0) && (
               <span className="pdt-rating" title={ratingVotes}>
                 <svg
                   className="pdt-tmdb-logo"
@@ -126,6 +129,12 @@ export function PolarisHero({
                 <span className="pdt-score">{m.rating.toFixed(1)}</span>
               </span>
             )}
+            <MultiRatingsBar
+              ratings={multiRatings}
+              fallbackTmdb={m.ratingSource === "bgm" ? null : m.rating}
+              fallbackTmdbVotes={m.ratingSource === "bgm" ? 0 : m.votes}
+              variant="hero"
+            />
             {m.bgmRank != null && m.bgmRank > 0 && (
               <span className="pdt-meta-item pdt-bgm-rank" title="Bangumi 排名">
                 排名 #{m.bgmRank}

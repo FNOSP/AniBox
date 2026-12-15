@@ -100,6 +100,13 @@ class FnMediaRepository(
         val tmdbId = data.int("tmdb_id")
             ?: data.str("tmdb_id")?.toIntOrNull()
             ?: item.tmdbId
+        val localEps = data.int("local_number_of_episodes")
+            ?: data.int("child_count")
+            ?: item.localEpisodeCount
+        val totalEps = data.int("number_of_episodes")
+            ?: data.int("episode_count")
+            ?: item.totalEpisodeCount
+        val status = data.str("status") ?: item.status
         return item.copy(
             backdropPath = backdrop,
             posterPath = poster,
@@ -107,6 +114,9 @@ class FnMediaRepository(
             overview = overview,
             voteAverage = score,
             tmdbId = tmdbId,
+            localEpisodeCount = localEps,
+            totalEpisodeCount = totalEps,
+            status = status,
         )
     }
 
@@ -681,6 +691,10 @@ class FnMediaRepository(
             episodeNumber = obj.int("episode_number") ?: obj.int("episodeNumber") ?: 0,
             watchedSec = obj.double("ts") ?: obj.double("watched_time") ?: 0.0,
             durationSec = obj.double("duration") ?: 0.0,
+            tmdbId = obj.int("tmdb_id") ?: obj.str("tmdb_id")?.toIntOrNull() ?: 0,
+            localEpisodeCount = obj.int("local_number_of_episodes") ?: obj.int("child_count") ?: 0,
+            totalEpisodeCount = obj.int("number_of_episodes") ?: obj.int("episode_count") ?: 0,
+            status = obj.str("status").orEmpty(),
         )
     }
 

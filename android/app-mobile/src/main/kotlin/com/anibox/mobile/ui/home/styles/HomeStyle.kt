@@ -122,6 +122,19 @@ object HomeShowcaseData {
                 val badge = item.badgeLabel
                 if (badge.isNotBlank() && badge != item.releaseYear) add(badge)
             }
+            val fnStatusRaw = item.status.trim()
+            val (resolvedStatusLabel, resolvedOngoing) = when (fnStatusRaw) {
+                "Returning Series", "On Air" -> "更新中" to true
+                "Ended", "Canceled" -> "已完结" to false
+                "Released" -> "已上映" to false
+                else -> (enrich?.statusLabel.orEmpty()) to (enrich?.isOngoing == true)
+            }
+            // 集数只取飞牛真实入库/元数据，绝不用 TMDB 跨季总集数瞎填
+            val realEpCount = when {
+                item.localEpisodeCount > 0 -> item.localEpisodeCount
+                item.totalEpisodeCount > 0 -> item.totalEpisodeCount
+                else -> 0
+            }
             ShowcaseSlide(
                 id = item.guid,
                 title = item.title,
@@ -139,9 +152,9 @@ object HomeShowcaseData {
                 voteAverage = effectiveVote,
                 ratings = ratings,
                 releaseYear = item.releaseYear,
-                statusLabel = enrich?.statusLabel.orEmpty(),
-                isOngoing = enrich?.isOngoing == true,
-                episodeCount = enrich?.episodeCount ?: 0,
+                statusLabel = resolvedStatusLabel,
+                isOngoing = resolvedOngoing,
+                episodeCount = realEpCount,
                 runtimeMin = enrich?.runtimeMin ?: 0,
             )
         }.ifEmpty { previewFeed.slides }

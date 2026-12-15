@@ -1,0 +1,569 @@
+package com.anibox.mobile.ui.detail
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.core.model.FnSession
+import com.anibox.core.model.FnStreamInfo
+import com.anibox.core.model.TmdbCastMember
+import com.anibox.core.model.TmdbDetailExtras
+import com.anibox.core.model.TmdbRecommendation
+import com.anibox.core.model.TmdbReviewItem
+import com.anibox.core.network.BgmWorkSummary
+import com.anibox.core.network.CommunityWorkSummary
+import com.anibox.core.network.FnMediaRepository
+import com.anibox.core.network.TraktCommentItem
+import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.AniBoxRadius
+import com.anibox.mobile.ui.theme.AniBoxSpace
+import java.util.Locale
+
+private enum class DetailInfoTab(val label: String) {
+    SPECS("媒体规格"),
+    ARTWORK("艺术集"),
+    CAST("演职员"),
+    REVIEWS("评价"),
+    RELATED("推荐"),
+}
+
+/**
+ * 详情页下方极简下划线二级 Tab：完整承接桌面端媒体规格、剧照灯箱、演职员/声优、评价讨论与相关推荐。
+ */
+@Composable
+fun DetailTabsSection(
+    streamInfo: FnStreamInfo?,
+    loadingStream: Boolean,
+    tmdbExtras: TmdbDetailExtras?,
+    artworkPicks: DetailArtworkPicks,
+    bgmSummary: BgmWorkSummary?,
+    traktComments: List<TraktCommentItem> = emptyList(),
+    communitySummary: CommunityWorkSummary,
+    loadingExtras: Boolean,
+    loadingBgm: Boolean,
+    repository: FnMediaRepository,
+    session: FnSession,
+    onOpenLightbox: (ArtworkLightboxState) -> Unit,
+    onOpenWriteReview: () -> Unit,
+) {
+    val palette = AniBoxColors.palette
+    var activeTab by remember { mutableStateOf(DetailInfoTab.SPECS) }
+    val indicatorColor = if (palette.isDark) Color.White else Color(0xFF161A23)
+    val cardBg = if (palette.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.56f)
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = AniBoxSpace.lg),
+            horizontalArrangement = Arrangement.spacedBy(AniBoxSpace.xl),
+        ) {
+            items(DetailInfoTab.entries) { tab ->
+                val selected = tab == activeTab
+                Column(
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { activeTab = tab },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = tab.label,
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) palette.text0 else palette.text2,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(20.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(AniBoxRadius.pill))
+                            .background(if (selected) indicatorColor else Color.Transparent),
+                    )
+                }
+            }
+        }
+
+        when (activeTab) {
+            DetailInfoTab.SPECS -> SpecsCard(streamInfo, loadingStream, cardBg)
+            DetailInfoTab.ARTWORK -> DetailArtworkSection(
+                extras = tmdbExtras,
+                artworkPicks = artworkPicks,
+                loading = loadingExtras,
+                repository = repository,
+                session = session,
+                cardBg = cardBg,
+                onOpenLightbox = onOpenLightbox,
+            )
+            DetailInfoTab.CAST -> CastRail(tmdbExtras?.cast.orEmpty(), loadingExtras, repository, session, cardBg)
+            DetailInfoTab.REVIEWS -> DetailReviewsSection(
+                extras = tmdbExtras,
+                bgmSummary = bgmSummary,
+                traktComments = traktComments,
+                communitySummary = communitySummary,
+                loadingExtras = loadingExtras,
+                loadingBgm = loadingBgm,
+                repository = repository,
+                session = session,
+                cardBg = cardBg,
+                onOpenWriteReview = onOpenWriteReview,
+            )
+            DetailInfoTab.RELATED -> RecommendationsGrid(
+                items = tmdbExtras?.recommendations.orEmpty(),
+                loading = loadingExtras,
+                repository = repository,
+                session = session,
+                cardBg = cardBg,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpecsCard(
+    streamInfo: FnStreamInfo?,
+    loadingStream: Boolean,
+    cardBg: Color,
+) {
+    val palette = AniBoxColors.palette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AniBoxSpace.lg)
+            .clip(RoundedCornerShape(AniBoxRadius.md))
+            .background(cardBg)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (loadingStream && streamInfo == null) {
+            Text("正在读取飞牛媒体轨道信息…", fontSize = 12.sp, color = palette.text2)
+        } else if (streamInfo == null) {
+            Text("暂无媒体轨道信息", fontSize = 12.sp, color = palette.text2)
+        } else {
+            val videoBase = streamInfo.videoTracks.firstOrNull()?.title?.ifBlank { "未知" } ?: "未知"
+            val videoExtra = listOf(
+                streamInfo.resolutionPx,
+                streamInfo.fpsLabel,
+                streamInfo.bitDepth,
+                streamInfo.aspectRatio,
+            ).filter { it.isNotBlank() }.joinToString("  /  ")
+            val videoSummary = if (videoExtra.isNotBlank()) "$videoBase  ($videoExtra)" else videoBase
+            val audioSummary = streamInfo.audioTracks.joinToString("\n") { it.title }.ifBlank { "无" }
+            val subSummary = streamInfo.subtitleTracks.joinToString("\n") { it.title }.ifBlank { "无内封字幕" }
+            val mediaFormatSummary = buildList {
+                if (streamInfo.containerFormat.isNotBlank()) add(streamInfo.containerFormat)
+                if (streamInfo.fileSizeBytes > 0L) add(formatFileSize(streamInfo.fileSizeBytes))
+                if (streamInfo.bitrateBps > 0L) add(formatBitrate(streamInfo.bitrateBps))
+                if (streamInfo.durationSec > 0.0) add(formatDuration(streamInfo.durationSec))
+            }.joinToString("  /  ")
+
+            SpecRow("视频轨", videoSummary, maxLines = 3)
+            SpecRow("音轨", audioSummary, maxLines = Int.MAX_VALUE)
+            SpecRow("内封字幕", subSummary, maxLines = Int.MAX_VALUE)
+            if (mediaFormatSummary.isNotBlank()) {
+                SpecRow("媒体规格", mediaFormatSummary, maxLines = 2)
+            }
+            val fullPath = streamInfo.filePath.ifBlank { streamInfo.fileName }
+            if (fullPath.isNotBlank()) {
+                SpecRow("文件位置", fullPath, maxLines = Int.MAX_VALUE)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CastRail(
+    cast: List<TmdbCastMember>,
+    loading: Boolean,
+    repository: FnMediaRepository,
+    session: FnSession,
+    cardBg: Color,
+) {
+    val palette = AniBoxColors.palette
+    if (loading && cast.isEmpty()) {
+        EmptyHintCard("正在拉取演职员与声优表…", cardBg)
+        return
+    }
+    if (cast.isEmpty()) {
+        EmptyHintCard("TMDB 暂无该作品演职员信息", cardBg)
+        return
+    }
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = AniBoxSpace.lg),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(cast, key = { "${it.name}_${it.character}" }) { person ->
+            Column(
+                modifier = Modifier.width(74.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(cardBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!person.profileUrl.isNullOrBlank()) {
+                        FnPosterImage(
+                            repository = repository,
+                            session = session,
+                            path = person.profileUrl,
+                            width = 185,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = person.name.take(1),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.text1,
+                        )
+                    }
+                }
+                Text(
+                    text = person.name,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.text0,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                if (person.character.isNotBlank()) {
+                    Text(
+                        text = person.character,
+                        fontSize = 11.sp,
+                        color = palette.text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewsSection(
+    extras: TmdbDetailExtras?,
+    loading: Boolean,
+    cardBg: Color,
+) {
+    val palette = AniBoxColors.palette
+    if (loading && extras == null) {
+        EmptyHintCard("正在拉取评分与评价…", cardBg)
+        return
+    }
+    if (extras == null) {
+        EmptyHintCard("暂无 TMDB 评分与评价信息", cardBg)
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AniBoxSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // 评分概览卡
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(AniBoxRadius.md))
+                .background(cardBg)
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = if (extras.voteAverage > 0.0) String.format(Locale.US, "%.1f", extras.voteAverage) else "--",
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.text0,
+                )
+                Text(
+                    text = "TMDB  ${extras.voteCount} 人评分",
+                    fontSize = 12.sp,
+                    color = palette.text2,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            if (extras.status.isNotBlank()) {
+                Text(
+                    text = extras.status,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.text1,
+                )
+            }
+        }
+
+        if (extras.genres.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(extras.genres) { g ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(AniBoxRadius.sm))
+                            .background(cardBg)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(text = g, fontSize = 12.sp, color = palette.text1)
+                    }
+                }
+            }
+        }
+
+        if (extras.reviews.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(AniBoxRadius.md))
+                    .background(cardBg)
+                    .padding(14.dp),
+            ) {
+                Text("暂无文字长评", fontSize = 12.sp, color = palette.text2)
+            }
+        } else {
+            extras.reviews.forEach { r ->
+                ReviewCard(r, cardBg)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewCard(
+    review: TmdbReviewItem,
+    cardBg: Color,
+) {
+    val palette = AniBoxColors.palette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(AniBoxRadius.md))
+            .background(cardBg)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = review.author,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text0,
+            )
+            val rightMeta = buildList {
+                review.rating?.let { add("${it.toInt()} / 10") }
+                if (review.createdAt.isNotBlank()) add(review.createdAt)
+            }.joinToString("  ")
+            if (rightMeta.isNotBlank()) {
+                Text(text = rightMeta, fontSize = 11.sp, color = palette.text2)
+            }
+        }
+        Text(
+            text = review.content,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            color = palette.text1,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun RecommendationsGrid(
+    items: List<TmdbRecommendation>,
+    loading: Boolean,
+    repository: FnMediaRepository,
+    session: FnSession,
+    cardBg: Color,
+) {
+    val palette = AniBoxColors.palette
+    if (loading && items.isEmpty()) {
+        EmptyHintCard("正在拉取相关推荐…", cardBg)
+        return
+    }
+    if (items.isEmpty()) {
+        EmptyHintCard("暂无相关推荐作品", cardBg)
+        return
+    }
+    Column(
+        modifier = Modifier.padding(horizontal = AniBoxSpace.lg),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items.chunked(3).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                row.forEach { rec ->
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(AniBoxRadius.md)),
+                        ) {
+                            FnPosterImage(
+                                repository = repository,
+                                session = session,
+                                path = rec.posterUrl,
+                                width = 342,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (rec.voteAverage > 0.0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xA6000000))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = String.format(Locale.US, "%.1f", rec.voteAverage),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = rec.title,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.text0,
+                            maxLines = 2,
+                            lineHeight = 16.sp,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyHintCard(
+    text: String,
+    cardBg: Color,
+) {
+    val palette = AniBoxColors.palette
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AniBoxSpace.lg)
+            .clip(RoundedCornerShape(AniBoxRadius.md))
+            .background(cardBg)
+            .padding(14.dp),
+    ) {
+        Text(text = text, fontSize = 12.sp, color = palette.text2)
+    }
+}
+
+@Composable
+private fun SpecRow(
+    label: String,
+    value: String,
+    maxLines: Int = 1,
+) {
+    val palette = AniBoxColors.palette
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = palette.text2,
+            modifier = Modifier.width(60.dp),
+        )
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.text0,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+private fun formatFileSize(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        String.format(Locale.US, "%.2f GB", mb / 1024.0)
+    } else {
+        String.format(Locale.US, "%.1f MB", mb)
+    }
+}
+
+private fun formatBitrate(bps: Long): String {
+    val mbps = bps / 1_000_000.0
+    return if (mbps >= 1.0) {
+        String.format(Locale.US, "%.1f Mbps", mbps)
+    } else {
+        String.format(Locale.US, "%d kbps", (bps / 1000L).coerceAtLeast(1L))
+    }
+}
+
+private fun formatDuration(sec: Double): String {
+    val totalSec = sec.toInt().coerceAtLeast(0)
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (h > 0) "${h}小时${m}分" else "${m}分${s}秒"
+}

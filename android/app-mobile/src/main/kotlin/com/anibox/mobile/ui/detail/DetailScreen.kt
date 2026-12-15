@@ -68,6 +68,8 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.MdblistRatingsClient
 import com.anibox.core.network.MultiRatingItem
 import com.anibox.core.network.TmdbLogoClient
+import com.anibox.core.network.TraktCommentItem
+import com.anibox.core.network.TraktCommentsClient
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
@@ -99,6 +101,7 @@ fun DetailScreen(
     val tmdbLogoClient = remember { TmdbLogoClient(BuildConfig.FNTV_TMDB_SECRET) }
     val bgmClient = remember { BgmDetailClient(BuildConfig.FNTV_BGM_SECRET) }
     val mdblistClient = remember { MdblistRatingsClient(BuildConfig.FNTV_BGM_SECRET) }
+    val traktCommentsClient = remember { TraktCommentsClient(BuildConfig.FNTV_BGM_SECRET) }
     val communityClient = remember { CommunityClient() }
     val isDiscoverOnly = seedItem != null || itemGuid.startsWith("discover-")
 
@@ -113,6 +116,7 @@ fun DetailScreen(
     var tmdbExtras by remember(itemGuid) { mutableStateOf<TmdbDetailExtras?>(null) }
     var bgmSummary by remember(itemGuid) { mutableStateOf<BgmWorkSummary?>(null) }
     var multiRatings by remember(itemGuid) { mutableStateOf<List<MultiRatingItem>>(emptyList()) }
+    var traktComments by remember(itemGuid) { mutableStateOf<List<TraktCommentItem>>(emptyList()) }
     var communitySummary by remember(itemGuid) { mutableStateOf(CommunityWorkSummary()) }
     var communityReloadTick by remember(itemGuid) { mutableIntStateOf(0) }
     var writeReviewOpen by remember(itemGuid) { mutableStateOf(false) }
@@ -174,6 +178,19 @@ fun DetailScreen(
             multiRatings = mdblistClient.fetchRatings(tmdbId = tid, isMovie = isMovie)
         } else {
             multiRatings = emptyList()
+        }
+    }
+
+    // 拉取 Trakt 热门公开影评（免登录，走自建镜像边缘缓存）
+    LaunchedEffect(itemGuid, tmdbExtras?.tmdbId, detail?.type) {
+        val tid = tmdbExtras?.tmdbId
+            ?: itemGuid.removePrefix("discover-").toIntOrNull()
+            ?: 0
+        if (tid > 0 && traktCommentsClient.isConfigured) {
+            val isMovie = detail?.type == "Movie"
+            traktComments = traktCommentsClient.fetchComments(tmdbId = tid, isMovie = isMovie)
+        } else {
+            traktComments = emptyList()
         }
     }
 
@@ -509,6 +526,7 @@ fun DetailScreen(
                         tmdbExtras = tmdbExtras,
                         artworkPicks = artworkPicks,
                         bgmSummary = bgmSummary,
+                        traktComments = traktComments,
                         communitySummary = communitySummary,
                         loadingExtras = loadingExtras,
                         loadingBgm = loadingBgm,

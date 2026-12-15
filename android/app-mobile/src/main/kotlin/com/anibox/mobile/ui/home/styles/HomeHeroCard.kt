@@ -20,6 +20,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -39,11 +41,16 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
@@ -218,7 +225,108 @@ internal fun HomeHeroBanner(
                         )
                     }
 
-                    // 2. 底部同线（统一关闭 includeFontPadding 实现严格水平光学对齐）
+                    // 2. 底部同线：全部文字走同一个 AnnotatedString 统一基线排版，彻底消除中文字与数字的高低落差
+                    val inlineContent = remember {
+                        mapOf(
+                            "dot" to InlineTextContent(
+                                Placeholder(
+                                    width = 9.sp,
+                                    height = 12.sp,
+                                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                                )
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(5.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF7BF2AE)),
+                                    )
+                                }
+                            },
+                            "star" to InlineTextContent(
+                                Placeholder(
+                                    width = 14.sp,
+                                    height = 13.sp,
+                                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                                )
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Star,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFFC94D),
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            },
+                        )
+                    }
+
+                    val useInlineTmdbScore = primaryRating != null && primaryRating.source == "tmdb"
+                    val metaAnnotated = remember(
+                        s.statusLabel,
+                        s.isOngoing,
+                        countText,
+                        s.releaseYear,
+                        primaryRating,
+                        useInlineTmdbScore,
+                    ) {
+                        buildAnnotatedString {
+                            var hasAny = false
+                            if (s.statusLabel.isNotBlank()) {
+                                if (s.isOngoing) {
+                                    appendInlineContent("dot", "•")
+                                }
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (s.isOngoing) Color(0xFF7BF2AE) else Color.White.copy(alpha = 0.88f),
+                                    )
+                                ) {
+                                    append(s.statusLabel)
+                                }
+                                hasAny = true
+                            }
+                            if (countText.isNotBlank()) {
+                                if (hasAny) append("   ")
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                    )
+                                ) {
+                                    append(countText)
+                                }
+                                hasAny = true
+                            }
+                            if (s.releaseYear.isNotBlank()) {
+                                if (hasAny) append("   ")
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.Normal,
+                                        color = Color.White.copy(alpha = 0.68f),
+                                    )
+                                ) {
+                                    append(s.releaseYear)
+                                }
+                                hasAny = true
+                            }
+                            if (useInlineTmdbScore && primaryRating != null) {
+                                if (hasAny) append("   ")
+                                appendInlineContent("star", "★")
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White.copy(alpha = 0.96f),
+                                    )
+                                ) {
+                                    append(String.format(Locale.US, "%.1f", primaryRating.value))
+                                }
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -231,61 +339,21 @@ internal fun HomeHeroBanner(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (s.statusLabel.isNotBlank()) {
-                                HeroStatusText(
-                                    label = s.statusLabel,
-                                    isOngoing = s.isOngoing,
-                                )
-                            }
-                            if (countText.isNotBlank()) {
+                            if (metaAnnotated.isNotEmpty()) {
                                 Text(
-                                    text = countText,
-                                    style = HERO_META_BASE_STYLE.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color.White.copy(alpha = 0.88f),
-                                    ),
+                                    text = metaAnnotated,
+                                    inlineContent = inlineContent,
+                                    style = HERO_META_BASE_STYLE,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (s.releaseYear.isNotBlank()) {
-                                Text(
-                                    text = s.releaseYear,
-                                    style = HERO_META_BASE_STYLE.copy(
-                                        fontWeight = FontWeight.Normal,
-                                        color = Color.White.copy(alpha = 0.68f),
-                                    ),
-                                    maxLines = 1,
+                            if (primaryRating != null && !useInlineTmdbScore) {
+                                MultiRatingsRow(
+                                    ratings = listOf(primaryRating),
+                                    enabledSources = setOf(primaryRating.source),
+                                    textColor = Color.White,
                                 )
-                            }
-                            if (primaryRating != null) {
-                                if (primaryRating.source == "tmdb") {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Star,
-                                            contentDescription = null,
-                                            tint = Color(0xFFFFC94D),
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                        Text(
-                                            text = String.format(Locale.US, "%.1f", primaryRating.value),
-                                            style = HERO_META_BASE_STYLE.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White.copy(alpha = 0.96f),
-                                            ),
-                                            maxLines = 1,
-                                        )
-                                    }
-                                } else {
-                                    MultiRatingsRow(
-                                        ratings = listOf(primaryRating),
-                                        enabledSources = setOf(primaryRating.source),
-                                        textColor = Color.White,
-                                    )
-                                }
                             }
                         }
 
@@ -320,35 +388,5 @@ internal fun HomeHeroBanner(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun HeroStatusText(
-    label: String,
-    isOngoing: Boolean,
-) {
-    val fg = if (isOngoing) Color(0xFF7BF2AE) else Color.White.copy(alpha = 0.88f)
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (isOngoing) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF7BF2AE)),
-            )
-        }
-        Text(
-            text = label,
-            style = HERO_META_BASE_STYLE.copy(
-                fontWeight = FontWeight.SemiBold,
-                color = fg,
-            ),
-            maxLines = 1,
-        )
     }
 }

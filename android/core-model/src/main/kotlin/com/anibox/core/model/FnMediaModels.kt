@@ -29,6 +29,9 @@ data class FnMediaItem(
     val watchedSec: Double = 0.0,
     val durationSec: Double = 0.0,
     val tmdbId: Int = 0,
+    val localEpisodeCount: Int = 0,
+    val totalEpisodeCount: Int = 0,
+    val status: String = "",
 ) {
     val progress: Float
         get() = if (durationSec > 1.0) (watchedSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f

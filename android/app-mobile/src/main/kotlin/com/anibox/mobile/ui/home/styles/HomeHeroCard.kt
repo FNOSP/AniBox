@@ -20,7 +20,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.TextStyle
+import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -95,6 +100,7 @@ internal fun HomeHeroBanner(
 
             val countText = when {
                 s.subtitle == "Movie" && s.runtimeMin > 0 -> "${s.runtimeMin} 分钟"
+                s.episodeCount > 0 && s.isOngoing -> "更新至 ${s.episodeCount} 集"
                 s.episodeCount > 0 -> "共 ${s.episodeCount} 集"
                 else -> ""
             }
@@ -177,35 +183,19 @@ internal fun HomeHeroBanner(
                         )
                     }
 
-                    // 2. 底部同线：左侧 [单评分 + 无边框状态 + 集数 + 年份] | 右侧 [分页胶囊点]
+                    // 2. 底部同线：左侧 [更新状态 -> 飞牛真实集数 -> 年份 -> 评分(无TMDB大标)] | 右侧 [分页胶囊点]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val hasMetaDetails = s.statusLabel.isNotBlank() || countText.isNotBlank() || s.releaseYear.isNotBlank()
                         Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(end = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (primaryRating != null) {
-                                MultiRatingsRow(
-                                    ratings = listOf(primaryRating),
-                                    enabledSources = setOf(primaryRating.source),
-                                    textColor = Color.White,
-                                )
-                                if (hasMetaDetails) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(1.dp)
-                                            .height(10.dp)
-                                            .background(Color.White.copy(alpha = 0.28f)),
-                                    )
-                                }
-                            }
                             if (s.statusLabel.isNotBlank()) {
                                 HeroStatusBadge(
                                     label = s.statusLabel,
@@ -227,9 +217,40 @@ internal fun HomeHeroBanner(
                                     text = s.releaseYear,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Normal,
-                                    color = Color.White.copy(alpha = 0.66f),
+                                    color = Color.White.copy(alpha = 0.68f),
                                     maxLines = 1,
                                 )
+                            }
+                            if (primaryRating != null) {
+                                if (primaryRating.source == "tmdb") {
+                                    // 首页轮播去掉彩色 TMDB 大方块标，改用极简金星 + 等宽分数
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Star,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFFC94D),
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "%.1f", primaryRating.value),
+                                            style = TextStyle(
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White.copy(alpha = 0.94f),
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                        )
+                                    }
+                                } else {
+                                    MultiRatingsRow(
+                                        ratings = listOf(primaryRating),
+                                        enabledSources = setOf(primaryRating.source),
+                                        textColor = Color.White,
+                                    )
+                                }
                             }
                         }
 

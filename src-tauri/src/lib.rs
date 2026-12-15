@@ -148,6 +148,8 @@ mod playback_speed;
 mod player;
 mod proxy;
 mod tmdb;
+// [mdblist] 多平台聚合评分（TMDB / IMDb / 烂番茄 / Letterboxd / Trakt，走自建中转统一缓存）
+mod mdblist;
 // [discover-hub] 桌面端 Trakt 接入（OAuth 设备流 + 加密落盘 + 公开发现 + 追剧/历史同步）
 mod trakt;
 mod trakt_sync;
@@ -5536,6 +5538,8 @@ pub fn run() {
                 trakt_sync::trakt_sync_history,
                 trakt_sync::trakt_scrobble,
                 trakt_sync::trakt_scrobble_guid,
+                // [mdblist] 多平台聚合评分（走自建中转统一缓存）
+                mdblist::mdblist_ratings,
                 $($extra)*
             ]
         };

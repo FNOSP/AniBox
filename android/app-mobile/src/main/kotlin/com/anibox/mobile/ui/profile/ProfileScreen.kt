@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -133,6 +134,8 @@ fun ProfileScreen(
 
     var showAccountDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
+    var showRatingDisplayDialog by remember { mutableStateOf(false) }
+    val ratingDisplayConfig by RatingDisplayPrefStore.observe(context).collectAsState()
     var showPlatformDialog by remember { mutableStateOf(false) }
     var showDanmakuDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -428,7 +431,9 @@ fun ProfileScreen(
             hwdecEnabled = hwdecEnabled,
             cacheSizeText = formatCacheSize(cacheBytes),
             cacheHint = cacheClearedHint,
+            ratingSummaryText = ratingDisplayConfig.summaryText(),
             onToggleTheme = onToggleTheme,
+            onOpenRatingDisplay = { showRatingDisplayDialog = true },
             onOpenShaderPicker = { showShaderDialog = true },
             onToggleHwdec = onToggleHwdec,
             onOpenDiagnosticsLab = { showDiagnosticsLab = true },
@@ -448,6 +453,22 @@ fun ProfileScreen(
             },
             onOpenAbout = { showAboutDialog = true },
             onDismiss = { showSettingsDialog = false },
+        )
+    }
+
+    if (showRatingDisplayDialog) {
+        RatingDisplayDialog(
+            config = ratingDisplayConfig,
+            onToggleHomeBanner = { enabled ->
+                RatingDisplayPrefStore.update(context) { it.copy(showOnHomeBanner = enabled) }
+            },
+            onToggleSource = { source, enabled ->
+                RatingDisplayPrefStore.update(context) { cur ->
+                    val next = if (enabled) cur.enabledSources + source else cur.enabledSources - source
+                    cur.copy(enabledSources = next)
+                }
+            },
+            onDismiss = { showRatingDisplayDialog = false },
         )
     }
 

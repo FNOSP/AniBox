@@ -20,6 +20,17 @@ import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+data class TmdbHeroEnrich(
+    val tmdbId: Int? = null,
+    val logoUrl: String? = null,
+    val posterUrl: String? = null,
+    val statusLabel: String = "",
+    val isOngoing: Boolean = false,
+    val episodeCount: Int = 0,
+    val runtimeMin: Int = 0,
+    val voteAverage: Double = 0.0,
+)
+
 /**
  * TMDB 元数据客户端（对齐 src-tauri/src/tmdb.rs + mirror_sign.rs）：
  * 负责拉取透明底中文片名 Logo、演职员/声优表、评分与评论、相关推荐。
@@ -40,7 +51,7 @@ class TmdbLogoClient(
         title: String,
         isMovie: Boolean = false,
         year: String = "",
-    ): String? = findTitleLogoAndId(title = title, isMovie = isMovie, year = year).second
+    ): String? = fetchHeroEnrich(title = title, isMovie = isMovie, year = year).logoUrl
 
     /**
      * 一次搜索同时返回 (tmdbId, logoUrl)，供首页横幅复用 tmdbId 拉取 MDBList 多平台评分。
@@ -49,18 +60,55 @@ class TmdbLogoClient(
         title: String,
         isMovie: Boolean = false,
         year: String = "",
-    ): Pair<Int?, String?> = withContext(Dispatchers.IO) {
-        if (!isConfigured || title.isBlank()) return@withContext (null to null)
+    ): Pair<Int?, String?> {
+        val enrich = fetchHeroEnrich(title = title, isMovie = isMovie, year = year)
+        return enrich.tmdbId to enrich.logoUrl
+    }
+
+    /**
+     * 一次 TMDB 详情请求拉齐首页轮播所需全部增强字段：
+     * tmdbId / 透明 Logo / 竖版封面兜底 / 连载状态（更新中/已完结/已上映）/ 总集数或片长 / TMDB 评分。
+     */
+    suspend fun fetchHeroEnrich(
+        title: String,
+        isMovie: Boolean = false,
+        year: String = "",
+    ): TmdbHeroEnrich = withContext(Dispatchers.IO) {
+        if (!isConfigured || title.isBlank()) return@withContext TmdbHeroEnrich()
         runCatching {
             val mt = if (isMovie) "movie" else "tv"
-            val id = searchTmdbId(title, mt) ?: return@runCatching (null to null)
+            val id = searchTmdbId(title, mt) ?: return@runCatching TmdbHeroEnrich()
             val detailPath = "/3/$mt/$id?language=zh-CN&append_to_response=images&include_image_language=zh-CN,zh,en,ja,ko,null"
-            val detail = getSigned(detailPath) ?: return@runCatching (id to null)
+            val detail = getSigned(detailPath) ?: return@runCatching TmdbHeroEnrich(tmdbId = id)
             val logos = (detail["images"] as? JsonObject)?.get("logos") as? JsonArray
-            val best = logos?.let { pickBestLogo(it) }
-            val url = best?.let { "$TMDB_MIRROR_BASE/img/t/p/w500$it" }
-            id to url
-        }.getOrDefault(null to null)
+            val bestLogo = logos?.let { pickBestLogo(it) }
+            val logoUrl = bestLogo?.let { "$TMDB_MIRROR_BASE/img/t/p/w500$it" }
+            val posterUrl = detail.str("poster_path")?.let { "$TMDB_MIRROR_BASE/img/t/p/w500$it" }
+
+            val rawStatus = detail.str("status").orEmpty()
+            val isOngoing = rawStatus == "Returning Series" || rawStatus == "In Production"
+            val statusLabel = when (rawStatus) {
+                "Returning Series" -> "更新中"
+                "Ended", "Canceled" -> "已完结"
+                "Released" -> "已上映"
+                "In Production" -> "制作中"
+                else -> ""
+            }
+            val episodeCount = detail.int("number_of_episodes") ?: 0
+            val runtimeMin = detail.int("runtime") ?: 0
+            val voteAverage = detail.double("vote_average") ?: 0.0
+
+            TmdbHeroEnrich(
+                tmdbId = id,
+                logoUrl = logoUrl,
+                posterUrl = posterUrl,
+                statusLabel = statusLabel,
+                isOngoing = isOngoing,
+                episodeCount = episodeCount,
+                runtimeMin = runtimeMin,
+                voteAverage = voteAverage,
+            )
+        }.getOrDefault(TmdbHeroEnrich())
     }
 
     /**

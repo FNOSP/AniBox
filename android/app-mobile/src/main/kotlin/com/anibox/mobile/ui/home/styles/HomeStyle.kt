@@ -3,6 +3,7 @@ package com.anibox.mobile.ui.home.styles
 import androidx.compose.ui.graphics.Color
 import com.anibox.core.model.FnHomeData
 import com.anibox.core.network.MultiRatingItem
+import com.anibox.core.network.TmdbHeroEnrich
 
 enum class HomeStyle(val label: String) {
     POSTER_GALLERY("方案A"),
@@ -25,6 +26,11 @@ data class ShowcaseSlide(
     val overview: String = "",
     val voteAverage: Double = 0.0,
     val ratings: List<MultiRatingItem> = emptyList(),
+    val releaseYear: String = "",
+    val statusLabel: String = "",
+    val isOngoing: Boolean = false,
+    val episodeCount: Int = 0,
+    val runtimeMin: Int = 0,
 )
 
 data class ShowcaseContinue(
@@ -96,6 +102,7 @@ object HomeShowcaseData {
     fun fromFnHomeData(
         data: FnHomeData?,
         heroRatingsByGuid: Map<String, List<MultiRatingItem>> = emptyMap(),
+        heroEnrichByGuid: Map<String, TmdbHeroEnrich> = emptyMap(),
     ): ResolvedHomeFeed {
         if (data == null || (data.libraries.isEmpty() && data.continueWatching.isEmpty())) {
             return previewFeed
@@ -104,9 +111,13 @@ object HomeShowcaseData {
         val slides = data.heroItems.mapIndexed { idx, item ->
             val (dom, sec, deep) = ACCENT_PALETTES[idx % ACCENT_PALETTES.size]
             val ratings = heroRatingsByGuid[item.guid].orEmpty()
+            val enrich = heroEnrichByGuid[item.guid]
+            val effectiveVote = item.voteAverage.takeIf { it > 0.0 }
+                ?: enrich?.voteAverage?.takeIf { it > 0.0 }
+                ?: 0.0
             val metaParts = buildList {
                 if (item.releaseYear.isNotBlank()) add(item.releaseYear)
-                if (item.voteAverage > 0.0) add(String.format("%.1f 分", item.voteAverage))
+                if (effectiveVote > 0.0) add(String.format("%.1f 分", effectiveVote))
                 val badge = item.badgeLabel
                 if (badge.isNotBlank() && badge != item.releaseYear) add(badge)
             }
@@ -119,12 +130,17 @@ object HomeShowcaseData {
                 dominant = dom,
                 secondary = sec,
                 deep = deep,
-                imagePath = item.backdropPath ?: item.posterPath,
-                posterPath = item.posterPath ?: item.backdropPath,
-                logoPath = item.logoPath,
+                imagePath = item.backdropPath ?: item.posterPath ?: enrich?.posterUrl,
+                posterPath = item.posterPath ?: enrich?.posterUrl ?: item.backdropPath,
+                logoPath = item.logoPath ?: enrich?.logoUrl,
                 overview = item.overview.replace("\n", " ").trim(),
-                voteAverage = item.voteAverage,
+                voteAverage = effectiveVote,
                 ratings = ratings,
+                releaseYear = item.releaseYear,
+                statusLabel = enrich?.statusLabel.orEmpty(),
+                isOngoing = enrich?.isOngoing == true,
+                episodeCount = enrich?.episodeCount ?: 0,
+                runtimeMin = enrich?.runtimeMin ?: 0,
             )
         }.ifEmpty { previewFeed.slides }
 

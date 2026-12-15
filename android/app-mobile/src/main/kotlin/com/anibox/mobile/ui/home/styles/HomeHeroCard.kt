@@ -196,8 +196,8 @@ internal fun HomeHeroBanner(
                             fallbackColorA = Color.Transparent,
                             fallbackColorB = Color.Transparent,
                             modifier = Modifier
-                                .fillMaxWidth(0.56f)
-                                .height(46.dp),
+                                .fillMaxWidth(0.72f)
+                                .height(64.dp),
                         )
                     } else {
                         Text(
@@ -312,7 +312,7 @@ internal fun HomeHeroBanner(
                                 }
                                 hasAny = true
                             }
-                            if (useInlineTmdbScore && primaryRating != null) {
+                            if (useInlineTmdbScore) {
                                 if (hasAny) append("   ")
                                 appendInlineContent("star", "★")
                                 withStyle(

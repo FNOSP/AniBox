@@ -405,49 +405,24 @@ fun LibraryDetailScreen(
                     }
                 }
 
-                // 当前字母筛选提示条（点击一键清除）
-                if (selectedLetter != null) {
+                if (selectedLetter != null && isLoadingAll) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = AniBoxSpace.lg, end = 44.dp, bottom = 8.dp),
+                            .padding(start = AniBoxSpace.lg, end = 44.dp, bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val chipBg = if (palette.isDark) {
-                            Color.White.copy(alpha = 0.14f)
-                        } else {
-                            Color.White.copy(alpha = 0.72f)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(chipBg)
-                                .clickable { selectedLetter = null }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Text(
-                                text = "首字母 $selectedLetter  ${displayedItems.size} $unitLabel",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.text0,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "清除字母筛选",
-                                tint = palette.text2,
-                                modifier = Modifier.size(13.dp),
-                            )
-                        }
-                        if (isLoadingAll) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                color = palette.primary,
-                                strokeWidth = 1.8.dp,
-                            )
-                        }
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            color = palette.text1,
+                            strokeWidth = 1.8.dp,
+                        )
+                        Text(
+                            text = "正在补齐索引...",
+                            fontSize = 12.sp,
+                            color = palette.text2,
+                        )
                     }
                 }
 

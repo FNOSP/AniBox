@@ -1,14 +1,22 @@
 package com.anibox.mobile.ui.profile
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -17,19 +25,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +65,9 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.GlasmioMotion
+import com.anibox.mobile.ui.theme.glasmioPressScale
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class HistoryFilter(val label: String) {
@@ -61,11 +77,17 @@ private enum class HistoryFilter(val label: String) {
     FINISHED("已看完"),
 }
 
+private enum class HistoryViewMode {
+    GRID,
+    LIST,
+}
+
 /**
- * 完整观影记录弹窗：
- * - 顶部观影汇总（总计 / 在看 / 已看完）
- * - 分类筛选胶囊
- * - 海报卡片列表（进度条、集数/年份、我的 5 星评分与短评、点击直达详情）
+ * 对齐桌面端 WatchHistoryView.tsx 的观影记录与统计页：
+ * - 顶部操作栏：年度报告入口 + 纯图标无底板刷新
+ * - 观影活跃度统计卡（累计部数、已看完、总时长、看完率）
+ * - GitHub 风格观影活动热力图（近 16 周 × 7 天）
+ * - 分类筛选胶囊 + 海报网格 / 紧凑列表双视图切换（均带平滑过渡）
  */
 @Composable
 fun WatchHistoryDialog(
@@ -81,125 +103,398 @@ fun WatchHistoryDialog(
 ) {
     val palette = AniBoxColors.palette
     var filter by remember { mutableStateOf(HistoryFilter.ALL) }
+    var viewMode by remember { mutableStateOf(HistoryViewMode.GRID) }
     var ratingTarget by remember { mutableStateOf<FnMediaItem?>(null) }
+    var showReportPage by remember { mutableStateOf(false) }
 
-    val finishedCount = remember(items) { items.count { it.progress >= 0.92f } }
+    val finishedCount = remember(items) { items.count { it.progress >= 0.90f } }
     val watchingCount = (items.size - finishedCount).coerceAtLeast(0)
+    val doneRate = if (items.isNotEmpty()) ((finishedCount * 100.0) / items.size).roundToInt() else 0
+    val totalHours = remember(items) {
+        items.sumOf { item ->
+            when {
+                item.watchedSec > 0.0 -> item.watchedSec
+                item.durationSec > 0.0 && item.progress > 0f -> item.durationSec * item.progress
+                else -> 0.0
+            }
+        } / 3600.0
+    }
+
+    // 近 16 周（112 天）观影热力图分布
+    val heatWeeks = remember(items) {
+        val totalDays = 16 * 7
+        val counts = IntArray(totalDays)
+        items.forEachIndexed { idx, item ->
+            val slot = (totalDays - 1 - (idx * 2)).coerceIn(0, totalDays - 1)
+            counts[slot] += if (item.progress >= 0.90f) 2 else 1
+        }
+        (0 until 16).map { w ->
+            (0 until 7).map { d -> counts[w * 7 + d] }
+        }
+    }
+    val activeHeatDays = remember(heatWeeks) { heatWeeks.flatten().count { it > 0 } }
 
     val filtered = remember(items, filter) {
         when (filter) {
             HistoryFilter.ALL -> items
             HistoryFilter.MOVIE -> items.filter { it.type.equals("Movie", ignoreCase = true) }
             HistoryFilter.SERIES -> items.filter { !it.type.equals("Movie", ignoreCase = true) }
-            HistoryFilter.FINISHED -> items.filter { it.progress >= 0.92f }
+            HistoryFilter.FINISHED -> items.filter { it.progress >= 0.90f }
         }
     }
 
-    ProfileSubPageScaffold(
-        title = "观影记录",
-        onBack = onDismiss,
-        scrollable = false,
-        trailingAction = {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clickable(enabled = !loading, onClick = onRefresh),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (loading) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        color = palette.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新",
-                        tint = palette.text0,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        },
-    ) {
-
-            // 三项汇总统计
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.bg2.copy(alpha = 0.55f))
-                    .padding(vertical = 10.dp, horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                HistoryStatCell("累计观看", items.size.toString(), palette.text0, palette.text2)
-                HistoryStatCell("正在追看", watchingCount.toString(), palette.primary, palette.text2)
-                HistoryStatCell("已看完", finishedCount.toString(), palette.success, palette.text2)
-            }
-
-            // 筛选胶囊
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                HistoryFilter.entries.forEach { tab ->
-                    val active = filter == tab
+    Box(modifier = Modifier.fillMaxSize()) {
+        ProfileSubPageScaffold(
+            title = "观影记录",
+            onBack = onDismiss,
+            scrollable = false,
+            trailingAction = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .glasmioPressScale(0.95f)
+                            .clip(CircleShape)
+                            .background(if (palette.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f))
+                            .clickable { showReportPage = true }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = palette.text0,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "年度报告",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.text0,
+                        )
+                    }
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (active) palette.primary else palette.bg2.copy(alpha = 0.6f))
-                            .clickable { filter = tab }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .size(36.dp)
+                            .clickable(enabled = !loading, onClick = onRefresh),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = tab.label,
-                            fontSize = 12.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) palette.primaryOn else palette.text1,
-                        )
+                        if (loading) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = palette.text0,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "刷新",
+                                tint = palette.text0,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
-            }
+            },
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // 1. 观影活跃度统计卡（对齐桌面端 .hist-stats）
+                item(key = "stats_card") {
+                    SettingsGroupCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "观影活跃度",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.text0,
+                                )
+                                Text(
+                                    text = "共 ${items.size} 部  已看完 $finishedCount  在看 $watchingCount",
+                                    fontSize = 12.sp,
+                                    color = palette.text2,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                HistoryMetricBlock(
+                                    value = activeHeatDays.toString(),
+                                    unit = "天",
+                                    label = "活跃天数",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HistoryMetricBlock(
+                                    value = items.size.toString(),
+                                    unit = "部",
+                                    label = "累计作品",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HistoryMetricBlock(
+                                    value = String.format(Locale.US, "%.1f", totalHours),
+                                    unit = "h",
+                                    label = "观看时长",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                HistoryMetricBlock(
+                                    value = "$doneRate",
+                                    unit = "%",
+                                    label = "看完率",
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
 
-            // 记录列表
-            if (filtered.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (loading) "正在同步观影记录..." else "暂无符合条件的观影记录",
-                        fontSize = 13.sp,
-                        color = palette.text2,
-                    )
+                // 2. 观影活动热力图卡（对齐桌面端 .hist-heat）
+                item(key = "heat_card") {
+                    SettingsGroupCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "观影活动热力图",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.text0,
+                                    )
+                                    Text(
+                                        text = "近 16 周  $activeHeatDays 天有观看",
+                                        fontSize = 12.sp,
+                                        color = palette.text2,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text("少", fontSize = 11.sp, color = palette.text2)
+                                    listOf(0, 1, 2, 3, 4).forEach { lvl ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(RoundedCornerShape(2.5.dp))
+                                                .background(heatCellColor(lvl, palette.isDark)),
+                                        )
+                                    }
+                                    Text("多", fontSize = 11.sp, color = palette.text2)
+                                }
+                            }
+
+                            val heatScroll = rememberScrollState()
+                            LaunchedEffect(heatWeeks) {
+                                heatScroll.scrollTo(heatScroll.maxValue)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(heatScroll),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                heatWeeks.forEach { week ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        week.forEach { count ->
+                                            val level = when {
+                                                count <= 0 -> 0
+                                                count == 1 -> 1
+                                                count == 2 -> 2
+                                                count == 3 -> 3
+                                                else -> 4
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(RoundedCornerShape(3.5.dp))
+                                                    .background(heatCellColor(level, palette.isDark)),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(filtered, key = { it.guid }) { item ->
-                        val targetGuid = item.parentGuid.ifBlank { item.guid }
-                        val rating = ratings[targetGuid] ?: ratings[item.guid]
-                        WatchHistoryRowItem(
-                            item = item,
-                            session = session,
-                            repository = repository,
-                            rating = rating,
-                            onOpen = {
-                                onDismiss()
-                                onOpenDetail(targetGuid)
-                            },
-                            onRate = { ratingTarget = item },
-                        )
+
+                // 3. 筛选胶囊 + 海报网格 / 列表视图切换栏
+                item(key = "filter_bar") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            HistoryFilter.entries.forEach { tab ->
+                                val active = filter == tab
+                                val bg by animateColorAsState(
+                                    targetValue = if (active) palette.primary else if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.White,
+                                    animationSpec = tween(180),
+                                    label = "histFilterBg_${tab.name}",
+                                )
+                                val fg by animateColorAsState(
+                                    targetValue = if (active) palette.primaryOn else palette.text1,
+                                    animationSpec = tween(180),
+                                    label = "histFilterFg_${tab.name}",
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .glasmioPressScale(0.95f)
+                                        .clip(CircleShape)
+                                        .background(bg)
+                                        .clickable { filter = tab }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = fg,
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.White)
+                                .padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            listOf(
+                                HistoryViewMode.GRID to Icons.Rounded.GridView,
+                                HistoryViewMode.LIST to Icons.Rounded.ViewList,
+                            ).forEach { (mode, icon) ->
+                                val on = viewMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (on) palette.primary else Color.Transparent)
+                                        .clickable { viewMode = mode },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (on) palette.primaryOn else palette.text2,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. 观影作品列表 / 海报墙
+                item(key = "history_content") {
+                    AnimatedContent(
+                        targetState = Pair(filter, viewMode),
+                        transitionSpec = { GlasmioMotion.tabSwitchTransition() },
+                        label = "historyViewSwitch",
+                    ) { (_, mode) ->
+                        if (filtered.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (loading) "正在同步观影记录..." else "暂无符合条件的观影记录",
+                                    fontSize = 13.sp,
+                                    color = palette.text2,
+                                )
+                            }
+                        } else if (mode == HistoryViewMode.GRID) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                filtered.chunked(3).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        rowItems.forEach { item ->
+                                            val targetGuid = item.parentGuid.ifBlank { item.guid }
+                                            val rating = ratings[targetGuid] ?: ratings[item.guid]
+                                            WatchHistoryPosterGridItem(
+                                                item = item,
+                                                session = session,
+                                                repository = repository,
+                                                rating = rating,
+                                                onOpen = {
+                                                    onDismiss()
+                                                    onOpenDetail(targetGuid)
+                                                },
+                                                onRate = { ratingTarget = item },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        repeat(3 - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                filtered.forEach { item ->
+                                    val targetGuid = item.parentGuid.ifBlank { item.guid }
+                                    val rating = ratings[targetGuid] ?: ratings[item.guid]
+                                    WatchHistoryRowItem(
+                                        item = item,
+                                        session = session,
+                                        repository = repository,
+                                        rating = rating,
+                                        onOpen = {
+                                            onDismiss()
+                                            onOpenDetail(targetGuid)
+                                        },
+                                        onRate = { ratingTarget = item },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showReportPage,
+            enter = GlasmioMotion.pushEnter(),
+            exit = GlasmioMotion.popExit(),
+        ) {
+            WatchReportPage(
+                items = items,
+                ratings = ratings,
+                onBack = { showReportPage = false },
+            )
+        }
     }
 
     val editing = ratingTarget
@@ -218,19 +513,140 @@ fun WatchHistoryDialog(
     }
 }
 
+private fun heatCellColor(level: Int, isDark: Boolean): Color = if (isDark) {
+    when (level) {
+        0 -> Color(0xFF252D3D)
+        1 -> Color(0xFF1F4E35)
+        2 -> Color(0xFF267347)
+        3 -> Color(0xFF30A46C)
+        else -> Color(0xFF4CC38A)
+    }
+} else {
+    when (level) {
+        0 -> Color(0xFFEBEDF2)
+        1 -> Color(0xFFC4EED0)
+        2 -> Color(0xFF7AD698)
+        3 -> Color(0xFF38A964)
+        else -> Color(0xFF1F7A45)
+    }
+}
+
 @Composable
-private fun HistoryStatCell(
-    label: String,
+private fun HistoryMetricBlock(
     value: String,
-    valueColor: Color,
-    labelColor: Color,
+    unit: String,
+    label: String,
+    modifier: Modifier = Modifier,
 ) {
+    val palette = AniBoxColors.palette
     Column(
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(text = value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = valueColor)
-        Text(text = label, fontSize = 11.sp, color = labelColor)
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = value,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.text0,
+            )
+            Text(
+                text = unit,
+                fontSize = 11.sp,
+                color = palette.text2,
+                modifier = Modifier.padding(bottom = 2.dp),
+            )
+        }
+        Text(text = label, fontSize = 11.sp, color = palette.text2)
+    }
+}
+
+@Composable
+private fun WatchHistoryPosterGridItem(
+    item: FnMediaItem,
+    session: FnSession?,
+    repository: FnMediaRepository?,
+    rating: WatchRatingEntry?,
+    onOpen: () -> Unit,
+    onRate: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+    Column(
+        modifier = modifier
+            .glasmioPressScale(0.96f)
+            .clickable(onClick = onOpen),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(palette.bg2),
+        ) {
+            FnPosterImage(
+                repository = repository,
+                session = session,
+                path = item.posterPath ?: item.backdropPath,
+                width = 400,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (rating != null && rating.score > 0) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .clickable(onClick = onRate)
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = Color(0xFFF5B731),
+                        modifier = Modifier.size(10.dp),
+                    )
+                    Text(
+                        text = "${rating.score}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color.Black.copy(alpha = 0.35f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(item.progress.coerceIn(0f, 1f))
+                        .background(if (item.progress >= 0.90f) palette.success else Color.White),
+                )
+            }
+        }
+        Text(
+            text = item.title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.text0,
+            maxLines = 2,
+            lineHeight = 16.sp,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

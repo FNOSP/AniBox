@@ -1,6 +1,11 @@
 package com.anibox.mobile.ui.library
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import com.anibox.mobile.ui.theme.GlasmioMotion
+import com.anibox.mobile.ui.theme.glasmioPressScale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,26 +126,32 @@ fun DiscoverFlowContent(
                     selected = rankTab,
                     onSelect = onSelectRankTab,
                 )
-                if (rankItems.isEmpty() && rankTab.key in loadingKeys) {
-                    DiscoverShelfSkeleton(heightDp = 186)
-                } else {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        itemsIndexed(rankItems.take(15), key = { _, it -> "rank_${it.tmdbId}" }) { idx, item ->
-                            DiscoverPosterTile(
-                                session = session,
-                                repository = repository,
-                                title = item.title,
-                                subtitle = item.year.ifBlank { if (item.mediaType == "movie") "电影" else "剧集" },
-                                posterUrl = item.posterUrl,
-                                score = item.voteAverage,
-                                rankNumber = idx + 1,
-                                inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
-                                onClick = { onClickTmdb(item) },
-                                modifier = Modifier.width(114.dp),
-                            )
+                AnimatedContent(
+                    targetState = rankTab.key,
+                    transitionSpec = { GlasmioMotion.tabSwitchTransition() },
+                    label = "rankShelfSwitch",
+                ) { tabKey ->
+                    if (rankItems.isEmpty() && tabKey in loadingKeys) {
+                        DiscoverShelfSkeleton(heightDp = 186)
+                    } else {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            itemsIndexed(rankItems.take(15), key = { _, it -> "${tabKey}_${it.tmdbId}" }) { idx, item ->
+                                DiscoverPosterTile(
+                                    session = session,
+                                    repository = repository,
+                                    title = item.title,
+                                    subtitle = item.year.ifBlank { if (item.mediaType == "movie") "电影" else "剧集" },
+                                    posterUrl = item.posterUrl,
+                                    score = item.voteAverage,
+                                    rankNumber = idx + 1,
+                                    inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
+                                    onClick = { onClickTmdb(item) },
+                                    modifier = Modifier.width(114.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -214,26 +226,32 @@ fun DiscoverFlowContent(
                     selected = ambientTab,
                     onSelect = onSelectAmbientTab,
                 )
-                if (ambientItems.isEmpty() && ambientTab.key in loadingKeys) {
-                    DiscoverShelfSkeleton(heightDp = 186)
-                } else {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(ambientItems, key = { "amb_${it.tmdbId}" }) { item ->
-                            DiscoverPosterTile(
-                                session = session,
-                                repository = repository,
-                                title = item.title,
-                                subtitle = item.year,
-                                posterUrl = item.posterUrl,
-                                score = item.voteAverage,
-                                rankNumber = null,
-                                inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
-                                onClick = { onClickTmdb(item) },
-                                modifier = Modifier.width(114.dp),
-                            )
+                AnimatedContent(
+                    targetState = ambientTab.key,
+                    transitionSpec = { GlasmioMotion.tabSwitchTransition() },
+                    label = "ambientShelfSwitch",
+                ) { tabKey ->
+                    if (ambientItems.isEmpty() && tabKey in loadingKeys) {
+                        DiscoverShelfSkeleton(heightDp = 186)
+                    } else {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(ambientItems, key = { "${tabKey}_${it.tmdbId}" }) { item ->
+                                DiscoverPosterTile(
+                                    session = session,
+                                    repository = repository,
+                                    title = item.title,
+                                    subtitle = item.year,
+                                    posterUrl = item.posterUrl,
+                                    score = item.voteAverage,
+                                    rankNumber = null,
+                                    inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
+                                    onClick = { onClickTmdb(item) },
+                                    modifier = Modifier.width(114.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -249,26 +267,32 @@ fun DiscoverFlowContent(
                     selected = brandTab,
                     onSelect = onSelectBrandTab,
                 )
-                if (brandItems.isEmpty() && brandTab.key in loadingKeys) {
-                    DiscoverShelfSkeleton(heightDp = 186)
-                } else {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(brandItems, key = { "brand_${it.tmdbId}" }) { item ->
-                            DiscoverPosterTile(
-                                session = session,
-                                repository = repository,
-                                title = item.title,
-                                subtitle = item.year,
-                                posterUrl = item.posterUrl,
-                                score = item.voteAverage,
-                                rankNumber = null,
-                                inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
-                                onClick = { onClickTmdb(item) },
-                                modifier = Modifier.width(114.dp),
-                            )
+                AnimatedContent(
+                    targetState = brandTab.key,
+                    transitionSpec = { GlasmioMotion.tabSwitchTransition() },
+                    label = "brandShelfSwitch",
+                ) { tabKey ->
+                    if (brandItems.isEmpty() && tabKey in loadingKeys) {
+                        DiscoverShelfSkeleton(heightDp = 186)
+                    } else {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(brandItems, key = { "${tabKey}_${it.tmdbId}" }) { item ->
+                                DiscoverPosterTile(
+                                    session = session,
+                                    repository = repository,
+                                    title = item.title,
+                                    subtitle = item.year,
+                                    posterUrl = item.posterUrl,
+                                    score = item.voteAverage,
+                                    rankNumber = null,
+                                    inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
+                                    onClick = { onClickTmdb(item) },
+                                    modifier = Modifier.width(114.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -431,16 +455,22 @@ private fun DiscoverShelfHeader(
         ) {
             items(tabs, key = { it.key }) { def ->
                 val active = def.key == selected.key
+                val inactiveBg = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+                val chipBg by animateColorAsState(
+                    targetValue = if (active) palette.primary else inactiveBg,
+                    animationSpec = tween(200),
+                    label = "shelfChipBg_${def.key}",
+                )
+                val chipFg by animateColorAsState(
+                    targetValue = if (active) palette.primaryOn else palette.text1,
+                    animationSpec = tween(200),
+                    label = "shelfChipFg_${def.key}",
+                )
                 Box(
                     modifier = Modifier
+                        .glasmioPressScale(pressedScale = 0.94f)
                         .clip(RoundedCornerShape(999.dp))
-                        .then(
-                            if (active) {
-                                Modifier.background(palette.primary)
-                            } else {
-                                Modifier.liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
-                            }
-                        )
+                        .background(chipBg)
                         .clickable { onSelect(def) }
                         .padding(horizontal = 13.dp, vertical = 6.dp),
                 ) {
@@ -448,7 +478,7 @@ private fun DiscoverShelfHeader(
                         text = def.label,
                         fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (active) palette.primaryOn else palette.text1,
+                        color = chipFg,
                     )
                 }
             }

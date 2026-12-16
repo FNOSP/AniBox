@@ -1,0 +1,355 @@
+package com.anibox.mobile.ui.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.core.model.FnEpisode
+import com.anibox.core.model.FnTrackItem
+import com.anibox.core.model.MpvTrack
+import com.anibox.core.model.ShaderPreset
+import com.anibox.core.model.VideoAspectMode
+import com.anibox.core.network.DandanplayClient
+import com.anibox.core.network.DandanplayMatchResult
+import com.anibox.core.player.MpvPlayerController
+import com.anibox.core.player.PlayerUiState
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
+
+private val SPEED_OPTIONS = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
+
+/**
+ * 播放器右侧悬浮液态玻璃面板（承接桌面端 mpv 悬停弹窗：弹幕 / 字幕 / 音轨 / 超分 / 倍速 / 选集）。
+ */
+@Composable
+fun PlayerSideSheet(
+    sheet: PlayerPanelSheet,
+    controller: MpvPlayerController,
+    playerState: PlayerUiState,
+    dandanplayClient: DandanplayClient,
+    defaultDanmakuQuery: String,
+    activeEpisodeNum: Int,
+    danmakuConfig: DanmakuConfig,
+    danmakuStatus: String,
+    danmakuMatchTitle: String,
+    nasSubtitles: List<FnTrackItem>,
+    activeNasSubGuid: String?,
+    loadingNasSubGuid: String?,
+    skipConfig: SkipConfig,
+    episodes: List<FnEpisode>,
+    currentGuid: String?,
+    onSelectShader: (ShaderPreset) -> Unit,
+    onSelectAspect: (VideoAspectMode) -> Unit,
+    onSetHwdec: (String) -> Unit,
+    onToggleDeband: (Boolean) -> Unit,
+    onSelectToneMapping: (String) -> Unit,
+    onUpdateColorEq: (Int, Int, Int, Int) -> Unit,
+    onResetColorEq: () -> Unit,
+    onSelectSpeed: (Double) -> Unit,
+    onUpdateSkipConfig: (SkipConfig) -> Unit,
+    onSkipIntroNow: () -> Unit,
+    onSelectAudio: (Int) -> Unit,
+    onSelectSubtitle: (Int?) -> Unit,
+    onSelectNasSubtitle: (FnTrackItem) -> Unit,
+    onUpdateDanmakuConfig: (DanmakuConfig) -> Unit,
+    onApplyManualDanmaku: (DandanplayMatchResult) -> Unit,
+    onReloadDanmaku: () -> Unit,
+    onSelectEpisode: (FnEpisode) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val title = when (sheet) {
+        PlayerPanelSheet.DANMAKU -> "弹幕设置"
+        PlayerPanelSheet.SUBTITLE -> "字幕轨道"
+        PlayerPanelSheet.AUDIO -> "音轨切换"
+        PlayerPanelSheet.SHADER -> "画质与超分"
+        PlayerPanelSheet.SPEED -> "播放倍速"
+        PlayerPanelSheet.SKIP -> "跳过片头片尾"
+        PlayerPanelSheet.EPISODES -> "选集 (${episodes.size})"
+        PlayerPanelSheet.STATS -> "视频详情"
+    }
+
+    val layout = LocalAniBoxLayout.current
+    val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
+    val isWideSheet = sheet == PlayerPanelSheet.STATS || sheet == PlayerPanelSheet.SHADER ||
+        sheet == PlayerPanelSheet.SKIP || sheet == PlayerPanelSheet.DANMAKU
+    val sheetWidth = when {
+        isTabletUi && isWideSheet -> 446.dp
+        isTabletUi -> 392.dp
+        isWideSheet -> 388.dp
+        else -> 336.dp
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(sheetWidth)
+            .background(
+                Brush.horizontalGradient(
+                    0.00f to Color(0x000D0F14),
+                    0.07f to Color(0x330D0F14),
+                    0.15f to Color(0x880D0F14),
+                    0.23f to Color(0xCC0D0F14),
+                    0.38f to Color(0xE00D0F14),
+                    1.00f to Color(0xEE0D0F14),
+                )
+            )
+            .padding(
+                start = if (isTabletUi) 88.dp else 82.dp,
+                end = if (isTabletUi) 24.dp else 20.dp,
+                top = if (isTabletUi) 22.dp else 16.dp,
+                bottom = if (isTabletUi) 20.dp else 16.dp,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = if (isTabletUi) 18.sp else 15.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            MpvControlButton(onClick = onDismiss, size = if (isTabletUi) 38.dp else 30.dp) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "关闭",
+                    tint = PlayerGlassTokens.MutedText,
+                    modifier = Modifier.size(if (isTabletUi) 22.dp else 18.dp),
+                )
+            }
+        }
+
+        HorizontalDivider(
+            color = Color.White.copy(alpha = 0.08f),
+            thickness = 0.6.dp,
+            modifier = Modifier.padding(top = 8.dp, bottom = 10.dp),
+        )
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            when (sheet) {
+                PlayerPanelSheet.SHADER -> {
+                    item {
+                        PlayerQualitySheetContent(
+                            state = playerState,
+                            onSetHwdec = onSetHwdec,
+                            onSelectShader = onSelectShader,
+                            onToggleDeband = onToggleDeband,
+                            onSelectToneMapping = onSelectToneMapping,
+                            onUpdateColorEq = onUpdateColorEq,
+                            onResetColorEq = onResetColorEq,
+                        )
+                    }
+                }
+
+                PlayerPanelSheet.SPEED -> {
+                    items(SPEED_OPTIONS) { s ->
+                        SheetOptionRow(
+                            label = if (s == 1.0) "1.0x 正常" else "${s}x",
+                            selected = kotlin.math.abs(playerState.speed - s) < 0.01,
+                            onClick = { onSelectSpeed(s) },
+                        )
+                    }
+                }
+
+                PlayerPanelSheet.SKIP -> {
+                    item {
+                        PlayerSkipSheetContent(
+                            config = skipConfig,
+                            positionSec = playerState.positionSec,
+                            durationSec = playerState.durationSec,
+                            onUpdateConfig = onUpdateSkipConfig,
+                            onSkipIntroNow = onSkipIntroNow,
+                        )
+                    }
+                }
+
+                PlayerPanelSheet.AUDIO -> {
+                    if (playerState.audioTracks.isEmpty()) {
+                        item { SheetEmptyHint("当前视频无可选音轨") }
+                    } else {
+                        items(playerState.audioTracks, key = { it.id }) { track ->
+                            SheetOptionRow(
+                                label = track.displayLabel,
+                                selected = track.id == playerState.currentAid || track.selected,
+                                onClick = { onSelectAudio(track.id) },
+                            )
+                        }
+                    }
+                }
+
+                PlayerPanelSheet.SUBTITLE -> {
+                    item {
+                        SheetOptionRow(
+                            label = "关闭字幕",
+                            selected = playerState.currentSid <= 0 && activeNasSubGuid == null,
+                            onClick = { onSelectSubtitle(null) },
+                        )
+                    }
+                    if (playerState.subtitleTracks.isNotEmpty()) {
+                        items(playerState.subtitleTracks, key = { "mpv_${it.id}" }) { track ->
+                            SheetOptionRow(
+                                label = track.displayLabel,
+                                selected = activeNasSubGuid == null && (track.id == playerState.currentSid || track.selected),
+                                onClick = { onSelectSubtitle(track.id) },
+                            )
+                        }
+                    }
+                    if (nasSubtitles.isNotEmpty()) {
+                        item {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "飞牛 NAS 字幕",
+                                color = PlayerGlassTokens.MutedText,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
+                        items(nasSubtitles, key = { "nas_${it.guid}" }) { sub ->
+                            val subLabel = buildList {
+                                if (sub.title.isNotBlank()) add(sub.title)
+                                if (sub.language.isNotBlank() && !sub.title.contains(sub.language, true)) add(sub.language)
+                                if (sub.codec.isNotBlank()) add(sub.codec.uppercase())
+                            }.joinToString(" / ").ifBlank { "外挂字幕" }
+                            val isLoading = loadingNasSubGuid == sub.guid
+                            SheetOptionRow(
+                                label = if (isLoading) "正在加载 $subLabel..." else subLabel,
+                                selected = activeNasSubGuid == sub.guid,
+                                onClick = { if (!isLoading) onSelectNasSubtitle(sub) },
+                            )
+                        }
+                    }
+                    if (playerState.subtitleTracks.isEmpty() && nasSubtitles.isEmpty()) {
+                        item { SheetEmptyHint("当前视频暂无可用字幕轨") }
+                    }
+                }
+
+                PlayerPanelSheet.DANMAKU -> {
+                    item {
+                        PlayerDanmakuSheetContent(
+                            dandanplayClient = dandanplayClient,
+                            defaultQuery = defaultDanmakuQuery,
+                            activeEpisodeNum = activeEpisodeNum,
+                            config = danmakuConfig,
+                            danmakuStatus = danmakuStatus,
+                            danmakuMatchTitle = danmakuMatchTitle,
+                            onUpdateConfig = onUpdateDanmakuConfig,
+                            onApplyMatch = onApplyManualDanmaku,
+                            onReloadAuto = onReloadDanmaku,
+                        )
+                    }
+                }
+
+                PlayerPanelSheet.EPISODES -> {
+                    items(episodes, key = { it.guid }) { ep ->
+                        val isCurrent = ep.guid == currentGuid
+                        val label = buildString {
+                            append("第 ${ep.episodeNumber} 集")
+                            val clean = ep.title.trim()
+                            if (clean.isNotBlank() && !clean.replace(" ", "").startsWith("第${ep.episodeNumber}集")) {
+                                append("  ")
+                                append(clean)
+                            }
+                        }
+                        SheetOptionRow(
+                            label = label,
+                            selected = isCurrent,
+                            onClick = { onSelectEpisode(ep) },
+                        )
+                    }
+                }
+
+                PlayerPanelSheet.STATS -> {
+                    item {
+                        PlayerStatsSheetContent(
+                            controller = controller,
+                            aspectMode = playerState.aspectMode,
+                            onSelectAspect = onSelectAspect,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) PlayerGlassTokens.SeekFg else Color.White.copy(alpha = 0.90f),
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = PlayerGlassTokens.SeekFg,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetEmptyHint(text: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = text, color = PlayerGlassTokens.MutedText, fontSize = 12.sp)
+    }
+}

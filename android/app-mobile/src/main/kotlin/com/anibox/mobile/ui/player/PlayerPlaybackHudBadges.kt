@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.MpvMediaStats
 import com.anibox.core.model.ShaderPreset
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import java.util.Locale
 
 /**
@@ -51,8 +52,15 @@ fun PlayerPlaybackHudBadges(
     mediaStats: MpvMediaStats?,
     modifier: Modifier = Modifier,
 ) {
+    val layout = LocalAniBoxLayout.current
+    val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
     val topPadding by animateDpAsState(
-        targetValue = if (controlsVisible) 58.dp else 14.dp,
+        targetValue = when {
+            controlsVisible && isTabletUi -> 78.dp
+            controlsVisible -> 58.dp
+            isTabletUi -> 20.dp
+            else -> 14.dp
+        },
         animationSpec = tween(220),
         label = "hud_top_offset",
     )

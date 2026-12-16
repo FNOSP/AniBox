@@ -407,11 +407,7 @@ fun FullPlayerScreen(
         if (queryTitle.isBlank()) return@LaunchedEffect
         danmakuItems = emptyList()
         val enabledCustom = danmakuSourceSettings.customSources.filter { it.enabled && it.baseUrl.isNotBlank() }
-        danmakuStatus = if (enabledCustom.isNotEmpty()) {
-            "正在匹配弹弹play 与 ${enabledCustom.size} 个自建源..."
-        } else {
-            "正在匹配弹弹play 弹幕..."
-        }
+        danmakuStatus = "正在匹配弹幕..."
         danmakuMatchTitle = ""
 
         val (primaryRes, customResults) = coroutineScope {
@@ -426,16 +422,13 @@ fun FullPlayerScreen(
             }
             val customDeferreds = enabledCustom.map { src ->
                 async {
-                    val base = if (src.token.isNotBlank() && !src.baseUrl.endsWith("/${src.token}")) {
-                        src.baseUrl.trimEnd('/')
-                    } else {
-                        src.baseUrl.trimEnd('/')
-                    }
                     runCatching {
                         DandanplayClient(
                             appId = "",
                             appSecret = "",
-                            baseUrl = base,
+                            baseUrl = src.baseUrl,
+                            token = src.token,
+                            sourceName = src.name,
                         ).fetchDanmakuForEpisode(
                             seriesTitle = queryTitle,
                             episodeNumber = activeEpisodeNum,
@@ -619,15 +612,8 @@ fun FullPlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 2b. 起播信息角标（左上角：弹幕平台与数据 + 着色器模式；右上角：视频格式 + 音频格式）
-        val dmSourceCfg = remember(context, danmakuReloadTick) {
-            com.anibox.mobile.ui.profile.DanmakuSourceStore(context).load()
-        }
-        val dmPlatformName = when {
-            !danmakuConfig.enabled -> "弹幕"
-            dmSourceCfg.useCustomDandanplay -> "自定义弹弹play"
-            else -> "弹弹play"
-        }
+        // 2b. 起播信息角标（左上角：弹幕 + 着色器模式；右上角：视频格式 + 音频格式）
+        val dmPlatformName = "弹幕"
         val dmSummaryText = when {
             !danmakuConfig.enabled -> "已关闭"
             danmakuItems.isNotEmpty() -> "${filteredDanmaku.size} 条"

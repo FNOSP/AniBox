@@ -227,7 +227,8 @@ class AndroidCspSpiderRuntime(context: Context) {
                 nativeDir.absolutePath,
                 appContext.classLoader,
             )
-            // 调用常见 spider.jar 的全局 Init.init(Context)
+            // 先安装第三方插件 Toast 过滤守卫，再调用 spider.jar 的全局 Init.init(Context)
+            SpiderDialogGuard.installToastFilter()
             runCatching {
                 val initCls = loader.loadClass("com.github.catvod.spider.Init")
                 val initMethod = initCls.getMethod("init", Context::class.java)

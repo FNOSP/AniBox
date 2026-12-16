@@ -434,6 +434,20 @@ fun ProfileScreen(
                 }
             }
         } else {
+            item(key = "link_group") {
+                SettingsGroupCard {
+                    linkGroupRows.forEach { row ->
+                        SettingsGroupRow(
+                            icon = row.icon,
+                            iconBgColor = row.iconBgColor,
+                            title = row.title,
+                            trailingText = row.trailingText,
+                            onClick = row.onClick,
+                        )
+                    }
+                }
+            }
+
             if (hasMobileUpdate) {
                 item(key = "update_banner") {
                     SettingsGroupCard {
@@ -494,20 +508,6 @@ fun ProfileScreen(
                             title = row.title,
                             trailingText = row.trailingText,
                             showAlertDot = row.showAlertDot,
-                            onClick = row.onClick,
-                        )
-                    }
-                }
-            }
-
-            item(key = "link_group") {
-                SettingsGroupCard {
-                    linkGroupRows.forEach { row ->
-                        SettingsGroupRow(
-                            icon = row.icon,
-                            iconBgColor = row.iconBgColor,
-                            title = row.title,
-                            trailingText = row.trailingText,
                             onClick = row.onClick,
                         )
                     }

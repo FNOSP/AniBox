@@ -1,6 +1,12 @@
 package com.anibox.mobile.ui.detail
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import com.anibox.mobile.ui.theme.GlasmioMotion
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -92,6 +98,16 @@ fun DetailTabsSection(
         ) {
             items(DetailInfoTab.entries) { tab ->
                 val selected = tab == activeTab
+                val textColor by animateColorAsState(
+                    targetValue = if (selected) palette.text0 else palette.text2,
+                    animationSpec = tween(180),
+                    label = "detailTabText_${tab.name}",
+                )
+                val barWidth by animateDpAsState(
+                    targetValue = if (selected) 20.dp else 0.dp,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+                    label = "detailTabBar_${tab.name}",
+                )
                 Column(
                     modifier = Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -104,20 +120,25 @@ fun DetailTabsSection(
                         text = tab.label,
                         fontSize = 14.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) palette.text0 else palette.text2,
+                        color = textColor,
                     )
                     Box(
                         modifier = Modifier
-                            .width(20.dp)
+                            .width(barWidth)
                             .height(2.5.dp)
                             .clip(RoundedCornerShape(AniBoxRadius.pill))
-                            .background(if (selected) indicatorColor else Color.Transparent),
+                            .background(indicatorColor),
                     )
                 }
             }
         }
 
-        when (activeTab) {
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = { GlasmioMotion.tabSwitchTransition() },
+            label = "detailInfoTabSwitch",
+        ) { currentTab ->
+        when (currentTab) {
             DetailInfoTab.SPECS -> SpecsCard(streamInfo, loadingStream, cardBg)
             DetailInfoTab.ARTWORK -> DetailArtworkSection(
                 extras = tmdbExtras,
@@ -148,6 +169,7 @@ fun DetailTabsSection(
                 session = session,
                 cardBg = cardBg,
             )
+        }
         }
     }
 }

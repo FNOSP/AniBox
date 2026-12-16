@@ -1,6 +1,10 @@
 package com.anibox.mobile.ui.detail
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import com.anibox.mobile.ui.theme.GlasmioMotion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -207,6 +211,7 @@ fun DetailReviewsSection(
         if (availableSources.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (availableSources.size > 1) {
+                    val activeReviewBg = if (palette.isDark) Color.White.copy(alpha = 0.16f) else Color.White
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -217,11 +222,21 @@ fun DetailReviewsSection(
                     ) {
                         availableSources.forEachIndexed { tabIdx, (_, label) ->
                             val selected = reviewSourceTab == tabIdx
+                            val tabBg by animateColorAsState(
+                                targetValue = if (selected) activeReviewBg else Color.Transparent,
+                                animationSpec = tween(180),
+                                label = "reviewSrcBg_$tabIdx",
+                            )
+                            val tabFg by animateColorAsState(
+                                targetValue = if (selected) palette.text0 else palette.text2,
+                                animationSpec = tween(180),
+                                label = "reviewSrcFg_$tabIdx",
+                            )
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) palette.primary else Color.Transparent)
+                                    .background(tabBg)
                                     .clickable { reviewSourceTab = tabIdx }
                                     .padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center,
@@ -230,7 +245,7 @@ fun DetailReviewsSection(
                                     text = label,
                                     fontSize = 12.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) palette.primaryOn else palette.text1,
+                                    color = tabFg,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -251,8 +266,13 @@ fun DetailReviewsSection(
                     )
                 }
 
+                AnimatedContent(
+                    targetState = activeSourceKey,
+                    transitionSpec = { GlasmioMotion.tabSwitchTransition() },
+                    label = "reviewSourceSwitch",
+                ) { sourceKey ->
                 CommentListCard(cardBg = cardBg) {
-                    when (activeSourceKey) {
+                    when (sourceKey) {
                         "bgm" -> {
                             bgmComments.forEachIndexed { idx, c ->
                                 if (idx > 0) HorizontalDivider(color = palette.divider, thickness = 0.6.dp)
@@ -338,6 +358,7 @@ fun DetailReviewsSection(
                             }
                         }
                     }
+                }
                 }
             }
         } else if (loadingExtras) {

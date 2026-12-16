@@ -576,7 +576,7 @@ fun FullPlayerScreen(
                     Box(
                         modifier = Modifier
                             .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
-                            .background(Color(0xFF3E63DD))
+                            .background(Color.White)
                             .clickable {
                                 loadErrorText = null
                                 retryTick++
@@ -585,7 +585,7 @@ fun FullPlayerScreen(
                     ) {
                         Text(
                             text = "重试",
-                            color = Color.White,
+                            color = Color(0xFF141820),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                         )

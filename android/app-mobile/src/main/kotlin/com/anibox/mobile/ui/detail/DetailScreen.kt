@@ -93,7 +93,7 @@ fun DetailScreen(
     repository: FnMediaRepository,
     seedItem: FnMediaItem? = null,
     onBack: () -> Unit,
-    onPlayGuid: (String, List<FnEpisode>) -> Unit,
+    onPlayGuid: (String, List<FnEpisode>, String?) -> Unit,
     onPlayDirect: (PlaybackRequest, OnlinePlayContext) -> Unit = { _, _ -> },
 ) {
     BackHandler(onBack = onBack)
@@ -118,6 +118,7 @@ fun DetailScreen(
     var selectedSeason by remember(itemGuid) { mutableStateOf<FnSeason?>(null) }
     var episodes by remember(itemGuid) { mutableStateOf<List<FnEpisode>>(emptyList()) }
     var streamInfo by remember(itemGuid) { mutableStateOf<FnStreamInfo?>(null) }
+    var selectedMediaGuid by remember(itemGuid) { mutableStateOf<String?>(null) }
     var tmdbExtras by remember(itemGuid) { mutableStateOf<TmdbDetailExtras?>(null) }
     var bgmSummary by remember(itemGuid) { mutableStateOf<BgmWorkSummary?>(null) }
     var multiRatings by remember(itemGuid) { mutableStateOf<List<MultiRatingItem>>(emptyList()) }
@@ -254,7 +255,9 @@ fun DetailScreen(
         if (currentType == "LiveChannel") return@LaunchedEffect
         if (currentType !in setOf("Movie", "Video") && episodes.isEmpty()) return@LaunchedEffect
         loadingStream = true
-        streamInfo = repository.fetchStreamInfo(session, defaultPlayGuid)
+        val fetchedStream = repository.fetchStreamInfo(session, defaultPlayGuid)
+        streamInfo = fetchedStream
+        selectedMediaGuid = fetchedStream?.mediaVersions?.firstOrNull()?.mediaGuid
         loadingStream = false
     }
 
@@ -452,7 +455,7 @@ fun DetailScreen(
                                     .background(if (primaryEnabled) playBg else actionBtnBg)
                                     .clickable(enabled = primaryEnabled) {
                                         if (hasLocalPlayable) {
-                                            onPlayGuid(defaultPlayGuid, episodes)
+                                            onPlayGuid(defaultPlayGuid, episodes, selectedMediaGuid)
                                         } else {
                                             onlineQuickPlay.playAction?.invoke()
                                         }
@@ -514,6 +517,13 @@ fun DetailScreen(
                             }
                         }
 
+                        // 多版本切换（4K DV / 1080P / STRM 等存在 2 个及以上版本时展示）
+                        DetailVersionPicker(
+                            versions = streamInfo?.mediaVersions.orEmpty(),
+                            selectedMediaGuid = selectedMediaGuid,
+                            onSelectVersion = { ver -> selectedMediaGuid = ver.mediaGuid },
+                        )
+
                         val overview = detail?.overview?.trim().orEmpty()
                         if (overview.isNotBlank()) {
                             Text(
@@ -543,7 +553,7 @@ fun DetailScreen(
                             repository = repository,
                             session = session,
                             onSelectSeason = { selectedSeason = it },
-                            onPlayEpisode = { ep -> onPlayGuid(ep.guid, episodes) },
+                            onPlayEpisode = { ep -> onPlayGuid(ep.guid, episodes, null) },
                         )
                     }
                 }

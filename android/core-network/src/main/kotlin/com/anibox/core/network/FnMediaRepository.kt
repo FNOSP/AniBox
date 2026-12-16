@@ -4,6 +4,7 @@ import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnHomeData
 import com.anibox.core.model.FnLibrary
 import com.anibox.core.model.FnMediaItem
+import com.anibox.core.model.FnMediaVersion
 import com.anibox.core.model.FnPagedItems
 import com.anibox.core.model.FnPlayInfo
 import com.anibox.core.model.FnSeason
@@ -435,6 +436,64 @@ class FnMediaRepository(
             )
         }
 
+        // 汇总该条目的全部可选版本（files[] 与 video_streams[] 按 media_guid 关联，支持 4K/1080P/STRM 多版本切换）
+        val videoByMediaGuid = videoArr.associateBy { it.str("media_guid") ?: it.str("guid").orEmpty() }
+        val versionList = buildList {
+            val seen = mutableSetOf<String>()
+            files.forEachIndexed { idx, fObj ->
+                val mg = fObj.str("guid") ?: fObj.str("media_guid").orEmpty()
+                if (mg.isBlank() || !seen.add(mg)) return@forEachIndexed
+                val fp = fObj.str("path").orEmpty()
+                val fn = fp.substringAfterLast('/').substringAfterLast('\\')
+                    .ifBlank { fObj.str("name").orEmpty() }
+                val fSize = (fObj["size"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+                val isStrm = fn.endsWith(".strm", ignoreCase = true) || fp.endsWith(".strm", ignoreCase = true)
+                val vObj = videoByMediaGuid[mg] ?: videoArr.getOrNull(idx)
+                val res = vObj?.str("resolution_type") ?: vObj?.str("resolution").orEmpty()
+                val codec = (vObj?.str("codec_name") ?: vObj?.str("codec").orEmpty()).uppercase()
+                val hdr = vObj?.str("color_range_type").orEmpty()
+                val cleanName = fn.substringBeforeLast('.').ifBlank { fn }
+                val specLabel = listOf(res, hdr, codec).filter { it.isNotBlank() }.joinToString(" ")
+                val displayLabel = when {
+                    specLabel.isNotBlank() && isStrm -> "$specLabel STRM"
+                    specLabel.isNotBlank() -> specLabel
+                    cleanName.isNotBlank() -> cleanName.take(24)
+                    else -> "版本 ${idx + 1}"
+                }
+                add(
+                    FnMediaVersion(
+                        mediaGuid = mg,
+                        label = displayLabel,
+                        fileName = fn,
+                        resolution = res,
+                        codec = codec,
+                        hdr = hdr,
+                        sizeBytes = fSize,
+                        isStrm = isStrm,
+                    ),
+                )
+            }
+            // 若 files 为空或少于 video_streams，补充其余独立 media_guid 的视频流作为可选版本
+            videoArr.forEachIndexed { idx, vObj ->
+                val mg = vObj.str("media_guid") ?: vObj.str("guid").orEmpty()
+                if (mg.isBlank() || !seen.add(mg)) return@forEachIndexed
+                val res = vObj.str("resolution_type") ?: vObj.str("resolution").orEmpty()
+                val codec = (vObj.str("codec_name") ?: vObj.str("codec").orEmpty()).uppercase()
+                val hdr = vObj.str("color_range_type").orEmpty()
+                val label = listOf(res, hdr, codec).filter { it.isNotBlank() }.joinToString(" ")
+                    .ifBlank { "版本 ${size + 1}" }
+                add(
+                    FnMediaVersion(
+                        mediaGuid = mg,
+                        label = label,
+                        resolution = res,
+                        codec = codec,
+                        hdr = hdr,
+                    ),
+                )
+            }
+        }
+
         return FnStreamInfo(
             fileName = fileName,
             filePath = filePath,
@@ -449,6 +508,7 @@ class FnMediaRepository(
             videoTracks = videos,
             audioTracks = audios,
             subtitleTracks = subs,
+            mediaVersions = versionList,
         )
     }
 
@@ -477,7 +537,11 @@ class FnMediaRepository(
      * - 常规视频/个人视频：构造无损直链 /v/api/v1/media/range/{media_guid} + 鉴权头；
      * - 若传入的是剧级 guid（TV），自动降钻取第 1 季第 1 集再取链。
      */
-    suspend fun fetchPlayInfo(session: FnSession, targetGuid: String): Result<FnPlayInfo> = runCatching {
+    suspend fun fetchPlayInfo(
+        session: FnSession,
+        targetGuid: String,
+        preferredMediaGuid: String? = null,
+    ): Result<FnPlayInfo> = runCatching {
         var resolvedGuid = targetGuid.trim()
         var infoObj = callPlayInfoRaw(session, resolvedGuid)
 
@@ -504,7 +568,8 @@ class FnMediaRepository(
             )
         }
 
-        var mediaGuid = infoObj?.str("media_guid").orEmpty()
+        var mediaGuid = preferredMediaGuid?.trim()?.takeIf { it.isNotEmpty() }
+            ?: infoObj?.str("media_guid").orEmpty()
 
         // 剧级 / 季级 guid 直接调 play/info 可能没有 media_guid -> 自动查第一季第一集
         if (mediaGuid.isEmpty()) {

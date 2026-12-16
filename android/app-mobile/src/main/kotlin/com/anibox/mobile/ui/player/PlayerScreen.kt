@@ -96,6 +96,7 @@ fun FullPlayerScreen(
     repository: FnMediaRepository? = null,
     initialGuid: String? = null,
     initialEpisodes: List<FnEpisode> = emptyList(),
+    preferredMediaGuid: String? = null,
     directRequest: PlaybackRequest? = null,
     onlinePlayContext: OnlinePlayContext? = null,
     onProgressReported: () -> Unit = {},
@@ -401,7 +402,8 @@ fun FullPlayerScreen(
         loadingNasSubGuid = null
 
         statusText = "正在连接飞牛视频流..."
-        val playResult = repository.fetchPlayInfo(session, guid)
+        val useMediaGuid = if (guid == initialGuid) preferredMediaGuid else null
+        val playResult = repository.fetchPlayInfo(session, guid, preferredMediaGuid = useMediaGuid)
         playResult
             .onSuccess { info ->
                 activePlayInfo = info

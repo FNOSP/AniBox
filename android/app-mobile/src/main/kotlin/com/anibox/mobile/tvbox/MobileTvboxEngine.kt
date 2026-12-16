@@ -5,6 +5,7 @@ import com.anibox.core.network.TvboxClient
 import com.anibox.core.network.TvboxImportPreview
 import com.anibox.core.network.TvboxResolvedPlay
 import com.anibox.core.network.TvboxRoad
+import com.anibox.core.network.TvboxSearchItem
 import com.anibox.core.network.TvboxSourceKind
 import com.anibox.core.network.TvboxSourceSearchGroup
 import com.anibox.core.network.TvboxVodSource
@@ -64,10 +65,16 @@ class MobileTvboxEngine private constructor(context: Context) {
                     }
                     when {
                         result == null -> TvboxSourceSearchGroup(source = src, error = "超时")
-                        result.isSuccess -> TvboxSourceSearchGroup(
-                            source = src,
-                            items = result.getOrDefault(emptyList()),
-                        )
+                        result.isSuccess -> {
+                            val filtered = filterRelevantItems(
+                                query = kw,
+                                items = result.getOrDefault(emptyList()),
+                            )
+                            TvboxSourceSearchGroup(
+                                source = src,
+                                items = filtered,
+                            )
+                        }
                         else -> TvboxSourceSearchGroup(
                             source = src,
                             error = result.exceptionOrNull()?.message?.take(60) ?: "请求失败",
@@ -111,6 +118,47 @@ class MobileTvboxEngine private constructor(context: Context) {
             return instance ?: synchronized(this) {
                 instance ?: MobileTvboxEngine(context.applicationContext).also { instance = it }
             }
+        }
+
+        /**
+         * 标题相关性过滤（防止部分宽松采集站如建安资源忽略关键词返回首页无关影片霸屏）：
+         * - 归一化去标点空白后计算匹配分；
+         * - 仅保留完全匹配 / 包含匹配 / 有效字符重合度 >= 60% 的条目；
+         * - 每个源按匹配分降序最多保留 3 条。
+         */
+        private fun filterRelevantItems(
+            query: String,
+            items: List<TvboxSearchItem>,
+        ): List<TvboxSearchItem> {
+            val nq = normalizeTitle(query)
+            if (nq.isEmpty()) return items.take(3)
+            return items
+                .mapNotNull { item ->
+                    val score = matchScore(nq, normalizeTitle(item.title))
+                    if (score > 0) item to score else null
+                }
+                .sortedByDescending { it.second }
+                .take(3)
+                .map { it.first }
+        }
+
+        private fun normalizeTitle(raw: String): String {
+            return raw.lowercase()
+                .replace(Regex("[\\s\\p{Punct}·•：:；;，,。.！!？?（）()【】\\[\\]《》<>「」『』—\\-_/~]+"), "")
+        }
+
+        private fun matchScore(nq: String, nt: String): Int {
+            if (nt.isEmpty()) return 0
+            if (nt == nq) return 100
+            if (nq.length >= 2 && nt.contains(nq)) return 88
+            if (nt.length >= 2 && nq.contains(nt)) return 80
+            // 字符集合重合率（针对剧名带季数/副标题变体）
+            val qChars = nq.toSet()
+            val tChars = nt.toSet()
+            val hits = qChars.count { it in tChars }
+            val ratio = hits.toFloat() / qChars.size.coerceAtLeast(1)
+            val minHits = if (qChars.size <= 2) qChars.size else 2
+            return if (hits >= minHits && ratio >= 0.60f) (ratio * 70).toInt() else 0
         }
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -386,6 +387,7 @@ fun DetailOnlineSourcesSection(
                     )
                     Column(
                         modifier = Modifier
+                            .widthIn(max = 168.dp)
                             .glasmioPressScale(0.96f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(bg)
@@ -401,7 +403,7 @@ fun DetailOnlineSourcesSection(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val note = item.remarks.ifBlank { item.title }
+                        val note = if (item.remarks.isNotBlank()) "${item.title} ${item.remarks}" else item.title
                         Text(
                             text = note,
                             fontSize = 11.sp,

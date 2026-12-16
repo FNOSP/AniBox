@@ -4,11 +4,13 @@ import android.annotation.SuppressLint
 import android.net.Uri
 import android.net.http.SslError
 import android.util.Log
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -234,10 +236,16 @@ fun FnIdLoginDialog(
                 }
 
                 AndroidView(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                     factory = { ctx ->
                         WebView(ctx).apply {
                             webViewRef = this
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
                             val cookieMgr = CookieManager.getInstance()
                             cookieMgr.setAcceptCookie(true)
                             cookieMgr.setAcceptThirdPartyCookies(this, true)
@@ -292,6 +300,18 @@ fun FnIdLoginDialog(
                                     error: SslError,
                                 ) {
                                     handler.proceed()
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                    error: WebResourceError,
+                                ) {
+                                    if (request.isForMainFrame) {
+                                        val msg = "加载失败(${error.errorCode}): ${error.description}"
+                                        Log.w(FNID_TAG, "onReceivedError url=${request.url} $msg")
+                                        statusText = msg
+                                    }
                                 }
 
                                 override fun onPageStarted(

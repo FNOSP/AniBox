@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.ui.components.GlassCard
@@ -69,6 +70,7 @@ fun SettingsSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholder: String = "搜索设置项",
+    height: Dp = 44.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
@@ -76,12 +78,12 @@ fun SettingsSearchBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(height)
             .clip(RoundedCornerShape(999.dp))
             .background(pillColor)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
             imageVector = Icons.Rounded.Search,

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
@@ -92,6 +93,7 @@ fun TvboxSourcesPage(
 
     var testing by remember { mutableStateOf(false) }
     var testResults by remember { mutableStateOf<Map<String, SourceTestStatus>>(emptyMap()) }
+    var showDisclaimer by remember { mutableStateOf(false) }
 
     val enabledCount = storeState.vodSources.count { it.enabled }
 
@@ -100,7 +102,7 @@ fun TvboxSourcesPage(
         onBack = onDismiss,
         scrollable = true,
     ) {
-        // 1. 在线源总开关
+        // 1. 在线源总开关（默认关闭，开启前强制弹窗确认风险提示）
         SettingsGroupCard {
             Row(
                 modifier = Modifier
@@ -114,24 +116,105 @@ fun TvboxSourcesPage(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "详情页启用在线源",
+                        text = "启用第三方在线源",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
                         color = palette.text0,
                     )
                     Text(
-                        text = "已启用 $enabledCount / ${storeState.vodSources.size} 个点播源",
+                        text = if (storeState.panelEnabled) {
+                            "仅对库内无资源的影片生效，已启用 $enabledCount / ${storeState.vodSources.size} 个源"
+                        } else {
+                            "默认关闭，开启需确认第三方风险提示"
+                        },
                         fontSize = 12.sp,
                         color = palette.text2,
                     )
                 }
                 Switch(
                     checked = storeState.panelEnabled,
-                    onCheckedChange = { TvboxSourceStore.setPanelEnabled(context, it) },
+                    onCheckedChange = { target ->
+                        if (target) {
+                            showDisclaimer = true
+                        } else {
+                            TvboxSourceStore.disableAndClearCache(context)
+                        }
+                    },
                 )
             }
         }
 
+        if (!storeState.panelEnabled) {
+            val warnTint = Color(0xFFE59500)
+            val primaryBg = if (palette.isDark) Color.White else Color(0xFF161A23)
+            val primaryFg = if (palette.isDark) Color(0xFF141821) else Color.White
+            SettingsGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(warnTint.copy(alpha = if (palette.isDark) 0.16f else 0.12f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GppMaybe,
+                                contentDescription = null,
+                                tint = warnTint,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "第三方在线源当前已关闭",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.text0,
+                            )
+                            Text(
+                                text = "关闭时不发起任何外部搜索与脚本下载",
+                                fontSize = 12.sp,
+                                color = palette.text2,
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "AniBox 默认仅连接您的个人飞牛媒体库。开启后将仅在媒体库内不存在对应资源时展示在线源（内置 ${BuiltinTvboxSources.ALL_BUILTIN_SOURCES.size} 个预置源并支持导入自定义配置），相关风险由用户自行承担。",
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp,
+                        color = palette.text1,
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .glasmioPressScale(0.97f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(primaryBg)
+                            .clickable { showDisclaimer = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "阅读风险提示并开启",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryFg,
+                        )
+                    }
+                }
+            }
+        } else {
         // 2. TVBox 配置链接一键导入
         SettingsGroupCard {
             Column(
@@ -738,5 +821,16 @@ fun TvboxSourcesPage(
                 }
             }
         }
+        }
+    }
+
+    if (showDisclaimer) {
+        TvboxDisclaimerDialog(
+            onConfirm = {
+                showDisclaimer = false
+                TvboxSourceStore.enableWithDisclaimer(context)
+            },
+            onDismiss = { showDisclaimer = false },
+        )
     }
 }

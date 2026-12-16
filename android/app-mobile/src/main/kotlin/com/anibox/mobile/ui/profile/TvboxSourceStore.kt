@@ -5,14 +5,20 @@ import com.anibox.core.network.TvboxConfigParser
 import com.anibox.core.network.TvboxLiveSource
 import com.anibox.core.network.TvboxSourceKind
 import com.anibox.core.network.TvboxVodSource
+import com.anibox.mobile.tvbox.OnlineSourceSessionCache
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 data class TvboxStoreState(
-    val panelEnabled: Boolean = true,
+    val panelEnabled: Boolean = false,
+    val disclaimerAccepted: Boolean = false,
+    val disclaimerAcceptedAt: Long = 0L,
+    val riskGateMigrated: Boolean = false,
+    val builtinPackVersion: Int = 0,
     val builtinsSeeded: Boolean = false,
     val cloudDriveCleaned: Boolean = false,
     val unsupportedCspPruned: Boolean = false,
@@ -23,56 +29,17 @@ data class TvboxStoreState(
 
 /**
  * TVBox 在线源配置持久化存储（单进程内存 StateFlow + SharedPreferences org.json 落盘）。
- * 首次初始化自动注入桌面端同款内置苹果CMS源（src-tauri/src/builtin_maccms.json + docs/maccms-catalog）。
+ * - 全新安装默认关闭（panelEnabled = false），需用户手动阅读风险提示并确认后开启；
+ * - 预置 BuiltinTvboxSources 中的实测可用苹果CMS + 饭太硬免登录直链源，关闭时不发起任何网络请求。
  */
 object TvboxSourceStore {
     private const val PREFS_NAME = "anibox_tvbox_sources_v1"
     private const val KEY_STATE = "state_json"
 
-    val BUILTIN_VOD_SOURCES: List<TvboxVodSource> = listOf(
-        TvboxVodSource(
-            id = "builtin_ffzy",
-            name = "非凡资源",
-            kind = TvboxSourceKind.MACCMS,
-            api = "https://ffzy5.tv/api.php/provide/vod",
-            enabled = true,
-        ),
-        TvboxVodSource(
-            id = "builtin_360zy",
-            name = "360资源",
-            kind = TvboxSourceKind.MACCMS,
-            api = "https://360zy.com/api.php/provide/vod",
-            enabled = true,
-        ),
-        TvboxVodSource(
-            id = "builtin_bdzy",
-            name = "大白猪资源",
-            kind = TvboxSourceKind.MACCMS,
-            api = "https://api.apibdzy.com/api.php/provide/vod",
-            enabled = true,
-        ),
-        TvboxVodSource(
-            id = "builtin_jianan",
-            name = "建安资源",
-            kind = TvboxSourceKind.MACCMS,
-            api = "http://154.219.117.232:9981/jacloudapi.php/provide/vod",
-            enabled = true,
-        ),
-        TvboxVodSource(
-            id = "builtin_lzi",
-            name = "量子资源",
-            kind = TvboxSourceKind.MACCMS,
-            api = "https://cj.lziapi.com/api.php/provide/vod",
-            enabled = true,
-        ),
-        TvboxVodSource(
-            id = "builtin_mozhua",
-            name = "魔爪资源",
-            kind = TvboxSourceKind.MACCMS,
-            api = "https://mozhuazy.com/api.php/provide/vod",
-            enabled = true,
-        ),
-    )
+    val BUILTIN_VOD_SOURCES: List<TvboxVodSource>
+        get() = BuiltinTvboxSources.ALL_BUILTIN_SOURCES
+
+    private val LEGACY_DEPRECATED_IDS = setOf("builtin_jianan", "builtin_mozhua")
 
     @Volatile
     private var flow: MutableStateFlow<TvboxStoreState>? = null
@@ -92,7 +59,29 @@ object TvboxSourceStore {
     fun load(context: Context): TvboxStoreState = observe(context).value
 
     fun setPanelEnabled(context: Context, enabled: Boolean) {
-        update(context) { it.copy(panelEnabled = enabled) }
+        if (!enabled) {
+            disableAndClearCache(context)
+        } else {
+            update(context) { it.copy(panelEnabled = true) }
+        }
+    }
+
+    fun enableWithDisclaimer(context: Context) {
+        update(context) {
+            it.copy(
+                panelEnabled = true,
+                disclaimerAccepted = true,
+                disclaimerAcceptedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    fun disableAndClearCache(context: Context) {
+        OnlineSourceSessionCache.clearAll()
+        runCatching {
+            File(context.applicationContext.codeCacheDir, "tvbox_spiders").deleteRecursively()
+        }
+        update(context) { it.copy(panelEnabled = false) }
     }
 
     fun importPreview(
@@ -206,8 +195,8 @@ object TvboxSourceStore {
                 }
             }
             cur.copy(
-                panelEnabled = true,
                 builtinsSeeded = true,
+                builtinPackVersion = BuiltinTvboxSources.PACK_VERSION,
                 vodSources = merged,
             )
         }
@@ -227,6 +216,10 @@ object TvboxSourceStore {
     private fun serialize(state: TvboxStoreState): String {
         val root = JSONObject()
         root.put("panelEnabled", state.panelEnabled)
+        root.put("disclaimerAccepted", state.disclaimerAccepted)
+        root.put("disclaimerAcceptedAt", state.disclaimerAcceptedAt)
+        root.put("riskGateMigrated", state.riskGateMigrated)
+        root.put("builtinPackVersion", state.builtinPackVersion)
         root.put("builtinsSeeded", state.builtinsSeeded)
         root.put("cloudDriveCleaned", state.cloudDriveCleaned)
         root.put("unsupportedCspPruned", state.unsupportedCspPruned)
@@ -268,8 +261,14 @@ object TvboxSourceStore {
         val raw = prefs.getString(KEY_STATE, null)
         if (raw == null) {
             val seeded = TvboxStoreState(
-                panelEnabled = true,
+                panelEnabled = false,
+                disclaimerAccepted = false,
+                disclaimerAcceptedAt = 0L,
+                riskGateMigrated = true,
+                builtinPackVersion = BuiltinTvboxSources.PACK_VERSION,
                 builtinsSeeded = true,
+                cloudDriveCleaned = true,
+                unsupportedCspPruned = true,
                 vodSources = BUILTIN_VOD_SOURCES,
             )
             prefs.edit().putString(KEY_STATE, serialize(seeded)).apply()
@@ -317,7 +316,11 @@ object TvboxSourceStore {
                 }
             }
             TvboxStoreState(
-                panelEnabled = root.optBoolean("panelEnabled", true),
+                panelEnabled = root.optBoolean("panelEnabled", false),
+                disclaimerAccepted = root.optBoolean("disclaimerAccepted", false),
+                disclaimerAcceptedAt = root.optLong("disclaimerAcceptedAt", 0L),
+                riskGateMigrated = root.optBoolean("riskGateMigrated", false),
+                builtinPackVersion = root.optInt("builtinPackVersion", 0),
                 builtinsSeeded = root.optBoolean("builtinsSeeded", false),
                 cloudDriveCleaned = root.optBoolean("cloudDriveCleaned", false),
                 unsupportedCspPruned = root.optBoolean("unsupportedCspPruned", false),
@@ -329,15 +332,34 @@ object TvboxSourceStore {
 
         var upgraded = parsed
         var dirty = false
-        // 兼容旧版本尚未注入内置源的情况：首次自动补齐桌面端自带的内置在线源
-        if (!upgraded.builtinsSeeded) {
-            val existingKeys = upgraded.vodSources.map { "${it.kind}|${it.api}|${it.ext}" }.toMutableSet()
-            val merged = upgraded.vodSources.toMutableList()
+        // 首次升级至默认关闭与风险警示版本：强制默认关闭，等待用户阅读风险提示后手动开启
+        if (!upgraded.riskGateMigrated) {
+            upgraded = upgraded.copy(
+                panelEnabled = false,
+                disclaimerAccepted = false,
+                disclaimerAcceptedAt = 0L,
+                riskGateMigrated = true,
+            )
+            dirty = true
+        }
+        // 自动升级补齐新版内置源包（实测高可用苹果CMS + 饭太硬 16 个免登录直链源），同时移除旧版失效/错配源
+        if (!upgraded.builtinsSeeded || upgraded.builtinPackVersion < BuiltinTvboxSources.PACK_VERSION) {
+            val cleaned = upgraded.vodSources.filterNot { it.id in LEGACY_DEPRECATED_IDS }
+            val existingKeys = cleaned.map { "${it.kind}|${it.api}|${it.ext}" }.toMutableSet()
+            val merged = mutableListOf<TvboxVodSource>()
+            // 优先把新版内置高质量源排前面，保留用户自定义导入的其余源
             for (src in BUILTIN_VOD_SOURCES) {
                 val key = "${src.kind}|${src.api}|${src.ext}"
-                if (existingKeys.add(key)) merged += src
+                if (existingKeys.add(key)) {
+                    merged += src
+                }
             }
-            upgraded = upgraded.copy(builtinsSeeded = true, vodSources = merged)
+            merged += cleaned
+            upgraded = upgraded.copy(
+                builtinsSeeded = true,
+                builtinPackVersion = BuiltinTvboxSources.PACK_VERSION,
+                vodSources = merged,
+            )
             dirty = true
         }
         // 自动移除旧列表里已导入的网盘盘搜/磁力/P2P/Bili/占位等不可直播 CSP 源，只保留真直链影视源

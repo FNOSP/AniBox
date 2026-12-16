@@ -56,4 +56,8 @@ object OnlineSourceSessionCache {
         val key = workTitle.trim()
         if (key.isNotEmpty()) cache.remove(key)
     }
+
+    fun clearAll() {
+        cache.clear()
+    }
 }

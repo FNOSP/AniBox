@@ -37,15 +37,14 @@ import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
-import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
 /**
- * 平板模式 1:1 复刻 AniBox 桌面端首页全宽轮播 Hero（HomeView / CarouselView）：
- * - 全屏宽幅高清横版剧照（高度约 68% 屏高，420~500dp），顶部为悬浮 NavCapsule 留出通透视野；
- * - 左下角：高清透明 Logo + 元数据行 + 白底黑字「立即播放」与磨砂玻璃「详情」双按钮；
- * - 右下角：极简横条分页指示器；底部自然融色渐隐衔接「继续观看」。
+ * 平板模式沉浸式影院 Hero（对齐参考图比例与视觉）：
+ * - 全屏宽幅高清横版剧照（约 64% 屏高，288~430dp），让下方「继续观看」模块直接露出一整排；
+ * - 底部无缝黑化融入 #0A0C10 深色影院底面，左侧柔和暗角不遮挡中央主角；
+ * - 左中内容区：类型小标 + 透明 Logo/标题 + 年份/元数据/金色评分 + 3 行简介 + 白色紧凑「播放」胶囊与圆形磨砂详情钮。
  */
 @Composable
 internal fun DesktopStyleHomeHero(
@@ -58,7 +57,7 @@ internal fun DesktopStyleHomeHero(
     onOpenDetail: (String) -> Unit,
 ) {
     val layout = LocalAniBoxLayout.current
-    val heroHeight = (layout.heightDp * 0.72f).coerceIn(310f, 460f).dp
+    val heroHeight = (layout.heightDp * 0.64f).coerceIn(288f, 430f).dp
 
     Box(
         modifier = Modifier
@@ -70,6 +69,11 @@ internal fun DesktopStyleHomeHero(
             modifier = Modifier.fillMaxSize(),
         ) { idx ->
             val slide = slides[idx]
+            val typeTag = when (slide.subtitle) {
+                "TV" -> "剧集  最近更新"
+                "Movie" -> "电影  精选推荐"
+                else -> "精选推荐"
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -86,56 +90,68 @@ internal fun DesktopStyleHomeHero(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                // 顶部柔和渐隐，确保悬浮顶栏与状态栏纯白清晰
+                // 顶部柔和渐隐，托起状态栏与居中悬浮胶囊
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(92.dp)
+                        .height(84.dp)
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.42f),
+                                0f to Color.Black.copy(alpha = 0.56f),
+                                0.6f to Color.Black.copy(alpha = 0.22f),
                                 1f to Color.Transparent,
                             ),
                         ),
                 )
 
-                // 左侧氛围暗角 + 底部十段渐隐融进页面背景
+                // 左侧平滑暗角，确保文字清晰且不压暗右侧人物画面
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.horizontalGradient(
-                                0f to Color.Black.copy(alpha = 0.66f),
-                                0.45f to Color.Black.copy(alpha = 0.28f),
-                                0.78f to Color.Transparent,
+                                0f to baseBg.copy(alpha = 0.84f),
+                                0.34f to baseBg.copy(alpha = 0.52f),
+                                0.62f to Color.Transparent,
                                 1f to Color.Transparent,
                             ),
                         ),
                 )
+
+                // 底部丝滑黑化融进影院深底，无缝衔接下方「继续观看」
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(160.dp)
+                        .height(140.dp)
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.55f to baseBg.copy(alpha = 0.62f),
+                                0.45f to baseBg.copy(alpha = 0.58f),
+                                0.82f to baseBg.copy(alpha = 0.92f),
                                 1f to baseBg,
                             ),
                         ),
                 )
 
-                // 左下内容区
+                // 左中内容区（限宽 46%，避免压住中央主角）
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .statusBarsPadding()
-                        .fillMaxWidth(0.56f)
-                        .padding(start = 32.dp, bottom = 34.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .fillMaxWidth(0.46f)
+                        .padding(start = 28.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Text(
+                        text = typeTag,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.84f),
+                        maxLines = 1,
+                    )
+
                     if (!slide.logoPath.isNullOrBlank()) {
                         FnPosterImage(
                             repository = repository,
@@ -147,14 +163,14 @@ internal fun DesktopStyleHomeHero(
                             fallbackColorA = Color.Transparent,
                             fallbackColorB = Color.Transparent,
                             modifier = Modifier
-                                .fillMaxWidth(0.78f)
-                                .height(76.dp),
+                                .fillMaxWidth(0.84f)
+                                .height(62.dp),
                         )
                     } else {
                         Text(
                             text = slide.title,
-                            fontSize = 30.sp,
-                            lineHeight = 36.sp,
+                            fontSize = 24.sp,
+                            lineHeight = 30.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 2,
@@ -164,13 +180,18 @@ internal fun DesktopStyleHomeHero(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        if (slide.meta.isNotBlank()) {
+                        val cleanedMeta = slide.meta
+                            .split("  ")
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() && !it.endsWith("分") }
+                            .joinToString("  ")
+                        if (cleanedMeta.isNotBlank()) {
                             Text(
-                                text = slide.meta,
-                                fontSize = 13.5.sp,
-                                color = Color.White.copy(alpha = 0.88f),
+                                text = cleanedMeta,
+                                fontSize = 12.5.sp,
+                                color = Color.White.copy(alpha = 0.86f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -178,19 +199,19 @@ internal fun DesktopStyleHomeHero(
                         if (slide.voteAverage > 0.0) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Star,
                                     contentDescription = null,
                                     tint = Color(0xFFF5C518),
-                                    modifier = Modifier.size(15.dp),
+                                    modifier = Modifier.size(14.dp),
                                 )
                                 Text(
                                     text = String.format("%.1f", slide.voteAverage),
-                                    fontSize = 13.5.sp,
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
+                                    color = Color(0xFFF5C518),
                                 )
                             }
                         }
@@ -199,65 +220,60 @@ internal fun DesktopStyleHomeHero(
                     if (slide.overview.isNotBlank()) {
                         Text(
                             text = slide.overview,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 17.5.sp,
                             color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // 白底黑字紧凑「播放」胶囊
                         Row(
                             modifier = Modifier
-                                .height(44.dp)
+                                .height(40.dp)
                                 .glasmioPressScale(0.96f)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(Color.White)
                                 .clickable { onOpenPlayer(slide.id) }
-                                .padding(horizontal = 22.dp),
+                                .padding(horizontal = 20.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                tint = Color(0xFF141821),
-                                modifier = Modifier.size(21.dp),
+                                tint = Color(0xFF11141C),
+                                modifier = Modifier.size(20.dp),
                             )
                             Text(
-                                text = "立即播放",
-                                fontSize = 14.5.sp,
+                                text = "播放",
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF141821),
+                                color = Color(0xFF11141C),
                             )
                         }
 
-                        Row(
+                        // 圆形半透玻璃详情按钮
+                        Box(
                             modifier = Modifier
-                                .height(44.dp)
-                                .glasmioPressScale(0.96f)
-                                .clip(RoundedCornerShape(999.dp))
-                                .liquidGlassSurface(cornerRadius = 999.dp, isDark = true, strong = true)
-                                .clickable { onOpenDetail(slide.id) }
-                                .padding(horizontal = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .size(40.dp)
+                                .glasmioPressScale(0.94f)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable { onOpenDetail(slide.id) },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Info,
-                                contentDescription = null,
+                                contentDescription = "详情",
                                 tint = Color.White,
-                                modifier = Modifier.size(17.dp),
-                            )
-                            Text(
-                                text = "详情",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White,
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                     }
@@ -269,18 +285,18 @@ internal fun DesktopStyleHomeHero(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 32.dp, bottom = 36.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(end = 28.dp, bottom = 22.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 slides.indices.forEach { i ->
                     val active = pagerState.currentPage == i
                     Box(
                         modifier = Modifier
-                            .width(if (active) 22.dp else 6.dp)
-                            .height(6.dp)
+                            .width(if (active) 20.dp else 5.dp)
+                            .height(5.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (active) 0.95f else 0.38f)),
+                            .background(Color.White.copy(alpha = if (active) 0.92f else 0.34f)),
                     )
                 }
             }

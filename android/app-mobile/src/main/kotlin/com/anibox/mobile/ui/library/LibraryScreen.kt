@@ -334,11 +334,12 @@ fun LibraryScreen(
     }
 
     val layout = LocalAniBoxLayout.current
-    val desktopBarOffset = if (layout.isTablet) 56.dp else 0.dp
+    val compactHeader = headerCollapsed || layout.isTablet
+    val desktopBarOffset = if (layout.isTablet) 54.dp else 0.dp
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val expandedHeaderInset = statusTop + desktopBarOffset + 104.dp
+    val expandedHeaderInset = statusTop + desktopBarOffset + if (layout.isTablet) 56.dp else 104.dp
     val subScreenTopPad by animateDpAsState(
-        targetValue = statusTop + desktopBarOffset + if (headerCollapsed) 52.dp else 104.dp,
+        targetValue = statusTop + desktopBarOffset + if (compactHeader) 52.dp else 104.dp,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
         label = "discover_subscreen_top_pad",
     )
@@ -573,7 +574,7 @@ fun LibraryScreen(
         ) {
             DiscoverCollapsibleHeader(
                 activeTab = activeTab,
-                collapsed = headerCollapsed,
+                collapsed = compactHeader,
                 refreshing = manualRefreshing || classicSearching,
                 onSelectTab = { tab ->
                     activeTab = tab

@@ -331,14 +331,15 @@ fun DetailScreen(
                 contentPadding = PaddingValues(bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // 1. 顶部横幅剧照 + 左下透明 Logo + 核心元数据（平板限高 380dp 避免撑满整屏）
+                // 1. 顶部横幅剧照 + 左下透明 Logo + 核心元数据（平板自适应 68% 屏高 300~420dp）
                 item {
                     val layout = LocalAniBoxLayout.current
+                    val tabletHeroHeight = (layout.heightDp * 0.68f).coerceIn(300f, 420f).dp
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(
-                                if (layout.isTablet) Modifier.height(380.dp) else Modifier.aspectRatio(16f / 10f),
+                                if (layout.isTablet) Modifier.height(tabletHeroHeight) else Modifier.aspectRatio(16f / 10f),
                             ),
                     ) {
                         FnPosterImage(

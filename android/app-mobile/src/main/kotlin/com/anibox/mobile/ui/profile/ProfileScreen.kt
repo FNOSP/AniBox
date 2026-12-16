@@ -401,7 +401,7 @@ fun ProfileScreen(
     )
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val layoutForInset = LocalAniBoxLayout.current
-    val headerTopInset = statusTop + if (layoutForInset.isTablet) 168.dp else 114.dp
+    val headerTopInset = statusTop + 114.dp
 
     val subPageParallax by animateFloatAsState(
         targetValue = if (hasAnySubPageOpen) -GlasmioMotion.NavigationParallax else 0f,
@@ -410,6 +410,116 @@ fun ProfileScreen(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
+        if (layoutForInset.isTablet) {
+            TabletProfileSplitScreen(
+                session = session,
+                isDark = isDark,
+                accountStatus = accountStatus,
+                historyStatus = historyStatus,
+                tvboxStatus = tvboxStatus,
+                platformStatus = platformStatus,
+                danmakuStatus = danmakuStatus,
+                settingsStatus = settingsStatus,
+                feedbackCount = feedbackCount,
+                updateStatus = updateStatus,
+                hasMobileUpdate = hasMobileUpdate,
+                onToggleTheme = onToggleTheme,
+                onOpenLogin = onOpenLogin,
+                renderPane = { pane ->
+                    when (pane) {
+                        TabletProfilePane.FN_ACCOUNT -> session?.let { activeSession ->
+                            FnAccountDetailPage(
+                                session = activeSession,
+                                onSwitchServer = onOpenLogin,
+                                onLogout = onLogout,
+                                onDismiss = {},
+                            )
+                        }
+                        TabletProfilePane.HISTORY -> WatchHistoryDialog(
+                            items = watchHistory,
+                            loading = historyLoading,
+                            session = session,
+                            repository = repository,
+                            ratings = watchRatings,
+                            onRefresh = { reloadWatchHistory() },
+                            onSaveRating = { guid, entry ->
+                                historyStore.saveRating(guid, entry)
+                                watchRatings = historyStore.loadAllRatings()
+                            },
+                            onOpenDetail = onOpenDetail,
+                            onDismiss = {},
+                        )
+                        TabletProfilePane.COMMUNITY_ACCOUNT -> AniBoxAccountDialog(
+                            client = accountClient,
+                            store = accountStore,
+                            session = aniboxAccount,
+                            onSessionChanged = { aniboxAccount = it },
+                            onDismiss = {},
+                        )
+                        TabletProfilePane.TVBOX -> TvboxSourcesPage(onDismiss = {})
+                        TabletProfilePane.PLATFORM_SYNC -> PlatformSyncHubDialog(
+                            session = session,
+                            repository = repository,
+                            onDismiss = {},
+                        )
+                        TabletProfilePane.DANMAKU -> DanmakuHubDialog(
+                            danmakuConfig = danmakuConfig,
+                            onUpdateDanmakuConfig = { nextCfg ->
+                                danmakuConfig = nextCfg
+                                danmakuStore.save(nextCfg)
+                                danmakuSources = danmakuSourceStore.load()
+                            },
+                            onDismiss = { danmakuSources = danmakuSourceStore.load() },
+                        )
+                        TabletProfilePane.SETTINGS -> ProfileSettingsDialog(
+                            isDark = isDark,
+                            defaultShader = defaultShader,
+                            hwdecEnabled = hwdecEnabled,
+                            cacheSizeText = formatCacheSize(cacheBytes),
+                            cacheHint = cacheClearedHint,
+                            ratingSummaryText = ratingDisplayConfig.summaryText(),
+                            onToggleTheme = onToggleTheme,
+                            onOpenRatingDisplay = { showRatingDisplayDialog = true },
+                            onOpenShaderPicker = { showShaderDialog = true },
+                            onToggleHwdec = onToggleHwdec,
+                            onOpenDiagnosticsLab = { showDiagnosticsLab = true },
+                            onClearCache = {
+                                scope.launch {
+                                    val freed = withContext(Dispatchers.IO) {
+                                        val before = computeDirSizeBytes(context.cacheDir)
+                                        context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+                                        val after = computeDirSizeBytes(context.cacheDir)
+                                        (before - after).coerceAtLeast(0L)
+                                    }
+                                    cacheBytes = withContext(Dispatchers.IO) {
+                                        computeDirSizeBytes(context.cacheDir)
+                                    }
+                                    cacheClearedHint = "已释放 ${formatCacheSize(freed)}"
+                                }
+                            },
+                            onOpenAbout = { showAboutDialog = true },
+                            onDismiss = {},
+                        )
+                        TabletProfilePane.FEEDBACK -> FeedbackDialog(
+                            session = session,
+                            defaultShader = defaultShader,
+                            hwdecEnabled = hwdecEnabled,
+                            onTicketsChanged = { feedbackCount = it },
+                            onDismiss = {},
+                        )
+                        TabletProfilePane.SPONSOR -> SponsorDialog(onDismiss = {})
+                        TabletProfilePane.UPDATE -> CheckUpdateDialog(
+                            onResult = { updateResult = it },
+                            onDismiss = {},
+                        )
+                        TabletProfilePane.PRIVACY -> PrivacyNoticeDialog(
+                            onDismiss = {},
+                            asPage = true,
+                        )
+                    }
+                },
+            )
+        } else {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -559,6 +669,7 @@ fun ProfileScreen(
                 pageBg = pageBg,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
+        }
         }
 
     AnimatedVisibility(

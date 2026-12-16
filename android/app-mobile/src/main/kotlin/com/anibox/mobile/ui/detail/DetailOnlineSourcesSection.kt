@@ -57,6 +57,7 @@ import com.anibox.mobile.ui.profile.TvboxSourceStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.GlasmioMotion
 import com.anibox.mobile.ui.theme.glasmioPressScale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -97,6 +98,8 @@ fun DetailOnlineSourcesSection(
 
     val cached = remember(workTitle) { OnlineSourceSessionCache.get(workTitle) }
     var searching by remember(workTitle) { mutableStateOf(false) }
+    var completedCount by remember(workTitle) { mutableIntStateOf(0) }
+    var searchJob by remember(workTitle) { mutableStateOf<Job?>(null) }
     var hasSearched by remember(workTitle) { mutableStateOf(cached != null) }
     var groups by remember(workTitle) { mutableStateOf(cached?.groups.orEmpty()) }
 
@@ -154,6 +157,9 @@ fun DetailOnlineSourcesSection(
     ) {
         val ep = road.episodes.getOrNull(epIndex) ?: return
         val src: TvboxVodSource = enabledSources.firstOrNull { it.id == sel.sourceId } ?: return
+        // 点击播放时中止后台尚未返回的慢源，优先把网络与 CPU 留给播放器
+        searchJob?.cancel()
+        searching = false
         resolvingEpUrl = ep.url
         statusError = ""
         scope.launch {
@@ -186,23 +192,39 @@ fun DetailOnlineSourcesSection(
     }
 
     fun triggerSearch() {
-        if (searching) return
+        searchJob?.cancel()
         searching = true
+        completedCount = 0
         hasSearched = true
         statusError = ""
         selectedItem = null
         roads = emptyList()
         selectedRoadIdx = 0
+        groups = emptyList()
         OnlineSourceSessionCache.clear(workTitle)
-        scope.launch {
-            val res = engine.searchMulti(enabledSources, workTitle)
-            groups = res
-            searching = false
-            persistCache(nextGroups = res, nextSelected = null, nextRoads = emptyList(), nextRoadIdx = 0)
-            // 无本地资源自动搜源时，自动展开第一个命中结果的线路与选集，打开详情页即可选集播放
-            val firstHit = res.firstNotNullOfOrNull { it.items.firstOrNull() }
-            if (autoSearch && firstHit != null) {
-                loadItemRoads(firstHit)
+        var autoExpanded = false
+        val collected = mutableListOf<TvboxSourceSearchGroup>()
+        searchJob = scope.launch {
+            try {
+                engine.searchStream(enabledSources, workTitle).collect { g ->
+                    completedCount++
+                    if (g.items.isNotEmpty()) {
+                        collected += g
+                        val snapshot = collected.toList()
+                        groups = snapshot
+                        persistCache(nextGroups = snapshot)
+                        // 首中即现：收到第一个命中源立刻自动展开其线路与选集，无需等所有慢源完成
+                        if (autoSearch && !autoExpanded) {
+                            autoExpanded = true
+                            g.items.firstOrNull()?.let { loadItemRoads(it) }
+                        }
+                    }
+                }
+                if (collected.isEmpty()) {
+                    persistCache(nextGroups = emptyList())
+                }
+            } finally {
+                searching = false
             }
         }
     }
@@ -214,7 +236,7 @@ fun DetailOnlineSourcesSection(
         }
     }
 
-    // 同步顶部主按钮的快捷在线播放状态（优先续播上次观看集，否则播第 1 集）
+    // 同步顶部主按钮的快捷在线播放状态（首中展开后即使后台仍在搜其余源也立即点亮可播）
     LaunchedEffect(searching, loadingRoads, selectedItem, roads, selectedRoadIdx, lastPlayedEpUrl) {
         val sel = selectedItem
         val road = roads.getOrNull(selectedRoadIdx) ?: roads.firstOrNull()
@@ -225,12 +247,12 @@ fun DetailOnlineSourcesSection(
         }
         val targetEp = road?.episodes?.getOrNull(targetIdx)
         val state = when {
-            searching || loadingRoads -> OnlineQuickPlayState(searching = true, label = "正在搜索在线源…")
             sel != null && road != null && targetEp != null -> OnlineQuickPlayState(
                 searching = false,
                 label = "在线播放 ${targetEp.name}",
                 playAction = { playEpisode(sel, road, targetIdx) },
             )
+            searching || loadingRoads -> OnlineQuickPlayState(searching = true, label = "正在搜索在线源…")
             else -> OnlineQuickPlayState(
                 searching = false,
                 label = "搜索在线源",
@@ -278,7 +300,7 @@ fun DetailOnlineSourcesSection(
                     color = palette.text0,
                 )
                 Text(
-                    text = "${enabledSources.size} 个源",
+                    text = if (searching) "已搜 $completedCount/${enabledSources.size}" else "${enabledSources.size} 个源",
                     fontSize = 12.sp,
                     color = palette.text2,
                 )

@@ -498,16 +498,21 @@ fun TvboxSourcesPage(
                             .background(if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
                             .clickable(enabled = !testing) {
                                 testing = true
+                                testResults = emptyMap()
                                 scope.launch {
-                                    val groups = engine.searchMulti(storeState.vodSources, "三体")
-                                    testResults = groups.associate { g ->
-                                        g.source.id to SourceTestStatus(
-                                            ok = g.error.isEmpty(),
-                                            count = g.items.size,
-                                            error = g.error,
-                                        )
+                                    try {
+                                        engine.searchStream(storeState.vodSources, "三体").collect { g ->
+                                            testResults = testResults + (
+                                                g.source.id to SourceTestStatus(
+                                                    ok = g.error.isEmpty(),
+                                                    count = g.items.size,
+                                                    error = g.error,
+                                                )
+                                                )
+                                        }
+                                    } finally {
+                                        testing = false
                                     }
-                                    testing = false
                                 }
                             }
                             .padding(horizontal = 9.dp, vertical = 4.dp),
@@ -529,7 +534,7 @@ fun TvboxSourcesPage(
                             )
                         }
                         Text(
-                            text = if (testing) "测速中" else "连通测试",
+                            text = if (testing) "${testResults.size}/${storeState.vodSources.size}" else "连通测试",
                             fontSize = 12.sp,
                             color = palette.text0,
                             maxLines = 1,
@@ -537,6 +542,52 @@ fun TvboxSourcesPage(
                         )
                     }
                 }
+            }
+        }
+
+        // 测速完成后若存在失效源，提供一键只保留可用源快捷条，彻底减少无效搜源耗时
+        val deadTestedIds = remember(testResults, storeState.vodSources) {
+            storeState.vodSources
+                .filter { src ->
+                    val st = testResults[src.id]
+                    src.enabled && st != null && (!st.ok || st.count == 0)
+                }
+                .map { it.id }
+                .toSet()
+        }
+        if (!testing && deadTestedIds.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (palette.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "检测到 ${deadTestedIds.size} 个失效或超时源",
+                    fontSize = 12.sp,
+                    color = palette.text1,
+                )
+                Text(
+                    text = "一键停用",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.text0,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.White)
+                        .clickable {
+                            val keepIds = storeState.vodSources
+                                .filter { it.enabled && it.id !in deadTestedIds }
+                                .map { it.id }
+                                .toSet()
+                            TvboxSourceStore.setEnabledIds(context, keepIds)
+                            importMsg = "已停用 ${deadTestedIds.size} 个失效源，搜源将明显提速"
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
         }
 

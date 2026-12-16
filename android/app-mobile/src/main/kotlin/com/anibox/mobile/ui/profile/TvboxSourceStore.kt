@@ -164,6 +164,12 @@ object TvboxSourceStore {
         }
     }
 
+    fun setEnabledIds(context: Context, enabledIds: Set<String>) {
+        update(context) { cur ->
+            cur.copy(vodSources = cur.vodSources.map { it.copy(enabled = it.id in enabledIds) })
+        }
+    }
+
     fun removeSource(context: Context, id: String) {
         update(context) { cur ->
             cur.copy(vodSources = cur.vodSources.filterNot { it.id == id })

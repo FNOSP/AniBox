@@ -223,6 +223,7 @@ class AndroidCspSpiderRuntime(context: Context) {
                 val initMethod = initCls.getMethod("init", Context::class.java)
                 initMethod.invoke(null, appContext)
             }
+            SpiderDialogGuard.scheduleShortSweep()
             classLoaders[jarUrl] = loader
             return loader
         }

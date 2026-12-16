@@ -212,7 +212,7 @@ enum class VideoAspectMode(val label: String) {
     FIT("适应"),
     FILL("铺满"),
     RATIO_16_9("16:9"),
-    RATIO_4_3("4:3"),
+    STRETCH("拉伸"),
 }
 
 data class MpvMediaStats(

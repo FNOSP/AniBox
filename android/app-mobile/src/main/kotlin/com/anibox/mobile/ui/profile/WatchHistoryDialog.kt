@@ -95,74 +95,36 @@ fun WatchHistoryDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .liquidGlassSurface(cornerRadius = 24.dp, isDark = palette.isDark, strong = true)
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.94f else 0.96f))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // 标题栏
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+    ProfileSubPageScaffold(
+        title = "观影记录",
+        onBack = onDismiss,
+        scrollable = false,
+        trailingAction = {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(palette.bg2.copy(alpha = 0.7f))
+                    .clickable(enabled = !loading, onClick = onRefresh),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "观影记录",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.text0,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(palette.bg2.copy(alpha = 0.7f))
-                            .clickable(enabled = !loading, onClick = onRefresh),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (loading) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = palette.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新",
-                                tint = palette.text1,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(palette.bg2.copy(alpha = 0.7f))
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭",
-                            tint = palette.text1,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+                if (loading) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = palette.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "刷新",
+                        tint = palette.text1,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
+        },
+    ) {
 
             // 三项汇总统计
             Row(
@@ -240,7 +202,6 @@ fun WatchHistoryDialog(
                     }
                 }
             }
-        }
     }
 
     val editing = ratingTarget

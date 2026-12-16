@@ -101,6 +101,7 @@ fun ProfileScreen(
     reopenDiagnosticsLab: Boolean = false,
     onConsumeReopenDiagnosticsLab: () -> Unit = {},
     onOpenDetail: (String) -> Unit = {},
+    onSubPageOpenChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -148,6 +149,14 @@ fun ProfileScreen(
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+
+    val hasAnySubPageOpen = showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
+        showPlatformDialog || showDanmakuDialog || showSettingsDialog ||
+        showDiagnosticsLab || showShaderDialog || showFeedbackDialog ||
+        showSponsorDialog || showUpdateDialog || showPrivacyDialog || showAboutDialog
+    LaunchedEffect(hasAnySubPageOpen) {
+        onSubPageOpenChange(hasAnySubPageOpen)
+    }
 
     fun reloadWatchHistory() {
         val s = session ?: return
@@ -337,8 +346,9 @@ fun ProfileScreen(
 
     val pageBg = if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
 
+    Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(pageBg)
             .statusBarsPadding()
@@ -645,10 +655,14 @@ fun ProfileScreen(
     }
 
     if (showPrivacyDialog) {
-        PrivacyNoticeDialog(onDismiss = { showPrivacyDialog = false })
+        PrivacyNoticeDialog(
+            onDismiss = { showPrivacyDialog = false },
+            asPage = true,
+        )
     }
 
     if (showAboutDialog) {
         AboutAniBoxDialog(onDismiss = { showAboutDialog = false })
+    }
     }
 }

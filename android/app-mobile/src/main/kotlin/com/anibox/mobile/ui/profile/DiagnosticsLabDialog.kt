@@ -221,42 +221,11 @@ fun DiagnosticsLabDialog(
         if (tab == 3 && snapshot == null && !logLoading) refreshSnapshot()
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ProfileSubPageScaffold(
+        title = "播放器与系统联调台",
+        onBack = onDismiss,
+        scrollable = false,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.96f else 0.98f))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // 顶栏
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Icons.Rounded.BugReport, contentDescription = null, tint = palette.primary, modifier = Modifier.size(20.dp))
-                    Text("播放器与系统联调台", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = palette.text0)
-                }
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(palette.bg2.copy(alpha = 0.7f))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = palette.text1, modifier = Modifier.size(16.dp))
-                }
-            }
 
             // 4 段 Tab 胶囊
             Row(
@@ -755,7 +724,6 @@ fun DiagnosticsLabDialog(
             if (!actionHint.isNullOrBlank()) {
                 Text(text = actionHint!!, fontSize = 11.5.sp, color = palette.primary)
             }
-        }
     }
 }
 

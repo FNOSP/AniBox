@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,8 +62,10 @@ fun HomeScreen(
     }
     val tmdbLogoClient = remember { TmdbLogoClient(BuildConfig.FNTV_TMDB_SECRET) }
     val mdblistClient = remember { MdblistRatingsClient(BuildConfig.FNTV_BGM_SECRET) }
+    var pullRefreshTick by remember { mutableIntStateOf(0) }
+    var isRefreshing by remember { mutableStateOf(false) }
 
-    LaunchedEffect(session?.server, session?.token, refreshSignal) {
+    LaunchedEffect(session?.server, session?.token, refreshSignal, pullRefreshTick) {
         if (session == null) {
             HomeMemoryCache.cacheKey = null
             HomeMemoryCache.data = null
@@ -71,64 +74,69 @@ fun HomeScreen(
             homeData = null
             heroRatings = emptyMap()
             heroEnrich = emptyMap()
+            isRefreshing = false
             return@LaunchedEffect
         }
-        repository.loadHomeData(session)
-            .onSuccess { data ->
-                homeData = data
-                HomeMemoryCache.cacheKey = cacheKey
-                HomeMemoryCache.data = data
-                // 对齐桌面端逻辑：并发补拉 TMDB 透明底中文片名 Logo、状态/集数与 MDBList 多平台评分
-                Log.d("AniBoxLogo", "configured=${tmdbLogoClient.isConfigured} heroCount=${data.heroItems.size}")
-                if (tmdbLogoClient.isConfigured && data.heroItems.isNotEmpty()) {
-                    val enriched = coroutineScope {
-                        data.heroItems.map { hero ->
-                            async {
-                                val isMovie = hero.type == "Movie"
-                                val enrich = tmdbLogoClient.fetchHeroEnrich(
-                                    title = hero.title,
-                                    isMovie = isMovie,
-                                    year = hero.releaseYear,
-                                    tmdbIdHint = hero.tmdbId,
-                                )
-                                Log.d(
-                                    "AniBoxLogo",
-                                    "title=${hero.title} hit=${enrich.logoUrl != null} tmdbId=${enrich.tmdbId} status=${enrich.statusLabel} eps=${enrich.episodeCount}",
-                                )
-                                val updatedHero = if (hero.logoPath.isNullOrBlank() && enrich.logoUrl != null) {
-                                    hero.copy(logoPath = enrich.logoUrl)
-                                } else {
-                                    hero
+        try {
+            repository.loadHomeData(session)
+                .onSuccess { data ->
+                    homeData = data
+                    HomeMemoryCache.cacheKey = cacheKey
+                    HomeMemoryCache.data = data
+                    // 对齐桌面端逻辑：并发补拉 TMDB 透明底中文片名 Logo、状态/集数与 MDBList 多平台评分
+                    Log.d("AniBoxLogo", "configured=${tmdbLogoClient.isConfigured} heroCount=${data.heroItems.size}")
+                    if (tmdbLogoClient.isConfigured && data.heroItems.isNotEmpty()) {
+                        val enriched = coroutineScope {
+                            data.heroItems.map { hero ->
+                                async {
+                                    val isMovie = hero.type == "Movie"
+                                    val enrich = tmdbLogoClient.fetchHeroEnrich(
+                                        title = hero.title,
+                                        isMovie = isMovie,
+                                        year = hero.releaseYear,
+                                        tmdbIdHint = hero.tmdbId,
+                                    )
+                                    Log.d(
+                                        "AniBoxLogo",
+                                        "title=${hero.title} hit=${enrich.logoUrl != null} tmdbId=${enrich.tmdbId} status=${enrich.statusLabel} eps=${enrich.episodeCount}",
+                                    )
+                                    val updatedHero = if (hero.logoPath.isNullOrBlank() && enrich.logoUrl != null) {
+                                        hero.copy(logoPath = enrich.logoUrl)
+                                    } else {
+                                        hero
+                                    }
+                                    val tid = enrich.tmdbId
+                                    val ratings = if (tid != null && tid > 0 && mdblistClient.isConfigured) {
+                                        mdblistClient.fetchRatings(tmdbId = tid, isMovie = isMovie)
+                                    } else {
+                                        emptyList()
+                                    }
+                                    Triple(updatedHero, ratings, enrich)
                                 }
-                                val tid = enrich.tmdbId
-                                val ratings = if (tid != null && tid > 0 && mdblistClient.isConfigured) {
-                                    mdblistClient.fetchRatings(tmdbId = tid, isMovie = isMovie)
-                                } else {
-                                    emptyList()
-                                }
-                                Triple(updatedHero, ratings, enrich)
+                            }.awaitAll()
+                        }
+                        val updated = data.copy(heroItems = enriched.map { it.first })
+                        val ratingMap = buildMap<String, List<MultiRatingItem>> {
+                            for ((hero, list, _) in enriched) {
+                                if (list.isNotEmpty()) put(hero.guid, list)
                             }
-                        }.awaitAll()
-                    }
-                    val updated = data.copy(heroItems = enriched.map { it.first })
-                    val ratingMap = buildMap<String, List<MultiRatingItem>> {
-                        for ((hero, list, _) in enriched) {
-                            if (list.isNotEmpty()) put(hero.guid, list)
                         }
-                    }
-                    val enrichMap = buildMap<String, TmdbHeroEnrich> {
-                        for ((hero, _, info) in enriched) {
-                            put(hero.guid, info)
+                        val enrichMap = buildMap<String, TmdbHeroEnrich> {
+                            for ((hero, _, info) in enriched) {
+                                put(hero.guid, info)
+                            }
                         }
+                        homeData = updated
+                        heroRatings = ratingMap
+                        heroEnrich = enrichMap
+                        HomeMemoryCache.data = updated
+                        HomeMemoryCache.heroRatings = ratingMap
+                        HomeMemoryCache.heroEnrich = enrichMap
                     }
-                    homeData = updated
-                    heroRatings = ratingMap
-                    heroEnrich = enrichMap
-                    HomeMemoryCache.data = updated
-                    HomeMemoryCache.heroRatings = ratingMap
-                    HomeMemoryCache.heroEnrich = enrichMap
                 }
-            }
+        } finally {
+            isRefreshing = false
+        }
     }
 
     val feed = remember(homeData, heroRatings, heroEnrich) {
@@ -150,6 +158,13 @@ fun HomeScreen(
                 repository = repository,
                 session = session,
                 scrollToTopSignal = scrollToTopSignal,
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    if (!isRefreshing) {
+                        isRefreshing = true
+                        pullRefreshTick++
+                    }
+                },
                 onOpenPlayer = { guid -> onOpenPlayer(guid) },
                 onOpenDetail = { guid -> onOpenDetail(guid) },
                 onOpenLibrary = { libGuid, libName -> onOpenLibrary(libGuid, libName) },

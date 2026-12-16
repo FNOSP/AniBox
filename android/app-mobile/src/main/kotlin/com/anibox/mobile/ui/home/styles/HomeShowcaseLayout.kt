@@ -36,8 +36,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -82,6 +86,7 @@ import kotlin.math.absoluteValue
 /**
  * 方案 A / B / C 统一首页容器（仅切换顶部轮播展示方式，复用下方「继续观看 + 媒体库 + 具体库」）。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeShowcaseLayout(
     style: HomeStyle,
@@ -89,6 +94,8 @@ fun HomeShowcaseLayout(
     repository: FnMediaRepository?,
     session: FnSession?,
     scrollToTopSignal: Int = 0,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onOpenPlayer: (String?) -> Unit,
     onOpenDetail: (String) -> Unit,
     onOpenLibrary: (String, String) -> Unit = { _, _ -> },
@@ -206,15 +213,32 @@ fun HomeShowcaseLayout(
                 ),
         )
 
-        LazyColumn(
-            state = listState,
+        val pullRefreshState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            state = pullRefreshState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = if (style == HomeStyle.PORTRAIT_FULL) 0.dp else 72.dp,
-                bottom = 124.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullRefreshState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp),
+                )
+            },
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = if (style == HomeStyle.PORTRAIT_FULL) 0.dp else 72.dp,
+                    bottom = 124.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
             item {
                 when (style) {
                     HomeStyle.POSTER_GALLERY -> PosterGalleryHero(
@@ -421,6 +445,7 @@ fun HomeShowcaseLayout(
                     }
                 }
             }
+        }
         }
 
         headerOverlay()

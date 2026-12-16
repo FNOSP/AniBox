@@ -16,7 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +78,7 @@ private object DiscoverMemoryCache {
  * - 高级检索：飞牛媒体库 + TMDB 全库双源搜索 + 类型/当季/热门/排序筛选
  * - 全页自动匹配飞牛媒体库：已在库卡片标绿直进详情可播，未入库弹出精美预览弹窗
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     session: FnSession?,
@@ -317,13 +322,32 @@ fun LibraryScreen(
         label = "discover_subscreen_top_pad",
     )
 
-    // 真悬浮液态玻璃顶栏 + 底层全屏内容（与底部悬浮 Tab 栏一致，海报滚动直接穿透顶栏背后）
+    // 真悬浮液态玻璃顶栏 + 底层全屏内容（顶部支持原生下拉刷新，指示器避开悬浮顶栏）
+    val refreshState = rememberPullToRefreshState()
     Box(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(headerNestedScroll),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        PullToRefreshBox(
+            isRefreshing = manualRefreshing,
+            onRefresh = {
+                if (!manualRefreshing) {
+                    refreshNonce++
+                }
+            },
+            state = refreshState,
+            modifier = Modifier.fillMaxSize(),
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = refreshState,
+                    isRefreshing = manualRefreshing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = subScreenTopPad),
+                )
+            },
+        ) {
             when (activeTab) {
                 DiscoverTab.FLOW -> DiscoverFlowContent(
                     session = session,

@@ -50,52 +50,16 @@ fun RatingDisplayDialog(
 ) {
     val palette = AniBoxColors.palette
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ProfileSubPageScaffold(
+        title = "多平台评分显示",
+        onBack = onDismiss,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.90f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.96f else 0.98f))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(palette.bg2.copy(alpha = 0.55f)),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "多平台评分显示",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.text0,
-                )
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(palette.bg2.copy(alpha = 0.7f))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = palette.text1,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.bg2.copy(alpha = 0.55f)),
-            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -169,6 +133,5 @@ fun RatingDisplayDialog(
                     }
                 }
             }
-        }
     }
 }

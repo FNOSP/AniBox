@@ -169,56 +169,13 @@ fun FeedbackDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ProfileSubPageScaffold(
+        title = if (activeThread != null) "工单对话" else "问题反馈",
+        onBack = {
+            if (activeThread != null) activeThread = null else onDismiss()
+        },
+        scrollable = false,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.93f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.96f else 0.98f))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // 顶栏
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (activeThread != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clickable { activeThread = null },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = palette.text0, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                    Text(
-                        text = if (activeThread != null) "工单对话" else "问题反馈",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.text0,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(palette.bg2.copy(alpha = 0.7f))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = palette.text1, modifier = Modifier.size(16.dp))
-                }
-            }
 
             if (activeThread == null) {
                 // 分段胶囊
@@ -511,6 +468,5 @@ fun FeedbackDialog(
                     }
                 }
             }
-        }
     }
 }

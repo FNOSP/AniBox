@@ -57,8 +57,14 @@
 .card:hover .poster-box {
   transform: translateY(-4px);
   border-color: rgb(var(--accent-rgb) / 0.55);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), 0 0 0 1px rgb(var(--shadow-rgb) / 0.11),
-    0 0 24px rgb(var(--shadow-rgb) / 0.2);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.14),
+    0 2px 6px rgba(0, 0, 0, 0.08);
+}
+[data-theme="dark"] .card:hover .poster-box {
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.42),
+    0 2px 8px rgba(0, 0, 0, 0.24);
 }
 .poster-box img {
   width: 100%;
@@ -283,26 +289,28 @@
   opacity: 0.55;
   cursor: default;
 }
-/* 已观看 / 已收藏：用明显的实色底 + 内描边区分，不再是同样的深色圆底 */
-.pa-btn.is-on {
+/* 已观看 / 已收藏：提升权重以防被 .card:hover .pa-btn 的灰色背景覆盖，并去除多余的彩色外发光阴影 */
+.pa-btn.is-on,
+.card:hover .pa-btn.is-on,
+.card:focus-within .pa-btn.is-on {
   color: #fff;
-  background: rgba(61, 220, 151, 0.82);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.38),
-    0 4px 12px rgba(61, 220, 151, 0.35);
+  background: rgba(52, 199, 89, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
 }
-.pa-btn.is-on:hover {
-  background: rgba(61, 220, 151, 0.95);
+.pa-btn.is-on:hover,
+.card:hover .pa-btn.is-on:hover {
+  background: rgba(52, 199, 89, 0.98);
 }
-.pa-heart.is-on {
+.pa-heart.is-on,
+.card:hover .pa-heart.is-on,
+.card:focus-within .pa-heart.is-on {
   color: #fff;
-  background: rgba(255, 107, 138, 0.86);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.38),
-    0 4px 12px rgba(255, 107, 138, 0.38);
+  background: rgba(255, 59, 92, 0.9);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
 }
-.pa-heart.is-on:hover {
-  background: rgba(255, 107, 138, 0.97);
+.pa-heart.is-on:hover,
+.card:hover .pa-heart.is-on:hover {
+  background: rgba(255, 59, 92, 1);
 }
 /* [lc-1744] 心形激活态要「实心」：lucide 图标默认 fill="none"，只有给带 `.fill`
    的 svg 补 fill 才会从空心描边变成实心（此前只有 `.pa-play .fill` 有这条规则，

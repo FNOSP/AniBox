@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
@@ -138,6 +139,8 @@ fun ProfileScreen(
     var showRatingDisplayDialog by remember { mutableStateOf(false) }
     val ratingDisplayConfig by RatingDisplayPrefStore.observe(context).collectAsState()
     var showPlatformDialog by remember { mutableStateOf(false) }
+    var showTvboxDialog by remember { mutableStateOf(false) }
+    val tvboxState by TvboxSourceStore.observe(context).collectAsState()
     var showDanmakuDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showDiagnosticsLab by remember { mutableStateOf(false) }
@@ -155,7 +158,7 @@ fun ProfileScreen(
     var showAboutDialog by remember { mutableStateOf(false) }
 
     val hasAnySubPageOpen = showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
-        showPlatformDialog || showDanmakuDialog || showSettingsDialog ||
+        showPlatformDialog || showTvboxDialog || showDanmakuDialog || showSettingsDialog ||
         showDiagnosticsLab || showShaderDialog || showFeedbackDialog ||
         showSponsorDialog || showUpdateDialog || showPrivacyDialog || showAboutDialog
     LaunchedEffect(hasAnySubPageOpen) {
@@ -203,6 +206,13 @@ fun ProfileScreen(
         watchHistory.isNotEmpty() -> "${watchHistory.size} 部"
         else -> "暂无"
     }
+    val tvboxEnabledCount = tvboxState.vodSources.count { it.enabled }
+    val tvboxStatus = when {
+        !tvboxState.panelEnabled -> "已关闭"
+        tvboxEnabledCount > 0 -> "$tvboxEnabledCount 个源"
+        tvboxState.vodSources.isNotEmpty() -> "未勾选"
+        else -> "未配置"
+    }
     val danmakuStatus = when {
         !danmakuConfig.enabled -> "已关闭"
         danmakuSources.biliLoggedIn -> "B站已连"
@@ -233,6 +243,14 @@ fun ProfileScreen(
     )
 
     val mediaGroupRows = listOf(
+        SettingsRowSpec(
+            title = "在线源",
+            keywords = "tvbox webrs maccms t4 xml 在线源 采集 订阅 爬虫",
+            trailingText = tvboxStatus,
+            icon = Icons.Rounded.Public,
+            iconBgColor = Color(0xFF0090FF),
+            onClick = { showTvboxDialog = true },
+        ),
         SettingsRowSpec(
             title = "平台同步",
             keywords = "trakt bgm bangumi 同步 追番",
@@ -567,6 +585,16 @@ fun ProfileScreen(
             session = session,
             repository = repository,
             onDismiss = { showPlatformDialog = false },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showTvboxDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        TvboxSourcesPage(
+            onDismiss = { showTvboxDialog = false },
         )
     }
 

@@ -67,6 +67,7 @@ import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.MediaItemCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.AniBoxSpace
 import kotlinx.coroutines.launch
@@ -456,18 +457,19 @@ fun LibraryDetailScreen(
                         )
                     }
                 } else {
+                    val layout = LocalAniBoxLayout.current
                     LazyVerticalGrid(
                         state = gridState,
-                        columns = GridCells.Fixed(3),
+                        columns = GridCells.Fixed(layout.posterGridColumns),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            start = AniBoxSpace.lg,
-                            end = 30.dp, // 为右侧无边框悬浮字母索引条留出舒适间距
+                            start = layout.horizontalPadding,
+                            end = 36.dp, // 为右侧无边框悬浮字母索引条留出舒适间距
                             top = AniBoxSpace.xs,
                             bottom = AniBoxSpace.xl,
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (layout.isTablet) 16.dp else 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (layout.isTablet) 18.dp else 14.dp),
                     ) {
                         itemsIndexed(displayedItems, key = { _, item -> "${currentLevel.id}:${item.guid}" }) { idx, item ->
                             if (selectedLetter == null && searchQuery.isBlank() && idx >= items.lastIndex - 5 && hasMore && !isLoading) {

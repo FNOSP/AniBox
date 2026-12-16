@@ -30,6 +30,7 @@ import com.anibox.mobile.ui.AppShell
 import com.anibox.mobile.ui.components.FnImageMemoryCache
 import com.anibox.mobile.ui.components.LaunchSplashOverlay
 import com.anibox.mobile.ui.theme.AniBoxTheme
+import com.anibox.mobile.ui.theme.ProvideAniBoxLayout
 import com.anibox.mobile.ui.theme.ThemePreferenceStore
 
 class MainActivity : ComponentActivity() {
@@ -82,7 +83,8 @@ class MainActivity : ComponentActivity() {
             var session by remember { mutableStateOf(sessionStore.load()) }
             var isDark by remember { mutableStateOf(themeStore.loadDarkTheme()) }
 
-            AniBoxTheme(darkTheme = isDark) {
+            ProvideAniBoxLayout {
+                AniBoxTheme(darkTheme = isDark) {
                 var showLaunchSplash by remember { mutableStateOf(true) }
                 var contentReveal by remember { mutableStateOf(false) }
                 val contentScale by animateFloatAsState(
@@ -137,6 +139,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+            }
             }
         }
     }

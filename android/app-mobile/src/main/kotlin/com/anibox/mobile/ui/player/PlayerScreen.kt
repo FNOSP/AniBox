@@ -209,7 +209,12 @@ fun FullPlayerScreen(
                 win.attributes = lp
                 WindowCompat.getInsetsController(win, win.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                val isTablet = activity.resources.configuration.smallestScreenWidthDp >= 600
+                activity.requestedOrientation = if (isTablet) {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
             }
             // 3. 短暂等待方向切换首帧稳定后再淡出播放器，露出底层保活页面
             scope.launch {
@@ -259,7 +264,12 @@ fun FullPlayerScreen(
                     win.attributes = lp
                     WindowCompat.getInsetsController(win, win.decorView)
                         .show(WindowInsetsCompat.Type.systemBars())
-                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    val isTablet = activity.resources.configuration.smallestScreenWidthDp >= 600
+                activity.requestedOrientation = if (isTablet) {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
                 }
             }
         }

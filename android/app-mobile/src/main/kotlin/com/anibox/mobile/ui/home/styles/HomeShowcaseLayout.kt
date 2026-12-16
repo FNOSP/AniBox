@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import com.anibox.mobile.ui.theme.GlasmioMotion
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.TransparentRefreshIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -235,17 +236,28 @@ fun HomeShowcaseLayout(
                 )
             },
         ) {
+            val layout = LocalAniBoxLayout.current
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = if (style == HomeStyle.PORTRAIT_FULL) 0.dp else 72.dp,
-                    bottom = 124.dp,
+                    top = if (style == HomeStyle.PORTRAIT_FULL || layout.isTablet) 0.dp else 72.dp,
+                    bottom = if (layout.useNavigationRail) 44.dp else 124.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(layout.sectionGap),
             ) {
             item {
-                when (style) {
+                if (layout.isTablet) {
+                    TabletHomeHeroBanner(
+                        slides = feed.slides,
+                        pagerState = pagerState,
+                        baseBg = baseBg,
+                        repository = repository,
+                        session = session,
+                        onOpenPlayer = onOpenPlayer,
+                        onOpenDetail = onOpenDetail,
+                    )
+                } else when (style) {
                     HomeStyle.POSTER_GALLERY -> PosterGalleryHero(
                         slides = feed.slides,
                         activeSlide = activeSlide,
@@ -299,19 +311,19 @@ fun HomeShowcaseLayout(
                     Column(verticalArrangement = Arrangement.spacedBy(AniBoxSpace.sm)) {
                         Text(
                             text = "继续观看",
-                            fontSize = 17.sp,
+                            fontSize = layout.spScaled(17f),
                             fontWeight = FontWeight.Bold,
                             color = palette.text0,
-                            modifier = Modifier.padding(horizontal = AniBoxSpace.lg),
+                            modifier = Modifier.padding(horizontal = layout.horizontalPadding),
                         )
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = AniBoxSpace.lg),
-                            horizontalArrangement = Arrangement.spacedBy(AniBoxSpace.md),
+                            contentPadding = PaddingValues(horizontal = layout.horizontalPadding),
+                            horizontalArrangement = Arrangement.spacedBy(if (layout.isTablet) 16.dp else AniBoxSpace.md),
                         ) {
                             items(feed.continues, key = { it.id }) { c ->
                                 Column(
                                     modifier = Modifier
-                                        .width(184.dp)
+                                        .width(layout.continueCardWidth)
                                         .clickable { onOpenPlayer(c.id) },
                                     verticalArrangement = Arrangement.spacedBy(AniBoxSpace.xs),
                                 ) {
@@ -345,8 +357,8 @@ fun HomeShowcaseLayout(
                                             )
                                         }
                                     }
-                                    Text(c.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.text0, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${c.episode}  ${c.remain}".trim(), fontSize = 12.sp, color = palette.text2, maxLines = 1)
+                                    Text(c.title, fontSize = layout.spScaled(13f), fontWeight = FontWeight.SemiBold, color = palette.text0, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${c.episode}  ${c.remain}".trim(), fontSize = layout.spScaled(12f), color = palette.text2, maxLines = 1)
                                 }
                             }
                         }
@@ -354,7 +366,7 @@ fun HomeShowcaseLayout(
                 }
             }
 
-            // 媒体库：干净标题行（与「继续观看」一致）+ 下划线 Tab + 3 列海报 + 底部「查看全部」磨砂按钮
+            // 媒体库：干净标题行（与「继续观看」一致）+ 下划线 Tab + 自适应列海报 + 底部「查看全部」磨砂按钮
             item {
                 val indicatorColor = if (palette.isDark) Color.White else Color(0xFF161A23)
                 Column(
@@ -362,14 +374,14 @@ fun HomeShowcaseLayout(
                 ) {
                     Text(
                         text = "媒体库",
-                        fontSize = 17.sp,
+                        fontSize = layout.spScaled(17f),
                         fontWeight = FontWeight.Bold,
                         color = palette.text0,
-                        modifier = Modifier.padding(horizontal = AniBoxSpace.lg),
+                        modifier = Modifier.padding(horizontal = layout.horizontalPadding),
                     )
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = AniBoxSpace.lg),
-                        horizontalArrangement = Arrangement.spacedBy(AniBoxSpace.xl),
+                        contentPadding = PaddingValues(horizontal = layout.horizontalPadding),
+                        horizontalArrangement = Arrangement.spacedBy(if (layout.isTablet) 24.dp else AniBoxSpace.xl),
                     ) {
                         items(feed.libraries, key = { it }) { lib ->
                             val selected = lib == activeLib
@@ -887,14 +899,17 @@ private fun LibraryPosterGrid(
     session: FnSession?,
     onClickPoster: (ShowcasePoster) -> Unit,
 ) {
+    val layout = LocalAniBoxLayout.current
+    val cols = layout.posterGridColumns
+    val hGap = if (layout.isTablet) 16.dp else 10.dp
     Column(
-        modifier = Modifier.padding(horizontal = AniBoxSpace.lg),
-        verticalArrangement = Arrangement.spacedBy(AniBoxSpace.md),
+        modifier = Modifier.padding(horizontal = layout.horizontalPadding),
+        verticalArrangement = Arrangement.spacedBy(if (layout.isTablet) 16.dp else AniBoxSpace.md),
     ) {
-        posters.chunked(3).forEach { row ->
+        posters.chunked(cols).forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(hGap),
             ) {
                 row.forEach { p ->
                     MediaItemCard(
@@ -910,7 +925,7 @@ private fun LibraryPosterGrid(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                repeat(cols - row.size) { Spacer(modifier = Modifier.weight(1f)) }
             }
         }
     }

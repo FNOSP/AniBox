@@ -79,6 +79,7 @@ import com.anibox.mobile.ui.profile.RatingDisplayPrefStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.AniBoxSpace
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
 /**
  * 手机端详情页（对齐桌面端 PolarisDetail 信息架构）：
@@ -320,13 +321,70 @@ fun DetailScreen(
                 Text(text = errorMsg.orEmpty(), fontSize = 14.sp, color = palette.text1)
             }
         } else {
+            val layout = LocalAniBoxLayout.current
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(bottom = 36.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(if (layout.isTablet) 24.dp else 18.dp),
             ) {
+                val hasVisibleMultiRatings = ratingPref.enabledSources.isNotEmpty() &&
+                    multiRatings.any { it.source in ratingPref.enabledSources }
+                val metaLine = buildList {
+                    detail?.releaseYear?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    if (!hasVisibleMultiRatings) {
+                        detail?.voteAverage?.takeIf { it > 0.0 }?.let { add(String.format("%.1f 分", it)) }
+                    }
+                    when (detail?.type) {
+                        "TV" -> add("剧集")
+                        "Movie" -> add("电影")
+                    }
+                    val specTag = streamInfo?.videoTracks?.firstOrNull()?.title?.split("  ")?.firstOrNull()
+                        ?: detail?.resolution
+                    specTag?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }.joinToString(" / ")
+                val hasLocalPlayable = !isDiscoverOnly &&
+                    (detail?.type != "TV" || episodes.isNotEmpty() || loadingEpisodes)
+                val useOnlinePrimary = !hasLocalPlayable && onlineQuickPlay.label.isNotBlank()
+                val primaryEnabled = hasLocalPlayable || (!onlineQuickPlay.searching && onlineQuickPlay.playAction != null)
+
+                if (layout.isTablet) {
+                    item(key = "tablet_hero") {
+                        DetailTabletHero(
+                            detail = detail,
+                            effectiveBackdrop = effectiveBackdrop,
+                            effectivePoster = effectivePoster,
+                            effectiveLogo = effectiveLogo,
+                            metaLine = metaLine,
+                            hasVisibleMultiRatings = hasVisibleMultiRatings,
+                            multiRatings = multiRatings,
+                            fallbackTmdbRating = tmdbExtras?.voteAverage?.takeIf { it > 0.0 }
+                                ?: detail?.voteAverage?.takeIf { it > 0.0 },
+                            enabledRatingSources = ratingPref.enabledSources,
+                            hasLocalPlayable = hasLocalPlayable,
+                            useOnlinePrimary = useOnlinePrimary,
+                            primaryEnabled = primaryEnabled,
+                            playBtnLabel = playBtnLabel,
+                            onlineQuickPlay = onlineQuickPlay,
+                            bookmarked = bookmarked,
+                            starred = starred,
+                            overviewExpanded = overviewExpanded,
+                            repository = repository,
+                            session = session,
+                            onPrimaryPlay = {
+                                if (hasLocalPlayable) {
+                                    onPlayGuid(defaultPlayGuid, episodes)
+                                } else {
+                                    onlineQuickPlay.playAction?.invoke()
+                                }
+                            },
+                            onToggleBookmark = { bookmarked = !bookmarked },
+                            onToggleStar = { starred = !starred },
+                            onToggleOverview = { overviewExpanded = !overviewExpanded },
+                        )
+                    }
+                } else {
                 // 1. 顶部 16:10 横幅剧照 + 左下透明 Logo + 核心元数据
                 item {
                     Box(
@@ -526,6 +584,7 @@ fun DetailScreen(
                             )
                         }
                     }
+                }
                 }
 
                 // 3. 选季下拉触发器 + 横滑选集卡片流（占高克制，不霸屏）

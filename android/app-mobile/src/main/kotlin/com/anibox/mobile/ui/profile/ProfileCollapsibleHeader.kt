@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
 /**
  * 「我的」页可折叠悬浮顶栏（对齐发现页 DiscoverCollapsibleHeader 连续形变）：
@@ -48,6 +49,7 @@ internal fun ProfileCollapsibleHeader(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+    val layout = LocalAniBoxLayout.current
 
     val p by animateFloatAsState(
         targetValue = if (collapsed) 1f else 0f,
@@ -77,7 +79,7 @@ internal fun ProfileCollapsibleHeader(
                 ),
             )
             .statusBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+            .padding(start = layout.horizontalPadding, end = layout.horizontalPadding, top = 8.dp, bottom = 10.dp),
     ) {
         BoxWithConstraints(
             modifier = Modifier

@@ -86,6 +86,7 @@ import com.anibox.mobile.ui.library.BgmSessionPrefs
 import com.anibox.mobile.ui.library.TraktSessionPrefs
 import com.anibox.mobile.ui.player.DanmakuConfigStore
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -392,6 +393,7 @@ fun ProfileScreen(
         }
     }
 
+    val layout = LocalAniBoxLayout.current
     val pageBg = if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
     var headerCollapsed by remember { mutableStateOf(false) }
     val headerNestedScroll = rememberDiscoverHeaderNestedScroll(
@@ -399,7 +401,7 @@ fun ProfileScreen(
         onCollapsedChange = { headerCollapsed = it },
     )
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val headerTopInset = statusTop + 114.dp
+    val headerTopInset = statusTop + if (layout.isTablet) 122.dp else 114.dp
 
     val subPageParallax by animateFloatAsState(
         targetValue = if (hasAnySubPageOpen) -GlasmioMotion.NavigationParallax else 0f,
@@ -420,12 +422,12 @@ fun ProfileScreen(
                     .fillMaxSize()
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = layout.horizontalPadding,
+                    end = layout.horizontalPadding,
                     top = headerTopInset,
-                    bottom = 104.dp,
+                    bottom = if (layout.useNavigationRail) 40.dp else 104.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (layout.isTablet) 16.dp else 12.dp),
             ) {
                 if (isSearching) {
             item(key = "search_results") {
@@ -454,6 +456,81 @@ fun ProfileScreen(
                                 showAlertDot = row.showAlertDot,
                                 onClick = row.onClick,
                             )
+                        }
+                    }
+                }
+            }
+        } else if (layout.isTablet) {
+            // 平板双栏分组设置：左栏（品牌入口 + 账号与观影），右栏（媒体与弹幕 + 反馈与支持）
+            item(key = "tablet_two_column") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        SettingsGroupCard {
+                            linkGroupRows.forEach { row ->
+                                SettingsGroupRow(
+                                    icon = row.icon,
+                                    iconBgColor = row.iconBgColor,
+                                    title = row.title,
+                                    trailingText = row.trailingText,
+                                    onClick = row.onClick,
+                                )
+                            }
+                        }
+                        SettingsGroupCard {
+                            ProfileAccountHeroCard(
+                                fnSession = session,
+                                onOpenFnLogin = {
+                                    if (session != null) showFnAccountPage = true else onOpenLogin()
+                                },
+                                onFnLogout = onLogout,
+                            )
+                            accountGroupRows.forEach { row ->
+                                SettingsGroupRow(
+                                    icon = row.icon,
+                                    iconBgColor = row.iconBgColor,
+                                    title = row.title,
+                                    trailingText = row.trailingText,
+                                    showAlertDot = row.showAlertDot,
+                                    onClick = row.onClick,
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        SettingsGroupCard {
+                            mediaGroupRows.forEach { row ->
+                                SettingsGroupRow(
+                                    icon = row.icon,
+                                    iconBgColor = row.iconBgColor,
+                                    title = row.title,
+                                    trailingText = row.trailingText,
+                                    showAlertDot = row.showAlertDot,
+                                    onClick = row.onClick,
+                                )
+                            }
+                        }
+                        SettingsGroupCard {
+                            supportGroupRows.forEach { row ->
+                                SettingsGroupRow(
+                                    icon = row.icon,
+                                    iconBgColor = row.iconBgColor,
+                                    title = row.title,
+                                    trailingText = row.trailingText,
+                                    showAlertDot = row.showAlertDot,
+                                    onClick = row.onClick,
+                                )
+                            }
                         }
                     }
                 }

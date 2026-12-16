@@ -48,7 +48,11 @@ import com.anibox.core.network.TvboxEpisode
 import com.anibox.core.network.TvboxRoad
 import com.anibox.core.network.TvboxSearchItem
 import com.anibox.core.network.TvboxSourceSearchGroup
+import com.anibox.core.network.TvboxVodSource
 import com.anibox.mobile.tvbox.MobileTvboxEngine
+import com.anibox.mobile.tvbox.OnlinePlayContext
+import com.anibox.mobile.tvbox.OnlineSourceSessionCache
+import com.anibox.mobile.tvbox.OnlineWorkCacheEntry
 import com.anibox.mobile.ui.profile.TvboxSourceStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.GlasmioMotion
@@ -74,7 +78,7 @@ data class OnlineQuickPlayState(
 fun DetailOnlineSourcesSection(
     workTitle: String,
     autoSearch: Boolean,
-    onPlayDirect: (PlaybackRequest) -> Unit,
+    onPlayDirect: (PlaybackRequest, OnlinePlayContext) -> Unit,
     onQuickPlayStateChange: (OnlineQuickPlayState) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -91,16 +95,37 @@ fun DetailOnlineSourcesSection(
         return
     }
 
+    val cached = remember(workTitle) { OnlineSourceSessionCache.get(workTitle) }
     var searching by remember(workTitle) { mutableStateOf(false) }
-    var hasSearched by remember(workTitle) { mutableStateOf(false) }
-    var groups by remember(workTitle) { mutableStateOf<List<TvboxSourceSearchGroup>>(emptyList()) }
+    var hasSearched by remember(workTitle) { mutableStateOf(cached != null) }
+    var groups by remember(workTitle) { mutableStateOf(cached?.groups.orEmpty()) }
 
-    var selectedItem by remember(workTitle) { mutableStateOf<TvboxSearchItem?>(null) }
+    var selectedItem by remember(workTitle) { mutableStateOf(cached?.selectedItem) }
     var loadingRoads by remember(workTitle) { mutableStateOf(false) }
-    var roads by remember(workTitle) { mutableStateOf<List<TvboxRoad>>(emptyList()) }
-    var selectedRoadIdx by remember(workTitle) { mutableIntStateOf(0) }
+    var roads by remember(workTitle) { mutableStateOf(cached?.roads.orEmpty()) }
+    var selectedRoadIdx by remember(workTitle) { mutableIntStateOf(cached?.selectedRoadIdx ?: 0) }
+    var lastPlayedEpUrl by remember(workTitle) { mutableStateOf(cached?.lastPlayedEpUrl) }
     var resolvingEpUrl by remember(workTitle) { mutableStateOf<String?>(null) }
     var statusError by remember(workTitle) { mutableStateOf("") }
+
+    fun persistCache(
+        nextGroups: List<TvboxSourceSearchGroup> = groups,
+        nextSelected: TvboxSearchItem? = selectedItem,
+        nextRoads: List<TvboxRoad> = roads,
+        nextRoadIdx: Int = selectedRoadIdx,
+        nextLastPlayed: String? = lastPlayedEpUrl,
+    ) {
+        OnlineSourceSessionCache.put(
+            workTitle,
+            OnlineWorkCacheEntry(
+                groups = nextGroups,
+                selectedItem = nextSelected,
+                roads = nextRoads,
+                selectedRoadIdx = nextRoadIdx,
+                lastPlayedEpUrl = nextLastPlayed,
+            ),
+        )
+    }
 
     fun loadItemRoads(item: TvboxSearchItem) {
         val src = enabledSources.firstOrNull { it.id == item.sourceId } ?: return
@@ -109,28 +134,46 @@ fun DetailOnlineSourcesSection(
         roads = emptyList()
         selectedRoadIdx = 0
         statusError = ""
+        persistCache(nextSelected = item, nextRoads = emptyList(), nextRoadIdx = 0)
         scope.launch {
             engine.fetchRoads(src, item.vodId).fold(
-                onSuccess = { roads = it },
+                onSuccess = { loaded ->
+                    roads = loaded
+                    persistCache(nextSelected = item, nextRoads = loaded, nextRoadIdx = 0)
+                },
                 onFailure = { statusError = it.message ?: "获取选集失败" },
             )
             loadingRoads = false
         }
     }
 
-    fun playEpisode(sel: TvboxSearchItem, ep: TvboxEpisode) {
-        val src = enabledSources.firstOrNull { it.id == sel.sourceId } ?: return
+    fun playEpisode(
+        sel: TvboxSearchItem,
+        road: TvboxRoad,
+        epIndex: Int,
+    ) {
+        val ep = road.episodes.getOrNull(epIndex) ?: return
+        val src: TvboxVodSource = enabledSources.firstOrNull { it.id == sel.sourceId } ?: return
         resolvingEpUrl = ep.url
         statusError = ""
         scope.launch {
             engine.resolvePlayUrl(src, ep.url).fold(
                 onSuccess = { play ->
+                    lastPlayedEpUrl = ep.url
+                    persistCache(nextLastPlayed = ep.url)
                     onPlayDirect(
                         PlaybackRequest(
                             url = play.url,
-                            title = "${sel.title} - ${ep.name}",
+                            title = "${sel.title} ${ep.name}",
                             userAgent = play.userAgent.takeIf { it.isNotBlank() },
                             referer = play.referer.takeIf { it.isNotBlank() },
+                        ),
+                        OnlinePlayContext(
+                            workTitle = workTitle,
+                            source = src,
+                            roadName = road.name,
+                            episodes = road.episodes,
+                            currentIndex = epIndex,
                         ),
                     )
                 },
@@ -149,10 +192,13 @@ fun DetailOnlineSourcesSection(
         statusError = ""
         selectedItem = null
         roads = emptyList()
+        selectedRoadIdx = 0
+        OnlineSourceSessionCache.clear(workTitle)
         scope.launch {
             val res = engine.searchMulti(enabledSources, workTitle)
             groups = res
             searching = false
+            persistCache(nextGroups = res, nextSelected = null, nextRoads = emptyList(), nextRoadIdx = 0)
             // 无本地资源自动搜源时，自动展开第一个命中结果的线路与选集，打开详情页即可选集播放
             val firstHit = res.firstNotNullOfOrNull { it.items.firstOrNull() }
             if (autoSearch && firstHit != null) {
@@ -162,22 +208,28 @@ fun DetailOnlineSourcesSection(
     }
 
     LaunchedEffect(workTitle, autoSearch, enabledSources.size) {
+        // 已有缓存直接复用，不再重复发起网络搜索（退出播放返回秒开）
         if (autoSearch && !hasSearched && enabledSources.isNotEmpty()) {
             triggerSearch()
         }
     }
 
-    // 同步顶部主按钮的快捷在线播放状态
-    LaunchedEffect(searching, loadingRoads, selectedItem, roads, selectedRoadIdx) {
+    // 同步顶部主按钮的快捷在线播放状态（优先续播上次观看集，否则播第 1 集）
+    LaunchedEffect(searching, loadingRoads, selectedItem, roads, selectedRoadIdx, lastPlayedEpUrl) {
         val sel = selectedItem
-        val firstEp = roads.getOrNull(selectedRoadIdx)?.episodes?.firstOrNull()
-            ?: roads.firstOrNull()?.episodes?.firstOrNull()
+        val road = roads.getOrNull(selectedRoadIdx) ?: roads.firstOrNull()
+        val targetIdx = if (road != null && !lastPlayedEpUrl.isNullOrBlank()) {
+            road.episodes.indexOfFirst { it.url == lastPlayedEpUrl }.takeIf { it >= 0 } ?: 0
+        } else {
+            0
+        }
+        val targetEp = road?.episodes?.getOrNull(targetIdx)
         val state = when {
             searching || loadingRoads -> OnlineQuickPlayState(searching = true, label = "正在搜索在线源…")
-            sel != null && firstEp != null -> OnlineQuickPlayState(
+            sel != null && road != null && targetEp != null -> OnlineQuickPlayState(
                 searching = false,
-                label = "在线播放 ${firstEp.name}",
-                playAction = { playEpisode(sel, firstEp) },
+                label = "在线播放 ${targetEp.name}",
+                playAction = { playEpisode(sel, road, targetIdx) },
             )
             else -> OnlineQuickPlayState(
                 searching = false,
@@ -386,7 +438,10 @@ fun DetailOnlineSourcesSection(
                                 .glasmioPressScale(0.95f)
                                 .clip(CircleShape)
                                 .background(bg)
-                                .clickable { selectedRoadIdx = idx }
+                                .clickable {
+                                    selectedRoadIdx = idx
+                                    persistCache(nextRoadIdx = idx)
+                                }
                                 .padding(horizontal = 12.dp, vertical = 5.dp),
                         ) {
                             Text(
@@ -406,18 +461,19 @@ fun DetailOnlineSourcesSection(
                 label = "onlineRoadEpisodes",
             ) { road ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    road.episodes.chunked(4).forEach { rowEps ->
+                    road.episodes.withIndex().toList().chunked(4).forEach { rowEps ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            rowEps.forEach { ep ->
+                            rowEps.forEach { (epIdx, ep) ->
                                 OnlineEpisodeChip(
                                     episode = ep,
                                     resolving = resolvingEpUrl == ep.url,
+                                    highlighted = lastPlayedEpUrl == ep.url,
                                     onClick = {
                                         val sel = selectedItem ?: return@OnlineEpisodeChip
-                                        playEpisode(sel, ep)
+                                        playEpisode(sel, road, epIdx)
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
@@ -435,16 +491,23 @@ fun DetailOnlineSourcesSection(
 private fun OnlineEpisodeChip(
     episode: TvboxEpisode,
     resolving: Boolean,
+    highlighted: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+    val chipBg = when {
+        highlighted -> palette.primary
+        palette.isDark -> Color.White.copy(alpha = 0.09f)
+        else -> Color.White
+    }
+    val chipFg = if (highlighted) palette.primaryOn else palette.text0
     Box(
         modifier = modifier
             .height(36.dp)
             .glasmioPressScale(0.95f)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (palette.isDark) Color.White.copy(alpha = 0.09f) else Color.White)
+            .background(chipBg)
             .clickable(enabled = !resolving, onClick = onClick)
             .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center,
@@ -452,7 +515,7 @@ private fun OnlineEpisodeChip(
         if (resolving) {
             CircularProgressIndicator(
                 strokeWidth = 1.6.dp,
-                color = palette.text0,
+                color = chipFg,
                 modifier = Modifier.size(14.dp),
             )
         } else {
@@ -463,13 +526,14 @@ private fun OnlineEpisodeChip(
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = null,
-                    tint = palette.text1,
+                    tint = if (highlighted) chipFg else palette.text1,
                     modifier = Modifier.size(12.dp),
                 )
                 Text(
                     text = episode.name,
                     fontSize = 12.sp,
-                    color = palette.text0,
+                    fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+                    color = chipFg,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

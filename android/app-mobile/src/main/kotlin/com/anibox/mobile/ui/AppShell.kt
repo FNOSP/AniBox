@@ -44,6 +44,7 @@ import com.anibox.mobile.ui.home.HomeScreen
 import com.anibox.mobile.ui.library.LibraryDetailScreen
 import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.player.FullPlayerScreen
+import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.ui.profile.PlayerPrefStore
 import com.anibox.mobile.ui.profile.ProfileScreen
 
@@ -63,6 +64,7 @@ private sealed interface AppRoute {
         val targetGuid: String?,
         val episodes: List<FnEpisode> = emptyList(),
         val directRequest: PlaybackRequest? = null,
+        val onlinePlayContext: OnlinePlayContext? = null,
         val returnToDiagnosticsLab: Boolean = false,
         val backTo: AppRoute = Main,
     ) : AppRoute
@@ -141,6 +143,7 @@ fun AppShell(
             initialGuid = r.targetGuid,
             initialEpisodes = r.episodes,
             directRequest = r.directRequest,
+            onlinePlayContext = r.onlinePlayContext,
             onProgressReported = { homeRefreshSignal++ },
             onBack = {
                 if (r.returnToDiagnosticsLab) {
@@ -353,10 +356,11 @@ fun AppShell(
                         onPlayGuid = { playGuid, epList ->
                             route = AppRoute.Player(targetGuid = playGuid, episodes = epList, backTo = detailRoute)
                         },
-                        onPlayDirect = { req ->
+                        onPlayDirect = { req, onlineCtx ->
                             route = AppRoute.Player(
                                 targetGuid = null,
                                 directRequest = req,
+                                onlinePlayContext = onlineCtx,
                                 backTo = detailRoute,
                             )
                         },

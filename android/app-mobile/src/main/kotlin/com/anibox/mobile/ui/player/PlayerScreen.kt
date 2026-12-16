@@ -68,6 +68,9 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.player.DanmakuOverlay
+import com.anibox.mobile.tvbox.MobileTvboxEngine
+import com.anibox.mobile.tvbox.OnlinePlayContext
+import com.anibox.mobile.tvbox.OnlineSourceSessionCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -91,6 +94,7 @@ fun FullPlayerScreen(
     initialGuid: String? = null,
     initialEpisodes: List<FnEpisode> = emptyList(),
     directRequest: PlaybackRequest? = null,
+    onlinePlayContext: OnlinePlayContext? = null,
     onProgressReported: () -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -127,8 +131,31 @@ fun FullPlayerScreen(
     val skipStore = remember(context) { SkipConfigStore(context) }
     val danmakuStore = remember(context) { DanmakuConfigStore(context) }
 
-    var currentGuid by remember(initialGuid) { mutableStateOf(initialGuid) }
-    var episodes by remember(initialEpisodes) { mutableStateOf(initialEpisodes) }
+    val onlineEpisodesMapped = remember(onlinePlayContext) {
+        onlinePlayContext?.episodes?.mapIndexed { idx, ep ->
+            FnEpisode(
+                guid = "online:$idx",
+                title = ep.name,
+                seasonNumber = 1,
+                episodeNumber = idx + 1,
+            )
+        }.orEmpty()
+    }
+    var activeDirectRequest by remember(directRequest) { mutableStateOf(directRequest) }
+    var activeOnlineIndex by remember(onlinePlayContext) {
+        mutableIntStateOf(onlinePlayContext?.currentIndex ?: -1)
+    }
+
+    var currentGuid by remember(initialGuid, onlinePlayContext) {
+        mutableStateOf(
+            if (onlinePlayContext != null) "online:${onlinePlayContext.currentIndex}" else initialGuid,
+        )
+    }
+    var episodes by remember(initialEpisodes, onlineEpisodesMapped) {
+        mutableStateOf(
+            if (onlineEpisodesMapped.isNotEmpty()) onlineEpisodesMapped else initialEpisodes,
+        )
+    }
     var seriesTitle by remember { mutableStateOf("") }
     var activeSeasonNum by remember { mutableIntStateOf(1) }
     var activeEpisodeNum by remember { mutableIntStateOf(1) }
@@ -224,15 +251,57 @@ fun FullPlayerScreen(
         hudOverlayVisible = false
     }
 
-    // 自动解析飞牛直链开播 + 提取「第几季第几集 - 集标题」（不显示剧名）
-    LaunchedEffect(currentGuid, session?.token, directRequest, retryTick) {
+    fun switchOnlineEpisode(targetIndex: Int) {
+        val ctx = onlinePlayContext ?: return
+        val targetEp = ctx.episodes.getOrNull(targetIndex) ?: return
+        activeOnlineIndex = targetIndex
+        seriesTitle = ctx.workTitle
+        activeEpisodeNum = targetIndex + 1
+        episodeTag = targetEp.name
+        episodeTitle = ctx.workTitle
         loadErrorText = null
-        if (directRequest != null) {
-            episodeTag = "联调测试"
-            episodeTitle = directRequest.title.ifBlank { "自定义流" }
+        statusText = "正在解析 ${targetEp.name}..."
+        OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, targetEp.url)
+        scope.launch {
+            MobileTvboxEngine.get(context).resolvePlayUrl(ctx.source, targetEp.url).fold(
+                onSuccess = { play ->
+                    statusText = null
+                    currentGuid = "online:$targetIndex"
+                    activeDirectRequest = PlaybackRequest(
+                        url = play.url,
+                        title = "${ctx.workTitle} ${targetEp.name}",
+                        userAgent = play.userAgent.takeIf { it.isNotBlank() },
+                        referer = play.referer.takeIf { it.isNotBlank() },
+                    )
+                },
+                onFailure = { err ->
+                    statusText = null
+                    loadErrorText = err.message ?: "解析 ${targetEp.name} 失败"
+                },
+            )
+        }
+    }
+
+    // 自动解析飞牛直链开播 + 提取「第几季第几集 - 集标题」（不显示剧名）
+    LaunchedEffect(currentGuid, session?.token, activeDirectRequest, retryTick) {
+        loadErrorText = null
+        val req = activeDirectRequest
+        if (req != null) {
+            val ctx = onlinePlayContext
+            if (ctx != null) {
+                val ep = ctx.episodes.getOrNull(activeOnlineIndex)
+                seriesTitle = ctx.workTitle
+                activeEpisodeNum = (activeOnlineIndex + 1).coerceAtLeast(1)
+                episodeTag = ep?.name.orEmpty()
+                episodeTitle = ctx.workTitle
+                ep?.let { OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, it.url) }
+            } else {
+                episodeTag = ""
+                episodeTitle = req.title.ifBlank { "在线播放" }
+            }
             statusText = null
             controller.load(
-                directRequest.copy(initialShader = state.shaderPreset)
+                req.copy(initialShader = state.shaderPreset)
             )
             return@LaunchedEffect
         }
@@ -751,7 +820,14 @@ fun FullPlayerScreen(
                 onSeek = { controller.seekTo(it) },
                 onTogglePause = { controller.togglePause() },
                 onNextEpisode = {
-                    nextEpisode?.let { currentGuid = it.guid }
+                    if (onlinePlayContext != null) {
+                        val nextIdx = activeOnlineIndex + 1
+                        if (nextIdx in onlinePlayContext.episodes.indices) {
+                            switchOnlineEpisode(nextIdx)
+                        }
+                    } else {
+                        nextEpisode?.let { currentGuid = it.guid }
+                    }
                 },
                 onOpenSheet = { sheet ->
                     if (sheet == PlayerPanelSheet.AUDIO || sheet == PlayerPanelSheet.SUBTITLE) {
@@ -849,7 +925,14 @@ fun FullPlayerScreen(
                     },
                     onReloadDanmaku = { danmakuReloadTick++ },
                     onSelectEpisode = { ep ->
-                        currentGuid = ep.guid
+                        if (onlinePlayContext != null && ep.guid.startsWith("online:")) {
+                            val idx = ep.guid.removePrefix("online:").toIntOrNull()
+                            if (idx != null) {
+                                switchOnlineEpisode(idx)
+                            }
+                        } else {
+                            currentGuid = ep.guid
+                        }
                         activeSheet = null
                     },
                     onDismiss = { activeSheet = null },

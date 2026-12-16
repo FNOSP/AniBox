@@ -74,6 +74,7 @@ import com.anibox.core.network.TraktCommentsClient
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.ui.profile.RatingDisplayPrefStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
@@ -92,7 +93,7 @@ fun DetailScreen(
     seedItem: FnMediaItem? = null,
     onBack: () -> Unit,
     onPlayGuid: (String, List<FnEpisode>) -> Unit,
-    onPlayDirect: (PlaybackRequest) -> Unit = {},
+    onPlayDirect: (PlaybackRequest, OnlinePlayContext) -> Unit = { _, _ -> },
 ) {
     BackHandler(onBack = onBack)
 

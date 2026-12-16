@@ -264,7 +264,7 @@ fun FullPlayerScreen(
                     episodeTag = ""
                 }
                 episodeTitle = cleanEpisodeTitle(item.episodeTitle.ifBlank { item.title }, item.episodeNumber)
-                if (episodes.isEmpty() && item.parentGuid.isNotBlank()) {
+                if (episodes.isEmpty() && item.parentGuid.isNotBlank() && item.type !in setOf("Video", "LiveChannel")) {
                     val siblingEps = runCatching { repository.fetchEpisodes(session, item.parentGuid) }
                         .getOrDefault(emptyList())
                     if (siblingEps.isNotEmpty()) {
@@ -280,7 +280,8 @@ fun FullPlayerScreen(
         loadingNasSubGuid = null
 
         statusText = "正在连接飞牛视频流..."
-        repository.fetchPlayInfo(session, guid)
+        val playResult = repository.fetchPlayInfo(session, guid)
+        playResult
             .onSuccess { info ->
                 activePlayInfo = info
                 if (seriesTitle.isBlank() && info.title.isNotBlank()) {
@@ -290,12 +291,12 @@ fun FullPlayerScreen(
                     episodeTitle = info.title
                 }
                 statusText = null
-                Log.d("AniBoxPlay", "play/info ok guid=${info.itemGuid} resume=${info.resumeSec}")
+                Log.d("AniBoxPlay", "play/info ok guid=${info.itemGuid} live=${info.isLive} resume=${info.resumeSec}")
                 controller.load(
                     PlaybackRequest(
                         url = info.streamUrl,
                         title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
-                        startPositionSec = info.resumeSec,
+                        startPositionSec = if (info.isLive) 0.0 else info.resumeSec,
                         headers = info.headers,
                         initialShader = state.shaderPreset,
                     )
@@ -306,14 +307,22 @@ fun FullPlayerScreen(
                 Log.w("AniBoxPlay", "play/info failed: ${err.message}")
             }
 
-        // 后台拉取飞牛真实 NAS 字幕轨道列表
-        runCatching { repository.fetchStreamInfo(session, guid) }.getOrNull()?.let { stream ->
-            nasSubtitles = stream.subtitleTracks.filter { it.guid.isNotBlank() }
+        // 后台拉取飞牛真实 NAS 字幕轨道列表（直播无外挂字幕轨）
+        if (playResult.getOrNull()?.isLive != true) {
+            runCatching { repository.fetchStreamInfo(session, guid) }.getOrNull()?.let { stream ->
+                nasSubtitles = stream.subtitleTracks.filter { it.guid.isNotBlank() }
+            }
         }
     }
 
-    // 真实弹幕自动匹配：按剧名 + 季/集号从弹弹play 拉取全网整合弹幕
-    LaunchedEffect(currentGuid, seriesTitle, activeSeasonNum, activeEpisodeNum, danmakuReloadTick) {
+    // 真实弹幕自动匹配：按剧名 + 季/集号从弹弹play 拉取全网整合弹幕（直播跳过）
+    LaunchedEffect(currentGuid, seriesTitle, activeSeasonNum, activeEpisodeNum, activePlayInfo?.isLive, danmakuReloadTick) {
+        if (activePlayInfo?.isLive == true) {
+            danmakuItems = emptyList()
+            danmakuStatus = ""
+            danmakuMatchTitle = ""
+            return@LaunchedEffect
+        }
         val queryTitle = seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() }.trim()
         if (queryTitle.isBlank()) return@LaunchedEffect
         danmakuItems = emptyList()
@@ -330,10 +339,10 @@ fun FullPlayerScreen(
         Log.i("AniBoxDanmaku", "match query=$queryTitle S${activeSeasonNum}E${activeEpisodeNum} -> epId=${res.episodeId} count=${res.items.size} note=${res.statusNote}")
     }
 
-    // 播放中每 10 秒自动回传进度给飞牛
-    LaunchedEffect(activePlayInfo?.itemGuid, session?.token) {
+    // 播放中每 10 秒自动回传进度给飞牛（直播不回传）
+    LaunchedEffect(activePlayInfo?.itemGuid, activePlayInfo?.isLive, session?.token) {
         val info = activePlayInfo ?: return@LaunchedEffect
-        if (session == null || repository == null) return@LaunchedEffect
+        if (info.isLive || session == null || repository == null) return@LaunchedEffect
         while (true) {
             delay(10_000L)
             val s = controller.state.value
@@ -344,12 +353,12 @@ fun FullPlayerScreen(
         }
     }
 
-    // 切集或退出时立刻回传最终观看进度
+    // 切集或退出时立刻回传最终观看进度（直播不回传）
     DisposableEffect(activePlayInfo?.itemGuid) {
         onDispose {
             val info = activePlayInfo
             val s = controller.state.value
-            if (info != null && session != null && repository != null && s.positionSec > 1.0 && s.durationSec > 1.0) {
+            if (info != null && !info.isLive && session != null && repository != null && s.positionSec > 1.0 && s.durationSec > 1.0) {
                 CoroutineScope(Dispatchers.IO).launch {
                     repository.reportPlayProgress(session, info, s.positionSec, s.durationSec)
                         .onSuccess { onProgressReported() }

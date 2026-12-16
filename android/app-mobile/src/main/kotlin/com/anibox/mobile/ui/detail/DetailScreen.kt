@@ -138,12 +138,14 @@ fun DetailScreen(
             val item = seedItem ?: repository.fetchItemDetail(session, itemGuid)
             detail = item
             logoUrl = item?.logoPath
-            if (!isDiscoverOnly && item != null && item.type != "Movie") {
-                val seasonList = repository.fetchSeasons(session, item.guid)
+            val isPersonalOrLive = item?.type in setOf("Video", "LiveChannel", "Directory", "Folder")
+            if (!isDiscoverOnly && item != null && item.type != "Movie" && !isPersonalOrLive) {
+                val seasonList = runCatching { repository.fetchSeasons(session, item.guid) }
+                    .getOrDefault(emptyList())
                 seasons = seasonList
                 selectedSeason = seasonList.firstOrNull()
             }
-            if (item != null && tmdbLogoClient.isConfigured) {
+            if (item != null && !isPersonalOrLive && tmdbLogoClient.isConfigured) {
                 loadingExtras = true
                 val extras = tmdbLogoClient.fetchDetailExtras(
                     title = item.title,
@@ -156,7 +158,7 @@ fun DetailScreen(
                 }
                 loadingExtras = false
             }
-            if (item != null && item.type != "Movie") {
+            if (item != null && item.type != "Movie" && !isPersonalOrLive) {
                 loadingBgm = true
                 val bgmHint = itemGuid.removePrefix("discover-bgm-").toIntOrNull() ?: 0
                 bgmSummary = bgmClient.fetchWorkSummary(title = item.title, bgmIdHint = bgmHint)
@@ -241,10 +243,11 @@ fun DetailScreen(
         resumeEp?.guid ?: detail?.guid ?: itemGuid
     }
 
-    // 读取当前默认待播条目（单集或电影）的真实飞牛媒体轨道规格
+    // 读取当前默认待播条目（单集、电影或个人视频）的真实飞牛媒体轨道规格
     LaunchedEffect(defaultPlayGuid, detail?.type) {
-        if (detail == null) return@LaunchedEffect
-        if (detail?.type != "Movie" && episodes.isEmpty()) return@LaunchedEffect
+        val currentType = detail?.type ?: return@LaunchedEffect
+        if (currentType == "LiveChannel") return@LaunchedEffect
+        if (currentType !in setOf("Movie", "Video") && episodes.isEmpty()) return@LaunchedEffect
         loadingStream = true
         streamInfo = repository.fetchStreamInfo(session, defaultPlayGuid)
         loadingStream = false

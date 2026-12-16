@@ -68,9 +68,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.MediaItemCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
@@ -90,6 +92,7 @@ fun HomeShowcaseLayout(
     onOpenPlayer: (String?) -> Unit,
     onOpenDetail: (String) -> Unit,
     onOpenLibrary: (String, String) -> Unit = { _, _ -> },
+    onOpenLibraryFolder: (String, String, FnMediaItem) -> Unit = { _, _, _ -> },
     headerOverlay: @Composable () -> Unit,
 ) {
     val palette = AniBoxColors.palette
@@ -349,14 +352,45 @@ fun HomeShowcaseLayout(
                             }
                         }
                     }
+                    val activeLibGuid = feed.libraryGuidByName[activeLib].orEmpty()
                     if (posters.isNotEmpty()) {
                         LibraryPosterGrid(
                             posters = posters,
                             repository = repository,
                             session = session,
-                            onOpenDetail = onOpenDetail,
+                            onClickPoster = { p ->
+                                when (p.type) {
+                                    "Directory", "Folder" -> {
+                                        if (activeLibGuid.isNotBlank()) {
+                                            val folder = p.rawItem ?: FnMediaItem(
+                                                guid = p.id,
+                                                title = p.title,
+                                                type = p.type,
+                                                posterPath = p.imagePath,
+                                            )
+                                            onOpenLibraryFolder(activeLibGuid, activeLib, folder)
+                                        }
+                                    }
+                                    "LiveChannel" -> onOpenPlayer(p.id)
+                                    else -> onOpenDetail(p.id)
+                                }
+                            },
                         )
-                        val activeLibGuid = feed.libraryGuidByName[activeLib].orEmpty()
+                    } else if (feed.isRealData) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AniBoxSpace.lg, vertical = AniBoxSpace.xl),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "当前媒体库暂无条目",
+                                fontSize = 13.sp,
+                                color = palette.text2,
+                            )
+                        }
+                    }
+                    if (activeLibGuid.isNotBlank()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -365,9 +399,7 @@ fun HomeShowcaseLayout(
                                 .height(42.dp)
                                 .liquidGlassSurface(cornerRadius = AniBoxRadius.md, isDark = palette.isDark)
                                 .clickable {
-                                    if (activeLibGuid.isNotBlank()) {
-                                        onOpenLibrary(activeLibGuid, activeLib)
-                                    }
+                                    onOpenLibrary(activeLibGuid, activeLib)
                                 },
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
@@ -789,9 +821,8 @@ private fun LibraryPosterGrid(
     posters: List<ShowcasePoster>,
     repository: FnMediaRepository?,
     session: FnSession?,
-    onOpenDetail: (String) -> Unit,
+    onClickPoster: (ShowcasePoster) -> Unit,
 ) {
-    val palette = AniBoxColors.palette
     Column(
         modifier = Modifier.padding(horizontal = AniBoxSpace.lg),
         verticalArrangement = Arrangement.spacedBy(AniBoxSpace.md),
@@ -802,35 +833,18 @@ private fun LibraryPosterGrid(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 row.forEach { p ->
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onOpenDetail(p.id) },
-                        verticalArrangement = Arrangement.spacedBy(AniBoxSpace.xs),
-                    ) {
-                        FnPosterImage(
-                            repository = repository,
-                            session = session,
-                            path = p.imagePath,
-                            width = 500,
-                            fallbackColorA = p.colorA,
-                            fallbackColorB = p.colorB,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(2f / 3f)
-                                .clip(RoundedCornerShape(AniBoxRadius.md))
-                                .border(0.6.dp, palette.border, RoundedCornerShape(AniBoxRadius.md)),
-                        )
-                        Text(
-                            text = p.title,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.text0,
-                            maxLines = 2,
-                            lineHeight = 16.sp,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    MediaItemCard(
+                        title = p.title,
+                        type = p.type,
+                        imagePath = p.imagePath,
+                        repository = repository,
+                        session = session,
+                        fallbackColorA = p.colorA,
+                        fallbackColorB = p.colorB,
+                        imageWidth = 500,
+                        onClick = { onClickPoster(p) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 repeat(3 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
             }

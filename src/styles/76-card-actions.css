@@ -1,0 +1,545 @@
+/* ═══════════════════════════════════════════════════════════════
+   76-card-actions.css
+   继续观看 & 媒体库卡片悬浮操作栏 / Portal 下拉菜单 / 操作确认弹窗
+   - 严格使用 01-tokens.css 颜色、字号、间距、圆角、时长与缓动变量；
+   - 适配浅色 / 深色双主题、放映厅模式（spotlight）与横滑模式（misty）；
+   - 支持 html.perf 性能模式与 prefers-reduced-motion 无障碍设置。
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ─────────── 1. 卡片悬浮操作栏增强（继续观看 + 媒体库竖版卡） ─────────── */
+
+/* 菜单展开期间保持悬浮层常显，避免鼠标移到 Portal 菜单时按钮闪消失 */
+.card.is-menu-open .poster-actions,
+.continue-card.is-menu-open .continue-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 竖版海报卡 hover 或展开菜单时，底部已看勾角标淡出，避免与底部 3 钮重叠 */
+.card .watched-badge {
+  transition: opacity var(--dur-move) var(--ease);
+}
+.card:hover .watched-badge,
+.card.is-menu-open .watched-badge {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 「更多」按钮在菜单打开态保持轻微高亮，不套用已看绿色 */
+.pa-btn.is-menu-active {
+  background: rgba(255, 255, 255, 0.28);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+/* ── 继续观看卡片：悬浮遮罩 + 底部 3 快捷按钮（兼容 misty 与 spotlight） ── */
+.continue-actions {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 12, 18, 0.1) 0%,
+    rgba(10, 12, 18, 0.38) 54%,
+    rgba(10, 12, 18, 0.72) 100%
+  );
+  transition: opacity var(--dur-move) var(--ease);
+}
+
+.continue-card:hover .continue-actions,
+.continue-card:focus-within .continue-actions,
+.continue-card.is-menu-open .continue-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 播放圆钮在有底部 3 按钮时微调向上，让出视觉重心 */
+.continue-card .continue-actions .continue-play {
+  top: 42%;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.home-spotlight .home-sec-hero .continue-card .continue-actions .continue-play {
+  top: 42%;
+}
+
+.continue-pa-row {
+  bottom: var(--sp-2);
+  gap: var(--sp-2);
+  transform: translateY(4px);
+  transition: transform var(--dur-move) var(--ease-enter);
+}
+
+.continue-card:hover .continue-pa-row,
+.continue-card:focus-within .continue-pa-row,
+.continue-card.is-menu-open .continue-pa-row {
+  transform: translateY(0);
+}
+
+.continue-card .continue-pa-row .pa-btn {
+  width: 32px;
+  height: 32px;
+}
+
+.continue-card:hover .pa-btn,
+.continue-card:focus-within .pa-btn,
+.continue-card.is-menu-open .pa-btn {
+  background: rgba(10, 12, 18, 0.42);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.continue-card .pa-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.continue-card .pa-btn.is-on {
+  background: rgba(61, 220, 151, 0.84);
+}
+
+.continue-card .pa-btn.pa-heart.is-on {
+  background: rgba(255, 107, 138, 0.88);
+}
+
+/* 继续观看移除 / 标已看时的平滑左滑淡出动画 */
+.continue-card.is-removing {
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-18px) scale(0.95);
+  transition:
+    opacity var(--dur-move) var(--ease-exit),
+    transform var(--dur-move) var(--ease-exit);
+}
+
+@media (hover: none) {
+  .continue-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* ─────────── 2. Portal 下拉菜单（.cam-menu） ─────────── */
+
+@keyframes camMenuInDown {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes camMenuInUp {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.cam-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 184px;
+  padding: var(--sp-1);
+  border-radius: var(--r-md);
+  background: var(--glass-bg);
+  color: var(--text-strong);
+  border: 1px solid var(--line-strong);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.08),
+    0 14px 36px rgba(0, 0, 0, 0.28);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  transform-origin: top right;
+  animation: camMenuInDown var(--dur-move) var(--ease-spring) both;
+}
+
+.cam-menu.is-up {
+  transform-origin: bottom right;
+  animation-name: camMenuInUp;
+}
+
+html.perf .cam-menu {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.cam-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-strong);
+  font-size: var(--fs-ctl);
+  line-height: 1.4;
+  min-height: 34px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--dur-tap) var(--ease),
+    color var(--dur-tap) var(--ease);
+}
+
+.cam-item:hover:not(:disabled) {
+  background: var(--hover-strong);
+}
+
+.cam-item:active:not(:disabled) {
+  background: var(--sel-bg-strong);
+}
+
+.cam-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cam-item.is-danger {
+  color: var(--err-text);
+}
+
+.cam-item.is-danger:hover:not(:disabled) {
+  background: var(--err-bg);
+}
+
+.cam-ico {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  opacity: 0.88;
+}
+
+.cam-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.cam-divider {
+  height: 1px;
+  margin: var(--sp-1) var(--sp-2);
+  background: var(--line);
+}
+
+/* ─────────── 3. 轻操作弹窗（删除视频 / 解除匹配 / 刷新元数据） ─────────── */
+
+.cam-dialog {
+  width: min(468px, 92vw);
+  max-height: min(82vh, 640px);
+}
+
+.cam-dialog-wide {
+  width: min(620px, 94vw);
+}
+
+.cam-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.cam-dialog-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.cam-dialog-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sel-bg);
+  color: var(--accent);
+}
+
+.cam-dialog-badge.is-danger {
+  background: var(--err-bg);
+  color: var(--err-text);
+}
+
+.cam-dialog-close {
+  appearance: none;
+  border: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background var(--dur-tap) var(--ease), color var(--dur-tap) var(--ease);
+}
+
+.cam-dialog-close:hover:not(:disabled) {
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+.cam-dialog-body {
+  padding: var(--sp-4) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  overflow-y: auto;
+}
+
+.cam-dialog-desc {
+  margin: 0;
+  font-size: var(--fs-ctl);
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.cam-dialog-desc strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.cam-dialog-hint {
+  margin: 0;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.cam-dialog-err {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--err-border);
+  background: var(--err-bg);
+  color: var(--err-text);
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+}
+
+.cam-file-box {
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--bg-1);
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.cam-file-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.cam-file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-cap);
+  color: var(--text);
+  background: var(--hover);
+}
+
+.cam-file-ico {
+  flex: none;
+  color: var(--muted);
+}
+
+.cam-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cam-file-size {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cam-file-empty {
+  padding: var(--sp-5) var(--sp-4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+.cam-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.cam-radio-opt {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  font-size: var(--fs-ctl);
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-tap) var(--ease),
+    background var(--dur-tap) var(--ease);
+}
+
+.cam-radio-opt:hover {
+  background: var(--hover-strong);
+}
+
+.cam-radio-opt.is-active {
+  border-color: rgb(var(--accent-rgb) / 0.55);
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--text-strong);
+}
+
+.cam-radio-opt input[type="radio"] {
+  accent-color: var(--accent-solid);
+  margin: 0;
+}
+
+.cam-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-5) var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+
+.cam-btn {
+  appearance: none;
+  height: var(--btn-h-md);
+  padding: 0 var(--btn-px-md);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--btn-border);
+  background: var(--btn-bg);
+  color: var(--text-strong);
+  font-size: var(--fs-ctl);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  cursor: pointer;
+  transition:
+    background var(--dur-tap) var(--ease),
+    border-color var(--dur-tap) var(--ease),
+    color var(--dur-tap) var(--ease),
+    opacity var(--dur-tap) var(--ease);
+}
+
+.cam-btn:hover:not(:disabled) {
+  background: var(--btn-bg-hover);
+}
+
+.cam-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.cam-btn.is-primary {
+  border-color: transparent;
+  background: var(--accent-solid);
+  color: var(--accent-on);
+}
+
+.cam-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.cam-btn.is-danger {
+  border-color: transparent;
+  background: var(--err-text);
+  color: #fff;
+}
+
+.cam-btn.is-danger:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.cam-btn.is-danger-outline {
+  border-color: var(--err-border);
+  background: var(--err-bg);
+  color: var(--err-text);
+}
+
+.cam-btn.is-danger-outline:hover:not(:disabled) {
+  background: var(--err-text);
+  border-color: transparent;
+  color: #fff;
+}
+
+.cam-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+}
+
+.cam-btn-ghost:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.cam-btn-left {
+  margin-right: auto;
+}
+
+@keyframes camSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.cam-spin {
+  animation: camSpin 0.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cam-menu,
+  .continue-actions,
+  .continue-pa-row,
+  .continue-card.is-removing,
+  .card .watched-badge {
+    animation: none !important;
+    transition: none !important;
+  }
+}

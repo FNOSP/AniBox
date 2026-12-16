@@ -32,6 +32,8 @@ data class FnMediaItem(
     val localEpisodeCount: Int = 0,
     val totalEpisodeCount: Int = 0,
     val status: String = "",
+    val isFavorite: Boolean = false,
+    val watched: Boolean = false,
 ) {
     val progress: Float
         get() = if (durationSec > 1.0) (watchedSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f

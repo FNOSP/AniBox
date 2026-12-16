@@ -64,6 +64,9 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.AtmosphereBackground
+import com.anibox.mobile.ui.components.MediaActionSheetMode
+import com.anibox.mobile.ui.components.MediaActionTarget
+import com.anibox.mobile.ui.components.MediaCardActionHost
 import com.anibox.mobile.ui.components.MediaItemCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
@@ -240,6 +243,8 @@ fun LibraryDetailScreen(
             runCatching { gridState.scrollToItem(0) }
         }
     }
+
+    var actionTarget by remember(rootKey) { mutableStateOf<MediaActionTarget?>(null) }
 
     LaunchedEffect(rootKey, currentLevel.id) {
         if (currentLevel.currentPage == 0) {
@@ -489,6 +494,17 @@ fun LibraryDetailScreen(
                                         else -> onOpenDetail(item.guid)
                                     }
                                 },
+                                onMoreClick = {
+                                    actionTarget = MediaActionTarget(
+                                        guid = item.guid,
+                                        title = item.title,
+                                        subtitle = item.badgeLabel,
+                                        type = item.type,
+                                        isFavorite = item.isFavorite,
+                                        watched = item.watched,
+                                        mode = MediaActionSheetMode.LIBRARY_CARD,
+                                    )
+                                },
                             )
                         }
 
@@ -535,6 +551,22 @@ fun LibraryDetailScreen(
                         .padding(end = 2.dp, top = 46.dp, bottom = 12.dp),
                 )
             }
+
+            MediaCardActionHost(
+                target = actionTarget,
+                session = session,
+                repository = repository,
+                onDismiss = { actionTarget = null },
+                onPlayContinue = { guid -> onOpenPlayer(guid) },
+                onRestartPlay = { guid -> onOpenPlayer(guid) },
+                onMutated = {
+                    val cur = currentLevel
+                    levels = levels.map {
+                        if (it.id == cur.id) it.copy(items = emptyList(), currentPage = 0, hasMore = true) else it
+                    }
+                    scope.launch { loadNextPage(cur.id) }
+                },
+            )
         }
     }
 }

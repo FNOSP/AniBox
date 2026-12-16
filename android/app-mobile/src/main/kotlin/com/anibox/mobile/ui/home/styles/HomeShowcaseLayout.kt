@@ -8,9 +8,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,10 +36,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -81,6 +85,9 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.MediaActionSheetMode
+import com.anibox.mobile.ui.components.MediaActionTarget
+import com.anibox.mobile.ui.components.MediaCardActionHost
 import com.anibox.mobile.ui.components.MediaItemCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
@@ -91,7 +98,7 @@ import kotlin.math.absoluteValue
 /**
  * 方案 A / B / C 统一首页容器（仅切换顶部轮播展示方式，复用下方「继续观看 + 媒体库 + 具体库」）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeShowcaseLayout(
     style: HomeStyle,
@@ -115,6 +122,7 @@ fun HomeShowcaseLayout(
     val pagerState = rememberPagerState(pageCount = { feed.slides.size })
     val activeSlide = feed.slides[pagerState.currentPage.coerceIn(0, feed.slides.lastIndex)]
     var activeLib by remember(feed.libraries) { mutableStateOf(feed.libraries.firstOrNull().orEmpty()) }
+    var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val posters = feed.postersByLibrary[activeLib].orEmpty()
 
     // 实时缓存各区块真实测量高度，供回顶单段动画计算精确剩余像素
@@ -324,10 +332,26 @@ fun HomeShowcaseLayout(
                             horizontalArrangement = Arrangement.spacedBy(if (layout.isTablet) 16.dp else AniBoxSpace.md),
                         ) {
                             items(feed.continues, key = { it.id }) { c ->
+                                val openContinueActions = {
+                                    if (feed.isRealData) {
+                                        actionTarget = MediaActionTarget(
+                                            guid = c.id,
+                                            title = c.title,
+                                            subtitle = "${c.episode} ${c.remain}".trim(),
+                                            type = "Episode",
+                                            isFavorite = c.isFavorite,
+                                            watched = c.watched,
+                                            mode = MediaActionSheetMode.CONTINUE_WATCHING,
+                                        )
+                                    }
+                                }
                                 Column(
                                     modifier = Modifier
                                         .width(layout.continueCardWidth)
-                                        .clickable { onOpenPlayer(c.id) },
+                                        .combinedClickable(
+                                            onClick = { onOpenPlayer(c.id) },
+                                            onLongClick = openContinueActions,
+                                        ),
                                     verticalArrangement = Arrangement.spacedBy(AniBoxSpace.xs),
                                 ) {
                                     Box(
@@ -345,6 +369,26 @@ fun HomeShowcaseLayout(
                                             fallbackColorB = c.colorB,
                                             modifier = Modifier.fillMaxSize(),
                                         )
+                                        if (feed.isRealData) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                                    .size(26.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.52f))
+                                                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                                    .clickable { openContinueActions() },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MoreHoriz,
+                                                    contentDescription = "更多操作",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.BottomStart)
@@ -452,6 +496,21 @@ fun HomeShowcaseLayout(
                                         else -> onOpenDetail(p.id)
                                     }
                                 },
+                                onMorePoster = if (feed.isRealData) {
+                                    { p ->
+                                        actionTarget = MediaActionTarget(
+                                            guid = p.id,
+                                            title = p.title,
+                                            subtitle = p.tag,
+                                            type = p.type,
+                                            isFavorite = p.rawItem?.isFavorite == true,
+                                            watched = p.rawItem?.watched == true,
+                                            mode = MediaActionSheetMode.LIBRARY_CARD,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
                             )
                         } else if (feed.isRealData) {
                             Box(
@@ -503,6 +562,18 @@ fun HomeShowcaseLayout(
         }
 
         headerOverlay()
+
+        if (repository != null) {
+            MediaCardActionHost(
+                target = actionTarget,
+                session = session,
+                repository = repository,
+                onDismiss = { actionTarget = null },
+                onPlayContinue = { guid -> onOpenPlayer(guid) },
+                onRestartPlay = { guid -> onOpenPlayer(guid) },
+                onMutated = onRefresh,
+            )
+        }
     }
 }
 
@@ -901,6 +972,7 @@ private fun LibraryPosterGrid(
     repository: FnMediaRepository?,
     session: FnSession?,
     onClickPoster: (ShowcasePoster) -> Unit,
+    onMorePoster: ((ShowcasePoster) -> Unit)? = null,
 ) {
     val layout = LocalAniBoxLayout.current
     val cols = layout.posterGridColumns
@@ -925,6 +997,7 @@ private fun LibraryPosterGrid(
                         fallbackColorB = p.colorB,
                         imageWidth = 500,
                         onClick = { onClickPoster(p) },
+                        onMoreClick = onMorePoster?.let { cb -> { cb(p) } },
                         modifier = Modifier.weight(1f),
                     )
                 }

@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -28,6 +29,7 @@ import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.net.URI
 import java.net.URLEncoder
+import java.util.UUID
 import java.security.MessageDigest
 import kotlin.math.roundToLong
 import okhttp3.Cache
@@ -540,19 +542,43 @@ class FnMediaRepository(
         val defaultStreamUrl = "${FnServerUrl.normalize(session.server)}$streamPath"
         val defaultHeaders = apiClient.buildDirectStreamHeaders(session.token, streamPath)
 
-        // STRM / 外链直链适配：
-        // 1) 若 play/info 直接返回外部直链（direct_link_qualities / play_url / url）优先取用；
-        // 2) 否则对 media/range/{mediaGuid} 做轻探解析，若为 .strm 文本或 302 外域重定向，自动提取最终直链并剥离飞牛内网鉴权头。
-        val directExternalUrl = extractDirectLinkFromPlayInfo(infoObj)
+        // STRM / 网盘外链直链适配（1:1 对齐桌面端 proxy/internal/logic/api/playvideo.go）：
+        // 1) 优先调用 POST /v/api/v1/stream 获取 direct_link_qualities（STRM 9001 / 百度 / 115 / 夸克 / 阿里直链）与配套 Cookie / User-Agent；
+        // 2) 其次检查 play/info 中是否直接携带直链字段；
+        // 3) 仅在仍为飞牛 media/range/{mediaGuid} 时，做轻探识别 .strm 文本或外域 302 重定向。
+        val streamDirect = callStreamDirectLink(session, mediaGuid)
+        val directExternalUrl = streamDirect?.url ?: extractDirectLinkFromPlayInfo(infoObj)
         val (resolvedUrl, resolvedHeaders) = if (!directExternalUrl.isNullOrBlank()) {
-            val trace = StrmResolver.resolve(
-                inputUrl = directExternalUrl,
-                headers = defaultHeaders,
-                originHostUrl = defaultStreamUrl,
-            )
-            val target = trace.finalUrl.ifBlank { directExternalUrl }
-            val hdrs = if (StrmResolver.isDifferentHost(defaultStreamUrl, target)) emptyMap() else defaultHeaders
-            target to hdrs
+            val baseDirectHeaders = buildMap<String, String> {
+                if (streamDirect != null) {
+                    if (streamDirect.cookie.isNotBlank()) put("Cookie", streamDirect.cookie)
+                    put(
+                        "User-Agent",
+                        streamDirect.userAgent.ifBlank {
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                        },
+                    )
+                } else if (!StrmResolver.isDifferentHost(defaultStreamUrl, directExternalUrl)) {
+                    putAll(defaultHeaders)
+                }
+            }
+            // 仅当直链本身是 .strm 文件才做文本提取；网盘/CDN 签名直链直接交由 mpv 原生跟随 302，避免触发网盘限流或消耗一次性签名
+            if (StrmResolver.looksLikeStrmUrl(directExternalUrl)) {
+                val trace = StrmResolver.resolve(
+                    inputUrl = directExternalUrl,
+                    headers = baseDirectHeaders,
+                    originHostUrl = defaultStreamUrl,
+                )
+                val target = trace.finalUrl.ifBlank { directExternalUrl }
+                val hdrs = if (StrmResolver.isDifferentHost(defaultStreamUrl, target)) {
+                    baseDirectHeaders.filterKeys { !it.equals("Authorization", true) && !it.equals("Authx", true) }
+                } else {
+                    baseDirectHeaders
+                }
+                target to hdrs
+            } else {
+                directExternalUrl to baseDirectHeaders
+            }
         } else {
             val trace = StrmResolver.resolve(
                 inputUrl = defaultStreamUrl,
@@ -670,6 +696,54 @@ class FnMediaRepository(
             }
         }
         return null
+    }
+
+    private data class FnStreamDirectLink(
+        val url: String,
+        val cookie: String = "",
+        val userAgent: String = "",
+    )
+
+    /**
+     * 调用飞牛 POST /v/api/v1/stream（1:1 对齐 proxy/pkg/fnapi/api.go::GetStream）：
+     * 获取 STRM（cloud_storage_type=9001）与各网盘（百度/115/夸克/阿里）的真实直链及配套 Cookie / UA。
+     */
+    private suspend fun callStreamDirectLink(
+        session: FnSession,
+        mediaGuid: String,
+    ): FnStreamDirectLink? {
+        val ipUuid = UUID.nameUUIDFromBytes(
+            session.username.ifBlank { "anibox" }.toByteArray(Charsets.UTF_8),
+        ).toString()
+        val body = buildJsonObject {
+            put(
+                "header",
+                buildJsonObject {
+                    put(
+                        "User-Agent",
+                        buildJsonArray { add(JsonPrimitive("trim_player")) },
+                    )
+                },
+            )
+            put("level", JsonPrimitive(1))
+            put("media_guid", JsonPrimitive(mediaGuid))
+            put("ip", JsonPrimitive(ipUuid))
+        }
+        val resp = runCatching {
+            apiClient.call(session.server, "/v/api/v1/stream", "POST", session.token, body)
+        }.getOrNull() ?: return null
+        val data = (resp["data"] as? JsonObject) ?: resp
+        val url = extractDirectLinkFromPlayInfo(data) ?: return null
+        val hdrObj = data["header"] as? JsonObject
+        val cookie = (hdrObj?.get("Cookie") as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            ?.joinToString("; ")
+            .orEmpty()
+        val ua = (hdrObj?.get("User-Agent") as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            ?.firstOrNull()
+            .orEmpty()
+        return FnStreamDirectLink(url = url, cookie = cookie, userAgent = ua)
     }
 
     private suspend fun callPlayInfoRaw(session: FnSession, itemGuid: String): JsonObject? {

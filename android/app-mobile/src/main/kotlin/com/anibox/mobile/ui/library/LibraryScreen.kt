@@ -19,8 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import com.anibox.mobile.ui.theme.TransparentRefreshIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -339,9 +339,10 @@ fun LibraryScreen(
             state = refreshState,
             modifier = Modifier.fillMaxSize(),
             indicator = {
-                PullToRefreshDefaults.Indicator(
+                TransparentRefreshIndicator(
                     state = refreshState,
                     isRefreshing = manualRefreshing,
+                    tint = AniBoxColors.palette.text0,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = subScreenTopPad),

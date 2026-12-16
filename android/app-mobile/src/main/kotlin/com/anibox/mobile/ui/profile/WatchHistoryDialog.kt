@@ -102,9 +102,7 @@ fun WatchHistoryDialog(
         trailingAction = {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(palette.bg2.copy(alpha = 0.7f))
+                    .size(36.dp)
                     .clickable(enabled = !loading, onClick = onRefresh),
                 contentAlignment = Alignment.Center,
             ) {
@@ -112,14 +110,14 @@ fun WatchHistoryDialog(
                     CircularProgressIndicator(
                         strokeWidth = 2.dp,
                         color = palette.primary,
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "刷新",
-                        tint = palette.text1,
-                        modifier = Modifier.size(18.dp),
+                        tint = palette.text0,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

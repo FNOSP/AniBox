@@ -1,5 +1,8 @@
 package com.anibox.mobile.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -14,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -22,6 +26,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import com.anibox.mobile.ui.theme.GlasmioMotion
 import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
@@ -91,6 +96,14 @@ fun AppShell(
     var homeRefreshSignal by remember { mutableIntStateOf(0) }
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
     var profileSubPageOpen by remember { mutableStateOf(false) }
+    var lastLibraryRoute by remember { mutableStateOf<AppRoute.Library?>(null) }
+    var lastDetailRoute by remember { mutableStateOf<AppRoute.Detail?>(null) }
+
+    val r = route
+    LaunchedEffect(r) {
+        if (r is AppRoute.Library) lastLibraryRoute = r
+        if (r is AppRoute.Detail) lastDetailRoute = r
+    }
 
     val tabScrollConnection = remember {
         object : NestedScrollConnection {
@@ -120,20 +133,6 @@ fun AppShell(
         }
     }
 
-    val r = route
-    if (r is AppRoute.Login) {
-        LoginScreen(
-            apiClient = apiClient,
-            initialSession = session,
-            onLoginSuccess = { newSession ->
-                onSaveSession(newSession)
-                route = AppRoute.Main
-            },
-            onSkipToPlayer = { route = AppRoute.Main },
-        )
-        return
-    }
-
     if (r is AppRoute.Player) {
         FullPlayerScreen(
             controller = controller,
@@ -154,11 +153,23 @@ fun AppShell(
         return
     }
 
-    // Main 常驻保活在底层，Detail / Library 覆盖在上方，返回时 0ms 秒回原画面与滚动位置，绝不闪空
+    // Glasmio iOS 27 导航视差：被二级页覆盖时，底层主页向左平滑位移 30%
+    val isCoveredBySubRoute = r is AppRoute.Library || r is AppRoute.Detail || r is AppRoute.Login
+    val mainParallaxFraction by animateFloatAsState(
+        targetValue = if (isCoveredBySubRoute) -GlasmioMotion.NavigationParallax else 0f,
+        animationSpec = GlasmioMotion.navFloatSpec(),
+        label = "mainParallax",
+    )
+
+    // Main 常驻保活在底层，Detail / Library / Login 以 iOS 27 临界阻尼滑入覆盖，返回 0ms 秒回原画面
     Box(modifier = Modifier.fillMaxSize()) {
         val backdropLayer = rememberGraphicsLayer()
         var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-        AtmosphereBackground {
+        AtmosphereBackground(
+            modifier = Modifier.graphicsLayer {
+                translationX = size.width * mainParallaxFraction
+            },
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -175,7 +186,12 @@ fun AppShell(
                             drawLayer(backdropLayer)
                         },
                 ) {
-                    when (currentTab) {
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = { GlasmioMotion.tabSwitchTransition() },
+                        label = "mainTabSwitch",
+                    ) { tab ->
+                    when (tab) {
                         MainTab.HOME -> HomeScreen(
                             session = session,
                             repository = mediaRepository,
@@ -265,11 +281,17 @@ fun AppShell(
                             onSubPageOpenChange = { profileSubPageOpen = it },
                         )
                     }
+                    }
                 }
-                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页时隐藏底部导航胶囊
+                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页时，以临界阻尼滑出隐藏底部导航胶囊
                 val hideBottomNav = (session == null && currentTab == MainTab.HOME) ||
                     (currentTab == MainTab.PROFILE && profileSubPageOpen)
-                if (!hideBottomNav) {
+                AnimatedVisibility(
+                    visible = !hideBottomNav,
+                    enter = GlasmioMotion.bottomBarEnter(),
+                    exit = GlasmioMotion.bottomBarExit(),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
                     BottomNavBar(
                         currentTab = currentTab,
                         collapsed = tabCollapsed,
@@ -283,52 +305,73 @@ fun AppShell(
                             currentTab = it
                             tabCollapsed = false
                         },
-                        modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
             }
         }
 
-        if (r is AppRoute.Library) {
-            if (session == null) {
-                route = AppRoute.Login
-            } else {
+        AnimatedVisibility(
+            visible = r is AppRoute.Library && session != null,
+            enter = GlasmioMotion.pushEnter(),
+            exit = GlasmioMotion.popExit(),
+        ) {
+            val libRoute = (r as? AppRoute.Library) ?: lastLibraryRoute
+            if (libRoute != null && session != null) {
                 AtmosphereBackground {
                     LibraryDetailScreen(
-                        libraryGuid = r.guid,
-                        libraryName = r.name,
+                        libraryGuid = libRoute.guid,
+                        libraryName = libRoute.name,
                         session = session,
                         repository = mediaRepository,
-                        initialFolder = r.initialFolder,
+                        initialFolder = libRoute.initialFolder,
                         onBack = { route = AppRoute.Main },
                         onOpenDetail = { itemGuid ->
-                            route = AppRoute.Detail(itemGuid = itemGuid, backTo = r)
+                            route = AppRoute.Detail(itemGuid = itemGuid, backTo = libRoute)
                         },
                         onOpenPlayer = { itemGuid ->
-                            route = AppRoute.Player(targetGuid = itemGuid, backTo = r)
+                            route = AppRoute.Player(targetGuid = itemGuid, backTo = libRoute)
                         },
                     )
                 }
             }
         }
 
-        if (r is AppRoute.Detail) {
-            if (session == null) {
-                route = AppRoute.Login
-            } else {
+        AnimatedVisibility(
+            visible = r is AppRoute.Detail && session != null,
+            enter = GlasmioMotion.pushEnter(),
+            exit = GlasmioMotion.popExit(),
+        ) {
+            val detailRoute = (r as? AppRoute.Detail) ?: lastDetailRoute
+            if (detailRoute != null && session != null) {
                 AtmosphereBackground {
                     DetailScreen(
-                        itemGuid = r.itemGuid,
+                        itemGuid = detailRoute.itemGuid,
                         session = session,
                         repository = mediaRepository,
-                        seedItem = r.seedItem,
-                        onBack = { route = r.backTo },
+                        seedItem = detailRoute.seedItem,
+                        onBack = { route = detailRoute.backTo },
                         onPlayGuid = { playGuid, epList ->
-                            route = AppRoute.Player(targetGuid = playGuid, episodes = epList, backTo = r)
+                            route = AppRoute.Player(targetGuid = playGuid, episodes = epList, backTo = detailRoute)
                         },
                     )
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = r is AppRoute.Login || ((r is AppRoute.Library || r is AppRoute.Detail) && session == null),
+            enter = GlasmioMotion.pushEnter(),
+            exit = GlasmioMotion.popExit(),
+        ) {
+            LoginScreen(
+                apiClient = apiClient,
+                initialSession = session,
+                onLoginSuccess = { newSession ->
+                    onSaveSession(newSession)
+                    route = AppRoute.Main
+                },
+                onSkipToPlayer = { route = AppRoute.Main },
+            )
         }
     }
 }

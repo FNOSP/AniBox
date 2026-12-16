@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.ui.components.GlassCard
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.glasmioPressScale
 
 /**
  * 系统设置风格的大圆角纯色分组卡片（浅色纯白 / 深色深灰，无硬边，靠底色与卡片色差分离）。
@@ -172,6 +173,7 @@ fun SettingsGroupRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .glasmioPressScale(pressedScale = 0.985f)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,

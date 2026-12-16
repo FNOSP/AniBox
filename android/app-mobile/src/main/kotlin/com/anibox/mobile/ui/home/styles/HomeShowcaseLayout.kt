@@ -1,5 +1,6 @@
 package com.anibox.mobile.ui.home.styles
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -40,8 +41,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import com.anibox.mobile.ui.theme.GlasmioMotion
+import com.anibox.mobile.ui.theme.TransparentRefreshIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -220,13 +222,14 @@ fun HomeShowcaseLayout(
             state = pullRefreshState,
             modifier = Modifier.fillMaxSize(),
             indicator = {
-                PullToRefreshDefaults.Indicator(
+                TransparentRefreshIndicator(
                     state = pullRefreshState,
                     isRefreshing = isRefreshing,
+                    tint = Color.White,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(top = 8.dp),
+                        .padding(top = 6.dp),
                 )
             },
         ) {
@@ -377,41 +380,49 @@ fun HomeShowcaseLayout(
                         }
                     }
                     val activeLibGuid = feed.libraryGuidByName[activeLib].orEmpty()
-                    if (posters.isNotEmpty()) {
-                        LibraryPosterGrid(
-                            posters = posters,
-                            repository = repository,
-                            session = session,
-                            onClickPoster = { p ->
-                                when (p.type) {
-                                    "Directory", "Folder" -> {
-                                        if (activeLibGuid.isNotBlank()) {
-                                            val folder = p.rawItem ?: FnMediaItem(
-                                                guid = p.id,
-                                                title = p.title,
-                                                type = p.type,
-                                                posterPath = p.imagePath,
-                                            )
-                                            onOpenLibraryFolder(activeLibGuid, activeLib, folder)
+                    AnimatedContent(
+                        targetState = activeLib,
+                        transitionSpec = { GlasmioMotion.tabSwitchTransition() },
+                        label = "homeLibraryTabSwitch",
+                    ) { libName ->
+                        val tabPosters = feed.postersByLibrary[libName].orEmpty()
+                        val tabLibGuid = feed.libraryGuidByName[libName].orEmpty()
+                        if (tabPosters.isNotEmpty()) {
+                            LibraryPosterGrid(
+                                posters = tabPosters,
+                                repository = repository,
+                                session = session,
+                                onClickPoster = { p ->
+                                    when (p.type) {
+                                        "Directory", "Folder" -> {
+                                            if (tabLibGuid.isNotBlank()) {
+                                                val folder = p.rawItem ?: FnMediaItem(
+                                                    guid = p.id,
+                                                    title = p.title,
+                                                    type = p.type,
+                                                    posterPath = p.imagePath,
+                                                )
+                                                onOpenLibraryFolder(tabLibGuid, libName, folder)
+                                            }
                                         }
+                                        "LiveChannel" -> onOpenPlayer(p.id)
+                                        else -> onOpenDetail(p.id)
                                     }
-                                    "LiveChannel" -> onOpenPlayer(p.id)
-                                    else -> onOpenDetail(p.id)
-                                }
-                            },
-                        )
-                    } else if (feed.isRealData) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = AniBoxSpace.lg, vertical = AniBoxSpace.xl),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "当前媒体库暂无条目",
-                                fontSize = 13.sp,
-                                color = palette.text2,
+                                },
                             )
+                        } else if (feed.isRealData) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = AniBoxSpace.lg, vertical = AniBoxSpace.xl),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "当前媒体库暂无条目",
+                                    fontSize = 13.sp,
+                                    color = palette.text2,
+                                )
+                            }
                         }
                     }
                     if (activeLibGuid.isNotBlank()) {

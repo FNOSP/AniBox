@@ -207,8 +207,6 @@ internal fun DiscoverCollapsibleHeader(
             Box(
                 modifier = Modifier
                     .size(refreshBtnSize)
-                    .clip(CircleShape)
-                    .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark, strong = true)
                     .clickable(onClick = onClickRefresh),
                 contentAlignment = Alignment.Center,
             ) {
@@ -217,7 +215,7 @@ internal fun DiscoverCollapsibleHeader(
                     contentDescription = "刷新",
                     tint = if (refreshing) palette.primary else palette.text0,
                     modifier = Modifier
-                        .size(lerp(18.dp, 17.dp, p))
+                        .size(lerp(20.dp, 19.dp, p))
                         .graphicsLayer {
                             rotationZ = if (refreshing) refreshSpin else 0f
                         },

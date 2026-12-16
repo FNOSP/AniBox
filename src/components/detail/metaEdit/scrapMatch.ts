@@ -184,16 +184,12 @@ export function extractInitialDisplayMeta(hit: ScrapHit): HitDisplayMeta {
   };
 }
 
-/** 提取明确的数字 TMDB ID（绝不把飞牛 tt* trim_id 误判为 TMDB ID）。 */
+/** 提取明确的数字 TMDB ID（绝不把飞牛 tt* / tm* 内部 trim_id 误判为 TMDB ID）。 */
 export function extractTmdbId(hit: ScrapHit): number {
   const direct = String(hit.tmdb_id ?? "").trim();
   if (/^\d+$/.test(direct)) return Number(direct);
 
   const sid = String(hit.source_id ?? "").trim();
-  const trim = String(hit.trim_id ?? "").trim();
-  const tmMatch = (sid || trim).match(/^tm(\d+)$/i);
-  if (tmMatch) return Number(tmMatch[1]);
-
   if (String(hit.source ?? "").trim().toLowerCase() === "tmdb_id" && /^\d+$/.test(sid)) {
     return Number(sid);
   }
@@ -365,28 +361,45 @@ function pickBestCandidate(
   return best;
 }
 
+function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = window.setTimeout(() => resolve(fallback), ms);
+    p.then(
+      (v) => {
+        window.clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        window.clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
+
 async function fetchMirrorCandidates(
   query: string,
   mediaType?: "tv" | "movie" | null,
 ): Promise<MirrorCandidate[]> {
   const q = query.trim();
   if (!q) return [];
-  try {
-    const resp = await invoke<MirrorSearchResp>("metadata_search", {
+  const resp = await withTimeout(
+    invoke<MirrorSearchResp>("metadata_search", {
       query: q,
       mediaType: mediaType ?? null,
-    });
-    const tmdb = Array.isArray(resp?.tmdb) ? resp.tmdb : [];
-    const bgm = Array.isArray(resp?.bgm) ? resp.bgm : [];
-    return [...tmdb, ...bgm];
-  } catch {
-    return [];
-  }
+    }),
+    8000,
+    {} as MirrorSearchResp,
+  );
+  const tmdb = Array.isArray(resp?.tmdb) ? resp.tmdb : [];
+  const bgm = Array.isArray(resp?.bgm) ? resp.bgm : [];
+  return [...tmdb, ...bgm];
 }
 
 /**
  * 为飞牛 scrap/search 命中列表异步补全缺失的封面、原名、评分与简介。
- * 优先级：① 精确 TMDB ID → tmdb_mini_batch；② 关键词 → metadata_search；③ 独立标题兜底（最多 3 个）。
+ * 优先级：① 精确 TMDB ID → tmdb_mini_batch；② 关键词 → metadata_search；③ 独立标题兜底（最多 4 个）。
+ * 每完成一轮立即通过 onProgress 增量回调，避免前端干等「补全封面中」。
  */
 export async function enrichScrapHits(
   hits: ScrapHit[],
@@ -397,12 +410,19 @@ export async function enrichScrapHits(
     targetType: "Movie" | "TV";
     preferBgm?: boolean;
     isStale: () => boolean;
+    onProgress?: (partial: HitDisplayMeta[]) => void;
   },
 ): Promise<HitDisplayMeta[]> {
   const out = initial.map((m) => ({ ...m }));
   if (!hits.length) return out;
 
-  // ① 精确 TMDB ID 批量补全（复用 30 天磁盘缓存）
+  const emitProgress = () => {
+    if (!opts.isStale() && opts.onProgress) {
+      opts.onProgress(out.map((m) => ({ ...m })));
+    }
+  };
+
+  // ① 精确 TMDB ID 批量补全（复用 30 天磁盘缓存；不再误把 tm* trim_id 送去查）
   const tmdbBatchItems: { mediaType: "tv" | "movie"; tmdbId: number }[] = [];
   const tmdbIndexMap = new Map<number, string>();
   const kwNum = opts.source === "tmdb_id" && /^\d+$/.test(opts.keyword.trim()) ? Number(opts.keyword.trim()) : 0;
@@ -419,30 +439,33 @@ export async function enrichScrapHits(
   });
 
   if (tmdbBatchItems.length > 0 && !opts.isStale()) {
-    try {
-      const batch = await invoke<Record<string, MiniMetaItem>>("tmdb_mini_batch", {
+    const batch = await withTimeout(
+      invoke<Record<string, MiniMetaItem>>("tmdb_mini_batch", {
         items: tmdbBatchItems,
-      });
-      if (opts.isStale()) return out;
-      tmdbIndexMap.forEach((key, idx) => {
-        const meta = batch?.[key];
-        if (!meta) return;
-        const poster = meta.poster ? tmdbImg(meta.poster, "w342") : undefined;
-        out[idx] = {
-          ...out[idx],
-          poster: out[idx].poster || poster,
-          originalTitle: out[idx].originalTitle || meta.originalTitle || undefined,
-          overview: out[idx].overview || meta.overview?.trim() || undefined,
-          rating: out[idx].rating || (typeof meta.rating === "number" && meta.rating > 0 ? meta.rating : undefined),
-          year: out[idx].year || meta.year || undefined,
-        };
-      });
-    } catch {
-      /* 批量补全失败时静默退回下一路，不阻塞匹配流程 */
-    }
+      }),
+      8000,
+      {} as Record<string, MiniMetaItem>,
+    );
+    if (opts.isStale()) return out;
+    let changed = false;
+    tmdbIndexMap.forEach((key, idx) => {
+      const meta = batch?.[key];
+      if (!meta) return;
+      const poster = meta.poster ? tmdbImg(meta.poster, "w342") : undefined;
+      out[idx] = {
+        ...out[idx],
+        poster: out[idx].poster || poster,
+        originalTitle: out[idx].originalTitle || meta.originalTitle || undefined,
+        overview: out[idx].overview || meta.overview?.trim() || undefined,
+        rating: out[idx].rating || (typeof meta.rating === "number" && meta.rating > 0 ? meta.rating : undefined),
+        year: out[idx].year || meta.year || undefined,
+      };
+      changed = true;
+    });
+    if (changed) emitProgress();
   }
 
-  // 判断哪些条目还需要镜像补全（缺封面，或无简介）
+  // 判断哪些条目还需要镜像补全（缺封面）
   const needsEnrich = (idx: number) => !out[idx].poster;
   if (!hits.some((_, i) => needsEnrich(i)) || opts.isStale()) return out;
 
@@ -452,41 +475,52 @@ export async function enrichScrapHits(
     const candidates = await fetchMirrorCandidates(kw, null);
     if (opts.isStale()) return out;
     if (candidates.length > 0) {
+      let changed = false;
       hits.forEach((h, idx) => {
         if (!needsEnrich(idx)) return;
         const best = pickBestCandidate(h, candidates, opts.targetType, opts.preferBgm);
-        if (best) out[idx] = mergeCandidate(out[idx], best);
+        if (best) {
+          out[idx] = mergeCandidate(out[idx], best);
+          changed = true;
+        }
       });
+      if (changed) emitProgress();
     }
   }
 
-  // ③ 前 6 条里若仍有缺失封面且标题与原关键词不同（如按 ID 搜、或别名命中），最多补查 3 个独立标题
+  // ③ 前 8 条里若仍有缺失封面且标题与原关键词不同，最多补查 4 个独立标题，边回边渲染
   if (opts.isStale()) return out;
   const normKw = normalizeTitleForMatch(kw);
   const extraQueries: string[] = [];
   const seenNorm = new Set<string>(opts.source === "title" && normKw ? [normKw] : []);
 
-  for (let i = 0; i < Math.min(hits.length, 6); i++) {
+  for (let i = 0; i < Math.min(hits.length, 8); i++) {
     if (!needsEnrich(i)) continue;
     const t = String(hits[i].title ?? "").trim();
     const nt = normalizeTitleForMatch(t);
     if (!t || !nt || seenNorm.has(nt)) continue;
     seenNorm.add(nt);
     extraQueries.push(t);
-    if (extraQueries.length >= 3) break;
+    if (extraQueries.length >= 4) break;
   }
 
   if (extraQueries.length > 0 && !opts.isStale()) {
-    const extraLists = await Promise.all(extraQueries.map((q) => fetchMirrorCandidates(q, null)));
-    if (opts.isStale()) return out;
-    const mergedPool = extraLists.flat();
-    if (mergedPool.length > 0) {
-      hits.forEach((h, idx) => {
-        if (!needsEnrich(idx)) return;
-        const best = pickBestCandidate(h, mergedPool, opts.targetType, opts.preferBgm);
-        if (best) out[idx] = mergeCandidate(out[idx], best);
-      });
-    }
+    await Promise.all(
+      extraQueries.map(async (q) => {
+        const cands = await fetchMirrorCandidates(q, null);
+        if (opts.isStale() || !cands.length) return;
+        let changed = false;
+        hits.forEach((h, idx) => {
+          if (!needsEnrich(idx)) return;
+          const best = pickBestCandidate(h, cands, opts.targetType, opts.preferBgm);
+          if (best) {
+            out[idx] = mergeCandidate(out[idx], best);
+            changed = true;
+          }
+        });
+        if (changed) emitProgress();
+      }),
+    );
   }
 
   return out;

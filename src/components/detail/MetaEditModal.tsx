@@ -223,6 +223,9 @@ export function MetaEditModal({
             targetType: target.type,
             preferBgm: target.isAnime,
             isStale,
+            onProgress: (partial) => {
+              if (!isStale()) setDisplayMetas(partial);
+            },
           });
           if (!isStale()) {
             setDisplayMetas(enriched);

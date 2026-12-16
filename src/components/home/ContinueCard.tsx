@@ -168,6 +168,7 @@ export function ContinueCard({
           seasonNumber: sn,
           episodeNumber: en,
           is_favorite: prev ? 1 : 0,
+          fromContinue: true,
         },
       });
       const next = !!r.favorited;

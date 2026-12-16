@@ -373,19 +373,17 @@ fun HomeShowcaseLayout(
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
-                                                    .padding(6.dp)
-                                                    .size(26.dp)
+                                                    .padding(4.dp)
+                                                    .size(28.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color.Black.copy(alpha = 0.52f))
-                                                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                                                     .clickable { openContinueActions() },
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.MoreHoriz,
                                                     contentDescription = "更多操作",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(16.dp),
+                                                    tint = Color.White.copy(alpha = 0.72f),
+                                                    modifier = Modifier.size(18.dp),
                                                 )
                                             }
                                         }

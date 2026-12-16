@@ -21,7 +21,7 @@ import {
 import { CardActionMenu, type CardMenuItem } from "../common/CardActionMenu";
 import type { DeleteMediaTarget } from "../common/DeleteMediaModal";
 import { PlayGlyph } from "../common/PlayGlyph";
-import { loadFavoriteGuids, setFavoriteCached } from "../../lib/favorites";
+import { loadFavoriteGuids, setFavoriteCached, subscribeFavoriteChange } from "../../lib/favorites";
 import { pick } from "../../lib/format";
 import { imgUrl } from "../../lib/images";
 import { showAppToast } from "../../lib/metaApply";
@@ -115,6 +115,15 @@ export function ContinueCard({
     };
   }, [guid, playGuid, initialFav]);
 
+  // 跨页面实时同步收藏状态（如收藏页取消收藏 → 首页继续观看卡片立即同步）
+  useEffect(() => {
+    return subscribeFavoriteChange((changedGuid, nextFav) => {
+      if (changedGuid === playGuid || changedGuid === guid) {
+        setFavorited(nextFav);
+      }
+    });
+  }, [guid, playGuid]);
+
   const stop = (e: MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
@@ -175,7 +184,6 @@ export function ContinueCard({
       setFavorited(next);
       setFavoriteCached(playGuid, next);
       showAppToast(next ? "已加入收藏" : "已取消收藏");
-      window.dispatchEvent(new Event("anibox-favorites-changed"));
     } catch {
       setFavorited(prev);
       showAppToast("收藏操作失败");

@@ -11,14 +11,34 @@ let cache: Set<string> | null = null;
 let inflight: Promise<Set<string>> | null = null;
 let internalMutation = false;
 
+type FavListener = (guid: string, favorited: boolean) => void;
+const listeners = new Set<FavListener>();
+
 if (typeof window !== "undefined") {
   // 详情页（MovieHero / RatingWidget / useFavorite）等其他入口切换收藏后会派发此事件；
   // 收到外部变更时清空前端缓存，确保下次卡片挂载拿到最新收藏集。
-  window.addEventListener("anibox-favorites-changed", () => {
+  window.addEventListener("anibox-favorites-changed", (ev: Event) => {
     if (internalMutation) return;
+    const detail = (ev as CustomEvent<{ guid?: string; favorited?: boolean }>).detail;
+    if (detail?.guid && typeof detail.favorited === "boolean") {
+      if (cache) {
+        if (detail.favorited) cache.add(detail.guid);
+        else cache.delete(detail.guid);
+      }
+      listeners.forEach((fn) => fn(detail.guid!, detail.favorited!));
+      return;
+    }
     cache = null;
     inflight = null;
   });
+}
+
+/** 订阅跨页面/跨卡片的收藏状态实时同步（如收藏页取消收藏 → 首页卡片即时熄灭红心） */
+export function subscribeFavoriteChange(fn: FavListener): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
 }
 
 /** 拉取（并缓存）本地已收藏 guid 集合 */
@@ -39,12 +59,20 @@ export function loadFavoriteGuids(): Promise<Set<string>> {
   return inflight;
 }
 
-/** 收藏切换后同步更新前端缓存 */
+/** 收藏切换后同步更新前端缓存并广播给所有已挂载卡片与侧栏计数 */
 export function setFavoriteCached(guid: string, favorited: boolean) {
-  if (!cache || !guid) return;
-  if (favorited) cache.add(guid);
-  else cache.delete(guid);
+  if (!guid) return;
+  if (cache) {
+    if (favorited) cache.add(guid);
+    else cache.delete(guid);
+  }
+  listeners.forEach((fn) => fn(guid, favorited));
   internalMutation = true;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("anibox-favorites-changed", { detail: { guid, favorited } }),
+    );
+  }
   queueMicrotask(() => {
     internalMutation = false;
   });

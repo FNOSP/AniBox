@@ -400,7 +400,8 @@ fun ProfileScreen(
         onCollapsedChange = { headerCollapsed = it },
     )
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val headerTopInset = statusTop + 114.dp
+    val layoutForInset = LocalAniBoxLayout.current
+    val headerTopInset = statusTop + if (layoutForInset.isTablet) 168.dp else 114.dp
 
     val subPageParallax by animateFloatAsState(
         targetValue = if (hasAnySubPageOpen) -GlasmioMotion.NavigationParallax else 0f,

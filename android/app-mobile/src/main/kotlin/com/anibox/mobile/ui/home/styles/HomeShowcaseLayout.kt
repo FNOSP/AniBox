@@ -241,13 +241,23 @@ fun HomeShowcaseLayout(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = if (style == HomeStyle.PORTRAIT_FULL) 0.dp else 72.dp,
-                    bottom = 124.dp,
+                    top = if (style == HomeStyle.PORTRAIT_FULL || layout.isTablet) 0.dp else 72.dp,
+                    bottom = if (layout.isTablet) 48.dp else 124.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(layout.sectionGap),
             ) {
             item {
-                when (style) {
+                if (layout.isTablet) {
+                    DesktopStyleHomeHero(
+                        slides = feed.slides,
+                        pagerState = pagerState,
+                        baseBg = baseBg,
+                        repository = repository,
+                        session = session,
+                        onOpenPlayer = onOpenPlayer,
+                        onOpenDetail = onOpenDetail,
+                    )
+                } else when (style) {
                     HomeStyle.POSTER_GALLERY -> PosterGalleryHero(
                         slides = feed.slides,
                         activeSlide = activeSlide,

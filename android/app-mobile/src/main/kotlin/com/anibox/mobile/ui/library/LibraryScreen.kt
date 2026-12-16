@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.core.model.BgmCalendarDay
 import com.anibox.core.model.BgmCalendarItem
 import com.anibox.core.model.DiscoverMediaItem
@@ -332,10 +333,12 @@ fun LibraryScreen(
         bgmDays.firstOrNull { it.weekdayId == today }?.items.orEmpty()
     }
 
+    val layout = LocalAniBoxLayout.current
+    val desktopBarOffset = if (layout.isTablet) 56.dp else 0.dp
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val expandedHeaderInset = statusTop + 104.dp
+    val expandedHeaderInset = statusTop + desktopBarOffset + 104.dp
     val subScreenTopPad by animateDpAsState(
-        targetValue = statusTop + if (headerCollapsed) 52.dp else 104.dp,
+        targetValue = statusTop + desktopBarOffset + if (headerCollapsed) 52.dp else 104.dp,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
         label = "discover_subscreen_top_pad",
     )
@@ -566,7 +569,7 @@ fun LibraryScreen(
                     )
                 )
                 .statusBarsPadding()
-                .padding(bottom = 12.dp),
+                .padding(top = desktopBarOffset, bottom = 12.dp),
         ) {
             DiscoverCollapsibleHeader(
                 activeTab = activeTab,

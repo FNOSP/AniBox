@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
 /**
  * 「我的」二级/三级设置独立全屏页面统一骨架：
@@ -49,6 +50,8 @@ fun ProfileSubPageScaffold(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    val layout = LocalAniBoxLayout.current
+    val sidePad = layout.centeredHorizontalPadding(820)
     val pageBg = if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
 
     BackHandler(onBack = onBack)
@@ -69,7 +72,7 @@ fun ProfileSubPageScaffold(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = (sidePad - 4.dp).coerceAtLeast(12.dp), vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -106,12 +109,12 @@ fun ProfileSubPageScaffold(
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = sidePad, vertical = 8.dp)
         } else {
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = sidePad, vertical = 8.dp)
         }
 
         Column(

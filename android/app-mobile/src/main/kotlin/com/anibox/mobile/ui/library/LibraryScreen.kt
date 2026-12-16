@@ -88,6 +88,8 @@ private object DiscoverMemoryCache {
 fun LibraryScreen(
     session: FnSession?,
     repository: FnMediaRepository?,
+    scrollToTopSignal: Int = 0,
+    refreshSignal: Int = 0,
     onOpenDetail: (String) -> Unit,
     onOpenDiscoverDetail: (FnMediaItem) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -114,6 +116,17 @@ fun LibraryScreen(
     var headerCollapsed by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var manualRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) {
+            headerCollapsed = false
+        }
+    }
+    LaunchedEffect(refreshSignal) {
+        if (refreshSignal > 0 && !manualRefreshing) {
+            refreshNonce++
+        }
+    }
     val headerNestedScroll = rememberDiscoverHeaderNestedScroll(
         collapsed = headerCollapsed,
         onCollapsedChange = { headerCollapsed = it },
@@ -391,6 +404,7 @@ fun LibraryScreen(
                     onJumpToCalendar = { activeTab = DiscoverTab.CALENDAR },
                     onClickTmdb = handleClickTmdb,
                     onClickBgm = handleClickBgm,
+                    scrollToTopSignal = scrollToTopSignal,
                     topContentPadding = expandedHeaderInset,
                 )
 

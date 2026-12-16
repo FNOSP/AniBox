@@ -373,9 +373,9 @@ class FnMediaRepository(
         var infoObj = callPlayInfoRaw(session, resolvedGuid)
 
         // 直播频道优先判定：飞牛直播的 play/info 顶层返回 live_channels[]，无 media_guid
-        val livePicked = infoObj?.let { pickLiveChannel(it) }
-        if (infoObj != null && livePicked != null) {
-            val (liveUrl, channelLineName) = livePicked
+        val liveCandidates = infoObj?.let { collectLiveChannels(it) }.orEmpty()
+        if (infoObj != null && liveCandidates.isNotEmpty()) {
+            val (liveUrl, channelLineName) = selectWorkingLiveChannel(liveCandidates)
             val itemObj = infoObj["item"] as? JsonObject
             val liveTitle = itemObj?.str("title")
                 ?: itemObj?.str("name")
@@ -475,20 +475,76 @@ class FnMediaRepository(
         )
     }
 
-    private fun pickLiveChannel(infoObj: JsonObject): Pair<String, String?>? {
-        val arr = infoObj["live_channels"] as? JsonArray ?: return null
-        val candidates = arr.mapNotNull { it as? JsonObject }
-        val playable = candidates.firstOrNull { ch ->
+    private fun collectLiveChannels(infoObj: JsonObject): List<Pair<String, String?>> {
+        val arr = infoObj["live_channels"] as? JsonArray ?: return emptyList()
+        val raw = arr.mapNotNull { it as? JsonObject }
+        val playable = raw.filter { (it.int("can_play") ?: 1) != 0 }
+        val fallback = raw.filter { (it.int("can_play") ?: 1) == 0 }
+        return (playable + fallback).mapNotNull { ch ->
             val path = ch.str("path")?.trim().orEmpty()
-            val canPlay = ch.int("can_play") ?: 1
-            path.isNotEmpty() && canPlay != 0
-        } ?: candidates.firstOrNull { ch ->
-            !ch.str("path").isNullOrBlank()
-        } ?: return null
-        val path = playable.str("path")?.trim().orEmpty()
-        if (path.isEmpty()) return null
-        val name = playable.str("file_name")?.trim()?.takeIf { it.isNotEmpty() }
-        return path to name
+            if (path.isEmpty()) return@mapNotNull null
+            val name = ch.str("file_name")?.trim()?.takeIf { it.isNotEmpty() }
+            path to name
+        }.distinctBy { it.first }
+    }
+
+    /**
+     * 对直播多线路做轻量前置探测：跳过返回 application/json、text/html 或 4xx/5xx 的失效源，
+     * 若全部失效则返回明确的上游原因，避免播放器静默黑屏。
+     */
+    private suspend fun selectWorkingLiveChannel(
+        candidates: List<Pair<String, String?>>,
+    ): Pair<String, String?> = withContext(Dispatchers.IO) {
+        var lastErrorMsg: String? = null
+        val probeClient = imageHttp.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .build()
+
+        for (candidate in candidates.take(5)) {
+            val url = candidate.first
+            if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
+                return@withContext candidate
+            }
+            val probeOutcome = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android) AniBox/1.0")
+                    .build()
+                probeClient.newCall(req).execute().use { resp ->
+                    val code = resp.code
+                    val ct = resp.header("Content-Type").orEmpty().lowercase()
+                    when {
+                        // 3xx 重定向通常是网关跳往 CDN 直播流，直接放行交给 mpv
+                        code in 300..399 -> true to null
+                        code >= 400 -> false to "HTTP $code"
+                        ct.contains("application/json") || ct.contains("text/html") -> {
+                            val snippet = runCatching {
+                                resp.body?.source()?.let { src ->
+                                    src.request(256)
+                                    src.buffer.clone().readUtf8().trim()
+                                }
+                            }.getOrNull().orEmpty().replace(Regex("\\s+"), " ").take(64)
+                            false to snippet.ifBlank { "上游返回非视频内容 ($ct)" }
+                        }
+                        else -> true to null
+                    }
+                }
+            }.getOrElse { err ->
+                false to (err.message ?: "连接超时")
+            }
+
+            if (probeOutcome.first) {
+                return@withContext candidate
+            }
+            lastErrorMsg = probeOutcome.second
+        }
+
+        val reason = lastErrorMsg?.takeIf { it.isNotBlank() } ?: "所有直播线路均不可用"
+        error("直播源暂不可用：$reason")
     }
 
     private fun extractDirectLinkFromPlayInfo(infoObj: JsonObject): String? {
@@ -739,9 +795,15 @@ class FnMediaRepository(
         val obj = el as? JsonObject ?: return null
         val guid = obj.str("guid") ?: obj.str("item_guid") ?: return null
         val type = obj.str("type").orEmpty()
-        // 对齐桌面端 HomeView.tsx:380-393：主标题永远优先取剧名 tv_title / tvTitle
-        val tvTitle = obj.str("tv_title") ?: obj.str("tvTitle") ?: obj.str("parent_title").orEmpty()
-        val rawTitle = obj.str("title").orEmpty()
+        // 仅剧集单集/季才用 tv_title / parent_title 作为主标题；
+        // 个人视频文件夹（Directory/Folder）、个人视频（Video）、直播（LiveChannel）、电影优先取自身 title/name，
+        // 否则子文件夹会错误显示父文件夹名（parent_title）。
+        val rawTitle = obj.str("title") ?: obj.str("name") ?: obj.str("file_name").orEmpty()
+        val tvTitle = if (type in setOf("Episode", "Season")) {
+            obj.str("tv_title") ?: obj.str("tvTitle") ?: obj.str("parent_title").orEmpty()
+        } else {
+            obj.str("tv_title") ?: obj.str("tvTitle").orEmpty()
+        }
         val mainTitle = tvTitle.ifBlank { rawTitle.ifBlank { "未命名" } }
         val episodeTitle = if (type == "Episode" && rawTitle != mainTitle) rawTitle else ""
 

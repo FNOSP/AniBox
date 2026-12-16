@@ -59,6 +59,10 @@ class MpvPlayerController(
     private var pendingRequest: PlaybackRequest? = null
     @Volatile
     private var pendingResumeSec: Double = 0.0
+    @Volatile
+    private var loadedCurrentFile: Boolean = false
+    @Volatile
+    private var stopRequested: Boolean = false
 
     private val _state = MutableStateFlow(
         PlayerUiState(
@@ -77,6 +81,7 @@ class MpvPlayerController(
                         stop()
                         return
                     }
+                    loadedCurrentFile = true
                     val resumeTarget = pendingResumeSec
                     pendingResumeSec = 0.0
                     if (resumeTarget > 5.0) {
@@ -103,10 +108,26 @@ class MpvPlayerController(
                 }
 
                 MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
+                    val wasLoading = _state.value.isLoading
+                    val failedBeforeLoad = !loadedCurrentFile && !stopRequested && wasLoading
+                    val errMsg = if (failedBeforeLoad) {
+                        val last = _state.value.lastLog
+                        when {
+                            last.contains("Failed to recognize file format", ignoreCase = true) ->
+                                "无法识别媒体格式，该播放源可能已失效"
+                            last.contains("timeout", ignoreCase = true) ->
+                                "连接视频流超时，请稍后重试"
+                            last.isNotBlank() -> "播放失败：$last"
+                            else -> "视频流加载失败，请检查线路或网络"
+                        }
+                    } else {
+                        _state.value.error
+                    }
                     _state.value = _state.value.copy(
                         isLoading = false,
                         isBuffering = false,
                         isPlaying = false,
+                        error = errMsg,
                     )
                 }
             }
@@ -253,6 +274,8 @@ class MpvPlayerController(
         }
         instance.setPropertyString("http-header-fields", headerValue)
         pendingResumeSec = request.startPositionSec.coerceAtLeast(0.0)
+        loadedCurrentFile = false
+        stopRequested = false
         instance.setPropertyBoolean("pause", false)
 
         _state.value = _state.value.copy(
@@ -371,6 +394,7 @@ class MpvPlayerController(
     }
 
     fun stop() {
+        stopRequested = true
         pendingRequest = null
         pendingResumeSec = 0.0
         mpv?.let {
@@ -381,6 +405,7 @@ class MpvPlayerController(
             isLoading = false,
             isBuffering = false,
             isPlaying = false,
+            error = null,
         )
     }
 

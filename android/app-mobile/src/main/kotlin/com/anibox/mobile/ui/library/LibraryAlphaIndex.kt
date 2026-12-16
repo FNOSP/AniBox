@@ -2,13 +2,23 @@ package com.anibox.mobile.ui.library
 
 import android.icu.text.Transliterator
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,21 +27,32 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import java.nio.charset.Charset
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
 
 /**
  * 媒体库首字母索引与拼音首字母提取工具：
@@ -135,103 +156,223 @@ object LibraryAlphaIndexer {
 }
 
 /**
- * 右侧悬浮字母快速索引条（支持点击与上下滑动快速切换，带当前高亮指示）。
+ * 无边框悬浮字母快速索引条（带跟手 Spring 波浪放大偏移 + 左侧跟随水滴气泡 + 轻触觉反馈）。
  */
 @Composable
 fun LibraryAlphaRail(
     selectedLetter: String?, // null 表示全部
     availableLetters: Set<String>,
     onSelectLetter: (String?) -> Unit,
-    onDraggingLetterChange: (String?) -> Unit,
+    onDraggingLetterChange: (String?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val keys = LibraryAlphaIndexer.INDEX_KEYS
     var railHeightPx by remember { mutableIntStateOf(1) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragIndexFloat by remember { mutableFloatStateOf(-10f) }
+    var dragLetter by remember { mutableStateOf<String?>(null) }
+    var dragYPx by remember { mutableFloatStateOf(0f) }
 
-    fun pickByY(y: Float) {
-        val idx = ((y / railHeightPx.coerceAtLeast(1)) * keys.size)
-            .toInt()
-            .coerceIn(0, keys.lastIndex)
+    val smoothBubbleY by animateFloatAsState(
+        targetValue = dragYPx,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = 620f,
+        ),
+        label = "alphaBubbleY",
+    )
+
+    fun updatePointer(yPx: Float, isTap: Boolean = false) {
+        val h = railHeightPx.coerceAtLeast(1).toFloat()
+        val clampedY = yPx.coerceIn(0f, h)
+        val exactIdx = (clampedY / h) * keys.size - 0.5f
+        val idx = exactIdx.roundToInt().coerceIn(0, keys.lastIndex)
         val key = keys[idx]
-        val target = if (key == "全") null else key
-        onDraggingLetterChange(key)
-        onSelectLetter(target)
+        dragIndexFloat = exactIdx.coerceIn(0f, keys.lastIndex.toFloat())
+        dragYPx = clampedY
+        if (dragLetter != key) {
+            dragLetter = key
+            onDraggingLetterChange(key)
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            val target = if (key == "全") null else key
+            if (isTap && target == selectedLetter && key != "全") {
+                onSelectLetter(null)
+            } else {
+                onSelectLetter(target)
+            }
+        }
     }
 
-    Column(
-        modifier = modifier
-            .width(24.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark, strong = true)
-            .padding(vertical = 6.dp)
-            .onSizeChanged { railHeightPx = it.height }
-            .pointerInput(keys) {
-                detectVerticalDragGestures(
-                    onDragStart = { offset -> pickByY(offset.y) },
-                    onDragEnd = { onDraggingLetterChange(null) },
-                    onDragCancel = { onDraggingLetterChange(null) },
-                    onVerticalDrag = { change, _ ->
-                        change.consume()
-                        pickByY(change.position.y)
-                    },
-                )
-            },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp),
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.CenterEnd,
     ) {
-        keys.forEach { key ->
-            val isAll = key == "全"
-            val active = if (isAll) selectedLetter == null else selectedLetter == key
-            val hasData = isAll || key in availableLetters
-            Box(
-                modifier = Modifier
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .background(if (active) palette.primary else Color.Transparent)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {
-                        onSelectLetter(if (isAll || active) null else key)
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = key,
-                    fontSize = if (isAll) 9.sp else 9.5.sp,
-                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                    color = when {
-                        active -> palette.primaryOn
-                        hasData -> palette.text0
-                        else -> palette.text3.copy(alpha = 0.42f)
-                    },
-                    lineHeight = 10.sp,
+        // 无边框跟随气泡：位于手指左侧，随手指 Y 轴平滑移动，轻微 Spring 回弹
+        val bubbleHalfPx = with(density) { 26.dp.toPx() }
+        val bubbleOffsetXPx = with(density) { (-56).dp.roundToPx() }
+        AnimatedVisibility(
+            visible = dragging && dragLetter != null,
+            enter = fadeIn(tween(140)) + scaleIn(
+                initialScale = 0.72f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 540f),
+            ),
+            exit = fadeOut(tween(150)) + scaleOut(
+                targetScale = 0.78f,
+                animationSpec = tween(150),
+            ),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset {
+                    IntOffset(
+                        x = bubbleOffsetXPx,
+                        y = (smoothBubbleY - bubbleHalfPx)
+                            .coerceIn(0f, (railHeightPx - bubbleHalfPx * 2).coerceAtLeast(0f))
+                            .roundToInt(),
+                    )
+                },
+        ) {
+            dragLetter?.let { letter ->
+                LibraryAlphaBubble(letter = letter)
+            }
+        }
+
+        // 无边框、无底板悬浮字母列
+        Column(
+            modifier = Modifier
+                .width(26.dp)
+                .padding(vertical = 4.dp)
+                .onSizeChanged { railHeightPx = it.height }
+                .pointerInput(keys, selectedLetter) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        dragging = true
+                        updatePointer(down.position.y, isTap = true)
+                        var moved = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                break
+                            }
+                            if (abs(change.position.y - down.position.y) > 4f) {
+                                moved = true
+                            }
+                            change.consume()
+                            if (moved) {
+                                updatePointer(change.position.y, isTap = false)
+                            }
+                        }
+                        dragging = false
+                        dragIndexFloat = -10f
+                        dragLetter = null
+                        onDraggingLetterChange(null)
+                    }
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            keys.forEachIndexed { index, key ->
+                val isAll = key == "全"
+                val active = if (isAll) selectedLetter == null else selectedLetter == key
+                val hasData = isAll || key in availableLetters
+
+                // 余弦波浪物理曲线：手指附近 3 个字母阶梯放大并向左平滑弹出
+                val dist = if (dragging) abs(index - dragIndexFloat) else 99f
+                val wave = if (dist < 3.2f) ((cos(dist / 3.2f * PI) + 1.0) * 0.5).toFloat() else 0f
+                val targetScale = 1f + 0.52f * wave
+                val targetShiftDp = -14f * wave
+
+                val animScale by animateFloatAsState(
+                    targetValue = targetScale,
+                    animationSpec = spring(
+                        dampingRatio = 0.66f,
+                        stiffness = 560f,
+                    ),
+                    label = "alphaScale_$key",
                 )
+                val animShiftPx by animateFloatAsState(
+                    targetValue = with(density) { targetShiftDp.dp.toPx() },
+                    animationSpec = spring(
+                        dampingRatio = 0.66f,
+                        stiffness = 560f,
+                    ),
+                    label = "alphaShift_$key",
+                )
+                val bgColor by animateColorAsState(
+                    targetValue = if (active) palette.primary else Color.Transparent,
+                    animationSpec = tween(160),
+                    label = "alphaBg_$key",
+                )
+                val fgColor by animateColorAsState(
+                    targetValue = when {
+                        active -> palette.primaryOn
+                        dragging && wave > 0.55f -> palette.primary
+                        hasData -> palette.text1
+                        else -> palette.text3.copy(alpha = 0.36f)
+                    },
+                    animationSpec = tween(140),
+                    label = "alphaFg_$key",
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer {
+                            scaleX = animScale
+                            scaleY = animScale
+                            translationX = animShiftPx
+                        }
+                        .clip(CircleShape)
+                        .background(bgColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = key,
+                        fontSize = if (isAll) 9.sp else 9.5.sp,
+                        fontWeight = if (active || wave > 0.45f) FontWeight.Bold else FontWeight.Medium,
+                        color = fgColor,
+                        lineHeight = 10.sp,
+                    )
+                }
             }
         }
     }
 }
 
-/** 拖动字母索引条时中央浮现的大号液态玻璃字母气泡 */
+/** 无边框水滴形跟随字母气泡（主色柔光实心，零硬边框） */
 @Composable
 fun LibraryAlphaBubble(
     letter: String,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+    val shape = RoundedCornerShape(
+        topStart = 26.dp,
+        topEnd = 26.dp,
+        bottomStart = 26.dp,
+        bottomEnd = 6.dp,
+    )
     Box(
         modifier = modifier
-            .size(72.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .liquidGlassSurface(cornerRadius = 22.dp, isDark = palette.isDark, strong = true),
+            .size(52.dp)
+            .shadow(
+                elevation = 10.dp,
+                shape = shape,
+                ambientColor = palette.primary.copy(alpha = 0.28f),
+                spotColor = palette.primary.copy(alpha = 0.28f),
+            )
+            .clip(shape)
+            .background(palette.primary),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = letter,
-            fontSize = 32.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = palette.primary,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.primaryOn,
         )
     }
 }

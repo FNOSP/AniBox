@@ -23,6 +23,7 @@ import com.anibox.core.network.FnAuthxCredentials
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.auth.SessionStore
+import com.anibox.mobile.tvbox.SpiderDialogGuard
 import com.anibox.mobile.ui.AppShell
 import com.anibox.mobile.ui.components.LaunchSplashOverlay
 import com.anibox.mobile.ui.theme.AniBoxTheme
@@ -133,6 +134,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            SpiderDialogGuard.dismissSpamDialogsIfAny(this)
         }
     }
 

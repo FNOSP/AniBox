@@ -544,15 +544,19 @@ fun DetailScreen(
                     }
                 }
 
-                // 3.5 TVBox 在线源搜源与选集播放面板（无本地资源时自动搜源并展开首个命中结果选集）
-                item(key = "online_sources") {
-                    val noLocalMedia = isDiscoverOnly || (detail?.type == "TV" && !loadingEpisodes && episodes.isEmpty())
-                    DetailOnlineSourcesSection(
-                        workTitle = detail?.title.orEmpty(),
-                        autoSearch = noLocalMedia,
-                        onPlayDirect = onPlayDirect,
-                        onQuickPlayStateChange = { onlineQuickPlay = it },
-                    )
+                // 3.5 TVBox 在线源搜源与选集播放面板（仅对库内无资源的条目展示；库内已有影片完全不展示也不搜源）
+                val hasLocalMedia = !isDiscoverOnly && (
+                    detail?.type != "TV" || loadingDetail || loadingEpisodes || seasons.isNotEmpty() || episodes.isNotEmpty()
+                )
+                if (!loadingDetail && !hasLocalMedia) {
+                    item(key = "online_sources") {
+                        DetailOnlineSourcesSection(
+                            workTitle = detail?.title.orEmpty(),
+                            autoSearch = true,
+                            onPlayDirect = onPlayDirect,
+                            onQuickPlayStateChange = { onlineQuickPlay = it },
+                        )
+                    }
                 }
 
                 // 4. 下方极简下划线二级 Tab（媒体规格 / 剧照 / 演职员 / 评价讨论 / 推荐）

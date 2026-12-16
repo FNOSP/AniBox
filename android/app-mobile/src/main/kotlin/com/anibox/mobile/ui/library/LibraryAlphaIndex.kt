@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -176,11 +177,15 @@ fun LibraryAlphaRail(
     var dragLetter by remember { mutableStateOf<String?>(null) }
     var dragYPx by remember { mutableFloatStateOf(0f) }
 
+    val currentSelected by rememberUpdatedState(selectedLetter)
+    val currentOnSelect by rememberUpdatedState(onSelectLetter)
+    val currentOnDragChange by rememberUpdatedState(onDraggingLetterChange)
+
     val smoothBubbleY by animateFloatAsState(
         targetValue = dragYPx,
         animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 620f,
+            dampingRatio = 0.82f,
+            stiffness = 780f,
         ),
         label = "alphaBubbleY",
     )
@@ -195,13 +200,13 @@ fun LibraryAlphaRail(
         dragYPx = clampedY
         if (dragLetter != key) {
             dragLetter = key
-            onDraggingLetterChange(key)
+            currentOnDragChange(key)
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             val target = if (key == "全") null else key
-            if (isTap && target == selectedLetter && key != "全") {
-                onSelectLetter(null)
+            if (isTap && target == currentSelected && key != "全") {
+                currentOnSelect(null)
             } else {
-                onSelectLetter(target)
+                currentOnSelect(target)
             }
         }
     }
@@ -210,18 +215,18 @@ fun LibraryAlphaRail(
         modifier = modifier,
         contentAlignment = Alignment.CenterEnd,
     ) {
-        // 无边框跟随气泡：位于手指左侧，随手指 Y 轴平滑移动，轻微 Spring 回弹
-        val bubbleHalfPx = with(density) { 26.dp.toPx() }
-        val bubbleOffsetXPx = with(density) { (-56).dp.roundToPx() }
+        // 无边框浅色磨砂跟随气泡：位于手指左侧，随手指 Y 轴丝滑跟手移动
+        val bubbleHalfPx = with(density) { 24.dp.toPx() }
+        val bubbleOffsetXPx = with(density) { (-54).dp.roundToPx() }
         AnimatedVisibility(
             visible = dragging && dragLetter != null,
-            enter = fadeIn(tween(140)) + scaleIn(
-                initialScale = 0.72f,
-                animationSpec = spring(dampingRatio = 0.68f, stiffness = 540f),
+            enter = fadeIn(tween(120)) + scaleIn(
+                initialScale = 0.78f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 600f),
             ),
-            exit = fadeOut(tween(150)) + scaleOut(
-                targetScale = 0.78f,
-                animationSpec = tween(150),
+            exit = fadeOut(tween(140)) + scaleOut(
+                targetScale = 0.82f,
+                animationSpec = tween(140),
             ),
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -239,36 +244,31 @@ fun LibraryAlphaRail(
             }
         }
 
-        // 无边框、无底板悬浮字母列
+        // 无边框、无底板悬浮字母列（pointerInput 仅依赖 keys，绝不因选中字母变化而打断滑动手势）
         Column(
             modifier = Modifier
-                .width(26.dp)
+                .width(28.dp)
                 .padding(vertical = 4.dp)
                 .onSizeChanged { railHeightPx = it.height }
-                .pointerInput(keys, selectedLetter) {
+                .pointerInput(keys) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
                         dragging = true
                         updatePointer(down.position.y, isTap = true)
-                        var moved = false
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
                                 break
                             }
-                            if (abs(change.position.y - down.position.y) > 4f) {
-                                moved = true
-                            }
                             change.consume()
-                            if (moved) {
-                                updatePointer(change.position.y, isTap = false)
-                            }
+                            updatePointer(change.position.y, isTap = false)
                         }
                         dragging = false
                         dragIndexFloat = -10f
                         dragLetter = null
-                        onDraggingLetterChange(null)
+                        currentOnDragChange(null)
                     }
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -288,32 +288,37 @@ fun LibraryAlphaRail(
                 val animScale by animateFloatAsState(
                     targetValue = targetScale,
                     animationSpec = spring(
-                        dampingRatio = 0.66f,
-                        stiffness = 560f,
+                        dampingRatio = 0.68f,
+                        stiffness = 620f,
                     ),
                     label = "alphaScale_$key",
                 )
                 val animShiftPx by animateFloatAsState(
                     targetValue = with(density) { targetShiftDp.dp.toPx() },
                     animationSpec = spring(
-                        dampingRatio = 0.66f,
-                        stiffness = 560f,
+                        dampingRatio = 0.68f,
+                        stiffness = 620f,
                     ),
                     label = "alphaShift_$key",
                 )
+                val activePillBg = if (palette.isDark) {
+                    Color.White.copy(alpha = 0.16f)
+                } else {
+                    Color.Black.copy(alpha = 0.08f)
+                }
                 val bgColor by animateColorAsState(
-                    targetValue = if (active) palette.primary else Color.Transparent,
-                    animationSpec = tween(160),
+                    targetValue = if (active) activePillBg else Color.Transparent,
+                    animationSpec = tween(140),
                     label = "alphaBg_$key",
                 )
                 val fgColor by animateColorAsState(
                     targetValue = when {
-                        active -> palette.primaryOn
-                        dragging && wave > 0.55f -> palette.primary
+                        dragging && wave > 0.55f -> palette.text0
+                        active -> palette.text0
                         hasData -> palette.text1
                         else -> palette.text3.copy(alpha = 0.36f)
                     },
-                    animationSpec = tween(140),
+                    animationSpec = tween(120),
                     label = "alphaFg_$key",
                 )
 
@@ -342,37 +347,37 @@ fun LibraryAlphaRail(
     }
 }
 
-/** 无边框水滴形跟随字母气泡（主色柔光实心，零硬边框） */
+/** 无边框浅色磨砂跟随字母气泡（无大蓝块、无硬边框，轻柔弥散阴影） */
 @Composable
 fun LibraryAlphaBubble(
     letter: String,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
-    val shape = RoundedCornerShape(
-        topStart = 26.dp,
-        topEnd = 26.dp,
-        bottomStart = 26.dp,
-        bottomEnd = 6.dp,
-    )
+    val shape = CircleShape
+    val glassBg = if (palette.isDark) {
+        Color(0xFF232A38).copy(alpha = 0.84f)
+    } else {
+        Color.White.copy(alpha = 0.82f)
+    }
     Box(
         modifier = modifier
-            .size(52.dp)
+            .size(48.dp)
             .shadow(
                 elevation = 10.dp,
                 shape = shape,
-                ambientColor = palette.primary.copy(alpha = 0.28f),
-                spotColor = palette.primary.copy(alpha = 0.28f),
+                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.32f else 0.10f),
+                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.32f else 0.10f),
             )
             .clip(shape)
-            .background(palette.primary),
+            .background(glassBg),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = letter,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            color = palette.primaryOn,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.text0,
         )
     }
 }

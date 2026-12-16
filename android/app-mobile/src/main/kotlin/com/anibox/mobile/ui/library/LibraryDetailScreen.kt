@@ -412,10 +412,15 @@ fun LibraryDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val chipBg = if (palette.isDark) {
+                            Color.White.copy(alpha = 0.14f)
+                        } else {
+                            Color.White.copy(alpha = 0.72f)
+                        }
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(palette.primary)
+                                .background(chipBg)
                                 .clickable { selectedLetter = null }
                                 .padding(horizontal = 12.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -424,13 +429,13 @@ fun LibraryDetailScreen(
                             Text(
                                 text = "首字母 $selectedLetter  ${displayedItems.size} $unitLabel",
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.primaryOn,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.text0,
                             )
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "清除字母筛选",
-                                tint = palette.primaryOn,
+                                tint = palette.text2,
                                 modifier = Modifier.size(13.dp),
                             )
                         }

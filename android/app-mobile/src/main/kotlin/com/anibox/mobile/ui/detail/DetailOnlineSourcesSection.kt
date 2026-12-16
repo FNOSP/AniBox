@@ -44,11 +44,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.PlaybackRequest
-import com.anibox.core.network.TvboxClient
 import com.anibox.core.network.TvboxEpisode
 import com.anibox.core.network.TvboxRoad
 import com.anibox.core.network.TvboxSearchItem
 import com.anibox.core.network.TvboxSourceSearchGroup
+import com.anibox.mobile.tvbox.MobileTvboxEngine
 import com.anibox.mobile.ui.profile.TvboxSourceStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.GlasmioMotion
@@ -81,7 +81,7 @@ fun DetailOnlineSourcesSection(
     val palette = AniBoxColors.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val client = remember { TvboxClient() }
+    val engine = remember(context) { MobileTvboxEngine.get(context) }
     val tvboxState by TvboxSourceStore.observe(context).collectAsState()
 
     val enabledSources = remember(tvboxState.vodSources) {
@@ -110,7 +110,7 @@ fun DetailOnlineSourcesSection(
         selectedRoadIdx = 0
         statusError = ""
         scope.launch {
-            client.fetchRoads(src, item.vodId).fold(
+            engine.fetchRoads(src, item.vodId).fold(
                 onSuccess = { roads = it },
                 onFailure = { statusError = it.message ?: "获取选集失败" },
             )
@@ -123,7 +123,7 @@ fun DetailOnlineSourcesSection(
         resolvingEpUrl = ep.url
         statusError = ""
         scope.launch {
-            client.resolvePlayUrl(src, ep.url).fold(
+            engine.resolvePlayUrl(src, ep.url).fold(
                 onSuccess = { play ->
                     onPlayDirect(
                         PlaybackRequest(
@@ -150,7 +150,7 @@ fun DetailOnlineSourcesSection(
         selectedItem = null
         roads = emptyList()
         scope.launch {
-            val res = client.searchMulti(enabledSources, workTitle)
+            val res = engine.searchMulti(enabledSources, workTitle)
             groups = res
             searching = false
             // 无本地资源自动搜源时，自动展开第一个命中结果的线路与选集，打开详情页即可选集播放

@@ -132,6 +132,10 @@ object TvboxConfigParser {
         val root = runCatching { json.parseToJsonElement(cleaned) as? JsonObject }.getOrNull()
             ?: throw IllegalArgumentException("配置 JSON 解析失败，请确认链接为有效 TVBox 配置")
 
+        // 顶层 spider 字段（形如 "https://.../spider.jar;md5;xxxx" 或 "./spider.jar"）
+        val globalSpiderRaw = root.strVal("spider").orEmpty()
+        val globalSpiderUrl = resolveSpiderJarUrl(configUrl, globalSpiderRaw)
+
         val sites = root["sites"] as? JsonArray ?: JsonArray(emptyList())
         val vodList = mutableListOf<TvboxVodSource>()
         val seenApis = HashSet<String>()
@@ -146,6 +150,9 @@ object TvboxConfigParser {
             val rawApi = site.strVal("api").orEmpty()
             val extStr = siteExtString(site)
             val referer = siteReferer(site)
+            val searchable = site.intVal("searchable") ?: 1
+            val siteJarUrl = resolveSpiderJarUrl(configUrl, site.strVal("jar").orEmpty())
+                .ifBlank { globalSpiderUrl }
 
             when {
                 // 1. T4 远程爬虫源（type == 4）
@@ -195,8 +202,31 @@ object TvboxConfigParser {
                         )
                     }
                 }
-                // 4. 其余类型归类统计跳过原因
-                rawApi.lowercase().startsWith("csp_") -> skippedCsp++
+                // 4. Android 原生 CSP 插件源（type == 3 且 api 以 csp_ 开头 + 有可下载 spider jar）
+                rawApi.startsWith("csp_", ignoreCase = true) -> {
+                    if (searchable == 0) {
+                        // 不可搜索的辅助项（豆瓣推荐/云盘配置/直播/音乐/预告片等）自动跳过
+                        skippedOther++
+                    } else if (isHttpUrl(siteJarUrl)) {
+                        val dedupeKey = "csp|$rawApi|$extStr|$siteJarUrl"
+                        if (seenApis.add(dedupeKey)) {
+                            val name = siteNameOrHost(site, rawApi)
+                            vodList += TvboxVodSource(
+                                id = makeSourceId("csp", "$rawApi|$siteJarUrl", extStr),
+                                name = name,
+                                kind = TvboxSourceKind.CSP,
+                                api = rawApi,
+                                ext = extStr,
+                                referer = referer,
+                                jar = siteJarUrl,
+                                enabled = true,
+                            )
+                        }
+                    } else {
+                        skippedCsp++
+                    }
+                }
+                // 5. 其余类型归类统计跳过原因
                 rawApi.lowercase().contains(".jar") || site.strVal("jar")?.isNotBlank() == true -> skippedJar++
                 rawApi.lowercase().contains(".js") || rawApi.lowercase().contains("drpy") -> skippedJs++
                 else -> skippedOther++
@@ -326,6 +356,13 @@ object TvboxConfigParser {
         url.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
             ?: runCatching { URI(url).host?.takeIf { it.isNotBlank() } }.getOrNull()
             ?: url.take(28)
+
+    private fun resolveSpiderJarUrl(baseUrl: String, raw: String): String {
+        val cleaned = raw.trim().substringBefore(";md5;").substringBefore(';').trim()
+        if (cleaned.isEmpty()) return ""
+        val resolved = resolveRelUrl(baseUrl, cleaned)
+        return runCatching { normalizeUrl(resolved) }.getOrDefault(resolved)
+    }
 
     private fun resolveRelUrl(baseUrl: String, raw: String): String {
         val s = raw.trim()

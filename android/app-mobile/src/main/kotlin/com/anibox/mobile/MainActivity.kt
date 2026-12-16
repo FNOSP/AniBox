@@ -13,12 +13,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.core.view.WindowCompat
 import com.anibox.core.network.FnApiClient
 import com.anibox.core.network.FnAuthxCredentials
 import com.anibox.core.network.FnMediaRepository
@@ -37,6 +39,33 @@ class MainActivity : ComponentActivity() {
     private lateinit var themeStore: ThemePreferenceStore
     private lateinit var apiClient: FnApiClient
     private lateinit var mediaRepository: FnMediaRepository
+    private var currentDarkTheme: Boolean = false
+
+    private fun applySystemBarAppearance(isDark: Boolean) {
+        currentDarkTheme = isDark
+        enableEdgeToEdge(
+            statusBarStyle = if (isDark) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (isDark) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+        )
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        // 浅色主题(isDark=false) -> 亮底深字(isAppearanceLightStatusBars=true)
+        // 深色主题(isDark=true)  -> 暗底白字(isAppearanceLightStatusBars=false)
+        controller.isAppearanceLightStatusBars = !isDark
+        controller.isAppearanceLightNavigationBars = !isDark
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +77,7 @@ class MainActivity : ComponentActivity() {
         }
         sessionStore = SessionStore(this)
         themeStore = ThemePreferenceStore(this)
+        applySystemBarAppearance(themeStore.loadDarkTheme())
         apiClient = FnApiClient(
             FnAuthxCredentials(
                 apiKey = BuildConfig.FN_AUTHX_KEY,
@@ -65,19 +95,8 @@ class MainActivity : ComponentActivity() {
             var session by remember { mutableStateOf(sessionStore.load()) }
             var isDark by remember { mutableStateOf(themeStore.loadDarkTheme()) }
 
-            LaunchedEffect(isDark) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (isDark) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (isDark) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    },
-                )
+            SideEffect {
+                applySystemBarAppearance(isDark)
             }
 
             AniBoxTheme(darkTheme = isDark) {
@@ -141,7 +160,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) {
+        if (hasFocus) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = !currentDarkTheme
+            controller.isAppearanceLightNavigationBars = !currentDarkTheme
+        } else {
             SpiderDialogGuard.dismissSpamDialogsIfAny(this)
         }
     }

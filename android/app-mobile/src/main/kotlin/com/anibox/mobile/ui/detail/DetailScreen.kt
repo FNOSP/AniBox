@@ -1,6 +1,8 @@
 package com.anibox.mobile.ui.detail
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -99,6 +102,16 @@ fun DetailScreen(
 
     val palette = AniBoxColors.palette
     val context = LocalContext.current
+
+    // 详情页顶部为深色剧照横幅，进入时将系统状态栏图标切为白色，退出时恢复跟随应用明暗主题
+    DisposableEffect(context, palette.isDark) {
+        val window = (context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        controller?.isAppearanceLightStatusBars = false
+        onDispose {
+            controller?.isAppearanceLightStatusBars = !palette.isDark
+        }
+    }
     val ratingPref by RatingDisplayPrefStore.observe(context).collectAsState()
     val artworkPrefStore = remember(context) { DetailArtworkPrefStore(context) }
     val tmdbLogoClient = remember { TmdbLogoClient(BuildConfig.FNTV_TMDB_SECRET) }

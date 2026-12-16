@@ -90,6 +90,7 @@ fun AppShell(
     var scrollToTopSignal by remember { mutableIntStateOf(0) }
     var homeRefreshSignal by remember { mutableIntStateOf(0) }
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
+    var profileSubPageOpen by remember { mutableStateOf(false) }
 
     val tabScrollConnection = remember {
         object : NestedScrollConnection {
@@ -261,11 +262,14 @@ fun AppShell(
                             onOpenDetail = { itemGuid ->
                                 route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
                             },
+                            onSubPageOpenChange = { profileSubPageOpen = it },
                         )
                     }
                 }
-                // 未登录且处于首页引导页时隐藏底部导航胶囊，保证全屏一屏展示
-                if (!(session == null && currentTab == MainTab.HOME)) {
+                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页时隐藏底部导航胶囊
+                val hideBottomNav = (session == null && currentTab == MainTab.HOME) ||
+                    (currentTab == MainTab.PROFILE && profileSubPageOpen)
+                if (!hideBottomNav) {
                     BottomNavBar(
                         currentTab = currentTab,
                         collapsed = tabCollapsed,

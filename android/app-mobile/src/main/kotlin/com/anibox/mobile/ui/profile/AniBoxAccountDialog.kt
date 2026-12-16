@@ -135,45 +135,10 @@ private fun AniBoxAuthDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ProfileSubPageScaffold(
+        title = "AniBox 账号",
+        onBack = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .liquidGlassSurface(cornerRadius = 24.dp, isDark = palette.isDark, strong = true)
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.94f else 0.96f))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "AniBox 账号",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.text0,
-                )
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(palette.bg2.copy(alpha = 0.7f))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = palette.text1,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
 
             // 登录 / 注册分段切换
             if (stage == AuthStage.LOGIN || stage == AuthStage.REG_FORM) {
@@ -527,7 +492,6 @@ private fun AniBoxAuthDialog(
                     )
                 }
             }
-        }
     }
 }
 
@@ -555,53 +519,10 @@ private fun AniBoxAccountManageDialog(
         client.fetchDevices(session.token).onSuccess { devices = it }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ProfileSubPageScaffold(
+        title = "@${session.nick.ifBlank { "AniBox 用户" }}",
+        onBack = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .liquidGlassSurface(cornerRadius = 24.dp, isDark = palette.isDark, strong = true)
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.94f else 0.96f))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "@${session.nick.ifBlank { "AniBox 用户" }}",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.text0,
-                    )
-                    if (session.role == "admin" || session.badge == "admin") {
-                        Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = "官方认证",
-                            tint = palette.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(palette.bg2.copy(alpha = 0.7f))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = palette.text1, modifier = Modifier.size(16.dp))
-                }
-            }
 
             if (session.email.isNotBlank()) {
                 Text(text = session.email, fontSize = 12.sp, color = palette.text2)
@@ -733,6 +654,5 @@ private fun AniBoxAccountManageDialog(
                     color = palette.danger,
                 )
             }
-        }
     }
 }

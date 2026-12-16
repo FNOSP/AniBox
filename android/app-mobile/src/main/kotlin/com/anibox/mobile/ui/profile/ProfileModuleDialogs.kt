@@ -41,63 +41,19 @@ fun PlatformSyncHubDialog(
     repository: FnMediaRepository?,
     onDismiss: () -> Unit,
 ) {
-    val palette = AniBoxColors.palette
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ProfileSubPageScaffold(
+        title = "平台连接与同步",
+        onBack = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.93f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.96f else 0.98f))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "平台连接与同步",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.text0,
-                )
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(palette.bg2.copy(alpha = 0.7f))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = palette.text1,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                ProfilePlatformCard(
-                    session = session,
-                    repository = repository,
-                )
-            }
-        }
+        ProfilePlatformCard(
+            session = session,
+            repository = repository,
+        )
     }
 }
 
 /**
- * 弹幕与源收起弹窗（复用 ProfileDanmakuSection）。
+ * 弹幕与源独立页面（复用 ProfileDanmakuSection）。
  */
 @Composable
 fun DanmakuHubDialog(
@@ -105,57 +61,13 @@ fun DanmakuHubDialog(
     onUpdateDanmakuConfig: (DanmakuConfig) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val palette = AniBoxColors.palette
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ProfileSubPageScaffold(
+        title = "弹幕与源",
+        onBack = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.93f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.96f else 0.98f))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "弹幕与源",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.text0,
-                )
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(palette.bg2.copy(alpha = 0.7f))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = palette.text1,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                ProfileDanmakuSection(
-                    danmakuConfig = danmakuConfig,
-                    onUpdateDanmakuConfig = onUpdateDanmakuConfig,
-                )
-            }
-        }
+        ProfileDanmakuSection(
+            danmakuConfig = danmakuConfig,
+            onUpdateDanmakuConfig = onUpdateDanmakuConfig,
+        )
     }
 }

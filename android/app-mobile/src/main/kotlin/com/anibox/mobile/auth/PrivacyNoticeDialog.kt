@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.profile.ProfileSubPageScaffold
+import com.anibox.mobile.ui.profile.SettingsGroupCard
 import com.anibox.mobile.ui.theme.AniBoxColors
 
 /**
@@ -39,8 +41,37 @@ import com.anibox.mobile.ui.theme.AniBoxColors
 @Composable
 fun PrivacyNoticeDialog(
     onDismiss: () -> Unit,
+    asPage: Boolean = false,
 ) {
     val palette = AniBoxColors.palette
+
+    if (asPage) {
+        ProfileSubPageScaffold(
+            title = "隐私与数据说明",
+            onBack = onDismiss,
+        ) {
+            SettingsGroupCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PrivacySection(
+                        title = "1. 数据仅存本机",
+                        body = "您的飞牛服务器地址、访问令牌、登录历史、画质与弹幕偏好仅保存在本机应用私有存储中，不会上传到第三方服务器。",
+                    )
+                    PrivacySection(
+                        title = "2. 网络连接用途",
+                        body = "应用仅在您主动操作时连接您配置的飞牛 NAS / FN ID 服务，以及可选的 TMDB、Bangumi、弹弹play、Trakt 等媒体与弹幕接口。",
+                    )
+                    PrivacySection(
+                        title = "3. 权限与清理",
+                        body = "本应用无需通讯录、定位或相册权限；您可随时在「我的」中退出登录或清理缓存，彻底移除本机凭据与缓存。",
+                    )
+                }
+            }
+        }
+        return
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Column(

@@ -86,58 +86,10 @@ fun SponsorDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ProfileSubPageScaffold(
+        title = "赞赏支持",
+        onBack = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .liquidGlassSurface(cornerRadius = 24.dp, isDark = palette.isDark, strong = true)
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.94f else 0.96f))
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // 顶栏
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.anibox_logo),
-                        contentDescription = "AniBox",
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp)),
-                    )
-                    Text(
-                        text = "赞助支持",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.text0,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(palette.bg2.copy(alpha = 0.7f))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "关闭",
-                        tint = palette.text1,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
 
             // 双卡并排：微信赞赏码 + 爱发电
             Row(
@@ -368,7 +320,6 @@ fun SponsorDialog(
                     }
                 }
             }
-        }
     }
 
     // 微信赞赏码点击放大层

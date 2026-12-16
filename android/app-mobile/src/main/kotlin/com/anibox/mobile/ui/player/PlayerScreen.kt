@@ -18,13 +18,16 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -132,6 +135,8 @@ fun FullPlayerScreen(
     var episodeTag by remember { mutableStateOf("") }
     var episodeTitle by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf<String?>(null) }
+    var loadErrorText by remember { mutableStateOf<String?>(null) }
+    var retryTick by remember { mutableIntStateOf(0) }
     var activePlayInfo by remember { mutableStateOf<FnPlayInfo?>(null) }
 
     var skipConfig by remember { mutableStateOf(SkipConfig()) }
@@ -220,7 +225,8 @@ fun FullPlayerScreen(
     }
 
     // 自动解析飞牛直链开播 + 提取「第几季第几集 - 集标题」（不显示剧名）
-    LaunchedEffect(currentGuid, session?.token, directRequest) {
+    LaunchedEffect(currentGuid, session?.token, directRequest, retryTick) {
+        loadErrorText = null
         if (directRequest != null) {
             episodeTag = "联调测试"
             episodeTitle = directRequest.title.ifBlank { "自定义流" }
@@ -291,6 +297,7 @@ fun FullPlayerScreen(
                     episodeTitle = info.title
                 }
                 statusText = null
+                loadErrorText = null
                 Log.d("AniBoxPlay", "play/info ok guid=${info.itemGuid} live=${info.isLive} resume=${info.resumeSec}")
                 controller.load(
                     PlaybackRequest(
@@ -303,7 +310,8 @@ fun FullPlayerScreen(
                 )
             }
             .onFailure { err ->
-                statusText = "加载失败：${err.message ?: "未知错误"}"
+                statusText = null
+                loadErrorText = err.message ?: "视频流加载失败"
                 Log.w("AniBoxPlay", "play/info failed: ${err.message}")
             }
 
@@ -527,8 +535,64 @@ fun FullPlayerScreen(
             },
         )
 
-        // 4. 居中加载/缓冲悬浮胶囊
-        if (state.isLoading || state.isBuffering) {
+        // 4. 居中加载/缓冲或错误悬浮面板（彻底杜绝失败时静默黑屏）
+        val activeError = loadErrorText ?: state.error
+        if (activeError != null && !state.isLoading && !state.isBuffering) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp)
+                    .mpvGlassPanel(cornerRadius = 18.dp, baseColor = Color(0xCC17181C))
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = activeError,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable {
+                                controller.stop()
+                                onBack()
+                            }
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "返回",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                            .background(Color(0xFF3E63DD))
+                            .clickable {
+                                loadErrorText = null
+                                retryTick++
+                            }
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "重试",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        } else if (state.isLoading || state.isBuffering || statusText != null) {
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)

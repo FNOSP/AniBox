@@ -472,7 +472,7 @@ fun LibraryDetailScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = AniBoxSpace.lg,
-                            end = 36.dp, // 为右侧悬浮字母索引条留出舒适间距
+                            end = 30.dp, // 为右侧无边框悬浮字母索引条留出舒适间距
                             top = AniBoxSpace.xs,
                             bottom = AniBoxSpace.xl,
                         ),
@@ -530,7 +530,7 @@ fun LibraryDetailScreen(
                 }
             }
 
-            // 右侧悬浮 A-Z/# 字母快速索引条
+            // 右侧无边框悬浮 A-Z/# 字母快速索引条（内建跟手波浪动画与左侧跟随气泡）
             if (items.isNotEmpty()) {
                 LibraryAlphaRail(
                     selectedLetter = selectedLetter,
@@ -539,18 +539,8 @@ fun LibraryDetailScreen(
                     onDraggingLetterChange = { draggingLetter = it },
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 6.dp, top = 46.dp, bottom = 12.dp),
+                        .padding(end = 2.dp, top = 46.dp, bottom = 12.dp),
                 )
-            }
-
-            // 拖动字母索引条时的中央放大字母提示气泡
-            AnimatedVisibility(
-                visible = draggingLetter != null,
-                enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                exit = fadeOut() + scaleOut(targetScale = 0.85f),
-                modifier = Modifier.align(Alignment.Center),
-            ) {
-                draggingLetter?.let { LibraryAlphaBubble(letter = it) }
             }
         }
     }

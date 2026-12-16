@@ -335,14 +335,14 @@ fun LibraryScreen(
 
     val layout = LocalAniBoxLayout.current
     val compactHeader = headerCollapsed || layout.isTablet
-    val desktopBarOffset = if (layout.isTablet) 54.dp else 0.dp
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val expandedHeaderInset = statusTop + desktopBarOffset + if (layout.isTablet) 56.dp else 104.dp
+    val expandedHeaderInset = statusTop + if (layout.isTablet) 58.dp else 104.dp
     val subScreenTopPad by animateDpAsState(
-        targetValue = statusTop + desktopBarOffset + if (compactHeader) 52.dp else 104.dp,
+        targetValue = statusTop + if (layout.isTablet) 58.dp else if (compactHeader) 52.dp else 104.dp,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
         label = "discover_subscreen_top_pad",
     )
+    val contentStartPad = if (layout.isTablet) 80.dp else 0.dp
 
     // 真悬浮液态玻璃顶栏 + 底层全屏内容（顶部支持原生下拉刷新，指示器避开悬浮顶栏）
     val refreshState = rememberPullToRefreshState()
@@ -374,7 +374,9 @@ fun LibraryScreen(
             AnimatedContent(
                 targetState = activeTab,
                 transitionSpec = { GlasmioMotion.tabSwitchTransition() },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = contentStartPad),
                 label = "discoverMainTabSwitch",
             ) { currentDiscoverTab ->
             when (currentDiscoverTab) {
@@ -552,40 +554,56 @@ fun LibraryScreen(
             }
         }
 
-        // 悬浮液态玻璃顶栏 + 浅灰/深海蓝灰微透磨砂遮罩（对齐首页深浅玻璃微透底色）
-        val headerPalette = AniBoxColors.palette
-        val frostBase = if (headerPalette.isDark) Color(0xFF162033) else Color(0xFFEBF2FC)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .zIndex(10f)
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to frostBase.copy(alpha = 0.84f),
-                            0.74f to frostBase.copy(alpha = 0.68f),
-                            1.0f to frostBase.copy(alpha = 0.0f),
-                        )
-                    )
-                )
-                .statusBarsPadding()
-                .padding(top = desktopBarOffset, bottom = 12.dp),
-        ) {
-            DiscoverCollapsibleHeader(
+        // 平板端：发现页标签移至屏幕左侧垂直居中（顶部只保留全局居中胶囊，视野完全通透）
+        if (layout.isTablet) {
+            DiscoverSideTabRail(
                 activeTab = activeTab,
-                collapsed = compactHeader,
                 refreshing = manualRefreshing || classicSearching,
                 onSelectTab = { tab ->
                     activeTab = tab
                     headerCollapsed = false
                 },
-                onClickSearch = {
-                    activeTab = DiscoverTab.SEARCH
-                    headerCollapsed = false
-                },
                 onClickRefresh = { refreshNonce++ },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .zIndex(10f),
             )
+        } else {
+            // 手机端：悬浮液态玻璃顶栏 + 浅灰/深海蓝灰微透磨砂遮罩
+            val headerPalette = AniBoxColors.palette
+            val frostBase = if (headerPalette.isDark) Color(0xFF162033) else Color(0xFFEBF2FC)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .zIndex(10f)
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to frostBase.copy(alpha = 0.84f),
+                                0.74f to frostBase.copy(alpha = 0.68f),
+                                1.0f to frostBase.copy(alpha = 0.0f),
+                            )
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(bottom = 12.dp),
+            ) {
+                DiscoverCollapsibleHeader(
+                    activeTab = activeTab,
+                    collapsed = compactHeader,
+                    refreshing = manualRefreshing || classicSearching,
+                    onSelectTab = { tab ->
+                        activeTab = tab
+                        headerCollapsed = false
+                    },
+                    onClickSearch = {
+                        activeTab = DiscoverTab.SEARCH
+                        headerCollapsed = false
+                    },
+                    onClickRefresh = { refreshNonce++ },
+                )
+            }
         }
     }
 }

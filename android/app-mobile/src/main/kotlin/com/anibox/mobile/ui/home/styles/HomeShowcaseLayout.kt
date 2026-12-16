@@ -86,6 +86,7 @@ import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.AniBoxSpace
+import com.anibox.mobile.ui.theme.AniBoxTheme
 import kotlin.math.absoluteValue
 
 /**
@@ -94,6 +95,59 @@ import kotlin.math.absoluteValue
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeShowcaseLayout(
+    style: HomeStyle,
+    feed: ResolvedHomeFeed,
+    repository: FnMediaRepository?,
+    session: FnSession?,
+    scrollToTopSignal: Int = 0,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
+    onOpenPlayer: (String?) -> Unit,
+    onOpenDetail: (String) -> Unit,
+    onOpenLibrary: (String, String) -> Unit = { _, _ -> },
+    onOpenLibraryFolder: (String, String, FnMediaItem) -> Unit = { _, _, _ -> },
+    headerOverlay: @Composable () -> Unit,
+) {
+    val layoutRoot = LocalAniBoxLayout.current
+    if (layoutRoot.isTablet) {
+        // 平板首页采用通体深色影院沉浸基调（无缝黑化融入 #0A0C10，消除浅色白雾截断感）
+        AniBoxTheme(darkTheme = true) {
+            HomeShowcaseLayoutContent(
+                style = style,
+                feed = feed,
+                repository = repository,
+                session = session,
+                scrollToTopSignal = scrollToTopSignal,
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                onOpenPlayer = onOpenPlayer,
+                onOpenDetail = onOpenDetail,
+                onOpenLibrary = onOpenLibrary,
+                onOpenLibraryFolder = onOpenLibraryFolder,
+                headerOverlay = headerOverlay,
+            )
+        }
+    } else {
+        HomeShowcaseLayoutContent(
+            style = style,
+            feed = feed,
+            repository = repository,
+            session = session,
+            scrollToTopSignal = scrollToTopSignal,
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            onOpenPlayer = onOpenPlayer,
+            onOpenDetail = onOpenDetail,
+            onOpenLibrary = onOpenLibrary,
+            onOpenLibraryFolder = onOpenLibraryFolder,
+            headerOverlay = headerOverlay,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeShowcaseLayoutContent(
     style: HomeStyle,
     feed: ResolvedHomeFeed,
     repository: FnMediaRepository?,
@@ -150,73 +204,77 @@ fun HomeShowcaseLayout(
     }
 
     val glow by animateColorAsState(activeSlide.dominant, tween(500), label = "glow")
-    val baseBg = palette.bg0
+    val layout = LocalAniBoxLayout.current
+    val cinemaDarkBg = Color(0xFF0A0C10)
+    val baseBg = if (layout.isTablet) cinemaDarkBg else palette.bg0
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)),
+            .background(if (layout.isTablet) cinemaDarkBg else if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)),
     ) {
-        // 对齐用户参考图：整屏贯穿柔和模糊彩色氛围海报底图（低分辨率采样 + 适度模糊，显著降低 GPU 显存与帧耗时）
-        FnPosterImage(
-            repository = repository,
-            session = session,
-            path = activeSlide.posterPath ?: activeSlide.imagePath,
-            width = 96,
-            fallbackColorA = activeSlide.dominant,
-            fallbackColorB = activeSlide.deep,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(28.dp)
-                .alpha(if (palette.isDark) 0.68f else 0.56f),
-        )
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        glow.copy(alpha = if (palette.isDark) 0.34f else 0.24f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.5f, size.height * 0.25f),
-                    radius = size.width * 1.15f,
-                ),
-                radius = size.width * 1.15f,
-                center = Offset(size.width * 0.5f, size.height * 0.25f),
+        if (!layout.isTablet) {
+            // 手机端保留柔和模糊彩色氛围海报底图
+            FnPosterImage(
+                repository = repository,
+                session = session,
+                path = activeSlide.posterPath ?: activeSlide.imagePath,
+                width = 96,
+                fallbackColorA = activeSlide.dominant,
+                fallbackColorB = activeSlide.deep,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(28.dp)
+                    .alpha(if (palette.isDark) 0.68f else 0.56f),
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        activeSlide.secondary.copy(alpha = if (palette.isDark) 0.20f else 0.16f),
-                        Color.Transparent,
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glow.copy(alpha = if (palette.isDark) 0.34f else 0.24f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.25f),
+                        radius = size.width * 1.15f,
                     ),
-                    center = Offset(size.width * 0.85f, size.height * 0.78f),
+                    radius = size.width * 1.15f,
+                    center = Offset(size.width * 0.5f, size.height * 0.25f),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            activeSlide.secondary.copy(alpha = if (palette.isDark) 0.20f else 0.16f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.85f, size.height * 0.78f),
+                        radius = size.width * 0.9f,
+                    ),
                     radius = size.width * 0.9f,
-                ),
-                radius = size.width * 0.9f,
-                center = Offset(size.width * 0.85f, size.height * 0.78f),
+                    center = Offset(size.width * 0.85f, size.height * 0.78f),
+                )
+            }
+            // 整屏柔和半透明玻璃雾罩：浅色通透柔光白雾 / 深色通透深海蓝灰雾
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (palette.isDark) {
+                            Brush.verticalGradient(
+                                0f to Color(0x66162033),
+                                0.45f to Color(0x94131B2B),
+                                1f to Color(0xBA0F1624),
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0f to Color(0x6AEBF2FC),
+                                0.45f to Color(0x9CEEF3FA),
+                                1f to Color(0xBCE8EEF9),
+                            )
+                        }
+                    ),
             )
         }
-        // 整屏柔和半透明玻璃雾罩：浅色通透柔光白雾 / 深色通透深海蓝灰雾
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    if (palette.isDark) {
-                        Brush.verticalGradient(
-                            0f to Color(0x66162033),
-                            0.45f to Color(0x94131B2B),
-                            1f to Color(0xBA0F1624),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            0f to Color(0x6AEBF2FC),
-                            0.45f to Color(0x9CEEF3FA),
-                            1f to Color(0xBCE8EEF9),
-                        )
-                    }
-                ),
-        )
 
         val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(
@@ -236,7 +294,6 @@ fun HomeShowcaseLayout(
                 )
             },
         ) {
-            val layout = LocalAniBoxLayout.current
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -244,7 +301,7 @@ fun HomeShowcaseLayout(
                     top = if (style == HomeStyle.PORTRAIT_FULL || layout.isTablet) 0.dp else 72.dp,
                     bottom = if (layout.isTablet) 48.dp else 124.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(layout.sectionGap),
+                verticalArrangement = Arrangement.spacedBy(if (layout.isTablet) 14.dp else layout.sectionGap),
             ) {
             item {
                 if (layout.isTablet) {

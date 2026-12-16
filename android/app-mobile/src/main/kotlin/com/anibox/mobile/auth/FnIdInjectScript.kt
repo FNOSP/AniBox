@@ -113,6 +113,31 @@ object FnIdInjectScript {
                 }
             } catch (e) {}
 
+            // 2b) 手机竖屏（< 720px）下 fnOS /signin 桌面版 SPA 会因窄视口溢出或隐藏登录卡片，
+            //     强制改写 viewport 为 960px 桌面宽度并等比缩放至手机屏幕可见（与平板横屏一致）
+            (function enforceDesktopViewportOnPhone() {
+                try {
+                    var sw = Math.min(window.screen && window.screen.width ? window.screen.width : 390, window.innerWidth || 390);
+                    if (sw < 720) {
+                        var targetW = 960;
+                        var scale = Math.max(0.32, Math.min(1, sw / targetW)).toFixed(3);
+                        var meta = document.querySelector('meta[name="viewport"]');
+                        if (!meta && document.head) {
+                            meta = document.createElement('meta');
+                            meta.setAttribute('name', 'viewport');
+                            document.head.appendChild(meta);
+                        }
+                        if (meta) {
+                            meta.setAttribute(
+                                'content',
+                                'width=' + targetW + ', initial-scale=' + scale + ', minimum-scale=0.25, maximum-scale=2.5, user-scalable=yes'
+                            );
+                            emitLog('phone viewport adapted: sw=' + sw + ' scale=' + scale);
+                        }
+                    }
+                } catch (e) {}
+            })();
+
             // 3) /signin 授权页自动点击「授权 / Allow / Authorize」
             (function autoSign() {
                 if (location.href.indexOf('/signin') === -1) return;

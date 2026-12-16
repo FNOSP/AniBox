@@ -3,25 +3,35 @@ package com.anibox.mobile.ui.profile
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 
 /**
@@ -92,6 +102,46 @@ internal fun ProfileCollapsibleHeader(
                     color = palette.text0,
                     maxLines = 1,
                 )
+            }
+
+            // 1.5 右上角最显眼位置：Design by 彩奈 液态玻璃品牌署名徽章（收起时随搜索框滑入平滑淡出让位）
+            val creditAlpha = (1f - p * 2.2f).coerceIn(0f, 1f)
+            if (creditAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .height(topRowHeight),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                alpha = creditAlpha
+                                val sc = 0.92f + 0.08f * creditAlpha
+                                scaleX = sc
+                                scaleY = sc
+                            }
+                            .clip(RoundedCornerShape(999.dp))
+                            .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark, strong = true)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = palette.text0,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "Design by 彩奈",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.text0,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
 
             // 2. 同一枚大搜索框：从第 2 行全宽平滑收起到「我的」右侧同一行

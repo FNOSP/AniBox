@@ -3540,7 +3540,7 @@ async fn play_item(
                     })),
                 )
                 .await;
-            resume_secs = 0.0;
+            resume_secs = -1.0;
         } else {
             resume_secs = res.pos_secs;
         }
@@ -3662,7 +3662,7 @@ async fn play_item(
     // [lc-2365] 走到这里说明整季列表没命中起播集（或本来就不是剧集）：resume_secs 已在
     // 上面用 `play/info` 顶层 ts 预置为本集进度，这里只兜「电影 / 单人视频」那条路径
     // ——它同样走 res.pos_secs，所以此处不再重复赋值，只保留一句可查的 trace。
-    if !is_live && resume_secs <= 0.0 && res.pos_secs > 0.0 {
+    if !is_live && !restart && resume_secs <= 0.0 && res.pos_secs > 0.0 {
         resume_secs = res.pos_secs;
     }
 

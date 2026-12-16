@@ -4,21 +4,35 @@
 import {
   canDirectPlayNative,
   detectBrowserCapabilities,
+  detectHdrKind,
+  isHdrDisplayActive,
   pickTranscodeChannels,
   pickTranscodeVideoEncoder,
+  readHdrColorMode,
+  saveHdrColorMode,
   shouldForceSdr,
   type BrowserMediaCapabilities,
   type DirectPlayProbeInput,
+  type HdrColorMode,
+  type HdrKind,
+  type HdrVideoMeta,
 } from "./browserCapabilities";
 
 export {
   canDirectPlayNative,
   detectBrowserCapabilities,
+  detectHdrKind,
+  isHdrDisplayActive,
   pickTranscodeChannels,
   pickTranscodeVideoEncoder,
+  readHdrColorMode,
+  saveHdrColorMode,
   shouldForceSdr,
   type BrowserMediaCapabilities,
   type DirectPlayProbeInput,
+  type HdrColorMode,
+  type HdrKind,
+  type HdrVideoMeta,
 };
 
 export type EngineKind = "native" | "hls" | "wasm";

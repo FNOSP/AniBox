@@ -3,6 +3,7 @@
 import type { MpvIconName } from "../icons/mpvIcons";
 import type { MpvMenuKind } from "../hooks/useHoverMenu";
 import type { PlaybackSnapshot } from "../PlaybackManager";
+import type { HdrColorMode } from "../engine/MediaEngine";
 import type { EpisodeItem, SeasonOption } from "../episodeTypes";
 import type { DanmakuController } from "../danmaku/DanmakuLayer";
 import type { ChapterMark } from "./MpvSeekBar";
@@ -97,6 +98,7 @@ export interface MenuBuildContext {
   onSelectAudio: (guid: string) => void;
   onSetRate: (rate: number) => void;
   onSelectQuality: (target: number | QualityTier) => void;
+  onSelectHdrMode: (mode: HdrColorMode) => void;
   onSeek: (sec: number) => void;
   onSelectEpisode: (ep: EpisodeItem) => void;
   onSelectSeason: (seasonGuid: string) => void;
@@ -323,6 +325,26 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
         action: () => ctx.onSelectQuality(t),
       })),
     ];
+
+    const hdrKind = ctx.snap?.hdrKind ?? "none";
+    const hdrMode = ctx.snap?.hdrColorMode ?? "auto";
+    if (hdrKind !== "none" || hdrMode !== "auto" || ctx.snap?.isStrm) {
+      const hdrDefs: Array<{ mode: HdrColorMode; label: string; meta: string }> = [
+        { mode: "auto", label: "HDR 色彩自动", meta: "推荐" },
+        { mode: "force_sdr", label: "HDR 转 SDR 映射", meta: "防发灰偏色" },
+        { mode: "direct_hdr", label: "原片 HDR 直出", meta: "仅 HDR 屏" },
+      ];
+      hdrDefs.forEach((d, idx) => {
+        items.push({
+          id: `q-hdr-${d.mode}`,
+          label: d.label,
+          meta: d.meta,
+          sep: idx === 0,
+          active: hdrMode === d.mode,
+          action: () => ctx.onSelectHdrMode(d.mode),
+        });
+      });
+    }
     return { title: "清晰度", items };
   }
 
@@ -814,15 +836,18 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
     // 色彩（对齐 modernz.lua:3933-3951）
     const cParts: string[] = [];
     const tr = (meta?.colorTransfer || meta?.colorRangeType || "").toLowerCase();
-    if (tr.includes("dovi") || tr.includes("dolby")) cParts.push("Dolby Vision");
-    else if (tr.includes("pq") || tr.includes("smpte2084") || tr.includes("hdr10")) cParts.push("HDR10");
-    else if (tr.includes("hlg") || tr.includes("arib")) cParts.push("HLG");
+    const hdrKind = meta?.hdrKind ?? "none";
+    if (hdrKind === "dv" || tr.includes("dovi") || tr.includes("dolby")) cParts.push("Dolby Vision");
+    else if (hdrKind === "hdr10plus") cParts.push("HDR10+");
+    else if (hdrKind === "hdr10" || hdrKind === "hdr" || tr.includes("pq") || tr.includes("smpte2084") || tr.includes("hdr10")) cParts.push("HDR10");
+    else if (hdrKind === "hlg" || tr.includes("hlg") || tr.includes("arib")) cParts.push("HLG");
     else if (meta?.videoCodec) cParts.push("SDR");
     const prim = (meta?.colorPrimaries || "").toLowerCase();
     if (prim.includes("2020")) cParts.push("Rec.2020");
     else if (prim.includes("709")) cParts.push("Rec.709");
     if (meta?.bitDepth) cParts.push(`${meta.bitDepth} bit`);
-    row("color", "色彩", cParts.join(" · "));
+    if (ctx.snap?.forcedSdrActive) cParts.push("已开启 SDR 色调映射");
+    row("color", "色彩", cParts.join(" "));
 
     // 码率（片源码率 + 当前播放通道码率）
     const bp: string[] = [];

@@ -48,6 +48,41 @@ export interface BrowserMediaCapabilities {
   hdrDisplay: boolean;
 }
 
+export type HdrKind = "none" | "dv" | "hdr10plus" | "hdr10" | "hlg" | "hdr";
+
+export type HdrColorMode = "auto" | "force_sdr" | "direct_hdr";
+
+const LS_HDR_MODE_KEY = "fntv:player-hdr-mode";
+
+export function readHdrColorMode(): HdrColorMode {
+  try {
+    const raw = localStorage.getItem(LS_HDR_MODE_KEY);
+    if (raw === "force_sdr" || raw === "direct_hdr" || raw === "auto") return raw;
+  } catch {
+    /* ignore */
+  }
+  return "auto";
+}
+
+export function saveHdrColorMode(mode: HdrColorMode): void {
+  try {
+    localStorage.setItem(LS_HDR_MODE_KEY, mode);
+  } catch {
+    /* ignore */
+  }
+}
+
+export interface HdrVideoMeta {
+  colorTransfer?: string;
+  colorPrimaries?: string;
+  colorRangeType?: string;
+  videoProfile?: string;
+  bitDepth?: number;
+  dvProfile?: number;
+  fileName?: string;
+  directLinkUrl?: string;
+}
+
 export interface DirectPlayProbeInput {
   /** 飞牛 video_stream.wrapper（可能为 ffmpeg format_name 如 "matroska,webm" 或 "mov,mp4,m4a,3gp,3g2,mj2"） */
   wrapper?: string;
@@ -62,6 +97,10 @@ export interface DirectPlayProbeInput {
   isStrm?: boolean;
   /** 是否具备直接可播的云盘/STRM 直链 URL */
   hasDirectLink?: boolean;
+  /** 片源色彩/HDR 元数据（用于判断 HDR10 / 杜比视界直连兼容性与色调映射） */
+  hdrMeta?: HdrVideoMeta;
+  /** 用户选择的 HDR 色彩模式（默认 auto） */
+  hdrMode?: HdrColorMode;
 }
 
 let cachedCaps: BrowserMediaCapabilities | null = null;
@@ -258,6 +297,80 @@ function isHevcMain10(profile?: string): boolean {
   return p === "main 10" || p === "main-10" || p === "main10";
 }
 
+/** 实时检测当前屏幕/浏览器窗口是否处于 HDR 高动态范围输出模式（不永久缓存，兼容切换显示器/开关系统 HDR）。 */
+export function isHdrDisplayActive(): boolean {
+  try {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      return window.matchMedia("(dynamic-range: high)").matches;
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+function safeDecodeHint(raw?: string): string {
+  if (!raw) return "";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** 识别片源 HDR/杜比视界类型：
+ *  优先读 mediainfo 色彩字段与 dv_profile；若 STRM 片源尚未探测完整，则回退匹配文件名/直链路径中的 DV/HDR 标记。 */
+export function detectHdrKind(meta?: HdrVideoMeta): HdrKind {
+  if (!meta) return "none";
+  if (typeof meta.dvProfile === "number" && meta.dvProfile > 0) return "dv";
+
+  const strict = `${meta.colorTransfer || ""} ${meta.colorRangeType || ""} ${meta.videoProfile || ""}`.toLowerCase();
+  if (strict.includes("dovi") || strict.includes("dolby") || /\bdv\b/.test(strict)) {
+    return "dv";
+  }
+  if (strict.includes("hdr10+") || strict.includes("hdr10p") || strict.includes("hdr10plus")) {
+    return "hdr10plus";
+  }
+  if (strict.includes("arib-std-b67") || /\bhlg\b/.test(strict)) {
+    return "hlg";
+  }
+  if (strict.includes("smpte2084") || /\bpq\b/.test(strict) || strict.includes("hdr10")) {
+    return "hdr10";
+  }
+  if (strict.includes("hdr")) {
+    return "hdr";
+  }
+
+  // 部分压制/封装缺失 color_transfer，仅带 bt2020 + 10bit
+  const prim = (meta.colorPrimaries || "").toLowerCase();
+  const bitDepth = Number(meta.bitDepth) || 0;
+  if (prim.includes("2020") && (bitDepth >= 10 || isHevcMain10(meta.videoProfile))) {
+    return "hdr10";
+  }
+
+  // STRM 等远程文件在未完整刮削 mediainfo 时，兜底识别文件名与解码后的直链 URL
+  const nameHint = `${safeDecodeHint(meta.fileName)} ${safeDecodeHint(meta.directLinkUrl)}`.toLowerCase();
+  if (nameHint.trim()) {
+    if (
+      /杜比视界|dolby[\s._-]*vision|\bdovi\b|(?<![a-z0-9])dv(?![a-z0-9])/i.test(nameHint) ||
+      /(?:^|[\s._\-\/\[])dv(?=[\u4e00-\u9fff]|[\s._\-\/\]]|$)/i.test(nameHint)
+    ) {
+      return "dv";
+    }
+    if (/hdr10\+|hdr10plus|hdr10p/i.test(nameHint)) {
+      return "hdr10plus";
+    }
+    if (/(?<![a-z0-9])hlg(?![a-z0-9])/i.test(nameHint)) {
+      return "hlg";
+    }
+    if (/hdr10|(?<![a-z0-9])hdr(?![a-z0-9])/i.test(nameHint)) {
+      return "hdr10";
+    }
+  }
+
+  return "none";
+}
+
 /** 飞牛原生网页同源判定：当前片源是否可走原画无损直连（含 STRM / 网盘直链优先策略）。 */
 export function canDirectPlayNative(
   input: DirectPlayProbeInput,
@@ -267,10 +380,46 @@ export function canDirectPlayNative(
   const vCodec = normalizeVideoCodec(input.videoCodec);
   const aCodec = normalizeAudioCodec(input.audioCodec ?? "");
   const profile = (input.videoProfile || "").trim();
+  const hdrMode: HdrColorMode = input.hdrMode ?? "auto";
+  const hdrKind = detectHdrKind(input.hdrMeta);
+  const hdrScreen = isHdrDisplayActive();
 
   // 0) 音频轨道检查：切换非默认音轨时浏览器 <video> 无法直接选轨，必须转码切轨
   if (input.isDefaultAudio === false) {
     return { supported: false, reason: "切换非默认音轨" };
+  }
+
+  // 0a) HDR / 杜比视界色彩兼容性检查（覆盖本地文件与 STRM）：
+  //     · 用户手动指定 force_sdr：一律走服务端色调映射；
+  //     · auto 模式下：
+  //       - 杜比视界（DV）：桌面 Chromium/Firefox 无原生 DV 解码，Profile 5 会发紫发绿、Profile 7/8 MKV 易丢元数据发灰，
+  //         仅 Safari/iOS 在 HDR 屏幕且 MP4/MOV 容器下放行直连，其余走服务端映射；
+  //       - HDR10 / HDR10+ / HLG：非 HDR 屏幕直连会发灰泛白；Chromium 对 MKV 封装的 HDR10 色彩元数据透传亦不稳定，
+  //         默认走服务端 HDR→SDR 映射保证色彩准确（用户可在菜单手动切“原片 HDR 直出”覆盖）。
+  if (hdrKind !== "none") {
+    if (hdrMode === "force_sdr") {
+      return { supported: false, reason: "HDR→SDR 映射" };
+    }
+    if (hdrMode === "auto") {
+      if (hdrKind === "dv") {
+        const safariNativeDv =
+          (caps.env.isSafari || caps.env.isIOS) && hdrScreen && (container === "mp4" || container === "mov");
+        if (!safariNativeDv) {
+          return { supported: false, reason: "杜比视界映射" };
+        }
+      } else {
+        if (!hdrScreen) {
+          return { supported: false, reason: "HDR→SDR 映射" };
+        }
+        const effectiveContainer = container || inferContainerFromUrl(input.hdrMeta?.directLinkUrl || input.hdrMeta?.fileName);
+        if (caps.env.isChromium && (effectiveContainer === "mkv" || (input.isStrm && !effectiveContainer))) {
+          return { supported: false, reason: "MKV HDR 色彩映射" };
+        }
+      }
+    }
+  } else if (hdrMode === "force_sdr") {
+    // 用户显式强制 SDR 映射时（例如片源未标注 HDR 元数据但肉眼发灰），强制走服务端转码映射
+    return { supported: false, reason: "强制 SDR 映射" };
   }
 
   // 0b) STRM 直连放行（对齐飞牛官方 A2/FZ(9001)）：
@@ -386,21 +535,53 @@ export function pickTranscodeChannels(
   return 2;
 }
 
-/** 源片为 HDR 且当前屏幕/浏览器非高动态范围时，通知飞牛服务端开启 forced_sdr 色调映射防止画面发灰。 */
+/** 源片为 HDR/DV 或目标编码为 8-bit H.264 时，通知飞牛服务端开启 forced_sdr 色调映射防止画面发灰偏色。
+ *  关键事实：8-bit H.264 无法承载 10-bit HDR10/DV；即使显示器本身支持 HDR，只要转码编码器是 h264，
+ *  就必须传 forced_sdr=1，否则服务端直接把 PQ/BT.2020 压进 H.264 会导致画面惨白发灰。 */
 export function shouldForceSdr(
-  colorTransfer?: string,
-  colorRangeType?: string,
+  metaOrTransfer?: HdrVideoMeta | string,
+  colorRangeTypeOrOpts?: string | { videoEncoder?: "hevc" | "h264"; hdrMode?: HdrColorMode },
   caps: BrowserMediaCapabilities = detectBrowserCapabilities(),
 ): boolean {
-  const s = `${colorTransfer || ""} ${colorRangeType || ""}`.toLowerCase();
-  const isHdr =
-    s.includes("smpte2084") ||
-    s.includes("pq") ||
-    s.includes("arib-std-b67") ||
-    s.includes("hlg") ||
-    s.includes("hdr") ||
-    s.includes("dovi") ||
-    s.includes("dolby");
-  if (!isHdr) return false;
-  return !caps.hdrDisplay;
+  let meta: HdrVideoMeta;
+  let videoEncoder: "hevc" | "h264" | undefined;
+  let hdrMode: HdrColorMode = "auto";
+
+  if (metaOrTransfer && typeof metaOrTransfer === "object") {
+    meta = metaOrTransfer;
+    if (colorRangeTypeOrOpts && typeof colorRangeTypeOrOpts === "object") {
+      videoEncoder = colorRangeTypeOrOpts.videoEncoder;
+      if (colorRangeTypeOrOpts.hdrMode) hdrMode = colorRangeTypeOrOpts.hdrMode;
+    }
+  } else {
+    meta = {
+      colorTransfer: typeof metaOrTransfer === "string" ? metaOrTransfer : undefined,
+      colorRangeType: typeof colorRangeTypeOrOpts === "string" ? colorRangeTypeOrOpts : undefined,
+    };
+  }
+
+  if (hdrMode === "force_sdr") return true;
+  const hdrKind = detectHdrKind(meta);
+  if (hdrKind === "none") return false;
+
+  // 8-bit H.264 永远无法正确承载 HDR10 / DV，必须由服务端做 Tone Mapping
+  if (videoEncoder === "h264") return true;
+  if (hdrMode === "direct_hdr") return false;
+
+  // 仅 HEVC 转码 + HDR 屏幕且非 DV 时才保留 HDR 输出（Safari/iOS 原生 HLS HEVC）
+  const hdrScreen = isHdrDisplayActive();
+  if (hdrKind === "dv" && !(caps.env.isSafari || caps.env.isIOS)) {
+    return true;
+  }
+  return !hdrScreen;
+}
+
+function inferContainerFromUrl(raw?: string): string {
+  const s = safeDecodeHint(raw).toLowerCase();
+  if (!s) return "";
+  if (/\.mkv(?:[/?#]|$)/.test(s)) return "mkv";
+  if (/\.mp4(?:[/?#]|$)|\.m4v(?:[/?#]|$)/.test(s)) return "mp4";
+  if (/\.mov(?:[/?#]|$)/.test(s)) return "mov";
+  if (/\.webm(?:[/?#]|$)/.test(s)) return "webm";
+  return "";
 }

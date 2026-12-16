@@ -15,10 +15,16 @@ import { HlsEngine } from "./engine/HlsEngine";
 import { WasmEngine, probeWasmDecoder, hasSharedArrayBuffer } from "./engine/WasmEngine";
 import {
   canDirectPlayNative,
+  detectHdrKind,
   hasWebCodecsHevc,
   pickTranscodeChannels,
   pickTranscodeVideoEncoder,
+  readHdrColorMode,
+  saveHdrColorMode,
   shouldForceSdr,
+  type HdrColorMode,
+  type HdrKind,
+  type HdrVideoMeta,
   type MediaEngine,
   type MediaEngineEvents,
   type TrackDesc,
@@ -66,6 +72,8 @@ export interface MediaSourceStats {
   colorPrimaries: string;
   colorRangeType: string;
   bitDepth: number;
+  dvProfile: number;
+  hdrKind: HdrKind;
   audioCodec: string;
   audioBitrate: number;
   audioChannels: number;
@@ -80,6 +88,9 @@ export interface PlaybackSnapshot {
   currentTierKey: string;
   currentTierLabel: string;
   canDirectOriginal: boolean;
+  hdrColorMode: HdrColorMode;
+  hdrKind: HdrKind;
+  forcedSdrActive: boolean;
   currentAudioGuid: string;
   currentBurnInSubGuid: string;
   /** 服务端内嵌字幕模式：none=无，vtt=HLS WebVTT 分片轨（可自定义样式），burnin=位图硬烧录 */
@@ -113,6 +124,8 @@ const EMPTY_META: MediaSourceStats = {
   colorPrimaries: "",
   colorRangeType: "",
   bitDepth: 0,
+  dvProfile: 0,
+  hdrKind: "none",
   audioCodec: "",
   audioBitrate: 0,
   audioChannels: 0,
@@ -136,6 +149,9 @@ export class PlaybackManager {
   private isStrm = false;
   private hasDirectLink = false;
   private directLinkIsM3u8 = false;
+  private directLinkUrl = "";
+  private hdrColorMode: HdrColorMode = readHdrColorMode();
+  private forcedSdrActive = false;
   private currentLink = "";
   private isTranscode = false;
   private isLive = false;
@@ -172,6 +188,9 @@ export class PlaybackManager {
     this.isStrm = false;
     this.hasDirectLink = false;
     this.directLinkIsM3u8 = false;
+    this.directLinkUrl = "";
+    this.hdrColorMode = readHdrColorMode();
+    this.forcedSdrActive = false;
     this.canDirectOriginal = false;
     this.directFallbackArmed = false;
     this.directFallbackUsed = false;
@@ -345,6 +364,7 @@ export class PlaybackManager {
     this.isStrm = cloudType === 9001 || rawExt.toLowerCase() === "strm";
     this.hasDirectLink = !!firstDL;
     this.directLinkIsM3u8 = !!firstDL?.is_m3u8;
+    this.directLinkUrl = typeof firstDL?.url === "string" ? firstDL.url.trim() : "";
     const rawAudioList = qs?.mediainfo?.audio_streams_full ?? qs?.mediainfo?.audio_streams ?? [];
     const selectedAudioRaw =
       (Array.isArray(rawAudioList) ? rawAudioList.find((a: any) => String(a?.guid ?? "") === audioGuid) : null) ??
@@ -362,6 +382,22 @@ export class PlaybackManager {
       parseFrameRate(vStream.avg_frame_rate ?? vStream.r_frame_rate);
     const srcBitrate = Number(vStream.bps ?? this.tiers[0]?.bitrate ?? 0) || 0;
 
+    const colorTransfer = String(vStream.color_transfer ?? "");
+    const colorPrimaries = String(vStream.color_primaries ?? "");
+    const colorRangeType = String(vStream.color_range_type ?? vStream.video_range ?? "");
+    const bitDepth = Number(vStream.bit_depth ?? vStream.bits_per_raw_sample ?? 0) || 0;
+    const dvProfile = Number(vStream.dv_profile ?? 0) || 0;
+    const hdrKind = detectHdrKind({
+      colorTransfer,
+      colorPrimaries,
+      colorRangeType,
+      videoProfile: vProfile,
+      bitDepth,
+      dvProfile,
+      fileName,
+      directLinkUrl: this.directLinkUrl,
+    });
+
     this.sourceMeta = {
       container: ext.toUpperCase() || wrapper.toUpperCase() || (this.isStrm ? "STRM" : ""),
       wrapper,
@@ -372,10 +408,12 @@ export class PlaybackManager {
       videoBitrate: srcBitrate,
       activeBitrate: srcBitrate,
       videoFps: rawFps,
-      colorTransfer: String(vStream.color_transfer ?? ""),
-      colorPrimaries: String(vStream.color_primaries ?? ""),
-      colorRangeType: String(vStream.color_range_type ?? vStream.video_range ?? ""),
-      bitDepth: Number(vStream.bit_depth ?? vStream.bits_per_raw_sample ?? 0) || 0,
+      colorTransfer,
+      colorPrimaries,
+      colorRangeType,
+      bitDepth,
+      dvProfile,
+      hdrKind,
       audioCodec: aCodec.toUpperCase(),
       audioBitrate: Number(selectedAudioRaw?.bps ?? selectedAudioRaw?.bit_rate ?? 0) || 0,
       audioChannels: Number(selectedAudioRaw?.channels ?? selectedAudioDesc?.channels ?? 0) || 0,
@@ -383,7 +421,7 @@ export class PlaybackManager {
       fileName,
     };
 
-    // ③ 飞牛同源流决策：判断当前片源 + 浏览器能否走原画无损直连（含 STRM / 网盘直链零转码）
+    // ③ 飞牛同源流决策：判断当前片源 + 浏览器能否走原画无损直连（含 STRM / 网盘直链零转码与 HDR/DV 映射检查）
     const directProbe = canDirectPlayNative({
       wrapper,
       container: ext,
@@ -393,8 +431,16 @@ export class PlaybackManager {
       isDefaultAudio,
       isStrm: this.isStrm,
       hasDirectLink: this.hasDirectLink,
+      hdrMeta: this.buildHdrMeta(),
+      hdrMode: this.hdrColorMode,
     });
-    this.canDirectOriginal = directProbe.supported || (this.isStrm && this.directLinkIsM3u8);
+    const allowDirectStrmM3u8 =
+      this.isStrm &&
+      this.hasDirectLink &&
+      this.directLinkIsM3u8 &&
+      isDefaultAudio &&
+      directProbe.supported;
+    this.canDirectOriginal = directProbe.supported;
 
     const startOriginalTranscode = async (
       reason: string,
@@ -411,17 +457,14 @@ export class PlaybackManager {
       const resolution = safeTier?.resolution || fnResolutionForHeight(safeMode ? Math.min(srcH, 1080) : srcH);
       const bitrate = ensureBps(safeTier?.bitrate || this.sourceMeta.videoBitrate, safeTier?.height || srcH);
       const channels = safeMode ? 2 : pickTranscodeChannels(this.sourceMeta.audioChannels);
-      const forcedSdr = safeMode
-        ? 1
-        : shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType)
-          ? 1
-          : 0;
       const videoEncoder = safeMode ? "h264" : pickTranscodeVideoEncoder(vCodec, vProfile);
+      const forcedSdr = safeMode ? 1 : this.computeForcedSdr(videoEncoder);
 
       if (safeMode && this.currentLink && this.isTranscode) {
         void stopStream(this.currentLink);
       }
 
+      this.forcedSdrActive = forcedSdr > 0;
       this.badge = { state: "transcode", reason };
       this.emitSnapshot();
 
@@ -460,12 +503,13 @@ export class PlaybackManager {
       await startOriginalTranscode("兼容模式转码", pos, { forceSafeH264: true });
     };
 
-    // 0) STRM / 网盘直链为 HLS m3u8 时直接走同源外部 HLS 代理，零转码
-    if (this.isStrm && this.hasDirectLink && this.directLinkIsM3u8 && isDefaultAudio) {
+    // 0) STRM / 网盘直链为 HLS m3u8 且无需 HDR→SDR 服务端映射时直接走同源外部 HLS 代理，零转码
+    if (allowDirectStrmM3u8) {
       const url = directHlsUrl(itemGuid, mediaGuid);
       this.badge = { state: "direct-proxy", reason: "STRM 直连" };
       this.currentLink = url;
       this.isTranscode = false;
+      this.forcedSdrActive = false;
       this.currentHeight = 0;
       this.currentTierKey = this.tiers[0] ? tierKey(this.tiers[0]) : "original";
       this.directStable = false;
@@ -492,6 +536,7 @@ export class PlaybackManager {
       this.badge = { state: "native", reason: "" };
       this.currentLink = url;
       this.isTranscode = false;
+      this.forcedSdrActive = false;
       this.currentHeight = 0;
       this.currentTierKey = this.tiers[0] ? tierKey(this.tiers[0]) : "original";
       this.directStable = false;
@@ -659,7 +704,11 @@ export class PlaybackManager {
     const targetTier = typeof heightOrTier === "object" ? heightOrTier : undefined;
     const height = typeof heightOrTier === "number" ? heightOrTier : heightOrTier.isRemux ? 0 : heightOrTier.height;
     const channels = pickTranscodeChannels(this.sourceMeta.audioChannels);
-    const forcedSdr = shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType) ? 1 : 0;
+    const videoEncoder = pickTranscodeVideoEncoder(
+      String(this.qualities?.codecName ?? this.sourceMeta.videoCodec),
+      this.sourceMeta.videoProfile,
+    );
+    const forcedSdr = this.computeForcedSdr(videoEncoder);
 
     const r = await switchQuality({
       itemGuid,
@@ -729,6 +778,7 @@ export class PlaybackManager {
       }
       this.currentLink = url;
       this.isTranscode = false;
+      this.forcedSdrActive = false;
       this.currentHeight = 0;
       this.currentTierKey = nextKey;
       this.sourceMeta = { ...this.sourceMeta, activeBitrate: this.sourceMeta.videoBitrate };
@@ -737,6 +787,7 @@ export class PlaybackManager {
       await this.engine.openHls(r.playLink!, { startSec: pos });
       this.currentLink = r.playLink!;
       this.isTranscode = true;
+      this.forcedSdrActive = forcedSdr > 0;
       this.currentHeight = isOrigTarget ? 0 : r.tier?.height || height;
       this.currentTierKey = nextKey;
       this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || this.sourceMeta.activeBitrate };
@@ -774,6 +825,8 @@ export class PlaybackManager {
       isDefaultAudio: this.audioTracks.length <= 1 ? true : !!picked?.isDefault,
       isStrm: this.isStrm,
       hasDirectLink: this.hasDirectLink,
+      hdrMeta: this.buildHdrMeta(),
+      hdrMode: this.hdrColorMode,
     });
 
     // ① 若切回默认音轨且当前在原画档、无服务端内嵌字幕且浏览器可直连 → 直接无损切回原画直连
@@ -837,7 +890,11 @@ export class PlaybackManager {
       activeTier?.bitrate || (this.currentHeight === 0 ? this.sourceMeta.videoBitrate : 0),
       activeTier?.height || this.currentHeight || srcH,
     );
-    const forcedSdr = shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType) ? 1 : 0;
+    const videoEncoder = pickTranscodeVideoEncoder(
+      String(this.qualities?.codecName ?? this.sourceMeta.videoCodec),
+      this.sourceMeta.videoProfile,
+    );
+    const forcedSdr = this.computeForcedSdr(videoEncoder);
 
     const r = await withTimeout(
       requestTranscode({
@@ -847,10 +904,7 @@ export class PlaybackManager {
         videoGuid: String(this.qualities?.videoGuid ?? ""),
         audioGuid,
         subtitleGuid: this.currentBurnInSubGuid,
-        videoEncoder: pickTranscodeVideoEncoder(
-          String(this.qualities?.codecName ?? this.sourceMeta.videoCodec),
-          this.sourceMeta.videoProfile,
-        ),
+        videoEncoder,
         resolution,
         bitrate,
         channels: nextChannels,
@@ -868,6 +922,7 @@ export class PlaybackManager {
     await this.engine.openHls(r.playLink, { startSec: pos });
     this.currentLink = r.playLink;
     this.isTranscode = true;
+    this.forcedSdrActive = forcedSdr > 0;
     this.badge = { state: "transcode", reason: "音轨转码" };
     this.reporter.immediate(pos, this.engine.duration);
     if (wasPlaying) this.engine.play();
@@ -974,7 +1029,11 @@ export class PlaybackManager {
       activeTier?.height || this.currentHeight || srcH,
     );
     const channels = pickTranscodeChannels(this.sourceMeta.audioChannels);
-    const forcedSdr = shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType) ? 1 : 0;
+    const videoEncoder = pickTranscodeVideoEncoder(
+      String(this.qualities?.codecName ?? this.sourceMeta.videoCodec),
+      this.sourceMeta.videoProfile,
+    );
+    const forcedSdr = this.computeForcedSdr(videoEncoder);
 
     const r = await withTimeout(
       requestTranscode({
@@ -984,10 +1043,7 @@ export class PlaybackManager {
         videoGuid: String(this.qualities?.videoGuid ?? ""),
         audioGuid: this.currentAudioGuid || String(this.qualities?.audioGuid ?? ""),
         subtitleGuid: nextGuid,
-        videoEncoder: pickTranscodeVideoEncoder(
-          String(this.qualities?.codecName ?? this.sourceMeta.videoCodec),
-          this.sourceMeta.videoProfile,
-        ),
+        videoEncoder,
         resolution,
         bitrate,
         channels,
@@ -1007,6 +1063,7 @@ export class PlaybackManager {
     await this.engine.openHls(r.playLink, { startSec: pos });
     this.currentLink = r.playLink;
     this.isTranscode = true;
+    this.forcedSdrActive = forcedSdr > 0;
     this.badge = {
       state: "transcode",
       reason: nextMode === "burnin" ? "位图字幕烧录" : nextMode === "vtt" ? "内嵌字幕" : "原画转码",
@@ -1014,6 +1071,138 @@ export class PlaybackManager {
     this.reporter.immediate(pos, this.engine.duration);
     if (wasPlaying) this.engine.play();
     this.emitSnapshot();
+  }
+
+  /** 切换 HDR 色彩模式（auto / force_sdr / direct_hdr），持久化并无感在当前进度重建流。 */
+  async setHdrColorMode(mode: HdrColorMode): Promise<void> {
+    if (mode === this.hdrColorMode) return;
+    this.hdrColorMode = mode;
+    saveHdrColorMode(mode);
+    if (!this.target || !this.qualities || !this.engine || this.isLive) {
+      this.emitSnapshot();
+      return;
+    }
+
+    const itemGuid = String(this.playInfo?.item?.guid ?? this.target.guid);
+    const mediaGuid = String(this.qualities?.mediaGuid ?? "");
+    const pos = this.engine.position;
+    const wasPlaying = !this.engine.paused;
+    const prevLink = this.isTranscode ? this.currentLink : "";
+    const pickedAudio = this.audioTracks.find((a) => a.guid === this.currentAudioGuid);
+    const rawExt = this.sourceMeta.fileName.includes(".")
+      ? this.sourceMeta.fileName.split(".").pop() ?? ""
+      : "";
+    const ext = rawExt.toLowerCase() === "strm" ? "" : rawExt;
+
+    const nextProbe = canDirectPlayNative({
+      wrapper: this.sourceMeta.wrapper,
+      container: ext,
+      videoCodec: this.sourceMeta.videoCodec,
+      videoProfile: this.sourceMeta.videoProfile,
+      audioCodec: pickedAudio?.codec || this.sourceMeta.audioCodec,
+      isDefaultAudio: this.audioTracks.length <= 1 ? true : !!pickedAudio?.isDefault,
+      isStrm: this.isStrm,
+      hasDirectLink: this.hasDirectLink,
+      hdrMeta: this.buildHdrMeta(),
+      hdrMode: this.hdrColorMode,
+    });
+    this.canDirectOriginal = nextProbe.supported;
+
+    // ① 原画档且允许直连（无内嵌字幕）→ 切换至无损直连
+    if (nextProbe.supported && this.currentHeight === 0 && !this.currentBurnInSubGuid) {
+      if (prevLink) void stopStream(prevLink);
+      const url = this.isStrm && this.directLinkIsM3u8
+        ? directHlsUrl(itemGuid, mediaGuid)
+        : directUrl(itemGuid, mediaGuid, ext || this.sourceMeta.wrapper, this.isStrm && this.hasDirectLink);
+      this.directStable = false;
+      this.directFallbackUsed = false;
+      this.directFallbackArmed = true;
+      if (this.isStrm && this.directLinkIsM3u8) {
+        await this.engine.openHls(url, { startSec: pos });
+        this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+      } else {
+        await this.engine.openDirect(url, { startSec: pos });
+        this.badge = { state: "native", reason: "" };
+      }
+      this.currentLink = url;
+      this.isTranscode = false;
+      this.forcedSdrActive = false;
+      this.sourceMeta = { ...this.sourceMeta, activeBitrate: this.sourceMeta.videoBitrate };
+      this.reporter.immediate(pos, this.engine.duration);
+      if (wasPlaying) this.engine.play();
+      this.emitSnapshot();
+      return;
+    }
+
+    // ② 重建转码会话（不能走 resetQuality 原地换档，因为 forced_sdr 参数只能在 play/play 生效）
+    const activeTier = this.resolveCurrentTier();
+    const srcH = this.sourceMeta.sourceHeight || 1080;
+    const resolution = activeTier?.resolution || fnResolutionForHeight(this.currentHeight || srcH);
+    const bitrate = ensureBps(
+      activeTier?.bitrate || (this.currentHeight === 0 ? this.sourceMeta.videoBitrate : 0),
+      activeTier?.height || this.currentHeight || srcH,
+    );
+    const videoEncoder = pickTranscodeVideoEncoder(
+      String(this.qualities?.codecName ?? this.sourceMeta.videoCodec),
+      this.sourceMeta.videoProfile,
+    );
+    const forcedSdr = this.computeForcedSdr(videoEncoder);
+
+    const r = await withTimeout(
+      requestTranscode({
+        itemGuid,
+        mediaGuid,
+        fileGuid: String(this.qualities?.fileGuid ?? ""),
+        videoGuid: String(this.qualities?.videoGuid ?? ""),
+        audioGuid: this.currentAudioGuid || String(this.qualities?.audioGuid ?? ""),
+        subtitleGuid: this.currentBurnInSubGuid,
+        videoEncoder,
+        resolution,
+        bitrate,
+        channels: pickTranscodeChannels(this.sourceMeta.audioChannels),
+        forcedSdr,
+        startSeconds: Math.floor(pos),
+        oldPlayLink: "",
+      }),
+      "切换色彩映射",
+    );
+    if (prevLink) void stopStream(prevLink);
+
+    this.directFallbackArmed = false;
+    await this.engine.openHls(r.playLink, { startSec: pos });
+    this.currentLink = r.playLink;
+    this.isTranscode = true;
+    this.forcedSdrActive = forcedSdr > 0;
+    this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
+    this.badge = {
+      state: "transcode",
+      reason: forcedSdr > 0 ? "HDR→SDR 映射" : nextProbe.reason || "原画转码",
+    };
+    this.reporter.immediate(pos, this.engine.duration);
+    if (wasPlaying) this.engine.play();
+    this.emitSnapshot();
+  }
+
+  private buildHdrMeta(): HdrVideoMeta {
+    return {
+      colorTransfer: this.sourceMeta.colorTransfer,
+      colorPrimaries: this.sourceMeta.colorPrimaries,
+      colorRangeType: this.sourceMeta.colorRangeType,
+      videoProfile: this.sourceMeta.videoProfile,
+      bitDepth: this.sourceMeta.bitDepth,
+      dvProfile: this.sourceMeta.dvProfile,
+      fileName: this.sourceMeta.fileName,
+      directLinkUrl: this.directLinkUrl,
+    };
+  }
+
+  private computeForcedSdr(videoEncoder: "hevc" | "h264"): 0 | 1 {
+    return shouldForceSdr(this.buildHdrMeta(), {
+      videoEncoder,
+      hdrMode: this.hdrColorMode,
+    })
+      ? 1
+      : 0;
   }
 
   private applyPickedAudioMeta(picked?: TrackDesc): void {
@@ -1058,6 +1247,9 @@ export class PlaybackManager {
       currentTierKey: this.currentTierKey,
       currentTierLabel: this.computeCurrentTierLabel(),
       canDirectOriginal: this.canDirectOriginal,
+      hdrColorMode: this.hdrColorMode,
+      hdrKind: this.sourceMeta.hdrKind,
+      forcedSdrActive: this.forcedSdrActive,
       currentAudioGuid: this.currentAudioGuid,
       currentBurnInSubGuid: this.currentBurnInSubGuid,
       currentServerSubMode: this.currentServerSubMode,
@@ -1126,24 +1318,27 @@ export class PlaybackManager {
           tier?.height || srcH,
         );
         try {
-          const r = await requestTranscode({
-            itemGuid,
-            mediaGuid: String(this.qualities.mediaGuid ?? ""),
-            fileGuid: String(this.qualities.fileGuid ?? ""),
-            videoGuid: String(this.qualities.videoGuid ?? ""),
-            audioGuid: this.currentAudioGuid || String(this.qualities.audioGuid ?? ""),
-            subtitleGuid: this.currentBurnInSubGuid,
-            videoEncoder: pickTranscodeVideoEncoder(
+            const seekEncoder = pickTranscodeVideoEncoder(
               String(this.qualities.codecName ?? this.sourceMeta.videoCodec),
               this.sourceMeta.videoProfile,
-            ),
-            resolution,
-            bitrate,
-            channels: pickTranscodeChannels(this.sourceMeta.audioChannels),
-            forcedSdr: shouldForceSdr(this.sourceMeta.colorTransfer, this.sourceMeta.colorRangeType) ? 1 : 0,
-            startSeconds: Math.floor(sec),
-            oldPlayLink: this.currentLink,
-          });
+            );
+            const seekForcedSdr = this.computeForcedSdr(seekEncoder);
+            const r = await requestTranscode({
+              itemGuid,
+              mediaGuid: String(this.qualities.mediaGuid ?? ""),
+              fileGuid: String(this.qualities.fileGuid ?? ""),
+              videoGuid: String(this.qualities.videoGuid ?? ""),
+              audioGuid: this.currentAudioGuid || String(this.qualities.audioGuid ?? ""),
+              subtitleGuid: this.currentBurnInSubGuid,
+              videoEncoder: seekEncoder,
+              resolution,
+              bitrate,
+              channels: pickTranscodeChannels(this.sourceMeta.audioChannels),
+              forcedSdr: seekForcedSdr,
+              startSeconds: Math.floor(sec),
+              oldPlayLink: this.currentLink,
+            });
+            this.forcedSdrActive = seekForcedSdr > 0;
           await this.engine.openHls(r.playLink, { startSec: sec });
           this.currentLink = r.playLink;
         } catch (e) {

@@ -27,15 +27,15 @@ export function deriveFormatBadges(meta?: MediaSourceStats): FormatBadgeItem[] {
   if (!meta) return [];
   const badges: FormatBadgeItem[] = [];
   const tr = `${meta.colorTransfer} ${meta.colorRangeType} ${meta.videoProfile}`.toLowerCase();
-  if (tr.includes("dovi") || tr.includes("dolby")) {
+  if (meta.hdrKind === "dv" || tr.includes("dovi") || tr.includes("dolby")) {
     badges.push({ text: "Dolby Vision", bg: "#000000", fg: "#FFFFFF" });
   } else if (tr.includes("vivid")) {
     badges.push({ text: "HDR Vivid", bg: "#E2231A", fg: "#FFFFFF" });
-  } else if (tr.includes("hdr10+") || tr.includes("hdr10p")) {
+  } else if (meta.hdrKind === "hdr10plus" || tr.includes("hdr10+") || tr.includes("hdr10p")) {
     badges.push({ text: "HDR10+", bg: "#2563EB", fg: "#FFFFFF" });
-  } else if (tr.includes("pq") || tr.includes("smpte2084") || tr.includes("hdr10") || tr.includes("hdr")) {
+  } else if (meta.hdrKind === "hdr10" || meta.hdrKind === "hdr" || tr.includes("pq") || tr.includes("smpte2084") || tr.includes("hdr10") || tr.includes("hdr")) {
     badges.push({ text: "HDR10", bg: "#F59E0B", fg: "#141414" });
-  } else if (tr.includes("hlg") || tr.includes("arib")) {
+  } else if (meta.hdrKind === "hlg" || tr.includes("hlg") || tr.includes("arib")) {
     badges.push({ text: "HLG", bg: "#7C3AED", fg: "#FFFFFF" });
   } else if (meta.videoCodec) {
     badges.push({ text: "SDR", bg: "#4B5563", fg: "#FFFFFF" });

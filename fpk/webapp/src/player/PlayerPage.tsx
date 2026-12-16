@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../platform";
 import { getEpisodesData, getSeasonsData } from "../api/detailData";
+import type { HdrColorMode } from "./engine/MediaEngine";
 import { PlaybackManager, type PlaybackSnapshot } from "./PlaybackManager";
 import { formatResolutionLabel, type QualityTier } from "./quality";
 import { DanmakuLayer, type DanmakuController } from "./danmaku/DanmakuLayer";
@@ -1318,6 +1319,24 @@ export function PlayerPage({
     [hoverMenu, showOsdText],
   );
 
+  const handleSelectHdrMode = useCallback(
+    (mode: HdrColorMode) => {
+      hoverMenu.lockQualityMenu(1500);
+      const label =
+        mode === "force_sdr"
+          ? "HDR 转 SDR 映射"
+          : mode === "direct_hdr"
+            ? "原片 HDR 直出"
+            : "HDR 色彩自动";
+      showOsdText(`切换色彩模式：${label}`);
+      void mgrRef.current
+        ?.setHdrColorMode(mode)
+        .then(() => showOsdText(`色彩模式：${label}`))
+        .catch((e) => showOsdText(`切换色彩模式失败：${e?.message ?? e}`));
+    },
+    [hoverMenu, showOsdText],
+  );
+
   const handleToggleFileLoop = useCallback(() => {
     setFileLoop((v) => {
       const next = !v;
@@ -1612,6 +1631,7 @@ export function PlayerPage({
       onSelectAudio: handleSelectAudio,
       onSetRate: handleSetRate,
       onSelectQuality: handleSelectQuality,
+      onSelectHdrMode: handleSelectHdrMode,
       onSeek: handleSeek,
       onSelectEpisode: (ep) => void switchToEpisode(ep),
       onSelectSeason: (sg) => void handleSelectSeason(sg),
@@ -1659,6 +1679,7 @@ export function PlayerPage({
     handleSelectAudio,
     handleSetRate,
     handleSelectQuality,
+    handleSelectHdrMode,
     handleSeek,
     switchToEpisode,
     handleSelectSeason,

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.net.Uri
 import android.net.http.SslError
 import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
@@ -49,6 +50,8 @@ import kotlinx.coroutines.launch
 import java.net.URLEncoder
 
 private const val FNID_TAG = "AniBoxFnId"
+private const val DESKTOP_CHROME_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 /**
  * FN ID 远程登录弹窗（原生 WebView）：
@@ -246,8 +249,25 @@ fun FnIdLoginDialog(
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             settings.javaScriptCanOpenWindowsAutomatically = true
                             settings.setSupportMultipleWindows(false)
+                            settings.allowContentAccess = true
+                            settings.allowFileAccess = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.setSupportZoom(true)
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            settings.textZoom = 100
+                            // fnOS /signin 授权页是桌面端 SPA，Android WebView 默认 wv/Mobile UA 会导致授权表单不渲染（深灰屏）
+                            settings.userAgentString = DESKTOP_CHROME_UA
 
-                            webChromeClient = WebChromeClient()
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                                    Log.d(
+                                        FNID_TAG,
+                                        "[Console:${msg.messageLevel()}] ${msg.message()} (${msg.sourceId()}:${msg.lineNumber()})",
+                                    )
+                                    return super.onConsoleMessage(msg)
+                                }
+                            }
 
                             addJavascriptInterface(
                                 object {

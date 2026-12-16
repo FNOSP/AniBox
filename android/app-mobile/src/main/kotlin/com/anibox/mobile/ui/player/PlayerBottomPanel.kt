@@ -1,0 +1,529 @@
+package com.anibox.mobile.ui.player
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.core.model.ShaderPreset
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
+import java.util.Locale
+
+enum class PlayerPanelSheet {
+    DANMAKU,
+    SUBTITLE,
+    AUDIO,
+    SHADER,
+    SPEED,
+    SKIP,
+    EPISODES,
+    STATS,
+}
+
+/**
+ * 底部无框透明悬浮控制栏：
+ * - 上行：已播时间 | 粉白进度条 | 总时长
+ * - 下行：左（弹幕 - 字幕 - 音频）| 中（倍速 - 播放/暂停正中 - 下一集）| 右（超分 - 跳过片头片尾 - 选集）
+ */
+@Composable
+fun PlayerBottomPanel(
+    positionSec: Double,
+    durationSec: Double,
+    isPlaying: Boolean,
+    speed: Double,
+    shaderPreset: ShaderPreset,
+    danmakuEnabled: Boolean,
+    skipActive: Boolean,
+    hasNextEpisode: Boolean,
+    hasEpisodes: Boolean,
+    activeSheet: PlayerPanelSheet?,
+    onSeek: (Double) -> Unit,
+    onTogglePause: () -> Unit,
+    onNextEpisode: () -> Unit,
+    onOpenSheet: (PlayerPanelSheet) -> Unit,
+    onInteraction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+
+    val progress = if (durationSec > 0.1) {
+        (positionSec / durationSec).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val displayFraction = if (dragging) dragFraction else progress
+    val displayPosSec = if (dragging && durationSec > 0.1) dragFraction * durationSec else positionSec
+
+    val layout = LocalAniBoxLayout.current
+    val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
+    val timeTextSize = if (isTabletUi) 14.5.sp else 12.sp
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.35f to Color(0x45000000),
+                    1f to Color(0x9E000000),
+                )
+            )
+            .padding(
+                start = if (isTabletUi) 28.dp else 20.dp,
+                end = if (isTabletUi) 28.dp else 20.dp,
+                top = if (isTabletUi) 32.dp else 26.dp,
+                bottom = if (isTabletUi) 20.dp else 14.dp,
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (isTabletUi) 10.dp else 6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 16.dp else 12.dp),
+        ) {
+            Text(
+                text = formatPlayerTime(displayPosSec),
+                color = Color.White,
+                fontSize = timeTextSize,
+                fontWeight = FontWeight.Medium,
+            )
+            MpvSeekBar(
+                fraction = displayFraction,
+                isDragging = dragging,
+                isTabletUi = isTabletUi,
+                onDragStart = { frac ->
+                    dragging = true
+                    dragFraction = frac
+                    onInteraction()
+                },
+                onDragChange = { frac ->
+                    dragFraction = frac
+                    onInteraction()
+                },
+                onDragEnd = { frac ->
+                    dragging = false
+                    if (durationSec > 0.1) {
+                        onSeek(frac * durationSec)
+                    }
+                    onInteraction()
+                },
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = formatPlayerTime(durationSec),
+                color = PlayerGlassTokens.MutedText,
+                fontSize = timeTextSize,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isWide = maxWidth >= 500.dp
+            if (isWide) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    LeftGroupButtons(
+                        danmakuEnabled = danmakuEnabled,
+                        activeSheet = activeSheet,
+                        onOpenSheet = onOpenSheet,
+                        onInteraction = onInteraction,
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    )
+                    CenterTransportButtons(
+                        isPlaying = isPlaying,
+                        speed = speed,
+                        hasNextEpisode = hasNextEpisode,
+                        onTogglePause = onTogglePause,
+                        onOpenSpeed = {
+                            onInteraction()
+                            onOpenSheet(PlayerPanelSheet.SPEED)
+                        },
+                        onNextEpisode = onNextEpisode,
+                        onInteraction = onInteraction,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                    RightGroupButtons(
+                        shaderPreset = shaderPreset,
+                        skipActive = skipActive,
+                        hasEpisodes = hasEpisodes,
+                        activeSheet = activeSheet,
+                        onOpenSheet = onOpenSheet,
+                        onInteraction = onInteraction,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        CenterTransportButtons(
+                            isPlaying = isPlaying,
+                            speed = speed,
+                            hasNextEpisode = hasNextEpisode,
+                            onTogglePause = onTogglePause,
+                            onOpenSpeed = {
+                                onInteraction()
+                                onOpenSheet(PlayerPanelSheet.SPEED)
+                            },
+                            onNextEpisode = onNextEpisode,
+                            onInteraction = onInteraction,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LeftGroupButtons(
+                            danmakuEnabled = danmakuEnabled,
+                            activeSheet = activeSheet,
+                            onOpenSheet = onOpenSheet,
+                            onInteraction = onInteraction,
+                        )
+                        RightGroupButtons(
+                            shaderPreset = shaderPreset,
+                            skipActive = skipActive,
+                            hasEpisodes = hasEpisodes,
+                            activeSheet = activeSheet,
+                            onOpenSheet = onOpenSheet,
+                            onInteraction = onInteraction,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 左边：弹幕 - 字幕 - 音频 */
+@Composable
+private fun LeftGroupButtons(
+    danmakuEnabled: Boolean,
+    activeSheet: PlayerPanelSheet?,
+    onOpenSheet: (PlayerPanelSheet) -> Unit,
+    onInteraction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val layout = LocalAniBoxLayout.current
+    val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
+    val btnSize = if (isTabletUi) 48.dp else 36.dp
+    val dmIconSize = if (isTabletUi) 26.dp else 20.dp
+    val stdIconSize = if (isTabletUi) 27.dp else 21.dp
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 12.dp else 6.dp),
+    ) {
+        MpvControlButton(
+            onClick = {
+                onInteraction()
+                onOpenSheet(PlayerPanelSheet.DANMAKU)
+            },
+            size = btnSize,
+            active = activeSheet == PlayerPanelSheet.DANMAKU,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ChatBubbleOutline,
+                contentDescription = "弹幕",
+                tint = if (danmakuEnabled) PlayerGlassTokens.SeekFg else Color.White.copy(alpha = 0.68f),
+                modifier = Modifier.size(dmIconSize),
+            )
+        }
+        MpvControlButton(
+            onClick = {
+                onInteraction()
+                onOpenSheet(PlayerPanelSheet.SUBTITLE)
+            },
+            size = btnSize,
+            active = activeSheet == PlayerPanelSheet.SUBTITLE,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Subtitles,
+                contentDescription = "字幕",
+                tint = Color.White,
+                modifier = Modifier.size(stdIconSize),
+            )
+        }
+        MpvControlButton(
+            onClick = {
+                onInteraction()
+                onOpenSheet(PlayerPanelSheet.AUDIO)
+            },
+            size = btnSize,
+            active = activeSheet == PlayerPanelSheet.AUDIO,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = "音频",
+                tint = Color.White,
+                modifier = Modifier.size(stdIconSize),
+            )
+        }
+    }
+}
+
+/** 中间：倍速 - 播放/暂停（严格居中） - 下一集 */
+@Composable
+private fun CenterTransportButtons(
+    isPlaying: Boolean,
+    speed: Double,
+    hasNextEpisode: Boolean,
+    onTogglePause: () -> Unit,
+    onOpenSpeed: () -> Unit,
+    onNextEpisode: () -> Unit,
+    onInteraction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val layout = LocalAniBoxLayout.current
+    val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
+    val sideBoxW = if (isTabletUi) 56.dp else 42.dp
+    val sideBoxH = if (isTabletUi) 48.dp else 38.dp
+    val playBtnSize = if (isTabletUi) 56.dp else 44.dp
+    val playIconSize = if (isTabletUi) 38.dp else 30.dp
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 18.dp else 12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(sideBoxW)
+                .height(sideBoxH)
+                .clickable(onClick = onOpenSpeed),
+            contentAlignment = Alignment.Center,
+        ) {
+            val speedText = if (speed == 1.0) "1.0x" else String.format(Locale.US, "%.2gx", speed)
+            Text(
+                text = speedText,
+                color = if (speed != 1.0) PlayerGlassTokens.SeekFg else Color.White,
+                fontSize = if (isTabletUi) 16.sp else 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+        MpvControlButton(
+            onClick = {
+                onInteraction()
+                onTogglePause()
+            },
+            size = playBtnSize,
+            active = false,
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "暂停" else "播放",
+                tint = Color.White,
+                modifier = Modifier.size(playIconSize),
+            )
+        }
+        if (hasNextEpisode) {
+            Box(
+                modifier = Modifier
+                    .width(sideBoxW)
+                    .height(sideBoxH),
+                contentAlignment = Alignment.Center,
+            ) {
+                MpvControlButton(
+                    onClick = {
+                        onInteraction()
+                        onNextEpisode()
+                    },
+                    size = sideBoxH,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "下一集",
+                        tint = Color.White,
+                        modifier = Modifier.size(if (isTabletUi) 32.dp else 24.dp),
+                    )
+                }
+            }
+        } else {
+            Box(modifier = Modifier.width(sideBoxW).height(sideBoxH))
+        }
+    }
+}
+
+/** 右边：超分 - 跳过片头片尾 - 选集 */
+@Composable
+private fun RightGroupButtons(
+    shaderPreset: ShaderPreset,
+    skipActive: Boolean,
+    hasEpisodes: Boolean,
+    activeSheet: PlayerPanelSheet?,
+    onOpenSheet: (PlayerPanelSheet) -> Unit,
+    onInteraction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val layout = LocalAniBoxLayout.current
+    val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
+    val btnSize = if (isTabletUi) 48.dp else 36.dp
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 12.dp else 6.dp),
+    ) {
+        MpvControlButton(
+            onClick = {
+                onInteraction()
+                onOpenSheet(PlayerPanelSheet.SHADER)
+            },
+            size = btnSize,
+            active = activeSheet == PlayerPanelSheet.SHADER,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = "超分",
+                tint = if (shaderPreset != ShaderPreset.OFF) PlayerGlassTokens.SeekFg else Color.White,
+                modifier = Modifier.size(if (isTabletUi) 27.dp else 21.dp),
+            )
+        }
+        MpvControlButton(
+            onClick = {
+                onInteraction()
+                onOpenSheet(PlayerPanelSheet.SKIP)
+            },
+            size = btnSize,
+            active = activeSheet == PlayerPanelSheet.SKIP,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FastForward,
+                contentDescription = "跳过片头片尾",
+                tint = if (skipActive) PlayerGlassTokens.SeekFg else Color.White,
+                modifier = Modifier.size(if (isTabletUi) 28.dp else 22.dp),
+            )
+        }
+        if (hasEpisodes) {
+            MpvControlButton(
+                onClick = {
+                    onInteraction()
+                    onOpenSheet(PlayerPanelSheet.EPISODES)
+                },
+                size = btnSize,
+                active = activeSheet == PlayerPanelSheet.EPISODES,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    contentDescription = "选集",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (isTabletUi) 29.dp else 23.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MpvSeekBar(
+    fraction: Float,
+    isDragging: Boolean,
+    isTabletUi: Boolean = false,
+    onDragStart: (Float) -> Unit,
+    onDragChange: (Float) -> Unit,
+    onDragEnd: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    var lastFrac by remember { mutableFloatStateOf(fraction) }
+
+    Box(
+        modifier = modifier
+            .height(if (isTabletUi) 32.dp else 24.dp)
+            .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val f = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                    onDragEnd(f)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        lastFrac = (offset.x / trackWidthPx).coerceIn(0f, 1f)
+                        onDragStart(lastFrac)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        lastFrac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                        onDragChange(lastFrac)
+                    },
+                    onDragEnd = { onDragEnd(lastFrac) },
+                    onDragCancel = { onDragEnd(lastFrac) },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp),
+        ) {
+            val barH = if (isDragging) 6.dp.toPx() else 4.5.dp.toPx()
+            val cy = size.height / 2f
+            val r = barH / 2f
+            drawRoundRect(
+                color = PlayerGlassTokens.SeekBg,
+                topLeft = Offset(0f, cy - r),
+                size = Size(size.width, barH),
+                cornerRadius = CornerRadius(r, r),
+            )
+            val fillW = (size.width * fraction.coerceIn(0f, 1f)).coerceAtLeast(barH)
+            drawRoundRect(
+                color = PlayerGlassTokens.SeekFg,
+                topLeft = Offset(0f, cy - r),
+                size = Size(fillW.coerceAtMost(size.width), barH),
+                cornerRadius = CornerRadius(r, r),
+            )
+            val handleRadius = if (isDragging) 7.5.dp.toPx() else 5.5.dp.toPx()
+            val cx = (size.width * fraction.coerceIn(0f, 1f)).coerceIn(handleRadius, size.width - handleRadius)
+            drawCircle(
+                color = Color.White,
+                radius = handleRadius,
+                center = Offset(cx, cy),
+            )
+        }
+    }
+}

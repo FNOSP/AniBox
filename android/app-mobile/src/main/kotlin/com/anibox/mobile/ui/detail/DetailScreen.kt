@@ -73,6 +73,7 @@ import com.anibox.core.network.TraktCommentItem
 import com.anibox.core.network.TraktCommentsClient
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.LogoUrlCache
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.ui.profile.RatingDisplayPrefStore
@@ -113,7 +114,18 @@ fun DetailScreen(
     var onlineQuickPlay by remember(itemGuid) { mutableStateOf(OnlineQuickPlayState()) }
     var artworkPicks by remember(itemGuid) { mutableStateOf(artworkPrefStore.load(itemGuid)) }
     var lightboxState by remember(itemGuid) { mutableStateOf<ArtworkLightboxState?>(null) }
-    var logoUrl by remember(itemGuid) { mutableStateOf<String?>(null) }
+    var logoUrl by remember(itemGuid) {
+        mutableStateOf(
+            seedItem?.logoPath?.takeIf { it.isNotBlank() }
+                ?: LogoUrlCache.get(
+                    context = context,
+                    guid = itemGuid,
+                    title = seedItem?.title,
+                    isMovie = seedItem?.type == "Movie",
+                    year = seedItem?.releaseYear.orEmpty(),
+                ),
+        )
+    }
     var seasons by remember(itemGuid) { mutableStateOf<List<FnSeason>>(emptyList()) }
     var selectedSeason by remember(itemGuid) { mutableStateOf<FnSeason?>(null) }
     var episodes by remember(itemGuid) { mutableStateOf<List<FnEpisode>>(emptyList()) }
@@ -143,7 +155,25 @@ fun DetailScreen(
         runCatching {
             val item = seedItem ?: repository.fetchItemDetail(session, itemGuid)
             detail = item
-            logoUrl = item?.logoPath
+            val resolvedLogo = item?.logoPath?.takeIf { it.isNotBlank() }
+                ?: LogoUrlCache.get(
+                    context = context,
+                    guid = itemGuid,
+                    title = item?.title,
+                    isMovie = item?.type == "Movie",
+                    year = item?.releaseYear.orEmpty(),
+                )
+            if (!resolvedLogo.isNullOrBlank()) {
+                logoUrl = resolvedLogo
+                LogoUrlCache.put(
+                    context = context,
+                    logoUrl = resolvedLogo,
+                    guid = itemGuid,
+                    title = item?.title,
+                    isMovie = item?.type == "Movie",
+                    year = item?.releaseYear.orEmpty(),
+                )
+            }
             val isPersonalOrLive = item?.type in setOf("Video", "LiveChannel", "Directory", "Folder")
             if (!isDiscoverOnly && item != null && item.type != "Movie" && !isPersonalOrLive) {
                 val seasonList = runCatching { repository.fetchSeasons(session, item.guid) }
@@ -159,8 +189,18 @@ fun DetailScreen(
                     year = item.releaseYear,
                 )
                 tmdbExtras = extras
-                if (logoUrl.isNullOrBlank() && !extras?.logoUrl.isNullOrBlank()) {
-                    logoUrl = extras?.logoUrl
+                if (!extras?.logoUrl.isNullOrBlank()) {
+                    if (logoUrl.isNullOrBlank()) {
+                        logoUrl = extras?.logoUrl
+                    }
+                    LogoUrlCache.put(
+                        context = context,
+                        logoUrl = extras?.logoUrl,
+                        guid = itemGuid,
+                        title = item.title,
+                        isMovie = item.type == "Movie",
+                        year = item.releaseYear,
+                    )
                 }
                 loadingExtras = false
             }

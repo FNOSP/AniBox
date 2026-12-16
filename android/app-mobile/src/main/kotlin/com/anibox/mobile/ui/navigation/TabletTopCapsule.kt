@@ -66,12 +66,13 @@ fun TabletTopCapsule(
     onSelectTab: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val useDarkGlass = isDark || onHeroBackdrop
+    // 严格跟随全局浅色/深色主题（浅色模式全站统一浅色液态玻璃白底黑字，深色模式统一深色磨砂白字）
+    val useDarkGlass = isDark
     val shellBg by animateColorAsState(
         targetValue = if (useDarkGlass) {
-            Color(0xFF141821).copy(alpha = 0.62f)
+            Color(0xFF141821).copy(alpha = 0.68f)
         } else {
-            Color.White.copy(alpha = 0.86f)
+            Color.White.copy(alpha = 0.88f)
         },
         animationSpec = tween(220),
         label = "tabletCapsuleShellBg",

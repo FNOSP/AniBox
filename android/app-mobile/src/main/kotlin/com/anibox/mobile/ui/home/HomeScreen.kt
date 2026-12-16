@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.anibox.core.model.FnHomeData
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
@@ -20,12 +21,12 @@ import com.anibox.core.network.MultiRatingItem
 import com.anibox.core.network.TmdbHeroEnrich
 import com.anibox.core.network.TmdbLogoClient
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.ui.components.LogoUrlCache
 import com.anibox.mobile.ui.home.styles.HomeShowcaseData
 import com.anibox.mobile.ui.home.styles.HomeShowcaseLayout
 import com.anibox.mobile.ui.home.styles.HomeStyle
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 private object HomeMemoryCache {
     var cacheKey: String? = null
@@ -50,6 +51,7 @@ fun HomeScreen(
     onJumpToDiscover: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val cacheKey = if (session != null) "${session.server}|${session.token}" else null
     var homeData by remember(cacheKey) {
         mutableStateOf(if (cacheKey != null && HomeMemoryCache.cacheKey == cacheKey) HomeMemoryCache.data else null)
@@ -79,16 +81,30 @@ fun HomeScreen(
         }
         try {
             repository.loadHomeData(session)
-                .onSuccess { data ->
+                .onSuccess { rawData ->
+                    // 同步 0ms 从磁盘/内存 LogoUrlCache 预填已缓存透明 Logo，首帧直接渲染不闪烁
+                    val prefilledHeroes = rawData.heroItems.map { hero ->
+                        val isMovie = hero.type == "Movie"
+                        val cachedLogo = hero.logoPath?.takeIf { it.isNotBlank() }
+                            ?: LogoUrlCache.get(context, guid = hero.guid, title = hero.title, isMovie = isMovie, year = hero.releaseYear)
+                        if (cachedLogo != null) {
+                            LogoUrlCache.put(context, cachedLogo, guid = hero.guid, title = hero.title, isMovie = isMovie, year = hero.releaseYear)
+                            hero.copy(logoPath = cachedLogo)
+                        } else {
+                            hero
+                        }
+                    }
+                    val data = rawData.copy(heroItems = prefilledHeroes)
                     homeData = data
                     HomeMemoryCache.cacheKey = cacheKey
                     HomeMemoryCache.data = data
-                    // 对齐桌面端逻辑：并发补拉 TMDB 透明底中文片名 Logo、状态/集数与 MDBList 多平台评分
+
+                    // 后台逐条并发补拉 TMDB 透明 Logo、状态/集数与 MDBList 评分：单条到位即刻更新，不再等全部 awaitAll() 阻塞
                     Log.d("AniBoxLogo", "configured=${tmdbLogoClient.isConfigured} heroCount=${data.heroItems.size}")
                     if (tmdbLogoClient.isConfigured && data.heroItems.isNotEmpty()) {
-                        val enriched = coroutineScope {
-                            data.heroItems.map { hero ->
-                                async {
+                        coroutineScope {
+                            data.heroItems.forEach { hero ->
+                                launch {
                                     val isMovie = hero.type == "Movie"
                                     val enrich = tmdbLogoClient.fetchHeroEnrich(
                                         title = hero.title,
@@ -100,38 +116,44 @@ fun HomeScreen(
                                         "AniBoxLogo",
                                         "title=${hero.title} hit=${enrich.logoUrl != null} tmdbId=${enrich.tmdbId} status=${enrich.statusLabel} eps=${enrich.episodeCount}",
                                     )
-                                    val updatedHero = if (hero.logoPath.isNullOrBlank() && enrich.logoUrl != null) {
-                                        hero.copy(logoPath = enrich.logoUrl)
-                                    } else {
-                                        hero
+                                    if (!enrich.logoUrl.isNullOrBlank()) {
+                                        LogoUrlCache.put(
+                                            context = context,
+                                            logoUrl = enrich.logoUrl,
+                                            guid = hero.guid,
+                                            title = hero.title,
+                                            isMovie = isMovie,
+                                            year = hero.releaseYear,
+                                        )
+                                        val cur = homeData
+                                        if (cur != null) {
+                                            val next = cur.copy(
+                                                heroItems = cur.heroItems.map { item ->
+                                                    if (item.guid == hero.guid && item.logoPath != enrich.logoUrl) {
+                                                        item.copy(logoPath = enrich.logoUrl)
+                                                    } else {
+                                                        item
+                                                    }
+                                                },
+                                            )
+                                            homeData = next
+                                            HomeMemoryCache.data = next
+                                        }
                                     }
+                                    heroEnrich = heroEnrich + (hero.guid to enrich)
+                                    HomeMemoryCache.heroEnrich = heroEnrich
+
                                     val tid = enrich.tmdbId
-                                    val ratings = if (tid != null && tid > 0 && mdblistClient.isConfigured) {
-                                        mdblistClient.fetchRatings(tmdbId = tid, isMovie = isMovie)
-                                    } else {
-                                        emptyList()
+                                    if (tid != null && tid > 0 && mdblistClient.isConfigured) {
+                                        val ratings = mdblistClient.fetchRatings(tmdbId = tid, isMovie = isMovie)
+                                        if (ratings.isNotEmpty()) {
+                                            heroRatings = heroRatings + (hero.guid to ratings)
+                                            HomeMemoryCache.heroRatings = heroRatings
+                                        }
                                     }
-                                    Triple(updatedHero, ratings, enrich)
                                 }
-                            }.awaitAll()
-                        }
-                        val updated = data.copy(heroItems = enriched.map { it.first })
-                        val ratingMap = buildMap<String, List<MultiRatingItem>> {
-                            for ((hero, list, _) in enriched) {
-                                if (list.isNotEmpty()) put(hero.guid, list)
                             }
                         }
-                        val enrichMap = buildMap<String, TmdbHeroEnrich> {
-                            for ((hero, _, info) in enriched) {
-                                put(hero.guid, info)
-                            }
-                        }
-                        homeData = updated
-                        heroRatings = ratingMap
-                        heroEnrich = enrichMap
-                        HomeMemoryCache.data = updated
-                        HomeMemoryCache.heroRatings = ratingMap
-                        HomeMemoryCache.heroEnrich = enrichMap
                     }
                 }
         } finally {

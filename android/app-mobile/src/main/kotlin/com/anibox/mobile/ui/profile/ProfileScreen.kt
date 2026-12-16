@@ -6,31 +6,29 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,13 +42,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnMediaItem
@@ -61,7 +56,6 @@ import com.anibox.core.network.AniBoxAccountClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.auth.PrivacyNoticeDialog
-import com.anibox.mobile.ui.components.ThemeToggleButton
 import com.anibox.mobile.ui.library.BgmSessionPrefs
 import com.anibox.mobile.ui.library.TraktSessionPrefs
 import com.anibox.mobile.ui.player.DanmakuConfigStore
@@ -73,21 +67,22 @@ import kotlinx.coroutines.withContext
 private const val GITHUB_REPO_URL = "https://github.com/FNOSP/AniBox"
 private const val OFFICIAL_SITE_URL = "https://690075.xyz"
 
-private data class ProfileGridTileSpec(
+private data class SettingsRowSpec(
     val title: String,
-    val statusText: String,
+    val keywords: String = "",
+    val subtitle: String? = null,
+    val trailingText: String? = null,
     val icon: ImageVector,
-    val tint: Color,
-    val configured: Boolean = false,
-    val hasAlert: Boolean = false,
+    val iconBgColor: Color,
+    val showAlertDot: Boolean = false,
     val onClick: () -> Unit,
 )
 
 /**
- * 「我的」个人中心（严格一屏固定展示，不滚动）：
- * - 顶部：标题栏 + 精简飞牛影视连接卡
- * - 主体：3×3 无边框动态方格矩阵（去掉右上角绿点，仅保留新版本红点；已配置以语义高亮呈现）
- * - 底部：GitHub 星标与 AniBox 官网无边框双入口
+ * 「我的」个人中心与设置页（系统设置分组大圆角卡片风格）：
+ * - 浅灰/深灰柔和底面 + 纯白/深灰大圆角分组卡 + 实心彩底圆角图标
+ * - 顶部大标题 + 实时搜索设置项胶囊栏
+ * - 分组依次为：版本提醒（有更新时）、账号与记录、媒体与体验、反馈与支持、开源与官网
  */
 @Composable
 fun ProfileScreen(
@@ -121,6 +116,7 @@ fun ProfileScreen(
     val traktPrefs = remember(context) { TraktSessionPrefs(context) }
     val bgmPrefs = remember(context) { BgmSessionPrefs(context) }
 
+    var searchQuery by remember { mutableStateOf("") }
     var aniboxAccount by remember { mutableStateOf(accountStore.load()) }
     var danmakuConfig by remember { mutableStateOf(danmakuStore.load()) }
     var danmakuSources by remember { mutableStateOf(danmakuSourceStore.load()) }
@@ -180,197 +176,330 @@ fun ProfileScreen(
 
     val traktConnected = !traktPrefs.load()?.accessToken.isNullOrBlank()
     val bgmBound = bgmPrefs.load().token.isNotBlank()
-    val platformConfigured = traktConnected || bgmBound
     val platformStatus = when {
-        traktConnected && bgmBound -> "双平台已连"
-        traktConnected -> "已连 Trakt"
-        bgmBound -> "已连 BGM"
+        traktConnected && bgmBound -> "双平台"
+        traktConnected -> "Trakt"
+        bgmBound -> "Bangumi"
         else -> "未配置"
     }
 
-    val accountConfigured = aniboxAccount != null
     val accountStatus = aniboxAccount?.nick?.takeIf { it.isNotBlank() } ?: "未登录"
-
-    val historyConfigured = session != null && watchHistory.isNotEmpty()
     val historyStatus = when {
         session == null -> "未连接"
         historyLoading -> "同步中"
         watchHistory.isNotEmpty() -> "${watchHistory.size} 部"
         else -> "暂无"
     }
-
-    val danmakuConfigured = danmakuConfig.enabled
     val danmakuStatus = when {
         !danmakuConfig.enabled -> "已关闭"
         danmakuSources.biliLoggedIn -> "B站已连"
         danmakuSources.useCustomDandanplay -> "自定义源"
         else -> "已开启"
     }
-
-    val shaderConfigured = defaultShader != ShaderPreset.OFF
-    val settingsStatus = if (shaderConfigured) defaultShader.displayName else "默认"
-
+    val settingsStatus = if (defaultShader != ShaderPreset.OFF) defaultShader.displayName else "默认"
     val hasMobileUpdate = updateResult?.hasUpdate == true
     val updateStatus = if (hasMobileUpdate) "有新版本" else "v${BuildConfig.VERSION_NAME}"
 
-    val tiles = listOf(
-        ProfileGridTileSpec(
+    val accountGroupRows = listOf(
+        SettingsRowSpec(
             title = "社区账号",
-            statusText = accountStatus,
+            keywords = "account login 社区 登录",
+            trailingText = accountStatus,
             icon = Icons.Rounded.PersonOutline,
-            tint = Color(0xFF5B7FFF),
-            configured = accountConfigured,
+            iconBgColor = Color(0xFF3E63DD),
             onClick = { showAccountDialog = true },
         ),
-        ProfileGridTileSpec(
+        SettingsRowSpec(
             title = "观影记录",
-            statusText = historyStatus,
+            keywords = "history watch 历史 观看 进度",
+            trailingText = historyStatus,
             icon = Icons.Rounded.History,
-            tint = Color(0xFF3E8BFF),
-            configured = historyConfigured,
+            iconBgColor = Color(0xFF0090FF),
             onClick = { if (session == null) onOpenLogin() else showHistoryDialog = true },
         ),
-        ProfileGridTileSpec(
+    )
+
+    val mediaGroupRows = listOf(
+        SettingsRowSpec(
             title = "平台同步",
-            statusText = platformStatus,
+            keywords = "trakt bgm bangumi 同步 追番",
+            trailingText = platformStatus,
             icon = Icons.Rounded.Sync,
-            tint = Color(0xFF30A46C),
-            configured = platformConfigured,
+            iconBgColor = Color(0xFF30A46C),
             onClick = { showPlatformDialog = true },
         ),
-        ProfileGridTileSpec(
+        SettingsRowSpec(
             title = "弹幕与源",
-            statusText = danmakuStatus,
+            keywords = "danmaku bilibili dandanplay 弹幕 弹弹",
+            trailingText = danmakuStatus,
             icon = Icons.Rounded.ChatBubbleOutline,
-            tint = Color(0xFFF09436),
-            configured = danmakuConfigured,
+            iconBgColor = Color(0xFFF76B15),
             onClick = { showDanmakuDialog = true },
         ),
-        ProfileGridTileSpec(
+        SettingsRowSpec(
             title = "应用设置",
-            statusText = settingsStatus,
+            keywords = "settings player shader hwdec cache 播放 着色器 硬解 缓存 评分 诊断 关于",
+            trailingText = settingsStatus,
             icon = Icons.Rounded.Settings,
-            tint = Color(0xFF8C72EE),
-            configured = shaderConfigured,
+            iconBgColor = Color(0xFF6E56CF),
             onClick = { showSettingsDialog = true },
         ),
-        ProfileGridTileSpec(
+        SettingsRowSpec(
+            title = "外观主题",
+            keywords = "theme dark light 深色 浅色 夜间 护眼",
+            trailingText = if (isDark) "深色" else "浅色",
+            icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+            iconBgColor = Color(0xFF00A2C7),
+            onClick = onToggleTheme,
+        ),
+    )
+
+    val supportGroupRows = listOf(
+        SettingsRowSpec(
             title = "问题反馈",
-            statusText = if (feedbackCount > 0) "$feedbackCount 条工单" else "提交建议",
+            keywords = "feedback bug 反馈 建议 工单",
+            trailingText = if (feedbackCount > 0) "$feedbackCount 条" else null,
             icon = Icons.Rounded.Feedback,
-            tint = Color(0xFF1F9D9A),
-            configured = feedbackCount > 0,
+            iconBgColor = Color(0xFF12A594),
             onClick = { showFeedbackDialog = true },
         ),
-        ProfileGridTileSpec(
+        SettingsRowSpec(
             title = "赞赏支持",
-            statusText = "发电支持",
+            keywords = "sponsor donate 赞赏 发电 捐赠",
             icon = Icons.Rounded.Favorite,
-            tint = Color(0xFFE55B8D),
+            iconBgColor = Color(0xFFE93D82),
             onClick = { showSponsorDialog = true },
         ),
-        ProfileGridTileSpec(
+        SettingsRowSpec(
             title = "检查更新",
-            statusText = updateStatus,
+            keywords = "update version 更新 版本",
+            trailingText = updateStatus,
             icon = Icons.Rounded.SystemUpdate,
-            tint = Color(0xFF28A3C7),
-            hasAlert = hasMobileUpdate,
+            iconBgColor = Color(0xFF0090FF),
+            showAlertDot = hasMobileUpdate,
             onClick = { showUpdateDialog = true },
         ),
-        ProfileGridTileSpec(
+        SettingsRowSpec(
             title = "隐私说明",
-            statusText = "仅存本机",
+            keywords = "privacy 隐私 权限 本地",
             icon = Icons.Rounded.VerifiedUser,
-            tint = Color(0xFF2FA772),
-            configured = true,
+            iconBgColor = Color(0xFF687076),
             onClick = { showPrivacyDialog = true },
         ),
     )
 
-    // 严格一屏固定布局（无滚动，留出底部悬浮导航胶囊空间）
-    Column(
+    val linkGroupRows = listOf(
+        SettingsRowSpec(
+            title = "GitHub 星标",
+            keywords = "github repo 开源 源码",
+            trailingText = "FNOSP/AniBox",
+            icon = Icons.Rounded.Star,
+            iconBgColor = Color(0xFFE59400),
+            onClick = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
+                }
+            },
+        ),
+        SettingsRowSpec(
+            title = "AniBox 官网",
+            keywords = "website 官网 主页",
+            trailingText = "690075.xyz",
+            icon = Icons.Rounded.Language,
+            iconBgColor = Color(0xFF3E63DD),
+            onClick = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OFFICIAL_SITE_URL)))
+                }
+            },
+        ),
+    )
+
+    val trimmedQuery = searchQuery.trim().lowercase()
+    val isSearching = trimmedQuery.isNotEmpty()
+    val filteredRows = remember(
+        trimmedQuery,
+        accountGroupRows,
+        mediaGroupRows,
+        supportGroupRows,
+        linkGroupRows,
+    ) {
+        if (trimmedQuery.isEmpty()) {
+            emptyList()
+        } else {
+            (accountGroupRows + mediaGroupRows + supportGroupRows + linkGroupRows).filter { row ->
+                row.title.lowercase().contains(trimmedQuery) ||
+                    row.keywords.lowercase().contains(trimmedQuery) ||
+                    row.trailingText.orEmpty().lowercase().contains(trimmedQuery)
+            }
+        }
+    }
+
+    val pageBg = if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
+
+    LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 84.dp),
+            .background(pageBg)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 顶部标题栏
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        item(key = "header") {
             Text(
                 text = "我的",
-                fontSize = 23.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = palette.text0,
+                modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
             )
-            ThemeToggleButton(isDark = isDark, onToggle = onToggleTheme)
         }
 
-        // 精简无边框飞牛影视状态卡
-        ProfileAccountHeroCard(
-            fnSession = session,
-            onOpenFnLogin = onOpenLogin,
-            onFnLogout = onLogout,
-        )
+        item(key = "search") {
+            SettingsSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "搜索设置项",
+            )
+        }
 
-        // 3×3 无边框动态方格矩阵
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            tiles.chunked(3).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    rowItems.forEach { spec ->
-                        BorderlessModuleTile(
-                            spec = spec,
-                            modifier = Modifier.weight(1f),
+        if (isSearching) {
+            item(key = "search_results") {
+                if (filteredRows.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 40.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "未找到相关设置项",
+                            fontSize = 14.sp,
+                            color = palette.text2,
                         )
                     }
-                    repeat(3 - rowItems.size) {
-                        Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    SettingsGroupCard {
+                        filteredRows.forEach { row ->
+                            SettingsGroupRow(
+                                icon = row.icon,
+                                iconBgColor = row.iconBgColor,
+                                title = row.title,
+                                subtitle = row.subtitle,
+                                trailingText = row.trailingText,
+                                showAlertDot = row.showAlertDot,
+                                onClick = row.onClick,
+                            )
+                        }
                     }
                 }
             }
-        }
+        } else {
+            if (hasMobileUpdate) {
+                item(key = "update_banner") {
+                    SettingsGroupCard {
+                        SettingsGroupRow(
+                            icon = Icons.Rounded.SystemUpdate,
+                            iconBgColor = Color(0xFF0090FF),
+                            title = "发现新版本",
+                            subtitle = "点击查看更新内容并获取安装包",
+                            showAlertDot = true,
+                            showChevron = false,
+                            onClick = { showUpdateDialog = true },
+                        )
+                    }
+                }
+            }
 
-        // GitHub 星标与 AniBox 官网双入口
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ExternalLinkTile(
-                icon = Icons.Rounded.Star,
-                tint = Color(0xFFF5A623),
-                title = "GitHub 星标",
-                subtitle = "FNOSP/AniBox",
-                onClick = {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
+            item(key = "account_group") {
+                SettingsGroupCard {
+                    ProfileAccountHeroCard(
+                        fnSession = session,
+                        onOpenFnLogin = onOpenLogin,
+                        onFnLogout = onLogout,
+                    )
+                    accountGroupRows.forEach { row ->
+                        SettingsGroupRow(
+                            icon = row.icon,
+                            iconBgColor = row.iconBgColor,
+                            title = row.title,
+                            trailingText = row.trailingText,
+                            showAlertDot = row.showAlertDot,
+                            onClick = row.onClick,
+                        )
                     }
-                },
-                modifier = Modifier.weight(1f),
-            )
-            ExternalLinkTile(
-                icon = Icons.Rounded.Language,
-                tint = Color(0xFF4C7EFF),
-                title = "AniBox 官网",
-                subtitle = "690075.xyz",
-                onClick = {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OFFICIAL_SITE_URL)))
+                }
+            }
+
+            item(key = "media_group") {
+                SettingsGroupCard {
+                    mediaGroupRows.forEach { row ->
+                        SettingsGroupRow(
+                            icon = row.icon,
+                            iconBgColor = row.iconBgColor,
+                            title = row.title,
+                            trailingText = row.trailingText,
+                            showAlertDot = row.showAlertDot,
+                            onClick = row.onClick,
+                        )
                     }
-                },
-                modifier = Modifier.weight(1f),
-            )
+                }
+            }
+
+            item(key = "support_group") {
+                SettingsGroupCard {
+                    supportGroupRows.forEach { row ->
+                        SettingsGroupRow(
+                            icon = row.icon,
+                            iconBgColor = row.iconBgColor,
+                            title = row.title,
+                            trailingText = row.trailingText,
+                            showAlertDot = row.showAlertDot,
+                            onClick = row.onClick,
+                        )
+                    }
+                }
+            }
+
+            item(key = "link_group") {
+                SettingsGroupCard {
+                    linkGroupRows.forEach { row ->
+                        SettingsGroupRow(
+                            icon = row.icon,
+                            iconBgColor = row.iconBgColor,
+                            title = row.title,
+                            trailingText = row.trailingText,
+                            onClick = row.onClick,
+                        )
+                    }
+                }
+            }
+
+            if (session != null) {
+                item(key = "logout_card") {
+                    SettingsGroupCard {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onLogout)
+                                .padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "断开飞牛连接",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.danger,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "bottom_spacer") {
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
     }
 
@@ -521,155 +650,5 @@ fun ProfileScreen(
 
     if (showAboutDialog) {
         AboutAniBoxDialog(onDismiss = { showAboutDialog = false })
-    }
-}
-
-/**
- * 无边框 3 列圆角方格（去掉已设置绿点，仅保留新版本红点；通过图标饱和度与文字语义色动态区分配置状态）。
- */
-@Composable
-private fun BorderlessModuleTile(
-    spec: ProfileGridTileSpec,
-    modifier: Modifier = Modifier,
-) {
-    val palette = AniBoxColors.palette
-    val baseSurface = if (palette.isDark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.54f)
-    val iconBgAlpha = when {
-        spec.hasAlert -> 0.24f
-        spec.configured -> if (palette.isDark) 0.24f else 0.16f
-        else -> if (palette.isDark) 0.14f else 0.10f
-    }
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(baseSurface)
-            .clickable(onClick = spec.onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-    ) {
-        if (spec.hasAlert) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(palette.danger),
-            )
-        }
-
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(spec.tint.copy(alpha = iconBgAlpha)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = spec.icon,
-                    contentDescription = spec.title,
-                    tint = if (spec.configured || spec.hasAlert) spec.tint else spec.tint.copy(alpha = 0.72f),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(1.dp),
-            ) {
-                Text(
-                    text = spec.title,
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.text0,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = spec.statusText,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = if (spec.configured || spec.hasAlert) FontWeight.Medium else FontWeight.Normal,
-                    color = when {
-                        spec.hasAlert -> palette.danger
-                        spec.configured -> spec.tint
-                        else -> palette.text2
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExternalLinkTile(
-    icon: ImageVector,
-    tint: Color,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = AniBoxColors.palette
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (palette.isDark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.54f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(tint.copy(alpha = if (palette.isDark) 0.22f else 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = tint,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            Text(
-                text = title,
-                fontSize = 12.5.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.text0,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                fontSize = 10.5.sp,
-                lineHeight = 13.sp,
-                color = palette.text2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-            contentDescription = null,
-            tint = palette.text3,
-            modifier = Modifier.size(13.dp),
-        )
     }
 }

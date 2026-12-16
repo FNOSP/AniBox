@@ -261,7 +261,6 @@ fun AppShell(
                             onOpenDetail = { itemGuid ->
                                 route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
                             },
-                            modifier = Modifier.statusBarsPadding(),
                         )
                     }
                 }

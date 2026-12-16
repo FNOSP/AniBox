@@ -13,13 +13,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,7 +31,7 @@ import com.anibox.mobile.R
 import com.anibox.mobile.ui.theme.AniBoxColors
 
 /**
- * 「我的」页顶部精简无边框飞牛影视连接状态卡（社区账号已收进下方 3 列方格矩阵）。
+ * 「我的」页账号分组卡首行（圆形头像 + 用户名/飞牛连接名 + 服务器地址副标题 + 右箭头）。
  */
 @Composable
 fun ProfileAccountHeroCard(
@@ -40,56 +41,54 @@ fun ProfileAccountHeroCard(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
-    val cardSurface = if (palette.isDark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.56f)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(cardSurface)
             .clickable(onClick = onOpenFnLogin)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.anibox_logo),
-            contentDescription = "AniBox",
-            modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(13.dp)),
-        )
+        Box {
+            Image(
+                painter = painterResource(id = R.drawable.anibox_logo),
+                contentDescription = "AniBox",
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape),
+            )
+            if (fnSession != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(if (palette.isDark) androidx.compose.ui.graphics.Color(0xFF1B202B) else androidx.compose.ui.graphics.Color.White)
+                        .padding(2.dp)
+                        .clip(CircleShape)
+                        .background(palette.success),
+                )
+            }
+        }
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(14.dp))
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = fnSession?.username ?: "飞牛影视未连接",
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.text0,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (fnSession != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(palette.success),
-                    )
-                }
-            }
             Text(
-                text = fnSession?.server ?: "连接飞牛影视同步媒体库与进度",
-                fontSize = 12.sp,
+                text = fnSession?.username?.takeIf { it.isNotBlank() } ?: "飞牛影视",
+                fontSize = 16.sp,
+                lineHeight = 21.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text0,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = fnSession?.server?.takeIf { it.isNotBlank() } ?: "未连接服务器，点击登录",
+                fontSize = 12.5.sp,
                 lineHeight = 16.sp,
                 color = palette.text2,
                 maxLines = 1,
@@ -99,21 +98,11 @@ fun ProfileAccountHeroCard(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(11.dp))
-                .background(
-                    if (fnSession != null) palette.danger.copy(alpha = 0.13f) else palette.primary
-                )
-                .clickable(onClick = if (fnSession != null) onFnLogout else onOpenFnLogin)
-                .padding(horizontal = 13.dp, vertical = 7.dp),
-        ) {
-            Text(
-                text = if (fnSession != null) "断开" else "连接",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (fnSession != null) palette.danger else palette.primaryOn,
-            )
-        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = palette.text3,
+            modifier = Modifier.size(19.dp),
+        )
     }
 }

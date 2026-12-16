@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../platform";
 import { LibView } from "../components/library/LibView";
+import type { DeleteMediaTarget } from "../components/common/DeleteMediaModal";
 import { fetchLibPage } from "../lib/api";
 import type { Lib, MediaItem, PersonTarget, PlayTarget } from "../types";
 
@@ -13,12 +14,22 @@ export function LibraryPage({
   onOpenItem,
   onPlay,
   onOpenPerson,
+  onMatchMeta,
+  onUnscrapMeta,
+  onEditMeta,
+  onRefreshMeta,
+  onDeleteMedia,
 }: {
   libs: Lib[];
   reportErr: (e: unknown, ctx?: string) => void;
   onOpenItem: (item: MediaItem) => void;
   onPlay: (t: PlayTarget) => void;
   onOpenPerson: (t: PersonTarget) => void;
+  onMatchMeta?: (item: MediaItem) => void;
+  onUnscrapMeta?: (item: MediaItem) => void;
+  onEditMeta?: (item: MediaItem) => void;
+  onRefreshMeta?: (item: MediaItem) => void;
+  onDeleteMedia?: (target: DeleteMediaTarget) => void;
 }) {
   const targetGuid = useMemo(() => {
     const m = /^#lib\/(.+)$/.exec(location.hash);
@@ -81,8 +92,11 @@ export function LibraryPage({
         location.hash = "#home";
       }}
       onOpenItem={onOpenItem as any}
-      onEditMeta={undefined}
-      onRefreshMeta={undefined}
+      onMatchMeta={onMatchMeta}
+      onUnscrapMeta={onUnscrapMeta}
+      onEditMeta={onEditMeta}
+      onRefreshMeta={onRefreshMeta}
+      onDeleteMedia={onDeleteMedia}
     />
   );
 }

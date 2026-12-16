@@ -136,8 +136,13 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		raw, _ := json.Marshal(payload)
 		return b.callFnOSJSON(http.MethodPost, path, json.RawMessage(raw), call)
 	}
-	fnDelete := func(path string) (map[string]any, error) {
-		return b.callFnOSJSON(http.MethodDelete, path, nil, call)
+	fnPut := func(path string, payload any) (map[string]any, error) {
+		raw, _ := json.Marshal(payload)
+		return b.callFnOSJSON(http.MethodPut, path, json.RawMessage(raw), call)
+	}
+	fnDeleteJSON := func(path string, payload any) (map[string]any, error) {
+		raw, _ := json.Marshal(payload)
+		return b.callFnOSJSON(http.MethodDelete, path, json.RawMessage(raw), call)
 	}
 
 	switch cmd {
@@ -245,29 +250,127 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/favorite/"+guid) })
-	case "favorite_toggle": // POST /v/api/v1/favorite {guid, favorite}（favorites.rs 实际端点形状透传）
-		var payload map[string]any
-		if len(args.raw("payload")) > 0 {
-			if err := json.Unmarshal(args.raw("payload"), &payload); err != nil {
-				writeErr(w, http.StatusBadRequest, "bad payload: "+err.Error())
-				return
-			}
-		}
-		if payload == nil {
-			writeErr(w, http.StatusBadRequest, "缺少 payload")
+	case "favorite_toggle": // PUT / DELETE /v/api/v1/item/favorite {item_guid}（对齐飞牛实测协议）
+		p := extractPayloadMap(args)
+		itemMap, _ := p["item"].(map[string]any)
+		guid := strings.TrimSpace(firstNonEmpty(
+			strOf(p["guid"]),
+			strOf(p["item_guid"]),
+			strOf(p["itemGuid"]),
+			func() string {
+				if itemMap != nil {
+					return strOf(itemMap["guid"])
+				}
+				return ""
+			}(),
+		))
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/favorite", payload) })
-	case "set_item_watched": // POST /v/api/v1/item/watched {item_guid, watched}
+		wasFav := false
+		if itemMap != nil {
+			if n, ok := itemMap["is_favorite"].(float64); ok && n == 1 {
+				wasFav = true
+			}
+			if bFav, ok := itemMap["is_favorite"].(bool); ok && bFav {
+				wasFav = true
+			}
+		}
+		if bFav, ok := p["was_favorited"].(bool); ok {
+			wasFav = bFav
+		}
+		nextFav := !wasFav
+		var err error
+		if nextFav {
+			_, err = fnPut("/v/api/v1/item/favorite", map[string]any{"item_guid": guid})
+		} else {
+			_, err = fnDeleteJSON("/v/api/v1/item/favorite", map[string]any{"item_guid": guid})
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"favorited": nextFav})
+	case "set_item_watched": // POST / DELETE /v/api/v1/item/watched {item_guid}（对齐飞牛实测协议）
 		guid := strings.TrimSpace(args.str("guid"))
 		if guid == "" {
 			writeErr(w, http.StatusBadRequest, "缺少 guid")
 			return
 		}
+		wantWatched := true
+		if raw, ok := args["watched"]; ok {
+			var bVal bool
+			if err := json.Unmarshal(raw, &bVal); err == nil {
+				wantWatched = bVal
+			} else if nVal := args.integer("watched", 1); nVal == 0 {
+				wantWatched = false
+			}
+		}
+		var err error
+		if wantWatched {
+			_, err = fnPost("/v/api/v1/item/watched", map[string]any{"item_guid": guid})
+		} else {
+			_, err = fnDeleteJSON("/v/api/v1/item/watched", map[string]any{"item_guid": guid})
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"watched": wantWatched, "local": false})
+	case "delete_play_record": // DELETE /v/api/v1/play/record {item_guid}（从「继续观看」移除）
+		p := extractPayloadMap(args)
+		guid := strings.TrimSpace(firstNonEmpty(strOf(p["guid"]), strOf(p["item_guid"]), strOf(p["itemGuid"])))
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
+			return
+		}
 		b.webappCallFn(w, func() (map[string]any, error) {
-			return fnPost("/v/api/v1/item/watched", map[string]any{
-				"item_guid": guid,
-				"watched":   args.integer("watched", 1),
+			return fnDeleteJSON("/v/api/v1/play/record", map[string]any{"item_guid": guid})
+		})
+	case "get_item_files": // GET /v/api/v1/media/itemfile/{guid}（删除二次确认关联文件列表）
+		p := extractPayloadMap(args)
+		guid := strings.TrimSpace(firstNonEmpty(strOf(p["guid"]), strOf(p["item_guid"]), strOf(p["itemGuid"])))
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
+			return
+		}
+		b.webappCallFn(w, func() (map[string]any, error) {
+			return fnGet("/v/api/v1/media/itemfile/" + url.PathEscape(guid))
+		})
+	case "delete_media_item": // DELETE /v/api/v1/item/{guid} {delete_file, media_guids}
+		p := extractPayloadMap(args)
+		guid := strings.TrimSpace(firstNonEmpty(strOf(p["guid"]), strOf(p["item_guid"]), strOf(p["itemGuid"])))
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
+			return
+		}
+		delFile := 0
+		if bv, ok := p["deleteFile"].(bool); ok && bv {
+			delFile = 1
+		} else if bv, ok := p["delete_file"].(bool); ok && bv {
+			delFile = 1
+		} else if nv, ok := p["delete_file"].(float64); ok && nv != 0 {
+			delFile = 1
+		}
+		mediaGuids := []string{}
+		if rawArr, ok := p["mediaGuids"].([]any); ok {
+			for _, v := range rawArr {
+				if s := strings.TrimSpace(strOf(v)); s != "" {
+					mediaGuids = append(mediaGuids, s)
+				}
+			}
+		} else if rawArr, ok := p["media_guids"].([]any); ok {
+			for _, v := range rawArr {
+				if s := strings.TrimSpace(strOf(v)); s != "" {
+					mediaGuids = append(mediaGuids, s)
+				}
+			}
+		}
+		b.webappCallFn(w, func() (map[string]any, error) {
+			return fnDeleteJSON("/v/api/v1/item/"+url.PathEscape(guid), map[string]any{
+				"delete_file": delFile,
+				"media_guids": mediaGuids,
 			})
 		})
 
@@ -395,7 +498,9 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "缺少 guid")
 			return
 		}
-		b.webappCallFn(w, func() (map[string]any, error) { return fnDelete("/v/api/v1/scrap/" + url.PathEscape(guid)) })
+		b.webappCallFn(w, func() (map[string]any, error) {
+			return fnDeleteJSON("/v/api/v1/scrap/"+url.PathEscape(guid), map[string]any{"media_guids": []string{}})
+		})
 
 	/* ── 会话探针（依次探测浏览器 Cookie 与服务端持久化 token，有效即自动双向同步）── */
 	case "probe_session":

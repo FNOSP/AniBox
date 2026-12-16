@@ -105,31 +105,31 @@ internal fun DesktopStyleHomeHero(
                         ),
                 )
 
-                // 左侧平滑暗角，确保文字清晰且不压暗右侧人物画面
+                // 左侧平滑暗角，确保文字在任意主题下均清晰可读且不压暗右侧人物画面
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.horizontalGradient(
-                                0f to baseBg.copy(alpha = 0.84f),
-                                0.34f to baseBg.copy(alpha = 0.52f),
-                                0.62f to Color.Transparent,
+                                0f to Color.Black.copy(alpha = 0.72f),
+                                0.36f to Color.Black.copy(alpha = 0.44f),
+                                0.64f to Color.Transparent,
                                 1f to Color.Transparent,
                             ),
                         ),
                 )
 
-                // 底部丝滑黑化融进影院深底，无缝衔接下方「继续观看」
+                // 底部先做深色托底保护白字，最底缘柔和过渡到当前主题底色（浅色/深色自然衔接）
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(140.dp)
+                        .height(110.dp)
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.45f to baseBg.copy(alpha = 0.58f),
-                                0.82f to baseBg.copy(alpha = 0.92f),
+                                0.58f to Color.Black.copy(alpha = 0.52f),
+                                0.88f to baseBg.copy(alpha = 0.85f),
                                 1f to baseBg,
                             ),
                         ),

@@ -1,0 +1,114 @@
+package com.anibox.mobile.ui.profile
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
+import com.anibox.mobile.ui.theme.AniBoxColors
+
+/**
+ * 「我的」页可折叠悬浮顶栏（对齐发现页 DiscoverCollapsibleHeader 连续形变）：
+ * - 展开态：第 1 行「我的」大标题 + 第 2 行全宽大搜索框；
+ * - 收起态：同一枚大搜索框沿阻尼弹簧轨迹平滑上移并缩宽嵌入「我的」右侧同一行，始终保持为完整搜索框。
+ */
+@Composable
+internal fun ProfileCollapsibleHeader(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    collapsed: Boolean,
+    pageBg: Color,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+
+    val p by animateFloatAsState(
+        targetValue = if (collapsed) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.86f,
+            stiffness = 380f,
+        ),
+        label = "profile_header_collapse",
+    )
+
+    val topRowHeight = 40.dp
+    val expandedBarHeight = 44.dp
+    val collapsedBarHeight = 36.dp
+    val gapExpanded = 10.dp
+    val totalHeight = lerp(topRowHeight + gapExpanded + expandedBarHeight, topRowHeight, p)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to pageBg.copy(alpha = 0.96f),
+                        0.76f to pageBg.copy(alpha = 0.88f),
+                        1.0f to Color.Transparent,
+                    ),
+                ),
+            )
+            .statusBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(totalHeight),
+        ) {
+            val availWidth = maxWidth
+            val titleFontSize = (22f + (19f - 22f) * p).sp
+            val collapsedStartX = 52.dp
+
+            // 1. 左侧「我的」标题，稳居顶部行左侧
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .height(topRowHeight),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = "我的",
+                    fontSize = titleFontSize,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.text0,
+                    maxLines = 1,
+                )
+            }
+
+            // 2. 同一枚大搜索框：从第 2 行全宽平滑收起到「我的」右侧同一行
+            val barX = lerp(0.dp, collapsedStartX, p)
+            val barY = lerp(topRowHeight + gapExpanded, (topRowHeight - collapsedBarHeight) / 2, p)
+            val barWidth = lerp(availWidth, (availWidth - collapsedStartX).coerceAtLeast(160.dp), p)
+            val barHeight = lerp(expandedBarHeight, collapsedBarHeight, p)
+
+            SettingsSearchBar(
+                query = query,
+                onQueryChange = onQueryChange,
+                placeholder = "搜索设置项",
+                height = barHeight,
+                modifier = Modifier
+                    .offset(x = barX, y = barY)
+                    .width(barWidth),
+            )
+        }
+    }
+}

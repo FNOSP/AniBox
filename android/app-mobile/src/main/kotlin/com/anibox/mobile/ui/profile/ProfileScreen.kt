@@ -394,18 +394,12 @@ fun ProfileScreen(
 
     val pageBg = if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
     var headerCollapsed by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(false) }
     val headerNestedScroll = rememberDiscoverHeaderNestedScroll(
         collapsed = headerCollapsed,
         onCollapsedChange = { headerCollapsed = it },
     )
-    val collapseProgress by animateFloatAsState(
-        targetValue = if (headerCollapsed && !searchExpanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-        label = "profile_header_collapse",
-    )
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val headerTopInset = statusTop + if (searchExpanded) 114.dp else 62.dp
+    val headerTopInset = statusTop + 114.dp
 
     val subPageParallax by animateFloatAsState(
         targetValue = if (hasAnySubPageOpen) -GlasmioMotion.NavigationParallax else 0f,
@@ -553,77 +547,14 @@ fun ProfileScreen(
         }
     }
 
-            // 发现页同款悬浮渐隐折叠顶栏（左「我的」大标题 + 右液态玻璃搜索图标，点击展开搜索框）
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to pageBg.copy(alpha = 0.96f),
-                                0.72f to pageBg.copy(alpha = 0.86f),
-                                1.0f to Color.Transparent,
-                            ),
-                        ),
-                    )
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val topRowHeight = lerp(42.dp, 34.dp, collapseProgress)
-                val titleSize = (22f + (18f - 22f) * collapseProgress).sp
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(topRowHeight),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "我的",
-                        fontSize = titleSize,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.text0,
-                        maxLines = 1,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark, strong = true)
-                            .clickable {
-                                if (searchExpanded) {
-                                    searchExpanded = false
-                                    searchQuery = ""
-                                } else {
-                                    searchExpanded = true
-                                    headerCollapsed = false
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = if (searchExpanded) "关闭搜索" else "搜索设置项",
-                            tint = palette.text0,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = searchExpanded,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
-                ) {
-                    SettingsSearchBar(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        placeholder = "搜索设置项",
-                    )
-                }
-            }
+            // 发现页同款悬浮折叠顶栏：展开态下方整行大搜索框，上滑收到「我的」右侧同一行仍为搜索框
+            ProfileCollapsibleHeader(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                collapsed = headerCollapsed && !isSearching,
+                pageBg = pageBg,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
         }
 
     AnimatedVisibility(

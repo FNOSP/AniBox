@@ -2,6 +2,8 @@ package com.anibox.mobile.ui.profile
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.graphics.graphicsLayer
+import com.anibox.mobile.ui.theme.GlasmioMotion
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DarkMode
@@ -345,11 +349,17 @@ fun ProfileScreen(
     }
 
     val pageBg = if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
+    val subPageParallax by animateFloatAsState(
+        targetValue = if (hasAnySubPageOpen) -GlasmioMotion.NavigationParallax else 0f,
+        animationSpec = GlasmioMotion.navFloatSpec(),
+        label = "profileSubPageParallax",
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { translationX = size.width * subPageParallax }
             .background(pageBg)
             .statusBarsPadding()
             .navigationBarsPadding(),
@@ -513,7 +523,11 @@ fun ProfileScreen(
         }
     }
 
-    if (showAccountDialog) {
+    AnimatedVisibility(
+        visible = showAccountDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         AniBoxAccountDialog(
             client = accountClient,
             store = accountStore,
@@ -523,7 +537,11 @@ fun ProfileScreen(
         )
     }
 
-    if (showHistoryDialog) {
+    AnimatedVisibility(
+        visible = showHistoryDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         WatchHistoryDialog(
             items = watchHistory,
             loading = historyLoading,
@@ -540,7 +558,11 @@ fun ProfileScreen(
         )
     }
 
-    if (showPlatformDialog) {
+    AnimatedVisibility(
+        visible = showPlatformDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         PlatformSyncHubDialog(
             session = session,
             repository = repository,
@@ -548,7 +570,11 @@ fun ProfileScreen(
         )
     }
 
-    if (showDanmakuDialog) {
+    AnimatedVisibility(
+        visible = showDanmakuDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         DanmakuHubDialog(
             danmakuConfig = danmakuConfig,
             onUpdateDanmakuConfig = { nextCfg ->
@@ -563,7 +589,11 @@ fun ProfileScreen(
         )
     }
 
-    if (showSettingsDialog) {
+    AnimatedVisibility(
+        visible = showSettingsDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         ProfileSettingsDialog(
             isDark = isDark,
             defaultShader = defaultShader,
@@ -595,7 +625,11 @@ fun ProfileScreen(
         )
     }
 
-    if (showRatingDisplayDialog) {
+    AnimatedVisibility(
+        visible = showRatingDisplayDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         RatingDisplayDialog(
             config = ratingDisplayConfig,
             onToggleHomeBanner = { enabled ->
@@ -611,7 +645,11 @@ fun ProfileScreen(
         )
     }
 
-    if (showDiagnosticsLab) {
+    AnimatedVisibility(
+        visible = showDiagnosticsLab,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         DiagnosticsLabDialog(
             session = session,
             defaultShader = defaultShader,
@@ -625,7 +663,11 @@ fun ProfileScreen(
         )
     }
 
-    if (showShaderDialog) {
+    AnimatedVisibility(
+        visible = showShaderDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         ShaderSelectDialog(
             selected = defaultShader,
             onSelect = onSelectShader,
@@ -633,7 +675,11 @@ fun ProfileScreen(
         )
     }
 
-    if (showFeedbackDialog) {
+    AnimatedVisibility(
+        visible = showFeedbackDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         FeedbackDialog(
             session = session,
             defaultShader = defaultShader,
@@ -643,25 +689,41 @@ fun ProfileScreen(
         )
     }
 
-    if (showSponsorDialog) {
+    AnimatedVisibility(
+        visible = showSponsorDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         SponsorDialog(onDismiss = { showSponsorDialog = false })
     }
 
-    if (showUpdateDialog) {
+    AnimatedVisibility(
+        visible = showUpdateDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         CheckUpdateDialog(
             onResult = { updateResult = it },
             onDismiss = { showUpdateDialog = false },
         )
     }
 
-    if (showPrivacyDialog) {
+    AnimatedVisibility(
+        visible = showPrivacyDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         PrivacyNoticeDialog(
             onDismiss = { showPrivacyDialog = false },
             asPage = true,
         )
     }
 
-    if (showAboutDialog) {
+    AnimatedVisibility(
+        visible = showAboutDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
         AboutAniBoxDialog(onDismiss = { showAboutDialog = false })
     }
     }

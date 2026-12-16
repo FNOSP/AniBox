@@ -1,11 +1,13 @@
 package com.anibox.mobile.ui.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import com.anibox.mobile.ui.theme.GlasmioMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -449,6 +451,14 @@ fun LibraryDetailScreen(
                     }
                 }
 
+                AnimatedContent(
+                    targetState = currentLevel.id,
+                    transitionSpec = { GlasmioMotion.levelTransition(forward = targetState > initialState) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    label = "folderLevelTransition",
+                ) { _ ->
                 if (items.isEmpty() && isLoading) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = palette.primary, strokeWidth = 2.5.dp)
@@ -532,6 +542,7 @@ fun LibraryDetailScreen(
                             }
                         }
                     }
+                }
                 }
             }
 

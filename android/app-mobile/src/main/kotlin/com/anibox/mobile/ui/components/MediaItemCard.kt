@@ -36,6 +36,7 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.AniBoxSpace
+import com.anibox.mobile.ui.theme.glasmioPressScale
 
 /**
  * 统一的媒体条目卡片（支持电影/剧集海报、个人视频文件夹、个人视频、电视直播频道）。
@@ -65,6 +66,7 @@ fun MediaItemCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .glasmioPressScale(pressedScale = 0.96f)
             .clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(AniBoxSpace.xs),
     ) {

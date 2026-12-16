@@ -1498,7 +1498,82 @@ async fn scrap_unscrap(state: State<'_, AppState>, guid: String) -> Result<Value
     let cfg = state.config.read().await.clone();
     let client = fnapi::new_client();
     let path = format!("/v/api/v1/scrap/{}", guid);
-    client.call(&cfg.server, &path, "DELETE", &cfg.token, None).await
+    client
+        .call(
+            &cfg.server,
+            &path,
+            "DELETE",
+            &cfg.token,
+            Some(json!({ "media_guids": [] })),
+        )
+        .await
+}
+
+/// 从「继续观看」中移除：删除服务端播放记录（`DELETE /v/api/v1/play/record`）。
+#[tauri::command]
+async fn delete_play_record(state: State<'_, AppState>, guid: String) -> Result<Value, String> {
+    let guid = guid.trim().to_string();
+    if guid.is_empty() {
+        return Err("缺少 item_guid".into());
+    }
+    let cfg = state.config.read().await.clone();
+    if cfg.token.is_empty() {
+        return Err("未登录".into());
+    }
+    let client = fnapi::new_client();
+    client
+        .call(
+            &cfg.server,
+            "/v/api/v1/play/record",
+            "DELETE",
+            &cfg.token,
+            Some(json!({ "item_guid": guid })),
+        )
+        .await
+}
+
+/// 查询条目关联的视频文件列表（`GET /v/api/v1/media/itemfile/:guid`），用于删除二次确认弹窗。
+#[tauri::command]
+async fn get_item_files(state: State<'_, AppState>, guid: String) -> Result<Value, String> {
+    let guid = guid.trim().to_string();
+    if guid.is_empty() {
+        return Err("缺少 guid".into());
+    }
+    let cfg = state.config.read().await.clone();
+    if cfg.token.is_empty() {
+        return Err("未登录".into());
+    }
+    let client = fnapi::new_client();
+    let path = format!("/v/api/v1/media/itemfile/{}", guid);
+    client.call(&cfg.server, &path, "GET", &cfg.token, None).await
+}
+
+/// 删除媒体库条目（`DELETE /v/api/v1/item/:guid`）。
+/// `delete_file = false` 仅从媒体库移除；`delete_file = true` 彻底删除关联源文件。
+#[tauri::command]
+async fn delete_media_item(
+    state: State<'_, AppState>,
+    guid: String,
+    delete_file: bool,
+    media_guids: Option<Vec<String>>,
+) -> Result<Value, String> {
+    let guid = guid.trim().to_string();
+    if guid.is_empty() {
+        return Err("缺少 guid".into());
+    }
+    let cfg = state.config.read().await.clone();
+    if cfg.token.is_empty() {
+        return Err("未登录".into());
+    }
+    let client = fnapi::new_client();
+    let path = format!("/v/api/v1/item/{}", guid);
+    let body = json!({
+        "delete_file": if delete_file { 1 } else { 0 },
+        "media_guids": media_guids.unwrap_or_default(),
+    });
+    client
+        .call(&cfg.server, &path, "DELETE", &cfg.token, Some(body))
+        .await
 }
 
 /// 媒体统计：GET /v/api/v1/mediadb/sum —— 一个接口给全所有计数
@@ -3254,6 +3329,7 @@ async fn play_item(
     app: AppHandle,
     guid: String,
     media_guid: Option<String>,
+    from_start: Option<bool>,
 ) -> Result<(), String> {
     /* [lc-2597] 网盘条目分流：**播放走既有 `cloud_play`**，用户要求
        「点击播放全部和现有的保持一致」—— 网盘播放本来就有三档画质决策
@@ -3421,9 +3497,30 @@ async fn play_item(
     //   ① `play/info` 顶层 `ts` —— 被点击集的真实进度（服务端只在这里回填）；
     //   ② `episode/list` 每集的 `ts` —— 往往没回填（只有 watched 标记），仅作兜底；
     // 顺序反过来的话，列表里那条陈旧值会顶掉真实进度。
+    let restart = from_start.unwrap_or(false);
     let mut resume_secs = 0.0f64;
     if !is_live {
-        resume_secs = res.pos_secs;
+        if restart {
+            // 「从头开始播放」：先归零飞牛服务端播放进度（对齐网页端 POST /play/record ts=0），
+            // 并强制本地起播位置为 0，避免后续 episode/list 旧进度顶回。
+            let client = fnapi::new_client();
+            let _ = client
+                .call(
+                    &cfg.server,
+                    "/v/api/v1/play/record",
+                    "POST",
+                    &cfg.token,
+                    Some(json!({
+                        "media_guid": res.media_guid,
+                        "item_guid": res.play_guid,
+                        "ts": 0,
+                    })),
+                )
+                .await;
+            resume_secs = 0.0;
+        } else {
+            resume_secs = res.pos_secs;
+        }
     }
     if res.kind == "Episode" && !res.parent_guid.is_empty() {
         match season_episode_values(&cfg, &res.parent_guid).await {
@@ -3438,8 +3535,8 @@ async fn play_item(
                     if g.is_empty() {
                         continue;
                     }
-                    // [lc-2365] 只在①取不到时才用列表里的 ts（见上方优先级说明）
-                    if resume_secs <= 0.0 && (g == res.play_guid || g == guid) {
+                    // [lc-2365] 只在①取不到且非从头播放时才用列表里的 ts（见上方优先级说明）
+                    if !restart && resume_secs <= 0.0 && (g == res.play_guid || g == guid) {
                         resume_secs = ep.get("ts").and_then(|v| v.as_f64()).unwrap_or(0.0);
                     }
                     // [title] 逐集字段兼容：飞牛 `episode/list` 各版本字段名不一致
@@ -5321,6 +5418,9 @@ pub fn run() {
                 scrap_search,
                 scrap_rescrap,
                 scrap_unscrap,
+                delete_play_record,
+                get_item_files,
+                delete_media_item,
                 get_item_detail,
                 get_carousel_items,
                 // [版本] 同一剧/集的多版本（多文件）：stream/list 的 video_streams
@@ -5728,7 +5828,7 @@ pub fn run() {
                 let h3 = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(5000)).await;
-                    match play_item(h3.state::<AppState>(), h3.clone(), guid, None).await {
+                    match play_item(h3.state::<AppState>(), h3.clone(), guid, None, None).await {
                         Ok(_) => libmpv::trace("AUTOPLAY: play_item ok"),
                         Err(e) => libmpv::trace(&format!("AUTOPLAY play_item err: {}", e)),
                     }

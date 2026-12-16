@@ -1,5 +1,6 @@
 package com.anibox.mobile
 
+import android.content.ComponentCallbacks2
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,6 +26,7 @@ import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.auth.SessionStore
 import com.anibox.mobile.tvbox.SpiderDialogGuard
 import com.anibox.mobile.ui.AppShell
+import com.anibox.mobile.ui.components.FnImageMemoryCache
 import com.anibox.mobile.ui.components.LaunchSplashOverlay
 import com.anibox.mobile.ui.theme.AniBoxTheme
 import com.anibox.mobile.ui.theme.ThemePreferenceStore
@@ -149,6 +151,14 @@ class MainActivity : ComponentActivity() {
             playerController.pause()
         }
         super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> FnImageMemoryCache.clear()
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> FnImageMemoryCache.trimHalf()
+        }
     }
 
     override fun onDestroy() {

@@ -117,15 +117,20 @@ internal fun DiscoverCollapsibleHeader(
 ) {
     val palette = AniBoxColors.palette
 
-    val refreshSpin by rememberInfiniteTransition(label = "discover_refresh_spin").animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 750, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "discover_refresh_angle",
-    )
+    // 仅在真正刷新时启用无限旋转动画，避免静置状态下每帧空转唤醒渲染管线
+    val refreshSpin = if (refreshing) {
+        rememberInfiniteTransition(label = "discover_refresh_spin").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 750, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "discover_refresh_angle",
+        ).value
+    } else {
+        0f
+    }
 
     // Apple 风格轻微阻尼 Spring，过渡自然流畅不生硬
     val p by animateFloatAsState(

@@ -278,17 +278,17 @@ fun DetailScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .blur(if (lightboxState != null) 18.dp else 0.dp),
+                .then(if (lightboxState != null) Modifier.blur(18.dp) else Modifier),
         ) {
             FnPosterImage(
             repository = repository,
             session = session,
             path = effectivePoster,
-            width = 480,
+            width = 96,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(62.dp)
+                .blur(28.dp)
                 .alpha(if (palette.isDark) 0.64f else 0.52f),
         )
         Box(

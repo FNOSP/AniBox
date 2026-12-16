@@ -331,10 +331,14 @@ fun DetailScreen(
                 contentPadding = PaddingValues(bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // 1. 顶部横幅剧照 + 左下透明 Logo + 核心元数据（平板自适应 68% 屏高 300~420dp）
+                // 1. 顶部横幅剧照 + 左下透明 Logo + 核心元数据（平板下将播放/收藏/评分操作栏直接融入 Hero 右下角）
                 item {
                     val layout = LocalAniBoxLayout.current
                     val tabletHeroHeight = (layout.heightDp * 0.68f).coerceIn(300f, 420f).dp
+                    val hasLocalPlayableHero = !isDiscoverOnly &&
+                        (detail?.type != "TV" || episodes.isNotEmpty() || loadingEpisodes)
+                    val useOnlinePrimaryHero = !hasLocalPlayableHero && onlineQuickPlay.label.isNotBlank()
+                    val primaryEnabledHero = hasLocalPlayableHero || (!onlineQuickPlay.searching && onlineQuickPlay.playAction != null)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -356,86 +360,174 @@ fun DetailScreen(
                                     Brush.verticalGradient(
                                         0f to Color.Black.copy(alpha = 0.25f),
                                         0.45f to Color.Transparent,
-                                        0.78f to Color.Black.copy(alpha = 0.48f),
-                                        1f to Color.Black.copy(alpha = 0.78f),
+                                        0.74f to Color.Black.copy(alpha = 0.52f),
+                                        1f to Color.Black.copy(alpha = 0.84f),
                                     )
                                 ),
                         )
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
-                                .padding(horizontal = AniBoxSpace.lg, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                .padding(
+                                    horizontal = if (layout.isTablet) 28.dp else AniBoxSpace.lg,
+                                    vertical = if (layout.isTablet) 18.dp else 14.dp,
+                                ),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            if (!effectiveLogo.isNullOrBlank()) {
-                                FnPosterImage(
-                                    repository = repository,
-                                    session = session,
-                                    path = effectiveLogo,
-                                    width = 800,
-                                    contentScale = ContentScale.Fit,
-                                    alignment = Alignment.CenterStart,
-                                    fallbackColorA = Color.Transparent,
-                                    fallbackColorB = Color.Transparent,
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.56f)
-                                        .height(52.dp),
-                                )
-                            } else {
-                                Text(
-                                    text = detail?.title.orEmpty(),
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (!effectiveLogo.isNullOrBlank()) {
+                                    FnPosterImage(
+                                        repository = repository,
+                                        session = session,
+                                        path = effectiveLogo,
+                                        width = 800,
+                                        contentScale = ContentScale.Fit,
+                                        alignment = Alignment.CenterStart,
+                                        fallbackColorA = Color.Transparent,
+                                        fallbackColorB = Color.Transparent,
+                                        modifier = Modifier
+                                            .fillMaxWidth(if (layout.isTablet) 0.65f else 0.56f)
+                                            .height(if (layout.isTablet) 60.dp else 52.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = detail?.title.orEmpty(),
+                                        fontSize = if (layout.isTablet) 26.sp else 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                val hasVisibleMultiRatings = ratingPref.enabledSources.isNotEmpty() &&
+                                    multiRatings.any { it.source in ratingPref.enabledSources }
+                                val metaLine = remember(detail, streamInfo, hasVisibleMultiRatings) {
+                                    buildList {
+                                        detail?.releaseYear?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                        if (!hasVisibleMultiRatings) {
+                                            detail?.voteAverage?.takeIf { it > 0.0 }?.let { add(String.format("%.1f 分", it)) }
+                                        }
+                                        when (detail?.type) {
+                                            "TV" -> add("剧集")
+                                            "Movie" -> add("电影")
+                                        }
+                                        val specTag = streamInfo?.videoTracks?.firstOrNull()?.title?.split("  ")?.firstOrNull()
+                                            ?: detail?.resolution
+                                        specTag?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                    }.joinToString(" / ")
+                                }
+                                if (metaLine.isNotBlank()) {
+                                    Text(
+                                        text = metaLine,
+                                        fontSize = 12.5.sp,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                    )
+                                }
+                                if (hasVisibleMultiRatings) {
+                                    MultiRatingsRow(
+                                        ratings = multiRatings,
+                                        fallbackTmdb = tmdbExtras?.voteAverage?.takeIf { it > 0.0 }
+                                            ?: detail?.voteAverage?.takeIf { it > 0.0 },
+                                        enabledSources = ratingPref.enabledSources,
+                                    )
+                                }
                             }
-                            val hasVisibleMultiRatings = ratingPref.enabledSources.isNotEmpty() &&
-                                multiRatings.any { it.source in ratingPref.enabledSources }
-                            val metaLine = remember(detail, streamInfo, hasVisibleMultiRatings) {
-                                buildList {
-                                    detail?.releaseYear?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                    if (!hasVisibleMultiRatings) {
-                                        detail?.voteAverage?.takeIf { it > 0.0 }?.let { add(String.format("%.1f 分", it)) }
+
+                            // 平板端：播放 / 收藏 / 评分操作栏直接悬浮在 Hero 右下角，替代下方整行长黑条
+                            if (layout.isTablet) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (primaryEnabledHero) Color.White else Color.White.copy(alpha = 0.24f))
+                                            .clickable(enabled = primaryEnabledHero) {
+                                                if (hasLocalPlayableHero) {
+                                                    onPlayGuid(defaultPlayGuid, episodes, selectedMediaGuid)
+                                                } else {
+                                                    onlineQuickPlay.playAction?.invoke()
+                                                }
+                                            }
+                                            .padding(horizontal = 22.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (hasLocalPlayableHero || (useOnlinePrimaryHero && !onlineQuickPlay.searching)) {
+                                            Icon(
+                                                Icons.Rounded.PlayArrow,
+                                                null,
+                                                tint = if (primaryEnabledHero) Color(0xFF141821) else Color.White.copy(alpha = 0.72f),
+                                                modifier = Modifier.size(21.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                        }
+                                        Text(
+                                            text = when {
+                                                hasLocalPlayableHero -> playBtnLabel
+                                                useOnlinePrimaryHero -> onlineQuickPlay.label
+                                                else -> "暂未入库"
+                                            },
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (primaryEnabledHero) Color(0xFF141821) else Color.White.copy(alpha = 0.72f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                    when (detail?.type) {
-                                        "TV" -> add("剧集")
-                                        "Movie" -> add("电影")
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.18f))
+                                            .clickable { bookmarked = !bookmarked },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (bookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                                            contentDescription = "收藏",
+                                            tint = if (bookmarked) Color(0xFFF5C518) else Color.White,
+                                            modifier = Modifier.size(20.dp),
+                                        )
                                     }
-                                    val specTag = streamInfo?.videoTracks?.firstOrNull()?.title?.split("  ")?.firstOrNull()
-                                        ?: detail?.resolution
-                                    specTag?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                }.joinToString(" / ")
-                            }
-                            if (metaLine.isNotBlank()) {
-                                Text(
-                                    text = metaLine,
-                                    fontSize = 12.sp,
-                                    color = Color.White.copy(alpha = 0.88f),
-                                )
-                            }
-                            if (hasVisibleMultiRatings) {
-                                MultiRatingsRow(
-                                    ratings = multiRatings,
-                                    fallbackTmdb = tmdbExtras?.voteAverage?.takeIf { it > 0.0 }
-                                        ?: detail?.voteAverage?.takeIf { it > 0.0 },
-                                    enabledSources = ratingPref.enabledSources,
-                                )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.18f))
+                                            .clickable { starred = !starred },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = if (starred) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                                            contentDescription = "评分",
+                                            tint = if (starred) Color(0xFFF5C518) else Color.White,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
-                // 2. 播放主按钮 + 右侧收藏 / 评分玻璃图标钮 + 简介
+                // 2. 手机端播放主按钮 + 收藏 / 评分；平板端已移至上方 Hero，此处直接展示版本选择与简介
                 item {
+                    val layout = LocalAniBoxLayout.current
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = AniBoxSpace.lg),
+                            .padding(horizontal = if (layout.isTablet) 28.dp else AniBoxSpace.lg),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (!layout.isTablet) {
                         val playBg = if (palette.isDark) Color.White else Color(0xFF161A23)
                         val playFg = if (palette.isDark) Color(0xFF141821) else Color.White
                         val actionBtnBg = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
@@ -516,6 +608,7 @@ fun DetailScreen(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
+                        }
                         }
 
                         // 多版本切换（4K DV / 1080P / STRM 等存在 2 个及以上版本时展示）

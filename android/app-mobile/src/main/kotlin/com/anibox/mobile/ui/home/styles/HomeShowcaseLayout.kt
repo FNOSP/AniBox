@@ -86,7 +86,6 @@ import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.AniBoxSpace
-import com.anibox.mobile.ui.theme.AniBoxTheme
 import kotlin.math.absoluteValue
 
 /**
@@ -95,59 +94,6 @@ import kotlin.math.absoluteValue
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeShowcaseLayout(
-    style: HomeStyle,
-    feed: ResolvedHomeFeed,
-    repository: FnMediaRepository?,
-    session: FnSession?,
-    scrollToTopSignal: Int = 0,
-    isRefreshing: Boolean = false,
-    onRefresh: () -> Unit = {},
-    onOpenPlayer: (String?) -> Unit,
-    onOpenDetail: (String) -> Unit,
-    onOpenLibrary: (String, String) -> Unit = { _, _ -> },
-    onOpenLibraryFolder: (String, String, FnMediaItem) -> Unit = { _, _, _ -> },
-    headerOverlay: @Composable () -> Unit,
-) {
-    val layoutRoot = LocalAniBoxLayout.current
-    if (layoutRoot.isTablet) {
-        // 平板首页采用通体深色影院沉浸基调（无缝黑化融入 #0A0C10，消除浅色白雾截断感）
-        AniBoxTheme(darkTheme = true) {
-            HomeShowcaseLayoutContent(
-                style = style,
-                feed = feed,
-                repository = repository,
-                session = session,
-                scrollToTopSignal = scrollToTopSignal,
-                isRefreshing = isRefreshing,
-                onRefresh = onRefresh,
-                onOpenPlayer = onOpenPlayer,
-                onOpenDetail = onOpenDetail,
-                onOpenLibrary = onOpenLibrary,
-                onOpenLibraryFolder = onOpenLibraryFolder,
-                headerOverlay = headerOverlay,
-            )
-        }
-    } else {
-        HomeShowcaseLayoutContent(
-            style = style,
-            feed = feed,
-            repository = repository,
-            session = session,
-            scrollToTopSignal = scrollToTopSignal,
-            isRefreshing = isRefreshing,
-            onRefresh = onRefresh,
-            onOpenPlayer = onOpenPlayer,
-            onOpenDetail = onOpenDetail,
-            onOpenLibrary = onOpenLibrary,
-            onOpenLibraryFolder = onOpenLibraryFolder,
-            headerOverlay = headerOverlay,
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HomeShowcaseLayoutContent(
     style: HomeStyle,
     feed: ResolvedHomeFeed,
     repository: FnMediaRepository?,
@@ -205,13 +151,13 @@ private fun HomeShowcaseLayoutContent(
 
     val glow by animateColorAsState(activeSlide.dominant, tween(500), label = "glow")
     val layout = LocalAniBoxLayout.current
-    val cinemaDarkBg = Color(0xFF0A0C10)
-    val baseBg = if (layout.isTablet) cinemaDarkBg else palette.bg0
+    val tabletBg = if (palette.isDark) Color(0xFF0A0C10) else Color(0xFFF3F5F9)
+    val baseBg = if (layout.isTablet) tabletBg else palette.bg0
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (layout.isTablet) cinemaDarkBg else if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)),
+            .background(if (layout.isTablet) tabletBg else if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)),
     ) {
         if (!layout.isTablet) {
             // 手机端保留柔和模糊彩色氛围海报底图

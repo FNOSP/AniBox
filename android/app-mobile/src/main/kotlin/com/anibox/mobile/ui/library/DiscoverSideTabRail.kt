@@ -1,5 +1,6 @@
 package com.anibox.mobile.ui.library
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -9,6 +10,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -57,15 +63,17 @@ private val DISCOVER_SIDE_TABS = listOf(
 )
 
 /**
- * 平板模式发现页左侧居中悬浮液态玻璃标签切换栏：
- * - 将「精选 / 放送 / 检索」从顶部移至屏幕左侧垂直居中，彻底释放顶部空间；
- * - 选中态带阻尼弹簧垂直滑动指示器，底部附带轻量刷新按钮。
+ * 平板模式发现页左侧居中真悬浮液态玻璃标签切换栏：
+ * - 展开态：竖向悬浮胶囊（精选 / 放送 / 检索 + 刷新），与顶部 TabletTopCapsule 材质一致；
+ * - 下滑自动收缩态（collapsed = true）：丝滑收缩为一枚 46dp 圆形液态玻璃悬浮球，点击或回滑立即展开。
  */
 @Composable
 internal fun DiscoverSideTabRail(
     activeTab: DiscoverTab,
+    collapsed: Boolean,
     refreshing: Boolean,
     onSelectTab: (DiscoverTab) -> Unit,
+    onExpand: () -> Unit,
     onClickRefresh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -78,6 +86,8 @@ internal fun DiscoverSideTabRail(
     val activeFg = if (isDark) Color.White else Color(0xFF11141C)
     val idleFg = if (isDark) Color.White.copy(alpha = 0.66f) else Color(0xFF5E6575)
     val dividerColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)
+
+    val activeSpec = DISCOVER_SIDE_TABS.firstOrNull { it.tab == activeTab } ?: DISCOVER_SIDE_TABS.first()
 
     val itemHeight = 52.dp
     val activeIndex = DISCOVER_SIDE_TABS.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)
@@ -103,102 +113,144 @@ internal fun DiscoverSideTabRail(
         0f
     }
 
-    Column(
-        modifier = modifier
-            .padding(start = 14.dp)
-            .width(58.dp)
-            .shadow(
-                elevation = if (isDark) 12.dp else 8.dp,
-                shape = RoundedCornerShape(28.dp),
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.32f else 0.10f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.32f else 0.10f),
-            )
-            .clip(RoundedCornerShape(28.dp))
-            .background(shellBg)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    Box(
+        modifier = modifier.padding(start = 14.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(itemHeight * DISCOVER_SIDE_TABS.size),
-        ) {
-            // 垂直滑动选中指示胶囊
-            Box(
-                modifier = Modifier
-                    .offset(y = indicatorOffsetY)
-                    .fillMaxWidth()
-                    .height(itemHeight)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(activeBg),
-            )
-
-            Column(modifier = Modifier.fillMaxWidth()) {
-                DISCOVER_SIDE_TABS.forEach { spec ->
-                    val selected = spec.tab == activeTab
-                    val tint by animateColorAsState(
-                        targetValue = if (selected) activeFg else idleFg,
-                        animationSpec = tween(160),
-                        label = "discoverSideTint_${spec.tab.name}",
+        AnimatedContent(
+            targetState = collapsed,
+            transitionSpec = {
+                (fadeIn(tween(200)) + scaleIn(spring(dampingRatio = 0.82f, stiffness = 420f), initialScale = 0.84f)) togetherWith
+                    (fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.84f))
+            },
+            label = "discoverSideRailCollapse",
+        ) { isCollapsed ->
+            if (isCollapsed) {
+                // 下滑自动收缩态：单枚 46dp 液态玻璃悬浮球，点击立即展开
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .shadow(
+                            elevation = if (isDark) 12.dp else 8.dp,
+                            shape = CircleShape,
+                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.34f else 0.12f),
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.34f else 0.12f),
+                        )
+                        .clip(CircleShape)
+                        .background(shellBg)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onExpand,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = activeSpec.icon,
+                        contentDescription = activeSpec.tab.label,
+                        tint = activeFg,
+                        modifier = Modifier.size(20.dp),
                     )
-                    Column(
+                }
+            } else {
+                // 展开态：完整竖向悬浮液态玻璃胶囊
+                Column(
+                    modifier = Modifier
+                        .width(58.dp)
+                        .shadow(
+                            elevation = if (isDark) 12.dp else 8.dp,
+                            shape = RoundedCornerShape(28.dp),
+                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.32f else 0.10f),
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.32f else 0.10f),
+                        )
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(shellBg)
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(itemHeight)
-                            .clip(RoundedCornerShape(22.dp))
+                            .height(itemHeight * DISCOVER_SIDE_TABS.size),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .offset(y = indicatorOffsetY)
+                                .fillMaxWidth()
+                                .height(itemHeight)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(activeBg),
+                        )
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DISCOVER_SIDE_TABS.forEach { spec ->
+                                val selected = spec.tab == activeTab
+                                val tint by animateColorAsState(
+                                    targetValue = if (selected) activeFg else idleFg,
+                                    animationSpec = tween(160),
+                                    label = "discoverSideTint_${spec.tab.name}",
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(itemHeight)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { onSelectTab(spec.tab) },
+                                        ),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                                ) {
+                                    Icon(
+                                        imageVector = spec.icon,
+                                        contentDescription = spec.tab.label,
+                                        tint = tint,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = spec.tab.shortLabel,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = tint,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .width(26.dp)
+                            .height(0.5.dp)
+                            .background(dividerColor),
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { onSelectTab(spec.tab) },
+                                onClick = onClickRefresh,
                             ),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = spec.icon,
-                            contentDescription = spec.tab.label,
-                            tint = tint,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = spec.tab.shortLabel,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = tint,
-                            maxLines = 1,
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "刷新",
+                            tint = idleFg,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = spinAngle },
                         )
                     }
                 }
             }
-        }
-
-        Box(
-            modifier = Modifier
-                .width(26.dp)
-                .height(0.5.dp)
-                .background(dividerColor),
-        )
-
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onClickRefresh,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Refresh,
-                contentDescription = "刷新",
-                tint = idleFg,
-                modifier = Modifier
-                    .size(18.dp)
-                    .graphicsLayer { rotationZ = spinAngle },
-            )
         }
     }
 }

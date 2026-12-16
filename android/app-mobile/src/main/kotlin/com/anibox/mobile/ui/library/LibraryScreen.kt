@@ -551,15 +551,17 @@ fun LibraryScreen(
             }
         }
 
-        // 平板端：发现页标签移至屏幕左侧垂直居中（顶部只保留全局居中胶囊，视野完全通透）
+        // 平板端：发现页标签移至屏幕左侧垂直居中真悬浮，并随下滑自动收缩为悬浮球
         if (layout.isTablet) {
             DiscoverSideTabRail(
                 activeTab = activeTab,
+                collapsed = headerCollapsed,
                 refreshing = manualRefreshing || classicSearching,
                 onSelectTab = { tab ->
                     activeTab = tab
                     headerCollapsed = false
                 },
+                onExpand = { headerCollapsed = false },
                 onClickRefresh = { refreshNonce++ },
                 modifier = Modifier
                     .align(Alignment.CenterStart)

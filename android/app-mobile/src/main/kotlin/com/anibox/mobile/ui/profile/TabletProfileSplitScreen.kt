@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
 internal enum class TabletProfilePane {
     FN_ACCOUNT,
@@ -119,9 +120,15 @@ internal fun TabletProfileSplitScreen(
 ) {
     val context = LocalContext.current
     val palette = AniBoxColors.palette
-    val sidebarBg = if (palette.isDark) Color(0xFF0C0F15) else Color(0xFFECEEF3)
-    val detailBg = if (palette.isDark) Color(0xFF11151E) else Color(0xFFF7F8FA)
+    val layout = LocalAniBoxLayout.current
+    val pageBg = if (palette.isDark) Color(0xFF0E1118) else Color(0xFFF3F5F9)
+    val cardSurface = if (palette.isDark) Color(0xFF171C26) else Color.White
     val dividerColor = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+    val sidebarWidth = when {
+        layout.widthDp >= 1120 -> 320.dp
+        layout.widthDp >= 900 -> 292.dp
+        else -> 268.dp
+    }
 
     var selectedPane by remember(session != null) {
         mutableStateOf(if (session != null) TabletProfilePane.HISTORY else TabletProfilePane.SETTINGS)
@@ -202,30 +209,32 @@ internal fun TabletProfileSplitScreen(
         ),
     )
 
+    // 统一整页通透底色 + 对称外边距（左 24dp / 中缝 20dp / 右 24dp），左右顶缘精确齐平
     Row(
         modifier = modifier
             .fillMaxSize()
-            .background(detailBg),
+            .background(pageBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(start = 24.dp, end = 24.dp, top = 62.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // 左侧导航栏（iPadOS Settings 黄金 268dp 窄栏，底色顶天立地延伸至状态栏）
+        // 左侧对称卡片导航栏（随平板宽度按黄金比例收放，无割裂劈色背景）
         LazyColumn(
             modifier = Modifier
-                .width(268.dp)
-                .fillMaxHeight()
-                .background(sidebarBg)
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 56.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .width(sidebarWidth)
+                .fillMaxHeight(),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // 顶部显眼品牌署名 + GitHub & 官网快捷入口（首屏无需滚动即可一眼看见）
             item(key = "brand_signature_top") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (palette.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.88f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cardSurface)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
@@ -385,71 +394,65 @@ internal fun TabletProfileSplitScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // 媒体与偏好组
-            items(mediaItems.size, key = { "m_${mediaItems[it].pane.name}" }) { idx ->
-                val item = mediaItems[idx]
-                SplitSidebarRow(
-                    item = item,
-                    selected = selectedPane == item.pane,
-                    onClick = {
-                        if (item.pane == TabletProfilePane.HISTORY && session == null) {
-                            onOpenLogin()
-                        } else {
-                            selectedPane = item.pane
-                        }
-                    },
-                )
-            }
-
-            // 外观深浅快捷切换
-            item(key = "theme_toggle") {
-                SplitSidebarActionRow(
-                    title = "外观主题",
-                    trailing = if (isDark) "深色" else "浅色",
-                    icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                    iconBg = Color(0xFF00A2C7),
-                    onClick = onToggleTheme,
-                )
-            }
-
-            item(key = "div_support") {
-                Box(
+            // 媒体与偏好分组卡片
+            item(key = "media_group_card") {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp, horizontal = 8.dp)
-                        .height(0.5.dp)
-                        .background(dividerColor),
-                )
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cardSurface)
+                        .padding(vertical = 6.dp, horizontal = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    mediaItems.forEach { item ->
+                        SplitSidebarRow(
+                            item = item,
+                            selected = selectedPane == item.pane,
+                            onClick = {
+                                if (item.pane == TabletProfilePane.HISTORY && session == null) {
+                                    onOpenLogin()
+                                } else {
+                                    selectedPane = item.pane
+                                }
+                            },
+                        )
+                    }
+                    SplitSidebarActionRow(
+                        title = "外观主题",
+                        trailing = if (isDark) "深色" else "浅色",
+                        icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                        iconBg = Color(0xFF00A2C7),
+                        onClick = onToggleTheme,
+                    )
+                }
             }
 
-            // 支持与关于组
-            items(supportItems.size, key = { "s_${supportItems[it].pane.name}" }) { idx ->
-                val item = supportItems[idx]
-                SplitSidebarRow(
-                    item = item,
-                    selected = selectedPane == item.pane,
-                    onClick = { selectedPane = item.pane },
-                )
+            // 支持与关于分组卡片
+            item(key = "support_group_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cardSurface)
+                        .padding(vertical = 6.dp, horizontal = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    supportItems.forEach { item ->
+                        SplitSidebarRow(
+                            item = item,
+                            selected = selectedPane == item.pane,
+                            onClick = { selectedPane = item.pane },
+                        )
+                    }
+                }
             }
         }
 
-        // 发丝分隔线
-        Box(
-            modifier = Modifier
-                .width(0.5.dp)
-                .fillMaxHeight()
-                .background(dividerColor),
-        )
-
-        // 右侧主详情面板（直接内嵌完整设置子页）
+        // 右侧主详情面板（与左栏顶部精确齐平、对称圆角呼吸感，内嵌完整设置子页）
         Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight()
-                .background(detailBg)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(top = 52.dp),
+                .fillMaxHeight(),
         ) {
             CompositionLocalProvider(LocalEmbeddedInSplitPane provides true) {
                 AnimatedContent(
@@ -481,8 +484,8 @@ private fun SplitSidebarRow(
     val palette = AniBoxColors.palette
     val rowBg by animateColorAsState(
         targetValue = when {
-            selected && palette.isDark -> Color.White.copy(alpha = 0.14f)
-            selected -> Color.White
+            selected && palette.isDark -> Color.White.copy(alpha = 0.13f)
+            selected -> Color(0xFF151820).copy(alpha = 0.07f)
             else -> Color.Transparent
         },
         animationSpec = tween(180),

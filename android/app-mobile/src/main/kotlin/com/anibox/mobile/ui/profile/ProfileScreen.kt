@@ -167,7 +167,7 @@ fun ProfileScreen(
         val repo = repository ?: return
         historyLoading = true
         scope.launch {
-            watchHistory = runCatching { repo.fetchContinueWatching(s) }.getOrDefault(emptyList())
+            watchHistory = runCatching { repo.fetchWatchHistory(s) }.getOrDefault(emptyList())
             historyLoading = false
         }
     }

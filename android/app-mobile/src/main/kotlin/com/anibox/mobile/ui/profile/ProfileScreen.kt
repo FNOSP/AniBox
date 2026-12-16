@@ -4,23 +4,34 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.ui.graphics.graphicsLayer
-import com.anibox.mobile.ui.theme.GlasmioMotion
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Feedback
@@ -29,11 +40,13 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,12 +60,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.library.rememberDiscoverHeaderNestedScroll
+import com.anibox.mobile.ui.theme.GlasmioMotion
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.PlaybackRequest
@@ -134,6 +155,7 @@ fun ProfileScreen(
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var cacheClearedHint by remember { mutableStateOf<String?>(null) }
 
+    var showFnAccountPage by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showRatingDisplayDialog by remember { mutableStateOf(false) }
@@ -157,7 +179,7 @@ fun ProfileScreen(
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
-    val hasAnySubPageOpen = showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
+    val hasAnySubPageOpen = showFnAccountPage || showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
         showPlatformDialog || showTvboxDialog || showDanmakuDialog || showSettingsDialog ||
         showDiagnosticsLab || showShaderDialog || showFeedbackDialog ||
         showSponsorDialog || showUpdateDialog || showPrivacyDialog || showAboutDialog
@@ -213,11 +235,15 @@ fun ProfileScreen(
         tvboxState.vodSources.isNotEmpty() -> "未勾选"
         else -> "未配置"
     }
-    val danmakuStatus = when {
-        !danmakuConfig.enabled -> "已关闭"
-        danmakuSources.biliLoggedIn -> "B站已连"
-        danmakuSources.useCustomDandanplay -> "自定义源"
-        else -> "已开启"
+    val enabledCustomDanmakuCount = danmakuSources.customSources.count { it.enabled && it.baseUrl.isNotBlank() }
+    val danmakuStatus = if (!danmakuConfig.enabled) {
+        "已关闭"
+    } else {
+        buildList {
+            if (danmakuSources.biliLoggedIn) add("B站")
+            if (enabledCustomDanmakuCount > 0) add("自建 $enabledCustomDanmakuCount")
+            add(if (danmakuSources.useCustomDandanplay) "自定义弹弹" else "内置弹弹")
+        }.joinToString(" / ")
     }
     val settingsStatus = if (defaultShader != ShaderPreset.OFF) defaultShader.displayName else "默认"
     val hasMobileUpdate = updateResult?.hasUpdate == true
@@ -367,6 +393,20 @@ fun ProfileScreen(
     }
 
     val pageBg = if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
+    var headerCollapsed by remember { mutableStateOf(false) }
+    var searchExpanded by remember { mutableStateOf(false) }
+    val headerNestedScroll = rememberDiscoverHeaderNestedScroll(
+        collapsed = headerCollapsed,
+        onCollapsedChange = { headerCollapsed = it },
+    )
+    val collapseProgress by animateFloatAsState(
+        targetValue = if (headerCollapsed && !searchExpanded) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+        label = "profile_header_collapse",
+    )
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val headerTopInset = statusTop + if (searchExpanded) 114.dp else 62.dp
+
     val subPageParallax by animateFloatAsState(
         targetValue = if (hasAnySubPageOpen) -GlasmioMotion.NavigationParallax else 0f,
         animationSpec = GlasmioMotion.navFloatSpec(),
@@ -374,35 +414,26 @@ fun ProfileScreen(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer { translationX = size.width * subPageParallax }
-            .background(pageBg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item(key = "header") {
-            Text(
-                text = "我的",
-                fontSize = 30.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.text0,
-                modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
-            )
-        }
-
-        item(key = "search") {
-            SettingsSearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-                placeholder = "搜索设置项",
-            )
-        }
-
-        if (isSearching) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationX = size.width * subPageParallax }
+                .background(pageBg)
+                .nestedScroll(headerNestedScroll),
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = headerTopInset,
+                    bottom = 104.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (isSearching) {
             item(key = "search_results") {
                 if (filteredRows.isEmpty()) {
                     Box(
@@ -468,7 +499,9 @@ fun ProfileScreen(
                 SettingsGroupCard {
                     ProfileAccountHeroCard(
                         fnSession = session,
-                        onOpenFnLogin = onOpenLogin,
+                        onOpenFnLogin = {
+                            if (session != null) showFnAccountPage = true else onOpenLogin()
+                        },
                         onFnLogout = onLogout,
                     )
                     accountGroupRows.forEach { row ->
@@ -514,30 +547,97 @@ fun ProfileScreen(
                 }
             }
 
-            if (session != null) {
-                item(key = "logout_card") {
-                    SettingsGroupCard {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(onClick = onLogout)
-                                .padding(vertical = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "断开飞牛连接",
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.danger,
-                            )
-                        }
-                    }
-                }
-            }
-
             item(key = "bottom_spacer") {
                 Spacer(modifier = Modifier.height(8.dp))
             }
+        }
+    }
+
+            // 发现页同款悬浮渐隐折叠顶栏（左「我的」大标题 + 右液态玻璃搜索图标，点击展开搜索框）
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to pageBg.copy(alpha = 0.96f),
+                                0.72f to pageBg.copy(alpha = 0.86f),
+                                1.0f to Color.Transparent,
+                            ),
+                        ),
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val topRowHeight = lerp(42.dp, 34.dp, collapseProgress)
+                val titleSize = (22f + (18f - 22f) * collapseProgress).sp
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(topRowHeight),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "我的",
+                        fontSize = titleSize,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.text0,
+                        maxLines = 1,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark, strong = true)
+                            .clickable {
+                                if (searchExpanded) {
+                                    searchExpanded = false
+                                    searchQuery = ""
+                                } else {
+                                    searchExpanded = true
+                                    headerCollapsed = false
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (searchExpanded) "关闭搜索" else "搜索设置项",
+                            tint = palette.text0,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = searchExpanded,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    SettingsSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        placeholder = "搜索设置项",
+                    )
+                }
+            }
+        }
+
+    AnimatedVisibility(
+        visible = showFnAccountPage && session != null,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        session?.let { activeSession ->
+            FnAccountDetailPage(
+                session = activeSession,
+                onSwitchServer = onOpenLogin,
+                onLogout = onLogout,
+                onDismiss = { showFnAccountPage = false },
+            )
         }
     }
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -344,10 +345,12 @@ private fun MarqueeBannerPager(
         }
     }
 
+    val layout = LocalAniBoxLayout.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalPager(
             state = pagerState,
-            contentPadding = PaddingValues(horizontal = 16.dp),
+            pageSize = if (layout.isTablet) PageSize.Fixed(390.dp) else PageSize.Fill,
+            contentPadding = PaddingValues(horizontal = if (layout.isTablet) 24.dp else 16.dp),
             pageSpacing = 12.dp,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
@@ -356,8 +359,10 @@ private fun MarqueeBannerPager(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(18.dp))
+                    .then(
+                        if (layout.isTablet) Modifier.height(206.dp) else Modifier.aspectRatio(16f / 9f),
+                    )
+                    .clip(RoundedCornerShape(16.dp))
                     .background(AniBoxColors.palette.bg2)
                     .clickable { onClickItem(item) },
             ) {

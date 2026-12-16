@@ -342,7 +342,6 @@ fun LibraryScreen(
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
         label = "discover_subscreen_top_pad",
     )
-    val contentStartPad = if (layout.isTablet) 80.dp else 0.dp
 
     // 真悬浮液态玻璃顶栏 + 底层全屏内容（顶部支持原生下拉刷新，指示器避开悬浮顶栏）
     val refreshState = rememberPullToRefreshState()
@@ -374,9 +373,7 @@ fun LibraryScreen(
             AnimatedContent(
                 targetState = activeTab,
                 transitionSpec = { GlasmioMotion.tabSwitchTransition() },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = contentStartPad),
+                modifier = Modifier.fillMaxSize(),
                 label = "discoverMainTabSwitch",
             ) { currentDiscoverTab ->
             when (currentDiscoverTab) {

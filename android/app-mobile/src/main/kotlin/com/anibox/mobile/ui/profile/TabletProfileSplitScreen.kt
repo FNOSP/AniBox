@@ -3,10 +3,15 @@ package com.anibox.mobile.ui.profile
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -213,7 +218,101 @@ internal fun TabletProfileSplitScreen(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 56.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // 顶部飞牛账号卡
+            // 顶部显眼品牌署名 + GitHub & 官网快捷入口（首屏无需滚动即可一眼看见）
+            item(key = "brand_signature_top") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (palette.isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.88f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color(0xFFE59400),
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = "Design by 彩奈",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.text0,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF2F4F8))
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/FNOSP/AniBox")))
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "GitHub",
+                                tint = Color(0xFFE59400),
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "GitHub",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.text0,
+                                maxLines = 1,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF2F4F8))
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://690075.xyz")))
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Language,
+                                contentDescription = "官网",
+                                tint = Color(0xFF3E63DD),
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "690075.xyz",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.text0,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+
+            // 飞牛账号卡
             item(key = "fn_account_card") {
                 val selected = selectedPane == TabletProfilePane.FN_ACCOUNT
                 val cardBg = when {
@@ -332,58 +431,6 @@ internal fun TabletProfileSplitScreen(
                     onClick = { selectedPane = item.pane },
                 )
             }
-
-            // 外链快捷项
-            item(key = "link_github") {
-                SplitSidebarActionRow(
-                    title = "GitHub 星标",
-                    trailing = "FNOSP/AniBox",
-                    icon = Icons.Rounded.Star,
-                    iconBg = Color(0xFFE59400),
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/FNOSP/AniBox")))
-                        }
-                    },
-                )
-            }
-            item(key = "link_site") {
-                SplitSidebarActionRow(
-                    title = "AniBox 官网",
-                    trailing = "690075.xyz",
-                    icon = Icons.Rounded.Language,
-                    iconBg = Color(0xFF3E63DD),
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://690075.xyz")))
-                        }
-                    },
-                )
-            }
-
-            // 底部 Design by 彩奈 落款
-            item(key = "signature") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = palette.text2,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = "Design by 彩奈",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.text2,
-                    )
-                }
-            }
         }
 
         // 发丝分隔线
@@ -408,7 +455,13 @@ internal fun TabletProfileSplitScreen(
                 AnimatedContent(
                     targetState = selectedPane,
                     transitionSpec = {
-                        fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                        (fadeIn(tween(240)) +
+                            slideInVertically(
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f),
+                                initialOffsetY = { it / 16 },
+                            ) +
+                            scaleIn(tween(240), initialScale = 0.985f)) togetherWith
+                            (fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.99f))
                     },
                     label = "tabletProfilePane",
                 ) { pane ->
@@ -426,11 +479,15 @@ private fun SplitSidebarRow(
     onClick: () -> Unit,
 ) {
     val palette = AniBoxColors.palette
-    val rowBg = when {
-        selected && palette.isDark -> Color.White.copy(alpha = 0.14f)
-        selected -> Color.White
-        else -> Color.Transparent
-    }
+    val rowBg by animateColorAsState(
+        targetValue = when {
+            selected && palette.isDark -> Color.White.copy(alpha = 0.14f)
+            selected -> Color.White
+            else -> Color.Transparent
+        },
+        animationSpec = tween(180),
+        label = "splitSidebarRowBg_${item.pane.name}",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()

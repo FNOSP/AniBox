@@ -142,7 +142,17 @@ class AndroidCspSpiderRuntime(context: Context) {
                 else -> ""
             }
             if (resolvedUrl.isBlank()) {
-                throw IllegalStateException("插件未解析出有效播放地址（可能需要网盘登录或独立解析）")
+                throw IllegalStateException("该源未解析出有效播放地址，请切换其他源")
+            }
+            val lowResolved = resolvedUrl.lowercase()
+            if (lowResolved.contains("://127.0.0.1") ||
+                lowResolved.contains("://localhost") ||
+                lowResolved.startsWith("magnet:") ||
+                lowResolved.startsWith("thunder:") ||
+                lowResolved.startsWith("ed2k:") ||
+                lowResolved.startsWith("jianpian:")
+            ) {
+                throw IllegalStateException("该源需要网盘登录或本地代理，请切换其他可用源")
             }
 
             var ua = obj.optString("ua", "").trim()

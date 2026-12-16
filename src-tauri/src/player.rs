@@ -224,7 +224,9 @@ pub fn build_potplayer_args(
     subs: &[String],
 ) -> Vec<String> {
     let mut args = vec![url.to_string()];
-    if should_seek(resume_secs, duration_secs) {
+    if resume_secs < 0.0 {
+        args.push("/seek=00:00:00".into());
+    } else if should_seek(resume_secs, duration_secs) {
         args.push(format!("/seek={}", format_seek(resume_secs)));
     }
     for s in subs {
@@ -553,7 +555,12 @@ async fn launch_mpv(
     // [lc-1841] 续播点兜底：mpv 的 watch-later 在 Windows 强杀退出时会丢（见
     // mpv.rs shutdown 注释），显式 --start 用服务端进度保底起播；mpv.rs 会在首个
     // file-loaded 后把 start 清回 none，整季列表切下一集不会被误 seek。
-    if should_seek(resume_secs, duration_secs) {
+    let force_restart = resume_secs < 0.0;
+    if force_restart {
+        // 「从头开始播放」：禁用本次 watch-later 自动恢复并强制从 0 秒起播
+        extra.push("--no-resume-playback".into());
+        extra.push("--start=0".into());
+    } else if should_seek(resume_secs, duration_secs) {
         extra.push(format!("--start={}", format_seek(resume_secs)));
     }
     let mut slot = state.mpv.lock().await;
@@ -769,10 +776,21 @@ async fn launch_mpv(
             // [lc-1841] 复用会话的续播点：loadfile 前把 start 写成进度（加载时消费），
             // file-loaded 后由 mpv.rs 事件循环清回 none；本地 watch-later 若存在，
             // 其恢复发生在加载时、会覆盖这里的值（两处进度本就同源近似）。
-            if should_seek(resume_secs, duration_secs) {
+            if force_restart {
+                // 复用热驻留会话「从头开始播放」：关闭 resume-playback 并强制从 0 秒加载
                 let _ = m
-                    .command_no_reply(json!(["set", "start", format_seek(resume_secs)]))
+                    .command_no_reply(json!(["set", "resume-playback", "no"]))
                     .await;
+                let _ = m.command_no_reply(json!(["set", "start", "0"])).await;
+            } else {
+                let _ = m
+                    .command_no_reply(json!(["set", "resume-playback", "yes"]))
+                    .await;
+                if should_seek(resume_secs, duration_secs) {
+                    let _ = m
+                        .command_no_reply(json!(["set", "start", format_seek(resume_secs)]))
+                        .await;
+                }
             }
             // [fix] 复用会话加载：
             // 1. 必须先经 `set_property` 重置 `playlist-start`（冷启动时的 `--playlist-start=N`

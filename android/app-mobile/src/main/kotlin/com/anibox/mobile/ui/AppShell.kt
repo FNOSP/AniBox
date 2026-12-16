@@ -70,6 +70,7 @@ private sealed interface AppRoute {
         val targetGuid: String?,
         val episodes: List<FnEpisode> = emptyList(),
         val preferredMediaGuid: String? = null,
+        val fromStart: Boolean = false,
         val directRequest: PlaybackRequest? = null,
         val onlinePlayContext: OnlinePlayContext? = null,
         val returnToDiagnosticsLab: Boolean = false,
@@ -232,6 +233,9 @@ fun AppShell(
                             onToggleTheme = onToggleTheme,
                             onOpenPlayer = { guid ->
                                 route = AppRoute.Player(targetGuid = guid, backTo = AppRoute.Main)
+                            },
+                            onRestartPlayer = { guid ->
+                                route = AppRoute.Player(targetGuid = guid, fromStart = true, backTo = AppRoute.Main)
                             },
                             onOpenDetail = { itemGuid ->
                                 route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
@@ -470,6 +474,7 @@ fun AppShell(
                     initialGuid = playerRoute.targetGuid,
                     initialEpisodes = playerRoute.episodes,
                     preferredMediaGuid = playerRoute.preferredMediaGuid,
+                    fromStart = playerRoute.fromStart,
                     directRequest = playerRoute.directRequest,
                     onlinePlayContext = playerRoute.onlinePlayContext,
                     onProgressReported = { homeRefreshSignal++ },

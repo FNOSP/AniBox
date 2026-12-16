@@ -109,6 +109,7 @@ fun HomeShowcaseLayout(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
     onOpenPlayer: (String?) -> Unit,
+    onRestartPlayer: (String) -> Unit = { onOpenPlayer(it) },
     onOpenDetail: (String) -> Unit,
     onOpenLibrary: (String, String) -> Unit = { _, _ -> },
     onOpenLibraryFolder: (String, String, FnMediaItem) -> Unit = { _, _, _ -> },
@@ -568,7 +569,7 @@ fun HomeShowcaseLayout(
                 repository = repository,
                 onDismiss = { actionTarget = null },
                 onPlayContinue = { guid -> onOpenPlayer(guid) },
-                onRestartPlay = { guid -> onOpenPlayer(guid) },
+                onRestartPlay = { guid -> onRestartPlayer(guid) },
                 onMutated = onRefresh,
             )
         }

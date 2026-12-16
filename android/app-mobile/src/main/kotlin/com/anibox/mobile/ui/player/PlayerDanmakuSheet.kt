@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.network.DandanplayAnimeCandidate
 import com.anibox.core.network.DandanplayClient
+import com.anibox.core.network.DandanplayEpisodeCandidate
 import com.anibox.core.network.DandanplayMatchResult
 import com.anibox.mobile.ui.profile.DanmakuSourceStore
 import kotlinx.coroutines.async
@@ -184,6 +185,228 @@ fun PlayerDanmakuSheetContent(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+        // 2. 手动匹配弹幕（紧贴弹幕总开关下方，免滚动直达）
+        val loadEpisodeDanmaku: (DandanplayAnimeCandidate, DandanplayEpisodeCandidate) -> Unit = { animeItem, ep ->
+            if (loadingEpId == null) {
+                loadingEpId = ep.episodeId
+                searchHint = null
+                scope.launch {
+                    val isCustomSrc = animeItem.sourceBaseUrl.isNotBlank() &&
+                        enabledCustomSources.any {
+                            it.baseUrl.trimEnd('/').equals(animeItem.sourceBaseUrl.trimEnd('/'), ignoreCase = true)
+                        }
+                    val targetClient = if (isCustomSrc) {
+                        DandanplayClient(
+                            appId = "",
+                            appSecret = "",
+                            baseUrl = animeItem.sourceBaseUrl,
+                            token = animeItem.sourceToken,
+                            sourceName = animeItem.sourceName,
+                        )
+                    } else {
+                        dandanplayClient
+                    }
+                    val res = runCatching {
+                        targetClient.fetchCommentsByEpisodeId(
+                            episodeId = ep.episodeId,
+                            animeTitle = animeItem.animeTitle,
+                            episodeTitle = ep.episodeTitle,
+                        )
+                    }.getOrElse {
+                        DandanplayMatchResult(
+                            animeTitle = animeItem.animeTitle,
+                            episodeTitle = ep.episodeTitle,
+                            episodeId = ep.episodeId,
+                            statusNote = "弹幕拉取失败：${it.message ?: "网络异常"}",
+                        )
+                    }
+                    loadingEpId = null
+                    if (res.items.isNotEmpty()) {
+                        onApplyMatch(res)
+                    } else {
+                        searchHint = res.statusNote
+                        onApplyMatch(res)
+                    }
+                }
+            }
+        }
+
+        DmSectionLabel("手动匹配弹幕")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (queryText.isEmpty()) {
+                    Text("输入番剧或电影名称搜索", color = PlayerGlassTokens.MutedText, fontSize = 12.sp)
+                }
+                BasicTextField(
+                    value = queryText,
+                    onValueChange = { queryText = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
+                    cursorBrush = SolidColor(PlayerGlassTokens.SeekFg),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color.White.copy(alpha = 0.18f))
+                    .clickable(onClick = triggerSearch)
+                    .padding(horizontal = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (searching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        color = Color.White,
+                        strokeWidth = 1.8.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "搜索弹幕",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        searchHint?.let { hint ->
+            Text(text = hint, color = PlayerGlassTokens.MutedText, fontSize = 11.sp)
+        }
+
+        val anime = selectedAnime
+        if (anime != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedAnime = null }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回作品列表",
+                    tint = PlayerGlassTokens.SeekFg,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = anime.animeTitle,
+                    color = PlayerGlassTokens.SeekFg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                anime.episodes.forEachIndexed { idx, ep ->
+                    val isLikelyCurrent = (idx + 1) == activeEpisodeNum
+                    val isLoading = loadingEpId == ep.episodeId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isLikelyCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent
+                            )
+                            .clickable { loadEpisodeDanmaku(anime, ep) }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = ep.episodeTitle.ifBlank { "第 ${idx + 1} 集" },
+                            color = if (isLikelyCurrent) PlayerGlassTokens.SeekFg else Color.White,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isLoading) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                color = PlayerGlassTokens.SeekFg,
+                                strokeWidth = 1.6.dp,
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (candidates.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                candidates.forEach { cand ->
+                    val singleEp = cand.episodes.singleOrNull()
+                    val isLoadingSingle = singleEp != null && loadingEpId == singleEp.episodeId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                if (singleEp != null) {
+                                    loadEpisodeDanmaku(cand, singleEp)
+                                } else {
+                                    selectedAnime = cand
+                                }
+                            }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = cand.animeTitle,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = listOf(cand.sourceName, cand.typeDescription, "共 ${cand.episodes.size} 集")
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" / "),
+                                color = PlayerGlassTokens.MutedText,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (isLoadingSingle) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                color = PlayerGlassTokens.SeekFg,
+                                strokeWidth = 1.6.dp,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -367,185 +590,6 @@ fun PlayerDanmakuSheetContent(
                 checked = config.massiveMode,
                 onCheckedChange = { onUpdateConfig(config.copy(massiveMode = it)) },
             )
-        }
-
-        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-
-        // 6. 手动匹配区（自动预填作品名）
-        DmSectionLabel("手动匹配弹幕")
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (queryText.isEmpty()) {
-                    Text("输入番剧名称搜索", color = PlayerGlassTokens.MutedText, fontSize = 12.sp)
-                }
-                BasicTextField(
-                    value = queryText,
-                    onValueChange = { queryText = it },
-                    singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
-                    cursorBrush = SolidColor(PlayerGlassTokens.SeekFg),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(Color.White.copy(alpha = 0.18f))
-                    .clickable(onClick = triggerSearch)
-                    .padding(horizontal = 11.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (searching) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(15.dp),
-                        color = Color.White,
-                        strokeWidth = 1.8.dp,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "搜索弹幕",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
-        searchHint?.let { hint ->
-            Text(text = hint, color = PlayerGlassTokens.MutedText, fontSize = 11.sp)
-        }
-
-        val anime = selectedAnime
-        if (anime != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { selectedAnime = null }
-                    .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回作品列表",
-                    tint = PlayerGlassTokens.SeekFg,
-                    modifier = Modifier.size(15.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = anime.animeTitle,
-                    color = PlayerGlassTokens.SeekFg,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                anime.episodes.forEachIndexed { idx, ep ->
-                    val isLikelyCurrent = (idx + 1) == activeEpisodeNum
-                    val isLoading = loadingEpId == ep.episodeId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (isLikelyCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent
-                            )
-                            .clickable {
-                                if (loadingEpId == null) {
-                                    loadingEpId = ep.episodeId
-                                    scope.launch {
-                                        val targetClient = if (anime.sourceBaseUrl.isNotBlank() &&
-                                            !anime.sourceBaseUrl.contains("api.dandanplay.net", true)
-                                        ) {
-                                            DandanplayClient(
-                                                appId = "",
-                                                appSecret = "",
-                                                baseUrl = anime.sourceBaseUrl,
-                                                token = anime.sourceToken,
-                                                sourceName = anime.sourceName,
-                                            )
-                                        } else {
-                                            dandanplayClient
-                                        }
-                                        val res = targetClient.fetchCommentsByEpisodeId(
-                                            episodeId = ep.episodeId,
-                                            animeTitle = anime.animeTitle,
-                                            episodeTitle = ep.episodeTitle,
-                                        )
-                                        onApplyMatch(res)
-                                        loadingEpId = null
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = ep.episodeTitle.ifBlank { "第 ${idx + 1} 集" },
-                            color = if (isLikelyCurrent) PlayerGlassTokens.SeekFg else Color.White,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (isLoading) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(13.dp),
-                                color = PlayerGlassTokens.SeekFg,
-                                strokeWidth = 1.6.dp,
-                            )
-                        }
-                    }
-                }
-            }
-        } else if (candidates.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                candidates.forEach { cand ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { selectedAnime = cand }
-                            .padding(horizontal = 6.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = cand.animeTitle,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = listOf(cand.typeDescription, "共 ${cand.episodes.size} 集")
-                                .filter { it.isNotBlank() }
-                                .joinToString(" / "),
-                            color = PlayerGlassTokens.MutedText,
-                            fontSize = 11.sp,
-                        )
-                    }
-                }
-            }
         }
     }
 }

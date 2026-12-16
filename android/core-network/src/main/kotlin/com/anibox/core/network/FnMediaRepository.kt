@@ -233,15 +233,58 @@ class FnMediaRepository(
             }.awaitAll()
         }
 
+        // 同样为电影条目（play/list 里返回的往往是 16:9 横图）查询 /v/api/v1/item/{movieGuid} 换取真正 2:3 竖版海报
+        val movieGuids = raw
+            .filter { item ->
+                item.type.equals("Movie", ignoreCase = true) &&
+                    item.guid.isNotBlank() &&
+                    !seasonEnrichCache.containsKey("movie:${item.guid}")
+            }
+            .map { it.guid }
+            .distinct()
+            .take(60)
+
+        for (chunk in movieGuids.chunked(6)) {
+            chunk.map { movieGuid ->
+                async(Dispatchers.IO) {
+                    val poster = runCatching {
+                        val resp = apiClient.call(
+                            session.server,
+                            "/v/api/v1/item/$movieGuid",
+                            "GET",
+                            session.token,
+                            null,
+                        )
+                        val data = resp["data"] as? JsonObject ?: resp
+                        extractImagePath(data, listOf("posters", "poster", "cover"))
+                    }.getOrNull()
+                    if (!poster.isNullOrBlank()) {
+                        seasonEnrichCache["movie:$movieGuid"] = SeasonEnrichMeta(
+                            seriesGuid = movieGuid,
+                            posterPath = poster,
+                        )
+                    }
+                }
+            }.awaitAll()
+        }
+
         // 应用竖版海报与剧 guid，并按作品去重（同一部剧多集只保留最新一条）
         val seenKeys = LinkedHashSet<String>()
         buildList {
             for (item in raw) {
-                val meta = if (item.parentGuid.isNotBlank()) seasonEnrichCache[item.parentGuid] else null
+                val meta = when {
+                    item.type.equals("Movie", ignoreCase = true) -> seasonEnrichCache["movie:${item.guid}"]
+                    item.parentGuid.isNotBlank() -> seasonEnrichCache[item.parentGuid]
+                    else -> null
+                }
                 val enriched = if (meta != null) {
                     item.copy(
                         posterPath = meta.posterPath?.takeIf { it.isNotBlank() } ?: item.posterPath,
-                        parentGuid = meta.seriesGuid.ifBlank { item.parentGuid },
+                        parentGuid = if (item.type.equals("Movie", ignoreCase = true)) {
+                            item.parentGuid
+                        } else {
+                            meta.seriesGuid.ifBlank { item.parentGuid }
+                        },
                     )
                 } else {
                     item

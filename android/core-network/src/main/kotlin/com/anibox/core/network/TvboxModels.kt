@@ -13,6 +13,7 @@ enum class TvboxSourceKind(val badge: String) {
     MACCMS("JSON"),
     XML("XML"),
     T4("T4"),
+    CSP("CSP"),
 }
 
 @Serializable
@@ -23,6 +24,7 @@ data class TvboxVodSource(
     val api: String,
     val ext: String = "",
     val referer: String = "",
+    val jar: String = "",
     val enabled: Boolean = true,
 )
 

@@ -44,11 +44,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.anibox.core.network.TvboxClient
 import com.anibox.core.network.TvboxConfigParser
 import com.anibox.core.network.TvboxImportPreview
 import com.anibox.core.network.TvboxSourceKind
 import com.anibox.core.network.TvboxVodSource
+import com.anibox.mobile.tvbox.MobileTvboxEngine
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 import kotlinx.coroutines.launch
@@ -73,7 +73,7 @@ fun TvboxSourcesPage(
     val palette = AniBoxColors.palette
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val client = remember { TvboxClient() }
+    val engine = remember(context) { MobileTvboxEngine.get(context) }
     val storeState by TvboxSourceStore.observe(context).collectAsState()
 
     var configUrl by remember(storeState.lastConfigUrl) { mutableStateOf(storeState.lastConfigUrl) }
@@ -186,7 +186,7 @@ fun TvboxSourcesPage(
                                 importMsg = ""
                                 preview = null
                                 scope.launch {
-                                    client.fetchAndParseConfig(configUrl).fold(
+                                    engine.fetchAndParseConfig(configUrl).fold(
                                         onSuccess = { preview = it },
                                         onFailure = { importErr = it.message ?: "解析配置失败" },
                                     )
@@ -262,6 +262,7 @@ fun TvboxSourcesPage(
                     val macCount = p.vodSources.count { it.kind == TvboxSourceKind.MACCMS }
                     val xmlCount = p.vodSources.count { it.kind == TvboxSourceKind.XML }
                     val t4Count = p.vodSources.count { it.kind == TvboxSourceKind.T4 }
+                    val cspCount = p.vodSources.count { it.kind == TvboxSourceKind.CSP }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -278,7 +279,7 @@ fun TvboxSourcesPage(
                             color = palette.text0,
                         )
                         Text(
-                            text = "可导入 ${p.vodSources.size} 个点播源（JSON $macCount / XML $xmlCount / T4 $t4Count），${p.liveSources.size} 条直播源",
+                            text = "可导入 ${p.vodSources.size} 个点播源（CSP $cspCount / JSON $macCount / XML $xmlCount / T4 $t4Count），${p.liveSources.size} 条直播源",
                             fontSize = 12.sp,
                             color = palette.text1,
                         )
@@ -339,7 +340,11 @@ fun TvboxSourcesPage(
                         color = palette.text0,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TvboxSourceKind.entries.forEach { k ->
+                        listOf(
+                            TvboxSourceKind.MACCMS,
+                            TvboxSourceKind.XML,
+                            TvboxSourceKind.T4,
+                        ).forEach { k ->
                             val selected = manualKind == k
                             val bg by animateColorAsState(
                                 targetValue = if (selected) palette.primary else if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
@@ -432,7 +437,7 @@ fun TvboxSourcesPage(
             }
         }
 
-        // 4. 已导入点播源列表
+        // 4. 已导入点播源列表（整行固定单排不换行）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -441,13 +446,17 @@ fun TvboxSourcesPage(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "点播源列表（${storeState.vodSources.size}）",
+                text = "点播源（${storeState.vodSources.size}）",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.text1,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -455,13 +464,15 @@ fun TvboxSourcesPage(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = palette.text1,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .clip(CircleShape)
                         .clickable {
                             val restored = TvboxSourceStore.restoreBuiltins(context)
                             importMsg = if (restored > 0) "已补回 $restored 个内置源" else "内置源均已存在"
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                 )
                 if (storeState.vodSources.isNotEmpty()) {
                     Text(
@@ -469,6 +480,8 @@ fun TvboxSourcesPage(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = palette.text1,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable {
@@ -477,7 +490,7 @@ fun TvboxSourcesPage(
                                     enabledCount < storeState.vodSources.size,
                                 )
                             }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                     )
                     Row(
                         modifier = Modifier
@@ -486,7 +499,7 @@ fun TvboxSourcesPage(
                             .clickable(enabled = !testing) {
                                 testing = true
                                 scope.launch {
-                                    val groups = client.searchMulti(storeState.vodSources, "三体")
+                                    val groups = engine.searchMulti(storeState.vodSources, "三体")
                                     testResults = groups.associate { g ->
                                         g.source.id to SourceTestStatus(
                                             ok = g.error.isEmpty(),
@@ -497,9 +510,9 @@ fun TvboxSourcesPage(
                                     testing = false
                                 }
                             }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         if (testing) {
                             CircularProgressIndicator(
@@ -519,6 +532,8 @@ fun TvboxSourcesPage(
                             text = if (testing) "测速中" else "连通测试",
                             fontSize = 12.sp,
                             color = palette.text0,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }

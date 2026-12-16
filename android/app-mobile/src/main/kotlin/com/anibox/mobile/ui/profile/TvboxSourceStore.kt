@@ -101,10 +101,10 @@ object TvboxSourceStore {
         var addedVod = 0
         var addedLive = 0
         update(context) { cur ->
-            val existingVodKeys = cur.vodSources.map { "${it.kind}|${it.api}|${it.ext}" }.toMutableSet()
+            val existingVodKeys = cur.vodSources.map { "${it.kind}|${it.api}|${it.ext}|${it.jar}" }.toMutableSet()
             val mergedVod = cur.vodSources.toMutableList()
             for (src in newVodSources) {
-                val key = "${src.kind}|${src.api}|${src.ext}"
+                val key = "${src.kind}|${src.api}|${src.ext}|${src.jar}"
                 if (existingVodKeys.add(key)) {
                     mergedVod += src
                     addedVod++
@@ -217,6 +217,7 @@ object TvboxSourceStore {
                     put("api", src.api)
                     put("ext", src.ext)
                     put("referer", src.referer)
+                    put("jar", src.jar)
                     put("enabled", src.enabled)
                 },
             )
@@ -269,6 +270,7 @@ object TvboxSourceStore {
                             api = api,
                             ext = o.optString("ext", ""),
                             referer = o.optString("referer", ""),
+                            jar = o.optString("jar", ""),
                             enabled = o.optBoolean("enabled", true),
                         ),
                     )

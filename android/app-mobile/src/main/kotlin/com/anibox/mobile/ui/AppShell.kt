@@ -353,6 +353,13 @@ fun AppShell(
                         onPlayGuid = { playGuid, epList ->
                             route = AppRoute.Player(targetGuid = playGuid, episodes = epList, backTo = detailRoute)
                         },
+                        onPlayDirect = { req ->
+                            route = AppRoute.Player(
+                                targetGuid = null,
+                                directRequest = req,
+                                backTo = detailRoute,
+                            )
+                        },
                     )
                 }
             }

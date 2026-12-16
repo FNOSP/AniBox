@@ -59,6 +59,7 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSeason
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnStreamInfo
+import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.TmdbDetailExtras
 import com.anibox.core.network.BgmDetailClient
 import com.anibox.core.network.BgmWorkSummary
@@ -91,6 +92,7 @@ fun DetailScreen(
     seedItem: FnMediaItem? = null,
     onBack: () -> Unit,
     onPlayGuid: (String, List<FnEpisode>) -> Unit,
+    onPlayDirect: (PlaybackRequest) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -519,6 +521,15 @@ fun DetailScreen(
                             onPlayEpisode = { ep -> onPlayGuid(ep.guid, episodes) },
                         )
                     }
+                }
+
+                // 3.5 TVBox 在线源搜源与选集播放面板（发现页无本地资源时自动搜索）
+                item(key = "online_sources") {
+                    DetailOnlineSourcesSection(
+                        workTitle = detail?.title.orEmpty(),
+                        autoSearch = isDiscoverOnly,
+                        onPlayDirect = onPlayDirect,
+                    )
                 }
 
                 // 4. 下方极简下划线二级 Tab（媒体规格 / 剧照 / 演职员 / 评价讨论 / 推荐）

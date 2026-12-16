@@ -451,8 +451,15 @@ fun FullPlayerScreen(
         }
     }
 
+    // 自动匹配锁定标记：用户手动匹配当前集后，防止后续异步自动匹配或元数据更新冲掉手动选定的弹幕
+    var manualMatchedKey by remember { mutableStateOf<String?>(null) }
+
     // 真实弹幕自动匹配：按剧名 + 季/集号从弹弹play 与已启用的自建弹幕源（danmu_api）并发拉取并合并去重（直播跳过）
     LaunchedEffect(currentGuid, seriesTitle, activeSeasonNum, activeEpisodeNum, activePlayInfo?.isLive, danmakuReloadTick) {
+        val activeKey = currentGuid ?: directRequest?.url.orEmpty()
+        if (manualMatchedKey != null && manualMatchedKey == activeKey) {
+            return@LaunchedEffect
+        }
         if (activePlayInfo?.isLive == true) {
             danmakuItems = emptyList()
             danmakuStatus = ""
@@ -494,6 +501,11 @@ fun FullPlayerScreen(
                 }
             }
             primaryDeferred.await() to customDeferreds.awaitAll().filterNotNull()
+        }
+
+        // 若在自动匹配请求期间用户已手动选定弹幕，放弃本次自动结果，绝不覆写
+        if (manualMatchedKey != null && manualMatchedKey == activeKey) {
+            return@LaunchedEffect
         }
 
         val mergedMap = LinkedHashMap<String, DanmakuItem>()
@@ -1017,7 +1029,9 @@ fun FullPlayerScreen(
                         danmakuStore.save(nextCfg)
                     },
                     onApplyManualDanmaku = { res ->
-                        danmakuItems = res.items
+                        manualMatchedKey = currentGuid ?: directRequest?.url.orEmpty()
+                        // 生成全新列表引用，确保 DanmakuView 必定触发 relayout 与时间轴重同步
+                        danmakuItems = res.items.toList()
                         danmakuStatus = res.statusNote
                         danmakuMatchTitle = listOf(res.animeTitle, res.episodeTitle)
                             .filter { it.isNotBlank() }
@@ -1028,7 +1042,10 @@ fun FullPlayerScreen(
                         skipToast = res.statusNote
                         activeSheet = null
                     },
-                    onReloadDanmaku = { danmakuReloadTick++ },
+                    onReloadDanmaku = {
+                        manualMatchedKey = null
+                        danmakuReloadTick++
+                    },
                     onSelectEpisode = { ep ->
                         if (onlinePlayContext != null && ep.guid.startsWith("online:")) {
                             val idx = ep.guid.removePrefix("online:").toIntOrNull()

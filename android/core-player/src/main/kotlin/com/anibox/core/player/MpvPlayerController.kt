@@ -371,20 +371,25 @@ class MpvPlayerController(
         val instance = mpv ?: return
         when (mode) {
             VideoAspectMode.FIT -> {
+                instance.setPropertyString("keepaspect", "yes")
                 instance.setPropertyString("panscan", "0")
                 instance.setPropertyString("video-aspect-override", "-1")
             }
             VideoAspectMode.FILL -> {
+                instance.setPropertyString("keepaspect", "yes")
                 instance.setPropertyString("video-aspect-override", "-1")
                 instance.setPropertyString("panscan", "1")
             }
             VideoAspectMode.RATIO_16_9 -> {
+                instance.setPropertyString("keepaspect", "yes")
                 instance.setPropertyString("panscan", "0")
                 instance.setPropertyString("video-aspect-override", "16:9")
             }
-            VideoAspectMode.RATIO_4_3 -> {
+            VideoAspectMode.STRETCH -> {
+                // 关闭宽高比锁定 + panscan=0：上下左右拉伸铺满屏幕且不裁切任何画面
                 instance.setPropertyString("panscan", "0")
-                instance.setPropertyString("video-aspect-override", "4:3")
+                instance.setPropertyString("video-aspect-override", "-1")
+                instance.setPropertyString("keepaspect", "no")
             }
         }
         _state.value = _state.value.copy(aspectMode = mode)

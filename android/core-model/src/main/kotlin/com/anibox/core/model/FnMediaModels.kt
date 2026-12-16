@@ -83,6 +83,7 @@ data class FnPlayInfo(
     val headers: Map<String, String> = emptyMap(),
     val resumeSec: Double = 0.0,
     val durationSec: Double = 0.0,
+    val isLive: Boolean = false,
 )
 
 @Serializable

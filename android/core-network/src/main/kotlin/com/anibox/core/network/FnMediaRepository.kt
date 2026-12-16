@@ -59,18 +59,25 @@ class FnMediaRepository(
             val continueDeferred = async { runCatching { fetchContinueWatching(session) }.getOrDefault(emptyList()) }
 
             val libraries = libsDeferred.await()
+            // 并发拉取全部媒体库的首页预览，避免排在后面的个人视频库或直播库在首页无数据
+            val itemsPairs = libraries.map { lib ->
+                async {
+                    val list = runCatching { fetchLibraryItems(session, lib.guid, pageSize = 18) }
+                        .getOrDefault(emptyList())
+                    lib.guid to list
+                }
+            }.awaitAll()
             val itemsMap = linkedMapOf<String, List<FnMediaItem>>()
-            libraries.take(6).forEach { lib ->
-                val list = runCatching { fetchLibraryItems(session, lib.guid, pageSize = 18) }
-                    .getOrDefault(emptyList())
-                itemsMap[lib.guid] = list
-            }
+            itemsPairs.forEach { (guid, list) -> itemsMap[guid] = list }
 
-            // 轮播图只取真实剧集 / 电影（Movie / TV），不拿 continueWatching 的单集截图
+            // 轮播图只取真实剧集 / 电影（Movie / TV），不拿单集截图、个人视频文件夹或直播频道
             val heroCandidates = itemsMap.values
                 .flatten()
                 .distinctBy { it.guid }
-                .filter { it.type != "Episode" && (!it.backdropPath.isNullOrBlank() || !it.posterPath.isNullOrBlank()) }
+                .filter {
+                    it.type in setOf("Movie", "TV") &&
+                        (!it.backdropPath.isNullOrBlank() || !it.posterPath.isNullOrBlank())
+                }
                 .take(6)
 
             // 并发拉取前 6 张轮播图的详情，补齐清晰的 backdrops 与透明底 logo
@@ -78,9 +85,11 @@ class FnMediaRepository(
                 async { enrichHeroDetail(session, candidate) }
             }.awaitAll()
 
+            val continueList = continueDeferred.await().filter { it.type != "LiveChannel" }
+
             FnHomeData(
                 libraries = libraries,
-                continueWatching = continueDeferred.await(),
+                continueWatching = continueList,
                 itemsByLibrary = itemsMap,
                 heroItems = enrichedHeroes,
             )
@@ -146,27 +155,49 @@ class FnMediaRepository(
         ancestorGuid: String,
         page: Int = 1,
         pageSize: Int = 18,
-    ): List<FnMediaItem> = fetchLibraryPage(session, ancestorGuid, page, pageSize).items
+        parentGuid: String? = null,
+    ): List<FnMediaItem> = fetchLibraryPage(session, ancestorGuid, page, pageSize, parentGuid).items
 
     suspend fun fetchLibraryPage(
         session: FnSession,
         ancestorGuid: String,
         page: Int = 1,
         pageSize: Int = 24,
+        parentGuid: String? = null,
     ): FnPagedItems {
-        val body = buildJsonObject {
-            put("ancestor_guid", JsonPrimitive(ancestorGuid))
-            put("exclude_grouped_video", JsonPrimitive(1))
-            put("sort_type", JsonPrimitive("DESC"))
-            put("sort_column", JsonPrimitive("create_time"))
-            put("page", JsonPrimitive(page))
-            put("page_size", JsonPrimitive(pageSize))
-            put(
-                "tags",
-                buildJsonObject {
-                    put("type", JsonArray(listOf(JsonPrimitive("Movie"), JsonPrimitive("TV"))))
-                },
+        val browseTypes = JsonArray(
+            listOf(
+                JsonPrimitive("Movie"),
+                JsonPrimitive("TV"),
+                JsonPrimitive("Directory"),
+                JsonPrimitive("Video"),
+                JsonPrimitive("LiveChannel"),
             )
+        )
+        // 对齐桌面端 src-tauri/src/lib.rs get_items：
+        // - 文件夹钻取：只传 parent_guid，exclude_grouped_video=0（传 1 会让原始视频文件夹返回空），sort_title ASC
+        // - 库根浏览：只传 ancestor_guid，exclude_grouped_video=1，create_time DESC
+        val trimmedParent = parentGuid?.trim().orEmpty()
+        val body = if (trimmedParent.isNotEmpty()) {
+            buildJsonObject {
+                put("parent_guid", JsonPrimitive(trimmedParent))
+                put("exclude_grouped_video", JsonPrimitive(0))
+                put("sort_type", JsonPrimitive("ASC"))
+                put("sort_column", JsonPrimitive("sort_title"))
+                put("page", JsonPrimitive(page))
+                put("page_size", JsonPrimitive(pageSize))
+                put("tags", buildJsonObject { put("type", browseTypes) })
+            }
+        } else {
+            buildJsonObject {
+                put("ancestor_guid", JsonPrimitive(ancestorGuid))
+                put("exclude_grouped_video", JsonPrimitive(1))
+                put("sort_type", JsonPrimitive("DESC"))
+                put("sort_column", JsonPrimitive("create_time"))
+                put("page", JsonPrimitive(page))
+                put("page_size", JsonPrimitive(pageSize))
+                put("tags", buildJsonObject { put("type", browseTypes) })
+            }
         }
         val resp = apiClient.call(session.server, "/v/api/v1/item/list", "POST", session.token, body)
         val items = extractArray(resp).mapNotNull { parseMediaItem(it) }
@@ -332,21 +363,51 @@ class FnMediaRepository(
     }
 
     /**
-     * 真实播放取链：POST /v/api/v1/play/info -> 构造无损直链 /v/api/v1/media/range/{media_guid} + 鉴权头。
-     * 若传入的是剧级 guid（TV），自动降钻取第 1 季第 1 集再取链。
+     * 真实播放取链：POST /v/api/v1/play/info
+     * - 直播频道（live_channels[].path）：对齐桌面端 pick_live_channel，直接返回直播直链，不走 media/range；
+     * - 常规视频/个人视频：构造无损直链 /v/api/v1/media/range/{media_guid} + 鉴权头；
+     * - 若传入的是剧级 guid（TV），自动降钻取第 1 季第 1 集再取链。
      */
     suspend fun fetchPlayInfo(session: FnSession, targetGuid: String): Result<FnPlayInfo> = runCatching {
         var resolvedGuid = targetGuid.trim()
         var infoObj = callPlayInfoRaw(session, resolvedGuid)
+
+        // 直播频道优先判定：飞牛直播的 play/info 顶层返回 live_channels[]，无 media_guid
+        val livePicked = infoObj?.let { pickLiveChannel(it) }
+        if (infoObj != null && livePicked != null) {
+            val (liveUrl, channelLineName) = livePicked
+            val itemObj = infoObj["item"] as? JsonObject
+            val liveTitle = itemObj?.str("title")
+                ?: itemObj?.str("name")
+                ?: infoObj.str("title")
+                ?: infoObj.str("name")
+                ?: channelLineName
+                ?: "电视直播"
+            return@runCatching FnPlayInfo(
+                itemGuid = infoObj.str("guid") ?: resolvedGuid,
+                mediaGuid = "",
+                title = liveTitle,
+                streamUrl = liveUrl,
+                headers = emptyMap(),
+                resumeSec = 0.0,
+                durationSec = 0.0,
+                isLive = true,
+            )
+        }
+
         var mediaGuid = infoObj?.str("media_guid").orEmpty()
 
         // 剧级 / 季级 guid 直接调 play/info 可能没有 media_guid -> 自动查第一季第一集
         if (mediaGuid.isEmpty()) {
+            val itemType = infoObj?.str("type").orEmpty()
+            if (itemType in setOf("Directory", "Folder")) {
+                error("该条目是文件夹，请进入文件夹后选择具体视频播放")
+            }
             val seasons = runCatching { fetchSeasons(session, resolvedGuid) }.getOrDefault(emptyList())
             val firstSeasonGuid = seasons.firstOrNull()?.guid ?: resolvedGuid
             val episodes = runCatching { fetchEpisodes(session, firstSeasonGuid) }.getOrDefault(emptyList())
             val firstEp = episodes.firstOrNull()
-                ?: error("该条目下暂无可播放的视频剧集")
+                ?: error("该条目下暂无可播放的视频")
             resolvedGuid = firstEp.guid
             infoObj = callPlayInfoRaw(session, resolvedGuid)
             mediaGuid = infoObj?.str("media_guid").orEmpty()
@@ -412,6 +473,22 @@ class FnMediaRepository(
             resumeSec = infoObj.double("ts") ?: itemObj?.double("ts") ?: 0.0,
             durationSec = infoObj.double("duration") ?: itemObj?.double("duration") ?: 0.0,
         )
+    }
+
+    private fun pickLiveChannel(infoObj: JsonObject): Pair<String, String?>? {
+        val arr = infoObj["live_channels"] as? JsonArray ?: return null
+        val candidates = arr.mapNotNull { it as? JsonObject }
+        val playable = candidates.firstOrNull { ch ->
+            val path = ch.str("path")?.trim().orEmpty()
+            val canPlay = ch.int("can_play") ?: 1
+            path.isNotEmpty() && canPlay != 0
+        } ?: candidates.firstOrNull { ch ->
+            !ch.str("path").isNullOrBlank()
+        } ?: return null
+        val path = playable.str("path")?.trim().orEmpty()
+        if (path.isEmpty()) return null
+        val name = playable.str("file_name")?.trim()?.takeIf { it.isNotEmpty() }
+        return path to name
     }
 
     private fun extractDirectLinkFromPlayInfo(infoObj: JsonObject): String? {

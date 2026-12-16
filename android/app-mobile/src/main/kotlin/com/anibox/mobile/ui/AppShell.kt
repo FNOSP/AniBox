@@ -96,6 +96,8 @@ fun AppShell(
     var tabCollapsed by remember { mutableStateOf(false) }
     var scrollToTopSignal by remember { mutableIntStateOf(0) }
     var homeRefreshSignal by remember { mutableIntStateOf(0) }
+    var discoverScrollToTopSignal by remember { mutableIntStateOf(0) }
+    var discoverRefreshSignal by remember { mutableIntStateOf(0) }
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
     var profileSubPageOpen by remember { mutableStateOf(false) }
     var lastLibraryRoute by remember { mutableStateOf<AppRoute.Library?>(null) }
@@ -225,6 +227,8 @@ fun AppShell(
                         MainTab.DISCOVER -> LibraryScreen(
                             session = session,
                             repository = mediaRepository,
+                            scrollToTopSignal = discoverScrollToTopSignal,
+                            refreshSignal = discoverRefreshSignal,
                             onOpenDetail = { itemGuid ->
                                 route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
                             },
@@ -302,10 +306,34 @@ fun AppShell(
                         backdropOriginInRoot = contentOriginInRoot,
                         onExpand = {
                             tabCollapsed = false
-                            scrollToTopSignal++
+                            when (currentTab) {
+                                MainTab.HOME -> {
+                                    scrollToTopSignal++
+                                    homeRefreshSignal++
+                                }
+                                MainTab.DISCOVER -> {
+                                    discoverScrollToTopSignal++
+                                    discoverRefreshSignal++
+                                }
+                                MainTab.PROFILE -> Unit
+                            }
                         },
-                        onSelect = {
-                            currentTab = it
+                        onSelect = { clicked ->
+                            if (clicked == currentTab) {
+                                when (clicked) {
+                                    MainTab.HOME -> {
+                                        scrollToTopSignal++
+                                        homeRefreshSignal++
+                                    }
+                                    MainTab.DISCOVER -> {
+                                        discoverScrollToTopSignal++
+                                        discoverRefreshSignal++
+                                    }
+                                    MainTab.PROFILE -> Unit
+                                }
+                            } else {
+                                currentTab = clicked
+                            }
                             tabCollapsed = false
                         },
                     )

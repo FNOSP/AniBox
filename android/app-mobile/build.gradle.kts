@@ -162,6 +162,9 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.kotlinx.coroutines.android)
+    // TVBox / CatVod spider.jar 宿主标准公共库（避免插件后台线程缺类崩溃）
+    implementation("com.google.code.gson:gson:2.11.0")
+    implementation("org.jsoup:jsoup:1.18.1")
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

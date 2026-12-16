@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -90,12 +91,21 @@ fun DiscoverFlowContent(
     onJumpToCalendar: () -> Unit,
     onClickTmdb: (DiscoverMediaItem) -> Unit,
     onClickBgm: (BgmCalendarItem) -> Unit,
+    scrollToTopSignal: Int = 0,
     topContentPadding: Dp = 4.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = topContentPadding, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),

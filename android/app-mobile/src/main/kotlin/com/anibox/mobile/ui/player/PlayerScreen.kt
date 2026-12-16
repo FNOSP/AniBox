@@ -190,10 +190,33 @@ fun FullPlayerScreen(
     var nasSubtitles by remember { mutableStateOf<List<FnTrackItem>>(emptyList()) }
     var activeNasSubGuid by remember { mutableStateOf<String?>(null) }
     var loadingNasSubGuid by remember { mutableStateOf<String?>(null) }
+    var isExiting by remember { mutableStateOf(false) }
 
-    val handleExit = {
-        controller.stop()
-        onBack()
+    val handleExit: () -> Unit = {
+        if (!isExiting) {
+            isExiting = true
+            // 1. 先暂停并异步释放解码器，避免主线程同步 stop() 造成返回卡顿
+            controller.pause()
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching { controller.stop() }
+            }
+            // 2. 在黑幕遮挡下提前切回竖屏与系统栏，避免底层详情页在横屏下闪跳
+            val win = activity?.window
+            if (activity != null && win != null) {
+                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val lp = win.attributes
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                win.attributes = lp
+                WindowCompat.getInsetsController(win, win.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            // 3. 短暂等待方向切换首帧稳定后再淡出播放器，露出底层保活页面
+            scope.launch {
+                delay(65L)
+                onBack()
+            }
+        }
     }
 
     BackHandler {
@@ -207,27 +230,37 @@ fun FullPlayerScreen(
         }
     }
 
-    // 进入自动横屏全屏沉浸 + 屏幕常亮；退出恢复竖屏与系统栏
-    DisposableEffect(activity) {
+    // 进入时等黑色全屏覆盖稳定后再切横屏沉浸，避免底层竖屏页被拉扁闪一下；退出兜底恢复竖屏
+    LaunchedEffect(activity) {
         val win = activity?.window
         if (activity != null && win != null) {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            val insetsController = WindowCompat.getInsetsController(win, win.decorView)
-            insetsController.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+            delay(75L)
+            if (!isExiting) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val insetsController = WindowCompat.getInsetsController(win, win.decorView)
+                insetsController.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                insetsController.hide(WindowInsetsCompat.Type.systemBars())
+            }
         }
+    }
+    DisposableEffect(activity) {
         onDispose {
-            controller.stop()
-            if (activity != null && win != null) {
-                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                val lp = win.attributes
-                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                win.attributes = lp
-                WindowCompat.getInsetsController(win, win.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (!isExiting) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching { controller.stop() }
+                }
+                val win = activity?.window
+                if (activity != null && win != null) {
+                    win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    val lp = win.attributes
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    win.attributes = lp
+                    WindowCompat.getInsetsController(win, win.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
             }
         }
     }
@@ -563,9 +596,10 @@ fun FullPlayerScreen(
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        // 1. 底层 libmpv 渲染 Surface
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
+        // 1. 底层 libmpv 渲染 Surface（退出过渡期立即移除 SurfaceView，防止硬件层晚释放残留黑洞）
+        if (!isExiting) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 SurfaceView(ctx).apply {
                     holder.addCallback(object : SurfaceHolder.Callback {
@@ -586,7 +620,8 @@ fun FullPlayerScreen(
                     })
                 }
             },
-        )
+            )
+        }
 
         // 2. 弹幕覆盖层（独立原生 DanmakuView + 持久化自定义配置 + 彩色/关键词屏蔽过滤）
         val filteredDanmaku = remember(danmakuItems, danmakuConfig.blockColor, danmakuConfig.blockedKeywords) {

@@ -102,12 +102,14 @@ fun AppShell(
     var profileSubPageOpen by remember { mutableStateOf(false) }
     var lastLibraryRoute by remember { mutableStateOf<AppRoute.Library?>(null) }
     var lastDetailRoute by remember { mutableStateOf<AppRoute.Detail?>(null) }
+    var lastPlayerRoute by remember { mutableStateOf<AppRoute.Player?>(null) }
 
     val r = route
     LaunchedEffect(r) {
         if (r is AppRoute.Main) tabCollapsed = false
         if (r is AppRoute.Library) lastLibraryRoute = r
         if (r is AppRoute.Detail) lastDetailRoute = r
+        if (r is AppRoute.Player) lastPlayerRoute = r
     }
     LaunchedEffect(profileSubPageOpen) {
         if (!profileSubPageOpen) tabCollapsed = false
@@ -141,29 +143,9 @@ fun AppShell(
         }
     }
 
-    if (r is AppRoute.Player) {
-        FullPlayerScreen(
-            controller = controller,
-            session = session,
-            repository = mediaRepository,
-            initialGuid = r.targetGuid,
-            initialEpisodes = r.episodes,
-            directRequest = r.directRequest,
-            onlinePlayContext = r.onlinePlayContext,
-            onProgressReported = { homeRefreshSignal++ },
-            onBack = {
-                if (r.returnToDiagnosticsLab) {
-                    reopenDiagnosticsLab = true
-                }
-                route = r.backTo
-                homeRefreshSignal++
-            },
-        )
-        return
-    }
-
     // Glasmio iOS 27 导航视差：被二级页覆盖时，底层主页向左平滑位移 30%
-    val isCoveredBySubRoute = r is AppRoute.Library || r is AppRoute.Detail || r is AppRoute.Login
+    val isCoveredBySubRoute = r is AppRoute.Library || r is AppRoute.Detail || r is AppRoute.Login ||
+        (r is AppRoute.Player && r.backTo !is AppRoute.Main)
     val mainParallaxFraction by animateFloatAsState(
         targetValue = if (isCoveredBySubRoute) -GlasmioMotion.NavigationParallax else 0f,
         animationSpec = GlasmioMotion.navFloatSpec(),
@@ -346,11 +328,13 @@ fun AppShell(
         }
 
         AnimatedVisibility(
-            visible = r is AppRoute.Library && session != null,
+            visible = (r is AppRoute.Library || (r is AppRoute.Player && r.backTo is AppRoute.Library)) && session != null,
             enter = GlasmioMotion.pushEnter(),
             exit = GlasmioMotion.popExit(),
         ) {
-            val libRoute = (r as? AppRoute.Library) ?: lastLibraryRoute
+            val libRoute = (r as? AppRoute.Library)
+                ?: ((r as? AppRoute.Player)?.backTo as? AppRoute.Library)
+                ?: lastLibraryRoute
             if (libRoute != null && session != null) {
                 AtmosphereBackground {
                     LibraryDetailScreen(
@@ -372,11 +356,13 @@ fun AppShell(
         }
 
         AnimatedVisibility(
-            visible = r is AppRoute.Detail && session != null,
+            visible = (r is AppRoute.Detail || (r is AppRoute.Player && r.backTo is AppRoute.Detail)) && session != null,
             enter = GlasmioMotion.pushEnter(),
             exit = GlasmioMotion.popExit(),
         ) {
-            val detailRoute = (r as? AppRoute.Detail) ?: lastDetailRoute
+            val detailRoute = (r as? AppRoute.Detail)
+                ?: ((r as? AppRoute.Player)?.backTo as? AppRoute.Detail)
+                ?: lastDetailRoute
             if (detailRoute != null && session != null) {
                 AtmosphereBackground {
                     DetailScreen(
@@ -415,6 +401,40 @@ fun AppShell(
                 },
                 onSkipToPlayer = { route = AppRoute.Main },
             )
+        }
+
+        // 播放器作为最顶层覆盖层：全程保活底层主页 / 媒体库 / 详情页，起播淡入放大、返回平滑淡出 0ms 瞬回原位
+        AnimatedVisibility(
+            visible = r is AppRoute.Player,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
+                androidx.compose.animation.scaleIn(
+                    animationSpec = androidx.compose.animation.core.tween(240),
+                    initialScale = 0.96f,
+                ),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180)),
+        ) {
+            val playerRoute = (r as? AppRoute.Player) ?: lastPlayerRoute
+            if (playerRoute != null) {
+                FullPlayerScreen(
+                    controller = controller,
+                    session = session,
+                    repository = mediaRepository,
+                    initialGuid = playerRoute.targetGuid,
+                    initialEpisodes = playerRoute.episodes,
+                    directRequest = playerRoute.directRequest,
+                    onlinePlayContext = playerRoute.onlinePlayContext,
+                    onProgressReported = { homeRefreshSignal++ },
+                    onBack = {
+                        if (playerRoute.returnToDiagnosticsLab) {
+                            reopenDiagnosticsLab = true
+                        }
+                        route = playerRoute.backTo
+                        if (playerRoute.backTo is AppRoute.Main) {
+                            homeRefreshSignal++
+                        }
+                    },
+                )
+            }
         }
     }
 }

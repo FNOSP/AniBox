@@ -186,6 +186,13 @@ class MpvPlayerController(
         instance.setOptionString("sub-font-provider", "fontconfig")
         instance.setOptionString("sub-visibility", "yes")
         instance.setOptionString("sub-ass-override", "no")
+        // SRT / 纯文本字幕默认字号放大并加强描边与阴影（sub-ass-override=no 保证不破坏 ASS 特效字幕）
+        instance.setOptionString("sub-font-size", "64")
+        instance.setOptionString("sub-scale", "1.18")
+        instance.setOptionString("sub-bold", "yes")
+        instance.setOptionString("sub-border-size", "2.6")
+        instance.setOptionString("sub-shadow-offset", "1.5")
+        instance.setOptionString("sub-margin-y", "34")
         instance.setOptionString("embeddedfonts", "yes")
         instance.setOptionString("blend-subtitles", "yes")
         instance.setOptionString("osd-level", "0")

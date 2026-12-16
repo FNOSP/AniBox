@@ -104,6 +104,18 @@ data class FnTrackItem(
 )
 
 @Serializable
+data class FnMediaVersion(
+    val mediaGuid: String,
+    val label: String,
+    val fileName: String = "",
+    val resolution: String = "",
+    val codec: String = "",
+    val hdr: String = "",
+    val sizeBytes: Long = 0L,
+    val isStrm: Boolean = false,
+)
+
+@Serializable
 data class FnStreamInfo(
     val fileName: String = "",
     val filePath: String = "",
@@ -118,6 +130,7 @@ data class FnStreamInfo(
     val videoTracks: List<FnTrackItem> = emptyList(),
     val audioTracks: List<FnTrackItem> = emptyList(),
     val subtitleTracks: List<FnTrackItem> = emptyList(),
+    val mediaVersions: List<FnMediaVersion> = emptyList(),
 )
 
 @Serializable

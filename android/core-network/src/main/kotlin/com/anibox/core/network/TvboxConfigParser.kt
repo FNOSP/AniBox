@@ -204,8 +204,8 @@ object TvboxConfigParser {
                 }
                 // 4. Android 原生 CSP 插件源（type == 3 且 api 以 csp_ 开头 + 有可下载 spider jar）
                 rawApi.startsWith("csp_", ignoreCase = true) -> {
-                    if (searchable == 0) {
-                        // 不可搜索的辅助项（豆瓣推荐/云盘配置/直播/音乐/预告片等）自动跳过
+                    if (searchable == 0 || isCloudDriveOnlyCsp(rawApi, extStr)) {
+                        // 不可搜索辅助项（豆瓣/音乐/预告片）或纯网盘盘搜源（玩偶哥哥/四盘等，需网盘 Token）自动跳过
                         skippedOther++
                     } else if (isHttpUrl(siteJarUrl)) {
                         val dedupeKey = "csp|$rawApi|$extStr|$siteJarUrl"
@@ -295,6 +295,17 @@ object TvboxConfigParser {
             }
         }
         return out
+    }
+
+    private fun isCloudDriveOnlyCsp(api: String, ext: String): Boolean {
+        val lowApi = api.lowercase()
+        val lowExt = ext.lowercase()
+        if (lowExt.contains("cloud-drive") || lowExt.contains("cloud_drive")) return true
+        return lowApi.contains("wogg") ||
+            lowApi.contains("mydrive") ||
+            lowApi.contains("seedhub") ||
+            lowApi.contains("quark") ||
+            lowApi.contains("alipan")
     }
 
     private fun isHttpUrl(s: String): Boolean {

@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -676,7 +678,41 @@ fun TvboxSourcesPage(
 
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = idx > 0) {
+                                        TvboxSourceStore.moveSource(context, src.id, -1)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = "上移",
+                                    tint = if (idx > 0) palette.text1 else palette.text2.copy(alpha = 0.28f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = idx < storeState.vodSources.lastIndex) {
+                                        TvboxSourceStore.moveSource(context, src.id, 1)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "下移",
+                                    tint = if (idx < storeState.vodSources.lastIndex) palette.text1 else palette.text2.copy(alpha = 0.28f),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
                                     .clip(CircleShape)
                                     .clickable { TvboxSourceStore.removeSource(context, src.id) },
                                 contentAlignment = Alignment.Center,
@@ -685,7 +721,7 @@ fun TvboxSourcesPage(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = "删除",
                                     tint = palette.text2,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(17.dp),
                                 )
                             }
                         }

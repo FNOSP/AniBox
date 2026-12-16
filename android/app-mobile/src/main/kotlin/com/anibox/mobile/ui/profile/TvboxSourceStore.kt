@@ -13,6 +13,7 @@ import org.json.JSONObject
 data class TvboxStoreState(
     val panelEnabled: Boolean = true,
     val builtinsSeeded: Boolean = false,
+    val cloudDriveCleaned: Boolean = false,
     val lastConfigUrl: String = "",
     val vodSources: List<TvboxVodSource> = emptyList(),
     val liveSources: List<TvboxLiveSource> = emptyList(),
@@ -170,6 +171,20 @@ object TvboxSourceStore {
         }
     }
 
+    fun moveSource(context: Context, id: String, delta: Int) {
+        if (delta == 0) return
+        update(context) { cur ->
+            val list = cur.vodSources.toMutableList()
+            val idx = list.indexOfFirst { it.id == id }
+            if (idx < 0) return@update cur
+            val target = (idx + delta).coerceIn(0, list.lastIndex)
+            if (target == idx) return@update cur
+            val item = list.removeAt(idx)
+            list.add(target, item)
+            cur.copy(vodSources = list)
+        }
+    }
+
     fun removeSource(context: Context, id: String) {
         update(context) { cur ->
             cur.copy(vodSources = cur.vodSources.filterNot { it.id == id })
@@ -211,6 +226,7 @@ object TvboxSourceStore {
         val root = JSONObject()
         root.put("panelEnabled", state.panelEnabled)
         root.put("builtinsSeeded", state.builtinsSeeded)
+        root.put("cloudDriveCleaned", state.cloudDriveCleaned)
         root.put("lastConfigUrl", state.lastConfigUrl)
 
         val vodArr = JSONArray()
@@ -300,24 +316,43 @@ object TvboxSourceStore {
             TvboxStoreState(
                 panelEnabled = root.optBoolean("panelEnabled", true),
                 builtinsSeeded = root.optBoolean("builtinsSeeded", false),
+                cloudDriveCleaned = root.optBoolean("cloudDriveCleaned", false),
                 lastConfigUrl = root.optString("lastConfigUrl", ""),
                 vodSources = vodList,
                 liveSources = liveList,
             )
         }.getOrDefault(TvboxStoreState())
 
+        var upgraded = parsed
+        var dirty = false
         // 兼容旧版本尚未注入内置源的情况：首次自动补齐桌面端自带的内置在线源
-        if (!parsed.builtinsSeeded) {
-            val existingKeys = parsed.vodSources.map { "${it.kind}|${it.api}|${it.ext}" }.toMutableSet()
-            val merged = parsed.vodSources.toMutableList()
+        if (!upgraded.builtinsSeeded) {
+            val existingKeys = upgraded.vodSources.map { "${it.kind}|${it.api}|${it.ext}" }.toMutableSet()
+            val merged = upgraded.vodSources.toMutableList()
             for (src in BUILTIN_VOD_SOURCES) {
                 val key = "${src.kind}|${src.api}|${src.ext}"
                 if (existingKeys.add(key)) merged += src
             }
-            val upgraded = parsed.copy(builtinsSeeded = true, vodSources = merged)
-            prefs.edit().putString(KEY_STATE, serialize(upgraded)).apply()
-            return upgraded
+            upgraded = upgraded.copy(builtinsSeeded = true, vodSources = merged)
+            dirty = true
         }
-        return parsed
+        // 自动停用旧版本已导入的纯网盘盘搜源（玩偶哥哥/我的云盘/四盘等），避免搜索命中但无 Token 播不了
+        if (!upgraded.cloudDriveCleaned) {
+            val cleaned = upgraded.vodSources.map { src ->
+                val lowApi = src.api.lowercase()
+                val lowExt = src.ext.lowercase()
+                val isPan = lowExt.contains("cloud-drive") ||
+                    lowApi.contains("wogg") ||
+                    lowApi.contains("mydrive") ||
+                    lowApi.contains("seedhub")
+                if (isPan) src.copy(enabled = false) else src
+            }
+            upgraded = upgraded.copy(cloudDriveCleaned = true, vodSources = cleaned)
+            dirty = true
+        }
+        if (dirty) {
+            prefs.edit().putString(KEY_STATE, serialize(upgraded)).apply()
+        }
+        return upgraded
     }
 }

@@ -14,6 +14,8 @@ import {
 } from "./components/player/IntegratedCurtain";
 // [lc-1654] 海报卡「⋯ → 编辑元数据」复用详情页同一套弹层
 import { MetaEditModal, type MetaTarget } from "./components/detail/MetaEditModal";
+import { DeleteMediaModal, type DeleteMediaTarget } from "./components/common/DeleteMediaModal";
+import { RefreshMetaModal, UnscrapConfirmModal } from "./components/common/CardActionModals";
 // [lc-1720] 海报卡「⋯ → 刷新元数据」改为手动获取（TMDB/BGM 镜像搜索 + 本地覆盖）
 import { MetadataPickerModal, type MetadataPickTarget } from "./components/common/MetadataPickerModal";
 import { detectIsAnime } from "./components/detail/bgmMeta";
@@ -194,10 +196,14 @@ function App() {
   // [lc-1647] 从首页横排直接点进「未识别文件夹」时的起始层（个人视频/网盘类库根层即文件夹）
   const [libFolder, setLibFolder] = useState<MediaItem | null>(null);
   const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
-  // [lc-1654] 海报卡「⋯ → 编辑元数据」的目标（弹层挂在 App 根部，不塞进卡片）
+  // [lc-1654] 海报卡「⋯ → 编辑元数据 / 手动匹配」的目标（弹层挂在 App 根部，不塞进卡片）
   const [posterMetaTarget, setPosterMetaTarget] = useState<MetaTarget | null>(null);
-  // [lc-1720] 海报卡「⋯ → 刷新元数据」→ 手动获取元数据弹窗
+  // [lc-1720] 本地镜像手动获取元数据弹窗
   const [posterPickTarget, setPosterPickTarget] = useState<MetadataPickTarget | null>(null);
+  // 卡片「刷新元数据 / 解除匹配 / 删除」弹窗目标
+  const [refreshMetaItem, setRefreshMetaItem] = useState<MediaItem | null>(null);
+  const [unscrapTarget, setUnscrapTarget] = useState<MediaItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteMediaTarget | null>(null);
   // [lc-1444] 进详情的来源（返回键的目标）：lib = 库里进，discover = 发现页进，home = 首页进。
   // 不用 view 现查 —— 用户从发现页进详情后 view 已是 "detail"，现查只能靠猜。
   // [lc-1615] 增加 history = 观影记录页进。
@@ -1389,7 +1395,18 @@ function App() {
     setRefreshTick((n) => n + 1);
   }, [view, guest, loadHome, loadGuestHome]);
 
-  // [lc-1654] 海报卡「⋯」两项元数据操作：弹窗目标与刷新动作都由 App 统一持有。
+  // [lc-1654] 海报卡「⋯」元数据与管理操作：弹窗目标与动作都由 App 统一持有。
+  const posterMatchMeta = useCallback((item: MediaItem) => {
+    const isAnime = detectIsAnime(item as Record<string, unknown>, [], item);
+    setPosterMetaTarget({
+      guid: item.guid,
+      title: item.title,
+      type: item.type === "Movie" ? "Movie" : "TV",
+      seriesGuid: String(item.series_guid || item.guid || "").trim(),
+      initialTab: "match",
+      isAnime,
+    });
+  }, []);
   const posterEditMeta = useCallback((item: MediaItem) => {
     const isAnime = detectIsAnime(item as Record<string, unknown>, [], item);
     setPosterMetaTarget({
@@ -1402,9 +1419,7 @@ function App() {
       isAnime,
     });
   }, []);
-  // [lc-1720] 「刷新元数据」不再让飞牛重刮，而是打开手动获取弹窗：
-  //   默认填当前标题 → TMDB/BGM 镜像搜索 → 选定后只写本地，按剧 guid 覆盖后续展示。
-  const posterRefreshMeta = useCallback((item: MediaItem) => {
+  const posterOpenLocalPicker = useCallback((item: MediaItem) => {
     const seriesGuid = String(item.series_guid || item.guid || "").trim();
     if (!seriesGuid) return;
     const isAnime = detectIsAnime(item as Record<string, unknown>, [], item) === true;
@@ -1414,6 +1429,21 @@ function App() {
       mediaType: item.type === "Movie" ? "movie" : "tv",
       isAnime,
     });
+  }, []);
+  const posterRefreshMeta = useCallback((item: MediaItem) => {
+    setRefreshMetaItem(item);
+  }, []);
+  const posterUnscrapMeta = useCallback((item: MediaItem) => {
+    setUnscrapTarget(item);
+  }, []);
+  const handleRemoveContinue = useCallback((guid: string, playGuid: string) => {
+    setContinueList((prev) =>
+      prev.filter((raw) => {
+        const g = String(pick(raw, ["guid"]) ?? "");
+        const pg = String(pick(raw, ["playGuid", "play_guid"]) ?? "") || g;
+        return g !== guid && pg !== playGuid;
+      }),
+    );
   }, []);
 
   // [lc-1600] 从登录页进入游客模式：切态 + 切首页；
@@ -1676,7 +1706,7 @@ function App() {
       return;
     }
     setPlayMsg("");
-    invoke("play_item", { guid: t.guid })
+    invoke("play_item", { guid: t.guid, fromStart: t.fromStart ?? false })
       .then(() => {
         setPlayMsg(`已在独立播放器窗口打开${t.title ? `：${t.title}` : ""}`);
         window.setTimeout(() => setPlayMsg(""), 4000);
@@ -2258,8 +2288,12 @@ function App() {
                 onOpenItem={openItem}
                 onHeroTone={onHeroTone}
                 onHeroSrc={onHomeHeroSrc}
+                onMatchMeta={posterMatchMeta}
+                onUnscrapMeta={posterUnscrapMeta}
                 onEditMeta={posterEditMeta}
                 onRefreshMeta={posterRefreshMeta}
+                onDeleteMedia={setDeleteTarget}
+                onRemoveContinue={handleRemoveContinue}
               />
             ) : homeLoading ? (
               <HomeSkeleton />
@@ -2298,8 +2332,11 @@ function App() {
                 initialFolder={libFolder}
                 onBackHome={goHome}
                 onOpenItem={openItem}
+                onMatchMeta={posterMatchMeta}
+                onUnscrapMeta={posterUnscrapMeta}
                 onEditMeta={posterEditMeta}
                 onRefreshMeta={posterRefreshMeta}
+                onDeleteMedia={setDeleteTarget}
               />
             </div>
           )}
@@ -2627,13 +2664,48 @@ function App() {
           }}
         />
       )}
-      {/* [lc-1720] 海报卡「⋯ → 刷新元数据」→ 手动获取元数据弹层（保存后刷新当前视图） */}
+      {/* [lc-1720] 本地镜像手动获取元数据弹层（保存后刷新当前视图） */}
       {posterPickTarget && (
         <MetadataPickerModal
           target={posterPickTarget}
           onClose={() => setPosterPickTarget(null)}
           onDone={() => {
             setPosterPickTarget(null);
+            onRefresh();
+          }}
+        />
+      )}
+      {/* 卡片「刷新元数据」模式选择弹窗（同时保留本地镜像手动补全入口） */}
+      {refreshMetaItem && (
+        <RefreshMetaModal
+          item={refreshMetaItem}
+          onClose={() => setRefreshMetaItem(null)}
+          onDone={() => {
+            setRefreshMetaItem(null);
+            onRefresh();
+          }}
+          onOpenLocalPicker={posterOpenLocalPicker}
+        />
+      )}
+      {/* 卡片「解除匹配影片」二次确认弹窗 */}
+      {unscrapTarget && (
+        <UnscrapConfirmModal
+          item={unscrapTarget}
+          onClose={() => setUnscrapTarget(null)}
+          onDone={() => {
+            setUnscrapTarget(null);
+            onRefresh();
+          }}
+        />
+      )}
+      {/* 卡片「删除视频 / 删除」两步确认弹窗 */}
+      {deleteTarget && (
+        <DeleteMediaModal
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={(deletedGuid) => {
+            setDeleteTarget(null);
+            handleRemoveContinue(deletedGuid, deletedGuid);
             onRefresh();
           }}
         />

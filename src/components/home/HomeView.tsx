@@ -1,11 +1,12 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Clapperboard as IcoClapL, Film as IcoFilmL, ImagePlus as IcoImagePlusL, RotateCcw as IcoRotateL, Settings as IcoGearL, X as IcoXL } from "lucide-react";
+import { Clapperboard as IcoClapL, ImagePlus as IcoImagePlusL, RotateCcw as IcoRotateL, Settings as IcoGearL, X as IcoXL } from "lucide-react";
 import { PosterCard } from "../common/PosterCard";
-import { PlayGlyph } from "../common/PlayGlyph";
+import type { DeleteMediaTarget } from "../common/DeleteMediaModal";
 import { ScrollRow } from "../common/ScrollRow";
 import { CarouselView } from "./CarouselView";
+import { ContinueCard } from "./ContinueCard";
 import { SpotlightHero } from "./SpotlightHero";
 import { pick } from "../../lib/format";
 import type { HeroMeta } from "../../lib/heroMeta";
@@ -19,10 +20,6 @@ import {
 import { imgUrl, pickLargestImg } from "../../lib/images";
 import { loadCustomCovers, resetLibraryCover, resolveDefaultCover, uploadLibraryCover } from "../../lib/libCovers";
 import { ChromeTone, Lib, MediaItem, PlayItem, PlayTarget } from "../../types";
-
-/** [lc-1646] 去掉标题里的装饰性音乐符号（飞牛单集标题里常见 ♪ ♫ 等），用户明确不要出现。 */
-const stripDecor = (s: string) => s.replace(/[♪♫♬♩🎵🎶]/g, "").replace(/\s{2,}/g, " ").trim();
-
 
 export function HomeView({
   libs,
@@ -46,8 +43,12 @@ export function HomeView({
   onOpenItem,
   onHeroTone,
   onHeroSrc,
+  onMatchMeta,
+  onUnscrapMeta,
   onEditMeta,
   onRefreshMeta,
+  onDeleteMedia,
+  onRemoveContinue,
 }: {
   libs: Lib[];
   hiddenLibs: string[];
@@ -82,9 +83,14 @@ export function HomeView({
   onHeroTone?: (t: ChromeTone) => void;
   /** [ambient-tint] 当前轮播主图地址上报（影院模式同步动态海报环境光） */
   onHeroSrc?: (src: string | null) => void;
-  /** [lc-1654] 海报卡「编辑元数据 / 刷新元数据」由 App 注入（弹窗不在卡片内部） */
+  /** [lc-1654] 海报卡元数据与管理操作由 App 注入（弹窗不在卡片内部） */
+  onMatchMeta?: (item: MediaItem) => void;
+  onUnscrapMeta?: (item: MediaItem) => void;
   onEditMeta?: (item: MediaItem) => void;
   onRefreshMeta?: (item: MediaItem) => void;
+  onDeleteMedia?: (target: DeleteMediaTarget) => void;
+  /** 「继续观看」卡片移除或标记已看后即时从列表移除 */
+  onRemoveContinue?: (guid: string, playGuid: string) => void;
 }) {
   const [manageOpen, setManageOpen] = useState(false);
   // [library-cover] 自定义封面（libGuid → /__cover/<file>）与默认横图封面（libGuid → 图片地址）
@@ -371,116 +377,17 @@ export function HomeView({
           <ScrollRow>
             {validContinue.map((raw) => {
               const guid = String(pick(raw, ["guid"]) ?? "");
-              // [lc-2368] 播放按钮必须用**条目自己的集 guid**：后端为让卡片点进详情
-              // 把条目改写成了剧级形态（guid=剧、type=TV），而 `play/info` 对 TV 会回
-              // 「没有可播放的具体媒体」→ 点播放不是报错就是退回详情。
-              // 后端改写时把原始 guid 留在 `playGuid`，这里优先用它；老数据没有该字段时
-              // 退回 guid（电影条目本来就没被改写，两者相同）。
               const playGuid = String(pick(raw, ["playGuid", "play_guid"]) ?? "") || guid;
-              const rawTitle = stripDecor(String(pick(raw, ["title"]) ?? ""));
-              const tvTitle = stripDecor(String(pick(raw, ["tv_title", "tvTitle"]) ?? ""));
-              const type = String(pick(raw, ["type"]) ?? "");
-              const poster = pick(raw, ["poster"]) as string | undefined;
-              const ts = Number(pick(raw, ["ts"]) ?? 0);
-              const duration = Number(pick(raw, ["duration"]) ?? 0);
-              const sn = Number(pick(raw, ["season_number", "seasonNumber"]) ?? 0);
-              const en = Number(pick(raw, ["episode_number", "episodeNumber"]) ?? 0);
-              const watched = Number(pick(raw, ["watched"]) ?? 0) === 1;
-              const isEpisode = type === "Episode";
-              // [lc-1645] 卡片主标题永远是「剧名」；单集名（title）单独放第二行。
-              // 飞牛 play/list 的 title 三种情况都见过：空串、"第 N 集"、真正的单集标题 ——
-              // 之前只在 tv_title 存在时才渲染第二行，空串的条目（如药屋 S3E3）就整行缺失。
-              const mainTitle = tvTitle || rawTitle;
-              const progress = duration > 0 ? Math.min(100, (ts / duration) * 100) : 0;
-              // 第二行「完整数据」：集号 + 单集标题（与剧名/集号重复时丢弃）+ 剩余时长
-              const epLabel = isEpisode && en > 0 ? `第 ${en} 集` : "";
-              const epTitle =
-                rawTitle && rawTitle !== mainTitle && rawTitle !== epLabel ? rawTitle : "";
-              const remainLabel =
-                watched || (duration > 0 && ts >= duration)
-                  ? "已看完"
-                  : duration > 0 && ts > 0
-                    ? `剩余 ${Math.max(1, Math.round((duration - ts) / 60))} 分钟`
-                    : duration === 0 && ts > 0
-                      ? `已看 ${Math.max(1, Math.round(ts / 60))} 分钟`
-                      : "";
-              const epCombined =
-                [epLabel, epTitle].filter(Boolean).join(" ") ||
-                (type === "Movie" ? "电影" : "");
-              const sub =
-                [epLabel, epTitle, remainLabel].filter(Boolean).join(" · ") ||
-                (type === "Movie" ? "电影" : "");
               return (
-                <div
-                  key={guid}
-                  className="card continue-card"
-                  onClick={() => {
-                    onOpenItem({
-                      guid,
-                      title: mainTitle,
-                      tv_title: tvTitle || undefined,
-                      type,
-                      poster,
-                      season_number: sn,
-                      episode_number: en,
-                      ts,
-                      duration,
-                    });
-                  }}
-                >
-                  <div className="poster-box wide">
-                    {poster ? (
-                      <img src={imgUrl(poster)} loading="lazy" alt={mainTitle} />
-                    ) : (
-                      <div className="poster-empty"><IcoFilmL size={22} strokeWidth={1.8} /></div>
-                    )}
-                    {/* 中间播放按钮：只负责直接续播，阻止冒泡避免触发卡片进详情 */}
-                    <button
-                      type="button"
-                      className="continue-play pl-circle pl-sm"
-                      title="直接播放"
-                      aria-label="直接播放"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onPlay({ guid: playGuid, title: rawTitle || mainTitle, tvTitle });
-                      }}
-                    >
-                      <PlayGlyph size={16} />
-                    </button>
-                    <div className="card-hover">
-                      <span className="play-pill pl-pill">
-                        <PlayGlyph size={13} />
-                        续播
-                      </span>
-                    </div>
-                    {!heroMode && progress > 0 && (
-                      <div className="progress">
-                        <div style={{ width: `${progress}%` }} />
-                      </div>
-                    )}
-                    {isEpisode && en > 0 && (
-                      <span className="ep-badge">
-                        S{sn > 0 ? sn : 1}E{en}
-                      </span>
-                    )}
-                  </div>
-                  {heroMode ? (
-                    <div className="sphot-cont-dock">
-                      <div className="card-title">{mainTitle}</div>
-                      {(epCombined || remainLabel) && (
-                        <div className="sphot-cont-meta">
-                          {epCombined && <span className="sphot-cont-ep">{epCombined}</span>}
-                          {remainLabel && <span className="sphot-cont-rem">{remainLabel}</span>}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <>
-                      <div className="card-title">{mainTitle}</div>
-                      {sub && <div className="card-sub">{sub}</div>}
-                    </>
-                  )}
-                </div>
+                <ContinueCard
+                  key={`${guid}:${playGuid}`}
+                  raw={raw}
+                  heroMode={heroMode}
+                  onPlay={onPlay}
+                  onOpenItem={onOpenItem}
+                  onRemoved={onRemoveContinue}
+                  onDeleteMedia={onDeleteMedia}
+                />
               );
             })}
           </ScrollRow>
@@ -724,8 +631,11 @@ export function HomeView({
                   key={it.guid}
                   item={it}
                   showMeta
+                  onMatchMeta={onMatchMeta}
+                  onUnscrapMeta={onUnscrapMeta}
                   onEditMeta={onEditMeta}
                   onRefreshMeta={onRefreshMeta}
+                  onDeleteMedia={onDeleteMedia}
                   onOpen={(x) =>
                     x.type === "Directory" ? onOpenFolder(lib, x) : onOpenItem(x)
                   }

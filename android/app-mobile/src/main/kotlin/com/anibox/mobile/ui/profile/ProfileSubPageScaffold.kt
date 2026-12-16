@@ -59,7 +59,7 @@ fun ProfileSubPageScaffold(
     val palette = AniBoxColors.palette
     val layout = LocalAniBoxLayout.current
     val embedded = LocalEmbeddedInSplitPane.current
-    val sidePad = if (embedded) 24.dp else layout.centeredHorizontalPadding(820)
+    val sidePad = if (embedded) 0.dp else layout.centeredHorizontalPadding(820)
     val pageBg = if (embedded) Color.Transparent else if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
 
     if (!embedded) {
@@ -83,14 +83,14 @@ fun ProfileSubPageScaffold(
             )
             .then(if (!embedded) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier),
     ) {
-        // 标准返回顶栏 / 平板内嵌清爽大标题栏
+        // 标准返回顶栏 / 平板内嵌清爽大标题栏（与左栏首张卡片顶部精确齐平）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = if (embedded) sidePad else (sidePad - 4.dp).coerceAtLeast(12.dp),
-                    end = sidePad,
-                    top = if (embedded) 14.dp else 10.dp,
+                    start = if (embedded) 4.dp else (sidePad - 4.dp).coerceAtLeast(12.dp),
+                    end = if (embedded) 4.dp else sidePad,
+                    top = if (embedded) 2.dp else 10.dp,
                     bottom = 10.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,

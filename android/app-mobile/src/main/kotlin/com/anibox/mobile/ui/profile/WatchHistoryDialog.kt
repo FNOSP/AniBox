@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -65,6 +66,7 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.GlasmioMotion
 import com.anibox.mobile.ui.theme.glasmioPressScale
 import java.util.Locale
@@ -120,15 +122,24 @@ fun WatchHistoryDialog(
         } / 3600.0
     }
 
-    // 近 16 周（112 天）观影热力图分布
-    val heatWeeks = remember(items) {
-        val totalDays = 16 * 7
+    val layout = LocalAniBoxLayout.current
+    // 手机端近 16 周，平板端按屏幕宽度自动扩展至 26~36 周铺满整张卡片，消除右半边空白
+    val weekCount = remember(layout.widthDp, layout.isTablet) {
+        when {
+            !layout.isTablet -> 16
+            layout.widthDp >= 1080 -> 34
+            layout.widthDp >= 860 -> 28
+            else -> 24
+        }
+    }
+    val heatWeeks = remember(items, weekCount) {
+        val totalDays = weekCount * 7
         val counts = IntArray(totalDays)
         items.forEachIndexed { idx, item ->
             val slot = (totalDays - 1 - (idx * 2)).coerceIn(0, totalDays - 1)
             counts[slot] += if (item.progress >= 0.90f) 2 else 1
         }
-        (0 until 16).map { w ->
+        (0 until weekCount).map { w ->
             (0 until 7).map { d -> counts[w * 7 + d] }
         }
     }
@@ -284,7 +295,7 @@ fun WatchHistoryDialog(
                                         color = palette.text0,
                                     )
                                     Text(
-                                        text = "近 16 周  $activeHeatDays 天有观看",
+                                        text = "近 $weekCount 周  $activeHeatDays 天有观看",
                                         fontSize = 12.sp,
                                         color = palette.text2,
                                     )
@@ -306,32 +317,35 @@ fun WatchHistoryDialog(
                                 }
                             }
 
-                            val heatScroll = rememberScrollState()
-                            LaunchedEffect(heatWeeks) {
-                                heatScroll.scrollTo(heatScroll.maxValue)
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(heatScroll),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                heatWeeks.forEach { week ->
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        week.forEach { count ->
-                                            val level = when {
-                                                count <= 0 -> 0
-                                                count == 1 -> 1
-                                                count == 2 -> 2
-                                                count == 3 -> 3
-                                                else -> 4
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val gap = 4.dp
+                                val totalGap = gap * (heatWeeks.size - 1)
+                                val cellSize = ((maxWidth - totalGap) / heatWeeks.size).coerceIn(10.dp, 18.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(gap),
+                                ) {
+                                    heatWeeks.forEach { week ->
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(gap),
+                                        ) {
+                                            week.forEach { count ->
+                                                val level = when {
+                                                    count <= 0 -> 0
+                                                    count == 1 -> 1
+                                                    count == 2 -> 2
+                                                    count == 3 -> 3
+                                                    else -> 4
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(cellSize)
+                                                        .clip(RoundedCornerShape(3.5.dp))
+                                                        .background(heatCellColor(level, palette.isDark)),
+                                                )
                                             }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(14.dp)
-                                                    .clip(RoundedCornerShape(3.5.dp))
-                                                    .background(heatCellColor(level, palette.isDark)),
-                                            )
                                         }
                                     }
                                 }

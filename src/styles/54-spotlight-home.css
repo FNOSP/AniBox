@@ -27,9 +27,40 @@
   margin-left: calc(-1 * var(--home-pad));
   margin-right: calc(-1 * var(--home-pad));
   width: calc(100% + 2 * var(--home-pad));
-  background: #0a0a0e;
+  background: transparent;
   overflow: visible;
   color-scheme: dark;
+}
+
+/* 首屏底缘无缝羽化溶出裙边：消除 .sphot-hero 深色影院底与第二屏浅色/Mesh 背景之间的硬切横线。
+   · top: calc(100% - 2px) 向上微叠 2px，彻底杜绝 125%/150% DPI 缩放下的 1px 亚像素缝；
+   · 9 段非线性缓动衰减（0.92 → 0），深浅主题与任意 Mesh 渐变底色均自然溶出、零脏灰折痕。 */
+.home-spotlight .hero-stage::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% - 2px);
+  height: 92px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 10, 14, 0.92) 0%,
+    rgba(10, 10, 14, 0.78) 12%,
+    rgba(10, 10, 14, 0.58) 25%,
+    rgba(10, 10, 14, 0.4) 38%,
+    rgba(10, 10, 14, 0.24) 52%,
+    rgba(10, 10, 14, 0.13) 66%,
+    rgba(10, 10, 14, 0.055) 79%,
+    rgba(10, 10, 14, 0.018) 90%,
+    rgba(10, 10, 14, 0) 100%
+  );
+}
+
+/* 裸首页无下方区块，不渲染底部延伸裙边，避免撑出滚动条 */
+.home-spotlight.home-bare .hero-stage::after {
+  display: none;
 }
 
 /* 现代内核（WebView2 113+）：精确二阶欠阻尼物理弹簧 linear() 采样（33 点，尾差 < 0.001）
@@ -1247,7 +1278,8 @@ button.sphot-dot.is-active .sphot-dot-core {
     rgba(0, 0, 0, 0.48) 32px,
     rgba(0, 0, 0, 0.86) 48px,
     rgba(0, 0, 0, 1) 64px,
-    rgba(0, 0, 0, 1) 100%
+    rgba(0, 0, 0, 1) calc(100% - 14px),
+    rgba(0, 0, 0, 0.86) 100%
   );
   mask-image: linear-gradient(
     to bottom,
@@ -1256,7 +1288,8 @@ button.sphot-dot.is-active .sphot-dot-core {
     rgba(0, 0, 0, 0.48) 32px,
     rgba(0, 0, 0, 0.86) 48px,
     rgba(0, 0, 0, 1) 64px,
-    rgba(0, 0, 0, 1) 100%
+    rgba(0, 0, 0, 1) calc(100% - 14px),
+    rgba(0, 0, 0, 0.86) 100%
   );
 }
 
@@ -1479,6 +1512,13 @@ button.sphot-dot.is-active .sphot-dot-core {
 }
 
 /* ── 6. 首屏之后的「媒体库」流式区块（兼容浅色/深色与 Mesh 动态底色） ──────── */
+/* 置于羽化裙边之上并留出自然呼吸间距，保证「媒体库」标题落在羽化尾端、清晰锐利 */
+.home-spotlight .hero-zone + .home-sec {
+  position: relative;
+  z-index: 2;
+  margin-top: 46px;
+}
+
 .home-spotlight .lib-screen {
   margin: 0 0 30px;
 }

@@ -266,14 +266,30 @@ fun HomeShowcaseLayout(
                         onOpenDetail = { onOpenDetail(activeSlide.id) },
                     )
 
-                    HomeStyle.PORTRAIT_FULL -> HomeHeroBanner(
-                        slides = feed.slides,
-                        pagerState = pagerState,
-                        baseBg = baseBg,
-                        repository = repository,
-                        session = session,
-                        onOpenDetail = onOpenDetail,
-                    )
+                    HomeStyle.PORTRAIT_FULL -> Box(modifier = Modifier.fillMaxWidth()) {
+                        HomeHeroBanner(
+                            slides = feed.slides,
+                            pagerState = pagerState,
+                            baseBg = baseBg,
+                            repository = repository,
+                            session = session,
+                            onOpenDetail = onOpenDetail,
+                        )
+                        // 顶部柔和渐隐状态栏保护罩，确保白色状态栏时间与电量图标在任意颜色海报上均清晰可读
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(68.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Black.copy(alpha = 0.44f),
+                                        0.6f to Color.Black.copy(alpha = 0.16f),
+                                        1f to Color.Transparent,
+                                    ),
+                                ),
+                        )
+                    }
                 }
             }
 

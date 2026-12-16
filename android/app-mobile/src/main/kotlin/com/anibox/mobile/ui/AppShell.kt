@@ -1,5 +1,9 @@
 package com.anibox.mobile.ui
 
+import android.app.Activity
+import android.os.Build
+import android.view.View
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -113,6 +117,37 @@ fun AppShell(
     }
     LaunchedEffect(profileSubPageOpen) {
         if (!profileSubPageOpen) tabCollapsed = false
+    }
+
+    // 单一事实源：按当前页面背景明暗统一控制顶部状态栏与底部导航栏图标反色
+    // - 首页(全出血 Hero 大海报)、详情页(深色剧照横幅)、播放器 -> 始终白色状态栏图标(lightStatusBars = false)
+    // - 发现页 / 我的页 / 媒体库 / 登录页 -> 浅色主题深色图标(!isDark)，深色主题白色图标
+    val useDarkStatusBarIcons = when {
+        r is AppRoute.Detail -> false
+        r is AppRoute.Player -> false
+        r is AppRoute.Main && currentTab == MainTab.HOME -> false
+        else -> !isDark
+    }
+    val useDarkNavBarIcons = when {
+        r is AppRoute.Player -> false
+        else -> !isDark
+    }
+    LaunchedEffect(useDarkStatusBarIcons, useDarkNavBarIcons) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        val decor = window.decorView
+        val controller = WindowCompat.getInsetsController(window, decor)
+        controller.isAppearanceLightStatusBars = useDarkStatusBarIcons
+        controller.isAppearanceLightNavigationBars = useDarkNavBarIcons
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            var flags = decor.systemUiVisibility
+            flags = if (useDarkStatusBarIcons) {
+                flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            } else {
+                flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            }
+            decor.systemUiVisibility = flags
+        }
     }
 
     val tabScrollConnection = remember {

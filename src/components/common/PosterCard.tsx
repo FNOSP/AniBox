@@ -26,7 +26,7 @@ import {
 import { CardActionMenu, type CardMenuItem } from "./CardActionMenu";
 import type { DeleteMediaTarget } from "./DeleteMediaModal";
 import { PlayGlyph } from "./PlayGlyph";
-import { loadFavoriteGuids, setFavoriteCached } from "../../lib/favorites";
+import { loadFavoriteGuids, setFavoriteCached, subscribeFavoriteChange } from "../../lib/favorites";
 import { imgUrl } from "../../lib/images";
 import { showAppToast } from "../../lib/metaApply";
 import { loadWatchedOverrides, setWatchedOverride } from "../../lib/watched";
@@ -181,6 +181,16 @@ export function PosterCard({
     };
   }, [item.guid, isRealMedia, item.is_favorite]);
 
+  // 跨页面实时同步收藏状态（如收藏页取消收藏 → 首页常驻卡片立即熄灭红心）
+  useEffect(() => {
+    if (!isRealMedia) return;
+    return subscribeFavoriteChange((changedGuid, nextFav) => {
+      if (changedGuid === item.guid) {
+        setFavorited(nextFav);
+      }
+    });
+  }, [item.guid, isRealMedia]);
+
   const stop = (e: MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
@@ -227,8 +237,6 @@ export function PosterCard({
       setFavorited(!!r.favorited);
       setFavoriteCached(item.guid, !!r.favorited);
       onFavoriteChange?.(item, !!r.favorited);
-      // [lc-1660] 通知 App 刷新侧栏收藏计数（收藏/取消都派发）
-      window.dispatchEvent(new Event("anibox-favorites-changed"));
     } catch {
       // 失败回滚到点击前的状态
       setFavorited(prev);

@@ -301,7 +301,7 @@ func (b *Bridge) handleStreamQualities(w http.ResponseWriter, r *http.Request, g
 			"audio_streams":      list["audio_streams"],
 			"subtitle_streams":   subStreams,
 			"file_stream":        st["file_stream"],
-			"video_stream":       st["video_stream"],
+			"video_stream":       vs,
 			"audio_streams_full": st["audio_streams"],
 			"files":              list["files"],
 		},
@@ -516,6 +516,10 @@ func (b *Bridge) handleStreamTranscode(w http.ResponseWriter, r *http.Request) {
 	if playMediaGuid == "" {
 		playMediaGuid = req.MediaGuid
 	}
+	forcedSDR := 0
+	if req.ForcedSDR > 0 {
+		forcedSDR = 1
+	}
 	playPayload := map[string]any{
 		"media_guid":     playMediaGuid,
 		"video_guid":     req.VideoGuid,
@@ -527,9 +531,7 @@ func (b *Bridge) handleStreamTranscode(w http.ResponseWriter, r *http.Request) {
 		"audio_guid":     req.AudioGuid,
 		"subtitle_guid":  req.SubtitleGuid,
 		"channels":       channels,
-	}
-	if req.ForcedSDR > 0 {
-		playPayload["forced_sdr"] = 1
+		"forced_sdr":     forcedSDR,
 	}
 	resp, err := b.fnCallSigned(creds, http.MethodPost, "/v/api/v1/play/play", mustJSON(playPayload))
 	if err != nil {

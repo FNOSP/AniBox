@@ -39,11 +39,14 @@ class MobileTvboxEngine private constructor(context: Context) {
     fun searchStream(
         sources: List<TvboxVodSource>,
         keyword: String,
-        perSourceTimeoutMs: Long = 5_000L,
+        perSourceTimeoutMs: Long = 8_500L,
         maxConcurrency: Int = 12,
     ): Flow<TvboxSourceSearchGroup> = channelFlow {
-        val kw = keyword.trim()
-        if (kw.isEmpty() || sources.isEmpty()) return@channelFlow
+        val rawKw = keyword.trim()
+        if (rawKw.isEmpty() || sources.isEmpty()) return@channelFlow
+        val queryCandidates = buildSearchQueries(rawKw)
+        val primaryKw = queryCandidates.firstOrNull() ?: rawKw
+        val fallbackKw = queryCandidates.getOrNull(1)
 
         // 严格尊重用户在「在线源」里自定义的先后排序顺序发射并发请求
         val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
@@ -53,28 +56,30 @@ class MobileTvboxEngine private constructor(context: Context) {
                 val group = semaphore.withPermit {
                     val result = withTimeoutOrNull(perSourceTimeoutMs) {
                         runCatching {
-                            if (src.kind == TvboxSourceKind.CSP) {
-                                cspRuntime.search(src, kw)
+                            suspend fun runOnce(q: String): List<TvboxSearchItem> {
+                                return if (src.kind == TvboxSourceKind.CSP) {
+                                    cspRuntime.search(src, q)
+                                } else {
+                                    httpClient.searchMulti(listOf(src), q).firstOrNull()?.let { g ->
+                                        if (g.error.isNotBlank()) throw IllegalStateException(g.error)
+                                        g.items
+                                    }.orEmpty()
+                                }
+                            }
+                            val firstHit = filterRelevantItems(primaryKw, runOnce(primaryKw))
+                            if (firstHit.isNotEmpty() || fallbackKw.isNullOrBlank()) {
+                                firstHit
                             } else {
-                                httpClient.searchMulti(listOf(src), kw).firstOrNull()?.let { g ->
-                                    if (g.error.isNotBlank()) throw IllegalStateException(g.error)
-                                    g.items
-                                }.orEmpty()
+                                filterRelevantItems(fallbackKw, runOnce(fallbackKw))
                             }
                         }
                     }
                     when {
                         result == null -> TvboxSourceSearchGroup(source = src, error = "超时")
-                        result.isSuccess -> {
-                            val filtered = filterRelevantItems(
-                                query = kw,
-                                items = result.getOrDefault(emptyList()),
-                            )
-                            TvboxSourceSearchGroup(
-                                source = src,
-                                items = filtered,
-                            )
-                        }
+                        result.isSuccess -> TvboxSourceSearchGroup(
+                            source = src,
+                            items = result.getOrDefault(emptyList()),
+                        )
                         else -> TvboxSourceSearchGroup(
                             source = src,
                             error = result.exceptionOrNull()?.message?.take(60) ?: "请求失败",
@@ -140,6 +145,32 @@ class MobileTvboxEngine private constructor(context: Context) {
                 .sortedByDescending { it.second }
                 .take(3)
                 .map { it.first }
+        }
+
+        /**
+         * 清洗搜索词并生成主标题兜底词：
+         * 1. 去掉末尾句号/感叹号、年份括号、Season/第X季等，避免采集站严格匹配返 0 条；
+         * 2. 若带冒号/破折号副标题或超长标题，追加主标题作为 0 命中时的二次兜底词。
+         */
+        private fun buildSearchQueries(raw: String): List<String> {
+            val cleaned = raw.trim()
+                .replace(Regex("[（(]\\s*(19|20)\\d{2}\\s*[）)]"), "")
+                .replace(Regex("[。！!？?]+$"), "")
+                .trim()
+            val out = LinkedHashSet<String>()
+            if (cleaned.isNotEmpty()) out += cleaned
+            val mainPart = cleaned
+                .split(Regex("[：:·—\\-]"))
+                .firstOrNull()
+                ?.replace(Regex("\\s*(第[一二三四五六七八九十0-9]+季|Season\\s*\\d+|S\\d+)$", RegexOption.IGNORE_CASE), "")
+                ?.trim()
+                .orEmpty()
+            if (mainPart.length >= 2 && mainPart != cleaned) {
+                out += mainPart
+            } else if (cleaned.length > 10) {
+                out += cleaned.take(8)
+            }
+            return out.toList()
         }
 
         private fun normalizeTitle(raw: String): String {

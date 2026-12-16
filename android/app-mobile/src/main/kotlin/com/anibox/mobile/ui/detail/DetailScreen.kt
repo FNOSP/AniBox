@@ -431,8 +431,8 @@ fun DetailScreen(
                                         fallbackColorA = Color.Transparent,
                                         fallbackColorB = Color.Transparent,
                                         modifier = Modifier
-                                            .fillMaxWidth(if (layout.isTablet) 0.65f else 0.56f)
-                                            .height(if (layout.isTablet) 60.dp else 52.dp),
+                                            .fillMaxWidth(if (layout.isTablet) 0.76f else 0.78f)
+                                            .height(if (layout.isTablet) 92.dp else 76.dp),
                                     )
                                 } else {
                                     Text(

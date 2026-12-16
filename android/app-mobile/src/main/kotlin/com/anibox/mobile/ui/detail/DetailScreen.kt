@@ -108,6 +108,7 @@ fun DetailScreen(
     val isDiscoverOnly = seedItem != null || itemGuid.startsWith("discover-")
 
     var detail by remember(itemGuid) { mutableStateOf<FnMediaItem?>(seedItem) }
+    var onlineQuickPlay by remember(itemGuid) { mutableStateOf(OnlineQuickPlayState()) }
     var artworkPicks by remember(itemGuid) { mutableStateOf(artworkPrefStore.load(itemGuid)) }
     var lightboxState by remember(itemGuid) { mutableStateOf<ArtworkLightboxState?>(null) }
     var logoUrl by remember(itemGuid) { mutableStateOf<String?>(null) }
@@ -429,6 +430,10 @@ fun DetailScreen(
                         val playBg = if (palette.isDark) Color.White else Color(0xFF161A23)
                         val playFg = if (palette.isDark) Color(0xFF141821) else Color.White
                         val actionBtnBg = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f)
+                        val hasLocalPlayable = !isDiscoverOnly &&
+                            (detail?.type != "TV" || episodes.isNotEmpty() || loadingEpisodes)
+                        val useOnlinePrimary = !hasLocalPlayable && onlineQuickPlay.label.isNotBlank()
+                        val primaryEnabled = hasLocalPlayable || (!onlineQuickPlay.searching && onlineQuickPlay.playAction != null)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -439,22 +444,37 @@ fun DetailScreen(
                                     .weight(1f)
                                     .height(44.dp)
                                     .clip(RoundedCornerShape(AniBoxRadius.md))
-                                    .background(if (isDiscoverOnly) actionBtnBg else playBg)
-                                    .then(
-                                        if (isDiscoverOnly) Modifier else Modifier.clickable { onPlayGuid(defaultPlayGuid, episodes) }
-                                    ),
+                                    .background(if (primaryEnabled) playBg else actionBtnBg)
+                                    .clickable(enabled = primaryEnabled) {
+                                        if (hasLocalPlayable) {
+                                            onPlayGuid(defaultPlayGuid, episodes)
+                                        } else {
+                                            onlineQuickPlay.playAction?.invoke()
+                                        }
+                                    },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (!isDiscoverOnly) {
-                                    Icon(Icons.Rounded.PlayArrow, null, tint = playFg, modifier = Modifier.size(21.dp))
+                                if (hasLocalPlayable || (useOnlinePrimary && !onlineQuickPlay.searching)) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        null,
+                                        tint = if (primaryEnabled) playFg else palette.text2,
+                                        modifier = Modifier.size(21.dp),
+                                    )
                                     Spacer(modifier = Modifier.width(4.dp))
                                 }
                                 Text(
-                                    text = if (isDiscoverOnly) "暂未入库" else playBtnLabel,
+                                    text = when {
+                                        hasLocalPlayable -> playBtnLabel
+                                        useOnlinePrimary -> onlineQuickPlay.label
+                                        else -> "暂未入库"
+                                    },
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isDiscoverOnly) palette.text2 else playFg,
+                                    color = if (primaryEnabled) playFg else palette.text2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Box(
@@ -523,12 +543,14 @@ fun DetailScreen(
                     }
                 }
 
-                // 3.5 TVBox 在线源搜源与选集播放面板（发现页无本地资源时自动搜索）
+                // 3.5 TVBox 在线源搜源与选集播放面板（无本地资源时自动搜源并展开首个命中结果选集）
                 item(key = "online_sources") {
+                    val noLocalMedia = isDiscoverOnly || (detail?.type == "TV" && !loadingEpisodes && episodes.isEmpty())
                     DetailOnlineSourcesSection(
                         workTitle = detail?.title.orEmpty(),
-                        autoSearch = isDiscoverOnly,
+                        autoSearch = noLocalMedia,
                         onPlayDirect = onPlayDirect,
+                        onQuickPlayStateChange = { onlineQuickPlay = it },
                     )
                 }
 

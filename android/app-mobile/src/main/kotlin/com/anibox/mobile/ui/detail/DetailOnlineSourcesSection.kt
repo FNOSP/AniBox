@@ -56,15 +56,26 @@ import com.anibox.mobile.ui.theme.glasmioPressScale
 import kotlinx.coroutines.launch
 
 /**
+ * 在线源快速播放句柄：供详情页顶部主按钮在无本地资源时直接联动「在线播放」。
+ */
+data class OnlineQuickPlayState(
+    val searching: Boolean = false,
+    val label: String = "",
+    val playAction: (() -> Unit)? = null,
+)
+
+/**
  * 详情页「在线源」面板（对齐桌面端 DetailView + WebrsPanel）：
- * - 自动或手动并发搜索已启用的 TVBox 点播源（JSON / XML / T4）
- * - 选择命中条目 → 切换播放线路 → 点击选集解析并直达全屏播放器
+ * - 无本地资源时自动并发搜索全部启用的 TVBox 点播源（JSON / XML / T4），并自动选中首个命中源展开选集；
+ * - 同步把首集快捷播放能力上报给详情页主按钮，实现无资源剧集一键在线播放；
+ * - 支持切换来源、切换播放线路、点击选集解析并直达全屏播放器。
  */
 @Composable
 fun DetailOnlineSourcesSection(
     workTitle: String,
     autoSearch: Boolean,
     onPlayDirect: (PlaybackRequest) -> Unit,
+    onQuickPlayStateChange: (OnlineQuickPlayState) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
@@ -91,6 +102,46 @@ fun DetailOnlineSourcesSection(
     var resolvingEpUrl by remember(workTitle) { mutableStateOf<String?>(null) }
     var statusError by remember(workTitle) { mutableStateOf("") }
 
+    fun loadItemRoads(item: TvboxSearchItem) {
+        val src = enabledSources.firstOrNull { it.id == item.sourceId } ?: return
+        selectedItem = item
+        loadingRoads = true
+        roads = emptyList()
+        selectedRoadIdx = 0
+        statusError = ""
+        scope.launch {
+            client.fetchRoads(src, item.vodId).fold(
+                onSuccess = { roads = it },
+                onFailure = { statusError = it.message ?: "获取选集失败" },
+            )
+            loadingRoads = false
+        }
+    }
+
+    fun playEpisode(sel: TvboxSearchItem, ep: TvboxEpisode) {
+        val src = enabledSources.firstOrNull { it.id == sel.sourceId } ?: return
+        resolvingEpUrl = ep.url
+        statusError = ""
+        scope.launch {
+            client.resolvePlayUrl(src, ep.url).fold(
+                onSuccess = { play ->
+                    onPlayDirect(
+                        PlaybackRequest(
+                            url = play.url,
+                            title = "${sel.title} - ${ep.name}",
+                            userAgent = play.userAgent.takeIf { it.isNotBlank() },
+                            referer = play.referer.takeIf { it.isNotBlank() },
+                        ),
+                    )
+                },
+                onFailure = { err ->
+                    statusError = err.message ?: "解析播放地址失败"
+                },
+            )
+            resolvingEpUrl = null
+        }
+    }
+
     fun triggerSearch() {
         if (searching) return
         searching = true
@@ -99,8 +150,14 @@ fun DetailOnlineSourcesSection(
         selectedItem = null
         roads = emptyList()
         scope.launch {
-            groups = client.searchMulti(enabledSources, workTitle)
+            val res = client.searchMulti(enabledSources, workTitle)
+            groups = res
             searching = false
+            // 无本地资源自动搜源时，自动展开第一个命中结果的线路与选集，打开详情页即可选集播放
+            val firstHit = res.firstNotNullOfOrNull { it.items.firstOrNull() }
+            if (autoSearch && firstHit != null) {
+                loadItemRoads(firstHit)
+            }
         }
     }
 
@@ -108,6 +165,27 @@ fun DetailOnlineSourcesSection(
         if (autoSearch && !hasSearched && enabledSources.isNotEmpty()) {
             triggerSearch()
         }
+    }
+
+    // 同步顶部主按钮的快捷在线播放状态
+    LaunchedEffect(searching, loadingRoads, selectedItem, roads, selectedRoadIdx) {
+        val sel = selectedItem
+        val firstEp = roads.getOrNull(selectedRoadIdx)?.episodes?.firstOrNull()
+            ?: roads.firstOrNull()?.episodes?.firstOrNull()
+        val state = when {
+            searching || loadingRoads -> OnlineQuickPlayState(searching = true, label = "正在搜索在线源…")
+            sel != null && firstEp != null -> OnlineQuickPlayState(
+                searching = false,
+                label = "在线播放 ${firstEp.name}",
+                playAction = { playEpisode(sel, firstEp) },
+            )
+            else -> OnlineQuickPlayState(
+                searching = false,
+                label = "搜索在线源",
+                playAction = { triggerSearch() },
+            )
+        }
+        onQuickPlayStateChange(state)
     }
 
     val hitItems = remember(groups) {
@@ -237,21 +315,7 @@ fun DetailOnlineSourcesSection(
                             .glasmioPressScale(0.96f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(bg)
-                            .clickable {
-                                val src = enabledSources.firstOrNull { it.id == item.sourceId } ?: return@clickable
-                                selectedItem = item
-                                loadingRoads = true
-                                roads = emptyList()
-                                selectedRoadIdx = 0
-                                statusError = ""
-                                scope.launch {
-                                    client.fetchRoads(src, item.vodId).fold(
-                                        onSuccess = { roads = it },
-                                        onFailure = { statusError = it.message ?: "获取选集失败" },
-                                    )
-                                    loadingRoads = false
-                                }
-                            }
+                            .clickable { loadItemRoads(item) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -353,28 +417,7 @@ fun DetailOnlineSourcesSection(
                                     resolving = resolvingEpUrl == ep.url,
                                     onClick = {
                                         val sel = selectedItem ?: return@OnlineEpisodeChip
-                                        val src = enabledSources.firstOrNull { it.id == sel.sourceId }
-                                            ?: return@OnlineEpisodeChip
-                                        resolvingEpUrl = ep.url
-                                        statusError = ""
-                                        scope.launch {
-                                            client.resolvePlayUrl(src, ep.url).fold(
-                                                onSuccess = { play ->
-                                                    onPlayDirect(
-                                                        PlaybackRequest(
-                                                            url = play.url,
-                                                            title = "${sel.title} - ${ep.name}",
-                                                            userAgent = play.userAgent.takeIf { it.isNotBlank() },
-                                                            referer = play.referer.takeIf { it.isNotBlank() },
-                                                        ),
-                                                    )
-                                                },
-                                                onFailure = { err ->
-                                                    statusError = err.message ?: "解析播放地址失败"
-                                                },
-                                            )
-                                            resolvingEpUrl = null
-                                        }
+                                        playEpisode(sel, ep)
                                     },
                                     modifier = Modifier.weight(1f),
                                 )

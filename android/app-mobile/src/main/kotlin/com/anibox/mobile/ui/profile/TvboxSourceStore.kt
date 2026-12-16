@@ -12,6 +12,7 @@ import org.json.JSONObject
 
 data class TvboxStoreState(
     val panelEnabled: Boolean = true,
+    val builtinsSeeded: Boolean = false,
     val lastConfigUrl: String = "",
     val vodSources: List<TvboxVodSource> = emptyList(),
     val liveSources: List<TvboxLiveSource> = emptyList(),
@@ -19,10 +20,56 @@ data class TvboxStoreState(
 
 /**
  * TVBox 在线源配置持久化存储（单进程内存 StateFlow + SharedPreferences org.json 落盘）。
+ * 首次初始化自动注入桌面端同款内置苹果CMS源（src-tauri/src/builtin_maccms.json + docs/maccms-catalog）。
  */
 object TvboxSourceStore {
     private const val PREFS_NAME = "anibox_tvbox_sources_v1"
     private const val KEY_STATE = "state_json"
+
+    val BUILTIN_VOD_SOURCES: List<TvboxVodSource> = listOf(
+        TvboxVodSource(
+            id = "builtin_ffzy",
+            name = "非凡资源",
+            kind = TvboxSourceKind.MACCMS,
+            api = "https://ffzy5.tv/api.php/provide/vod",
+            enabled = true,
+        ),
+        TvboxVodSource(
+            id = "builtin_360zy",
+            name = "360资源",
+            kind = TvboxSourceKind.MACCMS,
+            api = "https://360zy.com/api.php/provide/vod",
+            enabled = true,
+        ),
+        TvboxVodSource(
+            id = "builtin_bdzy",
+            name = "大白猪资源",
+            kind = TvboxSourceKind.MACCMS,
+            api = "https://api.apibdzy.com/api.php/provide/vod",
+            enabled = true,
+        ),
+        TvboxVodSource(
+            id = "builtin_jianan",
+            name = "建安资源",
+            kind = TvboxSourceKind.MACCMS,
+            api = "http://154.219.117.232:9981/jacloudapi.php/provide/vod",
+            enabled = true,
+        ),
+        TvboxVodSource(
+            id = "builtin_lzi",
+            name = "量子资源",
+            kind = TvboxSourceKind.MACCMS,
+            api = "https://cj.lziapi.com/api.php/provide/vod",
+            enabled = true,
+        ),
+        TvboxVodSource(
+            id = "builtin_mozhua",
+            name = "魔爪资源",
+            kind = TvboxSourceKind.MACCMS,
+            api = "https://mozhuazy.com/api.php/provide/vod",
+            enabled = true,
+        ),
+    )
 
     @Volatile
     private var flow: MutableStateFlow<TvboxStoreState>? = null
@@ -123,6 +170,27 @@ object TvboxSourceStore {
         }
     }
 
+    fun restoreBuiltins(context: Context): Int {
+        var added = 0
+        update(context) { cur ->
+            val existingKeys = cur.vodSources.map { "${it.kind}|${it.api}|${it.ext}" }.toMutableSet()
+            val merged = cur.vodSources.toMutableList()
+            for (src in BUILTIN_VOD_SOURCES) {
+                val key = "${src.kind}|${src.api}|${src.ext}"
+                if (existingKeys.add(key)) {
+                    merged += src
+                    added++
+                }
+            }
+            cur.copy(
+                panelEnabled = true,
+                builtinsSeeded = true,
+                vodSources = merged,
+            )
+        }
+        return added
+    }
+
     private fun update(context: Context, transform: (TvboxStoreState) -> TvboxStoreState) {
         val stateFlow = synchronized(this) {
             flow ?: MutableStateFlow(readFromPrefs(context)).also { flow = it }
@@ -136,6 +204,7 @@ object TvboxSourceStore {
     private fun serialize(state: TvboxStoreState): String {
         val root = JSONObject()
         root.put("panelEnabled", state.panelEnabled)
+        root.put("builtinsSeeded", state.builtinsSeeded)
         root.put("lastConfigUrl", state.lastConfigUrl)
 
         val vodArr = JSONArray()
@@ -170,8 +239,17 @@ object TvboxSourceStore {
 
     private fun readFromPrefs(context: Context): TvboxStoreState {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_STATE, null) ?: return TvboxStoreState()
-        return runCatching {
+        val raw = prefs.getString(KEY_STATE, null)
+        if (raw == null) {
+            val seeded = TvboxStoreState(
+                panelEnabled = true,
+                builtinsSeeded = true,
+                vodSources = BUILTIN_VOD_SOURCES,
+            )
+            prefs.edit().putString(KEY_STATE, serialize(seeded)).apply()
+            return seeded
+        }
+        val parsed = runCatching {
             val root = JSONObject(raw)
             val vodList = buildList {
                 val arr = root.optJSONArray("vodSources") ?: JSONArray()
@@ -213,10 +291,25 @@ object TvboxSourceStore {
             }
             TvboxStoreState(
                 panelEnabled = root.optBoolean("panelEnabled", true),
+                builtinsSeeded = root.optBoolean("builtinsSeeded", false),
                 lastConfigUrl = root.optString("lastConfigUrl", ""),
                 vodSources = vodList,
                 liveSources = liveList,
             )
         }.getOrDefault(TvboxStoreState())
+
+        // 兼容旧版本尚未注入内置源的情况：首次自动补齐桌面端自带的内置在线源
+        if (!parsed.builtinsSeeded) {
+            val existingKeys = parsed.vodSources.map { "${it.kind}|${it.api}|${it.ext}" }.toMutableSet()
+            val merged = parsed.vodSources.toMutableList()
+            for (src in BUILTIN_VOD_SOURCES) {
+                val key = "${src.kind}|${src.api}|${src.ext}"
+                if (existingKeys.add(key)) merged += src
+            }
+            val upgraded = parsed.copy(builtinsSeeded = true, vodSources = merged)
+            prefs.edit().putString(KEY_STATE, serialize(upgraded)).apply()
+            return upgraded
+        }
+        return parsed
     }
 }

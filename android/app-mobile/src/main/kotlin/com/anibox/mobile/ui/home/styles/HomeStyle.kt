@@ -44,6 +44,8 @@ data class ShowcaseContinue(
     val colorA: Color,
     val colorB: Color,
     val imagePath: String? = null,
+    val isFavorite: Boolean = false,
+    val watched: Boolean = false,
 )
 
 data class ShowcasePoster(
@@ -177,6 +179,8 @@ object HomeShowcaseData {
                 colorA = dom,
                 colorB = deep,
                 imagePath = item.backdropPath ?: item.posterPath,
+                isFavorite = item.isFavorite,
+                watched = item.watched,
             )
         }
 

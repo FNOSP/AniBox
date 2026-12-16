@@ -1,8 +1,10 @@
 package com.anibox.mobile.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -42,6 +45,7 @@ import com.anibox.mobile.ui.theme.glasmioPressScale
  * 统一的媒体条目卡片（支持电影/剧集海报、个人视频文件夹、个人视频、电视直播频道）。
  * 首页按库网格与媒体库详情页共用，保持一致的视觉层级与同心圆角。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaItemCard(
     title: String,
@@ -53,6 +57,7 @@ fun MediaItemCard(
     fallbackColorB: Color = Color(0xFF131D33),
     imageWidth: Int = 480,
     onClick: () -> Unit,
+    onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
@@ -67,7 +72,10 @@ fun MediaItemCard(
         modifier = modifier
             .fillMaxWidth()
             .glasmioPressScale(pressedScale = 0.96f)
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onMoreClick,
+            ),
         verticalArrangement = Arrangement.spacedBy(AniBoxSpace.xs),
     ) {
         Box(
@@ -196,6 +204,26 @@ fun MediaItemCard(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
+                    )
+                }
+            }
+            if (onMoreClick != null && !isDirectory && !isLive) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .clickable { onMoreClick() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = "更多操作",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }

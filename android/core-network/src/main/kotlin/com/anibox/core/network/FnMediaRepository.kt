@@ -27,6 +27,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.io.File
 import java.net.URI
 import java.net.URLEncoder
@@ -947,6 +950,158 @@ class FnMediaRepository(
         }
     }
 
+    /** 标记已看 / 未看：POST 或 DELETE /v/api/v1/item/watched {item_guid} */
+    suspend fun setItemWatched(
+        session: FnSession,
+        itemGuid: String,
+        watched: Boolean,
+    ): Result<Unit> = runCatching {
+        val method = if (watched) "POST" else "DELETE"
+        apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/item/watched",
+            method = method,
+            token = session.token,
+            body = buildJsonObject { put("item_guid", itemGuid) },
+        )
+        Unit
+    }
+
+    /** 收藏 / 取消收藏：PUT 或 DELETE /v/api/v1/item/favorite {item_guid} */
+    suspend fun setItemFavorite(
+        session: FnSession,
+        itemGuid: String,
+        favorite: Boolean,
+    ): Result<Unit> = runCatching {
+        val method = if (favorite) "PUT" else "DELETE"
+        apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/item/favorite",
+            method = method,
+            token = session.token,
+            body = buildJsonObject { put("item_guid", itemGuid) },
+        )
+        Unit
+    }
+
+    /** 从「继续观看」中移除：DELETE /v/api/v1/play/record {item_guid} */
+    suspend fun deletePlayRecord(
+        session: FnSession,
+        itemGuid: String,
+    ): Result<Unit> = runCatching {
+        apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/play/record",
+            method = "DELETE",
+            token = session.token,
+            body = buildJsonObject { put("item_guid", itemGuid) },
+        )
+        Unit
+    }
+
+    /** 重置播放进度为 0（用于「从头开始播放」）：POST /v/api/v1/play/record {item_guid, media_guid, ts: 0} */
+    suspend fun resetPlayRecord(
+        session: FnSession,
+        itemGuid: String,
+        mediaGuid: String = "",
+    ): Result<Unit> = runCatching {
+        apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/play/record",
+            method = "POST",
+            token = session.token,
+            body = buildJsonObject {
+                put("media_guid", mediaGuid)
+                put("item_guid", itemGuid)
+                put("ts", 0)
+            },
+        )
+        Unit
+    }
+
+    /** 刷新元数据：POST /v/api/v1/item/refresh {item_guid, refresh_mode: 0|1} */
+    suspend fun refreshItemMetadata(
+        session: FnSession,
+        itemGuid: String,
+        refreshMode: Int = 0,
+    ): Result<Unit> = runCatching {
+        apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/item/refresh",
+            method = "POST",
+            token = session.token,
+            body = buildJsonObject {
+                put("item_guid", itemGuid)
+                put("refresh_mode", refreshMode)
+            },
+        )
+        Unit
+    }
+
+    /** 解除匹配影片：DELETE /v/api/v1/scrap/{guid} {media_guids: []} */
+    suspend fun unscrapItem(
+        session: FnSession,
+        itemGuid: String,
+    ): Result<Unit> = runCatching {
+        apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/scrap/$itemGuid",
+            method = "DELETE",
+            token = session.token,
+            body = buildJsonObject { putJsonArray("media_guids") {} },
+        )
+        Unit
+    }
+
+    /** 查询条目关联的视频文件列表：GET /v/api/v1/media/itemfile/{guid} */
+    suspend fun fetchItemFiles(
+        session: FnSession,
+        itemGuid: String,
+    ): Result<List<Pair<String, Long>>> = runCatching {
+        val resp = apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/media/itemfile/$itemGuid",
+            method = "GET",
+            token = session.token,
+        )
+        val arr = (resp["data"] as? JsonArray)
+            ?: (resp["data"] as? JsonObject)?.get("list") as? JsonArray
+            ?: (resp["list"] as? JsonArray)
+            ?: emptyList()
+        arr.mapNotNull { el ->
+            when (el) {
+                is JsonPrimitive -> el.contentOrNull?.takeIf { it.isNotBlank() }?.let { it to 0L }
+                is JsonObject -> {
+                    val path = el.str("path") ?: el.str("file_path") ?: el.str("filePath")
+                        ?: el.str("name") ?: el.str("file_name") ?: return@mapNotNull null
+                    val size = (el["size"] as? JsonPrimitive)?.longOrNull
+                        ?: (el["file_size"] as? JsonPrimitive)?.longOrNull ?: 0L
+                    path to size
+                }
+                else -> null
+            }
+        }
+    }
+
+    /** 删除媒体条目：DELETE /v/api/v1/item/{guid} {delete_file: 0|1, media_guids: []} */
+    suspend fun deleteMediaItem(
+        session: FnSession,
+        itemGuid: String,
+        deleteFile: Boolean,
+    ): Result<Unit> = runCatching {
+        apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/item/$itemGuid",
+            method = "DELETE",
+            token = session.token,
+            body = buildJsonObject {
+                put("delete_file", if (deleteFile) 1 else 0)
+                putJsonArray("media_guids") {}
+            },
+        )
+        Unit
+    }
+
     /**
      * 拉取用户飞牛所有媒体库下的全量条目（用于发现页「已在库」标注与库内关键词搜索）。
      */
@@ -1123,6 +1278,8 @@ class FnMediaRepository(
             localEpisodeCount = obj.int("local_number_of_episodes") ?: obj.int("child_count") ?: 0,
             totalEpisodeCount = obj.int("number_of_episodes") ?: obj.int("episode_count") ?: 0,
             status = obj.str("status").orEmpty(),
+            isFavorite = (obj.int("is_favorite") ?: obj.int("isFavorite") ?: 0) == 1,
+            watched = (obj.int("watched") ?: 0) == 1,
         )
     }
 

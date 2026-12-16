@@ -48,6 +48,11 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
+import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -111,6 +116,7 @@ private data class SettingsRowSpec(
  * - 顶部大标题 + 实时搜索设置项胶囊栏
  * - 分组依次为：版本提醒（有更新时）、账号与记录、媒体与体验、反馈与支持、开源与官网
  */
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
 fun ProfileScreen(
     session: FnSession?,
@@ -250,6 +256,19 @@ fun ProfileScreen(
     val hasMobileUpdate = updateResult?.hasUpdate == true
     val updateStatus = if (hasMobileUpdate) "有新版本" else "v${BuildConfig.VERSION_NAME}"
 
+    val layout = LocalAniBoxLayout.current
+    val paneNavigator = rememberListDetailPaneScaffoldNavigator<String>()
+    var activeTabletPane by remember { mutableStateOf("settings") }
+
+    fun openSubPage(key: String, phoneAction: () -> Unit) {
+        if (layout.isTablet) {
+            activeTabletPane = key
+            paneNavigator.navigateTo(ListDetailPaneScaffoldRole.Detail, key)
+        } else {
+            phoneAction()
+        }
+    }
+
     val accountGroupRows = listOf(
         SettingsRowSpec(
             title = "社区账号",
@@ -257,7 +276,7 @@ fun ProfileScreen(
             trailingText = accountStatus,
             icon = Icons.Rounded.PersonOutline,
             iconBgColor = Color(0xFF3E63DD),
-            onClick = { showAccountDialog = true },
+            onClick = { openSubPage("account") { showAccountDialog = true } },
         ),
         SettingsRowSpec(
             title = "观影记录",
@@ -265,7 +284,13 @@ fun ProfileScreen(
             trailingText = historyStatus,
             icon = Icons.Rounded.History,
             iconBgColor = Color(0xFF0090FF),
-            onClick = { if (session == null) onOpenLogin() else showHistoryDialog = true },
+            onClick = {
+                if (session == null) {
+                    onOpenLogin()
+                } else {
+                    openSubPage("history") { showHistoryDialog = true }
+                }
+            },
         ),
     )
 
@@ -276,7 +301,7 @@ fun ProfileScreen(
             trailingText = tvboxStatus,
             icon = Icons.Rounded.Public,
             iconBgColor = Color(0xFF0090FF),
-            onClick = { showTvboxDialog = true },
+            onClick = { openSubPage("tvbox") { showTvboxDialog = true } },
         ),
         SettingsRowSpec(
             title = "平台同步",
@@ -284,7 +309,7 @@ fun ProfileScreen(
             trailingText = platformStatus,
             icon = Icons.Rounded.Sync,
             iconBgColor = Color(0xFF30A46C),
-            onClick = { showPlatformDialog = true },
+            onClick = { openSubPage("platform") { showPlatformDialog = true } },
         ),
         SettingsRowSpec(
             title = "弹幕与源",
@@ -292,7 +317,7 @@ fun ProfileScreen(
             trailingText = danmakuStatus,
             icon = Icons.Rounded.ChatBubbleOutline,
             iconBgColor = Color(0xFFF76B15),
-            onClick = { showDanmakuDialog = true },
+            onClick = { openSubPage("danmaku") { showDanmakuDialog = true } },
         ),
         SettingsRowSpec(
             title = "应用设置",
@@ -300,7 +325,7 @@ fun ProfileScreen(
             trailingText = settingsStatus,
             icon = Icons.Rounded.Settings,
             iconBgColor = Color(0xFF6E56CF),
-            onClick = { showSettingsDialog = true },
+            onClick = { openSubPage("settings") { showSettingsDialog = true } },
         ),
         SettingsRowSpec(
             title = "外观主题",
@@ -319,14 +344,14 @@ fun ProfileScreen(
             trailingText = if (feedbackCount > 0) "$feedbackCount 条" else null,
             icon = Icons.Rounded.Feedback,
             iconBgColor = Color(0xFF12A594),
-            onClick = { showFeedbackDialog = true },
+            onClick = { openSubPage("feedback") { showFeedbackDialog = true } },
         ),
         SettingsRowSpec(
             title = "赞赏支持",
             keywords = "sponsor donate 赞赏 发电 捐赠",
             icon = Icons.Rounded.Favorite,
             iconBgColor = Color(0xFFE93D82),
-            onClick = { showSponsorDialog = true },
+            onClick = { openSubPage("sponsor") { showSponsorDialog = true } },
         ),
         SettingsRowSpec(
             title = "检查更新",
@@ -335,14 +360,14 @@ fun ProfileScreen(
             icon = Icons.Rounded.SystemUpdate,
             iconBgColor = Color(0xFF0090FF),
             showAlertDot = hasMobileUpdate,
-            onClick = { showUpdateDialog = true },
+            onClick = { openSubPage("update") { showUpdateDialog = true } },
         ),
         SettingsRowSpec(
             title = "隐私说明",
             keywords = "privacy 隐私 权限 本地",
             icon = Icons.Rounded.VerifiedUser,
             iconBgColor = Color(0xFF687076),
-            onClick = { showPrivacyDialog = true },
+            onClick = { openSubPage("privacy") { showPrivacyDialog = true } },
         ),
     )
 
@@ -393,7 +418,6 @@ fun ProfileScreen(
         }
     }
 
-    val layout = LocalAniBoxLayout.current
     val pageBg = if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
     var headerCollapsed by remember { mutableStateOf(false) }
     val headerNestedScroll = rememberDiscoverHeaderNestedScroll(
@@ -410,10 +434,13 @@ fun ProfileScreen(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
+        val listPaneContent: @Composable () -> Unit = {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { translationX = size.width * subPageParallax }
+                .graphicsLayer {
+                    if (!layout.isTablet) translationX = size.width * subPageParallax
+                }
                 .background(pageBg)
                 .nestedScroll(headerNestedScroll),
         ) {
@@ -422,12 +449,12 @@ fun ProfileScreen(
                     .fillMaxSize()
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
-                    start = layout.horizontalPadding,
-                    end = layout.horizontalPadding,
+                    start = 16.dp,
+                    end = 16.dp,
                     top = headerTopInset,
                     bottom = if (layout.useNavigationRail) 40.dp else 104.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(if (layout.isTablet) 16.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (isSearching) {
             item(key = "search_results") {
@@ -456,81 +483,6 @@ fun ProfileScreen(
                                 showAlertDot = row.showAlertDot,
                                 onClick = row.onClick,
                             )
-                        }
-                    }
-                }
-            }
-        } else if (layout.isTablet) {
-            // 平板双栏分组设置：左栏（品牌入口 + 账号与观影），右栏（媒体与弹幕 + 反馈与支持）
-            item(key = "tablet_two_column") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        SettingsGroupCard {
-                            linkGroupRows.forEach { row ->
-                                SettingsGroupRow(
-                                    icon = row.icon,
-                                    iconBgColor = row.iconBgColor,
-                                    title = row.title,
-                                    trailingText = row.trailingText,
-                                    onClick = row.onClick,
-                                )
-                            }
-                        }
-                        SettingsGroupCard {
-                            ProfileAccountHeroCard(
-                                fnSession = session,
-                                onOpenFnLogin = {
-                                    if (session != null) showFnAccountPage = true else onOpenLogin()
-                                },
-                                onFnLogout = onLogout,
-                            )
-                            accountGroupRows.forEach { row ->
-                                SettingsGroupRow(
-                                    icon = row.icon,
-                                    iconBgColor = row.iconBgColor,
-                                    title = row.title,
-                                    trailingText = row.trailingText,
-                                    showAlertDot = row.showAlertDot,
-                                    onClick = row.onClick,
-                                )
-                            }
-                        }
-                    }
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        SettingsGroupCard {
-                            mediaGroupRows.forEach { row ->
-                                SettingsGroupRow(
-                                    icon = row.icon,
-                                    iconBgColor = row.iconBgColor,
-                                    title = row.title,
-                                    trailingText = row.trailingText,
-                                    showAlertDot = row.showAlertDot,
-                                    onClick = row.onClick,
-                                )
-                            }
-                        }
-                        SettingsGroupCard {
-                            supportGroupRows.forEach { row ->
-                                SettingsGroupRow(
-                                    icon = row.icon,
-                                    iconBgColor = row.iconBgColor,
-                                    title = row.title,
-                                    trailingText = row.trailingText,
-                                    showAlertDot = row.showAlertDot,
-                                    onClick = row.onClick,
-                                )
-                            }
                         }
                     }
                 }
@@ -571,7 +523,11 @@ fun ProfileScreen(
                     ProfileAccountHeroCard(
                         fnSession = session,
                         onOpenFnLogin = {
-                            if (session != null) showFnAccountPage = true else onOpenLogin()
+                            if (session != null) {
+                                openSubPage("fn_account") { showFnAccountPage = true }
+                            } else {
+                                onOpenLogin()
+                            }
                         },
                         onFnLogout = onLogout,
                     )
@@ -632,6 +588,119 @@ fun ProfileScreen(
                 pageBg = pageBg,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
+        }
+        }
+
+        if (layout.isTablet) {
+            ListDetailPaneScaffold(
+                directive = paneNavigator.scaffoldDirective,
+                value = paneNavigator.scaffoldValue,
+                listPane = { AnimatedPane { listPaneContent() } },
+                detailPane = {
+                    AnimatedPane {
+                        val activeKey = paneNavigator.currentDestination?.content ?: activeTabletPane
+                        val dismissDetail: () -> Unit = {
+                            if (paneNavigator.canNavigateBack()) paneNavigator.navigateBack()
+                        }
+                        when (activeKey) {
+                            "fn_account" -> session?.let { activeSession ->
+                                FnAccountDetailPage(
+                                    session = activeSession,
+                                    onSwitchServer = onOpenLogin,
+                                    onLogout = onLogout,
+                                    onDismiss = dismissDetail,
+                                )
+                            }
+                            "account" -> AniBoxAccountDialog(
+                                client = accountClient,
+                                store = accountStore,
+                                session = aniboxAccount,
+                                onSessionChanged = { aniboxAccount = it },
+                                onDismiss = dismissDetail,
+                            )
+                            "history" -> WatchHistoryDialog(
+                                items = watchHistory,
+                                loading = historyLoading,
+                                session = session,
+                                repository = repository,
+                                ratings = watchRatings,
+                                onRefresh = { reloadWatchHistory() },
+                                onSaveRating = { guid, entry ->
+                                    historyStore.saveRating(guid, entry)
+                                    watchRatings = historyStore.loadAllRatings()
+                                },
+                                onOpenDetail = onOpenDetail,
+                                onDismiss = dismissDetail,
+                            )
+                            "tvbox" -> TvboxSourcesPage(onDismiss = dismissDetail)
+                            "platform" -> PlatformSyncHubDialog(
+                                session = session,
+                                repository = repository,
+                                onDismiss = dismissDetail,
+                            )
+                            "danmaku" -> DanmakuHubDialog(
+                                danmakuConfig = danmakuConfig,
+                                onUpdateDanmakuConfig = { nextCfg ->
+                                    danmakuConfig = nextCfg
+                                    danmakuStore.save(nextCfg)
+                                    danmakuSources = danmakuSourceStore.load()
+                                },
+                                onDismiss = {
+                                    danmakuSources = danmakuSourceStore.load()
+                                    dismissDetail()
+                                },
+                            )
+                            "feedback" -> FeedbackDialog(
+                                session = session,
+                                defaultShader = defaultShader,
+                                hwdecEnabled = hwdecEnabled,
+                                onTicketsChanged = { feedbackCount = it },
+                                onDismiss = dismissDetail,
+                            )
+                            "sponsor" -> SponsorDialog(onDismiss = dismissDetail)
+                            "update" -> CheckUpdateDialog(
+                                onResult = { updateResult = it },
+                                onDismiss = dismissDetail,
+                            )
+                            "privacy" -> PrivacyNoticeDialog(
+                                onDismiss = dismissDetail,
+                                asPage = true,
+                            )
+                            else -> ProfileSettingsDialog(
+                                isDark = isDark,
+                                defaultShader = defaultShader,
+                                hwdecEnabled = hwdecEnabled,
+                                cacheSizeText = formatCacheSize(cacheBytes),
+                                cacheHint = cacheClearedHint,
+                                ratingSummaryText = ratingDisplayConfig.summaryText(),
+                                onToggleTheme = onToggleTheme,
+                                onOpenRatingDisplay = { showRatingDisplayDialog = true },
+                                onOpenShaderPicker = { showShaderDialog = true },
+                                onToggleHwdec = onToggleHwdec,
+                                onOpenDiagnosticsLab = { showDiagnosticsLab = true },
+                                onClearCache = {
+                                    scope.launch {
+                                        val freed = withContext(Dispatchers.IO) {
+                                            val before = computeDirSizeBytes(context.cacheDir)
+                                            context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+                                            val after = computeDirSizeBytes(context.cacheDir)
+                                            (before - after).coerceAtLeast(0L)
+                                        }
+                                        cacheBytes = withContext(Dispatchers.IO) {
+                                            computeDirSizeBytes(context.cacheDir)
+                                        }
+                                        cacheClearedHint = "已释放 ${formatCacheSize(freed)}"
+                                    }
+                                },
+                                onOpenAbout = { showAboutDialog = true },
+                                onDismiss = dismissDetail,
+                            )
+                        }
+                    }
+                },
+            )
+        } else {
+            listPaneContent()
         }
 
     AnimatedVisibility(

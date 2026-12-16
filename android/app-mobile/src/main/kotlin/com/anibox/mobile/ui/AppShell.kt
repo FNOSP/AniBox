@@ -44,11 +44,11 @@ import com.anibox.mobile.auth.LoginScreen
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
 import com.anibox.mobile.ui.components.MainTab
-import com.anibox.mobile.ui.navigation.TabletNavigationRail
+import com.anibox.mobile.ui.navigation.AdaptiveTabletNavScaffold
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.detail.DetailScreen
 import com.anibox.mobile.ui.home.HomeScreen
-import com.anibox.mobile.ui.library.LibraryDetailScreen
+import com.anibox.mobile.ui.library.LibraryAdaptiveScreen
 import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.player.FullPlayerScreen
 import com.anibox.mobile.tvbox.OnlinePlayContext
@@ -221,16 +221,9 @@ fun AppShell(
                 translationX = size.width * mainParallaxFraction
             },
         ) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                if (layout.useNavigationRail && !hideMainNav) {
-                    TabletNavigationRail(
-                        activeTab = currentTab,
-                        onSelect = handleSelectTab,
-                    )
-                }
+            val mainContent: @Composable () -> Unit = {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
                         .fillMaxSize()
                         .nestedScroll(tabScrollConnection),
                 ) {
@@ -344,7 +337,7 @@ fun AppShell(
                     }
                     }
                 }
-                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页、或平板已展示左侧导航栏时，隐藏底部导航胶囊
+                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页、或平板已展示官方 NavigationSuiteScaffold 时，隐藏底部导航胶囊
                 androidx.compose.animation.AnimatedVisibility(
                     visible = !hideMainNav && !layout.useNavigationRail,
                     enter = GlasmioMotion.bottomBarEnter(),
@@ -365,6 +358,17 @@ fun AppShell(
                 }
                 }
             }
+            if (layout.useNavigationRail) {
+                AdaptiveTabletNavScaffold(
+                    activeTab = currentTab,
+                    hideNav = hideMainNav,
+                    onSelect = handleSelectTab,
+                    modifier = Modifier.fillMaxSize(),
+                    content = mainContent,
+                )
+            } else {
+                mainContent()
+            }
         }
 
         AnimatedVisibility(
@@ -377,18 +381,26 @@ fun AppShell(
                 ?: lastLibraryRoute
             if (libRoute != null && session != null) {
                 AtmosphereBackground {
-                    LibraryDetailScreen(
+                    LibraryAdaptiveScreen(
                         libraryGuid = libRoute.guid,
                         libraryName = libRoute.name,
                         session = session,
                         repository = mediaRepository,
                         initialFolder = libRoute.initialFolder,
                         onBack = { route = AppRoute.Main },
-                        onOpenDetail = { itemGuid ->
+                        onOpenDetailPhone = { itemGuid ->
                             route = AppRoute.Detail(itemGuid = itemGuid, backTo = libRoute)
                         },
-                        onOpenPlayer = { itemGuid ->
-                            route = AppRoute.Player(targetGuid = itemGuid, backTo = libRoute)
+                        onPlayGuid = { playGuid, epList ->
+                            route = AppRoute.Player(targetGuid = playGuid, episodes = epList, backTo = libRoute)
+                        },
+                        onPlayDirect = { req, onlineCtx ->
+                            route = AppRoute.Player(
+                                targetGuid = null,
+                                directRequest = req,
+                                onlinePlayContext = onlineCtx,
+                                backTo = libRoute,
+                            )
                         },
                     )
                 }

@@ -11,6 +11,7 @@
 //   4. 音轨切换：转码态优先 media.resetAudio 原地切轨，切回默认音轨且原画可直连时自动恢复无损直连；
 //   5. 进度双向同步（10s 自动 + 事件即时 + 显式 media.quit 释放会话）。
 
+import { invoke } from "@/platform";
 import { HlsEngine } from "./engine/HlsEngine";
 import { WasmEngine, probeWasmDecoder, hasSharedArrayBuffer } from "./engine/WasmEngine";
 import {
@@ -291,7 +292,17 @@ export class PlaybackManager {
     const item = info?.item ?? {};
     const itemGuid = String(item.guid ?? target.guid);
     const preferredMediaGuid = String(target.mediaGuid ?? info?.media_guid ?? item.media_guid ?? "").trim();
-    let resumeSec = Number(info?.ts ?? item.ts ?? 0) || 0;
+    let resumeSec = target.fromStart ? 0 : (Number(info?.ts ?? item.ts ?? 0) || 0);
+    if (target.fromStart) {
+      // 从头开始播放：归零服务端播放进度（不阻塞起播）
+      void invoke("report_watch_progress", {
+        payload: {
+          media_guid: preferredMediaGuid,
+          item_guid: itemGuid,
+          ts: 0,
+        },
+      }).catch(() => {});
+    }
     const knownDuration = Number(item.duration ?? info?.duration ?? 0) || 0;
     if (knownDuration > 0 && (resumeSec >= knownDuration - 30 || resumeSec >= knownDuration)) {
       resumeSec = 0;

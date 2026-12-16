@@ -34,6 +34,10 @@ import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { FavPage, CatPage } from "./pages/BrowsePage";
 import { AppToastHost } from "./components/common/AppToastHost";
+import { MetaEditModal, type MetaTarget } from "./components/detail/MetaEditModal";
+import { DeleteMediaModal, type DeleteMediaTarget } from "./components/common/DeleteMediaModal";
+import { RefreshMetaModal, UnscrapConfirmModal } from "./components/common/CardActionModals";
+import { detectIsAnime } from "./components/detail/bgmMeta";
 import { showAppToast } from "./lib/metaApply";
 import { useDelayedUnmount } from "./hooks/useDelayedUnmount";
 import { RefreshContext, type RefreshBusyReporter } from "./hooks/useRefresh";
@@ -684,6 +688,39 @@ export function WebApp() {
 
   // 顶栏刷新（桌面 ⟳ 语义：通过 RefreshContext 驱动当前页强制刷新 + 汇总 spinning 旋转态）
   const [refreshTick, setRefreshTick] = useState(0);
+  const [posterMetaTarget, setPosterMetaTarget] = useState<MetaTarget | null>(null);
+  const [refreshMetaItem, setRefreshMetaItem] = useState<MediaItem | null>(null);
+  const [unscrapTarget, setUnscrapTarget] = useState<MediaItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteMediaTarget | null>(null);
+
+  const posterMatchMeta = useCallback((item: MediaItem) => {
+    const isAnime = detectIsAnime(item as Record<string, unknown>, []);
+    setPosterMetaTarget({
+      guid: item.guid,
+      title: item.title,
+      type: item.type === "Movie" ? "Movie" : "TV",
+      seriesGuid: String(item.series_guid || item.guid || "").trim(),
+      initialTab: "match",
+      isAnime,
+    });
+  }, []);
+  const posterEditMeta = useCallback((item: MediaItem) => {
+    const isAnime = detectIsAnime(item as Record<string, unknown>, []);
+    setPosterMetaTarget({
+      guid: item.guid,
+      title: item.title,
+      type: item.type === "Movie" ? "Movie" : "TV",
+      seriesGuid: String(item.series_guid || item.guid || "").trim(),
+      initialTab: "edit",
+      isAnime,
+    });
+  }, []);
+  const posterRefreshMeta = useCallback((item: MediaItem) => {
+    setRefreshMetaItem(item);
+  }, []);
+  const posterUnscrapMeta = useCallback((item: MediaItem) => {
+    setUnscrapTarget(item);
+  }, []);
   const [refreshing, setRefreshing] = useState(false);
   const refreshBusyIds = useRef<Set<string>>(new Set());
   const refreshPulseTimer = useRef<number | null>(null);
@@ -903,6 +940,11 @@ export function WebApp() {
               onOpenSettings={openSettings}
               onLoadLibs={loadLibs}
               onHeroSrc={onHomeHeroSrc}
+              onMatchMeta={posterMatchMeta}
+              onUnscrapMeta={posterUnscrapMeta}
+              onEditMeta={posterEditMeta}
+              onRefreshMeta={posterRefreshMeta}
+              onDeleteMedia={setDeleteTarget}
             />
           </div>
         )}
@@ -913,6 +955,11 @@ export function WebApp() {
             onOpenItem={(it) => openItem(it, "lib")}
             onPlay={openPlayer}
             onOpenPerson={openPerson}
+            onMatchMeta={posterMatchMeta}
+            onUnscrapMeta={posterUnscrapMeta}
+            onEditMeta={posterEditMeta}
+            onRefreshMeta={posterRefreshMeta}
+            onDeleteMedia={setDeleteTarget}
           />
         )}
         {view === "fav" && (
@@ -1012,6 +1059,46 @@ export function WebApp() {
         />
       )}
       {sponsorOpen && <SponsorModal onClose={() => setSponsorOpen(false)} />}
+      {posterMetaTarget && (
+        <MetaEditModal
+          target={posterMetaTarget}
+          onClose={() => setPosterMetaTarget(null)}
+          onDone={() => {
+            setPosterMetaTarget(null);
+            setRefreshTick((t) => t + 1);
+          }}
+        />
+      )}
+      {refreshMetaItem && (
+        <RefreshMetaModal
+          item={refreshMetaItem}
+          onClose={() => setRefreshMetaItem(null)}
+          onDone={() => {
+            setRefreshMetaItem(null);
+            setRefreshTick((t) => t + 1);
+          }}
+        />
+      )}
+      {unscrapTarget && (
+        <UnscrapConfirmModal
+          item={unscrapTarget}
+          onClose={() => setUnscrapTarget(null)}
+          onDone={() => {
+            setUnscrapTarget(null);
+            setRefreshTick((t) => t + 1);
+          }}
+        />
+      )}
+      {deleteTarget && (
+        <DeleteMediaModal
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={() => {
+            setDeleteTarget(null);
+            setRefreshTick((t) => t + 1);
+          }}
+        />
+      )}
     </div>
     </RefreshContext.Provider>
   );

@@ -6,23 +6,39 @@
  *   · 收藏 → 本地收藏 favorite_get / favorite_toggle（飞牛 favorite 接口未实现，沿用本地）
  *   · 更多 → 查看详情 / 编辑元数据 / 刷新元数据（编辑弹窗由父组件注入回调，不塞进卡片）
  *   只对真实媒体条目显示（Movie/TV/Episode/Video）；Directory、discover-* 占位条目保持原样。 */
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { invoke } from "@/platform";
 import {
   Check as IcoCheckL,
+  Eye as IcoEyeL,
   EyeOff as IcoEyeOffL,
+  FilePenLine as IcoEditMetaL,
   Film as IcoFilmL,
   Heart as IcoHeartL,
+  Link2Off as IcoUnlinkL,
+  Loader2 as IcoLoaderL,
   MoreHorizontal as IcoMoreL,
+  Pencil as IcoMatchL,
+  RefreshCw as IcoRefreshL,
   Star as IcoStarL,
+  Trash2 as IcoTrashL,
 } from "lucide-react";
+import { CardActionMenu, type CardMenuItem } from "./CardActionMenu";
+import type { DeleteMediaTarget } from "./DeleteMediaModal";
 import { PlayGlyph } from "./PlayGlyph";
+import { setFavoriteCached, subscribeFavoriteChange } from "../../lib/favorites";
 import { imgUrl } from "../../lib/images";
+import { showAppToast } from "../../lib/metaApply";
 import { loadWatchedOverrides, setWatchedOverride } from "../../lib/watched";
 import { MediaItem } from "../../types";
 
 /** 真实媒体条目才显示四项操作（Directory / discover-* 占位不要） */
 const REAL_MEDIA_TYPES = new Set(["Movie", "TV", "Episode", "Video"]);
+const isExternalGuid = (guid: string) =>
+  guid.startsWith("fncloud:") ||
+  guid.startsWith("fnemby:") ||
+  guid.startsWith("guest-") ||
+  guid.startsWith("discover-");
 
 const numOf = (v: unknown): number => {
   const n = Number(v);
@@ -77,8 +93,11 @@ export function PosterCard({
   onOpen,
   subtitle,
   showMeta,
+  onMatchMeta,
+  onUnscrapMeta,
   onEditMeta,
   onRefreshMeta,
+  onDeleteMedia,
   onShowDetail,
   onWatchedChange,
   onFavoriteChange,
@@ -88,10 +107,16 @@ export function PosterCard({
   subtitle?: string;
   /** [lc-1714] 首页媒体库行：标题下方补充年份/季集/更新时间/续看剩余（缺字段自动隐藏） */
   showMeta?: boolean;
+  /** 飞牛媒体库管理：手动匹配影片 */
+  onMatchMeta?: (item: MediaItem) => void;
+  /** 飞牛媒体库管理：解除匹配影片 */
+  onUnscrapMeta?: (item: MediaItem) => void;
   /** [lc-1654] 父组件注入：打开元数据编辑弹窗 */
   onEditMeta?: (item: MediaItem) => void;
-  /** [lc-1654] 父组件注入：刷新元数据（缺省时卡片自己调 refresh_item） */
+  /** [lc-1654] 父组件注入：刷新元数据 */
   onRefreshMeta?: (item: MediaItem) => void;
+  /** 飞牛媒体库管理：两步确认删除 */
+  onDeleteMedia?: (target: DeleteMediaTarget) => void;
   /** [lc-1654] 父组件注入：查看详情（缺省 = onOpen） */
   onShowDetail?: (item: MediaItem) => void;
   onWatchedChange?: (item: MediaItem, watched: boolean) => void;
@@ -99,6 +124,7 @@ export function PosterCard({
 }) {
   const isRealMedia = REAL_MEDIA_TYPES.has(item.type ?? "");
   const isPlayable = item.type === "Movie" || item.type === "Episode";
+  const canManageFn = isRealMedia && !isExternalGuid(item.guid ?? "");
   const progress =
     item.ts && item.duration && item.duration > 0 ? Math.min(100, (item.ts / item.duration) * 100) : 0;
   const meta = showMeta ? buildCardMeta(item) : null;
@@ -116,7 +142,20 @@ export function PosterCard({
   const [busyWatched, setBusyWatched] = useState(false);
   const [busyFavorite, setBusyFavorite] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const posterSrc = item.poster ? imgUrl(item.poster) : "";
+
+  // 图片地址切换时重置骨架显隐（图片本身始终可见，绝不走 opacity:0，无竞态风险）
+  useEffect(() => {
+    setImgLoaded(false);
+  }, [posterSrc]);
+
+  const imgRefCb = useCallback((el: HTMLImageElement | null) => {
+    if (el && el.complete && el.naturalWidth > 0) {
+      setImgLoaded(true);
+    }
+  }, []);
 
   // 换条目（列表复用节点）时重置本地状态
   useEffect(() => {
@@ -125,37 +164,27 @@ export function PosterCard({
     setMenuOpen(false);
   }, [item.guid, item.watched, item.is_favorite]);
 
-  // 首屏：合并本地降级已看标记 + 本地收藏状态
+  // 首屏：合并本地降级已看标记
   useEffect(() => {
     if (!isRealMedia) return;
     let alive = true;
     void loadWatchedOverrides().then((set) => {
       if (alive && set.has(item.guid)) setWatched(true);
     });
-    // [lc-1744] 列表条目自带收藏标记时（收藏页 `get_favorites` 会给每个条目置
-    // `is_favorite: 1`）以列表为准，不再逐卡回查 —— 收藏页里的卡片本来就都是已收藏，
-    // 逐卡 `favorite_get` 一旦失败 / 键不一致就会把已点亮的心形又刷回空心。
-    if (item.is_favorite !== 1) {
-      void invoke<boolean>("favorite_get", { guid: item.guid })
-        .then((v) => {
-          if (alive) setFavorited(!!v);
-        })
-        .catch(() => {});
-    }
     return () => {
       alive = false;
     };
-  }, [item.guid, isRealMedia, item.is_favorite]);
+  }, [item.guid, isRealMedia]);
 
-  // 菜单点外部关闭
+  // 跨页面实时同步收藏状态（如收藏页取消收藏 → 首页常驻卡片立即熄灭红心）
   useEffect(() => {
-    if (!menuOpen) return;
-    const onDoc = (e: globalThis.MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [menuOpen]);
+    if (!isRealMedia) return;
+    return subscribeFavoriteChange((changedGuid, nextFav) => {
+      if (changedGuid === item.guid) {
+        setFavorited(nextFav);
+      }
+    });
+  }, [item.guid, isRealMedia]);
 
   const stop = (e: MouseEvent) => {
     e.stopPropagation();
@@ -180,8 +209,9 @@ export function PosterCard({
       // 降级到本地时才需要覆盖集合；远程成功则清掉旧的本地痕迹
       setWatchedOverride(item.guid, !!r.local && !!r.watched);
       onWatchedChange?.(item, !!r.watched);
+      showAppToast(r.watched ? "已标记为已观看" : "已标记为未观看");
     } catch {
-      /* 失败保持原状态 */
+      showAppToast("操作失败");
     } finally {
       setBusyWatched(false);
     }
@@ -197,12 +227,11 @@ export function PosterCard({
     setFavorited(!prev);
     try {
       const r = await invoke<{ favorited: boolean }>("favorite_toggle", {
-        item: { ...item, tvTitle: item.tv_title ?? "" },
+        item: { ...item, tvTitle: item.tv_title ?? "", is_favorite: prev ? 1 : 0 },
       });
       setFavorited(!!r.favorited);
+      setFavoriteCached(item.guid, !!r.favorited);
       onFavoriteChange?.(item, !!r.favorited);
-      // [lc-1660] 通知 App 刷新侧栏收藏计数（收藏/取消都派发）
-      window.dispatchEvent(new Event("anibox-favorites-changed"));
     } catch {
       // 失败回滚到点击前的状态
       setFavorited(prev);
@@ -211,38 +240,110 @@ export function PosterCard({
     }
   };
 
-  const doShowDetail = (e: MouseEvent) => {
-    stop(e);
-    setMenuOpen(false);
-    (onShowDetail ?? onOpen)(item);
-  };
-  const doEditMeta = (e: MouseEvent) => {
-    stop(e);
-    setMenuOpen(false);
-    onEditMeta?.(item);
-  };
-  const doRefreshMeta = (e: MouseEvent) => {
-    stop(e);
-    setMenuOpen(false);
-    // [lc-1720] 「刷新元数据」已改为手动获取（弹窗由父组件注入）；未注入时不做任何事，
-    // 不再直接调用飞牛的 refresh_item 重刮。
-    onRefreshMeta?.(item);
-  };
+  const menuItems = useMemo<CardMenuItem[]>(() => {
+    const groups: CardMenuItem[][] = [];
+
+    // 组 1：手动匹配影片 / 解除匹配影片（仅飞牛原生条目）
+    const group1: CardMenuItem[] = [];
+    if (canManageFn && onMatchMeta) {
+      group1.push({
+        key: "match-meta",
+        label: "手动匹配影片",
+        icon: <IcoMatchL size={15} strokeWidth={1.85} />,
+        onClick: () => onMatchMeta(item),
+      });
+    }
+    const canUnscrap =
+      canManageFn &&
+      onUnscrapMeta &&
+      (item.type === "Movie" || item.type === "TV" || item.type === "Season" || item.type === "Episode") &&
+      item.trim_id !== "";
+    if (canUnscrap) {
+      group1.push({
+        key: "unscrap-meta",
+        label: "解除匹配影片",
+        icon: <IcoUnlinkL size={15} strokeWidth={1.85} />,
+        onClick: () => onUnscrapMeta(item),
+      });
+    }
+    if (group1.length) groups.push(group1);
+
+    // 组 2：刷新元数据 / 编辑元数据
+    const group2: CardMenuItem[] = [];
+    if (onRefreshMeta) {
+      group2.push({
+        key: "refresh-meta",
+        label: "刷新元数据",
+        icon: <IcoRefreshL size={15} strokeWidth={1.85} />,
+        onClick: () => onRefreshMeta(item),
+      });
+    }
+    if (onEditMeta) {
+      group2.push({
+        key: "edit-meta",
+        label: "编辑元数据",
+        icon: <IcoEditMetaL size={15} strokeWidth={1.85} />,
+        onClick: () => onEditMeta(item),
+      });
+    }
+    if (group2.length) groups.push(group2);
+
+    // 组 3：删除（仅飞牛原生条目）
+    if (canManageFn && onDeleteMedia) {
+      groups.push([
+        {
+          key: "delete-item",
+          label: "删除",
+          icon: <IcoTrashL size={15} strokeWidth={1.85} />,
+          danger: true,
+          onClick: () =>
+            onDeleteMedia({
+              guid: item.guid,
+              title: item.title,
+            }),
+        },
+      ]);
+    }
+
+    if (groups.length === 0) {
+      return [
+        {
+          key: "show-detail",
+          label: "查看详情",
+          onClick: () => (onShowDetail ?? onOpen)(item),
+        },
+      ];
+    }
+
+    const flat: CardMenuItem[] = [];
+    groups.forEach((g, idx) => {
+      if (idx > 0) flat.push({ type: "divider", key: `div-${idx}` });
+      flat.push(...g);
+    });
+    return flat;
+  }, [canManageFn, item, onMatchMeta, onUnscrapMeta, onRefreshMeta, onEditMeta, onDeleteMedia, onShowDetail, onOpen]);
 
   return (
     <div
-      className={`card${showMeta ? " card-meta-center" : ""}`}
+      className={`card${showMeta ? " card-meta-center" : ""}${menuOpen ? " is-menu-open" : ""}`}
       onClick={() => onOpen(item)}
       title={item.title}
     >
       <div className="poster-box">
-        {item.poster ? (
+        {posterSrc ? (
           <>
-            {/* [lc-114] 骨架屏放在图片**下层**（纯 CSS 层叠）。此前用 opacity 切换且依赖
-                onLoad，而图片命中 WebView 缓存时常在 React 挂监听前就 complete ⇒ 回调不触发、
-                图片永久 opacity:0 ⇒ "图片出不来"。层叠写法没有这个竞态。 */}
-            <div className="poster-skeleton" />
-            <img src={imgUrl(item.poster)} loading="lazy" alt={item.title} />
+            {/* [lc-114] 图片永远保持可见、绝不靠 opacity:0 隐藏；加载完成后卸载底层骨架屏，
+                避免首页/媒体库上百张已加载海报下方仍持续运行无限 shimmer 重绘动画。 */}
+            {!imgLoaded && <div className="poster-skeleton" />}
+            <img
+              ref={imgRefCb}
+              src={posterSrc}
+              loading="lazy"
+              decoding="async"
+              alt={item.title}
+              onLoad={() => setImgLoaded(true)}
+              onError={() => setImgLoaded(true)}
+            />
           </>
         ) : (
           <div className="poster-empty"><IcoFilmL size={22} strokeWidth={1.8} /></div>
@@ -260,46 +361,57 @@ export function PosterCard({
             </button>
             <div className="pa-row">
               <button
+                type="button"
                 className={`pa-btn${watched ? " is-on" : ""}`}
                 onClick={onToggleWatched}
                 title={watched ? "标记为未观看" : "标记为已观看"}
                 aria-label={watched ? "标记为未观看" : "标记为已观看"}
                 disabled={busyWatched}
               >
-                <IcoEyeOffL size={20} strokeWidth={1.8} />
+                {busyWatched ? (
+                  <IcoLoaderL size={17} strokeWidth={2} className="cam-spin" />
+                ) : watched ? (
+                  <IcoEyeOffL size={18} strokeWidth={1.9} />
+                ) : (
+                  <IcoEyeL size={18} strokeWidth={1.9} />
+                )}
               </button>
               <button
+                type="button"
                 className={`pa-btn pa-heart${favorited ? " is-on" : ""}`}
                 onClick={onToggleFavorite}
                 title={favorited ? "取消收藏" : "收藏"}
                 aria-label={favorited ? "取消收藏" : "收藏"}
                 disabled={busyFavorite}
               >
-                <IcoHeartL size={20} strokeWidth={1.8} className={favorited ? "fill" : undefined} />
-              </button>
-              <div className="pa-more-wrap" ref={menuRef}>
-                <button
-                  className={`pa-btn${menuOpen ? " is-on" : ""}`}
-                  onClick={(e) => {
-                    stop(e);
-                    setMenuOpen((v) => !v);
-                  }}
-                  title="更多"
-                  aria-label="更多"
-                  aria-haspopup="true"
-                  aria-expanded={menuOpen}
-                >
-                  <IcoMoreL size={20} strokeWidth={2} />
-                </button>
-                {menuOpen && (
-                  <div className="pa-menu" role="menu" onClick={stop}>
-                    <button role="menuitem" onClick={doShowDetail}>查看详情</button>
-                    <button role="menuitem" onClick={doEditMeta}>编辑元数据</button>
-                    <button role="menuitem" onClick={doRefreshMeta}>刷新元数据</button>
-                  </div>
+                {busyFavorite ? (
+                  <IcoLoaderL size={17} strokeWidth={2} className="cam-spin" />
+                ) : (
+                  <IcoHeartL size={18} strokeWidth={1.9} className={favorited ? "fill" : undefined} />
                 )}
-              </div>
+              </button>
+              <button
+                ref={moreBtnRef}
+                type="button"
+                className={`pa-btn${menuOpen ? " is-menu-active" : ""}`}
+                onClick={(e) => {
+                  stop(e);
+                  setMenuOpen((v) => !v);
+                }}
+                title="更多"
+                aria-label="更多"
+                aria-haspopup="true"
+                aria-expanded={menuOpen}
+              >
+                <IcoMoreL size={18} strokeWidth={2} />
+              </button>
             </div>
+            <CardActionMenu
+              open={menuOpen}
+              anchorRef={moreBtnRef}
+              items={menuItems}
+              onClose={() => setMenuOpen(false)}
+            />
           </div>
         ) : (
           <div className="card-hover">

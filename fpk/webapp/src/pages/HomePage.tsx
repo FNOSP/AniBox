@@ -7,6 +7,7 @@ import { useRefresh } from "../hooks/useRefresh";
 import { invoke } from "../platform";
 import { listen } from "../platform/events";
 import { HomeView } from "../components/home/HomeView";
+import type { DeleteMediaTarget } from "../components/common/DeleteMediaModal";
 import { HomeSkeleton } from "../components/home/HomeSkeleton";
 import { rememberTmdbId, setCachedTmdb } from "../components/detail/detailVisualCache";
 import { fetchLibPage } from "../lib/api";
@@ -43,6 +44,11 @@ export function HomePage({
   onLoadLibs,
   onHeroTone,
   onHeroSrc,
+  onMatchMeta,
+  onUnscrapMeta,
+  onEditMeta,
+  onRefreshMeta,
+  onDeleteMedia,
 }: {
   active?: boolean;
   libs: Lib[];
@@ -56,6 +62,11 @@ export function HomePage({
   onLoadLibs: () => Promise<Lib[]>;
   onHeroTone?: (tone: ChromeTone) => void;
   onHeroSrc?: (src: string | null) => void;
+  onMatchMeta?: (item: MediaItem) => void;
+  onUnscrapMeta?: (item: MediaItem) => void;
+  onEditMeta?: (item: MediaItem) => void;
+  onRefreshMeta?: (item: MediaItem) => void;
+  onDeleteMedia?: (target: DeleteMediaTarget) => void;
 }) {
   const [continueList, setContinueList] = useState<any[]>([]);
   const [carousel, setCarousel] = useState<MediaItem[]>([]);
@@ -484,6 +495,20 @@ export function HomePage({
       onOpenItem={onOpenItem}
       onHeroTone={onHeroTone}
       onHeroSrc={onHeroSrc}
+      onMatchMeta={onMatchMeta}
+      onUnscrapMeta={onUnscrapMeta}
+      onEditMeta={onEditMeta}
+      onRefreshMeta={onRefreshMeta}
+      onDeleteMedia={onDeleteMedia}
+      onRemoveContinue={(guid, playGuid) => {
+        setContinueList((prev) =>
+          prev.filter((raw) => {
+            const g = String(pick(raw, ["guid"]) ?? "");
+            const pg = String(pick(raw, ["playGuid", "play_guid"]) ?? "") || g;
+            return g !== guid && pg !== playGuid;
+          }),
+        );
+      }}
     />
   );
 }

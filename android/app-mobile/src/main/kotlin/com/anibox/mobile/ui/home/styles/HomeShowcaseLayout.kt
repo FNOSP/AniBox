@@ -3,6 +3,8 @@ package com.anibox.mobile.ui.home.styles
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.Canvas
@@ -355,6 +357,16 @@ fun HomeShowcaseLayout(
                     ) {
                         items(feed.libraries) { lib ->
                             val selected = lib == activeLib
+                            val libTextColor by animateColorAsState(
+                                targetValue = if (selected) palette.text0 else palette.text2,
+                                animationSpec = tween(180),
+                                label = "homeLibText_$lib",
+                            )
+                            val libBarWidth by animateDpAsState(
+                                targetValue = if (selected) 20.dp else 0.dp,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+                                label = "homeLibBar_$lib",
+                            )
                             Column(
                                 modifier = Modifier.clickable(
                                     interactionSource = remember { MutableInteractionSource() },
@@ -367,14 +379,14 @@ fun HomeShowcaseLayout(
                                     text = lib,
                                     fontSize = 14.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) palette.text0 else palette.text2,
+                                    color = libTextColor,
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .width(20.dp)
+                                        .width(libBarWidth)
                                         .height(2.5.dp)
                                         .clip(RoundedCornerShape(AniBoxRadius.pill))
-                                        .background(if (selected) indicatorColor else Color.Transparent),
+                                        .background(indicatorColor),
                                 )
                             }
                         }

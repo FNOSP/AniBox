@@ -1,5 +1,6 @@
 package com.anibox.mobile.ui.library
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -10,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -264,23 +266,40 @@ internal fun DiscoverCollapsibleHeader(
                     label = "discover_tab_indicator",
                 )
 
+                val indicatorShape = RoundedCornerShape(innerRadius)
+                val indicatorBg = if (palette.isDark) {
+                    Color.White.copy(alpha = 0.16f)
+                } else {
+                    Color.White
+                }
                 Box(
                     modifier = Modifier
                         .offset(x = indicatorOffset)
                         .width(segWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(innerRadius))
-                        .background(palette.primary),
+                        .shadow(
+                            elevation = if (palette.isDark) 0.dp else 4.dp,
+                            shape = indicatorShape,
+                            ambientColor = Color.Black.copy(alpha = 0.08f),
+                            spotColor = Color.Black.copy(alpha = 0.08f),
+                        )
+                        .clip(indicatorShape)
+                        .background(indicatorBg),
                 )
 
                 Row(modifier = Modifier.fillMaxSize()) {
                     tabs.forEach { tab ->
                         val selected = activeTab == tab
+                        val labelColor by animateColorAsState(
+                            targetValue = if (selected) palette.text0 else palette.text2,
+                            animationSpec = tween(180),
+                            label = "discover_tab_color_${tab.name}",
+                        )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .clip(RoundedCornerShape(innerRadius))
+                                .clip(indicatorShape)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -291,7 +310,7 @@ internal fun DiscoverCollapsibleHeader(
                                 text = if (p > 0.55f) tab.shortLabel else tab.label,
                                 fontSize = tabFontSize,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) palette.primaryOn else palette.text1,
+                                color = labelColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

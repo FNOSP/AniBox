@@ -156,18 +156,18 @@ fun HomeShowcaseLayout(
             .fillMaxSize()
             .background(if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)),
     ) {
-        // 对齐用户参考图：整屏贯穿柔和模糊彩色氛围海报底图（绝不死黑/死白）
+        // 对齐用户参考图：整屏贯穿柔和模糊彩色氛围海报底图（低分辨率采样 + 适度模糊，显著降低 GPU 显存与帧耗时）
         FnPosterImage(
             repository = repository,
             session = session,
             path = activeSlide.posterPath ?: activeSlide.imagePath,
-            width = 480,
+            width = 96,
             fallbackColorA = activeSlide.dominant,
             fallbackColorB = activeSlide.deep,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(62.dp)
+                .blur(28.dp)
                 .alpha(if (palette.isDark) 0.68f else 0.56f),
         )
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -355,7 +355,7 @@ fun HomeShowcaseLayout(
                         contentPadding = PaddingValues(horizontal = AniBoxSpace.lg),
                         horizontalArrangement = Arrangement.spacedBy(AniBoxSpace.xl),
                     ) {
-                        items(feed.libraries) { lib ->
+                        items(feed.libraries, key = { it }) { lib ->
                             val selected = lib == activeLib
                             val libTextColor by animateColorAsState(
                                 targetValue = if (selected) palette.text0 else palette.text2,

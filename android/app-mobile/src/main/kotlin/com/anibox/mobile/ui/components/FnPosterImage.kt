@@ -24,10 +24,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 按字节大小（上限 48MB）管理的内存 LRU 图片缓存，配合采样解码杜绝滑动掉帧与 GC 卡顿。
+ * 按字节大小（上限 32MB）管理的内存 LRU 图片缓存，配合采样解码与系统内存回收杜绝滑动掉帧与 OOM。
  */
 object FnImageMemoryCache {
-    private const val MAX_CACHE_BYTES = 48 * 1024 * 1024
+    private const val MAX_CACHE_BYTES = 32 * 1024 * 1024
     private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
@@ -35,6 +35,14 @@ object FnImageMemoryCache {
     fun get(key: String): Bitmap? = cache.get(key)
     fun put(key: String, bitmap: Bitmap) {
         cache.put(key, bitmap)
+    }
+
+    fun trimHalf() {
+        cache.trimToSize(MAX_CACHE_BYTES / 2)
+    }
+
+    fun clear() {
+        cache.evictAll()
     }
 }
 
@@ -68,7 +76,7 @@ fun FnPosterImage(
         }
         val bytes = repository.fetchImageBytes(session, path, width) ?: return@LaunchedEffect
         val decoded = withContext(Dispatchers.Default) {
-            decodeSampledBitmap(bytes, targetWidth = width.coerceAtLeast(240))
+            decodeSampledBitmap(bytes, targetWidth = width.coerceAtLeast(64))
         }
         if (decoded != null) {
             FnImageMemoryCache.put(cacheKey, decoded)
@@ -76,9 +84,10 @@ fun FnPosterImage(
         }
     }
 
-    if (bitmap != null) {
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+    if (imageBitmap != null) {
         Image(
-            bitmap = bitmap!!.asImageBitmap(),
+            bitmap = imageBitmap,
             contentDescription = null,
             contentScale = contentScale,
             alignment = alignment,

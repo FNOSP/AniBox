@@ -99,6 +99,8 @@ export type MediaItem = {
   /** [lc-1720] 后端覆盖后给集/季条目补的剧级字段（前端可选使用） */
   series_poster?: string;
   series_rating?: number;
+  /** 飞牛已匹配刮削标识（非空表示已匹配，决定是否显示「解除匹配影片」） */
+  trim_id?: string;
 };
 
 /** [lc-1725] 全局聚合搜索：后端 search_items 归一后的单条结果。
@@ -323,7 +325,7 @@ export type BgmComment = {
 };
 
 
-export type PlayTarget = { guid: string; title: string; tvTitle?: string };
+export type PlayTarget = { guid: string; title: string; tvTitle?: string; fromStart?: boolean };
 
 /** Bangumi 角色（/v0/subjects/{id}/characters，裸数组）：relation=主角/配角/客串；type=分类；
  *  actors=声优列表（取首位展示）；images 与吐槽头像同形（large/grid/medium/small，可相对路径）。 */

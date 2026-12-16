@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
@@ -43,6 +44,8 @@ import com.anibox.mobile.auth.LoginScreen
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
 import com.anibox.mobile.ui.components.MainTab
+import com.anibox.mobile.ui.navigation.TabletNavigationRail
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.detail.DetailScreen
 import com.anibox.mobile.ui.home.HomeScreen
 import com.anibox.mobile.ui.library.LibraryDetailScreen
@@ -188,6 +191,28 @@ fun AppShell(
     )
 
     // Main 常驻保活在底层，Detail / Library / Login 以 iOS 27 临界阻尼滑入覆盖，返回 0ms 秒回原画面
+    val layout = LocalAniBoxLayout.current
+    val handleSelectTab: (MainTab) -> Unit = { clicked ->
+        if (clicked == currentTab) {
+            when (clicked) {
+                MainTab.HOME -> {
+                    scrollToTopSignal++
+                    homeRefreshSignal++
+                }
+                MainTab.DISCOVER -> {
+                    discoverScrollToTopSignal++
+                    discoverRefreshSignal++
+                }
+                MainTab.PROFILE -> Unit
+            }
+        } else {
+            currentTab = clicked
+        }
+        tabCollapsed = false
+    }
+    val hideMainNav = (session == null && currentTab == MainTab.HOME) ||
+        (currentTab == MainTab.PROFILE && profileSubPageOpen)
+
     Box(modifier = Modifier.fillMaxSize()) {
         val backdropLayer = rememberGraphicsLayer()
         var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -196,11 +221,19 @@ fun AppShell(
                 translationX = size.width * mainParallaxFraction
             },
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(tabScrollConnection),
-            ) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (layout.useNavigationRail && !hideMainNav) {
+                    TabletNavigationRail(
+                        activeTab = currentTab,
+                        onSelect = handleSelectTab,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .nestedScroll(tabScrollConnection),
+                ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -311,11 +344,9 @@ fun AppShell(
                     }
                     }
                 }
-                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页时，以临界阻尼滑出隐藏底部导航胶囊
-                val hideBottomNav = (session == null && currentTab == MainTab.HOME) ||
-                    (currentTab == MainTab.PROFILE && profileSubPageOpen)
-                AnimatedVisibility(
-                    visible = !hideBottomNav,
+                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页、或平板已展示左侧导航栏时，隐藏底部导航胶囊
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !hideMainNav && !layout.useNavigationRail,
                     enter = GlasmioMotion.bottomBarEnter(),
                     exit = GlasmioMotion.bottomBarExit(),
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -327,37 +358,11 @@ fun AppShell(
                         backdropOriginInRoot = contentOriginInRoot,
                         onExpand = {
                             tabCollapsed = false
-                            when (currentTab) {
-                                MainTab.HOME -> {
-                                    scrollToTopSignal++
-                                    homeRefreshSignal++
-                                }
-                                MainTab.DISCOVER -> {
-                                    discoverScrollToTopSignal++
-                                    discoverRefreshSignal++
-                                }
-                                MainTab.PROFILE -> Unit
-                            }
+                            handleSelectTab(currentTab)
                         },
-                        onSelect = { clicked ->
-                            if (clicked == currentTab) {
-                                when (clicked) {
-                                    MainTab.HOME -> {
-                                        scrollToTopSignal++
-                                        homeRefreshSignal++
-                                    }
-                                    MainTab.DISCOVER -> {
-                                        discoverScrollToTopSignal++
-                                        discoverRefreshSignal++
-                                    }
-                                    MainTab.PROFILE -> Unit
-                                }
-                            } else {
-                                currentTab = clicked
-                            }
-                            tabCollapsed = false
-                        },
+                        onSelect = handleSelectTab,
                     )
+                }
                 }
             }
         }

@@ -58,6 +58,7 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -159,7 +160,7 @@ fun DiscoverFlowContent(
                                     rankNumber = idx + 1,
                                     inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
                                     onClick = { onClickTmdb(item) },
-                                    modifier = Modifier.width(114.dp),
+                                    modifier = Modifier.width(LocalAniBoxLayout.current.posterRailCardWidth),
                                 )
                             }
                         }
@@ -259,7 +260,7 @@ fun DiscoverFlowContent(
                                     rankNumber = null,
                                     inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
                                     onClick = { onClickTmdb(item) },
-                                    modifier = Modifier.width(114.dp),
+                                    modifier = Modifier.width(LocalAniBoxLayout.current.posterRailCardWidth),
                                 )
                             }
                         }
@@ -300,7 +301,7 @@ fun DiscoverFlowContent(
                                     rankNumber = null,
                                     inLibrary = DiscoverMatcher.findInLib(libIndex, item) != null,
                                     onClick = { onClickTmdb(item) },
-                                    modifier = Modifier.width(114.dp),
+                                    modifier = Modifier.width(LocalAniBoxLayout.current.posterRailCardWidth),
                                 )
                             }
                         }

@@ -82,7 +82,7 @@ internal fun ProfileCollapsibleHeader(
             .padding(
                 start = layout.centeredHorizontalPadding(820),
                 end = layout.centeredHorizontalPadding(820),
-                top = 8.dp,
+                top = if (layout.isTablet) 60.dp else 8.dp,
                 bottom = 10.dp,
             ),
     ) {

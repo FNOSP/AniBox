@@ -43,6 +43,9 @@ import com.anibox.mobile.auth.LoginScreen
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
 import com.anibox.mobile.ui.components.MainTab
+import com.anibox.mobile.ui.navigation.DesktopStyleSidebarDrawer
+import com.anibox.mobile.ui.navigation.DesktopStyleTopBar
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.detail.DetailScreen
 import com.anibox.mobile.ui.home.HomeScreen
 import com.anibox.mobile.ui.library.LibraryDetailScreen
@@ -105,6 +108,9 @@ fun AppShell(
     var discoverRefreshSignal by remember { mutableIntStateOf(0) }
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
     var profileSubPageOpen by remember { mutableStateOf(false) }
+    var desktopDrawerOpen by remember { mutableStateOf(false) }
+    val layout = LocalAniBoxLayout.current
+    val useDesktopTopBar = layout.isTablet
     var lastLibraryRoute by remember { mutableStateOf<AppRoute.Library?>(null) }
     var lastDetailRoute by remember { mutableStateOf<AppRoute.Detail?>(null) }
     var lastPlayerRoute by remember { mutableStateOf<AppRoute.Player?>(null) }
@@ -312,11 +318,50 @@ fun AppShell(
                     }
                     }
                 }
-                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页时，以临界阻尼滑出隐藏底部导航胶囊
-                val hideBottomNav = (session == null && currentTab == MainTab.HOME) ||
+                // 桌面端同款平板悬浮顶栏（菜单钮 + 40dp 液态玻璃 NavCapsule + 刷新/深浅切换）
+                val hideMainNav = (session == null && currentTab == MainTab.HOME) ||
                     (currentTab == MainTab.PROFILE && profileSubPageOpen)
+                val selectOrRefreshTab: (MainTab) -> Unit = { clicked ->
+                    if (clicked == currentTab) {
+                        when (clicked) {
+                            MainTab.HOME -> {
+                                scrollToTopSignal++
+                                homeRefreshSignal++
+                            }
+                            MainTab.DISCOVER -> {
+                                discoverScrollToTopSignal++
+                                discoverRefreshSignal++
+                            }
+                            MainTab.PROFILE -> Unit
+                        }
+                    } else {
+                        currentTab = clicked
+                    }
+                    tabCollapsed = false
+                }
+
+                if (useDesktopTopBar && !hideMainNav) {
+                    DesktopStyleTopBar(
+                        activeTab = currentTab,
+                        isDark = isDark,
+                        onLightHeroBackdrop = currentTab == MainTab.HOME,
+                        onSelectTab = selectOrRefreshTab,
+                        onToggleDrawer = { desktopDrawerOpen = !desktopDrawerOpen },
+                        onRefresh = {
+                            when (currentTab) {
+                                MainTab.HOME -> homeRefreshSignal++
+                                MainTab.DISCOVER -> discoverRefreshSignal++
+                                MainTab.PROFILE -> Unit
+                            }
+                        },
+                        onToggleTheme = onToggleTheme,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
+
+                // 手机端：底部悬浮液态玻璃胶囊（平板模式下由上方桌面端顶栏替代）
                 AnimatedVisibility(
-                    visible = !hideBottomNav,
+                    visible = !hideMainNav && !useDesktopTopBar,
                     enter = GlasmioMotion.bottomBarEnter(),
                     exit = GlasmioMotion.bottomBarExit(),
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -328,36 +373,21 @@ fun AppShell(
                         backdropOriginInRoot = contentOriginInRoot,
                         onExpand = {
                             tabCollapsed = false
-                            when (currentTab) {
-                                MainTab.HOME -> {
-                                    scrollToTopSignal++
-                                    homeRefreshSignal++
-                                }
-                                MainTab.DISCOVER -> {
-                                    discoverScrollToTopSignal++
-                                    discoverRefreshSignal++
-                                }
-                                MainTab.PROFILE -> Unit
-                            }
+                            selectOrRefreshTab(currentTab)
                         },
-                        onSelect = { clicked ->
-                            if (clicked == currentTab) {
-                                when (clicked) {
-                                    MainTab.HOME -> {
-                                        scrollToTopSignal++
-                                        homeRefreshSignal++
-                                    }
-                                    MainTab.DISCOVER -> {
-                                        discoverScrollToTopSignal++
-                                        discoverRefreshSignal++
-                                    }
-                                    MainTab.PROFILE -> Unit
-                                }
-                            } else {
-                                currentTab = clicked
-                            }
-                            tabCollapsed = false
-                        },
+                        onSelect = selectOrRefreshTab,
+                    )
+                }
+
+                // 桌面端同款可折叠悬浮侧栏抽屉（点击左上角菜单滑出，点击外部自动收起）
+                if (useDesktopTopBar) {
+                    DesktopStyleSidebarDrawer(
+                        visible = desktopDrawerOpen,
+                        activeTab = currentTab,
+                        serverUrl = session?.server.orEmpty(),
+                        username = session?.username.orEmpty(),
+                        onSelectTab = selectOrRefreshTab,
+                        onDismiss = { desktopDrawerOpen = false },
                     )
                 }
             }

@@ -1,6 +1,7 @@
 package com.anibox.mobile.ui.profile
 
 import android.content.Context
+import com.anibox.core.network.TvboxConfigParser
 import com.anibox.core.network.TvboxLiveSource
 import com.anibox.core.network.TvboxSourceKind
 import com.anibox.core.network.TvboxVodSource
@@ -14,6 +15,7 @@ data class TvboxStoreState(
     val panelEnabled: Boolean = true,
     val builtinsSeeded: Boolean = false,
     val cloudDriveCleaned: Boolean = false,
+    val unsupportedCspPruned: Boolean = false,
     val lastConfigUrl: String = "",
     val vodSources: List<TvboxVodSource> = emptyList(),
     val liveSources: List<TvboxLiveSource> = emptyList(),
@@ -227,6 +229,7 @@ object TvboxSourceStore {
         root.put("panelEnabled", state.panelEnabled)
         root.put("builtinsSeeded", state.builtinsSeeded)
         root.put("cloudDriveCleaned", state.cloudDriveCleaned)
+        root.put("unsupportedCspPruned", state.unsupportedCspPruned)
         root.put("lastConfigUrl", state.lastConfigUrl)
 
         val vodArr = JSONArray()
@@ -317,6 +320,7 @@ object TvboxSourceStore {
                 panelEnabled = root.optBoolean("panelEnabled", true),
                 builtinsSeeded = root.optBoolean("builtinsSeeded", false),
                 cloudDriveCleaned = root.optBoolean("cloudDriveCleaned", false),
+                unsupportedCspPruned = root.optBoolean("unsupportedCspPruned", false),
                 lastConfigUrl = root.optString("lastConfigUrl", ""),
                 vodSources = vodList,
                 liveSources = liveList,
@@ -336,18 +340,17 @@ object TvboxSourceStore {
             upgraded = upgraded.copy(builtinsSeeded = true, vodSources = merged)
             dirty = true
         }
-        // 自动停用旧版本已导入的纯网盘盘搜源（玩偶哥哥/我的云盘/四盘等），避免搜索命中但无 Token 播不了
-        if (!upgraded.cloudDriveCleaned) {
-            val cleaned = upgraded.vodSources.map { src ->
-                val lowApi = src.api.lowercase()
-                val lowExt = src.ext.lowercase()
-                val isPan = lowExt.contains("cloud-drive") ||
-                    lowApi.contains("wogg") ||
-                    lowApi.contains("mydrive") ||
-                    lowApi.contains("seedhub")
-                if (isPan) src.copy(enabled = false) else src
+        // 自动移除旧列表里已导入的网盘盘搜/磁力/P2P/Bili/占位等不可直播 CSP 源，只保留真直链影视源
+        if (!upgraded.unsupportedCspPruned) {
+            val pruned = upgraded.vodSources.filterNot { src ->
+                src.kind == TvboxSourceKind.CSP &&
+                    TvboxConfigParser.isUnsupportedCspSite(src.api, src.name, src.ext)
             }
-            upgraded = upgraded.copy(cloudDriveCleaned = true, vodSources = cleaned)
+            upgraded = upgraded.copy(
+                cloudDriveCleaned = true,
+                unsupportedCspPruned = true,
+                vodSources = pruned,
+            )
             dirty = true
         }
         if (dirty) {

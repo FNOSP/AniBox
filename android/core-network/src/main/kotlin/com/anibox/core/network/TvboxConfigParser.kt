@@ -204,8 +204,9 @@ object TvboxConfigParser {
                 }
                 // 4. Android 原生 CSP 插件源（type == 3 且 api 以 csp_ 开头 + 有可下载 spider jar）
                 rawApi.startsWith("csp_", ignoreCase = true) -> {
-                    if (searchable == 0 || isCloudDriveOnlyCsp(rawApi, extStr)) {
-                        // 不可搜索辅助项（豆瓣/音乐/预告片）或纯网盘盘搜源（玩偶哥哥/四盘等，需网盘 Token）自动跳过
+                    val cleanTitle = siteNameOrHost(site, rawApi)
+                    if (searchable == 0 || isUnsupportedCspSite(rawApi, cleanTitle, extStr)) {
+                        // 过滤不可搜索辅助项、纯网盘盘搜源、磁力/P2P 源、Bili 需登录源及广告提示占位项
                         skippedOther++
                     } else if (isHttpUrl(siteJarUrl)) {
                         val dedupeKey = "csp|$rawApi|$extStr|$siteJarUrl"
@@ -297,15 +298,40 @@ object TvboxConfigParser {
         return out
     }
 
-    private fun isCloudDriveOnlyCsp(api: String, ext: String): Boolean {
+    /**
+     * 过滤无法免登录直接播放的 CSP 插件源：
+     * - 网盘盘搜源（ext 含 Cloud-drive，或 api 为 WoGG/MyDrive/Seedhub/S_zps/YpanSo/BpanSo/KkSs/UuSs/Pan 等）
+     * - 磁力 / P2P 源（SixV 磁力、JPJ 荐片 P2P）
+     * - 需登录或依赖本地代理的 Bili 源与广告提示占位项（XPathGuard 空 ext / 请勿信广告）
+     */
+    fun isUnsupportedCspSite(api: String, name: String, ext: String): Boolean {
         val lowApi = api.lowercase()
         val lowExt = ext.lowercase()
+        val lowName = name.lowercase()
         if (lowExt.contains("cloud-drive") || lowExt.contains("cloud_drive")) return true
-        return lowApi.contains("wogg") ||
-            lowApi.contains("mydrive") ||
-            lowApi.contains("seedhub") ||
-            lowApi.contains("quark") ||
-            lowApi.contains("alipan")
+        if (lowName.contains("请勿信") || lowName.contains("广告") || lowName.contains("配置")) return true
+        if (lowName.contains("四盘") || lowName.contains("盘搜") || lowName.contains("易搜") ||
+            lowName.contains("盘她") || lowName.contains("盘他") || lowName.contains("云盘") ||
+            lowName.contains("磁力")
+        ) return true
+        val blockedApiTokens = listOf(
+            "wogg",
+            "mydrive",
+            "seedhub",
+            "s_zps",
+            "ypanso",
+            "bpanso",
+            "kkss",
+            "uuss",
+            "quark",
+            "alipan",
+            "sixv",
+            "jpj",
+            "bili",
+            "push",
+            "xpath",
+        )
+        return blockedApiTokens.any { lowApi.contains(it) }
     }
 
     private fun isHttpUrl(s: String): Boolean {

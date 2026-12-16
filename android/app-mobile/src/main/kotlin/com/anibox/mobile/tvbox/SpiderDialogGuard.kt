@@ -8,6 +8,8 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
+import java.lang.reflect.Proxy
 
 /**
  * 第三方 TVBox spider.jar 防骚扰弹窗守卫：
@@ -17,6 +19,8 @@ import android.widget.TextView
  */
 object SpiderDialogGuard {
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var toastHookInstalled = false
     private val BLOCK_KEYWORDS = listOf(
         "上当",
         "受骗",
@@ -26,7 +30,41 @@ object SpiderDialogGuard {
         "免费接口",
         "付费购买",
         "饭太硬",
+        "弹幕暂不可用",
+        "x86 架构",
+        "x86架构",
     )
+
+    /**
+     * 轻量拦截第三方 spider.jar 弹出的骚扰 Toast（如「当前设备为 x86 架构，弹幕暂不可用」「谨防上当受骗」等），
+     * 其他正常 Toast 100% 透传；若系统限制反射则静默忽略，不影响稳定性。
+     */
+    fun installToastFilter() {
+        if (toastHookInstalled) return
+        synchronized(this) {
+            if (toastHookInstalled) return
+            toastHookInstalled = true
+            runCatching {
+                val getService = Toast::class.java.getDeclaredMethod("getService").apply { isAccessible = true }
+                val rawService = getService.invoke(null) ?: return
+                val serviceField = Toast::class.java.getDeclaredField("sService").apply { isAccessible = true }
+                val iface = serviceField.type
+                val proxy = Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { _, method, args ->
+                    if (method.name.startsWith("enqueueToast")) {
+                        val hit = args.orEmpty().any { arg ->
+                            val s = arg?.toString().orEmpty()
+                            s.isNotBlank() && BLOCK_KEYWORDS.any { s.contains(it, ignoreCase = true) }
+                        }
+                        if (hit) {
+                            return@newProxyInstance if (method.returnType == Boolean::class.javaPrimitiveType) false else null
+                        }
+                    }
+                    if (args == null) method.invoke(rawService) else method.invoke(rawService, *args)
+                }
+                serviceField.set(null, proxy)
+            }
+        }
+    }
 
     fun dismissSpamDialogsIfAny(hostActivity: Activity?) {
         val hostDecor = hostActivity?.window?.decorView

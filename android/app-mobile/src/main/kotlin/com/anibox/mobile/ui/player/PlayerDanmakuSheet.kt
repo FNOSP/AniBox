@@ -1,0 +1,641 @@
+package com.anibox.mobile.ui.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.core.network.DandanplayAnimeCandidate
+import com.anibox.core.network.DandanplayClient
+import com.anibox.core.network.DandanplayMatchResult
+import com.anibox.mobile.ui.profile.DanmakuSourceStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val AREA_OPTIONS = listOf(
+    0.25f to "1/4",
+    0.50f to "半屏",
+    0.75f to "3/4",
+    1.00f to "全屏",
+)
+
+private val STROKE_OPTIONS = listOf(
+    0.0f to "无",
+    0.055f to "细",
+    0.085f to "标准",
+    0.12f to "粗",
+)
+
+/**
+ * 右侧「弹幕设置与手动匹配」抽屉内容：
+ * 1. 总开关 + 当前匹配状态 + 手动匹配搜索（自动预填当前作品名）
+ * 2. 显示参数：不透明度 / 字号 / 速度 / 显示区域 / 描边粗细
+ * 3. 类型过滤：滚动 / 顶部 / 底部
+ * 4. 时间偏移：-0.5s / 复位 / +0.5s
+ * 5. 高级行为：去重合并 / 跟随倍速 / 允许重叠 / 恢复默认
+ */
+@Composable
+fun PlayerDanmakuSheetContent(
+    dandanplayClient: DandanplayClient,
+    defaultQuery: String,
+    activeEpisodeNum: Int,
+    config: DanmakuConfig,
+    danmakuStatus: String,
+    danmakuMatchTitle: String,
+    onUpdateConfig: (DanmakuConfig) -> Unit,
+    onApplyMatch: (DandanplayMatchResult) -> Unit,
+    onReloadAuto: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val enabledCustomSources = remember(context) {
+        DanmakuSourceStore(context).load().customSources.filter { it.enabled && it.baseUrl.isNotBlank() }
+    }
+    var queryText by remember(defaultQuery) { mutableStateOf(defaultQuery) }
+    var searching by remember { mutableStateOf(false) }
+    var loadingEpId by remember { mutableStateOf<Long?>(null) }
+    var searchHint by remember { mutableStateOf<String?>(null) }
+    var candidates by remember { mutableStateOf<List<DandanplayAnimeCandidate>>(emptyList()) }
+    var selectedAnime by remember { mutableStateOf<DandanplayAnimeCandidate?>(null) }
+
+    val triggerSearch = {
+        val q = queryText.trim()
+        if (q.isNotEmpty() && !searching) {
+            searching = true
+            searchHint = null
+            selectedAnime = null
+            scope.launch {
+                val merged = coroutineScope {
+                    val customJobs = enabledCustomSources.map { src ->
+                        async {
+                            runCatching {
+                                DandanplayClient(
+                                    appId = "",
+                                    appSecret = "",
+                                    baseUrl = src.baseUrl,
+                                    token = src.token,
+                                    sourceName = src.name,
+                                ).searchAnimes(q)
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                    val mainJob = async {
+                        runCatching { dandanplayClient.searchAnimes(q) }.getOrDefault(emptyList())
+                    }
+                    customJobs.awaitAll().flatten() + mainJob.await()
+                }
+                candidates = merged
+                if (merged.isEmpty()) {
+                    searchHint = "未搜到相关作品，可删减副标题重试"
+                }
+                searching = false
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // 1. 弹幕总开关
+        DmSwitchRow(
+            label = "开启弹幕渲染",
+            checked = config.enabled,
+            onCheckedChange = { onUpdateConfig(config.copy(enabled = it)) },
+        )
+
+        // 当前匹配状态
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = danmakuStatus.ifBlank { "等待匹配" },
+                    color = PlayerGlassTokens.SeekFg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = "自动重匹配",
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clickable(onClick = onReloadAuto)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+            if (danmakuMatchTitle.isNotBlank()) {
+                Text(
+                    text = danmakuMatchTitle,
+                    color = PlayerGlassTokens.MutedText,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+        // 2. 显示设置
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DmSectionLabel("显示设置")
+            Text(
+                text = "恢复默认",
+                color = PlayerGlassTokens.SeekFg,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clickable { onUpdateConfig(DanmakuConfig(enabled = config.enabled)) }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
+
+        DmSliderRow(
+            label = "不透明度",
+            valueText = "${(config.opacity * 100).roundToInt()}%",
+            value = config.opacity,
+            range = 0.2f..1.0f,
+            onValueChange = { onUpdateConfig(config.copy(opacity = it)) },
+        )
+        DmSliderRow(
+            label = "弹幕字号",
+            valueText = "${config.fontSizeSp.roundToInt()} sp",
+            value = config.fontSizeSp,
+            range = 12f..26f,
+            onValueChange = { onUpdateConfig(config.copy(fontSizeSp = it)) },
+        )
+        // 速度滑块：向左更慢（18s），向右更快（6s）
+        val speedValue = (24.0 - config.scrollDurationSec).toFloat().coerceIn(6f, 18f)
+        DmSliderRow(
+            label = "滚动速度",
+            valueText = "${String.format(Locale.US, "%.0f", config.scrollDurationSec)}s 跨屏",
+            value = speedValue,
+            range = 6f..18f,
+            onValueChange = { v ->
+                val newDur = (24.0 - v.toDouble()).coerceIn(6.0, 18.0)
+                onUpdateConfig(config.copy(scrollDurationSec = newDur))
+            },
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            DmSectionLabel("显示区域")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AREA_OPTIONS.forEach { (ratio, label) ->
+                    DmSegmentChip(
+                        label = label,
+                        selected = abs(config.areaRatio - ratio) < 0.05f,
+                        onClick = { onUpdateConfig(config.copy(areaRatio = ratio)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            DmSectionLabel("文字描边")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                STROKE_OPTIONS.forEach { (factor, label) ->
+                    DmSegmentChip(
+                        label = label,
+                        selected = abs(config.strokeWidthFactor - factor) < 0.015f,
+                        onClick = { onUpdateConfig(config.copy(strokeWidthFactor = factor)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+        // 3. 弹幕类型过滤
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            DmSectionLabel("显示类型")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DmSegmentChip(
+                    label = "滚动",
+                    selected = config.showScroll,
+                    onClick = { onUpdateConfig(config.copy(showScroll = !config.showScroll)) },
+                    modifier = Modifier.weight(1f),
+                )
+                DmSegmentChip(
+                    label = "顶部",
+                    selected = config.showTop,
+                    onClick = { onUpdateConfig(config.copy(showTop = !config.showTop)) },
+                    modifier = Modifier.weight(1f),
+                )
+                DmSegmentChip(
+                    label = "底部",
+                    selected = config.showBottom,
+                    onClick = { onUpdateConfig(config.copy(showBottom = !config.showBottom)) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        // 4. 时间轴偏移
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DmSectionLabel("时间轴偏移")
+                val offsetText = when {
+                    config.timeOffsetSec > 0.05 -> "+${String.format(Locale.US, "%.1f", config.timeOffsetSec)}s"
+                    config.timeOffsetSec < -0.05 -> "${String.format(Locale.US, "%.1f", config.timeOffsetSec)}s"
+                    else -> "0.0s"
+                }
+                Text(
+                    text = offsetText,
+                    color = if (abs(config.timeOffsetSec) > 0.05) PlayerGlassTokens.SeekFg else PlayerGlassTokens.MutedText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DmSegmentChip(
+                    label = "-0.5s",
+                    selected = false,
+                    onClick = {
+                        onUpdateConfig(
+                            config.copy(timeOffsetSec = (config.timeOffsetSec - 0.5).coerceIn(-10.0, 10.0))
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                DmSegmentChip(
+                    label = "归零",
+                    selected = abs(config.timeOffsetSec) <= 0.05,
+                    onClick = { onUpdateConfig(config.copy(timeOffsetSec = 0.0)) },
+                    modifier = Modifier.weight(1f),
+                )
+                DmSegmentChip(
+                    label = "+0.5s",
+                    selected = false,
+                    onClick = {
+                        onUpdateConfig(
+                            config.copy(timeOffsetSec = (config.timeOffsetSec + 0.5).coerceIn(-10.0, 10.0))
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        // 5. 高级开关
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            DmSwitchRow(
+                label = "合并重复弹幕",
+                checked = config.dedupEnabled,
+                onCheckedChange = { onUpdateConfig(config.copy(dedupEnabled = it)) },
+            )
+            DmSwitchRow(
+                label = "弹幕跟随视频倍速",
+                checked = config.followSpeed,
+                onCheckedChange = { onUpdateConfig(config.copy(followSpeed = it)) },
+            )
+            DmSwitchRow(
+                label = "允许弹幕重叠 (海量)",
+                checked = config.massiveMode,
+                onCheckedChange = { onUpdateConfig(config.copy(massiveMode = it)) },
+            )
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+        // 6. 手动匹配区（自动预填作品名）
+        DmSectionLabel("手动匹配弹幕")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (queryText.isEmpty()) {
+                    Text("输入番剧名称搜索", color = PlayerGlassTokens.MutedText, fontSize = 12.sp)
+                }
+                BasicTextField(
+                    value = queryText,
+                    onValueChange = { queryText = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
+                    cursorBrush = SolidColor(PlayerGlassTokens.SeekFg),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color.White.copy(alpha = 0.18f))
+                    .clickable(onClick = triggerSearch)
+                    .padding(horizontal = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (searching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        color = Color.White,
+                        strokeWidth = 1.8.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "搜索弹幕",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        searchHint?.let { hint ->
+            Text(text = hint, color = PlayerGlassTokens.MutedText, fontSize = 11.sp)
+        }
+
+        val anime = selectedAnime
+        if (anime != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedAnime = null }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "返回作品列表",
+                    tint = PlayerGlassTokens.SeekFg,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = anime.animeTitle,
+                    color = PlayerGlassTokens.SeekFg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                anime.episodes.forEachIndexed { idx, ep ->
+                    val isLikelyCurrent = (idx + 1) == activeEpisodeNum
+                    val isLoading = loadingEpId == ep.episodeId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isLikelyCurrent) Color.White.copy(alpha = 0.12f) else Color.Transparent
+                            )
+                            .clickable {
+                                if (loadingEpId == null) {
+                                    loadingEpId = ep.episodeId
+                                    scope.launch {
+                                        val targetClient = if (anime.sourceBaseUrl.isNotBlank() &&
+                                            !anime.sourceBaseUrl.contains("api.dandanplay.net", true)
+                                        ) {
+                                            DandanplayClient(
+                                                appId = "",
+                                                appSecret = "",
+                                                baseUrl = anime.sourceBaseUrl,
+                                                token = anime.sourceToken,
+                                                sourceName = anime.sourceName,
+                                            )
+                                        } else {
+                                            dandanplayClient
+                                        }
+                                        val res = targetClient.fetchCommentsByEpisodeId(
+                                            episodeId = ep.episodeId,
+                                            animeTitle = anime.animeTitle,
+                                            episodeTitle = ep.episodeTitle,
+                                        )
+                                        onApplyMatch(res)
+                                        loadingEpId = null
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = ep.episodeTitle.ifBlank { "第 ${idx + 1} 集" },
+                            color = if (isLikelyCurrent) PlayerGlassTokens.SeekFg else Color.White,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isLoading) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                color = PlayerGlassTokens.SeekFg,
+                                strokeWidth = 1.6.dp,
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (candidates.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                candidates.forEach { cand ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { selectedAnime = cand }
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = cand.animeTitle,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = listOf(cand.typeDescription, "共 ${cand.episodes.size} 集")
+                                .filter { it.isNotBlank() }
+                                .joinToString(" / "),
+                            color = PlayerGlassTokens.MutedText,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DmSectionLabel(text: String) {
+    Text(
+        text = text,
+        color = PlayerGlassTokens.MutedText,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+    )
+}
+
+@Composable
+private fun DmSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 1.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = Color.White, fontSize = 13.sp)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF17181C),
+                checkedTrackColor = PlayerGlassTokens.SeekFg,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun DmSegmentChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) PlayerGlassTokens.SeekFg else Color.White,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun DmSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label, color = Color.White.copy(alpha = 0.88f), fontSize = 12.sp)
+            Text(valueText, color = PlayerGlassTokens.SeekFg, fontSize = 12.sp)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.height(26.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = PlayerGlassTokens.SeekFg,
+                inactiveTrackColor = PlayerGlassTokens.SeekBg,
+            ),
+        )
+    }
+}

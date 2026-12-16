@@ -7,6 +7,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.IDN
 import java.net.URI
 import java.util.Base64
 
@@ -26,13 +28,46 @@ object TvboxConfigParser {
         val s = raw.trim()
         require(s.isNotEmpty()) { "配置链接不能为空" }
         val withScheme = if (s.contains("://")) s else "http://$s"
-        val uri = runCatching { URI(withScheme) }.getOrElse {
-            throw IllegalArgumentException("配置链接格式无效")
-        }
-        val scheme = uri.scheme?.lowercase().orEmpty()
+        val schemeIdx = withScheme.indexOf("://")
+        require(schemeIdx > 0) { "配置链接格式无效" }
+        val scheme = withScheme.substring(0, schemeIdx).lowercase()
         require(scheme == "http" || scheme == "https") { "仅支持 http / https 链接" }
-        require(!uri.host.isNullOrBlank()) { "配置链接缺少主机名" }
-        return uri.toString()
+
+        val rest = withScheme.substring(schemeIdx + 3)
+        val pathStart = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
+        val authority = if (pathStart >= 0) rest.substring(0, pathStart) else rest
+        val suffix = if (pathStart >= 0) rest.substring(pathStart) else ""
+        require(authority.isNotBlank()) { "配置链接缺少主机名" }
+
+        // 兼容中文域名（IDN，例如 http://www.饭太硬.cc/tv）：
+        // java.net.URI 对非 ASCII 主机名会返回 host=null，先用 IDN.toASCII 转为 Punycode
+        val userInfo = authority.substringBefore('@', "").takeIf { authority.contains('@') }
+        val hostPort = if (authority.contains('@')) authority.substringAfter('@') else authority
+        val (rawHost, portPart) = if (hostPort.startsWith("[")) {
+            val closeBracket = hostPort.indexOf(']')
+            if (closeBracket > 0) {
+                hostPort.substring(0, closeBracket + 1) to hostPort.substring(closeBracket + 1)
+            } else {
+                hostPort to ""
+            }
+        } else {
+            val colon = hostPort.lastIndexOf(':')
+            if (colon > 0) hostPort.substring(0, colon) to hostPort.substring(colon) else hostPort to ""
+        }
+        require(rawHost.isNotBlank()) { "配置链接缺少主机名" }
+        val asciiHost = runCatching { IDN.toASCII(rawHost, IDN.ALLOW_UNASSIGNED) }.getOrElse {
+            throw IllegalArgumentException("主机名格式无效：$rawHost")
+        }
+        require(asciiHost.isNotBlank()) { "配置链接缺少主机名" }
+
+        val rebuilt = buildString {
+            append(scheme).append("://")
+            if (!userInfo.isNullOrEmpty()) append(userInfo).append('@')
+            append(asciiHost).append(portPart).append(suffix)
+        }
+        val httpUrl = rebuilt.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("配置链接格式无效")
+        return httpUrl.toString()
     }
 
     /**
@@ -288,11 +323,15 @@ object TvboxConfigParser {
     }
 
     private fun hostOf(url: String): String =
-        runCatching { URI(url).host?.takeIf { it.isNotBlank() } }.getOrNull() ?: url.take(28)
+        url.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
+            ?: runCatching { URI(url).host?.takeIf { it.isNotBlank() } }.getOrNull()
+            ?: url.take(28)
 
     private fun resolveRelUrl(baseUrl: String, raw: String): String {
         val s = raw.trim()
         if (s.isEmpty() || isHttpUrl(s) || s.startsWith("assets://") || s.startsWith("file://")) return s
+        val resolved = baseUrl.toHttpUrlOrNull()?.resolve(s)?.toString()
+        if (!resolved.isNullOrBlank()) return resolved
         return runCatching { URI(baseUrl).resolve(s).toString() }.getOrDefault(s)
     }
 

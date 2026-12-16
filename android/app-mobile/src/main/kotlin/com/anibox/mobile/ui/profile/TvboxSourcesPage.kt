@@ -433,24 +433,37 @@ fun TvboxSourcesPage(
         }
 
         // 4. 已导入点播源列表
-        if (storeState.vodSources.isNotEmpty()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "点播源列表（${storeState.vodSources.size}）",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text1,
+            )
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "已导入点播源（${storeState.vodSources.size}）",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "恢复默认",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                     color = palette.text1,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            val restored = TvboxSourceStore.restoreBuiltins(context)
+                            importMsg = if (restored > 0) "已补回 $restored 个内置源" else "内置源均已存在"
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                if (storeState.vodSources.isNotEmpty()) {
                     Text(
                         text = if (enabledCount == storeState.vodSources.size) "全不选" else "全选",
                         fontSize = 12.sp,
@@ -510,6 +523,9 @@ fun TvboxSourcesPage(
                     }
                 }
             }
+        }
+
+        if (storeState.vodSources.isNotEmpty()) {
 
             SettingsGroupCard {
                 Column(modifier = Modifier.fillMaxWidth()) {

@@ -73,6 +73,9 @@ import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.tvbox.OnlineSourceSessionCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -392,7 +395,7 @@ fun FullPlayerScreen(
         }
     }
 
-    // 真实弹幕自动匹配：按剧名 + 季/集号从弹弹play 拉取全网整合弹幕（直播跳过）
+    // 真实弹幕自动匹配：按剧名 + 季/集号从弹弹play 与已启用的自建弹幕源（danmu_api）并发拉取并合并去重（直播跳过）
     LaunchedEffect(currentGuid, seriesTitle, activeSeasonNum, activeEpisodeNum, activePlayInfo?.isLive, danmakuReloadTick) {
         if (activePlayInfo?.isLive == true) {
             danmakuItems = emptyList()
@@ -403,17 +406,75 @@ fun FullPlayerScreen(
         val queryTitle = seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() }.trim()
         if (queryTitle.isBlank()) return@LaunchedEffect
         danmakuItems = emptyList()
-        danmakuStatus = "正在匹配弹弹play 弹幕..."
+        val enabledCustom = danmakuSourceSettings.customSources.filter { it.enabled && it.baseUrl.isNotBlank() }
+        danmakuStatus = if (enabledCustom.isNotEmpty()) {
+            "正在匹配弹弹play 与 ${enabledCustom.size} 个自建源..."
+        } else {
+            "正在匹配弹弹play 弹幕..."
+        }
         danmakuMatchTitle = ""
-        val res = dandanplayClient.fetchDanmakuForEpisode(
-            seriesTitle = queryTitle,
-            episodeNumber = activeEpisodeNum,
-            seasonNumber = activeSeasonNum,
-        )
-        danmakuItems = res.items
-        danmakuStatus = res.statusNote
-        danmakuMatchTitle = listOf(res.animeTitle, res.episodeTitle).filter { it.isNotBlank() }.joinToString("  ")
-        Log.i("AniBoxDanmaku", "match query=$queryTitle S${activeSeasonNum}E${activeEpisodeNum} -> epId=${res.episodeId} count=${res.items.size} note=${res.statusNote}")
+
+        val (primaryRes, customResults) = coroutineScope {
+            val primaryDeferred = async {
+                runCatching {
+                    dandanplayClient.fetchDanmakuForEpisode(
+                        seriesTitle = queryTitle,
+                        episodeNumber = activeEpisodeNum,
+                        seasonNumber = activeSeasonNum,
+                    )
+                }.getOrNull()
+            }
+            val customDeferreds = enabledCustom.map { src ->
+                async {
+                    val base = if (src.token.isNotBlank() && !src.baseUrl.endsWith("/${src.token}")) {
+                        src.baseUrl.trimEnd('/')
+                    } else {
+                        src.baseUrl.trimEnd('/')
+                    }
+                    runCatching {
+                        DandanplayClient(
+                            appId = "",
+                            appSecret = "",
+                            baseUrl = base,
+                        ).fetchDanmakuForEpisode(
+                            seriesTitle = queryTitle,
+                            episodeNumber = activeEpisodeNum,
+                            seasonNumber = activeSeasonNum,
+                        )
+                    }.getOrNull()
+                }
+            }
+            primaryDeferred.await() to customDeferreds.awaitAll().filterNotNull()
+        }
+
+        val mergedMap = LinkedHashMap<String, DanmakuItem>()
+        primaryRes?.items.orEmpty().forEach { item ->
+            val key = "${(item.timeSec * 2).toInt()}|${item.text}"
+            mergedMap.putIfAbsent(key, item)
+        }
+        var customCount = 0
+        customResults.forEach { cr ->
+            cr.items.forEach { item ->
+                val key = "${(item.timeSec * 2).toInt()}|${item.text}"
+                if (mergedMap.putIfAbsent(key, item) == null) {
+                    customCount++
+                }
+            }
+        }
+        val mergedList = mergedMap.values.sortedBy { it.timeSec }
+        danmakuItems = mergedList
+        danmakuStatus = when {
+            mergedList.isNotEmpty() && customCount > 0 ->
+                "已加载 ${mergedList.size} 条弹幕（含自建源 +$customCount）"
+            primaryRes != null -> primaryRes.statusNote
+            else -> "未匹配到弹幕"
+        }
+        val matchSrc = primaryRes?.takeIf { it.animeTitle.isNotBlank() }
+            ?: customResults.firstOrNull { it.animeTitle.isNotBlank() }
+        danmakuMatchTitle = listOf(matchSrc?.animeTitle.orEmpty(), matchSrc?.episodeTitle.orEmpty())
+            .filter { it.isNotBlank() }
+            .joinToString("  ")
+        Log.i("AniBoxDanmaku", "match query=$queryTitle S${activeSeasonNum}E${activeEpisodeNum} -> total=${mergedList.size} custom=+$customCount")
     }
 
     // 播放中每 10 秒自动回传进度给飞牛（直播不回传）

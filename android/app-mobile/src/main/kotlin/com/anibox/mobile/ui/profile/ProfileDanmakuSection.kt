@@ -28,6 +28,7 @@ import kotlin.math.roundToInt
 fun ProfileDanmakuSection(
     danmakuConfig: DanmakuConfig,
     onUpdateDanmakuConfig: (DanmakuConfig) -> Unit,
+    onOpenSourcesPage: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -69,10 +70,12 @@ fun ProfileDanmakuSection(
             ProfileMenuItem(
                 icon = Icons.Rounded.CloudSync,
                 iconTint = Color(0xFF28A3C7),
-                title = "弹弹play 与自定义弹幕源",
+                title = "自建弹幕接口与弹弹play",
                 subtitle = sourceSummary,
-                trailingText = if (sourceSettings.useCustomDandanplay) "自定义" else "默认自带",
-                onClick = { showSourcesDialog = true },
+                trailingText = if (enabledCustomCount > 0) "$enabledCustomCount 个自建源" else if (sourceSettings.useCustomDandanplay) "自定义" else "默认自带",
+                onClick = {
+                    if (onOpenSourcesPage != null) onOpenSourcesPage() else showSourcesDialog = true
+                },
             )
             ProfileSectionDivider()
             ProfileMenuItem(

@@ -44,11 +44,10 @@ class MobileTvboxEngine private constructor(context: Context) {
         val kw = keyword.trim()
         if (kw.isEmpty() || sources.isEmpty()) return@channelFlow
 
-        // HTTP 源（苹果CMS JSON/XML/T4）通常响应极快，排在最前优先发射，缩短首屏命中延迟
-        val ordered = sources.sortedBy { if (it.kind == TvboxSourceKind.CSP) 1 else 0 }
+        // 严格尊重用户在「在线源」里自定义的先后排序顺序发射并发请求
         val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
 
-        ordered.forEach { src ->
+        sources.forEach { src ->
             launch(Dispatchers.IO) {
                 val group = semaphore.withPermit {
                     val result = withTimeoutOrNull(perSourceTimeoutMs) {

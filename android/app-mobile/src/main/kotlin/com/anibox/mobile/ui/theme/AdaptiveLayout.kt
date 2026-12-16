@@ -28,7 +28,21 @@ data class AniBoxLayoutSpec(
 ) {
     val isTablet: Boolean get() = windowClass != AniBoxWindowClass.COMPACT
     val isExpanded: Boolean get() = windowClass == AniBoxWindowClass.EXPANDED
-    val useNavigationRail: Boolean get() = windowClass == AniBoxWindowClass.EXPANDED || (isTablet && widthDp >= 720)
+    /** 参考 LumiPlayer：平板横屏判定（宽 > 高 且 最短边 >= 600dp） */
+    val isTabletLandscape: Boolean get() = widthDp > heightDp && smallestWidthDp >= 600
+    /** 保持全端统一的底部居中悬浮液态玻璃导航胶囊，不强插左侧栏 */
+    val useNavigationRail: Boolean get() = false
+
+    /**
+     * 参考 LumiPlayer 平板居中限宽公式：
+     * `max(24dp, (screenWidth - maxContentWidth) / 2)`
+     * 手机端保持 16dp，平板横屏自动对称居中留白，避免卡片被拉成过宽长条。
+     */
+    fun centeredHorizontalPadding(maxContentWidthDp: Int = 820): Dp {
+        if (!isTablet) return 16.dp
+        val side = ((widthDp - maxContentWidthDp) / 2).coerceAtLeast(24)
+        return side.dp
+    }
 
     /** 平板模式下整体排版适度放大，视觉更饱满易读 */
     val textScale: Float

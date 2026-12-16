@@ -79,7 +79,12 @@ internal fun ProfileCollapsibleHeader(
                 ),
             )
             .statusBarsPadding()
-            .padding(start = layout.horizontalPadding, end = layout.horizontalPadding, top = 8.dp, bottom = 10.dp),
+            .padding(
+                start = layout.centeredHorizontalPadding(820),
+                end = layout.centeredHorizontalPadding(820),
+                top = 8.dp,
+                bottom = 10.dp,
+            ),
     ) {
         BoxWithConstraints(
             modifier = Modifier

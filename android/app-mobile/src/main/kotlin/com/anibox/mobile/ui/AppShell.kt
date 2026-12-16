@@ -8,7 +8,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
@@ -44,11 +43,9 @@ import com.anibox.mobile.auth.LoginScreen
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
 import com.anibox.mobile.ui.components.MainTab
-import com.anibox.mobile.ui.navigation.AdaptiveTabletNavScaffold
-import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.detail.DetailScreen
 import com.anibox.mobile.ui.home.HomeScreen
-import com.anibox.mobile.ui.library.LibraryAdaptiveScreen
+import com.anibox.mobile.ui.library.LibraryDetailScreen
 import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.player.FullPlayerScreen
 import com.anibox.mobile.tvbox.OnlinePlayContext
@@ -191,28 +188,6 @@ fun AppShell(
     )
 
     // Main 常驻保活在底层，Detail / Library / Login 以 iOS 27 临界阻尼滑入覆盖，返回 0ms 秒回原画面
-    val layout = LocalAniBoxLayout.current
-    val handleSelectTab: (MainTab) -> Unit = { clicked ->
-        if (clicked == currentTab) {
-            when (clicked) {
-                MainTab.HOME -> {
-                    scrollToTopSignal++
-                    homeRefreshSignal++
-                }
-                MainTab.DISCOVER -> {
-                    discoverScrollToTopSignal++
-                    discoverRefreshSignal++
-                }
-                MainTab.PROFILE -> Unit
-            }
-        } else {
-            currentTab = clicked
-        }
-        tabCollapsed = false
-    }
-    val hideMainNav = (session == null && currentTab == MainTab.HOME) ||
-        (currentTab == MainTab.PROFILE && profileSubPageOpen)
-
     Box(modifier = Modifier.fillMaxSize()) {
         val backdropLayer = rememberGraphicsLayer()
         var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -221,12 +196,11 @@ fun AppShell(
                 translationX = size.width * mainParallaxFraction
             },
         ) {
-            val mainContent: @Composable () -> Unit = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(tabScrollConnection),
-                ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(tabScrollConnection),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -337,9 +311,11 @@ fun AppShell(
                     }
                     }
                 }
-                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页、或平板已展示官方 NavigationSuiteScaffold 时，隐藏底部导航胶囊
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = !hideMainNav && !layout.useNavigationRail,
+                // 未登录且处于首页引导页、或「我的」已进入全屏二级设置页时，以临界阻尼滑出隐藏底部导航胶囊
+                val hideBottomNav = (session == null && currentTab == MainTab.HOME) ||
+                    (currentTab == MainTab.PROFILE && profileSubPageOpen)
+                AnimatedVisibility(
+                    visible = !hideBottomNav,
                     enter = GlasmioMotion.bottomBarEnter(),
                     exit = GlasmioMotion.bottomBarExit(),
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -351,23 +327,38 @@ fun AppShell(
                         backdropOriginInRoot = contentOriginInRoot,
                         onExpand = {
                             tabCollapsed = false
-                            handleSelectTab(currentTab)
+                            when (currentTab) {
+                                MainTab.HOME -> {
+                                    scrollToTopSignal++
+                                    homeRefreshSignal++
+                                }
+                                MainTab.DISCOVER -> {
+                                    discoverScrollToTopSignal++
+                                    discoverRefreshSignal++
+                                }
+                                MainTab.PROFILE -> Unit
+                            }
                         },
-                        onSelect = handleSelectTab,
+                        onSelect = { clicked ->
+                            if (clicked == currentTab) {
+                                when (clicked) {
+                                    MainTab.HOME -> {
+                                        scrollToTopSignal++
+                                        homeRefreshSignal++
+                                    }
+                                    MainTab.DISCOVER -> {
+                                        discoverScrollToTopSignal++
+                                        discoverRefreshSignal++
+                                    }
+                                    MainTab.PROFILE -> Unit
+                                }
+                            } else {
+                                currentTab = clicked
+                            }
+                            tabCollapsed = false
+                        },
                     )
                 }
-                }
-            }
-            if (layout.useNavigationRail) {
-                AdaptiveTabletNavScaffold(
-                    activeTab = currentTab,
-                    hideNav = hideMainNav,
-                    onSelect = handleSelectTab,
-                    modifier = Modifier.fillMaxSize(),
-                    content = mainContent,
-                )
-            } else {
-                mainContent()
             }
         }
 
@@ -381,26 +372,18 @@ fun AppShell(
                 ?: lastLibraryRoute
             if (libRoute != null && session != null) {
                 AtmosphereBackground {
-                    LibraryAdaptiveScreen(
+                    LibraryDetailScreen(
                         libraryGuid = libRoute.guid,
                         libraryName = libRoute.name,
                         session = session,
                         repository = mediaRepository,
                         initialFolder = libRoute.initialFolder,
                         onBack = { route = AppRoute.Main },
-                        onOpenDetailPhone = { itemGuid ->
+                        onOpenDetail = { itemGuid ->
                             route = AppRoute.Detail(itemGuid = itemGuid, backTo = libRoute)
                         },
-                        onPlayGuid = { playGuid, epList ->
-                            route = AppRoute.Player(targetGuid = playGuid, episodes = epList, backTo = libRoute)
-                        },
-                        onPlayDirect = { req, onlineCtx ->
-                            route = AppRoute.Player(
-                                targetGuid = null,
-                                directRequest = req,
-                                onlinePlayContext = onlineCtx,
-                                backTo = libRoute,
-                            )
+                        onOpenPlayer = { itemGuid ->
+                            route = AppRoute.Player(targetGuid = itemGuid, backTo = libRoute)
                         },
                     )
                 }

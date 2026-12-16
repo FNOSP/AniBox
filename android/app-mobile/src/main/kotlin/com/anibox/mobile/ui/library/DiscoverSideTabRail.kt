@@ -72,11 +72,12 @@ internal fun DiscoverSideTabRail(
     val palette = AniBoxColors.palette
     val isDark = palette.isDark
 
-    val shellBg = if (isDark) Color(0xFF171C27).copy(alpha = 0.88f) else Color.White.copy(alpha = 0.90f)
-    val activeBg = if (isDark) Color.White.copy(alpha = 0.16f) else Color(0xFF151820).copy(alpha = 0.08f)
+    // 与顶部 TabletTopCapsule 保持 1:1 统一的真悬浮液态玻璃材质与阴影
+    val shellBg = if (isDark) Color(0xFF141821).copy(alpha = 0.68f) else Color.White.copy(alpha = 0.86f)
+    val activeBg = if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFF151820).copy(alpha = 0.08f)
     val activeFg = if (isDark) Color.White else Color(0xFF11141C)
-    val idleFg = if (isDark) Color.White.copy(alpha = 0.58f) else Color(0xFF646C7C)
-    val dividerColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
+    val idleFg = if (isDark) Color.White.copy(alpha = 0.66f) else Color(0xFF5E6575)
+    val dividerColor = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)
 
     val itemHeight = 52.dp
     val activeIndex = DISCOVER_SIDE_TABS.indexOfFirst { it.tab == activeTab }.coerceAtLeast(0)

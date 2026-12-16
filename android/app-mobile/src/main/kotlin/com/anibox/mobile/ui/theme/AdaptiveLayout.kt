@@ -80,16 +80,16 @@ data class AniBoxLayoutSpec(
     val posterRailCardWidth: Dp
         get() = when (windowClass) {
             AniBoxWindowClass.COMPACT -> 118.dp
-            AniBoxWindowClass.MEDIUM -> 142.dp
-            AniBoxWindowClass.EXPANDED -> 156.dp
+            AniBoxWindowClass.MEDIUM -> 124.dp
+            AniBoxWindowClass.EXPANDED -> 128.dp
         }
 
-    /** 「继续观看」16:9 横卡宽度 */
+    /** 「继续观看」16:9 横卡宽度（平板端收精巧尺寸，确保首屏 Hero 下方完整展示含标题进度条） */
     val continueCardWidth: Dp
         get() = when (windowClass) {
             AniBoxWindowClass.COMPACT -> 196.dp
-            AniBoxWindowClass.MEDIUM -> 244.dp
-            AniBoxWindowClass.EXPANDED -> 276.dp
+            AniBoxWindowClass.MEDIUM -> 172.dp
+            AniBoxWindowClass.EXPANDED -> 178.dp
         }
 
     /** 左侧导航栏宽度（使用 NavigationRail 时） */

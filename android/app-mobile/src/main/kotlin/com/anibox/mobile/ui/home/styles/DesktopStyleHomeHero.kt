@@ -57,7 +57,7 @@ internal fun DesktopStyleHomeHero(
     onOpenDetail: (String) -> Unit,
 ) {
     val layout = LocalAniBoxLayout.current
-    val heroHeight = (layout.heightDp * 0.64f).coerceIn(288f, 430f).dp
+    val heroHeight = (layout.heightDp * 0.56f).coerceIn(252f, 380f).dp
 
     Box(
         modifier = Modifier
@@ -221,9 +221,9 @@ internal fun DesktopStyleHomeHero(
                         Text(
                             text = slide.overview,
                             fontSize = 12.sp,
-                            lineHeight = 17.5.sp,
+                            lineHeight = 17.sp,
                             color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 3,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

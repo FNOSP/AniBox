@@ -97,6 +97,7 @@ fun FullPlayerScreen(
     initialGuid: String? = null,
     initialEpisodes: List<FnEpisode> = emptyList(),
     preferredMediaGuid: String? = null,
+    fromStart: Boolean = false,
     directRequest: PlaybackRequest? = null,
     onlinePlayContext: OnlinePlayContext? = null,
     onProgressReported: () -> Unit = {},
@@ -415,7 +416,14 @@ fun FullPlayerScreen(
                 }
                 statusText = null
                 loadErrorText = null
-                Log.d("AniBoxPlay", "play/info ok guid=${info.itemGuid} live=${info.isLive} resume=${info.resumeSec}")
+                val forceZero = fromStart && guid == initialGuid
+                if (forceZero && !info.isLive) {
+                    launch {
+                        repository.resetPlayRecord(session, info.itemGuid, info.mediaGuid)
+                    }
+                }
+                val startSec = if (info.isLive || forceZero) 0.0 else info.resumeSec
+                Log.d("AniBoxPlay", "play/info ok guid=${info.itemGuid} live=${info.isLive} resume=${info.resumeSec} startSec=$startSec fromStart=$forceZero")
                 val customUa = info.headers.entries
                     .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
                     ?.value
@@ -429,7 +437,7 @@ fun FullPlayerScreen(
                     PlaybackRequest(
                         url = info.streamUrl,
                         title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
-                        startPositionSec = if (info.isLive) 0.0 else info.resumeSec,
+                        startPositionSec = startSec,
                         headers = filteredHeaders,
                         userAgent = customUa,
                         referer = customReferer,

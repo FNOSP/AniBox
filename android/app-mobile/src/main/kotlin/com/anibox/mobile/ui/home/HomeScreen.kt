@@ -44,6 +44,7 @@ fun HomeScreen(
     refreshSignal: Int = 0,
     onToggleTheme: () -> Unit,
     onOpenPlayer: (String?) -> Unit,
+    onRestartPlayer: (String) -> Unit = { onOpenPlayer(it) },
     onOpenDetail: (String) -> Unit,
     onOpenLibrary: (String, String) -> Unit,
     onOpenLibraryFolder: (String, String, FnMediaItem) -> Unit = { _, _, _ -> },
@@ -188,6 +189,7 @@ fun HomeScreen(
                     }
                 },
                 onOpenPlayer = { guid -> onOpenPlayer(guid) },
+                onRestartPlayer = { guid -> onRestartPlayer(guid) },
                 onOpenDetail = { guid -> onOpenDetail(guid) },
                 onOpenLibrary = { libGuid, libName -> onOpenLibrary(libGuid, libName) },
                 onOpenLibraryFolder = { libGuid, libName, folder -> onOpenLibraryFolder(libGuid, libName, folder) },

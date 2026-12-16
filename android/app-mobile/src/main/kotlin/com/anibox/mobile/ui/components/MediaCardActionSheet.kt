@@ -232,16 +232,10 @@ fun MediaCardActionHost(
                     SheetActionRow(
                         label = "从头开始播放",
                         icon = Icons.Rounded.Replay,
-                        enabled = !busy && session != null,
+                        enabled = !busy,
                         onClick = {
-                            val s = session ?: return@SheetActionRow
-                            busy = true
-                            scope.launch {
-                                repository.resetPlayRecord(s, target.guid)
-                                busy = false
-                                onDismiss()
-                                onRestartPlay(target.guid)
-                            }
+                            onDismiss()
+                            onRestartPlay(target.guid)
                         },
                     )
                     SheetActionRow(

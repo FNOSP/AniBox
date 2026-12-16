@@ -58,7 +58,7 @@ internal fun DesktopStyleHomeHero(
     onOpenDetail: (String) -> Unit,
 ) {
     val layout = LocalAniBoxLayout.current
-    val heroHeight = (layout.heightDp * 0.66f).coerceIn(380f, 500f).dp
+    val heroHeight = (layout.heightDp * 0.72f).coerceIn(310f, 460f).dp
 
     Box(
         modifier = Modifier

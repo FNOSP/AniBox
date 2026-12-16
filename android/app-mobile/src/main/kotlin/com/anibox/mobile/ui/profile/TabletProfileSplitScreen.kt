@@ -1,0 +1,536 @@
+package com.anibox.mobile.ui.profile
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Feedback
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anibox.core.model.FnSession
+import com.anibox.mobile.ui.theme.AniBoxColors
+
+internal enum class TabletProfilePane {
+    FN_ACCOUNT,
+    HISTORY,
+    COMMUNITY_ACCOUNT,
+    TVBOX,
+    PLATFORM_SYNC,
+    DANMAKU,
+    SETTINGS,
+    FEEDBACK,
+    SPONSOR,
+    UPDATE,
+    PRIVACY,
+}
+
+private data class SplitNavItem(
+    val pane: TabletProfilePane,
+    val title: String,
+    val badge: String? = null,
+    val icon: ImageVector,
+    val iconBg: Color,
+    val showAlertDot: Boolean = false,
+)
+
+/**
+ * iPadOS 系统设置风格双栏「我的」页面：
+ * - 顶部干净避让居中悬浮胶囊，不再重复堆砌大标题与拉长搜索框；
+ * - 左侧 268dp 精选导航栏（账号卡 + 分组菜单 + Design by 彩奈 落款）；
+ * - 右侧 1fr 直接无缝渲染各设置子页，彻底告别单列横向拉扁感。
+ */
+@Composable
+internal fun TabletProfileSplitScreen(
+    session: FnSession?,
+    isDark: Boolean,
+    accountStatus: String,
+    historyStatus: String,
+    tvboxStatus: String,
+    platformStatus: String,
+    danmakuStatus: String,
+    settingsStatus: String,
+    feedbackCount: Int,
+    updateStatus: String,
+    hasMobileUpdate: Boolean,
+    onToggleTheme: () -> Unit,
+    onOpenLogin: () -> Unit,
+    renderPane: @Composable (TabletProfilePane) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val palette = AniBoxColors.palette
+    val sidebarBg = if (palette.isDark) Color(0xFF0C0F15) else Color(0xFFECEEF3)
+    val detailBg = if (palette.isDark) Color(0xFF11151E) else Color(0xFFF7F8FA)
+    val dividerColor = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+
+    var selectedPane by remember(session != null) {
+        mutableStateOf(if (session != null) TabletProfilePane.HISTORY else TabletProfilePane.SETTINGS)
+    }
+
+    val mediaItems = listOf(
+        SplitNavItem(
+            pane = TabletProfilePane.HISTORY,
+            title = "观影记录",
+            badge = historyStatus,
+            icon = Icons.Rounded.History,
+            iconBg = Color(0xFF0090FF),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.COMMUNITY_ACCOUNT,
+            title = "社区账号",
+            badge = accountStatus,
+            icon = Icons.Rounded.PersonOutline,
+            iconBg = Color(0xFF3E63DD),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.TVBOX,
+            title = "在线源",
+            badge = tvboxStatus,
+            icon = Icons.Rounded.Public,
+            iconBg = Color(0xFF0090FF),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.PLATFORM_SYNC,
+            title = "平台同步",
+            badge = platformStatus,
+            icon = Icons.Rounded.Sync,
+            iconBg = Color(0xFF30A46C),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.DANMAKU,
+            title = "弹幕与源",
+            badge = danmakuStatus,
+            icon = Icons.Rounded.ChatBubbleOutline,
+            iconBg = Color(0xFFF76B15),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.SETTINGS,
+            title = "应用设置",
+            badge = settingsStatus,
+            icon = Icons.Rounded.Settings,
+            iconBg = Color(0xFF6E56CF),
+        ),
+    )
+
+    val supportItems = listOf(
+        SplitNavItem(
+            pane = TabletProfilePane.FEEDBACK,
+            title = "问题反馈",
+            badge = if (feedbackCount > 0) "$feedbackCount 条" else null,
+            icon = Icons.Rounded.Feedback,
+            iconBg = Color(0xFF12A594),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.SPONSOR,
+            title = "赞赏支持",
+            icon = Icons.Rounded.Favorite,
+            iconBg = Color(0xFFE93D82),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.UPDATE,
+            title = "检查更新",
+            badge = updateStatus,
+            icon = Icons.Rounded.SystemUpdate,
+            iconBg = Color(0xFF0090FF),
+            showAlertDot = hasMobileUpdate,
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.PRIVACY,
+            title = "隐私说明",
+            icon = Icons.Rounded.VerifiedUser,
+            iconBg = Color(0xFF687076),
+        ),
+    )
+
+    Row(
+        modifier = modifier
+            .fillMaxSize()
+            .background(detailBg),
+    ) {
+        // 左侧导航栏（iPadOS Settings 黄金 268dp 窄栏，底色顶天立地延伸至状态栏）
+        LazyColumn(
+            modifier = Modifier
+                .width(268.dp)
+                .fillMaxHeight()
+                .background(sidebarBg)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 56.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // 顶部飞牛账号卡
+            item(key = "fn_account_card") {
+                val selected = selectedPane == TabletProfilePane.FN_ACCOUNT
+                val cardBg = when {
+                    selected && palette.isDark -> Color.White.copy(alpha = 0.14f)
+                    selected -> Color.White
+                    palette.isDark -> Color.White.copy(alpha = 0.05f)
+                    else -> Color.White.copy(alpha = 0.72f)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cardBg)
+                        .clickable {
+                            if (session != null) {
+                                selectedPane = TabletProfilePane.FN_ACCOUNT
+                            } else {
+                                onOpenLogin()
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFF151820).copy(alpha = 0.08f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = session?.username?.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.text0,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = session?.username?.ifBlank { "飞牛影音" } ?: "连接飞牛服务器",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.text0,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (session != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF30A46C)),
+                                )
+                            }
+                        }
+                        Text(
+                            text = session?.server ?: "点击登录 NAS",
+                            fontSize = 11.5.sp,
+                            color = palette.text2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            // 媒体与偏好组
+            items(mediaItems.size, key = { "m_${mediaItems[it].pane.name}" }) { idx ->
+                val item = mediaItems[idx]
+                SplitSidebarRow(
+                    item = item,
+                    selected = selectedPane == item.pane,
+                    onClick = {
+                        if (item.pane == TabletProfilePane.HISTORY && session == null) {
+                            onOpenLogin()
+                        } else {
+                            selectedPane = item.pane
+                        }
+                    },
+                )
+            }
+
+            // 外观深浅快捷切换
+            item(key = "theme_toggle") {
+                SplitSidebarActionRow(
+                    title = "外观主题",
+                    trailing = if (isDark) "深色" else "浅色",
+                    icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                    iconBg = Color(0xFF00A2C7),
+                    onClick = onToggleTheme,
+                )
+            }
+
+            item(key = "div_support") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp, horizontal = 8.dp)
+                        .height(0.5.dp)
+                        .background(dividerColor),
+                )
+            }
+
+            // 支持与关于组
+            items(supportItems.size, key = { "s_${supportItems[it].pane.name}" }) { idx ->
+                val item = supportItems[idx]
+                SplitSidebarRow(
+                    item = item,
+                    selected = selectedPane == item.pane,
+                    onClick = { selectedPane = item.pane },
+                )
+            }
+
+            // 外链快捷项
+            item(key = "link_github") {
+                SplitSidebarActionRow(
+                    title = "GitHub 星标",
+                    trailing = "FNOSP/AniBox",
+                    icon = Icons.Rounded.Star,
+                    iconBg = Color(0xFFE59400),
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/FNOSP/AniBox")))
+                        }
+                    },
+                )
+            }
+            item(key = "link_site") {
+                SplitSidebarActionRow(
+                    title = "AniBox 官网",
+                    trailing = "690075.xyz",
+                    icon = Icons.Rounded.Language,
+                    iconBg = Color(0xFF3E63DD),
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://690075.xyz")))
+                        }
+                    },
+                )
+            }
+
+            // 底部 Design by 彩奈 落款
+            item(key = "signature") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = palette.text2,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "Design by 彩奈",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.text2,
+                    )
+                }
+            }
+        }
+
+        // 发丝分隔线
+        Box(
+            modifier = Modifier
+                .width(0.5.dp)
+                .fillMaxHeight()
+                .background(dividerColor),
+        )
+
+        // 右侧主详情面板（直接内嵌完整设置子页）
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(detailBg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(top = 52.dp),
+        ) {
+            CompositionLocalProvider(LocalEmbeddedInSplitPane provides true) {
+                AnimatedContent(
+                    targetState = selectedPane,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                    },
+                    label = "tabletProfilePane",
+                ) { pane ->
+                    renderPane(pane)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitSidebarRow(
+    item: SplitNavItem,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = AniBoxColors.palette
+    val rowBg = when {
+        selected && palette.isDark -> Color.White.copy(alpha = 0.14f)
+        selected -> Color.White
+        else -> Color.Transparent
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(rowBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(item.iconBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = item.icon,
+                contentDescription = item.title,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = item.title,
+            fontSize = 13.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = palette.text0,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (item.showAlertDot) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE5484D)),
+            )
+        }
+        if (!item.badge.isNullOrBlank()) {
+            Text(
+                text = item.badge,
+                fontSize = 11.5.sp,
+                color = palette.text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 78.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SplitSidebarActionRow(
+    title: String,
+    trailing: String,
+    icon: ImageVector,
+    iconBg: Color,
+    onClick: () -> Unit,
+) {
+    val palette = AniBoxColors.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = title,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.text0,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = trailing,
+            fontSize = 11.5.sp,
+            color = palette.text2,
+            maxLines = 1,
+        )
+    }
+}

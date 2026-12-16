@@ -43,8 +43,7 @@ import com.anibox.mobile.auth.LoginScreen
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
 import com.anibox.mobile.ui.components.MainTab
-import com.anibox.mobile.ui.navigation.DesktopStyleSidebarDrawer
-import com.anibox.mobile.ui.navigation.DesktopStyleTopBar
+import com.anibox.mobile.ui.navigation.TabletTopCapsule
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.detail.DetailScreen
 import com.anibox.mobile.ui.home.HomeScreen
@@ -108,9 +107,8 @@ fun AppShell(
     var discoverRefreshSignal by remember { mutableIntStateOf(0) }
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
     var profileSubPageOpen by remember { mutableStateOf(false) }
-    var desktopDrawerOpen by remember { mutableStateOf(false) }
     val layout = LocalAniBoxLayout.current
-    val useDesktopTopBar = layout.isTablet
+    val useTabletTopCapsule = layout.isTablet
     var lastLibraryRoute by remember { mutableStateOf<AppRoute.Library?>(null) }
     var lastDetailRoute by remember { mutableStateOf<AppRoute.Detail?>(null) }
     var lastPlayerRoute by remember { mutableStateOf<AppRoute.Player?>(null) }
@@ -318,9 +316,9 @@ fun AppShell(
                     }
                     }
                 }
-                // 桌面端同款平板悬浮顶栏（菜单钮 + 40dp 液态玻璃 NavCapsule + 刷新/深浅切换）
+                // iPadOS / Apple TV+ 风格平板顶部唯一居中悬浮玻璃胶囊
                 val hideMainNav = (session == null && currentTab == MainTab.HOME) ||
-                    (currentTab == MainTab.PROFILE && profileSubPageOpen)
+                    (!useTabletTopCapsule && currentTab == MainTab.PROFILE && profileSubPageOpen)
                 val selectOrRefreshTab: (MainTab) -> Unit = { clicked ->
                     if (clicked == currentTab) {
                         when (clicked) {
@@ -340,28 +338,19 @@ fun AppShell(
                     tabCollapsed = false
                 }
 
-                if (useDesktopTopBar && !hideMainNav) {
-                    DesktopStyleTopBar(
+                if (useTabletTopCapsule && !hideMainNav) {
+                    TabletTopCapsule(
                         activeTab = currentTab,
                         isDark = isDark,
-                        onLightHeroBackdrop = currentTab == MainTab.HOME,
+                        onHeroBackdrop = currentTab == MainTab.HOME,
                         onSelectTab = selectOrRefreshTab,
-                        onToggleDrawer = { desktopDrawerOpen = !desktopDrawerOpen },
-                        onRefresh = {
-                            when (currentTab) {
-                                MainTab.HOME -> homeRefreshSignal++
-                                MainTab.DISCOVER -> discoverRefreshSignal++
-                                MainTab.PROFILE -> Unit
-                            }
-                        },
-                        onToggleTheme = onToggleTheme,
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
                 }
 
-                // 手机端：底部悬浮液态玻璃胶囊（平板模式下由上方桌面端顶栏替代）
+                // 手机端：底部悬浮液态玻璃胶囊（平板模式下由上方居中悬浮玻璃胶囊替代）
                 AnimatedVisibility(
-                    visible = !hideMainNav && !useDesktopTopBar,
+                    visible = !hideMainNav && !useTabletTopCapsule,
                     enter = GlasmioMotion.bottomBarEnter(),
                     exit = GlasmioMotion.bottomBarExit(),
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -376,18 +365,6 @@ fun AppShell(
                             selectOrRefreshTab(currentTab)
                         },
                         onSelect = selectOrRefreshTab,
-                    )
-                }
-
-                // 桌面端同款可折叠悬浮侧栏抽屉（点击左上角菜单滑出，点击外部自动收起）
-                if (useDesktopTopBar) {
-                    DesktopStyleSidebarDrawer(
-                        visible = desktopDrawerOpen,
-                        activeTab = currentTab,
-                        serverUrl = session?.server.orEmpty(),
-                        username = session?.username.orEmpty(),
-                        onSelectTab = selectOrRefreshTab,
-                        onDismiss = { desktopDrawerOpen = false },
                     )
                 }
             }

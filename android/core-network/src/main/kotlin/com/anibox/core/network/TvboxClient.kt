@@ -138,6 +138,10 @@ class TvboxClient {
 
             // 苹果CMS JSON / XML 直链透传
             if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+                val low = raw.lowercase()
+                if (low.contains("/share/") && !isDirectMediaUrl(low)) {
+                    throw IllegalStateException("当前线路为网页播放页，请切换到带 m3u8 的直链线路")
+                }
                 return@runCatching TvboxResolvedPlay(
                     url = raw,
                     referer = source.referer,
@@ -280,7 +284,40 @@ class TvboxClient {
             }
         }
         if (out.isEmpty()) throw IllegalStateException("未解析到有效播放选集")
-        return out
+        if (wrapT4) return out
+
+        // 苹果CMS 采集站常同时给出 m3u8 直链线路（如 ffm3u8/lzm3u8）与网页 share 线路（如 ffyun/lzyun）：
+        // 若存在直链线路，则只保留直链线路并置顶，避免默认选中网页分享页导致 mpv 播放失败。
+        val directRoads = out.filter { road -> isDirectRoad(road) }
+        return if (directRoads.isNotEmpty()) {
+            directRoads.sortedByDescending { road ->
+                val n = road.name.lowercase()
+                when {
+                    n.contains("m3u8") -> 3
+                    n.contains("mp4") -> 2
+                    else -> 1
+                }
+            }
+        } else {
+            out
+        }
+    }
+
+    private fun isDirectMediaUrl(lowUrl: String): Boolean {
+        val clean = lowUrl.substringBefore('?').substringBefore('#')
+        return clean.endsWith(".m3u8") ||
+            clean.endsWith(".mp4") ||
+            clean.endsWith(".flv") ||
+            clean.endsWith(".mkv") ||
+            clean.endsWith(".ts") ||
+            lowUrl.contains(".m3u8")
+    }
+
+    private fun isDirectRoad(road: TvboxRoad): Boolean {
+        val firstUrl = road.episodes.firstOrNull()?.url?.lowercase().orEmpty()
+        if (isDirectMediaUrl(firstUrl)) return true
+        if (firstUrl.contains("/share/")) return false
+        return road.name.lowercase().contains("m3u8")
     }
 
     private fun parseXmlDetailRoads(xml: String): List<TvboxRoad> {

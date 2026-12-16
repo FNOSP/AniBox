@@ -209,6 +209,7 @@ class MpvPlayerController(
         instance.setOptionString("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
         instance.setOptionString("sub-auto", "fuzzy")
         instance.setOptionString("tls-verify", "no")
+        instance.setOptionString("ytdl", "no")
         instance.setOptionString("profile", "fast")
 
         val initialChain = ShaderChainBuilder.buildChain(shaderDir, _state.value.shaderPreset)

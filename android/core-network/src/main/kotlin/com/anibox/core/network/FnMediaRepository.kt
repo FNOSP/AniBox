@@ -36,6 +36,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
@@ -52,6 +53,12 @@ class FnMediaRepository(
     private val imgDiskDir: File? = cacheDir?.let { File(it, "img_disk_7d").apply { mkdirs() } }
     private val dataDiskCache: DiscoverDiskCache? = cacheDir?.let { DiscoverDiskCache(it) }
     private val imageHttp: OkHttpClient = buildImageClient(cacheDir)
+    private val seasonEnrichCache = ConcurrentHashMap<String, SeasonEnrichMeta>()
+
+    private data class SeasonEnrichMeta(
+        val seriesGuid: String = "",
+        val posterPath: String? = null,
+    )
 
     suspend fun loadHomeData(session: FnSession): Result<FnHomeData> = coroutineScope {
         runCatching {
@@ -148,6 +155,106 @@ class FnMediaRepository(
         val resp = apiClient.call(session.server, "/v/api/v1/play/list", "GET", session.token, null)
         val arr = extractArray(resp)
         return arr.mapNotNull { parseMediaItem(it) }
+    }
+
+    /**
+     * 对齐桌面端 src-tauri/src/history.rs::enrich_series：
+     * 飞牛 /v/api/v1/play/list 返回的是单集条目（poster 为 16:9 横版剧照、parent_guid 为季 guid）。
+     * 这里过滤直播与无封面个人视频，并并发查询季条目（/v/api/v1/item/{seasonGuid}）换取：
+     * 1. 2:3 竖版剧集海报（posters / poster），修复 2:3 网格封面被单集横图裁切的问题；
+     * 2. 剧 guid（seriesGuid），按作品级去重聚合（一剧一卡）且点击直达剧集详情。
+     */
+    suspend fun fetchWatchHistory(session: FnSession): List<FnMediaItem> = coroutineScope {
+        val raw = fetchContinueWatching(session).filter { item ->
+            val t = item.type
+            when {
+                t.contains("Live", ignoreCase = true) || t.equals("IPTV", ignoreCase = true) -> false
+                (t.equals("Video", ignoreCase = true) || t.equals("Directory", ignoreCase = true)) &&
+                    item.posterPath.isNullOrBlank() -> false
+                else -> true
+            }
+        }
+        if (raw.isEmpty()) return@coroutineScope emptyList()
+
+        // 收集需要通过季条目富化的剧集（按季 guid 去重，分批并发最多 6 路，避免压垮 NAS）
+        val seasonGuids = raw
+            .filter { item ->
+                val t = item.type
+                item.parentGuid.isNotBlank() && (
+                    t.contains("Episode", ignoreCase = true) ||
+                        t.equals("TV", ignoreCase = true) ||
+                        t.equals("Season", ignoreCase = true)
+                    )
+            }
+            .map { it.parentGuid }
+            .distinct()
+            .filter { !seasonEnrichCache.containsKey(it) }
+            .take(60)
+
+        for (chunk in seasonGuids.chunked(6)) {
+            chunk.map { seasonGuid ->
+                async(Dispatchers.IO) {
+                    val meta = runCatching {
+                        val resp = apiClient.call(
+                            session.server,
+                            "/v/api/v1/item/$seasonGuid",
+                            "GET",
+                            session.token,
+                            null,
+                        )
+                        val data = resp["data"] as? JsonObject ?: resp
+                        val seriesGuid = data.str("parent_guid") ?: data.str("parentGuid").orEmpty()
+                        var poster = extractImagePath(data, listOf("posters", "poster", "cover"))
+                        // 若季条目本身缺少竖版海报但拿到了剧 guid，再向剧条目兜底一次
+                        if (poster.isNullOrBlank() && seriesGuid.isNotBlank()) {
+                            val seriesResp = runCatching {
+                                apiClient.call(
+                                    session.server,
+                                    "/v/api/v1/item/$seriesGuid",
+                                    "GET",
+                                    session.token,
+                                    null,
+                                )
+                            }.getOrNull()
+                            val seriesData = seriesResp?.get("data") as? JsonObject ?: seriesResp
+                            if (seriesData != null) {
+                                poster = extractImagePath(seriesData, listOf("posters", "poster", "cover"))
+                            }
+                        }
+                        SeasonEnrichMeta(seriesGuid = seriesGuid, posterPath = poster)
+                    }.getOrNull()
+                    if (meta != null) {
+                        seasonEnrichCache[seasonGuid] = meta
+                    }
+                }
+            }.awaitAll()
+        }
+
+        // 应用竖版海报与剧 guid，并按作品去重（同一部剧多集只保留最新一条）
+        val seenKeys = LinkedHashSet<String>()
+        buildList {
+            for (item in raw) {
+                val meta = if (item.parentGuid.isNotBlank()) seasonEnrichCache[item.parentGuid] else null
+                val enriched = if (meta != null) {
+                    item.copy(
+                        posterPath = meta.posterPath?.takeIf { it.isNotBlank() } ?: item.posterPath,
+                        parentGuid = meta.seriesGuid.ifBlank { item.parentGuid },
+                    )
+                } else {
+                    item
+                }
+                val isEpisodic = enriched.type.contains("Episode", ignoreCase = true) ||
+                    enriched.type.equals("TV", ignoreCase = true) ||
+                    enriched.type.equals("Season", ignoreCase = true)
+                val seriesKey = when {
+                    isEpisodic && enriched.parentGuid.isNotBlank() -> "series:${enriched.parentGuid}"
+                    else -> "guid:${enriched.guid}"
+                }
+                if (seenKeys.add(seriesKey)) {
+                    add(enriched)
+                }
+            }
+        }
     }
 
     suspend fun fetchLibraryItems(

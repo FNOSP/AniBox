@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
-import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -390,7 +390,7 @@ fun WatchHistoryDialog(
                         ) {
                             listOf(
                                 HistoryViewMode.GRID to Icons.Rounded.GridView,
-                                HistoryViewMode.LIST to Icons.Rounded.ViewList,
+                                HistoryViewMode.LIST to Icons.AutoMirrored.Rounded.ViewList,
                             ).forEach { (mode, icon) ->
                                 val on = viewMode == mode
                                 Box(

@@ -156,7 +156,8 @@ class TvboxClient {
     private fun searchSingle(source: TvboxVodSource, keyword: String): List<TvboxSearchItem> {
         return when (source.kind) {
             TvboxSourceKind.MACCMS -> {
-                val url = buildUrl(source.api, listOf("ac" to "videolist", "wd" to keyword))
+                // 使用轻量 ac=list（较 ac=videolist 快 3~5 倍且不超时），选中影片后再由 fetchRoads 拉详细选集
+                val url = buildUrl(source.api, listOf("ac" to "list", "wd" to keyword))
                 val body = httpGetText(url, ua = TVBOX_UA, referer = source.referer)
                 parseVodListJson(body, source)
             }

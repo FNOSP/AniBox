@@ -57,7 +57,12 @@ internal fun DesktopStyleHomeHero(
     onOpenDetail: (String) -> Unit,
 ) {
     val layout = LocalAniBoxLayout.current
-    val heroHeight = (layout.heightDp * 0.56f).coerceIn(252f, 380f).dp
+    // 真平板大屏（如小米平板 701dp 高）按精确 7:3 黄金比例：主轮播图占 70%，下方 30% 刚刚好完整容纳继续观看模块
+    val heroHeight = if (layout.heightDp >= 600) {
+        (layout.heightDp * 0.70f).coerceIn(420f, 660f).dp
+    } else {
+        (layout.heightDp * 0.56f).coerceIn(252f, 380f).dp
+    }
 
     Box(
         modifier = Modifier
@@ -105,44 +110,49 @@ internal fun DesktopStyleHomeHero(
                         ),
                 )
 
-                // 左侧平滑暗角，确保文字在任意主题下均清晰可读且不压暗右侧人物画面
+                // 左侧平滑暗角（柔和局部托起左中白字与按钮，底缘不污染主题浅底）
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.horizontalGradient(
-                                0f to Color.Black.copy(alpha = 0.72f),
-                                0.36f to Color.Black.copy(alpha = 0.44f),
-                                0.64f to Color.Transparent,
-                                1f to Color.Transparent,
+                                0.00f to Color.Black.copy(alpha = 0.62f),
+                                0.28f to Color.Black.copy(alpha = 0.36f),
+                                0.54f to Color.Black.copy(alpha = 0.08f),
+                                0.72f to Color.Transparent,
+                                1.00f to Color.Transparent,
                             ),
                         ),
                 )
 
-                // 底部先做深色托底保护白字，最底缘柔和过渡到当前主题底色（浅色/深色自然衔接）
+                // 底部高阶十段平滑缓动羽化渐变：直接由透明丝滑融入当前主题底色（消除黑→白灰脏断层）
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(110.dp)
+                        .height(if (layout.heightDp >= 600) 156.dp else 112.dp)
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.58f to Color.Black.copy(alpha = 0.52f),
-                                0.88f to baseBg.copy(alpha = 0.85f),
-                                1f to baseBg,
+                                0.00f to Color.Transparent,
+                                0.18f to baseBg.copy(alpha = 0.04f),
+                                0.36f to baseBg.copy(alpha = 0.14f),
+                                0.52f to baseBg.copy(alpha = 0.32f),
+                                0.68f to baseBg.copy(alpha = 0.56f),
+                                0.82f to baseBg.copy(alpha = 0.80f),
+                                0.93f to baseBg.copy(alpha = 0.95f),
+                                1.00f to baseBg,
                             ),
                         ),
                 )
 
-                // 左中内容区（限宽 46%，避免压住中央主角）
+                // 左中内容区（限宽 46%，避免压住中央主角；底部适当上抬避开羽化融色区）
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .statusBarsPadding()
                         .fillMaxWidth(0.46f)
-                        .padding(start = 28.dp, bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(start = 28.dp, bottom = if (layout.heightDp >= 600) 42.dp else 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (layout.heightDp >= 600) 10.dp else 8.dp),
                 ) {
                     Text(
                         text = typeTag,
@@ -285,7 +295,7 @@ internal fun DesktopStyleHomeHero(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 28.dp, bottom = 22.dp),
+                    .padding(end = 28.dp, bottom = if (layout.heightDp >= 600) 34.dp else 22.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

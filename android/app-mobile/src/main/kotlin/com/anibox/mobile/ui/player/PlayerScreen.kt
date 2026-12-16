@@ -414,12 +414,23 @@ fun FullPlayerScreen(
                 statusText = null
                 loadErrorText = null
                 Log.d("AniBoxPlay", "play/info ok guid=${info.itemGuid} live=${info.isLive} resume=${info.resumeSec}")
+                val customUa = info.headers.entries
+                    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                    ?.value
+                val customReferer = info.headers.entries
+                    .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                    ?.value
+                val filteredHeaders = info.headers.filterKeys {
+                    !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true)
+                }
                 controller.load(
                     PlaybackRequest(
                         url = info.streamUrl,
                         title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
                         startPositionSec = if (info.isLive) 0.0 else info.resumeSec,
-                        headers = info.headers,
+                        headers = filteredHeaders,
+                        userAgent = customUa,
+                        referer = customReferer,
                         initialShader = state.shaderPreset,
                     )
                 )

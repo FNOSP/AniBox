@@ -105,8 +105,12 @@ fun AppShell(
 
     val r = route
     LaunchedEffect(r) {
+        if (r is AppRoute.Main) tabCollapsed = false
         if (r is AppRoute.Library) lastLibraryRoute = r
         if (r is AppRoute.Detail) lastDetailRoute = r
+    }
+    LaunchedEffect(profileSubPageOpen) {
+        if (!profileSubPageOpen) tabCollapsed = false
     }
 
     val tabScrollConnection = remember {

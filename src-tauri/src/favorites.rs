@@ -139,11 +139,36 @@ pub async fn favorite_toggle(app: AppHandle, item: Value) -> Result<Value, Strin
         let it = item.clone();
         // 只留卡片需要的字段，避免把整份详情塞进收藏文件
         let keep = |k: &str| it.get(k).cloned();
+        let mut poster_val = keep("poster").unwrap_or(json!(""));
+        // 若从「继续观看」横版卡片收藏，尝试补拉一次条目详情获取竖版海报，
+        // 避免离线或服务端列表未返回时把横版剧照塞进竖版收藏海报框。
+        if it.get("fromContinue").and_then(|v| v.as_bool()) == Some(true) {
+            let state = app.state::<crate::AppState>();
+            let cfg = state.config.read().await.clone();
+            if !cfg.token.is_empty() && !cfg.server.is_empty() {
+                let client = crate::fnapi::new_client();
+                let path = format!("/v/api/v1/item/{}", guid);
+                if let Ok(detail) = client.call(&cfg.server, &path, "GET", &cfg.token, None).await {
+                    let vertical = detail
+                        .get("posters")
+                        .and_then(|v| v.as_array())
+                        .and_then(|arr| arr.first())
+                        .and_then(|v| v.as_str())
+                        .or_else(|| detail.get("poster").and_then(|v| v.as_str()))
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !vertical.is_empty() {
+                        poster_val = json!(vertical);
+                    }
+                }
+            }
+        }
         let mut slim = json!({
             "guid": guid,
             "title": keep("title").unwrap_or(json!("")),
             "tvTitle": keep("tvTitle").unwrap_or(json!("")),
-            "poster": keep("poster").unwrap_or(json!("")),
+            "poster": poster_val,
             "type": keep("type").unwrap_or(json!("")),
             "seasonNumber": keep("seasonNumber").unwrap_or(json!(0)),
             "episodeNumber": keep("episodeNumber").unwrap_or(json!(0)),

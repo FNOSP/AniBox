@@ -1620,19 +1620,42 @@ async fn get_favorites(
             .ok()
     };
     let local = favorites::list(&app);
-    let mut seen: std::collections::HashSet<String> = local
-        .iter()
-        .filter_map(|v| v.get("guid").and_then(|x| x.as_str()).map(str::to_string))
-        .collect();
-    let mut list = local;
+    // 飞牛服务端 favorite/list 返回的是权威完整条目（含正确的竖版海报、评分、年份等）；
+    // 同 guid 命中时优先用服务端条目覆盖本地简化快照（避免「继续观看」横图盖掉竖版海报），
+    // 同时保留本地加入顺序。
+    let mut remote_map: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    let mut remote_order: Vec<String> = Vec::new();
     if let Some(data) = remote {
         if let Some(arr) = data.get("list").and_then(|x| x.as_array()) {
             for it in arr {
-                let g = it.get("guid").and_then(|x| x.as_str()).unwrap_or("");
-                if g.is_empty() || !seen.insert(g.to_string()) {
+                let g = it.get("guid").and_then(|x| x.as_str()).unwrap_or("").trim();
+                if g.is_empty() {
                     continue;
                 }
-                list.push(it.clone());
+                if !remote_map.contains_key(g) {
+                    remote_order.push(g.to_string());
+                    remote_map.insert(g.to_string(), it.clone());
+                }
+            }
+        }
+    }
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut list: Vec<Value> = Vec::new();
+    for it in local {
+        let g = it.get("guid").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        if g.is_empty() || !seen.insert(g.clone()) {
+            continue;
+        }
+        if let Some(auth_it) = remote_map.remove(&g) {
+            list.push(auth_it);
+        } else {
+            list.push(it);
+        }
+    }
+    for g in remote_order {
+        if seen.insert(g.clone()) {
+            if let Some(auth_it) = remote_map.remove(&g) {
+                list.push(auth_it);
             }
         }
     }

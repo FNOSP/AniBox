@@ -84,12 +84,13 @@ data class AniBoxLayoutSpec(
             AniBoxWindowClass.EXPANDED -> 128.dp
         }
 
-    /** 「继续观看」16:9 横卡宽度（平板端收精巧尺寸，确保首屏 Hero 下方完整展示含标题进度条） */
+    /** 「继续观看」16:9 横卡宽度（真平板大屏按 7:3 黄金比例精确配平 206dp，矮横屏保持 174dp 完整露底） */
     val continueCardWidth: Dp
-        get() = when (windowClass) {
-            AniBoxWindowClass.COMPACT -> 196.dp
-            AniBoxWindowClass.MEDIUM -> 172.dp
-            AniBoxWindowClass.EXPANDED -> 178.dp
+        get() = when {
+            !isTablet -> 196.dp
+            heightDp >= 600 && widthDp >= 1000 -> 206.dp
+            heightDp >= 600 -> 194.dp
+            else -> 174.dp
         }
 
     /** 左侧导航栏宽度（使用 NavigationRail 时） */

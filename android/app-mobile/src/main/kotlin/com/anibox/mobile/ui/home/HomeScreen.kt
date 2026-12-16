@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.anibox.core.model.FnHomeData
+import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.MdblistRatingsClient
@@ -43,6 +44,7 @@ fun HomeScreen(
     onOpenPlayer: (String?) -> Unit,
     onOpenDetail: (String) -> Unit,
     onOpenLibrary: (String, String) -> Unit,
+    onOpenLibraryFolder: (String, String, FnMediaItem) -> Unit = { _, _, _ -> },
     onOpenLogin: () -> Unit,
     onJumpToDiscover: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -151,6 +153,7 @@ fun HomeScreen(
                 onOpenPlayer = { guid -> onOpenPlayer(guid) },
                 onOpenDetail = { guid -> onOpenDetail(guid) },
                 onOpenLibrary = { libGuid, libName -> onOpenLibrary(libGuid, libName) },
+                onOpenLibraryFolder = { libGuid, libName, folder -> onOpenLibraryFolder(libGuid, libName, folder) },
                 headerOverlay = {},
             )
         }

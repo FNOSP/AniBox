@@ -62,17 +62,26 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.AtmosphereBackground
-import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.MediaItemCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.AniBoxSpace
 import kotlinx.coroutines.launch
 
+private data class LibraryLevelState(
+    val id: Int,
+    val folder: FnMediaItem?,
+    val items: List<FnMediaItem> = emptyList(),
+    val total: Int = 0,
+    val currentPage: Int = 0,
+    val hasMore: Boolean = true,
+)
+
 /**
- * 完整媒体库浏览页（从首页进入某个具体媒体库）：
- * - 3 列高清海报 + 自动触底加载分页
- * - 顶部直接搜索按钮（点击展开库内实时搜索，支持片名/年份/拼音首字母缩写）
+ * 完整媒体库浏览页（从首页进入某个具体媒体库或直接钻入个人视频文件夹）：
+ * - 3 列卡片 + 自动触底加载分页（支持影视、个人视频文件夹逐层钻取、电视直播频道）
+ * - 顶部直接搜索按钮（点击展开当前层实时搜索，支持片名/年份/拼音首字母缩写）
  * - 右侧悬浮 A-Z/# 字母快速索引条（点击或滑动按字母开头筛选，并自动补齐未加载分页）
  */
 @Composable
@@ -81,86 +90,158 @@ fun LibraryDetailScreen(
     libraryName: String,
     session: FnSession,
     repository: FnMediaRepository,
+    initialFolder: FnMediaItem? = null,
     onBack: () -> Unit,
     onOpenDetail: (String) -> Unit,
+    onOpenPlayer: (String) -> Unit = onOpenDetail,
 ) {
     val palette = AniBoxColors.palette
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
     val searchFocusRequester = remember { FocusRequester() }
+    val rootKey = "${libraryGuid}:${initialFolder?.guid.orEmpty()}"
 
-    var items by remember(libraryGuid) { mutableStateOf<List<FnMediaItem>>(emptyList()) }
-    var total by remember(libraryGuid) { mutableIntStateOf(0) }
-    var currentPage by remember(libraryGuid) { mutableIntStateOf(0) }
-    var hasMore by remember(libraryGuid) { mutableStateOf(true) }
-    var isLoading by remember(libraryGuid) { mutableStateOf(false) }
-    var isLoadingAll by remember(libraryGuid) { mutableStateOf(false) }
-    var errorMsg by remember(libraryGuid) { mutableStateOf<String?>(null) }
+    var nextLevelId by remember(rootKey) { mutableIntStateOf(1) }
+    var levels by remember(rootKey) {
+        mutableStateOf(listOf(LibraryLevelState(id = 0, folder = initialFolder)))
+    }
+    var loadingLevelId by remember(rootKey) { mutableStateOf<Int?>(null) }
+    var loadingAllLevelId by remember(rootKey) { mutableStateOf<Int?>(null) }
+    var errorMsg by remember(rootKey) { mutableStateOf<String?>(null) }
 
     // 搜索与字母快速筛选状态
-    var searchOpen by remember(libraryGuid) { mutableStateOf(false) }
-    var searchQuery by remember(libraryGuid) { mutableStateOf("") }
-    var selectedLetter by remember(libraryGuid) { mutableStateOf<String?>(null) }
-    var draggingLetter by remember(libraryGuid) { mutableStateOf<String?>(null) }
+    var searchOpen by remember(rootKey) { mutableStateOf(false) }
+    var searchQuery by remember(rootKey) { mutableStateOf("") }
+    var selectedLetter by remember(rootKey) { mutableStateOf<String?>(null) }
+    var draggingLetter by remember(rootKey) { mutableStateOf<String?>(null) }
 
-    BackHandler {
+    val currentLevel = levels.last()
+    val items = currentLevel.items
+    val total = currentLevel.total
+    val hasMore = currentLevel.hasMore
+    val isLoading = loadingLevelId == currentLevel.id
+    val isLoadingAll = loadingAllLevelId == currentLevel.id
+    val activeTitle = currentLevel.folder?.title?.takeIf { it.isNotBlank() } ?: libraryName
+    val isFolderOrLiveView = remember(items, currentLevel.folder) {
+        currentLevel.folder != null || items.any { it.type in setOf("Directory", "Folder", "Video", "LiveChannel") }
+    }
+    val unitLabel = if (isFolderOrLiveView) "项" else "部"
+
+    fun popOrBack() {
         when {
             searchOpen -> {
                 searchOpen = false
                 searchQuery = ""
             }
             selectedLetter != null -> selectedLetter = null
+            levels.size > 1 -> {
+                levels = levels.dropLast(1)
+                errorMsg = null
+            }
             else -> onBack()
         }
     }
 
-    fun loadNextPage() {
-        if (isLoading || !hasMore) return
-        isLoading = true
+    BackHandler { popOrBack() }
+
+    fun loadNextPage(targetLevelId: Int = currentLevel.id) {
+        val lv = levels.firstOrNull { it.id == targetLevelId } ?: return
+        if (loadingLevelId == targetLevelId || !lv.hasMore) return
+        loadingLevelId = targetLevelId
         errorMsg = null
-        val nextPage = currentPage + 1
+        val nextPage = lv.currentPage + 1
+        val parentGuid = lv.folder?.guid
         scope.launch {
             runCatching {
-                repository.fetchLibraryPage(session, libraryGuid, page = nextPage, pageSize = 48)
+                repository.fetchLibraryPage(
+                    session = session,
+                    ancestorGuid = libraryGuid,
+                    page = nextPage,
+                    pageSize = 48,
+                    parentGuid = parentGuid,
+                )
             }.onSuccess { res ->
-                items = (items + res.items).distinctBy { it.guid }
-                total = res.total
-                currentPage = res.page
-                hasMore = res.hasMore
-                isLoading = false
+                levels = levels.map { existing ->
+                    if (existing.id != targetLevelId) {
+                        existing
+                    } else {
+                        val merged = (existing.items + res.items).distinctBy { it.guid }
+                        existing.copy(
+                            items = merged,
+                            total = res.total,
+                            currentPage = res.page,
+                            hasMore = res.hasMore && res.items.isNotEmpty(),
+                        )
+                    }
+                }
+                if (loadingLevelId == targetLevelId) loadingLevelId = null
             }.onFailure { err ->
-                errorMsg = err.message ?: "加载失败"
-                isLoading = false
+                if (levels.lastOrNull()?.id == targetLevelId) {
+                    errorMsg = err.message ?: "加载失败"
+                }
+                if (loadingLevelId == targetLevelId) loadingLevelId = null
             }
         }
     }
 
-    // 搜索或按字母筛选时，自动后台补齐整个媒体库剩余分页，确保全库 100% 可检索
+    // 搜索或按字母筛选时，自动后台补齐当前层剩余分页，确保全层 100% 可检索
     fun ensureAllLoaded() {
-        if (isLoadingAll || !hasMore) return
-        isLoadingAll = true
+        val targetLevel = levels.lastOrNull() ?: return
+        val targetLevelId = targetLevel.id
+        if (loadingAllLevelId == targetLevelId || !targetLevel.hasMore) return
+        loadingAllLevelId = targetLevelId
+        val parentGuid = targetLevel.folder?.guid
         scope.launch {
-            var nextPage = currentPage + 1
-            var more = hasMore
-            var acc = items
+            var nextPage = targetLevel.currentPage + 1
+            var more = targetLevel.hasMore
+            var acc = targetLevel.items
             while (more && nextPage <= 40) {
+                if (levels.none { it.id == targetLevelId }) break
                 val res = runCatching {
-                    repository.fetchLibraryPage(session, libraryGuid, page = nextPage, pageSize = 60)
+                    repository.fetchLibraryPage(
+                        session = session,
+                        ancestorGuid = libraryGuid,
+                        page = nextPage,
+                        pageSize = 60,
+                        parentGuid = parentGuid,
+                    )
                 }.getOrNull() ?: break
                 acc = (acc + res.items).distinctBy { it.guid }
-                items = acc
-                total = res.total
-                currentPage = res.page
-                more = res.hasMore
-                hasMore = more
+                more = res.hasMore && res.items.isNotEmpty()
+                levels = levels.map { existing ->
+                    if (existing.id != targetLevelId) {
+                        existing
+                    } else {
+                        existing.copy(
+                            items = acc,
+                            total = res.total,
+                            currentPage = res.page,
+                            hasMore = more,
+                        )
+                    }
+                }
                 nextPage++
             }
-            isLoadingAll = false
+            if (loadingAllLevelId == targetLevelId) loadingAllLevelId = null
         }
     }
 
-    LaunchedEffect(libraryGuid) {
-        loadNextPage()
+    fun openFolder(folder: FnMediaItem) {
+        val newId = nextLevelId++
+        searchOpen = false
+        searchQuery = ""
+        selectedLetter = null
+        errorMsg = null
+        levels = levels + LibraryLevelState(id = newId, folder = folder)
+        scope.launch {
+            runCatching { gridState.scrollToItem(0) }
+        }
+    }
+
+    LaunchedEffect(rootKey, currentLevel.id) {
+        if (currentLevel.currentPage == 0) {
+            loadNextPage(currentLevel.id)
+        }
     }
 
     LaunchedEffect(searchOpen) {
@@ -212,14 +293,7 @@ fun LibraryDetailScreen(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .clickable {
-                                if (searchOpen) {
-                                    searchOpen = false
-                                    searchQuery = ""
-                                } else {
-                                    onBack()
-                                }
-                            },
+                            .clickable { popOrBack() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -252,7 +326,7 @@ fun LibraryDetailScreen(
                             ) {
                                 if (searchQuery.isEmpty()) {
                                     Text(
-                                        text = "搜索「$libraryName」片名或拼音首字母",
+                                        text = "搜索「$activeTitle」",
                                         fontSize = 13.sp,
                                         color = palette.text3,
                                         maxLines = 1,
@@ -288,7 +362,7 @@ fun LibraryDetailScreen(
                     } else {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = libraryName,
+                                text = activeTitle,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.text0,
@@ -296,8 +370,8 @@ fun LibraryDetailScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val countText = when {
-                                selectedLetter != null -> "字母 $selectedLetter  ${displayedItems.size} 部"
-                                total > 0 -> "共 $total 部"
+                                selectedLetter != null -> "字母 $selectedLetter  ${displayedItems.size} $unitLabel"
+                                total > 0 -> "共 $total $unitLabel"
                                 else -> ""
                             }
                             if (countText.isNotBlank()) {
@@ -348,7 +422,7 @@ fun LibraryDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Text(
-                                text = "首字母 $selectedLetter  ${displayedItems.size} 部",
+                                text = "首字母 $selectedLetter  ${displayedItems.size} $unitLabel",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.primaryOn,
@@ -381,10 +455,11 @@ fun LibraryDetailScreen(
                 } else if (displayedItems.isEmpty() && !isLoadingAll) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            text = if (searchQuery.isNotBlank()) {
-                                "未找到匹配「$searchQuery」的作品"
-                            } else {
-                                "暂无以「$selectedLetter」开头的作品"
+                            text = when {
+                                searchQuery.isNotBlank() -> "未找到匹配「$searchQuery」的内容"
+                                selectedLetter != null -> "暂无以「$selectedLetter」开头的内容"
+                                currentLevel.folder != null -> "该文件夹为空"
+                                else -> "该媒体库暂无内容"
                             },
                             fontSize = 13.5.sp,
                             color = palette.text2,
@@ -404,37 +479,25 @@ fun LibraryDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        itemsIndexed(displayedItems, key = { _, item -> item.guid }) { idx, item ->
+                        itemsIndexed(displayedItems, key = { _, item -> "${currentLevel.id}:${item.guid}" }) { idx, item ->
                             if (selectedLetter == null && searchQuery.isBlank() && idx >= items.lastIndex - 5 && hasMore && !isLoading) {
-                                LaunchedEffect(idx) { loadNextPage() }
+                                LaunchedEffect(currentLevel.id, idx) { loadNextPage(currentLevel.id) }
                             }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOpenDetail(item.guid) },
-                                verticalArrangement = Arrangement.spacedBy(AniBoxSpace.xs),
-                            ) {
-                                FnPosterImage(
-                                    repository = repository,
-                                    session = session,
-                                    path = item.posterPath ?: item.backdropPath,
-                                    width = 460,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(2f / 3f)
-                                        .clip(RoundedCornerShape(AniBoxRadius.md))
-                                        .border(0.6.dp, palette.border, RoundedCornerShape(AniBoxRadius.md)),
-                                )
-                                Text(
-                                    text = item.title,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.text0,
-                                    maxLines = 2,
-                                    lineHeight = 16.sp,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            MediaItemCard(
+                                title = item.title,
+                                type = item.type,
+                                imagePath = item.posterPath ?: item.backdropPath,
+                                repository = repository,
+                                session = session,
+                                imageWidth = 460,
+                                onClick = {
+                                    when (item.type) {
+                                        "Directory", "Folder" -> openFolder(item)
+                                        "LiveChannel" -> onOpenPlayer(item.guid)
+                                        else -> onOpenDetail(item.guid)
+                                    }
+                                },
+                            )
                         }
 
                         item(span = { GridItemSpan(3) }) {
@@ -452,9 +515,9 @@ fun LibraryDetailScreen(
                                     )
                                     !hasMore && displayedItems.isNotEmpty() -> Text(
                                         text = if (selectedLetter != null || searchQuery.isNotBlank()) {
-                                            "共找到 ${displayedItems.size} 部"
+                                            "共找到 ${displayedItems.size} $unitLabel"
                                         } else {
-                                            "已加载全部 ${items.size} 部"
+                                            "已加载全部 ${items.size} $unitLabel"
                                         },
                                         fontSize = 12.sp,
                                         color = palette.text2,

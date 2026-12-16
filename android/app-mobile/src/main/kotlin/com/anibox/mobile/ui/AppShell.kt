@@ -44,7 +44,11 @@ import com.anibox.mobile.ui.profile.ProfileScreen
 
 private sealed interface AppRoute {
     data object Main : AppRoute
-    data class Library(val guid: String, val name: String) : AppRoute
+    data class Library(
+        val guid: String,
+        val name: String,
+        val initialFolder: FnMediaItem? = null,
+    ) : AppRoute
     data class Detail(
         val itemGuid: String,
         val seedItem: FnMediaItem? = null,
@@ -187,6 +191,13 @@ fun AppShell(
                             onOpenLibrary = { libGuid, libName ->
                                 route = AppRoute.Library(guid = libGuid, name = libName)
                             },
+                            onOpenLibraryFolder = { libGuid, libName, folder ->
+                                route = AppRoute.Library(
+                                    guid = libGuid,
+                                    name = libName,
+                                    initialFolder = folder,
+                                )
+                            },
                             onOpenLogin = { route = AppRoute.Login },
                             onJumpToDiscover = { currentTab = MainTab.DISCOVER },
                         )
@@ -285,9 +296,13 @@ fun AppShell(
                         libraryName = r.name,
                         session = session,
                         repository = mediaRepository,
+                        initialFolder = r.initialFolder,
                         onBack = { route = AppRoute.Main },
                         onOpenDetail = { itemGuid ->
                             route = AppRoute.Detail(itemGuid = itemGuid, backTo = r)
+                        },
+                        onOpenPlayer = { itemGuid ->
+                            route = AppRoute.Player(targetGuid = itemGuid, backTo = r)
                         },
                     )
                 }

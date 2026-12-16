@@ -2,6 +2,7 @@ package com.anibox.mobile.ui.home.styles
 
 import androidx.compose.ui.graphics.Color
 import com.anibox.core.model.FnHomeData
+import com.anibox.core.model.FnMediaItem
 import com.anibox.core.network.MultiRatingItem
 import com.anibox.core.network.TmdbHeroEnrich
 
@@ -52,6 +53,8 @@ data class ShowcasePoster(
     val colorA: Color,
     val colorB: Color,
     val imagePath: String? = null,
+    val type: String = "",
+    val rawItem: FnMediaItem? = null,
 )
 
 data class ResolvedHomeFeed(
@@ -59,6 +62,7 @@ data class ResolvedHomeFeed(
     val continues: List<ShowcaseContinue>,
     val libraries: List<String>,
     val libraryGuidByName: Map<String, String> = emptyMap(),
+    val libraryCategoryByName: Map<String, String> = emptyMap(),
     val postersByLibrary: Map<String, List<ShowcasePoster>>,
     val isRealData: Boolean,
 )
@@ -178,6 +182,7 @@ object HomeShowcaseData {
 
         val libNames = data.libraries.map { it.name }.ifEmpty { listOf("媒体库") }
         val libGuidByName = data.libraries.associate { it.name to it.guid }
+        val libCategoryByName = data.libraries.associate { it.name to it.category }
         val posterMap = linkedMapOf<String, List<ShowcasePoster>>()
         data.libraries.forEach { lib ->
             val list = data.itemsByLibrary[lib.guid].orEmpty().mapIndexed { idx, item ->
@@ -189,6 +194,8 @@ object HomeShowcaseData {
                     colorA = dom,
                     colorB = deep,
                     imagePath = item.posterPath ?: item.backdropPath,
+                    type = item.type,
+                    rawItem = item,
                 )
             }
             posterMap[lib.name] = list
@@ -199,6 +206,7 @@ object HomeShowcaseData {
             continues = continues,
             libraries = libNames,
             libraryGuidByName = libGuidByName,
+            libraryCategoryByName = libCategoryByName,
             postersByLibrary = posterMap,
             isRealData = true,
         )

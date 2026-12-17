@@ -1,14 +1,15 @@
 # AniBox · 飞牛影视与私有云全能桌面客户端
 
 <p align="center">
-  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/version-4.6.0-2ea44f" alt="Version" /></a>
+  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/version-4.7.0-2ea44f" alt="Version" /></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" alt="Tauri" /></a>
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white" alt="Rust" /></a>
   <a href="https://www.fnnas.com/"><img src="https://img.shields.io/badge/%E9%A3%9E%E7%89%9B%E5%BD%B1%E8%A7%86-fnOS-056de2" alt="飞牛影视" /></a>
   <a href="fpk/README.md"><img src="https://img.shields.io/badge/%E7%BD%91%E9%A1%B5%E7%89%88-AniBox%20fpk-8a6fd6" alt="网页版" /></a>
+  <a href="#-手机端anibox-android原生移动端--平板适配"><img src="https://img.shields.io/badge/Android-v1.27-3DDC84?logo=android&logoColor=white" alt="Android" /></a>
   <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FFNOSP%2FAniBox%2Fbadge-data%2Fdownloads.json&query=%24.total&label=%E4%B8%8B%E8%BD%BD&suffix=%E6%AC%A1&color=2ea44f&logo=github&logoColor=white" alt="Downloads" /></a>
-  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="Platform" /></a>
+  <a href="https://github.com/FNOSP/AniBox/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-blue" alt="Platform" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-green" alt="License" /></a>
   <a href="https://github.com/FNOSP/AniBox/stargazers"><img src="https://img.shields.io/github/stars/FNOSP/AniBox?style=flat&logo=github&logoColor=white" alt="Stars" /></a>
   <a href="https://github.com/FNOSP/AniBox/forks"><img src="https://img.shields.io/github/forks/FNOSP/AniBox?style=flat&logo=github&logoColor=white" alt="Forks" /></a>
@@ -32,10 +33,10 @@
 
 **把飞牛影视与你的私有云，变成桌面上的私人影院。**
 
-AniBox 是一款基于 **Tauri 2 + Rust + React** 打造的飞牛影视（fnOS）第三方客户端：以**电影级自绘界面与动效**为核心，搭配**内置开箱即用的独立 mpv 播放引擎**（RTX 超分、Anime4K、三源弹幕、一体播放窗口），并延伸支持主流网盘 / Emby / WebDAV 等多元媒体接入；同时提供 **飞牛微应用（AniBox fpk）**，在 NAS 端安装一次即可在网页端直接享受 95% 以上的核心功能。
+AniBox 是一款基于 **Tauri 2 + Rust + React** 打造的飞牛影视（fnOS）第三方客户端：以**电影级自绘界面与动效**为核心，搭配**内置开箱即用的独立 mpv 播放引擎**（RTX 超分、Anime4K、三源弹幕、一体播放窗口），并延伸支持主流网盘 / Emby / WebDAV 等多元媒体接入；同时提供 **飞牛微应用（AniBox fpk）** 与 **原生 Android 手机/平板客户端（Jetpack Compose + libmpv）**，在电脑、NAS 网页端与移动端均能享受一致的私人影院体验。
 
 <p align="center">
-  🌐 <strong>官网</strong>：<a href="https://690075.xyz">https://690075.xyz</a> &nbsp;｜&nbsp; 📦 <strong>下载</strong>：<a href="https://github.com/FNOSP/AniBox/releases">GitHub Releases</a> &nbsp;｜&nbsp; 🟣 <strong>微应用</strong>：<a href="fpk/README.md">AniBox fpk</a>
+  🌐 <strong>官网（国内高速下载）</strong>：<a href="https://690075.xyz">https://690075.xyz</a> &nbsp;｜&nbsp; 📦 <strong>发布页</strong>：<a href="https://github.com/FNOSP/AniBox/releases">GitHub Releases</a> &nbsp;｜&nbsp; 🟣 <strong>微应用</strong>：<a href="fpk/README.md">AniBox fpk</a> &nbsp;｜&nbsp; 📱 <strong>手机端</strong>：<a href="#-手机端anibox-android原生移动端--平板适配">AniBox Android</a>
 </p>
 
 <p align="center">
@@ -151,18 +152,61 @@ AniBox 最核心的竞争力，是彻底告别套壳网页的割裂感，用原�
 
 ---
 
+## 📱 手机端：AniBox Android（原生移动端 & 平板适配）
+
+把私人影院装进口袋，随时开看！AniBox 同步推出专为触屏与移动场景从零编写的原生 **Android 客户端（Kotlin + Jetpack Compose + libmpv）**，兼顾手机单手握持与平板大屏双栏自适应布局：
+
+- **全端同源视觉与交互**：1:1 复刻桌面端「放映厅 / 沉浸 / 杂志」首页轮播、沉浸式详情页（TMDB / IMDb / Bangumi 三平台评分与横滑选集）、发现页（追剧日历与全息 3D 片库盲盒）及观影热力图统计。
+- **原生 libmpv 硬解 + Anime4K + 三源弹幕**：内嵌独立 libmpv 与 OpenGL ES `gpu-next` 渲染后端，支持 Anime4K 实时超分、杜比视界/HDR 防绿屏保护、外挂字幕（`jpsc`/`jptc`/中文）自动加载、字号与轨道记忆、画中画小窗及自建/B 站/弹弹play 三源弹幕。
+- **浅蓝液态玻璃应用内更新**：内置流式下载与系统安装闭环，优先通过官网与腾讯 CNB 国内满速直链更新。
+
+<table>
+  <tr>
+    <td width="25%" align="center">
+      <a href="docs/pic/Android/首页.png"><img src="docs/pic/Android/首页.png" alt="AniBox 手机端首页放映厅轮播与液态玻璃导航栏" /></a>
+      <br /><b>首页 · 放映厅与悬浮底栏</b>
+      <br /><sub>全屏 Hero 轮播搭配透明艺术字 Logo、更新状态/集数/评分条、继续观看横滑与液态玻璃胶囊底栏</sub>
+    </td>
+    <td width="25%" align="center">
+      <a href="docs/pic/Android/详情页.png"><img src="docs/pic/Android/详情页.png" alt="AniBox 手机端沉浸式详情页与三平台评分" /></a>
+      <br /><b>详情页 · 三源评分与选集</b>
+      <br /><sub>沉浸头图配 TMDB / IMDb / Bangumi 三平台评分徽章、一键续播主按钮与带剧照简介的横滑选集卡</sub>
+    </td>
+    <td width="25%" align="center">
+      <a href="docs/pic/Android/发现页.png"><img src="docs/pic/Android/发现页.png" alt="AniBox 手机端发现页精选流与热门排行榜" /></a>
+      <br /><b>发现页 · 精选流与热门榜</b>
+      <br /><sub>精选流轮播、每日新番放送与高级检索三页签联动，实时呈现今日剧集、电影与热门动漫榜单</sub>
+    </td>
+    <td width="25%" align="center">
+      <a href="docs/pic/Android/详情页二.png"><img src="docs/pic/Android/详情页二.png" alt="AniBox 手机端 Bangumi 评分分布与短评讨论区" /></a>
+      <br /><b>社区 · 评分分布与短评</b>
+      <br /><sub>直出 Bangumi 1–10 分柱状分布与全站排名，无缝衔接 AniBox 站内讨论区写评价与番组短评</sub>
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+  <a href="docs/pic/Android/播放器.png">
+    <img src="docs/pic/Android/播放器.png" width="92%" alt="AniBox 手机端 libmpv 播放器、Anime4K 超分与硬件加速弹幕" />
+  </a>
+  <p><b>原生 libmpv 播放器 · Anime4K 超分 + 硬件加速弹幕</b><br /><sub>内嵌独立 libmpv 与 OpenGL ES gpu-next 渲染后端，支持 Anime4K Fast / HQ 实时超分、数千条弹幕同屏丝滑滚动、单指手势快进/亮度/音量、清晰度切换与画中画小窗</sub></p>
+</div>
+
+---
+
 ## 📦 安装与上手
 
 ### 1. 下载预编译版本（推荐）
 
-前往 **[GitHub Releases](https://github.com/FNOSP/AniBox/releases)** 下载对应平台的最新版本：
+国内用户推荐优先前往 **[官网 690075.xyz](https://690075.xyz)** 使用 **腾讯 CNB 国内高速直链** 下载，也可前往 **[GitHub Releases](https://github.com/FNOSP/AniBox/releases)** 获取对应平台最新版本：
 
 | 平台 | 包格式 | 说明 |
 | --- | --- | --- |
 | **Windows 10 / 11 (x64)** | `.exe` (NSIS 安装包) | 内置随包 `mpv.exe`、`portable_config`、`proxy.exe` 与运行组件，开箱即用。 |
 | **macOS** | `.dmg` (`_aarch64` / `_x64`) | Apple Silicon 请选 `_aarch64.dmg`，Intel 请选 `_x64.dmg`。 |
-| **飞牛 fnOS (NAS)** | `.fpk` (`x86_64` / `arm64`) | 网页端增强微应用，详见 [`fpk/README.md`](fpk/README.md)。 |
-| **热补丁** | `-hotfix` | 通过客户端「设置 → 关于与维护」在线获取，无需重装全量包。 |
+| **飞牛 fnOS (NAS)** | `.fpk` (`all` 双架构合一) | 网页端增强微应用，详见 [`fpk/README.md`](fpk/README.md)。 |
+| **Android (手机 / 平板)** | `.apk` (`arm64-v8a`) | 原生 Android 客户端（Android 8.0+），内置 libmpv 硬解与三源弹幕，支持应用内更新。 |
+| **热补丁** | `-hotfix` | 通过桌面端「设置 → 关于与维护」在线获取，无需重装全量包。 |
 
 <details>
 <summary><b>🍎 macOS 用户首次安装必读（Gatekeeper / 本地网络权限 / mpv 准备）</b></summary>
@@ -252,6 +296,7 @@ AniBox/
 │   │                              # danmaku* / duanju / iptv / resource_search / update / community ...
 │   └── tauri.conf.json            # Tauri 窗口与打包配置
 ├── fpk/                           # 飞牛影视网页端增强微应用（AniBox fpk）
+├── android/                       # 原生 Android 手机与平板客户端（Kotlin + Jetpack Compose + libmpv）
 ├── docs/                          # 文档与实机截图（docs/pic/）
 ├── tools/                         # 构建辅助与 WebView2 检测脚本
 ├── THIRD_PARTY_NOTICES.md         # 随包第三方组件归属与许可声明

@@ -416,14 +416,16 @@ internal fun TabletProfileSplitScreen(
                                 }
                             },
                         )
+                        if (item.pane == TabletProfilePane.HISTORY) {
+                            SplitSidebarActionRow(
+                                title = "外观主题",
+                                trailing = if (isDark) "深色" else "浅色",
+                                icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                iconBg = Color(0xFF00A2C7),
+                                onClick = onToggleTheme,
+                            )
+                        }
                     }
-                    SplitSidebarActionRow(
-                        title = "外观主题",
-                        trailing = if (isDark) "深色" else "浅色",
-                        icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                        iconBg = Color(0xFF00A2C7),
-                        onClick = onToggleTheme,
-                    )
                 }
             }
 

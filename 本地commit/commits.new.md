@@ -24697,3 +24697,13 @@ esourcespp.asar`
   3. 实测上传与官网接通：已将 `AniBox-1.27.apk`（`mobile-v1.27`）与 `AniBox_4.6.2_x64-setup.exe`（`v4.6.2`）上传至 `anibox-releases/app`，同步更新官网 KV `app:mobile:latest`（CNB 主源 + CF R2 备源）与 `app:desktop:latest`（CNB 主源），并部署 `Fntv-net` Worker 生效
 - 主要文件：`tools/publish-cnb-release.mjs`、`AGENTS.md`（本地规则，未入库）
 - 验证：CNB Release 上传 `AniBox-1.27.apk`（46,904,995 字节）与 `AniBox_4.6.2_x64-setup.exe`（86,533,435 字节）均成功；`Fntv-net` `test-app-version.mjs` 30 通过 0 失败
+
+
+## lc-2919
+
+- 时间：2026-12-17 21:45
+- 摘要：
+  1. 桌面端更新接入腾讯 CNB 国内满速直链（`src-tauri/src/update.rs`）：新增 `ManifestSource::OfficialCnb`、`fetch_official_desktop_node` 与 `resolve_asset_from_official_api`，检测更新优先合并官网 `/api/app-version` 桌面端节点与 CNB 直链，下载安装包优先走腾讯 CNB 满速直链（含平台/架构严格校验），失败自动无缝回退 CF 自建镜像 / Gitee / GitHub
+  2. 配套官网下载按钮切换（`Fntv-net`）：`versions.js` 与 `download.js` 消费 `/api/app-version` 返回的 CNB 满速直链，官网桌面 `.exe` 与手机 `.apk` 下载入口统一走腾讯 CNB 国内满速线路并已部署上线（commit `0e8d656`）
+- 主要文件：`src-tauri/src/update.rs`
+- 验证：`cargo test --lib update` 32 passed, 0 failed；`Fntv-net` 已部署（Version ID `8b3ceffa-6526-4a1e-807d-aa9d2adcc82e`）

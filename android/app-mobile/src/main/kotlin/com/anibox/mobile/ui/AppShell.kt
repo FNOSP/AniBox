@@ -86,6 +86,8 @@ fun AppShell(
     mediaRepository: FnMediaRepository,
     session: FnSession?,
     isDark: Boolean,
+    isInPipMode: Boolean = false,
+    onPlayerActiveChanged: (Boolean) -> Unit = {},
     onToggleTheme: () -> Unit,
     onSaveSession: (FnSession) -> Unit,
     onClearSession: () -> Unit,
@@ -116,6 +118,7 @@ fun AppShell(
 
     val r = route
     LaunchedEffect(r) {
+        onPlayerActiveChanged(r is AppRoute.Player)
         if (r is AppRoute.Main) tabCollapsed = false
         if (r is AppRoute.Library) lastLibraryRoute = r
         if (r is AppRoute.Detail) lastDetailRoute = r
@@ -477,6 +480,7 @@ fun AppShell(
                     fromStart = playerRoute.fromStart,
                     directRequest = playerRoute.directRequest,
                     onlinePlayContext = playerRoute.onlinePlayContext,
+                    isInPipMode = isInPipMode,
                     onProgressReported = { homeRefreshSignal++ },
                     onBack = {
                         if (playerRoute.returnToDiagnosticsLab) {

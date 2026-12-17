@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,7 +40,9 @@ fun PlayerTopBar(
     episodeTag: String,
     episodeTitle: String,
     shaderPreset: ShaderPreset,
+    showRotateButton: Boolean = true,
     onBack: () -> Unit,
+    onToggleOrientation: () -> Unit = {},
     onOpenShader: () -> Unit,
     onOpenStats: () -> Unit,
     modifier: Modifier = Modifier,
@@ -106,15 +109,30 @@ fun PlayerTopBar(
             }
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(10.dp))
 
-        MpvControlButton(onClick = onOpenStats, size = btnSize) {
-            Icon(
-                imageVector = Icons.Rounded.MoreHoriz,
-                contentDescription = "视频详情与媒体统计",
-                tint = Color.White,
-                modifier = Modifier.size(moreIconSize),
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 8.dp else 4.dp),
+        ) {
+            if (showRotateButton) {
+                MpvControlButton(onClick = onToggleOrientation, size = btnSize) {
+                    Icon(
+                        imageVector = Icons.Rounded.ScreenRotation,
+                        contentDescription = "切换横竖屏",
+                        tint = Color.White,
+                        modifier = Modifier.size(if (isTabletUi) 24.dp else 19.dp),
+                    )
+                }
+            }
+            MpvControlButton(onClick = onOpenStats, size = btnSize) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreHoriz,
+                    contentDescription = "视频详情与媒体统计",
+                    tint = Color.White,
+                    modifier = Modifier.size(moreIconSize),
+                )
+            }
         }
     }
 }

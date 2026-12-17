@@ -38,9 +38,15 @@ data class PlayerUiState(
     val contrast: Int = 0,
     val saturation: Int = 0,
     val gamma: Int = 0,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val isDolbyVision: Boolean = false,
     val lastLog: String = "",
     val error: String? = null,
-)
+) {
+    val isPortraitVideo: Boolean
+        get() = videoWidth > 0 && videoHeight > 0 && videoHeight > videoWidth
+}
 
 /**
  * libmpv 1.0.0 播放器核心控制器（含完整 fontconfig / libass 字幕后端、精准断点续播、音轨/字幕切换与 Anime4K）。
@@ -63,6 +69,10 @@ class MpvPlayerController(
     private var loadedCurrentFile: Boolean = false
     @Volatile
     private var stopRequested: Boolean = false
+    @Volatile
+    private var preferredHwdec: String = "mediacodec-copy"
+    @Volatile
+    private var autoSoftForDv: Boolean = false
 
     private val _state = MutableStateFlow(
         PlayerUiState(
@@ -90,6 +100,8 @@ class MpvPlayerController(
                         }
                     }
                     refreshTracks()
+                    refreshVideoDimensions()
+                    checkAndHandleDolbyVision()
                     _state.value = _state.value.copy(
                         isLoading = false,
                         isBuffering = false,
@@ -99,7 +111,14 @@ class MpvPlayerController(
                     )
                 }
 
+                MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> {
+                    refreshVideoDimensions()
+                    checkAndHandleDolbyVision()
+                }
+
                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                    refreshVideoDimensions()
+                    checkAndHandleDolbyVision()
                     _state.value = _state.value.copy(
                         isLoading = false,
                         isBuffering = false,
@@ -135,7 +154,11 @@ class MpvPlayerController(
 
         override fun eventProperty(property: String) = Unit
 
-        override fun eventProperty(property: String, value: Long) = Unit
+        override fun eventProperty(property: String, value: Long) {
+            when (property) {
+                "video-out-params/dw", "video-out-params/dh" -> refreshVideoDimensions()
+            }
+        }
 
         override fun eventProperty(property: String, value: Double) {
             when (property) {
@@ -153,8 +176,9 @@ class MpvPlayerController(
         }
 
         override fun eventProperty(property: String, value: String) {
-            if (property == "hwdec-current") {
-                _state.value = _state.value.copy(hwdecCurrent = value)
+            when (property) {
+                "hwdec-current" -> _state.value = _state.value.copy(hwdecCurrent = value)
+                "video-params/colormatrix", "video-params/gamma", "video-format" -> checkAndHandleDolbyVision()
             }
         }
     }
@@ -195,6 +219,8 @@ class MpvPlayerController(
         instance.setOptionString("sub-margin-y", "34")
         instance.setOptionString("embeddedfonts", "yes")
         instance.setOptionString("blend-subtitles", "yes")
+        // profile=fast 必须在自定义渲染/HDR 参数之前应用，避免覆盖 tone-mapping / fbo-format 等设置
+        instance.setOptionString("profile", "fast")
         instance.setOptionString("osd-level", "0")
         instance.setOptionString("vo", backend.vo)
         instance.setOptionString("gpu-context", "android")
@@ -202,11 +228,12 @@ class MpvPlayerController(
         // 使用 16bit 半精度浮点 FBO 保留 HDR10 / HLG / Dolby Vision 10bit 色彩精度，避免 8bit 截断色带
         instance.setOptionString("fbo-format", "rgba16f")
         instance.setOptionString("tone-mapping", "bt.2446a")
-        instance.setOptionString("hdr-compute-peak", "auto")
+        // Android OpenGL ES 下关闭动态 compute-peak 并禁用 EGL colorspace 直通，由 libplacebo 统一完成 DV/HDR 色调映射，防止发绿/偏色
+        instance.setOptionString("hdr-compute-peak", "no")
         instance.setOptionString("gamut-mapping-mode", "perceptual")
-        instance.setOptionString("target-colorspace-hint", "yes")
+        instance.setOptionString("target-colorspace-hint", "no")
         instance.setOptionString("opengl-pbo", "no")
-        instance.setOptionString("hwdec", "mediacodec-copy")
+        instance.setOptionString("hwdec", preferredHwdec)
         instance.setOptionString("hwdec-codecs", "all")
         instance.setOptionString("keep-open", "yes")
         instance.setOptionString("cache", "yes")
@@ -217,7 +244,6 @@ class MpvPlayerController(
         instance.setOptionString("sub-auto", "fuzzy")
         instance.setOptionString("tls-verify", "no")
         instance.setOptionString("ytdl", "no")
-        instance.setOptionString("profile", "fast")
 
         val initialChain = ShaderChainBuilder.buildChain(shaderDir, _state.value.shaderPreset)
         if (initialChain.isNotEmpty()) {
@@ -233,6 +259,11 @@ class MpvPlayerController(
         instance.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
         instance.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
         instance.observeProperty("hwdec-current", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        instance.observeProperty("video-out-params/dw", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("video-out-params/dh", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("video-params/colormatrix", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        instance.observeProperty("video-params/gamma", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        instance.observeProperty("video-format", MPVLib.MpvFormat.MPV_FORMAT_STRING)
 
         mpv = instance
         _state.value = _state.value.copy(isReady = true, backend = backend, error = null)
@@ -284,6 +315,10 @@ class MpvPlayerController(
         pendingResumeSec = request.startPositionSec.coerceAtLeast(0.0)
         loadedCurrentFile = false
         stopRequested = false
+        if (autoSoftForDv) {
+            autoSoftForDv = false
+            instance.setPropertyString("hwdec", preferredHwdec)
+        }
         instance.setPropertyBoolean("pause", false)
 
         _state.value = _state.value.copy(
@@ -293,6 +328,9 @@ class MpvPlayerController(
             durationSec = 0.0,
             audioTracks = emptyList(),
             subtitleTracks = emptyList(),
+            videoWidth = 0,
+            videoHeight = 0,
+            isDolbyVision = false,
             error = null,
         )
         instance.command(arrayOf("loadfile", request.url, "replace"))
@@ -439,9 +477,70 @@ class MpvPlayerController(
     }
 
     fun setHwdec(mode: String) {
+        preferredHwdec = mode
+        autoSoftForDv = false
         val instance = mpv ?: return
         instance.setPropertyString("hwdec", mode)
         _state.value = _state.value.copy(hwdecCurrent = instance.getPropertyString("hwdec-current").orEmpty())
+    }
+
+    private fun refreshVideoDimensions() {
+        val instance = mpv ?: return
+        var dw = runCatching { instance.getPropertyInt("video-out-params/dw") }.getOrNull() ?: 0
+        var dh = runCatching { instance.getPropertyInt("video-out-params/dh") }.getOrNull() ?: 0
+        if (dw <= 0 || dh <= 0) {
+            dw = runCatching { instance.getPropertyInt("video-params/dw") }.getOrNull() ?: 0
+            dh = runCatching { instance.getPropertyInt("video-params/dh") }.getOrNull() ?: 0
+        }
+        if (dw <= 0 || dh <= 0) {
+            val rawW = runCatching { instance.getPropertyInt("video-params/w") }.getOrNull() ?: 0
+            val rawH = runCatching { instance.getPropertyInt("video-params/h") }.getOrNull() ?: 0
+            val rotate = (runCatching { instance.getPropertyInt("video-params/rotate") }.getOrNull() ?: 0) % 360
+            val swapped = rotate == 90 || rotate == 270 || rotate == -90 || rotate == -270
+            dw = if (swapped) rawH else rawW
+            dh = if (swapped) rawW else rawH
+        }
+        if (dw > 0 && dh > 0 && (_state.value.videoWidth != dw || _state.value.videoHeight != dh)) {
+            _state.value = _state.value.copy(videoWidth = dw, videoHeight = dh)
+        }
+    }
+
+    /**
+     * 检测杜比视界（Dolby Vision）流：
+     * Android MediaCodec 的 mediacodec-copy 会丢弃/不传递 DOVI RPU 元数据，导致 Profile 5/8 视频发绿或偏紫；
+     * 检测到杜比视界时自动切 FFmpeg 软解（hwdec=no），由 gpu-next (libplacebo) 完整执行 IPTPQc2 色彩映射与色调映射。
+     */
+    private fun checkAndHandleDolbyVision() {
+        val instance = mpv ?: return
+        val matrix = runCatching { instance.getPropertyString("video-params/colormatrix") }.getOrNull().orEmpty().lowercase()
+        val gamma = runCatching { instance.getPropertyString("video-params/gamma") }.getOrNull().orEmpty().lowercase()
+        val format = runCatching { instance.getPropertyString("video-format") }.getOrNull().orEmpty().lowercase()
+        val codec = runCatching { instance.getPropertyString("video-codec") }.getOrNull().orEmpty().lowercase()
+        val isDv = matrix.contains("dolby") ||
+            gamma.contains("dolby") ||
+            gamma.contains("dovi") ||
+            format.contains("dvhe") ||
+            format.contains("dvh1") ||
+            format.contains("dovi") ||
+            codec.contains("dolby") ||
+            codec.contains("dvhe") ||
+            codec.contains("dvh1")
+        if (!isDv) return
+        if (!_state.value.isDolbyVision) {
+            _state.value = _state.value.copy(isDolbyVision = true)
+        }
+        val currentHw = runCatching { instance.getPropertyString("hwdec-current") }.getOrNull().orEmpty().lowercase()
+        val configuredHw = runCatching { instance.getPropertyString("hwdec") }.getOrNull().orEmpty().lowercase()
+        if (!autoSoftForDv && (currentHw.contains("mediacodec") || configuredHw.contains("mediacodec"))) {
+            autoSoftForDv = true
+            Log.i(TAG, "Dolby Vision detected (matrix=$matrix gamma=$gamma format=$format), switching hwdec -> no for libplacebo RPU tone-mapping")
+            runCatching {
+                instance.setPropertyString("hwdec", "no")
+            }
+            _state.value = _state.value.copy(
+                hwdecCurrent = runCatching { instance.getPropertyString("hwdec-current") }.getOrNull().orEmpty(),
+            )
+        }
     }
 
     fun setDeband(enabled: Boolean) {

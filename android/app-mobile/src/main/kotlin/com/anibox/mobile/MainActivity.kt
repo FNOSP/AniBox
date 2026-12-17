@@ -1,8 +1,14 @@
 package com.anibox.mobile
 
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -29,6 +35,7 @@ import com.anibox.mobile.tvbox.SpiderDialogGuard
 import com.anibox.mobile.ui.AppShell
 import com.anibox.mobile.ui.components.FnImageMemoryCache
 import com.anibox.mobile.ui.components.LaunchSplashOverlay
+import com.anibox.mobile.ui.player.PlayerPipHelper
 import com.anibox.mobile.ui.theme.AniBoxTheme
 import com.anibox.mobile.ui.theme.ProvideAniBoxLayout
 import com.anibox.mobile.ui.theme.ThemePreferenceStore
@@ -39,6 +46,22 @@ class MainActivity : ComponentActivity() {
     private lateinit var themeStore: ThemePreferenceStore
     private lateinit var apiClient: FnApiClient
     private lateinit var mediaRepository: FnMediaRepository
+
+    private var isInPipMode by mutableStateOf(false)
+    @Volatile
+    private var isPlayerActive: Boolean = false
+
+    private val pipControlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != PlayerPipHelper.ACTION_PIP_CONTROL) return
+            if (!::playerController.isInitialized) return
+            when (intent.getIntExtra(PlayerPipHelper.EXTRA_CONTROL_TYPE, -1)) {
+                PlayerPipHelper.CONTROL_PLAY_PAUSE -> playerController.togglePause()
+                PlayerPipHelper.CONTROL_SEEK_BACK -> playerController.seekRelative(-10.0)
+                PlayerPipHelper.CONTROL_SEEK_FORWARD -> playerController.seekRelative(10.0)
+            }
+        }
+    }
 
     private fun initEdgeToEdge() {
         enableEdgeToEdge(
@@ -78,6 +101,12 @@ class MainActivity : ComponentActivity() {
             cacheDir = applicationContext.cacheDir,
         )
         playerController = MpvPlayerController(context = this, isTv = false)
+        ContextCompat.registerReceiver(
+            this,
+            pipControlReceiver,
+            IntentFilter(PlayerPipHelper.ACTION_PIP_CONTROL),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
 
         setContent {
             var session by remember { mutableStateOf(sessionStore.load()) }
@@ -116,6 +145,13 @@ class MainActivity : ComponentActivity() {
                             mediaRepository = mediaRepository,
                             session = session,
                             isDark = isDark,
+                            isInPipMode = isInPipMode,
+                            onPlayerActiveChanged = { active ->
+                                isPlayerActive = active
+                                if (!active) {
+                                    PlayerPipHelper.disableAutoEnter(this@MainActivity)
+                                }
+                            },
                             onToggleTheme = {
                                 val next = !isDark
                                 isDark = next
@@ -151,6 +187,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 8~11 手动在 onUserLeaveHint 自动进入画中画（Android 12+ 由 setAutoEnterEnabled 系统无缝接管）
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
+            isPlayerActive &&
+            !isInPictureInPictureMode &&
+            ::playerController.isInitialized
+        ) {
+            val s = playerController.state.value
+            if (s.isPlaying) {
+                PlayerPipHelper.enterPipSafely(
+                    activity = this,
+                    videoWidth = s.videoWidth,
+                    videoHeight = s.videoHeight,
+                    isPlaying = true,
+                )
+            }
+        }
+    }
+
     override fun onStop() {
         if (!isInPictureInPictureMode && ::playerController.isInitialized) {
             playerController.pause()
@@ -167,6 +231,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(pipControlReceiver) }
         playerController.destroy()
         super.onDestroy()
     }

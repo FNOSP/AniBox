@@ -89,9 +89,9 @@ class DandanplayClient(
             return@withContext DandanplayMatchResult(statusNote = "缺少作品名")
         }
 
-        var matchedAnimeTitle = ""
-        var matchedEpTitle = ""
-        var matchedEpisodeId = 0L
+        val triedEpisodeIds = HashSet<Long>()
+        var fallbackMatch: Triple<String, String, Long>? = null
+        var fetchAttempts = 0
 
         for (q in queries) {
             val encoded = URLEncoder.encode(q, "UTF-8")
@@ -99,37 +99,47 @@ class DandanplayClient(
             val animes = root["animes"] as? JsonArray ?: continue
             if (animes.isEmpty()) continue
 
-            val picked = pickBestEpisode(animes, episodeNumber, seasonNumber)
-            if (picked != null) {
-                matchedAnimeTitle = picked.first
-                matchedEpTitle = picked.second
-                matchedEpisodeId = picked.third
-                break
+            val rankedCandidates = pickRankedEpisodes(
+                animes = animes,
+                queryTitle = q,
+                episodeNumber = episodeNumber,
+                seasonNumber = seasonNumber,
+            )
+            for (cand in rankedCandidates) {
+                val (animeTitle, epTitle, epId) = cand
+                if (epId <= 0L || !triedEpisodeIds.add(epId)) continue
+                if (fallbackMatch == null) fallbackMatch = cand
+
+                fetchAttempts++
+                val commentRoot = signedGet(
+                    path = "/api/v2/comment/$epId",
+                    query = "withRelated=true",
+                )
+                val comments = commentRoot?.get("comments") as? JsonArray
+                if (comments != null && comments.isNotEmpty()) {
+                    val items = parseComments(comments)
+                    if (items.isNotEmpty()) {
+                        return@withContext DandanplayMatchResult(
+                            animeTitle = animeTitle,
+                            episodeTitle = epTitle,
+                            episodeId = epId,
+                            items = items,
+                            statusNote = "已匹配 ${items.size} 条弹幕",
+                        )
+                    }
+                }
+                if (fetchAttempts >= 4) break
             }
+            if (fetchAttempts >= 4) break
         }
 
-        if (matchedEpisodeId <= 0L) {
-            return@withContext DandanplayMatchResult(statusNote = "未匹配到弹幕源")
-        }
-
-        val commentRoot = signedGet(
-            path = "/api/v2/comment/$matchedEpisodeId",
-            query = "withRelated=true",
-        ) ?: return@withContext DandanplayMatchResult(
-            animeTitle = matchedAnimeTitle,
-            episodeTitle = matchedEpTitle,
-            episodeId = matchedEpisodeId,
-            statusNote = "弹幕拉取失败",
-        )
-
-        val comments = commentRoot["comments"] as? JsonArray ?: JsonArray(emptyList())
-        val items = parseComments(comments)
+        val best = fallbackMatch ?: return@withContext DandanplayMatchResult(statusNote = "未匹配到弹幕源")
         DandanplayMatchResult(
-            animeTitle = matchedAnimeTitle,
-            episodeTitle = matchedEpTitle,
-            episodeId = matchedEpisodeId,
-            items = items,
-            statusNote = if (items.isNotEmpty()) "已匹配 ${items.size} 条弹幕" else "该集暂无弹幕",
+            animeTitle = best.first,
+            episodeTitle = best.second,
+            episodeId = best.third,
+            items = emptyList(),
+            statusNote = "该集暂无弹幕",
         )
     }
 
@@ -256,65 +266,124 @@ class DandanplayClient(
     }
 
     private fun buildSearchQueries(rawTitle: String, seasonNumber: Int): List<String> {
-        val clean = rawTitle.trim()
-        if (clean.isBlank()) return emptyList()
-        val stripped = clean
+        val base = rawTitle.trim()
+            .replace(Regex("\\s*[·•]\\s*.*$"), "")
+            .replace(Regex("\\s*第\\s*\\d+\\s*[集话話].*$"), "")
+            .replace(Regex("\\s*S\\d+E\\d+.*$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*[（(]\\s*(?:19|20)\\d{2}\\s*[)）]\\s*$"), "")
+            .trim()
+        if (base.isBlank()) return emptyList()
+        val stripped = base
             .replace(Regex("[【\\[（(][^】\\]）)]*[】\\]）)]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         val shortHead = stripped.split(Regex("[:：\\-—]")).firstOrNull()?.trim().orEmpty()
         return buildList {
-            if (seasonNumber > 1) add("$clean 第${seasonNumber}季")
-            add(clean)
-            if (stripped.isNotBlank() && stripped != clean) add(stripped)
-            if (shortHead.length >= 2 && shortHead != stripped && shortHead != clean) add(shortHead)
-            if (stripped.length > 8) add(stripped.take(8))
+            if (seasonNumber > 1) add("$base 第${seasonNumber}季")
+            add(base)
+            if (stripped.isNotBlank() && stripped != base) add(stripped)
+            if (shortHead.length >= 2 && shortHead != stripped && shortHead != base) add(shortHead)
         }.distinct()
     }
 
-    private fun pickBestEpisode(
+    private fun normalizeTitleForCompare(raw: String): String {
+        return raw.lowercase()
+            .replace(Regex("[【\\[（(][^】\\]）)]*[】\\]）)]"), "")
+            .replace(Regex("[\\s·•:：\\-—_.,，。!！?？'\"《》]"), "")
+            .trim()
+    }
+
+    private fun pickRankedEpisodes(
         animes: JsonArray,
+        queryTitle: String,
         episodeNumber: Int,
         seasonNumber: Int,
-    ): Triple<String, String, Long>? {
+    ): List<Triple<String, String, Long>> {
         val targetEp = episodeNumber.coerceAtLeast(1)
-        // 优先匹配季数吻合或首个作品
-        val orderedAnimes = animes.mapNotNull { it as? JsonObject }.sortedByDescending { anime ->
-            val t = anime["animeTitle"]?.jsonPrimitive?.content.orEmpty()
+        val normQuery = normalizeTitleForCompare(queryTitle)
+
+        val scoredAnimes = animes.mapNotNull { it as? JsonObject }.map { anime ->
+            val rawTitle = anime["animeTitle"]?.jsonPrimitive?.content.orEmpty()
+            val normTitle = normalizeTitleForCompare(rawTitle)
             var score = 0
-            if (seasonNumber > 1 && (t.contains("第${seasonNumber}季") || t.contains("Season $seasonNumber", true) || t.endsWith(" $seasonNumber"))) {
+            when {
+                normQuery.isNotBlank() && normTitle == normQuery -> score += 100
+                normQuery.isNotBlank() && (normTitle.startsWith(normQuery) || normQuery.startsWith(normTitle)) -> score += 65
+                normQuery.isNotBlank() && (normTitle.contains(normQuery) || normQuery.contains(normTitle)) -> score += 40
+            }
+            if (seasonNumber > 1 && (
+                    rawTitle.contains("第${seasonNumber}季") ||
+                        rawTitle.contains("Season $seasonNumber", true) ||
+                        Regex("\\bS0?$seasonNumber\\b", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle) ||
+                        rawTitle.trimEnd().endsWith(" $seasonNumber")
+                    )
+            ) {
+                score += 30
+            } else if (seasonNumber == 1 && !Regex("第[2-9]季|Season\\s*[2-9]", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle)) {
                 score += 10
             }
-            if (seasonNumber == 1 && !t.contains("第2季") && !t.contains("第3季")) {
-                score += 2
+            if (Regex("预告|花絮|特辑|彩蛋|PV", RegexOption.IGNORE_CASE).containsMatchIn(rawTitle)) {
+                score -= 40
             }
-            score
-        }
+            anime to score
+        }.sortedByDescending { it.second }
 
-        for (anime in orderedAnimes) {
+        val results = mutableListOf<Triple<String, String, Long>>()
+        for ((anime, _) in scoredAnimes.take(6)) {
             val animeTitle = anime["animeTitle"]?.jsonPrimitive?.content.orEmpty()
-            val eps = anime["episodes"] as? JsonArray ?: continue
-            if (eps.isEmpty()) continue
-
-            // 1. 按弹弹play 集标题中的数字精准匹配（如 "第10话 ..." / "10 ..."）
-            val exact = eps.mapNotNull { it as? JsonObject }.firstOrNull { ep ->
-                val epTitle = ep["episodeTitle"]?.jsonPrimitive?.content.orEmpty()
-                val epId = ep["episodeId"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
-                val idTail = (epId % 10000L).toInt()
-                idTail == targetEp ||
-                    Regex("第\\s*0*$targetEp\\s*[话集話]").containsMatchIn(epTitle) ||
-                    Regex("^0*$targetEp\\b").containsMatchIn(epTitle.trim())
+            val animeId = anime["animeId"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+            var eps = anime["episodes"] as? JsonArray
+            // 自建源或部分条目在 search/episodes 中仅返回基础信息、无分集列表时，兜底拉取 /api/v2/bangumi/{animeId}
+            if ((eps == null || eps.isEmpty()) && animeId > 0L) {
+                val bangumiRoot = signedGet("/api/v2/bangumi/$animeId", "")
+                val bangumiObj = bangumiRoot?.get("bangumi") as? JsonObject
+                eps = bangumiObj?.get("episodes") as? JsonArray
             }
-            val chosen = exact ?: eps.getOrNull(targetEp - 1) as? JsonObject
-            if (chosen != null) {
-                val epId = chosen["episodeId"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
-                val epTitle = chosen["episodeTitle"]?.jsonPrimitive?.content.orEmpty()
-                if (epId > 0L) {
-                    return Triple(animeTitle, epTitle, epId)
-                }
+            if (eps == null || eps.isEmpty()) continue
+
+            val chosen = pickEpisodeFromArray(eps, targetEp) ?: continue
+            val epId = chosen["episodeId"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+            val epTitle = chosen["episodeTitle"]?.jsonPrimitive?.content.orEmpty()
+            if (epId > 0L) {
+                results += Triple(animeTitle, epTitle, epId)
             }
         }
-        return null
+        return results
+    }
+
+    private fun pickEpisodeFromArray(eps: JsonArray, targetEp: Int): JsonObject? {
+        val epObjs = eps.mapNotNull { it as? JsonObject }
+        if (epObjs.isEmpty()) return null
+
+        // 1. 优先匹配 episodeNumber 字段（兼容数字型与字符串型）
+        val byEpNum = epObjs.firstOrNull { ep ->
+            val rawNum = ep["episodeNumber"]?.jsonPrimitive?.content?.trim().orEmpty()
+            rawNum.toIntOrNull() == targetEp ||
+                Regex("^0*$targetEp$").matches(rawNum)
+        }
+        if (byEpNum != null) return byEpNum
+
+        // 2. 按分集标题中的集号精准匹配（第X集 / 第X话 / EP01 / E01 / 行首数字）
+        val byTitle = epObjs.firstOrNull { ep ->
+            val epTitle = ep["episodeTitle"]?.jsonPrimitive?.content.orEmpty().trim()
+            Regex("第\\s*0*$targetEp\\s*[话集話]").containsMatchIn(epTitle) ||
+                Regex("\\b(?:EP|E)\\s*0*$targetEp\\b", RegexOption.IGNORE_CASE).containsMatchIn(epTitle) ||
+                Regex("^0*$targetEp(?:\\b|\\s|\\.|、|:|：)").containsMatchIn(epTitle)
+        }
+        if (byTitle != null) return byTitle
+
+        // 3. 仅官方弹弹play 使用 episodeId 尾数规则（自建 danmu_api 的 episodeId 往往为顺序或哈希值，不能取模）
+        if (isOfficialDandanplay) {
+            val byIdTail = epObjs.firstOrNull { ep ->
+                val epId = ep["episodeId"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                epId > 0L && (epId % 10000L).toInt() == targetEp
+            }
+            if (byIdTail != null) return byIdTail
+        }
+
+        // 4. 电影/单集或按列表序号兜底
+        if (epObjs.size == 1 && targetEp == 1) return epObjs.first()
+        return epObjs.getOrNull(targetEp - 1)
     }
 
     private fun parseComments(comments: JsonArray): List<DanmakuItem> {

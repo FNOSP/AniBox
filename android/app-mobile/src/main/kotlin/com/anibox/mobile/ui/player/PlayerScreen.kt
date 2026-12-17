@@ -1,11 +1,10 @@
 package com.anibox.mobile.ui.player
 
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
+import android.graphics.Rect
 import android.os.Build
 import android.util.Log
-import android.util.Rational
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -48,6 +47,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -100,6 +101,7 @@ fun FullPlayerScreen(
     fromStart: Boolean = false,
     directRequest: PlaybackRequest? = null,
     onlinePlayContext: OnlinePlayContext? = null,
+    isInPipMode: Boolean = false,
     onProgressReported: () -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -193,6 +195,12 @@ fun FullPlayerScreen(
     var activeNasSubGuid by remember { mutableStateOf<String?>(null) }
     var loadingNasSubGuid by remember { mutableStateOf<String?>(null) }
     var isExiting by remember { mutableStateOf(false) }
+    // null = 跟随视频宽高比自动（竖屏视频竖屏播、横屏视频横屏播），true = 手动竖屏，false = 手动横屏
+    var orientationOverride by remember { mutableStateOf<Boolean?>(null) }
+    var videoBoundsRect by remember { mutableStateOf<Rect?>(null) }
+    val isTabletDevice = remember(activity) {
+        (activity?.resources?.configuration?.smallestScreenWidthDp ?: 0) >= 600
+    }
 
     val handleExit: () -> Unit = {
         if (!isExiting) {
@@ -237,23 +245,72 @@ fun FullPlayerScreen(
         }
     }
 
-    // 进入时等黑色全屏覆盖稳定后再切横屏沉浸，避免底层竖屏页被拉扁闪一下；退出兜底恢复竖屏
-    LaunchedEffect(activity) {
+    // 进入时开启常亮与沉浸式系统栏隐藏；从 PiP 恢复全屏时自动重新隐藏系统栏
+    LaunchedEffect(activity, isInPipMode) {
         val win = activity?.window
-        if (activity != null && win != null) {
-            delay(75L)
-            if (!isExiting) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                val insetsController = WindowCompat.getInsetsController(win, win.decorView)
-                insetsController.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                insetsController.hide(WindowInsetsCompat.Type.systemBars())
-            }
+        if (activity != null && win != null && !isExiting && !isInPipMode) {
+            win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val insetsController = WindowCompat.getInsetsController(win, win.decorView)
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
         }
     }
+
+    // 切集/换片时恢复自动方向匹配
+    LaunchedEffect(currentGuid, activeDirectRequest) {
+        orientationOverride = null
+    }
+
+    // 竖屏视频优化：根据视频真实显示宽高自动决定竖屏或横屏播放，同时支持用户手动切换
+    LaunchedEffect(activity, state.videoWidth, state.videoHeight, orientationOverride, isInPipMode, isExiting) {
+        if (activity == null || isTabletDevice || isExiting || isInPipMode) return@LaunchedEffect
+        val targetOrientation = when (orientationOverride) {
+            true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            false -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            null -> {
+                if (state.videoWidth <= 0 || state.videoHeight <= 0) {
+                    null
+                } else if (state.isPortraitVideo) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+            }
+        }
+        if (targetOrientation != null && activity.requestedOrientation != targetOrientation) {
+            activity.requestedOrientation = targetOrientation
+        }
+    }
+
+    // 实时同步画中画参数（动态宽高比、播放/暂停动作按钮、Android 12+ 自动进入小窗与无缝缩放区域）
+    LaunchedEffect(activity, state.videoWidth, state.videoHeight, state.isPlaying, isExiting, videoBoundsRect) {
+        if (isExiting) {
+            PlayerPipHelper.disableAutoEnter(activity)
+        } else {
+            PlayerPipHelper.updateParamsSafely(
+                activity = activity,
+                videoWidth = state.videoWidth,
+                videoHeight = state.videoHeight,
+                isPlaying = state.isPlaying,
+                autoEnter = state.isPlaying,
+                sourceRectHint = videoBoundsRect,
+            )
+        }
+    }
+
+    // 进入画中画时立即收起所有控制栏、弹窗与 HUD，确保小窗纯净显示视频画面
+    LaunchedEffect(isInPipMode) {
+        if (isInPipMode) {
+            controlsVisible = false
+            activeSheet = null
+            hudOverlayVisible = false
+        }
+    }
+
     DisposableEffect(activity) {
         onDispose {
+            PlayerPipHelper.disableAutoEnter(activity)
             if (!isExiting) {
                 CoroutineScope(Dispatchers.IO).launch {
                     runCatching { controller.stop() }
@@ -267,11 +324,11 @@ fun FullPlayerScreen(
                     WindowCompat.getInsetsController(win, win.decorView)
                         .show(WindowInsetsCompat.Type.systemBars())
                     val isTablet = activity.resources.configuration.smallestScreenWidthDp >= 600
-                activity.requestedOrientation = if (isTablet) {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                }
+                    activity.requestedOrientation = if (isTablet) {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }
                 }
             }
         }
@@ -409,7 +466,7 @@ fun FullPlayerScreen(
             .onSuccess { info ->
                 activePlayInfo = info
                 if (seriesTitle.isBlank() && info.title.isNotBlank()) {
-                    seriesTitle = info.title
+                    seriesTitle = cleanSeriesQuery(info.title)
                 }
                 if (episodeTag.isBlank() && episodeTitle.isBlank()) {
                     episodeTitle = info.title
@@ -474,7 +531,7 @@ fun FullPlayerScreen(
             danmakuMatchTitle = ""
             return@LaunchedEffect
         }
-        val queryTitle = seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() }.trim()
+        val queryTitle = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() })
         if (queryTitle.isBlank()) return@LaunchedEffect
         danmakuItems = emptyList()
         val enabledCustom = danmakuSourceSettings.customSources.filter { it.enabled && it.baseUrl.isNotBlank() }
@@ -532,11 +589,23 @@ fun FullPlayerScreen(
         }
         val mergedList = mergedMap.values.sortedBy { it.timeSec }
         danmakuItems = mergedList
+        val primaryCount = primaryRes?.items?.size ?: 0
         danmakuStatus = when {
+            mergedList.isNotEmpty() && primaryCount == 0 && customCount > 0 ->
+                "已加载 ${mergedList.size} 条弹幕（自建源）"
             mergedList.isNotEmpty() && customCount > 0 ->
                 "已加载 ${mergedList.size} 条弹幕（含自建源 +$customCount）"
-            primaryRes != null -> primaryRes.statusNote
-            else -> "未匹配到弹幕"
+            mergedList.isNotEmpty() ->
+                "已加载 ${mergedList.size} 条弹幕"
+            else -> {
+                val customNote = customResults.firstOrNull { it.statusNote.isNotBlank() }?.statusNote.orEmpty()
+                val primaryNote = primaryRes?.statusNote.orEmpty()
+                when {
+                    customNote.isNotBlank() && (primaryNote.isBlank() || primaryNote == "弹幕凭据未配置") -> customNote
+                    primaryNote.isNotBlank() -> primaryNote
+                    else -> "未匹配到弹幕"
+                }
+            }
         }
         val matchSrc = primaryRes?.takeIf { it.animeTitle.isNotBlank() }
             ?: customResults.firstOrNull { it.animeTitle.isNotBlank() }
@@ -642,31 +711,44 @@ fun FullPlayerScreen(
         // 1. 底层 libmpv 渲染 Surface（退出过渡期立即移除 SurfaceView，防止硬件层晚释放残留黑洞）
         if (!isExiting) {
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                SurfaceView(ctx).apply {
-                    holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(holder: SurfaceHolder) {
-                            controller.attachSurface(holder.surface)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInWindow()
+                        val rect = Rect(
+                            b.left.toInt(),
+                            b.top.toInt(),
+                            b.right.toInt(),
+                            b.bottom.toInt(),
+                        )
+                        if (!rect.isEmpty && rect != videoBoundsRect) {
+                            videoBoundsRect = rect
                         }
+                    },
+                factory = { ctx ->
+                    SurfaceView(ctx).apply {
+                        holder.addCallback(object : SurfaceHolder.Callback {
+                            override fun surfaceCreated(holder: SurfaceHolder) {
+                                controller.attachSurface(holder.surface)
+                            }
 
-                        override fun surfaceChanged(
-                            holder: SurfaceHolder,
-                            format: Int,
-                            width: Int,
-                            height: Int,
-                        ) = Unit
+                            override fun surfaceChanged(
+                                holder: SurfaceHolder,
+                                format: Int,
+                                width: Int,
+                                height: Int,
+                            ) = Unit
 
-                        override fun surfaceDestroyed(holder: SurfaceHolder) {
-                            controller.detachSurface()
-                        }
-                    })
-                }
-            },
+                            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                controller.detachSurface()
+                            }
+                        })
+                    }
+                },
             )
         }
 
-        // 2. 弹幕覆盖层（独立原生 DanmakuView + 持久化自定义配置 + 彩色/关键词屏蔽过滤）
+        // 2. 弹幕覆盖层（小窗模式下自动隐藏，防止巴掌大小窗被弹幕文字糊满）
         val filteredDanmaku = remember(danmakuItems, danmakuConfig.blockColor, danmakuConfig.blockedKeywords) {
             val kws = danmakuConfig.blockedKeywords.map { it.lowercase() }.filter { it.isNotEmpty() }
             if (!danmakuConfig.blockColor && kws.isEmpty()) {
@@ -681,14 +763,16 @@ fun FullPlayerScreen(
                 }
             }
         }
-        DanmakuOverlay(
-            items = filteredDanmaku,
-            positionSec = state.positionSec,
-            isPlaying = state.isPlaying,
-            config = danmakuConfig,
-            playbackSpeed = state.speed,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (!isInPipMode) {
+            DanmakuOverlay(
+                items = filteredDanmaku,
+                positionSec = state.positionSec,
+                isPlaying = state.isPlaying,
+                config = danmakuConfig,
+                playbackSpeed = state.speed,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         // 2b. 起播信息角标（左上角：弹幕 + 着色器模式；右上角：视频格式 + 音频格式）
         val dmPlatformName = "弹幕"
@@ -698,7 +782,7 @@ fun FullPlayerScreen(
             else -> danmakuStatus.take(12)
         }
         PlayerPlaybackHudBadges(
-            visible = (hudOverlayVisible || controlsVisible) && !screenLocked && activeSheet == null,
+            visible = !isInPipMode && (hudOverlayVisible || controlsVisible) && !screenLocked && activeSheet == null,
             controlsVisible = controlsVisible,
             danmakuPlatform = dmPlatformName,
             danmakuSummary = dmSummaryText,
@@ -706,32 +790,34 @@ fun FullPlayerScreen(
             mediaStats = hudMediaStats,
         )
 
-        // 3. 手势交互层（单击显隐、双击暂停、滑动快进/亮度/音量）
-        PlayerGestureOverlay(
-            locked = screenLocked,
-            positionSec = state.positionSec,
-            durationSec = state.durationSec,
-            onSingleTap = {
-                if (activeSheet != null) {
-                    activeSheet = null
-                } else {
-                    controlsVisible = !controlsVisible
-                    if (controlsVisible) interactionTick++
-                }
-            },
-            onDoubleTap = {
-                controller.togglePause()
-                interactionTick++
-            },
-            onSeekCommit = { targetSec ->
-                controller.seekTo(targetSec)
-                interactionTick++
-            },
-        )
+        // 3. 手势交互层（单击显隐、双击暂停、滑动快进/亮度/音量；小窗模式下不拦截触摸）
+        if (!isInPipMode) {
+            PlayerGestureOverlay(
+                locked = screenLocked,
+                positionSec = state.positionSec,
+                durationSec = state.durationSec,
+                onSingleTap = {
+                    if (activeSheet != null) {
+                        activeSheet = null
+                    } else {
+                        controlsVisible = !controlsVisible
+                        if (controlsVisible) interactionTick++
+                    }
+                },
+                onDoubleTap = {
+                    controller.togglePause()
+                    interactionTick++
+                },
+                onSeekCommit = { targetSec ->
+                    controller.seekTo(targetSec)
+                    interactionTick++
+                },
+            )
+        }
 
-        // 4. 居中加载/缓冲或错误悬浮面板（彻底杜绝失败时静默黑屏）
+        // 4. 居中加载/缓冲或错误悬浮面板（小窗模式下仅保留极简转圈，避免文字/按钮挤占小窗）
         val activeError = loadErrorText ?: state.error
-        if (activeError != null && !state.isLoading && !state.isBuffering) {
+        if (!isInPipMode && activeError != null && !state.isLoading && !state.isBuffering) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -787,31 +873,41 @@ fun FullPlayerScreen(
                 }
             }
         } else if (state.isLoading || state.isBuffering || statusText != null) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xBA17181C))
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            if (isInPipMode) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(22.dp),
                     color = Color.White,
                     strokeWidth = 2.dp,
                 )
-                Text(
-                    text = if (state.isBuffering) "正在缓冲..." else (statusText ?: "正在加载视频..."),
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xBA17181C))
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = if (state.isBuffering) "正在缓冲..." else (statusText ?: "正在加载视频..."),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         }
 
         // 4b. 跳过片头/片尾轻量提示胶囊（左下角浮现 2.6s 自动淡出）
         AnimatedVisibility(
-            visible = skipToast != null,
+            visible = !isInPipMode && skipToast != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -837,7 +933,7 @@ fun FullPlayerScreen(
 
         // 5a. 中间左置（与锁屏按钮镜像对称）：画中画（PiP）按钮
         AnimatedVisibility(
-            visible = controlsVisible && !screenLocked && activeSheet == null,
+            visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -847,14 +943,16 @@ fun FullPlayerScreen(
         ) {
             MpvControlButton(
                 onClick = {
-                    if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        controlsVisible = false
-                        activeSheet = null
-                        val params = PictureInPictureParams.Builder()
-                            .setAspectRatio(Rational(16, 9))
-                            .build()
-                        runCatching { activity.enterPictureInPictureMode(params) }
-                    }
+                    controlsVisible = false
+                    activeSheet = null
+                    hudOverlayVisible = false
+                    PlayerPipHelper.enterPipSafely(
+                        activity = activity,
+                        videoWidth = state.videoWidth,
+                        videoHeight = state.videoHeight,
+                        isPlaying = state.isPlaying,
+                        sourceRectHint = videoBoundsRect,
+                    )
                 },
                 size = 42.dp,
             ) {
@@ -869,7 +967,7 @@ fun FullPlayerScreen(
 
         // 5b. 中间部分（居中右置）锁定/解锁按钮
         AnimatedVisibility(
-            visible = controlsVisible && activeSheet == null,
+            visible = !isInPipMode && controlsVisible && activeSheet == null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -897,9 +995,9 @@ fun FullPlayerScreen(
             }
         }
 
-        // 6. 顶部无框透明栏：返回 - 第几季第几集 - 集标题 | 最右：超分展示 - 省略号
+        // 6. 顶部无框透明栏：返回 - 第几季第几集 - 集标题 | 最右：旋转屏幕 - 省略号
         AnimatedVisibility(
-            visible = controlsVisible && !screenLocked && activeSheet == null,
+            visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
             enter = fadeIn() + slideInVertically { -it / 2 },
             exit = fadeOut() + slideOutVertically { -it / 2 },
             modifier = Modifier
@@ -910,7 +1008,18 @@ fun FullPlayerScreen(
                 episodeTag = episodeTag,
                 episodeTitle = episodeTitle,
                 shaderPreset = state.shaderPreset,
+                showRotateButton = !isTabletDevice,
                 onBack = handleExit,
+                onToggleOrientation = {
+                    val currentlyPortrait = when (orientationOverride) {
+                        true -> true
+                        false -> false
+                        null -> activity?.resources?.configuration?.orientation ==
+                            android.content.res.Configuration.ORIENTATION_PORTRAIT
+                    }
+                    orientationOverride = !currentlyPortrait
+                    interactionTick++
+                },
                 onOpenShader = {
                     activeSheet = PlayerPanelSheet.SHADER
                     interactionTick++
@@ -924,7 +1033,7 @@ fun FullPlayerScreen(
 
         // 7. 底部无框透明栏：进度条 + 左(弹幕-字幕-音频) | 中(倍速-播放/暂停-下一集) | 右(超分-跳过片头片尾-选集)
         AnimatedVisibility(
-            visible = controlsVisible && !screenLocked && activeSheet == null,
+            visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
             enter = fadeIn() + slideInVertically { it / 2 },
             exit = fadeOut() + slideOutVertically { it / 2 },
             modifier = Modifier
@@ -966,7 +1075,7 @@ fun FullPlayerScreen(
 
         // 8. 全部弹窗统一从右侧滑出展开（视频详情 / 超分 / 倍速 / 字幕 / 音轨 / 弹幕 / 选集）
         AnimatedVisibility(
-            visible = activeSheet != null && !screenLocked,
+            visible = !isInPipMode && activeSheet != null && !screenLocked,
             enter = fadeIn() + slideInHorizontally { it },
             exit = fadeOut() + slideOutHorizontally { it },
             modifier = Modifier
@@ -1074,8 +1183,10 @@ fun FullPlayerScreen(
 
 private fun cleanSeriesQuery(raw: String): String {
     return raw.trim()
+        .replace(Regex("\\s*[·•]\\s*.*$"), "")
         .replace(Regex("\\s*第\\s*\\d+\\s*[集话話].*$"), "")
         .replace(Regex("\\s*S\\d+E\\d+.*$", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*[（(]\\s*(?:19|20)\\d{2}\\s*[)）]\\s*$"), "")
         .trim()
 }
 

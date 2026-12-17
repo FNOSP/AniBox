@@ -738,6 +738,7 @@ fun DetailScreen(
                 item {
                     DetailTabsSection(
                         streamInfo = streamInfo,
+                        selectedMediaGuid = selectedMediaGuid,
                         loadingStream = loadingStream,
                         tmdbExtras = tmdbExtras,
                         artworkPicks = artworkPicks,

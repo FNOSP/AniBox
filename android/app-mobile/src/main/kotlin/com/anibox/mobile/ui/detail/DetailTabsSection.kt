@@ -73,6 +73,7 @@ private enum class DetailInfoTab(val label: String) {
 @Composable
 fun DetailTabsSection(
     streamInfo: FnStreamInfo?,
+    selectedMediaGuid: String? = null,
     loadingStream: Boolean,
     tmdbExtras: TmdbDetailExtras?,
     artworkPicks: DetailArtworkPicks,
@@ -139,7 +140,7 @@ fun DetailTabsSection(
             label = "detailInfoTabSwitch",
         ) { currentTab ->
         when (currentTab) {
-            DetailInfoTab.SPECS -> SpecsCard(streamInfo, loadingStream, cardBg)
+            DetailInfoTab.SPECS -> SpecsCard(streamInfo, selectedMediaGuid, loadingStream, cardBg)
             DetailInfoTab.ARTWORK -> DetailArtworkSection(
                 extras = tmdbExtras,
                 artworkPicks = artworkPicks,
@@ -177,6 +178,7 @@ fun DetailTabsSection(
 @Composable
 private fun SpecsCard(
     streamInfo: FnStreamInfo?,
+    selectedMediaGuid: String?,
     loadingStream: Boolean,
     cardBg: Color,
 ) {
@@ -195,30 +197,68 @@ private fun SpecsCard(
         } else if (streamInfo == null) {
             Text("暂无媒体轨道信息", fontSize = 12.sp, color = palette.text2)
         } else {
-            val videoBase = streamInfo.videoTracks.firstOrNull()?.title?.ifBlank { "未知" } ?: "未知"
-            val videoExtra = listOf(
-                streamInfo.resolutionPx,
-                streamInfo.fpsLabel,
-                streamInfo.bitDepth,
-                streamInfo.aspectRatio,
-            ).filter { it.isNotBlank() }.joinToString("  /  ")
+            val activeVer = streamInfo.mediaVersions.firstOrNull { it.mediaGuid == selectedMediaGuid }
+                ?: streamInfo.mediaVersions.firstOrNull()
+            val activeMg = activeVer?.mediaGuid?.ifBlank { null } ?: selectedMediaGuid?.ifBlank { null }
+
+            val activeVideos = if (activeMg != null && streamInfo.videoTracks.any { it.mediaGuid == activeMg }) {
+                streamInfo.videoTracks.filter { it.mediaGuid == activeMg }
+            } else {
+                streamInfo.videoTracks
+            }
+            val activeAudios = if (activeMg != null && streamInfo.audioTracks.any { it.mediaGuid.isNotBlank() }) {
+                streamInfo.audioTracks.filter { it.mediaGuid == activeMg || it.mediaGuid.isBlank() }
+            } else {
+                streamInfo.audioTracks
+            }
+            val activeSubs = if (activeMg != null && streamInfo.subtitleTracks.any { it.mediaGuid.isNotBlank() }) {
+                streamInfo.subtitleTracks.filter { it.mediaGuid == activeMg || it.mediaGuid.isBlank() }
+            } else {
+                streamInfo.subtitleTracks
+            }
+
+            val videoBase = activeVideos.firstOrNull()?.title?.ifBlank { null }
+                ?: activeVer?.let { listOf(it.resolution, it.codec, it.hdr).filter { s -> s.isNotBlank() }.joinToString("  ") }
+                    ?.ifBlank { null }
+                ?: "未知"
+            val resolutionPx = activeVer?.resolutionPx?.ifBlank { null } ?: streamInfo.resolutionPx
+            val fpsLabel = activeVer?.fpsLabel?.ifBlank { null } ?: streamInfo.fpsLabel
+            val bitDepth = activeVer?.bitDepth?.ifBlank { null } ?: streamInfo.bitDepth
+            val aspectRatio = activeVer?.aspectRatio?.ifBlank { null } ?: streamInfo.aspectRatio
+            val videoExtra = listOf(resolutionPx, fpsLabel, bitDepth, aspectRatio)
+                .filter { it.isNotBlank() }
+                .joinToString("  /  ")
             val videoSummary = if (videoExtra.isNotBlank()) "$videoBase  ($videoExtra)" else videoBase
-            val audioSummary = streamInfo.audioTracks.joinToString("\n") { it.title }.ifBlank { "无" }
-            val subSummary = streamInfo.subtitleTracks.joinToString("\n") { it.title }.ifBlank { "无内封字幕" }
+            val audioSummary = activeAudios.joinToString("\n") { it.title }.ifBlank { "无" }
+
+            val embeddedSubs = activeSubs.filter { !it.isExternal }
+            val externalSubs = activeSubs.filter { it.isExternal }
+            val embeddedSubSummary = embeddedSubs.joinToString("\n") { it.title }.ifBlank { "无" }
+            val externalSubSummary = externalSubs.joinToString("\n") { it.title }
+
+            val containerFormat = activeVer?.containerFormat?.ifBlank { null } ?: streamInfo.containerFormat
+            val fileSizeBytes = activeVer?.sizeBytes?.takeIf { it > 0L } ?: streamInfo.fileSizeBytes
+            val bitrateBps = activeVer?.bitrateBps?.takeIf { it > 0L } ?: streamInfo.bitrateBps
+            val durationSec = activeVer?.durationSec?.takeIf { it > 0.0 } ?: streamInfo.durationSec
             val mediaFormatSummary = buildList {
-                if (streamInfo.containerFormat.isNotBlank()) add(streamInfo.containerFormat)
-                if (streamInfo.fileSizeBytes > 0L) add(formatFileSize(streamInfo.fileSizeBytes))
-                if (streamInfo.bitrateBps > 0L) add(formatBitrate(streamInfo.bitrateBps))
-                if (streamInfo.durationSec > 0.0) add(formatDuration(streamInfo.durationSec))
+                if (containerFormat.isNotBlank()) add(containerFormat)
+                if (fileSizeBytes > 0L) add(formatFileSize(fileSizeBytes))
+                if (bitrateBps > 0L) add(formatBitrate(bitrateBps))
+                if (durationSec > 0.0) add(formatDuration(durationSec))
             }.joinToString("  /  ")
 
             SpecRow("视频轨", videoSummary, maxLines = 3)
             SpecRow("音轨", audioSummary, maxLines = Int.MAX_VALUE)
-            SpecRow("内封字幕", subSummary, maxLines = Int.MAX_VALUE)
+            SpecRow("内封字幕", embeddedSubSummary, maxLines = Int.MAX_VALUE)
+            if (externalSubSummary.isNotBlank()) {
+                SpecRow("外挂字幕", externalSubSummary, maxLines = Int.MAX_VALUE)
+            }
             if (mediaFormatSummary.isNotBlank()) {
                 SpecRow("媒体规格", mediaFormatSummary, maxLines = 2)
             }
-            val fullPath = streamInfo.filePath.ifBlank { streamInfo.fileName }
+            val fullPath = activeVer?.filePath?.ifBlank { null }
+                ?: activeVer?.fileName?.ifBlank { null }
+                ?: streamInfo.filePath.ifBlank { streamInfo.fileName }
             if (fullPath.isNotBlank()) {
                 SpecRow("文件位置", fullPath, maxLines = Int.MAX_VALUE)
             }

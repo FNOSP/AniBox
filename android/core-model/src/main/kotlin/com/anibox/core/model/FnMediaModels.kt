@@ -137,6 +137,8 @@ data class FnTrackItem(
     val language: String = "",
     val codec: String = "",
     val detail: String = "",
+    val mediaGuid: String = "",
+    val isExternal: Boolean = false,
 )
 
 @Serializable
@@ -144,11 +146,19 @@ data class FnMediaVersion(
     val mediaGuid: String,
     val label: String,
     val fileName: String = "",
+    val filePath: String = "",
     val resolution: String = "",
     val codec: String = "",
     val hdr: String = "",
     val sizeBytes: Long = 0L,
     val isStrm: Boolean = false,
+    val containerFormat: String = "",
+    val bitrateBps: Long = 0L,
+    val resolutionPx: String = "",
+    val fpsLabel: String = "",
+    val bitDepth: String = "",
+    val aspectRatio: String = "",
+    val durationSec: Double = 0.0,
 )
 
 @Serializable

@@ -24747,3 +24747,12 @@ esourcespp.asar`
   2. 在 `AniBox fpk` 章节下方新增「手机端：AniBox Android」专属展示区，使用与官网一致的 5 张真机截图（`docs/pic/Android/`）及文案，并补齐下载表与目录结构说明
 - 主要文件：`README.md`、`docs/pic/Android/*.png`
 - 验证：核对 5 张图片路径全部存在并纳入 git 追踪，已推送至 GitHub `origin/main`
+
+
+## lc-2924
+
+- 时间：2026-12-17 23:49
+- 摘要：
+  1. 修复 `tools/patch-smart-skip-nil-guard.mjs` 在 CI 环境（使用 R2 旧版 `fntv-mpv-config.zip`）下因 `pending_aniskip` 靶串差异导致找不到靶串报错的问题，改为基于新旧版本共有的 `skip_meta_map = meta ... msg.info("收到 skip 元数据, 条目数: " .. n)` 锚点注入 `[lc-2767]` 判空保护
+- 主要文件：`tools/patch-smart-skip-nil-guard.mjs`
+- 验证：本地运行 `node tools/patch-smart-skip-nil-guard.mjs` 幂等跳过通过；推送 `main` 并重跑 GitHub Actions `build-release.yml`

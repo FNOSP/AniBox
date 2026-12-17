@@ -83,19 +83,21 @@ export function patchMainText(text) {
     [
       {
         name: "skip-metadata 空表或未加载文件时不立即触发兜底",
-        from: `    msg.info("收到 skip 元数据, 条目数: " .. n)
-    -- 若此前 fnOS 已返回空而元数据晚到，补触发 AniSkip 与 TheIntroDB 兜底
-    if pending_aniskip or (not aniskip_intro_applied and not aniskip_outro_applied) then`,
-        to: `    msg.info("收到 skip 元数据, 条目数: " .. n)
+        from: `    skip_meta_map = meta
+    local n = 0
+    for _ in pairs(meta) do n = n + 1 end
+    msg.info("收到 skip 元数据, 条目数: " .. n)`,
+        to: `    skip_meta_map = meta
+    local n = 0
+    for _ in pairs(meta) do n = n + 1 end
+    msg.info("收到 skip 元数据, 条目数: " .. n)
     -- [lc-2767] 空表（清空残留）或尚未加载文件（path 为空）时不触发兜底，
     -- 避免起播前 IPC 早到触发无效查询或空路径报错；非空元数据已保存在 skip_meta_map，
     -- 待 file-loaded 后由 load_server_config 正常命中。
     local cur_path = mp.get_property("path")
     if n == 0 or not cur_path or cur_path == "" then
         return
-    end
-    -- 若此前 fnOS 已返回空而元数据晚到，补触发 AniSkip 与 TheIntroDB 兜底
-    if pending_aniskip or (not aniskip_intro_applied and not aniskip_outro_applied) then`,
+    end`,
       },
     ],
     "smart_skip/main.lua"

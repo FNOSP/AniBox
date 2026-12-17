@@ -85,14 +85,25 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 		cloudType = int(numAt(cs, "cloud_storage_type"))
 	}
 	dlList, _ := st["direct_link_qualities"].([]any)
-	if len(dlList) == 0 {
-		return
-	}
 	var chosen map[string]any
 	for _, it := range dlList {
 		if m, ok := it.(map[string]any); ok && strings.TrimSpace(strAt(m, "url")) != "" {
 			chosen = m
 			break
+		}
+	}
+	// 部分 STRM 源不填 direct_link_qualities，直链在 qualities[0].url 中，兜底提取外链
+	if chosen == nil {
+		if qList, ok := st["qualities"].([]any); ok {
+			for _, it := range qList {
+				if m, ok := it.(map[string]any); ok {
+					raw := strings.TrimSpace(strAt(m, "url"))
+					if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+						chosen = m
+						break
+					}
+				}
+			}
 		}
 	}
 	if chosen == nil {
@@ -104,6 +115,9 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 		return
 	}
 	isM3u8, _ := chosen["is_m3u8"].(bool)
+	if !isM3u8 && strings.Contains(strings.ToLower(u.Path), ".m3u8") {
+		isM3u8 = true
+	}
 	var ua, cookie string
 	if hdr, ok := st["header"].(map[string]any); ok {
 		ua = firstNonEmptyStrSlice(hdr["User-Agent"])

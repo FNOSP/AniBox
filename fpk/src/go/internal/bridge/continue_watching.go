@@ -134,15 +134,23 @@ func enrichSeries(list []any, fnGet func(string) (map[string]any, error)) {
 	wg.Wait()
 }
 
-// applyEnrich 把季条目的 parent_guid 与海报贴到集条目上（照 Rust history::apply_enrich）。
+// applyEnrich 把季条目的 parent_guid 与竖版海报贴到集条目上。
+// 注意：继续观看卡片是 16:9 横图，飞牛 play/list 原生 item["poster"] 为单集横版剧照/视频截帧；
+// 严禁用季的竖版海报覆盖非空的 item["poster"]（否则横卡会被竖版海报裁切变形）。
+// 竖版海报单独存入 seriesPoster，仅当原 poster 为空时才兜底。
 func applyEnrich(item map[string]any, season map[string]any) {
 	if s := cwStr(season, "parent_guid", "parentGuid"); s != "" {
 		item["seriesGuid"] = s
 	}
-	if p := pickImg(season["posters"]); p != "" {
-		item["poster"] = p
-	} else if p := pickImg(season["poster"]); p != "" {
-		item["poster"] = p
+	seasonPoster := pickImg(season["posters"])
+	if seasonPoster == "" {
+		seasonPoster = pickImg(season["poster"])
+	}
+	if seasonPoster != "" {
+		item["seriesPoster"] = seasonPoster
+		if cwStr(item, "poster") == "" {
+			item["poster"] = seasonPoster
+		}
 	}
 	// trim_id 形如 "tm1234-bg5678"：拆出 TMDB / Bangumi id（前端据此拉高清图）
 	if trim := cwStr(season, "trim_id", "trimId"); trim != "" {

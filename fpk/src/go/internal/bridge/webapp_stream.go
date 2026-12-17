@@ -67,11 +67,12 @@ func (b *Bridge) credsFromRequest(r *http.Request) streamCreds {
 var streamClient = &http.Client{
 	Timeout: 30 * time.Second,
 	Transport: &http.Transport{
-		DisableCompression: true,
-		TLSClientConfig:    &tls.Config{InsecureSkipVerify: true},
-		MaxIdleConns:       32,
-		MaxIdleConnsPerHost: 16,
-		IdleConnTimeout:    90 * time.Second,
+		DisableCompression:    true,
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true},
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: 25 * time.Second,
 	},
 }
 
@@ -1022,7 +1023,7 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 
 	var resp *http.Response
 	var err error
-	for hop := 0; hop < 6; hop++ {
+	for hop := 0; hop < 10; hop++ {
 		req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, curURL, nil)
 		if reqErr != nil {
 			writeErr(w, http.StatusInternalServerError, reqErr.Error())
@@ -1147,7 +1148,7 @@ func (b *Bridge) handleStreamSubtitle(w http.ResponseWriter, r *http.Request, gu
 	fetchOnce := func() (*http.Response, error) {
 		curURL := upstreamBase + initPath
 		sameUpstream := true
-		for hop := 0; hop < 6; hop++ {
+		for hop := 0; hop < 10; hop++ {
 			req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, curURL, nil)
 			if reqErr != nil {
 				return nil, reqErr

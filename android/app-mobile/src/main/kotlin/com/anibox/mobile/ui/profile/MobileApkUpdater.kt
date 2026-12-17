@@ -59,6 +59,11 @@ object MobileApkUpdater {
         "Workers 镜像" to "https://fntv-gh-mirror.122983191.workers.dev",
     )
 
+    private val MIRROR_RELEASE_URL_REGEX = Regex(
+        """^https?://[^/]+/app/([^/]+)/([^?#]+)(?:[?#].*)?$""",
+        RegexOption.IGNORE_CASE,
+    )
+
     private val GITHUB_RELEASE_URL_REGEX = Regex(
         """^https?://github\.com/FNOSP/AniBox/releases/download/([^/]+)/([^?#]+)(?:[?#].*)?$""",
         RegexOption.IGNORE_CASE,
@@ -101,17 +106,48 @@ object MobileApkUpdater {
         activeCall.getAndSet(null)?.cancel()
     }
 
-    private fun buildCandidates(rawUrl: String): List<DownloadSourceCandidate> {
-        val match = GITHUB_RELEASE_URL_REGEX.find(rawUrl.trim())
-            ?: return listOf(DownloadSourceCandidate("默认线路", rawUrl))
-        val tag = match.groupValues[1]
-        val fileName = match.groupValues[2]
-        val out = mutableListOf<DownloadSourceCandidate>()
-        for ((label, host) in MIRROR_HOSTS) {
-            out += DownloadSourceCandidate(label, "$host/app/$tag/$fileName")
+    private fun labelForUrl(url: String): String {
+        val lower = url.lowercase()
+        return when {
+            lower.startsWith("https://690075.xyz") || lower.startsWith("https://www.690075.xyz") -> "CF 官网"
+            lower.contains("gh.690075.xyz") -> "CF 自建镜像"
+            lower.contains("workers.dev") -> "CF Workers 镜像"
+            lower.contains("github.com") -> "GitHub 兜底"
+            else -> "镜像线路"
         }
-        out += DownloadSourceCandidate("GitHub 直连", rawUrl.trim())
-        return out
+    }
+
+    private fun buildCandidates(rawUrl: String, fallbackUrls: List<String>): List<DownloadSourceCandidate> {
+        val allUrls = (listOf(rawUrl) + fallbackUrls).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val seen = LinkedHashSet<String>()
+        val cfList = mutableListOf<DownloadSourceCandidate>()
+        val githubList = mutableListOf<DownloadSourceCandidate>()
+
+        fun addCandidate(url: String) {
+            if (!seen.add(url)) return
+            val label = labelForUrl(url)
+            val cand = DownloadSourceCandidate(label, url)
+            if (url.contains("github.com", ignoreCase = true)) {
+                githubList += cand
+            } else {
+                cfList += cand
+            }
+        }
+
+        for (u in allUrls) {
+            addCandidate(u)
+            val ghMatch = GITHUB_RELEASE_URL_REGEX.find(u)
+            val mirrorMatch = MIRROR_RELEASE_URL_REGEX.find(u)
+            val tag = ghMatch?.groupValues?.getOrNull(1) ?: mirrorMatch?.groupValues?.getOrNull(1)
+            val fileName = ghMatch?.groupValues?.getOrNull(2) ?: mirrorMatch?.groupValues?.getOrNull(2)
+            if (!tag.isNullOrBlank() && !fileName.isNullOrBlank()) {
+                for ((_, host) in MIRROR_HOSTS) {
+                    addCandidate("$host/app/$tag/$fileName")
+                }
+                addCandidate("https://github.com/FNOSP/AniBox/releases/download/$tag/$fileName")
+            }
+        }
+        return cfList + githubList
     }
 
     private fun probeSingleSource(candidate: DownloadSourceCandidate): ProbedSource? {
@@ -160,8 +196,8 @@ object MobileApkUpdater {
         return ProbedSource(candidate.label, candidate.url, ms)
     }
 
-    private suspend fun selectOrderedSources(rawUrl: String): List<ProbedSource> = coroutineScope {
-        val candidates = buildCandidates(rawUrl)
+    private suspend fun selectOrderedSources(rawUrl: String, fallbackUrls: List<String>): List<ProbedSource> = coroutineScope {
+        val candidates = buildCandidates(rawUrl, fallbackUrls)
         if (candidates.size <= 1) {
             return@coroutineScope candidates.map { ProbedSource(it.label, it.url, 0L) }
         }
@@ -180,6 +216,7 @@ object MobileApkUpdater {
         context: Context,
         url: String,
         version: String,
+        fallbackUrls: List<String> = emptyList(),
         onProgress: (ApkDownloadProgress) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
         val dir = updatesDir(context)
@@ -196,8 +233,8 @@ object MobileApkUpdater {
             }
         }
 
-        onProgress(ApkDownloadProgress(0L, -1L, 0L, "正在测速选择最快线路..."))
-        val orderedSources = selectOrderedSources(url)
+        onProgress(ApkDownloadProgress(0L, -1L, 0L, "正在测速选择最快 CF/镜像线路..."))
+        val orderedSources = selectOrderedSources(url, fallbackUrls)
 
         val partFile = File(dir, "${finalFile.name}.part")
         var lastError: Throwable? = null

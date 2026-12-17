@@ -24420,3 +24420,15 @@ esourcespp.asar`
   3. 手机端版本号：`build.gradle.kts` 自动递增至 `versionCode = 12` / `versionName = "1.11"`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/FnPosterImage.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（50s），归档 `D:\GitHub\AniBox\release\AniBox-1.11.apk` 并覆盖安装冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2892
+
+- 时间：2026-12-17 14:24
+- 摘要：
+  1. Web 端 Go 后端（严重 Bug 修复）：新增 `media_versions.go`，将 `get_media_versions` 独立并 1:1 照桌面端组装 `{ versions, selected_media_guid, specs }`，彻底恢复详情页版本切换、文件大小、平均码率、分辨率、视频/音频/字幕流与资源路径展示
+  2. Web 端 Go 后端（自建弹幕修复）：修复 `danmuEpisodesOf` 大 ID 科学计数法 404、`episodeNumber` 字符串解析失败与电影单集被过滤导致搜不到自建源的问题；自动匹配按条数择优（避免低条数冷门源抢占高条数源），手动候选上限提升至 10 条
+  3. 桌面端 + Web 端 UI 修复：`CardActionMenu` 按根元素 `--ui-zoom` 换算坐标消除菜单右下漂移；`76-card-actions.css` 锁定 `.pdt-ep-pa-row` 为底部居中横排，修复选集三按钮竖排在左上角遮挡日期角标
+  4. Web 端 STRM 播放优化：`PlaybackManager` 对需转码的 4K/DV 高码率 STRM 默认优先选用 ≤1080p 流畅转码档（可手动切回 4K），`HlsEngine` 增大缓冲池至 45s/90s，`webapp_stream.go` 新增 90s 302 最终 CDN 直链缓存与 256KB 拷贝缓冲
+  5. fpk 打包：`fpk/manifest` 自动递增至 `1.5.32`，全密钥注入产出双架构二合一包 `AniBox-1.5.32-all.fpk`
+- 主要文件：`fpk/src/go/internal/bridge/media_versions.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/bridge/danmu_api.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`fpk/webapp/src/components/common/CardActionMenu.tsx`、`src/components/common/CardActionMenu.tsx`、`fpk/webapp/src/styles/76-card-actions.css`、`src/styles/76-card-actions.css`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/manifest`
+- 验证：桌面端 `npx tsc --noEmit` 通过；`build-fpk.exe release --version 1.5.32 --arch all` 前端 `tsc + vite build` 与双架构 Go 编译全通过，二进制密钥前缀与改动标记全命中

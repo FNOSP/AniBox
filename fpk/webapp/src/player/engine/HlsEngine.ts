@@ -172,10 +172,10 @@ export class HlsEngine implements MediaEngine {
     if (Hls.isSupported()) {
       const hls = new Hls({
         startPosition: startPos,
-        maxBufferLength: 20,
-        maxMaxBufferLength: 40,
+        maxBufferLength: 45,
+        maxMaxBufferLength: 90,
         backBufferLength: 30,
-        maxBufferSize: 60 * 1000 * 1000,
+        maxBufferSize: 80 * 1000 * 1000,
         liveSyncDurationCount: 3,
         startFragPrefetch: true,
         enableWorker: true,

@@ -467,15 +467,27 @@ export class PlaybackManager {
       const remuxTier = this.tiers[0];
       const srcH = this.sourceMeta.sourceHeight || 1080;
       const safeMode = !!opts?.forceSafeH264;
-      const safeTier =
-        safeMode && this.tiers.length > 1
-          ? (this.tiers.find((t) => !t.isRemux && t.height > 0 && t.height <= Math.min(srcH, 1080)) ?? remuxTier)
-          : remuxTier;
-      const resolution = safeTier?.resolution || fnResolutionForHeight(safeMode ? Math.min(srcH, 1080) : srcH);
-      const bitrate = ensureBps(safeTier?.bitrate || this.sourceMeta.videoBitrate, safeTier?.height || srcH);
-      const channels = safeMode ? 2 : pickTranscodeChannels(this.sourceMeta.audioChannels);
       const videoEncoder = safeMode ? "h264" : pickTranscodeVideoEncoder(vCodec, vProfile);
       const forcedSdr = safeMode ? 1 : this.computeForcedSdr(videoEncoder);
+      // STRM 4K/杜比视界高码率片源在 Web 端需要服务端实时色调映射/转码时，直接请求 4K 原码率
+      // 极易把 NAS 算力与外网吞吐打满导致每 3 秒卡顿；默认优先选 ≤1080p 流畅转码档（用户仍可在清晰度菜单手动切 4K）。
+      const heavyStrmTranscode =
+        this.isStrm &&
+        (srcH > 1080 || (this.sourceMeta.videoBitrate > 18_000_000 && forcedSdr > 0));
+      const preferSmoothTier =
+        (safeMode || heavyStrmTranscode) && this.tiers.length > 1
+          ? (this.tiers.find((t) => !t.isRemux && t.height > 0 && t.height <= Math.min(srcH, 1080)) ?? remuxTier)
+          : remuxTier;
+      const targetHeight =
+        preferSmoothTier && !preferSmoothTier.isRemux
+          ? preferSmoothTier.height
+          : safeMode || heavyStrmTranscode
+            ? Math.min(srcH, 1080)
+            : srcH;
+      const resolution = preferSmoothTier?.resolution || fnResolutionForHeight(targetHeight);
+      const rawBitrate = ensureBps(preferSmoothTier?.bitrate || this.sourceMeta.videoBitrate, targetHeight);
+      const bitrate = heavyStrmTranscode && rawBitrate > 12_000_000 ? 12_000_000 : rawBitrate;
+      const channels = safeMode ? 2 : pickTranscodeChannels(this.sourceMeta.audioChannels);
 
       if (safeMode && this.currentLink && this.isTranscode) {
         void stopStream(this.currentLink);
@@ -507,8 +519,8 @@ export class PlaybackManager {
         void stopStream(r.playLink);
         return;
       }
-      this.currentHeight = safeTier && !safeTier.isRemux ? safeTier.height : 0;
-      this.currentTierKey = safeTier ? tierKey(safeTier) : "original";
+      this.currentHeight = preferSmoothTier && !preferSmoothTier.isRemux ? preferSmoothTier.height : 0;
+      this.currentTierKey = preferSmoothTier ? tierKey(preferSmoothTier) : "original";
       this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
       await this.startHls(r.playLink, engineHost, wrappedEvents, itemGuid, atSec, reason);
       this.engine?.play();

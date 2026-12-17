@@ -24432,3 +24432,14 @@ esourcespp.asar`
   5. fpk 打包：`fpk/manifest` 自动递增至 `1.5.32`，全密钥注入产出双架构二合一包 `AniBox-1.5.32-all.fpk`
 - 主要文件：`fpk/src/go/internal/bridge/media_versions.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/bridge/danmu_api.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`fpk/webapp/src/components/common/CardActionMenu.tsx`、`src/components/common/CardActionMenu.tsx`、`fpk/webapp/src/styles/76-card-actions.css`、`src/styles/76-card-actions.css`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/manifest`
 - 验证：桌面端 `npx tsc --noEmit` 通过；`build-fpk.exe release --version 1.5.32 --arch all` 前端 `tsc + vite build` 与双架构 Go 编译全通过，二进制密钥前缀与改动标记全命中
+
+## lc-2893
+
+- 时间：2026-12-17 14:37
+- 摘要：
+  1. Web 端收藏/分类浏览页：`BrowsePage.tsx` 与 `76-card-actions.css` 补齐 `.browse-wall` 多列 `auto-fill` 网格与 `.browse-page`/`.browse-head` 布局样式，修复收藏仅 1 部影片时单卡撑满全屏
+  2. Web 端 + 桌面端继续观看：`ContinueCard.tsx` 增加图片 `onError` 回退状态，无封面或加载失败时隐藏破损图片并展示深浅自适应中性微渐变与居中磨砂胶片徽标（`.poster-empty-wide`）
+  3. Web 端播放器：`PlayerPage.tsx` 在播放个人/文件夹视频（`Video` 或无剧集列表的条目）时，自动枚举当前文件夹内全部视频按自然序加入播放列表，支持选集切换与自动连播（对齐桌面端与手机端）
+  4. fpk 打包：`fpk/manifest` 自动递增至 `1.5.33`，全密钥注入产出双架构二合一包 `AniBox-1.5.33-all.fpk`
+- 主要文件：`fpk/webapp/src/pages/BrowsePage.tsx`、`fpk/webapp/src/components/home/ContinueCard.tsx`、`src/components/home/ContinueCard.tsx`、`fpk/webapp/src/styles/76-card-actions.css`、`src/styles/76-card-actions.css`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/manifest`
+- 验证：桌面端 `npx tsc --noEmit` 通过；`build-fpk.exe release --version 1.5.33 --arch all` 前端 `tsc + vite build` 与双架构 Go 编译全通过，二进制密钥前缀与改动标记全命中

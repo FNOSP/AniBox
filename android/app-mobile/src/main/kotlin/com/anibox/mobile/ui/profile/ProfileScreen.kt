@@ -117,9 +117,11 @@ fun ProfileScreen(
     repository: FnMediaRepository? = null,
     isDark: Boolean,
     defaultShader: ShaderPreset,
+    autoAnimeShaderEnabled: Boolean = true,
     hwdecEnabled: Boolean,
     onToggleTheme: () -> Unit,
     onSelectShader: (ShaderPreset) -> Unit,
+    onToggleAutoAnimeShader: (Boolean) -> Unit = {},
     onToggleHwdec: (Boolean) -> Unit,
     onOpenLogin: () -> Unit,
     onLogout: () -> Unit,
@@ -474,6 +476,7 @@ fun ProfileScreen(
                         TabletProfilePane.SETTINGS -> ProfileSettingsDialog(
                             isDark = isDark,
                             defaultShader = defaultShader,
+                            autoAnimeShaderEnabled = autoAnimeShaderEnabled,
                             hwdecEnabled = hwdecEnabled,
                             cacheSizeText = formatCacheSize(cacheBytes),
                             cacheHint = cacheClearedHint,
@@ -481,6 +484,7 @@ fun ProfileScreen(
                             onToggleTheme = onToggleTheme,
                             onOpenRatingDisplay = { showRatingDisplayDialog = true },
                             onOpenShaderPicker = { showShaderDialog = true },
+                            onToggleAutoAnimeShader = onToggleAutoAnimeShader,
                             onToggleHwdec = onToggleHwdec,
                             onOpenDiagnosticsLab = { showDiagnosticsLab = true },
                             onClearCache = {
@@ -771,6 +775,7 @@ fun ProfileScreen(
         ProfileSettingsDialog(
             isDark = isDark,
             defaultShader = defaultShader,
+            autoAnimeShaderEnabled = autoAnimeShaderEnabled,
             hwdecEnabled = hwdecEnabled,
             cacheSizeText = formatCacheSize(cacheBytes),
             cacheHint = cacheClearedHint,
@@ -778,6 +783,7 @@ fun ProfileScreen(
             onToggleTheme = onToggleTheme,
             onOpenRatingDisplay = { showRatingDisplayDialog = true },
             onOpenShaderPicker = { showShaderDialog = true },
+            onToggleAutoAnimeShader = onToggleAutoAnimeShader,
             onToggleHwdec = onToggleHwdec,
             onOpenDiagnosticsLab = { showDiagnosticsLab = true },
             onClearCache = {

@@ -32,7 +32,7 @@ data class PlayerUiState(
     val currentAid: Int = -1,
     val currentSid: Int = -1,
     val backend: MpvRenderBackend = MpvRenderBackend.OPENGL,
-    val shaderPreset: ShaderPreset = ShaderPreset.A4K_FAST_A,
+    val shaderPreset: ShaderPreset = ShaderPreset.OFF,
     val hwdecCurrent: String = "",
     val debandEnabled: Boolean = false,
     val toneMapping: String = "auto",
@@ -86,7 +86,7 @@ class MpvPlayerController(
     private val _state = MutableStateFlow(
         PlayerUiState(
             backend = MpvRenderBackend.detectPreferred(appContext),
-            shaderPreset = if (isTv) ShaderPreset.OFF else ShaderPreset.A4K_FAST_A,
+            shaderPreset = ShaderPreset.OFF,
         )
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()

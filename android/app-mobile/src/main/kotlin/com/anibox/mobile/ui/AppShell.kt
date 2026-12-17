@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +76,7 @@ private sealed interface AppRoute {
         val onlinePlayContext: OnlinePlayContext? = null,
         val returnToDiagnosticsLab: Boolean = false,
         val backTo: AppRoute = Main,
+        val launchId: Long = System.nanoTime(),
     ) : AppRoute
     data object Login : AppRoute
 }
@@ -470,28 +472,30 @@ fun AppShell(
         ) {
             val playerRoute = (r as? AppRoute.Player) ?: lastPlayerRoute
             if (playerRoute != null) {
-                FullPlayerScreen(
-                    controller = controller,
-                    session = session,
-                    repository = mediaRepository,
-                    initialGuid = playerRoute.targetGuid,
-                    initialEpisodes = playerRoute.episodes,
-                    preferredMediaGuid = playerRoute.preferredMediaGuid,
-                    fromStart = playerRoute.fromStart,
-                    directRequest = playerRoute.directRequest,
-                    onlinePlayContext = playerRoute.onlinePlayContext,
-                    isInPipMode = isInPipMode,
-                    onProgressReported = { homeRefreshSignal++ },
-                    onBack = {
-                        if (playerRoute.returnToDiagnosticsLab) {
-                            reopenDiagnosticsLab = true
-                        }
-                        route = playerRoute.backTo
-                        if (playerRoute.backTo is AppRoute.Main) {
-                            homeRefreshSignal++
-                        }
-                    },
-                )
+                key(playerRoute.launchId) {
+                    FullPlayerScreen(
+                        controller = controller,
+                        session = session,
+                        repository = mediaRepository,
+                        initialGuid = playerRoute.targetGuid,
+                        initialEpisodes = playerRoute.episodes,
+                        preferredMediaGuid = playerRoute.preferredMediaGuid,
+                        fromStart = playerRoute.fromStart,
+                        directRequest = playerRoute.directRequest,
+                        onlinePlayContext = playerRoute.onlinePlayContext,
+                        isInPipMode = isInPipMode,
+                        onProgressReported = { homeRefreshSignal++ },
+                        onBack = {
+                            if (playerRoute.returnToDiagnosticsLab) {
+                                reopenDiagnosticsLab = true
+                            }
+                            route = playerRoute.backTo
+                            if (playerRoute.backTo is AppRoute.Main) {
+                                homeRefreshSignal++
+                            }
+                        },
+                    )
+                }
             }
         }
     }

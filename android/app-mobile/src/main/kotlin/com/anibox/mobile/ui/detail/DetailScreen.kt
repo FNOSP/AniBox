@@ -687,7 +687,10 @@ fun DetailScreen(
                             repository = repository,
                             session = session,
                             onSelectSeason = { selectedSeason = it },
-                            onPlayEpisode = { ep -> onPlayGuid(ep.guid, episodes, null) },
+                            onPlayEpisode = { ep ->
+                                val verGuid = if (ep.guid == defaultPlayGuid) selectedMediaGuid else null
+                                onPlayGuid(ep.guid, episodes, verGuid)
+                            },
                         )
                     }
                 }

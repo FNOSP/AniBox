@@ -15,12 +15,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 data class PlayerUiState(
     val isReady: Boolean = false,
     val isLoading: Boolean = false,
     val isBuffering: Boolean = false,
     val isPlaying: Boolean = false,
+    val eofReached: Boolean = false,
     val positionSec: Double = 0.0,
     val durationSec: Double = 0.0,
     val speed: Double = 1.0,
@@ -70,9 +72,16 @@ class MpvPlayerController(
     @Volatile
     private var stopRequested: Boolean = false
     @Volatile
+    private var playerActive: Boolean = false
+    @Volatile
+    private var pausedWaitingSurface: Boolean = false
+    private val playbackGen = AtomicLong(0L)
+    @Volatile
     private var preferredHwdec: String = "mediacodec-copy"
     @Volatile
     private var autoSoftForDv: Boolean = false
+
+    fun currentGeneration(): Long = playbackGen.get()
 
     private val _state = MutableStateFlow(
         PlayerUiState(
@@ -86,8 +95,8 @@ class MpvPlayerController(
         override fun event(eventId: Int) {
             when (eventId) {
                 MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
-                    if (currentSurface == null) {
-                        // 异步加载完成时用户已退出播放器，立即拦截停止，杜绝后台偷跑声音
+                    if (!playerActive && currentSurface == null) {
+                        // 仅在播放器已显式退出且无 Surface 时才拦截停止，避免新进播时 Surface 尚未回调就误杀新视频
                         stop()
                         return
                     }
@@ -99,12 +108,18 @@ class MpvPlayerController(
                             mpv?.command(arrayOf("seek", resumeTarget.toString(), "absolute"))
                         }
                     }
+                    if (currentSurface == null && playerActive) {
+                        // Surface 尚在创建中，先暂挂等待 attachSurface 后立即恢复出画
+                        pausedWaitingSurface = true
+                        runCatching { mpv?.setPropertyBoolean("pause", true) }
+                    }
                     refreshTracks()
                     refreshVideoDimensions()
                     checkAndHandleDolbyVision()
                     _state.value = _state.value.copy(
                         isLoading = false,
                         isBuffering = false,
+                        eofReached = false,
                         isPlaying = !(mpv?.getPropertyBoolean("pause") ?: false),
                         error = null,
                         hwdecCurrent = mpv?.getPropertyString("hwdec-current").orEmpty(),
@@ -172,6 +187,7 @@ class MpvPlayerController(
             when (property) {
                 "pause" -> _state.value = _state.value.copy(isPlaying = !value)
                 "paused-for-cache" -> _state.value = _state.value.copy(isBuffering = value)
+                "eof-reached" -> _state.value = _state.value.copy(eofReached = value)
             }
         }
 
@@ -258,6 +274,7 @@ class MpvPlayerController(
         instance.observeProperty("speed", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
         instance.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
         instance.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
         instance.observeProperty("hwdec-current", MPVLib.MpvFormat.MPV_FORMAT_STRING)
         instance.observeProperty("video-out-params/dw", MPVLib.MpvFormat.MPV_FORMAT_INT64)
         instance.observeProperty("video-out-params/dh", MPVLib.MpvFormat.MPV_FORMAT_INT64)
@@ -284,6 +301,10 @@ class MpvPlayerController(
         instance.attachSurface(surface)
         instance.setPropertyString("vo", _state.value.backend.vo)
         instance.setPropertyString("force-window", "yes")
+        if (pausedWaitingSurface && playerActive) {
+            pausedWaitingSurface = false
+            runCatching { instance.setPropertyBoolean("pause", false) }
+        }
     }
 
     fun detachSurface() {
@@ -296,12 +317,21 @@ class MpvPlayerController(
     }
 
     fun load(request: PlaybackRequest) {
+        playbackGen.incrementAndGet()
+        playerActive = true
+        pausedWaitingSurface = false
         val instance = mpv ?: run {
             pendingRequest = request
             initialize()
             return
         }
         applyShader(request.initialShader)
+
+        // 若此前 Surface 已就绪，确保 vo 已从 null 恢复，避免二次进播或重播黑屏无画面
+        if (currentSurface != null) {
+            instance.setPropertyString("vo", _state.value.backend.vo)
+            instance.setPropertyString("force-window", "yes")
+        }
 
         // 每次加载前重置 HTTP 头，防止上次飞牛内网鉴权头污染 STRM / 外部 CDN 直链
         instance.setPropertyString("user-agent", request.userAgent?.takeIf { it.isNotBlank() } ?: "AniBox-Mobile/1.0")
@@ -324,6 +354,7 @@ class MpvPlayerController(
         _state.value = _state.value.copy(
             isLoading = true,
             isBuffering = false,
+            eofReached = false,
             positionSec = pendingResumeSec,
             durationSec = 0.0,
             audioTracks = emptyList(),
@@ -435,6 +466,15 @@ class MpvPlayerController(
 
     fun togglePause() {
         val instance = mpv ?: return
+        val atEof = runCatching { instance.getPropertyBoolean("eof-reached") }.getOrNull() == true ||
+            (_state.value.durationSec > 1.0 && _state.value.positionSec >= _state.value.durationSec - 0.5)
+        if (atEof) {
+            // keep-open=yes 到达片尾后直接设 pause=false 会被 mpv 弹回，必须先 seek 到 0 再恢复播放
+            runCatching { instance.command(arrayOf("seek", "0", "absolute")) }
+            instance.setPropertyBoolean("pause", false)
+            _state.value = _state.value.copy(eofReached = false, isPlaying = true, positionSec = 0.0)
+            return
+        }
         val paused = instance.getPropertyBoolean("pause") ?: false
         instance.setPropertyBoolean("pause", !paused)
     }
@@ -444,7 +484,16 @@ class MpvPlayerController(
         _state.value = _state.value.copy(isPlaying = false)
     }
 
+    /** 仅当期间未开启新播放会话时才执行异步停止，防止退出旧播放器的异步 stop() 误杀新起播视频 */
+    fun stopIfGeneration(expectedGen: Long) {
+        if (playbackGen.get() != expectedGen) return
+        stop()
+    }
+
     fun stop() {
+        playbackGen.incrementAndGet()
+        playerActive = false
+        pausedWaitingSurface = false
         stopRequested = true
         pendingRequest = null
         pendingResumeSec = 0.0
@@ -456,6 +505,7 @@ class MpvPlayerController(
             isLoading = false,
             isBuffering = false,
             isPlaying = false,
+            eofReached = false,
             error = null,
         )
     }

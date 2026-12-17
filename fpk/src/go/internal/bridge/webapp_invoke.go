@@ -280,16 +280,30 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		if bFav, ok := p["was_favorited"].(bool); ok {
 			wasFav = bFav
 		}
+		if bFav, ok := p["wasFavorited"].(bool); ok {
+			wasFav = bFav
+		}
 		nextFav := !wasFav
+		var resp map[string]any
 		var err error
 		if nextFav {
-			_, err = fnPut("/v/api/v1/item/favorite", map[string]any{"item_guid": guid})
+			resp, err = fnPut("/v/api/v1/item/favorite", map[string]any{"item_guid": guid})
 		} else {
-			_, err = fnDeleteJSON("/v/api/v1/item/favorite", map[string]any{"item_guid": guid})
+			resp, err = fnDeleteJSON("/v/api/v1/item/favorite", map[string]any{"item_guid": guid})
 		}
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, err.Error())
 			return
+		}
+		if resp != nil {
+			if code, ok := resp["code"].(float64); ok && code != 0 {
+				msg := strOf(resp["msg"])
+				if msg == "" {
+					msg = fmt.Sprintf("飞牛收藏接口返回错误 code=%d", int(code))
+				}
+				writeErr(w, http.StatusBadGateway, msg)
+				return
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"favorited": nextFav})
 	case "set_item_watched": // POST / DELETE /v/api/v1/item/watched {item_guid}（对齐飞牛实测协议）
@@ -491,15 +505,16 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			reqBody["scrap_tv_type"] = tvType
 		}
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/scrap/rescrap", reqBody) })
-	case "scrap_unscrap": // DELETE /v/api/v1/scrap/{guid}（对齐 lib.rs:1469）
+	case "scrap_unscrap": // DELETE /v/api/v1/scrap/{guid}（对齐 lib.rs）
 		p := extractPayloadMap(args)
 		guid := strings.TrimSpace(firstNonEmpty(strOf(p["guid"]), strOf(p["itemGuid"]), strOf(p["item_guid"])))
 		if guid == "" {
 			writeErr(w, http.StatusBadRequest, "缺少 guid")
 			return
 		}
+		mediaGuids := extractStringSlice(p["mediaGuids"], p["media_guids"])
 		b.webappCallFn(w, func() (map[string]any, error) {
-			return fnDeleteJSON("/v/api/v1/scrap/"+url.PathEscape(guid), map[string]any{"media_guids": []string{}})
+			return fnDeleteJSON("/v/api/v1/scrap/"+url.PathEscape(guid), map[string]any{"media_guids": mediaGuids})
 		})
 
 	/* ── 会话探针（依次探测浏览器 Cookie 与服务端持久化 token，有效即自动双向同步）── */

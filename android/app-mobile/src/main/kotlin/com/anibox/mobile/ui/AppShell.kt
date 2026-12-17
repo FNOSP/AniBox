@@ -52,8 +52,12 @@ import com.anibox.mobile.ui.library.LibraryDetailScreen
 import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.player.FullPlayerScreen
 import com.anibox.mobile.tvbox.OnlinePlayContext
+import com.anibox.mobile.ui.profile.MobileReleaseResult
+import com.anibox.mobile.ui.profile.MobileUpdateChecker
+import com.anibox.mobile.ui.profile.MobileUpdatePromptDialog
 import com.anibox.mobile.ui.profile.PlayerPrefStore
 import com.anibox.mobile.ui.profile.ProfileScreen
+import kotlinx.coroutines.delay
 
 private sealed interface AppRoute {
     data object Main : AppRoute
@@ -112,6 +116,16 @@ fun AppShell(
     var discoverRefreshSignal by remember { mutableIntStateOf(0) }
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
     var profileSubPageOpen by remember { mutableStateOf(false) }
+    var pendingUpdatePrompt by remember { mutableStateOf<MobileReleaseResult?>(null) }
+
+    LaunchedEffect(Unit) {
+        delay(1500)
+        MobileUpdateChecker.check(context, force = false).onSuccess { res ->
+            if (res.hasUpdate && !MobileUpdateChecker.isVersionIgnored(context, res.latestVersion)) {
+                pendingUpdatePrompt = res
+            }
+        }
+    }
     val layout = LocalAniBoxLayout.current
     val useTabletTopCapsule = layout.isTablet
     var lastLibraryRoute by remember { mutableStateOf<AppRoute.Library?>(null) }
@@ -505,6 +519,19 @@ fun AppShell(
                     )
                 }
             }
+        }
+
+        val activeUpdatePrompt = pendingUpdatePrompt
+        if (activeUpdatePrompt != null && r !is AppRoute.Player) {
+            MobileUpdatePromptDialog(
+                release = activeUpdatePrompt,
+                onIgnoreVersion = { ver ->
+                    MobileUpdateChecker.ignoreVersion(context, ver)
+                },
+                onDismiss = {
+                    pendingUpdatePrompt = null
+                },
+            )
         }
     }
 }

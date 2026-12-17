@@ -625,25 +625,39 @@ func decompressDanmakuBody(data []byte) []byte {
 
 // parseDanmakuXML 解析 B站/danmu_api 弹幕 XML（<d p="time,mode,size,color,...">text</d>），
 // 按 time 升序。danmu_api 的 format=xml 输出同构，共用此解析器。
+// 兼容：多行弹幕（(?s)）、<d> 含前置属性、以及 4 段简写 p="time,mode,color,uid" 与标准 8 段格式。
 func parseDanmakuXML(data []byte) []map[string]any {
-	reD := regexp.MustCompile(`<d p="([^"]+)"[^>]*>(.*?)</d>`)
+	reD := regexp.MustCompile(`(?s)<d\s[^>]*p="([^"]+)"[^>]*>(.*?)</d>`)
 	unescape := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", "\"", "&#39;", "'", "&apos;", "'", "&amp;", "&")
 	items := []map[string]any{}
 	for _, m := range reD.FindAllStringSubmatch(string(data), -1) {
 		p := strings.Split(m[1], ",")
-		if len(p) < 5 {
+		if len(p) < 4 {
 			continue
 		}
-		t, perr := strconv.ParseFloat(p[0], 64)
+		t, perr := strconv.ParseFloat(strings.TrimSpace(p[0]), 64)
 		if perr != nil {
 			continue
 		}
-		mode, _ := strconv.Atoi(p[1])
-		color, _ := strconv.ParseInt(p[3], 10, 64)
+		mode, _ := strconv.Atoi(strings.TrimSpace(p[1]))
+		var color int64 = 0xFFFFFF
+		if len(p) == 4 {
+			if c, err := strconv.ParseInt(strings.TrimSpace(p[2]), 10, 64); err == nil {
+				color = c
+			}
+		} else {
+			if c, err := strconv.ParseInt(strings.TrimSpace(p[3]), 10, 64); err == nil {
+				color = c
+			}
+		}
 		// 桌面 DanmakuItem.type 语义：1/2/3=滚动 4=底部 5=顶部（B站 mode 同义，6/7+ 归滚动）
 		dmType := mode
 		if dmType != 4 && dmType != 5 {
 			dmType = 1
+		}
+		text := strings.TrimSpace(unescape.Replace(m[2]))
+		if text == "" {
+			continue
 		}
 		// type/color 一律存 float64：与 JSON 反序列化后的形态保持一致，
 		// 否则同一份数据「刚拉取」与「缓存回读」两种形态字段类型不同（见 jsInt 注释）。
@@ -651,7 +665,7 @@ func parseDanmakuXML(data []byte) []map[string]any {
 			"time":  t,
 			"type":  float64(dmType),
 			"color": float64(color),
-			"text":  unescape.Replace(m[2]),
+			"text":  text,
 		})
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -1638,10 +1652,15 @@ func (b *Bridge) danmakuPick(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if already {
-			mergedItems, mergedKept = cachedItems, cachedKept
-			srcLabel = jsStr(cachedMeta["source"])
-			detail.Note = "手动选定（该源已在当前弹幕集，未重复叠加）"
+			// 手动重选同源候选时直接覆盖替换为新选中的弹幕（修复同源缓存把新选的高弹幕候选丢弃的问题）
+			mergedItems, mergedKept = items, kept
+			srcLabel = source
+			detail.Note = "手动选定（已替换原同源弹幕）"
+			for i := range all {
+				all[i].Used = false
+			}
 			all = upsertSource(all, detail)
+			all = danmuMarkUsed(all, detail.Key, len(items), len(kept))
 		} else {
 			mergedItems = append(append([]map[string]any{}, cachedItems...), items...)
 			mergedKept = append(append([]map[string]any{}, cachedKept...), kept...)

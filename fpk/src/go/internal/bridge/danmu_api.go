@@ -9,6 +9,7 @@
 package bridge
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -242,7 +243,8 @@ func (b *Bridge) danmuPickEpisode(hit map[string]any, ep int64) map[string]any {
 func (b *Bridge) danmuFetchItems(episodeID int64) []map[string]any {
 	client := &http.Client{Timeout: 30 * time.Second}
 	// [v1.4.5] 参数改 int64：%v 对 float64 出科学计数法（id≥1e7），URL 会被弹幕服务 404
-	req, _ := http.NewRequest(http.MethodGet, b.danmuBase()+fmt.Sprintf("/api/v2/comment/%d?format=xml", episodeID), nil)
+	// 补传 withRelated=true 对齐手机端，聚合弹弹play 兼容自建源的多平台关联弹幕。
+	req, _ := http.NewRequest(http.MethodGet, b.danmuBase()+fmt.Sprintf("/api/v2/comment/%d?format=xml&withRelated=true", episodeID), nil)
 	req.Header.Set("User-Agent", biliUA)
 	resp, err := client.Do(req)
 	if err != nil {
@@ -253,7 +255,56 @@ func (b *Bridge) danmuFetchItems(episodeID int64) []map[string]any {
 	if len(data) < 16 {
 		return nil
 	}
-	return parseDanmakuXML(data)
+	if items := parseDanmakuXML(data); len(items) > 0 {
+		return items
+	}
+	// 兜底：若自建服务忽略 format=xml 直接返回 JSON {comments: [{p, m}]}，照常解析
+	trimmed := strings.TrimSpace(string(data))
+	if strings.HasPrefix(trimmed, "{") {
+		var obj map[string]any
+		if json.Unmarshal(data, &obj) == nil {
+			if rawArr, ok := obj["comments"].([]any); ok && len(rawArr) > 0 {
+				out := make([]map[string]any, 0, len(rawArr))
+				for _, el := range rawArr {
+					m, ok := el.(map[string]any)
+					if !ok {
+						continue
+					}
+					text := strings.TrimSpace(jsStr(m["m"]))
+					if text == "" {
+						continue
+					}
+					parts := strings.Split(jsStr(m["p"]), ",")
+					if len(parts) < 3 {
+						continue
+					}
+					t, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+					if err != nil {
+						continue
+					}
+					mode, _ := strconv.Atoi(strings.TrimSpace(parts[1]))
+					color, _ := strconv.ParseInt(strings.TrimSpace(parts[2]), 10, 64)
+					dmType := mode
+					if dmType != 4 && dmType != 5 {
+						dmType = 1
+					}
+					out = append(out, map[string]any{
+						"time":  t,
+						"type":  float64(dmType),
+						"color": float64(color),
+						"text":  text,
+					})
+				}
+				if len(out) > 0 {
+					sort.SliceStable(out, func(i, j int) bool {
+						return jsNum(out[i]["time"]) < jsNum(out[j]["time"])
+					})
+					return out
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // danmuAutoFetch 自建源自动路径：番名+集数 → 搜索 → 定位集 → 拉弹幕。

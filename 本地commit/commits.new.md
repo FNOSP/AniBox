@@ -24400,3 +24400,13 @@ esourcespp.asar`
   4. 手机端版本号：`build.gradle.kts` 自动递增至 `versionCode = 11` / `versionName = "1.10"`
 - 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/FnMediaModels.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailTabsSection.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailScreen.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（23s），归档 `D:\GitHub\AniBox\release\AniBox-1.10.apk` 并覆盖安装冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2890
+
+- 时间：2026-12-17 13:55
+- 摘要：
+  1. Web 端 Go 后端（弹幕）：修复手动匹配同一自建弹幕源（`danmu_api`）时被旧缓存判定 `already` 直接丢弃新弹幕的问题，改为覆盖替换为新选定条目
+  2. Web 端 Go 后端（弹幕）：放宽 `parseDanmakuXML` 正则支持多行文本（`(?s)`）、`<d>` 前置属性与 4 段 `p="time,mode,color,uid"` 格式；`danmuFetchItems` 补传 `withRelated=true` 并增加 JSON `{comments}` 兜底解析
+  3. fpk 打包：`fpk/manifest` 版本号按规则自动递增至 `1.5.31` 并更新 `changelog`，完整注入 5 项本地密钥（TMDB / BGM / OpenSubtitles / Authx Key & Secret）产出双架构二合一包 `AniBox-1.5.31-all.fpk`
+- 主要文件：`fpk/src/go/internal/bridge/danmaku.go`、`fpk/src/go/internal/bridge/danmu_api.go`、`fpk/manifest`
+- 验证：Go bridge 弹幕相关单测全通过；`build-fpk.exe release --version 1.5.31 --arch all` 打包成功，amd64/arm64 双二进制密钥前缀与本次改动标记布尔校验全命中

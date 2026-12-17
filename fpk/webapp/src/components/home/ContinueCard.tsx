@@ -276,7 +276,7 @@ export function ContinueCard({
       }}
     >
       <div className="poster-box wide">
-        {poster && !imgErr ? (
+        {poster && imgUrl(poster) && !imgErr ? (
           <img
             src={imgUrl(poster)}
             loading="lazy"

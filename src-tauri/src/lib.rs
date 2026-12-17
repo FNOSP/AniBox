@@ -32,13 +32,10 @@ mod cloud_match;
 mod cloud_library;
 // [lc-2597] 网盘库冒充飞牛库：guid 分流 + 索引 → 飞牛形状（详见模块头注释）
 mod cloud_as_fn;
-// Microsoft Store 商店纯净版编译开关 + MSIX 只读安装目录适配
+// Microsoft Store 商店版编译开关 + MSIX 只读安装目录适配
 mod store_edition;
-#[cfg(not(feature = "store"))]
 mod jav_library;
-#[cfg(not(feature = "store"))]
 mod jav_dict;
-#[cfg(not(feature = "store"))]
 mod jav_settings;
 // [lc-2078] 短剧车道（guoapp「红果鉴」Go 核心 duanju_core FFI 接入）
 #[cfg(not(feature = "store"))]
@@ -5507,6 +5504,21 @@ pub fn run() {
                 cloud_source::cloud_browse,
                 cloud::cloud_rename,
                 cloud_proxy::cloud_ffmpeg_available,
+                // [lc-1907] JavHub 番号库与自动扫描设置（商店版与官网版一致保留）
+                jav_library::jav_library_all,
+                jav_settings::jav_settings_get,
+                jav_settings::jav_settings_set,
+                jav_settings::jav_auto_scan_run,
+                jav_library::jav_entry_rate,
+                jav_library::jav_entry_scrape,
+                jav_library::jav_fnos_libs,
+                jav_library::jav_fnos_set_lib,
+                jav_library::jav_fnos_scan,
+                jav_library::jav_local_scan,
+                jav_library::jav_local_play,
+                jav_library::jav_library_items,
+                jav_library::jav_library_scrape,
+                jav_library::jav_ai_translate,
                 fnid::fn_id_login,
                 enhance::ai_enhance_status,
                 enhance::ai_enhance_set_engine,
@@ -5729,7 +5741,6 @@ pub fn run() {
             // 都从续签代理等无 AppHandle 的上下文取路径，setup 时固化一次
             cloud::init_app_data(app.handle());
             // [lc-1907] JavHub 定时扫描调度（jav-settings.json 里默认关闭，关闭时零动作）
-            #[cfg(not(feature = "store"))]
             jav_settings::spawn_auto_scan(app.handle().clone());
             // [lc-2001] 覆盖层已退役（播放器改回 lc-1907 独立 mpv 窗口），不再预建窗口/看门狗。
             // [lc-1784] OpenSubtitles 内置共享 Key 落地（供 mpv 侧 sub-assrt.lua 读；空则清理）
@@ -5933,12 +5944,6 @@ pub fn run() {
         resource_search::resource_site_bounds,
         resource_search::resource_site_close,
         resource_search::resource_site_nav,
-        jav_library::jav_library_all,
-        jav_settings::jav_settings_get,
-        jav_settings::jav_settings_set,
-        jav_settings::jav_auto_scan_run,
-        jav_library::jav_entry_rate,
-        jav_library::jav_entry_scrape,
         // [lc-2078] 短剧车道（guoapp 核心 FFI）
         duanju::duanju_init,
         duanju::duanju_categories,
@@ -5962,14 +5967,6 @@ pub fn run() {
         duanju::duanju_history_clear,
         duanju::duanju_history_update,
         duanju::duanju_auto_next,
-        jav_library::jav_fnos_libs,
-        jav_library::jav_fnos_set_lib,
-        jav_library::jav_fnos_scan,
-        jav_library::jav_local_scan,
-        jav_library::jav_local_play,
-        jav_library::jav_library_items,
-        jav_library::jav_library_scrape,
-        jav_library::jav_ai_translate,
         // [lc-1500] 在线资源（Kazumi 规则源）：发现页无源条目 → 搜索/选集/解析直链 → mpv
         // [lc-1501] 多源聚合搜索 + 用户加源/删源（Kazumi「播放来源 / 我的规则」同款）
         webrs::webrs_rules,

@@ -261,7 +261,6 @@ async fn list_dir_all(
 }
 
 /// 哪些盘配过媒体根目录（定时扫描 / JavHub 设置页用）
-#[cfg_attr(feature = "store", allow(dead_code))]
 pub(crate) fn providers_with_roots() -> Vec<String> {
     load_store().libs.iter().filter(|l| !l.roots.is_empty()).map(|l| l.provider.clone()).collect()
 }
@@ -279,10 +278,8 @@ struct RawFile {
 
 async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (usize, usize, usize, usize, bool) {
     let start = std::time::Instant::now();
-    // 商店纯净版裁掉 jav_settings / jav_library，使用标准视频扫描默认值，完整保留网盘入库能力。
-    #[cfg(not(feature = "store"))]
+    // [lc-1907] 扫描规则走设置（jav-settings.json）：深度/扩展名/跳过/合并/清理（商店版同步保留）
     let (max_depth, skip_dirs, skip_prefixes, video_exts, prune_missing, merge_multipart) = {
-        // [lc-1907] 扫描规则走设置（jav-settings.json）：深度/扩展名/跳过/合并/清理
         let js = crate::jav_settings::load();
         (
             js.scan.max_depth as usize,
@@ -296,25 +293,6 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
             js.scan.prune_missing,
             js.scan.merge_multipart,
         )
-    };
-    #[cfg(feature = "store")]
-    let (max_depth, skip_dirs, skip_prefixes, video_exts) = {
-        let skip_dirs: Vec<String> = [
-            "@eadir", "#recycle", "$recycle.bin", "system volume information",
-            ".trashes", ".thumbnails", "thumbs", "recycle", "回收站",
-        ]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-        let skip_prefixes: Vec<String> = vec!["._".to_string()];
-        let video_exts: std::collections::HashSet<String> = [
-            "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v",
-            "ts", "m2ts", "rmvb", "mpg", "mpeg", "iso", "strm",
-        ]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-        (6usize, skip_dirs, skip_prefixes, video_exts)
     };
     let should_skip = |name: &str| -> bool {
         let l = name.to_ascii_lowercase();
@@ -390,8 +368,7 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
         }
     }
 
-    // ── 分流：标准版将番号命中改道 JAV 库；商店纯净版全部走普通影视解析 → TMDB ──
-    #[cfg(not(feature = "store"))]
+    // ── 分流：番号命中改道 JAV 库，其余走普通影视解析 → TMDB（商店版同步保留） ──
     let (normal_idx, jav_count) = {
         let cands: Vec<crate::jav_library::JavCandidate> = raw
             .iter()
@@ -417,8 +394,6 @@ async fn scan_provider(app: &AppHandle, lib: &mut CloudLib, resume: bool) -> (us
         };
         (normal_idx, jav_count)
     };
-    #[cfg(feature = "store")]
-    let (normal_idx, jav_count) = ((0..raw.len()).collect::<Vec<usize>>(), 0usize);
 
     for i in normal_idx {
         let r = &raw[i];

@@ -320,12 +320,26 @@ fun FullPlayerScreen(
         }
     }
 
-    // 进入画中画时立即收起所有控制栏、弹窗与 HUD，确保小窗纯净显示视频画面
+    // 进入画中画时立即收起所有控制栏、弹窗与 HUD；退出画中画返回全屏时强制同步最新 Surface 尺寸并重算画面比例
+    var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
+    var wasInPipMode by remember { mutableStateOf(false) }
     LaunchedEffect(isInPipMode) {
         if (isInPipMode) {
+            wasInPipMode = true
             controlsVisible = false
             activeSheet = null
             hudOverlayVisible = false
+        } else if (wasInPipMode) {
+            wasInPipMode = false
+            // 覆盖系统 PiP 退出缩放动画前后两个时间点，确保 SurfaceView 最终全屏尺寸同步给 libmpv
+            delay(80L)
+            surfaceViewRef?.let { sv ->
+                controller.reapplyViewportAfterResize(sv.width, sv.height)
+            } ?: controller.reapplyViewportAfterResize()
+            delay(220L)
+            surfaceViewRef?.let { sv ->
+                controller.reapplyViewportAfterResize(sv.width, sv.height)
+            } ?: controller.reapplyViewportAfterResize()
         }
     }
 
@@ -365,7 +379,7 @@ fun FullPlayerScreen(
     }
 
     // 起播后轮询读取真实视频/音频格式统计，并触发左右上角 HUD 展示 7 秒后优雅淡出
-    LaunchedEffect(state.isPlaying, currentGuid, directRequest, state.shaderPreset, danmakuItems.size, danmakuStatus) {
+    LaunchedEffect(state.isPlaying, currentGuid, directRequest, state.shaderPreset, state.hwdecCurrent, state.isDolbyVision, danmakuItems.size, danmakuStatus) {
         if (!state.isPlaying) return@LaunchedEffect
         hudOverlayVisible = true
         repeat(6) {
@@ -557,6 +571,12 @@ fun FullPlayerScreen(
                 val filteredHeaders = info.headers.filterKeys {
                     !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true)
                 }
+                val activeVerHdr = prefetchedStream?.mediaVersions
+                    ?.firstOrNull { it.mediaGuid == info.mediaGuid || it.mediaGuid == useMediaGuid }
+                    ?.hdr
+                    ?.takeIf { it.isNotBlank() }
+                    ?: prefetchedStream?.videoTracks?.firstOrNull()?.detail?.takeIf { it.isNotBlank() }
+                    ?: prefetchedStream?.bitDepth?.takeIf { it.contains("10") || it.contains("12") }
                 controller.load(
                     PlaybackRequest(
                         url = info.streamUrl,
@@ -566,6 +586,7 @@ fun FullPlayerScreen(
                         userAgent = customUa,
                         referer = customReferer,
                         initialShader = targetInitialShader,
+                        hdrHint = activeVerHdr,
                     )
                 )
             }
@@ -629,10 +650,11 @@ fun FullPlayerScreen(
         }
     }
 
-    // 自动匹配锁定标记：用户手动匹配当前集后，防止后续异步自动匹配或元数据更新冲掉手动选定的弹幕
+    // 自动匹配锁定标记与持久化记忆：用户手动匹配当前集后永久记忆，下次进入自动恢复
+    val danmakuMatchMemoryStore = remember(context) { DanmakuMatchMemoryStore(context) }
     var manualMatchedKey by remember { mutableStateOf<String?>(null) }
 
-    // 真实弹幕自动匹配：按剧名 + 季/集号从弹弹play 与已启用的自建弹幕源（danmu_api）并发拉取并合并去重（直播跳过）
+    // 真实弹幕自动匹配：优先恢复该集已记忆的手动匹配，否则按剧名 + 季/集号并发拉取并合并去重（直播跳过）
     LaunchedEffect(currentGuid, seriesTitle, activeSeasonNum, activeEpisodeNum, activePlayInfo?.isLive, danmakuReloadTick) {
         val activeKey = currentGuid ?: directRequest?.url.orEmpty()
         if (manualMatchedKey != null && manualMatchedKey == activeKey) {
@@ -643,6 +665,41 @@ fun FullPlayerScreen(
             danmakuStatus = ""
             danmakuMatchTitle = ""
             return@LaunchedEffect
+        }
+        val savedMatch = danmakuMatchMemoryStore.load(activeKey)
+        if (savedMatch != null && savedMatch.episodeId > 0L) {
+            danmakuItems = emptyList()
+            danmakuStatus = "正在恢复已记忆弹幕..."
+            danmakuMatchTitle = listOf(savedMatch.animeTitle, savedMatch.episodeTitle)
+                .filter { it.isNotBlank() }
+                .joinToString("  ")
+            val targetClient = if (savedMatch.sourceBaseUrl.isNotBlank()) {
+                DandanplayClient(
+                    appId = "",
+                    appSecret = "",
+                    baseUrl = savedMatch.sourceBaseUrl,
+                    token = savedMatch.sourceToken,
+                    sourceName = savedMatch.sourceName,
+                )
+            } else {
+                dandanplayClient
+            }
+            val restored = runCatching {
+                targetClient.fetchCommentsByEpisodeId(
+                    episodeId = savedMatch.episodeId,
+                    animeTitle = savedMatch.animeTitle,
+                    episodeTitle = savedMatch.episodeTitle,
+                )
+            }.getOrNull()
+            if (restored != null && restored.items.isNotEmpty()) {
+                manualMatchedKey = activeKey
+                danmakuItems = restored.items.toList()
+                danmakuStatus = "${restored.statusNote}（已记忆）"
+                danmakuMatchTitle = listOf(restored.animeTitle, restored.episodeTitle)
+                    .filter { it.isNotBlank() }
+                    .joinToString("  ")
+                return@LaunchedEffect
+            }
         }
         val queryTitle = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() })
         if (queryTitle.isBlank()) return@LaunchedEffect
@@ -880,9 +937,10 @@ fun FullPlayerScreen(
                     },
                 factory = { ctx ->
                     SurfaceView(ctx).apply {
+                        surfaceViewRef = this
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) {
-                                controller.attachSurface(holder.surface)
+                                controller.attachSurface(holder.surface, width, height)
                             }
 
                             override fun surfaceChanged(
@@ -890,7 +948,9 @@ fun FullPlayerScreen(
                                 format: Int,
                                 width: Int,
                                 height: Int,
-                            ) = Unit
+                            ) {
+                                controller.setSurfaceSize(width, height)
+                            }
 
                             override fun surfaceDestroyed(holder: SurfaceHolder) {
                                 controller.detachSurface()
@@ -901,7 +961,7 @@ fun FullPlayerScreen(
             )
         }
 
-        // 2. 弹幕覆盖层（小窗模式下自动隐藏，防止巴掌大小窗被弹幕文字糊满）
+        // 2. 弹幕覆盖层（画中画小窗模式下同步渲染，自动按小窗比例缩小字号并收敛到上半区，清爽不遮挡）
         val filteredDanmaku = remember(danmakuItems, danmakuConfig.blockColor, danmakuConfig.blockedKeywords) {
             val kws = danmakuConfig.blockedKeywords.map { it.lowercase() }.filter { it.isNotEmpty() }
             if (!danmakuConfig.blockColor && kws.isEmpty()) {
@@ -916,16 +976,25 @@ fun FullPlayerScreen(
                 }
             }
         }
-        if (!isInPipMode) {
-            DanmakuOverlay(
-                items = filteredDanmaku,
-                positionSec = state.positionSec,
-                isPlaying = state.isPlaying,
-                config = danmakuConfig,
-                playbackSpeed = state.speed,
-                modifier = Modifier.fillMaxSize(),
-            )
+        val effectiveDanmakuConfig = remember(danmakuConfig, isInPipMode) {
+            if (isInPipMode) {
+                danmakuConfig.copy(
+                    fontSizeSp = (danmakuConfig.fontSizeSp * 0.52f).coerceIn(8.5f, 12.5f),
+                    areaRatio = danmakuConfig.areaRatio.coerceAtMost(0.55f),
+                    opacity = (danmakuConfig.opacity * 0.88f).coerceIn(0.2f, 0.92f),
+                )
+            } else {
+                danmakuConfig
+            }
         }
+        DanmakuOverlay(
+            items = filteredDanmaku,
+            positionSec = state.positionSec,
+            isPlaying = state.isPlaying,
+            config = effectiveDanmakuConfig,
+            playbackSpeed = state.speed,
+            modifier = Modifier.fillMaxSize(),
+        )
 
         // 2b. 起播信息角标（左上角：弹幕 + 着色器模式；右上角：视频格式 + 音频格式）
         val dmPlatformName = "弹幕"
@@ -1451,7 +1520,21 @@ fun FullPlayerScreen(
                         danmakuStore.save(nextCfg)
                     },
                     onApplyManualDanmaku = { res ->
-                        manualMatchedKey = currentGuid ?: directRequest?.url.orEmpty()
+                        val activeKey = currentGuid ?: directRequest?.url.orEmpty()
+                        manualMatchedKey = activeKey
+                        if (res.episodeId > 0L && activeKey.isNotBlank()) {
+                            danmakuMatchMemoryStore.save(
+                                activeKey,
+                                SavedDanmakuMatch(
+                                    episodeId = res.episodeId,
+                                    animeTitle = res.animeTitle,
+                                    episodeTitle = res.episodeTitle,
+                                    sourceBaseUrl = res.sourceBaseUrl,
+                                    sourceToken = res.sourceToken,
+                                    sourceName = res.sourceName,
+                                ),
+                            )
+                        }
                         // 生成全新列表引用，确保 DanmakuView 必定触发 relayout 与时间轴重同步
                         danmakuItems = res.items.toList()
                         danmakuStatus = res.statusNote
@@ -1461,10 +1544,12 @@ fun FullPlayerScreen(
                         val nextCfg = danmakuConfig.copy(enabled = true)
                         danmakuConfig = nextCfg
                         danmakuStore.save(nextCfg)
-                        skipToast = res.statusNote
+                        skipToast = if (res.items.isNotEmpty()) "${res.statusNote}（已记住）" else res.statusNote
                         activeSheet = null
                     },
                     onReloadDanmaku = {
+                        val activeKey = currentGuid ?: directRequest?.url.orEmpty()
+                        danmakuMatchMemoryStore.remove(activeKey)
                         manualMatchedKey = null
                         danmakuReloadTick++
                     },

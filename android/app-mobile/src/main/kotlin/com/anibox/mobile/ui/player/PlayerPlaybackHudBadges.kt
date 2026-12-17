@@ -189,8 +189,9 @@ private fun formatVideoFormatBadge(stats: MpvMediaStats?): String {
     }
     val gamma = stats.colorGamma.lowercase(Locale.US)
     val primaries = stats.colorPrimaries.lowercase(Locale.US)
+    val matrix = stats.colorMatrix.lowercase(Locale.US)
     val hdr = when {
-        gamma.contains("dolby") || codecRaw.contains("dvhe") || codecRaw.contains("dvh1") -> "Dolby Vision"
+        stats.isDolbyVision || matrix.contains("dolby") || gamma.contains("dolby") || codecRaw.contains("dvhe") || codecRaw.contains("dvh1") -> "Dolby Vision"
         gamma == "pq" || gamma.contains("smpte2084") -> "HDR10"
         gamma == "hlg" -> "HLG"
         primaries.contains("bt.2020") && stats.bitsPerComponent >= 10 -> "HDR"

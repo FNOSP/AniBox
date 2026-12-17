@@ -24462,3 +24462,14 @@ esourcespp.asar`
   3. 打包发版：递增 `fpk/manifest` 至 `1.5.34`，打出双架构二合一包 `AniBox-1.5.34-all.fpk`（含本轮选集横条阴影修复与放映厅继续观看无图空态优化）。
 - 主要文件：`fpk/webapp/src/styles/76-card-actions.css`、`fpk/webapp/src/pages/BrowsePage.tsx`、`fpk/manifest`
 - 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 通过；双架构 Go 编译（5 项密钥全注入）与二进制标记校验通过
+
+## lc-2896
+
+- 时间：2026-12-17 14:56
+- 摘要：
+  1. 手机端杜比视界/HDR/10bit 防变绿与防退化 SDR：`MpvPlayerController` 补齐起播前预判（基于 `hdrHint`/URL 文件名/标题）与加载后多维监测（`colormatrix`/`gamma`/`primaries`/`pixelformat`/`bits-per-component`/`track-list`），命中 DV/HDR10/HLG/BT.2020/10bit 时自动切多线程软解（`vd-lavc-threads=0` + `hwdec=no`）交由 `gpu-next` libplacebo 精准色调映射；HUD 角标与详情统计面板同步准确识别 `Dolby Vision`。
+  2. 手机端小窗（PiP）返回全屏画面比例修复：补齐 `SurfaceHolder.Callback.surfaceChanged` 实时同步 `android-surface-size`，退出 PiP 时双阶段执行 `reapplyViewportAfterResize` 强制 VO 重算视口。
+  3. 手机端手动匹配弹幕记忆：新增 `DanmakuMatchMemoryStore` 按媒体键持久化保存手动选定的弹幕源与分集，下次进入自动恢复，点击重新自动匹配时清除记忆。
+  4. 手机端画中画弹幕支持：移除小窗隐藏限制，开启自适应小窗弹幕渲染（按比例缩小字号并收敛到上半区）。
+- 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/PlaybackRequest.kt`、`android/core-model/src/main/kotlin/com/anibox/core/model/FnMediaModels.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/DandanplayClient.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/DanmakuMatchMemoryStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerDanmakuSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerStatsDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerPlaybackHudBadges.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（42s）；`D:\GitHub\AniBox\release\AniBox-1.12.apk` 已安装并冷启动拉起 `127.0.0.1:16384`

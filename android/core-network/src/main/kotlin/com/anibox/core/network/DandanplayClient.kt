@@ -44,6 +44,9 @@ data class DandanplayMatchResult(
     val episodeId: Long = 0L,
     val items: List<DanmakuItem> = emptyList(),
     val statusNote: String = "",
+    val sourceBaseUrl: String = "",
+    val sourceToken: String = "",
+    val sourceName: String = "",
 )
 
 /**

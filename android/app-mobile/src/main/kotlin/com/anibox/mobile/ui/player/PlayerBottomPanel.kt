@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -53,6 +54,8 @@ enum class PlayerPanelSheet {
     DANMAKU,
     SUBTITLE,
     AUDIO,
+    VERSION,
+    BITRATE,
     SHADER,
     SPEED,
     SKIP,
@@ -74,6 +77,10 @@ fun PlayerBottomPanel(
     shaderPreset: ShaderPreset,
     danmakuEnabled: Boolean,
     skipActive: Boolean,
+    hasVersions: Boolean = false,
+    showBitrate: Boolean = false,
+    bitrateLabel: String = "原画",
+    isTranscoding: Boolean = false,
     hasNextEpisode: Boolean,
     hasEpisodes: Boolean,
     activeSheet: PlayerPanelSheet?,
@@ -164,6 +171,7 @@ fun PlayerBottomPanel(
                 Box(modifier = Modifier.fillMaxWidth()) {
                     LeftGroupButtons(
                         danmakuEnabled = danmakuEnabled,
+                        hasVersions = hasVersions,
                         activeSheet = activeSheet,
                         onOpenSheet = onOpenSheet,
                         onInteraction = onInteraction,
@@ -185,6 +193,9 @@ fun PlayerBottomPanel(
                     RightGroupButtons(
                         shaderPreset = shaderPreset,
                         skipActive = skipActive,
+                        showBitrate = showBitrate,
+                        bitrateLabel = bitrateLabel,
+                        isTranscoding = isTranscoding,
                         hasEpisodes = hasEpisodes,
                         activeSheet = activeSheet,
                         onOpenSheet = onOpenSheet,
@@ -219,6 +230,7 @@ fun PlayerBottomPanel(
                     ) {
                         LeftGroupButtons(
                             danmakuEnabled = danmakuEnabled,
+                            hasVersions = hasVersions,
                             activeSheet = activeSheet,
                             onOpenSheet = onOpenSheet,
                             onInteraction = onInteraction,
@@ -226,6 +238,9 @@ fun PlayerBottomPanel(
                         RightGroupButtons(
                             shaderPreset = shaderPreset,
                             skipActive = skipActive,
+                            showBitrate = showBitrate,
+                            bitrateLabel = bitrateLabel,
+                            isTranscoding = isTranscoding,
                             hasEpisodes = hasEpisodes,
                             activeSheet = activeSheet,
                             onOpenSheet = onOpenSheet,
@@ -238,10 +253,11 @@ fun PlayerBottomPanel(
     }
 }
 
-/** 左边：弹幕 - 字幕 - 音频 */
+/** 左边：弹幕 - 字幕 - 音频 - 版本 */
 @Composable
 private fun LeftGroupButtons(
     danmakuEnabled: Boolean,
+    hasVersions: Boolean,
     activeSheet: PlayerPanelSheet?,
     onOpenSheet: (PlayerPanelSheet) -> Unit,
     onInteraction: () -> Unit,
@@ -249,13 +265,13 @@ private fun LeftGroupButtons(
 ) {
     val layout = LocalAniBoxLayout.current
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
-    val btnSize = if (isTabletUi) 48.dp else 36.dp
-    val dmIconSize = if (isTabletUi) 26.dp else 20.dp
-    val stdIconSize = if (isTabletUi) 27.dp else 21.dp
+    val btnSize = if (isTabletUi) 48.dp else 34.dp
+    val dmIconSize = if (isTabletUi) 26.dp else 19.dp
+    val stdIconSize = if (isTabletUi) 27.dp else 20.dp
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 12.dp else 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 10.dp else 4.dp),
     ) {
         MpvControlButton(
             onClick = {
@@ -301,6 +317,23 @@ private fun LeftGroupButtons(
                 tint = Color.White,
                 modifier = Modifier.size(stdIconSize),
             )
+        }
+        if (hasVersions) {
+            MpvControlButton(
+                onClick = {
+                    onInteraction()
+                    onOpenSheet(PlayerPanelSheet.VERSION)
+                },
+                size = btnSize,
+                active = activeSheet == PlayerPanelSheet.VERSION,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Layers,
+                    contentDescription = "切换版本",
+                    tint = if (activeSheet == PlayerPanelSheet.VERSION) PlayerGlassTokens.SeekFg else Color.White,
+                    modifier = Modifier.size(stdIconSize),
+                )
+            }
         }
     }
 }
@@ -387,11 +420,14 @@ private fun CenterTransportButtons(
     }
 }
 
-/** 右边：超分 - 跳过片头片尾 - 选集 */
+/** 右边：码率 - 超分 - 跳过片头片尾 - 选集 */
 @Composable
 private fun RightGroupButtons(
     shaderPreset: ShaderPreset,
     skipActive: Boolean,
+    showBitrate: Boolean,
+    bitrateLabel: String,
+    isTranscoding: Boolean,
     hasEpisodes: Boolean,
     activeSheet: PlayerPanelSheet?,
     onOpenSheet: (PlayerPanelSheet) -> Unit,
@@ -400,12 +436,36 @@ private fun RightGroupButtons(
 ) {
     val layout = LocalAniBoxLayout.current
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
-    val btnSize = if (isTabletUi) 48.dp else 36.dp
+    val btnSize = if (isTabletUi) 48.dp else 34.dp
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 12.dp else 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 10.dp else 4.dp),
     ) {
+        if (showBitrate) {
+            Box(
+                modifier = Modifier
+                    .height(btnSize)
+                    .clickable {
+                        onInteraction()
+                        onOpenSheet(PlayerPanelSheet.BITRATE)
+                    }
+                    .padding(horizontal = if (isTabletUi) 8.dp else 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = bitrateLabel.ifBlank { "原画" },
+                    color = if (isTranscoding || activeSheet == PlayerPanelSheet.BITRATE) {
+                        PlayerGlassTokens.SeekFg
+                    } else {
+                        Color.White
+                    },
+                    fontSize = if (isTabletUi) 14.sp else 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
         MpvControlButton(
             onClick = {
                 onInteraction()

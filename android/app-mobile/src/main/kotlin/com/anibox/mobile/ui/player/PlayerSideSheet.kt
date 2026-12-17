@@ -33,6 +33,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnEpisode
+import com.anibox.core.model.FnMediaVersion
+import com.anibox.core.model.FnQualityOption
 import com.anibox.core.model.FnTrackItem
 import com.anibox.core.model.MpvTrack
 import com.anibox.core.model.ShaderPreset
@@ -62,6 +64,11 @@ fun PlayerSideSheet(
     nasSubtitles: List<FnTrackItem>,
     activeNasSubGuid: String?,
     loadingNasSubGuid: String?,
+    mediaVersions: List<FnMediaVersion> = emptyList(),
+    activeMediaGuid: String? = null,
+    qualityOptions: List<FnQualityOption> = emptyList(),
+    activeQualityId: String = "original",
+    switchingQuality: Boolean = false,
     skipConfig: SkipConfig,
     episodes: List<FnEpisode>,
     currentGuid: String?,
@@ -78,6 +85,8 @@ fun PlayerSideSheet(
     onSelectAudio: (Int) -> Unit,
     onSelectSubtitle: (Int?) -> Unit,
     onSelectNasSubtitle: (FnTrackItem) -> Unit,
+    onSelectVersion: (FnMediaVersion) -> Unit = {},
+    onSelectQuality: (FnQualityOption) -> Unit = {},
     onUpdateDanmakuConfig: (DanmakuConfig) -> Unit,
     onApplyManualDanmaku: (DandanplayMatchResult) -> Unit,
     onReloadDanmaku: () -> Unit,
@@ -89,6 +98,8 @@ fun PlayerSideSheet(
         PlayerPanelSheet.DANMAKU -> "弹幕设置"
         PlayerPanelSheet.SUBTITLE -> "字幕轨道"
         PlayerPanelSheet.AUDIO -> "音轨切换"
+        PlayerPanelSheet.VERSION -> "切换版本"
+        PlayerPanelSheet.BITRATE -> "切换码率"
         PlayerPanelSheet.SHADER -> "画质与超分"
         PlayerPanelSheet.SPEED -> "播放倍速"
         PlayerPanelSheet.SKIP -> "跳过片头片尾"
@@ -216,6 +227,48 @@ fun PlayerSideSheet(
                     }
                 }
 
+                PlayerPanelSheet.VERSION -> {
+                    if (mediaVersions.isEmpty()) {
+                        item { SheetEmptyHint("当前视频暂无可选版本") }
+                    } else {
+                        items(mediaVersions, key = { it.mediaGuid }) { ver ->
+                            val selected = ver.mediaGuid == activeMediaGuid ||
+                                (activeMediaGuid.isNullOrBlank() && ver == mediaVersions.first())
+                            val sizeTag = formatSheetFileSize(ver.sizeBytes)
+                            val sub = buildList {
+                                if (sizeTag.isNotBlank()) add(sizeTag)
+                                if (ver.isStrm && !ver.label.contains("STRM", ignoreCase = true)) add("STRM")
+                                if (ver.fileName.isNotBlank()) add(ver.fileName)
+                            }.joinToString("  ")
+                            SheetOptionRow(
+                                label = ver.label,
+                                subtitle = sub,
+                                selected = selected,
+                                onClick = { onSelectVersion(ver) },
+                            )
+                        }
+                    }
+                }
+
+                PlayerPanelSheet.BITRATE -> {
+                    if (qualityOptions.isEmpty()) {
+                        item { SheetEmptyHint("当前视频仅支持原画播放") }
+                    } else {
+                        items(qualityOptions, key = { it.id }) { opt ->
+                            val selected = opt.id == activeQualityId
+                            SheetOptionRow(
+                                label = if (switchingQuality && !selected) opt.label else opt.label,
+                                subtitle = if (opt.isOriginal) "直连无损播放" else "NAS 实时转码 HLS",
+                                selected = selected,
+                                onClick = { if (!switchingQuality) onSelectQuality(opt) },
+                            )
+                        }
+                        if (switchingQuality) {
+                            item { SheetEmptyHint("正在切换码率...") }
+                        }
+                    }
+                }
+
                 PlayerPanelSheet.SUBTITLE -> {
                     item {
                         SheetOptionRow(
@@ -314,6 +367,7 @@ fun PlayerSideSheet(
 @Composable
 private fun SheetOptionRow(
     label: String,
+    subtitle: String = "",
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -327,15 +381,28 @@ private fun SheetOptionRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            color = if (selected) PlayerGlassTokens.SeekFg else Color.White.copy(alpha = 0.90f),
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Column(
             modifier = Modifier.weight(1f),
-        )
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                color = if (selected) PlayerGlassTokens.SeekFg else Color.White.copy(alpha = 0.90f),
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    color = PlayerGlassTokens.MutedText,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (selected) {
             Spacer(modifier = Modifier.width(8.dp))
             Icon(
@@ -346,6 +413,14 @@ private fun SheetOptionRow(
             )
         }
     }
+}
+
+private fun formatSheetFileSize(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+    if (gb >= 1.0) return String.format("%.1f GB", gb)
+    val mb = bytes / (1024.0 * 1024.0)
+    return String.format("%.0f MB", mb)
 }
 
 @Composable

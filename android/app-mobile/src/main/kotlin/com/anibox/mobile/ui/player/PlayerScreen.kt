@@ -61,6 +61,8 @@ import com.anibox.core.model.DanmakuItem
 import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnMediaVersion
 import com.anibox.core.model.FnPlayInfo
+import com.anibox.core.model.FnQualityBundle
+import com.anibox.core.model.FnQualityOption
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnTrackItem
 import com.anibox.core.model.MpvMediaStats
@@ -195,6 +197,12 @@ fun FullPlayerScreen(
     var nasSubtitles by remember { mutableStateOf<List<FnTrackItem>>(emptyList()) }
     var activeNasSubGuid by remember { mutableStateOf<String?>(null) }
     var loadingNasSubGuid by remember { mutableStateOf<String?>(null) }
+    var mediaVersions by remember { mutableStateOf<List<FnMediaVersion>>(emptyList()) }
+    var activeMediaGuid by remember { mutableStateOf<String?>(preferredMediaGuid) }
+    var qualityBundle by remember { mutableStateOf(FnQualityBundle()) }
+    var activeQualityId by remember { mutableStateOf("original") }
+    var activeTranscodePlayLink by remember { mutableStateOf<String?>(null) }
+    var switchingQuality by remember { mutableStateOf(false) }
     var preferredVersionHint by remember { mutableStateOf<PreferredVersionHint?>(null) }
     var autoAdvancedForGuid by remember { mutableStateOf<String?>(null) }
     var isExiting by remember { mutableStateOf(false) }
@@ -211,8 +219,13 @@ fun FullPlayerScreen(
             // 1. 先暂停并捕获当前会话代数，异步释放解码器（若期间已起播新视频则不误杀）
             val exitGen = controller.currentGeneration()
             controller.pause()
+            val quitLink = activeTranscodePlayLink
+            activeTranscodePlayLink = null
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching { controller.stopIfGeneration(exitGen) }
+                if (!quitLink.isNullOrBlank() && session != null && repository != null) {
+                    repository.quitTranscodeSession(session, quitLink)
+                }
             }
             // 2. 在黑幕遮挡下提前切回竖屏与系统栏，避免底层详情页在横屏下闪跳
             val win = activity?.window
@@ -460,10 +473,18 @@ fun FullPlayerScreen(
             }
         }
 
-        // 重置本集外挂字幕状态
+        // 重置本集外挂字幕与转码状态
         nasSubtitles = emptyList()
         activeNasSubGuid = null
         loadingNasSubGuid = null
+        mediaVersions = emptyList()
+        qualityBundle = FnQualityBundle()
+        activeQualityId = "original"
+        val prevTranscodeLink = activeTranscodePlayLink
+        activeTranscodePlayLink = null
+        if (!prevTranscodeLink.isNullOrBlank()) {
+            launch { repository.quitTranscodeSession(session, prevTranscodeLink) }
+        }
 
         statusText = "正在连接飞牛视频流..."
         // 多版本视频连播适配：
@@ -526,11 +547,14 @@ fun FullPlayerScreen(
                 Log.w("AniBoxPlay", "play/info failed: ${err.message}")
             }
 
-        // 后台拉取飞牛真实 NAS 字幕轨道列表与首集多版本特征（直播无外挂字幕轨）
-        if (playResult.getOrNull()?.isLive != true) {
+        // 后台拉取飞牛真实 NAS 字幕轨道列表、多版本清单与码率档位（直播无外挂字幕与转码档位）
+        val loadedInfo = playResult.getOrNull()
+        if (loadedInfo != null && !loadedInfo.isLive) {
+            activeMediaGuid = loadedInfo.mediaGuid.ifBlank { useMediaGuid }
             val stream = prefetchedStream ?: runCatching { repository.fetchStreamInfo(session, guid) }.getOrNull()
             if (stream != null) {
                 nasSubtitles = stream.subtitleTracks.filter { it.guid.isNotBlank() }
+                mediaVersions = stream.mediaVersions
                 if (guid == initialGuid && !preferredMediaGuid.isNullOrBlank() && stream.mediaVersions.size > 1) {
                     val idx = stream.mediaVersions.indexOfFirst { it.mediaGuid == preferredMediaGuid }
                     if (idx >= 0) {
@@ -543,6 +567,18 @@ fun FullPlayerScreen(
                             index = idx,
                         )
                     }
+                }
+            }
+            val effMediaGuid = activeMediaGuid.orEmpty()
+            if (effMediaGuid.isNotBlank()) {
+                launch {
+                    qualityBundle = runCatching {
+                        repository.fetchQualityOptions(
+                            session = session,
+                            mediaGuid = effMediaGuid,
+                            sourceBitrateBps = stream?.bitrateBps ?: 0L,
+                        )
+                    }.getOrDefault(FnQualityBundle(mediaGuid = effMediaGuid))
                 }
             }
         }
@@ -1108,6 +1144,10 @@ fun FullPlayerScreen(
                 .align(Alignment.BottomCenter)
                 .displayCutoutPadding(),
         ) {
+            val activeQualityShort = remember(qualityBundle.options, activeQualityId) {
+                qualityBundle.options.firstOrNull { it.id == activeQualityId }?.shortLabel ?: "原画"
+            }
+            val isFnVod = activePlayInfo != null && activePlayInfo?.isLive != true && activeDirectRequest == null
             PlayerBottomPanel(
                 positionSec = state.positionSec,
                 durationSec = state.durationSec,
@@ -1116,6 +1156,10 @@ fun FullPlayerScreen(
                 shaderPreset = state.shaderPreset,
                 danmakuEnabled = danmakuConfig.enabled,
                 skipActive = skipConfig.skipIntroEnabled || skipConfig.skipOutroEnabled,
+                hasVersions = isFnVod && mediaVersions.isNotEmpty(),
+                showBitrate = isFnVod,
+                bitrateLabel = activeQualityShort,
+                isTranscoding = activeQualityId != "original",
                 hasNextEpisode = nextEpisode != null,
                 hasEpisodes = episodes.size > 1,
                 activeSheet = activeSheet,
@@ -1164,6 +1208,11 @@ fun FullPlayerScreen(
                     nasSubtitles = nasSubtitles,
                     activeNasSubGuid = activeNasSubGuid,
                     loadingNasSubGuid = loadingNasSubGuid,
+                    mediaVersions = mediaVersions,
+                    activeMediaGuid = activeMediaGuid,
+                    qualityOptions = qualityBundle.options,
+                    activeQualityId = activeQualityId,
+                    switchingQuality = switchingQuality,
                     skipConfig = skipConfig,
                     episodes = episodes,
                     currentGuid = currentGuid,
@@ -1206,6 +1255,142 @@ fun FullPlayerScreen(
                                         Log.w("AniBoxPlay", "NAS subtitle dl failed: ${err.message}")
                                     }
                                 loadingNasSubGuid = null
+                            }
+                        }
+                    },
+                    onSelectVersion = { ver ->
+                        val guid = currentGuid
+                        if (guid.isNullOrBlank() || session == null || repository == null) {
+                            activeSheet = null
+                        } else if (ver.mediaGuid == activeMediaGuid && activeQualityId == "original") {
+                            activeSheet = null
+                        } else {
+                            val resumePos = state.positionSec.coerceAtLeast(0.0)
+                            val verIdx = mediaVersions.indexOfFirst { it.mediaGuid == ver.mediaGuid }.coerceAtLeast(0)
+                            preferredVersionHint = PreferredVersionHint(
+                                resolution = ver.resolution,
+                                hdr = ver.hdr,
+                                codec = ver.codec,
+                                isStrm = ver.isStrm,
+                                index = verIdx,
+                            )
+                            activeMediaGuid = ver.mediaGuid
+                            activeQualityId = "original"
+                            activeSheet = null
+                            statusText = "正在切换版本..."
+                            val oldLink = activeTranscodePlayLink
+                            activeTranscodePlayLink = null
+                            scope.launch {
+                                if (!oldLink.isNullOrBlank()) {
+                                    repository.quitTranscodeSession(session, oldLink)
+                                }
+                                repository.fetchPlayInfo(session, guid, preferredMediaGuid = ver.mediaGuid)
+                                    .onSuccess { info ->
+                                        activePlayInfo = info
+                                        statusText = null
+                                        val customUa = info.headers.entries
+                                            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                                            ?.value
+                                        val customReferer = info.headers.entries
+                                            .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                                            ?.value
+                                        val filteredHeaders = info.headers.filterKeys {
+                                            !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true)
+                                        }
+                                        controller.load(
+                                            PlaybackRequest(
+                                                url = info.streamUrl,
+                                                title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
+                                                startPositionSec = resumePos,
+                                                headers = filteredHeaders,
+                                                userAgent = customUa,
+                                                referer = customReferer,
+                                                initialShader = state.shaderPreset,
+                                            )
+                                        )
+                                        skipToast = "已切换版本：${ver.label}"
+                                        qualityBundle = runCatching {
+                                            repository.fetchQualityOptions(session, ver.mediaGuid)
+                                        }.getOrDefault(FnQualityBundle(mediaGuid = ver.mediaGuid))
+                                    }
+                                    .onFailure { err ->
+                                        statusText = null
+                                        skipToast = "切换版本失败：${err.message ?: "请重试"}"
+                                    }
+                            }
+                        }
+                    },
+                    onSelectQuality = { opt ->
+                        val info = activePlayInfo
+                        if (info == null || session == null || repository == null || opt.id == activeQualityId) {
+                            activeSheet = null
+                        } else {
+                            val resumePos = state.positionSec.coerceAtLeast(0.0)
+                            if (opt.isOriginal) {
+                                val oldLink = activeTranscodePlayLink
+                                activeTranscodePlayLink = null
+                                activeQualityId = "original"
+                                activeSheet = null
+                                scope.launch {
+                                    if (!oldLink.isNullOrBlank()) {
+                                        repository.quitTranscodeSession(session, oldLink)
+                                    }
+                                    val customUa = info.headers.entries
+                                        .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                                        ?.value
+                                    val customReferer = info.headers.entries
+                                        .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                                        ?.value
+                                    val filteredHeaders = info.headers.filterKeys {
+                                        !it.equals("User-Agent", ignoreCase = true) && !it.equals("Referer", ignoreCase = true)
+                                    }
+                                    controller.load(
+                                        PlaybackRequest(
+                                            url = info.streamUrl,
+                                            title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
+                                            startPositionSec = resumePos,
+                                            headers = filteredHeaders,
+                                            userAgent = customUa,
+                                            referer = customReferer,
+                                            initialShader = state.shaderPreset,
+                                        )
+                                    )
+                                    skipToast = "已切换至原画"
+                                }
+                            } else {
+                                switchingQuality = true
+                                scope.launch {
+                                    val fileGuid = qualityBundle.fileGuid.ifBlank { activeMediaGuid ?: info.mediaGuid }
+                                    val videoGuid = qualityBundle.videoGuid.ifBlank { info.videoGuid }
+                                    val audioGuid = qualityBundle.audioGuid.ifBlank { info.audioGuid }
+                                    repository.requestTranscodeStream(
+                                        session = session,
+                                        fileGuid = fileGuid,
+                                        videoGuid = videoGuid,
+                                        audioGuid = audioGuid,
+                                        resolution = opt.resolution,
+                                        bitrateBps = opt.bitrateBps,
+                                        startSec = resumePos,
+                                        oldPlayLinkPath = activeTranscodePlayLink,
+                                    ).onSuccess { tc ->
+                                        activeTranscodePlayLink = tc.playLinkPath
+                                        activeQualityId = opt.id
+                                        activeSheet = null
+                                        controller.load(
+                                            PlaybackRequest(
+                                                url = tc.url,
+                                                title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
+                                                startPositionSec = 0.0,
+                                                headers = tc.headers,
+                                                initialShader = state.shaderPreset,
+                                            )
+                                        )
+                                        skipToast = "已切换至 ${opt.label}"
+                                    }.onFailure { err ->
+                                        skipToast = "切换码率失败：${err.message ?: "NAS 转码不可用"}"
+                                    }
+                                    switchingQuality = false
+                                }
                             }
                         }
                     },

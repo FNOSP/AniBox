@@ -24,15 +24,22 @@ data class MobileReleaseResult(
 
 /**
  * 手机端专属 GitHub Releases 更新检查器：
- * - 拉取 FNOSP/AniBox 最近 20 条 Release，过滤掉纯桌面端发版（exe/dmg/fpk），
- *   仅识别包含手机端 `.apk` 资产或 `mobile-v` / `android-v` 标签的移动端版本；
- * - 只有发现版本号高于当前手机端 `BuildConfig.VERSION_NAME` 的手机端 Release 时，
- *   才判定 `hasUpdate = true`，杜绝桌面端发版导致的误报。
+ * - 拉取 FNOSP/AniBox 最近 20 条 Release，按项目「三端 Release 发布与更新检测规则」过滤：
+ *   1. Release 标题（name）或更新日志（body）的标题行必须包含手机端标题
+ *      （`手机端` / `移动端` / `Android` / `Mobile`），未带标题的纯桌面端/Web端发版静默忽略；
+ *   2. 必须存在非 TV 的 `.apk` 资产或移动端专属 tag（`mobile-v` / `android-v`）；
+ *   3. 优先从手机端标题行提取版本号，其次从 `.apk` 文件名或移动端专属 tag 提取，
+ *      防止多端联合发版时误用桌面端 tag 版本号；
+ * - 只有发现版本号高于当前手机端 `BuildConfig.VERSION_NAME` 时，才判定 `hasUpdate = true`。
  */
 object MobileUpdateChecker {
     private const val API_URL = "https://api.github.com/repos/FNOSP/AniBox/releases?per_page=20"
     private const val PREFS_NAME = "anibox_mobile_update_cache"
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+    private val MOBILE_TITLE_LINE_REGEX = Regex(
+        """(?im)^(?:#{1,6}\s*|【|\[)?.*?(手机端|移动端|android|mobile).*$"""
+    )
+    private val VERSION_REGEX = Regex("""(\d+\.\d+(?:\.\d+)?)""")
 
     fun loadCached(context: Context): MobileReleaseResult? {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -82,8 +89,10 @@ object MobileUpdateChecker {
                     val rel = arr.optJSONObject(i) ?: continue
                     if (rel.optBoolean("draft", false)) continue
                     val tag = rel.optString("tag_name", "").trim()
+                    val releaseTitle = rel.optString("name", "").trim()
                     val htmlUrl = rel.optString("html_url", MobileReleaseResult.RELEASES_PAGE_URL)
-                    val notes = rel.optString("body", "").trim().take(1200)
+                    val rawBody = rel.optString("body", "").trim()
+                    val notes = rawBody.take(1200)
                     val assets = rel.optJSONArray("assets")
 
                     var matchedApkUrl = ""
@@ -107,8 +116,16 @@ object MobileUpdateChecker {
                         tagLower.contains("mobile") ||
                         tagLower.contains("android")
 
-                    if (matchedApkUrl.isNotBlank() || isMobileTag) {
-                        val ver = extractVersion(tag, matchedApkName)
+                    val matchedTitleLine = findMobileTitleLine(releaseTitle, rawBody)
+                    val hasMobileTitle = matchedTitleLine != null
+
+                    if (hasMobileTitle && (matchedApkUrl.isNotBlank() || isMobileTag)) {
+                        val ver = extractMobileVersion(
+                            titleLine = matchedTitleLine.orEmpty(),
+                            apkName = matchedApkName,
+                            tag = tag,
+                            isMobileTag = isMobileTag,
+                        )
                         if (ver.isNotBlank()) {
                             val candidate = MobileReleaseResult(
                                 hasMobileRelease = true,
@@ -153,11 +170,36 @@ object MobileUpdateChecker {
             .apply()
     }
 
-    private fun extractVersion(tag: String, apkName: String): String {
-        val regex = Regex("""(\d+\.\d+(?:\.\d+)?)""")
-        return regex.find(tag)?.groupValues?.getOrNull(1)
-            ?: regex.find(apkName)?.groupValues?.getOrNull(1)
-            ?: ""
+    private fun findMobileTitleLine(releaseTitle: String, body: String): String? {
+        if (releaseTitle.isNotBlank()) {
+            MOBILE_TITLE_LINE_REGEX.find(releaseTitle)?.value?.let { return it }
+        }
+        for (line in body.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+            val isHeading = trimmed.startsWith("#") ||
+                trimmed.startsWith("【") ||
+                trimmed.startsWith("[") ||
+                trimmed.startsWith("**")
+            if (isHeading && MOBILE_TITLE_LINE_REGEX.containsMatchIn(trimmed)) {
+                return trimmed
+            }
+        }
+        return null
+    }
+
+    private fun extractMobileVersion(
+        titleLine: String,
+        apkName: String,
+        tag: String,
+        isMobileTag: Boolean,
+    ): String {
+        VERSION_REGEX.find(titleLine)?.groupValues?.getOrNull(1)?.let { return it }
+        VERSION_REGEX.find(apkName)?.groupValues?.getOrNull(1)?.let { return it }
+        if (isMobileTag) {
+            VERSION_REGEX.find(tag)?.groupValues?.getOrNull(1)?.let { return it }
+        }
+        return ""
     }
 
     fun compareVersion(a: String, b: String): Int {

@@ -24560,3 +24560,14 @@ esourcespp.asar`
   3. 打包与验收：版本号递增至 `v1.18`（`versionCode=19`），归档至 `release/AniBox-1.18.apk` 并覆盖安装冷启动验收
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/theme/ThemeTransitionHost.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/MainActivity.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/TabletProfileSplitScreen.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（28s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.18.apk`（46,783,103 字节，SHA-256 `A4DC69BD945080FF2703E7B7587F6AAB4EEEF03D1EF6CACF6C62FCBD6627BFB4`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2906
+
+- 时间：2026-12-17 17:06
+- 摘要：
+  1. 三端发布与更新检测规则（项目规则）：在 `AGENTS.md` 固化桌面端、Web 端、手机端 Release 更新日志标题规范与防误报匹配原则（必须命中本端标题且独立提取本端版本号才提示更新）
+  2. 手机端标题匹配检查（app-mobile）：重构 `MobileUpdateChecker` 校验 Release `name` / `body` 标题行需包含 `手机端`/`移动端`/`Android`/`Mobile` 且存在非 TV `.apk` 或移动端 tag，优先从手机端标题行与 APK 文件名提取版本号，避免多端联合发版误用桌面端 tag
+  3. 手机端应用内下载与安装闭环（app-mobile）：新增 `MobileApkUpdater`（OkHttp 流式下载、302 重定向、进度/速度回调、取消下载、缓存复用与 `FileProvider` 拉起系统安装器），配置 `REQUEST_INSTALL_PACKAGES` 权限与 `res/xml/file_paths.xml`，改造 `CheckUpdateDialog` 支持下载进度条、取消、权限引导与一键安装
+  4. 去除版本号 debug 后缀并打包验收（app-mobile）：移除 `CheckUpdateDialog` 与 `HomeGuestView` 界面展示中的 `BuildConfig.BUILD_TYPE`（`debug`）；版本号递增至 `v1.19`（`versionCode=20`），归档至 `release/AniBox-1.19.apk` 并覆盖安装、冷启动拉起模拟器验收
+- 主要文件：`AGENTS.md`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/src/main/AndroidManifest.xml`、`android/app-mobile/src/main/res/xml/file_paths.xml`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileApkUpdater.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/HomeGuestView.kt`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（35s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.19.apk`（46,806,807 字节，SHA-256 `E85DE206DA2AD9CE63DEE9419BB2CDDAC781F83FBF33C8BC5AF78C17CDD8944A`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

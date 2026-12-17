@@ -24727,3 +24727,13 @@ esourcespp.asar`
   2. 同步更新 `docs/wiki/update-check.json` 版本至 `4.7.0`（2026-12-17）并写入完整 `notes`
 - 主要文件：`docs/wiki/CHANGELOG_v4.7.0.md`、`docs/wiki/update-check.json`
 - 验证：`package.json` / `tauri.conf.json` / `Cargo.toml` 版本号确认为 `4.7.0`；`update-check.json` JSON 解析校验通过
+
+
+## lc-2922
+
+- 时间：2026-12-17 22:03
+- 摘要：
+  1. 为 `docs/wiki/CHANGELOG_v4.7.0.md` 三端更新日志全部条目补齐对应的 `lc-xxxx` 提交编号（核对自真实 git tag 记录）
+  2. 同步更新 `docs/wiki/update-check.json` 正文
+- 主要文件：`docs/wiki/CHANGELOG_v4.7.0.md`、`docs/wiki/update-check.json`
+- 验证：`update-check.json` JSON 解析校验通过，并推送至 GitHub `origin/main`

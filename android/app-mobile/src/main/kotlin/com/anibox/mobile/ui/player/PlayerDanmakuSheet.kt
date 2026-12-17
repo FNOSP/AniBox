@@ -1,5 +1,10 @@
 package com.anibox.mobile.ui.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -597,6 +602,65 @@ fun PlayerDanmakuSheetContent(
                 checked = config.massiveMode,
                 onCheckedChange = { onUpdateConfig(config.copy(massiveMode = it)) },
             )
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+
+        // 6. 画中画弹幕开关与小窗自定义微调
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DmSwitchRow(
+                label = "画中画显示弹幕",
+                checked = config.pipEnabled,
+                onCheckedChange = { onUpdateConfig(config.copy(pipEnabled = it)) },
+            )
+            AnimatedVisibility(
+                visible = config.pipEnabled,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DmSliderRow(
+                        label = "小窗字号",
+                        valueText = "${String.format(Locale.US, "%.1f", config.pipFontSizeSp)} sp",
+                        value = config.pipFontSizeSp,
+                        range = 7f..16f,
+                        onValueChange = {
+                            val snapped = (it * 2f).roundToInt() / 2f
+                            onUpdateConfig(config.copy(pipFontSizeSp = snapped))
+                        },
+                    )
+                    DmSliderRow(
+                        label = "小窗不透明度",
+                        valueText = "${(config.pipOpacity * 100).roundToInt()}%",
+                        value = config.pipOpacity,
+                        range = 0.2f..1.0f,
+                        onValueChange = { onUpdateConfig(config.copy(pipOpacity = it)) },
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        DmSectionLabel("小窗显示区域")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            AREA_OPTIONS.forEach { (ratio, label) ->
+                                DmSegmentChip(
+                                    label = label,
+                                    selected = abs(config.pipAreaRatio - ratio) < 0.05f,
+                                    onClick = { onUpdateConfig(config.copy(pipAreaRatio = ratio)) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

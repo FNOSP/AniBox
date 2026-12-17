@@ -53,12 +53,20 @@ class MainActivity : ComponentActivity() {
 
     private val pipControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != PlayerPipHelper.ACTION_PIP_CONTROL) return
+            if (!PlayerPipHelper.isValidControlIntent(intent)) return
             if (!::playerController.isInitialized) return
-            when (intent.getIntExtra(PlayerPipHelper.EXTRA_CONTROL_TYPE, -1)) {
-                PlayerPipHelper.CONTROL_PLAY_PAUSE -> playerController.togglePause()
-                PlayerPipHelper.CONTROL_SEEK_BACK -> playerController.seekRelative(-10.0)
-                PlayerPipHelper.CONTROL_SEEK_FORWARD -> playerController.seekRelative(10.0)
+            when (intent?.getIntExtra(PlayerPipHelper.EXTRA_CONTROL_TYPE, -1)) {
+                PlayerPipHelper.CONTROL_PLAY_PAUSE -> {
+                    playerController.togglePause()
+                    val s = playerController.state.value
+                    PlayerPipHelper.updateParamsSafely(
+                        activity = this@MainActivity,
+                        videoWidth = s.videoWidth,
+                        videoHeight = s.videoHeight,
+                        isPlaying = s.isPlaying,
+                        autoEnter = s.isPlaying,
+                    )
+                }
             }
         }
     }
@@ -101,11 +109,12 @@ class MainActivity : ComponentActivity() {
             cacheDir = applicationContext.cacheDir,
         )
         playerController = MpvPlayerController(context = this, isTv = false)
+        // PiP RemoteAction 由 SystemUI 跨进程触发，必须使用 RECEIVER_EXPORTED（内部通过随机 nonce 校验来源）
         ContextCompat.registerReceiver(
             this,
             pipControlReceiver,
             IntentFilter(PlayerPipHelper.ACTION_PIP_CONTROL),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
 
         setContent {

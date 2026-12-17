@@ -11,23 +11,30 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.util.Rational
 import androidx.annotation.RequiresApi
+import java.util.UUID
 
 /**
  * 画中画（PiP）统一参数与媒体控制动作构建器：
  * - 自动将横屏/竖屏/超宽屏视频比例钳位到 Android PiP 合法范围 [1/2.39, 2.39/1]；
- * - 提供快退 10 秒 / 播放或暂停 / 快进 10 秒系统小窗控制按钮；
- * - 在 Android 12+ 上自动配置无缝缩放与播放态自动进入小窗。
+ * - 底部仅保留最核心的「播放 / 暂停」1 个控制按钮，避免遮挡小窗画面；
+ * - 附带进程内随机 nonce，配合 RECEIVER_EXPORTED 确保 SystemUI 跨进程点击 100% 必达且防外部伪造。
  */
 object PlayerPipHelper {
     const val ACTION_PIP_CONTROL = "com.anibox.mobile.ACTION_PIP_CONTROL"
     const val EXTRA_CONTROL_TYPE = "control_type"
+    private const val EXTRA_NONCE = "pip_nonce"
 
     const val CONTROL_PLAY_PAUSE = 1
-    const val CONTROL_SEEK_BACK = 2
-    const val CONTROL_SEEK_FORWARD = 3
+
+    private val sessionNonce: String = UUID.randomUUID().toString()
 
     private const val MIN_ASPECT_RATIO = 0.42f // Android 要求 >= 1/2.39 (~0.4184)
     private const val MAX_ASPECT_RATIO = 2.38f // Android 要求 <= 2.39/1
+
+    fun isValidControlIntent(intent: Intent?): Boolean {
+        return intent?.action == ACTION_PIP_CONTROL &&
+            intent.getStringExtra(EXTRA_NONCE) == sessionNonce
+    }
 
     /** 将真实视频宽高转换为 Android PiP 合法的 Rational（兼容竖屏 9:16 与宽屏 21:9） */
     fun computeSafeAspectRatio(videoWidth: Int, videoHeight: Int): Rational {
@@ -52,24 +59,10 @@ object PlayerPipHelper {
         val actions = listOf(
             createAction(
                 context = context,
-                iconRes = android.R.drawable.ic_media_rew,
-                title = "快退10秒",
-                controlType = CONTROL_SEEK_BACK,
-                requestCode = 1001,
-            ),
-            createAction(
-                context = context,
                 iconRes = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 title = if (isPlaying) "暂停" else "播放",
                 controlType = CONTROL_PLAY_PAUSE,
                 requestCode = 1002,
-            ),
-            createAction(
-                context = context,
-                iconRes = android.R.drawable.ic_media_ff,
-                title = "快进10秒",
-                controlType = CONTROL_SEEK_FORWARD,
-                requestCode = 1003,
             ),
         )
 
@@ -154,6 +147,7 @@ object PlayerPipHelper {
         val intent = Intent(ACTION_PIP_CONTROL)
             .setPackage(context.packageName)
             .putExtra(EXTRA_CONTROL_TYPE, controlType)
+            .putExtra(EXTRA_NONCE, sessionNonce)
         val pendingIntent = PendingIntent.getBroadcast(
             context,
             requestCode,

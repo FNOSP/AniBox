@@ -87,6 +87,7 @@ fun DanmakuHubDialog(
                     showSourcesPage = true
                 },
             )
+            DanmakuDeployGuideCard()
         }
 
         AnimatedVisibility(

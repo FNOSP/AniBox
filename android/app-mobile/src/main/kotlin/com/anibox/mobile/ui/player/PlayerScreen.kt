@@ -208,6 +208,7 @@ fun FullPlayerScreen(
     var switchingQuality by remember { mutableStateOf(false) }
     var preferredVersionHint by remember { mutableStateOf<PreferredVersionHint?>(null) }
     var autoAdvancedForGuid by remember { mutableStateOf<String?>(null) }
+    var loadedMediaKey by remember { mutableStateOf<String?>(null) }
     var manualShaderTouched by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
     // null = 跟随视频宽高比自动（竖屏视频竖屏播、横屏视频横屏播），true = 手动竖屏，false = 手动横屏
@@ -401,6 +402,8 @@ fun FullPlayerScreen(
         episodeTag = targetEp.name
         episodeTitle = ctx.workTitle
         loadErrorText = null
+        loadedMediaKey = null
+        controller.prepareForSwitch()
         statusText = "正在解析 ${targetEp.name}..."
         OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, targetEp.url)
         scope.launch {
@@ -416,6 +419,7 @@ fun FullPlayerScreen(
                     )
                 },
                 onFailure = { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     statusText = null
                     loadErrorText = err.message ?: "解析 ${targetEp.name} 失败"
                 },
@@ -427,6 +431,8 @@ fun FullPlayerScreen(
     LaunchedEffect(currentGuid, session?.token, activeDirectRequest, retryTick, fromStart, preferredMediaGuid) {
         loadErrorText = null
         autoAdvancedForGuid = null
+        loadedMediaKey = null
+        controller.prepareForSwitch()
         manualShaderTouched = false
         val targetInitialShader = defaultShader
         controller.applyShader(targetInitialShader)
@@ -446,6 +452,7 @@ fun FullPlayerScreen(
             }
             statusText = null
             val directShader = if (req.initialShader != ShaderPreset.OFF) req.initialShader else targetInitialShader
+            loadedMediaKey = currentGuid ?: req.url
             controller.load(
                 req.copy(initialShader = directShader)
             )
@@ -456,6 +463,7 @@ fun FullPlayerScreen(
             episodeTag = "示例视频"
             episodeTitle = ""
             statusText = null
+            loadedMediaKey = DEFAULT_SAMPLE_URL
             controller.load(
                 PlaybackRequest(
                     url = DEFAULT_SAMPLE_URL,
@@ -577,6 +585,7 @@ fun FullPlayerScreen(
                     ?.takeIf { it.isNotBlank() }
                     ?: prefetchedStream?.videoTracks?.firstOrNull()?.detail?.takeIf { it.isNotBlank() }
                     ?: prefetchedStream?.bitDepth?.takeIf { it.contains("10") || it.contains("12") }
+                loadedMediaKey = guid
                 controller.load(
                     PlaybackRequest(
                         url = info.streamUrl,
@@ -591,6 +600,7 @@ fun FullPlayerScreen(
                 )
             }
             .onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 statusText = null
                 loadErrorText = err.message ?: "视频流加载失败"
                 Log.w("AniBoxPlay", "play/info failed: ${err.message}")
@@ -843,12 +853,15 @@ fun FullPlayerScreen(
         state.isLoading,
         state.durationSec,
         currentGuid,
+        loadedMediaKey,
         activeOnlineIndex,
         nextEpisode?.guid,
         isExiting,
     ) {
         if (!state.eofReached || isExiting || state.isLoading || state.durationSec < 1.0) return@LaunchedEffect
         val key = currentGuid ?: activeDirectRequest?.url ?: return@LaunchedEffect
+        // 严格校验当前播放器状态确实属于本集，防止异步切集期间上一集的 eofReached=true 触发连续跳集
+        if (loadedMediaKey != key) return@LaunchedEffect
         if (autoAdvancedForGuid == key) return@LaunchedEffect
         autoAdvancedForGuid = key
 
@@ -856,6 +869,8 @@ fun FullPlayerScreen(
             val nextIdx = activeOnlineIndex + 1
             if (nextIdx in onlinePlayContext.episodes.indices) {
                 skipToast = "本集已播完，正在连播下一集"
+                loadedMediaKey = null
+                controller.prepareForSwitch()
                 switchOnlineEpisode(nextIdx)
             } else {
                 controlsVisible = true
@@ -870,6 +885,8 @@ fun FullPlayerScreen(
             } else {
                 "本集已播完，即将播放第 ${next.episodeNumber} 集"
             }
+            loadedMediaKey = null
+            controller.prepareForSwitch()
             currentGuid = next.guid
         } else {
             controlsVisible = true
@@ -883,9 +900,11 @@ fun FullPlayerScreen(
         state.isPlaying,
         skipConfig,
         currentGuid,
+        loadedMediaKey,
         nextEpisode?.guid,
     ) {
         val guid = currentGuid ?: return@LaunchedEffect
+        if (loadedMediaKey != guid) return@LaunchedEffect
         if (!state.isPlaying || state.durationSec < 30.0) return@LaunchedEffect
 
         if (skipConfig.skipIntroEnabled && skipConfig.introSec >= 5 && introSkippedForGuid != guid) {
@@ -904,7 +923,13 @@ fun FullPlayerScreen(
                 outroSkippedForGuid = guid
                 val next = nextEpisode
                 if (next != null) {
-                    skipToast = "已跳过片尾，即将播放第 ${next.episodeNumber} 集"
+                    skipToast = if (next.seasonNumber == 0) {
+                        "已跳过片尾，即将播放：${next.title.ifBlank { "下一个视频" }}"
+                    } else {
+                        "已跳过片尾，即将播放第 ${next.episodeNumber} 集"
+                    }
+                    loadedMediaKey = null
+                    controller.prepareForSwitch()
                     currentGuid = next.guid
                 } else {
                     skipToast = "已到达片尾"

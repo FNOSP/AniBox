@@ -55,7 +55,7 @@ import { SubtitlePickerModal } from "../common/SubtitlePickerModal";
 import { fmtDur, pick } from "../../lib/format";
 // [lc-1832] 单集手动「已看」：飞牛接口降级时标记落 watched.json，这里拉本地覆盖集合
 import { loadWatchedOverrides, setWatchedOverride } from "../../lib/watched";
-import { bgmImg, imgUrl, NAS_HERO_IMG_WIDTH, pickLargestImg, tmdbBackdropSize, tmdbImg } from "../../lib/images";
+import { bgmImg, imgUrl, NAS_HERO_IMG_WIDTH, pickLargestImg, syncTmdbBackdropQuality, tmdbBackdropSize, tmdbImg } from "../../lib/images";
 import { DUR, prefersReducedMotion } from "../../lib/motion";
 import {
   artworkOwner,
@@ -3205,14 +3205,16 @@ export function DetailView({
   const tmdbPosterImg = tmdbHeroPoster ? tmdbImg(tmdbHeroPoster, "w500") : "";
   const seasonOwnPoster =
     isSeries && seasons.length > 1 && seasonPosterPath ? imgUrl(seasonPosterPath) : "";
-  const stableBackdrop = resolveStableVisual({
-    preferred: prefBackdrop,
-    tmdbImage: tmdbBackdropImg,
-    fallbackImage: movieBackdrop,
-    artworkSettled,
-    tmdbDone,
-    fallbackTimedOut: visualFallbackReady,
-  });
+  const stableBackdrop = syncTmdbBackdropQuality(
+    resolveStableVisual({
+      preferred: prefBackdrop,
+      tmdbImage: tmdbBackdropImg,
+      fallbackImage: movieBackdrop,
+      artworkSettled,
+      tmdbDone,
+      fallbackTimedOut: visualFallbackReady,
+    }),
+  );
   const stablePoster = resolveStableVisual({
     preferred: prefPoster,
     priorityFallback: seasonOwnPoster,

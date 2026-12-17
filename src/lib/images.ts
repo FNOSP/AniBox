@@ -16,7 +16,7 @@ export function imgUrl(p?: string | null, w?: number): string {
     p.startsWith("http://artwork.localhost") ||
     p.startsWith("artwork://")
   )
-    return p;
+    return syncTmdbBackdropQuality(p);
   // [lc-1600] 其它绝对 URL（http/https）同样直通：AniList 封面/横图（s4.anilist.co 等）不在
   //   fntvimg 的三个上游（NAS / TMDB / Bangumi）里，包一层只会变成 `.../https://...` 的 404 路径。
   //   与 CastTab 的 `avatar.startsWith("http") ? avatar : imgUrl(avatar)` 是同一语义。
@@ -90,6 +90,13 @@ export function setHdStills4kEnabled(enabled: boolean): void {
 /** 详情页头图 / 首页轮播等全屏横图的 TMDB 尺寸档位：开启 4K 返回 original，否则 w1280。 */
 export function tmdbBackdropSize(): "original" | "w1280" {
   return isHdStills4kEnabled() ? "original" : "w1280";
+}
+
+/** 将已拼好的 TMDB 横图/剧照 URL（含本地缓存旧地址）按当前「4K 高清剧照」开关实时对齐为 original 或 w1280。 */
+export function syncTmdbBackdropQuality(url: string): string {
+  if (!url) return "";
+  const target = tmdbBackdropSize();
+  return url.replace(/(\/__tmdb\/t\/p\/)(original|w1280)(\/)/, `$1${target}$3`);
 }
 
 export function tmdbImg(path: string, size: string): string {

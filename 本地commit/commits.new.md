@@ -24590,3 +24590,12 @@ esourcespp.asar`
   2. Web 端 4K 高清剧照开关（fpk）：`admin.go` `userPrefSettingKeys` 放行 `hdStills4k`，`AppearanceSection.tsx` 新增「4K 高清剧照」开关；`fpk/webapp/src/lib/images.ts` 新增 `tmdbBackdropSize()` 并接入 `App.tsx`、`HomePage.tsx`、`DetailView.tsx`、`MovieHero.tsx`、`MovieHeroEditorial.tsx` 与 `detailArtwork.ts`
 - 主要文件：`src-tauri/src/config.rs`、`src-tauri/src/lib.rs`、`src/types.ts`、`src/lib/settings.ts`、`src/lib/images.ts`、`src/App.tsx`、`src/components/settings/SettingsPanel.tsx`、`src/components/detail/DetailView.tsx`、`src/components/detail/MovieHero.tsx`、`src/components/detail/MovieHeroEditorial.tsx`、`fpk/src/go/internal/admin/admin.go`、`fpk/webapp/src/types.ts`、`fpk/webapp/src/lib/settings.ts`、`fpk/webapp/src/lib/images.ts`、`fpk/webapp/src/App.tsx`、`fpk/webapp/src/components/settings/AppearanceSection.tsx`、`fpk/webapp/src/pages/HomePage.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`、`fpk/webapp/src/components/detail/MovieHero.tsx`、`fpk/webapp/src/components/detail/MovieHeroEditorial.tsx`、`fpk/webapp/src/lib/detailArtwork.ts`
 - 验证：桌面端 `npx tsc --noEmit` 通过；`cargo check` 通过（25.42s）；Web 端 `npx tsc --noEmit -p tsconfig.build.json` 与 `go vet ./internal/admin/...` 通过
+
+## lc-2909
+
+- 时间：2026-12-17 17:49
+- 摘要：
+  1. 修复开启「4K 高清剧照」后受旧缓存影响无变化的问题（桌面端 & Web 端）：在 `src/lib/images.ts` 与 `fpk/webapp/src/lib/images.ts` 新增 `syncTmdbBackdropQuality()`，并在 `imgUrl()` 代理出口实时将 `/__tmdb/t/p/w1280/` 与 `/__tmdb/t/p/original/` 按开关对齐
+  2. 轮播与详情页热切换：在桌面端 `App.tsx`、`DetailView.tsx` 与 Web 端 `HomePage.tsx`、`DetailView.tsx` 对 `composeCarouselMedia` 与 `stableBackdrop` 产出实时同步高清尺寸；Web 端切换开关时派发 `anibox:hd-stills-changed` 事件驱动常驻首页即时刷新
+- 主要文件：`src/lib/images.ts`、`src/App.tsx`、`src/components/detail/DetailView.tsx`、`fpk/webapp/src/lib/images.ts`、`fpk/webapp/src/pages/HomePage.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`
+- 验证：桌面端 `npx tsc --noEmit` 通过；Web 端 `npx tsc --noEmit -p tsconfig.build.json` 通过

@@ -24686,3 +24686,14 @@ esourcespp.asar`
   1. 更新项目发版规则（`AGENTS.md`）：将 Web 端与手机端版本规则改为「没说发布严禁提升版本号」，仅在用户明确要求发布或指定升版时才递增 `versionName`/`versionCode` 与 `fpk/manifest` 版本
 - 主要文件：`AGENTS.md`
 - 验证：已核对规则文本生效
+
+
+## lc-2918
+
+- 时间：2026-12-17 21:37
+- 摘要：
+  1. 接入腾讯 CNB（`cnb.cool`）国内满速发版通道：`secrets/cnb.local` 保存本地凭据（绝不入库），`AGENTS.md` 写入手机端 `.apk` 与桌面端 `.exe` 发版自动传包规则
+  2. 新增自动传包工具 `tools/publish-cnb-release.mjs`：支持空仓库自动初始化 `main`、查找/创建 CNB Release、申请预签名上传 URL 并上传校验大文件附件，返回国内直链
+  3. 实测上传与官网接通：已将 `AniBox-1.27.apk`（`mobile-v1.27`）与 `AniBox_4.6.2_x64-setup.exe`（`v4.6.2`）上传至 `anibox-releases/app`，同步更新官网 KV `app:mobile:latest`（CNB 主源 + CF R2 备源）与 `app:desktop:latest`（CNB 主源），并部署 `Fntv-net` Worker 生效
+- 主要文件：`tools/publish-cnb-release.mjs`、`AGENTS.md`（本地规则，未入库）
+- 验证：CNB Release 上传 `AniBox-1.27.apk`（46,904,995 字节）与 `AniBox_4.6.2_x64-setup.exe`（86,533,435 字节）均成功；`Fntv-net` `test-app-version.mjs` 30 通过 0 失败

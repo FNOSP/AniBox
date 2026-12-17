@@ -100,8 +100,8 @@ android {
         applicationId = "com.anibox.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.23"
+        versionCode = 25
+        versionName = "1.24"
         buildConfigField("String", "FN_AUTHX_KEY", fnAuthxKey.asBuildConfigString())
         buildConfigField("String", "FN_AUTHX_SECRET", fnAuthxSecret.asBuildConfigString())
         buildConfigField("String", "FNTV_TMDB_SECRET", tmdbMirrorSecret.asBuildConfigString())

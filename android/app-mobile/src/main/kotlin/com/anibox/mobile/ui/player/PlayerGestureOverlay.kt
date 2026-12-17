@@ -3,8 +3,10 @@ package com.anibox.mobile.ui.player
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -26,6 +28,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -34,8 +37,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+/** 收紧双击判定窗口至 180ms，兼顾双击暂停与快速单击显隐控制栏防误触 */
+private const val PLAYER_DOUBLE_TAP_TIMEOUT_MS = 180L
 
 private enum class GestureMode { NONE, SEEK, BRIGHTNESS, VOLUME }
 
@@ -55,6 +63,7 @@ private data class GestureHud(
 @Composable
 fun PlayerGestureOverlay(
     locked: Boolean,
+    sheetOpen: Boolean = false,
     positionSec: Double,
     durationSec: Double,
     onSingleTap: () -> Unit,
@@ -73,6 +82,8 @@ fun PlayerGestureOverlay(
 
     val latestPositionSec by rememberUpdatedState(positionSec)
     val latestDurationSec by rememberUpdatedState(durationSec)
+    val latestLocked by rememberUpdatedState(locked)
+    val latestSheetOpen by rememberUpdatedState(sheetOpen)
     val latestOnSingleTap by rememberUpdatedState(onSingleTap)
     val latestOnDoubleTap by rememberUpdatedState(onDoubleTap)
     val latestOnSeekCommit by rememberUpdatedState(onSeekCommit)
@@ -81,11 +92,36 @@ fun PlayerGestureOverlay(
         modifier = modifier
             .fillMaxSize()
             .onSizeChanged { boxSize = it }
-            .pointerInput(locked) {
-                detectTapGestures(
-                    onTap = { latestOnSingleTap() },
-                    onDoubleTap = { if (!locked) latestOnDoubleTap() },
-                )
+            .pointerInput(Unit) {
+                val maxDoubleTapDistancePx = 48.dp.toPx()
+                awaitEachGesture {
+                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    val firstUp = waitForUpOrCancellation() ?: return@awaitEachGesture
+                    // 锁屏或侧栏打开时直接 0ms 响应单击，不等待双击判定
+                    if (latestLocked || latestSheetOpen) {
+                        latestOnSingleTap()
+                        return@awaitEachGesture
+                    }
+                    val secondDown = withTimeoutOrNull(PLAYER_DOUBLE_TAP_TIMEOUT_MS) {
+                        awaitFirstDown(requireUnconsumed = false)
+                    }
+                    if (secondDown == null) {
+                        latestOnSingleTap()
+                    } else {
+                        val secondUp = waitForUpOrCancellation()
+                        if (secondUp != null) {
+                            val dist = hypot(
+                                (secondDown.position.x - firstUp.position.x).toDouble(),
+                                (secondDown.position.y - firstUp.position.y).toDouble(),
+                            )
+                            if (dist <= maxDoubleTapDistancePx) {
+                                latestOnDoubleTap()
+                            } else {
+                                latestOnSingleTap()
+                            }
+                        }
+                    }
+                }
             }
             .pointerInput(locked) {
                 if (locked) return@pointerInput

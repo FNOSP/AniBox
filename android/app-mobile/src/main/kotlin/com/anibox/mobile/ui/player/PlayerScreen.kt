@@ -10,6 +10,9 @@ import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -108,6 +111,7 @@ fun FullPlayerScreen(
     defaultShader: ShaderPreset = ShaderPreset.OFF,
     autoAnimeShaderEnabled: Boolean = true,
     isInPipMode: Boolean = false,
+    onSubtitleScaleChanged: (Float) -> Unit = {},
     onProgressReported: () -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -143,6 +147,7 @@ fun FullPlayerScreen(
     }
     val skipStore = remember(context) { SkipConfigStore(context) }
     val danmakuStore = remember(context) { DanmakuConfigStore(context) }
+    val trackMemoryStore = remember(context) { TrackPreferenceMemoryStore(context) }
 
     val onlineEpisodesMapped = remember(onlinePlayContext) {
         onlinePlayContext?.episodes?.mapIndexed { idx, ep ->
@@ -200,6 +205,11 @@ fun FullPlayerScreen(
     var nasSubtitles by remember { mutableStateOf<List<FnTrackItem>>(emptyList()) }
     var activeNasSubGuid by remember { mutableStateOf<String?>(null) }
     var loadingNasSubGuid by remember { mutableStateOf<String?>(null) }
+    var nasSubtitlesLoadedForKey by remember { mutableStateOf<String?>(null) }
+    var audioRestoredForKey by remember { mutableStateOf<String?>(null) }
+    var subtitleAppliedForKey by remember { mutableStateOf<String?>(null) }
+    var userTouchedAudioForKey by remember { mutableStateOf<String?>(null) }
+    var userTouchedSubtitleForKey by remember { mutableStateOf<String?>(null) }
     var mediaVersions by remember { mutableStateOf<List<FnMediaVersion>>(emptyList()) }
     var activeMediaGuid by remember { mutableStateOf<String?>(preferredMediaGuid) }
     var qualityBundle by remember { mutableStateOf(FnQualityBundle()) }
@@ -432,6 +442,11 @@ fun FullPlayerScreen(
         loadErrorText = null
         autoAdvancedForGuid = null
         loadedMediaKey = null
+        nasSubtitlesLoadedForKey = null
+        audioRestoredForKey = null
+        subtitleAppliedForKey = null
+        userTouchedAudioForKey = null
+        userTouchedSubtitleForKey = null
         controller.prepareForSwitch()
         manualShaderTouched = false
         val targetInitialShader = defaultShader
@@ -452,7 +467,9 @@ fun FullPlayerScreen(
             }
             statusText = null
             val directShader = if (req.initialShader != ShaderPreset.OFF) req.initialShader else targetInitialShader
-            loadedMediaKey = currentGuid ?: req.url
+            val key = currentGuid ?: req.url
+            loadedMediaKey = key
+            nasSubtitlesLoadedForKey = key
             controller.load(
                 req.copy(initialShader = directShader)
             )
@@ -464,6 +481,7 @@ fun FullPlayerScreen(
             episodeTitle = ""
             statusText = null
             loadedMediaKey = DEFAULT_SAMPLE_URL
+            nasSubtitlesLoadedForKey = DEFAULT_SAMPLE_URL
             controller.load(
                 PlaybackRequest(
                     url = DEFAULT_SAMPLE_URL,
@@ -628,6 +646,7 @@ fun FullPlayerScreen(
                     }
                 }
             }
+            nasSubtitlesLoadedForKey = guid
             val effMediaGuid = activeMediaGuid.orEmpty()
             if (effMediaGuid.isNotBlank()) {
                 launch {
@@ -656,6 +675,148 @@ fun FullPlayerScreen(
                         skipToast = "检测到动漫，已自动开启超分"
                     }
                 }
+            }
+        }
+    }
+
+    fun resolveTrackItemKey(): String =
+        loadedMediaKey ?: currentGuid ?: activeDirectRequest?.url.orEmpty()
+
+    fun resolveTrackSeriesKey(): String =
+        cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() })
+
+    suspend fun loadAndAttachNasSubtitle(
+        sub: FnTrackItem,
+        expectedMediaKey: String,
+        fromUser: Boolean,
+    ): Boolean {
+        val activeSession = session ?: return false
+        val activeRepo = repository ?: return false
+        loadingNasSubGuid = sub.guid
+        return try {
+            val ext = sub.codec.lowercase().takeIf { it in listOf("ass", "ssa", "srt", "vtt") } ?: "sub"
+            val outFile = File(context.cacheDir, "subs/${sub.guid}.$ext")
+            val fileResult = if (outFile.exists() && outFile.length() > 0L) {
+                Result.success(outFile)
+            } else {
+                activeRepo.downloadSubtitle(activeSession, sub.guid, outFile)
+            }
+            var attached = false
+            fileResult
+                .onSuccess { file ->
+                    if (loadedMediaKey == expectedMediaKey && (fromUser || userTouchedSubtitleForKey != expectedMediaKey)) {
+                        controller.addAssSubtitle(
+                            path = file.absolutePath,
+                            select = true,
+                            title = sub.title.ifBlank { sub.language.ifBlank { "外挂字幕" } },
+                        )
+                        activeNasSubGuid = sub.guid
+                        attached = true
+                        if (fromUser) {
+                            val idx = nasSubtitles.indexOfFirst { it.guid == sub.guid }
+                            trackMemoryStore.saveSubtitle(
+                                itemKey = expectedMediaKey,
+                                seriesKey = resolveTrackSeriesKey(),
+                                subtitle = SavedSubtitlePref(
+                                    kind = SavedSubtitleKind.NAS,
+                                    guid = sub.guid,
+                                    title = sub.title,
+                                    lang = sub.language,
+                                    codec = sub.codec,
+                                    index = idx,
+                                    isExternal = sub.isExternal,
+                                ),
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    Log.w("AniBoxPlay", "NAS subtitle dl failed: ${err.message}")
+                }
+            attached
+        } finally {
+            if (loadingNasSubGuid == sub.guid) {
+                loadingNasSubGuid = null
+            }
+        }
+    }
+
+    // 音轨记忆自动恢复：文件就绪拿到音轨列表后，按单集/同系列记忆自动切回上次音轨
+    LaunchedEffect(loadedMediaKey, state.audioTracks, state.isLoading, seriesTitle) {
+        val key = loadedMediaKey ?: return@LaunchedEffect
+        if (state.isLoading || state.audioTracks.isEmpty()) return@LaunchedEffect
+        if (audioRestoredForKey == key || userTouchedAudioForKey == key) return@LaunchedEffect
+        audioRestoredForKey = key
+        val savedAudio = trackMemoryStore.load(key, resolveTrackSeriesKey())?.audio ?: return@LaunchedEffect
+        val matched = TrackPreferenceMemoryStore.matchSavedAudioTrack(state.audioTracks, savedAudio) ?: return@LaunchedEffect
+        if (matched.id != state.currentAid) {
+            controller.selectAudioTrack(matched.id)
+        }
+    }
+
+    // 字幕记忆自动恢复 + 外挂字幕（jpsc / jptc 等）默认自动加载
+    LaunchedEffect(
+        loadedMediaKey,
+        nasSubtitlesLoadedForKey,
+        state.isLoading,
+        state.subtitleTracks,
+        nasSubtitles,
+        activeMediaGuid,
+        seriesTitle,
+    ) {
+        val key = loadedMediaKey ?: return@LaunchedEffect
+        if (state.isLoading || nasSubtitlesLoadedForKey != key) return@LaunchedEffect
+        if (subtitleAppliedForKey == key || userTouchedSubtitleForKey == key) return@LaunchedEffect
+        subtitleAppliedForKey = key
+
+        val savedSub = trackMemoryStore.load(key, resolveTrackSeriesKey())?.subtitle
+        if (savedSub != null) {
+            when (savedSub.kind) {
+                SavedSubtitleKind.OFF -> {
+                    activeNasSubGuid = null
+                    controller.selectSubtitleTrack(null)
+                    return@LaunchedEffect
+                }
+                SavedSubtitleKind.NAS -> {
+                    val matchedNas = TrackPreferenceMemoryStore.matchSavedNasSubtitle(
+                        nasSubtitles = nasSubtitles,
+                        saved = savedSub,
+                        activeMediaGuid = activeMediaGuid,
+                    )
+                    if (matchedNas != null && loadAndAttachNasSubtitle(matchedNas, key, fromUser = false)) {
+                        return@LaunchedEffect
+                    }
+                }
+                SavedSubtitleKind.MPV -> {
+                    val matchedMpv = TrackPreferenceMemoryStore.matchSavedMpvSubtitle(
+                        tracks = state.subtitleTracks,
+                        saved = savedSub,
+                    )
+                    if (matchedMpv != null) {
+                        activeNasSubGuid = null
+                        if (matchedMpv.id != state.currentSid) {
+                            controller.selectSubtitleTrack(matchedMpv.id)
+                        }
+                        return@LaunchedEffect
+                    }
+                }
+            }
+        }
+
+        // 无记忆或记忆轨道未命中：优先自动加载当前版本的 NAS 外挂字幕（如 jpsc / jptc / chs 等）
+        val autoExternal = TrackPreferenceMemoryStore.pickBestAutoExternalSubtitle(
+            nasSubtitles = nasSubtitles,
+            activeMediaGuid = activeMediaGuid,
+        )
+        if (autoExternal != null && loadAndAttachNasSubtitle(autoExternal, key, fromUser = false)) {
+            return@LaunchedEffect
+        }
+
+        // 无外挂字幕且 mpv 默认未开启任何字幕时，自动启用最佳中文内嵌字幕轨
+        if (state.currentSid <= 0 && activeNasSubGuid == null) {
+            val autoEmbedded = TrackPreferenceMemoryStore.pickBestAutoEmbeddedSubtitle(state.subtitleTracks)
+            if (autoEmbedded != null) {
+                controller.selectSubtitleTrack(autoEmbedded.id)
             }
         }
     }
@@ -1049,6 +1210,7 @@ fun FullPlayerScreen(
         if (!isInPipMode) {
             PlayerGestureOverlay(
                 locked = screenLocked,
+                sheetOpen = activeSheet != null,
                 positionSec = state.positionSec,
                 durationSec = state.durationSec,
                 onSingleTap = {
@@ -1189,8 +1351,8 @@ fun FullPlayerScreen(
         // 5a. 中间左置（与锁屏按钮镜像对称）：画中画（PiP）按钮
         AnimatedVisibility(
             visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(140, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(110, easing = FastOutLinearInEasing)),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .displayCutoutPadding()
@@ -1223,8 +1385,8 @@ fun FullPlayerScreen(
         // 5b. 中间部分（居中右置）锁定/解锁按钮
         AnimatedVisibility(
             visible = !isInPipMode && controlsVisible && activeSheet == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(140, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(110, easing = FastOutLinearInEasing)),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .displayCutoutPadding()
@@ -1253,8 +1415,10 @@ fun FullPlayerScreen(
         // 6. 顶部无框透明栏：返回 - 第几季第几集 - 集标题 | 最右：旋转屏幕 - 省略号
         AnimatedVisibility(
             visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
-            enter = fadeIn() + slideInVertically { -it / 2 },
-            exit = fadeOut() + slideOutVertically { -it / 2 },
+            enter = fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(160, easing = FastOutSlowInEasing)) { -it / 3 },
+            exit = fadeOut(tween(120, easing = FastOutLinearInEasing)) +
+                slideOutVertically(tween(120, easing = FastOutLinearInEasing)) { -it / 3 },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .displayCutoutPadding(),
@@ -1289,8 +1453,10 @@ fun FullPlayerScreen(
         // 7. 底部无框透明栏：进度条 + 左(弹幕-字幕-音频) | 中(倍速-播放/暂停-下一集) | 右(超分-跳过片头片尾-选集)
         AnimatedVisibility(
             visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
+            enter = fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(160, easing = FastOutSlowInEasing)) { it / 3 },
+            exit = fadeOut(tween(120, easing = FastOutLinearInEasing)) +
+                slideOutVertically(tween(120, easing = FastOutLinearInEasing)) { it / 3 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .displayCutoutPadding(),
@@ -1339,8 +1505,10 @@ fun FullPlayerScreen(
         // 8. 全部弹窗统一从右侧滑出展开（视频详情 / 超分 / 倍速 / 字幕 / 音轨 / 弹幕 / 选集）
         AnimatedVisibility(
             visible = !isInPipMode && activeSheet != null && !screenLocked,
-            enter = fadeIn() + slideInHorizontally { it },
-            exit = fadeOut() + slideOutHorizontally { it },
+            enter = fadeIn(tween(170, easing = FastOutSlowInEasing)) +
+                slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { it },
+            exit = fadeOut(tween(130, easing = FastOutLinearInEasing)) +
+                slideOutHorizontally(tween(140, easing = FastOutLinearInEasing)) { it },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .displayCutoutPadding(),
@@ -1389,28 +1557,67 @@ fun FullPlayerScreen(
                         skipToast = "已跳过片头 (${formatPlayerTime(target)})"
                         activeSheet = null
                     },
-                    onSelectAudio = { controller.selectAudioTrack(it) },
+                    onSelectAudio = { tid ->
+                        val key = resolveTrackItemKey()
+                        if (key.isNotBlank()) userTouchedAudioForKey = key
+                        val idx = state.audioTracks.indexOfFirst { it.id == tid }
+                        val track = state.audioTracks.getOrNull(idx)
+                        controller.selectAudioTrack(tid)
+                        if (track != null && key.isNotBlank()) {
+                            trackMemoryStore.saveAudio(
+                                itemKey = key,
+                                seriesKey = resolveTrackSeriesKey(),
+                                audio = SavedAudioPref(
+                                    title = track.title,
+                                    lang = track.lang,
+                                    codec = track.codec,
+                                    index = idx,
+                                ),
+                            )
+                        }
+                    },
                     onSelectSubtitle = { tid ->
+                        val key = resolveTrackItemKey()
+                        if (key.isNotBlank()) userTouchedSubtitleForKey = key
                         activeNasSubGuid = null
                         controller.selectSubtitleTrack(tid)
-                    },
-                    onSelectNasSubtitle = { sub ->
-                        if (session != null && repository != null) {
-                            loadingNasSubGuid = sub.guid
-                            scope.launch {
-                                val ext = sub.codec.lowercase().takeIf { it in listOf("ass", "ssa", "srt", "vtt") } ?: "sub"
-                                val outFile = File(context.cacheDir, "subs/${sub.guid}.$ext")
-                                repository.downloadSubtitle(session, sub.guid, outFile)
-                                    .onSuccess { file ->
-                                        controller.addAssSubtitle(file.absolutePath, select = true)
-                                        activeNasSubGuid = sub.guid
-                                    }
-                                    .onFailure { err ->
-                                        Log.w("AniBoxPlay", "NAS subtitle dl failed: ${err.message}")
-                                    }
-                                loadingNasSubGuid = null
+                        if (key.isNotBlank()) {
+                            if (tid == null || tid <= 0) {
+                                trackMemoryStore.saveSubtitle(
+                                    itemKey = key,
+                                    seriesKey = resolveTrackSeriesKey(),
+                                    subtitle = SavedSubtitlePref(kind = SavedSubtitleKind.OFF),
+                                )
+                            } else {
+                                val embedded = state.subtitleTracks.filterNot { it.external }
+                                val idx = embedded.indexOfFirst { it.id == tid }
+                                val track = state.subtitleTracks.firstOrNull { it.id == tid }
+                                if (track != null) {
+                                    trackMemoryStore.saveSubtitle(
+                                        itemKey = key,
+                                        seriesKey = resolveTrackSeriesKey(),
+                                        subtitle = SavedSubtitlePref(
+                                            kind = SavedSubtitleKind.MPV,
+                                            title = track.title,
+                                            lang = track.lang,
+                                            codec = track.codec,
+                                            index = idx,
+                                        ),
+                                    )
+                                }
                             }
                         }
+                    },
+                    onSelectNasSubtitle = { sub ->
+                        val key = resolveTrackItemKey()
+                        if (key.isNotBlank()) userTouchedSubtitleForKey = key
+                        scope.launch {
+                            loadAndAttachNasSubtitle(sub, expectedMediaKey = key, fromUser = true)
+                        }
+                    },
+                    onChangeSubtitleScale = { scale ->
+                        controller.setSubtitleScale(scale)
+                        onSubtitleScaleChanged(scale)
                     },
                     onSelectVersion = { ver ->
                         val guid = currentGuid
@@ -1431,6 +1638,11 @@ fun FullPlayerScreen(
                             activeMediaGuid = ver.mediaGuid
                             activeQualityId = "original"
                             activeSheet = null
+                            activeNasSubGuid = null
+                            audioRestoredForKey = null
+                            subtitleAppliedForKey = null
+                            userTouchedAudioForKey = null
+                            userTouchedSubtitleForKey = null
                             statusText = "正在切换版本..."
                             val oldLink = activeTranscodePlayLink
                             activeTranscodePlayLink = null

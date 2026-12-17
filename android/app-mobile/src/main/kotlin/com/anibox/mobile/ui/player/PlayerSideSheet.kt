@@ -21,8 +21,11 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +88,7 @@ fun PlayerSideSheet(
     onSelectAudio: (Int) -> Unit,
     onSelectSubtitle: (Int?) -> Unit,
     onSelectNasSubtitle: (FnTrackItem) -> Unit,
+    onChangeSubtitleScale: (Float) -> Unit = {},
     onSelectVersion: (FnMediaVersion) -> Unit = {},
     onSelectQuality: (FnQualityOption) -> Unit = {},
     onUpdateDanmakuConfig: (DanmakuConfig) -> Unit,
@@ -271,14 +275,30 @@ fun PlayerSideSheet(
 
                 PlayerPanelSheet.SUBTITLE -> {
                     item {
+                        SubtitleScaleControl(
+                            scale = playerState.subtitleScale,
+                            onChangeScale = onChangeSubtitleScale,
+                        )
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.08f),
+                            thickness = 0.6.dp,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+                    item {
                         SheetOptionRow(
                             label = "关闭字幕",
                             selected = playerState.currentSid <= 0 && activeNasSubGuid == null,
                             onClick = { onSelectSubtitle(null) },
                         )
                     }
-                    if (playerState.subtitleTracks.isNotEmpty()) {
-                        items(playerState.subtitleTracks, key = { "mpv_${it.id}" }) { track ->
+                    val embeddedSubTracks = if (nasSubtitles.isNotEmpty()) {
+                        playerState.subtitleTracks.filterNot { it.external }
+                    } else {
+                        playerState.subtitleTracks
+                    }
+                    if (embeddedSubTracks.isNotEmpty()) {
+                        items(embeddedSubTracks, key = { "mpv_${it.id}" }) { track ->
                             SheetOptionRow(
                                 label = track.displayLabel,
                                 selected = activeNasSubGuid == null && (track.id == playerState.currentSid || track.selected),
@@ -305,12 +325,13 @@ fun PlayerSideSheet(
                             val isLoading = loadingNasSubGuid == sub.guid
                             SheetOptionRow(
                                 label = if (isLoading) "正在加载 $subLabel..." else subLabel,
+                                subtitle = if (sub.isExternal) "外挂字幕" else "",
                                 selected = activeNasSubGuid == sub.guid,
                                 onClick = { if (!isLoading) onSelectNasSubtitle(sub) },
                             )
                         }
                     }
-                    if (playerState.subtitleTracks.isEmpty() && nasSubtitles.isEmpty()) {
+                    if (embeddedSubTracks.isEmpty() && nasSubtitles.isEmpty()) {
                         item { SheetEmptyHint("当前视频暂无可用字幕轨") }
                     }
                 }
@@ -425,6 +446,81 @@ private fun formatSheetFileSize(bytes: Long): String {
     if (gb >= 1.0) return String.format("%.1f GB", gb)
     val mb = bytes / (1024.0 * 1024.0)
     return String.format("%.0f MB", mb)
+}
+
+@Composable
+private fun SubtitleScaleControl(
+    scale: Float,
+    onChangeScale: (Float) -> Unit,
+) {
+    val pct = (scale * 100f).roundToInt()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "字幕字号  $pct%",
+                color = Color.White.copy(alpha = 0.92f),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ScaleStepChip(label = "A-") {
+                    onChangeScale((scale - 0.10f).coerceIn(0.5f, 2.5f))
+                }
+                ScaleStepChip(label = "A+") {
+                    onChangeScale((scale + 0.10f).coerceIn(0.5f, 2.5f))
+                }
+                ScaleStepChip(label = "重置") {
+                    onChangeScale(1.18f)
+                }
+            }
+        }
+        Slider(
+            value = scale.coerceIn(0.5f, 2.5f),
+            onValueChange = onChangeScale,
+            valueRange = 0.5f..2.5f,
+            steps = 39,
+            colors = SliderDefaults.colors(
+                thumbColor = PlayerGlassTokens.SeekFg,
+                activeTrackColor = PlayerGlassTokens.SeekFg,
+                inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+            ),
+            modifier = Modifier.height(28.dp),
+        )
+    }
+}
+
+@Composable
+private fun ScaleStepChip(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.White.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
 }
 
 @Composable

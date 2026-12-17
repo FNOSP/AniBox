@@ -24571,3 +24571,13 @@ esourcespp.asar`
   4. 去除版本号 debug 后缀并打包验收（app-mobile）：移除 `CheckUpdateDialog` 与 `HomeGuestView` 界面展示中的 `BuildConfig.BUILD_TYPE`（`debug`）；版本号递增至 `v1.19`（`versionCode=20`），归档至 `release/AniBox-1.19.apk` 并覆盖安装、冷启动拉起模拟器验收
 - 主要文件：`AGENTS.md`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/src/main/AndroidManifest.xml`、`android/app-mobile/src/main/res/xml/file_paths.xml`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileApkUpdater.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/HomeGuestView.kt`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（35s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.19.apk`（46,806,807 字节，SHA-256 `E85DE206DA2AD9CE63DEE9419BB2CDDAC781F83FBF33C8BC5AF78C17CDD8944A`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2907
+
+- 时间：2026-12-17 17:11
+- 摘要：
+  1. 手机端下载测速选路（app-mobile）：`MobileApkUpdater` 新增 `buildCandidates` 与 `selectOrderedSources`，针对「自建镜像 / Workers 镜像 / GitHub 直连」并发发起 `HEAD`（不支持时回退 `Range: bytes=0-0`）探测延迟，自动选择最快可用源并在失败时顺延切换备用源；`CheckUpdateDialog` 实时展示测速选中的线路与延迟
+  2. 桌面端下载测速选路（src-tauri）：`update.rs` 新增 `expand_download_source_candidates` 与 `select_fastest_download_sources`（`tokio::task::JoinSet` 并发测速），`download_inner` 不再固定锁死首个镜像，改为并发对比自建镜像与 GitHub 直连响应速度并按从快到慢依次发起断点续传下载
+  3. 打包与验收：手机端版本号递增至 `v1.20`（`versionCode=21`），归档至 `release/AniBox-1.20.apk` 并覆盖安装、冷启动拉起模拟器验收
+- 主要文件：`src-tauri/src/update.rs`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileApkUpdater.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`
+- 验证：`cargo check` 通过（31.52s）；`:app-mobile:assembleDebug` BUILD SUCCESSFUL（19s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.20.apk`（46,812,359 字节，SHA-256 `8D22501473A5C88D8C03A404543312C456C095C1ECB769BF3877FEAA4D2EA12B`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

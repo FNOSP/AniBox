@@ -24665,3 +24665,15 @@ esourcespp.asar`
   3. 打包与验收：版本号递增至 `v1.25`（`versionCode=26`），归档至 `release/AniBox-1.25.apk` 并覆盖安装、冷启动拉起模拟器验收
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdatePromptDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（31s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.25.apk`（46,904,111 字节，SHA-256 `A8B1A10B472E9BDE8B4E867D5F43993A33662A509343BF8DC837FED631ADE8D0`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2916
+
+- 时间：2026-12-17 20:42
+- 摘要：
+  1. 更新弹窗浅蓝冰川液态玻璃配色优化（app-mobile）：`MobileUpdatePromptDialog` 去除浅色模式下 `palette.primary` 导致的黑色主按钮/徽章/版本胶囊，统一改为清透浅蓝渐变与浅蓝冰川微透玻璃底，并在头部补齐「发布时间」展示
+  2. 更新日志行内代码去黑块与视觉统一（app-mobile）：`ReleaseNotesView` 去掉行内代码（`` `...` ``）的灰黑背景色块，改为无底色浅蓝等宽强调，标题竖条、列表圆点与引用块同步改为清透浅蓝色
+  3. 发布时间解析与缓存透传（app-mobile）：`MobileReleaseResult` 与 `MobileUpdateChecker`（CF 官网 / CF 镜像 / GitHub 兜底及本地缓存）新增 `publishedAt` 字段并自动格式化为 `yyyy-MM-dd HH:mm`
+  4. 打包与验收：版本号递增至 `v1.27`（`versionCode=28`），归档至 `release/AniBox-1.27.apk` 并覆盖安装、冷启动拉起模拟器验收
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdatePromptDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ReleaseNotesView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（27s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.27.apk`（46,904,995 字节，SHA-256 `4FBA6639E00CF3636130F93F3402FB41E232B7E066B966CAAA68E41E63B2FC61`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

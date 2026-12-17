@@ -806,7 +806,15 @@ html.perf .cam-menu {
 /* ─────────── 6. 收藏 / 分类浏览页网格与头栏（.browse-page） ─────────── */
 
 .browse-page {
-  padding: 20px 28px 48px;
+  /* 保留 .content 顶距（--sp-8 = 64px）避让 40px 悬浮顶栏 .titlebar */
+  padding: var(--sp-8) var(--sp-5) var(--sp-7);
+}
+
+.search-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-8) var(--sp-5) var(--sp-7);
 }
 
 .browse-head {

@@ -150,10 +150,7 @@ export function CatPage({
         };
         const v = await invoke<any>("get_items_global", { typeFilter: cat.types, page: pg, pageSize: PAGE, sortColumn: "create_time", sortType: "DESC", filters: null, body });
         const d = v?.data ?? v;
-        const rawList = Array.isArray(d?.list) ? d.list : (Array.isArray(d) ? d : []);
-        const list = rawList.map((it: any) =>
-          it && typeof it === "object" ? { ...it, is_favorite: 1 } : it,
-        );
+        const list = Array.isArray(d?.list) ? d.list : (Array.isArray(d) ? d : []);
         if (s !== seq.current) return;
         setItems((prev) => (pg === 1 ? list : [...prev, ...list]));
         setTotal(typeof d?.total === "number" ? d.total : 0);

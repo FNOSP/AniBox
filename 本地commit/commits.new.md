@@ -24737,3 +24737,13 @@ esourcespp.asar`
   2. 同步更新 `docs/wiki/update-check.json` 正文
 - 主要文件：`docs/wiki/CHANGELOG_v4.7.0.md`、`docs/wiki/update-check.json`
 - 验证：`update-check.json` JSON 解析校验通过，并推送至 GitHub `origin/main`
+
+
+## lc-2923
+
+- 时间：2026-12-17 22:09
+- 摘要：
+  1. 更新 `README.md`：更新版本徽章至 `4.7.0`，新增 `Android v1.27` 徽章与 `Android` 平台支持说明
+  2. 在 `AniBox fpk` 章节下方新增「手机端：AniBox Android」专属展示区，使用与官网一致的 5 张真机截图（`docs/pic/Android/`）及文案，并补齐下载表与目录结构说明
+- 主要文件：`README.md`、`docs/pic/Android/*.png`
+- 验证：核对 5 张图片路径全部存在并纳入 git 追踪，已推送至 GitHub `origin/main`

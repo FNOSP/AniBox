@@ -24452,3 +24452,13 @@ esourcespp.asar`
   2. 桌面端与 Web 端继续观看无图空态：补充 `imgUrl(poster)` 空值判定，并在放映厅模式（`.home-spotlight .home-sec-hero`）下强制保持深色微渐变且微抬徽标，避免浅色主题下白色标题与浅底冲突或重叠。
 - 主要文件：`src/components/detail/polaris/PolarisEpisodes.tsx`、`src/components/home/ContinueCard.tsx`、`src/styles/76-card-actions.css`、`fpk/webapp/src/components/detail/polaris/PolarisEpisodes.tsx`、`fpk/webapp/src/components/home/ContinueCard.tsx`、`fpk/webapp/src/styles/76-card-actions.css`
 - 验证：桌面端 `npx tsc --noEmit` 通过；Web 端 `npx tsc --noEmit -p tsconfig.build.json` 通过
+
+## lc-2895
+
+- 时间：2026-12-17 14:46
+- 摘要：
+  1. Web 端收藏/分类页与顶栏重叠：恢复 `.browse-page` 顶部 `var(--sp-8)`（64px）留白以避让 `40px` 悬浮 `.titlebar`，同步为 `.search-page` 补齐顶部留白与滚动容器。
+  2. Web 端分类浏览页状态：移除 `CatPage` 误将所有分类条目强标 `is_favorite: 1` 的逻辑，还原真实收藏状态。
+  3. 打包发版：递增 `fpk/manifest` 至 `1.5.34`，打出双架构二合一包 `AniBox-1.5.34-all.fpk`（含本轮选集横条阴影修复与放映厅继续观看无图空态优化）。
+- 主要文件：`fpk/webapp/src/styles/76-card-actions.css`、`fpk/webapp/src/pages/BrowsePage.tsx`、`fpk/manifest`
+- 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 通过；双架构 Go 编译（5 项密钥全注入）与二进制标记校验通过

@@ -24502,3 +24502,13 @@ esourcespp.asar`
   3. 递增版本至 `v1.14`（`versionCode = 15`），编译归档并覆盖安装、冷启动拉起模拟器验收。
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（21s）；`D:\GitHub\AniBox\release\AniBox-1.14.apk` 已安装并冷启动拉起 `127.0.0.1:16384`
+
+## lc-2900
+
+- 时间：2026-12-17 15:21
+- 摘要：
+  1. 播放器状态（core-player）：`MpvPlayerController` 新增 `prepareForSwitch()`，切集前同步清零 `eofReached`/`positionSec`/`durationSec`/`isPlaying` 并置 `isLoading=true`，杜绝异步等待期间残留上一集片尾状态
+  2. 手机端连播（app-mobile）：`PlayerScreen` 新增 `loadedMediaKey` 归属校验，自动连播下一集与跳过片头/片尾均强制匹配当前已加载媒体，彻底修复个人视频/剧集自然播完时一路连跳到最后一集的竞态 Bug
+  3. 取消异常过滤（core-network / app-mobile）：`FnMediaRepository.fetchPlayInfo` 与 `PlayerScreen` 重新抛出 `CancellationException`，避免切集取消旧请求时屏幕闪现协程取消报错；版本递增至 `v1.15`（`versionCode=16`）
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（31s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.15.apk` 并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

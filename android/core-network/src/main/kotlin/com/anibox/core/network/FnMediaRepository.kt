@@ -864,6 +864,8 @@ class FnMediaRepository(
             resumeSec = infoObj.double("ts") ?: itemObj?.double("ts") ?: 0.0,
             durationSec = infoObj.double("duration") ?: itemObj?.double("duration") ?: 0.0,
         )
+    }.onFailure { err ->
+        if (err is kotlinx.coroutines.CancellationException) throw err
     }
 
     private fun collectLiveChannels(infoObj: JsonObject): List<Pair<String, String?>> {

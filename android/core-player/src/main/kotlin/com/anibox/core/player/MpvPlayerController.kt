@@ -561,6 +561,24 @@ class MpvPlayerController(
         _state.value = _state.value.copy(isPlaying = false)
     }
 
+    /**
+     * 切集 / 异步解析下一条播放链前立刻清零上一集的播放与片尾（eofReached）状态，
+     * 防止 fetchPlayInfo 异步等待期间 Compose 读到上一集的 eofReached=true / durationSec 连续误触发自动切集。
+     */
+    fun prepareForSwitch() {
+        loadedCurrentFile = false
+        mpv?.setPropertyBoolean("pause", true)
+        _state.value = _state.value.copy(
+            isLoading = true,
+            isBuffering = false,
+            isPlaying = false,
+            eofReached = false,
+            positionSec = 0.0,
+            durationSec = 0.0,
+            error = null,
+        )
+    }
+
     /** 仅当期间未开启新播放会话时才执行异步停止，防止退出旧播放器的异步 stop() 误杀新起播视频 */
     fun stopIfGeneration(expectedGen: Long) {
         if (playbackGen.get() != expectedGen) return

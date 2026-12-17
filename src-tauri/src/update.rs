@@ -45,6 +45,8 @@ pub const DEFAULT_MIRRORS: [&str; 2] = [
     "https://gh.690075.xyz",
     "https://fntv-gh-mirror.122983191.workers.dev",
 ];
+/// 官网版本 API：优先提供腾讯 CNB 国内满速直链（桌面端 .exe 与手机端 .apk 统一口径）。
+const OFFICIAL_APP_VERSION_API: &str = "https://690075.xyz/api/app-version";
 /// 镜像的版本检测路径（worker 的 `/version/{owner}/{repo}`，读 raw 清单并归一化；签名轨）。
 /// 注意：path+query 必须与签名时完全一致，否则镜像返回 bad_signature。
 const MIRROR_VERSION_PATH: &str = "/version/FNOSP/AniBox?branch=release";
@@ -883,6 +885,7 @@ fn client() -> reqwest::Client {
 /// 更新源标识（用于日志与下载回退说明；顺序即优先级）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ManifestSource {
+    OfficialCnb,
     Mirror,
     Gitee,
     GitHub,
@@ -892,6 +895,7 @@ enum ManifestSource {
 impl ManifestSource {
     fn label(self) -> &'static str {
         match self {
+            ManifestSource::OfficialCnb => "官网 (CNB)",
             ManifestSource::Mirror => "自建镜像",
             ManifestSource::Gitee => "Gitee",
             ManifestSource::GitHub => "原生 GitHub",
@@ -976,9 +980,130 @@ async fn fetch_manifest_at(source: ManifestSource, url: &str) -> Result<Manifest
     Ok(m)
 }
 
-/// 依次尝试三源，**第一个成功解析出有效清单即停止**（后续源不再请求）。
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OfficialDesktopNode {
+    #[serde(default)]
+    tag: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    date: String,
+    #[serde(default)]
+    published_at: String,
+    #[serde(default)]
+    file: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    cnb_url: String,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    size: u64,
+}
+
+#[derive(Deserialize)]
+struct OfficialAppVersionResp {
+    #[serde(default)]
+    ok: bool,
+    desktop: Option<OfficialDesktopNode>,
+}
+
+/// 从官网 `/api/app-version` 获取桌面端最新版本与腾讯 CNB 国内满速直链。
+async fn fetch_official_desktop_node() -> Result<OfficialDesktopNode, String> {
+    let resp = client()
+        .get(OFFICIAL_APP_VERSION_API)
+        .header("Cache-Control", "no-cache")
+        .timeout(MANIFEST_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| format!("官网版本接口请求失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("官网版本接口 HTTP {}", resp.status()));
+    }
+    let body: OfficialAppVersionResp = resp
+        .json()
+        .await
+        .map_err(|e| format!("官网版本接口 JSON 解析失败: {e}"))?;
+    if !body.ok {
+        return Err("官网版本接口返回 ok=false".into());
+    }
+    let node = body.desktop.ok_or_else(|| "官网版本接口缺少 desktop 节点".to_string())?;
+    if node.version.trim().is_empty() && node.tag.trim().is_empty() {
+        return Err("官网 desktop 节点缺少版本号".into());
+    }
+    Ok(node)
+}
+
+/// 优先通过官网 API 解析腾讯 CNB 国内满速安装包直链（严格校验当前 OS 与架构，避免跨平台误下）。
+async fn resolve_asset_from_official_api(version: &str) -> Result<Asset, String> {
+    let node = fetch_official_desktop_node().await?;
+    let remote_ver = normalize_display_version(if node.version.trim().is_empty() {
+        &node.tag
+    } else {
+        &node.version
+    });
+    let target_ver = normalize_display_version(version);
+    if !target_ver.is_empty()
+        && !remote_ver.is_empty()
+        && compare_versions(&remote_ver, &target_ver) == std::cmp::Ordering::Less
+    {
+        return Err(format!(
+            "官网 desktop 版本（{remote_ver}）低于目标版本（{target_ver}）"
+        ));
+    }
+    let dl_url = if !node.cnb_url.trim().is_empty() {
+        node.cnb_url.trim().to_string()
+    } else {
+        node.url.trim().to_string()
+    };
+    if dl_url.is_empty() {
+        return Err("官网 desktop 节点缺少下载地址".into());
+    }
+    let os = target_os_slug();
+    let arch = target_arch_slug();
+    check_asset_for_platform(&dl_url, os, arch)?;
+    let file = if !node.file.trim().is_empty() {
+        node.file.trim().to_string()
+    } else {
+        url_file_name(&dl_url).unwrap_or_else(|| platform_installer_name(version, os, arch))
+    };
+    if let Some(other) = arch_mismatch(&file, arch) {
+        return Err(format!(
+            "官网返回安装包架构 {other} 与当前 {arch} 不匹配（{file}）"
+        ));
+    }
+    Ok(Asset {
+        url: dl_url,
+        file,
+        size: node.size,
+    })
+}
+
+/// 依次尝试官网 CNB 与三源清单：
+/// - 若未设置 `FNTV_UPDATE_MANIFEST`，优先合并官网 `/api/app-version` 的桌面端版本与腾讯 CNB 国内直链；
+/// - 其余情况按 镜像 → Gitee → 原生 GitHub 顺序回退。
 async fn fetch_manifest_ordered() -> Result<(Manifest, ManifestSource), String> {
+    let custom_override = std::env::var("FNTV_UPDATE_MANIFEST")
+        .ok()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+
+    let official_node = if !custom_override {
+        match fetch_official_desktop_node().await {
+            Ok(n) => Some(n),
+            Err(e) => {
+                trace(&format!("[update] 官网 CNB 版本源暂不可用: {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let mut errors: Vec<String> = Vec::new();
+    let mut legacy_hit: Option<(Manifest, ManifestSource)> = None;
     for (source, url) in manifest_candidates() {
         match fetch_manifest_at(source, &url).await {
             Ok(m) => {
@@ -988,7 +1113,8 @@ async fn fetch_manifest_ordered() -> Result<(Manifest, ManifestSource), String> 
                     url,
                     m.raw_version()
                 ));
-                return Ok((m, source));
+                legacy_hit = Some((m, source));
+                break;
             }
             Err(e) => {
                 trace(&format!(
@@ -999,6 +1125,82 @@ async fn fetch_manifest_ordered() -> Result<(Manifest, ManifestSource), String> 
                 errors.push(format!("{}: {e}", source.label()));
             }
         }
+    }
+
+    if let Some(node) = official_node {
+        let off_ver = normalize_display_version(if node.version.trim().is_empty() {
+            &node.tag
+        } else {
+            &node.version
+        });
+        let off_url = if !node.cnb_url.trim().is_empty() {
+            node.cnb_url.trim().to_string()
+        } else {
+            node.url.trim().to_string()
+        };
+        let off_pub = if !node.published_at.trim().is_empty() {
+            node.published_at.trim().to_string()
+        } else {
+            node.date.trim().to_string()
+        };
+        match legacy_hit {
+            Some((mut m, src)) => {
+                let leg_ver = normalize_display_version(&m.raw_version());
+                let cmp = compare_versions(&off_ver, &leg_ver);
+                if cmp == std::cmp::Ordering::Greater {
+                    m.version = off_ver.clone();
+                    m.tag_name = if node.tag.trim().is_empty() {
+                        format!("v{off_ver}")
+                    } else {
+                        node.tag.trim().to_string()
+                    };
+                    if !off_url.is_empty() {
+                        m.download_url = off_url;
+                    }
+                    if !off_pub.is_empty() {
+                        m.date = off_pub;
+                    }
+                    if !node.notes.trim().is_empty() {
+                        m.notes = node.notes;
+                    }
+                    trace(&format!(
+                        "[update] 官网 CNB 版本（{}）高于 {}，优先采用官网 CNB 直链",
+                        m.version,
+                        src.label()
+                    ));
+                    return Ok((m, ManifestSource::OfficialCnb));
+                } else if cmp == std::cmp::Ordering::Equal
+                    && !off_url.is_empty()
+                    && check_asset_for_platform(&off_url, target_os_slug(), target_arch_slug()).is_ok()
+                {
+                    m.download_url = off_url;
+                    return Ok((m, ManifestSource::OfficialCnb));
+                }
+                return Ok((m, src));
+            }
+            None => {
+                let mut m: Manifest = serde_json::from_str("{}").unwrap_or_else(|_| unreachable!());
+                m.version = off_ver.clone();
+                m.tag_name = if node.tag.trim().is_empty() {
+                    format!("v{off_ver}")
+                } else {
+                    node.tag.trim().to_string()
+                };
+                m.download_url = off_url;
+                m.date = off_pub;
+                m.notes = node.notes;
+                m.html_url = "https://690075.xyz".to_string();
+                trace(&format!(
+                    "[update] 使用更新源: 官网 (CNB) → 版本 {}",
+                    m.version
+                ));
+                return Ok((m, ManifestSource::OfficialCnb));
+            }
+        }
+    }
+
+    if let Some(hit) = legacy_hit {
+        return Ok(hit);
     }
     Err(format!("所有更新源均失败（{}）", errors.join("；")))
 }
@@ -1930,19 +2132,35 @@ pub async fn update_download(app: AppHandle, version: String) -> Result<Download
 }
 
 async fn download_inner(app: &AppHandle, version: &str, my_gen: u64) -> Result<DownloadResult, String> {
+    // 0) 优先走官网 API → 腾讯 CNB 国内满速直链（失败或非本平台自动回落 CF 自建镜像）
+    let mut asset: Option<Asset> = match resolve_asset_from_official_api(version).await {
+        Ok(a) => {
+            trace(&format!(
+                "[update] 下载源: 官网 (CNB 国内满速) → {} {}B",
+                a.file, a.size
+            ));
+            Some(a)
+        }
+        Err(e) => {
+            trace(&format!("[update] 官网 CNB 直链暂不可用，回退自建镜像: {e}"));
+            None
+        }
+    };
+
     // 1) 镜像解析（逐个 host 试；`/app/resolve` 免签名）
-    let mut asset: Option<Asset> = None;
-    for host in mirror_hosts() {
-        match resolve_asset(&host, version).await {
-            Ok(a) => {
-                trace(&format!(
-                    "[update] 下载源: 自建镜像 {host} → {} {}B",
-                    a.file, a.size
-                ));
-                asset = Some(a);
-                break;
+    if asset.is_none() {
+        for host in mirror_hosts() {
+            match resolve_asset(&host, version).await {
+                Ok(a) => {
+                    trace(&format!(
+                        "[update] 下载源: 自建镜像 {host} → {} {}B",
+                        a.file, a.size
+                    ));
+                    asset = Some(a);
+                    break;
+                }
+                Err(e) => trace(&format!("[update] 镜像不可用: {e}")),
             }
-            Err(e) => trace(&format!("[update] 镜像不可用: {e}")),
         }
     }
 

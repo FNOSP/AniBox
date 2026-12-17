@@ -41,6 +41,24 @@ object MobileUpdateChecker {
     private const val GITHUB_API_URL = "https://api.github.com/repos/FNOSP/AniBox/releases?per_page=20"
     private const val PREFS_NAME = "anibox_mobile_update_cache"
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+    private const val KEY_IGNORED_VERSION = "ignored_version"
+
+    fun isVersionIgnored(context: Context, version: String): Boolean {
+        val target = version.trim()
+        if (target.isEmpty()) return false
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ignored = prefs.getString(KEY_IGNORED_VERSION, "").orEmpty().trim()
+        return ignored.isNotEmpty() && compareVersion(ignored, target) >= 0
+    }
+
+    fun ignoreVersion(context: Context, version: String) {
+        val target = version.trim()
+        if (target.isEmpty()) return
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_IGNORED_VERSION, target)
+            .apply()
+    }
     private val MOBILE_TITLE_LINE_REGEX = Regex(
         """(?im)^(?:#{1,6}\s*|【|\[)?.*?(手机端|移动端|android|mobile).*$"""
     )

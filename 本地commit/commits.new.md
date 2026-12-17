@@ -24622,3 +24622,13 @@ esourcespp.asar`
   3. 打包与验收：版本号递增至 `v1.21`（`versionCode=22`），归档至 `release/AniBox-1.21.apk` 并覆盖安装、冷启动拉起模拟器验收（配套官网 `Fntv-net` 仓库 `src/app-version.js` 已同步扩展 `mobile` 字段并提交 `10cc9ca`）
 - 主要文件：`AGENTS.md`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileApkUpdater.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（15s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.21.apk`（46,873,325 字节，SHA-256 `D989A9331D5661B03556902CEBF8F52F1BF000CB22E38A6ECC16865EAD72CC6A`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2912
+
+- 时间：2026-12-17 18:46
+- 摘要：
+  1. 更新日志渲染组件（app-mobile）：新增 `ReleaseNotesView`，支持 Markdown 标题、无序/有序列表、引用卡片、分隔线及行内 `**加粗**` / `` `代码` `` 样式，完整适配深浅模式色板；同步接入 `CheckUpdateDialog`
+  2. 手机版主动更新弹窗（app-mobile）：新增 `MobileUpdatePromptDialog`（液态玻璃边框 + 深浅模式自适应半透明底 + 版本跨度与 CF 来源标签 + 更新日志滚动卡 + 应用内下载进度/权限引导/一键安装 + 「忽略此版」），在 `MobileUpdateChecker` 新增忽略版本持久化
+  3. 启动自动检测与验收（app-mobile）：`AppShell` 启动延迟 1.5s 自动检测更新并在非播放态弹出 `MobileUpdatePromptDialog`；版本号递增至 `v1.22`（`versionCode=23`），归档至 `release/AniBox-1.22.apk` 并覆盖安装、冷启动拉起模拟器验收
+- 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ReleaseNotesView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdatePromptDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（27s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.22.apk`（46,863,055 字节，SHA-256 `B90F1DC8E511CFBEC9BF966CF40D0E85CA6D0E06087C3D159622DE5FDB5CFFD0`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

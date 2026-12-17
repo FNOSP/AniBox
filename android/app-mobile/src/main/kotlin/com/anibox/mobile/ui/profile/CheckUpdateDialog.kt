@@ -291,15 +291,10 @@ fun CheckUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 180.dp)
+                                .heightIn(max = 220.dp)
                                 .verticalScroll(rememberScrollState()),
                         ) {
-                            Text(
-                                text = info.notes,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                color = palette.text1,
-                            )
+                            ReleaseNotesView(notes = info.notes)
                         }
                     }
                 }

@@ -444,15 +444,20 @@ fun FullPlayerScreen(
             return@LaunchedEffect
         }
 
-        // 先从传入的 episodes 解析「第几季第几集 + 集标题」
+        // 先从传入的 episodes 解析「第几季第几集 + 集标题」或个人文件夹视频序号
         val matchedEp = episodes.firstOrNull { it.guid == guid }
         if (matchedEp != null) {
             activeSeasonNum = matchedEp.seasonNumber.coerceAtLeast(1)
             activeEpisodeNum = matchedEp.episodeNumber.coerceAtLeast(1)
-            episodeTag = "第${activeSeasonNum}季 第${activeEpisodeNum}集"
-            episodeTitle = cleanEpisodeTitle(matchedEp.title, matchedEp.episodeNumber)
+            if (matchedEp.seasonNumber == 0) {
+                episodeTag = if (episodes.size > 1) "${matchedEp.episodeNumber}/${episodes.size}" else ""
+                episodeTitle = matchedEp.title.trim()
+            } else {
+                episodeTag = "第${activeSeasonNum}季 第${activeEpisodeNum}集"
+                episodeTitle = cleanEpisodeTitle(matchedEp.title, matchedEp.episodeNumber)
+            }
         } else {
-            // 若从首页直接续播进入，补查该集元数据拿到季/集/集标题 + 自动拉取同季选集列表
+            // 若从首页直接续播或个人视频直接进入，补查元数据 + 自动拉取同季选集或整个文件夹视频列表
             runCatching { repository.fetchItemDetail(session, guid) }.getOrNull()?.let { item ->
                 if (item.title.isNotBlank()) seriesTitle = item.title
                 if (item.episodeNumber > 0) {
@@ -463,11 +468,26 @@ fun FullPlayerScreen(
                     episodeTag = ""
                 }
                 episodeTitle = cleanEpisodeTitle(item.episodeTitle.ifBlank { item.title }, item.episodeNumber)
-                if (episodes.isEmpty() && item.parentGuid.isNotBlank() && item.type !in setOf("Video", "LiveChannel")) {
-                    val siblingEps = runCatching { repository.fetchEpisodes(session, item.parentGuid) }
-                        .getOrDefault(emptyList())
-                    if (siblingEps.isNotEmpty()) {
-                        episodes = siblingEps
+                if (episodes.isEmpty() && item.parentGuid.isNotBlank()) {
+                    if (item.type == "Video") {
+                        // 个人类型视频：直接加载当前整个文件夹里的全部视频作为播放队列
+                        val folderVideos = runCatching { repository.fetchFolderVideos(session, item.parentGuid) }
+                            .getOrDefault(emptyList())
+                        if (folderVideos.isNotEmpty()) {
+                            episodes = folderVideos
+                            val idx = folderVideos.indexOfFirst { it.guid == guid }
+                            if (idx >= 0) {
+                                activeEpisodeNum = idx + 1
+                                episodeTag = if (folderVideos.size > 1) "${idx + 1}/${folderVideos.size}" else ""
+                                episodeTitle = folderVideos[idx].title.trim().ifBlank { episodeTitle }
+                            }
+                        }
+                    } else if (item.type != "LiveChannel") {
+                        val siblingEps = runCatching { repository.fetchEpisodes(session, item.parentGuid) }
+                            .getOrDefault(emptyList())
+                        if (siblingEps.isNotEmpty()) {
+                            episodes = siblingEps
+                        }
                     }
                 }
             }
@@ -763,7 +783,11 @@ fun FullPlayerScreen(
 
         val next = nextEpisode
         if (next != null) {
-            skipToast = "本集已播完，即将播放第 ${next.episodeNumber} 集"
+            skipToast = if (next.seasonNumber == 0) {
+                "本视频已播完，即将播放：${next.title.ifBlank { "下一个视频" }}"
+            } else {
+                "本集已播完，即将播放第 ${next.episodeNumber} 集"
+            }
             currentGuid = next.guid
         } else {
             controlsVisible = true

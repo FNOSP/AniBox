@@ -13,11 +13,14 @@ export type DeleteMediaTarget = {
   guid: string;
   /** 弹窗展示名称 */
   title: string;
-  /** 可选副标题（如 第 1 季 · 第 3 集） */
+  /** 可选副标题（如 第 1 季 · 第 3 集 或 的 2 个版本） */
   subtitle?: string;
+  /** 可选：仅删除指定的版本 media_guid 列表（管理版本内勾选删除） */
+  mediaGuids?: string[];
 };
 
 type ItemFileRow = {
+  mediaGuid: string;
   path: string;
   name: string;
   size: number;
@@ -50,18 +53,19 @@ function parseItemFiles(raw: unknown): ItemFileRow[] {
   for (const it of arr) {
     if (typeof it === "string") {
       const name = it.split(/[\\/]/).pop() || it;
-      rows.push({ path: it, name, size: 0 });
+      rows.push({ mediaGuid: "", path: it, name, size: 0 });
       continue;
     }
     if (!it || typeof it !== "object") continue;
     const r = it as Record<string, unknown>;
+    const mediaGuid = String(r.media_guid ?? r.mediaGuid ?? "").trim();
     const path = String(r.path ?? r.file_path ?? r.filePath ?? r.file ?? "").trim();
     const name =
-      String(r.name ?? r.file_name ?? r.fileName ?? r.title ?? "").trim() ||
+      String(r.filename ?? r.name ?? r.file_name ?? r.fileName ?? r.title ?? "").trim() ||
       path.split(/[\\/]/).pop() ||
       "未知文件";
     const size = Number(r.size ?? r.file_size ?? r.fileSize ?? 0) || 0;
-    rows.push({ path: path || name, name, size });
+    rows.push({ mediaGuid, path: path || name, name, size });
   }
   return rows;
 }
@@ -102,7 +106,14 @@ export function DeleteMediaModal({
     setLoadingFiles(true);
     try {
       const res = await invoke<unknown>("get_item_files", { guid: target.guid });
-      setFiles(parseItemFiles(res));
+      const parsed = parseItemFiles(res);
+      const selectedSet =
+        target.mediaGuids && target.mediaGuids.length > 0 ? new Set(target.mediaGuids) : null;
+      setFiles(
+        selectedSet
+          ? parsed.filter((f) => !f.mediaGuid || selectedSet.has(f.mediaGuid))
+          : parsed,
+      );
     } catch (e) {
       setErr(`获取关联文件失败：${String(e)}`);
       setFiles([]);
@@ -119,7 +130,7 @@ export function DeleteMediaModal({
       await invoke("delete_media_item", {
         guid: target.guid,
         deleteFile,
-        mediaGuids: [],
+        mediaGuids: target.mediaGuids ?? [],
       });
       showAppToast(deleteFile ? "已移除并删除关联文件" : "已从媒体库移除");
       onDeleted(target.guid);

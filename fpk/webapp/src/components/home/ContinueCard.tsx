@@ -163,6 +163,8 @@ export function ContinueCard({
     setFavorited(!prev);
     try {
       const r = await invoke<{ favorited: boolean }>("favorite_toggle", {
+        guid: playGuid,
+        was_favorited: prev,
         item: {
           guid: playGuid,
           title: rawTitle || mainTitle,

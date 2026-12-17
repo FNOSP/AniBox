@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../platform";
 import { useRefresh } from "../hooks/useRefresh";
 import { PosterCard } from "../components/common/PosterCard";
+import { subscribeFavoriteChange } from "../lib/favorites";
 import type { MediaItem } from "../types";
 
 function PosterGrid({ items, onOpenItem }: { items: any[]; onOpenItem: (it: MediaItem) => void }) {
@@ -26,9 +27,11 @@ function loadMoreGuard(loaded: number, total: number | undefined, pageSize: numb
 export function FavPage({
   reportErr,
   onOpenItem,
+  onBack,
 }: {
   reportErr: (e: unknown, ctx?: string) => void;
   onOpenItem: (it: MediaItem) => void;
+  onBack: () => void;
 }) {
   const [items, setItems] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
@@ -44,7 +47,10 @@ export function FavPage({
       try {
         const v = await invoke<any>("get_favorites_list", { page: pg });
         const d = v?.data ?? v;
-        const list = Array.isArray(d?.list) ? d.list : (Array.isArray(d) ? d : []);
+        const rawList = Array.isArray(d?.list) ? d.list : (Array.isArray(d) ? d : []);
+        const list = rawList.map((it: any) =>
+          it && typeof it === "object" ? { ...it, is_favorite: 1 } : it,
+        );
         if (s !== seq.current) return;
         setItems((prev) => (pg === 1 ? list : [...prev, ...list]));
         setTotal(typeof d?.total === "number" ? d.total : 0);
@@ -62,6 +68,16 @@ export function FavPage({
     void load(1);
   }, [load]);
 
+  // 取消收藏后立刻从收藏页移出该条目
+  useEffect(() => {
+    return subscribeFavoriteChange((guid, favorited) => {
+      if (!favorited) {
+        setItems((prev) => prev.filter((it) => it?.guid !== guid));
+        setTotal((t) => Math.max(0, t - 1));
+      }
+    });
+  }, []);
+
   const { tick: refreshTick, reportBusy } = useRefresh();
   const lastRefreshTick = useRef(refreshTick);
   useEffect(() => {
@@ -74,7 +90,7 @@ export function FavPage({
   return (
     <main className="content browse-page">
       <div className="browse-head">
-        <button type="button" className="browse-back" onClick={() => (location.hash = "#home")}>
+        <button type="button" className="browse-back" onClick={onBack}>
           ‹ 返回
         </button>
         <h2>收藏</h2>
@@ -105,10 +121,12 @@ export function CatPage({
   cat,
   reportErr,
   onOpenItem,
+  onBack,
 }: {
   cat: { key: string; types: string[] };
   reportErr: (e: unknown, ctx?: string) => void;
   onOpenItem: (it: MediaItem) => void;
+  onBack: () => void;
 }) {
   const [items, setItems] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
@@ -132,7 +150,10 @@ export function CatPage({
         };
         const v = await invoke<any>("get_items_global", { typeFilter: cat.types, page: pg, pageSize: PAGE, sortColumn: "create_time", sortType: "DESC", filters: null, body });
         const d = v?.data ?? v;
-        const list = Array.isArray(d?.list) ? d.list : (Array.isArray(d) ? d : []);
+        const rawList = Array.isArray(d?.list) ? d.list : (Array.isArray(d) ? d : []);
+        const list = rawList.map((it: any) =>
+          it && typeof it === "object" ? { ...it, is_favorite: 1 } : it,
+        );
         if (s !== seq.current) return;
         setItems((prev) => (pg === 1 ? list : [...prev, ...list]));
         setTotal(typeof d?.total === "number" ? d.total : 0);
@@ -163,7 +184,7 @@ export function CatPage({
   return (
     <main className="content browse-page">
       <div className="browse-head">
-        <button type="button" className="browse-back" onClick={() => (location.hash = "#home")}>
+        <button type="button" className="browse-back" onClick={onBack}>
           ‹ 返回
         </button>
         <h2>{cat.key}</h2>

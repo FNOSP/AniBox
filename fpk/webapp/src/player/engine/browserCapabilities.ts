@@ -433,6 +433,21 @@ export function canDirectPlayNative(
     if (vCodec === "hevc" && container === "mov" && caps.env.isSafari) {
       return { supported: false, reason: "Safari 不支持 MOV 封装 HEVC 直连" };
     }
+    // 浏览器不支持的音频编码（如 DTS / TrueHD / MLP / 浏览器不支持的 AC3/EAC3）不可盲目直连，避免黑屏死等转圈
+    if (aCodec) {
+      const audioOk =
+        (aCodec === "aac" && caps.audio.aac) ||
+        (aCodec === "mp3" && caps.audio.mp3) ||
+        (aCodec === "flac" && caps.audio.flac) ||
+        (aCodec === "opus" && caps.audio.opus) ||
+        (aCodec === "vorbis" && caps.audio.vorbis) ||
+        (aCodec === "pcm" && caps.audio.pcm) ||
+        (aCodec === "ac3" && caps.audio.ac3) ||
+        (aCodec === "eac3" && caps.audio.eac3);
+      if (!audioOk) {
+        return { supported: false, reason: `音频编码 ${aCodec.toUpperCase()} 需转码` };
+      }
+    }
     if (!container && !vCodec && input.hasDirectLink) {
       return { supported: true, reason: "" };
     }

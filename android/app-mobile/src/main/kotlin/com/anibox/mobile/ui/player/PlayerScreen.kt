@@ -978,11 +978,15 @@ fun FullPlayerScreen(
         }
         val effectiveDanmakuConfig = remember(danmakuConfig, isInPipMode) {
             if (isInPipMode) {
-                danmakuConfig.copy(
-                    fontSizeSp = (danmakuConfig.fontSizeSp * 0.52f).coerceIn(8.5f, 12.5f),
-                    areaRatio = danmakuConfig.areaRatio.coerceAtMost(0.55f),
-                    opacity = (danmakuConfig.opacity * 0.88f).coerceIn(0.2f, 0.92f),
-                )
+                if (!danmakuConfig.pipEnabled) {
+                    danmakuConfig.copy(enabled = false)
+                } else {
+                    danmakuConfig.copy(
+                        fontSizeSp = danmakuConfig.pipFontSizeSp.coerceIn(7f, 16f),
+                        areaRatio = danmakuConfig.pipAreaRatio.coerceIn(0.25f, 1.0f),
+                        opacity = danmakuConfig.pipOpacity.coerceIn(0.2f, 1.0f),
+                    )
+                }
             } else {
                 danmakuConfig
             }

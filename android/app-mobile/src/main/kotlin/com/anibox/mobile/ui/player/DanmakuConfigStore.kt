@@ -22,6 +22,10 @@ data class DanmakuConfig(
     val massiveMode: Boolean = false,
     val blockColor: Boolean = false,
     val blockedKeywords: List<String> = emptyList(),
+    val pipEnabled: Boolean = true,
+    val pipFontSizeSp: Float = 10f,
+    val pipOpacity: Float = 0.82f,
+    val pipAreaRatio: Float = 0.50f,
 )
 
 /**
@@ -46,6 +50,10 @@ class DanmakuConfigStore(context: Context) {
         massiveMode = prefs.getBoolean("massive_mode", false),
         blockColor = prefs.getBoolean("block_color", false),
         blockedKeywords = parseKeywords(prefs.getString("blocked_keywords_json", null)),
+        pipEnabled = prefs.getBoolean("pip_enabled", true),
+        pipFontSizeSp = prefs.getFloat("pip_font_size_sp", 10f).coerceIn(7f, 16f),
+        pipOpacity = prefs.getFloat("pip_opacity", 0.82f).coerceIn(0.2f, 1.0f),
+        pipAreaRatio = prefs.getFloat("pip_area_ratio", 0.50f).coerceIn(0.25f, 1.0f),
     )
 
     fun save(config: DanmakuConfig) {
@@ -68,6 +76,10 @@ class DanmakuConfigStore(context: Context) {
             .putBoolean("massive_mode", config.massiveMode)
             .putBoolean("block_color", config.blockColor)
             .putString("blocked_keywords_json", kwArr.toString())
+            .putBoolean("pip_enabled", config.pipEnabled)
+            .putFloat("pip_font_size_sp", config.pipFontSizeSp.coerceIn(7f, 16f))
+            .putFloat("pip_opacity", config.pipOpacity.coerceIn(0.2f, 1.0f))
+            .putFloat("pip_area_ratio", config.pipAreaRatio.coerceIn(0.25f, 1.0f))
             .apply()
     }
 

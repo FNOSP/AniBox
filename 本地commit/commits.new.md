@@ -24473,3 +24473,13 @@ esourcespp.asar`
   4. 手机端画中画弹幕支持：移除小窗隐藏限制，开启自适应小窗弹幕渲染（按比例缩小字号并收敛到上半区）。
 - 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/PlaybackRequest.kt`、`android/core-model/src/main/kotlin/com/anibox/core/model/FnMediaModels.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/DandanplayClient.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/DanmakuMatchMemoryStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerDanmakuSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerStatsDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerPlaybackHudBadges.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（42s）；`D:\GitHub\AniBox\release\AniBox-1.12.apk` 已安装并冷启动拉起 `127.0.0.1:16384`
+
+## lc-2897
+
+- 时间：2026-12-17 15:01
+- 摘要：
+  1. 弹幕设置新增「画中画显示弹幕」独立开关及持久化配置（`DanmakuConfigStore`），默认开启，关闭时小窗自动隐藏弹幕。
+  2. 开启后平滑展开小窗自定义微调项：小窗字号（`7.0~16.0 sp`，0.5sp 步进）、小窗不透明度（`20%~100%`）、小窗显示区域（`1/4` / `半屏` / `3/4` / `全屏`），进入画中画时实时生效。
+  3. 递增版本至 `v1.13`（`versionCode = 14`），编译归档并覆盖安装、冷启动拉起模拟器验收。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/DanmakuConfigStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerDanmakuSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（26s）；`D:\GitHub\AniBox\release\AniBox-1.13.apk` 已安装并冷启动拉起 `127.0.0.1:16384`

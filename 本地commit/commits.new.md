@@ -24707,3 +24707,13 @@ esourcespp.asar`
   2. 配套官网下载按钮切换（`Fntv-net`）：`versions.js` 与 `download.js` 消费 `/api/app-version` 返回的 CNB 满速直链，官网桌面 `.exe` 与手机 `.apk` 下载入口统一走腾讯 CNB 国内满速线路并已部署上线（commit `0e8d656`）
 - 主要文件：`src-tauri/src/update.rs`
 - 验证：`cargo test --lib update` 32 passed, 0 failed；`Fntv-net` 已部署（Version ID `8b3ceffa-6526-4a1e-807d-aa9d2adcc82e`）
+
+
+## lc-2920
+
+- 时间：2026-12-17 21:49
+- 摘要：
+  1. 腾讯 CNB 统一托管三端并自动清理旧版（`tools/publish-cnb-release.mjs`）：新增 `pruneOldReleases` 按前缀（`v` / `web-v` / `mobile-v`）自动仅保留最新 3 个版本；已上传 `AniBox-1.5.35-all.fpk`（`web-v1.5.35`），同步更新 `AGENTS.md` 发版规则
+  2. 官网下载弹窗全面接入腾讯国内高速直链与 fpk 独立直链（`Fntv-net`）：`app-version.js` 接入 `app:web:latest` KV；`home.html` / `versions.js` / `download.js` / `gen-changelog.mjs` 升级为三端优先展示「国内高速直链（腾讯 CNB）」+「海外 / 备用直链（CF）」并部署上线
+- 主要文件：`tools/publish-cnb-release.mjs`、`AGENTS.md`（本地规则，未入库）
+- 验证：匿名 `HEAD` 校验三端 CNB 直链（`.exe` / `.fpk` / `.apk`）全部 200 OK；`Fntv-net` `test-app-version.mjs` 30 通过 0 失败并已部署（Version ID `0598430d-a853-4a63-b449-937ab9c199a3`）

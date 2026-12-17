@@ -10,7 +10,7 @@ import type { MediaItem } from "../types";
 
 function PosterGrid({ items, onOpenItem }: { items: any[]; onOpenItem: (it: MediaItem) => void }) {
   return (
-    <div className="browse-wall">
+    <div className="grid browse-wall">
       {items.map((it) => (
         <PosterCard key={it.guid} item={it} showMeta onOpen={(x) => onOpenItem(x as any)} />
       ))}

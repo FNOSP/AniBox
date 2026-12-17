@@ -557,10 +557,11 @@ export function PlayerPage({
         const seasonNo = Number(item.season_number ?? 0) || undefined;
         setEpMeta({ epNo, seasonNo, epTitle, showTitle });
 
-        const parentGuid = String(item.parent_guid ?? "");
+        const itemType = String(item.type ?? "");
+        let parentGuid = String(infoData?.parent_guid ?? item.parent_guid ?? "");
         const seriesGuid = String(item.ancestor_guid ?? item.series_guid ?? "");
 
-        if (seriesGuid) {
+        if (seriesGuid && itemType !== "Video") {
           getSeasonsData(seriesGuid)
             .then((ss) => {
               if (dead || !Array.isArray(ss)) return;
@@ -577,19 +578,73 @@ export function PlayerPage({
             .catch(() => {});
         }
 
-        if (parentGuid) {
+        let loadedEps: EpisodeItem[] = [];
+        if (parentGuid && itemType !== "Video") {
           setActiveSeasonGuid(parentGuid);
-          const eps = await getEpisodesData(parentGuid);
+          const eps = await getEpisodesData(parentGuid).catch(() => []);
           if (dead) return;
-          setEpisodes(normalizeEpisodes(eps));
-          const seasonName = String(eps?.[0]?.parent_title ?? "").trim();
-          setSeasonTitle(
-            seasonName
-              ? showTitle && !seasonName.startsWith(showTitle)
-                ? `${showTitle} ${seasonName}`
-                : seasonName
-              : showTitle || "播放列表",
-          );
+          loadedEps = normalizeEpisodes(eps);
+          if (loadedEps.length > 0) {
+            setEpisodes(loadedEps);
+            const seasonName = String(eps?.[0]?.parent_title ?? "").trim();
+            setSeasonTitle(
+              seasonName
+                ? showTitle && !seasonName.startsWith(showTitle)
+                  ? `${showTitle} ${seasonName}`
+                  : seasonName
+                : showTitle || "播放列表",
+            );
+          }
+        }
+
+        // 个人视频 / 文件夹视频：自动把当前文件夹内的视频按自然序加入播放列表（对齐桌面端与手机端）
+        if (loadedEps.length === 0 && (itemType === "Video" || !epNo)) {
+          if (!parentGuid || parentGuid === curGuid) {
+            const detail = await invoke<any>("get_item_detail", { guid: curGuid }).catch(() => null);
+            if (dead) return;
+            const d = detail?.data ?? detail ?? {};
+            parentGuid = String(d?.parent_guid ?? parentGuid ?? "");
+          }
+          if (parentGuid && parentGuid !== curGuid) {
+            const dirResp = await invoke<any>("get_items", {
+              parentGuid,
+              page: 1,
+              pageSize: 200,
+            }).catch(() => null);
+            if (dead) return;
+            const dirData = dirResp?.data ?? dirResp ?? {};
+            const rawList: any[] = Array.isArray(dirData?.list)
+              ? dirData.list
+              : Array.isArray(dirData)
+                ? dirData
+                : [];
+            const siblings = rawList
+              .filter((x: any) => {
+                const t = String(x?.type ?? "");
+                return x?.guid && t !== "Directory" && t !== "Folder";
+              })
+              .sort((a: any, b: any) =>
+                String(a?.title ?? a?.sort_title ?? "").localeCompare(
+                  String(b?.title ?? b?.sort_title ?? ""),
+                  undefined,
+                  { numeric: true, sensitivity: "base" },
+                ),
+              );
+            if (siblings.length > 0) {
+              const folderEps: EpisodeItem[] = siblings.map((v: any, idx: number) => ({
+                guid: String(v.guid),
+                epNo: idx + 1,
+                title: String(v.title ?? "").trim() || `视频 ${idx + 1}`,
+                duration: Number(v.duration ?? 0) || 0,
+                ts: Number(v.ts ?? 0) || 0,
+                watched: Number(v.watched ?? 0) === 1 ? 1 : 0,
+                still: String(v.poster ?? v.still_path ?? ""),
+              }));
+              setActiveSeasonGuid(parentGuid);
+              setEpisodes(folderEps);
+              setSeasonTitle(String(item.parent_title ?? "").trim() || "当前文件夹");
+            }
+          }
         }
       } catch { /* 电影无剧集列表 */ }
     })();

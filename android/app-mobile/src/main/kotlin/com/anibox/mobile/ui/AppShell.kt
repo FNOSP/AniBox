@@ -105,6 +105,7 @@ fun AppShell(
     LaunchedEffect(Unit) {
         controller.applyShader(playerPrefs.defaultShader)
         controller.setHwdec(if (playerPrefs.hwdecEnabled) "mediacodec-copy" else "no")
+        controller.setSubtitleScale(playerPrefs.subtitleScale)
     }
 
     var route by remember { mutableStateOf<AppRoute>(AppRoute.Main) }
@@ -399,14 +400,21 @@ fun AppShell(
             }
         }
 
+        val activeLibraryRoute: AppRoute.Library? = when (r) {
+            is AppRoute.Library -> r
+            is AppRoute.Detail -> r.backTo as? AppRoute.Library
+            is AppRoute.Player -> (r.backTo as? AppRoute.Library)
+                ?: ((r.backTo as? AppRoute.Detail)?.backTo as? AppRoute.Library)
+            else -> null
+        }
+
+        // 媒体库在进入作品详情页或播放器期间保持存活，返回时 0ms 原位恢复滚动位置与已加载分页
         AnimatedVisibility(
-            visible = (r is AppRoute.Library || (r is AppRoute.Player && r.backTo is AppRoute.Library)) && session != null,
+            visible = activeLibraryRoute != null && session != null,
             enter = GlasmioMotion.pushEnter(),
             exit = GlasmioMotion.popExit(),
         ) {
-            val libRoute = (r as? AppRoute.Library)
-                ?: ((r as? AppRoute.Player)?.backTo as? AppRoute.Library)
-                ?: lastLibraryRoute
+            val libRoute = activeLibraryRoute ?: lastLibraryRoute
             if (libRoute != null && session != null) {
                 AtmosphereBackground {
                     LibraryDetailScreen(
@@ -415,6 +423,7 @@ fun AppShell(
                         session = session,
                         repository = mediaRepository,
                         initialFolder = libRoute.initialFolder,
+                        isActive = r is AppRoute.Library,
                         onBack = { route = AppRoute.Main },
                         onOpenDetail = { itemGuid ->
                             route = AppRoute.Detail(itemGuid = itemGuid, backTo = libRoute)
@@ -506,6 +515,11 @@ fun AppShell(
                         defaultShader = playerPrefs.defaultShader,
                         autoAnimeShaderEnabled = playerPrefs.autoAnimeShaderEnabled,
                         isInPipMode = isInPipMode,
+                        onSubtitleScaleChanged = { scale ->
+                            val next = playerPrefs.copy(subtitleScale = scale)
+                            playerPrefs = next
+                            prefStore.save(next)
+                        },
                         onProgressReported = { homeRefreshSignal++ },
                         onBack = {
                             if (playerRoute.returnToDiagnosticsLab) {

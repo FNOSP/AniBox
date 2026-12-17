@@ -1,11 +1,10 @@
 //! Microsoft Store 商店纯净版与 MSIX 只读安装环境适配模块。
 //!
 //! 职责单一、集中管理两件事：
-//! 1. **商店纯净版特性门控**（`--features store`）：
-//!    - 屏蔽应用内自更新与前端热补丁（满足 Store 政策 10.2.5）
-//!    - 移除成人模块（JavHub / 短剧 18+，满足 Store 政策 11.7）
-//!    - 移除内置第三方资源源（在线资源 webrs / 短剧 / IPTV / TVBox / 资源搜索，满足 Store 政策 11.2 / 11.8）
-//!    - 完整保留核心私有云与网盘功能（飞牛影视 / Emby / WebDAV / 多云盘）
+//! 1. **商店版特性门控**（`--features store`）：
+//!    - 屏蔽应用内自更新与前端热补丁（统一经由 Microsoft Store 更新）
+//!    - 剥离内置第三方在线资源源（在线资源 webrs / 短剧 / IPTV / TVBox / 资源搜索）
+//!    - 完整保留核心私有云、JavHub 与多云盘功能（飞牛影视 / Emby / WebDAV / 多云盘 / JavHub）
 //! 2. **MSIX / 只读安装目录适配**：
 //!    - MSIX 安装于 `C:\Program Files\WindowsApps\...`，运行期目录严格只读；
 //!    - 本模块检测只读安装环境并把随包 `portable_config` 增量同步到可写的
@@ -49,6 +48,7 @@ pub fn edition_capabilities(is_store: bool) -> Value {
         "isStoreEdition": is_store,
         "displayName": if is_store { STORE_DISPLAY_NAME } else { "AniBox" },
         "allowSelfUpdate": !is_store,
+        "allowJavHub": true,
         "allowAdult": !is_store,
         "allowThirdPartySources": !is_store,
         "allowNetdisk": true,
@@ -281,6 +281,7 @@ mod tests {
         assert_eq!(store["isStoreEdition"], true);
         assert_eq!(store["displayName"], "AniBox Player");
         assert_eq!(store["allowSelfUpdate"], false);
+        assert_eq!(store["allowJavHub"], true, "商店版必须保留 JavHub 能力");
         assert_eq!(store["allowAdult"], false);
         assert_eq!(store["allowThirdPartySources"], false);
         assert_eq!(store["allowNetdisk"], true, "商店版必须保留网盘能力");
@@ -289,6 +290,7 @@ mod tests {
         let full = edition_capabilities(false);
         assert_eq!(full["isStoreEdition"], false);
         assert_eq!(full["allowSelfUpdate"], true);
+        assert_eq!(full["allowJavHub"], true);
         assert_eq!(full["allowAdult"], true);
         assert_eq!(full["allowThirdPartySources"], true);
         assert_eq!(full["allowNetdisk"], true);

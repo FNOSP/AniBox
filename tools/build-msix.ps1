@@ -314,22 +314,23 @@ if (-not $distJs -or -not $binAscii.Contains($distJs.Name) -or -not $binAscii.Co
     exit 1
 }
 Write-Log "前端生产内嵌校验通过（已命中 index.html 与 $($distJs.Name)）。" 'OK'
-$mustHave = @('progress-pending.json')
+$mustHave = @('progress-pending.json', 'jav_library_all', 'cloud_library_all')
 foreach ($mark in $mustHave) {
     if (-not $binAscii.Contains($mark)) {
-        Write-Log "产物校验告警：未在二进制中命中标记 $mark" 'WARN'
+        Write-Log "硬性阻断：未在商店版二进制中命中必要标记 '$mark'！" 'ERROR'
+        exit 1
     } else {
         Write-Log "产物标记命中：$mark" 'OK'
     }
 }
-$mustNotHave = @('jav_library_all', 'duanju_init', 'webrs_rules', 'resource_search')
+$mustNotHave = @('duanju_init', 'webrs_rules', 'resource_search')
 foreach ($forbid in $mustNotHave) {
     if ($binAscii.Contains($forbid)) {
-        Write-Log "硬性阻断：商店纯净版二进制中意外包含被裁剪命令标记 '$forbid'！" 'ERROR'
+        Write-Log "硬性阻断：商店版二进制中意外包含被剥离的在线源命令标记 '$forbid'！" 'ERROR'
         exit 1
     }
 }
-Write-Log "商店纯净版裁剪校验通过（成人与内置第三方资源源命令已彻底移出二进制）。" 'OK'
+Write-Log "商店版裁剪校验通过（JavHub 与云盘已完整保留，在线源命令已彻底移出二进制）。" 'OK'
 
 # 8. 组装 MSIX staging 目录
 Write-Log "--- 步骤 6/6：组装 MSIX 包并运行 makeappx.exe ---"

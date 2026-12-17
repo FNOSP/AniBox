@@ -9,6 +9,9 @@ import androidx.core.content.FileProvider
 import com.anibox.mobile.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -23,24 +26,57 @@ data class ApkDownloadProgress(
     val downloadedBytes: Long,
     val totalBytes: Long,
     val speedBytesPerSec: Long,
+    val sourceLabel: String = "",
 ) {
     val fraction: Float
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
+private data class DownloadSourceCandidate(
+    val label: String,
+    val url: String,
+)
+
+private data class ProbedSource(
+    val label: String,
+    val url: String,
+    val latencyMs: Long,
+)
+
 /**
  * 手机端应用内 APK 下载与系统安装器拉起工具：
- * - 使用 OkHttp 流式下载（自动跟随 GitHub Releases 302 重定向），支持实时进度回调与取消；
+ * - 自动构建「自建镜像 / Workers 镜像 / GitHub 直连」候选线路，并发测速选择延迟最低的最快源；
+ * - 使用 OkHttp 流式下载（自动跟随重定向），支持实时进度/线路回调、取消与备用线路自动切换；
  * - 下载至 `cacheDir/updates/AniBox-<version>.apk`，先写 `.part` 临时文件再原子重命名；
  * - 校验 Android 8.0+ `REQUEST_INSTALL_PACKAGES` 权限后，通过 `FileProvider` 调起系统安装器。
  */
 object MobileApkUpdater {
     private const val MIN_VALID_APK_BYTES = 1024L * 1024L
+    private const val PROBE_TIMEOUT_SEC = 4L
+
+    private val MIRROR_HOSTS = listOf(
+        "自建镜像" to "https://gh.690075.xyz",
+        "Workers 镜像" to "https://fntv-gh-mirror.122983191.workers.dev",
+    )
+
+    private val GITHUB_RELEASE_URL_REGEX = Regex(
+        """^https?://github\.com/FNOSP/AniBox/releases/download/([^/]+)/([^?#]+)(?:[?#].*)?$""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private val probeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(PROBE_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .readTimeout(PROBE_TIMEOUT_SEC, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -65,6 +101,81 @@ object MobileApkUpdater {
         activeCall.getAndSet(null)?.cancel()
     }
 
+    private fun buildCandidates(rawUrl: String): List<DownloadSourceCandidate> {
+        val match = GITHUB_RELEASE_URL_REGEX.find(rawUrl.trim())
+            ?: return listOf(DownloadSourceCandidate("默认线路", rawUrl))
+        val tag = match.groupValues[1]
+        val fileName = match.groupValues[2]
+        val out = mutableListOf<DownloadSourceCandidate>()
+        for ((label, host) in MIRROR_HOSTS) {
+            out += DownloadSourceCandidate(label, "$host/app/$tag/$fileName")
+        }
+        out += DownloadSourceCandidate("GitHub 直连", rawUrl.trim())
+        return out
+    }
+
+    private fun probeSingleSource(candidate: DownloadSourceCandidate): ProbedSource? {
+        val startNs = System.nanoTime()
+        val headReq = Request.Builder()
+            .url(candidate.url)
+            .head()
+            .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}")
+            .build()
+        val headOk = runCatching {
+            probeClient.newCall(headReq).execute().use { resp ->
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                if (resp.isSuccessful && !contentType.contains("text/html")) {
+                    true
+                } else if (resp.code == 405 || resp.code == 501) {
+                    null
+                } else {
+                    false
+                }
+            }
+        }.getOrNull()
+
+        if (headOk == true) {
+            val ms = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            return ProbedSource(candidate.label, candidate.url, ms)
+        }
+        if (headOk == false) return null
+
+        // 部分镜像不支持 HEAD 时，回退轻量 Range GET 探测首字节
+        val rangeStartNs = System.nanoTime()
+        val getReq = Request.Builder()
+            .url(candidate.url)
+            .get()
+            .header("Range", "bytes=0-0")
+            .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}")
+            .build()
+        val getOk = runCatching {
+            probeClient.newCall(getReq).execute().use { resp ->
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                (resp.isSuccessful || resp.code == 206) && !contentType.contains("text/html")
+            }
+        }.getOrDefault(false)
+
+        if (!getOk) return null
+        val ms = ((System.nanoTime() - rangeStartNs) / 1_000_000L).coerceAtLeast(1L)
+        return ProbedSource(candidate.label, candidate.url, ms)
+    }
+
+    private suspend fun selectOrderedSources(rawUrl: String): List<ProbedSource> = coroutineScope {
+        val candidates = buildCandidates(rawUrl)
+        if (candidates.size <= 1) {
+            return@coroutineScope candidates.map { ProbedSource(it.label, it.url, 0L) }
+        }
+        val probed = candidates.map { candidate ->
+            async(Dispatchers.IO) { probeSingleSource(candidate) }
+        }.awaitAll().filterNotNull().sortedBy { it.latencyMs }
+
+        if (probed.isNotEmpty()) {
+            probed
+        } else {
+            candidates.map { ProbedSource(it.label, it.url, 0L) }
+        }
+    }
+
     suspend fun downloadApk(
         context: Context,
         url: String,
@@ -74,7 +185,7 @@ object MobileApkUpdater {
         val dir = updatesDir(context)
         val finalFile = targetApkFile(context, version)
         if (finalFile.isFile && finalFile.length() >= MIN_VALID_APK_BYTES) {
-            onProgress(ApkDownloadProgress(finalFile.length(), finalFile.length(), 0L))
+            onProgress(ApkDownloadProgress(finalFile.length(), finalFile.length(), 0L, "本地缓存"))
             return@withContext Result.success(finalFile)
         }
 
@@ -85,76 +196,109 @@ object MobileApkUpdater {
             }
         }
 
+        onProgress(ApkDownloadProgress(0L, -1L, 0L, "正在测速选择最快线路..."))
+        val orderedSources = selectOrderedSources(url)
+
         val partFile = File(dir, "${finalFile.name}.part")
-        runCatching {
-            if (partFile.exists()) partFile.delete()
+        var lastError: Throwable? = null
 
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}")
-                .build()
-            val call = client.newCall(request)
-            activeCall.set(call)
+        for (source in orderedSources) {
+            if (!isActive) break
+            val sourceDesc = if (source.latencyMs > 0L) {
+                "${source.label} (${source.latencyMs}ms)"
+            } else {
+                source.label
+            }
+            val attempt = runCatching {
+                if (partFile.exists()) partFile.delete()
 
-            try {
-                call.execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        error("下载失败 (HTTP ${resp.code})")
-                    }
-                    val body = resp.body ?: error("响应体为空")
-                    val total = body.contentLength()
-                    var downloaded = 0L
-                    var lastSampleAt = System.currentTimeMillis()
-                    var lastSampleBytes = 0L
-                    var currentSpeed = 0L
+                val request = Request.Builder()
+                    .url(source.url)
+                    .header("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}")
+                    .build()
+                val call = client.newCall(request)
+                activeCall.set(call)
 
-                    onProgress(ApkDownloadProgress(0L, total, 0L))
-
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            val buf = ByteArray(16 * 1024)
-                            while (true) {
-                                if (!isActive || call.isCanceled()) {
-                                    throw CancellationException("用户取消下载")
-                                }
-                                val read = input.read(buf)
-                                if (read <= 0) break
-                                output.write(buf, 0, read)
-                                downloaded += read
-
-                                val now = System.currentTimeMillis()
-                                val elapsed = now - lastSampleAt
-                                if (elapsed >= 300L) {
-                                    currentSpeed = ((downloaded - lastSampleBytes) * 1000L) / elapsed.coerceAtLeast(1L)
-                                    lastSampleAt = now
-                                    lastSampleBytes = downloaded
-                                    onProgress(ApkDownloadProgress(downloaded, total, currentSpeed))
-                                }
-                            }
-                            output.flush()
+                try {
+                    call.execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            error("下载失败 (HTTP ${resp.code})")
                         }
-                    }
+                        val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                        if (contentType.contains("text/html")) {
+                            error("下载源返回了异常网页内容")
+                        }
+                        val body = resp.body ?: error("响应体为空")
+                        val total = body.contentLength()
+                        var downloaded = 0L
+                        var lastSampleAt = System.currentTimeMillis()
+                        var lastSampleBytes = 0L
+                        var currentSpeed = 0L
 
-                    if (downloaded < MIN_VALID_APK_BYTES) {
-                        error("安装包文件异常（体积过小）")
+                        onProgress(ApkDownloadProgress(0L, total, 0L, sourceDesc))
+
+                        body.byteStream().use { input ->
+                            FileOutputStream(partFile).use { output ->
+                                val buf = ByteArray(16 * 1024)
+                                while (true) {
+                                    if (!isActive || call.isCanceled()) {
+                                        throw CancellationException("用户取消下载")
+                                    }
+                                    val read = input.read(buf)
+                                    if (read <= 0) break
+                                    output.write(buf, 0, read)
+                                    downloaded += read
+
+                                    val now = System.currentTimeMillis()
+                                    val elapsed = now - lastSampleAt
+                                    if (elapsed >= 300L) {
+                                        currentSpeed = ((downloaded - lastSampleBytes) * 1000L) / elapsed.coerceAtLeast(1L)
+                                        lastSampleAt = now
+                                        lastSampleBytes = downloaded
+                                        onProgress(ApkDownloadProgress(downloaded, total, currentSpeed, sourceDesc))
+                                    }
+                                }
+                                output.flush()
+                            }
+                        }
+
+                        if (downloaded < MIN_VALID_APK_BYTES) {
+                            error("安装包文件异常（体积过小）")
+                        }
+                        if (finalFile.exists()) finalFile.delete()
+                        if (!partFile.renameTo(finalFile)) {
+                            partFile.copyTo(finalFile, overwrite = true)
+                            partFile.delete()
+                        }
+                        onProgress(
+                            ApkDownloadProgress(
+                                downloadedBytes = downloaded,
+                                totalBytes = downloaded.coerceAtLeast(total),
+                                speedBytesPerSec = 0L,
+                                sourceLabel = sourceDesc,
+                            )
+                        )
+                        finalFile
                     }
-                    if (finalFile.exists()) finalFile.delete()
-                    if (!partFile.renameTo(finalFile)) {
-                        partFile.copyTo(finalFile, overwrite = true)
-                        partFile.delete()
+                } finally {
+                    activeCall.compareAndSet(call, null)
+                    if (partFile.exists() && !finalFile.exists()) {
+                        runCatching { partFile.delete() }
                     }
-                    onProgress(ApkDownloadProgress(downloaded, downloaded.coerceAtLeast(total), 0L))
-                    finalFile
-                }
-            } finally {
-                activeCall.compareAndSet(call, null)
-                if (partFile.exists() && !finalFile.exists()) {
-                    runCatching { partFile.delete() }
                 }
             }
-        }.onFailure {
-            if (partFile.exists()) runCatching { partFile.delete() }
+
+            if (attempt.isSuccess) {
+                return@withContext attempt
+            }
+            val err = attempt.exceptionOrNull()
+            if (err is CancellationException) {
+                return@withContext Result.failure(err)
+            }
+            lastError = err
         }
+
+        Result.failure(lastError ?: IllegalStateException("所有下载线路均不可用"))
     }
 
     fun canInstallPackages(context: Context): Boolean {

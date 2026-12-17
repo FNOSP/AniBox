@@ -322,10 +322,11 @@ fun CheckUpdateDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (prog != null && prog.totalBytes > 0L) {
-                            "正在下载安装包 (${(prog.fraction * 100).toInt()}%)"
-                        } else {
-                            "正在连接下载源..."
+                        text = when {
+                            prog != null && prog.totalBytes > 0L ->
+                                "正在下载安装包 (${(prog.fraction * 100).toInt()}%)"
+                            prog != null && prog.sourceLabel.isNotBlank() -> prog.sourceLabel
+                            else -> "正在连接下载源..."
                         },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -349,11 +350,24 @@ fun CheckUpdateDialog(
                         color = palette.primary,
                         trackColor = palette.bg2.copy(alpha = 0.45f),
                     )
-                    Text(
-                        text = "${MobileApkUpdater.formatBytes(prog.downloadedBytes)} / ${MobileApkUpdater.formatBytes(prog.totalBytes)}",
-                        fontSize = 12.sp,
-                        color = palette.text2,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${MobileApkUpdater.formatBytes(prog.downloadedBytes)} / ${MobileApkUpdater.formatBytes(prog.totalBytes)}",
+                            fontSize = 12.sp,
+                            color = palette.text2,
+                        )
+                        if (prog.sourceLabel.isNotBlank()) {
+                            Text(
+                                text = prog.sourceLabel,
+                                fontSize = 12.sp,
+                                color = palette.text2,
+                            )
+                        }
+                    }
                 } else {
                     LinearProgressIndicator(
                         modifier = Modifier

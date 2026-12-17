@@ -729,6 +729,145 @@ async fn resolve_platform_candidates(version: &str, os: &str, arch: &str) -> Opt
     None
 }
 
+/// 根据已知下载 URL、版本和文件名，展开「自建镜像 + Workers 镜像 + GitHub 直连」候选线路列表。
+fn expand_download_source_candidates(
+    primary_url: &str,
+    version: &str,
+    raw_file_name: &str,
+) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut seen = std::collections::HashSet::<String>::new();
+    let mut push_unique = |label: String, url: String| {
+        let trimmed = url.trim().to_string();
+        if !trimmed.is_empty() && seen.insert(trimmed.clone()) {
+            out.push((label, trimmed));
+        }
+    };
+
+    let v = normalize_display_version(version);
+    let file_name = if raw_file_name.trim().is_empty() {
+        url_file_name(primary_url).unwrap_or_default()
+    } else {
+        raw_file_name.trim().to_string()
+    };
+
+    if !v.is_empty() && !file_name.is_empty() {
+        let tag = format!("v{v}");
+        for (idx, host) in mirror_hosts().into_iter().enumerate() {
+            let label = if idx == 0 {
+                "自建镜像".to_string()
+            } else {
+                format!("镜像备用 {}", idx + 1)
+            };
+            push_unique(label, format!("{host}/app/{tag}/{file_name}"));
+        }
+        push_unique(
+            "GitHub 直连".to_string(),
+            format!("https://github.com/FNOSP/AniBox/releases/download/{tag}/{file_name}"),
+        );
+    }
+
+    push_unique("默认线路".to_string(), primary_url.to_string());
+    out
+}
+
+async fn probe_single_download_source(label: String, url: String) -> Option<(String, String, u64)> {
+    let probe_timeout = std::time::Duration::from_secs(4);
+    let start = std::time::Instant::now();
+    let head_res = client().head(&url).timeout(probe_timeout).send().await;
+    match head_res {
+        Ok(resp) if resp.status().is_success() => {
+            let ct = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !ct.contains("text/html") {
+                let ms = start.elapsed().as_millis().max(1) as u64;
+                return Some((label, url, ms));
+            }
+            return None;
+        }
+        Ok(resp)
+            if resp.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED
+                || resp.status() == reqwest::StatusCode::NOT_IMPLEMENTED => {}
+        _ => return None,
+    }
+
+    // HEAD 不支持时回退轻量 Range GET 探测首字节
+    let range_start = std::time::Instant::now();
+    let get_res = client()
+        .get(&url)
+        .header("Range", "bytes=0-0")
+        .timeout(probe_timeout)
+        .send()
+        .await;
+    if let Ok(resp) = get_res {
+        let status = resp.status();
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if (status.is_success() || status == reqwest::StatusCode::PARTIAL_CONTENT)
+            && !ct.contains("text/html")
+        {
+            let ms = range_start.elapsed().as_millis().max(1) as u64;
+            return Some((label, url, ms));
+        }
+    }
+    None
+}
+
+/// 并发测速所有候选下载源，按响应延迟从快到慢排序返回；若全失败则按原候选列表兜底。
+async fn select_fastest_download_sources(
+    candidates: Vec<(String, String)>,
+) -> Vec<(String, String, Option<u64>)> {
+    if candidates.len() <= 1 {
+        return candidates
+            .into_iter()
+            .map(|(label, url)| (label, url, None))
+            .collect();
+    }
+
+    let mut set = tokio::task::JoinSet::new();
+    for (label, url) in candidates.clone() {
+        set.spawn(async move { probe_single_download_source(label, url).await });
+    }
+
+    let mut ok_list: Vec<(String, String, u64)> = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(hit)) = res {
+            ok_list.push(hit);
+        }
+    }
+
+    if ok_list.is_empty() {
+        trace("[update] 并发测速未命中可用响应，回退默认顺序尝试下载");
+        return candidates
+            .into_iter()
+            .map(|(label, url)| (label, url, None))
+            .collect();
+    }
+
+    ok_list.sort_by_key(|(_, _, ms)| *ms);
+    let summary = ok_list
+        .iter()
+        .map(|(label, _, ms)| format!("{label} {ms}ms"))
+        .collect::<Vec<_>>()
+        .join(" / ");
+    trace(&format!(
+        "[update] 下载源并发测速: {summary} → 自动选择「{}」",
+        ok_list[0].0
+    ));
+    ok_list
+        .into_iter()
+        .map(|(label, url, ms)| (label, url, Some(ms)))
+        .collect()
+}
+
 // ───────────────────────── HTTP 客户端 ─────────────────────────
 
 fn client() -> reqwest::Client {
@@ -1866,6 +2005,7 @@ async fn download_inner(app: &AppHandle, version: &str, my_gen: u64) -> Result<D
         }
     };
 
+    let raw_file_name = url_file_name(&url).unwrap_or_else(|| file.clone());
     let file = sanitize_file_name(&file)?;
     let dir = app_data_dir(app)?.join("updates");
     tokio::fs::create_dir_all(&dir)
@@ -1936,6 +2076,76 @@ async fn download_inner(app: &AppHandle, version: &str, my_gen: u64) -> Result<D
         }
     };
 
+    // 3.5) 并发测速直连与自建镜像，自动选择最快下载源
+    let source_candidates = expand_download_source_candidates(&url, version, &raw_file_name);
+    if source_candidates.len() > 1 {
+        emit_progress(
+            app,
+            PROGRESS_EVENT_UPDATE,
+            "downloading",
+            start,
+            size,
+            0,
+            "正在测速选择最快下载源…",
+        );
+    }
+    let ordered_sources = select_fastest_download_sources(source_candidates).await;
+    if is_download_cancelled(my_gen) {
+        return Err("已取消（断点已保留，可重试续传）".into());
+    }
+
+    // 4) 发起请求（按测速结果从快到慢依次尝试，带 Range 续传）
+    let mut selected_resp: Option<reqwest::Response> = None;
+    let mut selected_label = String::new();
+    let mut last_conn_err: Option<String> = None;
+    for (label, cand_url, latency_ms) in ordered_sources {
+        if is_download_cancelled(my_gen) {
+            return Err("已取消（断点已保留，可重试续传）".into());
+        }
+        let mut req = client().get(&cand_url);
+        if start > 0 {
+            req = req.header("Range", format!("bytes={start}-"));
+        }
+        match req.send().await {
+            Ok(r)
+                if r.status() == reqwest::StatusCode::PARTIAL_CONTENT
+                    || r.status() == reqwest::StatusCode::OK =>
+            {
+                let ct = r
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if ct.contains("text/html") {
+                    trace(&format!("[update] 下载源「{label}」返回异常 HTML 内容，切换下一线路"));
+                    last_conn_err = Some(format!("下载源「{label}」返回了异常网页内容"));
+                    continue;
+                }
+                selected_label = match latency_ms {
+                    Some(ms) => format!("{label} ({ms}ms)"),
+                    None => label,
+                };
+                selected_resp = Some(r);
+                break;
+            }
+            Ok(r) => {
+                let st = r.status();
+                trace(&format!("[update] 下载源「{label}」响应 HTTP {st}，尝试下一线路"));
+                last_conn_err = Some(format!("下载失败: HTTP {st}"));
+            }
+            Err(e) => {
+                trace(&format!("[update] 下载源「{label}」连接失败（{e}），尝试下一线路"));
+                last_conn_err = Some(format!("下载请求失败: {e}"));
+            }
+        }
+    }
+
+    let mut resp = match selected_resp {
+        Some(r) => r,
+        None => return Err(last_conn_err.unwrap_or_else(|| "所有下载线路均不可用".into())),
+    };
+
     emit_progress(
         app,
         PROGRESS_EVENT_UPDATE,
@@ -1944,21 +2154,11 @@ async fn download_inner(app: &AppHandle, version: &str, my_gen: u64) -> Result<D
         size,
         0,
         if start > 0 {
-            format!("继续下载（已下 {start} 字节）")
+            format!("使用 {selected_label} 续传（已下 {start} 字节）")
         } else {
-            "开始下载".into()
+            format!("使用 {selected_label} 下载中…")
         },
     );
-
-    // 4) 发起请求（带 Range 续传）
-    let mut req = client().get(&url);
-    if start > 0 {
-        req = req.header("Range", format!("bytes={start}-"));
-    }
-    let mut resp = req
-        .send()
-        .await
-        .map_err(|e| format!("下载请求失败: {e}"))?;
 
     let status = resp.status();
     let mut append = false;
@@ -1973,8 +2173,6 @@ async fn download_inner(app: &AppHandle, version: &str, my_gen: u64) -> Result<D
             let _ = tokio::fs::remove_file(&part).await;
             start = 0;
         }
-    } else {
-        return Err(format!("下载失败: HTTP {status}"));
     }
 
     let total = if size > 0 {

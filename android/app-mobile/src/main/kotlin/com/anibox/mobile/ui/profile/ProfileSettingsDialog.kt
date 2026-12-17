@@ -46,6 +46,7 @@ import com.anibox.mobile.ui.theme.AniBoxColors
 fun ProfileSettingsDialog(
     isDark: Boolean,
     defaultShader: ShaderPreset,
+    autoAnimeShaderEnabled: Boolean = true,
     hwdecEnabled: Boolean,
     cacheSizeText: String,
     cacheHint: String?,
@@ -53,6 +54,7 @@ fun ProfileSettingsDialog(
     onToggleTheme: () -> Unit,
     onOpenRatingDisplay: () -> Unit,
     onOpenShaderPicker: () -> Unit,
+    onToggleAutoAnimeShader: (Boolean) -> Unit = {},
     onToggleHwdec: (Boolean) -> Unit,
     onOpenDiagnosticsLab: () -> Unit,
     onClearCache: () -> Unit,
@@ -79,6 +81,14 @@ fun ProfileSettingsDialog(
                             title = "默认超分档位",
                             trailingText = defaultShader.displayName,
                             onClick = onOpenShaderPicker,
+                        )
+                        ProfileSectionDivider()
+                        ProfileSwitchItem(
+                            icon = Icons.Rounded.AutoAwesome,
+                            iconTint = Color(0xFF9E7BFF),
+                            title = "动漫自动开启超分",
+                            checked = autoAnimeShaderEnabled,
+                            onCheckedChange = onToggleAutoAnimeShader,
                         )
                         ProfileSectionDivider()
                         ProfileSwitchItem(

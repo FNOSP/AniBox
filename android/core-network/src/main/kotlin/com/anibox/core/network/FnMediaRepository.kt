@@ -429,6 +429,33 @@ class FnMediaRepository(
         return parseMediaItem(data)
     }
 
+    /**
+     * 检测指定媒体条目是否为动漫/动画（对齐桌面端 bgmMeta.ts::detectIsAnime）：
+     * 1. 先检查文件路径线索（如 /动漫/、/番剧/、/Anime/ 等）；
+     * 2. 再检查条目自身元数据（bgm_id、genres/tags、路径/分类）；
+     * 3. 单集或季级条目自身缺少题材标签时，最多向上查 2 层父级（Season -> TV）获取剧集 genres。
+     */
+    suspend fun detectIsAnimeItem(
+        session: FnSession,
+        itemGuid: String,
+        filePathHint: String = "",
+    ): Boolean {
+        if (isAnimePathHint(filePathHint)) return true
+        var cursorGuid = itemGuid.trim()
+        repeat(3) {
+            if (cursorGuid.isEmpty()) return false
+            val item = runCatching { fetchItemDetail(session, cursorGuid) }.getOrNull() ?: return false
+            if (item.isAnimeHint || isAnimePathHint(item.folderPath)) return true
+            if (item.genres.isNotEmpty()) {
+                return item.genres.any(::isAnimeGenreLabel)
+            }
+            val nextParent = item.parentGuid.trim()
+            if (nextParent.isEmpty() || nextParent == cursorGuid) return false
+            cursorGuid = nextParent
+        }
+        return false
+    }
+
     suspend fun fetchSeasons(session: FnSession, seriesGuid: String): List<FnSeason> {
         val resp = apiClient.call(session.server, "/v/api/v1/season/list/$seriesGuid", "GET", session.token, null)
         return extractArray(resp).mapIndexedNotNull { idx, el ->
@@ -1510,6 +1537,23 @@ class FnMediaRepository(
         val logo = extractImagePath(obj, listOf("logo", "logo_path", "clearlogo"))
         val airDate = obj.str("air_date") ?: obj.str("release_date") ?: ""
         val year = airDate.take(4).takeIf { it.length == 4 && it.all(Char::isDigit) }.orEmpty()
+        val parsedGenres = extractGenres(obj)
+        val folderPath = listOfNotNull(
+            obj.str("path"),
+            obj.str("folder_path"),
+            obj.str("folderPath"),
+            obj.str("category"),
+            obj.str("library_name"),
+            obj.str("libraryName"),
+        ).joinToString(" / ")
+        val bgmId = obj.int("bgm_id") ?: obj.int("bgmId") ?: 0
+        val trimId = obj.str("trim_id") ?: obj.str("trimId").orEmpty()
+        val matchSource = obj.str("_match_source").orEmpty().lowercase()
+        val isAnime = bgmId > 0 ||
+            Regex("^(?:bg|bgm)\\d+$", RegexOption.IGNORE_CASE).matches(trimId) ||
+            matchSource == "bgm" ||
+            isAnimePathHint(folderPath) ||
+            parsedGenres.any(::isAnimeGenreLabel)
 
         return FnMediaItem(
             guid = guid,
@@ -1534,7 +1578,57 @@ class FnMediaRepository(
             status = obj.str("status").orEmpty(),
             isFavorite = (obj.int("is_favorite") ?: obj.int("isFavorite") ?: 0) == 1,
             watched = (obj.int("watched") ?: 0) == 1,
+            genres = parsedGenres,
+            folderPath = folderPath,
+            isAnimeHint = isAnime,
         )
+    }
+
+    private fun extractGenres(obj: JsonObject): List<String> {
+        val result = mutableListOf<String>()
+        listOf("genres", "genre", "tags", "tag_names").forEach { key ->
+            when (val el = obj[key]) {
+                is JsonArray -> el.forEach { item ->
+                    when (item) {
+                        is JsonPrimitive -> item.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let(result::add)
+                        is JsonObject -> (item.str("name") ?: item.str("title"))?.trim()?.takeIf { it.isNotEmpty() }?.let(result::add)
+                        else -> Unit
+                    }
+                }
+                is JsonPrimitive -> el.contentOrNull
+                    ?.split(',', '，', '/', '、', '|')
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?.let(result::addAll)
+                else -> Unit
+            }
+        }
+        return result.distinct()
+    }
+
+    private fun isAnimeGenreLabel(label: String): Boolean {
+        val s = label.trim().lowercase()
+        if (s.isEmpty()) return false
+        return s.contains("动画") ||
+            s.contains("动漫") ||
+            s.contains("番剧") ||
+            s == "animation" ||
+            s == "anime"
+    }
+
+    private fun isAnimePathHint(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty()) return false
+        val cnKeywords = listOf("动漫", "动画", "番剧", "国漫", "日漫", "新番", "追番", "二次元", "里番")
+        val asciiKeywords = setOf("anime", "bangumi", "animation", "cartoon", "donghua", "acg")
+        for (seg in text.split('/', '\\')) {
+            val s = seg.trim().lowercase()
+            if (s.isEmpty()) continue
+            if (cnKeywords.any { s.contains(it) }) return true
+            val tokens = s.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+            if (tokens.any { it in asciiKeywords }) return true
+        }
+        return false
     }
 
     private fun JsonObject.str(key: String): String? =

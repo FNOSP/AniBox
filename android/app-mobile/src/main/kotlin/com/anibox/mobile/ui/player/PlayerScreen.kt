@@ -67,6 +67,7 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnTrackItem
 import com.anibox.core.model.MpvMediaStats
 import com.anibox.core.model.PlaybackRequest
+import com.anibox.core.model.ShaderPreset
 import com.anibox.core.network.DandanplayClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.MpvPlayerController
@@ -104,6 +105,8 @@ fun FullPlayerScreen(
     fromStart: Boolean = false,
     directRequest: PlaybackRequest? = null,
     onlinePlayContext: OnlinePlayContext? = null,
+    defaultShader: ShaderPreset = ShaderPreset.OFF,
+    autoAnimeShaderEnabled: Boolean = true,
     isInPipMode: Boolean = false,
     onProgressReported: () -> Unit = {},
     onBack: () -> Unit,
@@ -205,6 +208,7 @@ fun FullPlayerScreen(
     var switchingQuality by remember { mutableStateOf(false) }
     var preferredVersionHint by remember { mutableStateOf<PreferredVersionHint?>(null) }
     var autoAdvancedForGuid by remember { mutableStateOf<String?>(null) }
+    var manualShaderTouched by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
     // null = 跟随视频宽高比自动（竖屏视频竖屏播、横屏视频横屏播），true = 手动竖屏，false = 手动横屏
     var orientationOverride by remember { mutableStateOf<Boolean?>(null) }
@@ -409,6 +413,9 @@ fun FullPlayerScreen(
     LaunchedEffect(currentGuid, session?.token, activeDirectRequest, retryTick, fromStart, preferredMediaGuid) {
         loadErrorText = null
         autoAdvancedForGuid = null
+        manualShaderTouched = false
+        val targetInitialShader = defaultShader
+        controller.applyShader(targetInitialShader)
         val req = activeDirectRequest
         if (req != null) {
             val ctx = onlinePlayContext
@@ -424,8 +431,9 @@ fun FullPlayerScreen(
                 episodeTitle = req.title.ifBlank { "在线播放" }
             }
             statusText = null
+            val directShader = if (req.initialShader != ShaderPreset.OFF) req.initialShader else targetInitialShader
             controller.load(
-                req.copy(initialShader = state.shaderPreset)
+                req.copy(initialShader = directShader)
             )
             return@LaunchedEffect
         }
@@ -557,7 +565,7 @@ fun FullPlayerScreen(
                         headers = filteredHeaders,
                         userAgent = customUa,
                         referer = customReferer,
-                        initialShader = state.shaderPreset,
+                        initialShader = targetInitialShader,
                     )
                 )
             }
@@ -599,6 +607,23 @@ fun FullPlayerScreen(
                             sourceBitrateBps = stream?.bitrateBps ?: 0L,
                         )
                     }.getOrDefault(FnQualityBundle(mediaGuid = effMediaGuid))
+                }
+            }
+            // 默认超分为关闭且开启「动漫自动开启超分」时：检测当前条目是否属于动漫，命中后自动开启超分
+            if (targetInitialShader == ShaderPreset.OFF && autoAnimeShaderEnabled && !manualShaderTouched) {
+                val filePathHint = stream?.filePath.orEmpty()
+                launch {
+                    val isAnime = runCatching {
+                        repository.detectIsAnimeItem(
+                            session = session,
+                            itemGuid = guid,
+                            filePathHint = filePathHint,
+                        )
+                    }.getOrDefault(false)
+                    if (isAnime && !manualShaderTouched && currentGuid == guid) {
+                        controller.applyShader(ShaderPreset.A4K_FAST_A)
+                        skipToast = "检测到动漫，已自动开启超分"
+                    }
                 }
             }
         }
@@ -1240,7 +1265,10 @@ fun FullPlayerScreen(
                     skipConfig = skipConfig,
                     episodes = episodes,
                     currentGuid = currentGuid,
-                    onSelectShader = { controller.applyShader(it) },
+                    onSelectShader = {
+                        manualShaderTouched = true
+                        controller.applyShader(it)
+                    },
                     onSelectAspect = { controller.setAspectMode(it) },
                     onSetHwdec = { controller.setHwdec(it) },
                     onToggleDeband = { controller.setDeband(it) },

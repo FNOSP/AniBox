@@ -281,6 +281,7 @@ fun AppShell(
                             repository = mediaRepository,
                             isDark = isDark,
                             defaultShader = playerPrefs.defaultShader,
+                            autoAnimeShaderEnabled = playerPrefs.autoAnimeShaderEnabled,
                             hwdecEnabled = playerPrefs.hwdecEnabled,
                             onToggleTheme = onToggleTheme,
                             onSelectShader = { preset ->
@@ -288,6 +289,11 @@ fun AppShell(
                                 playerPrefs = next
                                 prefStore.save(next)
                                 controller.applyShader(preset)
+                            },
+                            onToggleAutoAnimeShader = { enabled ->
+                                val next = playerPrefs.copy(autoAnimeShaderEnabled = enabled)
+                                playerPrefs = next
+                                prefStore.save(next)
                             },
                             onToggleHwdec = { enabled ->
                                 val next = playerPrefs.copy(hwdecEnabled = enabled)
@@ -483,6 +489,8 @@ fun AppShell(
                         fromStart = playerRoute.fromStart,
                         directRequest = playerRoute.directRequest,
                         onlinePlayContext = playerRoute.onlinePlayContext,
+                        defaultShader = playerPrefs.defaultShader,
+                        autoAnimeShaderEnabled = playerPrefs.autoAnimeShaderEnabled,
                         isInPipMode = isInPipMode,
                         onProgressReported = { homeRefreshSignal++ },
                         onBack = {

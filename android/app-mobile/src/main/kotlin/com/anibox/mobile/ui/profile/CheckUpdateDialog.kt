@@ -122,6 +122,7 @@ fun CheckUpdateDialog(
                 context = context,
                 url = url,
                 version = info.latestVersion,
+                fallbackUrls = info.fallbackUrls,
                 onProgress = { prog -> downloadProgress = prog },
             )
             downloading = false
@@ -216,7 +217,7 @@ fun CheckUpdateDialog(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "正在检查 GitHub 手机端发版...",
+                        text = "正在从官网与镜像检查更新...",
                         fontSize = 13.sp,
                         color = palette.text1,
                     )
@@ -233,7 +234,7 @@ fun CheckUpdateDialog(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = "暂时无法连接 GitHub",
+                        text = "暂时无法连接更新源",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.danger,
@@ -281,7 +282,7 @@ fun CheckUpdateDialog(
                     }
                     if (!info.hasMobileRelease) {
                         Text(
-                            text = "GitHub 仓库当前暂未发布带手机端标题与 APK 的新版本，已自动忽略其他端发版。",
+                            text = "官网与镜像暂未发现更高版本的手机端 APK，已自动忽略其他端发版。",
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
                             color = palette.text2,
@@ -461,8 +462,8 @@ fun CheckUpdateDialog(
         val info = release
         val hasApkUrl = info?.hasUpdate == true && info.apkDownloadUrl.isNotBlank()
         val fallbackUrl = info?.apkDownloadUrl?.takeIf { info.hasUpdate && it.isNotBlank() }
-            ?: info?.htmlUrl?.ifBlank { MobileReleaseResult.RELEASES_PAGE_URL }
-            ?: MobileReleaseResult.RELEASES_PAGE_URL
+            ?: info?.htmlUrl?.ifBlank { MobileReleaseResult.OFFICIAL_SITE_URL }
+            ?: MobileReleaseResult.OFFICIAL_SITE_URL
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -502,7 +503,7 @@ fun CheckUpdateDialog(
                 needInstallPermission -> "去开启权限"
                 downloadedApk != null && hasApkUrl -> "立即安装"
                 hasApkUrl -> "下载并更新"
-                else -> "GitHub 发版页"
+                else -> "前往官网"
             }
             val primaryIcon = when {
                 needInstallPermission -> Icons.Rounded.Security

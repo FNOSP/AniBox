@@ -24612,3 +24612,13 @@ esourcespp.asar`
   2. 修复切换版本直链串用默认版本（core-network / app-mobile）：`FnMediaRepository.fetchPlayInfo` 仅在默认版本时才从 `play/info` 回退提取直链；`PlayerScreen.onSelectVersion` 切版本前调用 `controller.prepareForSwitch()` 并补齐 `hdrHint` 透传；版本号递增至 `v1.21`（`versionCode=22`）。
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（31s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.21.apk`（46,815,015 字节，SHA-256 `84F1BC6BF760B3228BFA878C19C21FF3011EE0E154306B5A7DB806B88CC5C91A`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2911
+
+- 时间：2026-12-17 18:20
+- 摘要：
+  1. 手机端分发主次定位（项目规则）：在 `AGENTS.md` 记录手机端更新主走 CF 官网（`https://690075.xyz/api/app-version`）与 CF 自建镜像（`gh.690075.xyz` / `workers.dev`），GitHub 仅作版本存档与最后兜底
+  2. 手机端三层更新检测与 CF 下载优先（app-mobile）：`MobileUpdateChecker` 改为「CF 官网 `/api/app-version` → CF 镜像 `/app/resolve` → GitHub Releases 兜底」三层顺序检测；`MobileApkUpdater` 优先测速 CF 官网直链与 CF 镜像，GitHub 置为最后兜底；`CheckUpdateDialog` 调整为官网检查提示与「前往官网」兜底
+  3. 打包与验收：版本号递增至 `v1.21`（`versionCode=22`），归档至 `release/AniBox-1.21.apk` 并覆盖安装、冷启动拉起模拟器验收（配套官网 `Fntv-net` 仓库 `src/app-version.js` 已同步扩展 `mobile` 字段并提交 `10cc9ca`）
+- 主要文件：`AGENTS.md`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileApkUpdater.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（15s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.21.apk`（46,873,325 字节，SHA-256 `D989A9331D5661B03556902CEBF8F52F1BF000CB22E38A6ECC16865EAD72CC6A`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

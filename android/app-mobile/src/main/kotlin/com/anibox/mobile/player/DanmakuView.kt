@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.LruCache
+import android.view.MotionEvent
 import android.view.View
 import com.anibox.core.model.DanmakuItem
 import com.anibox.core.model.DanmakuMode
@@ -83,6 +84,20 @@ class DanmakuView(context: Context) : View(context) {
         setLayerType(LAYER_TYPE_HARDWARE, null)
         isClickable = false
         isFocusable = false
+        isFocusableInTouchMode = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    /** 弹幕层纯展示，绝不消费任何触摸事件，避免在画中画（PiP）小窗下干扰系统控制按钮 */
+    override fun dispatchTouchEvent(event: MotionEvent?): Boolean = false
+
+    override fun onTouchEvent(event: MotionEvent?): Boolean = false
+
+    fun setPipRenderMode(inPip: Boolean) {
+        val targetLayer = if (inPip) LAYER_TYPE_NONE else LAYER_TYPE_HARDWARE
+        if (layerType != targetLayer) {
+            setLayerType(targetLayer, null)
+        }
     }
 
     fun updateData(

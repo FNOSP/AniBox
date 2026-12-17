@@ -24492,3 +24492,13 @@ esourcespp.asar`
   2. 桌面端 `76-card-actions.css` 的 `.poster-empty-wide` 浅色选择器改为作用域感知 `[data-theme="light"]`，避免仅匹配 `<html>` 导致快照内配色错位。
 - 主要文件：`src/components/liquid-theme/reveal.ts`、`src/styles/76-card-actions.css`、`fpk/webapp/src/components/liquid-theme/reveal.ts`
 - 验证：桌面端 `npx tsc --noEmit` 通过；Web 端 `npx tsc --noEmit -p tsconfig.build.json` 通过
+
+## lc-2899
+
+- 时间：2026-12-17 15:10
+- 摘要：
+  1. 修复画中画（PiP）小窗按钮失效：`DanmakuView` 显式重写 `dispatchTouchEvent`/`onTouchEvent` 返回 `false` 并关闭无障碍焦点，进入 PiP 时自动将图层从 `LAYER_TYPE_HARDWARE` 切为 `LAYER_TYPE_NONE`，避免原生硬件层干扰 SystemUI `PhonePipMenuController` 的小窗菜单点击与输入分发。
+  2. 防止 PiP 期间 `onGloballyPositioned` 将 `videoBoundsRect` 覆写为小窗尺寸（`399×216`）并触发 `PipTaskOrganizer: Ignored onTaskInfoChanged`，确保 `sourceRectHint` 始终保持全屏有效区域；同步禁止 `SurfaceView` 抢占焦点与点击。
+  3. 递增版本至 `v1.14`（`versionCode = 15`），编译归档并覆盖安装、冷启动拉起模拟器验收。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（21s）；`D:\GitHub\AniBox\release\AniBox-1.14.apk` 已安装并冷启动拉起 `127.0.0.1:16384`

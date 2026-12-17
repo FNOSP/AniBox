@@ -280,7 +280,10 @@ export function WebApp() {
   }, []);
 
   /* ── 会话探测（自动复用有效 Cookie 或服务端已保存凭据；无有效会话时展示直登表单）── */
+  const probeInFlightRef = useRef<Promise<boolean> | null>(null);
   const probeSession = useCallback(async () => {
+    if (probeInFlightRef.current) return probeInFlightRef.current;
+    const run = (async () => {
     try {
       const v = await invoke<any>("probe_session");
       const gw: GatewayIdentity | null = v?.gateway && typeof v.gateway === "object" ? v.gateway : null;
@@ -325,6 +328,13 @@ export function WebApp() {
       setNeedLogin(true);
       setBooting(false);
       return false;
+    }
+    })();
+    probeInFlightRef.current = run;
+    try {
+      return await run;
+    } finally {
+      probeInFlightRef.current = null;
     }
   }, []);
   useEffect(() => {
@@ -963,10 +973,19 @@ export function WebApp() {
           />
         )}
         {view === "fav" && (
-          <FavPage reportErr={reportErr} onOpenItem={(it) => openItem(it, "fav")} />
+          <FavPage
+            reportErr={reportErr}
+            onOpenItem={(it) => openItem(it, "fav")}
+            onBack={() => navTo("home")}
+          />
         )}
         {view === "cat" && catTarget && (
-          <CatPage cat={catTarget} reportErr={reportErr} onOpenItem={(it) => openItem(it, "cat")} />
+          <CatPage
+            cat={catTarget}
+            reportErr={reportErr}
+            onOpenItem={(it) => openItem(it, "cat")}
+            onBack={() => navTo("home")}
+          />
         )}
         {view === "detail" && detailItemNonNull && (
           <DetailView

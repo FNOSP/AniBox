@@ -105,7 +105,9 @@ export function HomePage({
   }, []);
 
   const loadHome = useCallback(async () => {
-    setLoaded(false);
+    if (!loadedOnce.current) {
+      setLoaded(false);
+    }
     try {
       const libData = await onLoadLibs();
       const libsArr = Array.isArray(libData) ? libData : [];
@@ -132,7 +134,16 @@ export function HomePage({
       setCarouselMeta(hydrated.meta);
       setHomeArtPicks(hydrated.artPicks);
       setCarouselVisualReady(allHydrated);
-      setLibRows(libsArr.map((l) => ({ lib: l, items: [], total: 0 })));
+      // 刷新时保留已有媒体库行，原地平滑替换，避免整页闪成空白骨架
+      setLibRows((prev) =>
+        prev.length === libsArr.length && prev.every((r, idx) => r.lib.guid === libsArr[idx]?.guid)
+          ? prev
+          : libsArr.map((l) => ({
+              lib: l,
+              items: prev.find((p) => p.lib.guid === l.guid)?.items ?? [],
+              total: prev.find((p) => p.lib.guid === l.guid)?.total ?? 0,
+            })),
+      );
 
       // 全新未缓存条目的慢网兜底闸门：600ms 内等待 TMDB 首图聚合，超时再放行飞牛兜底
       const fallbackGate = allHydrated

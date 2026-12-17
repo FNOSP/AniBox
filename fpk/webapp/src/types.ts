@@ -144,6 +144,8 @@ export type Episode = {
   duration?: number;
   air_date?: string;
   watched?: number;
+  is_favorite?: number;
+  trim_id?: string;
   /** item/{guid} 详情回填（原版剧集行有单集简介） */
   overview?: string;
   /** media_stream.resolutions[0] 去 p 尾（如 1080），原版标题旁的清晰度小徽标 */

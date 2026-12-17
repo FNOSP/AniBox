@@ -137,21 +137,32 @@ export function PosterCard({
     return Number.isFinite(n) && n > 0 ? n.toFixed(1) : "";
   })();
 
+  const isFavFlag = (v: unknown) => v === 1 || v === true || v === "1";
   const [watched, setWatched] = useState(item.watched === 1);
-  const [favorited, setFavorited] = useState(item.is_favorite === 1);
+  const [favorited, setFavorited] = useState(isFavFlag(item.is_favorite));
   const [busyWatched, setBusyWatched] = useState(false);
   const [busyFavorite, setBusyFavorite] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const posterSrc = item.poster ? imgUrl(item.poster) : "";
+  const prevPosterSrcRef = useRef(posterSrc);
+  const imgElRef = useRef<HTMLImageElement | null>(null);
 
-  // 图片地址切换时重置骨架显隐（图片本身始终可见，绝不走 opacity:0，无竞态风险）
+  // 仅当图片地址真正变化且未命中浏览器内存缓存时才重置骨架显隐，避免偶发重绘闪灰块
   useEffect(() => {
-    setImgLoaded(false);
+    if (prevPosterSrcRef.current === posterSrc) return;
+    prevPosterSrcRef.current = posterSrc;
+    const el = imgElRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setImgLoaded(true);
+    } else {
+      setImgLoaded(false);
+    }
   }, [posterSrc]);
 
   const imgRefCb = useCallback((el: HTMLImageElement | null) => {
+    imgElRef.current = el;
     if (el && el.complete && el.naturalWidth > 0) {
       setImgLoaded(true);
     }
@@ -160,7 +171,7 @@ export function PosterCard({
   // 换条目（列表复用节点）时重置本地状态
   useEffect(() => {
     setWatched(item.watched === 1);
-    setFavorited(item.is_favorite === 1);
+    setFavorited(isFavFlag(item.is_favorite));
     setMenuOpen(false);
   }, [item.guid, item.watched, item.is_favorite]);
 
@@ -227,6 +238,8 @@ export function PosterCard({
     setFavorited(!prev);
     try {
       const r = await invoke<{ favorited: boolean }>("favorite_toggle", {
+        guid: item.guid,
+        was_favorited: prev,
         item: { ...item, tvTitle: item.tv_title ?? "", is_favorite: prev ? 1 : 0 },
       });
       setFavorited(!!r.favorited);

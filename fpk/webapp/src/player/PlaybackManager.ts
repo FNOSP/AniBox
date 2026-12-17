@@ -371,11 +371,17 @@ export class PlaybackManager {
     const wrapper = String(qs?.wrapper ?? vStream.wrapper ?? "").trim();
     const cloudType = Number(qs?.cloudStorageInfo?.cloud_storage_type ?? 0) || 0;
     const dlList = Array.isArray(qs?.directLinkQualities) ? qs.directLinkQualities : [];
-    const firstDL = dlList.find((q: any) => typeof q?.url === "string" && q.url.trim() !== "");
+    const firstDL =
+      dlList.find((q: any) => typeof q?.url === "string" && q.url.trim() !== "") ??
+      (Array.isArray(qs?.qualities)
+        ? qs.qualities.find(
+            (q: any) => typeof q?.url === "string" && /^https?:\/\//i.test(q.url.trim()),
+          )
+        : null);
     this.isStrm = cloudType === 9001 || rawExt.toLowerCase() === "strm";
     this.hasDirectLink = !!firstDL;
-    this.directLinkIsM3u8 = !!firstDL?.is_m3u8;
     this.directLinkUrl = typeof firstDL?.url === "string" ? firstDL.url.trim() : "";
+    this.directLinkIsM3u8 = !!firstDL?.is_m3u8 || /\.m3u8(?:$|\?)/i.test(this.directLinkUrl);
     const rawAudioList = qs?.mediainfo?.audio_streams_full ?? qs?.mediainfo?.audio_streams ?? [];
     const selectedAudioRaw =
       (Array.isArray(rawAudioList) ? rawAudioList.find((a: any) => String(a?.guid ?? "") === audioGuid) : null) ??
@@ -557,12 +563,12 @@ export class PlaybackManager {
         await startOriginalTranscode("自动兼容转码", resumeSec);
       };
       await this.engine!.openDirect(url, { startSec: resumeSec });
-      // STRM 远端网盘首包建立连接耗时较长，看门狗放宽至 15s；本地文件放宽至 12s（兼容硬盘唤醒与 moov 在尾部的 MP4）
+      // STRM 远端网盘直连超时 10s 自动切转码，避免长时间死等转圈
       this.armDirectWatchdog(
         () => {
-          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（15s 未就绪）" : "原画直连起播超时（12s 未就绪）"));
+          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（10s 未就绪）" : "原画直连起播超时（12s 未就绪）"));
         },
-        this.isStrm ? 15000 : 12000,
+        this.isStrm ? 10000 : 12000,
       );
       this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();

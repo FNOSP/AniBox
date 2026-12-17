@@ -17,10 +17,14 @@ import type { MediaItem } from "../../types";
 
 export function UnscrapConfirmModal({
   item,
+  mediaGuids,
+  subtitle,
   onClose,
   onDone,
 }: {
   item: MediaItem;
+  mediaGuids?: string[];
+  subtitle?: string;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -47,8 +51,15 @@ export function UnscrapConfirmModal({
     setBusy(true);
     setErr("");
     try {
-      await invoke("scrap_unscrap", { guid: item.guid });
-      showAppToast("已解除影片匹配");
+      await invoke("scrap_unscrap", {
+        guid: item.guid,
+        mediaGuids: mediaGuids && mediaGuids.length > 0 ? mediaGuids : [],
+      });
+      showAppToast(
+        mediaGuids && mediaGuids.length > 0
+          ? `已解除 ${mediaGuids.length} 个版本的匹配`
+          : "已解除影片匹配",
+      );
       onDone();
       onClose();
     } catch (e) {
@@ -90,7 +101,7 @@ export function UnscrapConfirmModal({
 
         <div className="cam-dialog-body">
           <p className="cam-dialog-desc">
-            解除 <strong>《{item.title}》</strong> 的匹配后，视频将以文件形式展示并归入“其他”分类，不再自动匹配，后续可随时手动重新匹配。
+            解除 <strong>《{item.title}》{subtitle ? ` ${subtitle}` : ""}</strong> 的匹配后，视频将以文件形式展示并归入“其他”分类，不再自动匹配，后续可随时手动重新匹配。
           </p>
           {err && <div className="cam-dialog-err">{err}</div>}
         </div>

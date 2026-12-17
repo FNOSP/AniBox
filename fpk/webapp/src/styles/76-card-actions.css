@@ -533,11 +533,274 @@ html.perf .cam-menu {
   animation: camSpin 0.8s linear infinite;
 }
 
+/* ─────────── 4. 详情页选集单集卡片：悬浮 3 快捷按钮（已看 / 收藏 / 更多） ─────────── */
+
+.pdt-ep-actions {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 12, 18, 0.08) 0%,
+    rgba(10, 12, 18, 0.34) 54%,
+    rgba(10, 12, 18, 0.72) 100%
+  );
+  transition: opacity var(--dur-move) var(--ease);
+}
+
+.pdt-ep-card:hover .pdt-ep-actions,
+.pdt-ep-card:focus-within .pdt-ep-actions,
+.pdt-ep-card.is-menu-open .pdt-ep-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pdt-ep-card.is-menu-open .pdt-ep-play {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.pdt-ep-card .pdt-ep-play {
+  top: 42%;
+}
+
+.pdt-ep-card:hover .pdt-ep-check,
+.pdt-ep-card.is-menu-open .pdt-ep-check,
+.pdt-ep-card:hover .pdt-ep-dur,
+.pdt-ep-card.is-menu-open .pdt-ep-dur {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pdt-ep-pa-row {
+  bottom: var(--sp-2);
+  gap: var(--sp-2);
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(4px);
+  transition: transform var(--dur-move) var(--ease-enter);
+}
+
+.pdt-ep-card:hover .pdt-ep-pa-row,
+.pdt-ep-card:focus-within .pdt-ep-pa-row,
+.pdt-ep-card.is-menu-open .pdt-ep-pa-row {
+  transform: translateY(0);
+}
+
+.pdt-ep-pa-row .pa-btn {
+  width: 32px;
+  height: 32px;
+  background: rgba(10, 12, 18, 0.48);
+  color: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.pdt-ep-pa-row .pa-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.pdt-ep-pa-row .pa-btn.is-on {
+  background: rgba(61, 220, 151, 0.86);
+  color: #fff;
+}
+
+.pdt-ep-pa-row .pa-btn.pa-heart.is-on {
+  background: rgba(255, 107, 138, 0.9);
+  color: #fff;
+}
+
+/* ─────────── 5. 管理版本弹窗（.cam-dialog-versions） ─────────── */
+
+.cam-dialog-versions {
+  width: min(760px, 94vw);
+  max-height: min(84vh, 660px);
+}
+
+.cam-ver-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.cam-ver-target {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cam-ver-subbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex: none;
+}
+
+.cam-ver-selall {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  transition: background var(--dur-tap) var(--ease);
+}
+
+.cam-ver-selall:hover {
+  background: var(--sel-bg);
+}
+
+.cam-ver-count {
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+
+.cam-ver-body {
+  min-height: 220px;
+}
+
+.cam-ver-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.cam-ver-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  cursor: pointer;
+  transition:
+    background var(--dur-tap) var(--ease),
+    border-color var(--dur-tap) var(--ease);
+}
+
+.cam-ver-row:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+.cam-ver-row.is-checked {
+  background: var(--sel-bg);
+  border-color: var(--accent);
+}
+
+.cam-ver-idx {
+  width: 22px;
+  text-align: center;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--muted);
+  flex: none;
+}
+
+.cam-ver-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cam-ver-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cam-ver-file-ico {
+  flex: none;
+  color: var(--muted);
+}
+
+.cam-ver-name {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cam-ver-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+
+.cam-ver-tag {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--hover-strong);
+  color: var(--text-strong);
+}
+
+.cam-ver-path {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cam-ver-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1.5px solid var(--line-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: #fff;
+  transition:
+    background var(--dur-tap) var(--ease),
+    border-color var(--dur-tap) var(--ease);
+}
+
+.cam-ver-check.is-checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.cam-ver-foot {
+  flex-wrap: wrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cam-menu,
   .continue-actions,
   .continue-pa-row,
   .continue-card.is-removing,
+  .pdt-ep-actions,
+  .pdt-ep-pa-row,
   .card .watched-badge {
     animation: none !important;
     transition: none !important;

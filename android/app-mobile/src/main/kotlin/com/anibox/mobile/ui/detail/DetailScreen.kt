@@ -137,6 +137,8 @@ fun DetailScreen(
     var traktComments by remember(itemGuid) { mutableStateOf<List<TraktCommentItem>>(emptyList()) }
     var communitySummary by remember(itemGuid) { mutableStateOf(CommunityWorkSummary()) }
     var communityReloadTick by remember(itemGuid) { mutableIntStateOf(0) }
+    var episodesReloadTick by remember(itemGuid) { mutableIntStateOf(0) }
+    var episodeActionRequest by remember { mutableStateOf<EpisodeActionRequest?>(null) }
     var writeReviewOpen by remember(itemGuid) { mutableStateOf(false) }
 
     var loadingDetail by remember(itemGuid) { mutableStateOf(true) }
@@ -260,7 +262,7 @@ fun DetailScreen(
         }
     }
 
-    LaunchedEffect(selectedSeason?.guid, tmdbExtras?.tmdbId) {
+    LaunchedEffect(selectedSeason?.guid, tmdbExtras?.tmdbId, episodesReloadTick) {
         val season = selectedSeason ?: return@LaunchedEffect
         loadingEpisodes = true
         val rawEps = runCatching { repository.fetchEpisodes(session, season.guid) }
@@ -706,6 +708,13 @@ fun DetailScreen(
                                 val verGuid = if (ep.guid == defaultPlayGuid) selectedMediaGuid else null
                                 onPlayGuid(ep.guid, episodes, verGuid)
                             },
+                            onEpisodeMoreClick = if (!isDiscoverOnly) { ep ->
+                                episodeActionRequest = EpisodeActionRequest(
+                                    episode = ep,
+                                    seriesTitle = detail?.title.orEmpty(),
+                                    seriesTrimId = if (ep.trimId.isNotBlank() || detail?.type == "TV") "1" else "",
+                                )
+                            } else null,
                         )
                     }
                 }
@@ -813,4 +822,12 @@ fun DetailScreen(
             onDismiss = { writeReviewOpen = false },
         )
     }
+
+    EpisodeActionHost(
+        request = episodeActionRequest,
+        repository = repository,
+        session = session,
+        onDismiss = { episodeActionRequest = null },
+        onMutated = { episodesReloadTick++ },
+    )
 }

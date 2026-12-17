@@ -1,14 +1,17 @@
 package com.anibox.core.network
 
 import com.anibox.core.model.FnEpisode
+import com.anibox.core.model.FnEpisodeEditFields
 import com.anibox.core.model.FnHomeData
 import com.anibox.core.model.FnLibrary
+import com.anibox.core.model.FnMediaFileItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnMediaVersion
 import com.anibox.core.model.FnPagedItems
 import com.anibox.core.model.FnPlayInfo
 import com.anibox.core.model.FnQualityBundle
 import com.anibox.core.model.FnQualityOption
+import com.anibox.core.model.FnScrapHit
 import com.anibox.core.model.FnSeason
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnStreamInfo
@@ -494,6 +497,10 @@ class FnMediaRepository(
                 durationSec = obj.double("duration") ?: 0.0,
                 watched = (obj["watched"] as? JsonPrimitive)?.booleanOrNull == true ||
                     (obj.int("watched") == 1),
+                isFavorite = (obj["is_favorite"] as? JsonPrimitive)?.booleanOrNull == true ||
+                    (obj.int("is_favorite") == 1),
+                trimId = obj.str("trim_id").orEmpty(),
+                airDate = obj.str("air_date").orEmpty(),
             )
         }
     }
@@ -1323,13 +1330,18 @@ class FnMediaRepository(
     suspend fun unscrapItem(
         session: FnSession,
         itemGuid: String,
+        mediaGuids: List<String> = emptyList(),
     ): Result<Unit> = runCatching {
         apiClient.call(
             base = session.server,
             path = "/v/api/v1/scrap/$itemGuid",
             method = "DELETE",
             token = session.token,
-            body = buildJsonObject { putJsonArray("media_guids") {} },
+            body = buildJsonObject {
+                putJsonArray("media_guids") {
+                    mediaGuids.forEach { add(JsonPrimitive(it)) }
+                }
+            },
         )
         Unit
     }
@@ -1369,6 +1381,7 @@ class FnMediaRepository(
         session: FnSession,
         itemGuid: String,
         deleteFile: Boolean,
+        mediaGuids: List<String> = emptyList(),
     ): Result<Unit> = runCatching {
         apiClient.call(
             base = session.server,
@@ -1377,7 +1390,192 @@ class FnMediaRepository(
             token = session.token,
             body = buildJsonObject {
                 put("delete_file", if (deleteFile) 1 else 0)
-                putJsonArray("media_guids") {}
+                putJsonArray("media_guids") {
+                    mediaGuids.forEach { add(JsonPrimitive(it)) }
+                }
+            },
+        )
+        Unit
+    }
+
+    /**
+     * 拉取条目关联版本的详细信息（`GET /v/api/v1/media/itemfile/:guid`），用于「管理版本」弹窗。
+     */
+    suspend fun fetchItemFileDetails(
+        session: FnSession,
+        itemGuid: String,
+    ): Result<List<FnMediaFileItem>> = runCatching {
+        val resp = apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/media/itemfile/$itemGuid",
+            method = "GET",
+            token = session.token,
+        )
+        val arr = (resp["data"] as? JsonArray)
+            ?: (resp["data"] as? JsonObject)?.get("list") as? JsonArray
+            ?: (resp["list"] as? JsonArray)
+            ?: emptyList()
+        arr.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val mediaGuid = obj.str("media_guid") ?: obj.str("mediaGuid") ?: ""
+            val filePath = obj.str("file_path") ?: obj.str("filePath") ?: obj.str("path") ?: ""
+            val filename = obj.str("filename") ?: obj.str("file_name") ?: obj.str("name")
+                ?: filePath.substringAfterLast('/').substringAfterLast('\\').ifBlank { "未知文件" }
+            val durationSec = obj.double("duration") ?: 0.0
+            val createTimeMs = (obj["create_time"] as? JsonPrimitive)?.longOrNull ?: 0L
+            val stream = obj["media_stream"] as? JsonObject
+            val badges = buildList {
+                listOf("resolutions", "color_range_type", "audio_type").forEach { key ->
+                    (stream?.get(key) as? JsonArray)?.forEach { item ->
+                        val t = (item as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                        if (t.isNotEmpty() && !contains(t)) add(t)
+                    }
+                }
+            }
+            FnMediaFileItem(
+                mediaGuid = mediaGuid,
+                filename = filename,
+                filePath = filePath.ifBlank { filename },
+                durationSec = durationSec,
+                createTimeMs = createTimeMs,
+                badges = badges,
+            )
+        }
+    }
+
+    /**
+     * 拉取可编辑元数据基础字段（`POST /v/api/v1/item/getEditDetail`）。
+     */
+    suspend fun fetchEpisodeEditFields(
+        session: FnSession,
+        itemGuid: String,
+    ): Result<FnEpisodeEditFields> = runCatching {
+        val resp = apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/item/getEditDetail",
+            method = "POST",
+            token = session.token,
+            body = buildJsonObject { put("item_guid", itemGuid) },
+        )
+        val obj = (resp["data"] as? JsonObject) ?: resp
+        FnEpisodeEditFields(
+            title = obj.str("title").orEmpty(),
+            airDate = obj.str("air_date").orEmpty().take(10),
+            overview = obj.str("overview").orEmpty(),
+        )
+    }
+
+    /**
+     * 保存编辑后的单集元数据（先拉全量 `getEditDetail` 再覆写修改字段，防止未传字段被飞牛清空）。
+     */
+    suspend fun saveEpisodeEditFields(
+        session: FnSession,
+        itemGuid: String,
+        title: String,
+        airDate: String,
+        overview: String,
+    ): Result<Unit> = runCatching {
+        val resp = apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/item/getEditDetail",
+            method = "POST",
+            token = session.token,
+            body = buildJsonObject { put("item_guid", itemGuid) },
+        )
+        val baseObj = (resp["data"] as? JsonObject) ?: resp
+        val payload = buildJsonObject {
+            baseObj.forEach { (k, v) -> put(k, v) }
+            put("title", title.trim())
+            put("title_locked", true)
+            put("air_date", airDate.trim())
+            put("air_date_locked", true)
+            put("overview", overview)
+            put("overview_locked", true)
+        }
+        apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/item/saveEditDetail",
+            method = "POST",
+            token = session.token,
+            body = payload,
+        )
+        Unit
+    }
+
+    /**
+     * 手动匹配影片搜索（`POST /v/api/v1/scrap/search`）。
+     */
+    suspend fun scrapSearch(
+        session: FnSession,
+        keyword: String,
+        itemGuid: String,
+        source: String = "title",
+    ): Result<List<FnScrapHit>> = runCatching {
+        val resp = apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/scrap/search",
+            method = "POST",
+            token = session.token,
+            body = buildJsonObject {
+                put("source", source)
+                put("source_keyword", keyword)
+                put("lan", "zh-CN")
+                put("item_guid", itemGuid)
+            },
+        )
+        val arr = (resp["data"] as? JsonArray)
+            ?: (resp["data"] as? JsonObject)?.get("list") as? JsonArray
+            ?: (resp["list"] as? JsonArray)
+            ?: emptyList()
+        arr.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val sourceId = obj.str("source_id") ?: obj.str("id") ?: return@mapNotNull null
+            val title = obj.str("title") ?: obj.str("name") ?: sourceId
+            FnScrapHit(
+                title = title,
+                sourceId = sourceId,
+                source = obj.str("source") ?: "trim_id",
+                type = obj.str("type") ?: "TV",
+                releaseDate = obj.str("release_date") ?: obj.str("first_air_date") ?: "",
+                overview = obj.str("overview") ?: "",
+                numberOfSeasons = obj.int("number_of_seasons") ?: 0,
+            )
+        }
+    }
+
+    /**
+     * 应用手动匹配影片（`POST /v/api/v1/scrap/rescrap`）。
+     */
+    suspend fun scrapRescrap(
+        session: FnSession,
+        itemGuid: String,
+        hit: FnScrapHit,
+        mediaGuids: List<String> = emptyList(),
+        seasonNumber: Int = -1,
+        episodeNumber: Int = -1,
+    ): Result<Unit> = runCatching {
+        val isTv = hit.type.equals("TV", ignoreCase = true) ||
+            hit.type.equals("Season", ignoreCase = true) ||
+            hit.type.equals("Episode", ignoreCase = true) ||
+            seasonNumber >= 0 || episodeNumber >= 0
+        apiClient.call(
+            base = session.server,
+            path = "/v/api/v1/scrap/rescrap",
+            method = "POST",
+            token = session.token,
+            body = buildJsonObject {
+                put("item_guid", itemGuid)
+                put("source_id", hit.sourceId)
+                put("source", hit.source)
+                put("type", hit.type.ifBlank { "TV" })
+                putJsonArray("media_guids") {
+                    mediaGuids.forEach { add(JsonPrimitive(it)) }
+                }
+                if (isTv) {
+                    put("season_number", seasonNumber)
+                    put("episode_number", episodeNumber)
+                    put("scrap_tv_type", "SingleEpisode")
+                }
             },
         )
         Unit

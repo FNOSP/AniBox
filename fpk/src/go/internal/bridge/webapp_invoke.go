@@ -214,8 +214,17 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 	case "set_my_rating": // 持久化当前用户对作品的个人评分与评语
 		writeJSON(w, http.StatusOK, b.handleSetMyRating(r, args))
 
-	/* ── 播放元信息 / 版本（lib.rs:1889）── */
-	case "get_media_versions", "get_stream_list": // GET /v/api/v1/stream/list/{guid}（mediainfo 全量字段：video_streams/audio_streams/subtitle_streams/files/file_stream 原样透传）
+	/* ── 播放元信息 / 版本（对齐桌面 lib.rs::get_media_versions，补齐 versions + specs + selected_media_guid）── */
+	case "get_media_versions":
+		guid := strings.TrimSpace(args.str("guid"))
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
+			return
+		}
+		b.webappCallFn(w, func() (map[string]any, error) {
+			return b.handleGetMediaVersions(guid, fnGet, fnPost)
+		})
+	case "get_stream_list": // GET /v/api/v1/stream/list/{guid}（mediainfo 全量字段原样透传）
 		guid := strings.TrimSpace(args.str("guid"))
 		if guid == "" {
 			writeErr(w, http.StatusBadRequest, "缺少 guid")

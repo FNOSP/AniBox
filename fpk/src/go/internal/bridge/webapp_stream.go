@@ -1021,80 +1021,121 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		extCookie = dlEntry.Cookie
 	}
 
+	origURL := curURL
+	origSameUpstream := sameUpstream
+	resolvedKey := reqScope + "|" + mediaGUID
+	usedCachedResolved := false
+	if cachedRes, ok := lookupResolvedDirect(resolvedKey); ok && cachedRes.URL != "" {
+		curURL = cachedRes.URL
+		sameUpstream = cachedRes.SameUpstream
+		usedCachedResolved = true
+	}
+
 	var resp *http.Response
 	var err error
-	for hop := 0; hop < 10; hop++ {
-		req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, curURL, nil)
-		if reqErr != nil {
-			writeErr(w, http.StatusInternalServerError, reqErr.Error())
-			return
-		}
-		if sameUpstream {
-			if creds.Token != "" {
-				req.Header.Set("Authorization", creds.Token)
-				req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+	for attempt := 0; attempt < 2; attempt++ {
+		resp = nil
+		err = nil
+		for hop := 0; hop < 10; hop++ {
+			req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, curURL, nil)
+			if reqErr != nil {
+				writeErr(w, http.StatusInternalServerError, reqErr.Error())
+				return
 			}
-			req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
-			if u, perr := url.Parse(curURL); perr == nil {
-				if authx := genAuthx(u.Path, ""); authx != "" {
-					req.Header.Set("Authx", authx)
+			if sameUpstream {
+				if creds.Token != "" {
+					req.Header.Set("Authorization", creds.Token)
+					req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
 				}
-			}
-			if creds.Host != "" {
-				req.Host = creds.Host
-			}
-		} else {
-			if extUA != "" {
-				req.Header.Set("User-Agent", extUA)
+				req.Header.Set("Cookie", strings.TrimRight(creds.Cookie, "; ")+"; mode=relay")
+				if u, perr := url.Parse(curURL); perr == nil {
+					if authx := genAuthx(u.Path, ""); authx != "" {
+						req.Header.Set("Authx", authx)
+					}
+				}
+				if creds.Host != "" {
+					req.Host = creds.Host
+				}
 			} else {
-				req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-			}
-			if hop == 0 && extCookie != "" {
-				req.Header.Set("Cookie", extCookie)
-			}
-		}
-		if rg := r.Header.Get("Range"); rg != "" {
-			req.Header.Set("Range", rg)
-		}
-		resp, err = directStreamClient.Do(req)
-		if err != nil {
-			writeErr(w, http.StatusBadGateway, "直连拉流失败: "+err.Error())
-			return
-		}
-		if resp.StatusCode == http.StatusMovedPermanently ||
-			resp.StatusCode == http.StatusFound ||
-			resp.StatusCode == http.StatusTemporaryRedirect ||
-			resp.StatusCode == http.StatusPermanentRedirect {
-			loc := strings.TrimSpace(resp.Header.Get("Location"))
-			_ = resp.Body.Close()
-			if loc == "" {
-				writeErr(w, http.StatusBadGateway, "直连重定向缺少 Location")
-				return
-			}
-			nextU, parseErr := url.Parse(loc)
-			if parseErr != nil {
-				writeErr(w, http.StatusBadGateway, "直连重定向地址非法")
-				return
-			}
-			if nextU.Scheme != "" && nextU.Host != "" {
-				curParsed, _ := url.Parse(curURL)
-				curURL = nextU.String()
-				sameUpstream = sameUpstream && ((upstreamParsed != nil && strings.EqualFold(nextU.Host, upstreamParsed.Host)) ||
-					isSameFnOSUpgrade(nextU, curParsed, upstreamParsed, creds.Host))
-			} else if strings.HasPrefix(loc, "/") {
-				if curParsed, cerr := url.Parse(curURL); cerr == nil && curParsed.Scheme != "" && curParsed.Host != "" {
-					curURL = curParsed.Scheme + "://" + curParsed.Host + loc
+				if extUA != "" {
+					req.Header.Set("User-Agent", extUA)
 				} else {
-					curURL = upstreamBase + loc
-					sameUpstream = true
+					req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
 				}
-			} else {
-				writeErr(w, http.StatusBadGateway, "非法重定向目标")
+				if hop == 0 && !usedCachedResolved && extCookie != "" {
+					req.Header.Set("Cookie", extCookie)
+				}
+			}
+			if rg := r.Header.Get("Range"); rg != "" {
+				req.Header.Set("Range", rg)
+			}
+			resp, err = directStreamClient.Do(req)
+			if err != nil {
+				if usedCachedResolved && attempt == 0 {
+					directResolvedCache.Delete(resolvedKey)
+					curURL = origURL
+					sameUpstream = origSameUpstream
+					usedCachedResolved = false
+					resp = nil
+					break
+				}
+				writeErr(w, http.StatusBadGateway, "直连拉流失败: "+err.Error())
 				return
 			}
-			continue
+			if resp.StatusCode == http.StatusMovedPermanently ||
+				resp.StatusCode == http.StatusFound ||
+				resp.StatusCode == http.StatusTemporaryRedirect ||
+				resp.StatusCode == http.StatusPermanentRedirect {
+				loc := strings.TrimSpace(resp.Header.Get("Location"))
+				_ = resp.Body.Close()
+				if loc == "" {
+					writeErr(w, http.StatusBadGateway, "直连重定向缺少 Location")
+					return
+				}
+				nextU, parseErr := url.Parse(loc)
+				if parseErr != nil {
+					writeErr(w, http.StatusBadGateway, "直连重定向地址非法")
+					return
+				}
+				if nextU.Scheme != "" && nextU.Host != "" {
+					curParsed, _ := url.Parse(curURL)
+					curURL = nextU.String()
+					sameUpstream = sameUpstream && ((upstreamParsed != nil && strings.EqualFold(nextU.Host, upstreamParsed.Host)) ||
+						isSameFnOSUpgrade(nextU, curParsed, upstreamParsed, creds.Host))
+				} else if strings.HasPrefix(loc, "/") {
+					if curParsed, cerr := url.Parse(curURL); cerr == nil && curParsed.Scheme != "" && curParsed.Host != "" {
+						curURL = curParsed.Scheme + "://" + curParsed.Host + loc
+					} else {
+						curURL = upstreamBase + loc
+						sameUpstream = true
+					}
+				} else {
+					writeErr(w, http.StatusBadGateway, "非法重定向目标")
+					return
+				}
+				continue
+			}
+			if usedCachedResolved && attempt == 0 && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) {
+				_ = resp.Body.Close()
+				directResolvedCache.Delete(resolvedKey)
+				curURL = origURL
+				sameUpstream = origSameUpstream
+				usedCachedResolved = false
+				resp = nil
+				break
+			}
+			if !usedCachedResolved && curURL != origURL && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				directResolvedCache.Store(resolvedKey, resolvedDirectURL{
+					URL:          curURL,
+					SameUpstream: sameUpstream,
+					Exp:          time.Now().Add(90 * time.Second),
+				})
+			}
+			break
 		}
-		break
+		if resp != nil {
+			break
+		}
 	}
 	if resp == nil {
 		writeErr(w, http.StatusBadGateway, "直连重定向次数过多")
@@ -1109,7 +1150,29 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	buf := make([]byte, 256*1024)
+	_, _ = io.CopyBuffer(w, resp.Body, buf)
+}
+
+type resolvedDirectURL struct {
+	URL          string
+	SameUpstream bool
+	Exp          time.Time
+}
+
+var directResolvedCache sync.Map // key: scope|mediaGUID -> resolvedDirectURL
+
+func lookupResolvedDirect(key string) (resolvedDirectURL, bool) {
+	v, ok := directResolvedCache.Load(key)
+	if !ok {
+		return resolvedDirectURL{}, false
+	}
+	e, ok := v.(resolvedDirectURL)
+	if !ok || time.Now().After(e.Exp) || e.URL == "" {
+		directResolvedCache.Delete(key)
+		return resolvedDirectURL{}, false
+	}
+	return e, true
 }
 
 /* ───────────────────────── subtitle：NAS 字幕文件签名代理 ───────────────────────── */

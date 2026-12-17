@@ -197,7 +197,7 @@ func (b *Bridge) danmuSearchAnimes(title string, season int64) []map[string]any 
 }
 
 func (b *Bridge) danmuEpisodesOf(animeID float64) []map[string]any {
-	_, j, err := b.danmakuGetJSON(b.danmuBase() + fmt.Sprintf("/api/v2/bangumi/%v", animeID))
+	_, j, err := b.danmakuGetJSON(b.danmuBase() + fmt.Sprintf("/api/v2/bangumi/%d", int64(animeID)))
 	if err != nil || j == nil {
 		return nil
 	}
@@ -209,24 +209,49 @@ func (b *Bridge) danmuEpisodesOf(animeID float64) []map[string]any {
 	return nil
 }
 
+func parseEpisodeNumber(v any) int64 {
+	switch t := v.(type) {
+	case float64:
+		return int64(t)
+	case int64:
+		return t
+	case int:
+		return int64(t)
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return 0
+		}
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return n
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil {
+			return int64(f)
+		}
+	}
+	return 0
+}
+
 func (b *Bridge) danmuPickEpisode(hit map[string]any, ep int64) map[string]any {
 	eps := b.danmuEpisodesOf(jsNum(hit["animeId"]))
 	if len(eps) == 0 {
 		return nil
 	}
+	// 单集电影条目（如【华语电影】from tencent，episodeTitle 为「【qq】片名」且 episodeNumber 为空或 "1"）：
+	// 无论调用方传 ep=0 还是 ep=1，均直接命中唯一分集。
+	if len(eps) == 1 && ep <= 1 {
+		return eps[0]
+	}
 	if ep <= 0 {
-		if len(eps) == 1 {
-			return eps[0]
-		}
 		return nil // 多集条目宁可判未命中也不瞎选第 1 集（挂错集比没弹幕更糟）
 	}
 	for _, e := range eps {
-		id := jsNum(e["episodeId"])
+		id := parseEpisodeNumber(e["episodeId"])
 		if id <= 0 {
 			continue
 		}
-		num := jsNum(e["episodeNumber"])
-		if num == float64(ep) {
+		num := parseEpisodeNumber(e["episodeNumber"])
+		if num == ep {
 			return e
 		}
 		if num == 0 {
@@ -331,7 +356,9 @@ func (b *Bridge) danmuAutoFetch(title string, ep int64, season int64) ([]map[str
 		d.Note = "搜索无精确匹配条目（含一次重试）"
 		return nil, "自建源搜索无精确匹配条目", d
 	}
-	tries := 3
+	tries := 5
+	var bestItems []map[string]any
+	var bestDetail danmuSourceDetail
 	for _, hit := range hits {
 		if tries <= 0 {
 			break
@@ -341,17 +368,27 @@ func (b *Bridge) danmuAutoFetch(title string, ep int64, season int64) ([]map[str
 		if e == nil {
 			continue
 		}
-		id := jsNum(e["episodeId"])
+		id := parseEpisodeNumber(e["episodeId"])
 		if id <= 0 {
 			continue
 		}
-		if items := b.danmuFetchItems(int64(id)); len(items) > 0 {
-			d.MatchedTitle = jsStr(hit["animeTitle"])
-			d.EpisodeTitle = jsStr(e["episodeTitle"])
-			d.EpisodeID = int64(id)
-			d.RawCount = len(items)
-			return items, "命中", d
+		if items := b.danmuFetchItems(id); len(items) > 0 {
+			if len(items) > len(bestItems) {
+				bestItems = items
+				bestDetail = d
+				bestDetail.MatchedTitle = jsStr(hit["animeTitle"])
+				bestDetail.EpisodeTitle = jsStr(e["episodeTitle"])
+				bestDetail.EpisodeID = id
+				bestDetail.RawCount = len(items)
+			}
+			// 弹幕充足（≥1500 条）直接采纳，否则继续比较前几个同级平台源（避免 473 条的冷门源抢占 13000+ 条的腾讯/B站源）
+			if len(bestItems) >= 1500 {
+				return bestItems, "命中", bestDetail
+			}
 		}
+	}
+	if len(bestItems) > 0 {
+		return bestItems, "命中", bestDetail
 	}
 	d.Note = "候选均无弹幕"
 	return nil, "自建源候选均无弹幕", d
@@ -390,9 +427,9 @@ func (b *Bridge) danmuCandidates(title string, ep int64, season int64) []map[str
 		}
 	}
 	out := []map[string]any{}
-	tries := 5
+	tries := 10
 	for _, hit := range hits {
-		if tries <= 0 || len(out) >= 5 {
+		if tries <= 0 || len(out) >= 10 {
 			break
 		}
 		tries--
@@ -405,7 +442,7 @@ func (b *Bridge) danmuCandidates(title string, ep int64, season int64) []map[str
 		if e == nil {
 			continue
 		}
-		id := jsNum(e["episodeId"])
+		id := parseEpisodeNumber(e["episodeId"])
 		if id <= 0 {
 			continue
 		}
@@ -417,7 +454,7 @@ func (b *Bridge) danmuCandidates(title string, ep int64, season int64) []map[str
 		// [v1.4.5] ⚠ 必须整数化字符串：%v 对 float64 走 %g，id≥1e7 时输出科学计数法
 		// （如 "1.2345678e+07"）→ pick 端解析必败报「自建源候选 id 无效」（用户实测踩过）。
 		out = append(out, map[string]any{
-			"bvid":           danmuIDPrefix + strconv.FormatInt(int64(id), 10),
+			"bvid":           danmuIDPrefix + strconv.FormatInt(id, 10),
 			"title":          full,
 			"source":         "自建源",
 			"is_compilation": false,

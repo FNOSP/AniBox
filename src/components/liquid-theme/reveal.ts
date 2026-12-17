@@ -362,7 +362,9 @@ export function createLiquidReveal(
     const src = sourceEl();
     const focusable: string[] = [];
     cloneInner = doc.createElement("div");
-    cloneInner.style.cssText = "position:absolute;left:0;top:0;width:100%";
+    // 必须显式给 height:100%，否则 .app-shell { height:100% } 在 height:auto 父级下坍塌为 0，
+    // 导致非首页（无 100vh 首屏撑开的发现/媒体库/观影记录/设置等页）快照空白，只露出 .lt-backing 实心纯色
+    cloneInner.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%";
     stickyClones = [];
     const kids = Array.from(src.children);
     for (const k of kids) {

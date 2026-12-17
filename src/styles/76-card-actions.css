@@ -818,7 +818,7 @@ html.perf .cam-menu {
     linear-gradient(135deg, #222c3f 0%, #151c2a 100%);
 }
 
-html[data-theme="light"] .poster-empty-wide {
+[data-theme="light"] .poster-empty-wide:not([data-theme="light"] [data-theme="dark"] *) {
   background:
     radial-gradient(circle at 50% 44%, rgba(255, 255, 255, 0.72), transparent 64%),
     linear-gradient(135deg, #edf2fa 0%, #dde5f2 100%);
@@ -826,7 +826,7 @@ html[data-theme="light"] .poster-empty-wide {
 
 /* 放映厅首屏底部为深色电影背景且标题叠在卡片内底部：保持深色微渐变并微抬徽标避让标题 */
 .home-spotlight .home-sec-hero .poster-empty-wide,
-html[data-theme="light"] .home-spotlight .home-sec-hero .poster-empty-wide {
+[data-theme="light"] .home-spotlight .home-sec-hero .poster-empty-wide:not([data-theme="light"] [data-theme="dark"] *) {
   padding-bottom: 18px;
   background:
     radial-gradient(circle at 50% 38%, rgba(255, 255, 255, 0.09), transparent 64%),
@@ -834,7 +834,7 @@ html[data-theme="light"] .home-spotlight .home-sec-hero .poster-empty-wide {
 }
 
 .home-spotlight .home-sec-hero .poster-empty-badge,
-html[data-theme="light"] .home-spotlight .home-sec-hero .poster-empty-badge {
+[data-theme="light"] .home-spotlight .home-sec-hero .poster-empty-badge:not([data-theme="light"] [data-theme="dark"] *) {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.13);
   color: rgba(215, 224, 240, 0.76);
@@ -853,7 +853,7 @@ html[data-theme="light"] .home-spotlight .home-sec-hero .poster-empty-badge {
   transition: opacity var(--dur-tap) var(--ease);
 }
 
-html[data-theme="light"] .poster-empty-badge {
+[data-theme="light"] .poster-empty-badge:not([data-theme="light"] [data-theme="dark"] *) {
   background: rgba(21, 27, 38, 0.055);
   border-color: rgba(21, 27, 38, 0.09);
   color: rgba(88, 98, 118, 0.78);

@@ -158,10 +158,35 @@ async function uploadAsset({ repo, token, releaseId, filePath }) {
   return { fileName, size: stat.size };
 }
 
+async function pruneOldReleases({ repo, token, prefix, keep = 3 }) {
+  if (!prefix || keep <= 0) return [];
+  const res = await apiJson(`https://api.cnb.cool/${repo}/-/releases?page=1&page_size=50`, { token });
+  if (!res.ok || !Array.isArray(res.data)) return [];
+  const matched = res.data.filter((r) => {
+    const tag = String(r.tag_name || '');
+    if (prefix === 'v') {
+      return /^v\d/.test(tag);
+    }
+    return tag.startsWith(prefix);
+  });
+  matched.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  const toDelete = matched.slice(keep);
+  const deleted = [];
+  for (const rel of toDelete) {
+    if (!rel.id) continue;
+    const del = await apiJson(`https://api.cnb.cool/${repo}/-/releases/${rel.id}`, {
+      method: 'DELETE',
+      token,
+    });
+    if (del.ok) deleted.push(rel.tag_name || rel.id);
+  }
+  return deleted;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.tag || !args.file) {
-    console.error('用法: node tools/publish-cnb-release.mjs --tag <tag> --file <path> [--name <title>] [--body <notes>]');
+    console.error('用法: node tools/publish-cnb-release.mjs --tag <tag> --file <path> [--name <title>] [--body <notes>] [--prune-prefix <prefix>] [--keep 3]');
     process.exit(1);
   }
   const { token, repo } = loadCnbConfig();
@@ -178,6 +203,15 @@ async function main() {
     releaseId: rel.id,
     filePath: args.file,
   });
+  const autoPrefix = args['prune-prefix'] || (
+    args.tag.startsWith('mobile-v') ? 'mobile-v' :
+    args.tag.startsWith('web-v') ? 'web-v' :
+    /^v\d/.test(args.tag) ? 'v' : ''
+  );
+  const keepCount = Math.max(1, parseInt(args.keep || '3', 10) || 3);
+  const pruned = autoPrefix
+    ? await pruneOldReleases({ repo, token, prefix: autoPrefix, keep: keepCount })
+    : [];
   const downloadUrl = `https://cnb.cool/${repo}/-/releases/download/${encodeURIComponent(args.tag)}/${encodeURIComponent(uploaded.fileName)}`;
   console.log(JSON.stringify({
     ok: true,
@@ -187,6 +221,7 @@ async function main() {
     file: uploaded.fileName,
     size: uploaded.size,
     downloadUrl,
+    pruned,
   }, null, 2));
 }
 

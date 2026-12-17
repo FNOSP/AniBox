@@ -24766,3 +24766,12 @@ esourcespp.asar`
   2. 为 `.github/workflows/build-release.yml` 上传 Release 资产步骤增加逐文件 4 次退避重试，应对 GitHub `uploads.github.com` 偶发 HTTP 500
 - 主要文件：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`.github/workflows/build-release.yml`
 - 验证：提交推送至 `origin/main` 并重新触发 `build-release.yml`（`v4.7.0`）
+
+
+## lc-2926
+
+- 时间：2026-12-18 00:46
+- 摘要：
+  1. 修复 `.github/workflows/build-release.yml` 在 macOS bash 3.2 下 `$f（...` 未加花括号导致将全角括号首字节并入变量名报 `unbound variable` 的问题，统一改为 `${f}` 与 `${attempt}`
+- 主要文件：`.github/workflows/build-release.yml`
+- 验证：推送至 `origin/main` 并重跑 `build-release.yml`（`v4.7.0`）

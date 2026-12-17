@@ -24532,3 +24532,11 @@ esourcespp.asar`
   4. 官网同步（Fntv-net）：更新下载按钮、渠道弹窗与版本说明弹窗文案为「功能一致，剥离了在线源」，构建部署至 `https://690075.xyz/` 并抽查验证通过。
 - 主要文件：`src/lib/storeEdition.ts`、`src/components/sidebar/Sidebar.tsx`、`src/App.tsx`、`src/components/cloud115/CloudPanel.tsx`、`src-tauri/src/store_edition.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/cloud_library.rs`、`tools/build-msix.ps1`、`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`
 - 验证：`npx tsc --noEmit` 通过；`cargo test --lib --features store store_edition` 4/4 通过；`tools/build-msix.ps1` 出包 `D:\GitHub\AniBox\release\AniBoxPlayer_4.6.3_x64_store.msix`（85.15 MB，SHA-256 `19BA215A99D3E47D165E31099CE81B3FD571902EEDDCCAA164E7EE1FAA03FE19`），前端生产内嵌、fn-authx 密钥注入与裁剪标记校验全部通过
+
+## lc-2903
+
+- 时间：2026-12-17 15:37
+- 摘要：
+  1. 播放器自动起播（core-player）：`MpvPlayerController` 在 `loadfile` 之后与 `MPV_EVENT_FILE_LOADED` 回调中双保险显式设置 `pause=false`，修复 `keep-open=yes` 播完片尾自动锁 `pause=true` 导致自动切下一集后停在暂停态需手动点播放的问题；版本递增至 `v1.17`（`versionCode=18`）
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（21s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.17.apk` 并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

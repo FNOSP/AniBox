@@ -1,0 +1,196 @@
+/**
+ * 腾讯 CNB（cnb.cool）Release 自动发版传包工具
+ * ---------------------------------------------------------------------------
+ * 用法：
+ *   node tools/publish-cnb-release.mjs --tag mobile-v1.27 --name "手机端 v1.27" --file "D:\GitHub\AniBox\release\AniBox-1.27.apk" [--body "更新说明"]
+ *
+ * 凭据读取：自动从 secrets/cnb.local 读取 CNB_TOKEN 与 CNB_REPO（严禁硬编码或打印明文）。
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+function loadCnbConfig() {
+  const secretPath = path.join(ROOT, 'secrets', 'cnb.local');
+  let token = process.env.CNB_TOKEN || '';
+  let repo = process.env.CNB_REPO || '';
+  if (fs.existsSync(secretPath)) {
+    const raw = fs.readFileSync(secretPath, 'utf8');
+    if (!token) token = (raw.match(/^CNB_TOKEN=(.+)$/m)?.[1] || '').trim();
+    if (!repo) repo = (raw.match(/^CNB_REPO=(.+)$/m)?.[1] || '').trim();
+  }
+  if (!token || !repo) {
+    throw new Error('缺少 CNB_TOKEN 或 CNB_REPO，请检查 secrets/cnb.local');
+  }
+  return { token, repo };
+}
+
+function parseArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    if (k.startsWith('--')) {
+      out[k.slice(2)] = argv[i + 1] ?? '';
+      i++;
+    }
+  }
+  return out;
+}
+
+async function apiJson(url, { method = 'GET', token, body } = {}) {
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.cnb.api+json',
+  };
+  let payload;
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  const res = await fetch(url, { method, headers, body: payload });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { raw: text };
+  }
+  return { ok: res.ok, status: res.status, data, text };
+}
+
+function initEmptyRepoMain({ repo, token, branch = 'main' }) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cnb-init-'));
+  try {
+    execFileSync('git', ['init', '-b', branch], { cwd: tmpDir, stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.name', 'AniBox Release'], { cwd: tmpDir, stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.email', 'release@anibox.local'], { cwd: tmpDir, stdio: 'pipe' });
+    fs.writeFileSync(
+      path.join(tmpDir, 'README.md'),
+      '# AniBox Releases\n\nAniBox Desktop / Android / Web 国内高速分发仓库。\n',
+      'utf8',
+    );
+    execFileSync('git', ['add', 'README.md'], { cwd: tmpDir, stdio: 'pipe' });
+    execFileSync('git', ['commit', '-m', 'chore: init releases repository'], { cwd: tmpDir, stdio: 'pipe' });
+    const remoteUrl = `https://cnb:${token}@cnb.cool/${repo}.git`;
+    execFileSync('git', ['remote', 'add', 'origin', remoteUrl], { cwd: tmpDir, stdio: 'pipe' });
+    execFileSync('git', ['push', '-u', 'origin', branch], { cwd: tmpDir, stdio: 'pipe' });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function ensureRelease({ repo, token, tag, name, body, targetCommitish = 'main' }) {
+  const base = `https://api.cnb.cool/${repo}/-/releases`;
+  const byTag = await apiJson(`${base}/tags/${encodeURIComponent(tag)}`, { token });
+  if (byTag.ok && byTag.data && byTag.data.id) {
+    return byTag.data;
+  }
+  const createPayload = {
+    tag_name: tag,
+    target_commitish: targetCommitish,
+    name: name || tag,
+    body: body || '',
+    draft: false,
+    prerelease: false,
+  };
+  let created = await apiJson(base, { method: 'POST', token, body: createPayload });
+  if (!created.ok && created.text.includes('invalid commit revision')) {
+    initEmptyRepoMain({ repo, token, branch: targetCommitish });
+    created = await apiJson(base, { method: 'POST', token, body: createPayload });
+  }
+  if (!created.ok || !created.data?.id) {
+    throw new Error(`创建 CNB Release 失败 (${created.status}): ${created.text.slice(0, 400)}`);
+  }
+  // 新建 Release 后短暂等待后端索引同步，避免立刻申请 asset-upload-url 返回瞬时 404
+  await new Promise((r) => setTimeout(r, 1200));
+  return created.data;
+}
+
+async function uploadAsset({ repo, token, releaseId, filePath }) {
+  const absPath = path.resolve(filePath);
+  if (!fs.existsSync(absPath)) {
+    throw new Error(`找不到文件: ${absPath}`);
+  }
+  const stat = fs.statSync(absPath);
+  const fileName = path.basename(absPath);
+  const uploadUrlEndpoint = `https://api.cnb.cool/${repo}/-/releases/${releaseId}/asset-upload-url`;
+
+  const req = await apiJson(uploadUrlEndpoint, {
+    method: 'POST',
+    token,
+    body: {
+      asset_name: fileName,
+      size: stat.size,
+      overwrite: true,
+    },
+  });
+  if (!req.ok || !req.data?.upload_url) {
+    throw new Error(`申请 CNB 上传地址失败 (${req.status}) [url=${uploadUrlEndpoint}]: ${req.text.slice(0, 400)}`);
+  }
+
+  const fileBuf = fs.readFileSync(absPath);
+  const putRes = await fetch(req.data.upload_url, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(stat.size),
+    },
+    body: fileBuf,
+  });
+  if (!putRes.ok) {
+    const errText = await putRes.text().catch(() => '');
+    throw new Error(`上传文件至 CNB 对象存储失败 (${putRes.status}): ${errText.slice(0, 300)}`);
+  }
+
+  if (req.data.verify_url) {
+    const ver = await apiJson(req.data.verify_url, { method: 'POST', token });
+    if (!ver.ok) {
+      throw new Error(`校验 CNB 资产失败 (${ver.status}): ${ver.text.slice(0, 300)}`);
+    }
+  }
+
+  return { fileName, size: stat.size };
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (!args.tag || !args.file) {
+    console.error('用法: node tools/publish-cnb-release.mjs --tag <tag> --file <path> [--name <title>] [--body <notes>]');
+    process.exit(1);
+  }
+  const { token, repo } = loadCnbConfig();
+  const rel = await ensureRelease({
+    repo,
+    token,
+    tag: args.tag,
+    name: args.name || args.tag,
+    body: args.body || '',
+  });
+  const uploaded = await uploadAsset({
+    repo,
+    token,
+    releaseId: rel.id,
+    filePath: args.file,
+  });
+  const downloadUrl = `https://cnb.cool/${repo}/-/releases/download/${encodeURIComponent(args.tag)}/${encodeURIComponent(uploaded.fileName)}`;
+  console.log(JSON.stringify({
+    ok: true,
+    repo,
+    tag: args.tag,
+    releaseId: rel.id,
+    file: uploaded.fileName,
+    size: uploaded.size,
+    downloadUrl,
+  }, null, 2));
+}
+
+main().catch((err) => {
+  console.error(err.message || err);
+  process.exit(1);
+});

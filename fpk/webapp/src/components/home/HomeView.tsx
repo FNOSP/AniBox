@@ -630,7 +630,7 @@ export function HomeView({
                   onRefreshMeta={onRefreshMeta}
                   onDeleteMedia={onDeleteMedia}
                   onOpen={(x) =>
-                    x.type === "Directory" ? onOpenFolder(lib, x) : onOpenItem(x)
+                    x.type === "Directory" || x.type === "Folder" ? onOpenFolder(lib, x) : onOpenItem(x)
                   }
                 />
               ))}

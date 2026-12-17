@@ -24512,3 +24512,12 @@ esourcespp.asar`
   3. 取消异常过滤（core-network / app-mobile）：`FnMediaRepository.fetchPlayInfo` 与 `PlayerScreen` 重新抛出 `CancellationException`，避免切集取消旧请求时屏幕闪现协程取消报错；版本递增至 `v1.15`（`versionCode=16`）
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（31s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.15.apk` 并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2901
+
+- 时间：2026-12-17 15:25
+- 摘要：
+  1. 播放器事件（core-player）：`MpvPlayerController` 新增 `awaitingNewStartFile` 与 `MPV_EVENT_START_FILE` 监听，严格忽略 `loadfile ... replace` 切换码率/版本/集数时旧流先发出的 `MPV_EVENT_END_FILE`，根治切码率瞬间闪现报错弹窗的问题
+  2. 切换码率保护（app-mobile）：`MpvPlayerController` 新增 `suppressPendingEndError()` 并在 `PlayerScreen` 切回原画/切换转码档位关闭旧转码会话前调用，防止旧转码流被服务端断开时瞬时报错；版本递增至 `v1.16`（`versionCode=17`）
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（23s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.16.apk` 并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

@@ -1434,6 +1434,8 @@ fun FullPlayerScreen(
                             statusText = "正在切换版本..."
                             val oldLink = activeTranscodePlayLink
                             activeTranscodePlayLink = null
+                            // 提前停止旧流释放 HTTPS/TLS 连接，防止单连接限流 STRM 网盘并发踢断新版本并污染错误日志
+                            controller.prepareForSwitch()
                             scope.launch {
                                 if (!oldLink.isNullOrBlank()) {
                                     repository.quitTranscodeSession(session, oldLink)
@@ -1460,6 +1462,7 @@ fun FullPlayerScreen(
                                                 userAgent = customUa,
                                                 referer = customReferer,
                                                 initialShader = state.shaderPreset,
+                                                hdrHint = ver.hdr.takeIf { it.isNotBlank() },
                                             )
                                         )
                                         skipToast = "已切换版本：${ver.label}"

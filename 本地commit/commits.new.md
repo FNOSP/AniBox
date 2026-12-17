@@ -24599,3 +24599,16 @@ esourcespp.asar`
   2. 轮播与详情页热切换：在桌面端 `App.tsx`、`DetailView.tsx` 与 Web 端 `HomePage.tsx`、`DetailView.tsx` 对 `composeCarouselMedia` 与 `stableBackdrop` 产出实时同步高清尺寸；Web 端切换开关时派发 `anibox:hd-stills-changed` 事件驱动常驻首页即时刷新
 - 主要文件：`src/lib/images.ts`、`src/App.tsx`、`src/components/detail/DetailView.tsx`、`fpk/webapp/src/lib/images.ts`、`fpk/webapp/src/pages/HomePage.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`
 - 验证：桌面端 `npx tsc --noEmit` 通过；Web 端 `npx tsc --noEmit -p tsconfig.build.json` 通过
+
+## lc-2910
+
+- 时间：2026-12-17 18:01
+- 摘要：
+  1. 修复 STRM 播放器切换版本报错 `[ffmpeg] tls: mbedtls_ssl_read returned -0x0`（core-player）：
+     - `stream-lavf-o` 补齐 `reconnect_on_network_error=1,multiple_requests=0`，禁止 FFmpeg 在 HTTPS Range seek 时复用已被 STRM/网盘 CDN 关闭的持久 TLS 连接；
+     - `http-header-fields` 过滤含英文逗号的值与重复 UA/Referer，避免 mpv 撕碎请求头触发 CDN 断连；
+     - `prepareForSwitch()` 在切版本/切集前显式执行 `stop` 提前释放旧流 HTTPS 连接并清空 `lastLog`，避免单连接限流网盘并发踢断新流及旧日志污染；
+     - 起播前若遇瞬时 TLS/mbedtls 断连，自动退避 350ms 重试一次（取消 `start` 属性改为 `FILE_LOADED` 后再 seek，避开开播并发 Range 断连）。
+  2. 修复切换版本直链串用默认版本（core-network / app-mobile）：`FnMediaRepository.fetchPlayInfo` 仅在默认版本时才从 `play/info` 回退提取直链；`PlayerScreen.onSelectVersion` 切版本前调用 `controller.prepareForSwitch()` 并补齐 `hdrHint` 透传；版本号递增至 `v1.21`（`versionCode=22`）。
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（31s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.21.apk`（46,815,015 字节，SHA-256 `84F1BC6BF760B3228BFA878C19C21FF3011EE0E154306B5A7DB806B88CC5C91A`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

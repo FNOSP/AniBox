@@ -24410,3 +24410,13 @@ esourcespp.asar`
   3. fpk 打包：`fpk/manifest` 版本号按规则自动递增至 `1.5.31` 并更新 `changelog`，完整注入 5 项本地密钥（TMDB / BGM / OpenSubtitles / Authx Key & Secret）产出双架构二合一包 `AniBox-1.5.31-all.fpk`
 - 主要文件：`fpk/src/go/internal/bridge/danmaku.go`、`fpk/src/go/internal/bridge/danmu_api.go`、`fpk/manifest`
 - 验证：Go bridge 弹幕相关单测全通过；`build-fpk.exe release --version 1.5.31 --arch all` 打包成功，amd64/arm64 双二进制密钥前缀与本次改动标记布尔校验全命中
+
+## lc-2891
+
+- 时间：2026-12-17 14:10
+- 摘要：
+  1. 手机端占位与空封面重构：`FnPosterImage` 全面移除旧版五颜六色渐变占位图，加载中统一渲染自适应深浅主题的 Radix Slate 扫光骨架屏（保留透明 Logo 模式），并增加异步加载完成后的 180ms 柔和淡入
+  2. 手机端无封面空态优化：无封面路径（如 `.strm`）或图片加载失败时，展示深浅自适应的中性微渐变 + 中心径向柔光 + 按卡片尺寸自适应的极简磨砂胶片图标
+  3. 手机端版本号：`build.gradle.kts` 自动递增至 `versionCode = 12` / `versionName = "1.11"`
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/FnPosterImage.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（50s），归档 `D:\GitHub\AniBox\release\AniBox-1.11.apk` 并覆盖安装冷启动拉起模拟器 `127.0.0.1:16384`

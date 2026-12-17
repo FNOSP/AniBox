@@ -24632,3 +24632,12 @@ esourcespp.asar`
   3. 启动自动检测与验收（app-mobile）：`AppShell` 启动延迟 1.5s 自动检测更新并在非播放态弹出 `MobileUpdatePromptDialog`；版本号递增至 `v1.22`（`versionCode=23`），归档至 `release/AniBox-1.22.apk` 并覆盖安装、冷启动拉起模拟器验收
 - 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ReleaseNotesView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdatePromptDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（27s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.22.apk`（46,863,055 字节，SHA-256 `B90F1DC8E511CFBEC9BF966CF40D0E85CA6D0E06087C3D159622DE5FDB5CFFD0`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2913
+
+- 时间：2026-12-17 19:09
+- 摘要：
+  1. 修复播放器播放中手势调节失效的问题（app-mobile）：`PlayerGestureOverlay` 原将 `positionSec`/`durationSec` 作为 `pointerInput` key，导致播放过程中进度每秒刷新时手势协程被强制取消重建（仅暂停时不刷新才正常）；改为仅以 `locked` 为 key 并通过 `rememberUpdatedState` 读取最新 `positionSec`/`durationSec` 与回调
+  2. 打包与验收：版本号递增至 `v1.23`（`versionCode=24`），归档至 `release/AniBox-1.23.apk` 并覆盖安装、冷启动拉起模拟器验收
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerGestureOverlay.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（22s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.23.apk`（46,863,663 字节，SHA-256 `5DE567A33D8C277025F8B9264876C1D6F3E65409A5A11D065AB6653DB743B828`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

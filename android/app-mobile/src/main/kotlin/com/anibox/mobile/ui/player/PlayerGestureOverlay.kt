@@ -1,0 +1,225 @@
+package com.anibox.mobile.ui.player
+
+import android.app.Activity
+import android.content.Context
+import android.media.AudioManager
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class GestureMode { NONE, SEEK, BRIGHTNESS, VOLUME }
+
+private data class GestureHud(
+    val mode: GestureMode,
+    val label: String,
+    val forward: Boolean = true,
+)
+
+/**
+ * 播放器手势交互层：
+ * - 单击：显隐上下玻璃控件栏；
+ * - 双击：播放/暂停；
+ * - 水平滑动：快进/快退并弹出居中液态玻璃时间胶囊；
+ * - 左半屏上下滑：调节亮度；右半屏上下滑：调节媒体音量。
+ */
+@Composable
+fun PlayerGestureOverlay(
+    locked: Boolean,
+    positionSec: Double,
+    durationSec: Double,
+    onSingleTap: () -> Unit,
+    onDoubleTap: () -> Unit,
+    onSeekCommit: (Double) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var hud by remember { mutableStateOf<GestureHud?>(null) }
+
+    val latestPositionSec by rememberUpdatedState(positionSec)
+    val latestDurationSec by rememberUpdatedState(durationSec)
+    val latestOnSingleTap by rememberUpdatedState(onSingleTap)
+    val latestOnDoubleTap by rememberUpdatedState(onDoubleTap)
+    val latestOnSeekCommit by rememberUpdatedState(onSeekCommit)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { boxSize = it }
+            .pointerInput(locked) {
+                detectTapGestures(
+                    onTap = { latestOnSingleTap() },
+                    onDoubleTap = { if (!locked) latestOnDoubleTap() },
+                )
+            }
+            .pointerInput(locked) {
+                if (locked) return@pointerInput
+                var mode = GestureMode.NONE
+                var startX = 0f
+                var totalDx = 0f
+                var totalDy = 0f
+                var startPos = 0.0
+                var startBrightness = 0.5f
+                var startVolume = 0
+                var maxVolume = 15
+
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        mode = GestureMode.NONE
+                        startX = offset.x
+                        totalDx = 0f
+                        totalDy = 0f
+                        startPos = latestPositionSec
+                        val curB = activity?.window?.attributes?.screenBrightness ?: -1f
+                        startBrightness = if (curB < 0f) 0.5f else curB.coerceIn(0.05f, 1f)
+                        maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        totalDx += dragAmount.x
+                        totalDy += dragAmount.y
+                        val w = boxSize.width.toFloat().coerceAtLeast(1f)
+                        val h = boxSize.height.toFloat().coerceAtLeast(1f)
+
+                        if (mode == GestureMode.NONE) {
+                            if (abs(totalDx) > 22f || abs(totalDy) > 22f) {
+                                mode = if (abs(totalDx) > abs(totalDy)) {
+                                    GestureMode.SEEK
+                                } else if (startX < w / 2f) {
+                                    GestureMode.BRIGHTNESS
+                                } else {
+                                    GestureMode.VOLUME
+                                }
+                            } else {
+                                return@detectDragGestures
+                            }
+                        }
+
+                        when (mode) {
+                            GestureMode.SEEK -> {
+                                val dur = latestDurationSec
+                                if (dur > 1.0) {
+                                    val deltaSec = (totalDx / w) * 120.0
+                                    val target = (startPos + deltaSec).coerceIn(0.0, dur)
+                                    val sign = if (deltaSec >= 0) "+" else ""
+                                    hud = GestureHud(
+                                        mode = GestureMode.SEEK,
+                                        label = "${formatPlayerTime(target)} / ${formatPlayerTime(dur)}  (${sign}${deltaSec.roundToInt()}s)",
+                                        forward = deltaSec >= 0,
+                                    )
+                                }
+                            }
+
+                            GestureMode.BRIGHTNESS -> {
+                                val delta = -totalDy / (h * 0.75f)
+                                val next = (startBrightness + delta).coerceIn(0.05f, 1f)
+                                activity?.window?.let { win ->
+                                    val lp = win.attributes
+                                    lp.screenBrightness = next
+                                    win.attributes = lp
+                                }
+                                hud = GestureHud(
+                                    mode = GestureMode.BRIGHTNESS,
+                                    label = "亮度 ${(next * 100).roundToInt()}%",
+                                )
+                            }
+
+                            GestureMode.VOLUME -> {
+                                val delta = -totalDy / (h * 0.75f)
+                                val nextVol = (startVolume + (delta * maxVolume)).roundToInt().coerceIn(0, maxVolume)
+                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                                val pct = ((nextVol.toFloat() / maxVolume) * 100f).roundToInt()
+                                hud = GestureHud(
+                                    mode = GestureMode.VOLUME,
+                                    label = "音量 $pct%",
+                                )
+                            }
+
+                            GestureMode.NONE -> Unit
+                        }
+                    },
+                    onDragEnd = {
+                        val dur = latestDurationSec
+                        if (mode == GestureMode.SEEK && dur > 1.0) {
+                            val w = boxSize.width.toFloat().coerceAtLeast(1f)
+                            val deltaSec = (totalDx / w) * 120.0
+                            val target = (startPos + deltaSec).coerceIn(0.0, dur)
+                            latestOnSeekCommit(target)
+                        }
+                        hud = null
+                        mode = GestureMode.NONE
+                    },
+                    onDragCancel = {
+                        hud = null
+                        mode = GestureMode.NONE
+                    },
+                )
+            },
+    ) {
+        hud?.let { h ->
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .mpvGlassPanel(cornerRadius = 18.dp, baseColor = Color(0xBA17181C))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val icon = when (h.mode) {
+                    GestureMode.SEEK -> if (h.forward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind
+                    GestureMode.BRIGHTNESS -> Icons.Rounded.Brightness6
+                    GestureMode.VOLUME -> Icons.AutoMirrored.Rounded.VolumeUp
+                    GestureMode.NONE -> Icons.Rounded.FastForward
+                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = PlayerGlassTokens.SeekFg,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = h.label,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+}

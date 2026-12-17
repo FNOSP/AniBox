@@ -11,7 +11,7 @@ import type { DeleteMediaTarget } from "../components/common/DeleteMediaModal";
 import { HomeSkeleton } from "../components/home/HomeSkeleton";
 import { rememberTmdbId, setCachedTmdb } from "../components/detail/detailVisualCache";
 import { fetchLibPage } from "../lib/api";
-import { pickImgStr, pickLargestImg, tmdbBackdropSize, tmdbImg } from "../lib/images";
+import { pickImgStr, pickLargestImg, syncTmdbBackdropQuality, tmdbBackdropSize, tmdbImg } from "../lib/images";
 import { pick } from "../lib/format";
 import { tmdbHeroMeta, type HeroMeta } from "../lib/heroMeta";
 import {
@@ -475,15 +475,26 @@ export function HomePage({
     };
   }, []);
 
+  const [, setHdStillsTick] = useState(0);
+  useEffect(() => {
+    const onChanged = () => setHdStillsTick((n) => n + 1);
+    window.addEventListener("anibox:hd-stills-changed", onChanged);
+    return () => window.removeEventListener("anibox:hd-stills-changed", onChanged);
+  }, []);
+
   if (!loaded && carousel.length === 0 && libRows.every((r) => r.items.length === 0)) {
     return <HomeSkeleton />;
   }
 
   const {
-    bds: carouselBdsWithPrefs,
+    bds: rawCarouselBdsWithPrefs,
     posters: carouselPostersWithPrefs,
     logos: carouselLogosWithPrefs,
   } = composeCarouselMedia(carousel, carouselBds, carouselPosters, carouselLogos, homeArtPicks);
+  const carouselBdsWithPrefs: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawCarouselBdsWithPrefs)) {
+    carouselBdsWithPrefs[k] = syncTmdbBackdropQuality(v);
+  }
 
   return (
     <HomeView

@@ -13,14 +13,16 @@ export function imgUrl(p?: string | null): string {
   // 兼容网页端艺术图/元数据覆盖持久化值 `tmdb-pref:/xxx.jpg`
   if (raw.startsWith("tmdb-pref:")) {
     const fp = raw.slice("tmdb-pref:".length).trim();
-    return fp ? tmdbImg(fp, "w780") : "";
+    return fp ? tmdbImg(fp, tmdbBackdropSize()) : "";
   }
   // 幂等：已经是代理基座产出的完整路径就原样返回。
   //   为什么需要：`tmdbImg()` / `bgmImg()` 产出的就是完整代理路径，而消费处一律写
   //   `imgUrl(poster)` —— 直接传进去会被再包一层 → 404。
   //   上游（如详情页 poster 链路）现在是"TMDB 完整 URL 与飞牛相对路径混在一个变量里"，
   //   在这里兜住比在每个调用点判来源更可靠。
-  if (raw.startsWith("/app/anibox/img") || raw.startsWith("/v/api/v1/sys/img")) return raw;
+  if (raw.startsWith("/app/anibox/img") || raw.startsWith("/v/api/v1/sys/img")) {
+    return syncTmdbBackdropQuality(raw);
+  }
   // [lc-2532] 外网镜像绝对 URL 直通（tmdbImg 直连形态再进 imgUrl 不重包）
   if (raw.startsWith("https://tmdb.690075.xyz/") || raw.startsWith("https://img.690075.xyz/")) return raw;
   // 其它绝对 URL（http/https）直通：AniList 封面/横图（s4.anilist.co 等）不在代理轨里，
@@ -85,17 +87,28 @@ export function isHdStills4kEnabled(): boolean {
 /** 同步「4K 高清剧照」开关状态并写入 localStorage，确保首屏同步渲染立即可读。 */
 export function setHdStills4kEnabled(enabled: boolean): void {
   const next = Boolean(enabled);
+  const changed = hdStills4kFlag !== null && hdStills4kFlag !== next;
   hdStills4kFlag = next;
   try {
     localStorage.setItem(HD_STILLS_4K_STORAGE_KEY, next ? "1" : "0");
   } catch {
     /* localStorage 不可用时静默忽略 */
   }
+  if (changed && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("anibox:hd-stills-changed"));
+  }
 }
 
 /** 详情页头图 / 首页轮播等全屏横图的 TMDB 尺寸档位：开启 4K 返回 original，否则 w1280。 */
 export function tmdbBackdropSize(): "original" | "w1280" {
   return isHdStills4kEnabled() ? "original" : "w1280";
+}
+
+/** 将已拼好的 TMDB 横图/剧照 URL（含本地缓存旧地址）按当前「4K 高清剧照」开关实时对齐为 original 或 w1280。 */
+export function syncTmdbBackdropQuality(url: string): string {
+  if (!url) return "";
+  const target = tmdbBackdropSize();
+  return url.replace(/(\/__tmdb\/t\/p\/)(original|w1280)(\/)/, `$1${target}$3`);
 }
 
 export function tmdbImg(path: string, size: string): string {

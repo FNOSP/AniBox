@@ -98,6 +98,7 @@ import {
   pickImgStr,
   pickLargestImg,
   setHdStills4kEnabled,
+  syncTmdbBackdropQuality,
   tmdbBackdropSize,
   tmdbImg,
 } from "./lib/images";
@@ -2146,10 +2147,14 @@ function App() {
        · logo 偏好     → 标题 Logo
        只读派生、不改默认图 state：取消偏好（恢复默认）后自动回落到 TMDB 首张图。 */
     const {
-      bds: carouselBdsWithPrefs,
+      bds: rawCarouselBdsWithPrefs,
       posters: carouselPostersWithPrefs,
       logos: carouselLogosWithPrefs,
     } = composeCarouselMedia(carousel, carouselBds, carouselPosters, carouselLogos, homeArtPicks);
+    const carouselBdsWithPrefs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawCarouselBdsWithPrefs)) {
+      carouselBdsWithPrefs[k] = syncTmdbBackdropQuality(v);
+    }
     body = (
       <div className="main-row">
         {/* [lc-1427] 侧栏改为覆盖式浮层后的配套交互：展开时铺一层**透明遮罩**，

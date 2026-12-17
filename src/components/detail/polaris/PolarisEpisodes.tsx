@@ -439,7 +439,7 @@ export function PolarisEpisodes({ m }: { m: PolarisModel }) {
                         )}
                         {!m.noFnOS && (
                           <div className="pdt-ep-actions">
-                            <div className="poster-actions pdt-ep-pa-row">
+                            <div className="pa-row pdt-ep-pa-row">
                               <button
                                 type="button"
                                 className={`pa-btn${seen ? " is-on" : ""}`}

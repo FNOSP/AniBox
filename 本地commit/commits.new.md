@@ -24483,3 +24483,12 @@ esourcespp.asar`
   3. 递增版本至 `v1.13`（`versionCode = 14`），编译归档并覆盖安装、冷启动拉起模拟器验收。
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/DanmakuConfigStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerDanmakuSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（26s）；`D:\GitHub\AniBox\release\AniBox-1.13.apk` 已安装并冷启动拉起 `127.0.0.1:16384`
+
+## lc-2898
+
+- 时间：2026-12-17 15:05
+- 摘要：
+  1. 修复桌面端与 Web 端非首页切换深浅模式时液体动画变成实心纯色的问题：`reveal.ts` 的快照包裹容器 `cloneInner` 此前未设置 `height:100%`，与 `62-ambient-surface.css` 中的 `.app-shell { height:100% }` 叠加导致非首页（无 100vh 首屏撑开的发现/媒体库/收藏/观影记录/设置等页）克隆树高度坍塌为 0，液体轮廓内只露出底层 `.lt-backing` 实色。补齐 `height:100%` 后全站各页均完整呈现新主题实时液体揭示与滚动位置同步。
+  2. 桌面端 `76-card-actions.css` 的 `.poster-empty-wide` 浅色选择器改为作用域感知 `[data-theme="light"]`，避免仅匹配 `<html>` 导致快照内配色错位。
+- 主要文件：`src/components/liquid-theme/reveal.ts`、`src/styles/76-card-actions.css`、`fpk/webapp/src/components/liquid-theme/reveal.ts`
+- 验证：桌面端 `npx tsc --noEmit` 通过；Web 端 `npx tsc --noEmit -p tsconfig.build.json` 通过

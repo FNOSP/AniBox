@@ -353,7 +353,8 @@ export function createLiquidReveal(
     const src = sourceEl();
     const focusable: string[] = [];
     cloneInner = doc.createElement("div");
-    cloneInner.style.cssText = "position:absolute;left:0;top:0;width:100%";
+    // 必须显式给 height:100%，避免 .app-shell { height:100% } 坍塌导致非首页快照空白只露 .lt-backing 实色
+    cloneInner.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%";
     stickyClones = [];
     const kids = Array.from(src.children);
     for (const k of kids) {

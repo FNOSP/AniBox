@@ -175,37 +175,43 @@ fun MobileUpdatePromptDialog(
     val outerRadius = 28.dp
     val outerShape = RoundedCornerShape(outerRadius)
 
+    // 浅蓝冰川液态玻璃色板（深浅模式均保持清透天蓝质感，彻底摒弃黑色主按钮）
+    val skyBlue = if (isDark) Color(0xFF6EC3FF) else Color(0xFF47A6FF)
+    val skyBlueTop = if (isDark) Color(0xFF7CD0FF) else Color(0xFF6BC0FF)
+    val skyBlueBottom = if (isDark) Color(0xFF4BA6F5) else Color(0xFF3B95F5)
+    val skyText = if (isDark) Color(0xFF8CD4FF) else Color(0xFF1E7FE6)
+
     val glassTint = if (isDark) {
-        if (hasRealtimeBlur) Color(0x72121826) else Color(0xD8151C2B)
+        if (hasRealtimeBlur) Color(0x6E182B46) else Color(0xD6182A44)
     } else {
-        if (hasRealtimeBlur) Color(0x8CF4F8FF) else Color(0xE8F3F7FE)
+        if (hasRealtimeBlur) Color(0x8AEBF5FF) else Color(0xE8EAF4FF)
     }
     val innerWellFill = if (isDark) {
-        Color.White.copy(alpha = 0.065f)
+        Color(0xFF9BD5FF).copy(alpha = 0.08f)
     } else {
-        Color.White.copy(alpha = 0.46f)
+        Color.White.copy(alpha = 0.54f)
     }
     val innerWellBorder = if (isDark) {
-        Color.White.copy(alpha = 0.12f)
+        Color(0xFFB5E0FF).copy(alpha = 0.16f)
     } else {
-        Color.White.copy(alpha = 0.72f)
+        Color.White.copy(alpha = 0.80f)
     }
     val secondaryBtnFill = if (isDark) {
-        Color.White.copy(alpha = 0.11f)
+        Color(0xFF9BD5FF).copy(alpha = 0.14f)
     } else {
-        Color.White.copy(alpha = 0.56f)
+        Color.White.copy(alpha = 0.64f)
     }
     val secondaryBtnBorder = if (isDark) {
-        Color.White.copy(alpha = 0.18f)
+        Color(0xFFBDE3FF).copy(alpha = 0.24f)
     } else {
-        Color.White.copy(alpha = 0.78f)
+        Color(0xFF9CD0FF).copy(alpha = 0.55f)
     }
 
     // 全屏柔和暗幕遮罩（与底层内容共享同一 Compose Root，以实现真实背景液态玻璃模糊）
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDark) Color(0x70060A12) else Color(0x420B1526))
+            .background(if (isDark) Color(0x5E081529) else Color(0x36102848))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -260,15 +266,15 @@ fun MobileUpdatePromptDialog(
                         Brush.linearGradient(
                             colors = if (isDark) {
                                 listOf(
-                                    Color.White.copy(alpha = 0.16f),
-                                    Color.White.copy(alpha = 0.03f),
-                                    Color(0xFF5EC8E8).copy(alpha = 0.06f),
+                                    Color(0xFFA5DCFF).copy(alpha = 0.22f),
+                                    Color(0xFF60B8FF).copy(alpha = 0.08f),
+                                    Color(0xFF7AD8FF).copy(alpha = 0.12f),
                                 )
                             } else {
                                 listOf(
-                                    Color.White.copy(alpha = 0.65f),
-                                    Color.White.copy(alpha = 0.18f),
-                                    Color(0xFF7B8FE8).copy(alpha = 0.08f),
+                                    Color.White.copy(alpha = 0.72f),
+                                    Color(0xFFD6EEFF).copy(alpha = 0.34f),
+                                    Color(0xFFA8D8FF).copy(alpha = 0.22f),
                                 )
                             },
                             start = Offset.Zero,
@@ -321,8 +327,8 @@ fun MobileUpdatePromptDialog(
                             .background(
                                 Brush.linearGradient(
                                     colors = listOf(
-                                        palette.primary.copy(alpha = if (isDark) 0.36f else 0.24f),
-                                        Color(0xFF5EC8E8).copy(alpha = if (isDark) 0.24f else 0.18f),
+                                        skyBlueTop.copy(alpha = if (isDark) 0.36f else 0.28f),
+                                        Color(0xFF7DD3FC).copy(alpha = if (isDark) 0.24f else 0.20f),
                                     ),
                                 ),
                             )
@@ -330,8 +336,8 @@ fun MobileUpdatePromptDialog(
                                 width = 1.dp,
                                 brush = Brush.verticalGradient(
                                     listOf(
-                                        Color.White.copy(alpha = if (isDark) 0.45f else 0.90f),
-                                        Color.White.copy(alpha = if (isDark) 0.10f else 0.30f),
+                                        Color.White.copy(alpha = if (isDark) 0.50f else 0.94f),
+                                        skyBlue.copy(alpha = if (isDark) 0.26f else 0.36f),
                                     ),
                                 ),
                                 shape = CircleShape,
@@ -341,7 +347,7 @@ fun MobileUpdatePromptDialog(
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = palette.primary,
+                            tint = skyText,
                             modifier = Modifier.size(21.dp),
                         )
                     }
@@ -363,10 +369,10 @@ fun MobileUpdatePromptDialog(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(palette.primary.copy(alpha = if (isDark) 0.22f else 0.14f))
+                                    .background(skyBlue.copy(alpha = if (isDark) 0.22f else 0.16f))
                                     .border(
                                         0.7.dp,
-                                        palette.primary.copy(alpha = if (isDark) 0.36f else 0.24f),
+                                        skyBlue.copy(alpha = if (isDark) 0.42f else 0.34f),
                                         RoundedCornerShape(999.dp),
                                     )
                                     .padding(horizontal = 8.dp, vertical = 2.dp),
@@ -375,7 +381,7 @@ fun MobileUpdatePromptDialog(
                                     text = "v${BuildConfig.VERSION_NAME} → v${release.latestVersion}",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = palette.primary,
+                                    color = skyText,
                                 )
                             }
                             if (release.sourceLabel.isNotBlank()) {
@@ -385,6 +391,13 @@ fun MobileUpdatePromptDialog(
                                     color = palette.text2,
                                 )
                             }
+                        }
+                        if (release.publishedAt.isNotBlank()) {
+                            Text(
+                                text = "发布时间  ${release.publishedAt}",
+                                fontSize = 12.sp,
+                                color = palette.text2,
+                            )
                         }
                     }
                     if (!downloading) {
@@ -460,7 +473,7 @@ fun MobileUpdatePromptDialog(
                                     text = "${MobileApkUpdater.formatBytes(prog.speedBytesPerSec)}/s",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = palette.primary,
+                                    color = skyText,
                                 )
                             }
                         }
@@ -471,8 +484,8 @@ fun MobileUpdatePromptDialog(
                                     .fillMaxWidth()
                                     .height(6.dp)
                                     .clip(RoundedCornerShape(999.dp)),
-                                color = palette.primary,
-                                trackColor = if (isDark) Color.White.copy(0.12f) else Color.Black.copy(0.08f),
+                                color = skyBlue,
+                                trackColor = if (isDark) Color.White.copy(0.14f) else skyBlue.copy(0.16f),
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -497,8 +510,8 @@ fun MobileUpdatePromptDialog(
                                     .fillMaxWidth()
                                     .height(6.dp)
                                     .clip(RoundedCornerShape(999.dp)),
-                                color = palette.primary,
-                                trackColor = if (isDark) Color.White.copy(0.12f) else Color.Black.copy(0.08f),
+                                color = skyBlue,
+                                trackColor = if (isDark) Color.White.copy(0.14f) else skyBlue.copy(0.16f),
                             )
                         }
                     }
@@ -507,8 +520,8 @@ fun MobileUpdatePromptDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(palette.primary.copy(alpha = if (isDark) 0.18f else 0.12f))
-                            .border(0.8.dp, palette.primary.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                            .background(skyBlue.copy(alpha = if (isDark) 0.20f else 0.14f))
+                            .border(0.8.dp, skyBlue.copy(alpha = 0.34f), RoundedCornerShape(16.dp))
                             .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -516,7 +529,7 @@ fun MobileUpdatePromptDialog(
                         Icon(
                             imageVector = Icons.Rounded.Security,
                             contentDescription = null,
-                            tint = palette.primary,
+                            tint = skyText,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
@@ -644,8 +657,8 @@ fun MobileUpdatePromptDialog(
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            palette.primary.copy(alpha = 0.96f),
-                                            palette.primary,
+                                            skyBlueTop,
+                                            skyBlueBottom,
                                         ),
                                     ),
                                 )
@@ -653,8 +666,8 @@ fun MobileUpdatePromptDialog(
                                     width = 1.dp,
                                     brush = Brush.verticalGradient(
                                         listOf(
-                                            Color.White.copy(alpha = 0.55f),
-                                            Color.White.copy(alpha = 0.08f),
+                                            Color.White.copy(alpha = 0.68f),
+                                            Color.White.copy(alpha = 0.12f),
                                         ),
                                     ),
                                     shape = RoundedCornerShape(999.dp),
@@ -675,7 +688,7 @@ fun MobileUpdatePromptDialog(
                             Icon(
                                 imageVector = primaryIcon,
                                 contentDescription = null,
-                                tint = palette.primaryOn,
+                                tint = Color.White,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -683,7 +696,7 @@ fun MobileUpdatePromptDialog(
                                 text = primaryLabel,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = palette.primaryOn,
+                                color = Color.White,
                             )
                         }
                     }

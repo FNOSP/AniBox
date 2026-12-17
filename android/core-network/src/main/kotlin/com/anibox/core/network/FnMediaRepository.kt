@@ -7,10 +7,13 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnMediaVersion
 import com.anibox.core.model.FnPagedItems
 import com.anibox.core.model.FnPlayInfo
+import com.anibox.core.model.FnQualityBundle
+import com.anibox.core.model.FnQualityOption
 import com.anibox.core.model.FnSeason
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnStreamInfo
 import com.anibox.core.model.FnTrackItem
+import com.anibox.core.model.FnTranscodeStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -814,6 +817,200 @@ class FnMediaRepository(
         val cookie: String = "",
         val userAgent: String = "",
     )
+
+    /**
+     * 获取当前媒体版本的可选码率/清晰度档位（对齐 Web 端 webapp_stream.go）：
+     * - 调用 POST /v/api/v1/stream 读取 qualities[]、file_stream、video_stream、audio_streams；
+     * - 第 0 项固定为「原画（直连）」，其余按分辨率与码率降序去重展示。
+     */
+    suspend fun fetchQualityOptions(
+        session: FnSession,
+        mediaGuid: String,
+        sourceBitrateBps: Long = 0L,
+    ): FnQualityBundle {
+        val originalLabel = if (sourceBitrateBps > 0L) {
+            "原画  ${formatBitrateMbps(sourceBitrateBps)}"
+        } else {
+            "原画"
+        }
+        val originalOpt = FnQualityOption(
+            id = "original",
+            label = originalLabel,
+            shortLabel = "原画",
+            bitrateBps = sourceBitrateBps,
+            isOriginal = true,
+        )
+        if (mediaGuid.isBlank()) {
+            return FnQualityBundle(mediaGuid = mediaGuid, options = listOf(originalOpt))
+        }
+        val ipUuid = UUID.nameUUIDFromBytes(
+            session.username.ifBlank { "anibox" }.toByteArray(Charsets.UTF_8),
+        ).toString()
+        val body = buildJsonObject {
+            put(
+                "header",
+                buildJsonObject {
+                    put("User-Agent", buildJsonArray { add(JsonPrimitive("trim_player")) })
+                },
+            )
+            put("level", JsonPrimitive(1))
+            put("media_guid", JsonPrimitive(mediaGuid))
+            put("ip", JsonPrimitive(ipUuid))
+        }
+        val resp = runCatching {
+            apiClient.call(session.server, "/v/api/v1/stream", "POST", session.token, body)
+        }.getOrNull() ?: return FnQualityBundle(mediaGuid = mediaGuid, options = listOf(originalOpt))
+        val data = (resp["data"] as? JsonObject) ?: resp
+
+        val fileObj = data["file_stream"] as? JsonObject
+        val fileGuid = fileObj?.str("guid").orEmpty().ifBlank { mediaGuid }
+        val videoObj = data["video_stream"] as? JsonObject
+        val videoGuid = videoObj?.str("guid").orEmpty()
+        val audioArr = (data["audio_streams"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val audioGuid = audioArr.firstOrNull { (it.int("is_default") ?: 0) == 1 }?.str("guid")
+            ?: audioArr.firstOrNull()?.str("guid").orEmpty()
+
+        val rawQualities = (data["qualities"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val transcodeOpts = mutableListOf<FnQualityOption>()
+        val seenKeys = hashSetOf<String>()
+        rawQualities.forEachIndexed { idx, qm ->
+            val rawRes = qm.str("resolution").orEmpty().trim()
+            val br = (qm["bitrate"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+            // 第 0 项通常是原画 remux，直接由原画直连项承接；若缺少 resolution 则跳过
+            if (idx == 0 || rawRes.isBlank()) return@forEachIndexed
+            val resLabel = normalizeResolutionLabel(rawRes)
+            val dedupKey = "${resLabel.uppercase()}_$br"
+            if (!seenKeys.add(dedupKey)) return@forEachIndexed
+            val brLabel = formatBitrateMbps(br)
+            val fullLabel = if (brLabel.isNotBlank()) "$resLabel  $brLabel" else resLabel
+            transcodeOpts += FnQualityOption(
+                id = "${rawRes}_$br",
+                label = fullLabel,
+                shortLabel = resLabel,
+                resolution = rawRes,
+                bitrateBps = br,
+                isOriginal = false,
+            )
+        }
+        val sortedTranscodes = transcodeOpts.sortedWith(
+            compareByDescending<FnQualityOption> { parseResolutionHeight(it.resolution) }
+                .thenByDescending { it.bitrateBps }
+        )
+
+        val finalOriginal = if (sourceBitrateBps <= 0L) {
+            val remuxBr = (rawQualities.firstOrNull()?.get("bitrate") as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+            if (remuxBr > 0L) {
+                originalOpt.copy(label = "原画  ${formatBitrateMbps(remuxBr)}", bitrateBps = remuxBr)
+            } else {
+                originalOpt
+            }
+        } else {
+            originalOpt
+        }
+
+        return FnQualityBundle(
+            mediaGuid = mediaGuid,
+            fileGuid = fileGuid,
+            videoGuid = videoGuid,
+            audioGuid = audioGuid,
+            options = listOf(finalOriginal) + sortedTranscodes,
+        )
+    }
+
+    /** 请求飞牛 NAS 实时转码 HLS 流（POST /v/api/v1/play/play） */
+    suspend fun requestTranscodeStream(
+        session: FnSession,
+        fileGuid: String,
+        videoGuid: String,
+        audioGuid: String,
+        resolution: String,
+        bitrateBps: Long,
+        startSec: Double,
+        oldPlayLinkPath: String? = null,
+    ): Result<FnTranscodeStream> = runCatching {
+        if (!oldPlayLinkPath.isNullOrBlank()) {
+            quitTranscodeSession(session, oldPlayLinkPath)
+        }
+        val safeBitrate = if (bitrateBps in 1L..99_999L) bitrateBps * 1000L else bitrateBps
+        val payload = buildJsonObject {
+            put("media_guid", JsonPrimitive(fileGuid))
+            put("video_guid", JsonPrimitive(videoGuid))
+            put("video_encoder", JsonPrimitive("h264"))
+            put("resolution", JsonPrimitive(resolution))
+            put("bitrate", JsonPrimitive(safeBitrate))
+            put("startTimestamp", JsonPrimitive(startSec.toLong().coerceAtLeast(0L)))
+            put("audio_encoder", JsonPrimitive("aac"))
+            put("audio_guid", JsonPrimitive(audioGuid))
+            put("subtitle_guid", JsonPrimitive(""))
+            put("channels", JsonPrimitive(2))
+            put("forced_sdr", JsonPrimitive(0))
+        }
+        val resp = apiClient.call(session.server, "/v/api/v1/play/play", "POST", session.token, payload)
+        val data = (resp["data"] as? JsonObject) ?: resp
+        val rawLink = data.str("play_link")?.trim()
+            ?: data.str("playLink")?.trim()
+            ?: error(resp.str("msg")?.takeIf { it.isNotBlank() } ?: "飞牛转码未返回播放地址")
+        val normalizedPath = if (rawLink.startsWith("http://", true) || rawLink.startsWith("https://", true)) {
+            runCatching { URI(rawLink).rawPath.orEmpty() }.getOrDefault(rawLink)
+        } else {
+            if (rawLink.startsWith("/")) rawLink else "/$rawLink"
+        }
+        val fullUrl = if (rawLink.startsWith("http://", true) || rawLink.startsWith("https://", true)) {
+            rawLink
+        } else {
+            "${FnServerUrl.normalize(session.server)}$normalizedPath"
+        }
+        val headers = apiClient.buildDirectStreamHeaders(session.token, normalizedPath)
+        FnTranscodeStream(
+            url = fullUrl,
+            playLinkPath = normalizedPath,
+            headers = headers,
+        )
+    }
+
+    /** 释放飞牛转码会话，避免 NAS 端残留转码进程 */
+    suspend fun quitTranscodeSession(session: FnSession, playLinkPath: String) {
+        if (playLinkPath.isBlank()) return
+        runCatching {
+            val body = buildJsonObject {
+                put("req", JsonPrimitive("media.quit"))
+                put("reqid", JsonPrimitive("mobile-q-${System.nanoTime()}"))
+                put("playLink", JsonPrimitive(playLinkPath))
+            }
+            apiClient.call(session.server, "/v/api/v1/media/p", "POST", session.token, body)
+        }
+    }
+
+    private fun normalizeResolutionLabel(raw: String): String {
+        val clean = raw.trim()
+        val lower = clean.lowercase()
+        return when {
+            lower == "4k" || lower == "2160" || lower == "2160p" -> "4K"
+            lower == "8k" || lower == "4320" || lower == "4320p" -> "8K"
+            lower.matches(Regex("^\\d{3,4}$")) -> "${lower}P"
+            lower.endsWith("p") -> clean.uppercase()
+            else -> clean.uppercase()
+        }
+    }
+
+    private fun parseResolutionHeight(raw: String): Int {
+        val lower = raw.trim().lowercase()
+        return when {
+            lower.contains("8k") || lower.contains("4320") -> 4320
+            lower.contains("4k") || lower.contains("2160") -> 2160
+            else -> Regex("(\\d{3,4})").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        }
+    }
+
+    private fun formatBitrateMbps(bps: Long): String {
+        if (bps <= 0L) return ""
+        val mbps = bps / 1_000_000.0
+        return if (mbps >= 1.0) {
+            String.format("%.1f Mbps", mbps)
+        } else {
+            "${(bps / 1000L).coerceAtLeast(1L)} Kbps"
+        }
+    }
 
     /**
      * 调用飞牛 POST /v/api/v1/stream（1:1 对齐 proxy/pkg/fnapi/api.go::GetStream）：

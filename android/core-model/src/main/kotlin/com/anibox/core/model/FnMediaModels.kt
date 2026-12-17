@@ -118,6 +118,32 @@ data class FnMediaVersion(
 )
 
 @Serializable
+data class FnQualityOption(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val resolution: String = "",
+    val bitrateBps: Long = 0L,
+    val isOriginal: Boolean = false,
+    val directUrl: String = "",
+)
+
+@Serializable
+data class FnQualityBundle(
+    val mediaGuid: String = "",
+    val fileGuid: String = "",
+    val videoGuid: String = "",
+    val audioGuid: String = "",
+    val options: List<FnQualityOption> = emptyList(),
+)
+
+data class FnTranscodeStream(
+    val url: String,
+    val playLinkPath: String,
+    val headers: Map<String, String> = emptyMap(),
+)
+
+@Serializable
 data class FnStreamInfo(
     val fileName: String = "",
     val filePath: String = "",

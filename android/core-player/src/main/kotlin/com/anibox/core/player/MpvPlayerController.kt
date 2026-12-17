@@ -103,9 +103,12 @@ class MpvPlayerController(
                     loadedCurrentFile = true
                     val resumeTarget = pendingResumeSec
                     pendingResumeSec = 0.0
-                    if (resumeTarget > 5.0) {
-                        runCatching {
-                            mpv?.command(arrayOf("seek", resumeTarget.toString(), "absolute"))
+                    if (resumeTarget > 0.5) {
+                        val currentPos = runCatching { mpv?.getPropertyDouble("time-pos") }.getOrNull() ?: 0.0
+                        if (kotlin.math.abs(currentPos - resumeTarget) > 2.0) {
+                            runCatching {
+                                mpv?.command(arrayOf("seek", resumeTarget.toString(), "absolute"))
+                            }
                         }
                     }
                     if (currentSurface == null && playerActive) {
@@ -343,6 +346,8 @@ class MpvPlayerController(
         }
         instance.setPropertyString("http-header-fields", headerValue)
         pendingResumeSec = request.startPositionSec.coerceAtLeast(0.0)
+        // 通过 mpv 的 start 属性直达目标时间点，HLS 转码流无需先下载 0 秒分片即可精准续播
+        instance.setPropertyString("start", if (pendingResumeSec > 0.5) pendingResumeSec.toString() else "none")
         loadedCurrentFile = false
         stopRequested = false
         if (autoSoftForDv) {

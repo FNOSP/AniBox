@@ -1380,7 +1380,7 @@ fun FullPlayerScreen(
                                             PlaybackRequest(
                                                 url = tc.url,
                                                 title = listOf(episodeTag, episodeTitle).filter { it.isNotBlank() }.joinToString(" "),
-                                                startPositionSec = 0.0,
+                                                startPositionSec = resumePos,
                                                 headers = tc.headers,
                                                 initialShader = state.shaderPreset,
                                             )

@@ -298,6 +298,8 @@ data class MpvMediaStats(
     val pixelFormat: String = "",
     val colorPrimaries: String = "",
     val colorGamma: String = "",
+    val colorMatrix: String = "",
+    val isDolbyVision: Boolean = false,
     val bitsPerComponent: Int = 0,
     val droppedFrames: Long = 0L,
     val decoderDroppedFrames: Long = 0L,
@@ -310,6 +312,8 @@ data class MpvMediaStats(
 ) {
     val hdrLabel: String
         get() = when {
+            isDolbyVision || colorMatrix.contains("dolby", ignoreCase = true) ||
+                colorGamma.contains("dolby", ignoreCase = true) -> "Dolby Vision"
             colorGamma.contains("pq", ignoreCase = true) -> "HDR10 (PQ)"
             colorGamma.contains("hlg", ignoreCase = true) -> "HLG HDR"
             colorPrimaries.contains("bt.2020", ignoreCase = true) -> "BT.2020"

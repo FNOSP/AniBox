@@ -216,6 +216,10 @@ fun PlayerDanmakuSheetContent(
                             episodeId = ep.episodeId,
                             animeTitle = animeItem.animeTitle,
                             episodeTitle = ep.episodeTitle,
+                        ).copy(
+                            sourceBaseUrl = if (isCustomSrc) animeItem.sourceBaseUrl else "",
+                            sourceToken = if (isCustomSrc) animeItem.sourceToken else "",
+                            sourceName = if (isCustomSrc) animeItem.sourceName else "",
                         )
                     }.getOrElse {
                         DandanplayMatchResult(
@@ -223,6 +227,9 @@ fun PlayerDanmakuSheetContent(
                             episodeTitle = ep.episodeTitle,
                             episodeId = ep.episodeId,
                             statusNote = "弹幕拉取失败：${it.message ?: "网络异常"}",
+                            sourceBaseUrl = if (isCustomSrc) animeItem.sourceBaseUrl else "",
+                            sourceToken = if (isCustomSrc) animeItem.sourceToken else "",
+                            sourceName = if (isCustomSrc) animeItem.sourceName else "",
                         )
                     }
                     loadingEpId = null

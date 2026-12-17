@@ -31,6 +31,7 @@ data class PlayerUiState(
     val subtitleTracks: List<MpvTrack> = emptyList(),
     val currentAid: Int = -1,
     val currentSid: Int = -1,
+    val subtitleScale: Float = 1.18f,
     val backend: MpvRenderBackend = MpvRenderBackend.OPENGL,
     val shaderPreset: ShaderPreset = ShaderPreset.OFF,
     val hwdecCurrent: String = "",
@@ -88,6 +89,10 @@ class MpvPlayerController(
     private val playbackGen = AtomicLong(0L)
     @Volatile
     private var preferredHwdec: String = "mediacodec-copy"
+    @Volatile
+    private var preferredSubtitleScale: Float = 1.18f
+    @Volatile
+    private var lastAddedExternalSid: Int = -1
     @Volatile
     private var autoSoftForColorSpace: Boolean = false
     @Volatile
@@ -294,7 +299,7 @@ class MpvPlayerController(
         instance.setOptionString("sub-ass-override", "no")
         // SRT / 纯文本字幕默认字号放大并加强描边与阴影（sub-ass-override=no 保证不破坏 ASS 特效字幕）
         instance.setOptionString("sub-font-size", "64")
-        instance.setOptionString("sub-scale", "1.18")
+        instance.setOptionString("sub-scale", String.format(java.util.Locale.US, "%.2f", preferredSubtitleScale))
         instance.setOptionString("sub-bold", "yes")
         instance.setOptionString("sub-border-size", "2.6")
         instance.setOptionString("sub-shadow-offset", "1.5")
@@ -483,6 +488,7 @@ class MpvPlayerController(
         stopRequested = false
         awaitingNewStartFile = true
         userLockedHwdecForCurrentFile = false
+        lastAddedExternalSid = -1
         val preHint = inspectRequestColorHints(request)
         currentRequestHintsDv = preHint.isDolbyVision
         currentRequestHintsHdr = preHint.isHdrOr10Bit
@@ -548,6 +554,7 @@ class MpvPlayerController(
                     lang = obj.optString("lang", ""),
                     codec = obj.optString("codec", ""),
                     selected = selected,
+                    external = obj.optBoolean("external", false),
                 )
                 when (type) {
                     "audio" -> {
@@ -586,6 +593,13 @@ class MpvPlayerController(
             instance.setPropertyBoolean("sub-visibility", true)
         }
         refreshTracks()
+    }
+
+    fun setSubtitleScale(scale: Float) {
+        val clamped = (kotlin.math.round(scale.coerceIn(0.5f, 2.5f) * 20f) / 20f)
+        preferredSubtitleScale = clamped
+        mpv?.setPropertyDouble("sub-scale", clamped.toDouble())
+        _state.value = _state.value.copy(subtitleScale = clamped)
     }
 
     fun setAspectMode(mode: VideoAspectMode) {
@@ -688,6 +702,7 @@ class MpvPlayerController(
         pendingRequest = null
         currentRequest = null
         pendingResumeSec = 0.0
+        lastAddedExternalSid = -1
         mpv?.let {
             it.setPropertyBoolean("pause", true)
             it.command(arrayOf("stop"))
@@ -904,18 +919,26 @@ class MpvPlayerController(
         Log.i(TAG, "applyShader=${preset.key} files=${preset.shaderFiles.size}")
     }
 
-    fun addAssSubtitle(path: String, select: Boolean = true) {
+    fun addAssSubtitle(path: String, select: Boolean = true, title: String = "外挂字幕") {
         val instance = mpv ?: return
         val mode = if (select) "select" else "auto"
-        runCatching {
-            val currentSid = instance.getPropertyString("sid")
-            if (!currentSid.isNullOrBlank() && currentSid != "no" && currentSid != "auto") {
-                instance.command(arrayOf("sub-remove", currentSid))
+        val prevExtSid = lastAddedExternalSid
+        if (prevExtSid > 0) {
+            runCatching {
+                instance.command(arrayOf("sub-remove", prevExtSid.toString()))
             }
+            lastAddedExternalSid = -1
         }
-        instance.command(arrayOf("sub-add", path, mode, "Sub"))
-        instance.setPropertyBoolean("sub-visibility", true)
+        val cleanTitle = title.trim().ifBlank { "外挂字幕" }
+        instance.command(arrayOf("sub-add", path, mode, cleanTitle))
+        if (select) {
+            instance.setPropertyBoolean("sub-visibility", true)
+        }
         refreshTracks()
+        val added = _state.value.subtitleTracks.lastOrNull { it.external }
+        if (added != null) {
+            lastAddedExternalSid = added.id
+        }
     }
 
     fun readMediaStats(): MpvMediaStats {

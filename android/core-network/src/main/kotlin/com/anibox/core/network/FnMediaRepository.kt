@@ -366,6 +366,63 @@ class FnMediaRepository(
         return FnPagedItems(items = items, total = total, page = page, hasMore = hasMore)
     }
 
+    /**
+     * 拉取个人视频所属文件夹内的全部可播放视频（自动翻页拉满，按文件名正序排列），
+     * 供播放器直接作为选集列表与自动连播队列使用。
+     */
+    suspend fun fetchFolderVideos(
+        session: FnSession,
+        folderGuid: String,
+        maxPages: Int = 10,
+    ): List<FnEpisode> {
+        val cleanFolder = folderGuid.trim()
+        if (cleanFolder.isEmpty()) return emptyList()
+        val collected = mutableListOf<FnMediaItem>()
+        val seen = hashSetOf<String>()
+
+        suspend fun loadAll(useParent: Boolean) {
+            var page = 1
+            while (page <= maxPages) {
+                val res = runCatching {
+                    fetchLibraryPage(
+                        session = session,
+                        ancestorGuid = cleanFolder,
+                        page = page,
+                        pageSize = 100,
+                        parentGuid = if (useParent) cleanFolder else null,
+                    )
+                }.getOrNull() ?: break
+                res.items.forEach { item ->
+                    if (item.type == "Video" && seen.add(item.guid)) {
+                        collected += item
+                    }
+                }
+                if (!res.hasMore || res.items.isEmpty()) break
+                page++
+            }
+        }
+
+        // 优先按当前文件夹 parent_guid 拉取（sort_title ASC）；若为空则兜底按库根 ancestor_guid 拉取
+        loadAll(useParent = true)
+        if (collected.isEmpty()) {
+            loadAll(useParent = false)
+        }
+
+        return collected.mapIndexed { idx, item ->
+            FnEpisode(
+                guid = item.guid,
+                title = item.title,
+                seasonNumber = 0,
+                episodeNumber = idx + 1,
+                overview = item.overview,
+                stillPath = item.posterPath ?: item.backdropPath,
+                watchedSec = item.watchedSec,
+                durationSec = item.durationSec,
+                watched = item.watched,
+            )
+        }
+    }
+
     suspend fun fetchItemDetail(session: FnSession, guid: String): FnMediaItem? {
         val resp = apiClient.call(session.server, "/v/api/v1/item/$guid", "GET", session.token, null)
         val data = resp["data"] as? JsonObject ?: return null

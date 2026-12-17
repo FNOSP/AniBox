@@ -175,7 +175,14 @@ fun DetailScreen(
                 )
             }
             val isPersonalOrLive = item?.type in setOf("Video", "LiveChannel", "Directory", "Folder")
-            if (!isDiscoverOnly && item != null && item.type != "Movie" && !isPersonalOrLive) {
+            if (!isDiscoverOnly && item != null && item.type == "Video" && item.parentGuid.isNotBlank()) {
+                // 个人类型视频：提前加载当前整个文件夹内的全部视频，进入播放器即可选集与自动连播
+                val folderVideos = runCatching { repository.fetchFolderVideos(session, item.parentGuid) }
+                    .getOrDefault(emptyList())
+                if (folderVideos.isNotEmpty()) {
+                    episodes = folderVideos
+                }
+            } else if (!isDiscoverOnly && item != null && item.type != "Movie" && !isPersonalOrLive) {
                 val seasonList = runCatching { repository.fetchSeasons(session, item.guid) }
                     .getOrDefault(emptyList())
                 seasons = seasonList
@@ -283,10 +290,14 @@ fun DetailScreen(
     }
 
     val defaultPlayGuid = remember(detail, episodes) {
-        val resumeEp = episodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }
-            ?: episodes.firstOrNull { !it.watched }
-            ?: episodes.firstOrNull()
-        resumeEp?.guid ?: detail?.guid ?: itemGuid
+        if (detail?.type == "Video") {
+            detail?.guid ?: itemGuid
+        } else {
+            val resumeEp = episodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }
+                ?: episodes.firstOrNull { !it.watched }
+                ?: episodes.firstOrNull()
+            resumeEp?.guid ?: detail?.guid ?: itemGuid
+        }
     }
 
     // 读取当前默认待播条目（单集、电影或个人视频）的真实飞牛媒体轨道规格
@@ -302,11 +313,15 @@ fun DetailScreen(
     }
 
     val playBtnLabel = remember(detail, episodes) {
-        val resumeEp = episodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }
-        when {
-            resumeEp != null -> "继续播放 第 ${resumeEp.episodeNumber} 集"
-            episodes.isNotEmpty() -> "播放 第 ${episodes.first().episodeNumber} 集"
-            else -> "立即播放"
+        if (detail?.type == "Video") {
+            "立即播放"
+        } else {
+            val resumeEp = episodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }
+            when {
+                resumeEp != null -> "继续播放 第 ${resumeEp.episodeNumber} 集"
+                episodes.isNotEmpty() -> "播放 第 ${episodes.first().episodeNumber} 集"
+                else -> "立即播放"
+            }
         }
     }
 

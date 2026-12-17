@@ -334,12 +334,16 @@ fun PlayerSideSheet(
                 PlayerPanelSheet.EPISODES -> {
                     items(episodes, key = { it.guid }) { ep ->
                         val isCurrent = ep.guid == currentGuid
-                        val label = buildString {
-                            append("第 ${ep.episodeNumber} 集")
-                            val clean = ep.title.trim()
-                            if (clean.isNotBlank() && !clean.replace(" ", "").startsWith("第${ep.episodeNumber}集")) {
-                                append("  ")
-                                append(clean)
+                        val label = if (ep.seasonNumber == 0) {
+                            "${ep.episodeNumber}.  ${ep.title.trim().ifBlank { "视频 ${ep.episodeNumber}" }}"
+                        } else {
+                            buildString {
+                                append("第 ${ep.episodeNumber} 集")
+                                val clean = ep.title.trim()
+                                if (clean.isNotBlank() && !clean.replace(" ", "").startsWith("第${ep.episodeNumber}集")) {
+                                    append("  ")
+                                    append(clean)
+                                }
                             }
                         }
                         SheetOptionRow(

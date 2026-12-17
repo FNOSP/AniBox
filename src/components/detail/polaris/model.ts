@@ -89,6 +89,10 @@ export type PolarisModel = {
   isEpSeen: (ep: Episode) => boolean;
   /** 手动切换某集「已看」 */
   onToggleEpWatched: (ep: Episode, current: boolean) => void;
+  /** 单集是否已收藏 */
+  isEpFav?: (ep: Episode) => boolean;
+  /** 手动切换某集「收藏」 */
+  onToggleEpFav?: (ep: Episode, num: number) => void;
   /** 单集缩略图（含 TMDB 剧照兜底链，DetailView 已算好） */
   epThumb: (ep: Episode, num: number) => string;
   /** 单集简介（飞牛 ep.overview → Bangumi 该集 desc 兜底，DetailView 已按集号对齐算好）。
@@ -160,8 +164,16 @@ export type PolarisModel = {
   onOpenTmdb?: (tmdbId: number, title: string, year: string, mediaType: "tv" | "movie") => void;
   /** 条目级元数据操作（编辑 / 手动匹配 / 解除匹配 / 刷新） */
   onMeta?: () => void;
-  /** 单集元数据操作 */
-  onEpMeta?: (ep: Episode, num: number) => void;
+  /** 单集元数据操作（支持指定打开手动匹配或编辑信息页签） */
+  onEpMeta?: (ep: Episode, num: number, initialTab?: "match" | "edit") => void;
+  /** 单集管理版本 */
+  onEpManageVersions?: (ep: Episode, num: number) => void;
+  /** 单集解除匹配影片 */
+  onEpUnscrap?: (ep: Episode, num: number) => void;
+  /** 单集刷新元数据 */
+  onEpRefreshMeta?: (ep: Episode, num: number) => void;
+  /** 单集删除 */
+  onEpDelete?: (ep: Episode, num: number) => void;
   /** 下载字幕 */
   onSubtitle?: () => void;
   /** 收藏按钮的条目信息 */

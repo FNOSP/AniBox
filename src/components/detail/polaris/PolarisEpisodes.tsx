@@ -15,10 +15,24 @@
  *   · 集号/集名文案                EPISODE N / 单行省略（strings.json idx 1a87 / 86b）
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check as IcoCheckL } from "lucide-react";
+import {
+  Check as IcoCheckL,
+  Eye as IcoEyeL,
+  EyeOff as IcoEyeOffL,
+  FileEdit as IcoEditL,
+  Heart as IcoHeartL,
+  Layers as IcoLayersL,
+  Link2Off as IcoUnlinkL,
+  MoreHorizontal as IcoMoreL,
+  Pencil as IcoPencilL,
+  RefreshCw as IcoRefreshL,
+  Trash2 as IcoTrashL,
+} from "lucide-react";
+import { CardActionMenu, type CardMenuItem } from "../../common/CardActionMenu";
 import { useRailArrows } from "./RailArrows";
 import { epDurationBadge, epLabel, progressPct } from "./shared";
 import type { PolarisModel } from "./model";
+import type { Episode } from "../../../types";
 
 /* ══════════════════ [lc-2401] 选集展示形态：封面卡片 / 纯数字网格 ══════════════════
    · cards = Polaris 原样（横排大卡：封面 + 图上日期/时长 + 图外标题/简介），默认
@@ -41,6 +55,78 @@ function readPdtEpView(): PdtEpView {
 export function PolarisEpisodes({ m }: { m: PolarisModel }) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState<PdtEpView>(readPdtEpView);
+  const menuAnchorRef = useRef<HTMLElement | null>(null);
+  const [menuState, setMenuState] = useState<{
+    ep: Episode;
+    num: number;
+  } | null>(null);
+
+  const openEpMenu = useCallback((ep: Episode, num: number, anchor: HTMLElement) => {
+    menuAnchorRef.current = anchor;
+    setMenuState((prev) => (prev && prev.ep.guid === ep.guid ? null : { ep, num }));
+  }, []);
+
+  const buildEpMenuItems = useCallback(
+    (ep: Episode, num: number): CardMenuItem[] => {
+      const items: CardMenuItem[] = [];
+      const hasTrim = Boolean(ep.trim_id) || Boolean(m.base.trim_id);
+      if (m.onEpManageVersions && hasTrim) {
+        items.push({
+          key: "manage-versions",
+          label: "管理版本",
+          icon: <IcoLayersL size={15} strokeWidth={1.9} />,
+          onClick: () => m.onEpManageVersions?.(ep, num),
+        });
+      }
+      if (m.onEpMeta) {
+        items.push({
+          key: "match",
+          label: "手动匹配影片",
+          icon: <IcoPencilL size={15} strokeWidth={1.9} />,
+          onClick: () => m.onEpMeta?.(ep, num, "match"),
+        });
+      }
+      if (m.onEpUnscrap && hasTrim) {
+        items.push({
+          key: "unscrap",
+          label: "解除匹配影片",
+          icon: <IcoUnlinkL size={15} strokeWidth={1.9} />,
+          onClick: () => m.onEpUnscrap?.(ep, num),
+        });
+      }
+      if (items.length > 0 && (m.onEpRefreshMeta || m.onEpMeta)) {
+        items.push({ type: "divider", key: "div-1" });
+      }
+      if (m.onEpRefreshMeta) {
+        items.push({
+          key: "refresh",
+          label: "刷新元数据",
+          icon: <IcoRefreshL size={15} strokeWidth={1.9} />,
+          onClick: () => m.onEpRefreshMeta?.(ep, num),
+        });
+      }
+      if (m.onEpMeta) {
+        items.push({
+          key: "edit",
+          label: "编辑元数据",
+          icon: <IcoEditL size={15} strokeWidth={1.9} />,
+          onClick: () => m.onEpMeta?.(ep, num, "edit"),
+        });
+      }
+      if (m.onEpDelete) {
+        if (items.length > 0) items.push({ type: "divider", key: "div-2" });
+        items.push({
+          key: "delete",
+          label: "删除",
+          danger: true,
+          icon: <IcoTrashL size={15} strokeWidth={1.9} />,
+          onClick: () => m.onEpDelete?.(ep, num),
+        });
+      }
+      return items;
+    },
+    [m],
+  );
   /* 切换时视图容器会被换掉（横排 scroller ↔ 网格），拖到 deps 里让 RailArrows
      重新挂监听 —— 否则它听的是已经 unmount 的旧节点，atStart/atEnd 永远是旧值。 */
   const { atStart, atEnd, scrollBy, fade } = useRailArrows(scrollerRef, [
@@ -241,14 +327,16 @@ export function PolarisEpisodes({ m }: { m: PolarisModel }) {
                           <i style={{ width: `${pct}%` }} />
                         </span>
                       )}
-                      {m.onEpMeta && (
+                      {(m.onEpMeta || m.onEpManageVersions || m.onEpDelete) && (
                         <button
                           type="button"
-                          className="pdt-ep-cell-meta"
-                          title="本集元数据（编辑 / 手动匹配 / 解除匹配 / 刷新）"
+                          className={`pdt-ep-cell-meta${menuState?.ep.guid === ep.guid ? " is-active" : ""}`}
+                          title="更多操作"
+                          aria-haspopup="menu"
+                          aria-expanded={menuState?.ep.guid === ep.guid}
                           onClick={(e) => {
                             e.stopPropagation();
-                            m.onEpMeta?.(ep, num);
+                            openEpMenu(ep, num, e.currentTarget);
                           }}
                         >
                           ⋯
@@ -304,12 +392,17 @@ export function PolarisEpisodes({ m }: { m: PolarisModel }) {
                   const airDate = String(ep.air_date ?? "").trim().slice(0, 10);
                   const durText = epDurationBadge(ep.duration);
                   const desc = m.epDesc(ep, num);
+                  const epFav = m.isEpFav ? m.isEpFav(ep) : Number(ep.is_favorite) === 1;
+                  const menuOpen = menuState?.ep.guid === ep.guid;
+                  const canShowMore = Boolean(
+                    !m.noFnOS && (m.onEpMeta || m.onEpManageVersions || m.onEpDelete),
+                  );
                   return (
                     <div
                       key={ep.guid}
                       data-ep-guid={ep.guid}
                       data-ep-num={String(num)}
-                      className={`pdt-ep-card${playing ? " watching" : ""}${seen ? " played" : ""}${resumed ? " watching" : ""}`}
+                      className={`pdt-ep-card${playing ? " watching" : ""}${seen ? " played" : ""}${resumed ? " watching" : ""}${menuOpen ? " is-menu-open" : ""}`}
                       role="button"
                       tabIndex={0}
                       title={`播放 ${epLabel(num)}${ep.title ? `：${ep.title}` : ""}`}
@@ -327,52 +420,80 @@ export function PolarisEpisodes({ m }: { m: PolarisModel }) {
                         ) : (
                           <div className="pdt-ep-img pdt-ep-empty" aria-hidden="true" />
                         )}
-                        {/* [lc-2397] 图上角标：左上首播日期、左下时长（与截图的浮字位置一致），
-                            集号与集名挪到图外下方（图内只保留这两条不会挤占画面的小字）。 */}
                         {airDate && <span className="pdt-ep-date">{airDate}</span>}
                         {durText && <span className="pdt-ep-dur">{durText}</span>}
-                        {/* 中央播放钮：hover 才显（Polaris .pw-play-indicator） */}
                         <span className="pdt-ep-play" aria-hidden="true">
                           <svg viewBox="0 0 24 24" fill="currentColor">
                             <path d="M9.9 4.5c-1.2-.7-2.7.2-2.7 1.6v11.8c0 1.4 1.5 2.3 2.7 1.6l9.9-5.9c1.2-.7 1.2-2.5 0-3.2z" />
                           </svg>
                         </span>
-                        {/* 进度条：5px 白（Polaris .pw-episode-progress） */}
                         {pct > 0 && (
                           <span className="pdt-ep-progress" aria-hidden="true">
                             <i style={{ width: `${pct}%` }} />
                           </span>
                         )}
-                        {/* [lc-2398] 「已看」标记 —— **唯一入口**（用户要求：两个对勾只留一个）。
-                            改前有两套：这里有只读的状态指示圆钮、左下角另有一个可点的开关，
-                            两者视觉重复，且左下角那个还压住了「24m」时长角标（截图实锤）。
-                            现在合成一个：右上角圆钮直接就是开关（写飞牛 watched），
-                            已看 = 亮起实心；未看 = 暗态描边，悬停才明显。
-                            stopPropagation 防止点标记时误触播放。 */}
-                        <button
-                          type="button"
-                          className={`pdt-ep-check${seen ? " on" : ""}`}
-                          title={seen ? "已看（点击取消标记）" : "标记为已看"}
-                          aria-pressed={seen}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            m.onToggleEpWatched(ep, seen);
-                          }}
-                        >
-                          <IcoCheckL size={14} strokeWidth={3.2} />
-                        </button>
-                        {m.onEpMeta && (
-                          <button
-                            type="button"
-                            className="pdt-ep-meta"
-                            title="本集元数据（编辑 / 手动匹配 / 解除匹配 / 刷新）"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              m.onEpMeta?.(ep, num);
-                            }}
-                          >
-                            ⋯
-                          </button>
+                        {seen && (
+                          <span className="pdt-ep-check on" aria-hidden="true" title="已看">
+                            <IcoCheckL size={14} strokeWidth={3.2} />
+                          </span>
+                        )}
+                        {!m.noFnOS && (
+                          <div className="pdt-ep-actions">
+                            <div className="poster-actions pdt-ep-pa-row">
+                              <button
+                                type="button"
+                                className={`pa-btn${seen ? " is-on" : ""}`}
+                                title={seen ? "标记为未观看" : "标记为已观看"}
+                                aria-label={seen ? "标记为未观看" : "标记为已观看"}
+                                aria-pressed={seen}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  m.onToggleEpWatched(ep, seen);
+                                }}
+                              >
+                                {seen ? (
+                                  <IcoEyeOffL size={15} strokeWidth={2} />
+                                ) : (
+                                  <IcoEyeL size={15} strokeWidth={2} />
+                                )}
+                              </button>
+                              {m.onToggleEpFav && (
+                                <button
+                                  type="button"
+                                  className={`pa-btn pa-heart${epFav ? " is-on" : ""}`}
+                                  title={epFav ? "取消收藏" : "收藏"}
+                                  aria-label={epFav ? "取消收藏" : "收藏"}
+                                  aria-pressed={epFav}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    m.onToggleEpFav?.(ep, num);
+                                  }}
+                                >
+                                  <IcoHeartL
+                                    size={15}
+                                    strokeWidth={2}
+                                    fill={epFav ? "currentColor" : "none"}
+                                  />
+                                </button>
+                              )}
+                              {canShowMore && (
+                                <button
+                                  type="button"
+                                  className={`pa-btn${menuOpen ? " is-menu-active" : ""}`}
+                                  title="更多"
+                                  aria-label="更多操作"
+                                  aria-haspopup="menu"
+                                  aria-expanded={menuOpen}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEpMenu(ep, num, e.currentTarget);
+                                  }}
+                                >
+                                  <IcoMoreL size={15} strokeWidth={2} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         )}
                       </div>
 
@@ -398,6 +519,13 @@ export function PolarisEpisodes({ m }: { m: PolarisModel }) {
           {m.noFnOS ? "未查询到资源" : "本季暂无剧集"}
         </div>
       )}
+
+      <CardActionMenu
+        open={Boolean(menuState)}
+        anchorRef={menuAnchorRef}
+        items={menuState ? buildEpMenuItems(menuState.ep, menuState.num) : []}
+        onClose={() => setMenuState(null)}
+      />
     </section>
   );
 }

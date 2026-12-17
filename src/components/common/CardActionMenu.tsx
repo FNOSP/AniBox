@@ -54,24 +54,32 @@ export function CardActionMenu({
       const anchor = anchorRef.current;
       const menu = menuRef.current;
       if (!anchor) return;
+      const z =
+        parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-zoom")) ||
+        parseFloat((getComputedStyle(document.documentElement) as any).zoom || "1") ||
+        1;
       const rect = anchor.getBoundingClientRect();
+      const rLeft = rect.left / z;
+      const rRight = rect.right / z;
+      const rTop = rect.top / z;
+      const rBottom = rect.bottom / z;
       const mw = menu?.offsetWidth || 184;
       const mh = menu?.offsetHeight || 180;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      const vw = window.innerWidth / z;
+      const vh = window.innerHeight / z;
       const gap = 6;
       const pad = 10;
 
-      let left = rect.right - mw;
-      if (left < pad) left = Math.max(pad, rect.left);
+      let left = rRight - mw;
+      if (left < pad) left = Math.max(pad, rLeft);
       if (left + mw > vw - pad) left = Math.max(pad, vw - mw - pad);
 
-      const spaceBelow = vh - rect.bottom - gap - pad;
-      const spaceAbove = rect.top - gap - pad;
+      const spaceBelow = vh - rBottom - gap - pad;
+      const spaceAbove = rTop - gap - pad;
       const openUp = spaceBelow < mh && spaceAbove > spaceBelow;
       const top = openUp
-        ? Math.max(pad, rect.top - mh - gap)
-        : Math.min(vh - mh - pad, rect.bottom + gap);
+        ? Math.max(pad, rTop - mh - gap)
+        : Math.min(vh - mh - pad, rBottom + gap);
 
       setPos({ top, left, origin: openUp ? "bottom" : "top" });
     };

@@ -24521,3 +24521,14 @@ esourcespp.asar`
   2. 切换码率保护（app-mobile）：`MpvPlayerController` 新增 `suppressPendingEndError()` 并在 `PlayerScreen` 切回原画/切换转码档位关闭旧转码会话前调用，防止旧转码流被服务端断开时瞬时报错；版本递增至 `v1.16`（`versionCode=17`）
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（23s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.16.apk` 并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2902
+
+- 时间：2026-12-17 15:30
+- 摘要：
+  1. 商店版前端（store）：`storeEdition.ts` 新增 `ALLOW_JAVHUB = true`，在 `Sidebar.tsx`、`App.tsx`、`CloudPanel.tsx` 中恢复微软商店版 JavHub 侧栏入口、页面挂载与网盘扫描 JAV 分流提示；商店版仅剥离在线源（资源页 / webrs / 短剧 / IPTV / TVBox）与应用内自更新。
+  2. 商店版后端（store）：`lib.rs` 移除 `jav_library` / `jav_dict` / `jav_settings` 模块、自动扫描调度及 14 个 JavHub 命令的 `#[cfg(not(feature = "store"))]` 限制；`cloud_library.rs` 移除商店版降级分支，恢复与完整版一致的网盘扫描规则与 JAV 番号分流；`store_edition.rs` 同步 `allowJavHub: true` 及单测。
+  3. 打包与发布：版本号递增至 `4.6.3`（MSIX `4.6.3.0`），更新 `tools/build-msix.ps1` 二进制标记校验（必含 `jav_library_all` / `cloud_library_all`，必不含 `duanju_init` / `webrs_rules` / `resource_search`），完成微软商店 MSIX 打包。
+  4. 官网同步（Fntv-net）：更新下载按钮、渠道弹窗与版本说明弹窗文案为「功能一致，剥离了在线源」，构建部署至 `https://690075.xyz/` 并抽查验证通过。
+- 主要文件：`src/lib/storeEdition.ts`、`src/components/sidebar/Sidebar.tsx`、`src/App.tsx`、`src/components/cloud115/CloudPanel.tsx`、`src-tauri/src/store_edition.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/cloud_library.rs`、`tools/build-msix.ps1`、`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`
+- 验证：`npx tsc --noEmit` 通过；`cargo test --lib --features store store_edition` 4/4 通过；`tools/build-msix.ps1` 出包 `D:\GitHub\AniBox\release\AniBoxPlayer_4.6.3_x64_store.msix`（85.15 MB，SHA-256 `19BA215A99D3E47D165E31099CE81B3FD571902EEDDCCAA164E7EE1FAA03FE19`），前端生产内嵌、fn-authx 密钥注入与裁剪标记校验全部通过

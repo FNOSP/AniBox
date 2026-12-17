@@ -924,6 +924,7 @@ fun FullPlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { coords ->
+                        if (isInPipMode) return@onGloballyPositioned
                         val b = coords.boundsInWindow()
                         val rect = Rect(
                             b.left.toInt(),
@@ -937,6 +938,8 @@ fun FullPlayerScreen(
                     },
                 factory = { ctx ->
                     SurfaceView(ctx).apply {
+                        isClickable = false
+                        isFocusable = false
                         surfaceViewRef = this
                         holder.addCallback(object : SurfaceHolder.Callback {
                             override fun surfaceCreated(holder: SurfaceHolder) {
@@ -997,6 +1000,7 @@ fun FullPlayerScreen(
             isPlaying = state.isPlaying,
             config = effectiveDanmakuConfig,
             playbackSpeed = state.speed,
+            isInPipMode = isInPipMode,
             modifier = Modifier.fillMaxSize(),
         )
 

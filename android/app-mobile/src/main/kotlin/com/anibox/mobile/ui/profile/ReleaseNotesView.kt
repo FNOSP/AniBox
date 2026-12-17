@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -49,6 +50,7 @@ fun ReleaseNotesView(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+    val skyAccent = if (palette.isDark) Color(0xFF7CC8FF) else Color(0xFF2B8CEE)
     val blocks = remember(notes) { parseReleaseNotes(notes) }
 
     if (blocks.isEmpty()) {
@@ -79,10 +81,10 @@ fun ReleaseNotesView(
                                 .width(3.dp)
                                 .height(if (block.level <= 2) 13.dp else 11.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(palette.primary),
+                                .background(skyAccent),
                         )
                         Text(
-                            text = buildInlineStyledText(block.text, palette),
+                            text = buildInlineStyledText(block.text, palette, skyAccent),
                             fontSize = if (block.level <= 2) 13.sp else 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             lineHeight = 18.sp,
@@ -102,7 +104,7 @@ fun ReleaseNotesView(
                                     .padding(top = 7.dp)
                                     .size(4.5.dp)
                                     .clip(CircleShape)
-                                    .background(palette.primary.copy(alpha = 0.85f)),
+                                    .background(skyAccent.copy(alpha = 0.88f)),
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         } else {
@@ -110,12 +112,12 @@ fun ReleaseNotesView(
                                 text = block.marker,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = palette.primary,
+                                color = skyAccent,
                                 modifier = Modifier.padding(end = 6.dp),
                             )
                         }
                         Text(
-                            text = buildInlineStyledText(block.text, palette),
+                            text = buildInlineStyledText(block.text, palette, skyAccent),
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
                             color = palette.text1,
@@ -129,7 +131,7 @@ fun ReleaseNotesView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(palette.primarySoft.copy(alpha = if (palette.isDark) 0.35f else 0.55f))
+                            .background(skyAccent.copy(alpha = if (palette.isDark) 0.14f else 0.10f))
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -138,10 +140,10 @@ fun ReleaseNotesView(
                                 .width(2.5.dp)
                                 .height(16.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .background(palette.primary),
+                                .background(skyAccent),
                         )
                         Text(
-                            text = buildInlineStyledText(block.text, palette),
+                            text = buildInlineStyledText(block.text, palette, skyAccent),
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = palette.text0,
@@ -152,7 +154,7 @@ fun ReleaseNotesView(
 
                 is NotesBlock.Paragraph -> {
                     Text(
-                        text = buildInlineStyledText(block.text, palette),
+                        text = buildInlineStyledText(block.text, palette, skyAccent),
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = palette.text1,
@@ -209,7 +211,11 @@ private fun parseReleaseNotes(raw: String): List<NotesBlock> {
     return out
 }
 
-private fun buildInlineStyledText(text: String, palette: AniBoxPalette): AnnotatedString {
+private fun buildInlineStyledText(
+    text: String,
+    palette: AniBoxPalette,
+    skyAccent: Color,
+): AnnotatedString {
     val tokenRegex = Regex("""\*\*(.+?)\*\*|`([^`]+?)`""")
     return buildAnnotatedString {
         var cursor = 0
@@ -234,12 +240,12 @@ private fun buildInlineStyledText(text: String, palette: AniBoxPalette): Annotat
                     withStyle(
                         SpanStyle(
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = palette.primary,
-                            background = palette.primarySoft.copy(alpha = 0.55f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = skyAccent,
                         )
                     ) {
-                        append(" $codeText ")
+                        append(codeText)
                     }
                 }
             }

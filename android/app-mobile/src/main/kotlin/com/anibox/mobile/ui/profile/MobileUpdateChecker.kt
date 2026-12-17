@@ -14,6 +14,7 @@ data class MobileReleaseResult(
     val hasUpdate: Boolean = false,
     val latestVersion: String = BuildConfig.VERSION_NAME,
     val latestTag: String = "",
+    val publishedAt: String = "",
     val notes: String = "",
     val apkDownloadUrl: String = "",
     val fallbackUrls: List<String> = emptyList(),
@@ -78,6 +79,7 @@ object MobileUpdateChecker {
             hasUpdate = hasMobile && compareVersion(latestVer, BuildConfig.VERSION_NAME) > 0,
             latestVersion = latestVer,
             latestTag = prefs.getString("latest_tag", "").orEmpty(),
+            publishedAt = prefs.getString("published_at", "").orEmpty(),
             notes = prefs.getString("notes", "").orEmpty(),
             apkDownloadUrl = prefs.getString("apk_url", "").orEmpty(),
             fallbackUrls = fallbacks,
@@ -160,11 +162,18 @@ object MobileUpdateChecker {
             .filter { it.isNotBlank() && it != primaryUrl }
             .distinct()
 
+        val rawPub = mobile.optString("publishedAt", "")
+            .ifBlank { mobile.optString("published_at", "") }
+            .ifBlank { mobile.optString("updatedAt", "") }
+            .ifBlank { mobile.optString("date", "") }
+            .ifBlank { root.optString("updatedAt", "") }
+
         return MobileReleaseResult(
             hasMobileRelease = true,
             hasUpdate = compareVersion(ver, BuildConfig.VERSION_NAME) > 0,
             latestVersion = ver,
             latestTag = mobile.optString("tag", "v$ver"),
+            publishedAt = formatPublishedTime(rawPub),
             notes = mobile.optString("notes", "").trim().take(1200),
             apkDownloadUrl = primaryUrl,
             fallbackUrls = fallbacks,
@@ -195,11 +204,15 @@ object MobileUpdateChecker {
                     ?: ""
                 if (ver.isBlank()) return@runCatching null
 
+                val rawPub = obj.optString("publishedAt", "")
+                    .ifBlank { obj.optString("published_at", "") }
+                    .ifBlank { obj.optString("updatedAt", "") }
                 MobileReleaseResult(
                     hasMobileRelease = true,
                     hasUpdate = compareVersion(ver, BuildConfig.VERSION_NAME) > 0,
                     latestVersion = ver,
                     latestTag = tag,
+                    publishedAt = formatPublishedTime(rawPub),
                     notes = obj.optString("notes", "").trim().take(1200),
                     apkDownloadUrl = dlUrl,
                     fallbackUrls = emptyList(),
@@ -258,11 +271,14 @@ object MobileUpdateChecker {
                     isMobileTag = isMobileTag,
                 )
                 if (ver.isNotBlank()) {
+                    val rawPub = rel.optString("published_at", "")
+                        .ifBlank { rel.optString("created_at", "") }
                     val candidate = MobileReleaseResult(
                         hasMobileRelease = true,
                         hasUpdate = compareVersion(ver, BuildConfig.VERSION_NAME) > 0,
                         latestVersion = ver,
                         latestTag = tag,
+                        publishedAt = formatPublishedTime(rawPub),
                         notes = notes,
                         apkDownloadUrl = matchedApkUrl,
                         fallbackUrls = emptyList(),
@@ -285,6 +301,7 @@ object MobileUpdateChecker {
             .putBoolean("has_mobile", result.hasMobileRelease)
             .putString("latest_ver", result.latestVersion)
             .putString("latest_tag", result.latestTag)
+            .putString("published_at", result.publishedAt)
             .putString("notes", result.notes)
             .putString("apk_url", result.apkDownloadUrl)
             .putString("fallback_urls", result.fallbackUrls.joinToString("\n"))
@@ -323,6 +340,18 @@ object MobileUpdateChecker {
             VERSION_REGEX.find(tag)?.groupValues?.getOrNull(1)?.let { return it }
         }
         return ""
+    }
+
+    private fun formatPublishedTime(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return runCatching {
+            val instant = java.time.Instant.parse(trimmed)
+            val local = instant.atZone(java.time.ZoneId.systemDefault())
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(local)
+        }.getOrElse {
+            trimmed.replace('T', ' ').removeSuffix("Z").take(16)
+        }
     }
 
     fun compareVersion(a: String, b: String): Int {

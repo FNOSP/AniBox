@@ -24717,3 +24717,13 @@ esourcespp.asar`
   2. 官网下载弹窗全面接入腾讯国内高速直链与 fpk 独立直链（`Fntv-net`）：`app-version.js` 接入 `app:web:latest` KV；`home.html` / `versions.js` / `download.js` / `gen-changelog.mjs` 升级为三端优先展示「国内高速直链（腾讯 CNB）」+「海外 / 备用直链（CF）」并部署上线
 - 主要文件：`tools/publish-cnb-release.mjs`、`AGENTS.md`（本地规则，未入库）
 - 验证：匿名 `HEAD` 校验三端 CNB 直链（`.exe` / `.fpk` / `.apk`）全部 200 OK；`Fntv-net` `test-app-version.mjs` 30 通过 0 失败并已部署（Version ID `0598430d-a853-4a63-b449-937ab9c199a3`）
+
+
+## lc-2921
+
+- 时间：2026-12-17 22:01
+- 摘要：
+  1. 新增 `docs/wiki/CHANGELOG_v4.7.0.md`：编写桌面端（`v4.7.0`）、Web 端（`v1.5.35`）以及重磅推出的手机端（Android / 平板 `v1.27`）三端完整更新日志，符合三端标题检测规范
+  2. 同步更新 `docs/wiki/update-check.json` 版本至 `4.7.0`（2026-12-17）并写入完整 `notes`
+- 主要文件：`docs/wiki/CHANGELOG_v4.7.0.md`、`docs/wiki/update-check.json`
+- 验证：`package.json` / `tauri.conf.json` / `Cargo.toml` 版本号确认为 `4.7.0`；`update-check.json` JSON 解析校验通过

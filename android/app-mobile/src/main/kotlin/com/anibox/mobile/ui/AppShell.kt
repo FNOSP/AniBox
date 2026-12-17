@@ -535,17 +535,41 @@ fun AppShell(
             }
         }
 
+        var lastUpdatePrompt by remember { mutableStateOf<MobileReleaseResult?>(null) }
         val activeUpdatePrompt = pendingUpdatePrompt
-        if (activeUpdatePrompt != null && r !is AppRoute.Player) {
-            MobileUpdatePromptDialog(
-                release = activeUpdatePrompt,
-                onIgnoreVersion = { ver ->
-                    MobileUpdateChecker.ignoreVersion(context, ver)
-                },
-                onDismiss = {
-                    pendingUpdatePrompt = null
-                },
-            )
+        if (activeUpdatePrompt != null) {
+            lastUpdatePrompt = activeUpdatePrompt
+        }
+        AnimatedVisibility(
+            visible = activeUpdatePrompt != null && r !is AppRoute.Player,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
+                androidx.compose.animation.scaleIn(
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.82f,
+                        stiffness = 420f,
+                    ),
+                    initialScale = 0.92f,
+                ),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(170)) +
+                androidx.compose.animation.scaleOut(
+                    animationSpec = androidx.compose.animation.core.tween(170),
+                    targetScale = 0.95f,
+                ),
+        ) {
+            val promptRelease = activeUpdatePrompt ?: lastUpdatePrompt
+            if (promptRelease != null) {
+                MobileUpdatePromptDialog(
+                    release = promptRelease,
+                    backdropLayer = backdropLayer,
+                    backdropOriginInRoot = contentOriginInRoot,
+                    onIgnoreVersion = { ver ->
+                        MobileUpdateChecker.ignoreVersion(context, ver)
+                    },
+                    onDismiss = {
+                        pendingUpdatePrompt = null
+                    },
+                )
+            }
         }
     }
 }

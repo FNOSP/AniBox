@@ -2,14 +2,18 @@ package com.anibox.mobile.ui.profile
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -23,11 +27,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.InstallMobile
-import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,17 +46,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.anibox.mobile.BuildConfig
-import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -60,21 +77,25 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * 手机端启动/全局更新弹窗：
- * - 严格适配 AniBox 深浅模式与液态玻璃视觉体系；
- * - 使用 ReleaseNotesView 分节渲染 Markdown 更新日志；
- * - 集成应用内 CF/镜像自动测速下载、进度与速度展示、取消下载、未知来源权限引导及系统安装器拉起。
+ * 手机端启动/全局更新弹窗（Apple Liquid Glass 液态玻璃版）：
+ * - Android 12+ 复用主内容 GraphicsLayer + GPU BlurEffect 实时采样模糊弹窗背后真实画面；
+ * - 通透琉璃染色 + 45° 对角镜面折射高光边 + 同心圆圆角（外 28dp / 内槽 18dp / 按钮全胶囊）；
+ * - 集成应用内 CF/镜像自动测速下载、进度与速度展示、未知来源权限引导及系统安装器拉起。
  */
 @Composable
 fun MobileUpdatePromptDialog(
     release: MobileReleaseResult,
+    backdropLayer: GraphicsLayer? = null,
+    backdropOriginInRoot: Offset = Offset.Zero,
     onIgnoreVersion: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val palette = AniBoxColors.palette
+    val isDark = palette.isDark
     val scope = rememberCoroutineScope()
+    val hasRealtimeBlur = backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf<ApkDownloadProgress?>(null) }
@@ -84,6 +105,11 @@ fun MobileUpdatePromptDialog(
     var downloadError by remember { mutableStateOf<String?>(null) }
     var needInstallPermission by remember { mutableStateOf(false) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var cardOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    BackHandler(enabled = true) {
+        if (!downloading) onDismiss()
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -146,146 +172,272 @@ fun MobileUpdatePromptDialog(
         downloadProgress = null
     }
 
-    Dialog(
-        onDismissRequest = {
-            if (!downloading) onDismiss()
-        },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = !downloading,
-            dismissOnClickOutside = !downloading,
-        ),
+    val outerRadius = 28.dp
+    val outerShape = RoundedCornerShape(outerRadius)
+
+    val glassTint = if (isDark) {
+        if (hasRealtimeBlur) Color(0x72121826) else Color(0xD8151C2B)
+    } else {
+        if (hasRealtimeBlur) Color(0x8CF4F8FF) else Color(0xE8F3F7FE)
+    }
+    val innerWellFill = if (isDark) {
+        Color.White.copy(alpha = 0.065f)
+    } else {
+        Color.White.copy(alpha = 0.46f)
+    }
+    val innerWellBorder = if (isDark) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        Color.White.copy(alpha = 0.72f)
+    }
+    val secondaryBtnFill = if (isDark) {
+        Color.White.copy(alpha = 0.11f)
+    } else {
+        Color.White.copy(alpha = 0.56f)
+    }
+    val secondaryBtnBorder = if (isDark) {
+        Color.White.copy(alpha = 0.18f)
+    } else {
+        Color.White.copy(alpha = 0.78f)
+    }
+
+    // 全屏柔和暗幕遮罩（与底层内容共享同一 Compose Root，以实现真实背景液态玻璃模糊）
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (isDark) Color(0x70060A12) else Color(0x420B1526))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
+                if (!downloading) onDismiss()
+            }
+            .padding(horizontal = 22.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 420.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(palette.bg1.copy(alpha = if (palette.isDark) 0.94f else 0.96f))
-                .liquidGlassSurface(
-                    cornerRadius = 24.dp,
-                    isDark = palette.isDark,
-                    strong = true,
-                )
-                .padding(20.dp),
+                .widthIn(max = 408.dp)
+                .onGloballyPositioned { cardOriginInRoot = it.positionInRoot() }
+                .clip(outerShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
         ) {
+            // 1. 真·实时 GPU 背景高斯模糊层（采样弹窗正后方的海报/氛围光晕）
+            if (hasRealtimeBlur && backdropLayer != null) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            clip = true
+                            shape = outerShape
+                            renderEffect = BlurEffect(
+                                radiusX = 56f,
+                                radiusY = 56f,
+                                edgeTreatment = TileMode.Clamp,
+                            )
+                        }
+                        .drawBehind {
+                            val dx = backdropOriginInRoot.x - cardOriginInRoot.x
+                            val dy = backdropOriginInRoot.y - cardOriginInRoot.y
+                            translate(left = dx, top = dy) {
+                                drawLayer(backdropLayer)
+                            }
+                        },
+                )
+            }
+
+            // 2. 通透液态玻璃着色 + 顶部弥散光泽 + 45° 双层折射镜面描边
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(glassTint)
+                    .background(
+                        Brush.linearGradient(
+                            colors = if (isDark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.16f),
+                                    Color.White.copy(alpha = 0.03f),
+                                    Color(0xFF5EC8E8).copy(alpha = 0.06f),
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.65f),
+                                    Color.White.copy(alpha = 0.18f),
+                                    Color(0xFF7B8FE8).copy(alpha = 0.08f),
+                                )
+                            },
+                            start = Offset.Zero,
+                            end = Offset(900f, 1200f),
+                        ),
+                    )
+                    .drawWithContent {
+                        drawContent()
+                        val r = outerRadius.toPx()
+                        // 镜面折射外光边（左上强反光 → 中段通透 → 右下微折射）
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                0.00f to Color.White.copy(alpha = if (isDark) 0.56f else 0.96f),
+                                0.34f to Color.White.copy(alpha = if (isDark) 0.14f else 0.36f),
+                                0.68f to Color.Transparent,
+                                1.00f to Color.White.copy(alpha = if (isDark) 0.24f else 0.64f),
+                            ),
+                            topLeft = Offset(0.75f, 0.75f),
+                            size = Size(size.width - 1.5f, size.height - 1.5f),
+                            cornerRadius = CornerRadius(r, r),
+                            style = Stroke(width = 1.25.dp.toPx()),
+                        )
+                        // 极细内描边交代玻璃厚度
+                        drawRoundRect(
+                            color = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f),
+                            topLeft = Offset(1.5f, 1.5f),
+                            size = Size(size.width - 3f, size.height - 3f),
+                            cornerRadius = CornerRadius((r - 1.dp.toPx()).coerceAtLeast(0f)),
+                            style = Stroke(width = 0.6.dp.toPx()),
+                        )
+                    },
+            )
+
+            // 3. 内容层（同心圆圆角：外 28dp / 内边距 20dp / 内槽 18dp / 按钮全胶囊）
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // 头部：更新徽章 + 标题 + 版本跨度 + 关闭
+                // 顶部：玻璃徽章 + 标题 + 版本胶囊 + 圆形玻璃关闭按钮
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(palette.primarySoft),
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        palette.primary.copy(alpha = if (isDark) 0.36f else 0.24f),
+                                        Color(0xFF5EC8E8).copy(alpha = if (isDark) 0.24f else 0.18f),
+                                    ),
+                                ),
+                            )
+                            .border(
+                                width = 1.dp,
+                                brush = Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = if (isDark) 0.45f else 0.90f),
+                                        Color.White.copy(alpha = if (isDark) 0.10f else 0.30f),
+                                    ),
+                                ),
+                                shape = CircleShape,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.NewReleases,
+                            imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
                             tint = palette.primary,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(21.dp),
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        Text(
+                            text = "发现新版本",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.text0,
+                        )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(
-                                text = "发现手机端新版本",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.text0,
-                            )
-                            if (release.sourceLabel.isNotBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(palette.primarySoft)
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        text = release.sourceLabel,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = palette.primary,
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(palette.primary.copy(alpha = if (isDark) 0.22f else 0.14f))
+                                    .border(
+                                        0.7.dp,
+                                        palette.primary.copy(alpha = if (isDark) 0.36f else 0.24f),
+                                        RoundedCornerShape(999.dp),
                                     )
-                                }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME} → v${release.latestVersion}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.primary,
+                                )
+                            }
+                            if (release.sourceLabel.isNotBlank()) {
+                                Text(
+                                    text = release.sourceLabel,
+                                    fontSize = 12.sp,
+                                    color = palette.text2,
+                                )
                             }
                         }
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME}  →  v${release.latestVersion}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.primary,
-                        )
                     }
                     if (!downloading) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
-                                .background(palette.bg2.copy(alpha = 0.7f))
+                                .background(secondaryBtnFill)
+                                .border(0.8.dp, secondaryBtnBorder, CircleShape)
                                 .clickable { onDismiss() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "关闭",
-                                tint = palette.text2,
+                                tint = palette.text1,
                                 modifier = Modifier.size(16.dp),
                             )
                         }
                     }
                 }
 
-                // 更新日志容器（深浅模式自适应内嵌卡片）
+                // 内凹液态玻璃更新日志槽（同心圆圆角 18dp）
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.bg2.copy(alpha = if (palette.isDark) 0.52f else 0.65f))
-                        .border(0.8.dp, palette.border, RoundedCornerShape(16.dp))
-                        .padding(14.dp),
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(innerWellFill)
+                        .border(0.8.dp, innerWellBorder, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 15.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "更新日志",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.text2,
-                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 60.dp, max = 250.dp)
+                            .heightIn(min = 64.dp, max = 256.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
                         ReleaseNotesView(notes = release.notes)
                     }
                 }
 
-                // 下载进度 / 权限引导 / 失败提示 / 已就绪提示
+                // 下载进度 / 权限引导 / 错误提示 / 已缓存提示
                 if (downloading) {
                     val prog = downloadProgress
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.bg2.copy(alpha = if (palette.isDark) 0.62f else 0.78f))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(innerWellFill)
+                            .border(0.8.dp, innerWellBorder, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -295,11 +447,11 @@ fun MobileUpdatePromptDialog(
                             Text(
                                 text = when {
                                     prog != null && prog.totalBytes > 0L ->
-                                        "正在下载 (${(prog.fraction * 100).toInt()}%)"
+                                        "正在下载 ${(prog.fraction * 100).toInt()}%"
                                     prog != null && prog.sourceLabel.isNotBlank() -> prog.sourceLabel
                                     else -> "正在连接下载源..."
                                 },
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = palette.text0,
                             )
@@ -307,6 +459,7 @@ fun MobileUpdatePromptDialog(
                                 Text(
                                     text = "${MobileApkUpdater.formatBytes(prog.speedBytesPerSec)}/s",
                                     fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = palette.primary,
                                 )
                             }
@@ -317,9 +470,9 @@ fun MobileUpdatePromptDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
+                                    .clip(RoundedCornerShape(999.dp)),
                                 color = palette.primary,
-                                trackColor = palette.border,
+                                trackColor = if (isDark) Color.White.copy(0.12f) else Color.Black.copy(0.08f),
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -327,13 +480,13 @@ fun MobileUpdatePromptDialog(
                             ) {
                                 Text(
                                     text = "${MobileApkUpdater.formatBytes(prog.downloadedBytes)} / ${MobileApkUpdater.formatBytes(prog.totalBytes)}",
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     color = palette.text2,
                                 )
                                 if (prog.sourceLabel.isNotBlank()) {
                                     Text(
                                         text = prog.sourceLabel,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         color = palette.text2,
                                     )
                                 }
@@ -343,9 +496,9 @@ fun MobileUpdatePromptDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
+                                    .clip(RoundedCornerShape(999.dp)),
                                 color = palette.primary,
-                                trackColor = palette.border,
+                                trackColor = if (isDark) Color.White.copy(0.12f) else Color.Black.copy(0.08f),
                             )
                         }
                     }
@@ -353,9 +506,10 @@ fun MobileUpdatePromptDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.primarySoft)
-                            .padding(12.dp),
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.primary.copy(alpha = if (isDark) 0.18f else 0.12f))
+                            .border(0.8.dp, palette.primary.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -380,19 +534,21 @@ fun MobileUpdatePromptDialog(
                         color = palette.danger,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.danger.copy(alpha = 0.10f))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.danger.copy(alpha = if (isDark) 0.16f else 0.10f))
+                            .border(0.8.dp, palette.danger.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 13.dp, vertical = 9.dp),
                     )
                 } else if (downloadedApk != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(palette.success.copy(alpha = 0.12f))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.success.copy(alpha = if (isDark) 0.16f else 0.12f))
+                            .border(0.8.dp, palette.success.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 13.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
@@ -401,14 +557,14 @@ fun MobileUpdatePromptDialog(
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            text = "新版本安装包已缓存 (${MobileApkUpdater.formatBytes(downloadedApk!!.length())})",
+                            text = "安装包已就绪 (${MobileApkUpdater.formatBytes(downloadedApk!!.length())})",
                             fontSize = 12.sp,
                             color = palette.text0,
                         )
                     }
                 }
 
-                // 操作按钮区
+                // 底部全胶囊液态玻璃操作按钮区
                 val hasApkUrl = release.apkDownloadUrl.isNotBlank()
                 val fallbackUrl = release.apkDownloadUrl.ifBlank {
                     release.htmlUrl.ifBlank { MobileReleaseResult.OFFICIAL_SITE_URL }
@@ -418,9 +574,10 @@ fun MobileUpdatePromptDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(palette.bg2.copy(alpha = 0.85f))
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(secondaryBtnFill)
+                            .border(0.9.dp, secondaryBtnBorder, RoundedCornerShape(999.dp))
                             .clickable { cancelDownload() },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
@@ -429,12 +586,12 @@ fun MobileUpdatePromptDialog(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = null,
                             tint = palette.text0,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "取消下载",
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.text0,
                         )
@@ -447,9 +604,10 @@ fun MobileUpdatePromptDialog(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(palette.bg2.copy(alpha = 0.78f))
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(secondaryBtnFill)
+                                .border(0.9.dp, secondaryBtnBorder, RoundedCornerShape(999.dp))
                                 .clickable {
                                     onIgnoreVersion(release.latestVersion)
                                     onDismiss()
@@ -459,7 +617,7 @@ fun MobileUpdatePromptDialog(
                         ) {
                             Text(
                                 text = "忽略此版",
-                                fontSize = 13.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = palette.text1,
                             )
@@ -480,10 +638,27 @@ fun MobileUpdatePromptDialog(
 
                         Row(
                             modifier = Modifier
-                                .weight(1.35f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(palette.primary)
+                                .weight(1.38f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            palette.primary.copy(alpha = 0.96f),
+                                            palette.primary,
+                                        ),
+                                    ),
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.55f),
+                                            Color.White.copy(alpha = 0.08f),
+                                        ),
+                                    ),
+                                    shape = RoundedCornerShape(999.dp),
+                                )
                                 .clickable {
                                     when {
                                         needInstallPermission -> MobileApkUpdater.openInstallPermissionSettings(context)
@@ -501,12 +676,12 @@ fun MobileUpdatePromptDialog(
                                 imageVector = primaryIcon,
                                 contentDescription = null,
                                 tint = palette.primaryOn,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = primaryLabel,
-                                fontSize = 13.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.primaryOn,
                             )
@@ -517,7 +692,7 @@ fun MobileUpdatePromptDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(999.dp))
                                 .clickable {
                                     runCatching {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)))

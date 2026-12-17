@@ -1493,8 +1493,13 @@ async fn scrap_rescrap(
 }
 
 /// 解除匹配影片：删除该条目的刮削关联（`DELETE /scrap/:guid`）。
+/// 支持可选 `media_guids`：为空时解除整个条目匹配，非空时仅解除指定版本的匹配（管理版本拆散）。
 #[tauri::command]
-async fn scrap_unscrap(state: State<'_, AppState>, guid: String) -> Result<Value, String> {
+async fn scrap_unscrap(
+    state: State<'_, AppState>,
+    guid: String,
+    media_guids: Option<Vec<String>>,
+) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
     let client = fnapi::new_client();
     let path = format!("/v/api/v1/scrap/{}", guid);
@@ -1504,7 +1509,7 @@ async fn scrap_unscrap(state: State<'_, AppState>, guid: String) -> Result<Value
             &path,
             "DELETE",
             &cfg.token,
-            Some(json!({ "media_guids": [] })),
+            Some(json!({ "media_guids": media_guids.unwrap_or_default() })),
         )
         .await
 }

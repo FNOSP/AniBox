@@ -14,6 +14,10 @@ import {
 import { DetailSkeleton } from "./DetailSkeleton";
 // [lc-1629] 飞牛每集/条目自定义元数据操作弹层（编辑元数据 / 手动匹配 / 刷新 / 解除匹配）
 import { MetaEditModal, type MetaTarget } from "./MetaEditModal";
+import { ManageVersionsModal, type ManageVersionsTarget } from "../common/ManageVersionsModal";
+import { DeleteMediaModal, type DeleteMediaTarget } from "../common/DeleteMediaModal";
+import { RefreshMetaModal, UnscrapConfirmModal } from "../common/CardActionModals";
+import { setFavoriteCached, subscribeFavoriteChange } from "../../lib/favorites";
 import { BgmDetailSection } from "./BgmDetailSection";
 import { BgmMatchModal } from "./BgmMatchModal";
 import {
@@ -1012,6 +1016,18 @@ export function DetailView({
 
   // [lc-1629] 元数据操作弹层的目标（null = 关闭）。每集行的「⋯」与条目「⋯」都设它。
   const [metaTarget, setMetaTarget] = useState<MetaTarget | null>(null);
+  // 选集单集「管理版本 / 解除匹配 / 刷新元数据 / 删除」弹窗状态与单集收藏状态
+  const [epVersionsTarget, setEpVersionsTarget] = useState<ManageVersionsTarget | null>(null);
+  const [epUnscrapItem, setEpUnscrapItem] = useState<MediaItem | null>(null);
+  const [epRefreshItem, setEpRefreshItem] = useState<MediaItem | null>(null);
+  const [epDeleteTarget, setEpDeleteTarget] = useState<DeleteMediaTarget | null>(null);
+  const [epFavManual, setEpFavManual] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    return subscribeFavoriteChange((guid, favorited) => {
+      setEpFavManual((prev) => ({ ...prev, [guid]: favorited }));
+    });
+  }, []);
 
   // [lc-1595] 监听播放结束事件 → 触发一次带 force 的重取（见上）。
   useEffect(() => {
@@ -3378,6 +3394,37 @@ export function DetailView({
               );
             },
             onToggleEpWatched: (ep, current) => void toggleEpWatched(ep, current),
+            isEpFav: (ep) => epFavManual[ep.guid] ?? Number(ep.is_favorite) === 1,
+            onToggleEpFav: (ep, num) => {
+              const prev = epFavManual[ep.guid] ?? Number(ep.is_favorite) === 1;
+              const sNo =
+                Number(ep.season_number ?? seasons[seasonIdx]?.season_number ?? seasonIdx + 1) || 1;
+              setEpFavManual((m) => ({ ...m, [ep.guid]: !prev }));
+              void invoke<{ favorited: boolean }>("favorite_toggle", {
+                guid: ep.guid,
+                was_favorited: prev,
+                item: {
+                  guid: ep.guid,
+                  title: ep.title || `第 ${num} 集`,
+                  tvTitle: title || base.title,
+                  poster: ep.poster || poster || "",
+                  type: "Episode",
+                  seasonNumber: sNo,
+                  episodeNumber: ep.episode_number ?? num,
+                  is_favorite: prev ? 1 : 0,
+                },
+              })
+                .then((res) => {
+                  const next = Boolean(res?.favorited);
+                  setEpFavManual((m) => ({ ...m, [ep.guid]: next }));
+                  setFavoriteCached(ep.guid, next);
+                  showAppToast(next ? "已添加到收藏" : "已取消收藏");
+                })
+                .catch((e) => {
+                  setEpFavManual((m) => ({ ...m, [ep.guid]: prev }));
+                  showAppToast(`收藏操作失败：${String(e)}`);
+                });
+            },
             epThumb: (ep, num) =>
               ep.poster
                 ? imgUrl(ep.poster)
@@ -3445,18 +3492,69 @@ export function DetailView({
                     seriesGuid: base.guid,
                     isAnime: isAnimeItem,
                   }),
-            onEpMeta: (ep, num) =>
+            onEpMeta: (ep, num, initialTab) =>
               setMetaTarget({
                 guid: ep.guid,
                 title: `第 ${num} 集${ep.title ? `. ${ep.title}` : ""}`,
                 type: "TV",
                 seriesGuid: base.guid,
                 seriesTitle: title || base.title,
-                seasonNumber: ep.season_number,
+                seasonNumber: ep.season_number ?? seasons[seasonIdx]?.season_number ?? seasonIdx + 1,
                 episodeNumber: ep.episode_number ?? num,
                 isEpisode: true,
+                initialTab: initialTab ?? "match",
                 isAnime: isAnimeItem,
               }),
+            onEpManageVersions: (ep, num) => {
+              const sNo =
+                Number(ep.season_number ?? seasons[seasonIdx]?.season_number ?? seasonIdx + 1) || 1;
+              const epNo = ep.episode_number ?? num;
+              const sub = `第 ${sNo} 季 第 ${epNo} 集`;
+              const showTitle = title || base.title;
+              setEpVersionsTarget({
+                guid: ep.guid,
+                title: `《${showTitle}》 ${sub}`,
+                baseTitle: showTitle,
+                subtitle: sub,
+                type: "TV",
+                isEpisode: true,
+                seriesGuid: base.guid,
+                seriesTitle: showTitle,
+                seasonNumber: sNo,
+                episodeNumber: epNo,
+                isAnime: isAnimeItem,
+              });
+            },
+            onEpUnscrap: (ep, num) => {
+              const sNo =
+                Number(ep.season_number ?? seasons[seasonIdx]?.season_number ?? seasonIdx + 1) || 1;
+              const epNo = ep.episode_number ?? num;
+              setEpUnscrapItem({
+                guid: ep.guid,
+                title: `${title || base.title} 第 ${sNo} 季 第 ${epNo} 集`,
+                type: "Episode",
+              });
+            },
+            onEpRefreshMeta: (ep, num) => {
+              const sNo =
+                Number(ep.season_number ?? seasons[seasonIdx]?.season_number ?? seasonIdx + 1) || 1;
+              const epNo = ep.episode_number ?? num;
+              setEpRefreshItem({
+                guid: ep.guid,
+                title: `${title || base.title} 第 ${sNo} 季 第 ${epNo} 集`,
+                type: "Episode",
+              });
+            },
+            onEpDelete: (ep, num) => {
+              const sNo =
+                Number(ep.season_number ?? seasons[seasonIdx]?.season_number ?? seasonIdx + 1) || 1;
+              const epNo = ep.episode_number ?? num;
+              setEpDeleteTarget({
+                guid: ep.guid,
+                title: title || base.title,
+                subtitle: ` 第 ${sNo} 季 第 ${epNo} 集`,
+              });
+            },
             onSubtitle: () => setSubPickerOpen(true),
             favItem: {
               guid: base.guid,
@@ -4271,6 +4369,51 @@ export function DetailView({
           target={metaTarget}
           onClose={() => setMetaTarget(null)}
           onDone={() => refreshAll()}
+        />
+      )}
+      {epVersionsTarget && (
+        <ManageVersionsModal
+          target={epVersionsTarget}
+          onClose={() => setEpVersionsTarget(null)}
+          onChanged={() => refreshAll()}
+          onRematchSelected={(mediaGuids) => {
+            const t = epVersionsTarget;
+            setEpVersionsTarget(null);
+            setMetaTarget({
+              guid: t.guid,
+              title: t.subtitle ? `${t.subtitle}（已选 ${mediaGuids.length} 个版本）` : t.title,
+              type: t.type,
+              seriesGuid: t.seriesGuid,
+              seriesTitle: t.seriesTitle,
+              seasonNumber: t.seasonNumber,
+              episodeNumber: t.episodeNumber,
+              isEpisode: t.isEpisode,
+              initialTab: "match",
+              isAnime: t.isAnime,
+              mediaGuids,
+            });
+          }}
+        />
+      )}
+      {epUnscrapItem && (
+        <UnscrapConfirmModal
+          item={epUnscrapItem}
+          onClose={() => setEpUnscrapItem(null)}
+          onDone={() => refreshAll()}
+        />
+      )}
+      {epRefreshItem && (
+        <RefreshMetaModal
+          item={epRefreshItem}
+          onClose={() => setEpRefreshItem(null)}
+          onDone={() => refreshAll()}
+        />
+      )}
+      {epDeleteTarget && (
+        <DeleteMediaModal
+          target={epDeleteTarget}
+          onClose={() => setEpDeleteTarget(null)}
+          onDeleted={() => refreshAll()}
         />
       )}
       {/* [lc-1783] 应用内下载字幕：默认词=当前标题，下载后 mpv 在播时自动挂载 */}

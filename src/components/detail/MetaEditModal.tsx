@@ -47,6 +47,8 @@ export type MetaTarget = {
   initialTab?: "match" | "edit";
   /** 是否属于动漫区或命中动画/动漫标签（true 时手动匹配镜像补全优先按 BGM） */
   isAnime?: boolean;
+  /** 可选：仅重新匹配指定的版本 media_guid 列表（管理版本内「匹配为其他影片」） */
+  mediaGuids?: string[];
 };
 
 type MetaTab = "match" | "edit";
@@ -70,6 +72,7 @@ export function MetaEditModal({
   const [edit, setEdit] = useState<Record<string, unknown> | null>(null);
   const [title, setTitle] = useState("");
   const [overview, setOverview] = useState("");
+  const [airDate, setAirDate] = useState("");
   const [loadErr, setLoadErr] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -128,6 +131,7 @@ export function MetaEditModal({
         setEdit(d ?? {});
         setTitle(str(d?.title));
         setOverview(str(d?.overview));
+        setAirDate(str(d?.air_date).slice(0, 10));
       })
       .catch((e) => active && setLoadErr(String(e)));
     return () => {
@@ -265,6 +269,10 @@ export function MetaEditModal({
       body.title_locked = true;
       body.overview = overview;
       body.overview_locked = true;
+      if (target.isEpisode) {
+        body.air_date = airDate.trim();
+        body.air_date_locked = true;
+      }
       await invoke("save_edit_detail", { payload: body });
       onDone();
       flash("已保存到飞牛");
@@ -273,7 +281,7 @@ export function MetaEditModal({
     } finally {
       if (alive.current) setSaving(false);
     }
-  }, [edit, saving, title, overview, onDone, flash, fail]);
+  }, [edit, saving, title, overview, airDate, target.isEpisode, onDone, flash, fail]);
 
   // 应用匹配：
   // 剧/电影目标：本地覆盖先行 + best-effort 飞牛 rescrap；
@@ -294,7 +302,7 @@ export function MetaEditModal({
           sourceId: hit.source_id ?? "",
           source: hit.source ?? "",
           type: hitType || "Movie",
-          mediaGuids: [],
+          mediaGuids: target.mediaGuids ?? [],
         };
         if (target.isEpisode || /^TV$/i.test(hitType)) {
           args.seasonNumber = target.isEpisode ? season : -1;
@@ -480,8 +488,10 @@ export function MetaEditModal({
               loadErr={loadErr}
               title={title}
               overview={overview}
+              airDate={target.isEpisode ? airDate : undefined}
               onTitleChange={setTitle}
               onOverviewChange={setOverview}
+              onAirDateChange={target.isEpisode ? setAirDate : undefined}
             />
           )}
         </div>

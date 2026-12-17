@@ -24443,3 +24443,12 @@ esourcespp.asar`
   4. fpk 打包：`fpk/manifest` 自动递增至 `1.5.33`，全密钥注入产出双架构二合一包 `AniBox-1.5.33-all.fpk`
 - 主要文件：`fpk/webapp/src/pages/BrowsePage.tsx`、`fpk/webapp/src/components/home/ContinueCard.tsx`、`src/components/home/ContinueCard.tsx`、`fpk/webapp/src/styles/76-card-actions.css`、`src/styles/76-card-actions.css`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/manifest`
 - 验证：桌面端 `npx tsc --noEmit` 通过；`build-fpk.exe release --version 1.5.33 --arch all` 前端 `tsc + vite build` 与双架构 Go 编译全通过，二进制密钥前缀与改动标记全命中
+
+## lc-2894
+
+- 时间：2026-12-17 14:43
+- 摘要：
+  1. 桌面端与 Web 端选集阴影：移除 `PolarisEpisodes` 按钮行多余的 `poster-actions` 类名并显式清零 `.pdt-ep-pa-row` 背景，消除底部三按钮背后的生硬暗色横条断层；同步柔化 `.pdt-ep-actions` 整体渐变遮罩。
+  2. 桌面端与 Web 端继续观看无图空态：补充 `imgUrl(poster)` 空值判定，并在放映厅模式（`.home-spotlight .home-sec-hero`）下强制保持深色微渐变且微抬徽标，避免浅色主题下白色标题与浅底冲突或重叠。
+- 主要文件：`src/components/detail/polaris/PolarisEpisodes.tsx`、`src/components/home/ContinueCard.tsx`、`src/styles/76-card-actions.css`、`fpk/webapp/src/components/detail/polaris/PolarisEpisodes.tsx`、`fpk/webapp/src/components/home/ContinueCard.tsx`、`fpk/webapp/src/styles/76-card-actions.css`
+- 验证：桌面端 `npx tsc --noEmit` 通过；Web 端 `npx tsc --noEmit -p tsconfig.build.json` 通过

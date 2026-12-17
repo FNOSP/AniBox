@@ -59,6 +59,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.anibox.core.model.DanmakuItem
 import com.anibox.core.model.FnEpisode
+import com.anibox.core.model.FnMediaVersion
 import com.anibox.core.model.FnPlayInfo
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnTrackItem
@@ -194,6 +195,8 @@ fun FullPlayerScreen(
     var nasSubtitles by remember { mutableStateOf<List<FnTrackItem>>(emptyList()) }
     var activeNasSubGuid by remember { mutableStateOf<String?>(null) }
     var loadingNasSubGuid by remember { mutableStateOf<String?>(null) }
+    var preferredVersionHint by remember { mutableStateOf<PreferredVersionHint?>(null) }
+    var autoAdvancedForGuid by remember { mutableStateOf<String?>(null) }
     var isExiting by remember { mutableStateOf(false) }
     // null = 跟随视频宽高比自动（竖屏视频竖屏播、横屏视频横屏播），true = 手动竖屏，false = 手动横屏
     var orientationOverride by remember { mutableStateOf<Boolean?>(null) }
@@ -205,10 +208,11 @@ fun FullPlayerScreen(
     val handleExit: () -> Unit = {
         if (!isExiting) {
             isExiting = true
-            // 1. 先暂停并异步释放解码器，避免主线程同步 stop() 造成返回卡顿
+            // 1. 先暂停并捕获当前会话代数，异步释放解码器（若期间已起播新视频则不误杀）
+            val exitGen = controller.currentGeneration()
             controller.pause()
             CoroutineScope(Dispatchers.IO).launch {
-                runCatching { controller.stop() }
+                runCatching { controller.stopIfGeneration(exitGen) }
             }
             // 2. 在黑幕遮挡下提前切回竖屏与系统栏，避免底层详情页在横屏下闪跳
             val win = activity?.window
@@ -312,8 +316,9 @@ fun FullPlayerScreen(
         onDispose {
             PlayerPipHelper.disableAutoEnter(activity)
             if (!isExiting) {
+                val exitGen = controller.currentGeneration()
                 CoroutineScope(Dispatchers.IO).launch {
-                    runCatching { controller.stop() }
+                    runCatching { controller.stopIfGeneration(exitGen) }
                 }
                 val win = activity?.window
                 if (activity != null && win != null) {
@@ -387,9 +392,10 @@ fun FullPlayerScreen(
         }
     }
 
-    // 自动解析飞牛直链开播 + 提取「第几季第几集 - 集标题」（不显示剧名）
-    LaunchedEffect(currentGuid, session?.token, activeDirectRequest, retryTick) {
+    // 自动解析飞牛直链开播 + 提取「第几季第几集 - 集标题」（不显示剧名），支持多版本偏好延续与从头重播
+    LaunchedEffect(currentGuid, session?.token, activeDirectRequest, retryTick, fromStart, preferredMediaGuid) {
         loadErrorText = null
+        autoAdvancedForGuid = null
         val req = activeDirectRequest
         if (req != null) {
             val ctx = onlinePlayContext
@@ -454,13 +460,25 @@ fun FullPlayerScreen(
             }
         }
 
-        // 重置本集外挂字幕状态并拉取飞牛 NAS 真实字幕轨
+        // 重置本集外挂字幕状态
         nasSubtitles = emptyList()
         activeNasSubGuid = null
         loadingNasSubGuid = null
 
         statusText = "正在连接飞牛视频流..."
-        val useMediaGuid = if (guid == initialGuid) preferredMediaGuid else null
+        // 多版本视频连播适配：
+        // - 首集使用详情页选中的 preferredMediaGuid，并拉取 streamInfo 记住该版本的特征；
+        // - 切集/自动连播下一集时，若存在版本偏好，先查下一集的可选版本并自动匹配同版本 mediaGuid。
+        var prefetchedStream: com.anibox.core.model.FnStreamInfo? = null
+        val useMediaGuid: String? = when {
+            guid == initialGuid -> preferredMediaGuid
+            preferredVersionHint != null -> {
+                prefetchedStream = runCatching { repository.fetchStreamInfo(session, guid) }.getOrNull()
+                val versions = prefetchedStream?.mediaVersions.orEmpty()
+                matchPreferredMediaGuid(versions, preferredVersionHint!!)
+            }
+            else -> null
+        }
         val playResult = repository.fetchPlayInfo(session, guid, preferredMediaGuid = useMediaGuid)
         playResult
             .onSuccess { info ->
@@ -480,7 +498,7 @@ fun FullPlayerScreen(
                     }
                 }
                 val startSec = if (info.isLive || forceZero) 0.0 else info.resumeSec
-                Log.d("AniBoxPlay", "play/info ok guid=${info.itemGuid} live=${info.isLive} resume=${info.resumeSec} startSec=$startSec fromStart=$forceZero")
+                Log.d("AniBoxPlay", "play/info ok guid=${info.itemGuid} media=${info.mediaGuid} live=${info.isLive} resume=${info.resumeSec} startSec=$startSec fromStart=$forceZero")
                 val customUa = info.headers.entries
                     .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
                     ?.value
@@ -508,10 +526,24 @@ fun FullPlayerScreen(
                 Log.w("AniBoxPlay", "play/info failed: ${err.message}")
             }
 
-        // 后台拉取飞牛真实 NAS 字幕轨道列表（直播无外挂字幕轨）
+        // 后台拉取飞牛真实 NAS 字幕轨道列表与首集多版本特征（直播无外挂字幕轨）
         if (playResult.getOrNull()?.isLive != true) {
-            runCatching { repository.fetchStreamInfo(session, guid) }.getOrNull()?.let { stream ->
+            val stream = prefetchedStream ?: runCatching { repository.fetchStreamInfo(session, guid) }.getOrNull()
+            if (stream != null) {
                 nasSubtitles = stream.subtitleTracks.filter { it.guid.isNotBlank() }
+                if (guid == initialGuid && !preferredMediaGuid.isNullOrBlank() && stream.mediaVersions.size > 1) {
+                    val idx = stream.mediaVersions.indexOfFirst { it.mediaGuid == preferredMediaGuid }
+                    if (idx >= 0) {
+                        val ver = stream.mediaVersions[idx]
+                        preferredVersionHint = PreferredVersionHint(
+                            resolution = ver.resolution,
+                            hdr = ver.hdr,
+                            codec = ver.codec,
+                            isStrm = ver.isStrm,
+                            index = idx,
+                        )
+                    }
+                }
             }
         }
     }
@@ -643,8 +675,9 @@ fun FullPlayerScreen(
         }
     }
 
-    val currentIndex = remember(episodes, currentGuid) {
-        episodes.indexOfFirst { it.guid == currentGuid }
+    val currentIndex = remember(episodes, currentGuid, activePlayInfo?.itemGuid) {
+        val byCurrent = episodes.indexOfFirst { it.guid == currentGuid }
+        if (byCurrent >= 0) byCurrent else episodes.indexOfFirst { it.guid == activePlayInfo?.itemGuid }
     }
     val nextEpisode = remember(episodes, currentIndex) {
         if (currentIndex >= 0 && currentIndex + 1 < episodes.size) episodes[currentIndex + 1] else null
@@ -663,6 +696,41 @@ fun FullPlayerScreen(
         if (skipToast != null) {
             delay(2600L)
             skipToast = null
+        }
+    }
+
+    // 当前集自然播完（eof-reached）自动连播下一集（多版本视频自动延续选定版本；末集或电影停在片尾并呼出控制栏便于重播）
+    LaunchedEffect(
+        state.eofReached,
+        state.isLoading,
+        state.durationSec,
+        currentGuid,
+        activeOnlineIndex,
+        nextEpisode?.guid,
+        isExiting,
+    ) {
+        if (!state.eofReached || isExiting || state.isLoading || state.durationSec < 1.0) return@LaunchedEffect
+        val key = currentGuid ?: activeDirectRequest?.url ?: return@LaunchedEffect
+        if (autoAdvancedForGuid == key) return@LaunchedEffect
+        autoAdvancedForGuid = key
+
+        if (onlinePlayContext != null) {
+            val nextIdx = activeOnlineIndex + 1
+            if (nextIdx in onlinePlayContext.episodes.indices) {
+                skipToast = "本集已播完，正在连播下一集"
+                switchOnlineEpisode(nextIdx)
+            } else {
+                controlsVisible = true
+            }
+            return@LaunchedEffect
+        }
+
+        val next = nextEpisode
+        if (next != null) {
+            skipToast = "本集已播完，即将播放第 ${next.episodeNumber} 集"
+            currentGuid = next.guid
+        } else {
+            controlsVisible = true
         }
     }
 
@@ -1179,6 +1247,32 @@ fun FullPlayerScreen(
             }
         }
     }
+}
+
+private data class PreferredVersionHint(
+    val resolution: String,
+    val hdr: String,
+    val codec: String,
+    val isStrm: Boolean,
+    val index: Int,
+)
+
+/** 在多版本剧集切集/自动连播时，按用户首集所选版本的特征匹配下一集的对应版本 mediaGuid */
+private fun matchPreferredMediaGuid(
+    versions: List<FnMediaVersion>,
+    hint: PreferredVersionHint,
+): String? {
+    if (versions.size <= 1) return versions.firstOrNull()?.mediaGuid
+    val scored = versions.mapIndexed { idx, ver ->
+        var score = 0
+        if (hint.isStrm == ver.isStrm) score += 20
+        if (hint.resolution.isNotBlank() && ver.resolution.equals(hint.resolution, ignoreCase = true)) score += 30
+        if (hint.hdr.isNotBlank() && ver.hdr.equals(hint.hdr, ignoreCase = true)) score += 15
+        if (hint.codec.isNotBlank() && ver.codec.equals(hint.codec, ignoreCase = true)) score += 10
+        if (idx == hint.index) score += 5
+        ver to score
+    }.maxByOrNull { it.second }
+    return scored?.first?.mediaGuid
 }
 
 private fun cleanSeriesQuery(raw: String): String {

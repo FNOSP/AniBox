@@ -70,6 +70,12 @@ class MpvPlayerController(
     private var lastSurfaceHeight: Int = 0
     private var pendingRequest: PlaybackRequest? = null
     @Volatile
+    private var currentRequest: PlaybackRequest? = null
+    @Volatile
+    private var tlsRetryAttempted: Boolean = false
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingRetryRunnable: Runnable? = null
+    @Volatile
     private var pendingResumeSec: Double = 0.0
     @Volatile
     private var loadedCurrentFile: Boolean = false
@@ -174,8 +180,32 @@ class MpvPlayerController(
                     }
                     val wasLoading = _state.value.isLoading
                     val failedBeforeLoad = !loadedCurrentFile && !stopRequested && wasLoading
+                    val last = _state.value.lastLog
+                    val retryReq = currentRequest
+                    val isTransientTlsError = failedBeforeLoad && (
+                        last.contains("mbedtls", ignoreCase = true) ||
+                            last.contains("tls:", ignoreCase = true) ||
+                            last.contains("ssl", ignoreCase = true) ||
+                            last.contains("Connection reset", ignoreCase = true) ||
+                            last.contains("End of file", ignoreCase = true)
+                        )
+                    if (isTransientTlsError && !tlsRetryAttempted && retryReq != null && playerActive) {
+                        // STRM / 网盘 HTTPS 直链在切版本或带 start 续播建连时，上游 CDN 偶发提前关闭 TLS 连接（mbedtls_ssl_read -0x0）；
+                        // 退避 350ms 后自动重试一次，且改由 FILE_LOADED 后再 seek，避免开播阶段连续 Range 触发断连。
+                        tlsRetryAttempted = true
+                        val retryGen = playbackGen.get()
+                        Log.w(TAG, "Transient TLS error before load ($last), scheduling automatic retry...")
+                        pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+                        val runnable = Runnable {
+                            if (playbackGen.get() == retryGen && playerActive && !stopRequested) {
+                                loadInternal(retryReq, deferStartSeek = true, isRetry = true)
+                            }
+                        }
+                        pendingRetryRunnable = runnable
+                        mainHandler.postDelayed(runnable, 350L)
+                        return
+                    }
                     val errMsg = if (failedBeforeLoad) {
-                        val last = _state.value.lastLog
                         when {
                             last.contains("Failed to recognize file format", ignoreCase = true) ->
                                 "无法识别媒体格式，该播放源可能已失效"
@@ -294,7 +324,11 @@ class MpvPlayerController(
         instance.setOptionString("demuxer-max-bytes", "67108864")
         instance.setOptionString("demuxer-readahead-secs", "20")
         instance.setOptionString("network-timeout", "20")
-        instance.setOptionString("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
+        // multiple_requests=0 禁止 FFmpeg 复用可能已被 STRM/网盘 CDN 关闭的 HTTPS 持久连接，避免 mbedtls_ssl_read -0x0
+        instance.setOptionString(
+            "stream-lavf-o",
+            "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5,multiple_requests=0",
+        )
         instance.setOptionString("sub-auto", "fuzzy")
         instance.setOptionString("tls-verify", "no")
         instance.setOptionString("ytdl", "no")
@@ -395,9 +429,23 @@ class MpvPlayerController(
     }
 
     fun load(request: PlaybackRequest) {
+        loadInternal(request, deferStartSeek = false, isRetry = false)
+    }
+
+    private fun loadInternal(
+        request: PlaybackRequest,
+        deferStartSeek: Boolean,
+        isRetry: Boolean,
+    ) {
+        pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRetryRunnable = null
         playbackGen.incrementAndGet()
         playerActive = true
         pausedWaitingSurface = false
+        currentRequest = request
+        if (!isRetry) {
+            tlsRetryAttempted = false
+        }
         val instance = mpv ?: run {
             pendingRequest = request
             initialize()
@@ -411,18 +459,26 @@ class MpvPlayerController(
             instance.setPropertyString("force-window", "yes")
         }
 
-        // 每次加载前重置 HTTP 头，防止上次飞牛内网鉴权头污染 STRM / 外部 CDN 直链
+        // 每次加载前重置 HTTP 头，防止上次飞牛内网鉴权头污染 STRM / 外部 CDN 直链；
+        // mpv http-header-fields 以英文逗号分隔字段，过滤含逗号的值避免把头撕碎导致 CDN 断连。
         instance.setPropertyString("user-agent", request.userAgent?.takeIf { it.isNotBlank() } ?: "AniBox-Mobile/1.0")
         instance.setPropertyString("referrer", request.referer.orEmpty())
-        val headerValue = if (request.headers.isNotEmpty()) {
-            request.headers.entries.joinToString(",") { "${it.key}: ${it.value}" }
+        val safeHeaders = request.headers.entries.filter { (k, v) ->
+            k.isNotBlank() && v.isNotBlank() && !k.contains(',') && !v.contains(',') &&
+                !k.equals("User-Agent", ignoreCase = true) && !k.equals("Referer", ignoreCase = true)
+        }
+        val headerValue = if (safeHeaders.isNotEmpty()) {
+            safeHeaders.joinToString(",") { "${it.key.trim()}: ${it.value.trim()}" }
         } else {
             ""
         }
         instance.setPropertyString("http-header-fields", headerValue)
         pendingResumeSec = request.startPositionSec.coerceAtLeast(0.0)
-        // 通过 mpv 的 start 属性直达目标时间点，HLS 转码流无需先下载 0 秒分片即可精准续播
-        instance.setPropertyString("start", if (pendingResumeSec > 0.5) pendingResumeSec.toString() else "none")
+        // 通过 mpv 的 start 属性直达目标时间点；若为 TLS 断连后的自动重试，则先从 0 建连成功后再在 FILE_LOADED 里 seek
+        instance.setPropertyString(
+            "start",
+            if (!deferStartSeek && pendingResumeSec > 0.5) pendingResumeSec.toString() else "none",
+        )
         loadedCurrentFile = false
         stopRequested = false
         awaitingNewStartFile = true
@@ -455,6 +511,7 @@ class MpvPlayerController(
             videoWidth = 0,
             videoHeight = 0,
             isDolbyVision = preHint.isDolbyVision,
+            lastLog = "",
             error = null,
         )
         instance.command(arrayOf("loadfile", request.url, "replace"))
@@ -582,14 +639,21 @@ class MpvPlayerController(
     }
 
     /**
-     * 切集 / 异步解析下一条播放链前立刻清零上一集的播放与片尾（eofReached）状态，
-     * 防止 fetchPlayInfo 异步等待期间 Compose 读到上一集的 eofReached=true / durationSec 连续误触发自动切集。
+     * 切集 / 切换版本 / 异步解析下一条播放链前立刻中止旧流并释放其 HTTPS/TLS 连接
+     * （避免单连接/限流 STRM 网盘并发踢断新流），同时清零上一集的播放、片尾与错误日志状态。
      */
     fun prepareForSwitch() {
+        pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRetryRunnable = null
         loadedCurrentFile = false
         stopRequested = true
-        awaitingNewStartFile = false
-        mpv?.setPropertyBoolean("pause", true)
+        awaitingNewStartFile = true
+        mpv?.let {
+            runCatching {
+                it.setPropertyBoolean("pause", true)
+                it.command(arrayOf("stop"))
+            }
+        }
         _state.value = _state.value.copy(
             isLoading = true,
             isBuffering = false,
@@ -597,6 +661,7 @@ class MpvPlayerController(
             eofReached = false,
             positionSec = 0.0,
             durationSec = 0.0,
+            lastLog = "",
             error = null,
         )
     }
@@ -613,12 +678,15 @@ class MpvPlayerController(
     }
 
     fun stop() {
+        pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRetryRunnable = null
         playbackGen.incrementAndGet()
         playerActive = false
         pausedWaitingSurface = false
         stopRequested = true
         awaitingNewStartFile = false
         pendingRequest = null
+        currentRequest = null
         pendingResumeSec = 0.0
         mpv?.let {
             it.setPropertyBoolean("pause", true)

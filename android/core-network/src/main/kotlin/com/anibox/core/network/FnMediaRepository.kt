@@ -805,7 +805,9 @@ class FnMediaRepository(
         // 2) 其次检查 play/info 中是否直接携带直链字段；
         // 3) 仅在仍为飞牛 media/range/{mediaGuid} 时，做轻探识别 .strm 文本或外域 302 重定向。
         val streamDirect = callStreamDirectLink(session, mediaGuid)
-        val directExternalUrl = streamDirect?.url ?: extractDirectLinkFromPlayInfo(infoObj)
+        val isDefaultMedia = preferredMediaGuid.isNullOrBlank() || mediaGuid == infoObj.str("media_guid").orEmpty()
+        val directExternalUrl = streamDirect?.url
+            ?: if (isDefaultMedia) extractDirectLinkFromPlayInfo(infoObj) else null
         val (resolvedUrl, resolvedHeaders) = if (!directExternalUrl.isNullOrBlank()) {
             val baseDirectHeaders = buildMap<String, String> {
                 if (streamDirect != null) {

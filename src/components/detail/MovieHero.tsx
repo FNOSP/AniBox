@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Star as IcoStarL } from "lucide-react";
 import { PlayGlyph } from "../common/PlayGlyph";
-import { imgUrl, tmdbImg } from "../../lib/images";
+import { imgUrl, tmdbBackdropSize, tmdbImg } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";
 import { useAdaptiveTone } from "../../lib/adaptiveTone";
 import { TmdbCreditPerson } from "../../types";
@@ -123,7 +123,7 @@ export function MovieHero({
   // [perf-mem] 头图轮播统一使用 w1280（单张解码 ~3.6MB 替代 4K original 的 33~50MB），
   // 并且下方只挂载当前张与上一张退场层，不再一次性把 15~30 张剧照同时解码进内存。
   const stillUrls = stills
-    .map((p) => (p.startsWith("http") ? p : tmdbImg(p, "w1280")))
+    .map((p) => (p.startsWith("http") ? p : tmdbImg(p, tmdbBackdropSize())))
     .filter(Boolean);
   const slides = Array.from(new Set([backdrop, ...stillUrls].filter(Boolean)));
   const slideKey = slides.join("|");

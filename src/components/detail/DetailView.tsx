@@ -55,7 +55,7 @@ import { SubtitlePickerModal } from "../common/SubtitlePickerModal";
 import { fmtDur, pick } from "../../lib/format";
 // [lc-1832] 单集手动「已看」：飞牛接口降级时标记落 watched.json，这里拉本地覆盖集合
 import { loadWatchedOverrides, setWatchedOverride } from "../../lib/watched";
-import { bgmImg, imgUrl, NAS_HERO_IMG_WIDTH, pickLargestImg, tmdbImg } from "../../lib/images";
+import { bgmImg, imgUrl, NAS_HERO_IMG_WIDTH, pickLargestImg, tmdbBackdropSize, tmdbImg } from "../../lib/images";
 import { DUR, prefersReducedMotion } from "../../lib/motion";
 import {
   artworkOwner,
@@ -2060,7 +2060,7 @@ export function DetailView({
   //   现在兜底链改为：TMDB 原图竖版海报 → BGM 大图 → 最后才用传入的小图；绝不拿 w500 当整屏底。
   const movieBackdrop = (() => {
     const tb = String((tmdb ?? {}).heroBackdrop ?? "");
-    if (tb) return tmdbImg(tb, "w1280");
+    if (tb) return tmdbImg(tb, tmdbBackdropSize());
     if (animeBanner) return animeBanner;
     const fnb =
       pickLargestImg((data ?? {}).backdrops) ||
@@ -3200,7 +3200,7 @@ export function DetailView({
   const artworkSettled = artworkOwnerStr ? artworkSettledOwner === artworkOwnerStr : tmdbDone;
   const tmdbBackdropImg = (() => {
     const tb = String((tmdb ?? {}).heroBackdrop ?? persistedVisual?.heroBackdrop ?? "");
-    return tb ? tmdbImg(tb, "w1280") : "";
+    return tb ? tmdbImg(tb, tmdbBackdropSize()) : "";
   })();
   const tmdbPosterImg = tmdbHeroPoster ? tmdbImg(tmdbHeroPoster, "w500") : "";
   const seasonOwnPoster =

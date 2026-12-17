@@ -143,6 +143,9 @@ pub struct Config {
     /// 首页轮播是否用影片透明 Logo 代替文字标题（飞牛条目自带 logo，见 lc-570）
     #[serde(default = "default_true")]
     pub carousel_logo: bool,
+    /// 是否开启 TMDB 4K 高清剧照（original 原图；关闭时使用 w1280 节省内存）
+    #[serde(default)]
+    pub hd_stills_4k: bool,
     /// [lc-2247] 电影详情页版式："editorial"（双栏杂志风，默认，lc-2293 起）| "classic"（满幅头图旧版）。
     /// 目前只对**电影**生效，剧集详情页不受影响。纯前端开关，存这里以便重启保持。
     #[serde(default = "default_movie_detail_style")]
@@ -528,6 +531,7 @@ impl Default for Config {
             exit_mode: default_exit_mode(),
             perf_mode: false,
             carousel_logo: true,
+            hd_stills_4k: false,
             movie_detail_style: default_movie_detail_style(),
             carousel_style: default_carousel_style(),
             detail_style: default_detail_style(),

@@ -2266,6 +2266,19 @@ export function SettingsPanel({
                       onClick={() => onSettings({ carouselLogo: !settings.carouselLogo })}
                     />
                   </div>
+                  <div className="set-row">
+                    <div>
+                      <span className="set-k">4K 高清剧照</span>
+                      <div className="set-desc">首页轮播与详情页优先加载 TMDB 原图（4K），关闭时使用 1280px 节省内存</div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`set-sw${settings.hdStills4k ? " on" : ""}`}
+                      aria-pressed={!!settings.hdStills4k}
+                      aria-label="4K 高清剧照"
+                      onClick={() => onSettings({ hdStills4k: !settings.hdStills4k })}
+                    />
+                  </div>
 
                   {/* ── [liquid-theme] 主题切换音效 ──
                       默认关闭；音量与开关存 localStorage（纯前端偏好）。

@@ -642,6 +642,8 @@ export type AppSettings = {
   exitMode: "exit" | "tray" | "ask";
   perfMode: boolean;
   carouselLogo: boolean;
+  /** 是否开启 TMDB 4K 高清剧照（original 原图；关闭时使用 w1280 节省内存）。 */
+  hdStills4k?: boolean;
   /** [lc-2247/lc-2293] 电影详情页版式："editorial"（双栏杂志风，默认）| "classic"（满幅头图旧版）。
    *  只对电影生效，剧集详情页不受影响。 */
   movieDetailStyle?: "classic" | "editorial";

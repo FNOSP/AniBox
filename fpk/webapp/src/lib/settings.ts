@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   exitMode: "ask",
   perfMode: false,
   carouselLogo: true,
+  hdStills4k: false,
   // [lc-2247/lc-2293] 电影详情页版式默认 editorial（杂志双栏；经典留作可选）
   movieDetailStyle: "editorial",
   // 首页轮播样式默认 spotlight（放映厅）；misty（横滑）留作可选

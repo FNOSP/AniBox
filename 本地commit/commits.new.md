@@ -24581,3 +24581,12 @@ esourcespp.asar`
   3. 打包与验收：手机端版本号递增至 `v1.20`（`versionCode=21`），归档至 `release/AniBox-1.20.apk` 并覆盖安装、冷启动拉起模拟器验收
 - 主要文件：`src-tauri/src/update.rs`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileApkUpdater.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`
 - 验证：`cargo check` 通过（31.52s）；`:app-mobile:assembleDebug` BUILD SUCCESSFUL（19s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.20.apk`（46,812,359 字节，SHA-256 `8D22501473A5C88D8C03A404543312C456C095C1ECB769BF3877FEAA4D2EA12B`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2908
+
+- 时间：2026-12-17 17:31
+- 摘要：
+  1. 桌面端 4K 高清剧照开关（src / src-tauri）：`config.rs` 与 `lib.rs` 新增 `hd_stills_4k`（`hdStills4k`，默认 `false`），`SettingsPanel.tsx` 在「轮播透明标题」下方新增「4K 高清剧照」开关；`images.ts` 新增 `tmdbBackdropSize()`（开启返回 `original`，关闭返回 `w1280`），接入 `App.tsx` 首页轮播、`DetailView.tsx`、`MovieHero.tsx` 与 `MovieHeroEditorial.tsx`
+  2. Web 端 4K 高清剧照开关（fpk）：`admin.go` `userPrefSettingKeys` 放行 `hdStills4k`，`AppearanceSection.tsx` 新增「4K 高清剧照」开关；`fpk/webapp/src/lib/images.ts` 新增 `tmdbBackdropSize()` 并接入 `App.tsx`、`HomePage.tsx`、`DetailView.tsx`、`MovieHero.tsx`、`MovieHeroEditorial.tsx` 与 `detailArtwork.ts`
+- 主要文件：`src-tauri/src/config.rs`、`src-tauri/src/lib.rs`、`src/types.ts`、`src/lib/settings.ts`、`src/lib/images.ts`、`src/App.tsx`、`src/components/settings/SettingsPanel.tsx`、`src/components/detail/DetailView.tsx`、`src/components/detail/MovieHero.tsx`、`src/components/detail/MovieHeroEditorial.tsx`、`fpk/src/go/internal/admin/admin.go`、`fpk/webapp/src/types.ts`、`fpk/webapp/src/lib/settings.ts`、`fpk/webapp/src/lib/images.ts`、`fpk/webapp/src/App.tsx`、`fpk/webapp/src/components/settings/AppearanceSection.tsx`、`fpk/webapp/src/pages/HomePage.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`、`fpk/webapp/src/components/detail/MovieHero.tsx`、`fpk/webapp/src/components/detail/MovieHeroEditorial.tsx`、`fpk/webapp/src/lib/detailArtwork.ts`
+- 验证：桌面端 `npx tsc --noEmit` 通过；`cargo check` 通过（25.42s）；Web 端 `npx tsc --noEmit -p tsconfig.build.json` 与 `go vet ./internal/admin/...` 通过

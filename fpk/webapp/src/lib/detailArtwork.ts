@@ -8,7 +8,7 @@
  *      `artworkUrl()` 直接转换成对应清晰度的 `tmdbImg()` 镜像 URL，全程零裂图、零 CORS 污染）；
  *   3. 内存缓存 + localStorage 持久化镜像保持与桌面端 100% 相同的 0ms 首帧注水与防闪切行为。 */
 import { invoke } from "@/platform";
-import { tmdbImg } from "./images";
+import { tmdbBackdropSize, tmdbImg } from "./images";
 
 export type ArtworkRole = "poster" | "backdrop" | "logo";
 
@@ -266,7 +266,7 @@ export function artworkUrl(
 ): string {
   const raw = String(storedPath ?? "").trim();
   if (!raw) return "";
-  const size = role === "backdrop" ? "original" : role === "logo" ? "w500" : "w780";
+  const size = role === "backdrop" ? tmdbBackdropSize() : role === "logo" ? "w500" : "w780";
   if (raw.startsWith(WEB_PREF_PREFIX)) {
     const fp = raw.slice(WEB_PREF_PREFIX.length).trim();
     if (/^\/[^:]*\.(jpe?g|png|webp|avif)$/i.test(fp)) {

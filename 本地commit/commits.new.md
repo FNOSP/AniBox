@@ -24654,3 +24654,14 @@ esourcespp.asar`
   5. 打包与验收：版本号递增至 `v1.24`（`versionCode=25`），归档至 `release/AniBox-1.24.apk` 并覆盖安装、冷启动拉起模拟器验收
 - 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/FnMediaModels.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/LibraryDetailScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerGestureOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSideSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/TrackPreferenceMemoryStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlayerPrefStore.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（35s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.24.apk`（46,897,895 字节，SHA-256 `AD5D1A6035538D5BF38D8CDC0584E9F818D89A0E9B46A9485B17E9D689388957`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2915
+
+- 时间：2026-12-17 20:37
+- 摘要：
+  1. 重构手机端更新弹窗为 Apple 液态玻璃风格（app-mobile）：`MobileUpdatePromptDialog` 移除原高不透明度系统 Dialog 盒子，改为复用主内容 `GraphicsLayer` + Android 12+ GPU `BlurEffect(56f)` 实时采样模糊弹窗正后方海报与氛围光晕，叠加通透琉璃着色、45° 镜面折射双层高光描边、同心圆圆角（外 `28dp` / 内凹玻璃日志槽 `18dp` / 全胶囊按钮 `999dp`）
+  2. 弹簧入场动效接入（app-mobile）：`AppShell` 以全屏 `AnimatedVisibility` + 临界弹簧缩放淡入挂载 `MobileUpdatePromptDialog` 并传递实时 `backdropLayer`
+  3. 打包与验收：版本号递增至 `v1.25`（`versionCode=26`），归档至 `release/AniBox-1.25.apk` 并覆盖安装、冷启动拉起模拟器验收
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdatePromptDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（31s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.25.apk`（46,904,111 字节，SHA-256 `A8B1A10B472E9BDE8B4E867D5F43993A33662A509343BF8DC837FED631ADE8D0`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

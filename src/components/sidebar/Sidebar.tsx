@@ -4,7 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
 import { ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL } from "lucide-react";
 import { SIDEBAR_BRAND_TITLE, SIDEBAR_SPONSOR_HINT } from "../sponsor/sponsorConfig";
-import { ALLOW_ADULT_MODULES, ALLOW_THIRD_PARTY_SOURCES } from "../../lib/storeEdition";
+import { ALLOW_JAVHUB, ALLOW_THIRD_PARTY_SOURCES } from "../../lib/storeEdition";
 
 /** 侧边栏单条导航项：统一处理选中态、无障碍角色与键盘回车/空格触发。 */
 function SideNavItem({
@@ -169,8 +169,8 @@ export function Sidebar({
           onSelect={onOpenGallery}
         />
       )}
-      {/* [lc-1907] JavHub：番号识别 + 番号刮削的条目页（扫描分流结果都在这）；商店版移除 */}
-      {ALLOW_ADULT_MODULES && (
+      {/* [lc-1907] JavHub：番号识别 + 番号刮削的条目页（扫描分流结果都在这）；商店版完整保留 */}
+      {ALLOW_JAVHUB && (
         <SideNavItem
           active={activeGuid === "_javhub"}
           icon={<IcoJavHubL size={15} strokeWidth={1.8} />}

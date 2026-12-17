@@ -37,8 +37,10 @@ import com.anibox.mobile.ui.components.FnImageMemoryCache
 import com.anibox.mobile.ui.components.LaunchSplashOverlay
 import com.anibox.mobile.ui.player.PlayerPipHelper
 import com.anibox.mobile.ui.theme.AniBoxTheme
+import com.anibox.mobile.ui.theme.LocalThemeTransitionController
 import com.anibox.mobile.ui.theme.ProvideAniBoxLayout
 import com.anibox.mobile.ui.theme.ThemePreferenceStore
+import com.anibox.mobile.ui.theme.ThemeTransitionHost
 
 class MainActivity : ComponentActivity() {
     private lateinit var playerController: MpvPlayerController
@@ -122,69 +124,81 @@ class MainActivity : ComponentActivity() {
             var isDark by remember { mutableStateOf(themeStore.loadDarkTheme()) }
 
             ProvideAniBoxLayout {
-                AniBoxTheme(darkTheme = isDark) {
-                var showLaunchSplash by remember { mutableStateOf(true) }
-                var contentReveal by remember { mutableStateOf(false) }
-                val contentScale by animateFloatAsState(
-                    targetValue = if (contentReveal) 1f else 0.965f,
-                    animationSpec = tween(360, easing = FastOutSlowInEasing),
-                    label = "launch_content_scale",
-                )
-                val contentAlpha by animateFloatAsState(
-                    targetValue = if (contentReveal) 1f else 0.72f,
-                    animationSpec = tween(340, easing = FastOutSlowInEasing),
-                    label = "launch_content_alpha",
-                )
+                ThemeTransitionHost(
+                    isDark = isDark,
+                    onCommitThemeToggle = {
+                        val next = !isDark
+                        isDark = next
+                        themeStore.saveDarkTheme(next)
+                    },
+                ) {
+                    val themeTransitionController = LocalThemeTransitionController.current
+                    AniBoxTheme(darkTheme = isDark) {
+                    var showLaunchSplash by remember { mutableStateOf(true) }
+                    var contentReveal by remember { mutableStateOf(false) }
+                    val contentScale by animateFloatAsState(
+                        targetValue = if (contentReveal) 1f else 0.965f,
+                        animationSpec = tween(360, easing = FastOutSlowInEasing),
+                        label = "launch_content_scale",
+                    )
+                    val contentAlpha by animateFloatAsState(
+                        targetValue = if (contentReveal) 1f else 0.72f,
+                        animationSpec = tween(340, easing = FastOutSlowInEasing),
+                        label = "launch_content_alpha",
+                    )
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                if (showLaunchSplash) {
-                                    scaleX = contentScale
-                                    scaleY = contentScale
-                                    alpha = contentAlpha
-                                }
-                            },
-                    ) {
-                        AppShell(
-                            controller = playerController,
-                            apiClient = apiClient,
-                            mediaRepository = mediaRepository,
-                            session = session,
-                            isDark = isDark,
-                            isInPipMode = isInPipMode,
-                            onPlayerActiveChanged = { active ->
-                                isPlayerActive = active
-                                if (!active) {
-                                    PlayerPipHelper.disableAutoEnter(this@MainActivity)
-                                }
-                            },
-                            onToggleTheme = {
-                                val next = !isDark
-                                isDark = next
-                                themeStore.saveDarkTheme(next)
-                            },
-                            onSaveSession = { newSession ->
-                                sessionStore.save(newSession)
-                                session = newSession
-                            },
-                            onClearSession = {
-                                sessionStore.clear()
-                                session = null
-                            },
-                        )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    if (showLaunchSplash) {
+                                        scaleX = contentScale
+                                        scaleY = contentScale
+                                        alpha = contentAlpha
+                                    }
+                                },
+                        ) {
+                            AppShell(
+                                controller = playerController,
+                                apiClient = apiClient,
+                                mediaRepository = mediaRepository,
+                                session = session,
+                                isDark = isDark,
+                                isInPipMode = isInPipMode,
+                                onPlayerActiveChanged = { active ->
+                                    isPlayerActive = active
+                                    if (!active) {
+                                        PlayerPipHelper.disableAutoEnter(this@MainActivity)
+                                    }
+                                },
+                                onToggleTheme = {
+                                    themeTransitionController?.toggle() ?: run {
+                                        val next = !isDark
+                                        isDark = next
+                                        themeStore.saveDarkTheme(next)
+                                    }
+                                },
+                                onSaveSession = { newSession ->
+                                    sessionStore.save(newSession)
+                                    session = newSession
+                                },
+                                onClearSession = {
+                                    sessionStore.clear()
+                                    session = null
+                                },
+                            )
+                        }
+
+                        if (showLaunchSplash) {
+                            LaunchSplashOverlay(
+                                onExitStarted = { contentReveal = true },
+                                onFinished = { showLaunchSplash = false },
+                            )
+                        }
                     }
-
-                    if (showLaunchSplash) {
-                        LaunchSplashOverlay(
-                            onExitStarted = { contentReveal = true },
-                            onFinished = { showLaunchSplash = false },
-                        )
                     }
                 }
-            }
             }
         }
     }

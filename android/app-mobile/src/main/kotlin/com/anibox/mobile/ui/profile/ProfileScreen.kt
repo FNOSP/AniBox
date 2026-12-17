@@ -269,6 +269,14 @@ fun ProfileScreen(
             iconBgColor = Color(0xFF0090FF),
             onClick = { if (session == null) onOpenLogin() else showHistoryDialog = true },
         ),
+        SettingsRowSpec(
+            title = "外观主题",
+            keywords = "theme dark light 深色 浅色 夜间 护眼",
+            trailingText = if (isDark) "深色" else "浅色",
+            icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+            iconBgColor = Color(0xFF00A2C7),
+            onClick = onToggleTheme,
+        ),
     )
 
     val mediaGroupRows = listOf(
@@ -303,14 +311,6 @@ fun ProfileScreen(
             icon = Icons.Rounded.Settings,
             iconBgColor = Color(0xFF6E56CF),
             onClick = { showSettingsDialog = true },
-        ),
-        SettingsRowSpec(
-            title = "外观主题",
-            keywords = "theme dark light 深色 浅色 夜间 护眼",
-            trailingText = if (isDark) "深色" else "浅色",
-            icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-            iconBgColor = Color(0xFF00A2C7),
-            onClick = onToggleTheme,
         ),
     )
 

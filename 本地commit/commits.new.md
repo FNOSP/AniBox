@@ -24550,3 +24550,13 @@ esourcespp.asar`
   3. 播放列表与卡片直播（webapp）：`PlayerPage` 个人视频位于库根目录时补齐 `ancestorGuid` 兜底枚举播放列表；`PosterCard` 为 `Video` 类型补齐悬停一键直播；同步将 `lc-2898` 非首页深浅模式液体动画修复打入双架构包 `AniBox-1.5.35-all.fpk`
 - 主要文件：`fpk/webapp/src/App.tsx`、`fpk/webapp/src/pages/HomePage.tsx`、`fpk/webapp/src/pages/LibraryPage.tsx`、`fpk/webapp/src/components/home/HomeView.tsx`、`fpk/webapp/src/components/library/LibView.tsx`、`fpk/webapp/src/components/common/PosterCard.tsx`、`fpk/webapp/src/lib/api.ts`、`fpk/webapp/src/platform/index.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/manifest`
 - 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 通过（3.67s）；`build-fpk.exe release --version 1.5.35 --arch all` 注入 5 项密钥并输出 `D:\GitHub\AniBox\release\AniBox-1.5.35-all.fpk`
+
+## lc-2905
+
+- 时间：2026-12-17 16:54
+- 摘要：
+  1. 外观主题位置调整（app-mobile）：手机端 `ProfileScreen` 将「外观主题」从媒体分组移至账号分组紧跟「观影记录」之后；平板端 `TabletProfileSplitScreen` 侧边栏同步将「外观主题」移至「观影记录」紧下方，两端顺序保持一致
+  2. 主题切换圆形揭示动画（app-mobile）：新增 `ThemeTransitionHost`（复用 Compose 1.7 `GraphicsLayer.toImageBitmap()` 快照 + `ClipOp.Difference` 圆形镂空扩散 + `CubicBezierEasing(0.22f, 1f, 0.36f, 1f)` 460ms 过渡），自动捕获用户手指点击坐标作为扩散圆心，单棵 UI 树零重复组合、零状态丢失，并自动适配系统无障碍「移除动画」设置
+  3. 打包与验收：版本号递增至 `v1.18`（`versionCode=19`），归档至 `release/AniBox-1.18.apk` 并覆盖安装冷启动验收
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/theme/ThemeTransitionHost.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/MainActivity.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/TabletProfileSplitScreen.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（28s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.18.apk`（46,783,103 字节，SHA-256 `A4DC69BD945080FF2703E7B7587F6AAB4EEEF03D1EF6CACF6C62FCBD6627BFB4`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

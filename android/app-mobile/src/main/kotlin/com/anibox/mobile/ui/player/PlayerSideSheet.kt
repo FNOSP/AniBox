@@ -98,9 +98,11 @@ fun PlayerSideSheet(
 
     val layout = LocalAniBoxLayout.current
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
+    val isNarrowPortrait = !isTabletUi && layout.widthDp < 500
     val isWideSheet = sheet == PlayerPanelSheet.STATS || sheet == PlayerPanelSheet.SHADER ||
         sheet == PlayerPanelSheet.SKIP || sheet == PlayerPanelSheet.DANMAKU
     val sheetWidth = when {
+        isNarrowPortrait -> (layout.widthDp * 0.86f).dp.coerceIn(280.dp, 360.dp)
         isTabletUi && isWideSheet -> 446.dp
         isTabletUi -> 392.dp
         isWideSheet -> 388.dp
@@ -122,8 +124,12 @@ fun PlayerSideSheet(
                 )
             )
             .padding(
-                start = if (isTabletUi) 88.dp else 82.dp,
-                end = if (isTabletUi) 24.dp else 20.dp,
+                start = when {
+                    isNarrowPortrait -> 24.dp
+                    isTabletUi -> 88.dp
+                    else -> 82.dp
+                },
+                end = if (isTabletUi) 24.dp else 18.dp,
                 top = if (isTabletUi) 22.dp else 16.dp,
                 bottom = if (isTabletUi) 20.dp else 16.dp,
             ),

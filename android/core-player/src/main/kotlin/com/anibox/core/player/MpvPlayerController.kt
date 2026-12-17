@@ -132,6 +132,11 @@ class MpvPlayerController(
                         // Surface 尚在创建中，先暂挂等待 attachSurface 后立即恢复出画
                         pausedWaitingSurface = true
                         runCatching { mpv?.setPropertyBoolean("pause", true) }
+                    } else if (playerActive && !stopRequested) {
+                        // keep-open=yes 播完片尾会自动把 pause 锁为 true，且 loadfile 前设 pause=false 会被 mpv 弹回；
+                        // 新文件加载完成后必须显式解除暂停，确保自动切下一集无需手动点播放即可起播。
+                        pausedWaitingSurface = false
+                        runCatching { mpv?.setPropertyBoolean("pause", false) }
                     }
                     refreshTracks()
                     refreshVideoDimensions()
@@ -453,6 +458,8 @@ class MpvPlayerController(
             error = null,
         )
         instance.command(arrayOf("loadfile", request.url, "replace"))
+        // loadfile 之后再次显式解除暂停，避免上一集处于 keep-open 片尾时前置 pause=false 被弹回
+        instance.setPropertyBoolean("pause", false)
 
         request.subtitlePaths.forEach { path ->
             instance.command(arrayOf("sub-add", path, "auto"))

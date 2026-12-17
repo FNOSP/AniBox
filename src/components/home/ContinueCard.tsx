@@ -91,7 +91,12 @@ export function ContinueCard({
   const [busyMenu, setBusyMenu] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [imgErr, setImgErr] = useState(false);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setImgErr(false);
+  }, [poster]);
 
   useEffect(() => {
     setWatched(initialWatched);
@@ -274,11 +279,18 @@ export function ContinueCard({
       }}
     >
       <div className="poster-box wide">
-        {poster ? (
-          <img src={imgUrl(poster)} loading="lazy" alt={mainTitle} />
+        {poster && !imgErr ? (
+          <img
+            src={imgUrl(poster)}
+            loading="lazy"
+            alt={mainTitle}
+            onError={() => setImgErr(true)}
+          />
         ) : (
-          <div className="poster-empty">
-            <IcoFilmL size={22} strokeWidth={1.8} />
+          <div className="poster-empty poster-empty-wide" aria-hidden="true">
+            <span className="poster-empty-badge">
+              <IcoFilmL size={20} strokeWidth={1.8} />
+            </span>
           </div>
         )}
 

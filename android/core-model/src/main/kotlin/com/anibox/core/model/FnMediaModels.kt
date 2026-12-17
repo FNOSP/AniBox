@@ -71,10 +71,41 @@ data class FnEpisode(
     val watchedSec: Double = 0.0,
     val durationSec: Double = 0.0,
     val watched: Boolean = false,
+    val isFavorite: Boolean = false,
+    val trimId: String = "",
+    val airDate: String = "",
 ) {
     val progress: Float
         get() = if (durationSec > 1.0) (watchedSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
 }
+
+@Serializable
+data class FnMediaFileItem(
+    val mediaGuid: String,
+    val filename: String,
+    val filePath: String,
+    val durationSec: Double = 0.0,
+    val createTimeMs: Long = 0L,
+    val badges: List<String> = emptyList(),
+)
+
+@Serializable
+data class FnScrapHit(
+    val title: String,
+    val sourceId: String,
+    val source: String,
+    val type: String = "TV",
+    val releaseDate: String = "",
+    val overview: String = "",
+    val numberOfSeasons: Int = 0,
+)
+
+@Serializable
+data class FnEpisodeEditFields(
+    val title: String = "",
+    val airDate: String = "",
+    val overview: String = "",
+)
 
 @Serializable
 data class FnPlayInfo(

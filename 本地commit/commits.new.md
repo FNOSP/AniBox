@@ -24756,3 +24756,13 @@ esourcespp.asar`
   1. 修复 `tools/patch-smart-skip-nil-guard.mjs` 在 CI 环境（使用 R2 旧版 `fntv-mpv-config.zip`）下因 `pending_aniskip` 靶串差异导致找不到靶串报错的问题，改为基于新旧版本共有的 `skip_meta_map = meta ... msg.info("收到 skip 元数据, 条目数: " .. n)` 锚点注入 `[lc-2767]` 判空保护
 - 主要文件：`tools/patch-smart-skip-nil-guard.mjs`
 - 验证：本地运行 `node tools/patch-smart-skip-nil-guard.mjs` 幂等跳过通过；推送 `main` 并重跑 GitHub Actions `build-release.yml`
+
+
+## lc-2925
+
+- 时间：2026-12-18 00:16
+- 摘要：
+  1. 提交桌面端版本号升至 `4.7.0` 的清单改动（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`），修复 CI 仍以 `4.6.3` 构建产物的遗漏
+  2. 为 `.github/workflows/build-release.yml` 上传 Release 资产步骤增加逐文件 4 次退避重试，应对 GitHub `uploads.github.com` 偶发 HTTP 500
+- 主要文件：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`.github/workflows/build-release.yml`
+- 验证：提交推送至 `origin/main` 并重新触发 `build-release.yml`（`v4.7.0`）

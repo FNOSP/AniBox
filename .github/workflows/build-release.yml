@@ -395,5 +395,20 @@ jobs:
             echo "::error::无可上传文件"
             exit 1
           fi
-          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          for f in "${files[@]}"; do
+            ok=0
+            for attempt in 1 2 3 4; do
+              echo "上传 $f（第 $attempt 次尝试）..."
+              if gh release upload "$RELEASE_TAG" "$f" --clobber --repo "$GITHUB_REPOSITORY"; then
+                ok=1
+                break
+              fi
+              echo "::warning::上传 $f 失败，等待 $((attempt * 5))s 后重试"
+              sleep $((attempt * 5))
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "::error::上传 $f 连续 4 次失败"
+              exit 1
+            fi
+          done
           echo "已上传 ${#files[@]} 个文件到 $RELEASE_TAG"

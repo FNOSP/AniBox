@@ -24677,3 +24677,12 @@ esourcespp.asar`
   4. 打包与验收：版本号递增至 `v1.27`（`versionCode=28`），归档至 `release/AniBox-1.27.apk` 并覆盖安装、冷启动拉起模拟器验收
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdatePromptDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ReleaseNotesView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（27s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.27.apk`（46,904,995 字节，SHA-256 `4FBA6639E00CF3636130F93F3402FB41E232B7E066B966CAAA68E41E63B2FC61`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2917
+
+- 时间：2026-12-17 20:49
+- 摘要：
+  1. 更新项目发版规则（`AGENTS.md`）：将 Web 端与手机端版本规则改为「没说发布严禁提升版本号」，仅在用户明确要求发布或指定升版时才递增 `versionName`/`versionCode` 与 `fpk/manifest` 版本
+- 主要文件：`AGENTS.md`
+- 验证：已核对规则文本生效

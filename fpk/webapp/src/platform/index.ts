@@ -130,28 +130,34 @@ function buildItemListBody(
   // 传库 guid 服务端返回 0 条）
   const pageSize = Math.max(1, Math.min(200, Number(a?.pageSize) > 0 ? Number(a?.pageSize) : 60));
   if (a?.parentGuid != null) {
-    return {
+    const body: Record<string, unknown> = {
       parent_guid: a.parentGuid,
       exclude_grouped_video: 0,
       sort_type: "ASC",
       sort_column: "sort_title",
       page_size: pageSize,
       page: a?.page ?? 1,
-      tags: { type: BROWSE_TYPES },
     };
+    if (!a?.noTypeFilter) {
+      body.tags = { type: BROWSE_TYPES };
+    }
+    return body;
   }
-  const tags: Record<string, unknown> = { type: BROWSE_TYPES };
+  const tags: Record<string, unknown> = a?.noTypeFilter ? {} : { type: BROWSE_TYPES };
   mergeFilters(tags, a?.filters);
   const sortColumn = SORT_COLS.includes(a?.sortColumn) ? a.sortColumn : "create_time";
-  return {
+  const body: Record<string, unknown> = {
     ancestor_guid: a?.ancestorGuid ?? a?.parentGuid ?? null,
-    exclude_grouped_video: 1,
+    exclude_grouped_video: a?.noTypeFilter ? 0 : 1,
     sort_type: a?.sortType === "ASC" ? "ASC" : "DESC",
     sort_column: sortColumn,
     page_size: pageSize,
     page: a?.page ?? 1,
-    tags,
   };
+  if (Object.keys(tags).length > 0) {
+    body.tags = tags;
+  }
+  return body;
 }
 
 function mergeFilters(tags: Record<string, unknown>, filters: any): void {

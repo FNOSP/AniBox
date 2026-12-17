@@ -98,7 +98,17 @@ export function LibView({
   /** [lc-1727] 按当前入口（库根 / 文件夹 / 收藏 / 分类）取第 page 页。 */
   const fetchPage = useCallback(
     async (parentGuid: string | null, page: number): Promise<LibPage> => {
-      if (parentGuid) return fetchLibPage(lib.guid, parentGuid, page);
+      if (parentGuid) {
+        const res = await fetchLibPage(lib.guid, parentGuid, page);
+        if (page === 1 && res.list.length === 0) {
+          // 个人媒体库子目录 / 特殊目录可能包含非默认白名单类型或需要 ancestor_guid：依次兜底重查
+          const relaxed = await fetchLibPage(lib.guid, parentGuid, 1, null, null, null, true).catch(() => null);
+          if (relaxed && relaxed.list.length > 0) return relaxed;
+          const byAncestor = await fetchLibPage(parentGuid, null, 1, null, "sort_title", "ASC", true).catch(() => null);
+          if (byAncestor && byAncestor.list.length > 0) return byAncestor;
+        }
+        return res;
+      }
       // 虚拟库根层：收藏 / 全局分类浏览
       if (lib.guid === "_fav") {
         const d = await invoke<{ total?: number; list?: MediaItem[] | null }>("get_favorites", { page });
@@ -262,10 +272,10 @@ export function LibView({
   }, [loading, loadMore, items.length, moreBusy, moreErr]);
 
   async function openItem(item: MediaItem) {
-    // 只有未识别文件夹（Directory）继续逐层钻取；
+    // 未识别文件夹（Directory / Folder）继续逐层钻取；
     // TV/Movie/Episode/Video 一律进详情页 —— 已识别剧集的「季/集」由详情页走
     // season/list + episode/list 获取，item/list 白名单里根本没有 Season/Episode。
-    if (item.type !== "Directory") {
+    if (item.type !== "Directory" && item.type !== "Folder") {
       onOpenItem(item);
       return;
     }
@@ -276,7 +286,14 @@ export function LibView({
   }
 
   function pop() {
-    // 返回上一层：该层列表还缓存在 levels 里，直接弹栈即可
+    // 返回上一层：立刻作废仍在飞的子目录请求并清零加载/错误态，零延迟还原上一层缓存列表
+    reqSeq.current += 1;
+    loadingRef.current = false;
+    moreBusyRef.current = false;
+    setLoading(false);
+    setErr("");
+    setMoreBusy(false);
+    setMoreErr("");
     setLevels((ls) => (ls.length > 1 ? ls.slice(0, -1) : ls));
   }
 

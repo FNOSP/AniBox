@@ -89,6 +89,8 @@ export function WebApp() {
   const [page, setPage] = useState<"home" | "discover">("home");
   const [settingsFrom, setSettingsFrom] = useState<WebView>("home");
   const [libs, setLibs] = useState<Lib[]>([]);
+  const [selectedLib, setSelectedLib] = useState<Lib | null>(null);
+  const [libFolder, setLibFolder] = useState<MediaItem | null>(null);
   const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
   const [detailFrom, setDetailFrom] = useState<DetailFrom>("home");
   const [personTarget, setPersonTarget] = useState<PersonTarget | null>(null);
@@ -491,6 +493,15 @@ export function WebApp() {
     [openItem, detailFrom],
   );
   const openLib = useCallback((lib: Lib) => {
+    setSelectedLib(lib);
+    setLibFolder(null);
+    setPage("home");
+    setView("lib");
+    location.hash = `#lib/${lib.guid}`;
+  }, []);
+  const openLibFolder = useCallback((lib: Lib, folder: MediaItem) => {
+    setSelectedLib(lib);
+    setLibFolder(folder);
     setPage("home");
     setView("lib");
     location.hash = `#lib/${lib.guid}`;
@@ -683,9 +694,9 @@ export function WebApp() {
 
   // 侧栏 activeGuid（对齐桌面语义）
   const activeLib = useMemo(
-    () => libs.find((l) => location.hash.startsWith(`#lib/${l.guid}`)) ?? null,
+    () => selectedLib ?? libs.find((l) => location.hash.startsWith(`#lib/${l.guid}`)) ?? null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [libs, location.hash],
+    [selectedLib, libs, location.hash],
   );
   const sidebarActive = useMemo(() => {
     if (view === "home") return null;
@@ -945,6 +956,7 @@ export function WebApp() {
               reportErr={reportErr}
               onOpenItem={openItem}
               onOpenLib={openLib}
+              onOpenFolder={openLibFolder}
               onPlay={openPlayer}
               onOpenPerson={openPerson}
               onOpenSettings={openSettings}
@@ -961,6 +973,12 @@ export function WebApp() {
         {view === "lib" && (
           <LibraryPage
             libs={libs}
+            activeLib={activeLib}
+            initialFolder={libFolder}
+            onBackHome={() => {
+              setLibFolder(null);
+              navTo("home");
+            }}
             reportErr={reportErr}
             onOpenItem={(it) => openItem(it, "lib")}
             onPlay={openPlayer}

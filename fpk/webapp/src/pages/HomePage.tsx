@@ -38,6 +38,7 @@ export function HomePage({
   reportErr,
   onOpenItem,
   onOpenLib,
+  onOpenFolder,
   onPlay,
   onOpenPerson,
   onOpenSettings,
@@ -56,6 +57,7 @@ export function HomePage({
   reportErr: (e: unknown, ctx?: string) => void;
   onOpenItem: (item: MediaItem) => void;
   onOpenLib: (lib: Lib) => void;
+  onOpenFolder?: (lib: Lib, folder: MediaItem) => void;
   onPlay: (t: PlayTarget) => void;
   onOpenPerson: (t: PersonTarget) => void;
   onOpenSettings: () => void;
@@ -501,7 +503,7 @@ export function HomePage({
       launchPage={settings.launchPage === "discover" ? "home" : (settings.launchPage as any) ?? "home"}
       libRows={libRows}
       onOpenLib={onOpenLib}
-      onOpenFolder={(lib) => onOpenLib(lib)}
+      onOpenFolder={(lib, folder) => (onOpenFolder ? onOpenFolder(lib, folder) : onOpenLib(lib))}
       onPlay={onPlay as any}
       onOpenItem={onOpenItem}
       onHeroTone={onHeroTone}

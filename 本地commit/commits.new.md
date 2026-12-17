@@ -24540,3 +24540,13 @@ esourcespp.asar`
   1. 播放器自动起播（core-player）：`MpvPlayerController` 在 `loadfile` 之后与 `MPV_EVENT_FILE_LOADED` 回调中双保险显式设置 `pause=false`，修复 `keep-open=yes` 播完片尾自动锁 `pause=true` 导致自动切下一集后停在暂停态需手动点播放的问题；版本递增至 `v1.17`（`versionCode=18`）
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（21s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.17.apk` 并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+## lc-2904
+
+- 时间：2026-12-17 15:43
+- 摘要：
+  1. 个人文件夹导航与钻取（webapp）：修复首页点击个人库文件夹丢失 `folder` 参数的问题，补齐 `App` `openLibFolder`/`selectedLib`/`libFolder` 状态透传与 `LibraryPage` `key`/`initialFolder`/`onBackHome`（移除冗余首屏请求）
+  2. 空目录兜底与零延迟返回（webapp）：`LibView` 兼容 `Directory`/`Folder` 类型，钻取返回空时依次兜底无 `tags.type` 过滤与 `ancestorGuid` 查询；`pop()` 返回上一级立刻递增 `reqSeq` 并清零 `loading`/`err`/`moreBusy`，彻底消除返回上一级长时间卡在「加载中…」的问题
+  3. 播放列表与卡片直播（webapp）：`PlayerPage` 个人视频位于库根目录时补齐 `ancestorGuid` 兜底枚举播放列表；`PosterCard` 为 `Video` 类型补齐悬停一键直播；同步将 `lc-2898` 非首页深浅模式液体动画修复打入双架构包 `AniBox-1.5.35-all.fpk`
+- 主要文件：`fpk/webapp/src/App.tsx`、`fpk/webapp/src/pages/HomePage.tsx`、`fpk/webapp/src/pages/LibraryPage.tsx`、`fpk/webapp/src/components/home/HomeView.tsx`、`fpk/webapp/src/components/library/LibView.tsx`、`fpk/webapp/src/components/common/PosterCard.tsx`、`fpk/webapp/src/lib/api.ts`、`fpk/webapp/src/platform/index.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/manifest`
+- 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 通过（3.67s）；`build-fpk.exe release --version 1.5.35 --arch all` 注入 5 项密钥并输出 `D:\GitHub\AniBox\release\AniBox-1.5.35-all.fpk`

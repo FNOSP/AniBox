@@ -123,7 +123,7 @@ export function PosterCard({
   onFavoriteChange?: (item: MediaItem, favorited: boolean) => void;
 }) {
   const isRealMedia = REAL_MEDIA_TYPES.has(item.type ?? "");
-  const isPlayable = item.type === "Movie" || item.type === "Episode";
+  const isPlayable = item.type === "Movie" || item.type === "Episode" || item.type === "Video";
   const canManageFn = isRealMedia && !isExternalGuid(item.guid ?? "");
   const progress =
     item.ts && item.duration && item.duration > 0 ? Math.min(100, (item.ts / item.duration) * 100) : 0;

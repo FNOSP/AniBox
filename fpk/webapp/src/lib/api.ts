@@ -17,6 +17,7 @@ export async function fetchLibPage(
   filters?: Record<string, unknown> | null,
   sortColumn?: string | null,
   sortType?: string | null,
+  noTypeFilter?: boolean,
 ): Promise<LibPage> {
   const d = await invoke<{ list?: MediaItem[] | null; total?: number }>("get_items", {
     ancestorGuid: parentGuid === null ? libGuid : null,
@@ -25,6 +26,7 @@ export async function fetchLibPage(
     filters: filters ?? null,
     sortColumn: sortColumn ?? null,
     sortType: sortType ?? null,
+    noTypeFilter: noTypeFilter ?? false,
   });
   return { list: d.list ?? [], total: Number(d.total ?? 0) || 0 };
 }

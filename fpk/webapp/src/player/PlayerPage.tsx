@@ -606,18 +606,36 @@ export function PlayerPage({
             parentGuid = String(d?.parent_guid ?? parentGuid ?? "");
           }
           if (parentGuid && parentGuid !== curGuid) {
-            const dirResp = await invoke<any>("get_items", {
-              parentGuid,
-              page: 1,
-              pageSize: 200,
-            }).catch(() => null);
+            const pickList = (resp: any): any[] => {
+              const dirData = resp?.data ?? resp ?? {};
+              return Array.isArray(dirData?.list)
+                ? dirData.list
+                : Array.isArray(dirData)
+                  ? dirData
+                  : [];
+            };
+            let rawList = pickList(
+              await invoke<any>("get_items", {
+                parentGuid,
+                page: 1,
+                pageSize: 200,
+              }).catch(() => null),
+            );
             if (dead) return;
-            const dirData = dirResp?.data ?? dirResp ?? {};
-            const rawList: any[] = Array.isArray(dirData?.list)
-              ? dirData.list
-              : Array.isArray(dirData)
-                ? dirData
-                : [];
+            if (rawList.length === 0) {
+              // 个人视频直放于媒体库根目录时，parent_guid 为库 guid 会返回空，兜底改走 ancestorGuid
+              rawList = pickList(
+                await invoke<any>("get_items", {
+                  ancestorGuid: parentGuid,
+                  page: 1,
+                  pageSize: 200,
+                  sortColumn: "sort_title",
+                  sortType: "ASC",
+                  noTypeFilter: true,
+                }).catch(() => null),
+              );
+              if (dead) return;
+            }
             const siblings = rawList
               .filter((x: any) => {
                 const t = String(x?.type ?? "");

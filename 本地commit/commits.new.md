@@ -24641,3 +24641,16 @@ esourcespp.asar`
   2. 打包与验收：版本号递增至 `v1.23`（`versionCode=24`），归档至 `release/AniBox-1.23.apk` 并覆盖安装、冷启动拉起模拟器验收
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerGestureOverlay.kt`、`android/app-mobile/build.gradle.kts`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（22s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.23.apk`（46,863,663 字节，SHA-256 `5DE567A33D8C277025F8B9264876C1D6F3E65409A5A11D065AB6653DB743B828`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2914
+
+- 时间：2026-12-17 20:20
+- 摘要：
+  1. 媒体库列表滚动位置记忆（app-mobile）：`AppShell` 在媒体库进入详情页及播放器期间全程保活 `LibraryDetailScreen`（返回 0ms 原位恢复滚动位置与已加载分页）；`LibraryDetailScreen` 增加 `isActive` 管控 `BackHandler`，并在子文件夹钻取与返回时逐层保存/恢复 `LazyGridState` 滚动偏移
+  2. 播放器手势与控制栏动画优化（app-mobile）：`PlayerGestureOverlay` 改用自定义 `awaitEachGesture` 手势判定，将双击窗口收紧至 180ms（锁屏与侧栏打开时单击 0ms 响应），避免快速开关控制栏误触双击暂停；`PlayerScreen` 控制栏及抽屉显隐动画缩短至 120–180ms
+  3. 字幕字号调节与外挂字幕管理（core-model / core-player / app-mobile）：`MpvTrack` 增加 `external` 标识，`MpvPlayerController` 新增 `setSubtitleScale`（0.5x–2.5x）与安全的外挂字幕替换机制；`PlayerPrefStore` 持久化字幕缩放比例；`PlayerSideSheet` 字幕面板顶部新增字号滑块与 A-/A+/重置快捷控制
+  4. 外挂字幕自动加载与字幕/音轨选择记忆（app-mobile）：新增 `TrackPreferenceMemoryStore` 按单集与同系列持久化字幕/音轨偏好并提供 `jpsc`/`jptc`/简繁中文外挂字幕智能优选与跨集匹配；`PlayerScreen` 接入自动恢复音轨与字幕、首次播放自动挂载外挂字幕闭环
+  5. 打包与验收：版本号递增至 `v1.24`（`versionCode=25`），归档至 `release/AniBox-1.24.apk` 并覆盖安装、冷启动拉起模拟器验收
+- 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/FnMediaModels.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/LibraryDetailScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerGestureOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSideSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/TrackPreferenceMemoryStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlayerPrefStore.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL（35s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.24.apk`（46,897,895 字节，SHA-256 `AD5D1A6035538D5BF38D8CDC0584E9F818D89A0E9B46A9485B17E9D689388957`）并覆盖安装、冷启动拉起模拟器 `127.0.0.1:16384`

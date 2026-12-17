@@ -82,6 +82,8 @@ private data class LibraryLevelState(
     val total: Int = 0,
     val currentPage: Int = 0,
     val hasMore: Boolean = true,
+    val scrollIndex: Int = 0,
+    val scrollOffset: Int = 0,
 )
 
 /**
@@ -97,6 +99,7 @@ fun LibraryDetailScreen(
     session: FnSession,
     repository: FnMediaRepository,
     initialFolder: FnMediaItem? = null,
+    isActive: Boolean = true,
     onBack: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onOpenPlayer: (String) -> Unit = onOpenDetail,
@@ -141,14 +144,21 @@ fun LibraryDetailScreen(
             }
             selectedLetter != null -> selectedLetter = null
             levels.size > 1 -> {
-                levels = levels.dropLast(1)
+                val popped = levels.dropLast(1)
+                val targetLevel = popped.last()
+                levels = popped
                 errorMsg = null
+                scope.launch {
+                    runCatching {
+                        gridState.scrollToItem(targetLevel.scrollIndex, targetLevel.scrollOffset)
+                    }
+                }
             }
             else -> onBack()
         }
     }
 
-    BackHandler { popOrBack() }
+    BackHandler(enabled = isActive) { popOrBack() }
 
     fun loadNextPage(targetLevelId: Int = currentLevel.id) {
         val lv = levels.firstOrNull { it.id == targetLevelId } ?: return
@@ -234,11 +244,17 @@ fun LibraryDetailScreen(
 
     fun openFolder(folder: FnMediaItem) {
         val newId = nextLevelId++
+        val savedIndex = gridState.firstVisibleItemIndex
+        val savedOffset = gridState.firstVisibleItemScrollOffset
         searchOpen = false
         searchQuery = ""
         selectedLetter = null
         errorMsg = null
-        levels = levels + LibraryLevelState(id = newId, folder = folder)
+        val updatedStack = levels.dropLast(1) + levels.last().copy(
+            scrollIndex = savedIndex,
+            scrollOffset = savedOffset,
+        )
+        levels = updatedStack + LibraryLevelState(id = newId, folder = folder)
         scope.launch {
             runCatching { gridState.scrollToItem(0) }
         }

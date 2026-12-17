@@ -217,7 +217,7 @@ fun HomeGuestView(
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "编译时间 ${BuildConfig.BUILD_TIME}  ${BuildConfig.BUILD_TYPE}",
+                text = "编译时间 ${BuildConfig.BUILD_TIME}",
                 fontSize = 10.sp,
                 color = palette.text3,
                 textAlign = TextAlign.Center,

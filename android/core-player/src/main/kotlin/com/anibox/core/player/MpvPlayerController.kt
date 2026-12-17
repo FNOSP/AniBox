@@ -481,7 +481,9 @@ class MpvPlayerController(
             return
         }
         val paused = instance.getPropertyBoolean("pause") ?: false
-        instance.setPropertyBoolean("pause", !paused)
+        val nextPaused = !paused
+        instance.setPropertyBoolean("pause", nextPaused)
+        _state.value = _state.value.copy(isPlaying = !nextPaused)
     }
 
     fun pause() {

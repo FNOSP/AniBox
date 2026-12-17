@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@/platform";
 import { Star as IcoStarL } from "lucide-react";
 import { PlayGlyph } from "../common/PlayGlyph";
-import { imgUrl, tmdbImg } from "../../lib/images";
+import { imgUrl, tmdbBackdropSize, tmdbImg } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";
 import { useAdaptiveTone } from "../../lib/adaptiveTone";
 import { TmdbCreditPerson } from "../../types";
@@ -118,7 +118,7 @@ export function MovieHero({
   // [lc-1662] 头图轮播：backdrop 第一张，4K 剧照依次加入（stills 是 TMDB file_path，
   //   这里统一拼成 original 代理 URL）。去重 + 去空，保证不会出现空白帧。
   const stillUrls = stills
-    .map((p) => (p.startsWith("http") ? p : tmdbImg(p, "original")))
+    .map((p) => (p.startsWith("http") ? p : tmdbImg(p, tmdbBackdropSize())))
     .filter(Boolean);
   const slides = Array.from(new Set([backdrop, ...stillUrls].filter(Boolean)));
   const slideKey = slides.join("|");

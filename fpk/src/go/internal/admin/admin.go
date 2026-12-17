@@ -61,6 +61,7 @@ var userPrefSettingKeys = map[string]bool{
 	"movieDetailStyle":      true,
 	"carouselLogo":          true,
 	"carouselLogoEnabled":   true,
+	"hdStills4k":            true,
 	"carouselStyle":         true,
 	"launchPage":            true,
 	"detailBoxless":         true,

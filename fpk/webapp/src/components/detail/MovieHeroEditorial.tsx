@@ -17,7 +17,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Star as IcoStarL } from "lucide-react";
 import { PlayGlyph } from "../common/PlayGlyph";
-import { imgUrl, tmdbImg } from "../../lib/images";
+import { imgUrl, tmdbBackdropSize, tmdbImg } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";
 // [lc-2396] 国家/语言/状态 → 中文映射提到 lib/region.ts（Polaris 详情页共用同一份，
 //   两处各存一份必然漂移）。映射表内容与搬移前完全一致。
@@ -174,7 +174,7 @@ export function MovieHeroEditorial({
      所以优先用横图：背板 → 剧照（都是 16:9/2.35:1 原生横图），
      竖版海报（2:3）排最后兜底 —— 它被 cover 裁进 16:9 会损失大半画面，
      只在完全没有横图时才用它，避免空白。 */
-  const stillUrls = stills.map((p) => (p.startsWith("http") ? p : tmdbImg(p, "original"))).filter(Boolean);
+  const stillUrls = stills.map((p) => (p.startsWith("http") ? p : tmdbImg(p, tmdbBackdropSize()))).filter(Boolean);
   const posterUrl = poster ? imgUrl(poster) : "";
   const slides = Array.from(new Set([backdrop, ...stillUrls, posterUrl].filter(Boolean)));
   const slideKey = slides.join("|");

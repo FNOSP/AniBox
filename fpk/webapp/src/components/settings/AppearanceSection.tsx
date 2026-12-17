@@ -112,6 +112,16 @@ export function AppearanceSection({
           }
         />
         <SettingsRow
+          label="4K 高清剧照"
+          control={
+            <SettingsSwitch
+              ariaLabel="4K 高清剧照"
+              checked={!!settings.hdStills4k}
+              onChange={(v) => void patchSettings({ hdStills4k: v })}
+            />
+          }
+        />
+        <SettingsRow
           label="详情页版式"
           control={
             <SettingsSegmented

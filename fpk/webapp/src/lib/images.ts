@@ -67,6 +67,37 @@ export function bgmImg(u?: string | null): string {
  *  [lc-128] 不再让 WebView 直连 tmdb.690075.xyz：命中本地磁盘就**绝不重复请求**（用户要求
  *  「拉了就本地缓存不要多拉」），且镜像/域名变更只改 Rust 一处。 */
 
+const HD_STILLS_4K_STORAGE_KEY = "anibox.hdStills4k";
+
+let hdStills4kFlag: boolean | null = null;
+
+/** 读取是否开启「4K 高清剧照」（优先读内存态，其次读 localStorage 同步镜像）。 */
+export function isHdStills4kEnabled(): boolean {
+  if (hdStills4kFlag !== null) return hdStills4kFlag;
+  try {
+    hdStills4kFlag = localStorage.getItem(HD_STILLS_4K_STORAGE_KEY) === "1";
+  } catch {
+    hdStills4kFlag = false;
+  }
+  return hdStills4kFlag;
+}
+
+/** 同步「4K 高清剧照」开关状态并写入 localStorage，确保首屏同步渲染立即可读。 */
+export function setHdStills4kEnabled(enabled: boolean): void {
+  const next = Boolean(enabled);
+  hdStills4kFlag = next;
+  try {
+    localStorage.setItem(HD_STILLS_4K_STORAGE_KEY, next ? "1" : "0");
+  } catch {
+    /* localStorage 不可用时静默忽略 */
+  }
+}
+
+/** 详情页头图 / 首页轮播等全屏横图的 TMDB 尺寸档位：开启 4K 返回 original，否则 w1280。 */
+export function tmdbBackdropSize(): "original" | "w1280" {
+  return isHdStills4kEnabled() ? "original" : "w1280";
+}
+
 export function tmdbImg(path: string, size: string): string {
   const p = path.startsWith("/") ? path : `/${path}`;
   return imgUrl(`/__tmdb/t/p/${size}${p}`);

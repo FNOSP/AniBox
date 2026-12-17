@@ -11,7 +11,7 @@ import type { DeleteMediaTarget } from "../components/common/DeleteMediaModal";
 import { HomeSkeleton } from "../components/home/HomeSkeleton";
 import { rememberTmdbId, setCachedTmdb } from "../components/detail/detailVisualCache";
 import { fetchLibPage } from "../lib/api";
-import { pickImgStr, pickLargestImg, tmdbImg } from "../lib/images";
+import { pickImgStr, pickLargestImg, tmdbBackdropSize, tmdbImg } from "../lib/images";
 import { pick } from "../lib/format";
 import { tmdbHeroMeta, type HeroMeta } from "../lib/heroMeta";
 import {
@@ -281,7 +281,7 @@ export function HomePage({
               enrich[v.guid] = { ...(enrich[v.guid] ?? {}), tmdb_id: v.tmdbId };
             }
             if (v.backdrop) {
-              const u = tmdbImg(v.backdrop, "original");
+              const u = tmdbImg(v.backdrop, tmdbBackdropSize());
               finalBds[v.guid] = u;
               entry.backdrop = u;
             } else if (fnBds[v.guid]) {

@@ -10,6 +10,7 @@ import { useFeedbackUnread } from "./hooks/useFeedbackUnread";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "./platform";
 import { getLiveVersion } from "./platform/api-app";
+import { setHdStills4kEnabled } from "./lib/images";
 import { listen } from "./platform/events";
 import { TitleBar } from "./components/shell/TitleBar";
 import { NavCapsule } from "./components/shell/NavCapsule";
@@ -156,6 +157,9 @@ export function WebApp() {
   const [detailHeroSrc, setDetailHeroSrc] = useState<string | null>(null);
   const onHomeHeroSrc = useCallback((src: string | null) => setHomeHeroSrc(src), []);
   const onDetailAmbientSrc = useCallback((src: string | null) => setDetailHeroSrc(src), []);
+  useEffect(() => {
+    setHdStills4kEnabled(!!settings.hdStills4k);
+  }, [settings.hdStills4k]);
   useEffect(() => {
     const enabled = (settings.detailStyle ?? "polaris") === "polaris" && !settings.perfMode;
     if (!enabled) {

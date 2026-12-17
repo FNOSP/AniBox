@@ -97,6 +97,8 @@ import {
   NAS_HERO_IMG_WIDTH,
   pickImgStr,
   pickLargestImg,
+  setHdStills4kEnabled,
+  tmdbBackdropSize,
   tmdbImg,
 } from "./lib/images";
 import { DUR, prefersReducedMotion } from "./lib/motion";
@@ -335,7 +337,8 @@ function App() {
   // 性能模式：html.perf 类驱动全局降级（CSS 见 App.css [lc-1437]）
   useEffect(() => {
     document.documentElement.classList.toggle("perf", settings.perfMode);
-  }, [settings.perfMode]);
+    setHdStills4kEnabled(!!settings.hdStills4k);
+  }, [settings.perfMode, settings.hdStills4k]);
   // 界面透明度：把百分比写到根元素 CSS 变量，.app-shell / .sidebar 的 rgb(... / alpha) 直接读取。
   // 用 useLayoutEffect：首帧就用固定值，避免"先 90% 再跳变"。
   // **产品要求：锁死 85**（侧栏 +4% → 89%），不受设置滑块影响，见 lib/uiOpacity.ts。
@@ -1010,7 +1013,7 @@ function App() {
               enrich[v.guid] = { ...(enrich[v.guid] ?? {}), tmdb_id: v.tmdbId };
             }
             if (v.backdrop) {
-              const u = tmdbImg(v.backdrop, "w1280");
+              const u = tmdbImg(v.backdrop, tmdbBackdropSize());
               finalBds[v.guid] = u;
               entry.backdrop = u;
             } else if (fnBds[v.guid]) {
@@ -1202,7 +1205,7 @@ function App() {
           used.add(id);
           const guid = `guest-tmdb-${id}`;
           const posterUrl = it.poster ? tmdbImg(it.poster, "w500") : undefined;
-          const bdUrl = it.backdropPath ? tmdbImg(it.backdropPath, "w1280") : undefined;
+          const bdUrl = it.backdropPath ? tmdbImg(it.backdropPath, tmdbBackdropSize()) : undefined;
           items.push({
             guid,
             title,
@@ -1235,7 +1238,7 @@ function App() {
           used.add(id);
           const guid = `guest-tmdb-${id}`;
           const posterUrl = it.poster ? tmdbImg(it.poster, "w500") : undefined;
-          const bdUrl = it.backdropPath ? tmdbImg(it.backdropPath, "w1280") : undefined;
+          const bdUrl = it.backdropPath ? tmdbImg(it.backdropPath, tmdbBackdropSize()) : undefined;
           items.push({
             guid,
             title,

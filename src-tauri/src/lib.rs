@@ -316,6 +316,7 @@ async fn save_config(app: AppHandle, state: State<'_, AppState>, config: Config)
         config.exit_mode = cur.exit_mode.clone();
         config.perf_mode = cur.perf_mode;
         config.carousel_logo = cur.carousel_logo;
+        config.hd_stills_4k = cur.hd_stills_4k;
         // [lc-2293] 电影详情页版式同样只由 set_settings 修改（lc-2247 加入时漏了这条，
         // 登录页旧快照回写会把用户手选的 classic 冲回默认值）
         config.movie_detail_style = cur.movie_detail_style.clone();
@@ -4282,6 +4283,7 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
         "exitMode": cfg.exit_mode,
         "perfMode": cfg.perf_mode,
         "carouselLogo": cfg.carousel_logo,
+        "hdStills4k": cfg.hd_stills_4k,
         // [lc-2423] 首页轮播样式：misty（默认）/ spotlight（放映厅）
         //   ⚠ 之前 set_settings 的返回体有它、get_settings 漏了 → 启动时读不到，
         //   界面回落成 localStorage/默认的 misty（用户报「打开又变回原海报样式」）。
@@ -4376,6 +4378,9 @@ async fn set_settings(
     }
     if let Some(v) = arg.get("carouselLogo") {
         cfg.carousel_logo = v.as_bool().ok_or("carouselLogo 必须是布尔值")?;
+    }
+    if let Some(v) = arg.get("hdStills4k") {
+        cfg.hd_stills_4k = v.as_bool().ok_or("hdStills4k 必须是布尔值")?;
     }
     // [lc-2247] 电影详情页版式：classic（默认，满幅头图）| editorial（双栏杂志风）。
     // 非法值直接报错，不静默回落 —— 与其它设置项的校验口径一致。
@@ -4672,6 +4677,7 @@ async fn set_settings(
         "exitMode": cfg.exit_mode,
         "perfMode": cfg.perf_mode,
         "carouselLogo": cfg.carousel_logo,
+        "hdStills4k": cfg.hd_stills_4k,
         "movieDetailStyle": cfg.movie_detail_style,
         // [lc-2372] 首页轮播样式：misty（横滑，默认）/ spotlight（Polaris 放映厅）
         "carouselStyle": cfg.carousel_style,

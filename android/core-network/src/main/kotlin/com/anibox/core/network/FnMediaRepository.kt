@@ -541,11 +541,13 @@ class FnMediaRepository(
             val res = o.str("resolution_type") ?: o.str("resolution").orEmpty()
             val codec = o.str("codec_name") ?: o.str("codec").orEmpty()
             val hdr = o.str("color_range_type").orEmpty()
+            val mg = o.str("media_guid") ?: o.str("guid").orEmpty()
             FnTrackItem(
-                guid = o.str("media_guid") ?: o.str("guid").orEmpty(),
+                guid = mg,
                 title = listOf(res, codec.uppercase(), hdr).filter { it.isNotBlank() }.joinToString("  "),
                 codec = codec,
                 detail = o.str("display_aspect_ratio").orEmpty(),
+                mediaGuid = mg,
             )
         }
         val audios = (data["audio_streams"] as? JsonArray).orEmpty().mapNotNull { el ->
@@ -560,19 +562,30 @@ class FnMediaRepository(
                 },
                 language = lang,
                 codec = codec,
+                mediaGuid = o.str("media_guid").orEmpty(),
             )
         }
+        val extSubSuffixes = listOf(".srt", ".ass", ".ssa", ".vtt", ".sub", ".sup")
         val subs = (data["subtitle_streams"] as? JsonArray).orEmpty().mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val lang = o.str("language").orEmpty()
             val codec = o.str("codec_name") ?: o.str("format").orEmpty()
+            val rawTitle = o.str("title").orEmpty()
+            val isExtFlag = (o["extra_file"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() == 1 ||
+                (o["extra_file"] as? JsonPrimitive)?.booleanOrNull == true ||
+                (o["is_external"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() == 1 ||
+                (o["is_external"] as? JsonPrimitive)?.booleanOrNull == true ||
+                !o.str("url").isNullOrBlank() ||
+                extSubSuffixes.any { rawTitle.trim().endsWith(it, ignoreCase = true) }
             FnTrackItem(
                 guid = o.str("guid").orEmpty(),
-                title = o.str("title").orEmpty().ifBlank {
+                title = rawTitle.ifBlank {
                     listOf(lang.uppercase(), codec.uppercase()).filter { it.isNotBlank() }.joinToString("  ")
                 },
                 language = lang,
                 codec = codec,
+                mediaGuid = o.str("media_guid").orEmpty(),
+                isExternal = isExtFlag,
             )
         }
 
@@ -587,11 +600,27 @@ class FnMediaRepository(
                 val fn = fp.substringAfterLast('/').substringAfterLast('\\')
                     .ifBlank { fObj.str("name").orEmpty() }
                 val fSize = (fObj["size"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
+                val fFormat = fObj.str("format").orEmpty()
+                    .ifBlank { fn.substringAfterLast('.', "") }
+                    .uppercase()
+                val fDuration = (fObj["duration"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: 0.0
+                val fBitrate = (fObj["bitrate"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
                 val isStrm = fn.endsWith(".strm", ignoreCase = true) || fp.endsWith(".strm", ignoreCase = true)
                 val vObj = videoByMediaGuid[mg] ?: videoArr.getOrNull(idx)
                 val res = vObj?.str("resolution_type") ?: vObj?.str("resolution").orEmpty()
                 val codec = (vObj?.str("codec_name") ?: vObj?.str("codec").orEmpty()).uppercase()
                 val hdr = vObj?.str("color_range_type").orEmpty()
+                val vW = (vObj?.get("width") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                val vH = (vObj?.get("height") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                val vResPx = if (vW > 0 && vH > 0) "${vW}×${vH}" else ""
+                val vFps = formatFps(
+                    vObj?.str("avg_frame_rate").orEmpty()
+                        .ifBlank { vObj?.str("r_frame_rate").orEmpty() },
+                )
+                val vBits = (vObj?.get("bits_per_raw_sample") as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                val vBitDepth = if (vBits > 0) "${vBits}-bit" else ""
+                val vAspect = vObj?.str("display_aspect_ratio").orEmpty()
+                val vBps = (vObj?.get("bps") as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
                 val cleanName = fn.substringBeforeLast('.').ifBlank { fn }
                 val specLabel = listOf(res, hdr, codec).filter { it.isNotBlank() }.joinToString(" ")
                 val displayLabel = when {
@@ -605,11 +634,19 @@ class FnMediaRepository(
                         mediaGuid = mg,
                         label = displayLabel,
                         fileName = fn,
+                        filePath = fp,
                         resolution = res,
                         codec = codec,
                         hdr = hdr,
                         sizeBytes = fSize,
                         isStrm = isStrm,
+                        containerFormat = fFormat,
+                        bitrateBps = if (fBitrate > 0L) fBitrate else vBps,
+                        resolutionPx = vResPx,
+                        fpsLabel = vFps,
+                        bitDepth = vBitDepth,
+                        aspectRatio = vAspect,
+                        durationSec = fDuration,
                     ),
                 )
             }
@@ -620,6 +657,17 @@ class FnMediaRepository(
                 val res = vObj.str("resolution_type") ?: vObj.str("resolution").orEmpty()
                 val codec = (vObj.str("codec_name") ?: vObj.str("codec").orEmpty()).uppercase()
                 val hdr = vObj.str("color_range_type").orEmpty()
+                val vW = (vObj["width"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                val vH = (vObj["height"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                val vResPx = if (vW > 0 && vH > 0) "${vW}×${vH}" else ""
+                val vFps = formatFps(
+                    vObj.str("avg_frame_rate").orEmpty()
+                        .ifBlank { vObj.str("r_frame_rate").orEmpty() },
+                )
+                val vBits = (vObj["bits_per_raw_sample"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                val vBitDepth = if (vBits > 0) "${vBits}-bit" else ""
+                val vAspect = vObj.str("display_aspect_ratio").orEmpty()
+                val vBps = (vObj["bps"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
                 val label = listOf(res, hdr, codec).filter { it.isNotBlank() }.joinToString(" ")
                     .ifBlank { "版本 ${size + 1}" }
                 add(
@@ -629,6 +677,11 @@ class FnMediaRepository(
                         resolution = res,
                         codec = codec,
                         hdr = hdr,
+                        bitrateBps = vBps,
+                        resolutionPx = vResPx,
+                        fpsLabel = vFps,
+                        bitDepth = vBitDepth,
+                        aspectRatio = vAspect,
                     ),
                 )
             }

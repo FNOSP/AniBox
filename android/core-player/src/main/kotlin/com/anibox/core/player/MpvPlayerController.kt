@@ -90,6 +90,8 @@ class MpvPlayerController(
     private var currentRequestHintsDv: Boolean = false
     @Volatile
     private var currentRequestHintsHdr: Boolean = false
+    @Volatile
+    private var awaitingNewStartFile: Boolean = false
 
     fun currentGeneration(): Long = playbackGen.get()
 
@@ -104,7 +106,12 @@ class MpvPlayerController(
     private val eventObserver = object : MPVLib.EventObserver {
         override fun event(eventId: Int) {
             when (eventId) {
+                MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
+                    awaitingNewStartFile = false
+                }
+
                 MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                    awaitingNewStartFile = false
                     if (!playerActive && currentSurface == null) {
                         // 仅在播放器已显式退出且无 Surface 时才拦截停止，避免新进播时 Surface 尚未回调就误杀新视频
                         stop()
@@ -155,6 +162,11 @@ class MpvPlayerController(
                 }
 
                 MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
+                    // loadfile ... replace 切换码率/版本/集数时，libmpv 会先为旧流发一次 END_FILE，再为新流发 START_FILE；
+                    // 在新流 START_FILE 到达前收到的 END_FILE 属于旧流正常替换，绝不能误判为新流加载失败。
+                    if (awaitingNewStartFile) {
+                        return
+                    }
                     val wasLoading = _state.value.isLoading
                     val failedBeforeLoad = !loadedCurrentFile && !stopRequested && wasLoading
                     val errMsg = if (failedBeforeLoad) {
@@ -408,6 +420,7 @@ class MpvPlayerController(
         instance.setPropertyString("start", if (pendingResumeSec > 0.5) pendingResumeSec.toString() else "none")
         loadedCurrentFile = false
         stopRequested = false
+        awaitingNewStartFile = true
         userLockedHwdecForCurrentFile = false
         val preHint = inspectRequestColorHints(request)
         currentRequestHintsDv = preHint.isDolbyVision
@@ -567,6 +580,8 @@ class MpvPlayerController(
      */
     fun prepareForSwitch() {
         loadedCurrentFile = false
+        stopRequested = true
+        awaitingNewStartFile = false
         mpv?.setPropertyBoolean("pause", true)
         _state.value = _state.value.copy(
             isLoading = true,
@@ -577,6 +592,11 @@ class MpvPlayerController(
             durationSec = 0.0,
             error = null,
         )
+    }
+
+    /** 切换码率等场景下，提前屏蔽旧转码会话被服务端关闭时触发的瞬时 END_FILE 误报错 */
+    fun suppressPendingEndError() {
+        stopRequested = true
     }
 
     /** 仅当期间未开启新播放会话时才执行异步停止，防止退出旧播放器的异步 stop() 误杀新起播视频 */
@@ -590,6 +610,7 @@ class MpvPlayerController(
         playerActive = false
         pausedWaitingSurface = false
         stopRequested = true
+        awaitingNewStartFile = false
         pendingRequest = null
         pendingResumeSec = 0.0
         mpv?.let {

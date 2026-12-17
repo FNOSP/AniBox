@@ -1485,6 +1485,7 @@ fun FullPlayerScreen(
                                 activeTranscodePlayLink = null
                                 activeQualityId = "original"
                                 activeSheet = null
+                                controller.suppressPendingEndError()
                                 scope.launch {
                                     if (!oldLink.isNullOrBlank()) {
                                         repository.quitTranscodeSession(session, oldLink)
@@ -1513,6 +1514,9 @@ fun FullPlayerScreen(
                                 }
                             } else {
                                 switchingQuality = true
+                                if (!activeTranscodePlayLink.isNullOrBlank()) {
+                                    controller.suppressPendingEndError()
+                                }
                                 scope.launch {
                                     val fileGuid = qualityBundle.fileGuid.ifBlank { activeMediaGuid ?: info.mediaGuid }
                                     val videoGuid = qualityBundle.videoGuid.ifBlank { info.videoGuid }

@@ -123,7 +123,7 @@ import { computeUiAlpha } from "./lib/uiOpacity";
 import { normalizeCheck } from "./lib/update";
 import { updateManager } from "./lib/updateManager";
 import {
-  ALLOW_ADULT_MODULES,
+  ALLOW_JAVHUB,
   ALLOW_SELF_UPDATE,
   ALLOW_THIRD_PARTY_SOURCES,
 } from "./lib/storeEdition";
@@ -2347,8 +2347,8 @@ function App() {
               <WatchHistoryView onBack={goHome} onOpenItem={openHistoryItem} />
             </div>
           )}
-          {/* [lc-1907] JavHub 页：番号刮削条目（与网盘接入同款条件挂载），返回走 goHome。商店版移除。 */}
-          {ALLOW_ADULT_MODULES && view === "javhub" && (
+          {/* [lc-1907] JavHub 页：番号刮削条目（与网盘接入同款条件挂载），返回走 goHome。商店版完整保留。 */}
+          {ALLOW_JAVHUB && view === "javhub" && (
             <div className="view-pane active view-in">
               <JavHubPage onBack={goHome} />
             </div>

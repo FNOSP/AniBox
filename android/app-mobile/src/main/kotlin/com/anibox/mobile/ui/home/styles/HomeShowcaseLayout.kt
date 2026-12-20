@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import com.anibox.mobile.ui.theme.GlasmioMotion
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.TransparentRefreshIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,6 +61,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import com.anibox.mobile.ui.detail.MultiRatingsRow
 import com.anibox.mobile.ui.profile.RatingDisplayPrefStore
 import androidx.compose.ui.Alignment
@@ -107,6 +113,7 @@ fun HomeShowcaseLayout(
     session: FnSession?,
     scrollToTopSignal: Int = 0,
     isRefreshing: Boolean = false,
+    autoPlayActive: Boolean = true,
     onRefresh: () -> Unit = {},
     onOpenPlayer: (String?) -> Unit,
     onRestartPlayer: (String) -> Unit = { onOpenPlayer(it) },
@@ -125,6 +132,51 @@ fun HomeShowcaseLayout(
     var activeLib by remember(feed.libraries) { mutableStateOf(feed.libraries.firstOrNull().orEmpty()) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val posters = feed.postersByLibrary[activeLib].orEmpty()
+
+    // 监听应用前后台状态：切后台或离开首页时暂停自动轮播，回前台恢复（对齐桌面端 CarouselView.tsx:154-161）
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isAppResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isAppResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 仅在首条最新片目真正变更（且未在手动拖拽）时归位到第 1 张，避免打断正常滑动动画
+    val isHeroDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    val firstSlideId = feed.slides.firstOrNull()?.id.orEmpty()
+    var lastFirstSlideId by remember { mutableStateOf(firstSlideId) }
+    LaunchedEffect(firstSlideId) {
+        if (firstSlideId.isNotEmpty() && firstSlideId != lastFirstSlideId) {
+            lastFirstSlideId = firstSlideId
+            if (pagerState.currentPage != 0 && !isHeroDragged) {
+                pagerState.scrollToPage(0)
+            }
+        }
+    }
+
+    // 8 秒自动轮播：绝对不要把 currentPage 或 isScrollInProgress 放进 key！
+    // 否则 animateScrollToPage 滚过 50% 中线导致 currentPage 变化时，会把自己 cancel 掉卡在半屏！
+    LaunchedEffect(isHeroDragged, feed.slides.size, autoPlayActive, isAppResumed) {
+        if (feed.slides.size < 2 || !autoPlayActive || !isAppResumed || isHeroDragged) {
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(8000L)
+            val nextPage = (pagerState.currentPage + 1) % feed.slides.size
+            pagerState.animateScrollToPage(
+                page = nextPage,
+                animationSpec = tween(
+                    durationMillis = 650,
+                    easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+                ),
+            )
+        }
+    }
 
     // 实时缓存各区块真实测量高度，供回顶单段动画计算精确剩余像素
     LaunchedEffect(listState.layoutInfo.visibleItemsInfo) {

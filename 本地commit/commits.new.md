@@ -25240,3 +25240,14 @@ esourcespp.asar`
   4. `proxy.go`：`relaxSetCookieForDirect` 将上游 `Trim-MC-token` 隔离改写为 `anibox_fn_token`（`Path=/app/anibox/`）；`stripFnSessionCookieProxy` 与 `imgproxy.go` 的 `stripFnSessionCookieLocal` 同步剥离 `anibox_fn_token`
 - 主要文件：`fpk/src/go/internal/bridge/webapp_login.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/proxy/proxy.go`、`fpk/src/go/internal/imgproxy/imgproxy.go`
 - 验证：`go vet ./internal/bridge ./internal/proxy` 与 `go build ./internal/imgproxy` 通过；`internal/bridge` 定向单测 9/9 通过、`internal/proxy` 全部单测 27/27 通过（`internal/imgproxy` 既有 `imgproxy_test.go:54` 签名不匹配未改动）；`fpk/manifest` 版本保持 `1.5.35` 未提升
+
+
+## lc-2962
+
+- 时间：2026-12-21 00:33
+- 摘要：
+  1. Web 端（fpk）新增旧版根路径 `HttpOnly` `Trim-MC-token` 一次性无感迁移与失效兜底自动清理，免去用户手动清浏览器 Cookie
+  2. `webapp_login.go`：新增 `anibox_cookie_migrated=1` 标记 Cookie（`Path=/app/anibox/`、1 年、`HttpOnly`）及 `hasLegacyCookieMigrated` / `markLegacyCookieMigrated` / `expireLegacyNativeCookie` 辅助函数；`stripFnSessionCookie` 同步剥离 `anibox_cookie_migrated`
+  3. `webapp_invoke.go`（`probe_session`）：首次无标记访问且非网络故障时，若浏览器带旧 `Trim-MC-token`，先将有效 token 转存至 `anibox_fn_token` 与服务端持久化实现免重登，再一次性下发 `Trim-MC-token; Path=/; Max-Age=-1` 并打标；已迁移后若原生 `Trim-MC-token` 仍明确鉴权失效（非 5xx/断连），兜底清理一次失效 Cookie；网络故障时不清理也不提前打标
+- 主要文件：`fpk/src/go/internal/bridge/webapp_login.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`
+- 验证：`go vet ./internal/bridge` 通过；`internal/bridge` 定向单测 **13/13 PASS**（覆盖首次迁移免重登、已迁移有效不碰、已迁移失效兜底清、全新浏览器打标、断连跳过迁移、退出不动原生）；按用户要求未重新打包 `.fpk`，`fpk/manifest` 保持 `1.5.35` 未升版

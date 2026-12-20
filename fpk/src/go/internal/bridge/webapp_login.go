@@ -26,11 +26,13 @@ import (
 )
 
 const (
-	loginCooldownSecs   = 30
-	fnTokenSettingKey   = "webapp_fn_token"
-	fnTokenCookieName   = "anibox_fn_token"
-	fnTokenCookiePath   = "/app/anibox/"
-	fnTokenCookieMaxAge = 30 * 24 * 3600
+	loginCooldownSecs      = 30
+	fnTokenSettingKey      = "webapp_fn_token"
+	fnTokenCookieName      = "anibox_fn_token"
+	fnTokenCookiePath      = "/app/anibox/"
+	fnTokenCookieMaxAge    = 30 * 24 * 3600
+	legacyMigratedCookie   = "anibox_cookie_migrated"
+	legacyMigratedMaxAge   = 365 * 24 * 3600
 )
 
 // storedFnToken 读取服务端持久化保存的飞牛影视 token（兼容历史 :tcp 与旧统一网关 :uid:* 平滑迁移）。
@@ -118,7 +120,7 @@ func (b *Bridge) clearFnTokenFor(w http.ResponseWriter, r *http.Request) {
 	setFnTokenCookie(w, r, "")
 }
 
-// stripFnSessionCookie 从 Cookie 头中剥离 Trim-MC-token 与 AniBox 专属 anibox_fn_token，
+// stripFnSessionCookie 从 Cookie 头中剥离 Trim-MC-token 与 AniBox 专属 Cookie（anibox_fn_token / 迁移标记），
 // 仅保留其余辅助 Cookie（如访问码），避免向飞牛上游泄露内部 Cookie 或误透传旧会话。
 func stripFnSessionCookie(cookieHeader string) string {
 	if strings.TrimSpace(cookieHeader) == "" {
@@ -133,7 +135,9 @@ func stripFnSessionCookie(cookieHeader string) string {
 		kv := strings.SplitN(p, "=", 2)
 		if len(kv) == 2 {
 			name := strings.TrimSpace(kv[0])
-			if strings.EqualFold(name, "Trim-MC-token") || strings.EqualFold(name, fnTokenCookieName) {
+			if strings.EqualFold(name, "Trim-MC-token") ||
+				strings.EqualFold(name, fnTokenCookieName) ||
+				strings.EqualFold(name, legacyMigratedCookie) {
 				continue
 			}
 		}
@@ -193,6 +197,46 @@ func extractCookieToken(cookieHeader string) string {
 		return tok
 	}
 	return extractNativeCookieToken(cookieHeader)
+}
+
+// hasLegacyCookieMigrated 判断当前浏览器是否已完成旧版 Trim-MC-token 一次性迁移。
+func hasLegacyCookieMigrated(cookieHeader string) bool {
+	return extractCookieByName(cookieHeader, legacyMigratedCookie) == "1"
+}
+
+// markLegacyCookieMigrated 下发一次性迁移完成标记（限定 Path=/app/anibox/，1 年有效），
+// 确保每个浏览器最多清理一次旧版根路径 Trim-MC-token，后续永不干扰原生飞牛影视会话。
+func markLegacyCookieMigrated(w http.ResponseWriter, r *http.Request) {
+	if w == nil {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     legacyMigratedCookie,
+		Value:    "1",
+		Path:     fnTokenCookiePath,
+		MaxAge:   legacyMigratedMaxAge,
+		HttpOnly: true,
+		Secure:   requestScheme(r) == "https",
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// expireLegacyNativeCookie 仅用于「首次一次性迁移」或「明确鉴权失效兜底」：
+// 通过 HTTP 响应头清除旧版 AniBox 遗留在根路径 / 的 HttpOnly Trim-MC-token（JS 无法清除）。
+func expireLegacyNativeCookie(w http.ResponseWriter, r *http.Request) {
+	if w == nil {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "Trim-MC-token",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0),
+		HttpOnly: true,
+		Secure:   requestScheme(r) == "https",
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 // stripHostPort 去掉 Host 中的端口号（如 NAS:22350 -> NAS），避免回环请求上游飞牛时端口不匹配。

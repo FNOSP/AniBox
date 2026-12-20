@@ -536,6 +536,7 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		cookieHeader := r.Header.Get("Cookie")
 		aniboxTok := extractAniboxCookieToken(cookieHeader)
 		nativeTok := extractNativeCookieToken(cookieHeader)
+		migrated := hasLegacyCookieMigrated(cookieHeader)
 		storedTok := b.storedFnToken()
 		var candidates []string
 		addCand := func(tok string) {
@@ -553,6 +554,9 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		addCand(nativeTok)
 		addCand(storedTok)
 		if len(candidates) == 0 {
+			if !migrated {
+				markLegacyCookieMigrated(w, r)
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":            true,
 				"code":          0,
@@ -567,8 +571,9 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var (
-			lastErr  error
-			mediaErr string
+			lastErr          error
+			mediaErr         string
+			nativeAuthFailed bool
 		)
 		for _, cand := range candidates {
 			c := buildFnOSCallWithToken(r, cand)
@@ -585,6 +590,16 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 				if cand != storedTok || cand != aniboxTok {
 					b.saveFnTokenFor(w, r, cand)
 				}
+				// 方案二：每个浏览器首次访问且已转存有效会话后，一次性清除旧版遗留的根路径 HttpOnly Trim-MC-token 并打标；
+				// 方案一兜底：若已迁移但原生 Trim-MC-token 刚刚被明确判为鉴权失效，则顺手清掉该失效 Cookie。
+				if !migrated {
+					if nativeTok != "" {
+						expireLegacyNativeCookie(w, r)
+					}
+					markLegacyCookieMigrated(w, r)
+				} else if nativeAuthFailed {
+					expireLegacyNativeCookie(w, r)
+				}
 				writeJSON(w, http.StatusOK, map[string]any{
 					"ok":          true,
 					"code":        0,
@@ -594,6 +609,9 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 					"data":        dataObj,
 				})
 				return
+			}
+			if nativeTok != "" && cand == nativeTok && (!hasCode || codeVal < 500 || codeVal >= 600) {
+				nativeAuthFailed = true
 			}
 			if msg, ok := v["msg"].(string); ok && msg != "" {
 				mediaErr = msg
@@ -605,8 +623,17 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadGateway, "无法连接飞牛影视服务："+lastErr.Error())
 			return
 		}
-		// 全部候选凭据均失效：清理旧 token 并通知前端展示账号密码登录页
+		// 全部候选凭据均失效：清理 AniBox 专属 token 与服务端旧 token；
+		// 仅在首次一次性迁移（带旧 Cookie）或原生 Trim-MC-token 明确鉴权失效时清除旧版根路径 Trim-MC-token。
 		b.clearFnTokenFor(w, r)
+		if !migrated {
+			if nativeTok != "" {
+				expireLegacyNativeCookie(w, r)
+			}
+			markLegacyCookieMigrated(w, r)
+		} else if nativeAuthFailed {
+			expireLegacyNativeCookie(w, r)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,
 			"code":          0,

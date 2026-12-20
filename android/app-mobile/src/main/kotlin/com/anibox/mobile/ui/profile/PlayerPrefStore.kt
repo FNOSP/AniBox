@@ -30,7 +30,7 @@ class PlayerPrefStore(context: Context) {
         subtitleScale = prefs.getFloat("subtitle_scale", PlayerPrefConfig.DEFAULT_SUBTITLE_SCALE)
             .coerceIn(0.5f, 2.5f),
         longPressSpeed = prefs.getFloat("long_press_speed", PlayerPrefConfig.DEFAULT_LONG_PRESS_SPEED)
-            .coerceIn(1.5f, 4.0f),
+            .coerceIn(1.2f, 4.0f),
         backgroundAudioEnabled = prefs.getBoolean("background_audio_enabled", false),
     )
 
@@ -40,7 +40,7 @@ class PlayerPrefStore(context: Context) {
             .putBoolean("auto_anime_shader_enabled", config.autoAnimeShaderEnabled)
             .putBoolean("hwdec_enabled", config.hwdecEnabled)
             .putFloat("subtitle_scale", config.subtitleScale.coerceIn(0.5f, 2.5f))
-            .putFloat("long_press_speed", config.longPressSpeed.coerceIn(1.5f, 4.0f))
+            .putFloat("long_press_speed", config.longPressSpeed.coerceIn(1.2f, 4.0f))
             .putBoolean("background_audio_enabled", config.backgroundAudioEnabled)
             .apply()
     }

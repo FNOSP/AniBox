@@ -372,8 +372,29 @@ html[data-ambient="on"] .sphot-ambient-glow {
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  animation: sphotStageExit 280ms cubic-bezier(0.32, 0, 0.67, 0) both;
+}
+
+/* 退场按水波方向分区交接：
+   · dir=1（水波从右向左扫）：右侧文字先在 280ms 随波淡出，左侧竖屏封面等波前抵达（480ms）再融散；
+   · dir=-1（水波从左向右扫）：左侧竖屏封面先在 160ms 随波融散，右侧文字 290ms 紧随其后。 */
+.sphot-stage-card.is-exiting .sphot-poster-card {
+  transform-origin: center center;
+  animation: sphotPosterWaveOut 220ms cubic-bezier(0.32, 0, 0.67, 0) var(--sphot-poster-out-delay, 480ms) both;
   will-change: opacity, transform;
+}
+
+.sphot-stage-card.is-exiting .sphot-info {
+  transform-origin: left center;
+  animation: sphotInfoWaveOut 220ms cubic-bezier(0.32, 0, 0.67, 0) var(--sphot-info-out-delay, 280ms) both;
+  will-change: opacity, transform;
+}
+
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-exiting .sphot-poster-card {
+  --sphot-poster-out-delay: 160ms;
+}
+
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-exiting .sphot-info {
+  --sphot-info-out-delay: 290ms;
 }
 
 .sphot-stage-card.is-entering {
@@ -381,52 +402,72 @@ html[data-ambient="on"] .sphot-ambient-glow {
   z-index: 2;
 }
 
-/* 新前景物理弹簧逐层错峰入场：
-   opacity 走 240ms 无回弹快显（先清后弹），transform 走欠阻尼物理弹簧（带自然弹性过冲回弹），
+/* 新前景波前同步入场：
+   opacity 走 260ms 柔滑显影，transform 走克制 Apple 风格轻回弹 Spring（去除夸张大距离甩动），
    全部用 backwards 避免动画结束后压住 :hover / :active 交互变形 */
 .sphot-stage-card.is-entering .sphot-poster-card {
   transform-origin: center center;
   animation:
-    sphotAlphaFast 240ms cubic-bezier(0.22, 1, 0.36, 1) 45ms backwards,
-    sphotPosterSpringIn 860ms var(--sphot-spring-poster) 45ms backwards;
+    sphotAlphaFast 280ms cubic-bezier(0.22, 1, 0.36, 1) var(--sphot-poster-in-delay, 550ms) backwards,
+    sphotPosterSpringIn 620ms var(--sphot-spring-poster) var(--sphot-poster-in-delay, 550ms) backwards;
   will-change: opacity, transform;
+}
+
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-poster-card {
+  --sphot-poster-in-delay: 230ms;
 }
 
 .sphot-stage-card.is-entering .sphot-info > * {
   transform-origin: left center;
   animation:
-    sphotAlphaFast 240ms cubic-bezier(0.22, 1, 0.36, 1) var(--sphot-item-delay, 90ms) backwards,
-    sphotItemSpringIn var(--sphot-item-dur, 780ms) var(--sphot-spring-item)
-      var(--sphot-item-delay, 90ms) backwards;
+    sphotAlphaFast 260ms cubic-bezier(0.22, 1, 0.36, 1) var(--sphot-item-delay, 390ms) backwards,
+    sphotItemSpringIn var(--sphot-item-dur, 580ms) var(--sphot-spring-item)
+      var(--sphot-item-delay, 390ms) backwards;
   will-change: opacity, transform;
 }
 
 .sphot-stage-card.is-entering .sphot-info > *:nth-child(1) {
-  --sphot-item-dur: 800ms;
-  --sphot-item-delay: 90ms;
-  --sphot-shift: 72px;
-  --sphot-lift: 8px;
+  --sphot-item-dur: 600ms;
+  --sphot-item-delay: 390ms;
+  --sphot-shift: 24px;
+  --sphot-lift: 4px;
 }
 
 .sphot-stage-card.is-entering .sphot-info > *:nth-child(2) {
-  --sphot-item-dur: 770ms;
-  --sphot-item-delay: 140ms;
-  --sphot-shift: 58px;
-  --sphot-lift: 6px;
+  --sphot-item-dur: 570ms;
+  --sphot-item-delay: 435ms;
+  --sphot-shift: 20px;
+  --sphot-lift: 3px;
 }
 
 .sphot-stage-card.is-entering .sphot-info > *:nth-child(3) {
-  --sphot-item-dur: 740ms;
-  --sphot-item-delay: 190ms;
-  --sphot-shift: 46px;
-  --sphot-lift: 5px;
+  --sphot-item-dur: 550ms;
+  --sphot-item-delay: 480ms;
+  --sphot-shift: 16px;
+  --sphot-lift: 3px;
 }
 
 .sphot-stage-card.is-entering .sphot-info > *:nth-child(4) {
-  --sphot-item-dur: 720ms;
-  --sphot-item-delay: 240ms;
-  --sphot-shift: 34px;
-  --sphot-lift: 4px;
+  --sphot-item-dur: 530ms;
+  --sphot-item-delay: 525ms;
+  --sphot-shift: 14px;
+  --sphot-lift: 2px;
+}
+
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > *:nth-child(1) {
+  --sphot-item-delay: 350ms;
+}
+
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > *:nth-child(2) {
+  --sphot-item-delay: 395ms;
+}
+
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > *:nth-child(3) {
+  --sphot-item-delay: 440ms;
+}
+
+.sphot-hero[data-dir="-1"] .sphot-stage-card.is-entering .sphot-info > *:nth-child(4) {
+  --sphot-item-delay: 485ms;
 }
 
 @keyframes sphotAlphaFast {
@@ -440,28 +481,39 @@ html[data-ambient="on"] .sphot-ambient-glow {
 
 @keyframes sphotInitSpring {
   from {
-    transform: translate3d(0, 22px, 0) scale(0.97);
+    transform: translate3d(0, 18px, 0) scale(0.975);
   }
   to {
     transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
-@keyframes sphotStageExit {
+@keyframes sphotPosterWaveOut {
   from {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
   }
   to {
     opacity: 0;
-    transform: translate3d(calc(var(--sphot-dir, 1) * -68px), 0, 0) scale(0.93);
+    transform: translate3d(calc(var(--sphot-dir, 1) * -16px), 0, 0) scale(0.95);
+  }
+}
+
+@keyframes sphotInfoWaveOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(calc(var(--sphot-dir, 1) * -20px), 0, 0);
   }
 }
 
 @keyframes sphotPosterSpringIn {
   from {
-    transform: translate3d(calc(var(--sphot-dir, 1) * 116px), 10px, 0) scale(0.84)
-      rotate(calc(var(--sphot-dir, 1) * 2.6deg));
+    transform: translate3d(calc(var(--sphot-dir, 1) * 20px), 4px, 0) scale(0.935)
+      rotate(calc(var(--sphot-dir, 1) * 0.8deg));
   }
   to {
     transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
@@ -471,11 +523,11 @@ html[data-ambient="on"] .sphot-ambient-glow {
 @keyframes sphotItemSpringIn {
   from {
     transform: translate3d(
-        calc(var(--sphot-dir, 1) * var(--sphot-shift, 56px)),
-        var(--sphot-lift, 6px),
+        calc(var(--sphot-dir, 1) * var(--sphot-shift, 20px)),
+        var(--sphot-lift, 3px),
         0
       )
-      scale(0.955);
+      scale(0.975);
   }
   to {
     transform: translate3d(0, 0, 0) scale(1);

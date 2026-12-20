@@ -82,22 +82,34 @@ private fun buildPosterCacheKey(
 }
 
 /**
- * 后台静默预热并预模糊指定图片到内存 LRU（例如首页轮播全部 96px 氛围底图，8 张合计 < 0.3MB），
- * 确保切页瞬间 0ms 命中并直接进入平滑溶图过渡。
+ * 同步读取内存缓存中已解码的剧照 Bitmap（0ms 命中，供轮播水波纹着色器首帧渲染使用）。
  */
-suspend fun prefetchFnImage(
+fun peekCachedFnImage(
+    session: FnSession?,
+    path: String?,
+    width: Int = 1280,
+    blurRadiusPx: Int = 0,
+): Bitmap? {
+    val key = buildPosterCacheKey(session, path, width, blurRadiusPx) ?: return null
+    return FnImageMemoryCache.get(key)
+}
+
+/**
+ * 加载并解码指定路径的剧照 Bitmap（优先命中 FnImageMemoryCache，未命中时拉取并写入缓存）。
+ */
+suspend fun loadFnPosterBitmap(
     repository: FnMediaRepository?,
     session: FnSession?,
     path: String?,
-    width: Int = 96,
+    width: Int = 1280,
     blurRadiusPx: Int = 0,
-) {
-    if (repository == null || path.isNullOrBlank()) return
+): Bitmap? {
+    if (repository == null || path.isNullOrBlank()) return null
     val isExternal = path.startsWith("http://") || path.startsWith("https://")
-    if (!isExternal && session == null) return
-    val key = buildPosterCacheKey(session, path, width, blurRadiusPx) ?: return
-    if (FnImageMemoryCache.get(key) != null) return
-    val bytes = repository.fetchImageBytes(session, path, width) ?: return
+    if (!isExternal && session == null) return null
+    val key = buildPosterCacheKey(session, path, width, blurRadiusPx) ?: return null
+    FnImageMemoryCache.get(key)?.let { return it }
+    val bytes = repository.fetchImageBytes(session, path, width) ?: return null
     val decoded = withContext(Dispatchers.Default) {
         val base = decodeSampledBitmap(bytes, targetWidth = width.coerceAtLeast(64))
         if (base != null && blurRadiusPx > 0) {
@@ -109,6 +121,27 @@ suspend fun prefetchFnImage(
     if (decoded != null) {
         FnImageMemoryCache.put(key, decoded)
     }
+    return decoded
+}
+
+/**
+ * 后台静默预热并预模糊指定图片到内存 LRU（例如首页轮播全部 96px 氛围底图，8 张合计 < 0.3MB），
+ * 确保切页瞬间 0ms 命中并直接进入平滑溶图过渡。
+ */
+suspend fun prefetchFnImage(
+    repository: FnMediaRepository?,
+    session: FnSession?,
+    path: String?,
+    width: Int = 96,
+    blurRadiusPx: Int = 0,
+) {
+    loadFnPosterBitmap(
+        repository = repository,
+        session = session,
+        path = path,
+        width = width,
+        blurRadiusPx = blurRadiusPx,
+    )
 }
 
 @Composable

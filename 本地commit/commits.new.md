@@ -25057,3 +25057,15 @@ esourcespp.asar`
   4. 桌面端 MPV 底部控制栏新增多版本选择：后端新增 `player::spawn_push_versions`、`mpv.rs` 观察 `user-data/anibox/version-request`、`lib.rs` 新增 `apply_version_switch` 原位续播切换版本；`App.tsx` 监听 `anibox-version-switch`；MPV `modernz.lua` 与 `uosc` 双皮肤底部控制栏均新增版本选择按钮与切换菜单（仅 2 个及以上版本时展示，对齐手机端）
 - 主要文件：`src-tauri/src/danmaku/bilibili.rs`、`src-tauri/src/danmaku/client.rs`、`src-tauri/src/player.rs`、`src-tauri/src/mpv.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/duanju.rs`、`src/App.tsx`、`third_party/fntv-mpv/portable_config/scripts/uosc_danmaku/*`、`third_party/fntv-mpv/portable_config/scripts/modernz.lua`、`third_party/fntv-mpv/portable_config/scripts/uosc/*`、`third_party/fntv-mpv/portable_config/script-opts/uosc.conf`
 - 验证：`cargo check` 0 错误；`cargo test --lib danmaku` 41/41 通过；`npx tsc --noEmit` 0 错误；`mpv.exe` 无头加载 `modernz.lua` / `uosc_danmaku/main.lua` / `uosc/main.lua` 0 报错
+
+
+## lc-2946
+
+- 时间：2026-12-20 18:52
+- 摘要：
+  1. 手机端首页轮播移植水波纹幕布转场（1:1 还原青空次元 `banner_ripple_transition.frag`）：新增 `HeroRippleShaderSource.kt`（含 AGSL 与 GLSL ES 1.00 双端着色器，完整保留双频垂直正弦波浪边界、反向折射畸变、`coverUv` 等比居中裁剪、冷白高光与底部 80%~100% 原生 Alpha 羽化）
+  2. 新增 `HeroRippleGlView.kt`：面向 Android 8.0–12L（API 26–32）的轻量级按需单帧渲染 OpenGL ES 2.0 `TextureView`，静止时 0% 渲染占用且缓存纹理句柄避免重复 `texImage2D`
+  3. 新增 `HeroRippleTransition.kt`：提供 `HeroRippleCarouselState`、`heroRippleDragGesture` 与 `HeroRippleBackdrop`，支持 8 秒自动无线循环水波切页、点击指示点直达目标页、手指水平跟手拖拽水波与回弹，并按 API 版本自动分发 AGSL `RuntimeShader`（API 33+）与 GLES20（API 26–32）
+  4. 集成至手机端 `HomeHeroCard.kt`、平板端 `DesktopStyleHomeHero.kt` 与 `HomeShowcaseLayout.kt`，并在 `FnPosterImage.kt` 暴露 `peekCachedFnImage` / `loadFnPosterBitmap` 复用既有 LRU 图片缓存
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HeroRippleShaderSource.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HeroRippleGlView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HeroRippleTransition.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeHeroCard.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/DesktopStyleHomeHero.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeShowcaseLayout.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/FnPosterImage.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功（0 错误 0 新增警告）；归档 `release/AniBox-1.28.apk` 并已安装及冷启动拉起模拟器 `127.0.0.1:16384`（API 32），截图实测静止底部羽化与左滑水波纹折射幕布转场均正常、logcat 零报错

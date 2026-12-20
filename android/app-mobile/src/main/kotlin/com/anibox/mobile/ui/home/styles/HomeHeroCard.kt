@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
@@ -32,14 +30,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -88,7 +82,7 @@ private val HERO_META_BASE_STYLE = TextStyle(
 @Composable
 internal fun HomeHeroBanner(
     slides: List<ShowcaseSlide>,
-    pagerState: PagerState,
+    rippleState: HeroRippleCarouselState,
     baseBg: Color,
     repository: FnMediaRepository?,
     session: FnSession?,
@@ -100,96 +94,101 @@ internal fun HomeHeroBanner(
     val scope = rememberCoroutineScope()
     val ratingPref by RatingDisplayPrefStore.observe(context).collectAsState()
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        HorizontalPager(
-            state = pagerState,
-            beyondViewportPageCount = 1,
+    if (slides.isEmpty()) return
+
+    val progress = rippleState.progress.coerceIn(0f, 1f)
+    val showingTo = rippleState.isTransitioning && progress >= 0.45f
+    val displayIndex = (if (showingTo) rippleState.toPage else rippleState.fromPage)
+        .coerceIn(0, slides.lastIndex)
+    val s = slides[displayIndex]
+
+    // 前景片名 Logo 与元信息随水波推进平滑交叉淡出/淡入并带轻微水波方向位移
+    val overlayAlpha = if (!rippleState.isTransitioning) {
+        1f
+    } else if (progress < 0.45f) {
+        (1f - progress / 0.45f).coerceIn(0f, 1f)
+    } else {
+        ((progress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+    }
+    val overlayShiftPx = if (!rippleState.isTransitioning) {
+        0f
+    } else if (progress < 0.45f) {
+        -rippleState.direction * (progress / 0.45f) * 28f
+    } else {
+        rippleState.direction * (1f - (progress - 0.45f) / 0.55f) * 28f
+    }
+
+    // 首页横幅只取一个主评分（按用户设置中勾选的平台优先级取首个命中）
+    val primaryRating = remember(s.ratings, s.voteAverage, ratingPref) {
+        if (!ratingPref.showOnHomeBanner || ratingPref.enabledSources.isEmpty()) {
+            null
+        } else {
+            val candidates = buildList {
+                addAll(s.ratings)
+                if (none { it.source == "tmdb" } && s.voteAverage > 0.0) {
+                    add(0, MultiRatingItem(source = "tmdb", value = s.voteAverage))
+                }
+            }
+            ALL_RATING_SOURCES
+                .asSequence()
+                .filter { it in ratingPref.enabledSources }
+                .mapNotNull { src -> candidates.firstOrNull { it.source == src } }
+                .firstOrNull()
+        }
+    }
+
+    // 简洁无重复词：前面已有「更新中 / 已完结」，这里直接写「11 集」或电影片长
+    val countText = when {
+        s.subtitle == "Movie" && s.runtimeMin > 0 -> "${s.runtimeMin} 分钟"
+        s.episodeCount > 0 -> "${s.episodeCount} 集"
+        else -> ""
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 10f)
+            .heroRippleDragGesture(state = rippleState, scope = scope)
+            .clickable { onOpenDetail(s.id) },
+    ) {
+        // GPU 水波纹幕布转场层（着色器内置底部 80%..100% Alpha 羽化，全版本无缝融入氛围背景）
+        HeroRippleBackdrop(
+            slides = slides,
+            state = rippleState,
+            repository = repository,
+            session = session,
+            imageWidth = 1280,
+            bottomFadeStart = 0.80f,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // 顶部轻保护 + 下半部柔黑渐变托底（底部同步收至透明，保证透明 Logo 与底部文字清晰且底边零接缝）
+        Box(
             modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.22f),
+                        0.24f to Color.Transparent,
+                        0.42f to Color.Black.copy(alpha = 0.08f),
+                        0.68f to Color.Black.copy(alpha = 0.44f),
+                        0.86f to Color.Black.copy(alpha = 0.56f),
+                        1f to Color.Transparent,
+                    )
+                ),
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .aspectRatio(16f / 10f),
-        ) { page ->
-            val s = slides[page]
-            // 首页横幅只取一个主评分（按用户设置中勾选的平台优先级取首个命中）
-            val primaryRating = remember(s.ratings, s.voteAverage, ratingPref) {
-                if (!ratingPref.showOnHomeBanner || ratingPref.enabledSources.isEmpty()) {
-                    null
-                } else {
-                    val candidates = buildList {
-                        addAll(s.ratings)
-                        if (none { it.source == "tmdb" } && s.voteAverage > 0.0) {
-                            add(0, MultiRatingItem(source = "tmdb", value = s.voteAverage))
-                        }
-                    }
-                    ALL_RATING_SOURCES
-                        .asSequence()
-                        .filter { it in ratingPref.enabledSources }
-                        .mapNotNull { src -> candidates.firstOrNull { it.source == src } }
-                        .firstOrNull()
-                }
-            }
-
-            // 简洁无重复词：前面已有「更新中 / 已完结」，这里直接写「11 集」或电影片长
-            val countText = when {
-                s.subtitle == "Movie" && s.runtimeMin > 0 -> "${s.runtimeMin} 分钟"
-                s.episodeCount > 0 -> "${s.episodeCount} 集"
-                else -> ""
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable { onOpenDetail(s.id) },
-            ) {
-                // 剧照层 + 底部 Alpha 羽化（DstIn）：让图片底端平滑透明化，与下方真实氛围背景 100% 无缝融为一体
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0f to Color.Black,
-                                    0.80f to Color.Black,
-                                    1f to Color.Transparent,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
-                ) {
-                    FnPosterImage(
-                        repository = repository,
-                        session = session,
-                        path = s.imagePath ?: s.posterPath,
-                        width = 1280,
-                        fallbackColorA = s.dominant,
-                        fallbackColorB = s.deep,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    // 顶部轻保护 + 下半部柔黑渐变托底（保证透明 Logo 与底部文字在花色画面上依然清晰）
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Black.copy(alpha = 0.22f),
-                                    0.24f to Color.Transparent,
-                                    0.40f to Color.Black.copy(alpha = 0.08f),
-                                    0.66f to Color.Black.copy(alpha = 0.46f),
-                                    0.88f to Color.Black.copy(alpha = 0.72f),
-                                    1f to Color.Black.copy(alpha = 0.78f),
-                                )
-                            ),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(start = AniBoxSpace.lg, end = AniBoxSpace.lg, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                .padding(start = AniBoxSpace.lg, end = AniBoxSpace.lg, bottom = 14.dp)
+                .graphicsLayer {
+                    alpha = overlayAlpha
+                    translationX = overlayShiftPx
+                },
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
                     // 1. 透明片名 Logo 或标题
                     if (!s.logoPath.isNullOrBlank()) {
                         FnPosterImage(
@@ -363,20 +362,18 @@ internal fun HomeHeroBanner(
                             }
                         }
                     }
-                }
-            }
         }
 
         // 指示点悬浮固定在右下角并同步自动轮播进度填充动画（对齐桌面端 sphot-dot-fill）
         HeroProgressDots(
             count = slides.size,
-            currentPage = pagerState.currentPage,
+            currentPage = rippleState.currentPage,
             cycleDurationMs = cycleDurationMs,
             paused = autoPlayPaused,
             dotSize = 4.dp,
             activeWidth = 22.dp,
             onSelectPage = { idx ->
-                scope.launch { pagerState.animateScrollToPage(idx) }
+                rippleState.animateToPage(targetPage = idx, scope = scope)
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)

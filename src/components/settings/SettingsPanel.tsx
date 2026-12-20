@@ -2522,6 +2522,25 @@ export function SettingsPanel({
                     />
                   </div>
 
+                  <div className="set-row">
+                    <div>
+                      <span className="set-k">自建源多元聚合</span>
+                      <div className="set-desc">
+                        同时拉取腾讯、哔哩哔哩、优酷、爱奇艺等已命中的官方弹幕并去重合并，关闭则只取首个命中源。
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={`set-sw${settings.danmuMultiAggregate !== false ? " on" : ""}`}
+                      aria-pressed={settings.danmuMultiAggregate !== false}
+                      aria-label="自建源多元聚合"
+                      disabled={busy || !settings.danmuApiEnabled}
+                      onClick={() =>
+                        onSettings({ danmuMultiAggregate: settings.danmuMultiAggregate === false })
+                      }
+                    />
+                  </div>
+
                   {/* [lc-1780] 弹弹play 兼容源（外置 danmaku-api-sources.json）：
                       增删/启停/排序；首个启用的为默认源，传输层失败按序自动切换。
                       mpv 侧脚本加载时读一次，改动需重启播放器生效。 */}

@@ -681,6 +681,8 @@ export type AppSettings = {
   potplayerPath?: string;
   /** [lc-1561] 自建弹幕接口（danmu_api）开关 —— 对齐主仓库同名设置 */
   danmuApiEnabled: boolean;
+  /** 自建弹幕源多元聚合开关（默认开启）：并发拉取同作品多个平台官方条目并去重合并 */
+  danmuMultiAggregate?: boolean;
   /** [lc-2353] 腾讯视频弹幕源（360kan 取 vid → dm.video.qq.com）。默认开。
    *  与自建源/B站/弹弹play 并行叠加，命中即按条目去重合并。 */
   danmuTencentEnabled?: boolean;

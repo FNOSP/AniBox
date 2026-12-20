@@ -1014,6 +1014,13 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		}
 	}
 	if hasDL && dlEntry.URL != "" && !dlEntry.IsM3u8 {
+		// 夸克网盘直链（含 88VIP / SVIP）优先走 10MiB 分片 + 3 并发滑窗，避免单次大 Range 被夸克限速；
+		// 探活失败则自动回落下方重签与 NAS 中转流程。
+		if dlEntry.CloudType == fnCloudTypeQuark || looksLikeQuarkHost(dlEntry.URL) {
+			if b.tryServeQuarkChunkedDirect(w, r, dlEntry, r.URL.Query().Get("ext")) {
+				return
+			}
+		}
 		curURL = dlEntry.URL
 		if parsedDL, perr := url.Parse(curURL); perr == nil && upstreamParsed != nil {
 			sameUpstream = strings.EqualFold(parsedDL.Host, upstreamParsed.Host)

@@ -25205,3 +25205,15 @@ esourcespp.asar`
   3. 升级桌面 Go 代理健康版本至 `20261220-quark-v4`（`register.go` / `proxy.rs`），并重新编译更新 `third_party/proxy/proxy.exe` 与手机端 `release/AniBox-1.29.apk`（Build 49）
 - 主要文件：`proxy/internal/logic/api/playvideo.go`、`proxy/internal/logic/register.go`、`src-tauri/src/proxy.rs`、`fpk/src/go/internal/bridge/webapp_stream_strm_sub.go`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`
 - 验证：`node tests/verify_proxy_quark.mjs` 6/6 通过；真实飞牛实测命中 `video-play-m3-zb.drive.quark.cn`（30.5MB，246KB/s 持续 / 1851KB/s 首段突发，秒开不卡）；Web 端 `go test ./internal/bridge -run TestDirect` 通过；`cargo check --lib` 0 错误通过；手机端 `:app-mobile:assembleDebug` 构建并归档成功（模拟器 `127.0.0.1:16384` 未启动）
+
+
+## lc-2959
+
+- 时间：2026-12-20 23:12
+- 摘要：
+  1. 对标 `FNOSP/FlyNarwhal`（`quark_cdn_proxy`）与 OpenList v4.2.6 彻底解决 88VIP / SVIP 夸克直链限速：夸克 CDN 对单次请求超过 10 MiB 的大 Range（如 mpv 发出的 `bytes=0-91974890936`）会触发限速，三端统一落地 **<= 10 MiB 分片（首两块重平衡）+ 最多 3 并发滑窗预读 + 严格请求头清洗（剔除 `Accept-Encoding`/`If-*`/`Authorization`/`Authx`）**
+  2. 桌面端：新增 `proxy/pkg/utils/quark_range_proxy.go` 实现 `ServeQuarkChunkedProxy`，在 `playvideo.go` 中对非 M3U8 夸克直链自动启用（非 206 或异常自动降级透明代理+三级回退）；健康版本升级至 `20261220-quark-v5`（`register.go` / `proxy.rs`），并在 `proxy.rs` 贯通 `[quark-chunk]` 日志；重编更新 `third_party/proxy/proxy.exe`
+  3. Web 端（fpk）：新增 `fpk/src/go/internal/bridge/quark_range_proxy.go`，在 `webapp_stream.go` 的 `handleStreamDirect` 对非 M3U8 夸克直链自动走 10 MiB × 3 并发滑窗代理
+  4. 手机端（Android）：新增轻量本地回环代理 `android/core-network/.../QuarkRangeProxyServer.kt`（127.0.0.1 随机端口，10 MiB × 3 并发滑窗 + 跨域 302 保 Cookie），在 `FnMediaRepository.kt` 中将非 M3U8 夸克直链注册到本地代理供 `libmpv` 播放；构建并归档 `release/AniBox-1.29.apk`（Build 50）
+- 主要文件：`proxy/pkg/utils/quark_range_proxy.go`、`proxy/internal/logic/api/playvideo.go`、`proxy/internal/logic/register.go`、`src-tauri/src/proxy.rs`、`fpk/src/go/internal/bridge/quark_range_proxy.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`android/core-network/src/main/kotlin/com/anibox/core/network/QuarkRangeProxyServer.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`
+- 验证：`node tests/verify_proxy_quark.mjs` 7/7 通过（含新增 Case 7：88VIP 25MiB 大 Range 拆 3 块 ≤10MiB + 3 并发滑窗完整拼回）；Web 端 `go test ./internal/bridge -run TestDirect` 通过；`cargo check --lib` 0 错误通过；手机端 `:app-mobile:assembleDebug` 构建并归档成功（模拟器 `127.0.0.1:16384` 未启动）

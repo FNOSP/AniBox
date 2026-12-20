@@ -18,7 +18,7 @@ func RunApiServer(addr string) error {
 	r := gin.Default()
 
 	r.GET("/api/v1/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{"ok": true, "ver": "20261220-quark-v4"})
+		c.JSON(200, gin.H{"ok": true, "ver": "20261220-quark-v5"})
 	})
 	r.GET("/api/v1/playvideo/:itemGuid", api.PlayVideoHandler)
 	// [lc-2304] 清晰度清单：该条目可选的清晰度档位（飞牛 qualities 元数据）。

@@ -466,12 +466,22 @@ func PlayVideoHandler(c *gin.Context) {
 				return hlsURL, map[string]string{}, false, true
 			}
 		}
-		utils.DynamicProxyWithOptions(c, targetUrl, extraHeaders, skipVerify, utils.DynamicProxyOptions{
+		isQuarkDirect := useCloudDirect && cloudInfo != nil && !cloudInfo.IsM3U8 &&
+			(cloudInfo.CloudType == QuarkPan || looksLikeQuarkURL(targetUrl))
+		proxyOpts := utils.DynamicProxyOptions{
 			Refresh:              refresh,
 			Fallback:             fallback,
 			SecondaryFallback:    secondaryFallback,
 			PreserveCloudHeaders: useCloudDirect,
-		})
+		}
+		if isQuarkDirect {
+			// 对齐 FlyNarwhal quark_cdn_proxy / OpenList v4.2.6：
+			// 夸克 CDN（含 88VIP / SVIP）对单次 >10MiB 大 Range 会触发限速，
+			// 统一走 10MiB 分片 + 3 并发滑窗代理；非 206（如 M3U8）或失败自动降级透明代理+三级回退。
+			utils.ServeQuarkChunkedProxy(c, targetUrl, extraHeaders, skipVerify, proxyOpts)
+		} else {
+			utils.DynamicProxyWithOptions(c, targetUrl, extraHeaders, skipVerify, proxyOpts)
+		}
 	}
 }
 

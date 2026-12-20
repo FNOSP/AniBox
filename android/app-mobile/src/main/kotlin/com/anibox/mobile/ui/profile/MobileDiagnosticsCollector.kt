@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Process
 import com.anibox.core.model.FnSession
+import com.anibox.core.model.MobilePlayTracer
 import com.anibox.core.model.ShaderPreset
 import com.anibox.mobile.BuildConfig
 import kotlinx.coroutines.Dispatchers
@@ -57,9 +58,12 @@ object MobileDiagnosticsCollector {
     ): DiagnosticsSnapshot = withContext(Dispatchers.IO) {
         val header = buildEnvironmentSummary(context, session, shader, hwdecEnabled)
         val rawLogcat = readOwnPidLogcat(maxLines)
+        val safeTrace = redact(MobilePlayTracer.dump())
         val safeLogcat = redact(rawLogcat)
         val combined = buildString {
             append(header)
+            append("\n\n=== PLAYBACK TRACE (in-memory, always available) ===\n")
+            append(safeTrace)
             append("\n\n=== APP LOGCAT (last $maxLines lines, redacted) ===\n")
             append(safeLogcat.ifBlank { "(暂无进程日志输出)" })
         }.take(MAX_UPLOAD_CHARS)

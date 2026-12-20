@@ -4,6 +4,7 @@ import android.content.Context
 import android.system.Os
 import android.util.Log
 import android.view.Surface
+import com.anibox.core.model.MobilePlayTracer
 import com.anibox.core.model.MpvMediaStats
 import com.anibox.core.model.MpvTrack
 import com.anibox.core.model.PlaybackRequest
@@ -152,6 +153,10 @@ class MpvPlayerController(
                     refreshTracks()
                     refreshVideoDimensions()
                     checkAndHandleDolbyVision()
+                    MobilePlayTracer.log(
+                        "MPV",
+                        "FILE_LOADED surface=${currentSurface != null} w=${_state.value.videoWidth} h=${_state.value.videoHeight} hwdec=${mpv?.getPropertyString("hwdec-current").orEmpty()}",
+                    )
                     _state.value = _state.value.copy(
                         isLoading = false,
                         isBuffering = false,
@@ -186,6 +191,7 @@ class MpvPlayerController(
                     val wasLoading = _state.value.isLoading
                     val failedBeforeLoad = !loadedCurrentFile && !stopRequested && wasLoading
                     val last = _state.value.lastLog
+                    MobilePlayTracer.log("MPV", "END_FILE loaded=$loadedCurrentFile wasLoading=$wasLoading stop=$stopRequested lastLog=$last")
                     val retryReq = currentRequest
                     val isTransientTlsError = failedBeforeLoad && (
                         last.contains("mbedtls", ignoreCase = true) ||
@@ -276,9 +282,11 @@ class MpvPlayerController(
             if (trimmed.isEmpty()) return
             if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) {
                 Log.e(TAG, "[$prefix] $trimmed")
+                MobilePlayTracer.log("MPV-E", "[$prefix] $trimmed")
                 _state.value = _state.value.copy(lastLog = "[$prefix] $trimmed")
             } else if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_WARN) {
                 Log.w(TAG, "[$prefix] $trimmed")
+                MobilePlayTracer.log("MPV-W", "[$prefix] $trimmed")
             }
         }
     }
@@ -532,6 +540,10 @@ class MpvPlayerController(
             isDolbyVision = preHint.isDolbyVision,
             lastLog = "",
             error = null,
+        )
+        MobilePlayTracer.log(
+            "MPV",
+            "loadfile url=${MobilePlayTracer.briefUrl(request.url)} ua=${request.userAgent?.take(28).orEmpty()} ref=${request.referer.orEmpty()} hdrKeys=${safeHeaders.map { it.first }} start=$pendingResumeSec surface=${currentSurface != null}",
         )
         instance.command(arrayOf("loadfile", request.url, "replace"))
         // loadfile 之后再次显式解除暂停，避免上一集处于 keep-open 片尾时前置 pause=false 被弹回

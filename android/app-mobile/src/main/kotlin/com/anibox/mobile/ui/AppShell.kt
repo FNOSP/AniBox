@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,7 +45,10 @@ import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.auth.LoginScreen
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
+import com.anibox.mobile.ui.components.ConfirmDialogHostOverlay
+import com.anibox.mobile.ui.components.ConfirmDialogHostState
 import com.anibox.mobile.ui.components.LiquidConfirmDialog
+import com.anibox.mobile.ui.components.LocalConfirmDialogHost
 import com.anibox.mobile.ui.components.MainTab
 import com.anibox.mobile.ui.navigation.TabletTopCapsule
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
@@ -121,6 +125,7 @@ fun AppShell(
     var profileSubPageOpen by remember { mutableStateOf(false) }
     var pendingUpdatePrompt by remember { mutableStateOf<MobileReleaseResult?>(null) }
     var showExitAppConfirm by remember { mutableStateOf(false) }
+    val confirmDialogHost = remember { ConfirmDialogHostState() }
 
     LaunchedEffect(Unit) {
         delay(1500)
@@ -137,7 +142,13 @@ fun AppShell(
     var lastPlayerRoute by remember { mutableStateOf<AppRoute.Player?>(null) }
 
     val r = route
-    BackHandler(enabled = r is AppRoute.Main && !profileSubPageOpen && pendingUpdatePrompt == null && !showExitAppConfirm) {
+    BackHandler(
+        enabled = r is AppRoute.Main &&
+            !profileSubPageOpen &&
+            pendingUpdatePrompt == null &&
+            confirmDialogHost.activeRequest == null &&
+            !showExitAppConfirm,
+    ) {
         showExitAppConfirm = true
     }
     LaunchedEffect(r) {
@@ -219,19 +230,21 @@ fun AppShell(
         label = "mainParallax",
     )
 
-    // 仅在底层主界面真正需要实时模糊（底部液态玻璃导航栏可见 或 更新弹窗打开）时才录制 backdropLayer，
+    // 仅在底层主界面真正需要实时模糊（底部液态玻璃导航栏可见 / 更新弹窗 / 磨砂确认弹窗打开）时才录制 backdropLayer，
     // 详情页 / 媒体库 / 播放器 / 平板顶部胶囊 / 收起导航栏期间完全跳过离屏重录，显著降低 GPU 负载。
     val hideMainNav = (session == null && currentTab == MainTab.HOME) ||
         (!useTabletTopCapsule && currentTab == MainTab.PROFILE && profileSubPageOpen)
     val shouldRecordBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
         (!isCoveredBySubRoute && r !is AppRoute.Player && !hideMainNav && !useTabletTopCapsule) ||
-            (pendingUpdatePrompt != null && r !is AppRoute.Player)
+            (pendingUpdatePrompt != null && r !is AppRoute.Player) ||
+            ((showExitAppConfirm || confirmDialogHost.activeRequest != null) && r !is AppRoute.Player)
         )
 
     // Main 常驻保活在底层，Detail / Library / Login 以 iOS 27 临界阻尼滑入覆盖，返回 0ms 秒回原画面
+    val backdropLayer = rememberGraphicsLayer()
+    var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    CompositionLocalProvider(LocalConfirmDialogHost provides confirmDialogHost) {
     Box(modifier = Modifier.fillMaxSize()) {
-        val backdropLayer = rememberGraphicsLayer()
-        var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
         AtmosphereBackground(
             modifier = Modifier.graphicsLayer {
                 translationX = size.width * mainParallaxFraction
@@ -591,6 +604,12 @@ fun AppShell(
             }
         }
 
+        ConfirmDialogHostOverlay(
+            hostState = confirmDialogHost,
+            backdropLayer = if (shouldRecordBackdrop) backdropLayer else null,
+            backdropOriginInRoot = contentOriginInRoot,
+        )
+
         if (showExitAppConfirm) {
             LiquidConfirmDialog(
                 title = "退出 AniBox",
@@ -607,5 +626,6 @@ fun AppShell(
                 },
             )
         }
+    }
     }
 }

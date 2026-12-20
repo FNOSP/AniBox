@@ -43,6 +43,7 @@ object MobileUpdateChecker {
     private const val PREFS_NAME = "anibox_mobile_update_cache"
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L
     private const val KEY_IGNORED_VERSION = "ignored_version"
+    private const val KEY_CACHE_APP_VERSION = "cache_app_version"
 
     fun isVersionIgnored(context: Context, version: String): Boolean {
         val target = version.trim()
@@ -69,6 +70,9 @@ object MobileUpdateChecker {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val ts = prefs.getLong("checked_at", 0L)
         if (ts <= 0L || System.currentTimeMillis() - ts > CACHE_TTL_MS) return null
+        // 覆盖升级 APK 后立即废弃旧版本写入的缓存，防止旧版脏缓存（如 4.7.0）继续误报
+        val cachedAppVer = prefs.getString(KEY_CACHE_APP_VERSION, "").orEmpty().trim()
+        if (cachedAppVer != BuildConfig.VERSION_NAME) return null
         val latestVer = prefs.getString("latest_ver", "").orEmpty()
         if (latestVer.isBlank()) return null
         val hasMobile = prefs.getBoolean("has_mobile", false)
@@ -96,18 +100,14 @@ object MobileUpdateChecker {
             }
             runCatching {
                 val official = runCatching { fetchFromOfficialSite() }.getOrNull()
-                val mirror = if (official == null) {
-                    runCatching { fetchFromCfMirrors() }.getOrNull()
-                } else {
-                    null
-                }
-                val github = if (official == null && mirror == null) {
+                // 注：CF 镜像 /app/resolve 当前仅接受 os=win|mac|linux|fnos，不支持 android，不再无效请求浪费超时
+                val github = if (official == null) {
                     fetchFromGitHubReleases()
                 } else {
                     null
                 }
 
-                val result = official ?: mirror ?: github ?: MobileReleaseResult(
+                val result = official ?: github ?: MobileReleaseResult(
                     hasMobileRelease = false,
                     hasUpdate = false,
                     latestVersion = BuildConfig.VERSION_NAME,
@@ -236,7 +236,6 @@ object MobileUpdateChecker {
             val releaseTitle = rel.optString("name", "").trim()
             val htmlUrl = rel.optString("html_url", MobileReleaseResult.RELEASES_PAGE_URL)
             val rawBody = rel.optString("body", "").trim()
-            val notes = rawBody.take(1200)
             val assets = rel.optJSONArray("assets")
 
             var matchedApkUrl = ""
@@ -273,13 +272,14 @@ object MobileUpdateChecker {
                 if (ver.isNotBlank()) {
                     val rawPub = rel.optString("published_at", "")
                         .ifBlank { rel.optString("created_at", "") }
+                    val mobileNotes = extractMobileNotesSection(rawBody).ifBlank { rawBody }.take(1200)
                     val candidate = MobileReleaseResult(
                         hasMobileRelease = true,
                         hasUpdate = compareVersion(ver, BuildConfig.VERSION_NAME) > 0,
                         latestVersion = ver,
                         latestTag = tag,
                         publishedAt = formatPublishedTime(rawPub),
-                        notes = notes,
+                        notes = mobileNotes,
                         apkDownloadUrl = matchedApkUrl,
                         fallbackUrls = emptyList(),
                         sourceLabel = "GitHub (兜底)",
@@ -298,6 +298,7 @@ object MobileUpdateChecker {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putLong("checked_at", System.currentTimeMillis())
+            .putString(KEY_CACHE_APP_VERSION, BuildConfig.VERSION_NAME)
             .putBoolean("has_mobile", result.hasMobileRelease)
             .putString("latest_ver", result.latestVersion)
             .putString("latest_tag", result.latestTag)
@@ -334,12 +335,38 @@ object MobileUpdateChecker {
         tag: String,
         isMobileTag: Boolean,
     ): String {
-        VERSION_REGEX.find(titleLine)?.groupValues?.getOrNull(1)?.let { return it }
+        // 优先从手机端 APK 文件名提取（如 AniBox-1.27.apk），防止联合发版标题包含桌面端 4.7.0 导致误提取
         VERSION_REGEX.find(apkName)?.groupValues?.getOrNull(1)?.let { return it }
         if (isMobileTag) {
             VERSION_REGEX.find(tag)?.groupValues?.getOrNull(1)?.let { return it }
         }
+        VERSION_REGEX.find(titleLine)?.groupValues?.getOrNull(1)?.let { return it }
         return ""
+    }
+
+    /**
+     * 在三端联合发版正文中，仅截取手机端章节，避免展示桌面端更新日志。
+     */
+    private fun extractMobileNotesSection(body: String): String {
+        if (body.isBlank()) return ""
+        val lines = body.lines()
+        val startIdx = lines.indexOfFirst { raw ->
+            val t = raw.trim()
+            t.startsWith("##") && MOBILE_TITLE_LINE_REGEX.containsMatchIn(t)
+        }
+        if (startIdx < 0) return ""
+        val startHashes = lines[startIdx].trim().takeWhile { it == '#' }.length.coerceAtLeast(2)
+        val collected = mutableListOf<String>()
+        collected.add(lines[startIdx])
+        for (i in (startIdx + 1) until lines.size) {
+            val trimmed = lines[i].trim()
+            if (trimmed.startsWith("#")) {
+                val hashes = trimmed.takeWhile { it == '#' }.length
+                if (hashes in 1..startHashes) break
+            }
+            collected.add(lines[i])
+        }
+        return collected.joinToString("\n").trim()
     }
 
     private fun formatPublishedTime(raw: String): String {

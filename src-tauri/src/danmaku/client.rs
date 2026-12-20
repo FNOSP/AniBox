@@ -126,6 +126,18 @@ fn describe_reqwest(e: &reqwest::Error) -> String {
     }
 }
 
+fn shared_http_client() -> reqwest::Client {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    C.get_or_init(|| {
+        reqwest::Client::builder()
+            .gzip(true)
+            .pool_max_idle_per_host(8)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+    .clone()
+}
+
 pub struct SelfHostedClient {
     bases: Vec<String>,
     active: Mutex<usize>,
@@ -156,7 +168,7 @@ impl SelfHostedClient {
             multi_aggregate: false,
             multi_platforms: Vec::new(),
             multi_max_count: 50_000,
-            http: reqwest::Client::new(),
+            http: shared_http_client(),
         }
     }
 
@@ -623,9 +635,14 @@ impl SelfHostedClient {
                 MULTI_AGGREGATE_MAX_PLATFORMS,
                 &self.multi_platforms,
             );
+            let verify_ref = verify_title.as_str();
+            let pick_futs = selected.iter().map(|hit| async move {
+                let e = self.pick_for_hit(hit, ep, verify_ref).await;
+                (hit, e)
+            });
             let mut picked_list: Vec<(&SearchHit, PickedEpisode, String)> = Vec::new();
-            for hit in &selected {
-                if let Some(e) = self.pick_for_hit(hit, ep, &verify_title).await {
+            for (hit, opt_e) in futures_util::future::join_all(pick_futs).await {
+                if let Some(e) = opt_e {
                     let pkey = platform_key_of(hit);
                     picked_list.push((hit, e, pkey));
                 }
@@ -716,14 +733,18 @@ impl SelfHostedClient {
         }
         let ep_title = matching::extract_episode_title(title);
         let hits = self.search_animes(title, season, &ep_title).await;
-        let mut out = Vec::new();
-        for hit in hits.iter().take(MAX_TRIES + 2) {
-            let mut e = self.pick_for_hit(hit, ep, &ep_title).await;
+        let ep_title_ref = ep_title.as_str();
+        let pick_futs = hits.iter().take(MAX_TRIES + 2).map(|hit| async move {
+            let mut e = self.pick_for_hit(hit, ep, ep_title_ref).await;
             if e.is_none() && hit.season_tier == SEASON_TIER_UNMARKED_VERIFY {
                 let eps = self.episodes_of(hit.anime_id).await;
                 e = matching::pick_episode(&eps, hit.episode_count, ep);
             }
-            let Some(e) = e else { continue };
+            (hit, e)
+        });
+        let mut out = Vec::new();
+        for (hit, opt_e) in futures_util::future::join_all(pick_futs).await {
+            let Some(e) = opt_e else { continue };
             let main_name = main_name_of(&hit.anime_title);
             let plat = platform_of(&hit.anime_title);
             let title = if e.episode_title.is_empty() {

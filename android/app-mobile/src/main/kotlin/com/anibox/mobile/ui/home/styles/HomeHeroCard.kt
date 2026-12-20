@@ -103,6 +103,7 @@ internal fun HomeHeroBanner(
     Box(modifier = Modifier.fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 10f),

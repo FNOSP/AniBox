@@ -210,7 +210,8 @@ fun HomeShowcaseLayout(
         }
     }
 
-    val glow by animateColorAsState(activeSlide.dominant, tween(500), label = "glow")
+    val glow by animateColorAsState(activeSlide.dominant, tween(520), label = "glow")
+    val glowSecondary by animateColorAsState(activeSlide.secondary, tween(520), label = "glowSecondary")
     val layout = LocalAniBoxLayout.current
     val tabletBg = if (palette.isDark) Color(0xFF0A0C10) else Color(0xFFF3F5F9)
     val baseBg = if (layout.isTablet) tabletBg else palette.bg0
@@ -221,13 +222,14 @@ fun HomeShowcaseLayout(
             .background(if (layout.isTablet) tabletBg else if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)),
     ) {
         if (!layout.isTablet) {
-            // 手机端保留柔和模糊彩色氛围海报底图（后台一次性预模糊，零每帧 GPU blur 开销）
+            // 手机端保留柔和模糊彩色氛围海报底图（后台一次性预模糊 + 交叉淡入零闪烁切换）
             FnPosterImage(
                 repository = repository,
                 session = session,
                 path = activeSlide.posterPath ?: activeSlide.imagePath,
                 width = 96,
                 blurRadiusPx = 10,
+                crossfadeOnPathChange = true,
                 fallbackColorA = activeSlide.dominant,
                 fallbackColorB = activeSlide.deep,
                 contentScale = ContentScale.Crop,
@@ -251,7 +253,7 @@ fun HomeShowcaseLayout(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            activeSlide.secondary.copy(alpha = if (palette.isDark) 0.20f else 0.16f),
+                            glowSecondary.copy(alpha = if (palette.isDark) 0.20f else 0.16f),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.85f, size.height * 0.78f),

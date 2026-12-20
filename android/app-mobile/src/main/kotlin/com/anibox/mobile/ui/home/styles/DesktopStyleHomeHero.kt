@@ -76,6 +76,7 @@ internal fun DesktopStyleHomeHero(
     ) {
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize(),
         ) { idx ->
             val slide = slides[idx]

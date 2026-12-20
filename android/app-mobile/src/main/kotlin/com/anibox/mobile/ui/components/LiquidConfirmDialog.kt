@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
 /**
@@ -237,8 +238,10 @@ private fun FrostedConfirmOverlay(
     onDismiss: () -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    val layout = LocalAniBoxLayout.current
     val isDark = palette.isDark
     val hasRealtimeBlur = backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val cardMaxWidth = if (layout.isTablet) 384.dp else 328.dp
     var cardOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
     BackHandler(enabled = !busy, onBack = onDismiss)
@@ -274,8 +277,8 @@ private fun FrostedConfirmOverlay(
     ) {
         Box(
             modifier = Modifier
+                .widthIn(max = cardMaxWidth)
                 .fillMaxWidth()
-                .widthIn(max = 328.dp)
                 .onGloballyPositioned { cardOriginInRoot = it.positionInRoot() }
                 .clip(outerShape)
                 .clickable(

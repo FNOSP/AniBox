@@ -13,9 +13,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,6 +47,7 @@ import com.anibox.mobile.auth.LoginHistoryStore
 import com.anibox.mobile.auth.SessionStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
 /**
  * 飞牛内外网双地址配置与线路切换弹窗（可在「飞牛账号」页、首页离线横幅与播放器报错页复用）。
@@ -53,6 +60,8 @@ fun FnRouteConfigDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    val layout = LocalAniBoxLayout.current
+    val cardMaxWidth = if (layout.isTablet) 460.dp else 380.dp
     val context = LocalContext.current
     val historyStore = remember(context) { LoginHistoryStore(context) }
     val historyServers = remember(historyStore) {
@@ -89,13 +98,17 @@ fun FnRouteConfigDialog(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onDismiss,
-                ),
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
+                    .widthIn(max = cardMaxWidth)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(cardBg)
                     .border(0.75.dp, borderColor, RoundedCornerShape(22.dp))
@@ -104,6 +117,7 @@ fun FnRouteConfigDialog(
                         indication = null,
                         onClick = {},
                     )
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {

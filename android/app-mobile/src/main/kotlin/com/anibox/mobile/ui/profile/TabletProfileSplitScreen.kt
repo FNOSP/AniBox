@@ -53,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
+import com.anibox.mobile.auth.FnConnectionState
+import com.anibox.mobile.auth.LocalFnConnectionManager
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
@@ -121,6 +124,8 @@ internal fun TabletProfileSplitScreen(
     val context = LocalContext.current
     val palette = AniBoxColors.palette
     val layout = LocalAniBoxLayout.current
+    val connectionManager = LocalFnConnectionManager.current
+    val connState = connectionManager?.state?.collectAsState()?.value ?: FnConnectionState.Idle
     val pageBg = if (palette.isDark) Color(0xFF0E1118) else Color(0xFFF3F5F9)
     val cardSurface = if (palette.isDark) Color(0xFF171C26) else Color.White
     val dividerColor = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
@@ -374,16 +379,32 @@ internal fun TabletProfileSplitScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (session != null) {
+                                val dotColor = when (connState) {
+                                    is FnConnectionState.Connected -> Color(0xFF30A46C)
+                                    is FnConnectionState.Checking -> Color(0xFF3E63DD)
+                                    is FnConnectionState.Unreachable -> Color(0xFFE59500)
+                                    is FnConnectionState.AuthExpired -> palette.danger
+                                    FnConnectionState.Idle -> palette.text2
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF30A46C)),
+                                        .background(dotColor),
                                 )
                             }
                         }
+                        val routeSubtitle = when {
+                            session == null -> "点击登录 NAS"
+                            connState is FnConnectionState.Connected && connState.routeLabel.isNotBlank() ->
+                                "${connState.routeLabel}  ${session.server.removePrefix("http://").removePrefix("https://")}"
+                            connState is FnConnectionState.Unreachable -> "当前线路无法连接  点击切换"
+                            connState is FnConnectionState.AuthExpired -> "登录已过期  点击重新登录"
+                            connState is FnConnectionState.Checking -> "检测连接中…"
+                            else -> session.server.removePrefix("http://").removePrefix("https://")
+                        }
                         Text(
-                            text = session?.server ?: "点击登录 NAS",
+                            text = routeSubtitle,
                             fontSize = 11.5.sp,
                             color = palette.text2,
                             maxLines = 1,

@@ -193,6 +193,12 @@ pub fn init(root: PathBuf, limit_mb: u64) {
                     continue;
                 };
                 let size = md.len();
+                // 0 字节文件（历史空响应误落盘 / 写盘中断）视为脏缓存，启动时直接清掉以触发回源
+                if size == 0 {
+                    let _ = std::fs::remove_file(&data);
+                    let _ = std::fs::remove_file(&p);
+                    continue;
+                }
                 index.insert(
                     key,
                     Entry {
@@ -284,16 +290,21 @@ pub fn clear() -> Result<(), String> {
 }
 
 /// 三级读：内存 → 磁盘。返回 (content-type, bytes)。
+/// 遇到 0 字节脏缓存自动丢弃并清理，返回 None 促使调用方重新回源。
 pub fn get(key: &str) -> Option<(String, Vec<u8>)> {
     // ① 内存（命中即刷新 LRU 序号，不碰盘）
-    if let Some((ct, bytes)) = with_store(|s| {
+    let mem_hit = with_store(|s| {
         let now = now_secs();
         let e = s.mem.get_mut(key)?;
+        if e.bytes.is_empty() {
+            s.mem.remove(key);
+            return None;
+        }
         e.accessed = now;
         Some((e.ct.clone(), e.bytes.clone()))
     })
-    .flatten()
-    {
+    .flatten();
+    if let Some((ct, bytes)) = mem_hit {
         return Some((ct, bytes));
     }
     // ② 磁盘：先在锁内取路径/ct/元信息，出锁读文件（大图几 MB，别把别的请求堵在锁上）
@@ -303,6 +314,20 @@ pub fn get(key: &str) -> Option<(String, Vec<u8>)> {
     })
     .flatten()?;
     let bytes = std::fs::read(&path).ok()?;
+    if bytes.is_empty() {
+        let remove_paths = with_store(|s| {
+            if let Some(old) = s.index.remove(key) {
+                s.total = s.total.saturating_sub(old.size);
+            }
+            s.mem.remove(key);
+            entry_paths(&s.root, key)
+        });
+        if let Some((bin_p, meta_p)) = remove_paths {
+            let _ = std::fs::remove_file(bin_p);
+            let _ = std::fs::remove_file(meta_p);
+        }
+        return None;
+    }
     // 回填内存层（后续同图零盘 IO），并把最后访问时间按节流写回磁盘 meta
     put_mem(key.to_string(), ct.clone(), bytes.clone());
     let now = now_secs();
@@ -334,6 +359,11 @@ pub fn put(key: &str, ct: &str, bytes: &[u8]) {
 
 /// [lc-123-rev5] 写入并**记下上游 ETag**（key 不变，meta 里多一个 `etag` 字段）。
 pub fn put_full(key: &str, ct: &str, bytes: &[u8], etag: Option<&str>) {
+    // 空体绝不入缓存，避免异常响应把后续所有读取永久锁死在 0 字节
+    if bytes.is_empty() {
+        crate::libmpv::trace(&format!("[cache] 拒绝写入空字节缓存: {key}"));
+        return;
+    }
     put_mem(key.to_string(), ct.to_string(), bytes.to_vec());
     // [lc-2442] 社区图熔断中：只走内存层，不再反复撞坏盘
     if disk_broken(key) {
@@ -905,5 +935,45 @@ mod tests {
         })
         .await;
         assert!(forced.is_err(), "(g) 手动 force 失败必须如实报错");
+    }
+
+    /// 0 字节脏缓存防御：`put_full` 拒绝写入空字节；历史遗留 0 字节磁盘条目在 `get` 时自动清除并返回 None。
+    #[test]
+    fn empty_bytes_rejected_and_purged() {
+        let fallback_dir = std::env::temp_dir().join(format!("anibox-cache-empty-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&fallback_dir);
+        let _ = std::fs::create_dir_all(&fallback_dir);
+        init(fallback_dir.clone(), 64);
+        // STORE 是 OnceLock，若同进程内已有其他测试初始化过，则沿用其根目录，避免测试路径不一致
+        let root = with_store(|s| s.root.clone()).unwrap_or_else(|| fallback_dir.clone());
+
+        let key_put = "img:nas:/test/empty_put.webp";
+        put(key_put, "image/webp", &[]);
+        assert!(get(key_put).is_none(), "put 传入空字节后不应命中缓存");
+
+        // 模拟历史版本已落盘的 0 字节条目（直接写入磁盘并塞进索引）
+        let key_dirty = "img:nas:/test/empty_dirty.webp";
+        let (bin_p, meta_p) = entry_paths(&root, key_dirty);
+        ensure_dir(&bin_p);
+        std::fs::write(&bin_p, &[]).unwrap();
+        std::fs::write(&meta_p, json!({ "key": key_dirty, "ct": "image/jpeg", "t": 1, "a": 1 }).to_string()).unwrap();
+        with_store(|s| {
+            s.index.insert(
+                key_dirty.to_string(),
+                Entry {
+                    path: bin_p.clone(),
+                    ct: "image/jpeg".to_string(),
+                    size: 0,
+                    created: 1,
+                    accessed: 1,
+                    etag: None,
+                },
+            );
+        });
+        assert!(get(key_dirty).is_none(), "历史 0 字节脏条目 get 必须返回 None");
+        assert!(!bin_p.exists(), "0 字节 .bin 文件应被自动清理");
+        assert!(!meta_p.exists(), "0 字节 .meta 文件应被自动清理");
+
+        let _ = std::fs::remove_dir_all(&fallback_dir);
     }
 }

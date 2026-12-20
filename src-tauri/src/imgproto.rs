@@ -635,6 +635,31 @@ async fn fetch_public_image_once(url: &str) -> Result<(String, Vec<u8>), (u16, S
     Ok((ct, bytes))
 }
 
+/// 校验 NAS `/v/api/v1/sys/img` 响应是否可作为图片返回并落盘。
+/// 兼容缺少 `Content-Type` 或回 `application/octet-stream` 但魔数合法的图片；
+/// 拦截非 2xx、空响应体以及无法嗅探出图片魔数的非 `image/*` 响应，避免脏数据落盘。
+fn validate_nas_image_response(
+    status: u16,
+    raw_ct: &str,
+    bytes: &[u8],
+) -> Result<String, (u16, &'static str)> {
+    if !(200..300).contains(&status) {
+        let out_status = if (400..600).contains(&status) { status } else { 502 };
+        return Err((out_status, "nas img non-2xx"));
+    }
+    if bytes.is_empty() {
+        return Err((404, "nas img empty"));
+    }
+    let ct = raw_ct.trim().to_lowercase();
+    if ct.starts_with("image/") {
+        return Ok(ct);
+    }
+    if let Some(real) = sniff_image_ct(bytes) {
+        return Ok(real.to_string());
+    }
+    Err((404, "nas img non-image"))
+}
+
 pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     // Windows 形态：http://fntvimg.localhost/<poster 路径> → path 即图片相对路径
     let path = request.uri().path().to_string();
@@ -760,7 +785,7 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
                 .headers()
                 .get("content-type")
                 .and_then(|v| v.to_str().ok())
-                .unwrap_or("image/jpeg")
+                .unwrap_or("")
                 .to_lowercase();
             let bytes = r.bytes().await.unwrap_or_default().to_vec();
             // 未鉴权/被打到错误页时 NAS 会返回 200+JSON/HTML（不是图片）。
@@ -790,11 +815,24 @@ pub async fn handle(app: AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u
                 }
                 return plain(404, "unauthorized or missing");
             }
+            // 拦截非 2xx、空响应体与非图片响应，绝不写入缓存（否则 0 字节脏缓存会永久裂图）
+            let final_ct = match validate_nas_image_response(status.as_u16(), &ct, &bytes) {
+                Ok(c) => c,
+                Err((err_status, reason)) => {
+                    crate::libmpv::trace(&format!(
+                        "[img] NAS 拉取无效不缓存: {nas_path} status={} ct={} len={} reason={reason}",
+                        status.as_u16(),
+                        ct,
+                        bytes.len()
+                    ));
+                    return plain(err_status, reason);
+                }
+            };
             // [lc-113] 成功取到图片后写入缓存（内存 + 磁盘；后续同图零网络、重启后仍走盘）
-            disk_cache::put(&key, &ct, &bytes);
+            disk_cache::put(&key, &final_ct, &bytes);
             Response::builder()
                 .status(status)
-                .header("Content-Type", ct)
+                .header("Content-Type", final_ct)
                 .header("Cache-Control", "max-age=86400")
                 .header("Access-Control-Allow-Origin", "*")
                 .header("x-fntv-cache", "MISS")
@@ -1066,5 +1104,44 @@ mod tests {
             nas_cache_key("/f5/04/abc.webp", 1920),
             "img:nas:/f5/04/abc.webp?w=1920"
         );
+    }
+
+    /// NAS 图片代理响应校验：拦截非 2xx、空响应体及非图片内容；兼容缺省/octet-stream 但魔数合法的图片。
+    #[test]
+    fn nas_image_response_validation() {
+        use super::validate_nas_image_response;
+
+        let valid_jpeg = [0xFFu8, 0xD8, 0xFF, 0xE0, 0, 0x10, b'J', b'F', b'I', b'F', 0, 1];
+        let valid_webp = b"RIFF\x24\x00\x00\x00WEBPxxxx";
+
+        // 正常 200 image/*
+        assert_eq!(
+            validate_nas_image_response(200, "image/webp", valid_webp),
+            Ok("image/webp".to_string())
+        );
+        // 缺少 Content-Type 或 octet-stream，但魔数合法 → 嗅探矫正
+        assert_eq!(
+            validate_nas_image_response(200, "", &valid_jpeg),
+            Ok("image/jpeg".to_string())
+        );
+        assert_eq!(
+            validate_nas_image_response(200, "application/octet-stream", valid_webp),
+            Ok("image/webp".to_string())
+        );
+        // 0 字节响应体 → 拒绝（绝不落盘）
+        assert!(validate_nas_image_response(200, "image/jpeg", &[]).is_err());
+        assert!(validate_nas_image_response(200, "", &[]).is_err());
+        // 非 2xx 状态码 → 拒绝（即使带 image/*）
+        assert_eq!(
+            validate_nas_image_response(404, "image/jpeg", &valid_jpeg).unwrap_err().0,
+            404
+        );
+        assert_eq!(
+            validate_nas_image_response(500, "", &[]).unwrap_err().0,
+            500
+        );
+        // 非图片且魔数不匹配 → 拒绝
+        assert!(validate_nas_image_response(200, "text/plain", b"not an image").is_err());
+        assert!(validate_nas_image_response(200, "", b"error body bytes").is_err());
     }
 }

@@ -25153,3 +25153,14 @@ esourcespp.asar`
   3. 手机端（编译归档与模拟器验收）：保持 `versionName = "1.29"` 不变，构建 `1.29 (Build 47)` 归档至 `release/AniBox-1.29.apk` 并安装、冷启动拉起模拟器 `127.0.0.1:16384`
 - 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/MobilePlayTracer.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileDiagnosticsCollector.kt`
 - 验证：`:app-mobile:assembleDebug` 构建成功；`release/AniBox-1.29.apk` 已安装并冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2954
+
+- 时间：2026-12-20 21:47
+- 摘要：
+  1. 桌面端代理（M3U8 断流致命 Bug 修复）：修复 `proxy/pkg/utils/utils.go` 在 `isM3U8Response` 读完 `resp.Body` 后，当分片本身已是绝对 URL（`nChanged == 0`）未恢复 `resp.Body` 导致 0 字节断流的问题
+  2. 桌面端代理（夸克域名识别与三级回退）：`playvideo.go` 支持按 `quark.cn/uc.cn` 域名兜底识别夸克并补齐 `Referer: https://pan.quark.cn/`；在 `DynamicProxyWithOptions` 新增 `SecondaryFallback`，当夸克直链重签失败且飞牛 NAS `/media/range/` 也不支持（返回 4xx/5xx）时，自动三级回退至飞牛服务端转码 `POST /v/api/v1/play/play`（经 `/api/v1/hls/...` 代理）
+  3. 桌面端诊断日志贯通：`src-tauri/src/proxy.rs` 接管 `proxy.exe` 的 `stdout` 并由独立线程全速排空，把关键云盘直连/重签/回退/错误日志并入 `%TEMP%\anibox.log`（`[proxy]` 前缀），便于用户测试时一键定位问题；同步重编更新 `third_party/proxy/proxy.exe`
+- 主要文件：`proxy/pkg/utils/utils.go`、`proxy/internal/logic/api/playvideo.go`、`src-tauri/src/proxy.rs`
+- 验证：`go build -ldflags=-s -o ../third_party/proxy/proxy.exe .` 编译通过；`node tests/verify_proxy_quark.mjs` 6/6 端到端用例通过（含新增 Case 6 夸克直链 403 + NAS 404 → 自动三级回退 `play/play` HLS）；`cargo check --lib` 0 错误通过

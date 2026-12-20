@@ -139,6 +139,15 @@ func ParseCloudInfo(info fnapi.StreamResponse) *CloudStorageInfo {
 	return result
 }
 
+func looksLikeQuarkURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return strings.Contains(host, "quark.cn") || strings.Contains(host, "uc.cn") || strings.Contains(host, "ucweb.com")
+}
+
 func buildCloudDirectHeaders(baseReq *http.Request, cloudInfo *CloudStorageInfo, streamData fnapi.StreamResponse) map[string]string {
 	headers := utils.PassthroughHeaders(baseReq)
 	if cloudInfo.Cookie != "" {
@@ -154,7 +163,7 @@ func buildCloudDirectHeaders(baseReq *http.Request, cloudInfo *CloudStorageInfo,
 	}
 	if cloudInfo.Referer != "" {
 		headers["Referer"] = cloudInfo.Referer
-	} else if cloudInfo.CloudType == QuarkPan && headers["Referer"] == "" {
+	} else if (cloudInfo.CloudType == QuarkPan || looksLikeQuarkURL(cloudInfo.DownloadURL)) && headers["Referer"] == "" {
 		// 夸克网盘直链节点常校验 Referer，飞牛未显式下发时补齐标准 Referer
 		headers["Referer"] = "https://pan.quark.cn/"
 	}
@@ -260,6 +269,17 @@ func PlayVideoHandler(c *gin.Context) {
 
 	cloudInfo := ParseCloudInfo(streamResp.Data)
 	useCloudDirect := cloudInfo != nil && params.UseNasLocal != 1
+	if freshResolve && streamResp.Data.CloudStorageInfo != nil {
+		logger.Infof("[cloud] type=%d disabled=%v dlCount=%d hdrCookie=%v hdrUA=%v hdrRef=%v useDirect=%v",
+			streamResp.Data.CloudStorageInfo.CloudStorageType,
+			streamResp.Data.CloudStorageInfo.Disabled,
+			len(streamResp.Data.DirectLinkQualities),
+			len(streamResp.Data.Header.Cookie) > 0,
+			len(streamResp.Data.Header.UserAgent) > 0,
+			len(streamResp.Data.Header.Referer) > 0,
+			useCloudDirect,
+		)
+	}
 
 	// 云盘直链模式
 	if useCloudDirect {
@@ -306,9 +326,12 @@ func PlayVideoHandler(c *gin.Context) {
 		// 透明代理 (本地 NAS 或 夸克/115/阿里/百度等直链)
 		var refresh utils.UpstreamRefreshFunc
 		var fallback utils.UpstreamFallbackFunc
+		var secondaryFallback utils.UpstreamFallbackFunc
 		if useCloudDirect {
 			cloudType := cloudInfo.CloudType
 			baseReq := c.Request
+			selfHost := c.Request.Host
+			streamData := streamResp.Data
 			refresh = func() (string, map[string]string, bool) {
 				fnApi.InvalidateStreamCache(targetMediaGuid, params.Account)
 				if cloudType == Cloud115Pan {
@@ -334,10 +357,77 @@ func PlayVideoHandler(c *gin.Context) {
 				fbHeaders["Cookie"] = params.Cookie + "; mode=relay"
 				return nasURL, fbHeaders, params.SkipVerify == 1, true
 			}
+			// 三级兜底：若飞牛 NAS /media/range 也不支持该网盘文件，自动调 play/play 建 HLS 转码流
+			secondaryFallback = func() (string, map[string]string, bool, bool) {
+				playMediaGuid := streamData.FileStream.GUID
+				if playMediaGuid == "" {
+					playMediaGuid = targetMediaGuid
+				}
+				videoGuid := streamData.VideoStream.GUID
+				if playMediaGuid == "" || videoGuid == "" {
+					return "", nil, false, false
+				}
+				audioGuid := ""
+				for _, a := range streamData.AudioStreams {
+					if a.IsDefault == 1 {
+						audioGuid = a.GUID
+						break
+					}
+				}
+				if audioGuid == "" && len(streamData.AudioStreams) > 0 {
+					audioGuid = streamData.AudioStreams[0].GUID
+				}
+				res := "1080p"
+				br := 6000000
+				if len(streamData.Qualities) > 0 {
+					if streamData.Qualities[0].Resolution != "" {
+						res = streamData.Qualities[0].Resolution
+					}
+					if streamData.Qualities[0].Bitrate > 0 {
+						br = streamData.Qualities[0].Bitrate
+					}
+				}
+				enc := "h264"
+				switch strings.ToLower(strings.TrimSpace(streamData.VideoStream.CodecName)) {
+				case "hevc", "h265", "av1", "vp8", "vp9":
+					enc = "hevc"
+				}
+				playResp, perr := fnApi.PlayPlay(fnapi.PlayPlayRequestData{
+					MediaGUID:      playMediaGuid,
+					VideoGUID:      videoGuid,
+					VideoEncoder:   enc,
+					Resolution:     res,
+					Bitrate:        br,
+					StartTimestamp: 0,
+					AudioEncoder:   "aac",
+					AudioGUID:      audioGuid,
+					Channels:       2,
+				})
+				if perr != nil || playResp == nil || !playResp.Success || playResp.Data.PlayLink == "" {
+					logger.Errorf("[cloud] play/play 三级回退失败: err=%v", perr)
+					return "", nil, false, false
+				}
+				raw := playResp.Data.PlayLink
+				if strings.HasPrefix(raw, "/") {
+					raw = strings.TrimSuffix(raw, "/")
+				} else {
+					raw = strings.TrimPrefix(raw, strings.TrimRight(params.Domain, "/"))
+				}
+				hlsURL := fmt.Sprintf("http://%s/api/v1/hls%s?token=%s&skipVerify=%d&domain=%s&cookie=%s",
+					selfHost,
+					strings.TrimRight(raw, "/"),
+					url.QueryEscape(params.Token),
+					params.SkipVerify,
+					url.QueryEscape(strings.TrimRight(params.Domain, "/")),
+					url.QueryEscape(params.Cookie),
+				)
+				return hlsURL, map[string]string{}, false, true
+			}
 		}
 		utils.DynamicProxyWithOptions(c, targetUrl, extraHeaders, skipVerify, utils.DynamicProxyOptions{
 			Refresh:              refresh,
 			Fallback:             fallback,
+			SecondaryFallback:    secondaryFallback,
 			PreserveCloudHeaders: useCloudDirect,
 		})
 	}

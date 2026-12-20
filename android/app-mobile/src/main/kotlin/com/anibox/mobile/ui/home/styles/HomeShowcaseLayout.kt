@@ -128,8 +128,17 @@ fun HomeShowcaseLayout(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val itemHeights = remember { androidx.compose.runtime.mutableStateMapOf<Int, Int>() }
     val gapPx = with(density) { 20.dp.roundToPx() }
+    val layout = LocalAniBoxLayout.current
+    val useRippleHero = layout.isTablet || style == HomeStyle.PORTRAIT_FULL
     val pagerState = rememberPagerState(pageCount = { feed.slides.size })
-    val activeSlide = feed.slides[pagerState.currentPage.coerceIn(0, feed.slides.lastIndex)]
+    val rippleState = rememberHeroRippleCarouselState(pageCount = feed.slides.size)
+    val activeHeroIndex = if (useRippleHero) {
+        (if (rippleState.isTransitioning && rippleState.progress >= 0.5f) rippleState.toPage else rippleState.currentPage)
+            .coerceIn(0, feed.slides.lastIndex)
+    } else {
+        pagerState.currentPage.coerceIn(0, feed.slides.lastIndex)
+    }
+    val activeSlide = feed.slides[activeHeroIndex]
     var activeLib by remember(feed.libraries) { mutableStateOf(feed.libraries.firstOrNull().orEmpty()) }
     var actionTarget by remember { mutableStateOf<MediaActionTarget?>(null) }
     val posters = feed.postersByLibrary[activeLib].orEmpty()
@@ -148,13 +157,18 @@ fun HomeShowcaseLayout(
     }
 
     // 仅在首条最新片目真正变更（且未在手动拖拽）时归位到第 1 张，避免打断正常滑动动画
-    val isHeroDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    val isPagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    val isHeroDragged = if (useRippleHero) rippleState.isDragging else isPagerDragged
     val firstSlideId = feed.slides.firstOrNull()?.id.orEmpty()
     var lastFirstSlideId by remember { mutableStateOf(firstSlideId) }
     LaunchedEffect(firstSlideId) {
         if (firstSlideId.isNotEmpty() && firstSlideId != lastFirstSlideId) {
             lastFirstSlideId = firstSlideId
-            if (pagerState.currentPage != 0 && !isHeroDragged) {
+            if (useRippleHero) {
+                if (rippleState.currentPage != 0 && !rippleState.isDragging) {
+                    rippleState.jumpToPage(0, this)
+                }
+            } else if (pagerState.currentPage != 0 && !isPagerDragged) {
                 pagerState.scrollToPage(0)
             }
         }
@@ -162,20 +176,24 @@ fun HomeShowcaseLayout(
 
     // 8 秒自动轮播：绝对不要把 currentPage 或 isScrollInProgress 放进 key！
     // 否则 animateScrollToPage 滚过 50% 中线导致 currentPage 变化时，会把自己 cancel 掉卡在半屏！
-    LaunchedEffect(isHeroDragged, feed.slides.size, autoPlayActive, isAppResumed) {
+    LaunchedEffect(isHeroDragged, feed.slides.size, autoPlayActive, isAppResumed, useRippleHero) {
         if (feed.slides.size < 2 || !autoPlayActive || !isAppResumed || isHeroDragged) {
             return@LaunchedEffect
         }
         while (true) {
             delay(8000L)
-            val nextPage = (pagerState.currentPage + 1) % feed.slides.size
-            pagerState.animateScrollToPage(
-                page = nextPage,
-                animationSpec = tween(
-                    durationMillis = 650,
-                    easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-                ),
-            )
+            if (useRippleHero) {
+                rippleState.animateNext(this)
+            } else {
+                val nextPage = (pagerState.currentPage + 1) % feed.slides.size
+                pagerState.animateScrollToPage(
+                    page = nextPage,
+                    animationSpec = tween(
+                        durationMillis = 650,
+                        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+                    ),
+                )
+            }
         }
     }
 
@@ -222,7 +240,6 @@ fun HomeShowcaseLayout(
         animationSpec = tween(durationMillis = 750, easing = ambientEasing),
         label = "glowSecondary",
     )
-    val layout = LocalAniBoxLayout.current
     val tabletBg = if (palette.isDark) Color(0xFF0A0C10) else Color(0xFFF3F5F9)
     val baseBg = if (layout.isTablet) tabletBg else palette.bg0
 
@@ -342,7 +359,7 @@ fun HomeShowcaseLayout(
                 if (layout.isTablet) {
                     DesktopStyleHomeHero(
                         slides = feed.slides,
-                        pagerState = pagerState,
+                        rippleState = rippleState,
                         baseBg = baseBg,
                         repository = repository,
                         session = session,
@@ -375,7 +392,7 @@ fun HomeShowcaseLayout(
                     HomeStyle.PORTRAIT_FULL -> Box(modifier = Modifier.fillMaxWidth()) {
                         HomeHeroBanner(
                             slides = feed.slides,
-                            pagerState = pagerState,
+                            rippleState = rippleState,
                             baseBg = baseBg,
                             repository = repository,
                             session = session,

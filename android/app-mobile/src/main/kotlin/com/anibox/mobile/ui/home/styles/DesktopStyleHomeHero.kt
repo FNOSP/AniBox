@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,11 +24,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,7 +49,7 @@ import com.anibox.mobile.ui.theme.glasmioPressScale
 @Composable
 internal fun DesktopStyleHomeHero(
     slides: List<ShowcaseSlide>,
-    pagerState: PagerState,
+    rippleState: HeroRippleCarouselState,
     baseBg: Color,
     repository: FnMediaRepository?,
     session: FnSession?,
@@ -60,6 +58,7 @@ internal fun DesktopStyleHomeHero(
     onOpenPlayer: (String) -> Unit,
     onOpenDetail: (String) -> Unit,
 ) {
+    if (slides.isEmpty()) return
     val layout = LocalAniBoxLayout.current
     val scope = rememberCoroutineScope()
     // 真平板大屏（如小米平板 701dp 高）按精确 7:3 黄金比例：主轮播图占 70%，下方 30% 刚刚好完整容纳继续观看模块
@@ -69,97 +68,113 @@ internal fun DesktopStyleHomeHero(
         (layout.heightDp * 0.56f).coerceIn(252f, 380f).dp
     }
 
+    val progress = rippleState.progress.coerceIn(0f, 1f)
+    val showingTo = rippleState.isTransitioning && progress >= 0.45f
+    val displayIndex = (if (showingTo) rippleState.toPage else rippleState.fromPage)
+        .coerceIn(0, slides.lastIndex)
+    val slide = slides[displayIndex]
+
+    val overlayAlpha = if (!rippleState.isTransitioning) {
+        1f
+    } else if (progress < 0.45f) {
+        (1f - progress / 0.45f).coerceIn(0f, 1f)
+    } else {
+        ((progress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+    }
+    val overlayShiftPx = if (!rippleState.isTransitioning) {
+        0f
+    } else if (progress < 0.45f) {
+        -rippleState.direction * (progress / 0.45f) * 32f
+    } else {
+        rippleState.direction * (1f - (progress - 0.45f) / 0.55f) * 32f
+    }
+
+    val typeTag = when (slide.subtitle) {
+        "TV" -> "剧集  最近更新"
+        "Movie" -> "电影  精选推荐"
+        else -> "精选推荐"
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(heroHeight),
+            .height(heroHeight)
+            .heroRippleDragGesture(state = rippleState, scope = scope)
+            .clickable { onOpenDetail(slide.id) },
     ) {
-        HorizontalPager(
-            state = pagerState,
-            beyondViewportPageCount = 1,
+        HeroRippleBackdrop(
+            slides = slides,
+            state = rippleState,
+            repository = repository,
+            session = session,
+            imageWidth = 1600,
+            bottomFadeStart = 1f,
             modifier = Modifier.fillMaxSize(),
-        ) { idx ->
-            val slide = slides[idx]
-            val typeTag = when (slide.subtitle) {
-                "TV" -> "剧集  最近更新"
-                "Movie" -> "电影  精选推荐"
-                else -> "精选推荐"
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable { onOpenDetail(slide.id) },
-            ) {
-                FnPosterImage(
-                    repository = repository,
-                    session = session,
-                    path = slide.imagePath ?: slide.posterPath,
-                    width = 1600,
-                    fallbackColorA = slide.dominant,
-                    fallbackColorB = slide.deep,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+        )
 
-                // 顶部柔和渐隐，托起状态栏与居中悬浮胶囊
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(84.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.56f),
-                                0.6f to Color.Black.copy(alpha = 0.22f),
-                                1f to Color.Transparent,
-                            ),
-                        ),
-                )
+        // 顶部柔和渐隐，托起状态栏与居中悬浮胶囊
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(84.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.56f),
+                        0.6f to Color.Black.copy(alpha = 0.22f),
+                        1f to Color.Transparent,
+                    ),
+                ),
+        )
 
-                // 左侧平滑暗角（柔和局部托起左中白字与按钮，底缘不污染主题浅底）
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0.00f to Color.Black.copy(alpha = 0.62f),
-                                0.28f to Color.Black.copy(alpha = 0.36f),
-                                0.54f to Color.Black.copy(alpha = 0.08f),
-                                0.72f to Color.Transparent,
-                                1.00f to Color.Transparent,
-                            ),
-                        ),
-                )
+        // 左侧平滑暗角（柔和局部托起左中白字与按钮，底缘不污染主题浅底）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.00f to Color.Black.copy(alpha = 0.62f),
+                        0.28f to Color.Black.copy(alpha = 0.36f),
+                        0.54f to Color.Black.copy(alpha = 0.08f),
+                        0.72f to Color.Transparent,
+                        1.00f to Color.Transparent,
+                    ),
+                ),
+        )
 
-                // 底部高阶十段平滑缓动羽化渐变：直接由透明丝滑融入当前主题底色（消除黑→白灰脏断层）
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(if (layout.heightDp >= 600) 156.dp else 112.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0.00f to Color.Transparent,
-                                0.18f to baseBg.copy(alpha = 0.04f),
-                                0.36f to baseBg.copy(alpha = 0.14f),
-                                0.52f to baseBg.copy(alpha = 0.32f),
-                                0.68f to baseBg.copy(alpha = 0.56f),
-                                0.82f to baseBg.copy(alpha = 0.80f),
-                                0.93f to baseBg.copy(alpha = 0.95f),
-                                1.00f to baseBg,
-                            ),
-                        ),
-                )
+        // 底部高阶十段平滑缓动羽化渐变：直接由透明丝滑融入当前主题底色（消除黑→白灰脏断层）
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(if (layout.heightDp >= 600) 156.dp else 112.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to Color.Transparent,
+                        0.18f to baseBg.copy(alpha = 0.04f),
+                        0.36f to baseBg.copy(alpha = 0.14f),
+                        0.52f to baseBg.copy(alpha = 0.32f),
+                        0.68f to baseBg.copy(alpha = 0.56f),
+                        0.82f to baseBg.copy(alpha = 0.80f),
+                        0.93f to baseBg.copy(alpha = 0.95f),
+                        1.00f to baseBg,
+                    ),
+                ),
+        )
 
-                // 左中内容区（限宽 46%，避免压住中央主角；底部适当上抬避开羽化融色区）
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .statusBarsPadding()
-                        .fillMaxWidth(0.46f)
-                        .padding(start = 28.dp, bottom = if (layout.heightDp >= 600) 42.dp else 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (layout.heightDp >= 600) 10.dp else 8.dp),
-                ) {
+        // 左中内容区（限宽 46%，避免压住中央主角；底部适当上抬避开羽化融色区）
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .statusBarsPadding()
+                .fillMaxWidth(0.46f)
+                .padding(start = 28.dp, bottom = if (layout.heightDp >= 600) 42.dp else 24.dp)
+                .graphicsLayer {
+                    alpha = overlayAlpha
+                    translationX = overlayShiftPx
+                },
+            verticalArrangement = Arrangement.spacedBy(if (layout.heightDp >= 600) 10.dp else 8.dp),
+        ) {
                     Text(
                         text = typeTag,
                         fontSize = 12.sp,
@@ -293,19 +308,17 @@ internal fun DesktopStyleHomeHero(
                             )
                         }
                     }
-                }
-            }
         }
 
         HeroProgressDots(
             count = slides.size,
-            currentPage = pagerState.currentPage,
+            currentPage = rippleState.currentPage,
             cycleDurationMs = cycleDurationMs,
             paused = autoPlayPaused,
             dotSize = 5.dp,
             activeWidth = 28.dp,
             onSelectPage = { idx ->
-                scope.launch { pagerState.animateScrollToPage(idx) }
+                rippleState.animateToPage(targetPage = idx, scope = scope)
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)

@@ -25045,3 +25045,15 @@ esourcespp.asar`
   4. 手机端（Android）：修复 `MpvPlayerController.kt` 构造 `http-header-fields` 时直接丢弃含逗号整条 `Cookie` 的问题，改为仅剔除含逗号的无关子段以保留核心鉴权 Cookie
 - 主要文件：`fpk/src/go/internal/bridge/webapp_stream_strm_sub.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`
 - 验证：Web 端 `go test ./internal/bridge -run TestDirect` 通过（包编译 0 错误）；手机端 `:app-mobile:assembleDebug` 构建成功，归档 `release/AniBox-1.28.apk` 并已安装及冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2945
+
+- 时间：2026-12-20 18:48
+- 摘要：
+  1. 桌面端弹幕搜索提速（Rust 后端）：`danmaku/bilibili.rs` 将 `search_candidates` 最多 24 次串行 `/x/web-interface/view` 查弹幕数改为并发信号量限流（并发 8、单请求 3s 超时、前 16 条）；`search_video` 补搜与 `search_cid` 番剧/国创查询改并发；`danmaku/client.rs` 复用全局 `reqwest::Client` 连接池并将 `candidates` / `multi_aggregate` 的 `pick_for_hit` 改为并发 `join_all`
+  2. 桌面端弹幕搜索提速（MPV Lua）：`uosc_danmaku/modules/utils.lua` 新增 `http_get_local_async` 全平台统一走 `curl` 异步请求，移除 `menu.lua` / `extra.lua` / `main.lua` 中 Windows 冷启动 `powershell.exe` 同步阻塞；`menu.lua` 的 `get_animes` 合并为单次异步并发请求 `/danmaku-candidates` + 弹弹play 搜索，消除重复调用与 UI 冻结
+  3. 桌面端弹弹play 加载修复：`apis/dandanplay.lua` 移除三源全拉遗留的 `dd_should_defer_comment` 25s 挂起与超时因已有 B站弹幕被静默取消的竞态；增强 `match_anime` 多候选/第一季匹配与标题回退；修复手动点击「弹弹play」未识别 `episode_id` 时无法自动续接拉取叠加的问题；`main.lua` 网络流已解析番名集数时优先标题匹配跳过 16MB 限速下载；`menu.lua` 准确展示弹弹play 自动加载状态
+  4. 桌面端 MPV 底部控制栏新增多版本选择：后端新增 `player::spawn_push_versions`、`mpv.rs` 观察 `user-data/anibox/version-request`、`lib.rs` 新增 `apply_version_switch` 原位续播切换版本；`App.tsx` 监听 `anibox-version-switch`；MPV `modernz.lua` 与 `uosc` 双皮肤底部控制栏均新增版本选择按钮与切换菜单（仅 2 个及以上版本时展示，对齐手机端）
+- 主要文件：`src-tauri/src/danmaku/bilibili.rs`、`src-tauri/src/danmaku/client.rs`、`src-tauri/src/player.rs`、`src-tauri/src/mpv.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/duanju.rs`、`src/App.tsx`、`third_party/fntv-mpv/portable_config/scripts/uosc_danmaku/*`、`third_party/fntv-mpv/portable_config/scripts/modernz.lua`、`third_party/fntv-mpv/portable_config/scripts/uosc/*`、`third_party/fntv-mpv/portable_config/script-opts/uosc.conf`
+- 验证：`cargo check` 0 错误；`cargo test --lib danmaku` 41/41 通过；`npx tsc --noEmit` 0 错误；`mpv.exe` 无头加载 `modernz.lua` / `uosc_danmaku/main.lua` / `uosc/main.lua` 0 报错

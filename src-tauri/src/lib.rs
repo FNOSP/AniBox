@@ -202,10 +202,8 @@ pub struct AppState {
     pub config: RwLock<Config>,
     pub mpv: Mutex<Option<Arc<mpv::MpvSession>>>,
     pub proxy_child: Mutex<Option<std::process::Child>>,
-    /// [lc-1560] 弹幕 shim 子进程（node 跑 danmaku-shim.js，供 uosc_danmaku 调 22347）
+    /// 弹幕服务兼容子进程槽位（已全面转为纯 Rust 监听 22347，仅保留退出清理兜底）
     pub danmaku_child: Mutex<Option<std::process::Child>>,
-    /// 内置自建弹幕源 danmu_api 子进程（127.0.0.1:22352）
-    pub builtin_child: Mutex<Option<std::process::Child>>,
     /// [player] 当前由本应用拉起的 PotPlayer PID（用于新播放前/退出时清理）
     pub potplayer_pid: Mutex<Option<u32>>,
     /// 最近一次前端主题（player_stop 后恢复 SWCA 染色用）
@@ -223,7 +221,6 @@ impl Default for AppState {
             mpv: Mutex::new(None),
             proxy_child: Mutex::new(None),
             danmaku_child: Mutex::new(None),
-            builtin_child: Mutex::new(None),
             potplayer_pid: Mutex::new(None),
             last_light: std::sync::Mutex::new(None),
             win_system_round_corner: std::sync::atomic::AtomicBool::new(false),
@@ -5790,9 +5787,7 @@ pub fn run() {
                 libmpv::trace(&format!("[danmaku-shim] 写自建源配置失败（不影响内置 B站）: {e}"));
             }
             danmaku_shim::sync_lua_gate_for_app(app.handle(), &cfg.mpv_path, cfg.danmu_api_enabled, &crate::danmaku::effective_base(&cfg));
-            // [perf-mem] 两个 Node.js 弹幕子进程（danmaku_shim / builtin danmu_api）改为按需懒启动：
-            // 仅在首次进详情查弹幕、起播视频或打开弹幕测试/配置时拉起，浏览首页/片库/发现页时
-            // 不常驻 2 个 Node.js V8 进程（直接节省约 150~250MB 内存）。
+            // 弹幕服务已全面转为纯 Rust 并按需懒启动（不再启动任何 Node.js 子进程）。
             // [lc-1552] Go 代理冷启动 2.5s 且内存极小（已加 GOMEMLIMIT=64MiB），保留后台预热保障首次起播秒开。
             {
                 let h = app.handle().clone();
@@ -6056,15 +6051,10 @@ pub fn run() {
                     *slot = None;
                 }
                 libmpv::trace("[lc-1901] 进度 flush / mpv 收尾完成");
-                // [lc-1560] 弹幕 shim 子进程同样收掉（别留孤儿 node）
+                // 停掉纯 Rust 弹幕服务监听线程，并兜底清理可能遗留的兼容句柄
                 if let Some(mut dc) = st.danmaku_child.blocking_lock().take() {
                     let _ = dc.kill();
                 }
-                // 内置 danmu_api 子进程同样收掉
-                if let Some(mut bc) = st.builtin_child.blocking_lock().take() {
-                    let _ = bc.kill();
-                }
-                // Rust 弹幕引擎（若开启）停掉监听线程
                 danmaku::stop_engine();
                 // [player] PotPlayer 子进程（不 emit 事件：应用正在退出）
                 let _ = tauri::async_runtime::block_on(player::stop_potplayer(

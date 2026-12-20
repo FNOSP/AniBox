@@ -24959,6 +24959,19 @@ esourcespp.asar`
 - 验证：`cargo check --lib` 0 错误 0 警告；`cargo test --lib danmaku` 41/41 通过（含新增 `ext_common` 2 条、`fetch_by_ids` 1 条、`engine_resolution_always_rust` 1 条）；`npx tsc --noEmit` 0 错误；`git grep` 确认 `src-tauri/src` 与 `src` 中 0 条残留 Node 调用
 
 
+## lc-2942
+
+- 时间：2026-12-20 16:57
+- 摘要：
+  1. 清理全部已停用的旧 Node.js 弹幕文件：物理删除并 `git rm` 7 个 `src-tauri/assets/*.cjs` 脚本与整个 `src-tauri/resources/danmu-api/` 目录（含未跟踪残留目录）
+  2. 同步移除打包脚本与配置中的 `danmu-api` 引用：`src-tauri/tauri.conf.json`、`tools/build-msix.ps1`、`tools/build-setup-ui.mjs`
+  3. 清理 `src-tauri/src/lib.rs` 中已无用的 `builtin_child` 字段及其初始化/退出清理，并同步更新 `config.rs` / `lib.rs` 过期注释
+  4. 更新设置面板遗留文案：`SettingsPanel.tsx` 服务地址占位符不再写「留空即用内置源（本机自动启动）」，改为明确提示留空时自动使用纯 Rust 的 B站、腾讯、爱奇艺、弹弹play 弹幕；同步清理 `SettingsPanel.tsx` 与 `src/lib/settings.ts` 中 4 处旧 Node/内置源注释
+- 主要文件：`src-tauri/assets/*.cjs`（删除）、`src-tauri/resources/danmu-api/`（删除）、`src-tauri/tauri.conf.json`、`tools/build-msix.ps1`、`tools/build-setup-ui.mjs`、`src-tauri/src/lib.rs`、`src-tauri/src/config.rs`、`src/components/settings/SettingsPanel.tsx`、`src/lib/settings.ts`
+- 验证：`cargo check --lib` 0 错误 0 警告；`npx tsc --noEmit` 0 错误；`node --check tools/build-setup-ui.mjs` 通过；`tauri.conf.json` JSON 校验通过
+
+
+
 
 
 

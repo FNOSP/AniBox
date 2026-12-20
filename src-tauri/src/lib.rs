@@ -2914,7 +2914,7 @@ async fn resolve_play_guid(
                 .unwrap_or_default();
             // [live] 直播无剧集概念，不写弹幕匹配元数据（避免 uosc_danmaku 空搜）。
             if live_url.is_none() {
-                danmaku_shim::write_play_meta(&g, &parent_guid, &media_title, season, episode);
+                danmaku_shim::write_play_meta(&g, &parent_guid, &media_title, season, episode, t);
             }
             libmpv::trace(&format!(
                 "[play/info] ok type={t} 原始={guid} → 拉流用={g} 标题={media_title:?} 系列键={parent_guid}"
@@ -4347,6 +4347,10 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
             json!(mpv_profile::normalize_profile(&cfg.mpv_render_profile)),
         );
         obj.insert("mpvHardware".into(), mpv_hw);
+        obj.insert("danmuMultiAggregate".into(), json!(cfg.danmu_multi_aggregate));
+        obj.insert("danmuTencentEnabled".into(), json!(cfg.danmu_tencent_enabled));
+        obj.insert("danmuIqiyiEnabled".into(), json!(cfg.danmu_iqiyi_enabled));
+        obj.insert("danmuYoukuEnabled".into(), json!(cfg.danmu_youku_enabled));
     }
     Ok(out)
 }
@@ -4458,6 +4462,22 @@ async fn set_settings(
     }
     if let Some(v) = arg.get("danmuApiEnabled") {
         cfg.danmu_api_enabled = v.as_bool().ok_or("danmuApiEnabled 必须是布尔值")?;
+        danmu_changed = true;
+    }
+    if let Some(v) = arg.get("danmuMultiAggregate") {
+        cfg.danmu_multi_aggregate = v.as_bool().ok_or("danmuMultiAggregate 必须是布尔值")?;
+        danmu_changed = true;
+    }
+    if let Some(v) = arg.get("danmuTencentEnabled") {
+        cfg.danmu_tencent_enabled = v.as_bool().ok_or("danmuTencentEnabled 必须是布尔值")?;
+        danmu_changed = true;
+    }
+    if let Some(v) = arg.get("danmuIqiyiEnabled") {
+        cfg.danmu_iqiyi_enabled = v.as_bool().ok_or("danmuIqiyiEnabled 必须是布尔值")?;
+        danmu_changed = true;
+    }
+    if let Some(v) = arg.get("danmuYoukuEnabled") {
+        cfg.danmu_youku_enabled = v.as_bool().ok_or("danmuYoukuEnabled 必须是布尔值")?;
         danmu_changed = true;
     }
     // [lc-1788] 弹弹play 自定义凭证：填写即优先于内置（lua 侧覆盖链）；只存本机 config.json
@@ -4723,6 +4743,10 @@ async fn set_settings(
             json!(mpv_profile::normalize_profile(&cfg.mpv_render_profile)),
         );
         obj.insert("mpvHardware".into(), mpv_hw);
+        obj.insert("danmuMultiAggregate".into(), json!(cfg.danmu_multi_aggregate));
+        obj.insert("danmuTencentEnabled".into(), json!(cfg.danmu_tencent_enabled));
+        obj.insert("danmuIqiyiEnabled".into(), json!(cfg.danmu_iqiyi_enabled));
+        obj.insert("danmuYoukuEnabled".into(), json!(cfg.danmu_youku_enabled));
     }
     Ok(out)
 }

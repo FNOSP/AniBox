@@ -5,8 +5,12 @@
 
 use serde::{Deserialize, Serialize};
 
+fn default_true() -> bool {
+    true
+}
+
 /// `%TEMP%/anibox-danmu-config.json`（Rust 写、Node/Rust 读）。
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct DanmuConfigFile {
     #[serde(default)]
     pub enabled: bool,
@@ -14,6 +18,19 @@ pub struct DanmuConfigFile {
     pub base: String,
     #[serde(default)]
     pub bases: Vec<String>,
+    #[serde(default = "default_true", rename = "multiAggregate")]
+    pub multi_aggregate: bool,
+}
+
+impl Default for DanmuConfigFile {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            base: String::new(),
+            bases: Vec::new(),
+            multi_aggregate: true,
+        }
+    }
 }
 
 impl DanmuConfigFile {
@@ -114,17 +131,28 @@ pub struct SelfHostedOutcome {
     pub danmaku_count: i64,
     pub title: String,
     pub matched_title: Option<String>,
+    pub aggregated_from: Option<String>,
     pub error: Option<String>,
     pub traces: Vec<SourceTrace>,
 }
 
 impl SelfHostedOutcome {
     pub fn hit(count: i64, title: String, matched_title: String) -> Self {
+        Self::hit_with_detail(count, title, matched_title, None)
+    }
+
+    pub fn hit_with_detail(
+        count: i64,
+        title: String,
+        matched_title: String,
+        aggregated_from: Option<String>,
+    ) -> Self {
+        let trace_detail = match aggregated_from.as_deref().filter(|s| !s.is_empty()) {
+            Some(agg) => format!("多元聚合命中《{matched_title}》（{agg}）"),
+            None => format!("命中《{matched_title}》（精确匹配）"),
+        };
         let traces = vec![
-            SourceTrace::used_self(
-                format!("命中《{matched_title}》（精确匹配）"),
-                count,
-            ),
+            SourceTrace::used_self(trace_detail, count),
             SourceTrace::skipped("bilibili", "自建源精确命中，未参与"),
             SourceTrace::skipped(
                 "dandanplay",
@@ -136,6 +164,7 @@ impl SelfHostedOutcome {
             danmaku_count: count,
             title,
             matched_title: Some(matched_title),
+            aggregated_from,
             error: None,
             traces,
         }
@@ -147,6 +176,7 @@ impl SelfHostedOutcome {
             danmaku_count: 0,
             title: String::new(),
             matched_title: None,
+            aggregated_from: None,
             error: Some(error),
             traces: vec![
                 SourceTrace {

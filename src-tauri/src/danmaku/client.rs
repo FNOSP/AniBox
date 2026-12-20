@@ -26,6 +26,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const MAX_TRIES: usize = 3;
+const MULTI_AGGREGATE_MAX_PLATFORMS: usize = 6;
 const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_BODY: u64 = 32 * 1024 * 1024;
 pub const SOURCE_LABEL: &str = "自建源(danmu_api)";
@@ -132,6 +133,7 @@ pub struct SelfHostedClient {
     bangumi_cache: Mutex<HashMap<String, (Instant, Vec<Episode>)>>,
     last_fail: Mutex<String>,
     last_raw_anime_count: AtomicI64,
+    multi_aggregate: bool,
     http: reqwest::Client,
 }
 
@@ -149,8 +151,14 @@ impl SelfHostedClient {
             bangumi_cache: Mutex::new(HashMap::new()),
             last_fail: Mutex::new(String::new()),
             last_raw_anime_count: AtomicI64::new(0),
+            multi_aggregate: false,
             http: reqwest::Client::new(),
         }
+    }
+
+    pub fn with_multi_aggregate(mut self, enabled: bool) -> Self {
+        self.multi_aggregate = enabled;
+        self
     }
 
     pub fn is_active(&self) -> bool {
@@ -463,21 +471,29 @@ impl SelfHostedClient {
         eps
     }
 
-    /// 拉弹幕 XML 并落盘；返回条目数（0 = 未命中/写盘失败）。
-    async fn fetch_xml(&self, episode_id: i64, out: &str) -> i64 {
+    /// 拉弹幕 XML 原文；返回 (body, 条目数)。
+    async fn fetch_xml_text(&self, episode_id: i64) -> Option<(String, i64)> {
         let path = format!("/api/v2/comment/{episode_id}?format=xml");
         let body = match self.text_failover(&path, 30_000).await {
             FailoverResult::Ok { body, .. } => body,
-            FailoverResult::Http { .. } => return 0,
+            FailoverResult::Http { .. } => return None,
             FailoverResult::Transport(e) => {
                 self.set_last_fail(format!("弹幕库拉取失败，服务地址全部不可达 —— {e}"));
-                return 0;
+                return None;
             }
         };
         let count = xml::count_entries(&body);
         if count == 0 {
-            return 0;
+            return None;
         }
+        Some((body, count))
+    }
+
+    /// 拉弹幕 XML 并落盘；返回条目数（0 = 未命中/写盘失败）。
+    async fn fetch_xml(&self, episode_id: i64, out: &str) -> i64 {
+        let Some((body, count)) = self.fetch_xml_text(episode_id).await else {
+            return 0;
+        };
         if xml::write_raw(out, &body).is_err() {
             return 0;
         }
@@ -523,16 +539,19 @@ impl SelfHostedClient {
             }
         }
 
-        // 系列记忆命中：直接复用条目定位分集，跳过标题搜索
-        if let Some(mem) = memory::recall(series_key) {
-            if let Some(e) = self.pick_for_hit(&mem, ep, &verify_title).await {
-                let count = self.fetch_xml(e.episode_id, out).await;
-                if count > 0 {
-                    return Some(SelfHostedOutcome::hit(
-                        count,
-                        title.to_string(),
-                        mem.anime_title.clone(),
-                    ));
+        // 系列记忆命中：单源模式下直接复用条目定位分集；多元聚合模式下跳过单条记忆短路，
+        // 走 search_cache 命中的同作品多平台官方条目集合，保证连播每一集都能多平台聚合。
+        if !self.multi_aggregate {
+            if let Some(mem) = memory::recall(series_key) {
+                if let Some(e) = self.pick_for_hit(&mem, ep, &verify_title).await {
+                    let count = self.fetch_xml(e.episode_id, out).await;
+                    if count > 0 {
+                        return Some(SelfHostedOutcome::hit(
+                            count,
+                            title.to_string(),
+                            mem.anime_title.clone(),
+                        ));
+                    }
                 }
             }
         }
@@ -576,6 +595,68 @@ impl SelfHostedClient {
                     "自建源未收录该条目（服务端 0 条结果）".to_string()
                 };
                 self.set_last_fail(reason);
+            }
+            return None;
+        }
+
+        if self.multi_aggregate {
+            let selected = dedupe_hits_by_platform(&hits, MULTI_AGGREGATE_MAX_PLATFORMS);
+            let mut picked_list: Vec<(&SearchHit, PickedEpisode, String)> = Vec::new();
+            for hit in &selected {
+                if let Some(e) = self.pick_for_hit(hit, ep, &verify_title).await {
+                    let pkey = platform_key_of(hit);
+                    picked_list.push((hit, e, pkey));
+                }
+            }
+            if !picked_list.is_empty() {
+                let futs = picked_list.iter().map(|(hit, e, pkey)| async move {
+                    let res = self.fetch_xml_text(e.episode_id).await;
+                    (*hit, pkey.clone(), res)
+                });
+                let results = futures_util::future::join_all(futs).await;
+                let mut ok_parts: Vec<(&SearchHit, String, String, i64)> = Vec::new();
+                for (hit, pkey, res) in results {
+                    if let Some((body, cnt)) = res {
+                        ok_parts.push((hit, pkey, body, cnt));
+                    }
+                }
+                if !ok_parts.is_empty() {
+                    let primary_hit = ok_parts[0].0;
+                    memory::remember(series_key, primary_hit);
+                    if ok_parts.len() == 1 {
+                        let (_, pkey, body, cnt) = &ok_parts[0];
+                        if xml::write_raw(out, body).is_ok() {
+                            return Some(SelfHostedOutcome::hit_with_detail(
+                                *cnt,
+                                title.to_string(),
+                                primary_hit.anime_title.clone(),
+                                Some(format!("{pkey}({cnt})")),
+                            ));
+                        }
+                    } else {
+                        let mut all_lines: Vec<String> = Vec::new();
+                        let mut labels: Vec<String> = Vec::new();
+                        for (_, pkey, body, cnt) in &ok_parts {
+                            all_lines.extend(xml::extract_lines(body));
+                            labels.push(format!("{pkey}({cnt})"));
+                        }
+                        if let Ok(merged) = xml::merge_and_write(out, &all_lines) {
+                            let agg = labels.join("+");
+                            return Some(SelfHostedOutcome::hit_with_detail(
+                                merged,
+                                title.to_string(),
+                                primary_hit.anime_title.clone(),
+                                Some(agg),
+                            ));
+                        }
+                    }
+                }
+            }
+            if self.last_fail_reason().is_empty() {
+                self.set_last_fail(format!(
+                    "已精确匹配 {} 个条目，但都取不到有效弹幕（服务端这些条目的弹幕库为空）",
+                    selected.len()
+                ));
             }
             return None;
         }
@@ -661,6 +742,34 @@ pub fn platform_of(anime_title: &str) -> String {
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
         .unwrap_or_default()
+}
+
+/// 归一化平台键（优先 source，其次标题里的 `from <plat>`），用于多元聚合按平台去重。
+pub fn platform_key_of(hit: &SearchHit) -> String {
+    let s = hit.source.trim().to_ascii_lowercase();
+    if !s.is_empty() {
+        return s;
+    }
+    let p = platform_of(&hit.anime_title).trim().to_ascii_lowercase();
+    if !p.is_empty() {
+        return p;
+    }
+    format!("id:{}", hit.anime_id)
+}
+
+/// 多元聚合按平台去重：保留排序靠前的每个平台最优条目，最多 `max_platforms` 个。
+pub fn dedupe_hits_by_platform(hits: &[SearchHit], max_platforms: usize) -> Vec<SearchHit> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for h in hits {
+        if seen.insert(platform_key_of(h)) {
+            out.push(h.clone());
+            if out.len() >= max_platforms {
+                break;
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

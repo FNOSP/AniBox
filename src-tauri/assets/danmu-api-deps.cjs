@@ -55,6 +55,9 @@ const fnConfig = {
     getDanmuApiEnabled() {
         return readConf().enabled === true;
     },
+    getDanmuMultiAggregate() {
+        return readConf().multiAggregate !== false;
+    },
     getDanmuApiBase() {
         const c = readConf();
         return typeof c.base === 'string' ? cleanBase(c.base) : '';

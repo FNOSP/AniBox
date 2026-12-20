@@ -52,6 +52,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ID_PREFIX = void 0;
+exports.ID_PREFIX_ALL = void 0;
 exports.isSelfHostedSource = isSelfHostedSource;
 exports.isActive = isActive;
 exports.isEnabledButInvalid = isEnabledButInvalid;
@@ -65,9 +66,11 @@ exports.extractEpisodeTitle = extractEpisodeTitle;
 exports.autoFetch = autoFetch;
 exports.candidates = candidates;
 exports.fetchById = fetchById;
+exports.fetchByIds = fetchByIds;
 exports.testConnection = testConnection;
 exports.diagnose = diagnose;
 exports.parsePrefixedId = parsePrefixedId;
+exports.parsePrefixedAllIds = parsePrefixedAllIds;
 const http = __importStar(require("http"));
 const https = __importStar(require("https"));
 const net = __importStar(require("net"));
@@ -120,6 +123,10 @@ function isSelfHostedSource(source) {
 }
 /** 候选列表里回填给 Lua 的伪 bvid 前缀：用户选定后据此把请求路由回本模块 */
 exports.ID_PREFIX = 'dmapi:';
+/** 一键聚合全部自建源候选的伪 bvid 前缀：`dmapi-all:animeId1:epId1,animeId2:epId2,...` */
+exports.ID_PREFIX_ALL = 'dmapi-all:';
+/** 多元聚合单次最多并发拉取的平台数量 */
+const MULTI_AGGREGATE_MAX_PLATFORMS = 6;
 /** 最多尝试几个搜索条目（每个条目要再打一次分集接口，服务端默认限流 3 次/分钟） */
 const MAX_TRIES = 3;
 /** 搜索/分集结果缓存 TTL：连播同番时不必每集重搜 */
@@ -888,40 +895,107 @@ async function pickVerifiedEpisode(hit, ep, epTitle) {
     return null;
 }
 // ===================== 弹幕 XML =====================
-/** 拉弹幕 XML 并落盘（out 由调用方给定，路径安全校验在调用方）；0 条判未命中。 */
-async function fetchXml(episodeId, out) {
+const DM_ENTRY_RE = /<d\s[^>]*p="[^"]*"[^>]*>[\s\S]*?<\/d>/g;
+/** 拉弹幕 XML 原文；返回 { body, count }（0 条或失败返回 null）。 */
+async function fetchXmlText(episodeId) {
     const r = await httpTextFailover(`/api/v2/comment/${episodeId}?format=xml`, 30000);
     if (!r) {
         lastFailReason = `弹幕库拉取失败，服务地址全部不可达 —— ${lastFailoverErrors}`;
-        return 0;
+        return null;
     }
     const body = r.body;
     const count = (body.match(/<d\s/g) || []).length;
     if (count === 0) {
         log.warn(`[danmuApi] 弹幕 0 条 | episodeId=${episodeId}`);
+        return null;
+    }
+    return { body, count };
+}
+/** 把多个 XML 正文按 `<d ...>...</d>` 条目级去重合并并落盘，返回去重后的条目数。 */
+function writeMergedXml(out, bodies) {
+    const seen = new Set();
+    const uniq = [];
+    for (const body of bodies) {
+        const lines = String(body || '').match(DM_ENTRY_RE) || [];
+        for (const raw of lines) {
+            const l = raw.trim();
+            if (!l || seen.has(l))
+                continue;
+            seen.add(l);
+            uniq.push(l);
+        }
+    }
+    if (!uniq.length)
+        return 0;
+    try {
+        const dir = path.dirname(out);
+        if (dir && !fs.existsSync(dir))
+            fs.mkdirSync(dir, { recursive: true });
+        const merged = ['<?xml version="1.0" encoding="UTF-8"?>', '<danmaku>', ...uniq, '</danmaku>'].join('\n') + '\n';
+        fs.writeFileSync(out, merged, 'utf8');
+        return uniq.length;
+    }
+    catch (e) {
+        log.warn(`[danmuApi] 写合并 XML 失败: ${e?.message || e} | out=${out}`);
         return 0;
     }
+}
+/** 写单个原始 XML 文件；成功返回 true。 */
+function writeRawXml(out, body) {
     try {
         const dir = path.dirname(out);
         if (dir && !fs.existsSync(dir))
             fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(out, body, 'utf8');
+        return true;
     }
     catch (e) {
         log.warn(`[danmuApi] 写 XML 失败: ${e?.message || e} | out=${out}`);
-        return 0;
+        return false;
     }
-    return count;
+}
+/** 归一化平台键（优先 source，其次标题尾缀 `from <plat>`），用于多元聚合按平台去重。 */
+function platformKeyOf(hit) {
+    const s = String((hit && hit.source) || '').trim().toLowerCase();
+    if (s)
+        return s;
+    const m = String((hit && hit.animeTitle) || '').match(/from\s+([a-z0-9]+)/i);
+    if (m && m[1])
+        return m[1].toLowerCase();
+    return `id:${hit && hit.animeId}`;
+}
+/** 多元聚合按平台去重：保留排序靠前的每个平台最优条目，最多 maxPlatforms 个。 */
+function dedupeByPlatform(hits, maxPlatforms = MULTI_AGGREGATE_MAX_PLATFORMS) {
+    const seen = new Set();
+    const out = [];
+    for (const h of hits || []) {
+        const k = platformKeyOf(h);
+        if (seen.has(k))
+            continue;
+        seen.add(k);
+        out.push(h);
+        if (out.length >= maxPlatforms)
+            break;
+    }
+    return out;
+}
+/** 拉弹幕 XML 并落盘（out 由调用方给定，路径安全校验在调用方）；0 条判未命中。 */
+async function fetchXml(episodeId, out) {
+    const r = await fetchXmlText(episodeId);
+    if (!r)
+        return 0;
+    return writeRawXml(out, r.body) ? r.count : 0;
 }
 /** sim 恒为 1：自建源只收精确匹配，网页「来源详情」显示的匹配相似度因此总是 100%；
  *  用户手选条目那条路径没有相似度概念，传 null（面板显示「—」）。 */
-function okResult(count, title, matchedTitle, sim) {
+function okResult(count, title, matchedTitle, sim, aggregatedFrom) {
     return {
         ok: true,
         danmaku_count: count,
         source: SOURCE_LABEL,
         title: matchedTitle || title,
         matched_title: matchedTitle || undefined,
+        aggregated_from: aggregatedFrom || null,
         sim,
         bvid: null,
         cid: null,
@@ -1001,9 +1075,13 @@ async function autoFetch(title, ep, out, season = 0, epTitle = '', seriesKey = '
             const head = keywordCandidates(title).slice(-1)[0] || '';
             verifyTitle = (ex && normalizeEpTitle(ex) !== normalizeEpTitle(head)) ? ex : '';
         }
-        // [lc-1254] 系列记忆命中：同剧上一集已精确命中过 → 直接复用条目定位分集，跳过标题搜索。
-        // 记忆失效（条目被删/集号定位不到/弹幕为空）→ 落回正常搜索，成功后重新记忆。
-        const mem = recallSeries(seriesKey);
+        // [lc-1254] 系列记忆命中：单源模式下直接复用条目定位分集；
+        // 多元聚合模式下跳过单条记忆短路，改走 searchCache 命中的同作品多平台条目集合，
+        // 保证连播下一集仍能同时聚合腾讯/B站/优酷/爱奇艺等多平台官方弹幕。
+        const multiAggregate = typeof fnConfig.getDanmuMultiAggregate === 'function'
+            ? fnConfig.getDanmuMultiAggregate()
+            : true;
+        const mem = multiAggregate ? null : recallSeries(seriesKey);
         if (mem) {
             const memHit = {
                 animeId: mem.animeId, animeTitle: mem.animeTitle,
@@ -1058,6 +1136,52 @@ async function autoFetch(title, ep, out, season = 0, epTitle = '', seriesKey = '
                     : '自建源未收录该条目（服务端 0 条结果）；可换源或等自建源补源';
             }
             log.info(`[danmuApi] 未命中（无精确匹配条目）→ 降级内置B站(模糊匹配) | title=${title} ep=${ep} season=${season}${altTitle ? ' alt=' + altTitle : ''}`);
+            return null;
+        }
+        if (multiAggregate) {
+            const selected = dedupeByPlatform(hits, MULTI_AGGREGATE_MAX_PLATFORMS);
+            const pickedEntries = [];
+            for (const hit of selected) {
+                const e = hit.seasonTier === SEASON_TIER_UNMARKED_VERIFY
+                    ? await pickVerifiedEpisode(hit, ep, verifyTitle)
+                    : await pickEpisode(hit, ep);
+                if (!e) {
+                    log.info(`[danmuApi] [多元聚合] 条目无第 ${ep} 集，跳过 | ${hit.animeTitle}`);
+                    continue;
+                }
+                pickedEntries.push({ hit, e, pkey: platformKeyOf(hit) });
+            }
+            if (pickedEntries.length) {
+                const fetched = await Promise.all(pickedEntries.map(async (item) => {
+                    const xmlRes = await fetchXmlText(item.e.episodeId);
+                    return { ...item, xmlRes };
+                }));
+                const usable = fetched.filter((x) => x.xmlRes && x.xmlRes.count > 0);
+                if (usable.length) {
+                    const primary = usable[0];
+                    if (seriesKey)
+                        rememberSeries(seriesKey, primary.hit);
+                    if (usable.length === 1) {
+                        if (writeRawXml(out, primary.xmlRes.body)) {
+                            const agg = `${primary.pkey}(${primary.xmlRes.count})`;
+                            log.info(`[danmuApi] ✅ 多元聚合命中单平台 | ${primary.hit.animeTitle} · ${agg} | ${primary.xmlRes.count} 条`);
+                            return okResult(primary.xmlRes.count, title, primary.hit.animeTitle, 1, agg);
+                        }
+                    }
+                    else {
+                        const merged = writeMergedXml(out, usable.map((u) => u.xmlRes.body));
+                        if (merged > 0) {
+                            const agg = usable.map((u) => `${u.pkey}(${u.xmlRes.count})`).join('+');
+                            log.info(`[danmuApi] ✅ 多元聚合命中 ${usable.length} 平台 | ${primary.hit.animeTitle} | ${agg} → 去重 ${merged} 条`);
+                            return okResult(merged, title, primary.hit.animeTitle, 1, agg);
+                        }
+                    }
+                }
+            }
+            if (!lastFailReason) {
+                lastFailReason = `已精确匹配 ${selected.length} 个平台条目，但都取不到有效弹幕（服务端这些条目的弹幕库为空）`;
+            }
+            log.info(`[danmuApi] 未命中（多元聚合 ${selected.length} 个平台均无有效弹幕）→ 降级内置B站 | title=${title} ep=${ep}`);
             return null;
         }
         for (const hit of hits.slice(0, MAX_TRIES)) {
@@ -1196,6 +1320,54 @@ async function fetchById(prefixedId, title, out, seriesKey = '') {
     }
     log.info(`[danmuApi] ✅ 按选定 id 拉取成功 | episodeId=${id} | ${count} 条`);
     return okResult(count, title, title, null);
+}
+/** 手动「一键聚合全部自建源」：按逗号分隔的 `[<animeId>:]<episodeId>` 列表并发拉取并去重合并。 */
+async function fetchByIds(rawList, title, out, seriesKey = '') {
+    if (!isActive())
+        return { ok: false, error: '自建弹幕接口未启用' };
+    const tokens = String(rawList || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const items = [];
+    const seenEp = new Set();
+    for (const tok of tokens) {
+        const parts = tok.split(':');
+        const animeId = parts.length >= 2 ? parseInt(parts[0], 10) : 0;
+        const epId = parts.length >= 2 ? parseInt(parts[1], 10) : parseInt(parts[0], 10);
+        if (!epId || seenEp.has(epId))
+            continue;
+        seenEp.add(epId);
+        items.push({ animeId, epId });
+        if (items.length >= MULTI_AGGREGATE_MAX_PLATFORMS)
+            break;
+    }
+    if (!items.length)
+        return { ok: false, error: '一键聚合候选 id 列表为空' };
+    const fetched = await Promise.all(items.map(async (it) => {
+        const xmlRes = await fetchXmlText(it.epId);
+        return { ...it, xmlRes };
+    }));
+    const usable = fetched.filter((x) => x.xmlRes && x.xmlRes.count > 0);
+    if (!usable.length)
+        return { ok: false, error: '所选自建源条目均未返回有效弹幕' };
+    let count = 0;
+    if (usable.length === 1) {
+        count = writeRawXml(out, usable[0].xmlRes.body) ? usable[0].xmlRes.count : 0;
+    }
+    else {
+        count = writeMergedXml(out, usable.map((u) => u.xmlRes.body));
+    }
+    if (count <= 0)
+        return { ok: false, error: '自建源聚合 XML 写入失败' };
+    if (seriesKey && usable[0].animeId) {
+        try {
+            const hit = await hitFromAnimeId(usable[0].animeId);
+            if (hit)
+                rememberSeries(seriesKey, hit);
+        }
+        catch (_) { /* 记忆失败不影响本次弹幕 */ }
+    }
+    const agg = usable.map((u) => `#${u.epId}(${u.xmlRes.count})`).join('+');
+    log.info(`[danmuApi] ✅ 一键聚合 ${usable.length}/${items.length} 个自建源条目 | ${agg} → 去重 ${count} 条`);
+    return okResult(count, title, `${title}（自建源 ${usable.length} 源聚合）`, null, agg);
 }
 /** 设置面板「测试连接」：探一次搜索接口，回可读结论。 */
 async function testConnection(baseOverride) {
@@ -1740,4 +1912,9 @@ async function diagnose(baseOverride, cfg = {}, onStep) {
 function parsePrefixedId(bvid) {
     const s = String(bvid || '');
     return s.startsWith(exports.ID_PREFIX) ? s.slice(exports.ID_PREFIX.length) : null;
+}
+/** 从 `dmapi-all:...` 伪 bvid 里取出逗号分隔的自建源 id 列表。 */
+function parsePrefixedAllIds(bvid) {
+    const s = String(bvid || '');
+    return s.startsWith(exports.ID_PREFIX_ALL) ? s.slice(exports.ID_PREFIX_ALL.length) : null;
 }

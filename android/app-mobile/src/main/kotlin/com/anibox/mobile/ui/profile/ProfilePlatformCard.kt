@@ -46,6 +46,7 @@ import com.anibox.core.network.BgmAccountClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.TraktClient
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.library.BgmSessionPrefs
 import com.anibox.mobile.ui.library.BgmSettingsDialog
@@ -100,6 +101,8 @@ fun ProfilePlatformCard(
     var traktConnectOpen by remember { mutableStateOf(false) }
     var traktHistoryOpen by remember { mutableStateOf(false) }
     var bgmSettingsOpen by remember { mutableStateOf(false) }
+    var confirmTraktLogout by remember { mutableStateOf(false) }
+    var confirmBgmLogout by remember { mutableStateOf(false) }
 
     LaunchedEffect(traktStatus.connected) {
         traktStats = if (traktStatus.connected) traktClient.fetchUserStats() else null
@@ -207,11 +210,7 @@ fun ProfilePlatformCard(
                                     .clip(CircleShape)
                                     .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
                                     .clickable {
-                                        scope.launch {
-                                            traktStatus = traktClient.disconnect()
-                                            traktStats = null
-                                            traktProgress = null
-                                        }
+                                        confirmTraktLogout = true
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -349,10 +348,7 @@ fun ProfilePlatformCard(
                                     .clip(CircleShape)
                                     .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
                                     .clickable {
-                                        bgmAcct = bgmClient.unbind()
-                                        bgmStats = BgmCollectStats()
-                                        bgmNote = ""
-                                        bgmErr = ""
+                                        confirmBgmLogout = true
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -400,6 +396,43 @@ fun ProfilePlatformCard(
                 bgmStats = nextStats
             },
             onDismiss = { bgmSettingsOpen = false },
+        )
+    }
+
+    if (confirmTraktLogout) {
+        LiquidConfirmDialog(
+            title = "退出 Trakt",
+            message = "退出后将断开当前 Trakt 授权，确定要退出吗？",
+            confirmText = "退出",
+            cancelText = "取消",
+            destructive = true,
+            onConfirm = {
+                confirmTraktLogout = false
+                scope.launch {
+                    traktStatus = traktClient.disconnect()
+                    traktStats = null
+                    traktProgress = null
+                }
+            },
+            onDismiss = { confirmTraktLogout = false },
+        )
+    }
+
+    if (confirmBgmLogout) {
+        LiquidConfirmDialog(
+            title = "退出 Bangumi",
+            message = "退出后将解绑当前 Bangumi 令牌，确定要退出吗？",
+            confirmText = "退出",
+            cancelText = "取消",
+            destructive = true,
+            onConfirm = {
+                confirmBgmLogout = false
+                bgmAcct = bgmClient.unbind()
+                bgmStats = BgmCollectStats()
+                bgmNote = ""
+                bgmErr = ""
+            },
+            onDismiss = { confirmBgmLogout = false },
         )
     }
 }

@@ -64,6 +64,7 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.TraktClient
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import androidx.compose.ui.platform.LocalContext
@@ -134,6 +135,7 @@ fun DiscoverTrackingContent(
     var bgmAcct by remember { mutableStateOf(bgmClient.getAccountState()) }
     var bgmStats by remember { mutableStateOf(bgmClient.getCachedStats()) }
     var bgmSettingsOpen by remember { mutableStateOf(false) }
+    var confirmTraktLogout by remember { mutableStateOf(false) }
     var weekStart by remember { mutableStateOf(todayMonday) }
     // -1 表示「本周全部」，0..6 表示周一到周日
     var selectedDayOffset by remember { mutableIntStateOf(-1) }
@@ -335,9 +337,7 @@ fun DiscoverTrackingContent(
                                     .clip(CircleShape)
                                     .liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
                                     .clickable {
-                                        scope.launch {
-                                            traktStatus = traktClient.disconnect()
-                                        }
+                                        confirmTraktLogout = true
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -781,6 +781,23 @@ fun DiscoverTrackingContent(
             },
             onStatusChanged = { next -> traktStatus = next },
             onDismiss = { connectOpen = false },
+        )
+    }
+
+    if (confirmTraktLogout) {
+        LiquidConfirmDialog(
+            title = "退出 Trakt",
+            message = "退出后将断开当前 Trakt 授权，确定要退出吗？",
+            confirmText = "退出",
+            cancelText = "取消",
+            destructive = true,
+            onConfirm = {
+                confirmTraktLogout = false
+                scope.launch {
+                    traktStatus = traktClient.disconnect()
+                }
+            },
+            onDismiss = { confirmTraktLogout = false },
         )
     }
 

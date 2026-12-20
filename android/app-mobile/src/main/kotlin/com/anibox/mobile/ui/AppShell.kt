@@ -3,6 +3,7 @@ package com.anibox.mobile.ui
 import android.app.Activity
 import android.os.Build
 import android.view.View
+import androidx.activity.compose.BackHandler
 import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -43,6 +44,7 @@ import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.auth.LoginScreen
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
+import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.components.MainTab
 import com.anibox.mobile.ui.navigation.TabletTopCapsule
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
@@ -118,6 +120,7 @@ fun AppShell(
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
     var profileSubPageOpen by remember { mutableStateOf(false) }
     var pendingUpdatePrompt by remember { mutableStateOf<MobileReleaseResult?>(null) }
+    var showExitAppConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         delay(1500)
@@ -134,6 +137,9 @@ fun AppShell(
     var lastPlayerRoute by remember { mutableStateOf<AppRoute.Player?>(null) }
 
     val r = route
+    BackHandler(enabled = r is AppRoute.Main && !profileSubPageOpen && pendingUpdatePrompt == null && !showExitAppConfirm) {
+        showExitAppConfirm = true
+    }
     LaunchedEffect(r) {
         onPlayerActiveChanged(r is AppRoute.Player)
         if (r is AppRoute.Main) tabCollapsed = false
@@ -213,6 +219,15 @@ fun AppShell(
         label = "mainParallax",
     )
 
+    // 仅在底层主界面真正需要实时模糊（底部液态玻璃导航栏可见 或 更新弹窗打开）时才录制 backdropLayer，
+    // 详情页 / 媒体库 / 播放器 / 平板顶部胶囊 / 收起导航栏期间完全跳过离屏重录，显著降低 GPU 负载。
+    val hideMainNav = (session == null && currentTab == MainTab.HOME) ||
+        (!useTabletTopCapsule && currentTab == MainTab.PROFILE && profileSubPageOpen)
+    val shouldRecordBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+        (!isCoveredBySubRoute && r !is AppRoute.Player && !hideMainNav && !useTabletTopCapsule) ||
+            (pendingUpdatePrompt != null && r !is AppRoute.Player)
+        )
+
     // Main 常驻保活在底层，Detail / Library / Login 以 iOS 27 临界阻尼滑入覆盖，返回 0ms 秒回原画面
     Box(modifier = Modifier.fillMaxSize()) {
         val backdropLayer = rememberGraphicsLayer()
@@ -231,12 +246,18 @@ fun AppShell(
                     modifier = Modifier
                         .fillMaxSize()
                         .onGloballyPositioned { contentOriginInRoot = it.positionInRoot() }
-                        .drawWithContent {
-                            backdropLayer.record {
-                                this@drawWithContent.drawContent()
+                        .then(
+                            if (shouldRecordBackdrop) {
+                                Modifier.drawWithContent {
+                                    backdropLayer.record {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    drawLayer(backdropLayer)
+                                }
+                            } else {
+                                Modifier
                             }
-                            drawLayer(backdropLayer)
-                        },
+                        ),
                 ) {
                     AnimatedContent(
                         targetState = currentTab,
@@ -347,8 +368,6 @@ fun AppShell(
                     }
                 }
                 // iPadOS / Apple TV+ 风格平板顶部唯一居中悬浮玻璃胶囊
-                val hideMainNav = (session == null && currentTab == MainTab.HOME) ||
-                    (!useTabletTopCapsule && currentTab == MainTab.PROFILE && profileSubPageOpen)
                 val selectOrRefreshTab: (MainTab) -> Unit = { clicked ->
                     if (clicked == currentTab) {
                         when (clicked) {
@@ -388,7 +407,7 @@ fun AppShell(
                     BottomNavBar(
                         currentTab = currentTab,
                         collapsed = tabCollapsed,
-                        backdropLayer = backdropLayer,
+                        backdropLayer = if (shouldRecordBackdrop) backdropLayer else null,
                         backdropOriginInRoot = contentOriginInRoot,
                         onExpand = {
                             tabCollapsed = false
@@ -570,6 +589,23 @@ fun AppShell(
                     },
                 )
             }
+        }
+
+        if (showExitAppConfirm) {
+            LiquidConfirmDialog(
+                title = "退出 AniBox",
+                message = "确定要退出当前应用吗？",
+                confirmText = "退出",
+                cancelText = "取消",
+                destructive = true,
+                onConfirm = {
+                    showExitAppConfirm = false
+                    (context as? Activity)?.finish()
+                },
+                onDismiss = {
+                    showExitAppConfirm = false
+                },
+            )
         }
     }
 }

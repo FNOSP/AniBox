@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.launch
@@ -69,6 +70,7 @@ fun BiliLoginDialog(
     var errMsg by remember { mutableStateOf("") }
     var noteMsg by remember { mutableStateOf("") }
     var showWebLogin by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
 
     fun verifyAndSave(rawCookie: String) {
         scope.launch {
@@ -163,10 +165,7 @@ fun BiliLoginDialog(
                             .clip(RoundedCornerShape(999.dp))
                             .background(palette.danger.copy(alpha = 0.14f))
                             .clickable {
-                                val next = settings.copy(biliCookie = "", biliUsername = "", biliUid = "")
-                                store.save(next)
-                                onSettingsChanged(next)
-                                noteMsg = "已退出 B 站账号"
+                                confirmLogout = true
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -262,6 +261,24 @@ fun BiliLoginDialog(
                 verifyAndSave(cookie)
             },
             onDismiss = { showWebLogin = false },
+        )
+    }
+
+    if (confirmLogout) {
+        LiquidConfirmDialog(
+            title = "退出 B 站账号",
+            message = "退出后将清除已保存的 B 站登录 Cookie，确定要退出吗？",
+            confirmText = "退出",
+            cancelText = "取消",
+            destructive = true,
+            onConfirm = {
+                confirmLogout = false
+                val next = settings.copy(biliCookie = "", biliUsername = "", biliUid = "")
+                store.save(next)
+                onSettingsChanged(next)
+                noteMsg = "已退出 B 站账号"
+            },
+            onDismiss = { confirmLogout = false },
         )
     }
 }

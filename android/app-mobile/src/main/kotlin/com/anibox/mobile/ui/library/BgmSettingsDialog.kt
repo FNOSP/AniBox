@@ -44,6 +44,7 @@ import androidx.compose.ui.window.Dialog
 import com.anibox.core.model.BgmAccountState
 import com.anibox.core.model.BgmCollectStats
 import com.anibox.core.network.BgmAccountClient
+import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.launch
@@ -79,6 +80,7 @@ fun BgmSettingsDialog(
     var busy by remember { mutableStateOf(false) }
     var errMsg by remember { mutableStateOf("") }
     var noteMsg by remember { mutableStateOf("") }
+    var confirmLogout by remember { mutableStateOf(false) }
 
     val showBindForm = !acct.bound || rebindMode
 
@@ -310,9 +312,7 @@ fun BgmSettingsDialog(
                             .clip(RoundedCornerShape(999.dp))
                             .background(palette.danger.copy(alpha = 0.14f))
                             .clickable(enabled = !busy) {
-                                val cleared = bgmClient.unbind()
-                                onAccountChanged(cleared, BgmCollectStats())
-                                onDismiss()
+                                confirmLogout = true
                             }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -382,6 +382,23 @@ fun BgmSettingsDialog(
                 )
             }
         }
+    }
+
+    if (confirmLogout) {
+        LiquidConfirmDialog(
+            title = "退出 Bangumi",
+            message = "退出后将解绑当前 Bangumi 令牌，确定要退出吗？",
+            confirmText = "退出",
+            cancelText = "取消",
+            destructive = true,
+            onConfirm = {
+                confirmLogout = false
+                val cleared = bgmClient.unbind()
+                onAccountChanged(cleared, BgmCollectStats())
+                onDismiss()
+            },
+            onDismiss = { confirmLogout = false },
+        )
     }
 }
 

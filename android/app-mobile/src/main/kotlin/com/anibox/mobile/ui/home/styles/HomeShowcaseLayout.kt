@@ -169,18 +169,18 @@ fun HomeShowcaseLayout(
             .background(if (layout.isTablet) tabletBg else if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)),
     ) {
         if (!layout.isTablet) {
-            // 手机端保留柔和模糊彩色氛围海报底图
+            // 手机端保留柔和模糊彩色氛围海报底图（后台一次性预模糊，零每帧 GPU blur 开销）
             FnPosterImage(
                 repository = repository,
                 session = session,
                 path = activeSlide.posterPath ?: activeSlide.imagePath,
                 width = 96,
+                blurRadiusPx = 10,
                 fallbackColorA = activeSlide.dominant,
                 fallbackColorB = activeSlide.deep,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .blur(28.dp)
                     .alpha(if (palette.isDark) 0.68f else 0.56f),
             )
             Canvas(modifier = Modifier.fillMaxSize()) {

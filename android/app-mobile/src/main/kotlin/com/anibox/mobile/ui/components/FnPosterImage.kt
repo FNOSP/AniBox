@@ -3,12 +3,7 @@ package com.anibox.mobile.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -77,14 +71,16 @@ fun FnPosterImage(
     alignment: Alignment = Alignment.Center,
     fallbackColorA: Color = Color.Unspecified,
     fallbackColorB: Color = Color.Unspecified,
+    blurRadiusPx: Int = 0,
 ) {
     val palette = AniBoxColors.palette
     val isTransparentFallback = fallbackColorA == Color.Transparent && fallbackColorB == Color.Transparent
     val isExternal = !path.isNullOrBlank() && (path.startsWith("http://") || path.startsWith("https://"))
+    val blurSuffix = if (blurRadiusPx > 0) "|b$blurRadiusPx" else ""
     val cacheKey = when {
         path.isNullOrBlank() -> null
-        isExternal -> "$path|$width"
-        session != null -> "${session.server}|$path|$width"
+        isExternal -> "$path|$width$blurSuffix"
+        session != null -> "${session.server}|$path|$width$blurSuffix"
         else -> null
     }
 
@@ -103,7 +99,12 @@ fun FnPosterImage(
             return@LaunchedEffect
         }
         val decoded = withContext(Dispatchers.Default) {
-            decodeSampledBitmap(bytes, targetWidth = width.coerceAtLeast(64))
+            val base = decodeSampledBitmap(bytes, targetWidth = width.coerceAtLeast(64))
+            if (base != null && blurRadiusPx > 0) {
+                fastBoxBlurBitmap(base, radius = blurRadiusPx.coerceIn(2, 24))
+            } else {
+                base
+            }
         }
         if (decoded != null) {
             FnImageMemoryCache.put(cacheKey!!, decoded)
@@ -138,40 +139,14 @@ fun FnPosterImage(
 }
 
 /**
- * 加载中：深浅主题自适应的 Radix Slate 扫光骨架屏。
+ * 加载中：深浅主题自适应、零每帧重组的 Radix Slate 扫光骨架屏。
  */
 @Composable
 private fun PosterSkeletonPlaceholder(
     isDark: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val baseColor = if (isDark) Color(0xFF1E2738) else Color(0xFFE3E8F2)
-    val highlightColor = if (isDark) Color(0xFF2B374E) else Color(0xFFF3F6FC)
-    val transition = rememberInfiniteTransition(label = "posterSkeletonShimmer")
-    val progress by transition.animateFloat(
-        initialValue = -0.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1280, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "shimmerOffset",
-    )
-    BoxWithConstraints(modifier = modifier) {
-        val w = constraints.maxWidth.coerceAtLeast(120).toFloat()
-        val h = constraints.maxHeight.coerceAtLeast(120).toFloat()
-        val startX = w * progress
-        val brush = Brush.linearGradient(
-            colors = listOf(baseColor, highlightColor, baseColor),
-            start = Offset(startX - w * 0.45f, 0f),
-            end = Offset(startX + w * 0.45f, h * 0.35f),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(brush),
-        )
-    }
+    Box(modifier = modifier.skeletonShimmer(isDark = isDark))
 }
 
 /**
@@ -252,4 +227,71 @@ private fun decodeSampledBitmap(bytes: ByteArray, targetWidth: Int): Bitmap? {
     return runCatching {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }.getOrNull()
+}
+
+/**
+ * 后台一次性快速分离式 2-pass BoxBlur，替代整屏背景海报每帧 GPU RenderEffect 实时模糊。
+ * 仅用于低分辨率（如 96px）氛围背景图，耗时 < 2ms，零每帧渲染负担且兼容 Android 8+。
+ */
+private fun fastBoxBlurBitmap(src: Bitmap, radius: Int): Bitmap {
+    val w = src.width
+    val h = src.height
+    if (w <= 2 || h <= 2 || radius <= 0) return src
+    val safeRadius = radius.coerceAtMost(minOf(w, h) / 2 - 1).coerceAtLeast(1)
+    val pix = IntArray(w * h)
+    src.getPixels(pix, 0, w, 0, 0, w, h)
+    val tmp = IntArray(w * h)
+    val window = safeRadius * 2 + 1
+
+    repeat(2) {
+        // 水平方向滑动窗口
+        for (y in 0 until h) {
+            val rowOffset = y * w
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (i in -safeRadius..safeRadius) {
+                val p = pix[rowOffset + i.coerceIn(0, w - 1)]
+                rSum += (p ushr 16) and 0xFF
+                gSum += (p ushr 8) and 0xFF
+                bSum += p and 0xFF
+            }
+            for (x in 0 until w) {
+                tmp[rowOffset + x] = (0xFF shl 24) or ((rSum / window) shl 16) or ((gSum / window) shl 8) or (bSum / window)
+                val outIdx = (x - safeRadius).coerceIn(0, w - 1)
+                val inIdx = (x + safeRadius + 1).coerceIn(0, w - 1)
+                val pOut = pix[rowOffset + outIdx]
+                val pIn = pix[rowOffset + inIdx]
+                rSum += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)
+                gSum += ((pIn ushr 8) and 0xFF) - ((pOut ushr 8) and 0xFF)
+                bSum += (pIn and 0xFF) - (pOut and 0xFF)
+            }
+        }
+        // 垂直方向滑动窗口
+        for (x in 0 until w) {
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (i in -safeRadius..safeRadius) {
+                val p = tmp[i.coerceIn(0, h - 1) * w + x]
+                rSum += (p ushr 16) and 0xFF
+                gSum += (p ushr 8) and 0xFF
+                bSum += p and 0xFF
+            }
+            for (y in 0 until h) {
+                pix[y * w + x] = (0xFF shl 24) or ((rSum / window) shl 16) or ((gSum / window) shl 8) or (bSum / window)
+                val outIdx = (y - safeRadius).coerceIn(0, h - 1)
+                val inIdx = (y + safeRadius + 1).coerceIn(0, h - 1)
+                val pOut = tmp[outIdx * w + x]
+                val pIn = tmp[inIdx * w + x]
+                rSum += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)
+                gSum += ((pIn ushr 8) and 0xFF) - ((pOut ushr 8) and 0xFF)
+                bSum += (pIn and 0xFF) - (pOut and 0xFF)
+            }
+        }
+    }
+
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    out.setPixels(pix, 0, w, 0, 0, w, h)
+    return out
 }

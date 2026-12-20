@@ -24775,3 +24775,15 @@ esourcespp.asar`
   1. 修复 `.github/workflows/build-release.yml` 在 macOS bash 3.2 下 `$f（...` 未加花括号导致将全角括号首字节并入变量名报 `unbound variable` 的问题，统一改为 `${f}` 与 `${attempt}`
 - 主要文件：`.github/workflows/build-release.yml`
 - 验证：推送至 `origin/main` 并重跑 `build-release.yml`（`v4.7.0`）
+
+
+## lc-2927
+
+- 时间：2026-12-20 12:40
+- 摘要：
+  1. 骨架屏修复：新增共享零重组斜向扫光修饰符 `SkeletonShimmer.kt`（按单调时钟同相驱动、无骨架挂载时零协程空转、增强深浅对比度），替代 `FnPosterImage` 中每卡独立 `rememberInfiniteTransition` + `BoxWithConstraints` 每帧重组；重写发现页 `DiscoverShelfSkeleton` 为焦点横幅/横排卡片扫光骨架；新增 `HomeLoadingSkeleton` 替代首页首次加载静态 `previewFeed` 假文字占位
+  2. 退出二次确认：新增统一液态玻璃确认弹窗 `LiquidConfirmDialog.kt`，接入 `AppShell` 根页面返回退出应用及全部账号退出入口（飞牛账号、AniBox 账号、Bangumi 设置与卡片、B 站账号、Trakt 卡片与追剧页）
+  3. 卡顿优化：`ThemeTransitionHost` 改为仅在主题切换触发时按需单帧录制 `captureLayer`；`AppShell` 仅在底层液态玻璃导航栏可见或更新弹窗显示时才录制 `backdropLayer` 并安全传参；`HomeShowcaseLayout` 与 `DetailScreen` 背景底图改用后台线程一次性 2-pass BoxBlur（`blurRadiusPx = 10`）替代每帧全屏 GPU `blur(28.dp)`；`HomeScreen` 合并单条 Hero 的 enrich/ratings 状态更新减少整树重组
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/SkeletonShimmer.kt`、`LiquidConfirmDialog.kt`、`FnPosterImage.kt`、`ui/home/HomeLoadingSkeleton.kt`、`HomeScreen.kt`、`styles/HomeShowcaseLayout.kt`、`ui/detail/DetailScreen.kt`、`ui/library/DiscoverFlowContent.kt`、`DiscoverTrackingContent.kt`、`BgmSettingsDialog.kt`、`ui/profile/FnAccountDetailPage.kt`、`AniBoxAccountDialog.kt`、`BiliLoginDialog.kt`、`ProfilePlatformCard.kt`、`ui/theme/ThemeTransitionHost.kt`、`ui/AppShell.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（未升版，保持 `1.27`）；4 项 `BuildConfig` 密钥校验均已注入；归档 `D:\GitHub\AniBox\release\AniBox-1.27.apk` 并覆盖安装至 `127.0.0.1:16384` 冷启动验收通过（返回键弹出退出确认弹窗并可取消返回首页）
+

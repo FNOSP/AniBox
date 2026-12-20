@@ -1154,7 +1154,12 @@ class FnMediaRepository(
             "quark probe#1 ok=${firstProbe.ok} code=${firstProbe.statusCode} err=${firstProbe.error} final=${MobilePlayTracer.briefUrl(firstProbe.finalUrl)}",
         )
         if (firstProbe.ok) {
-            return@withContext (firstProbe.finalUrl.ifBlank { initial.url }) to initialHeaders
+            val target = firstProbe.finalUrl.ifBlank { initial.url }
+            if (!initial.isM3u8 && firstProbe.totalSize > 0L) {
+                QuarkRangeProxyServer.register(target, initialHeaders, firstProbe.totalSize, firstProbe.contentType)
+                    ?.let { localUrl -> return@withContext localUrl to emptyMap() }
+            }
+            return@withContext target to initialHeaders
         }
         if (firstProbe.statusCode in setOf(401, 403, 410, 412)) {
             val refreshed = callStreamDirectLink(session, mediaGuid)
@@ -1173,7 +1178,12 @@ class FnMediaRepository(
                     "quark probe#2 ok=${secondProbe.ok} code=${secondProbe.statusCode} err=${secondProbe.error} final=${MobilePlayTracer.briefUrl(secondProbe.finalUrl)}",
                 )
                 if (secondProbe.ok) {
-                    return@withContext (secondProbe.finalUrl.ifBlank { refreshed.url }) to refreshedHeaders
+                    val target = secondProbe.finalUrl.ifBlank { refreshed.url }
+                    if (!refreshed.isM3u8 && secondProbe.totalSize > 0L) {
+                        QuarkRangeProxyServer.register(target, refreshedHeaders, secondProbe.totalSize, secondProbe.contentType)
+                            ?.let { localUrl -> return@withContext localUrl to emptyMap() }
+                    }
+                    return@withContext target to refreshedHeaders
                 }
             }
         }
@@ -1217,6 +1227,8 @@ class FnMediaRepository(
         val finalUrl: String = "",
         val statusCode: Int = 0,
         val error: String = "",
+        val totalSize: Long = 0L,
+        val contentType: String = "",
     )
 
     private fun probeCloudDirectFollowingRedirects(
@@ -1250,7 +1262,17 @@ class FnMediaRepository(
                         curUrl = next
                         null
                     } else if (code in 200..299) {
-                        CloudProbeResult(ok = true, finalUrl = curUrl, statusCode = code)
+                        val cr = resp.header("Content-Range").orEmpty()
+                        val total = cr.substringAfter('/', "").trim().toLongOrNull()
+                            ?: resp.header("Content-Length")?.trim()?.toLongOrNull()
+                            ?: 0L
+                        CloudProbeResult(
+                            ok = true,
+                            finalUrl = curUrl,
+                            statusCode = code,
+                            totalSize = total,
+                            contentType = resp.header("Content-Type").orEmpty(),
+                        )
                     } else {
                         CloudProbeResult(ok = false, finalUrl = curUrl, statusCode = code, error = "http-$code")
                     }

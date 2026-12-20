@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 
 pub const PROXY_PORT: u16 = 22346;
 const PROXY_FALLBACK_PORT: u16 = 22348;
-const EXPECTED_PROXY_VER: &str = "20261220-quark-v4";
+const EXPECTED_PROXY_VER: &str = "20261220-quark-v5";
 
 static ACTIVE_PROXY_PORT: AtomicU16 = AtomicU16::new(PROXY_PORT);
 
@@ -113,6 +113,7 @@ pub async fn ensure(
                     continue;
                 }
                 if s.contains("[cloud]")
+                    || s.contains("[quark-chunk]")
                     || s.contains("云存储")
                     || s.contains("开始代理")
                     || s.contains("重签")

@@ -59,6 +59,8 @@ fun FnAccountDetailPage(
     val palette = AniBoxColors.palette
     val connectionManager = LocalFnConnectionManager.current
     val connState = connectionManager?.state?.collectAsState()?.value ?: FnConnectionState.Idle
+    val isChecking = connectionManager?.isChecking?.collectAsState()?.value ?: false
+    val lastProbe = connectionManager?.lastProbeSummary?.collectAsState()?.value
     var confirmLogout by remember { mutableStateOf(false) }
     var showRouteConfig by remember { mutableStateOf(false) }
 
@@ -186,13 +188,22 @@ fun FnAccountDetailPage(
                 trailingText = session.wanServer.removePrefix("http://").removePrefix("https://").ifBlank { "未设置" },
                 onClick = { showRouteConfig = true },
             )
+            val probeTrailing = when {
+                isChecking -> "检测中…"
+                lastProbe != null -> lastProbe.detail
+                else -> "点击检测"
+            }
             SettingsGroupRow(
                 icon = Icons.Rounded.Refresh,
                 iconBgColor = Color(0xFF0090FF),
                 title = "立即检测连通性",
-                trailingText = if (connState is FnConnectionState.Checking) "检测中" else null,
+                trailingText = probeTrailing,
                 showChevron = false,
-                onClick = { connectionManager?.checkNow(force = true) },
+                onClick = {
+                    if (!isChecking) {
+                        connectionManager?.checkNow(force = true, userTriggered = true)
+                    }
+                },
             )
         }
 

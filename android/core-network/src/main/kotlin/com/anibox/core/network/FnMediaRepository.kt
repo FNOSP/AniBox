@@ -1660,7 +1660,7 @@ class FnMediaRepository(
      * 拉取用户飞牛所有媒体库下的全量条目（用于发现页「已在库」标注与库内关键词搜索）。
      */
     suspend fun fetchAllLibraryItems(session: FnSession, force: Boolean = false): List<FnMediaItem> = coroutineScope {
-        val cacheKey = "fn_lib_${session.server}_${session.username}"
+        val cacheKey = "fn_lib_${session.accountCacheKey}"
         if (!force) {
             dataDiskCache?.read<List<FnMediaItem>>(cacheKey)?.takeIf { it.isNotEmpty() }
                 ?.let { return@coroutineScope it }
@@ -1700,8 +1700,14 @@ class FnMediaRepository(
         }
 
         val diskFile = imgDiskDir?.let { dir ->
+            val stableKey = if (isExternal || session == null) {
+                "$url|$width"
+            } else {
+                val normalized = if (path.startsWith("/")) path else "/$path"
+                "fnimg|${session.accountCacheKey}|$normalized|$width"
+            }
             val key = MessageDigest.getInstance("SHA-256")
-                .digest("$url|$width".toByteArray())
+                .digest(stableKey.toByteArray())
                 .joinToString("") { "%02x".format(it) }
                 .take(32)
             File(dir, "$key.bin")

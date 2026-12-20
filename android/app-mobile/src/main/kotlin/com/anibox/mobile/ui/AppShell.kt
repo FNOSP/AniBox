@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,10 +44,13 @@ import com.anibox.core.network.FnApiClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.auth.LoginScreen
+import com.anibox.mobile.auth.FnConnectionState
+import com.anibox.mobile.auth.LocalFnConnectionManager
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
 import com.anibox.mobile.ui.components.ConfirmDialogHostOverlay
 import com.anibox.mobile.ui.components.ConfirmDialogHostState
+import com.anibox.mobile.ui.components.ConnectionSwitchDialog
 import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.components.LocalConfirmDialogHost
 import com.anibox.mobile.ui.components.MainTab
@@ -170,6 +174,22 @@ fun AppShell(
     var pendingUpdatePrompt by remember { mutableStateOf<MobileReleaseResult?>(null) }
     var showExitAppConfirm by remember { mutableStateOf(false) }
     val confirmDialogHost = remember { ConfirmDialogHostState() }
+    val connectionManager = LocalFnConnectionManager.current
+    val connState = connectionManager?.state?.collectAsState()?.value ?: FnConnectionState.Idle
+    var dismissedConnKey by remember { mutableStateOf<String?>(null) }
+    val activeConnAlertKey = when (connState) {
+        is FnConnectionState.Unreachable -> "u:${connState.failedServer}"
+        is FnConnectionState.AuthExpired -> "e:${connState.server}"
+        else -> null
+    }
+    LaunchedEffect(activeConnAlertKey) {
+        if (activeConnAlertKey == null) dismissedConnKey = null
+    }
+    val showConnectionDialog = session != null &&
+        route !is AppRoute.Login &&
+        route !is AppRoute.Player &&
+        activeConnAlertKey != null &&
+        dismissedConnKey != activeConnAlertKey
 
     LaunchedEffect(Unit) {
         delay(1500)
@@ -282,7 +302,7 @@ fun AppShell(
     val shouldRecordBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
         (!isCoveredBySubRoute && r !is AppRoute.Player && !hideMainNav && !useTabletTopCapsule) ||
             (pendingUpdatePrompt != null && r !is AppRoute.Player) ||
-            ((showExitAppConfirm || confirmDialogHost.activeRequest != null) && r !is AppRoute.Player)
+            ((showExitAppConfirm || confirmDialogHost.activeRequest != null || showConnectionDialog) && r !is AppRoute.Player)
         )
 
     // Main 常驻保活在底层，Detail / Library / Login 以 iOS 27 临界阻尼滑入覆盖，返回 0ms 秒回原画面
@@ -698,6 +718,30 @@ fun AppShell(
             backdropLayer = if (shouldRecordBackdrop) backdropLayer else null,
             backdropOriginInRoot = contentOriginInRoot,
         )
+
+        if (showConnectionDialog && session != null) {
+            ConnectionSwitchDialog(
+                state = connState,
+                session = session,
+                backdropLayer = if (shouldRecordBackdrop) backdropLayer else null,
+                backdropOriginInRoot = contentOriginInRoot,
+                onSaveAndSwitch = { lan, wan, mode ->
+                    dismissedConnKey = null
+                    connectionManager?.updateRoutes(lan, wan, mode)
+                },
+                onQuickSwitchAlternate = {
+                    dismissedConnKey = null
+                    connectionManager?.switchToAlternate()
+                },
+                onRelogin = {
+                    dismissedConnKey = activeConnAlertKey
+                    route = AppRoute.Login
+                },
+                onDismiss = {
+                    dismissedConnKey = activeConnAlertKey
+                },
+            )
+        }
 
         if (showExitAppConfirm) {
             LiquidConfirmDialog(

@@ -3,15 +3,20 @@ package com.anibox.mobile.ui.home
 import android.util.Log
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.anibox.core.model.FnHomeData
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
@@ -21,6 +26,7 @@ import com.anibox.core.network.MultiRatingItem
 import com.anibox.core.network.TmdbHeroEnrich
 import com.anibox.core.network.TmdbLogoClient
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.auth.LocalFnConnectionManager
 import com.anibox.mobile.ui.components.LogoUrlCache
 import com.anibox.mobile.ui.home.styles.HomeShowcaseData
 import com.anibox.mobile.ui.home.styles.HomeShowcaseLayout
@@ -53,7 +59,11 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val cacheKey = if (session != null) "${session.server}|${session.token}" else null
+    val connectionManager = LocalFnConnectionManager.current
+    val routeSwitchTick = connectionManager?.routeSwitchTick?.collectAsState()?.value ?: 0
+
+    // 使用账号级稳定缓存 key：同一账号在内网/外网切换时保留现有画面不闪白
+    val cacheKey = if (session != null) "${session.accountCacheKey}|${session.token}" else null
     var homeData by remember(cacheKey) {
         mutableStateOf(if (cacheKey != null && HomeMemoryCache.cacheKey == cacheKey) HomeMemoryCache.data else null)
     }
@@ -71,7 +81,7 @@ fun HomeScreen(
         mutableStateOf(cacheKey != null && HomeMemoryCache.cacheKey == cacheKey && HomeMemoryCache.data != null)
     }
 
-    LaunchedEffect(session?.server, session?.token, refreshSignal, pullRefreshTick) {
+    LaunchedEffect(session?.server, session?.token, refreshSignal, pullRefreshTick, routeSwitchTick) {
         if (session == null) {
             HomeMemoryCache.cacheKey = null
             HomeMemoryCache.data = null
@@ -86,7 +96,12 @@ fun HomeScreen(
         }
         try {
             repository.loadHomeData(session)
+                .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    connectionManager?.reportFailure(session, err)
+                }
                 .onSuccess { rawData ->
+                    connectionManager?.reportSuccess(session)
                     // 同步 0ms 从磁盘/内存 LogoUrlCache 预填已缓存透明 Logo，首帧直接渲染不闪烁
                     val prefilledHeroes = rawData.heroItems.map { hero ->
                         val isMovie = hero.type == "Movie"

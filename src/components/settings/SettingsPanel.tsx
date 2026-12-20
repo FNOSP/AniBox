@@ -1218,13 +1218,12 @@ export function SettingsPanel({
     void loadFilter();
   }, [tab]);
 
-  /** 统一提交弹幕相关设置（开关/地址/引擎都走这一条路径，不新增独立保存按钮）。
-   *  engine 缺省 = 保留当前值（旧缓存可能没有该字段 → 回退 "node"）。 */
+  /** 统一提交弹幕相关设置（开关/地址/引擎都走这一条路径，不新增独立保存按钮）。 */
   const saveDanmu = (enabled: boolean, text: string, engine?: "node" | "rust") => {
     onSettings({
       danmuApiEnabled: enabled,
       danmuApiBases: parseBases(text),
-      danmuEngine: engine ?? settings.danmuEngine ?? "node",
+      danmuEngine: engine ?? "rust",
     });
   };
 
@@ -2470,8 +2469,7 @@ export function SettingsPanel({
                     <div>
                       <span className="set-k">自建弹幕接口</span>
                       <div className="set-desc">
-                        内置 danmu_api 本地独立运行（零配置），聚合多平台弹幕；未命中自动降级内置 B站。
-                        也可填写自部署地址覆盖内置源。
+                        填写自部署 danmu_api 地址；留空时自动使用纯 Rust 的 B站、腾讯、爱奇艺、弹弹play 弹幕。
                       </div>
                     </div>
                     <button
@@ -2790,22 +2788,10 @@ export function SettingsPanel({
                     <div>
                       <span className="set-k">弹幕引擎</span>
                       <div className="set-desc">
-                        Rust 为测试版：自建源（danmu_api）走 Rust，B 站等其余端点仍由 Node 承担。
-                        {!settings.danmuApiEnabled && "（需先启用「自建弹幕接口」）"}
+                        纯 Rust 原生引擎（已移除 Node.js 运行时）。
                       </div>
                     </div>
-                    <SetSelect
-                      label="弹幕引擎"
-                      value={settings.danmuEngine ?? "node"}
-                      disabled={busy || !settings.danmuApiEnabled}
-                      options={[
-                        { value: "node", label: "Node（默认/稳定）" },
-                        { value: "rust", label: "Rust（测试版）" },
-                      ]}
-                      onChange={(v) =>
-                        saveDanmu(settings.danmuApiEnabled, dmBases, v as "node" | "rust")
-                      }
-                    />
+                    <span className="set-val">Rust</span>
                   </div>
 
                   {/* ── [lc-2364] Pixiv 相关设置**已随图库页一起搁置隐藏**。

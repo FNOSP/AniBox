@@ -23,7 +23,7 @@ export type Config = {
   bgm_username?: string;
   /** [lc-1630] 记住上次账号：下次启动自动恢复 */
   bgm_remember?: boolean;
-  /** 弹幕引擎：`"node"`（默认）| `"rust"`（测试版）。与 Rust 侧 `danmu_engine` 同名（snake_case） */
+  /** 弹幕引擎：固定 `"rust"`（已全面移除 Node.js 运行时）。与 Rust 侧 `danmu_engine` 同名 */
   danmu_engine?: string;
 };
 
@@ -738,8 +738,7 @@ export type AppSettings = {
   acgUser?: string;
   acgPass?: string;
   danmuApiBase: string;
-  /** 弹幕引擎（camelCase 映射 Rust `danmu_engine`）："node" = 默认/稳定，"rust" = 测试版。
-   *  仅在「自建弹幕接口」启用时生效；旧缓存可能缺省 → 读取时回退 "node"。 */
+  /** 弹幕引擎（camelCase 映射 Rust `danmu_engine`）：已全面转为纯 Rust 原生引擎。 */
   danmuEngine?: "node" | "rust";
   /** 界面不透明度百分比（60–100，默认 85）：外壳底色与侧栏玻璃面板的透明程度。
    *  旧缓存/旧 config 缺失时前端回退 85。 */

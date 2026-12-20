@@ -533,15 +533,25 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		if b.cfg != nil {
 			installID = b.cfg.InstallID()
 		}
-		cookieTok := extractCookieToken(r.Header.Get("Cookie"))
+		cookieHeader := r.Header.Get("Cookie")
+		aniboxTok := extractAniboxCookieToken(cookieHeader)
+		nativeTok := extractNativeCookieToken(cookieHeader)
 		storedTok := b.storedFnToken()
 		var candidates []string
-		if cookieTok != "" {
-			candidates = append(candidates, cookieTok)
+		addCand := func(tok string) {
+			if tok == "" {
+				return
+			}
+			for _, exist := range candidates {
+				if exist == tok {
+					return
+				}
+			}
+			candidates = append(candidates, tok)
 		}
-		if storedTok != "" && storedTok != cookieTok {
-			candidates = append(candidates, storedTok)
-		}
+		addCand(aniboxTok)
+		addCand(nativeTok)
+		addCand(storedTok)
 		if len(candidates) == 0 {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":            true,
@@ -571,8 +581,8 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			dataObj, _ := v["data"].(map[string]any)
 			if (!hasCode || codeVal == 0) && dataObj != nil &&
 				(dataObj["username"] != nil || dataObj["guid"] != nil || dataObj["user"] != nil) {
-				// 双向同步：同域 Cookie 有效时同步落盘供其他设备复用；服务端有效时补发 Cookie 刷新当前浏览器
-				if cand != storedTok || cand != cookieTok {
+				// 双向同步：原生或服务端 token 有效时仅同步写入 AniBox 专属 anibox_fn_token，不改写原生 Trim-MC-token
+				if cand != storedTok || cand != aniboxTok {
 					b.saveFnTokenFor(w, r, cand)
 				}
 				writeJSON(w, http.StatusOK, map[string]any{

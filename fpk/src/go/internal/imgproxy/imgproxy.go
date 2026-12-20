@@ -522,7 +522,8 @@ func trimCache(cacheDir string) {
 	}
 }
 
-// stripFnSessionCookieLocal 剥离浏览器原生 Cookie 中的 Trim-MC-token，避免未授权复用飞牛影视会话。
+// stripFnSessionCookieLocal 剥离浏览器原生 Trim-MC-token 与 AniBox 专属 anibox_fn_token，
+// 避免未授权复用飞牛影视会话或向飞牛上游泄露 AniBox 私有 Cookie。
 func stripFnSessionCookieLocal(cookieHeader string) string {
 	if strings.TrimSpace(cookieHeader) == "" {
 		return ""
@@ -534,8 +535,11 @@ func stripFnSessionCookieLocal(cookieHeader string) string {
 			continue
 		}
 		kv := strings.SplitN(p, "=", 2)
-		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "Trim-MC-token") {
-			continue
+		if len(kv) == 2 {
+			name := strings.TrimSpace(kv[0])
+			if strings.EqualFold(name, "Trim-MC-token") || strings.EqualFold(name, "anibox_fn_token") {
+				continue
+			}
 		}
 		kept = append(kept, p)
 	}

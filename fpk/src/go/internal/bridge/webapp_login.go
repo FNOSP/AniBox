@@ -1,10 +1,11 @@
 // webapp_login.go —— 飞牛影视直连登录与极简凭据管理（无统一网关、无 OAuth 授权跳转）。
 //
 // 数据获取凭据策略（怎么简单怎么来）：
-//   1. 自动复用：若浏览器请求已携带有效 Trim-MC-token Cookie（如与飞牛同域反代或本机刚登录过），
-//      直接复用该凭据访问飞牛影视 API，零额外弹窗；
+//   1. 自动复用：若浏览器请求已携带有效 anibox_fn_token 或同域原生 Trim-MC-token Cookie，
+//      只读复用该凭据访问飞牛影视 API，绝不覆盖或删除原生飞牛影视的 Trim-MC-token；
 //   2. 服务端持久化：通过账号密码登录（POST /v/api/v1/login）或首次同域自动识别成功后，
-//      凭据加密落盘到 config.json（webapp_fn_token），并向浏览器下发 30 天 HttpOnly Cookie；
+//      凭据加密落盘到 config.json（webapp_fn_token），并下发专属 30 天 HttpOnly Cookie
+//      （anibox_fn_token，限定 Path=/app/anibox/），避免同 IP 跨端口污染原生飞牛影视；
 //      电视/手机/平板等局域网新设备打开端口即可直接复用服务端凭据，免重复输入密码；
 //   3. 升级兼容：从旧统一网关版升级的用户，自动继承历史 webapp_fn_token:* 键，无缝免重登；
 //   4. 退出/换号：一键清理服务端全部 token 键并使浏览器 Cookie 立即失效。
@@ -27,6 +28,8 @@ import (
 const (
 	loginCooldownSecs   = 30
 	fnTokenSettingKey   = "webapp_fn_token"
+	fnTokenCookieName   = "anibox_fn_token"
+	fnTokenCookiePath   = "/app/anibox/"
 	fnTokenCookieMaxAge = 30 * 24 * 3600
 )
 
@@ -60,7 +63,8 @@ func (b *Bridge) serverFnToken() string {
 	return b.storedFnToken()
 }
 
-// setFnTokenCookie 向浏览器写入或清除同源 Trim-MC-token Cookie（HTTP 局域网端口不强制 Secure）。
+// setFnTokenCookie 向浏览器写入或清除 AniBox 专属会话 Cookie（anibox_fn_token，限定 /app/anibox/），
+// 绝不写入、覆盖或删除原生飞牛影视的 Trim-MC-token，防止同 IP 跨端口 Cookie 污染。
 func setFnTokenCookie(w http.ResponseWriter, r *http.Request, tok string) {
 	if w == nil {
 		return
@@ -68,9 +72,9 @@ func setFnTokenCookie(w http.ResponseWriter, r *http.Request, tok string) {
 	isHTTPS := requestScheme(r) == "https"
 	if strings.TrimSpace(tok) == "" {
 		http.SetCookie(w, &http.Cookie{
-			Name:     "Trim-MC-token",
+			Name:     fnTokenCookieName,
 			Value:    "",
-			Path:     "/",
+			Path:     fnTokenCookiePath,
 			MaxAge:   -1,
 			Expires:  time.Unix(0, 0),
 			HttpOnly: true,
@@ -80,9 +84,9 @@ func setFnTokenCookie(w http.ResponseWriter, r *http.Request, tok string) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     "Trim-MC-token",
+		Name:     fnTokenCookieName,
 		Value:    strings.TrimSpace(tok),
-		Path:     "/",
+		Path:     fnTokenCookiePath,
 		MaxAge:   fnTokenCookieMaxAge,
 		HttpOnly: true,
 		Secure:   isHTTPS,
@@ -114,7 +118,8 @@ func (b *Bridge) clearFnTokenFor(w http.ResponseWriter, r *http.Request) {
 	setFnTokenCookie(w, r, "")
 }
 
-// stripFnSessionCookie 从 Cookie 头中剥离 Trim-MC-token，仅保留其余辅助 Cookie（如访问码）。
+// stripFnSessionCookie 从 Cookie 头中剥离 Trim-MC-token 与 AniBox 专属 anibox_fn_token，
+// 仅保留其余辅助 Cookie（如访问码），避免向飞牛上游泄露内部 Cookie 或误透传旧会话。
 func stripFnSessionCookie(cookieHeader string) string {
 	if strings.TrimSpace(cookieHeader) == "" {
 		return ""
@@ -126,8 +131,11 @@ func stripFnSessionCookie(cookieHeader string) string {
 			continue
 		}
 		kv := strings.SplitN(p, "=", 2)
-		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "Trim-MC-token") {
-			continue
+		if len(kv) == 2 {
+			name := strings.TrimSpace(kv[0])
+			if strings.EqualFold(name, "Trim-MC-token") || strings.EqualFold(name, fnTokenCookieName) {
+				continue
+			}
 		}
 		kept = append(kept, p)
 	}
@@ -158,15 +166,33 @@ func (b *Bridge) authedFnOSCall(r *http.Request) (fnOSCall, bool) {
 	return buildFnOSCallWithToken(r, tok), true
 }
 
-// extractCookieToken 从浏览器请求的 Cookie 头中提取 Trim-MC-token（忽略大小写）。
-func extractCookieToken(cookieHeader string) string {
+// extractCookieByName 从 Cookie 头中按名称提取值（忽略大小写）。
+func extractCookieByName(cookieHeader, target string) string {
 	for _, part := range strings.Split(cookieHeader, ";") {
 		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
-		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "Trim-MC-token") {
+		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), target) {
 			return strings.TrimSpace(kv[1])
 		}
 	}
 	return ""
+}
+
+// extractAniboxCookieToken 提取 AniBox 专属会话 Cookie（anibox_fn_token）。
+func extractAniboxCookieToken(cookieHeader string) string {
+	return extractCookieByName(cookieHeader, fnTokenCookieName)
+}
+
+// extractNativeCookieToken 只读提取飞牛影视原生会话 Cookie（Trim-MC-token）。
+func extractNativeCookieToken(cookieHeader string) string {
+	return extractCookieByName(cookieHeader, "Trim-MC-token")
+}
+
+// extractCookieToken 优先提取 AniBox 专属 anibox_fn_token，其次只读复用同域原生 Trim-MC-token。
+func extractCookieToken(cookieHeader string) string {
+	if tok := extractAniboxCookieToken(cookieHeader); tok != "" {
+		return tok
+	}
+	return extractNativeCookieToken(cookieHeader)
 }
 
 // stripHostPort 去掉 Host 中的端口号（如 NAS:22350 -> NAS），避免回环请求上游飞牛时端口不匹配。
@@ -302,13 +328,15 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(data, &out)
 
 	isHTTPS := requestScheme(r) == "https"
-	// 先透传上游返回的非 token 辅助 Cookie，再由 saveFnTokenFor 统一落规范的 Trim-MC-token Cookie
+	// 透传上游返回的非 token 辅助 Cookie 时限定 Path=/app/anibox/，避免污染同 IP 其他端口的原生站点；
+	// 会话 token 由 saveFnTokenFor 统一以 anibox_fn_token 写入。
 	for _, sc := range resp.Cookies() {
-		if strings.EqualFold(sc.Name, "Trim-MC-token") {
+		if strings.EqualFold(sc.Name, "Trim-MC-token") || strings.EqualFold(sc.Name, fnTokenCookieName) {
 			continue
 		}
 		sc.Secure = isHTTPS
 		sc.Domain = ""
+		sc.Path = fnTokenCookiePath
 		http.SetCookie(w, sc)
 	}
 

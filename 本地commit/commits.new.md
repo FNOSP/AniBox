@@ -25228,3 +25228,15 @@ esourcespp.asar`
   3. 归档输出 `release/AniBox-1.29.1.apk`（`47,349,370` 字节，Build 51）
 - 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`
 - 验证：`:app-mobile:assembleDebug` 构建成功（24s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.29.1.apk`（模拟器 `127.0.0.1:16384` 未启动）
+
+
+## lc-2961
+
+- 时间：2026-12-20 23:41
+- 摘要：
+  1. Web 端（fpk）隔离会话 Cookie，根治同 IP 跨端口污染原生飞牛影视 `Trim-MC-token` 导致的反复弹授权问题
+  2. `webapp_login.go`：AniBox 写入/清除会话 Cookie 改用专属 `anibox_fn_token`（限定 `Path=/app/anibox/`、`HttpOnly`），对浏览器已有原生 `Trim-MC-token` 仅只读复用、绝不覆盖或下发 `MaxAge=-1` 删除；`handleWebappLogin` 透传的非 token 辅助 Cookie 统一限定 `Path=/app/anibox/`；`stripFnSessionCookie` 同步剥离 `anibox_fn_token`
+  3. `webapp_invoke.go`：`probe_session` 依次按 `anibox_fn_token` → 原生 `Trim-MC-token` → 服务端持久化 token 探测，有效时仅同步写入 `anibox_fn_token`，失效时仅清除 `anibox_fn_token`
+  4. `proxy.go`：`relaxSetCookieForDirect` 将上游 `Trim-MC-token` 隔离改写为 `anibox_fn_token`（`Path=/app/anibox/`）；`stripFnSessionCookieProxy` 与 `imgproxy.go` 的 `stripFnSessionCookieLocal` 同步剥离 `anibox_fn_token`
+- 主要文件：`fpk/src/go/internal/bridge/webapp_login.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/proxy/proxy.go`、`fpk/src/go/internal/imgproxy/imgproxy.go`
+- 验证：`go vet ./internal/bridge ./internal/proxy` 与 `go build ./internal/imgproxy` 通过；`internal/bridge` 定向单测 9/9 通过、`internal/proxy` 全部单测 27/27 通过（`internal/imgproxy` 既有 `imgproxy_test.go:54` 签名不匹配未改动）；`fpk/manifest` 版本保持 `1.5.35` 未提升

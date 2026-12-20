@@ -504,11 +504,13 @@ func directLocation(loc, upstreamHost, requestHost string) string {
 	return out
 }
 
-// relaxSetCookieForDirect 端口直连模式下放宽上游 Cookie 属性（就地修改 header）：
+// relaxSetCookieForDirect 端口直连模式下放宽并隔离上游 Cookie 属性（就地修改 header）：
 //   - 剥 Secure：上游可能按 https 习惯下发 Secure Cookie，而端口直连是 http 源，
 //     浏览器对 http 源不存也不发 Secure Cookie → 用户登录后仍无会话、反复要求登录；
 //   - 剥 Domain：落成 host-only，确保 Cookie 严格落在用户当前访问的主机上
-//     （Domain 指向别的域时浏览器会直接拒收）。
+//     （Domain 指向别的域时浏览器会直接拒收）；
+//   - 隔离 Trim-MC-token：改名为 anibox_fn_token 并限定 Path=/app/anibox/，
+//     避免同 IP 跨端口污染原生飞牛影视的登录 Cookie。
 func relaxSetCookieForDirect(h http.Header) {
 	vals := h.Values("Set-Cookie")
 	for i, raw := range vals {
@@ -523,6 +525,11 @@ func relaxSetCookieForDirect(h http.Header) {
 		}
 		if sc.Domain != "" {
 			sc.Domain = ""
+			changed = true
+		}
+		if strings.EqualFold(sc.Name, "Trim-MC-token") {
+			sc.Name = "anibox_fn_token"
+			sc.Path = "/app/anibox/"
 			changed = true
 		}
 		if changed {
@@ -751,7 +758,8 @@ func copyHeader(dst, src http.Header) {
 	}
 }
 
-// stripFnSessionCookieProxy 剥离浏览器原生 Cookie 中的 Trim-MC-token，严禁反代未授权透传飞牛影视会话。
+// stripFnSessionCookieProxy 剥离浏览器原生 Trim-MC-token 与 AniBox 专属 anibox_fn_token，
+// 严禁反代未授权透传飞牛影视会话或向飞牛上游泄露 AniBox 私有 Cookie。
 func stripFnSessionCookieProxy(cookieHeader string) string {
 	if strings.TrimSpace(cookieHeader) == "" {
 		return ""
@@ -763,8 +771,11 @@ func stripFnSessionCookieProxy(cookieHeader string) string {
 			continue
 		}
 		kv := strings.SplitN(p, "=", 2)
-		if len(kv) == 2 && strings.EqualFold(strings.TrimSpace(kv[0]), "Trim-MC-token") {
-			continue
+		if len(kv) == 2 {
+			name := strings.TrimSpace(kv[0])
+			if strings.EqualFold(name, "Trim-MC-token") || strings.EqualFold(name, "anibox_fn_token") {
+				continue
+			}
 		}
 		kept = append(kept, p)
 	}

@@ -483,7 +483,7 @@ fn default_proxy() -> String {
 }
 
 fn default_danmu_engine() -> String {
-    "node".into()
+    "rust".into()
 }
 
 fn default_danmu_multi_platforms() -> Vec<String> {

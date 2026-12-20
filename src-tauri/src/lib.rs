@@ -358,17 +358,9 @@ async fn save_config(app: AppHandle, state: State<'_, AppState>, config: Config)
         config.danmu_api_enabled,
         &crate::danmaku::effective_base(&config),
     );
-    let builtin_active = config.danmu_api_enabled && crate::danmaku::uses_builtin(&config);
     *state.config.write().await = config;
-    // 内置自建源：仅在内置源生效时才重配，避免每次保存都触发
-    if builtin_active {
-        crate::danmaku::builtin::spawn_reconfigure(app.clone());
-    }
-    // 弹幕引擎运行期切换：node ⇄ rust（收掉旧服务、按新引擎重启）
-    let new_engine = crate::danmaku::resolve_engine(&*state.config.read().await).to_string();
-    if old_engine != new_engine {
-        danmaku_shim::spawn_reconfigure(app.clone());
-    }
+    // 弹幕已全面转为纯 Rust：保留配置字段但不再触发旧引擎切换
+    let _ = old_engine;
     Ok(())
 }
 
@@ -377,17 +369,10 @@ async fn save_config(app: AppHandle, state: State<'_, AppState>, config: Config)
 /// 用与客户端相同的口径：请求 `/api/v2/search/anime?keyword=…` 只看**能否连通 + 是否返回
 /// JSON**（不校验搜索结果，那是业务）。返回人话结论，对齐主仓库 testConnection 的提示风格。
 #[tauri::command]
-async fn test_danmu_api(app: AppHandle, url: String) -> Result<String, String> {
-    // 地址留空 = 测试内置实例（零配置默认源）。
-    let is_builtin = url.trim().is_empty();
-    let base_owned = if is_builtin {
-        crate::danmaku::builtin::base()
-    } else {
-        url.trim().trim_end_matches('/').to_string()
-    };
-    let base = base_owned.as_str();
+async fn test_danmu_api(_app: AppHandle, url: String) -> Result<String, String> {
+    let base = url.trim().trim_end_matches('/');
     if base.is_empty() {
-        return Err("请先填写服务地址".into());
+        return Err("已移除内置 Node.js danmu_api，请填写自建弹幕接口地址（留空时自动使用纯 Rust 的 B 站、腾讯、爱奇艺、弹弹play 弹幕）".into());
     }
     if !base.starts_with("http://") && !base.starts_with("https://") {
         return Err("地址需以 http:// 或 https:// 开头".into());
@@ -414,18 +399,6 @@ async fn test_danmu_api(app: AppHandle, url: String) -> Result<String, String> {
             }
         }
         Err(e) => {
-            // 内置源连不上时给出可操作的原因：优先区分「本机没装 Node.js」，
-            // 否则只提示服务未启动，避免只看到笼统的「连接被拒绝」。
-            if is_builtin {
-                if let Err(node_err) = crate::danmaku::builtin::resolve_node(&app) {
-                    return Err(format!(
-                        "内置弹幕源启动失败：{node_err}（将自动降级为内置 B 站弹幕）"
-                    ));
-                }
-                return Err(format!(
-                    "内置弹幕源未就绪：服务未启动或端口不通（{e}）。请确认已启用「自建弹幕接口」，或稍后重试"
-                ));
-            }
             let hint = if e.is_timeout() {
                 "连接超时：服务未响应（确认容器在跑、端口正确）"
             } else if e.is_connect() {
@@ -4672,14 +4645,8 @@ async fn set_settings(
     if danmu_changed {
         danmaku_shim::write_danmu_config(&cfg)?;
         danmaku_shim::sync_lua_gate_for_app(&app, &cfg.mpv_path, cfg.danmu_api_enabled, &crate::danmaku::effective_base(&cfg));
-        // 内置自建源：地址/开关变化后按需启动或收掉
-        crate::danmaku::builtin::spawn_reconfigure(app.clone());
     }
-    // 弹幕引擎运行期切换：node ⇄ rust（与 save_config 同一路径，收旧服务/按新引擎重启）
-    let new_engine = crate::danmaku::resolve_engine(&cfg).to_string();
-    if old_engine != new_engine {
-        danmaku_shim::spawn_reconfigure(app.clone());
-    }
+    let _ = old_engine;
     // [gamepad] 热更新后台轮询线程的阈值/开关（无需重启）
     gamepad::update_settings(&cfg);
     // 切换一体模式 / 皮肤 / 玻璃模糊 / 渲染档位 / 性能模式时，若后台存在停车的隐藏一体会话则顺手收掉，让下次起播立刻应用新参数
@@ -5378,12 +5345,10 @@ pub fn run() {
                 save_config,
                 // [lc-1561] 自建弹幕接口连通测试（设置面板）
                 test_danmu_api,
-                // [bili-account] B 站账号 Cookie 读写/体检 + Node 检测 + 一键自建弹幕源
+                // [bili-account] B 站账号 Cookie 读写/体检
                 bili_account::bili_account_status,
                 bili_account::bili_set_cookie,
                 bili_account::bili_clear_cookie,
-                bili_account::detect_node,
-                bili_account::setup_builtin_danmaku,
                 // [bili-qr] B 站二维码扫码登录
                 bili_qr::bili_qr_generate,
                 bili_qr::bili_qr_poll,

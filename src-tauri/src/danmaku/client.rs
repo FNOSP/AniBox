@@ -745,6 +745,101 @@ impl SelfHostedClient {
         }
         out
     }
+
+    /// 按逗号分隔的 `[animeId:]episodeId` 列表并发拉取 XML 并去重合并写盘（供 `dmapi:` / `dmapi-all:` 使用）。
+    pub async fn fetch_by_ids(
+        &self,
+        raw_list: &str,
+        title: &str,
+        out: &str,
+        series_key: &str,
+    ) -> Option<SelfHostedOutcome> {
+        if !self.is_active() {
+            self.set_last_fail("自建弹幕源未配置有效地址".into());
+            return None;
+        }
+        self.set_last_fail(String::new());
+        let mut pairs: Vec<(i64, i64)> = Vec::new();
+        let mut seen_ep = std::collections::HashSet::new();
+        for tok in raw_list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let (anime_id, episode_id) = match tok.split_once(':') {
+                Some((a, e)) => (a.trim().parse::<i64>().unwrap_or(0), e.trim().parse::<i64>().unwrap_or(0)),
+                None => (0, tok.parse::<i64>().unwrap_or(0)),
+            };
+            if episode_id > 0 && seen_ep.insert(episode_id) {
+                pairs.push((anime_id, episode_id));
+                if pairs.len() >= MULTI_AGGREGATE_MAX_PLATFORMS {
+                    break;
+                }
+            }
+        }
+        if pairs.is_empty() {
+            self.set_last_fail(format!("无效的自建源 id：{raw_list}"));
+            return None;
+        }
+        let futs = pairs.iter().map(|&(aid, eid)| async move {
+            let res = self.fetch_xml_text(eid).await;
+            (aid, eid, res)
+        });
+        let results = futures_util::future::join_all(futs).await;
+        let mut ok_parts: Vec<(i64, i64, String, i64)> = Vec::new();
+        for (aid, eid, res) in results {
+            if let Some((body, cnt)) = res {
+                ok_parts.push((aid, eid, body, cnt));
+            }
+        }
+        if ok_parts.is_empty() {
+            if self.last_fail_reason().is_empty() {
+                self.set_last_fail("自建源返回空弹幕".into());
+            }
+            return None;
+        }
+        let primary_aid = ok_parts[0].0;
+        if primary_aid > 0 && !series_key.is_empty() {
+            let hit = SearchHit {
+                anime_id: primary_aid,
+                anime_title: title.to_string(),
+                episode_count: 0,
+                source: String::new(),
+                season_tier: 0,
+            };
+            memory::remember(series_key, &hit);
+        }
+        if ok_parts.len() == 1 && self.multi_max_count == 0 {
+            let (_, eid, body, cnt) = &ok_parts[0];
+            if xml::write_raw(out, body).is_ok() {
+                return Some(SelfHostedOutcome::hit_with_detail(
+                    *cnt,
+                    title.to_string(),
+                    title.to_string(),
+                    Some(format!("ep:{eid}({cnt})")),
+                ));
+            }
+            self.set_last_fail("写入弹幕 XML 失败".into());
+            return None;
+        }
+        let mut all_lines: Vec<String> = Vec::new();
+        let mut labels: Vec<String> = Vec::new();
+        for (_, eid, body, cnt) in &ok_parts {
+            all_lines.extend(xml::extract_lines(body));
+            labels.push(format!("ep:{eid}({cnt})"));
+        }
+        if self.multi_max_count > 0 && all_lines.len() > self.multi_max_count {
+            all_lines = downsample_evenly(all_lines, self.multi_max_count);
+        }
+        match xml::merge_and_write(out, &all_lines) {
+            Ok(merged) => Some(SelfHostedOutcome::hit_with_detail(
+                merged,
+                title.to_string(),
+                title.to_string(),
+                Some(labels.join("+")),
+            )),
+            Err(e) => {
+                self.set_last_fail(format!("写入合并弹幕 XML 失败：{e}"));
+                None
+            }
+        }
+    }
 }
 
 /// 剥「(年份)【类型】from 平台」尾缀，得到干净主名（候选 UI 用）。
@@ -946,5 +1041,27 @@ mod tests {
         }
         assert_eq!(hits_a.load(Ordering::SeqCst), 1);
         assert_eq!(hits_b.load(Ordering::SeqCst), 0, "第二个地址不应被访问");
+    }
+
+    #[test]
+    fn fetch_by_ids_merges_and_caps() {
+        let xml_body = r#"<?xml version="1.0"?><i><d p="1,1,25,1,0,0,0,1">公共</d><d p="2,1,25,1,0,0,0,2">独有A</d><d p="3,1,25,1,0,0,0,3">独有B</d></i>"#;
+        let hits = Arc::new(AtomicUsize::new(0));
+        let (port, _h) = spawn_server("200 OK", xml_body, hits.clone());
+        let client = SelfHostedClient::new(vec![format!("http://127.0.0.1:{port}")])
+            .with_multi_max_count(4);
+        let out = std::env::temp_dir()
+            .join("fnos-danmaku")
+            .join("test-fetch-by-ids.xml");
+        let out_s = out.to_string_lossy().to_string();
+        let rt = tokio_rt();
+        let res = rt.block_on(client.fetch_by_ids("10:101,20:102", "测试番", &out_s, ""));
+        let o = res.expect("fetch_by_ids 应成功合并");
+        assert!(o.ok);
+        // 6 条采样到 4 条，再按条目去重后 <= 4 且 > 0
+        assert!(o.danmaku_count > 0 && o.danmaku_count <= 4);
+        assert!(o.aggregated_from.unwrap_or_default().contains("ep:101"));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        let _ = std::fs::remove_file(&out);
     }
 }

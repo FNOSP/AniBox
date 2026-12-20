@@ -423,7 +423,7 @@ async fn fetch_streams_with_token(ctx: &NasCtx, token: &str) -> Result<Vec<SubSt
 ///
 /// 头部构造对齐 fnapi::FnClient::call_inner（Authx 签名 + Cookie + 网关授权 Cookie），
 /// 但返回**字节**而不是 JSON —— 字幕本体是文本/二进制流，服务端错误才是 JSON。
-async fn download_subtitle(ctx: &NasCtx, sub: &SubStream) -> Result<PathBuf, String> {
+pub(crate) async fn download_subtitle(ctx: &NasCtx, sub: &SubStream) -> Result<PathBuf, String> {
     let dir = cache_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建字幕缓存目录失败: {e}"))?;
     let safe: String = sub

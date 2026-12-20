@@ -85,6 +85,7 @@ dependencies = [
  "base64 0.22.1",
  "cbc",
  "ego-tree",
+ "flate2",
  "futures-util",
  "gilrs",
  "image",

@@ -214,41 +214,16 @@ async fn probe_search(bases: &[String], keyword: &str, deadline: Instant) -> Pro
     Probe::unreachable(keyword, format!("地址全部不可达 —— {}", errs.join("；")))
 }
 
-/// 检查 1：Node 运行时。
-async fn check_node(app: &AppHandle) -> Value {
+/// 检查 1：纯 Rust 弹幕引擎（不再依赖 Node.js）。
+async fn check_engine() -> Value {
     let t = Instant::now();
-    match crate::danmaku::builtin::resolve_node(app) {
-        Ok(p) => {
-            let p2 = p.clone();
-            let version = tokio::time::timeout(
-                ITEM_TIMEOUT,
-                tokio::task::spawn_blocking(move || crate::bili_account::node_version(&p2)),
-            )
-            .await
-            .ok()
-            .and_then(|r| r.ok())
-            .unwrap_or_default();
-            let path = crate::bili_account::display_node_path(&p);
-            if version.is_empty() {
-                item(
-                    "node",
-                    "Node 运行时",
-                    "fail",
-                    format!("找到 Node（{path}）但无法执行 --version"),
-                    t,
-                )
-            } else {
-                item(
-                    "node",
-                    "Node 运行时",
-                    "ok",
-                    format!("{version}（{path}）"),
-                    t,
-                )
-            }
-        }
-        Err(e) => item("node", "Node 运行时", "fail", e, t),
-    }
+    item(
+        "engine",
+        "弹幕引擎",
+        "ok",
+        "纯 Rust 原生引擎（零 Node.js 进程占用）",
+        t,
+    )
 }
 
 fn anime_title(v: &Value) -> String {
@@ -577,7 +552,7 @@ fn check_play(ctx: &PlayCtx) -> Value {
 /// `keyword` 可选：不传/空时优先用当前播放标题，取不到再用内置测试词。
 #[tauri::command]
 pub async fn danmaku_diagnose(
-    app: AppHandle,
+    _app: AppHandle,
     state: State<'_, AppState>,
     keyword: Option<String>,
 ) -> Result<Value, String> {
@@ -607,7 +582,7 @@ pub async fn danmaku_diagnose(
     }
 
     let mut checks = Vec::new();
-    checks.push(check_node(&app).await);
+    checks.push(check_engine().await);
     checks.push(check_service(&probes, &bases));
     checks.push(check_matching(&probes, play.season, &play.title));
     checks.push(check_shim().await);

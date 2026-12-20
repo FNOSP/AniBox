@@ -28,6 +28,13 @@ pub struct DanmuConfigFile {
     pub multi_platforms: Vec<String>,
     #[serde(default = "default_multi_max_count", rename = "multiMaxCount")]
     pub multi_max_count: usize,
+    #[serde(default = "default_true", rename = "tencentEnabled")]
+    pub tencent_enabled: bool,
+    #[serde(default = "default_true", rename = "iqiyiEnabled")]
+    pub iqiyi_enabled: bool,
+    #[allow(dead_code)]
+    #[serde(default, rename = "youkuEnabled")]
+    pub youku_enabled: bool,
 }
 
 impl Default for DanmuConfigFile {
@@ -39,6 +46,9 @@ impl Default for DanmuConfigFile {
             multi_aggregate: true,
             multi_platforms: Vec::new(),
             multi_max_count: 50_000,
+            tencent_enabled: true,
+            iqiyi_enabled: true,
+            youku_enabled: false,
         }
     }
 }

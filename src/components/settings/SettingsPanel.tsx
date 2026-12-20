@@ -153,6 +153,17 @@ const DIAG_SOURCE_LABEL: Record<string, string> = {
   builtin: "内置测试词",
 };
 
+const MULTI_AGG_PLATFORMS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: "bilibili", label: "哔哩哔哩" },
+  { key: "tencent", label: "腾讯视频" },
+  { key: "youku", label: "优酷" },
+  { key: "iqiyi", label: "爱奇艺" },
+  { key: "mango", label: "芒果TV" },
+  { key: "migu", label: "咪咕视频" },
+  { key: "renren", label: "人人视频" },
+];
+const ALL_MULTI_AGG_KEYS = MULTI_AGG_PLATFORMS.map((p) => p.key);
+
 const diagIcon = (status: DiagStatus) =>
   status === "ok" ? "✅" : status === "warn" ? "⚠️" : "❌";
 
@@ -1440,9 +1451,23 @@ export function SettingsPanel({
   useEffect(() => {
     void refreshBili();
     let unlisten: (() => void) | null = null;
-    void listen<{ danmuMultiAggregate?: boolean }>("danmu-settings-changed", (ev) => {
+    void listen<{
+      danmuMultiAggregate?: boolean;
+      danmuMultiPlatforms?: string[];
+      danmuMultiMaxCount?: number;
+    }>("danmu-settings-changed", (ev) => {
+      const patch: Partial<AppSettings> = {};
       if (typeof ev.payload?.danmuMultiAggregate === "boolean") {
-        onSettings({ danmuMultiAggregate: ev.payload.danmuMultiAggregate });
+        patch.danmuMultiAggregate = ev.payload.danmuMultiAggregate;
+      }
+      if (Array.isArray(ev.payload?.danmuMultiPlatforms)) {
+        patch.danmuMultiPlatforms = ev.payload.danmuMultiPlatforms;
+      }
+      if (typeof ev.payload?.danmuMultiMaxCount === "number") {
+        patch.danmuMultiMaxCount = ev.payload.danmuMultiMaxCount;
+      }
+      if (Object.keys(patch).length > 0) {
+        onSettings(patch);
       }
     }).then((fn) => {
       unlisten = fn;
@@ -2474,6 +2499,62 @@ export function SettingsPanel({
                       onClick={() =>
                         onSettings({ danmuMultiAggregate: settings.danmuMultiAggregate === false })
                       }
+                    />
+                  </div>
+                  {settings.danmuMultiAggregate !== false && (
+                    <div className="set-row set-row-col">
+                      <span className="set-k">聚合平台</span>
+                      <div className="set-desc">
+                        勾选参与自建源多元聚合的官方平台，与播放器弹幕聚合设置双向同步。
+                      </div>
+                      <div className="set-chips">
+                        {MULTI_AGG_PLATFORMS.map((p) => {
+                          const cur =
+                            settings.danmuMultiPlatforms && settings.danmuMultiPlatforms.length > 0
+                              ? settings.danmuMultiPlatforms
+                              : ALL_MULTI_AGG_KEYS;
+                          const on = cur.includes(p.key);
+                          return (
+                            <button
+                              key={p.key}
+                              type="button"
+                              className={`set-chip${on ? " on" : ""}`}
+                              aria-pressed={on}
+                              disabled={busy || !settings.danmuApiEnabled}
+                              onClick={() => {
+                                const next = on
+                                  ? cur.filter((k) => k !== p.key)
+                                  : ALL_MULTI_AGG_KEYS.filter((k) => k === p.key || cur.includes(k));
+                                if (next.length === 0) return;
+                                onSettings({ danmuMultiPlatforms: next });
+                              }}
+                            >
+                              {p.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <div className="set-row">
+                    <div>
+                      <span className="set-k">单集聚合上限</span>
+                      <div className="set-desc">
+                        限制单集聚合合并后的最高弹幕条数（按时间轴均匀采样保留，避免卡顿或内存过高）。
+                      </div>
+                    </div>
+                    <SetSelect
+                      label="单集聚合上限"
+                      value={String(settings.danmuMultiMaxCount ?? 50000)}
+                      disabled={busy || !settings.danmuApiEnabled}
+                      options={[
+                        { value: "0", label: "不限" },
+                        { value: "10000", label: "10000 条" },
+                        { value: "30000", label: "30000 条" },
+                        { value: "50000", label: "50000 条（默认）" },
+                        { value: "100000", label: "100000 条" },
+                      ]}
+                      onChange={(v) => onSettings({ danmuMultiMaxCount: Number(v) })}
                     />
                   </div>
 

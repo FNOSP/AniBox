@@ -25069,3 +25069,13 @@ esourcespp.asar`
   4. 集成至手机端 `HomeHeroCard.kt`、平板端 `DesktopStyleHomeHero.kt` 与 `HomeShowcaseLayout.kt`，并在 `FnPosterImage.kt` 暴露 `peekCachedFnImage` / `loadFnPosterBitmap` 复用既有 LRU 图片缓存
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HeroRippleShaderSource.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HeroRippleGlView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HeroRippleTransition.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeHeroCard.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/DesktopStyleHomeHero.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeShowcaseLayout.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/FnPosterImage.kt`
 - 验证：`:app-mobile:assembleDebug` 构建成功（0 错误 0 新增警告）；归档 `release/AniBox-1.28.apk` 并已安装及冷启动拉起模拟器 `127.0.0.1:16384`（API 32），截图实测静止底部羽化与左滑水波纹折射幕布转场均正常、logcat 零报错
+
+
+## lc-2946
+
+- 时间：2026-12-20 19:12
+- 摘要：
+  1. 弹弹play 弹幕条数恢复：`uosc_danmaku/apis/dandanplay.lua` 恢复 `withRelated=true` 与 `dandanplay_rel_<id>.json` 缓存命名（此前因云同步冲突回退为 `withRelated=false`，导致仅拉弹弹play 本地小池 8 条弹幕、丢弃第三方站点几千条关联弹幕）
+  2. B 站 Rust 弹幕修复：`src-tauri/src/danmaku/bilibili.rs` 修复 `ep_in_title` 将「第12集…【10月新番】」误配成第 10 集（解说视频压过正片合集）的问题；修复 `try_fetch_danmaku` 迁移后每批 6 段退化为全串行的问题（恢复批内并发 3）；修复 `extract_seg` 仅识别 `fixed32` 导致 protobuf `uint32` varint 彩色弹幕全部退化为纯白的问题
+- 主要文件：`src-tauri/src/danmaku/bilibili.rs`、`third_party/fntv-mpv/portable_config/scripts/uosc_danmaku/apis/dandanplay.lua`
+- 验证：`cargo test --lib danmaku` 42/42 通过；`mpv.exe` 无头加载 `uosc_danmaku/main.lua` 0 报错

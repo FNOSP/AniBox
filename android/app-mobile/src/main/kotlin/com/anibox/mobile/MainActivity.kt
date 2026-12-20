@@ -36,10 +36,12 @@ import com.anibox.mobile.auth.FnConnectionManager
 import com.anibox.mobile.auth.LocalFnConnectionManager
 import com.anibox.mobile.auth.SessionStore
 import com.anibox.mobile.tvbox.SpiderDialogGuard
+import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.ui.AppShell
 import com.anibox.mobile.ui.components.FnImageMemoryCache
 import com.anibox.mobile.ui.components.LaunchSplashOverlay
 import com.anibox.mobile.ui.player.PlayerPipHelper
+import com.anibox.mobile.ui.profile.PlayerPrefStore
 import com.anibox.mobile.ui.theme.AniBoxTheme
 import com.anibox.mobile.ui.theme.LocalThemeTransitionController
 import com.anibox.mobile.ui.theme.ProvideAniBoxLayout
@@ -248,6 +250,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        val bgAudioEnabled = PlayerPrefStore(this).load().backgroundAudioEnabled
+        if (bgAudioEnabled) return
         // Android 8~11 手动在 onUserLeaveHint 自动进入画中画（Android 12+ 由 setAutoEnterEnabled 系统无缝接管）
         if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
             isPlayerActive &&
@@ -268,7 +272,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         if (!isInPictureInPictureMode && ::playerController.isInitialized) {
-            playerController.pause()
+            val bgAudioEnabled = isPlayerActive && PlayerPrefStore(this).load().backgroundAudioEnabled
+            val playing = playerController.state.value.isPlaying
+            if (bgAudioEnabled && playing) {
+                BackgroundAudioService.isPlayingProvider = { playerController.state.value.isPlaying }
+                BackgroundAudioService.onTogglePauseCallback = { playerController.togglePause() }
+                BackgroundAudioService.onStopCallback = { playerController.pause() }
+                val title = BackgroundAudioService.currentTitleProvider?.invoke().orEmpty()
+                    .ifBlank { "AniBox 后台播放中" }
+                BackgroundAudioService.start(this, title = title, playing = true)
+            } else {
+                playerController.pause()
+            }
         }
         super.onStop()
     }
@@ -283,6 +298,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        BackgroundAudioService.stop(this)
         if (::connectionManager.isInitialized) {
             connectionManager.checkNow(force = false)
         }
@@ -290,6 +306,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         onSessionChangedFromManager = null
+        BackgroundAudioService.stop(this)
+        BackgroundAudioService.currentTitleProvider = null
+        BackgroundAudioService.isPlayingProvider = null
+        BackgroundAudioService.onTogglePauseCallback = null
+        BackgroundAudioService.onStopCallback = null
         if (::connectionManager.isInitialized) {
             connectionManager.release()
         }

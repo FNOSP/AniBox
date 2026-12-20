@@ -10,6 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -85,6 +88,7 @@ private val STROKE_OPTIONS = listOf(
  * 4. 时间偏移：-0.5s / 复位 / +0.5s
  * 5. 高级行为：去重合并 / 跟随倍速 / 允许重叠 / 恢复默认
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerDanmakuSheetContent(
     dandanplayClient: DandanplayClient,
@@ -504,9 +508,9 @@ fun PlayerDanmakuSheetContent(
 
         HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
 
-        // 3. 弹幕类型过滤
+        // 3. 弹幕类型过滤（含彩色弹幕一键屏蔽）
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            DmSectionLabel("显示类型")
+            DmSectionLabel("显示类型（点击可屏蔽）")
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -529,6 +533,125 @@ fun PlayerDanmakuSheetContent(
                     onClick = { onUpdateConfig(config.copy(showBottom = !config.showBottom)) },
                     modifier = Modifier.weight(1f),
                 )
+                DmSegmentChip(
+                    label = "彩色",
+                    selected = !config.blockColor,
+                    onClick = { onUpdateConfig(config.copy(blockColor = !config.blockColor)) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        // 3b. 关键词屏蔽（防剧透 / 刷屏词）
+        var keywordInput by remember { mutableStateOf("") }
+        val commitKeyword = {
+            val kw = keywordInput.trim()
+            if (kw.isNotEmpty()) {
+                val merged = (config.blockedKeywords + kw).distinctBy { it.lowercase() }
+                onUpdateConfig(config.copy(blockedKeywords = merged))
+                keywordInput = ""
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DmSectionLabel("关键词屏蔽 (${config.blockedKeywords.size})")
+                if (config.blockedKeywords.isNotEmpty()) {
+                    Text(
+                        text = "清空",
+                        color = Color(0xFFFF8A8A),
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .clickable { onUpdateConfig(config.copy(blockedKeywords = emptyList())) }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    if (keywordInput.isEmpty()) {
+                        Text(
+                            text = "输入要屏蔽的剧透/关键词",
+                            color = PlayerGlassTokens.MutedText,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    BasicTextField(
+                        value = keywordInput,
+                        onValueChange = { keywordInput = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
+                        cursorBrush = SolidColor(PlayerGlassTokens.SeekFg),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { commitKeyword() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(PlayerGlassTokens.SeekFg.copy(alpha = 0.22f))
+                        .clickable(onClick = commitKeyword)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "添加",
+                        color = PlayerGlassTokens.SeekFg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (config.blockedKeywords.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    config.blockedKeywords.forEach { kw ->
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable {
+                                    onUpdateConfig(
+                                        config.copy(blockedKeywords = config.blockedKeywords.filterNot { it == kw }),
+                                    )
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = kw,
+                                color = Color.White.copy(alpha = 0.90f),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "移除屏蔽词",
+                                tint = PlayerGlassTokens.MutedText,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
 

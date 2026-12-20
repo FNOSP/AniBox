@@ -698,6 +698,7 @@ fun DetailScreen(
                 // 3. 选季下拉触发器 + 横滑选集卡片流（占高克制，不霸屏）
                 if (seasons.isNotEmpty() || episodes.isNotEmpty()) {
                     item {
+                        var showBatchCacheSheet by remember { mutableStateOf(false) }
                         DetailEpisodeRail(
                             seasons = seasons,
                             selectedSeason = selectedSeason,
@@ -717,7 +718,20 @@ fun DetailScreen(
                                     seriesTrimId = if (ep.trimId.isNotBlank() || detail?.type == "TV") "1" else "",
                                 )
                             } else null,
+                            onBatchCacheClick = if (!isDiscoverOnly && episodes.isNotEmpty()) {
+                                { showBatchCacheSheet = true }
+                            } else null,
                         )
+                        if (showBatchCacheSheet) {
+                            com.anibox.mobile.ui.offline.OfflineBatchCacheSheet(
+                                seriesTitle = detail?.title.orEmpty(),
+                                posterPath = detail?.posterPath ?: detail?.backdropPath,
+                                episodes = episodes,
+                                session = session,
+                                repository = repository,
+                                onDismiss = { showBatchCacheSheet = false },
+                            )
+                        }
                     }
                 }
 

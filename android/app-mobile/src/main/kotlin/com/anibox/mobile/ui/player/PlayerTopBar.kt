@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -41,7 +43,10 @@ fun PlayerTopBar(
     episodeTitle: String,
     shaderPreset: ShaderPreset,
     showRotateButton: Boolean = true,
+    backgroundAudioEnabled: Boolean = false,
     onBack: () -> Unit,
+    onToggleBackgroundAudio: () -> Unit = {},
+    onTakeScreenshot: () -> Unit = {},
     onToggleOrientation: () -> Unit = {},
     onOpenShader: () -> Unit,
     onOpenStats: () -> Unit,
@@ -115,6 +120,22 @@ fun PlayerTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 8.dp else 4.dp),
         ) {
+            MpvControlButton(onClick = onToggleBackgroundAudio, size = btnSize) {
+                Icon(
+                    imageVector = Icons.Rounded.Headphones,
+                    contentDescription = if (backgroundAudioEnabled) "关闭后台播放" else "开启后台播放",
+                    tint = if (backgroundAudioEnabled) PlayerGlassTokens.SeekFg else Color.White,
+                    modifier = Modifier.size(if (isTabletUi) 23.dp else 19.dp),
+                )
+            }
+            MpvControlButton(onClick = onTakeScreenshot, size = btnSize) {
+                Icon(
+                    imageVector = Icons.Rounded.PhotoCamera,
+                    contentDescription = "带弹幕截图",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (isTabletUi) 23.dp else 19.dp),
+                )
+            }
             if (showRotateButton) {
                 MpvControlButton(onClick = onToggleOrientation, size = btnSize) {
                     Icon(

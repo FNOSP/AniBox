@@ -92,6 +92,36 @@ fun String.asBuildConfigString(): String = "\"" + replace("\\", "\\\\").replace(
 val buildTimeStr: String = ZonedDateTime.now(ZoneId.systemDefault())
     .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
 
+/**
+ * 独立于 versionName 的累计构建号（存储在 app-mobile/build-number.properties）：
+ * 仅在执行 assemble/bundle 打包任务时自动 +1，避免 sync / compile 等动作误增。
+ */
+fun resolveAutoBuildNumber(): Int {
+    val file = project.file("build-number.properties")
+    val props = Properties()
+    val base = if (file.isFile) {
+        file.inputStream().use { props.load(it) }
+        props.getProperty("BUILD_NUMBER")?.trim()?.toIntOrNull()?.coerceAtLeast(1) ?: 28
+    } else {
+        28
+    }
+    val isPackagingTask = gradle.startParameter.taskNames.any { raw ->
+        val name = raw.substringAfterLast(':').lowercase()
+        name.startsWith("assemble") || name.startsWith("bundle")
+    }
+    if (!isPackagingTask) return base
+    val next = base + 1
+    file.writeText(
+        "# 独立于 versionName 的累计构建号：每次执行 assemble/bundle 打包任务自动 +1\n" +
+            "BUILD_NUMBER=$next\n",
+        Charsets.UTF_8,
+    )
+    logger.lifecycle("[AniBox] 自动递增 Build 号：$base -> $next")
+    return next
+}
+
+val autoBuildNumber: Int = resolveAutoBuildNumber()
+
 android {
     namespace = "com.anibox.mobile"
     compileSdk = 36
@@ -100,7 +130,7 @@ android {
         applicationId = "com.anibox.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
+        versionCode = autoBuildNumber
         versionName = "1.27"
         buildConfigField("String", "FN_AUTHX_KEY", fnAuthxKey.asBuildConfigString())
         buildConfigField("String", "FN_AUTHX_SECRET", fnAuthxSecret.asBuildConfigString())

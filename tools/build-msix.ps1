@@ -12,7 +12,7 @@
       3. 构建商店纯净版前端（VITE_STORE_EDITION=1 npm run build）。
       4. 裁剪打包随包资源（node tools/stage-bundle-resources.mjs --store，自动排除短剧核心与站源）。
       5. 构建商店纯净版 Rust 主程序（cargo build --release --features store），校验无 authx 降级告警与二进制标记。
-      6. 组装 MSIX staging 目录（anibox.exe + mpv + proxy + danmu-api + ca-bundle + LICENSE + 全套磁贴含自动生成的 Wide310x150Logo.png + AppxManifest.xml）。
+      6. 组装 MSIX staging 目录（anibox.exe + mpv + proxy + ca-bundle + LICENSE + 全套磁贴含自动生成的 Wide310x150Logo.png + AppxManifest.xml）。
       7. 调用 Windows SDK makeappx.exe 生成 release/AniBoxPlayer_<ver>_x64_store.msix（未签名，可直接上传 Partner Center）。
       8. 可选：加 -SelfSign 参数时，额外用本机自签名证书签出一份 *_selfsigned.msix，便于本机双击安装冒烟与 WACK 预检。
 
@@ -361,19 +361,6 @@ foreach ($item in $resMap) {
     $dstParent = Split-Path -Parent $item.Dst
     New-Item -ItemType Directory -Force -Path $dstParent | Out-Null
     Copy-Item -LiteralPath $item.Src -Destination $item.Dst -Recurse -Force
-}
-# danmu-api 使用 robocopy 直接跳过 node_modules / .cache / .env（避免白拷数万小文件）
-$danmuSrc = Join-Path $TauriDir 'resources/danmu-api'
-$danmuDst = Join-Path $StagedDir 'danmu-api'
-if (-not (Test-Path -LiteralPath $danmuSrc)) {
-    Write-Log "缺少必须随包资源：$danmuSrc" 'ERROR'
-    exit 1
-}
-New-Item -ItemType Directory -Force -Path $danmuDst | Out-Null
-& robocopy $danmuSrc $danmuDst /E /XD node_modules .cache /XF .env /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
-if ($LASTEXITCODE -ge 8) {
-    Write-Log "robocopy 复制 danmu-api 失败（exit=$LASTEXITCODE）。" 'ERROR'
-    exit $LASTEXITCODE
 }
 
 # 磁贴图标（复制已有 PNG + 自动合成 Wide310x150Logo.png）

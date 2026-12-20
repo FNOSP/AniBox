@@ -43,7 +43,6 @@
       "bundle-resources/LICENSE": "LICENSE",
       "bundle-resources/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "bundle-resources/licenses/": "licenses/",
-      "resources/danmu-api/": "danmu-api/",
       "resources/ca-bundle.crt": "ca-bundle.crt",
       "bundle-resources/third_party/fntv-mpv/": "third_party/fntv-mpv/",
       "bundle-resources/third_party/duanju/": "third_party/duanju/",

@@ -159,7 +159,6 @@ if (!fs.existsSync(MAIN_EXE)) {
 }
 const resourceRoots = [
   path.join(ROOT, "src-tauri", "resources", "potctl.exe"),
-  path.join(ROOT, "src-tauri", "resources", "danmu-api"),
   path.join(ROOT, "src-tauri", "bundle-resources", "third_party", "fntv-mpv"),
   path.join(ROOT, "src-tauri", "bundle-resources", "third_party", "proxy"),
 ];

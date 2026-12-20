@@ -178,6 +178,7 @@ type UpstreamFallbackFunc func() (fallbackURL string, fallbackHeaders map[string
 type DynamicProxyOptions struct {
 	Refresh              UpstreamRefreshFunc
 	Fallback             UpstreamFallbackFunc
+	SecondaryFallback    UpstreamFallbackFunc
 	PreserveCloudHeaders bool
 }
 
@@ -200,6 +201,7 @@ func isAuthOrExpiredStatus(code int) bool {
 func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[string]string, skipVerify bool, opts DynamicProxyOptions) {
 	refresh := opts.Refresh
 	fallback := opts.Fallback
+	secondaryFallback := opts.SecondaryFallback
 	preserveCloudHeaders := opts.PreserveCloudHeaders
 	// 使用recover来捕获可能的panic
 	defer func() {
@@ -318,20 +320,20 @@ func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[
 	// [lc-1004] Client/Transport 改为全局复用（见 upstreamClient），重定向策略一并上移。
 	client := upstreamClientWithRedirect(skipVerify, preserveCloudHeaders)
 
-	tryFallback := func(reason string) (*http.Response, bool) {
-		if fallback == nil {
+	tryOneFallback := func(fn UpstreamFallbackFunc, label, reason string) (*http.Response, bool) {
+		if fn == nil {
 			return nil, false
 		}
-		fbURL, fbHeaders, fbSkipVerify, ok := fallback()
+		fbURL, fbHeaders, fbSkipVerify, ok := fn()
 		if !ok || fbURL == "" {
 			return nil, false
 		}
 		ft, perr := url.Parse(fbURL)
 		if perr != nil {
-			logger.Errorf("回退 NAS 地址解析失败: %v", perr)
+			logger.Errorf("回退 %s 地址解析失败: %v", label, perr)
 			return nil, false
 		}
-		logger.Warnf("云盘直链异常（%s），自动回退飞牛 NAS 中转", reason)
+		logger.Warnf("云盘直链异常（%s），自动回退 %s", reason, label)
 		target = ft
 		targetNoUser = *ft
 		targetNoUser.User = nil
@@ -344,18 +346,36 @@ func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[
 		}
 		fbReq, rerr := buildUpstream(targetNoUser.String(), fbBody)
 		if rerr != nil {
-			logger.Errorf("构造回退 NAS 请求失败: %v", rerr)
+			logger.Errorf("构造回退 %s 请求失败: %v", label, rerr)
 			return nil, false
 		}
 		fbClient := upstreamClientWithRedirect(fbSkipVerify, false)
 		fbResp, derr := fbClient.Do(fbReq)
 		if derr != nil {
-			logger.Errorf("回退 NAS 请求失败: %v", derr)
+			logger.Errorf("回退 %s 请求失败: %v", label, derr)
 			return nil, false
 		}
-		logger.Infof("回退 NAS 响应: %s, len=%s, range=%s",
-			fbResp.Status, fbResp.Header.Get("Content-Length"), fbResp.Header.Get("Content-Range"))
+		logger.Infof("回退 %s 响应: %s, len=%s, range=%s",
+			label, fbResp.Status, fbResp.Header.Get("Content-Length"), fbResp.Header.Get("Content-Range"))
 		return fbResp, true
+	}
+
+	tryFallback := func(reason string) (*http.Response, bool) {
+		if fbResp, ok := tryOneFallback(fallback, "飞牛 NAS 中转", reason); ok {
+			if fbResp.StatusCode < http.StatusBadRequest || secondaryFallback == nil {
+				return fbResp, true
+			}
+			badStatus := fbResp.Status
+			_ = fbResp.Body.Close()
+			if secResp, ok2 := tryOneFallback(secondaryFallback, "飞牛 HLS 转码(play/play)", "NAS 中转返回 "+badStatus); ok2 {
+				return secResp, true
+			}
+			return nil, false
+		}
+		if secResp, ok2 := tryOneFallback(secondaryFallback, "飞牛 HLS 转码(play/play)", reason); ok2 {
+			return secResp, true
+		}
+		return nil, false
 	}
 
 	resp, err := client.Do(upstream)
@@ -423,8 +443,8 @@ func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[
 		}
 	}
 
-	// 重签后仍被云盘拒绝（401/403/410/412）或云盘上游 5xx：自动回退到飞牛 NAS 中转。
-	if (isAuthOrExpiredStatus(resp.StatusCode) || resp.StatusCode >= http.StatusInternalServerError) && fallback != nil {
+	// 重签后仍被云盘拒绝（401/403/410/412）或云盘上游 5xx：自动回退到飞牛 NAS 中转 / HLS 转码。
+	if (isAuthOrExpiredStatus(resp.StatusCode) || resp.StatusCode >= http.StatusInternalServerError) && (fallback != nil || secondaryFallback != nil) {
 		badStatus := resp.Status
 		if fbResp, ok := tryFallback("上游返回 " + badStatus); ok {
 			_ = resp.Body.Close()
@@ -452,6 +472,9 @@ func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[
 				resp.ContentLength = int64(len(rewritten))
 				resp.Header.Set("Content-Length", strconv.Itoa(len(rewritten)))
 				logger.Infof("[m3u8] 已重写 %d 行相对分片/URI 为绝对 URL(基于 %s)", nChanged, target.Host+target.Path)
+			} else {
+				// 即使无需重写（分片已是绝对 URL），也要恢复已被 ReadAll 消费的 Body
+				resp.Body = io.NopCloser(bytes.NewReader(body))
 			}
 		}
 	}

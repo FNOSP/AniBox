@@ -43,8 +43,9 @@ pub async fn ensure(
     }
     let mut cmd = std::process::Command::new(proxy_path);
     // [perf-mem] 为 Go 代理设置软内存上限（64MiB），促使 GC 及时归还闲置堆内存给 OS
+    // 接管 stdout 并由独立线程全速排空，把关键网盘/回退/错误日志并入 anibox.log 便于定位播放故障
     cmd.env("GOMEMLIMIT", "64MiB")
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
     // CREATE_NO_WINDOW 仅 Windows 有；其它平台无需处理。
     #[cfg(target_os = "windows")]
@@ -52,9 +53,32 @@ pub async fn ensure(
         use std::os::windows::process::CommandExt as _;
         cmd.creation_flags(0x0800_0000);
     }
-    let child = cmd
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("启动 Go 代理失败: {}", e))?;
+    if let Some(stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            use std::io::{BufRead as _, BufReader};
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                let s = line.trim();
+                if s.is_empty() || s.starts_with("[GIN]") {
+                    continue;
+                }
+                if s.contains("[cloud]")
+                    || s.contains("云存储")
+                    || s.contains("重签")
+                    || s.contains("回退")
+                    || s.contains("响应状态")
+                    || s.contains("[WARN]")
+                    || s.contains("[ERROR]")
+                    || s.contains("失败")
+                {
+                    crate::libmpv::trace(&format!("[proxy] {s}"));
+                }
+            }
+        });
+    }
     let _ = holder.lock().await.insert(child);
     for _ in 0..40 {
         if port_ready() {

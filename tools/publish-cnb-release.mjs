@@ -7,6 +7,7 @@
  * 凭据读取：自动从 secrets/cnb.local 读取 CNB_TOKEN 与 CNB_REPO（严禁硬编码或打印明文）。
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -183,10 +184,52 @@ async function pruneOldReleases({ repo, token, prefix, keep = 3 }) {
   return deleted;
 }
 
+function resolveManifestFileName(tag, explicit) {
+  if (explicit) return explicit;
+  if (tag.startsWith('mobile-v')) return 'update-mobile.json';
+  if (tag.startsWith('tv-v')) return 'update-tv.json';
+  if (/^v\d/.test(tag)) return 'update-desktop.json';
+  return '';
+}
+
+function extractVersionFromTagOrFile(tag, fileName) {
+  const fromFile = String(fileName || '').match(/(\d+\.\d+(?:\.\d+)?)/);
+  if (fromFile && (tag.startsWith('mobile-v') || tag.startsWith('tv-v'))) {
+    return fromFile[1];
+  }
+  const fromTag = String(tag || '').match(/(\d+\.\d+(?:\.\d+)?)/);
+  return fromTag?.[1] || fromFile?.[1] || '';
+}
+
+function updateManifestInCnbRepo({ repo, token, manifestFile, manifestData, branch = 'main' }) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cnb-manifest-'));
+  try {
+    const remoteUrl = `https://cnb:${token}@cnb.cool/${repo}.git`;
+    execFileSync('git', ['clone', '--depth', '1', '-b', branch, remoteUrl, tmpDir], { stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.name', 'AniBox Release'], { cwd: tmpDir, stdio: 'pipe' });
+    execFileSync('git', ['config', 'user.email', 'release@anibox.local'], { cwd: tmpDir, stdio: 'pipe' });
+    const targetPath = path.join(tmpDir, manifestFile);
+    fs.writeFileSync(targetPath, `${JSON.stringify(manifestData, null, 2)}\n`, 'utf8');
+    execFileSync('git', ['add', manifestFile], { cwd: tmpDir, stdio: 'pipe' });
+    const status = execFileSync('git', ['status', '--porcelain'], { cwd: tmpDir, encoding: 'utf8' }).trim();
+    if (!status) {
+      return { updated: false, manifestFile };
+    }
+    execFileSync('git', ['commit', '-m', `chore(manifest): update ${manifestFile} -> ${manifestData.version || manifestData.tag}`], {
+      cwd: tmpDir,
+      stdio: 'pipe',
+    });
+    execFileSync('git', ['push', 'origin', branch], { cwd: tmpDir, stdio: 'pipe' });
+    return { updated: true, manifestFile };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.tag || !args.file) {
-    console.error('用法: node tools/publish-cnb-release.mjs --tag <tag> --file <path> [--name <title>] [--body <notes>] [--prune-prefix <prefix>] [--keep 3]');
+    console.error('用法: node tools/publish-cnb-release.mjs --tag <tag> --file <path> [--name <title>] [--body <notes>] [--manifest <file>] [--prune-prefix <prefix>] [--keep 3] [--skip-manifest]');
     process.exit(1);
   }
   const { token, repo } = loadCnbConfig();
@@ -205,6 +248,7 @@ async function main() {
   });
   const autoPrefix = args['prune-prefix'] || (
     args.tag.startsWith('mobile-v') ? 'mobile-v' :
+    args.tag.startsWith('tv-v') ? 'tv-v' :
     args.tag.startsWith('web-v') ? 'web-v' :
     /^v\d/.test(args.tag) ? 'v' : ''
   );
@@ -213,6 +257,41 @@ async function main() {
     ? await pruneOldReleases({ repo, token, prefix: autoPrefix, keep: keepCount })
     : [];
   const downloadUrl = `https://cnb.cool/${repo}/-/releases/download/${encodeURIComponent(args.tag)}/${encodeURIComponent(uploaded.fileName)}`;
+
+  let manifestResult = null;
+  const manifestFile = args['skip-manifest'] ? '' : resolveManifestFileName(args.tag, args.manifest);
+  if (manifestFile) {
+    const fileBuf = fs.readFileSync(path.resolve(args.file));
+    const sha256 = crypto.createHash('sha256').update(fileBuf).digest('hex').toUpperCase();
+    const nowIso = new Date().toISOString();
+    const platform = manifestFile === 'update-mobile.json' ? 'mobile'
+      : manifestFile === 'update-tv.json' ? 'tv'
+      : 'desktop';
+    const version = extractVersionFromTagOrFile(args.tag, uploaded.fileName);
+    const manifestData = {
+      platform,
+      version,
+      tag: args.tag,
+      date: nowIso.slice(0, 10),
+      publishedAt: nowIso,
+      type: platform === 'desktop' ? 'full' : undefined,
+      file: uploaded.fileName,
+      size: uploaded.size,
+      sha256,
+      downloadUrl,
+      patchUrl: platform === 'desktop' ? '' : undefined,
+      fallbackUrls: args['fallback-url'] ? [args['fallback-url']] : [],
+      htmlUrl: 'https://690075.xyz',
+      notes: args.body || '',
+    };
+    manifestResult = updateManifestInCnbRepo({
+      repo,
+      token,
+      manifestFile,
+      manifestData,
+    });
+  }
+
   console.log(JSON.stringify({
     ok: true,
     repo,
@@ -221,6 +300,8 @@ async function main() {
     file: uploaded.fileName,
     size: uploaded.size,
     downloadUrl,
+    manifest: manifestResult,
+    manifestUrl: manifestFile ? `https://cnb.cool/${repo}/-/git/raw/main/${manifestFile}` : '',
     pruned,
   }, null, 2));
 }

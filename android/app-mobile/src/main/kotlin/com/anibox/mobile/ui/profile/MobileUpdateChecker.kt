@@ -28,17 +28,15 @@ data class MobileReleaseResult(
 }
 
 /**
- * 手机端更新检查器（CF 官网优先，CF 镜像其次，GitHub Releases 最后兜底）：
- * 1. 第一优先级：CF 官网 `https://690075.xyz/api/app-version`（读取 `mobile` 节点，支持 CF 直传包）；
- * 2. 第二优先级：CF 自建镜像（`gh.690075.xyz` / `fntv-gh-mirror.122983191.workers.dev`）`/app/resolve?os=android&arch=arm64`；
- * 3. 第三优先级：GitHub Releases API 兜底（严格按「三端 Release 发布与更新检测规则」校验手机端标题）。
+ * 手机端更新检查器（腾讯 CNB 独立清单优先，自建 CF 官网其次，直连 GitHub 最后兜底）：
+ * 1. 第一优先级：腾讯 CNB 独立静态清单 `update-mobile.json`（国内三网直连免鉴权）；
+ * 2. 第二优先级：自建 CF 官网 `https://690075.xyz/api/app-version`（读取 `mobile` 节点）；
+ * 3. 第三优先级：直连 GitHub Releases API 兜底（优先从 `.apk` 提取版本号并仅截取手机端章节）。
  */
 object MobileUpdateChecker {
+    private const val CNB_MOBILE_MANIFEST_URL =
+        "https://cnb.cool/anibox-releases/app/-/git/raw/main/update-mobile.json"
     private const val OFFICIAL_VERSION_API = "https://690075.xyz/api/app-version"
-    private val MIRROR_HOSTS = listOf(
-        "https://gh.690075.xyz",
-        "https://fntv-gh-mirror.122983191.workers.dev",
-    )
     private const val GITHUB_API_URL = "https://api.github.com/repos/FNOSP/AniBox/releases?per_page=20"
     private const val PREFS_NAME = "anibox_mobile_update_cache"
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L
@@ -99,15 +97,19 @@ object MobileUpdateChecker {
                 loadCached(context)?.let { return@withContext Result.success(it) }
             }
             runCatching {
-                val official = runCatching { fetchFromOfficialSite() }.getOrNull()
-                // 注：CF 镜像 /app/resolve 当前仅接受 os=win|mac|linux|fnos，不支持 android，不再无效请求浪费超时
-                val github = if (official == null) {
+                val cnb = runCatching { fetchFromCnbManifest() }.getOrNull()
+                val official = if (cnb == null) {
+                    runCatching { fetchFromOfficialSite() }.getOrNull()
+                } else {
+                    null
+                }
+                val github = if (cnb == null && official == null) {
                     fetchFromGitHubReleases()
                 } else {
                     null
                 }
 
-                val result = official ?: github ?: MobileReleaseResult(
+                val result = cnb ?: official ?: github ?: MobileReleaseResult(
                     hasMobileRelease = false,
                     hasUpdate = false,
                     latestVersion = BuildConfig.VERSION_NAME,
@@ -115,7 +117,7 @@ object MobileUpdateChecker {
                     notes = "",
                     apkDownloadUrl = "",
                     fallbackUrls = emptyList(),
-                    sourceLabel = "官网 (CF)",
+                    sourceLabel = "腾讯 CNB",
                     htmlUrl = MobileReleaseResult.OFFICIAL_SITE_URL,
                 )
                 saveCache(context, result)
@@ -140,6 +142,57 @@ object MobileUpdateChecker {
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun fetchFromCnbManifest(): MobileReleaseResult? {
+        val body = httpGet(CNB_MOBILE_MANIFEST_URL)
+        val obj = JSONObject(body)
+        val platform = obj.optString("platform", "").trim().lowercase()
+        if (platform.isNotEmpty() && platform != "mobile" && platform != "android") return null
+        val file = obj.optString("file", "").trim()
+        val rawVer = obj.optString("version", "").trim()
+        val tag = obj.optString("tag", "").trim()
+        val ver = VERSION_REGEX.find(rawVer)?.groupValues?.getOrNull(1)
+            ?: VERSION_REGEX.find(file)?.groupValues?.getOrNull(1)
+            ?: if (tag.startsWith("mobile-v") || tag.startsWith("android-v")) {
+                VERSION_REGEX.find(tag)?.groupValues?.getOrNull(1).orEmpty()
+            } else {
+                ""
+            }
+        if (ver.isBlank()) return null
+
+        val primaryUrl = obj.optString("downloadUrl", "")
+            .ifBlank { obj.optString("url", "") }
+            .ifBlank { obj.optString("cnbUrl", "") }
+            .trim()
+        if (primaryUrl.isBlank()) return null
+
+        val fbArr = obj.optJSONArray("fallbackUrls")
+        val fallbacks = buildList {
+            if (fbArr != null) {
+                for (i in 0 until fbArr.length()) {
+                    val u = fbArr.optString(i, "").trim()
+                    if (u.isNotBlank() && u != primaryUrl) add(u)
+                }
+            }
+        }.distinct()
+
+        val rawPub = obj.optString("publishedAt", "")
+            .ifBlank { obj.optString("date", "") }
+
+        return MobileReleaseResult(
+            hasMobileRelease = true,
+            hasUpdate = compareVersion(ver, BuildConfig.VERSION_NAME) > 0,
+            latestVersion = ver,
+            latestTag = tag.ifBlank { "mobile-v$ver" },
+            publishedAt = formatPublishedTime(rawPub),
+            notes = obj.optString("notes", "").trim().take(1200),
+            apkDownloadUrl = primaryUrl,
+            fallbackUrls = fallbacks,
+            sourceLabel = "腾讯 CNB",
+            htmlUrl = obj.optString("htmlUrl", MobileReleaseResult.OFFICIAL_SITE_URL)
+                .ifBlank { MobileReleaseResult.OFFICIAL_SITE_URL },
+        )
     }
 
     private fun fetchFromOfficialSite(): MobileReleaseResult? {
@@ -181,48 +234,6 @@ object MobileUpdateChecker {
             htmlUrl = mobile.optString("htmlUrl", MobileReleaseResult.OFFICIAL_SITE_URL)
                 .ifBlank { MobileReleaseResult.OFFICIAL_SITE_URL },
         )
-    }
-
-    private fun fetchFromCfMirrors(): MobileReleaseResult? {
-        for (host in MIRROR_HOSTS) {
-            val url = "$host/app/resolve?os=android&arch=arm64"
-            val hit = runCatching {
-                val body = httpGet(url)
-                val obj = JSONObject(body)
-                if (!obj.optBoolean("ok", false)) return@runCatching null
-                val file = obj.optString("file", "").trim()
-                val fileLower = file.lowercase()
-                if (!fileLower.endsWith(".apk") || fileLower.contains("tv")) {
-                    return@runCatching null
-                }
-                val dlUrl = obj.optString("url", "").trim()
-                if (dlUrl.isBlank()) return@runCatching null
-                val tag = obj.optString("tag", "").trim()
-                val ver = VERSION_REGEX.find(file)?.groupValues?.getOrNull(1)
-                    ?: VERSION_REGEX.find(obj.optString("version", ""))?.groupValues?.getOrNull(1)
-                    ?: VERSION_REGEX.find(tag)?.groupValues?.getOrNull(1)
-                    ?: ""
-                if (ver.isBlank()) return@runCatching null
-
-                val rawPub = obj.optString("publishedAt", "")
-                    .ifBlank { obj.optString("published_at", "") }
-                    .ifBlank { obj.optString("updatedAt", "") }
-                MobileReleaseResult(
-                    hasMobileRelease = true,
-                    hasUpdate = compareVersion(ver, BuildConfig.VERSION_NAME) > 0,
-                    latestVersion = ver,
-                    latestTag = tag,
-                    publishedAt = formatPublishedTime(rawPub),
-                    notes = obj.optString("notes", "").trim().take(1200),
-                    apkDownloadUrl = dlUrl,
-                    fallbackUrls = emptyList(),
-                    sourceLabel = "CF 镜像",
-                    htmlUrl = MobileReleaseResult.OFFICIAL_SITE_URL,
-                )
-            }.getOrNull()
-            if (hit != null) return hit
-        }
-        return null
     }
 
     private fun fetchFromGitHubReleases(): MobileReleaseResult? {

@@ -86,6 +86,7 @@ fun DetailTabsSection(
     session: FnSession,
     onOpenLightbox: (ArtworkLightboxState) -> Unit,
     onOpenWriteReview: () -> Unit,
+    onOpenPerson: (TmdbCastMember) -> Unit = {},
 ) {
     val palette = AniBoxColors.palette
     var activeTab by remember { mutableStateOf(DetailInfoTab.SPECS) }
@@ -150,7 +151,14 @@ fun DetailTabsSection(
                 cardBg = cardBg,
                 onOpenLightbox = onOpenLightbox,
             )
-            DetailInfoTab.CAST -> CastRail(tmdbExtras?.cast.orEmpty(), loadingExtras, repository, session, cardBg)
+            DetailInfoTab.CAST -> CastRail(
+                cast = tmdbExtras?.cast.orEmpty(),
+                loading = loadingExtras,
+                repository = repository,
+                session = session,
+                cardBg = cardBg,
+                onOpenPerson = onOpenPerson,
+            )
             DetailInfoTab.REVIEWS -> DetailReviewsSection(
                 extras = tmdbExtras,
                 bgmSummary = bgmSummary,
@@ -273,6 +281,7 @@ private fun CastRail(
     repository: FnMediaRepository,
     session: FnSession,
     cardBg: Color,
+    onOpenPerson: (TmdbCastMember) -> Unit,
 ) {
     val palette = AniBoxColors.palette
     if (loading && cast.isEmpty()) {
@@ -287,9 +296,13 @@ private fun CastRail(
         contentPadding = PaddingValues(horizontal = AniBoxSpace.lg),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        items(cast, key = { "${it.name}_${it.character}" }) { person ->
+        items(cast, key = { "${it.id}_${it.name}_${it.character}" }) { person ->
             Column(
-                modifier = Modifier.width(74.dp),
+                modifier = Modifier
+                    .width(74.dp)
+                    .clip(RoundedCornerShape(AniBoxRadius.sm))
+                    .clickable { onOpenPerson(person) }
+                    .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {

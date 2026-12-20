@@ -60,6 +60,7 @@ import com.anibox.core.model.FnSeason
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.FnStreamInfo
 import com.anibox.core.model.PlaybackRequest
+import com.anibox.core.model.TmdbCastMember
 import com.anibox.core.model.TmdbDetailExtras
 import com.anibox.core.network.BgmDetailClient
 import com.anibox.core.network.BgmWorkSummary
@@ -96,6 +97,7 @@ fun DetailScreen(
     onBack: () -> Unit,
     onPlayGuid: (String, List<FnEpisode>, String?) -> Unit,
     onPlayDirect: (PlaybackRequest, OnlinePlayContext) -> Unit = { _, _ -> },
+    onOpenPerson: (TmdbCastMember) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -751,6 +753,7 @@ fun DetailScreen(
                         session = session,
                         onOpenLightbox = { lightboxState = it },
                         onOpenWriteReview = { writeReviewOpen = true },
+                        onOpenPerson = onOpenPerson,
                     )
                 }
             }

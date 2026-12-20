@@ -207,9 +207,42 @@ data class FnStreamInfo(
 
 @Serializable
 data class TmdbCastMember(
+    val id: Int = 0,
     val name: String,
     val character: String = "",
     val profileUrl: String? = null,
+)
+
+@Serializable
+data class TmdbPersonWork(
+    val tmdbId: Int,
+    val mediaType: String, // "movie" | "tv"
+    val title: String,
+    val originalTitle: String = "",
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val year: String = "",
+    val voteAverage: Double = 0.0,
+    val voteCount: Int = 0,
+    val character: String = "",
+    val job: String = "",
+    val episodeCount: Int = 0,
+)
+
+@Serializable
+data class TmdbPersonDetail(
+    val tmdbId: Int,
+    val name: String,
+    val originalName: String = "",
+    val profileUrl: String? = null,
+    val biography: String = "",
+    val birthday: String = "",
+    val deathday: String = "",
+    val placeOfBirth: String = "",
+    val knownFor: String = "",
+    val gender: Int = 0,
+    val alsoKnownAs: List<String> = emptyList(),
+    val works: List<TmdbPersonWork> = emptyList(),
 )
 
 @Serializable

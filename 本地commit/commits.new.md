@@ -25079,3 +25079,37 @@ esourcespp.asar`
   2. B 站 Rust 弹幕修复：`src-tauri/src/danmaku/bilibili.rs` 修复 `ep_in_title` 将「第12集…【10月新番】」误配成第 10 集（解说视频压过正片合集）的问题；修复 `try_fetch_danmaku` 迁移后每批 6 段退化为全串行的问题（恢复批内并发 3）；修复 `extract_seg` 仅识别 `fixed32` 导致 protobuf `uint32` varint 彩色弹幕全部退化为纯白的问题
 - 主要文件：`src-tauri/src/danmaku/bilibili.rs`、`third_party/fntv-mpv/portable_config/scripts/uosc_danmaku/apis/dandanplay.lua`
 - 验证：`cargo test --lib danmaku` 42/42 通过；`mpv.exe` 无头加载 `uosc_danmaku/main.lua` 0 报错
+
+
+## lc-2947
+
+- 时间：2026-12-20 19:18
+- 摘要：
+  1. 播放器自定义长按倍速：`PlayerPrefStore.kt` 新增 `longPressSpeed`（`2.0x / 2.5x / 3.0x`）与 `backgroundAudioEnabled`；`PlayerGestureOverlay.kt` 实现长按临时加速与顶部液态玻璃倍速胶囊，松手自动恢复原倍速；`PlayerSideSheet.kt` 倍速面板新增「长按画面倍速」独立分段选择
+  2. 弹幕精细化屏蔽：`PlayerDanmakuSheet.kt` 在显示类型补充「彩色」一键屏蔽，并新增「关键词屏蔽」输入框、胶囊列表删除与一键清空，联动既有 `filteredDanmaku` 过滤与 `DanmakuConfigStore` 持久化
+  3. 带弹幕层视频截图：新增 `PlayerScreenshotHelper.kt`，基于 `PixelCopy` 无黑屏截取当前视频帧并合成 `DanmakuView` 弹幕图层保存至系统相册 `Pictures/AniBox/`；`PlayerTopBar.kt` 新增截图快捷按钮，完成后弹出顶部「截图已保存 · 分享」胶囊一键调用系统分享
+  4. 后台纯音频播放：新增 `BackgroundAudioService.kt`（`mediaPlayback` 前台服务 + 通知栏暂停/继续/停止与返回入口），在 `AndroidManifest.xml` 注册权限与服务；`PlayerTopBar.kt` 新增耳机快捷开关，开启后 `MainActivity.kt` 切后台保持音频续播且不抢入 PiP
+  5. 剧集离线缓存与离线弹幕打包：新增 `OfflineCacheModels.kt`、`OfflineCacheManager.kt`、`OfflineDownloadsPage.kt`、`OfflineBatchCacheSheet.kt`，支持详情页多选/全选集数批量缓存、断点续传、仅 Wi-Fi 缓存与 1/2/3 并发限制，缓存时同步拉取并打包该集弹幕 JSON；个人中心「我的」新增离线缓存管理页，点击已完成剧集直接离线起播并由 `PlayerScreen.kt` 0 网络自动加载本地弹幕
+- 主要文件：`android/app-mobile/src/main/AndroidManifest.xml`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/MainActivity.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/BackgroundAudioService.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreenshotHelper.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerGestureOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerDanmakuSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSideSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerTopBar.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlayerPrefStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/offline/OfflineCacheModels.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/offline/OfflineCacheManager.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/offline/OfflineDownloadsPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/offline/OfflineBatchCacheSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailEpisodeRail.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功（0 错误 0 新增警告）；归档 `release/AniBox-1.28.apk` 并已安装及冷启动拉起模拟器 `127.0.0.1:16384`，`logcat` 零崩溃报错
+
+
+## lc-2948
+
+- 时间：2026-12-20 19:25
+- 摘要：
+  1. 播放器「播放倍速」侧边弹窗新增「自定义倍速」自由滑块（`0.25x`–`4.00x`，`0.05x` 步进）及 `-0.1x / 1.0x / +0.1x` 微调按钮
+  2. 「长按画面倍速」区新增自由滑块（`1.2x`–`4.0x`，`0.1x` 步进）及 `-0.1x / 默认 2.0x / +0.1x` 微调按钮，并同步放宽 `PlayerPrefStore.kt` 长按倍速持久化下限至 `1.2x`
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSideSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlayerPrefStore.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功；归档 `release/AniBox-1.28.apk` 并已覆盖安装及冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2949
+
+- 时间：2026-12-20 19:27
+- 摘要：
+  1. 后端 NAS 图片代理校验：`src-tauri/src/imgproto.rs` 新增 `validate_nas_image_response`，在写入缓存前拦截非 `2xx`、0 字节空响应体以及无法嗅探出图片魔数的非 `image/*` 响应（同时保留 `Content-Type` 缺失或 `application/octet-stream` 但魔数合法图片的兼容矫正），避免将异常响应误落盘
+  2. 磁盘缓存空字节防御：`src-tauri/src/disk_cache.rs` 在 `put_full` 拒绝写入空字节，在 `init` 扫盘及 `get` 读取命中时自动清理历史 0 字节脏缓存并返回 `None` 触发回源
+  3. 前端海报卡片回退：`src/components/common/PosterCard.tsx` 增加 `imgError` 状态并在 `onError` / `imgRefCb`（`complete && naturalWidth === 0`）时回退渲染 `.poster-empty` 占位图标，避免裸露浏览器原生破图图标
+- 主要文件：`src-tauri/src/imgproto.rs`、`src-tauri/src/disk_cache.rs`、`src/components/common/PosterCard.tsx`
+- 验证：`cargo test --lib -- imgproto::tests disk_cache::tests::empty_bytes_rejected_and_purged` 9 passed / 0 failed / 1 ignored；`npx tsc --noEmit` 通过

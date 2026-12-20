@@ -143,16 +143,22 @@ export function PosterCard({
   const [busyFavorite, setBusyFavorite] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const posterSrc = item.poster ? imgUrl(item.poster) : "";
 
-  // 图片地址切换时重置骨架显隐（图片本身始终可见，绝不走 opacity:0，无竞态风险）
+  // 图片地址切换时重置骨架显隐与错误态（图片本身始终可见，绝不走 opacity:0，无竞态风险）
   useEffect(() => {
     setImgLoaded(false);
+    setImgError(false);
   }, [posterSrc]);
 
   const imgRefCb = useCallback((el: HTMLImageElement | null) => {
-    if (el && el.complete && el.naturalWidth > 0) {
+    if (!el || !el.complete) return;
+    if (el.naturalWidth > 0) {
+      setImgLoaded(true);
+    } else {
+      setImgError(true);
       setImgLoaded(true);
     }
   }, []);
@@ -335,7 +341,7 @@ export function PosterCard({
       title={item.title}
     >
       <div className="poster-box">
-        {posterSrc ? (
+        {posterSrc && !imgError ? (
           <>
             {/* [lc-114] 图片永远保持可见、绝不靠 opacity:0 隐藏；加载完成后卸载底层骨架屏，
                 避免首页/媒体库上百张已加载海报下方仍持续运行无限 shimmer 重绘动画。 */}
@@ -347,7 +353,10 @@ export function PosterCard({
               decoding="async"
               alt={item.title}
               onLoad={() => setImgLoaded(true)}
-              onError={() => setImgLoaded(true)}
+              onError={() => {
+                setImgError(true);
+                setImgLoaded(true);
+              }}
             />
           </>
         ) : (

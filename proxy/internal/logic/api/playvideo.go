@@ -98,25 +98,70 @@ func parseQueryParam(c *gin.Context) (*PlayVideoParams, error) {
 
 // ParseCloudInfo 解析云存储信息
 func ParseCloudInfo(info fnapi.StreamResponse) *CloudStorageInfo {
-	if info.CloudStorageInfo == nil {
+	if info.CloudStorageInfo == nil || info.CloudStorageInfo.Disabled {
 		return nil
 	}
 
-	// 没有直链
-	if len(info.DirectLinkQualities) <= 0 {
+	// 跳过空 URL，取第一条可用直链（避免首项无直链时返回空目标导致 500）
+	var chosen *fnapi.DirectLinkQuality
+	for i := range info.DirectLinkQualities {
+		if strings.TrimSpace(info.DirectLinkQualities[i].URL) != "" {
+			chosen = &info.DirectLinkQualities[i]
+			break
+		}
+	}
+	if chosen == nil {
 		return nil
 	}
 
-	result := &CloudStorageInfo{}
-	result.DownloadURL = info.DirectLinkQualities[0].URL
+	result := &CloudStorageInfo{
+		DownloadURL: strings.TrimSpace(chosen.URL),
+		CloudType:   CloudType(info.CloudStorageInfo.CloudStorageType),
+		IsM3U8:      chosen.IsM3U8,
+	}
 
 	if len(info.Header.Cookie) > 0 {
 		result.Cookie = strings.Join(info.Header.Cookie, "; ")
 	}
-
-	result.CloudType = CloudType(info.CloudStorageInfo.CloudStorageType)
+	for _, ref := range info.Header.Referer {
+		if ref = strings.TrimSpace(ref); ref != "" {
+			result.Referer = ref
+			break
+		}
+	}
+	for _, origin := range info.Header.Origin {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			result.Origin = origin
+			break
+		}
+	}
 
 	return result
+}
+
+func buildCloudDirectHeaders(baseReq *http.Request, cloudInfo *CloudStorageInfo, streamData fnapi.StreamResponse) map[string]string {
+	headers := utils.PassthroughHeaders(baseReq)
+	if cloudInfo.Cookie != "" {
+		headers["Cookie"] = cloudInfo.Cookie
+	}
+	if ua := getStreamUserAgent(streamData); ua != "" {
+		headers["User-Agent"] = ua
+	} else {
+		// [lc-1003] 云盘未返回 UA 时，Go 默认发 "Go-http-client/1.1"，百度/115/夸克直链常对此类
+		// 非浏览器 UA 限速或降权（即便 SVIP 也可能被按客户端类型节流）。补一个浏览器 UA，
+		// 确保拿到满速。仅当 fnOS 未下发 UA 时才生效，不会覆盖其下发的签名 UA。
+		headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+	}
+	if cloudInfo.Referer != "" {
+		headers["Referer"] = cloudInfo.Referer
+	} else if cloudInfo.CloudType == QuarkPan && headers["Referer"] == "" {
+		// 夸克网盘直链节点常校验 Referer，飞牛未显式下发时补齐标准 Referer
+		headers["Referer"] = "https://pan.quark.cn/"
+	}
+	if cloudInfo.Origin != "" {
+		headers["Origin"] = cloudInfo.Origin
+	}
+	return headers
 }
 
 func getStreamUserAgent(info fnapi.StreamResponse) string {
@@ -206,50 +251,36 @@ func PlayVideoHandler(c *gin.Context) {
 	}
 
 	var (
-		targetUrl    = fnApi.GetVideoURL(targetMediaGuid)
+		nasURL       = fnApi.GetVideoURL(targetMediaGuid)
+		targetUrl    = nasURL
 		proxyType    = TransparentProxy
 		skipVerify   = params.SkipVerify == 1
 		extraHeaders = utils.PassthroughHeaders(c.Request)
 	)
 
 	cloudInfo := ParseCloudInfo(streamResp.Data)
-	streamUserAgent := getStreamUserAgent(streamResp.Data)
 	useCloudDirect := cloudInfo != nil && params.UseNasLocal != 1
 
 	// 云盘直链模式
 	if useCloudDirect {
-		logger.Infof("启用云存储直连: type=%d", cloudInfo.CloudType)
+		logger.Infof("启用云存储直连: type=%d isM3U8=%v", cloudInfo.CloudType, cloudInfo.IsM3U8)
 
 		targetUrl = cloudInfo.DownloadURL
 		// 禁止跳过证书验证，云厂商的证书通常是合法的，不需要跳过验证
 		skipVerify = false
+		extraHeaders = buildCloudDirectHeaders(c.Request, cloudInfo, streamResp.Data)
 
-		// 注入云盘需要的 Cookie
-		if cloudInfo.Cookie != "" {
-			extraHeaders["Cookie"] = cloudInfo.Cookie
-		}
-
-		if streamUserAgent != "" {
-			extraHeaders["User-Agent"] = streamUserAgent
-		} else {
-			// [lc-1003] 云盘未返回 UA 时，Go 默认发 "Go-http-client/1.1"，百度/115 直链常对此类
-			// 非浏览器 UA 限速或降权（即便 SVIP 也可能被按客户端类型节流）。补一个浏览器 UA，
-			// 确保拿到满速。仅当 fnOS 未下发 UA 时才生效，不会覆盖其下发的签名 UA。
-			extraHeaders["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-		}
-
-		// 选择播放策略
-		switch cloudInfo.CloudType {
-		case QuarkPan:
-			proxyType = ChunkedProxy // 夸克需要切片
-		case Cloud115Pan:
-			// 115 特殊处理：UA 和限流
-			// [lc-1004] 仅在真的重新解析直链时限速。命中缓存说明这是播放器的续传/拖动请求，
+		// 选择播放策略：
+		// 夸克网盘此前走 ChunkedProxy（cloud.go），但 lc-1004 已去掉 10MiB 切片，
+		// 遗留的 getMetaInfo(bytes=0-0) 强校验 206 在遇到 M3U8/200/403/412 时直接 500，
+		// 且缺少重签重试与 NAS 回退。统一改走透明代理（DynamicProxyWithOptions），
+		// 同时支持跨域重定向保留云盘 Cookie/Referer、401/403/410/412 自动重签与失败回退 NAS 中转。
+		if cloudInfo.CloudType == Cloud115Pan {
+			// 115 特殊处理：仅在真的重新解析直链时限速。命中缓存说明这是播放器的续传/拖动请求，
 			// 排队 1s 只会让拖动变卡，对风控没有任何意义（并没有产生新的解析请求）。
 			if freshResolve {
 				_ = waitLimiter()
 			}
-			// 其他网盘使用默认的 TransparentProxy
 		}
 	} else {
 		// 本地 NAS 转发模式 ---
@@ -268,12 +299,13 @@ func PlayVideoHandler(c *gin.Context) {
 
 	switch proxyType {
 	case ChunkedProxy:
-		// 边下边播处理 (如夸克)
+		// 保留枚举兼容
 		handler := utils.NewCloudStorageHandler(targetUrl, extraHeaders, skipVerify)
 		handler.HandleRequest(c)
 	default:
-		// 透明代理 (本地 NAS 或 115/阿里等直链)
+		// 透明代理 (本地 NAS 或 夸克/115/阿里/百度等直链)
 		var refresh utils.UpstreamRefreshFunc
+		var fallback utils.UpstreamFallbackFunc
 		if useCloudDirect {
 			cloudType := cloudInfo.CloudType
 			baseReq := c.Request
@@ -293,19 +325,21 @@ func PlayVideoHandler(c *gin.Context) {
 				if newCloud == nil || newCloud.DownloadURL == "" {
 					return "", nil, false
 				}
-				newHeaders := utils.PassthroughHeaders(baseReq)
-				if newCloud.Cookie != "" {
-					newHeaders["Cookie"] = newCloud.Cookie
-				}
-				if ua := getStreamUserAgent(refreshed.Data); ua != "" {
-					newHeaders["User-Agent"] = ua
-				} else {
-					newHeaders["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-				}
+				newHeaders := buildCloudDirectHeaders(baseReq, newCloud, refreshed.Data)
 				return newCloud.DownloadURL, newHeaders, true
 			}
+			fallback = func() (string, map[string]string, bool, bool) {
+				fbHeaders := utils.PassthroughHeaders(baseReq)
+				fbHeaders["Authorization"] = params.Token
+				fbHeaders["Cookie"] = params.Cookie + "; mode=relay"
+				return nasURL, fbHeaders, params.SkipVerify == 1, true
+			}
 		}
-		utils.DynamicProxyWithRefresh(c, targetUrl, extraHeaders, skipVerify, refresh)
+		utils.DynamicProxyWithOptions(c, targetUrl, extraHeaders, skipVerify, utils.DynamicProxyOptions{
+			Refresh:              refresh,
+			Fallback:             fallback,
+			PreserveCloudHeaders: useCloudDirect,
+		})
 	}
 }
 

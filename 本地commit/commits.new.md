@@ -24908,6 +24908,49 @@ esourcespp.asar`
 - 验证：`:app-mobile:assembleDebug` 通过（`Build` 自动递增 `31 -> 32`）；归档至 `D:\GitHub\AniBox\release\AniBox-1.28.apk`（`47,153,170` 字节，SHA-256 `A24668B98401CD21CAA43D2622BCF18CB1A252CFD111FEB37067656C41FED3CB`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `11251`）；平板分辨率前后对比截图验收通过（`tab_exit_after.png`、`tab_acct_after.png`、`tab_route_dlg_after.png`），验毕已恢复模拟器默认分辨率与 DPI
 
 
+## lc-2939
+
+- 时间：2026-12-20 17:05
+- 摘要：
+  1. 轮播数据源对齐桌面端：`FnMediaRepository.kt` 新增 `fetchCarouselItems()`，逐字段对齐桌面端 `src-tauri/src/lib.rs:2297-2318`（全局 `POST /v/api/v1/item/list`，不限库、`type:['Movie','TV']`、`sort_column:'create_time'`、`sort_type:'DESC'`、`exclude_grouped_video:1`、`page_size:24`）；`loadHomeData()` 过滤去重后取前 **8** 部（对齐 `src/App.tsx:852`）并并发补全详情，仅在全局接口为空/失败时回退原各媒体库列表
+  2. 补齐自动轮播并根治半屏卡顿：`HomeShowcaseLayout.kt` 新增 8 秒自动轮播（650ms 缓动过渡对齐桌面端 `DUR.hero`、首尾循环），监听 `Lifecycle` 与 `HomeScreen`/`AppShell` 传入的 `isActive`（切离首页或退后台时暂停）；使用 `while (true) { delay(8000L); animateScrollToPage(...) }` 且仅将 `isHeroDragged`（`collectIsDraggedAsState()`）作为暂停 key，彻底杜绝 `currentPage` / `isScrollInProgress` 放进 key 导致滚过 50% 中线自取消协程卡半屏
+  3. 指示点固定右下角光学齐平：`HomeHeroCard.kt` 将 8 个分页指示点移出 `HorizontalPager` 固定在右下角（`bottom = 19.dp`），滑动时不再跟随海报跑偏；`HomeScreen.kt` 新增 `AniBoxHeroOrder` 日志输出前 8 部顺序供核对
+- 主要文件：`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeShowcaseLayout.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeHeroCard.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/HomeScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 通过（`Build` 自动递增 `34 -> 35`）；归档至 `D:\GitHub\AniBox\release\AniBox-1.28.apk`（`47,159,970` 字节，SHA-256 `D8584D3F8531738D29E608B2CE7D6817514F5B2481FDB5D2BD7352E5E47DD8FF`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `13464`）；`AniBoxHeroOrder` 实测前 8 部与桌面端 `create_time DESC` 完全一致，截图 `hero_v3_t0.png`（第 1 张《借出去的魔力》）→ `hero_v3_t1.png`（完整平滑切换至第 4 张《沙丘 第二部》，无卡半屏、右下角 8 个指示点固定对齐）
+
+
+## lc-2940
+
+- 时间：2026-12-20 17:10
+- 摘要：
+  1. 新增共用轮播进度指示点组件 `HeroProgressDots.kt`：严格对齐桌面端 `src/styles/54-spotlight-home.css:941-990` 与 `54-polaris-hero.css:656-680`（未激活点 `#FFFFFF @ 0.38`、激活槽平滑伸展 `380ms` + 底色 `#FFFFFF @ 0.26` + 极细内描边 `0.18`、内部 `#FFFFFF @ 0.96` 进度条按 `8000ms` 周期 GPU `graphicsLayer { scaleX }` 线性填满、零 Compose 重组）
+  2. 同步接入手机端 `HomeHeroCard.kt`（`4dp → 22dp`）与平板端 `DesktopStyleHomeHero.kt`（`5dp → 28dp`），支持拖拽/离开首页/退后台暂停与点击指示点直达对应页；`HomeShowcaseLayout.kt` 统一透传暂停态与周期
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HeroProgressDots.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeHeroCard.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/DesktopStyleHomeHero.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeShowcaseLayout.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 通过（`Build` 自动递增 `35 -> 36`）；归档至 `D:\GitHub\AniBox\release\AniBox-1.28.apk`（`47,168,526` 字节，SHA-256 `7D57F29F45B0BD48584C50C441FC4AC6DEBDD5BBA07DAF1DF338B4B71793E520`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `13751`）；模拟器隔 3 秒实测截图 `hero_dot_a.png`（约 25%）→ `hero_dot_b.png`（约 65%），进度条平滑推进且与元数据行光学齐平
+
+
+## lc-2941
+
+- 时间：2026-12-20 17:19
+- 摘要：
+  1. 根治轮播切换整屏闪烁：`FnPosterImage.kt` 新增 `crossfadeOnPathChange` 模式，切换路径时保留上一张已解码模糊底图（不再因 `remember(cacheKey)` 置空闪退成全屏灰白扫光骨架屏），新图就绪后以 `graphicsLayer { alpha }` 在 `520ms` 内交叉淡入溶图，零灰屏零重组
+  2. 平滑氛围光晕：`HomeShowcaseLayout.kt` 整屏背景开启 `crossfadeOnPathChange = true`，并将第二层径向光晕 `activeSlide.secondary` 改为 `animateColorAsState(..., tween(520))`，消除色值硬切
+  3. 预加载相邻轮播页：`HomeHeroCard.kt` 与 `DesktopStyleHomeHero.kt` 的 `HorizontalPager` 设置 `beyondViewportPageCount = 1`，滑入瞬间高清剧照与透明 Logo 已就绪
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/FnPosterImage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeShowcaseLayout.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeHeroCard.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/DesktopStyleHomeHero.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 通过（`Build` 自动递增 `36 -> 37`）；归档至 `D:\GitHub\AniBox\release\AniBox-1.28.apk`（`47,172,190` 字节，SHA-256 `17565F3947BF0AEF582293DCFDBA09D85E5D334EE54589D9DE0C4B11826402EB`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `14027`）；抓拍切换前/中/后三帧（`hero_noflicker_0.png`、`hero_noflicker_mid.png`、`hero_noflicker_1.png`），整屏背景平滑溶变无骨架屏闪烁、相邻页图片即时就绪
+
+
+## lc-2942
+
+- 时间：2026-12-20 17:24
+- 摘要：
+  1. 根治 `FnPosterImage` 交叉淡入 1 帧硬切闪跳：`crossfadeAlpha` 改用 `remember(crossfadeTick) { Animatable(if (needCrossfade) 0f else 1f) }`，确保与新图切换的同一帧出生即为 `0f`，彻底消除旧代码「第 N 帧先闪 1 帧新图(`1f`) → 第 N+1 帧 `snapTo(0f)` 跳回旧图 → 再淡入」导致的磨砂背景闪烁
+  2. 静默预热轮播氛围底图：新增 `prefetchFnImage()`（抽离共用 `buildPosterCacheKey()`），在 `HomeShowcaseLayout.kt` 一次性预热全部轮播的 `96px` 模糊底图（合计 `< 0.3MB`），切页 0ms 命中
+  3. 统一 750ms 同频缓动溶变：模糊底图交叉淡入与两层径向光晕 `glow` / `glowSecondary` 统一采用 `tween(750, CubicBezierEasing(0.22f, 1f, 0.36f, 1f))`
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/FnPosterImage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/styles/HomeShowcaseLayout.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 通过（`Build` 自动递增 `37 -> 38`）；归档至 `D:\GitHub\AniBox\release\AniBox-1.28.apk`（`47,174,714` 字节，SHA-256 `1B944BE1DFF426CACE822EB926E63AA7E092B1BCB3023FCDDCB391C8A9C12BD1`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `14278`）；连滑三页抓拍 `hero_smooth_1.png`、`hero_smooth_2.png`、`hero_smooth_3.png`，整屏磨砂氛围色平滑溶变零闪帧
+
+
 ## lc-2938
 
 - 时间：2026-12-20 14:10
@@ -24978,3 +25021,15 @@ esourcespp.asar`
 
 
 
+
+
+## lc-2943
+
+- 时间：2026-12-20 18:31
+- 摘要：
+  1. 代理（飞牛网盘直链）：修复飞牛影视挂载夸克网盘（`cloud_storage_type=4`）播放失败问题；夸克直链不再走遗留 `ChunkedProxy`（`cloud.go:getMetaInfo` 强校验 `Range: bytes=0-0` 返回 `206`，遇到 M3U8 / `200` / `403` / `412` 直接返回 `500`），统一改走 `DynamicProxyWithOptions`
+  2. 代理（请求头与重定向）：`fnapi.Header` 补齐 `Referer` / `Origin` 解析，`ParseCloudInfo` 跳过空 URL 与 `Disabled` 状态并在夸克未下发 `Referer` 时自动补齐 `https://pan.quark.cn/`；云盘直链模式在跨域 302 重定向时保留 `Cookie`、`Referer`、`User-Agent`（NAS 模式不跨域转发 `Cookie`）
+  3. 代理（重签与回退兜底）：直链自动重签范围扩展至 `401 / 403 / 410 / 412`（覆盖夸克 Cookie/签名失效 412）；直链网络失败或重签后仍被拒绝/5xx 时自动回退到飞牛 NAS 本地转发（`/v/api/v1/media/range/{mediaGuid}`）
+  4. 代理（测试端口支持）：`proxy/main.go` 支持可选环境变量 `ANIBOX_PROXY_ADDR`（默认仍为 `127.0.0.1:22346`），便于在不干扰运行中实例的前提下独立验证，并重新编译更新 `third_party/proxy/proxy.exe`
+- 主要文件：`proxy/pkg/fnapi/types.go`、`proxy/internal/logic/api/define.go`、`proxy/internal/logic/api/playvideo.go`、`proxy/pkg/utils/utils.go`、`proxy/main.go`
+- 验证：`go build -ldflags=-s -o ../third_party/proxy/proxy.exe .` 编译通过；`node tests/verify_proxy_quark.mjs` 端到端 5/5 通过（302 跨域保留 Cookie+Referer、M3U8 200 重写、412 自动重签、403 自动回退 NAS 中转、首项空 URL 跳过）

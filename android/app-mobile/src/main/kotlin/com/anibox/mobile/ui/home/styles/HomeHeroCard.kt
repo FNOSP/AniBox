@@ -335,7 +335,7 @@ internal fun HomeHeroBanner(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 12.dp),
+                                .padding(end = if (slides.size > 1) 96.dp else 0.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -356,35 +356,39 @@ internal fun HomeHeroBanner(
                                 )
                             }
                         }
-
-                        if (slides.size > 1) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                repeat(slides.size) { i ->
-                                    val active = pagerState.currentPage == i
-                                    val dotWidth by animateDpAsState(
-                                        targetValue = if (active) 14.dp else 4.dp,
-                                        animationSpec = tween(220),
-                                        label = "heroDotW",
-                                    )
-                                    val dotColor by animateColorAsState(
-                                        targetValue = if (active) Color.White else Color.White.copy(alpha = 0.42f),
-                                        animationSpec = tween(220),
-                                        label = "heroDotC",
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .height(3.5.dp)
-                                            .width(dotWidth)
-                                            .clip(RoundedCornerShape(AniBoxRadius.pill))
-                                            .background(dotColor),
-                                    )
-                                }
-                            }
-                        }
                     }
+                }
+            }
+        }
+
+        // 指示点悬浮固定在右下角（不随 HorizontalPager 横滑跑偏，与桌面端和平板端一致）
+        if (slides.size > 1) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = AniBoxSpace.lg, bottom = 19.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(slides.size) { i ->
+                    val active = pagerState.currentPage == i
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (active) 14.dp else 4.dp,
+                        animationSpec = tween(220),
+                        label = "heroDotW",
+                    )
+                    val dotColor by animateColorAsState(
+                        targetValue = if (active) Color.White else Color.White.copy(alpha = 0.42f),
+                        animationSpec = tween(220),
+                        label = "heroDotC",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(3.5.dp)
+                            .width(dotWidth)
+                            .clip(RoundedCornerShape(AniBoxRadius.pill))
+                            .background(dotColor),
+                    )
                 }
             }
         }

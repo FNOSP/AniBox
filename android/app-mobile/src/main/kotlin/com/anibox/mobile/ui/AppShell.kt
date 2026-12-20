@@ -350,6 +350,7 @@ fun AppShell(
                             isDark = isDark,
                             scrollToTopSignal = scrollToTopSignal,
                             refreshSignal = homeRefreshSignal,
+                            isActive = r is AppRoute.Main && currentTab == MainTab.HOME,
                             onToggleTheme = onToggleTheme,
                             onOpenPlayer = { guid ->
                                 route = AppRoute.Player(targetGuid = guid, backTo = AppRoute.Main)

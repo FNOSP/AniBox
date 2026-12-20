@@ -48,6 +48,7 @@ fun HomeScreen(
     isDark: Boolean,
     scrollToTopSignal: Int = 0,
     refreshSignal: Int = 0,
+    isActive: Boolean = true,
     onToggleTheme: () -> Unit,
     onOpenPlayer: (String?) -> Unit,
     onRestartPlayer: (String) -> Unit = { onOpenPlayer(it) },
@@ -122,6 +123,12 @@ fun HomeScreen(
 
                     // 后台并发补拉 TMDB 透明 Logo、状态/集数与 MDBList 评分：单条合并更新，避免连续触发多次整树重组
                     Log.d("AniBoxLogo", "configured=${tmdbLogoClient.isConfigured} heroCount=${data.heroItems.size}")
+                    Log.d(
+                        "AniBoxHeroOrder",
+                        data.heroItems.mapIndexed { idx, h ->
+                            "[$idx] ${h.title} (${h.type}, ${h.releaseYear})"
+                        }.joinToString(" | "),
+                    )
                     if (tmdbLogoClient.isConfigured && data.heroItems.isNotEmpty()) {
                         coroutineScope {
                             data.heroItems.forEach { hero ->
@@ -211,6 +218,7 @@ fun HomeScreen(
                 session = session,
                 scrollToTopSignal = scrollToTopSignal,
                 isRefreshing = isRefreshing,
+                autoPlayActive = isActive,
                 onRefresh = {
                     if (!isRefreshing) {
                         isRefreshing = true

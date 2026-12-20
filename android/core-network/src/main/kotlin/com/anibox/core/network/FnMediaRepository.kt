@@ -76,6 +76,9 @@ class FnMediaRepository(
         runCatching {
             val libsDeferred = async { fetchLibraries(session) }
             val continueDeferred = async { runCatching { fetchContinueWatching(session) }.getOrDefault(emptyList()) }
+            // 对齐桌面端 src-tauri/src/lib.rs::get_carousel_items：
+            // 全局 POST /v/api/v1/item/list（不限库、type:['Movie','TV']、create_time DESC、exclude_grouped_video=1、page_size=24）
+            val carouselDeferred = async { runCatching { fetchCarouselItems(session) }.getOrDefault(emptyList()) }
 
             val libraries = libsDeferred.await()
             // 并发拉取全部媒体库的首页预览，避免排在后面的个人视频库或直播库在首页无数据
@@ -89,17 +92,21 @@ class FnMediaRepository(
             val itemsMap = linkedMapOf<String, List<FnMediaItem>>()
             itemsPairs.forEach { (guid, list) -> itemsMap[guid] = list }
 
-            // 轮播图只取真实剧集 / 电影（Movie / TV），不拿单集截图、个人视频文件夹或直播频道
-            val heroCandidates = itemsMap.values
-                .flatten()
+            // 轮播图优先采用全局最近更新前 8 部（对齐桌面端 src/App.tsx:852 .slice(0, 8)）；
+            // 若全局接口为空或失败，再回退各媒体库条目，确保不白屏
+            val globalCarousel = carouselDeferred.await()
+            val rawCandidates = if (globalCarousel.isNotEmpty()) globalCarousel else itemsMap.values.flatten()
+            val heroCandidates = rawCandidates
                 .distinctBy { it.guid }
                 .filter {
-                    it.type in setOf("Movie", "TV") &&
+                    it.guid.isNotBlank() &&
+                        it.title.isNotBlank() &&
+                        it.type in setOf("Movie", "TV") &&
                         (!it.backdropPath.isNullOrBlank() || !it.posterPath.isNullOrBlank())
                 }
-                .take(6)
+                .take(8)
 
-            // 并发拉取前 6 张轮播图的详情，补齐清晰的 backdrops 与透明底 logo
+            // 并发拉取前 8 张轮播图的详情，补齐清晰的 backdrops 与透明底 logo
             val enrichedHeroes = heroCandidates.map { candidate ->
                 async { enrichHeroDetail(session, candidate) }
             }.awaitAll()
@@ -113,6 +120,31 @@ class FnMediaRepository(
                 heroItems = enrichedHeroes,
             )
         }
+    }
+
+    /**
+     * 对齐桌面端 src-tauri/src/lib.rs::get_carousel_items：
+     * 全局白名单查询（type: ['Movie', 'TV']、最近入库/更新在前、排除未识别/直播/个人视频），不限定媒体库。
+     */
+    suspend fun fetchCarouselItems(session: FnSession, pageSize: Int = 24): List<FnMediaItem> {
+        val body = buildJsonObject {
+            put(
+                "tags",
+                buildJsonObject {
+                    put(
+                        "type",
+                        JsonArray(listOf(JsonPrimitive("Movie"), JsonPrimitive("TV"))),
+                    )
+                },
+            )
+            put("sort_type", JsonPrimitive("DESC"))
+            put("sort_column", JsonPrimitive("create_time"))
+            put("exclude_grouped_video", JsonPrimitive(1))
+            put("page", JsonPrimitive(1))
+            put("page_size", JsonPrimitive(pageSize))
+        }
+        val resp = apiClient.call(session.server, "/v/api/v1/item/list", "POST", session.token, body)
+        return extractArray(resp).mapNotNull { parseMediaItem(it) }
     }
 
     private suspend fun enrichHeroDetail(session: FnSession, item: FnMediaItem): FnMediaItem {

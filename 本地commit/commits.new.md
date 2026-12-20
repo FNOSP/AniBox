@@ -25217,3 +25217,14 @@ esourcespp.asar`
   4. 手机端（Android）：新增轻量本地回环代理 `android/core-network/.../QuarkRangeProxyServer.kt`（127.0.0.1 随机端口，10 MiB × 3 并发滑窗 + 跨域 302 保 Cookie），在 `FnMediaRepository.kt` 中将非 M3U8 夸克直链注册到本地代理供 `libmpv` 播放；构建并归档 `release/AniBox-1.29.apk`（Build 50）
 - 主要文件：`proxy/pkg/utils/quark_range_proxy.go`、`proxy/internal/logic/api/playvideo.go`、`proxy/internal/logic/register.go`、`src-tauri/src/proxy.rs`、`fpk/src/go/internal/bridge/quark_range_proxy.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`android/core-network/src/main/kotlin/com/anibox/core/network/QuarkRangeProxyServer.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`
 - 验证：`node tests/verify_proxy_quark.mjs` 7/7 通过（含新增 Case 7：88VIP 25MiB 大 Range 拆 3 块 ≤10MiB + 3 并发滑窗完整拼回）；Web 端 `go test ./internal/bridge -run TestDirect` 通过；`cargo check --lib` 0 错误通过；手机端 `:app-mobile:assembleDebug` 构建并归档成功（模拟器 `127.0.0.1:16384` 未启动）
+
+
+## lc-2960
+
+- 时间：2026-12-20 23:20
+- 摘要：
+  1. 手机端（Android）版本号按内测小版本升至 `1.29.1`（`versionCode` 自动递增 `50 -> 51`）：解决用户手机端无法同版本号覆盖安装测试包的问题
+  2. 兼容下次正式版 `1.30` 应用内无缝升级：`MobileUpdateChecker.compareVersion` 按数字段比较，`1.29 < 1.29.1 < 1.30`，且正式版 `versionCode` 持续自增，内测用户后续可直接检测到 `1.30` 并应用内盖包升级
+  3. 归档输出 `release/AniBox-1.29.1.apk`（`47,349,370` 字节，Build 51）
+- 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 构建成功（24s）；已归档 `D:\GitHub\AniBox\release\AniBox-1.29.1.apk`（模拟器 `127.0.0.1:16384` 未启动）

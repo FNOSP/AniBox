@@ -76,11 +76,18 @@ pub fn load_cookie(script_dir: Option<&Path>) -> Option<String> {
     if c.is_empty() { None } else { Some(c) }
 }
 
-async fn get_bytes(url: &str, cookie: Option<&str>) -> Result<Vec<u8>, String> {
+async fn get_bytes_timeout(
+    url: &str,
+    cookie: Option<&str>,
+    timeout: Option<Duration>,
+) -> Result<Vec<u8>, String> {
     let mut rb = http_client()
         .get(url)
         .header("Referer", REFERER)
         .header("Cache-Control", "no-cache");
+    if let Some(t) = timeout {
+        rb = rb.timeout(t);
+    }
     if let Some(c) = cookie {
         rb = rb.header("Cookie", c);
     }
@@ -89,8 +96,17 @@ async fn get_bytes(url: &str, cookie: Option<&str>) -> Result<Vec<u8>, String> {
     Ok(bytes.to_vec())
 }
 
+async fn get_bytes(url: &str, cookie: Option<&str>) -> Result<Vec<u8>, String> {
+    get_bytes_timeout(url, cookie, None).await
+}
+
 async fn get_json(url: &str, cookie: Option<&str>) -> Result<Value, String> {
     let bytes = get_bytes(url, cookie).await?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
+async fn get_json_timeout(url: &str, cookie: Option<&str>, timeout: Duration) -> Result<Value, String> {
+    let bytes = get_bytes_timeout(url, cookie, Some(timeout)).await?;
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
@@ -992,12 +1008,15 @@ async fn search_video(title: &str, ep_num: i64, season_num: u32, cookie: Option<
     let mut results = search_video_once(title, title, ep_num, season_num, cookie).await;
     if results.len() < 3 && ep_num > 0 {
         let mut seen: HashSet<i64> = results.iter().map(|c| c.cid).collect();
-        for hint in [
-            format!("{title} 第{ep_num}话"),
-            format!("{title} 第{ep_num}集"),
-            format!("{title} 第{ep_num}"),
-        ] {
-            let extra = search_video_once(title, &hint, ep_num, season_num, cookie).await;
+        let h1 = format!("{title} 第{ep_num}话");
+        let h2 = format!("{title} 第{ep_num}集");
+        let h3 = format!("{title} 第{ep_num}");
+        let (r1, r2, r3) = tokio::join!(
+            search_video_once(title, &h1, ep_num, season_num, cookie),
+            search_video_once(title, &h2, ep_num, season_num, cookie),
+            search_video_once(title, &h3, ep_num, season_num, cookie),
+        );
+        for extra in [r1, r2, r3] {
             for c in extra {
                 if seen.insert(c.cid) {
                     results.push(c);
@@ -1015,11 +1034,13 @@ async fn search_cid(title: &str, ep_num: i64, season_num: u32, alt_title: &str, 
     let ep = if ep_num > 0 { ep_num } else { parse_ep_from_title(&t) };
     let kws = keyword_candidates(&t, alt_title);
     for kw in &kws {
-        let bw = wbi_pgc_search(kw, ep, season_num, "bangumi", 1, cookie).await;
+        let (bw, gw, bg) = tokio::join!(
+            wbi_pgc_search(kw, ep, season_num, "bangumi", 1, cookie),
+            wbi_pgc_search(kw, ep, season_num, "guochuang", 4, cookie),
+            search_bangumi(kw, ep, season_num, cookie),
+        );
         if !bw.is_empty() { return bw; }
-        let gw = wbi_pgc_search(kw, ep, season_num, "guochuang", 4, cookie).await;
         if !gw.is_empty() { return gw; }
-        let bg = search_bangumi(kw, ep, season_num, cookie).await;
         if !bg.is_empty() { return bg; }
     }
     for kw in &kws {
@@ -1258,44 +1279,56 @@ pub async fn search_candidates(script_dir: Option<&Path>, title: &str, ep_num: i
     });
     merged.truncate(24);
 
-    let mut out = Vec::with_capacity(merged.len());
-    for (i, c) in merged.into_iter().enumerate() {
-        let bv = c
-            .bvid
-            .clone()
-            .or_else(|| c.epid.map(|e| format!("pgc:{e}")));
-        let mut dm_count: Option<i64> = None;
-        if let Some(ref b) = c.bvid {
-            if !b.starts_with("pgc:") && !b.starts_with("dmapi:") {
-                let u = format!("https://api.bilibili.com/x/web-interface/view?bvid={}", urlencoding::encode(b));
-                if let Ok(d) = get_json(&u, cookie.as_deref()).await {
-                    if d.get("code").and_then(|x| x.as_i64()) == Some(0) {
-                        dm_count = d
-                            .get("data")
-                            .and_then(|x| x.get("stat"))
-                            .and_then(|s| s.get("danmaku"))
-                            .and_then(|n| n.as_i64());
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
+    let ck_ref = cookie.as_deref();
+    let futs = merged.into_iter().enumerate().map(|(i, c)| {
+        let sem = sem.clone();
+        async move {
+            let bv = c
+                .bvid
+                .clone()
+                .or_else(|| c.epid.map(|e| format!("pgc:{e}")));
+            let mut dm_count: Option<i64> = None;
+            // 仅并发查询前 16 条非 pgc 候选的弹幕数，单条限时 3s，避免串行 24 次外网请求拖慢整个搜索
+            if i < 16 {
+                if let Some(ref b) = c.bvid {
+                    if !b.starts_with("pgc:") && !b.starts_with("dmapi:") {
+                        if let Ok(_permit) = sem.acquire().await {
+                            let u = format!(
+                                "https://api.bilibili.com/x/web-interface/view?bvid={}",
+                                urlencoding::encode(b)
+                            );
+                            if let Ok(d) = get_json_timeout(&u, ck_ref, Duration::from_secs(3)).await {
+                                if d.get("code").and_then(|x| x.as_i64()) == Some(0) {
+                                    dm_count = d
+                                        .get("data")
+                                        .and_then(|x| x.get("stat"))
+                                        .and_then(|s| s.get("danmaku"))
+                                        .and_then(|n| n.as_i64());
+                                }
+                            }
+                        }
                     }
                 }
             }
+            json!({
+                "index": i,
+                "cid": c.cid,
+                "bvid": bv,
+                "title": c.title,
+                "source": c.source,
+                "season": if c.season_match { season_num } else { 0 },
+                "is_compilation": c.is_compilation,
+                "bad_title": c.bad_title,
+                "comp_kind": c.comp_kind,
+                "epid": c.epid,
+                "season_id": c.season_id,
+                "sim": c.sim,
+                "danmaku_count": dm_count,
+            })
         }
-        out.push(json!({
-            "index": i,
-            "cid": c.cid,
-            "bvid": bv,
-            "title": c.title,
-            "source": c.source,
-            "season": if c.season_match { season_num } else { 0 },
-            "is_compilation": c.is_compilation,
-            "bad_title": c.bad_title,
-            "comp_kind": c.comp_kind,
-            "epid": c.epid,
-            "season_id": c.season_id,
-            "sim": c.sim,
-            "danmaku_count": dm_count,
-        }));
-    }
-    out
+    });
+    futures_util::future::join_all(futs).await
 }
 
 pub async fn run_by_bvid(

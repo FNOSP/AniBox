@@ -411,6 +411,8 @@ pub fn write_danmu_config(cfg: &crate::config::Config) -> Result<(), String> {
         "selfHostedReady": cfg.danmu_api_enabled && !bases.is_empty(),
         // 自建源多元聚合开关（默认开启）：同作品命中多平台官方条目时并发拉取并去重合并。
         "multiAggregate": cfg.danmu_multi_aggregate,
+        "multiPlatforms": cfg.danmu_multi_platforms,
+        "multiMaxCount": cfg.danmu_multi_max_count,
         // [lc-2166] ddFallbackBelow（兜底阈值）已随「三源全拉」退役：弹弹play 恒拉叠加，
         // Lua 侧不再读该键，配置桥不再下发。
         "base": base,

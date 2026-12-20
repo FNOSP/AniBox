@@ -187,6 +187,12 @@ pub struct Config {
     /// （如腾讯/B站/优酷/爱奇艺等），并发拉取各平台并按条目去重合并；关闭则取首个命中。
     #[serde(default = "default_true")]
     pub danmu_multi_aggregate: bool,
+    /// 多元聚合允许的平台键列表（空 = 全部平台；如 ["bilibili","tencent","youku","iqiyi"]）。
+    #[serde(default = "default_danmu_multi_platforms")]
+    pub danmu_multi_platforms: Vec<String>,
+    /// 单集多元聚合最高条数上限（0 = 不限；默认 50000，防超长电影 10w+ 条卡顿/爆内存）。
+    #[serde(default = "default_danmu_multi_max_count")]
+    pub danmu_multi_max_count: usize,
     /// [lc-1753] 在线资源搜索开关（默认关闭）：设置面板开启前展示「不存储、不分发
     /// 任何资源」声明；开启后才在无资源的剧集/动漫详情页显示在线资源搜索面板。
     /// 内容全部来自用户自行添加的第三方规则/采集源，本软件不内置任何源。
@@ -480,6 +486,22 @@ fn default_danmu_engine() -> String {
     "node".into()
 }
 
+fn default_danmu_multi_platforms() -> Vec<String> {
+    vec![
+        "bilibili".into(),
+        "tencent".into(),
+        "youku".into(),
+        "iqiyi".into(),
+        "mango".into(),
+        "migu".into(),
+        "renren".into(),
+    ]
+}
+
+fn default_danmu_multi_max_count() -> usize {
+    50_000
+}
+
 fn default_mpv_render_profile() -> String {
     crate::mpv_profile::PROFILE_AUTO.into()
 }
@@ -545,6 +567,8 @@ impl Default for Config {
             bgm_username: String::new(),
             danmu_api_enabled: true,
             danmu_multi_aggregate: true,
+            danmu_multi_platforms: default_danmu_multi_platforms(),
+            danmu_multi_max_count: default_danmu_multi_max_count(),
             webrs_panel_enabled: false,
             danmu_api_base: String::new(),
             danmu_api_bases: Vec::new(),

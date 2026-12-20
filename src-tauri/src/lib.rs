@@ -4348,6 +4348,8 @@ async fn get_settings(state: State<'_, AppState>) -> Result<Value, String> {
         );
         obj.insert("mpvHardware".into(), mpv_hw);
         obj.insert("danmuMultiAggregate".into(), json!(cfg.danmu_multi_aggregate));
+        obj.insert("danmuMultiPlatforms".into(), json!(cfg.danmu_multi_platforms));
+        obj.insert("danmuMultiMaxCount".into(), json!(cfg.danmu_multi_max_count));
         obj.insert("danmuTencentEnabled".into(), json!(cfg.danmu_tencent_enabled));
         obj.insert("danmuIqiyiEnabled".into(), json!(cfg.danmu_iqiyi_enabled));
         obj.insert("danmuYoukuEnabled".into(), json!(cfg.danmu_youku_enabled));
@@ -4466,6 +4468,23 @@ async fn set_settings(
     }
     if let Some(v) = arg.get("danmuMultiAggregate") {
         cfg.danmu_multi_aggregate = v.as_bool().ok_or("danmuMultiAggregate 必须是布尔值")?;
+        danmu_changed = true;
+    }
+    if let Some(v) = arg.get("danmuMultiPlatforms") {
+        let arr = v.as_array().ok_or("danmuMultiPlatforms 必须是数组")?;
+        let mut list: Vec<String> = arr
+            .iter()
+            .filter_map(|x| x.as_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        list.dedup();
+        cfg.danmu_multi_platforms = list;
+        danmu_changed = true;
+    }
+    if let Some(v) = arg.get("danmuMultiMaxCount") {
+        let n = v.as_u64().ok_or("danmuMultiMaxCount 必须是非负整数")?;
+        cfg.danmu_multi_max_count = (n as usize).min(500_000);
         danmu_changed = true;
     }
     if let Some(v) = arg.get("danmuTencentEnabled") {
@@ -4744,6 +4763,8 @@ async fn set_settings(
         );
         obj.insert("mpvHardware".into(), mpv_hw);
         obj.insert("danmuMultiAggregate".into(), json!(cfg.danmu_multi_aggregate));
+        obj.insert("danmuMultiPlatforms".into(), json!(cfg.danmu_multi_platforms));
+        obj.insert("danmuMultiMaxCount".into(), json!(cfg.danmu_multi_max_count));
         obj.insert("danmuTencentEnabled".into(), json!(cfg.danmu_tencent_enabled));
         obj.insert("danmuIqiyiEnabled".into(), json!(cfg.danmu_iqiyi_enabled));
         obj.insert("danmuYoukuEnabled".into(), json!(cfg.danmu_youku_enabled));

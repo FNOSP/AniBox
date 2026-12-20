@@ -58,6 +58,14 @@ const fnConfig = {
     getDanmuMultiAggregate() {
         return readConf().multiAggregate !== false;
     },
+    getDanmuMultiPlatforms() {
+        const arr = readConf().multiPlatforms;
+        return Array.isArray(arr) ? arr.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean) : [];
+    },
+    getDanmuMultiMaxCount() {
+        const n = Number(readConf().multiMaxCount);
+        return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 50000;
+    },
     getDanmuApiBase() {
         const c = readConf();
         return typeof c.base === 'string' ? cleanBase(c.base) : '';

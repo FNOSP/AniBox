@@ -30,7 +30,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -90,9 +92,12 @@ internal fun HomeHeroBanner(
     baseBg: Color,
     repository: FnMediaRepository?,
     session: FnSession?,
+    autoPlayPaused: Boolean = false,
+    cycleDurationMs: Int = 8000,
     onOpenDetail: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val ratingPref by RatingDisplayPrefStore.observe(context).collectAsState()
 
     Box(modifier = Modifier.fillMaxWidth()) {
@@ -361,36 +366,20 @@ internal fun HomeHeroBanner(
             }
         }
 
-        // 指示点悬浮固定在右下角（不随 HorizontalPager 横滑跑偏，与桌面端和平板端一致）
-        if (slides.size > 1) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = AniBoxSpace.lg, bottom = 19.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                repeat(slides.size) { i ->
-                    val active = pagerState.currentPage == i
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (active) 14.dp else 4.dp,
-                        animationSpec = tween(220),
-                        label = "heroDotW",
-                    )
-                    val dotColor by animateColorAsState(
-                        targetValue = if (active) Color.White else Color.White.copy(alpha = 0.42f),
-                        animationSpec = tween(220),
-                        label = "heroDotC",
-                    )
-                    Box(
-                        modifier = Modifier
-                            .height(3.5.dp)
-                            .width(dotWidth)
-                            .clip(RoundedCornerShape(AniBoxRadius.pill))
-                            .background(dotColor),
-                    )
-                }
-            }
-        }
+        // 指示点悬浮固定在右下角并同步自动轮播进度填充动画（对齐桌面端 sphot-dot-fill）
+        HeroProgressDots(
+            count = slides.size,
+            currentPage = pagerState.currentPage,
+            cycleDurationMs = cycleDurationMs,
+            paused = autoPlayPaused,
+            dotSize = 4.dp,
+            activeWidth = 22.dp,
+            onSelectPage = { idx ->
+                scope.launch { pagerState.animateScrollToPage(idx) }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = AniBoxSpace.lg, bottom = 14.dp),
+        )
     }
 }

@@ -3,6 +3,8 @@ package com.anibox.mobile.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -61,6 +63,54 @@ object FnImageMemoryCache {
     }
 }
 
+private val AMBIENT_CROSSFADE_EASING = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+private fun buildPosterCacheKey(
+    session: FnSession?,
+    path: String?,
+    width: Int,
+    blurRadiusPx: Int,
+): String? {
+    if (path.isNullOrBlank()) return null
+    val isExternal = path.startsWith("http://") || path.startsWith("https://")
+    val blurSuffix = if (blurRadiusPx > 0) "|b$blurRadiusPx" else ""
+    return when {
+        isExternal -> "$path|$width$blurSuffix"
+        session != null -> "${session.accountCacheKey}|$path|$width$blurSuffix"
+        else -> null
+    }
+}
+
+/**
+ * 后台静默预热并预模糊指定图片到内存 LRU（例如首页轮播全部 96px 氛围底图，8 张合计 < 0.3MB），
+ * 确保切页瞬间 0ms 命中并直接进入平滑溶图过渡。
+ */
+suspend fun prefetchFnImage(
+    repository: FnMediaRepository?,
+    session: FnSession?,
+    path: String?,
+    width: Int = 96,
+    blurRadiusPx: Int = 0,
+) {
+    if (repository == null || path.isNullOrBlank()) return
+    val isExternal = path.startsWith("http://") || path.startsWith("https://")
+    if (!isExternal && session == null) return
+    val key = buildPosterCacheKey(session, path, width, blurRadiusPx) ?: return
+    if (FnImageMemoryCache.get(key) != null) return
+    val bytes = repository.fetchImageBytes(session, path, width) ?: return
+    val decoded = withContext(Dispatchers.Default) {
+        val base = decodeSampledBitmap(bytes, targetWidth = width.coerceAtLeast(64))
+        if (base != null && blurRadiusPx > 0) {
+            fastBoxBlurBitmap(base, radius = blurRadiusPx.coerceIn(2, 24))
+        } else {
+            base
+        }
+    }
+    if (decoded != null) {
+        FnImageMemoryCache.put(key, decoded)
+    }
+}
+
 @Composable
 fun FnPosterImage(
     repository: FnMediaRepository?,
@@ -78,13 +128,7 @@ fun FnPosterImage(
     val palette = AniBoxColors.palette
     val isTransparentFallback = fallbackColorA == Color.Transparent && fallbackColorB == Color.Transparent
     val isExternal = !path.isNullOrBlank() && (path.startsWith("http://") || path.startsWith("https://"))
-    val blurSuffix = if (blurRadiusPx > 0) "|b$blurRadiusPx" else ""
-    val cacheKey = when {
-        path.isNullOrBlank() -> null
-        isExternal -> "$path|$width$blurSuffix"
-        session != null -> "${session.accountCacheKey}|$path|$width$blurSuffix"
-        else -> null
-    }
+    val cacheKey = buildPosterCacheKey(session, path, width, blurRadiusPx)
 
     val initialCached = remember(cacheKey) {
         if (cacheKey != null) FnImageMemoryCache.get(cacheKey) else null
@@ -155,14 +199,19 @@ fun FnPosterImage(
 
     val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
     val prevImageBitmap = remember(prevBitmap) { prevBitmap?.asImageBitmap() }
-    val crossfadeAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+    // 关键：crossfadeTick 作为 remember key！确保与 bitmap 切换的「同一帧」alpha 出生即为 0f，
+    // 彻底消除旧代码「第 N 帧先闪 1 帧新图(alpha=1f) → 第 N+1 帧 snapTo(0f) 跳回旧图 → 再淡入」的闪烁！
+    val needCrossfade = crossfadeOnPathChange && crossfadeTick > 0 && prevImageBitmap != null
+    val crossfadeAlpha = remember(crossfadeTick) {
+        Animatable(if (needCrossfade) 0f else 1f)
+    }
     LaunchedEffect(crossfadeTick) {
-        if (crossfadeOnPathChange && crossfadeTick > 0 && prevImageBitmap != null) {
-            crossfadeAlpha.snapTo(0f)
-            crossfadeAlpha.animateTo(1f, animationSpec = tween(durationMillis = 520))
+        if (needCrossfade) {
+            crossfadeAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 750, easing = AMBIENT_CROSSFADE_EASING),
+            )
             prevBitmap = null
-        } else if (crossfadeOnPathChange) {
-            crossfadeAlpha.snapTo(1f)
         }
     }
     val imgAlpha by animateFloatAsState(

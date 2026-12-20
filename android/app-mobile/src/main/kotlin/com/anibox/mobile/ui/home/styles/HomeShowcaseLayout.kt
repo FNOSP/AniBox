@@ -91,6 +91,7 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.prefetchFnImage
 import com.anibox.mobile.ui.components.MediaActionSheetMode
 import com.anibox.mobile.ui.components.MediaActionTarget
 import com.anibox.mobile.ui.components.MediaCardActionHost
@@ -210,11 +211,35 @@ fun HomeShowcaseLayout(
         }
     }
 
-    val glow by animateColorAsState(activeSlide.dominant, tween(520), label = "glow")
-    val glowSecondary by animateColorAsState(activeSlide.secondary, tween(520), label = "glowSecondary")
+    val ambientEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val glow by animateColorAsState(
+        targetValue = activeSlide.dominant,
+        animationSpec = tween(durationMillis = 750, easing = ambientEasing),
+        label = "glow",
+    )
+    val glowSecondary by animateColorAsState(
+        targetValue = activeSlide.secondary,
+        animationSpec = tween(durationMillis = 750, easing = ambientEasing),
+        label = "glowSecondary",
+    )
     val layout = LocalAniBoxLayout.current
     val tabletBg = if (palette.isDark) Color(0xFF0A0C10) else Color(0xFFF3F5F9)
     val baseBg = if (layout.isTablet) tabletBg else palette.bg0
+
+    // 预热全部轮播条目的 96px 模糊氛围底图（8 张合计 < 0.3MB），确保切页 0ms 命中并同步 750ms 溶图过渡
+    LaunchedEffect(feed.slides, session?.accountCacheKey) {
+        if (!layout.isTablet && session != null && repository != null) {
+            feed.slides.forEach { s ->
+                prefetchFnImage(
+                    repository = repository,
+                    session = session,
+                    path = s.posterPath ?: s.imagePath,
+                    width = 96,
+                    blurRadiusPx = 10,
+                )
+            }
+        }
+    }
 
     Box(
         modifier = Modifier

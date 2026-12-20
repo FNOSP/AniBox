@@ -30,8 +30,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // [lc-2190] 发现页 IPTV 直播源默认留空 = 用内置默认地址（自托管 iPTV 部署）
   iptvSources: [],
   // [lc-2166] danmuDdFallbackBelow（兜底阈值）已随「三源全拉」退役删除
-  // 弹幕引擎默认 node = 与接入前行为完全一致（Rust 侧 `danmu_engine` 默认同为 "node"）
-  danmuEngine: "node",
+  // 弹幕已全面转为纯 Rust 原生引擎（不再启动 Node.js）
+  danmuEngine: "rust",
   // [lc-1909] 播放打开方式：默认软件内播放（与 Rust 侧 player_open_mode 默认同口径）
   playerOpenMode: "window",
   // [lc-2057] 播放时自动隐藏主窗：默认关闭（保持原行为）

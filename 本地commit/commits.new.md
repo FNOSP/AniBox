@@ -24898,6 +24898,18 @@ esourcespp.asar`
 
 ## lc-2938
 
+- 时间：2026-12-20 14:12
+- 摘要：
+  1. 修复 4 处弹窗 `fillMaxWidth()` 覆盖 `widthIn(max)` 失效导致平板横跨全屏宽的 Compose 布局缺陷：`LiquidConfirmDialog`（退出应用与 6 处账号退出确认，平板 `384.dp` / 手机 `328.dp`）、`MobileUpdatePromptDialog`（平板 `460.dp` / 手机 `408.dp` + 矮屏日志自适应高与安全区留白）、`MediaCardActionSheet`（`AniBoxGlassDialog`，平板 `420.dp` / 手机 `368.dp`）、`EpisodeActionSheet`（`EpGlassDialog`，平板 `480.dp` / 手机 `440.dp`）
+  2. 补齐 3 个自定义宽弹窗的平板限宽、滚动、键盘避让与返回键拦截：`ConnectionSwitchDialog`（内外网切换强弹窗，平板 `460.dp` + `verticalScroll` + `imePadding` + `BackHandler`）、`FnRouteConfigDialog`（连接线路设置弹窗，平板 `460.dp` + `verticalScroll` + `imePadding`）、`TvboxDisclaimerDialog`（在线源风险提示弹窗，平板 `480.dp` + `verticalScroll`）
+  3. `AppShell.kt` 根 `BackHandler` 补上 `!showConnectionDialog`，防止强弹窗开启时系统返回键穿透触发退出确认
+  4. `TabletProfileSplitScreen.kt` 左侧飞牛账号卡移除写死绿点，接入 `LocalFnConnectionManager` 真实连接状态颜色与「内网/外网」路由副标题
+- 主要文件：`LiquidConfirmDialog.kt`、`MobileUpdatePromptDialog.kt`、`ConnectionSwitchDialog.kt`、`FnRouteConfigDialog.kt`、`MediaCardActionSheet.kt`、`EpisodeActionSheet.kt`、`TvboxDisclaimerDialog.kt`、`TabletProfileSplitScreen.kt`、`AppShell.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 通过（`Build` 自动递增 `31 -> 32`）；归档至 `D:\GitHub\AniBox\release\AniBox-1.28.apk`（`47,153,170` 字节，SHA-256 `A24668B98401CD21CAA43D2622BCF18CB1A252CFD111FEB37067656C41FED3CB`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `11251`）；平板分辨率前后对比截图验收通过（`tab_exit_after.png`、`tab_acct_after.png`、`tab_route_dlg_after.png`），验毕已恢复模拟器默认分辨率与 DPI
+
+
+## lc-2938
+
 - 时间：2026-12-20 14:10
 - 摘要：
   1. 电影自动匹配挂载修复：`write_play_meta` 新增 `mediaType` 字段（透传飞牛媒体类型），MPV `uosc_danmaku/main.lua` 区分已刮削电影（`Movie`）与未刮削个人视频（`Video`），电影按 `ep=0` 自动触发自建源/B站匹配，解决《沙丘》《什么意思夫妇》等电影必须手动搜索点选才能挂载的问题
@@ -24907,6 +24919,47 @@ esourcespp.asar`
   5. 补齐外部平台弹幕源开关接线：修复 `lib.rs` 中 `get_settings` / `set_settings` 此前未读写 `danmuTencentEnabled` / `danmuIqiyiEnabled` / `danmuYoukuEnabled` 的缺陷，并通过 `as_object_mut()` 插入规避 `json!` 宏递归深度上限
 - 主要文件：`src-tauri/src/config.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/danmaku_shim.rs`、`src-tauri/src/danmaku/mod.rs`、`src-tauri/src/danmaku/types.rs`、`src-tauri/src/danmaku/client.rs`、`src-tauri/src/danmaku/server.rs`、`src-tauri/assets/danmu-api-deps.cjs`、`src-tauri/assets/danmu-api.cjs`、`src-tauri/assets/bili-runner.cjs`、`src-tauri/assets/danmaku-shim.cjs`、`src/types.ts`、`src/lib/settings.ts`、`src/components/settings/SettingsPanel.tsx`；以及本地 `third_party/fntv-mpv/portable_config/scripts/uosc_danmaku/`（不入库）下的 `main.lua`、`apis/dandanplay.lua`、`modules/menu.lua`
 - 验证：`cargo test --lib danmaku` 41/41 通过；`npx tsc --noEmit` 通过；4 个 `.cjs` 文件 `node --check` 通过；`node tests/verify_multi_aggregate.mjs` 验证多元聚合开启（3 平台去重为 4 条）、关闭（仅首个 2 条）、`dmapi-all:` 一键聚合（3 条目去重为 4 条）全部通过；Lua 语法校验与真机 MPV 播放验收未执行（本机无独立 `lua`/`luac`）
+
+
+## lc-2939
+
+- 时间：2026-12-20 14:29
+- 摘要：
+  1. 修复 Node shim OOM 崩溃导致自动匹配失联：实测播放电影《沙丘》已成功触发电影自动匹配且自建源多元聚合拉回 130,594 条、叠加内置 B 站 15,384 条后共 145,786 条，因 `danmaku_shim.rs` 原设 `--max-old-space-size=96` 触发 V8 heap OOM 直接崩溃退出，MPV 报错 `无法连接到远程服务器`；现调高上限至 `384MB` 并重构 `danmu-api.cjs` / `bili-runner.cjs` 合并写盘为流式分块 `fs.writeSync`（边扫边释放大字符串）
+  2. 播放器内新增「多元聚合」实时开关：`uosc_danmaku/modules/menu.lua`「弹幕配置」菜单紧邻「立即重搜」新增「多元聚合」开关，`main.lua` 新增 `toggle_danmu_multi_aggregate` 立即改写 `%TEMP%\anibox-danmu-config.json` 并通过 `user-data/anibox/danmu-multi-aggregate` 通知宿主
+  3. 双向实时同步：`src-tauri/src/mpv.rs` 新增观察属性 `DANMU_MULTI_AGGREGATE_ID`（17），播放器切换后异步持久化至 `config.json`、重写配置桥并广播 `danmu-settings-changed` 事件；`SettingsPanel.tsx` 监听该事件实时同步
+  4. 移除设置页面 Node.js 检测相关内容：删除 `SettingsPanel.tsx` 中的 `Node.js 环境` 检测区块、`NodeInfo`、`refreshNode`、`setupBuiltin` 及「内置弹幕源需要本机安装 Node.js」旧提示文案
+- 主要文件：`src-tauri/src/danmaku_shim.rs`、`src-tauri/assets/danmu-api.cjs`、`src-tauri/assets/bili-runner.cjs`、`src-tauri/src/mpv.rs`、`src/components/settings/SettingsPanel.tsx`；以及本地 `third_party/fntv-mpv/portable_config/scripts/uosc_danmaku/`（不入库）下的 `main.lua`、`modules/menu.lua`
+- 验证：`npx tsc --noEmit` 通过；`node --check` 通过；`node --max-old-space-size=384 tests/verify_multi_agg_stress.mjs`（15 万条三平台聚合去重）230ms 通过（RSS 250MB）；`node tests/verify_multi_aggregate.mjs` 回归通过；`cargo check --lib` 编译通过
+
+
+## lc-2940
+
+- 时间：2026-12-20 14:38
+- 摘要：
+  1. 播放器一级「弹幕」弹窗新增「弹幕聚合设置」玻璃子菜单（`modernz.lua`）：直接挂在底栏弹幕图标弹窗内（位于「弹幕时间校正」与「弹幕样式」之间），包含：① 多元聚合总开关；② 开启后勾选聚合平台（哔哩哔哩/腾讯视频/优酷/爱奇艺/芒果TV/咪咕视频/人人视频，含全选）；③ 同屏最高条数（复用 `max_screen_danmaku` + `set-style` 持久化：不限/20/40/60/80/100/150）；④ 单集聚合上限（不限/10000/30000/50000/100000）；⑤ 立即重搜弹幕
+  2. 双引擎平台白名单与条数上限：`config.rs` / `lib.rs` / `danmaku_shim.rs` 新增 `danmu_multi_platforms` 与 `danmu_multi_max_count`（默认 50,000）；`danmu-api.cjs` 与 `danmaku/client.rs` 对称实现平台别名归一化（`bilibili1`→`bilibili`、`qiyi`→`iqiyi`、`qq`→`tencent` 等）、按勾选平台过滤及按时间轴等距采样上限
+  3. 双向实时同步：`mpv.rs` 观察表扩至 19 项（新增 `danmu-multi-platforms`、`danmu-multi-max-count`），播放器端修改即持久化并广播 `danmu-settings-changed` 给设置页
+  4. 设置页面同步补齐：`SettingsPanel.tsx` 在「自建源多元聚合」下方增加「聚合平台」多选芯片与「单集聚合上限」下拉框
+- 主要文件：`src-tauri/src/config.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/danmaku_shim.rs`、`src-tauri/src/mpv.rs`、`src-tauri/src/danmaku/types.rs`、`src-tauri/src/danmaku/server.rs`、`src-tauri/src/danmaku/client.rs`、`src-tauri/assets/danmu-api-deps.cjs`、`src-tauri/assets/danmu-api.cjs`、`src/types.ts`、`src/lib/settings.ts`、`src/components/settings/SettingsPanel.tsx`；以及本地 `third_party/fntv-mpv/portable_config/scripts/`（不入库）下的 `modernz.lua`、`uosc_danmaku/modules/menu.lua`
+- 验证：`cargo check --lib` 通过；`npx tsc --noEmit` 通过；`node --check` 通过；`node tests/verify_agg_options.mjs` 验证平台过滤+别名归一化（排除优酷、`bilibili1`+`qiyi` 合并去重 5 条）与上限采样（设上限 4，结果 3 条 ≤ 4）全部通过
+
+
+## lc-2941
+
+- 时间：2026-12-20 14:49
+- 摘要：
+  1. 全量迁移弹幕与 NAS 字幕本地代理至纯 Rust：新增 `ext_common.rs`、`nas_sub_http.rs`、`tencent.rs`、`iqiyi.rs`、`youku.rs`、`bilibili.rs`、`orchestrator.rs` 七个原生模块，并显式声明零新增传递依赖的 `flate2` 与 `futures-util` `alloc`
+  2. 重写 `danmaku/server.rs` 为零反代原生 HTTP/1.1 服务（监听 `127.0.0.1:22347`），完整承接 `/health`、`/danmaku`、`/danmaku-candidates`、`/danmaku-pages`、`/danmaku-by-bvid`、`/danmaku-cookie-status` 及 `/nas-subtitles*` 四个字幕端点；`xml::merge_and_write` 改为流式 `BufWriter` 写盘
+  3. 补齐 `DanmuConfigFile` 的 `tencentEnabled` / `iqiyiEnabled` / `youkuEnabled` 字段与 `SelfHostedClient::fetch_by_ids`（支持 `dmapi:` / `dmapi-all:` 并发聚合与采样上限）
+  4. 全量剔除 Node.js 运行时调用与旧检测接口：`danmaku_shim.rs` 不再嵌入/落盘/拉起任何 Node 子进程，`builtin.rs` 改为无操作占位并移除内置 Node `danmu_api` 回落；移除 `bili_account.rs` 与 `lib.rs` 中的 `detect_node` / `setup_builtin_danmaku`；`diagnose.rs` 诊断项改为「纯 Rust 原生引擎」
+  5. 更新前端引擎配置与文案：`config.rs` / `src/lib/settings.ts` / `src/types.ts` 默认引擎改为 `"rust"`，`SettingsPanel.tsx` 移除旧的「Node / Rust」下拉并更新自建源说明文案
+  6. 暂留盘未物理删除：`src-tauri/assets/*.cjs`（7 个）与 `src-tauri/resources/danmu-api/`（已不再被编译嵌入或启动），待用户确认后再清理
+- 主要文件：`src-tauri/Cargo.toml`、`src-tauri/src/nas_subtitle.rs`、`src-tauri/src/danmaku/{mod,types,client,xml,server,builtin,diagnose,summary,ext_common,nas_sub_http,tencent,iqiyi,youku,bilibili,orchestrator}.rs`、`src-tauri/src/{danmaku_shim,bili_account,config,player,lib}.rs`、`src/types.ts`、`src/lib/settings.ts`、`src/components/settings/SettingsPanel.tsx`
+- 验证：`cargo check --lib` 0 错误 0 警告；`cargo test --lib danmaku` 41/41 通过（含新增 `ext_common` 2 条、`fetch_by_ids` 1 条、`engine_resolution_always_rust` 1 条）；`npx tsc --noEmit` 0 错误；`git grep` 确认 `src-tauri/src` 与 `src` 中 0 条残留 Node 调用
+
+
+
 
 
 

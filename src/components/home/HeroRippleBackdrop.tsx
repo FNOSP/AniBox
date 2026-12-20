@@ -40,7 +40,11 @@ vec2 coverUv(vec2 uv, vec2 canvasSize, vec2 imageSize) {
   } else {
     scale.y = imageAspect / canvasAspect;
   }
-  return ((uv - vec2(0.5)) * scale) + vec2(0.5);
+  // 与 CSS background-position: center 22% 严格数学等价，消除切换结束时的纵向跳变
+  return vec2(
+    (uv.x * scale.x) + (0.5 * (1.0 - scale.x)),
+    (uv.y * scale.y) + (0.22 * (1.0 - scale.y))
+  );
 }
 
 void main() {
@@ -277,6 +281,8 @@ export function HeroRippleBackdrop({
 
   const [displaySrc, setDisplaySrc] = useState<string>(activeSrc);
   const [rippling, setRippling] = useState(false);
+  // 每次水波纹结束递增，确保底层 Ken Burns 从 scale(1) 0% 帧起步，撤掉 canvas 时零跳变
+  const [mediaKey, setMediaKey] = useState(0);
 
   // 组件卸载时彻底释放 WebGL 资源与动画帧
   useEffect(() => {
@@ -421,6 +427,7 @@ export function HeroRippleBackdrop({
           rafRef.current = window.requestAnimationFrame(tick);
         } else {
           rafRef.current = null;
+          setMediaKey((k) => k + 1);
           setRippling(false);
         }
       };
@@ -442,8 +449,16 @@ export function HeroRippleBackdrop({
       aria-hidden="true"
     >
       <div
+        key={mediaKey}
         className="sphot-bg-media"
-        style={displaySrc ? { backgroundImage: `url('${displaySrc}')` } : undefined}
+        style={
+          displaySrc
+            ? {
+                backgroundImage: `url('${displaySrc}')`,
+                ...(rippling ? { animation: "none" } : null),
+              }
+            : undefined
+        }
       />
       <canvas
         ref={canvasRef}
@@ -454,6 +469,7 @@ export function HeroRippleBackdrop({
           height: "100%",
           display: "block",
           pointerEvents: "none",
+          filter: "saturate(1.06) contrast(1.02)",
           opacity: rippling ? 1 : 0,
         }}
       />

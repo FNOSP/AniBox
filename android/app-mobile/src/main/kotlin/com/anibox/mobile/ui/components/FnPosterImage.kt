@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.anibox.core.model.FnSession
@@ -72,6 +73,7 @@ fun FnPosterImage(
     fallbackColorA: Color = Color.Unspecified,
     fallbackColorB: Color = Color.Unspecified,
     blurRadiusPx: Int = 0,
+    crossfadeOnPathChange: Boolean = false,
 ) {
     val palette = AniBoxColors.palette
     val isTransparentFallback = fallbackColorA == Color.Transparent && fallbackColorB == Color.Transparent
@@ -87,11 +89,48 @@ fun FnPosterImage(
     val initialCached = remember(cacheKey) {
         if (cacheKey != null) FnImageMemoryCache.get(cacheKey) else null
     }
-    var bitmap by remember(cacheKey) { mutableStateOf(initialCached) }
+    var bitmap by if (crossfadeOnPathChange) {
+        remember { mutableStateOf(initialCached) }
+    } else {
+        remember(cacheKey) { mutableStateOf(initialCached) }
+    }
+    var prevBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var crossfadeTick by remember { mutableStateOf(0) }
     var loadFailed by remember(cacheKey) { mutableStateOf(false) }
     val canFetch = cacheKey != null && repository != null && (isExternal || session != null) && !path.isNullOrBlank()
 
     LaunchedEffect(cacheKey) {
+        if (crossfadeOnPathChange) {
+            if (cacheKey == null) return@LaunchedEffect
+            val memHit = FnImageMemoryCache.get(cacheKey)
+            val resolved = if (memHit != null) {
+                memHit
+            } else if (canFetch) {
+                val bytes = repository?.fetchImageBytes(session, path!!, width)
+                if (bytes == null) {
+                    loadFailed = true
+                    null
+                } else {
+                    withContext(Dispatchers.Default) {
+                        val base = decodeSampledBitmap(bytes, targetWidth = width.coerceAtLeast(64))
+                        if (base != null && blurRadiusPx > 0) {
+                            fastBoxBlurBitmap(base, radius = blurRadiusPx.coerceIn(2, 24))
+                        } else {
+                            base
+                        }
+                    }?.also { FnImageMemoryCache.put(cacheKey, it) }
+                }
+            } else {
+                null
+            }
+            if (resolved != null && resolved !== bitmap) {
+                prevBitmap = bitmap
+                bitmap = resolved
+                crossfadeTick++
+                loadFailed = false
+            }
+            return@LaunchedEffect
+        }
         if (!canFetch || bitmap != null) return@LaunchedEffect
         val bytes = repository?.fetchImageBytes(session, path!!, width)
         if (bytes == null) {
@@ -115,13 +154,47 @@ fun FnPosterImage(
     }
 
     val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+    val prevImageBitmap = remember(prevBitmap) { prevBitmap?.asImageBitmap() }
+    val crossfadeAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(crossfadeTick) {
+        if (crossfadeOnPathChange && crossfadeTick > 0 && prevImageBitmap != null) {
+            crossfadeAlpha.snapTo(0f)
+            crossfadeAlpha.animateTo(1f, animationSpec = tween(durationMillis = 520))
+            prevBitmap = null
+        } else if (crossfadeOnPathChange) {
+            crossfadeAlpha.snapTo(1f)
+        }
+    }
     val imgAlpha by animateFloatAsState(
         targetValue = if (imageBitmap != null) 1f else 0f,
         animationSpec = tween(durationMillis = if (initialCached != null) 0 else 180),
         label = "posterFadeIn",
     )
 
-    if (imageBitmap != null) {
+    if (crossfadeOnPathChange && imageBitmap != null) {
+        Box(modifier = modifier) {
+            if (prevImageBitmap != null && crossfadeAlpha.value < 0.999f) {
+                Image(
+                    bitmap = prevImageBitmap,
+                    contentDescription = null,
+                    contentScale = contentScale,
+                    alignment = alignment,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = null,
+                contentScale = contentScale,
+                alignment = alignment,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = if (prevImageBitmap != null) crossfadeAlpha.value else 1f
+                    },
+            )
+        }
+    } else if (imageBitmap != null) {
         Image(
             bitmap = imageBitmap,
             contentDescription = null,

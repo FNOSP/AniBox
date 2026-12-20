@@ -400,7 +400,9 @@ fn is_compilation_title(t: &str) -> bool {
 fn ep_in_title(t: &str, ep_num: i64) -> bool {
     if ep_num <= 0 { return false; }
     static R_CN: OnceLock<Regex> = OnceLock::new();
+    static R_EXPLICIT: OnceLock<Regex> = OnceLock::new();
     static R_RANGE: OnceLock<Regex> = OnceLock::new();
+    static R_NOISE: OnceLock<Regex> = OnceLock::new();
     if let Some(c) = R_CN.get_or_init(|| Regex::new(r"第\s*([一二三四五六七八九十]{1,3})\s*[话集回話]").unwrap()).captures(t) {
         return cn_num(&c[1]) == ep_num;
     }
@@ -410,11 +412,24 @@ fn ep_in_title(t: &str, ep_num: i64) -> bool {
     if R_RANGE.get_or_init(|| Regex::new(r"\d\s*[~\-–至]\s*\d").unwrap()).is_match(t) {
         return false;
     }
+    // 标题中已明确标出其他集号（如「第12集」），直接拒绝，避免被「10月新番」等数字误配成第10集
+    let explicit_eps: Vec<i64> = R_EXPLICIT
+        .get_or_init(|| Regex::new(r"第\s*(\d{1,4})\s*[话集回話]").unwrap())
+        .captures_iter(t)
+        .filter_map(|c| c[1].parse::<i64>().ok())
+        .collect();
+    if !explicit_eps.is_empty() {
+        return explicit_eps.contains(&ep_num);
+    }
     if let Ok(re) = Regex::new(&format!(r"(?i)(?:^|[^A-Za-z\d])(?:e\.?p\.?\s*|episode\s*|#\s*)\s*0*{ep_num}(?:[^\d]|$)")) {
         if re.is_match(t) { return true; }
     }
+    // 裸数字匹配前剥离「10月新番 / 2026年 / 4K / 1080P / 60fps」等非集数干扰项
+    let cleaned = R_NOISE
+        .get_or_init(|| Regex::new(r"(?i)\d+\s*(?:月新番|月番|月|年|季|部|k|p|fps|bit|集全|话全)").unwrap())
+        .replace_all(t, " ");
     if let Ok(re) = Regex::new(&format!(r"(?:^|[^\d])0*{ep_num}(?:[^\d]|$)")) {
-        if re.is_match(t) { return true; }
+        if re.is_match(&cleaned) { return true; }
     }
     false
 }
@@ -528,6 +543,7 @@ fn extract_seg(raw: &[u8]) -> Vec<DmItem> {
             match (ef, ewt) {
                 (2, 0) => pr = ev,
                 (3, 0) => mode = ev as i32,
+                (5, 0) => col = ev as u32,
                 (5, 5) if es.len() == 4 => col = u32::from_le_bytes([es[0], es[1], es[2], es[3]]),
                 (7, 2) => {
                     if let Ok(s) = std::str::from_utf8(es) {
@@ -569,13 +585,19 @@ async fn fetch_seg(cid: i64, seg: usize, cookie: Option<&str>) -> Vec<u8> {
 async fn try_fetch_danmaku(cid: i64, escalate: bool, cookie: Option<&str>) -> Vec<DmItem> {
     const BATCH: usize = 6;
     const MAX_SEG: usize = 40;
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(3));
     let mut all = Vec::new();
     let mut seg = 1usize;
     while seg <= MAX_SEG {
-        let mut raws = Vec::with_capacity(BATCH);
-        for off in 0..BATCH {
-            raws.push(fetch_seg(cid, seg + off, cookie).await);
-        }
+        let futs = (0..BATCH).map(|off| {
+            let sem = sem.clone();
+            let s = seg + off;
+            async move {
+                let _permit = sem.acquire().await.ok();
+                fetch_seg(cid, s, cookie).await
+            }
+        });
+        let raws = futures_util::future::join_all(futs).await;
         let mut stop = false;
         for (i, raw) in raws.iter().enumerate() {
             let mut dm = if raw.is_empty() { Vec::new() } else { extract_seg(raw) };
@@ -1433,4 +1455,20 @@ pub async fn list_pages(script_dir: Option<&Path>, bvid: &str) -> Value {
         "title": data.get("title").and_then(|v| v.as_str()).unwrap_or(""),
         "pages": pages,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ep_in_title_rejects_month_and_mismatched_explicit_ep() {
+        assert!(!ep_in_title("【FX战士久留美】第12集有多炸裂？【10月新番】", 10));
+        assert!(ep_in_title("【FX战士久留美】第12集有多炸裂？【10月新番】", 12));
+        assert!(!ep_in_title("青之箱 10月新番 4K超清", 10));
+        assert!(!ep_in_title("青之箱 4K超清 60fps", 4));
+        assert!(ep_in_title("【FX战士久留美】第10话", 10));
+        assert!(ep_in_title("10 4K", 10));
+        assert!(ep_in_title("02", 2));
+    }
 }

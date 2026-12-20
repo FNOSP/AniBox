@@ -391,6 +391,7 @@ fun BgmSettingsDialog(
             confirmText = "退出",
             cancelText = "取消",
             destructive = true,
+            useOverlayHost = false,
             onConfirm = {
                 confirmLogout = false
                 val cleared = bgmClient.unbind()

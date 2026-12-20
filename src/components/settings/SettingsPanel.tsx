@@ -129,9 +129,6 @@ type BiliQrPoll = {
 /** [bili-qr] 扫码登录的界面状态机。 */
 type BiliQrPhase = "idle" | "loading" | "waiting" | "scanned" | "success" | "expired" | "error";
 
-/** [bili-account] 本机 Node 检测结果（Rust `detect_node` 返回）。 */
-type NodeInfo = { found: boolean; version: string; path: string; error?: string };
-
 /** [danmaku-diagnose] 单项诊断结果（Rust `danmaku_diagnose` 返回）。 */
 type DiagStatus = "ok" | "warn" | "fail";
 type DiagCheck = {
@@ -1303,9 +1300,6 @@ export function SettingsPanel({
   const [biliCookie, setBiliCookie] = useState("");
   const [biliBusy, setBiliBusy] = useState(false);
   const [biliNote, setBiliNote] = useState("");
-  const [node, setNode] = useState<NodeInfo | null>(null);
-  const [nodeBusy, setNodeBusy] = useState(false);
-  const [setupNote, setSetupNote] = useState("");
 
   /* [bili-qr] 扫码登录：二维码由后端生成（SVG data URI），前端每 2s 轮询一次。
      qrSeq 用于让「切换分区 / 关闭弹层 / 重新生成」后仍在飞的旧轮询失效，
@@ -1442,46 +1436,20 @@ export function SettingsPanel({
     }
   };
 
-  const refreshNode = async () => {
-    try {
-      setNode(await invoke<NodeInfo>("detect_node"));
-    } catch (e) {
-      setNode({ found: false, version: "", path: "", error: String(e) });
-    }
-  };
-
-  /** 一键免配置自建弹幕源：后端启用自建接口 → 启动内置源 → 启动/复用弹幕 shim。 */
-  const setupBuiltin = async () => {
-    setNodeBusy(true);
-    setSetupNote("");
-    try {
-      const r = await invoke<{
-        ok: boolean;
-        nodeVersion: string;
-        base: string;
-        usingBuiltin: boolean;
-      }>("setup_builtin_danmaku");
-      setSetupNote(
-        `已就绪：Node ${r.nodeVersion} · ${r.usingBuiltin ? "内置源" : "自定义地址"} ${r.base}`,
-      );
-      // 后端已落盘；同步前端设置快照（避免面板仍显示「未启用」）
-      onSettings({
-        danmuApiEnabled: true,
-        danmuApiBases: settings.danmuApiBases ?? [],
-        danmuEngine: settings.danmuEngine ?? "node",
-      });
-      await refreshNode();
-    } catch (e) {
-      setSetupNote(String(e));
-    } finally {
-      setNodeBusy(false);
-    }
-  };
-
-  // 面板打开即检测（命令只读，不启动任何进程）
+  // 面板打开即检测（命令只读，不启动任何进程），并监听播放器端切换多元聚合的实时同步
   useEffect(() => {
     void refreshBili();
-    void refreshNode();
+    let unlisten: (() => void) | null = null;
+    void listen<{ danmuMultiAggregate?: boolean }>("danmu-settings-changed", (ev) => {
+      if (typeof ev.payload?.danmuMultiAggregate === "boolean") {
+        onSettings({ danmuMultiAggregate: ev.payload.danmuMultiAggregate });
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -2471,39 +2439,7 @@ export function SettingsPanel({
                     </div>
                   </div>
 
-                  {/* ── Node 环境 / 一键自建源 ── */}
                   <div className="set-sec">接口与引擎</div>
-                  <div className="set-row">
-                    <div>
-                      <span className="set-k">Node.js 环境</span>
-                      <div className="set-desc">
-                        {node === null
-                          ? "检测中…"
-                          : node.found
-                            ? `已检测到 ${node.version}（${node.path}）`
-                            : "未检测到 Node.js。自建弹幕源与弹幕服务需要本机安装 Node.js（建议 LTS 版本）。"}
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                      <button className="set-btn" onClick={() => void refreshNode()}>
-                        重新检测
-                      </button>
-                      {node?.found && (
-                        <button className="set-btn" disabled={nodeBusy} onClick={() => void setupBuiltin()}>
-                          {nodeBusy ? "配置中…" : "一键配置自建弹幕源"}
-                        </button>
-                      )}
-                      {node && !node.found && (
-                        <button
-                          className="set-btn"
-                          onClick={() => void openExternal("https://nodejs.org/zh-cn/download")}
-                        >
-                          安装指引
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {setupNote && <div className="set-note">{setupNote}</div>}
 
                   <div className="set-row">
                     <div>
@@ -2728,7 +2664,6 @@ export function SettingsPanel({
                     </div>
                     <div className="set-desc">
                       每行一条（最多 4 条，故障转移）。地址只存本机，不写入 mpv 配置。
-                      内置弹幕源需要本机安装 Node.js；未安装时会自动降级为内置 B 站弹幕。
                     </div>
                     {/* [danmaku-diagnose] 诊断结果面板：逐项 ✅/⚠️/❌ + 说明 + 耗时 */}
                     {(diagRunning || diagResult || diagError) && (

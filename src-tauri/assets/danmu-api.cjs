@@ -911,10 +911,22 @@ async function fetchXmlText(episodeId) {
     }
     return { body, count };
 }
-/** 把多个 XML 正文按 `<d ...>...</d>` 条目级去重合并并流式分块落盘，降低大弹幕库内存峰值。 */
-function writeMergedXml(out, bodies) {
+/** 把多个 XML 正文按 `<d ...>...</d>` 条目级去重合并并流式分块落盘；支持 maxCount 等距采样上限。 */
+function writeMergedXml(out, bodies, maxCount = 0) {
     const seen = new Set();
     let count = 0;
+    const cap = Number(maxCount) > 0 ? Math.floor(Number(maxCount)) : 0;
+    // 若设置了上限，按各平台总条数估算等距步长（保证每个平台都保留且均匀覆盖时间轴）
+    let totalRaw = 0;
+    if (cap > 0) {
+        for (let i = 0; i < bodies.length; i++) {
+            const matches = String(bodies[i] || '').match(/<d\s/g);
+            totalRaw += matches ? matches.length : 0;
+        }
+    }
+    const stride = (cap > 0 && totalRaw > cap) ? (totalRaw / cap) : 1;
+    let seenRawIdx = 0;
+    let nextPick = 0;
     let fd = -1;
     try {
         const dir = path.dirname(out);
@@ -938,6 +950,13 @@ function writeMergedXml(out, bodies) {
             DM_ENTRY_RE.lastIndex = 0;
             let m;
             while ((m = DM_ENTRY_RE.exec(body)) !== null) {
+                if (stride > 1) {
+                    const keep = seenRawIdx >= Math.floor(nextPick);
+                    seenRawIdx++;
+                    if (!keep)
+                        continue;
+                    nextPick += stride;
+                }
                 const l = m[0].trim();
                 if (!l || seen.has(l))
                     continue;
@@ -947,7 +966,11 @@ function writeMergedXml(out, bodies) {
                 chunkBytes += l.length;
                 if (chunk.length >= 2000 || chunkBytes >= 262144)
                     flush();
+                if (cap > 0 && count >= cap)
+                    break;
             }
+            if (cap > 0 && count >= cap)
+                break;
         }
         flush();
         fs.writeSync(fd, '</danmaku>\n', null, 'utf8');
@@ -980,22 +1003,42 @@ function writeRawXml(out, body) {
         return false;
     }
 }
+/** 统一平台别名（`qiyi`→`iqiyi`、`bilibili1`→`bilibili`、`qq`→`tencent` 等）。 */
+function normalizePlatformAlias(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s.startsWith('bilibili') || s === 'bili')
+        return 'bilibili';
+    if (s === 'qiyi' || s === 'iqiyi')
+        return 'iqiyi';
+    if (s === 'qq' || s === 'tencent')
+        return 'tencent';
+    if (s === 'yk' || s === 'youku')
+        return 'youku';
+    if (s === 'mgtv' || s === 'mango')
+        return 'mango';
+    return s;
+}
 /** 归一化平台键（优先 source，其次标题尾缀 `from <plat>`），用于多元聚合按平台去重。 */
 function platformKeyOf(hit) {
-    const s = String((hit && hit.source) || '').trim().toLowerCase();
+    const s = normalizePlatformAlias(hit && hit.source);
     if (s)
         return s;
     const m = String((hit && hit.animeTitle) || '').match(/from\s+([a-z0-9]+)/i);
     if (m && m[1])
-        return m[1].toLowerCase();
+        return normalizePlatformAlias(m[1]);
     return `id:${hit && hit.animeId}`;
 }
-/** 多元聚合按平台去重：保留排序靠前的每个平台最优条目，最多 maxPlatforms 个。 */
-function dedupeByPlatform(hits, maxPlatforms = MULTI_AGGREGATE_MAX_PLATFORMS) {
+/** 多元聚合按平台去重（支持平台白名单）：保留排序靠前的每个平台最优条目，最多 maxPlatforms 个。 */
+function dedupeByPlatform(hits, maxPlatforms = MULTI_AGGREGATE_MAX_PLATFORMS, allowed = []) {
+    const allowSet = Array.isArray(allowed) && allowed.length
+        ? new Set(allowed.map(normalizePlatformAlias).filter(Boolean))
+        : null;
     const seen = new Set();
     const out = [];
     for (const h of hits || []) {
         const k = platformKeyOf(h);
+        if (allowSet && !allowSet.has(k))
+            continue;
         if (seen.has(k))
             continue;
         seen.add(k);
@@ -1165,7 +1208,13 @@ async function autoFetch(title, ep, out, season = 0, epTitle = '', seriesKey = '
             return null;
         }
         if (multiAggregate) {
-            const selected = dedupeByPlatform(hits, MULTI_AGGREGATE_MAX_PLATFORMS);
+            const allowedPlatforms = typeof fnConfig.getDanmuMultiPlatforms === 'function'
+                ? fnConfig.getDanmuMultiPlatforms()
+                : [];
+            const maxCount = typeof fnConfig.getDanmuMultiMaxCount === 'function'
+                ? fnConfig.getDanmuMultiMaxCount()
+                : 50000;
+            const selected = dedupeByPlatform(hits, MULTI_AGGREGATE_MAX_PLATFORMS, allowedPlatforms);
             const pickedEntries = [];
             for (const hit of selected) {
                 const e = hit.seasonTier === SEASON_TIER_UNMARKED_VERIFY
@@ -1187,7 +1236,7 @@ async function autoFetch(title, ep, out, season = 0, epTitle = '', seriesKey = '
                     const primary = usable[0];
                     if (seriesKey)
                         rememberSeries(seriesKey, primary.hit);
-                    if (usable.length === 1) {
+                    if (usable.length === 1 && !(maxCount > 0 && primary.xmlRes.count > maxCount)) {
                         if (writeRawXml(out, primary.xmlRes.body)) {
                             const agg = `${primary.pkey}(${primary.xmlRes.count})`;
                             log.info(`[danmuApi] ✅ 多元聚合命中单平台 | ${primary.hit.animeTitle} · ${agg} | ${primary.xmlRes.count} 条`);
@@ -1195,10 +1244,10 @@ async function autoFetch(title, ep, out, season = 0, epTitle = '', seriesKey = '
                         }
                     }
                     else {
-                        const merged = writeMergedXml(out, usable.map((u) => u.xmlRes.body));
+                        const merged = writeMergedXml(out, usable.map((u) => u.xmlRes.body), maxCount);
                         if (merged > 0) {
                             const agg = usable.map((u) => `${u.pkey}(${u.xmlRes.count})`).join('+');
-                            log.info(`[danmuApi] ✅ 多元聚合命中 ${usable.length} 平台 | ${primary.hit.animeTitle} | ${agg} → 去重 ${merged} 条`);
+                            log.info(`[danmuApi] ✅ 多元聚合命中 ${usable.length} 平台 | ${primary.hit.animeTitle} | ${agg} → 去重 ${merged} 条${maxCount > 0 ? `（上限 ${maxCount}）` : ''}`);
                             return okResult(merged, title, primary.hit.animeTitle, 1, agg);
                         }
                     }

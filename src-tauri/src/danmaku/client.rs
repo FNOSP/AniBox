@@ -134,6 +134,8 @@ pub struct SelfHostedClient {
     last_fail: Mutex<String>,
     last_raw_anime_count: AtomicI64,
     multi_aggregate: bool,
+    multi_platforms: Vec<String>,
+    multi_max_count: usize,
     http: reqwest::Client,
 }
 
@@ -152,12 +154,28 @@ impl SelfHostedClient {
             last_fail: Mutex::new(String::new()),
             last_raw_anime_count: AtomicI64::new(0),
             multi_aggregate: false,
+            multi_platforms: Vec::new(),
+            multi_max_count: 50_000,
             http: reqwest::Client::new(),
         }
     }
 
     pub fn with_multi_aggregate(mut self, enabled: bool) -> Self {
         self.multi_aggregate = enabled;
+        self
+    }
+
+    pub fn with_multi_platforms(mut self, platforms: Vec<String>) -> Self {
+        self.multi_platforms = platforms
+            .into_iter()
+            .map(|p| normalize_platform_alias(&p))
+            .filter(|p| !p.is_empty())
+            .collect();
+        self
+    }
+
+    pub fn with_multi_max_count(mut self, max_count: usize) -> Self {
+        self.multi_max_count = max_count;
         self
     }
 
@@ -600,7 +618,11 @@ impl SelfHostedClient {
         }
 
         if self.multi_aggregate {
-            let selected = dedupe_hits_by_platform(&hits, MULTI_AGGREGATE_MAX_PLATFORMS);
+            let selected = dedupe_hits_by_platform_filtered(
+                &hits,
+                MULTI_AGGREGATE_MAX_PLATFORMS,
+                &self.multi_platforms,
+            );
             let mut picked_list: Vec<(&SearchHit, PickedEpisode, String)> = Vec::new();
             for hit in &selected {
                 if let Some(e) = self.pick_for_hit(hit, ep, &verify_title).await {
@@ -623,7 +645,7 @@ impl SelfHostedClient {
                 if !ok_parts.is_empty() {
                     let primary_hit = ok_parts[0].0;
                     memory::remember(series_key, primary_hit);
-                    if ok_parts.len() == 1 {
+                    if ok_parts.len() == 1 && self.multi_max_count == 0 {
                         let (_, pkey, body, cnt) = &ok_parts[0];
                         if xml::write_raw(out, body).is_ok() {
                             return Some(SelfHostedOutcome::hit_with_detail(
@@ -639,6 +661,9 @@ impl SelfHostedClient {
                         for (_, pkey, body, cnt) in &ok_parts {
                             all_lines.extend(xml::extract_lines(body));
                             labels.push(format!("{pkey}({cnt})"));
+                        }
+                        if self.multi_max_count > 0 && all_lines.len() > self.multi_max_count {
+                            all_lines = downsample_evenly(all_lines, self.multi_max_count);
                         }
                         if let Ok(merged) = xml::merge_and_write(out, &all_lines) {
                             let agg = labels.join("+");
@@ -744,30 +769,73 @@ pub fn platform_of(anime_title: &str) -> String {
         .unwrap_or_default()
 }
 
+/// 统一平台别名（`qiyi`→`iqiyi`、`bilibili1`→`bilibili`、`qq`→`tencent` 等）。
+pub fn normalize_platform_alias(raw: &str) -> String {
+    let s = raw.trim().to_ascii_lowercase();
+    if s.starts_with("bilibili") || s == "bili" {
+        return "bilibili".into();
+    }
+    if s == "qiyi" || s == "iqiyi" {
+        return "iqiyi".into();
+    }
+    if s == "qq" || s == "tencent" {
+        return "tencent".into();
+    }
+    if s == "yk" || s == "youku" {
+        return "youku".into();
+    }
+    if s == "mgtv" || s == "mango" {
+        return "mango".into();
+    }
+    s
+}
+
 /// 归一化平台键（优先 source，其次标题里的 `from <plat>`），用于多元聚合按平台去重。
 pub fn platform_key_of(hit: &SearchHit) -> String {
-    let s = hit.source.trim().to_ascii_lowercase();
+    let s = normalize_platform_alias(&hit.source);
     if !s.is_empty() {
         return s;
     }
-    let p = platform_of(&hit.anime_title).trim().to_ascii_lowercase();
+    let p = normalize_platform_alias(&platform_of(&hit.anime_title));
     if !p.is_empty() {
         return p;
     }
     format!("id:{}", hit.anime_id)
 }
 
-/// 多元聚合按平台去重：保留排序靠前的每个平台最优条目，最多 `max_platforms` 个。
-pub fn dedupe_hits_by_platform(hits: &[SearchHit], max_platforms: usize) -> Vec<SearchHit> {
+/// 多元聚合按平台去重（支持平台白名单）：保留排序靠前的每个平台最优条目，最多 `max_platforms` 个。
+pub fn dedupe_hits_by_platform_filtered(
+    hits: &[SearchHit],
+    max_platforms: usize,
+    allowed: &[String],
+) -> Vec<SearchHit> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for h in hits {
-        if seen.insert(platform_key_of(h)) {
+        let key = platform_key_of(h);
+        if !allowed.is_empty() && !allowed.iter().any(|a| a == &key) {
+            continue;
+        }
+        if seen.insert(key) {
             out.push(h.clone());
             if out.len() >= max_platforms {
                 break;
             }
         }
+    }
+    out
+}
+
+/// 均匀等距采样保留最多 `limit` 条弹幕（避免集中裁掉片尾或某平台）。
+fn downsample_evenly(lines: Vec<String>, limit: usize) -> Vec<String> {
+    if limit == 0 || lines.len() <= limit {
+        return lines;
+    }
+    let total = lines.len();
+    let mut out = Vec::with_capacity(limit);
+    for i in 0..limit {
+        let idx = (i * total) / limit;
+        out.push(lines[idx].clone());
     }
     out
 }

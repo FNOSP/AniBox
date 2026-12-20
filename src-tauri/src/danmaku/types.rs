@@ -9,6 +9,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_multi_max_count() -> usize {
+    50_000
+}
+
 /// `%TEMP%/anibox-danmu-config.json`（Rust 写、Node/Rust 读）。
 #[derive(Debug, Clone, Deserialize)]
 pub struct DanmuConfigFile {
@@ -20,6 +24,10 @@ pub struct DanmuConfigFile {
     pub bases: Vec<String>,
     #[serde(default = "default_true", rename = "multiAggregate")]
     pub multi_aggregate: bool,
+    #[serde(default, rename = "multiPlatforms")]
+    pub multi_platforms: Vec<String>,
+    #[serde(default = "default_multi_max_count", rename = "multiMaxCount")]
+    pub multi_max_count: usize,
 }
 
 impl Default for DanmuConfigFile {
@@ -29,6 +37,8 @@ impl Default for DanmuConfigFile {
             base: String::new(),
             bases: Vec::new(),
             multi_aggregate: true,
+            multi_platforms: Vec::new(),
+            multi_max_count: 50_000,
         }
     }
 }

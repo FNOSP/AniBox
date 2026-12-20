@@ -180,7 +180,7 @@ impl<S: GatePeek> Iterator for GatedLines<S> {
 }
 
 /// 观察 id ↔ 属性名（前端 switch 依赖这些 id；6=fullscreen 只用于镜像到 Tauri 窗口）
-const OBSERVED: [(u64, &str); 17] = [
+const OBSERVED: [(u64, &str); 19] = [
     (1, "time-pos"),
     (2, "duration"),
     (3, "pause"),
@@ -215,6 +215,10 @@ const OBSERVED: [(u64, &str); 17] = [
     (16, "user-data/anibox/integrated-exit"),
     // 播放器「弹幕配置」菜单切换「自建源多元聚合」→ 宿主持久化并通知设置页同步。
     (17, "user-data/anibox/danmu-multi-aggregate"),
+    // 播放器「弹幕聚合设置」菜单更新平台白名单（逗号分隔）。
+    (18, "user-data/anibox/danmu-multi-platforms"),
+    // 播放器「弹幕聚合设置」菜单更新单集条数上限。
+    (19, "user-data/anibox/danmu-multi-max-count"),
 ];
 
 /// [lc-2301] 「短剧清晰度切换请求」的观察 id（与 OBSERVED 里的条目对应）。
@@ -224,6 +228,10 @@ const QUALITY_REQUEST_ID: u64 = 15;
 const INTEGRATED_EXIT_ID: u64 = 16;
 /// 播放器内切换「自建源多元聚合」观察 id（读一次就清空）。
 const DANMU_MULTI_AGGREGATE_ID: u64 = 17;
+/// 播放器内更新「多元聚合平台」观察 id（读一次就清空）。
+const DANMU_MULTI_PLATFORMS_ID: u64 = 18;
+/// 播放器内更新「单集聚合上限」观察 id（读一次就清空）。
+const DANMU_MULTI_MAX_COUNT_ID: u64 = 19;
 
 /// [lc-2125] 对外暴露观察表：复用会话时要重注册（mpv 常驻，升级后旧会话缺新属性）。
 pub fn observed_properties() -> &'static [(u64, &'static str)] {
@@ -1559,6 +1567,77 @@ impl MpvSession {
                                             );
                                             crate::libmpv::trace(&format!("[danmu] 播放器切换多元聚合 -> {enabled}"));
                                         }
+                                    }
+                                });
+                            }
+                        }
+                        continue;
+                    }
+                    if id == DANMU_MULTI_PLATFORMS_ID {
+                        if let Some(raw) = v.get("data").and_then(|x| x.as_str()) {
+                            let s = raw.trim().trim_matches('"');
+                            if !s.is_empty() {
+                                let list: Vec<String> = if s == "__ALL__" {
+                                    Vec::new()
+                                } else {
+                                    s.split(',')
+                                        .map(|x| x.trim().to_ascii_lowercase())
+                                        .filter(|x| !x.is_empty())
+                                        .collect()
+                                };
+                                let line = json!({
+                                    "command": ["set_property", "user-data/anibox/danmu-multi-platforms", ""],
+                                })
+                                .to_string()
+                                    + "\n";
+                                write_from_reader(&tx, &line);
+                                let app3 = app2.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let st = app3.state::<crate::AppState>();
+                                    let mut cfg = st.config.read().await.clone();
+                                    cfg.danmu_multi_platforms = list.clone();
+                                    if let Err(e) = crate::config::save(&app3, &cfg).await {
+                                        crate::libmpv::trace(&format!("[danmu] 播放器更新聚合平台落盘失败: {e}"));
+                                    } else {
+                                        *st.config.write().await = cfg.clone();
+                                        let _ = crate::danmaku_shim::write_danmu_config(&cfg);
+                                        let _ = app3.emit(
+                                            "danmu-settings-changed",
+                                            json!({ "danmuMultiPlatforms": list }),
+                                        );
+                                        crate::libmpv::trace(&format!("[danmu] 播放器更新聚合平台 -> {:?}", cfg.danmu_multi_platforms));
+                                    }
+                                });
+                            }
+                        }
+                        continue;
+                    }
+                    if id == DANMU_MULTI_MAX_COUNT_ID {
+                        if let Some(raw) = v.get("data").and_then(|x| x.as_str()) {
+                            let s = raw.trim().trim_matches('"');
+                            if let Ok(n) = s.parse::<usize>() {
+                                let capped = n.min(500_000);
+                                let line = json!({
+                                    "command": ["set_property", "user-data/anibox/danmu-multi-max-count", ""],
+                                })
+                                .to_string()
+                                    + "\n";
+                                write_from_reader(&tx, &line);
+                                let app3 = app2.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let st = app3.state::<crate::AppState>();
+                                    let mut cfg = st.config.read().await.clone();
+                                    cfg.danmu_multi_max_count = capped;
+                                    if let Err(e) = crate::config::save(&app3, &cfg).await {
+                                        crate::libmpv::trace(&format!("[danmu] 播放器更新聚合上限落盘失败: {e}"));
+                                    } else {
+                                        *st.config.write().await = cfg.clone();
+                                        let _ = crate::danmaku_shim::write_danmu_config(&cfg);
+                                        let _ = app3.emit(
+                                            "danmu-settings-changed",
+                                            json!({ "danmuMultiMaxCount": capped }),
+                                        );
+                                        crate::libmpv::trace(&format!("[danmu] 播放器更新聚合上限 -> {capped}"));
                                     }
                                 });
                             }

@@ -24787,3 +24787,114 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/SkeletonShimmer.kt`、`LiquidConfirmDialog.kt`、`FnPosterImage.kt`、`ui/home/HomeLoadingSkeleton.kt`、`HomeScreen.kt`、`styles/HomeShowcaseLayout.kt`、`ui/detail/DetailScreen.kt`、`ui/library/DiscoverFlowContent.kt`、`DiscoverTrackingContent.kt`、`BgmSettingsDialog.kt`、`ui/profile/FnAccountDetailPage.kt`、`AniBoxAccountDialog.kt`、`BiliLoginDialog.kt`、`ProfilePlatformCard.kt`、`ui/theme/ThemeTransitionHost.kt`、`ui/AppShell.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（未升版，保持 `1.27`）；4 项 `BuildConfig` 密钥校验均已注入；归档 `D:\GitHub\AniBox\release\AniBox-1.27.apk` 并覆盖安装至 `127.0.0.1:16384` 冷启动验收通过（返回键弹出退出确认弹窗并可取消返回首页）
 
+
+## lc-2928
+
+- 时间：2026-12-20 12:54
+- 摘要：
+  1. 磨砂玻璃确认弹窗：重写 `LiquidConfirmDialog.kt` 视觉参数与底部导航栏 `BottomNavBar` 逐字节对齐（`BlurEffect(28f)` 实时采样 + `0x6EF7F8FA`/`0x5E181B22` 通透染色 + 顶部内高光 + 极细内描边 + 玻璃胶囊取消按钮），新增 `ConfirmDialogHostOverlay` 挂载于 `AppShell` 顶层同窗口复用 `backdropLayer` 实现真实实时背景模糊；`BgmSettingsDialog` 与 `BiliLoginDialog` 内嵌套弹窗走独立降级模式
+  2. 更新检测修复：排查确认平板误报桌面端 `4.7.0` 系旧版（`v1.18` 及更早）从联合发版 `tag_name` 提取 `4.7.0` 并写入 6 小时缓存所致；修复 `MobileUpdateChecker.kt`：缓存新增 `cache_app_version` 校验（升级后旧版脏缓存立即失效）；跳过当前返回 `bad_os` 的无效 CF 镜像 `os=android` 探测；GitHub 兜底改为优先从 `.apk` 文件名提取版本号并仅截取手机端更新日志章节
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/LiquidConfirmDialog.kt`、`ui/AppShell.kt`、`ui/profile/MobileUpdateChecker.kt`、`ui/library/BgmSettingsDialog.kt`、`ui/profile/BiliLoginDialog.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（保持 `1.27` 未升版）；归档 `D:\GitHub\AniBox\release\AniBox-1.27.apk` 并覆盖安装至 `127.0.0.1:16384` 冷启动验收通过；截图确认磨砂玻璃效果与底部导航栏一致，无崩溃日志
+
+
+## lc-2929
+
+- 时间：2026-12-20 13:06
+- 摘要：
+  1. 腾讯 CNB 独立更新清单：在 `anibox-releases/app` 的 `main` 分支创建并推送三份公开免鉴权清单 `update-desktop.json`（`4.7.0`）、`update-mobile.json`（`1.27`）、`update-tv.json`（空占位，TV 端尚无源码/包）
+  2. 发版脚本升级：`tools/publish-cnb-release.mjs` 新增传包后自动计算 SHA-256 并更新推送对应端清单 JSON 的闭环，同时支持 `tv-v` 前缀清理策略
+  3. 桌面端更新源调整：`src-tauri/src/update.rs` 彻底移除 Gitee，检测与探针顺序改为 **腾讯 CNB（`update-desktop.json`）→ 自建镜像 → 原生 GitHub**（三源全败时仍保留官网 `/api/app-version` 兜底）；同步更新 `src/components/settings/SettingsPanel.tsx` 检测源说明文案
+  4. 手机端更新源调整：`MobileUpdateChecker.kt` 检测顺序改为 **腾讯 CNB（`update-mobile.json`）→ CF 官网 (`/api/app-version`) → 直连 GitHub Releases**，彻底移除失效的镜像 `os=android` 探测
+- 主要文件：`tools/publish-cnb-release.mjs`、`src-tauri/src/update.rs`、`src/components/settings/SettingsPanel.tsx`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`
+- 验证：三份 CNB raw URL 均免鉴权返回 HTTP 200 与预期 JSON；`node --check tools/publish-cnb-release.mjs` 通过；`cargo test --lib update::tests` 25 passed；`:app-mobile:assembleDebug` 通过并归档安装至 `127.0.0.1:16384` 冷启动（PID `5448`）
+
+
+## lc-2930
+
+- 时间：2026-12-20 13:08
+- 摘要：
+  1. 在 `AGENTS.md` 新增「5. 腾讯 CNB 三端独立更新检测清单规则（弃用 Gitee）」，固化三端独立清单 URL、优先级顺序（腾讯 CNB → 自建镜像/CF 官网 → 原生 GitHub）、`CNB_TOKEN` 禁入客户端、`os=android` 失效提醒以及手机端缓存版本校验/防误报护栏
+  2. 同步更新 `AGENTS.md` 第 4 节发版自动传包闭环说明（补齐 `tv-v*` 与自动推送 `update-*.json`）
+- 主要文件：`AGENTS.md`
+- 验证：文档核对与 `git diff --cached` 校验通过
+
+
+## lc-2931
+
+- 时间：2026-12-20 13:21
+- 摘要：
+  1. 数据层：扩充 `TmdbCastMember.id`，新增 `TmdbPersonWork` 与 `TmdbPersonDetail` 模型；`TmdbLogoClient` 新增 `fetchPersonDetail`（支持无 id 时按姓名搜索兜底、cast+crew 合并去重与内存缓存）
+  2. UI 层：新增 `ui/person/` 模块（`PersonFormat.kt`、`PersonHeroHeader.kt`、`PersonWorkCard.kt`、`PersonScreen.kt`），对齐手机端 `DetailScreen` 氛围背景与桌面端 `PersonPage` 信息架构；支持代表作横幅、2:3 肖像、元信息与单行统计胶囊、折叠简介、库内已有 / 更多参演双分区、剧集/电影筛选与分段展开、同步扫光骨架屏及自适应滚动返回箭头
+  3. 路由与入口：`DetailTabsSection` 演职员卡片可点击跳转，`AppShell` 合并详情页与演员页覆盖层支持 `Detail -> Person -> Detail` 任意深度滑动切换与精准返回
+- 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/FnMediaModels.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/TmdbLogoClient.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/person/*.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailTabsSection.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`
+- 验证：`:app-mobile:assembleDebug` 通过；模拟器 `127.0.0.1:16384` 实测打开「加藤英美里」演员详情页（识别库内 10 部 / 更多 109 部 / 剧集 68 / 电影 41）并完成 5 处视觉打磨核对，无本应用崩溃
+
+
+## lc-2932
+
+- 时间：2026-12-20 13:21
+- 摘要：
+  1. 新增 `NasSubtitleMatcher.kt` 纯函数工具：针对飞牛 `/v/api/v1/stream/list/{guid}` 服务端元数据错配（如《借出去的魔力》S1E10 返回《佐罗 - S01E10》）执行剧名核心提取与校验；放行纯语言标签与同剧字幕，避免仅因共享 `SxxExx` 集号误放行异剧字幕，同时避免误杀英文原名外挂字幕
+  2. `FnMediaRepository.fetchStreamInfo` 解析 `subtitle_streams` 时按对应版本 `filePath`/`fileName` 剔除明显错配的异剧外挂字幕（保留内嵌字幕轨）
+  3. `TrackPreferenceMemoryStore` 与 `PlayerScreen` 在自动挂载和记忆字幕恢复中补充 `mediaHints` 校验
+- 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/NasSubtitleMatcher.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/TrackPreferenceMemoryStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 通过；归档至 `D:\GitHub\AniBox\release\AniBox-1.27.apk`（SHA-256 `4D513F09CAD501EFDE28784436E1DD132DFD39A733A6E307AE9C55EE4C077CD0`）并覆盖安装至 `127.0.0.1:16384`；模拟器实测《借出去的魔力》S1E10 详情页「媒体规格」中 `佐罗 - S01E10...ass` 已彻底剔除
+
+
+## lc-2933
+
+- 时间：2026-12-20 13:37
+- 摘要：
+  1. 双地址会话与自动故障转移：`FnSession` 新增 `lanServer`/`wanServer`/`routeMode` 及 `accountCacheKey`；`SessionStore` 向后兼容旧版单地址并支持同账号自动保留另一侧线路；`FnApiClient` 新增短超时带 `Authx` 签名的 `probeServer` 与请求期备用地址故障转移
+  2. 全局连接状态感知：新增 `FnConnectionManager` 监听 `ConnectivityManager.NetworkCallback` 与前后台恢复（补充 `ACCESS_NETWORK_STATE` 权限），`AUTO` 模式下内网优先（2.5s）、不可达自动切外网（3.5s）；`HomeScreen` 补齐 `.onFailure` 上报状态
+  3. 居中磨砂玻璃强弹窗：新增 `ConnectionSwitchDialog` 挂载在 `AppShell` 顶层（任意页面检测到网络环境变化弹出，点击遮罩不误关），支持直接填写/带入历史地址（含 `100.x` Tailscale/异地组网地址推荐到外网栏）并保存启用自动切换；新增 `FnRouteConfigDialog` 供账号页与播放器复用
+  4. 账号页、播放器与缓存解耦：`FnAccountDetailPage` 改为真实连接状态徽章并新增「线路策略 / 内网地址 / 外网地址 / 立即检测」；`PlayerScreen` 网络错误给出清晰中文提示并增加「切换线路」快捷按钮；`FnPosterImage`、`FnMediaRepository`（`img_disk_7d` / `fn_lib_*`）、`HomeScreen` 缓存 key 全部按 `accountCacheKey` 解耦线路
+- 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/FnSession.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnApiClient.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/AndroidManifest.xml`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/MainActivity.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/auth/SessionStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/auth/FnConnectionManager.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/ConnectionSwitchDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/FnPosterImage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/FnRouteConfigDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/FnAccountDetailPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/HomeScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`
+- 验证：`:app-mobile:assembleDebug` 通过；归档至 `D:\GitHub\AniBox\release\AniBox-1.27.apk`（SHA-256 `2C356ACD39EFC0C6A03617584D753E2DEB0884262AEF62D951BE296840FAD946`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `8534`）；实测首页零误报、账号页真实显示 `已连接 内网`、弹窗正确推荐历史 `100.66.1.2:17777`、`logcat` 无本应用崩溃
+
+
+## lc-2934
+
+- 时间：2026-12-20 13:43
+- 摘要：
+  1. 修复「立即检测连通性」无反馈：`FnConnectionManager` 新增 `isChecking` 与 `lastProbeSummary`，手动触发时立即切换为 `检测中…`（至少 350ms 可见反馈）并实测 RTT 延迟（双地址同时返回各自结果），`FnAccountDetailPage` 在该行右侧实时展示（如 `可达 7ms`）
+  2. 优化「检查手机端更新」页布局：`CheckUpdateDialog` 切换 `scrollable = false`，去掉更新日志 `heightIn(max = 220.dp)` 固定限制，改用自适应 `weight(1f)` 舒展填充剩余高度并支持内滚；底部「重新检查 / 前往官网」按钮固定贴合屏幕底部安全区
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/auth/FnConnectionManager.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/FnAccountDetailPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`
+- 验证：`:app-mobile:assembleDebug` 通过；归档至 `D:\GitHub\AniBox\release\AniBox-1.27.apk`（SHA-256 `C64DD98774260054D6DF3EDF6FD67D4516F43FF95654F4DC80A045186B6DC35A`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `9007`）；模拟器实测飞牛账号页显示 `可达 7ms`，检查更新页更新日志完整舒展、按钮贴底
+
+
+## lc-2935
+
+- 时间：2026-12-20 13:47
+- 摘要：
+  1. 独立自动递增 Build 号：新增 `android/app-mobile/build-number.properties`（基线 `28`），在 `build.gradle.kts` 中新增 `resolveAutoBuildNumber()`，仅在执行 `assemble*` / `bundle*` 打包任务时自动 `+1` 并写回文件，与 `versionName` 完全解耦；全端通过 `BuildConfig.VERSION_CODE` 统一展示
+- 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`
+- 验证：实测 `:app-mobile:assembleDebug` 自动将 `BUILD_NUMBER` 从 `28` 递增至 `29`；归档安装 `D:\GitHub\AniBox\release\AniBox-1.27.apk` 至 `127.0.0.1:16384`
+
+
+## lc-2936
+
+- 时间：2026-12-20 13:53
+- 摘要：
+  1. 手机端正式升版并发布 `v1.28`（Build `30`，自动由 `29 -> 30` 递增）：归档 `D:\GitHub\AniBox\release\AniBox-1.28.apk`（`47,149,990` 字节，SHA-256 `D2034DD58425A2D8E819CCEA81481E54F616C2D5D864695947DDD9BFAD45619E`）
+  2. 腾讯 CNB 发版：发布 `mobile-v1.28` 至 `anibox-releases/app` 并自动更新推送 `update-mobile.json`（更新日志已按要求移除「独立构建号」条目）
+  3. 官网发版（按指令跳过 GitHub）：上传 `AniBox-1.28.apk` 至 Cloudflare R2 `anibox-releases`，更新 KV `app:mobile:latest`，并同步部署官网静态页兜底直链与手机端 `v1.28` 更新日志
+- 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`（以及 `Fntv-net`: `web/src/pages/home.html`、`web/src/site/versions.js` 与构建产物）
+- 验证：CNB raw `update-mobile.json` 返回 `1.28`；CNB 与 CF R2 下载直链均 `HTTP 200` / `47,149,990` 字节；官网 Worker 版本 `b8c4c593-213f-46f2-b6e1-b30b3af367b7` 部署成功；模拟器 `127.0.0.1:16384` 已覆盖安装并冷启动（PID `9741`）
+
+
+## lc-2937
+
+- 时间：2026-12-20 13:59
+- 摘要：
+  1. 手机端更新源标签修复：`MobileApkUpdater.labelForUrl()` 补齐识别 `cnb.cool` 为「腾讯 CNB」（此前落入兜底分支误显为「镜像线路」），`690075.xyz` 改为「官网备用」，移除「CF 官网 / CF/镜像线路」等旧文案
+  2. 下载线路优先级排序：`MobileApkUpdater.selectOrderedSources()` 新增 `tierForUrl()`，优先按「腾讯 CNB → 官网备用 → 自建/Workers 镜像 → GitHub 兜底」层级排序，同级内按实测延迟择优
+  3. 官网接口兜底口径统一：`MobileUpdateChecker.fetchFromOfficialSite()` 优先读取 `cnbUrl`/`downloadUrl` 并按实际域名标注 `腾讯 CNB` / `官网备用` / `GitHub 兜底`，不再固定显示「官网 (CF)」
+  4. 检查更新页文案与源展示：`CheckUpdateDialog.kt` 改为「正在从腾讯 CNB 检查更新...」，移除「官网与镜像」旧文案，并在结果标题右侧清晰展示当前命中的更新源；同步更新 `MobileUpdatePromptDialog.kt` 注释
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileApkUpdater.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CheckUpdateDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdatePromptDialog.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 通过（`Build` 自动递增 `30 -> 31`）；归档至 `D:\GitHub\AniBox\release\AniBox-1.28.apk`（`47,150,514` 字节，SHA-256 `CE74A36217E8F2EE233AEF717C7F0A42479C463E75AA73583FD17D76F4BC45FD`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `10093`）；模拟器实测检查更新页显示 `v1.28 (Build 31)`、右侧显示 `腾讯 CNB` 且日志已为 `v1.28`
+
+
+
+

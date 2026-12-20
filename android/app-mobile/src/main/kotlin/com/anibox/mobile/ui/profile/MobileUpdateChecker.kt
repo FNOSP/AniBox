@@ -28,9 +28,9 @@ data class MobileReleaseResult(
 }
 
 /**
- * 手机端更新检查器（腾讯 CNB 独立清单优先，自建 CF 官网其次，直连 GitHub 最后兜底）：
+ * 手机端更新检查器（腾讯 CNB 独立清单优先，官网版本接口其次，直连 GitHub 最后兜底）：
  * 1. 第一优先级：腾讯 CNB 独立静态清单 `update-mobile.json`（国内三网直连免鉴权）；
- * 2. 第二优先级：自建 CF 官网 `https://690075.xyz/api/app-version`（读取 `mobile` 节点）；
+ * 2. 第二优先级：官网接口 `https://690075.xyz/api/app-version`（读取 `mobile` 节点）；
  * 3. 第三优先级：直连 GitHub Releases API 兜底（优先从 `.apk` 提取版本号并仅截取手机端章节）。
  */
 object MobileUpdateChecker {
@@ -205,13 +205,16 @@ object MobileUpdateChecker {
         })?.groupValues?.getOrNull(1).orEmpty()
         if (ver.isBlank()) return null
 
+        val cnbUrl = mobile.optString("cnbUrl", "")
+            .ifBlank { mobile.optString("downloadUrl", "") }
+            .trim()
         val cfUrl = mobile.optString("cfUrl", "").ifBlank { mobile.optString("url", "") }.trim()
         val mirrorUrl = mobile.optString("mirrorUrl", "").trim()
         val githubUrl = mobile.optString("githubUrl", "").trim()
-        val primaryUrl = cfUrl.ifBlank { mirrorUrl }.ifBlank { githubUrl }
+        val primaryUrl = cnbUrl.ifBlank { cfUrl }.ifBlank { mirrorUrl }.ifBlank { githubUrl }
         if (primaryUrl.isBlank()) return null
 
-        val fallbacks = listOf(cfUrl, mirrorUrl, githubUrl)
+        val fallbacks = listOf(cnbUrl, cfUrl, mirrorUrl, githubUrl)
             .filter { it.isNotBlank() && it != primaryUrl }
             .distinct()
 
@@ -220,6 +223,12 @@ object MobileUpdateChecker {
             .ifBlank { mobile.optString("updatedAt", "") }
             .ifBlank { mobile.optString("date", "") }
             .ifBlank { root.optString("updatedAt", "") }
+
+        val label = when {
+            primaryUrl.contains("cnb.cool", ignoreCase = true) -> "腾讯 CNB"
+            primaryUrl.contains("github.com", ignoreCase = true) -> "GitHub 兜底"
+            else -> "官网备用"
+        }
 
         return MobileReleaseResult(
             hasMobileRelease = true,
@@ -230,7 +239,7 @@ object MobileUpdateChecker {
             notes = mobile.optString("notes", "").trim().take(1200),
             apkDownloadUrl = primaryUrl,
             fallbackUrls = fallbacks,
-            sourceLabel = "官网 (CF)",
+            sourceLabel = label,
             htmlUrl = mobile.optString("htmlUrl", MobileReleaseResult.OFFICIAL_SITE_URL)
                 .ifBlank { MobileReleaseResult.OFFICIAL_SITE_URL },
         )

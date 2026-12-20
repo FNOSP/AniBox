@@ -18,6 +18,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // [lc-1561] 自建弹幕接口默认开启：地址留空即用随包内置源（本地 danmu_api）
   danmuApiEnabled: true,
   danmuMultiAggregate: true,
+  danmuMultiPlatforms: ["bilibili", "tencent", "youku", "iqiyi", "mango", "migu", "renren"],
+  danmuMultiMaxCount: 50000,
   danmuTencentEnabled: true,
   danmuIqiyiEnabled: true,
   danmuYoukuEnabled: false,

@@ -683,6 +683,10 @@ export type AppSettings = {
   danmuApiEnabled: boolean;
   /** 自建弹幕源多元聚合开关（默认开启）：并发拉取同作品多个平台官方条目并去重合并 */
   danmuMultiAggregate?: boolean;
+  /** 多元聚合允许的平台键列表（空 = 全部平台） */
+  danmuMultiPlatforms?: string[];
+  /** 单集多元聚合最高条数上限（0 = 不限，默认 50000） */
+  danmuMultiMaxCount?: number;
   /** [lc-2353] 腾讯视频弹幕源（360kan 取 vid → dm.video.qq.com）。默认开。
    *  与自建源/B站/弹弹play 并行叠加，命中即按条目去重合并。 */
   danmuTencentEnabled?: boolean;

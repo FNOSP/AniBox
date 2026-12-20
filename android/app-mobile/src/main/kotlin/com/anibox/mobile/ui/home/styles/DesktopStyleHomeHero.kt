@@ -24,7 +24,9 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -53,10 +55,13 @@ internal fun DesktopStyleHomeHero(
     baseBg: Color,
     repository: FnMediaRepository?,
     session: FnSession?,
+    autoPlayPaused: Boolean = false,
+    cycleDurationMs: Int = 8000,
     onOpenPlayer: (String) -> Unit,
     onOpenDetail: (String) -> Unit,
 ) {
     val layout = LocalAniBoxLayout.current
+    val scope = rememberCoroutineScope()
     // 真平板大屏（如小米平板 701dp 高）按精确 7:3 黄金比例：主轮播图占 70%，下方 30% 刚刚好完整容纳继续观看模块
     val heroHeight = if (layout.heightDp >= 600) {
         (layout.heightDp * 0.70f).coerceIn(420f, 660f).dp
@@ -291,25 +296,19 @@ internal fun DesktopStyleHomeHero(
             }
         }
 
-        if (slides.size > 1) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 28.dp, bottom = if (layout.heightDp >= 600) 34.dp else 22.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                slides.indices.forEach { i ->
-                    val active = pagerState.currentPage == i
-                    Box(
-                        modifier = Modifier
-                            .width(if (active) 20.dp else 5.dp)
-                            .height(5.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (active) 0.92f else 0.34f)),
-                    )
-                }
-            }
-        }
+        HeroProgressDots(
+            count = slides.size,
+            currentPage = pagerState.currentPage,
+            cycleDurationMs = cycleDurationMs,
+            paused = autoPlayPaused,
+            dotSize = 5.dp,
+            activeWidth = 28.dp,
+            onSelectPage = { idx ->
+                scope.launch { pagerState.animateScrollToPage(idx) }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 28.dp, bottom = if (layout.heightDp >= 600) 29.dp else 17.dp),
+        )
     }
 }

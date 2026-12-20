@@ -311,6 +311,7 @@ fun HomeShowcaseLayout(
                 verticalArrangement = Arrangement.spacedBy(if (layout.isTablet) 14.dp else layout.sectionGap),
             ) {
             item {
+                val heroAutoPlayPaused = !autoPlayActive || !isAppResumed || isHeroDragged
                 if (layout.isTablet) {
                     DesktopStyleHomeHero(
                         slides = feed.slides,
@@ -318,6 +319,8 @@ fun HomeShowcaseLayout(
                         baseBg = baseBg,
                         repository = repository,
                         session = session,
+                        autoPlayPaused = heroAutoPlayPaused,
+                        cycleDurationMs = 8000,
                         onOpenPlayer = onOpenPlayer,
                         onOpenDetail = onOpenDetail,
                     )
@@ -349,6 +352,8 @@ fun HomeShowcaseLayout(
                             baseBg = baseBg,
                             repository = repository,
                             session = session,
+                            autoPlayPaused = heroAutoPlayPaused,
+                            cycleDurationMs = 8000,
                             onOpenDetail = onOpenDetail,
                         )
                         // 顶部柔和渐隐状态栏保护罩，确保白色状态栏时间与电量图标在任意颜色海报上均清晰可读

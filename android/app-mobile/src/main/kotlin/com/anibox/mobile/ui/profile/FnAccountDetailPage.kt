@@ -17,6 +17,10 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
 import com.anibox.mobile.R
+import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
@@ -45,6 +50,7 @@ fun FnAccountDetailPage(
     onDismiss: () -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    var confirmLogout by remember { mutableStateOf(false) }
 
     ProfileSubPageScaffold(
         title = "飞牛账号",
@@ -150,8 +156,7 @@ fun FnAccountDetailPage(
                     .fillMaxWidth()
                     .glasmioPressScale(0.98f)
                     .clickable {
-                        onLogout()
-                        onDismiss()
+                        confirmLogout = true
                     }
                     .padding(vertical = 15.dp),
                 contentAlignment = Alignment.Center,
@@ -164,5 +169,21 @@ fun FnAccountDetailPage(
                 )
             }
         }
+    }
+
+    if (confirmLogout) {
+        LiquidConfirmDialog(
+            title = "退出飞牛账号",
+            message = "退出后将断开与当前服务器的连接，确定要退出吗？",
+            confirmText = "退出",
+            cancelText = "取消",
+            destructive = true,
+            onConfirm = {
+                confirmLogout = false
+                onLogout()
+                onDismiss()
+            },
+            onDismiss = { confirmLogout = false },
+        )
     }
 }

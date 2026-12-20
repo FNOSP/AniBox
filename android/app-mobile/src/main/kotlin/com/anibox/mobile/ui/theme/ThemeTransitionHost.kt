@@ -83,6 +83,7 @@ fun ThemeTransitionHost(
     var revealOrigin by remember { mutableStateOf(Offset.Zero) }
     var targetWillBeDark by remember { mutableStateOf(isDark) }
     var isAnimating by remember { mutableStateOf(false) }
+    var capturingSnapshot by remember { mutableStateOf(false) }
     val revealProgress = remember { Animatable(0f) }
 
     val currentIsDark by rememberUpdatedState(isDark)
@@ -116,7 +117,11 @@ fun ThemeTransitionHost(
             targetWillBeDark = !currentIsDark
 
             scope.launch {
+                // 按需开启单帧录制，平时完全不走 captureLayer 离屏渲染，消除常驻每帧开销
+                capturingSnapshot = true
+                withFrameNanos { }
                 val snapshot = runCatching { captureLayer.toImageBitmap() }.getOrNull()
+                capturingSnapshot = false
                 if (snapshot == null) {
                     isAnimating = false
                     currentCommitToggle()
@@ -164,12 +169,18 @@ fun ThemeTransitionHost(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .drawWithContent {
-                        captureLayer.record {
-                            this@drawWithContent.drawContent()
+                    .then(
+                        if (capturingSnapshot) {
+                            Modifier.drawWithContent {
+                                captureLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(captureLayer)
+                            }
+                        } else {
+                            Modifier
                         }
-                        drawLayer(captureLayer)
-                    },
+                    ),
             ) {
                 content()
             }

@@ -57,6 +57,7 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.network.DiscoverClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.SkeletonBox
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
@@ -125,7 +126,7 @@ fun DiscoverFlowContent(
             }
         } else if (DiscoverClient.MARQUEE_SHELF.key in loadingKeys) {
             item {
-                DiscoverShelfSkeleton(heightDp = 190)
+                DiscoverShelfSkeleton(heightDp = 190, isBanner = true)
             }
         }
 
@@ -655,19 +656,54 @@ private fun ScorePill(
 }
 
 @Composable
-private fun DiscoverShelfSkeleton(heightDp: Int) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(heightDp.dp)
-            .padding(horizontal = 16.dp)
-            .liquidGlassSurface(cornerRadius = 16.dp, isDark = AniBoxColors.palette.isDark),
-        contentAlignment = Alignment.Center,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(22.dp),
-            color = AniBoxColors.palette.primary,
-            strokeWidth = 2.2.dp,
+private fun DiscoverShelfSkeleton(heightDp: Int, isBanner: Boolean = false) {
+    val isDark = AniBoxColors.palette.isDark
+    if (isBanner) {
+        SkeletonBox(
+            isDark = isDark,
+            cornerRadius = 18.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(heightDp.dp)
+                .padding(horizontal = 16.dp),
         )
+    } else {
+        val cardWidth = LocalAniBoxLayout.current.posterRailCardWidth
+        val posterHeight = (heightDp - 34).coerceAtLeast(120).dp
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            repeat(4) {
+                Column(
+                    modifier = Modifier.width(cardWidth),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SkeletonBox(
+                        isDark = isDark,
+                        cornerRadius = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(posterHeight),
+                    )
+                    SkeletonBox(
+                        isDark = isDark,
+                        cornerRadius = 5.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.76f)
+                            .height(11.dp),
+                    )
+                    SkeletonBox(
+                        isDark = isDark,
+                        cornerRadius = 5.dp,
+                        modifier = Modifier
+                            .fillMaxWidth(0.45f)
+                            .height(9.dp),
+                    )
+                }
+            }
+        }
     }
 }

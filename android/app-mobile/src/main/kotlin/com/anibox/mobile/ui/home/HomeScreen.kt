@@ -67,6 +67,9 @@ fun HomeScreen(
     val mdblistClient = remember { MdblistRatingsClient(BuildConfig.FNTV_BGM_SECRET) }
     var pullRefreshTick by remember { mutableIntStateOf(0) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var initialLoadDone by remember(cacheKey) {
+        mutableStateOf(cacheKey != null && HomeMemoryCache.cacheKey == cacheKey && HomeMemoryCache.data != null)
+    }
 
     LaunchedEffect(session?.server, session?.token, refreshSignal, pullRefreshTick) {
         if (session == null) {
@@ -78,6 +81,7 @@ fun HomeScreen(
             heroRatings = emptyMap()
             heroEnrich = emptyMap()
             isRefreshing = false
+            initialLoadDone = false
             return@LaunchedEffect
         }
         try {
@@ -99,8 +103,9 @@ fun HomeScreen(
                     homeData = data
                     HomeMemoryCache.cacheKey = cacheKey
                     HomeMemoryCache.data = data
+                    initialLoadDone = true
 
-                    // 后台逐条并发补拉 TMDB 透明 Logo、状态/集数与 MDBList 评分：单条到位即刻更新，不再等全部 awaitAll() 阻塞
+                    // 后台并发补拉 TMDB 透明 Logo、状态/集数与 MDBList 评分：单条合并更新，避免连续触发多次整树重组
                     Log.d("AniBoxLogo", "configured=${tmdbLogoClient.isConfigured} heroCount=${data.heroItems.size}")
                     if (tmdbLogoClient.isConfigured && data.heroItems.isNotEmpty()) {
                         coroutineScope {
@@ -117,6 +122,12 @@ fun HomeScreen(
                                         "AniBoxLogo",
                                         "title=${hero.title} hit=${enrich.logoUrl != null} tmdbId=${enrich.tmdbId} status=${enrich.statusLabel} eps=${enrich.episodeCount}",
                                     )
+                                    val tid = enrich.tmdbId
+                                    val ratings = if (tid != null && tid > 0 && mdblistClient.isConfigured) {
+                                        mdblistClient.fetchRatings(tmdbId = tid, isMovie = isMovie)
+                                    } else {
+                                        emptyList()
+                                    }
                                     if (!enrich.logoUrl.isNullOrBlank()) {
                                         LogoUrlCache.put(
                                             context = context,
@@ -127,7 +138,7 @@ fun HomeScreen(
                                             year = hero.releaseYear,
                                         )
                                         val cur = homeData
-                                        if (cur != null) {
+                                        if (cur != null && cur.heroItems.any { it.guid == hero.guid && it.logoPath != enrich.logoUrl }) {
                                             val next = cur.copy(
                                                 heroItems = cur.heroItems.map { item ->
                                                     if (item.guid == hero.guid && item.logoPath != enrich.logoUrl) {
@@ -141,16 +152,16 @@ fun HomeScreen(
                                             HomeMemoryCache.data = next
                                         }
                                     }
-                                    heroEnrich = heroEnrich + (hero.guid to enrich)
-                                    HomeMemoryCache.heroEnrich = heroEnrich
-
-                                    val tid = enrich.tmdbId
-                                    if (tid != null && tid > 0 && mdblistClient.isConfigured) {
-                                        val ratings = mdblistClient.fetchRatings(tmdbId = tid, isMovie = isMovie)
-                                        if (ratings.isNotEmpty()) {
-                                            heroRatings = heroRatings + (hero.guid to ratings)
-                                            HomeMemoryCache.heroRatings = heroRatings
-                                        }
+                                    val prevEnrich = heroEnrich[hero.guid]
+                                    if (prevEnrich != enrich) {
+                                        val nextEnrich = heroEnrich + (hero.guid to enrich)
+                                        heroEnrich = nextEnrich
+                                        HomeMemoryCache.heroEnrich = nextEnrich
+                                    }
+                                    if (ratings.isNotEmpty() && heroRatings[hero.guid] != ratings) {
+                                        val nextRatings = heroRatings + (hero.guid to ratings)
+                                        heroRatings = nextRatings
+                                        HomeMemoryCache.heroRatings = nextRatings
                                     }
                                 }
                             }
@@ -159,6 +170,7 @@ fun HomeScreen(
                 }
         } finally {
             isRefreshing = false
+            initialLoadDone = true
         }
     }
 
@@ -174,6 +186,8 @@ fun HomeScreen(
                 onOpenLogin = onOpenLogin,
                 onJumpToDiscover = onJumpToDiscover,
             )
+        } else if (homeData == null && !initialLoadDone) {
+            HomeLoadingSkeleton(modifier = Modifier.fillMaxSize())
         } else {
             HomeShowcaseLayout(
                 style = HomeStyle.PORTRAIT_FULL,

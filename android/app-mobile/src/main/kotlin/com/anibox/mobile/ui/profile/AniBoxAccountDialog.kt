@@ -59,6 +59,7 @@ import com.anibox.core.network.AniBoxAccountDevice
 import com.anibox.core.network.AniBoxAccountSession
 import com.anibox.core.network.AniBoxPendingRegister
 import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -510,6 +511,7 @@ private fun AniBoxAccountManageDialog(
     var devices by remember { mutableStateOf<List<AniBoxAccountDevice>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
+    var confirmLogout by remember { mutableStateOf(false) }
 
     LaunchedEffect(session.token) {
         client.fetchMe(session).onSuccess { refreshed ->
@@ -636,14 +638,7 @@ private fun AniBoxAccountManageDialog(
                     .background(palette.danger.copy(alpha = 0.14f))
                     .border(0.6.dp, palette.danger.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
                     .clickable(enabled = !busy) {
-                        busy = true
-                        scope.launch {
-                            client.logout(session.token)
-                            store.clear()
-                            onSessionChanged(null)
-                            busy = false
-                            onDismiss()
-                        }
+                        confirmLogout = true
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -654,5 +649,28 @@ private fun AniBoxAccountManageDialog(
                     color = palette.danger,
                 )
             }
+    }
+
+    if (confirmLogout) {
+        LiquidConfirmDialog(
+            title = "退出 AniBox 账号",
+            message = "退出后将清除本机登录态，确定要退出吗？",
+            confirmText = "退出",
+            cancelText = "取消",
+            destructive = true,
+            busy = busy,
+            onConfirm = {
+                confirmLogout = false
+                busy = true
+                scope.launch {
+                    client.logout(session.token)
+                    store.clear()
+                    onSessionChanged(null)
+                    busy = false
+                    onDismiss()
+                }
+            },
+            onDismiss = { confirmLogout = false },
+        )
     }
 }

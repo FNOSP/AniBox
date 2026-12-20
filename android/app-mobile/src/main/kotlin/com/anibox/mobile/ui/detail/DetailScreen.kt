@@ -346,10 +346,10 @@ fun DetailScreen(
             session = session,
             path = effectivePoster,
             width = 96,
+            blurRadiusPx = 10,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .blur(28.dp)
                 .alpha(if (palette.isDark) 0.64f else 0.52f),
         )
         Box(

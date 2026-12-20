@@ -86,18 +86,40 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 		return
 	}
 	cloudType := 0
+	cloudIsVIP := true
 	if cs, ok := st["cloud_storage_info"].(map[string]any); ok {
 		if disabled, _ := cs["disabled"].(bool); disabled {
 			return
 		}
 		cloudType = int(numAt(cs, "cloud_storage_type"))
+		if v, exists := cs["is_vip"]; exists {
+			if b, ok := v.(bool); ok {
+				cloudIsVIP = b
+			}
+		}
 	}
 	dlList, _ := st["direct_link_qualities"].([]any)
-	var chosen map[string]any
+	validDL := make([]map[string]any, 0, len(dlList))
 	for _, it := range dlList {
 		if m, ok := it.(map[string]any); ok && strings.TrimSpace(strAt(m, "url")) != "" {
-			chosen = m
-			break
+			validDL = append(validDL, m)
+		}
+	}
+	var chosen map[string]any
+	if len(validDL) > 0 {
+		chosen = validDL[0]
+		// 夸克非 VIP：跳过被限速至 ~50KB/s 的原画下载直链（dl-pc-*），优先选用在线播放流（video-play-*）
+		if cloudType == fnCloudTypeQuark && !cloudIsVIP && len(validDL) > 1 {
+			for _, m := range validDL {
+				res := strings.TrimSpace(strAt(m, "resolution"))
+				rawU := strings.ToLower(strings.TrimSpace(strAt(m, "url")))
+				isThrottledOrig := res == "原画" || strings.EqualFold(res, "original") ||
+					strings.Contains(rawU, "://dl-pc-") || strings.Contains(rawU, "://dl-")
+				if !isThrottledOrig {
+					chosen = m
+					break
+				}
+			}
 		}
 	}
 	// 部分 STRM 源不填 direct_link_qualities，直链在 qualities[0].url 中，兜底提取外链

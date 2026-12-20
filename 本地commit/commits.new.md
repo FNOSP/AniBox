@@ -25194,3 +25194,14 @@ esourcespp.asar`
   3. 同步重编 `third_party/proxy/proxy.exe` 与手机端 `release/AniBox-1.29.apk`（Build 48；模拟器 `127.0.0.1:16384` 当前未启动，待启动后安装）
 - 主要文件：`proxy/internal/logic/register.go`、`proxy/pkg/fnapi/api.go`、`proxy/internal/logic/api/playvideo.go`、`src-tauri/src/proxy.rs`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`fpk/src/go/internal/bridge/webapp_stream_strm_sub.go`
 - 验证：`node tests/verify_proxy_quark.mjs` 6/6 通过；`cargo check --lib` 0 错误通过；手机端 `:app-mobile:assembleDebug` 构建并归档成功（模拟器 `127.0.0.1:16384` 未启动）
+
+
+## lc-2958
+
+- 时间：2026-12-20 22:51
+- 摘要：
+  1. 根因彻底定位（真实飞牛实测）：非 VIP 夸克网盘（`cloud_storage_type=4 && is_vip=false`）在飞牛 `/v/api/v1/stream` 返回 2 条 `direct_link_qualities`——`[0] 原画`（`dl-pc-*`）被夸克硬限速至 ~50 KB/s，而 `[1] 流畅`（`video-play-*`）实测首 1MB 可达 1851 KB/s、持续 246 KB/s+（是播放码率的 10 倍以上），飞牛官方影视正是在非 VIP 时优先走 `[1]` 在线播放流
+  2. 三端统一选链修复：桌面端（`proxy/internal/logic/api/playvideo.go`）、Web 端（`fpk/src/go/internal/bridge/webapp_stream_strm_sub.go`）、手机端（`android/core-network/.../FnMediaRepository.kt`）在检测到 `cloud_storage_type=4 && is_vip=false` 且存在多条有效直链时，自动跳过限速的 `dl-pc-*` / `原画` 下载直链，优先选用不限速的 `video-play-*` 在线流；VIP/SVIP（`is_vip=true`）仍保持选用 `[0]` 原画
+  3. 升级桌面 Go 代理健康版本至 `20261220-quark-v4`（`register.go` / `proxy.rs`），并重新编译更新 `third_party/proxy/proxy.exe` 与手机端 `release/AniBox-1.29.apk`（Build 49）
+- 主要文件：`proxy/internal/logic/api/playvideo.go`、`proxy/internal/logic/register.go`、`src-tauri/src/proxy.rs`、`fpk/src/go/internal/bridge/webapp_stream_strm_sub.go`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`
+- 验证：`node tests/verify_proxy_quark.mjs` 6/6 通过；真实飞牛实测命中 `video-play-m3-zb.drive.quark.cn`（30.5MB，246KB/s 持续 / 1851KB/s 首段突发，秒开不卡）；Web 端 `go test ./internal/bridge -run TestDirect` 通过；`cargo check --lib` 0 错误通过；手机端 `:app-mobile:assembleDebug` 构建并归档成功（模拟器 `127.0.0.1:16384` 未启动）

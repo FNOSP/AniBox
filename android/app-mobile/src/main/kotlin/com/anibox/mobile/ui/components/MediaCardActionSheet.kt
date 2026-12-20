@@ -67,6 +67,7 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.launch
 
 /**
@@ -642,6 +643,8 @@ private fun AniBoxGlassDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    val layout = LocalAniBoxLayout.current
+    val cardMaxWidth = if (layout.isTablet) 420.dp else 368.dp
     val accentColor = if (danger) palette.danger else palette.primary
     val accentBg = if (danger) palette.danger.copy(alpha = 0.14f) else palette.primarySoft
 
@@ -651,9 +654,9 @@ private fun AniBoxGlassDialog(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
                 .padding(horizontal = 24.dp)
-                .widthIn(max = 368.dp)
+                .widthIn(max = cardMaxWidth)
+                .fillMaxWidth()
                 .liquidGlassSurface(cornerRadius = 22.dp, isDark = palette.isDark, strong = true)
                 .background(palette.bg1.copy(alpha = if (palette.isDark) 0.90f else 0.94f))
                 .padding(18.dp),

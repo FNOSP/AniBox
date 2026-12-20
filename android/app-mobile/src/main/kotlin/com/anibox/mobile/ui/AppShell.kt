@@ -211,6 +211,7 @@ fun AppShell(
             !profileSubPageOpen &&
             pendingUpdatePrompt == null &&
             confirmDialogHost.activeRequest == null &&
+            !showConnectionDialog &&
             !showExitAppConfirm,
     ) {
         showExitAppConfirm = true

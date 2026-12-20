@@ -76,6 +76,7 @@ import com.anibox.mobile.ui.components.MediaActionStateBus
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1074,6 +1075,8 @@ private fun EpGlassDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    val layout = LocalAniBoxLayout.current
+    val cardMaxWidth = if (layout.isTablet) 480.dp else 440.dp
     val headerTint = if (dangerHeader) palette.danger else palette.primary
     val headerBg = if (dangerHeader) palette.danger.copy(alpha = 0.14f) else palette.primarySoft
 
@@ -1083,8 +1086,9 @@ private fun EpGlassDialog(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 440.dp)
+                .padding(horizontal = 20.dp)
+                .widthIn(max = cardMaxWidth)
+                .fillMaxWidth()
                 .liquidGlassSurface(
                     cornerRadius = 22.dp,
                     isDark = palette.isDark,

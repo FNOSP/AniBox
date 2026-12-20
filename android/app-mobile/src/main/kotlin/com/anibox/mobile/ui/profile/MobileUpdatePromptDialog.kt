@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -71,6 +73,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -93,7 +96,10 @@ fun MobileUpdatePromptDialog(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val palette = AniBoxColors.palette
+    val layout = LocalAniBoxLayout.current
     val isDark = palette.isDark
+    val cardMaxWidth = if (layout.isTablet) 460.dp else 408.dp
+    val notesMaxHeight = if (layout.isTablet && layout.heightDp <= 700) 180.dp else 256.dp
     val scope = rememberCoroutineScope()
     val hasRealtimeBlur = backdropLayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
@@ -218,13 +224,15 @@ fun MobileUpdatePromptDialog(
             ) {
                 if (!downloading) onDismiss()
             }
-            .padding(horizontal = 22.dp),
+            .padding(horizontal = 22.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
+                .widthIn(max = cardMaxWidth)
                 .fillMaxWidth()
-                .widthIn(max = 408.dp)
                 .onGloballyPositioned { cardOriginInRoot = it.positionInRoot() }
                 .clip(outerShape)
                 .clickable(
@@ -433,7 +441,7 @@ fun MobileUpdatePromptDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 64.dp, max = 256.dp)
+                            .heightIn(min = 64.dp, max = notesMaxHeight)
                             .verticalScroll(rememberScrollState()),
                     ) {
                         ReleaseNotesView(notes = release.notes)

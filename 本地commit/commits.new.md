@@ -24896,5 +24896,19 @@ esourcespp.asar`
 - 验证：`:app-mobile:assembleDebug` 通过（`Build` 自动递增 `30 -> 31`）；归档至 `D:\GitHub\AniBox\release\AniBox-1.28.apk`（`47,150,514` 字节，SHA-256 `CE74A36217E8F2EE233AEF717C7F0A42479C463E75AA73583FD17D76F4BC45FD`）并覆盖安装至 `127.0.0.1:16384` 冷启动（PID `10093`）；模拟器实测检查更新页显示 `v1.28 (Build 31)`、右侧显示 `腾讯 CNB` 且日志已为 `v1.28`
 
 
+## lc-2938
+
+- 时间：2026-12-20 14:10
+- 摘要：
+  1. 电影自动匹配挂载修复：`write_play_meta` 新增 `mediaType` 字段（透传飞牛媒体类型），MPV `uosc_danmaku/main.lua` 区分已刮削电影（`Movie`）与未刮削个人视频（`Video`），电影按 `ep=0` 自动触发自建源/B站匹配，解决《沙丘》《什么意思夫妇》等电影必须手动搜索点选才能挂载的问题
+  2. 内置零配置自建源判定修复：`danmaku_shim.rs` 配置桥新增 `selfHostedReady` 字段，`dandanplay.lua` 的 `dd_self_hosted_configured()` 优先读取该字段，避免留空走内置实例且未登录 B 站时被 `DD_AUTO_PREFERRED` 误跳过
+  3. 新增「自建源多元聚合」开关（`danmu_multi_aggregate` / `danmuMultiAggregate`，默认开启）：在 Node 引擎（`danmu-api.cjs` + `bili-runner.cjs` + `danmaku-shim.cjs` + `danmu-api-deps.cjs`）与 Rust 引擎（`danmaku/client.rs` + `types.rs` + `server.rs` + `mod.rs`）双端实现同作品多平台官方条目按平台去重、并发拉取（最多 6 平台）、`<d p="...">text</d>` 条目级去重合并及 `aggregated_from` 平台明细展示
+  4. 手动搜索一键聚合全部自建源：`menu.lua` 自建源命中 ≥2 条时置顶新增「⭐ 一键聚合全部自建源（共 N 个）」菜单项，走 `dmapi-all:` 伪 bvid 路由至 `danmuApi.fetchByIds()` 并发合并；同时在 `dandanplay.lua` 的 `add_danmaku_source_local()` 增加防自删保护
+  5. 补齐外部平台弹幕源开关接线：修复 `lib.rs` 中 `get_settings` / `set_settings` 此前未读写 `danmuTencentEnabled` / `danmuIqiyiEnabled` / `danmuYoukuEnabled` 的缺陷，并通过 `as_object_mut()` 插入规避 `json!` 宏递归深度上限
+- 主要文件：`src-tauri/src/config.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/danmaku_shim.rs`、`src-tauri/src/danmaku/mod.rs`、`src-tauri/src/danmaku/types.rs`、`src-tauri/src/danmaku/client.rs`、`src-tauri/src/danmaku/server.rs`、`src-tauri/assets/danmu-api-deps.cjs`、`src-tauri/assets/danmu-api.cjs`、`src-tauri/assets/bili-runner.cjs`、`src-tauri/assets/danmaku-shim.cjs`、`src/types.ts`、`src/lib/settings.ts`、`src/components/settings/SettingsPanel.tsx`；以及本地 `third_party/fntv-mpv/portable_config/scripts/uosc_danmaku/`（不入库）下的 `main.lua`、`apis/dandanplay.lua`、`modules/menu.lua`
+- 验证：`cargo test --lib danmaku` 41/41 通过；`npx tsc --noEmit` 通过；4 个 `.cjs` 文件 `node --check` 通过；`node tests/verify_multi_aggregate.mjs` 验证多元聚合开启（3 平台去重为 4 条）、关闭（仅首个 2 条）、`dmapi-all:` 一键聚合（3 条目去重为 4 条）全部通过；Lua 语法校验与真机 MPV 播放验收未执行（本机无独立 `lua`/`luac`）
+
+
+
 
 

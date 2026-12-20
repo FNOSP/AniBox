@@ -25113,3 +25113,43 @@ esourcespp.asar`
   3. 前端海报卡片回退：`src/components/common/PosterCard.tsx` 增加 `imgError` 状态并在 `onError` / `imgRefCb`（`complete && naturalWidth === 0`）时回退渲染 `.poster-empty` 占位图标，避免裸露浏览器原生破图图标
 - 主要文件：`src-tauri/src/imgproto.rs`、`src-tauri/src/disk_cache.rs`、`src/components/common/PosterCard.tsx`
 - 验证：`cargo test --lib -- imgproto::tests disk_cache::tests::empty_bytes_rejected_and_purged` 9 passed / 0 failed / 1 ignored；`npx tsc --noEmit` 通过
+
+
+## lc-2950
+
+- 时间：2026-12-20 19:28
+- 摘要：
+  1. 精简播放器「播放倍速」侧边抽屉：移除冗余预设列表与长按倍速预设胶囊，仅保留对称统一的「自定义倍速」和「长按倍速」双滑块 + `-0.1x / 复位 / +0.1x` 极简布局
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSideSheet.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功；归档 `release/AniBox-1.28.apk` 并已覆盖安装及冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2951
+
+- 时间：2026-12-20 19:34
+- 摘要：
+  1. 手机端发布升版：`android/app-mobile/build.gradle.kts` 将 `versionName` 由 `1.28` 提升至 `1.29`（`versionCode` 自动递增至 `46`）
+  2. 新增 `docs/wiki/CHANGELOG_mobile_v1.29.md` 编写手机端 v1.29 完整更新日志（带标准 `## 📱 手机端 v1.29` 防误报标题）
+- 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`、`docs/wiki/CHANGELOG_mobile_v1.29.md`
+- 验证：`:app-mobile:assembleDebug` 构建成功；归档 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并已覆盖安装及冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2952
+
+- 时间：2026-12-20 19:55
+- 摘要：
+  1. 桌面端首页轮播升级为 WebGL 水波纹幕布转场：新增 `src/components/home/HeroRippleBackdrop.tsx`，1:1 复刻双频正弦水波纹幕布、反向折射畸变、`coverUv` 等比居中裁剪与冷白高光着色器；静止时零 GPU/CPU 开销并保留既有 Ken Burns 呼吸，切页期间 900ms 硬件加速揭开，WebGL 不可用或开启减弱动效时自动静默降级
+  2. `src/components/home/SpotlightHero.tsx` 接入 `HeroRippleBackdrop` 替代旧双槽背景推镜，新增前后相邻剧照后台预解码（`prefetchRippleImage`）实现切页 0ms 命中纹理，保留全部暗角羽化、动态海报环境光、前景悬浮立卡与右侧竖排进度点
+- 主要文件：`src/components/home/HeroRippleBackdrop.tsx`、`src/components/home/SpotlightHero.tsx`
+- 验证：`npx tsc --noEmit` 0 错误；`npm run build`（`tsc && vite build`）构建通过
+
+
+## lc-2945
+
+- 时间：2026-12-20 20:19
+- 摘要：
+  1. 手机端（进程内播放链路追踪）：新增 `MobilePlayTracer.kt` 环形内存日志，绕开 OPPO/ColorOS 等系统屏蔽第三方 App logcat 的限制，记录 `/v/api/v1/stream` 返回结构、探活状态码、回退路径、mpv `loadfile`/`FILE_LOADED`/`END_FILE`/报错，并自动附带至诊断报告顶部 `=== PLAYBACK TRACE ===`
+  2. 手机端（夸克网盘三级回退与超时保护）：`FnMediaRepository.kt` 同时按 `cloud_storage_type == 4` 与 `quark.cn/uc.cn` 域名识别夸克直链，探活与 `StrmResolver` 均增加总超时封顶（8s）避免长时间黑屏；直链与重签均失败时依次探测飞牛 NAS `/media/range/` 与兜底飞牛服务端转码 `POST /v/api/v1/play/play` HLS 流；修复外域 302 命中夸克域名时清空 UA/Referer 的问题
+  3. 手机端（编译归档与模拟器验收）：保持 `versionName = "1.29"` 不变，构建 `1.29 (Build 47)` 归档至 `release/AniBox-1.29.apk` 并安装、冷启动拉起模拟器 `127.0.0.1:16384`
+- 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/MobilePlayTracer.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileDiagnosticsCollector.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功；`release/AniBox-1.29.apk` 已安装并冷启动拉起模拟器 `127.0.0.1:16384`

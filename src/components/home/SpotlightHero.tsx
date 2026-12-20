@@ -44,10 +44,10 @@ import type { ChromeTone, MediaItem, PlayTarget } from "../../types";
 
 /** 自动轮播单张停留时长（ms），与 CSS --sphot-cycle 严格同源 */
 const AUTO_MS = 7000;
-/** 银幕背景物理弹簧推镜时长（ms） */
+/** 水波纹幕布转场时长（ms） */
 const BG_SPRING_MS = 960;
-/** 旧前景幽灵退场回收时长（ms，略大于 280ms 抽离动画，防中途闪烁） */
-const EXIT_GHOST_MS = 320;
+/** 旧前景幽灵退场回收时长（ms，覆盖水波扫过左侧竖屏封面 480ms 延迟 + 220ms 退场） */
+const EXIT_GHOST_MS = 760;
 
 type StageSnapshot = {
   key: number;
@@ -418,13 +418,14 @@ export function SpotlightHero({
       data-dir={slideDir}
       style={heroVars}
     >
-      {/* 1. WebGL 水波纹幕布背景转场（静止时零 GPU 开销并保留 Ken Burns 呼吸，切页时 900ms 硬件水波揭开） */}
+      {/* 1. WebGL 水波纹幕布背景转场（静止时零 GPU 开销并保留 Ken Burns 呼吸，切页时 960ms 硬件水波揭开） */}
       <HeroRippleBackdrop
         activeSrc={activeSrc}
         direction={slideDir}
         hasSwapped={hasSwapped}
         transitionKey={copyKey}
         reduced={reduced}
+        durationMs={BG_SPRING_MS}
       />
 
       {/* 2. mpv clear 同款柔糊渐隐暗角 + 动态环境光晕染 */}

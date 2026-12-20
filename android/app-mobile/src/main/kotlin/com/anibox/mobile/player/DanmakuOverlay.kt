@@ -19,17 +19,23 @@ fun DanmakuOverlay(
     modifier: Modifier = Modifier,
     playbackSpeed: Double = 1.0,
     isInPipMode: Boolean = false,
+    onViewReady: (DanmakuView?) -> Unit = {},
 ) {
-    if (!config.enabled || items.isEmpty()) return
+    if (!config.enabled || items.isEmpty()) {
+        androidx.compose.runtime.SideEffect { onViewReady(null) }
+        return
+    }
 
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { ctx ->
             DanmakuView(ctx).apply {
                 setPipRenderMode(isInPipMode)
+                onViewReady(this)
             }
         },
         update = { view ->
+            onViewReady(view)
             view.setPipRenderMode(isInPipMode)
             view.updateData(
                 items = items,

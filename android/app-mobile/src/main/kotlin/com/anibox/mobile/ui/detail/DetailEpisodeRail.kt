@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +82,7 @@ fun DetailEpisodeRail(
     onSelectSeason: (FnSeason) -> Unit,
     onPlayEpisode: (FnEpisode) -> Unit,
     onEpisodeMoreClick: ((FnEpisode) -> Unit)? = null,
+    onBatchCacheClick: (() -> Unit)? = null,
 ) {
     val palette = AniBoxColors.palette
     var showSeasonSheet by remember { mutableStateOf(false) }
@@ -130,25 +132,54 @@ fun DetailEpisodeRail(
 
             if (episodes.isNotEmpty()) {
                 Row(
-                    modifier = Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { showAllEpisodesSheet = true },
-                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "全部 ${episodes.size} 集",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.text1,
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "全部集数",
-                        tint = palette.text1,
-                        modifier = Modifier.size(15.dp),
-                    )
+                    if (onBatchCacheClick != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(AniBoxRadius.sm))
+                                .background(if (palette.isDark) Color.White.copy(0.08f) else Color.Black.copy(0.05f))
+                                .clickable(onClick = onBatchCacheClick)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "缓存剧集",
+                                tint = palette.text1,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "缓存",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.text1,
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showAllEpisodesSheet = true },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "全部 ${episodes.size} 集",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.text1,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "全部集数",
+                            tint = palette.text1,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                 }
             }
         }

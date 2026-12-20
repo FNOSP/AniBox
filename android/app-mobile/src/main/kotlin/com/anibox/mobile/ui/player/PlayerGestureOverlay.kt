@@ -44,6 +44,7 @@ import kotlin.math.roundToInt
 
 /** 收紧双击判定窗口至 180ms，兼顾双击暂停与快速单击显隐控制栏防误触 */
 private const val PLAYER_DOUBLE_TAP_TIMEOUT_MS = 180L
+private const val PLAYER_LONG_PRESS_TIMEOUT_MS = 380L
 
 private enum class GestureMode { NONE, SEEK, BRIGHTNESS, VOLUME }
 
@@ -57,6 +58,7 @@ private data class GestureHud(
  * 播放器手势交互层：
  * - 单击：显隐上下玻璃控件栏；
  * - 双击：播放/暂停；
+ * - 长按：临时切换至自定义倍速（松手自动恢复原倍速）；
  * - 水平滑动：快进/快退并弹出居中液态玻璃时间胶囊；
  * - 左半屏上下滑：调节亮度；右半屏上下滑：调节媒体音量。
  */
@@ -66,8 +68,11 @@ fun PlayerGestureOverlay(
     sheetOpen: Boolean = false,
     positionSec: Double,
     durationSec: Double,
+    longPressSpeed: Float = 2.0f,
     onSingleTap: () -> Unit,
     onDoubleTap: () -> Unit,
+    onLongPressSpeedStart: () -> Unit = {},
+    onLongPressSpeedEnd: () -> Unit = {},
     onSeekCommit: (Double) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -79,13 +84,17 @@ fun PlayerGestureOverlay(
 
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var hud by remember { mutableStateOf<GestureHud?>(null) }
+    var longPressActive by remember { mutableStateOf(false) }
 
     val latestPositionSec by rememberUpdatedState(positionSec)
     val latestDurationSec by rememberUpdatedState(durationSec)
     val latestLocked by rememberUpdatedState(locked)
     val latestSheetOpen by rememberUpdatedState(sheetOpen)
+    val latestLongPressSpeed by rememberUpdatedState(longPressSpeed)
     val latestOnSingleTap by rememberUpdatedState(onSingleTap)
     val latestOnDoubleTap by rememberUpdatedState(onDoubleTap)
+    val latestOnLongPressStart by rememberUpdatedState(onLongPressSpeedStart)
+    val latestOnLongPressEnd by rememberUpdatedState(onLongPressSpeedEnd)
     val latestOnSeekCommit by rememberUpdatedState(onSeekCommit)
 
     Box(
@@ -94,9 +103,38 @@ fun PlayerGestureOverlay(
             .onSizeChanged { boxSize = it }
             .pointerInput(Unit) {
                 val maxDoubleTapDistancePx = 48.dp.toPx()
+                val longPressSlopPx = 20.dp.toPx()
                 awaitEachGesture {
                     val firstDown = awaitFirstDown(requireUnconsumed = false)
-                    val firstUp = waitForUpOrCancellation() ?: return@awaitEachGesture
+                    // 在长按阈值时间内等待抬起：未抬起且未拖动则进入长按倍速模式
+                    val firstUp = withTimeoutOrNull(PLAYER_LONG_PRESS_TIMEOUT_MS) {
+                        waitForUpOrCancellation()
+                    }
+                    if (firstUp == null) {
+                        val moved = currentEvent.changes.any { ch ->
+                            hypot(
+                                (ch.position.x - firstDown.position.x).toDouble(),
+                                (ch.position.y - firstDown.position.y).toDouble(),
+                            ) > longPressSlopPx
+                        }
+                        val stillPressed = currentEvent.changes.any { it.pressed }
+                        if (!moved && stillPressed && !latestLocked && !latestSheetOpen) {
+                            longPressActive = true
+                            latestOnLongPressStart()
+                            try {
+                                // 持续等待直到全部手指抬起或手势被取消
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    ev.changes.forEach { it.consume() }
+                                    if (ev.changes.none { it.pressed }) break
+                                }
+                            } finally {
+                                longPressActive = false
+                                latestOnLongPressEnd()
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
                     // 锁屏或侧栏打开时直接 0ms 响应单击，不等待双击判定
                     if (latestLocked || latestSheetOpen) {
                         latestOnSingleTap()
@@ -228,6 +266,35 @@ fun PlayerGestureOverlay(
                 )
             },
     ) {
+        if (longPressActive) {
+            val speedStr = if (latestLongPressSpeed % 1f == 0f) {
+                "${latestLongPressSpeed.toInt()}.0x"
+            } else {
+                String.format(java.util.Locale.US, "%.1fx", latestLongPressSpeed)
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 24.dp)
+                    .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xCC17181C))
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FastForward,
+                    contentDescription = null,
+                    tint = PlayerGlassTokens.SeekFg,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "长按倍速中 $speedStr",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
         hud?.let { h ->
             Row(
                 modifier = Modifier

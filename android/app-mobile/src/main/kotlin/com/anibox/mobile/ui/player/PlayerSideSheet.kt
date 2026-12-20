@@ -49,6 +49,7 @@ import com.anibox.core.player.PlayerUiState
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
 private val SPEED_OPTIONS = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
+private val LONG_PRESS_SPEED_OPTIONS = listOf(2.0f, 2.5f, 3.0f)
 
 /**
  * 播放器右侧悬浮液态玻璃面板（承接桌面端 mpv 悬停弹窗：弹幕 / 字幕 / 音轨 / 超分 / 倍速 / 选集）。
@@ -82,6 +83,8 @@ fun PlayerSideSheet(
     onSelectToneMapping: (String) -> Unit,
     onUpdateColorEq: (Int, Int, Int, Int) -> Unit,
     onResetColorEq: () -> Unit,
+    longPressSpeed: Float = 2.0f,
+    onSelectLongPressSpeed: (Float) -> Unit = {},
     onSelectSpeed: (Double) -> Unit,
     onUpdateSkipConfig: (SkipConfig) -> Unit,
     onSkipIntroNow: () -> Unit,
@@ -202,6 +205,49 @@ fun PlayerSideSheet(
                             selected = kotlin.math.abs(playerState.speed - s) < 0.01,
                             onClick = { onSelectSpeed(s) },
                         )
+                    }
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
+                            Text(
+                                text = "长按画面倍速（松手自动恢复）",
+                                color = PlayerGlassTokens.MutedText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                LONG_PRESS_SPEED_OPTIONS.forEach { lp ->
+                                    val selected = kotlin.math.abs(longPressSpeed - lp) < 0.05f
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                if (selected) Color.White.copy(alpha = 0.22f)
+                                                else Color.White.copy(alpha = 0.06f),
+                                            )
+                                            .clickable { onSelectLongPressSpeed(lp) }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (lp % 1f == 0f) "${lp.toInt()}.0x" else "${lp}x",
+                                            color = if (selected) PlayerGlassTokens.SeekFg else Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

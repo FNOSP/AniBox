@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.History
@@ -167,7 +168,12 @@ fun ProfileScreen(
     var showTvboxDialog by remember { mutableStateOf(false) }
     val tvboxState by TvboxSourceStore.observe(context).collectAsState()
     var showDanmakuDialog by remember { mutableStateOf(false) }
+    var showOfflineDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    val offlineTasks by com.anibox.mobile.offline.OfflineCacheManager.tasks.collectAsState()
+    LaunchedEffect(Unit) {
+        com.anibox.mobile.offline.OfflineCacheManager.ensureInitialized(context)
+    }
     var showDiagnosticsLab by remember { mutableStateOf(false) }
     LaunchedEffect(reopenDiagnosticsLab) {
         if (reopenDiagnosticsLab) {
@@ -183,7 +189,7 @@ fun ProfileScreen(
     var showAboutDialog by remember { mutableStateOf(false) }
 
     val hasAnySubPageOpen = showFnAccountPage || showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
-        showPlatformDialog || showTvboxDialog || showDanmakuDialog || showSettingsDialog ||
+        showPlatformDialog || showTvboxDialog || showDanmakuDialog || showOfflineDialog || showSettingsDialog ||
         showDiagnosticsLab || showShaderDialog || showFeedbackDialog ||
         showSponsorDialog || showUpdateDialog || showPrivacyDialog || showAboutDialog
     LaunchedEffect(hasAnySubPageOpen) {
@@ -295,6 +301,25 @@ fun ProfileScreen(
             icon = Icons.Rounded.Sync,
             iconBgColor = Color(0xFF30A46C),
             onClick = { showPlatformDialog = true },
+        ),
+        SettingsRowSpec(
+            title = "离线缓存",
+            keywords = "offline download cache 离线 缓存 下载 弹幕 本地",
+            trailingText = run {
+                val done = offlineTasks.count { it.status == com.anibox.mobile.offline.OfflineDownloadStatus.COMPLETED }
+                val active = offlineTasks.count {
+                    it.status == com.anibox.mobile.offline.OfflineDownloadStatus.DOWNLOADING ||
+                        it.status == com.anibox.mobile.offline.OfflineDownloadStatus.QUEUED
+                }
+                when {
+                    active > 0 -> "下载中 $active"
+                    done > 0 -> "$done 集"
+                    else -> null
+                }
+            },
+            icon = Icons.Rounded.Downloading,
+            iconBgColor = Color(0xFF00A2C7),
+            onClick = { showOfflineDialog = true },
         ),
         SettingsRowSpec(
             title = "弹幕与源",
@@ -723,6 +748,22 @@ fun ProfileScreen(
             },
             onOpenDetail = onOpenDetail,
             onDismiss = { showHistoryDialog = false },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showOfflineDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        com.anibox.mobile.ui.offline.OfflineDownloadsPage(
+            session = session,
+            repository = repository,
+            onPlayOffline = { req ->
+                showOfflineDialog = false
+                onOpenDirectPlayer(req)
+            },
+            onDismiss = { showOfflineDialog = false },
         )
     }
 

@@ -78,7 +78,9 @@ import com.anibox.core.network.DandanplayClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.player.DanmakuOverlay
+import com.anibox.mobile.player.DanmakuView
 import com.anibox.mobile.tvbox.MobileTvboxEngine
 import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.tvbox.OnlineSourceSessionCache
@@ -151,6 +153,11 @@ fun FullPlayerScreen(
     val skipStore = remember(context) { SkipConfigStore(context) }
     val danmakuStore = remember(context) { DanmakuConfigStore(context) }
     val trackMemoryStore = remember(context) { TrackPreferenceMemoryStore(context) }
+    val playerPrefStore = remember(context) { com.anibox.mobile.ui.profile.PlayerPrefStore(context) }
+    var playerPref by remember(context) { mutableStateOf(playerPrefStore.load()) }
+    var preLongPressSpeed by remember { mutableStateOf<Double?>(null) }
+    var screenshotToast by remember { mutableStateOf<PlayerScreenshotResult?>(null) }
+    var danmakuViewRef by remember { mutableStateOf<DanmakuView?>(null) }
 
     val onlineEpisodesMapped = remember(onlinePlayContext) {
         onlinePlayContext?.episodes?.mapIndexed { idx, ep ->
@@ -337,6 +344,25 @@ fun FullPlayerScreen(
         }
     }
 
+    LaunchedEffect(screenshotToast) {
+        if (screenshotToast != null) {
+            delay(3600L)
+            screenshotToast = null
+        }
+    }
+
+    // 同步当前播放标题给后台纯音频通知栏，且开启后台纯音频时关闭自动进入 PiP 避免冲突
+    LaunchedEffect(seriesTitle, episodeTag, episodeTitle, playerPref.backgroundAudioEnabled) {
+        val label = listOf(seriesTitle, episodeTag, episodeTitle)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" · ")
+        BackgroundAudioService.currentTitleProvider = { label.ifBlank { "AniBox 后台播放中" } }
+        if (playerPref.backgroundAudioEnabled) {
+            PlayerPipHelper.disableAutoEnter(activity)
+        }
+    }
+
     // 进入画中画时立即收起所有控制栏、弹窗与 HUD；退出画中画返回全屏时强制同步最新 Surface 尺寸并重算画面比例
     var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
     var wasInPipMode by remember { mutableStateOf(false) }
@@ -362,6 +388,8 @@ fun FullPlayerScreen(
 
     DisposableEffect(activity) {
         onDispose {
+            BackgroundAudioService.stop(context)
+            BackgroundAudioService.currentTitleProvider = null
             PlayerPipHelper.disableAutoEnter(activity)
             if (!isExiting) {
                 val exitGen = controller.currentGeneration()
@@ -857,9 +885,9 @@ fun FullPlayerScreen(
     val danmakuMatchMemoryStore = remember(context) { DanmakuMatchMemoryStore(context) }
     var manualMatchedKey by remember { mutableStateOf<String?>(null) }
 
-    // 真实弹幕自动匹配：优先恢复该集已记忆的手动匹配，否则按剧名 + 季/集号并发拉取并合并去重（直播跳过）
-    LaunchedEffect(currentGuid, seriesTitle, activeSeasonNum, activeEpisodeNum, activePlayInfo?.isLive, danmakuReloadTick) {
-        val activeKey = currentGuid ?: directRequest?.url.orEmpty()
+    // 真实弹幕自动匹配：离线缓存优先加载随视频打包的本地弹幕，其次恢复该集已记忆的手动匹配，否则按剧名 + 季/集号并发拉取
+    LaunchedEffect(currentGuid, activeDirectRequest?.url, seriesTitle, activeSeasonNum, activeEpisodeNum, activePlayInfo?.isLive, danmakuReloadTick) {
+        val activeKey = currentGuid ?: activeDirectRequest?.url.orEmpty()
         if (manualMatchedKey != null && manualMatchedKey == activeKey) {
             return@LaunchedEffect
         }
@@ -868,6 +896,19 @@ fun FullPlayerScreen(
             danmakuStatus = ""
             danmakuMatchTitle = ""
             return@LaunchedEffect
+        }
+        val directUrl = activeDirectRequest?.url.orEmpty()
+        if (directUrl.startsWith("file://") || directUrl.startsWith("/")) {
+            val offlineDmPath = com.anibox.mobile.offline.OfflineCacheManager.findOfflineDanmakuPath(context, directUrl)
+            if (!offlineDmPath.isNullOrBlank()) {
+                val localItems = com.anibox.mobile.offline.OfflineCacheManager.loadOfflineDanmaku(offlineDmPath)
+                if (localItems.isNotEmpty()) {
+                    danmakuItems = localItems
+                    danmakuStatus = "离线弹幕 (${localItems.size} 条)"
+                    danmakuMatchTitle = activeDirectRequest?.title.orEmpty()
+                    return@LaunchedEffect
+                }
+            }
         }
         val savedMatch = danmakuMatchMemoryStore.load(activeKey)
         if (savedMatch != null && savedMatch.episodeId > 0L) {
@@ -1219,6 +1260,7 @@ fun FullPlayerScreen(
             config = effectiveDanmakuConfig,
             playbackSpeed = state.speed,
             isInPipMode = isInPipMode,
+            onViewReady = { danmakuViewRef = it },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -1238,13 +1280,14 @@ fun FullPlayerScreen(
             mediaStats = hudMediaStats,
         )
 
-        // 3. 手势交互层（单击显隐、双击暂停、滑动快进/亮度/音量；小窗模式下不拦截触摸）
+        // 3. 手势交互层（单击显隐、双击暂停、长按自定义倍速、滑动快进/亮度/音量；小窗模式下不拦截触摸）
         if (!isInPipMode) {
             PlayerGestureOverlay(
                 locked = screenLocked,
                 sheetOpen = activeSheet != null,
                 positionSec = state.positionSec,
                 durationSec = state.durationSec,
+                longPressSpeed = playerPref.longPressSpeed,
                 onSingleTap = {
                     if (activeSheet != null) {
                         activeSheet = null
@@ -1256,6 +1299,17 @@ fun FullPlayerScreen(
                 onDoubleTap = {
                     controller.togglePause()
                     interactionTick++
+                },
+                onLongPressSpeedStart = {
+                    if (preLongPressSpeed == null) {
+                        preLongPressSpeed = state.speed
+                    }
+                    controller.setSpeed(playerPref.longPressSpeed.toDouble())
+                },
+                onLongPressSpeedEnd = {
+                    val restore = preLongPressSpeed ?: 1.0
+                    preLongPressSpeed = null
+                    controller.setSpeed(restore)
                 },
                 onSeekCommit = { targetSec ->
                     controller.seekTo(targetSec)
@@ -1406,6 +1460,53 @@ fun FullPlayerScreen(
             }
         }
 
+        // 4c. 带弹幕截图完成提示胶囊（含一键分享）
+        AnimatedVisibility(
+            visible = !isInPipMode && screenshotToast != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .displayCutoutPadding()
+                .padding(top = 64.dp),
+        ) {
+            screenshotToast?.let { shot ->
+                Row(
+                    modifier = Modifier
+                        .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xCC17181C))
+                        .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = if (shot.withDanmaku) "截图已保存（含弹幕）" else "截图已保存至相册",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    shot.uri?.let { uri ->
+                        Box(
+                            modifier = Modifier
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                .background(PlayerGlassTokens.SeekFg.copy(alpha = 0.24f))
+                                .clickable {
+                                    screenshotToast = null
+                                    PlayerScreenshotHelper.shareScreenshot(context, uri)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "分享",
+                                color = PlayerGlassTokens.SeekFg,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 5a. 中间左置（与锁屏按钮镜像对称）：画中画（PiP）按钮
         AnimatedVisibility(
             visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
@@ -1486,7 +1587,35 @@ fun FullPlayerScreen(
                 episodeTitle = episodeTitle,
                 shaderPreset = state.shaderPreset,
                 showRotateButton = !isTabletDevice,
+                backgroundAudioEnabled = playerPref.backgroundAudioEnabled,
                 onBack = handleExit,
+                onToggleBackgroundAudio = {
+                    val next = playerPref.copy(backgroundAudioEnabled = !playerPref.backgroundAudioEnabled)
+                    playerPref = next
+                    playerPrefStore.save(next)
+                    skipToast = if (next.backgroundAudioEnabled) {
+                        "已开启后台纯音频播放（切后台不暂停）"
+                    } else {
+                        "已关闭后台纯音频播放"
+                    }
+                    interactionTick++
+                },
+                onTakeScreenshot = {
+                    interactionTick++
+                    scope.launch {
+                        val res = PlayerScreenshotHelper.captureAndSave(
+                            context = context,
+                            surfaceView = surfaceViewRef,
+                            danmakuView = danmakuViewRef,
+                            includeDanmaku = danmakuConfig.enabled && filteredDanmaku.isNotEmpty(),
+                        )
+                        if (res.uri != null) {
+                            screenshotToast = res
+                        } else {
+                            skipToast = res.error ?: "截图失败"
+                        }
+                    }
+                },
                 onToggleOrientation = {
                     val currentlyPortrait = when (orientationOverride) {
                         true -> true
@@ -1603,6 +1732,12 @@ fun FullPlayerScreen(
                     onSelectToneMapping = { controller.setToneMapping(it) },
                     onUpdateColorEq = { b, c, s, g -> controller.setColorEq(b, c, s, g) },
                     onResetColorEq = { controller.resetColorEq() },
+                    longPressSpeed = playerPref.longPressSpeed,
+                    onSelectLongPressSpeed = { lp ->
+                        val next = playerPref.copy(longPressSpeed = lp)
+                        playerPref = next
+                        playerPrefStore.save(next)
+                    },
                     onSelectSpeed = { controller.setSpeed(it) },
                     onUpdateSkipConfig = { nextCfg ->
                         skipConfig = nextCfg

@@ -232,8 +232,9 @@ pub async fn ensure(
     let err = out.as_ref().and_then(|f| f.try_clone().ok());
     let child = {
         let mut cmd = std::process::Command::new(node_bin());
-        // [perf-mem] 限制 Node V8 堆上限，防止长驻弹幕 shim 随请求持续涨到数百 MB
-        cmd.arg("--max-old-space-size=96")
+        // [perf-mem] 限制 Node V8 堆上限，防止长驻弹幕 shim 无限涨内存；
+        // 384MB 可安全容纳热门电影多平台聚合（实测《沙丘》14.5w 条时 96MB 直接 OOM 崩溃）。
+        cmd.arg("--max-old-space-size=384")
             .arg(&js)
             .arg(&dir)
             .arg(node_port.to_string())

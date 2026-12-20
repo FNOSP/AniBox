@@ -133,22 +133,50 @@ function readDanmakuLines(file) {
         return [];
     }
 }
-/** 以 <danmaku> 根重写弹幕 XML（条目行去重：同 p 同文本视为同一条）。 */
+/** 以 <danmaku> 根分块重写弹幕 XML（条目行去重：同 p 同文本视为同一条），避免超大数组 join OOM。 */
 function writeMergedDanmakuXml(out, lines) {
     const seen = new Set();
-    const uniq = [];
-    for (const l of lines) {
-        if (seen.has(l))
-            continue;
-        seen.add(l);
-        uniq.push(l);
+    let count = 0;
+    let fd = -1;
+    try {
+        const dir = path.dirname(out);
+        if (dir && !fs.existsSync(dir))
+            fs.mkdirSync(dir, { recursive: true });
+        fd = fs.openSync(out, 'w');
+        fs.writeSync(fd, '<?xml version="1.0" encoding="UTF-8"?>\n<danmaku>\n', null, 'utf8');
+        let chunk = [];
+        let chunkBytes = 0;
+        const flush = () => {
+            if (!chunk.length)
+                return;
+            fs.writeSync(fd, chunk.join('\n') + '\n', null, 'utf8');
+            chunk = [];
+            chunkBytes = 0;
+        };
+        for (let i = 0; i < lines.length; i++) {
+            const l = lines[i];
+            if (!l || seen.has(l))
+                continue;
+            seen.add(l);
+            count++;
+            chunk.push(l);
+            chunkBytes += l.length;
+            if (chunk.length >= 2000 || chunkBytes >= 262144)
+                flush();
+        }
+        flush();
+        fs.writeSync(fd, '</danmaku>\n', null, 'utf8');
+        fs.closeSync(fd);
+        fd = -1;
+        return count;
     }
-    const dir = path.dirname(out);
-    if (dir && !fs.existsSync(dir))
-        fs.mkdirSync(dir, { recursive: true });
-    const body = ['<?xml version="1.0" encoding="UTF-8"?>', '<danmaku>', ...uniq, '</danmaku>'].join('\n');
-    fs.writeFileSync(out, body + '\n', 'utf8');
-    return uniq.length;
+    catch (e) {
+        if (fd >= 0) {
+            try { fs.closeSync(fd); } catch (_) {}
+        }
+        log.warn('[biliRunner] 写合并弹幕 XML 失败: ' + (e?.message || e));
+        throw e;
+    }
 }
 /**
  * 在主进程内运行 bili_danmaku.js，获取 B站弹幕并写出 XML 到 out。

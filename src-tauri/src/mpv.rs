@@ -180,7 +180,7 @@ impl<S: GatePeek> Iterator for GatedLines<S> {
 }
 
 /// 观察 id ↔ 属性名（前端 switch 依赖这些 id；6=fullscreen 只用于镜像到 Tauri 窗口）
-const OBSERVED: [(u64, &str); 16] = [
+const OBSERVED: [(u64, &str); 17] = [
     (1, "time-pos"),
     (2, "duration"),
     (3, "pause"),
@@ -213,6 +213,8 @@ const OBSERVED: [(u64, &str); 16] = [
     (15, "user-data/anibox/quality-request"),
     // 软件内一体模式：右上角 ✕ / q 触发原地退播回主窗（不杀进程，热驻留）。
     (16, "user-data/anibox/integrated-exit"),
+    // 播放器「弹幕配置」菜单切换「自建源多元聚合」→ 宿主持久化并通知设置页同步。
+    (17, "user-data/anibox/danmu-multi-aggregate"),
 ];
 
 /// [lc-2301] 「短剧清晰度切换请求」的观察 id（与 OBSERVED 里的条目对应）。
@@ -220,6 +222,8 @@ const OBSERVED: [(u64, &str); 16] = [
 const QUALITY_REQUEST_ID: u64 = 15;
 /// 软件内一体模式退播请求观察 id（读一次就清空）。
 const INTEGRATED_EXIT_ID: u64 = 16;
+/// 播放器内切换「自建源多元聚合」观察 id（读一次就清空）。
+const DANMU_MULTI_AGGREGATE_ID: u64 = 17;
 
 /// [lc-2125] 对外暴露观察表：复用会话时要重注册（mpv 常驻，升级后旧会话缺新属性）。
 pub fn observed_properties() -> &'static [(u64, &'static str)] {
@@ -1522,6 +1526,41 @@ impl MpvSession {
                                         crate::mpv_integrated::exit_to_main(app3, &reason).await;
                                     });
                                 }
+                            }
+                        }
+                        continue;
+                    }
+                    // 播放器内「弹幕配置」菜单切换「自建源多元聚合」→ 持久化到 config.json 并广播给设置页
+                    if id == DANMU_MULTI_AGGREGATE_ID {
+                        if let Some(raw) = v.get("data").and_then(|x| x.as_str()) {
+                            let s = raw.trim().trim_matches('"');
+                            if s == "0" || s == "1" {
+                                let enabled = s == "1";
+                                let line = json!({
+                                    "command": ["set_property", "user-data/anibox/danmu-multi-aggregate", ""],
+                                })
+                                .to_string()
+                                    + "\n";
+                                write_from_reader(&tx, &line);
+                                let app3 = app2.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let st = app3.state::<crate::AppState>();
+                                    let mut cfg = st.config.read().await.clone();
+                                    if cfg.danmu_multi_aggregate != enabled {
+                                        cfg.danmu_multi_aggregate = enabled;
+                                        if let Err(e) = crate::config::save(&app3, &cfg).await {
+                                            crate::libmpv::trace(&format!("[danmu] 播放器切换多元聚合落盘失败: {e}"));
+                                        } else {
+                                            *st.config.write().await = cfg.clone();
+                                            let _ = crate::danmaku_shim::write_danmu_config(&cfg);
+                                            let _ = app3.emit(
+                                                "danmu-settings-changed",
+                                                json!({ "danmuMultiAggregate": enabled }),
+                                            );
+                                            crate::libmpv::trace(&format!("[danmu] 播放器切换多元聚合 -> {enabled}"));
+                                        }
+                                    }
+                                });
                             }
                         }
                         continue;

@@ -61,6 +61,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.anibox.core.model.DanmakuItem
+import com.anibox.core.network.FnApiClient
+import com.anibox.mobile.auth.LocalFnConnectionManager
+import com.anibox.mobile.ui.profile.FnRouteConfigDialog
 import com.anibox.core.model.FnEpisode
 import com.anibox.core.model.FnMediaVersion
 import com.anibox.core.model.FnPlayInfo
@@ -180,7 +183,10 @@ fun FullPlayerScreen(
     var episodeTag by remember { mutableStateOf("") }
     var episodeTitle by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf<String?>(null) }
+    val connectionManager = LocalFnConnectionManager.current
     var loadErrorText by remember { mutableStateOf<String?>(null) }
+    var loadErrorIsNetwork by remember { mutableStateOf(false) }
+    var showRouteConfig by remember { mutableStateOf(false) }
     var retryTick by remember { mutableIntStateOf(0) }
     var activePlayInfo by remember { mutableStateOf<FnPlayInfo?>(null) }
 
@@ -580,6 +586,7 @@ fun FullPlayerScreen(
                 }
                 statusText = null
                 loadErrorText = null
+                loadErrorIsNetwork = false
                 val forceZero = fromStart && guid == initialGuid
                 if (forceZero && !info.isLive) {
                     launch {
@@ -620,7 +627,16 @@ fun FullPlayerScreen(
             .onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
                 statusText = null
-                loadErrorText = err.message ?: "视频流加载失败"
+                val isNetErr = FnApiClient.isNetworkError(err)
+                loadErrorIsNetwork = isNetErr
+                loadErrorText = if (isNetErr) {
+                    val label = session.activeRouteLabel
+                    val baseMsg = FnApiClient.friendlyNetworkMessage(err)
+                    if (label.isNotBlank()) "无法连接${label}服务器：$baseMsg" else baseMsg
+                } else {
+                    err.message ?: "视频流加载失败"
+                }
+                connectionManager?.reportFailure(session, err)
                 Log.w("AniBoxPlay", "play/info failed: ${err.message}")
             }
 
@@ -1286,12 +1302,38 @@ fun FullPlayerScreen(
                             fontWeight = FontWeight.Medium,
                         )
                     }
+                    if (loadErrorIsNetwork && session != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                .background(Color(0xFF2E6BE6))
+                                .clickable {
+                                    val switched = connectionManager?.switchToAlternate()
+                                    if (switched != null) {
+                                        loadErrorText = null
+                                        loadErrorIsNetwork = false
+                                        retryTick++
+                                    } else {
+                                        showRouteConfig = true
+                                    }
+                                }
+                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = "切换线路",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
                             .background(Color.White)
                             .clickable {
                                 loadErrorText = null
+                                loadErrorIsNetwork = false
                                 retryTick++
                             }
                             .padding(horizontal = 18.dp, vertical = 8.dp),
@@ -1835,6 +1877,19 @@ fun FullPlayerScreen(
                     onDismiss = { activeSheet = null },
                 )
             }
+        }
+
+        if (showRouteConfig && session != null) {
+            FnRouteConfigDialog(
+                session = session,
+                onSave = { lan, wan, mode ->
+                    connectionManager?.updateRoutes(lan, wan, mode)
+                    loadErrorText = null
+                    loadErrorIsNetwork = false
+                    retryTick++
+                },
+                onDismiss = { showRouteConfig = false },
+            )
         }
     }
 }

@@ -14,9 +14,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
 import com.anibox.mobile.R
+import com.anibox.mobile.auth.FnConnectionState
+import com.anibox.mobile.auth.LocalFnConnectionManager
 import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
@@ -50,7 +57,35 @@ fun FnAccountDetailPage(
     onDismiss: () -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    val connectionManager = LocalFnConnectionManager.current
+    val connState = connectionManager?.state?.collectAsState()?.value ?: FnConnectionState.Idle
     var confirmLogout by remember { mutableStateOf(false) }
+    var showRouteConfig by remember { mutableStateOf(false) }
+
+    val statusText: String
+    val statusColor: Color
+    when (connState) {
+        is FnConnectionState.Connected -> {
+            statusText = if (connState.routeLabel.isNotBlank()) "已连接 ${connState.routeLabel}" else "已连接"
+            statusColor = Color(0xFF30A46C)
+        }
+        is FnConnectionState.Checking -> {
+            statusText = "检测中…"
+            statusColor = Color(0xFF3E63DD)
+        }
+        is FnConnectionState.Unreachable -> {
+            statusText = "无法连接"
+            statusColor = Color(0xFFE59500)
+        }
+        is FnConnectionState.AuthExpired -> {
+            statusText = "登录已过期"
+            statusColor = palette.danger
+        }
+        FnConnectionState.Idle -> {
+            statusText = if (session.activeRouteLabel.isNotBlank()) session.activeRouteLabel else "待检测"
+            statusColor = palette.text2
+        }
+    }
 
     ProfileSubPageScaffold(
         title = "飞牛账号",
@@ -83,7 +118,7 @@ fun FnAccountDetailPage(
                             .background(if (palette.isDark) Color(0xFF1A1E26) else Color.White)
                             .padding(2.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF30A46C)),
+                            .background(statusColor),
                     )
                 }
 
@@ -106,14 +141,14 @@ fun FnAccountDetailPage(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color(0xFF30A46C).copy(alpha = 0.14f))
+                                .background(statusColor.copy(alpha = 0.14f))
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                         ) {
                             Text(
-                                text = "已连接",
-                                fontSize = 11.sp,
+                                text = statusText,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFF30A46C),
+                                color = statusColor,
                             )
                         }
                     }
@@ -128,12 +163,45 @@ fun FnAccountDetailPage(
             }
         }
 
-        // 2. 连接管理操作
+        // 2. 内外网线路与连接检测
+        SettingsGroupCard {
+            SettingsGroupRow(
+                icon = Icons.Rounded.Router,
+                iconBgColor = Color(0xFF2E6BE6),
+                title = "线路策略",
+                trailingText = session.parsedRouteMode.label,
+                onClick = { showRouteConfig = true },
+            )
+            SettingsGroupRow(
+                icon = Icons.Rounded.Lan,
+                iconBgColor = Color(0xFF30A46C),
+                title = "内网地址",
+                trailingText = session.lanServer.removePrefix("http://").removePrefix("https://").ifBlank { "未设置" },
+                onClick = { showRouteConfig = true },
+            )
+            SettingsGroupRow(
+                icon = Icons.Rounded.Public,
+                iconBgColor = Color(0xFF6E56CF),
+                title = "外网地址",
+                trailingText = session.wanServer.removePrefix("http://").removePrefix("https://").ifBlank { "未设置" },
+                onClick = { showRouteConfig = true },
+            )
+            SettingsGroupRow(
+                icon = Icons.Rounded.Refresh,
+                iconBgColor = Color(0xFF0090FF),
+                title = "立即检测连通性",
+                trailingText = if (connState is FnConnectionState.Checking) "检测中" else null,
+                showChevron = false,
+                onClick = { connectionManager?.checkNow(force = true) },
+            )
+        }
+
+        // 3. 连接管理操作
         SettingsGroupCard {
             SettingsGroupRow(
                 icon = Icons.Rounded.Dns,
                 iconBgColor = Color(0xFF3E63DD),
-                title = "服务器地址",
+                title = "当前活跃地址",
                 trailingText = session.server.removePrefix("http://").removePrefix("https://"),
                 showChevron = false,
                 onClick = {},
@@ -169,6 +237,16 @@ fun FnAccountDetailPage(
                 )
             }
         }
+    }
+
+    if (showRouteConfig) {
+        FnRouteConfigDialog(
+            session = session,
+            onSave = { lan, wan, mode ->
+                connectionManager?.updateRoutes(lan, wan, mode)
+            },
+            onDismiss = { showRouteConfig = false },
+        )
     }
 
     if (confirmLogout) {

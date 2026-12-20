@@ -18,6 +18,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,10 +27,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.core.view.WindowCompat
+import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnApiClient
 import com.anibox.core.network.FnAuthxCredentials
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.MpvPlayerController
+import com.anibox.mobile.auth.FnConnectionManager
+import com.anibox.mobile.auth.LocalFnConnectionManager
 import com.anibox.mobile.auth.SessionStore
 import com.anibox.mobile.tvbox.SpiderDialogGuard
 import com.anibox.mobile.ui.AppShell
@@ -48,6 +52,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var themeStore: ThemePreferenceStore
     private lateinit var apiClient: FnApiClient
     private lateinit var mediaRepository: FnMediaRepository
+    private lateinit var connectionManager: FnConnectionManager
+    private var onSessionChangedFromManager: ((FnSession) -> Unit)? = null
 
     private var isInPipMode by mutableStateOf(false)
     @Volatile
@@ -110,6 +116,15 @@ class MainActivity : ComponentActivity() {
             bgmSecret = BuildConfig.FNTV_BGM_SECRET,
             cacheDir = applicationContext.cacheDir,
         )
+        connectionManager = FnConnectionManager(
+            context = this,
+            apiClient = apiClient,
+            sessionStore = sessionStore,
+            onSessionUpdated = { updated ->
+                onSessionChangedFromManager?.invoke(updated)
+            },
+        )
+        connectionManager.startNetworkObserver()
         playerController = MpvPlayerController(context = this, isTv = false)
         // PiP RemoteAction 由 SystemUI 跨进程触发，必须使用 RECEIVER_EXPORTED（内部通过随机 nonce 校验来源）
         ContextCompat.registerReceiver(
@@ -123,6 +138,16 @@ class MainActivity : ComponentActivity() {
             var session by remember { mutableStateOf(sessionStore.load()) }
             var isDark by remember { mutableStateOf(themeStore.loadDarkTheme()) }
 
+            LaunchedEffect(Unit) {
+                onSessionChangedFromManager = { updated ->
+                    session = updated
+                }
+            }
+            LaunchedEffect(session) {
+                connectionManager.bindSession(session)
+            }
+
+            CompositionLocalProvider(LocalFnConnectionManager provides connectionManager) {
             ProvideAniBoxLayout {
                 ThemeTransitionHost(
                     isDark = isDark,
@@ -180,12 +205,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onSaveSession = { newSession ->
-                                    sessionStore.save(newSession)
-                                    session = newSession
+                                    val saved = sessionStore.save(newSession)
+                                    session = saved
+                                    connectionManager.bindSession(saved)
                                 },
                                 onClearSession = {
                                     sessionStore.clear()
                                     session = null
+                                    connectionManager.bindSession(null)
                                 },
                             )
                         }
@@ -199,6 +226,7 @@ class MainActivity : ComponentActivity() {
                     }
                     }
                 }
+            }
             }
         }
     }
@@ -253,7 +281,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::connectionManager.isInitialized) {
+            connectionManager.checkNow(force = false)
+        }
+    }
+
     override fun onDestroy() {
+        onSessionChangedFromManager = null
+        if (::connectionManager.isInitialized) {
+            connectionManager.release()
+        }
         runCatching { unregisterReceiver(pipControlReceiver) }
         playerController.destroy()
         super.onDestroy()

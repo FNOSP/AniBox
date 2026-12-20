@@ -80,7 +80,7 @@ fun FnPosterImage(
     val cacheKey = when {
         path.isNullOrBlank() -> null
         isExternal -> "$path|$width$blurSuffix"
-        session != null -> "${session.server}|$path|$width$blurSuffix"
+        session != null -> "${session.accountCacheKey}|$path|$width$blurSuffix"
         else -> null
     }
 

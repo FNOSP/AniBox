@@ -994,10 +994,13 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 	}
 
 	// STRM（cloud_storage_type=9001）与显式 directLink=1：优先代理飞牛 stream 返回的真实直链，
-	// 零转码、无 Mixed Content / CORS 拦截；未命中直链时回退 /v/api/v1/media/range/{mediaGuid}。
+	// 零转码、无 Mixed Content / CORS 拦截；未命中直链或直链被网盘拒绝时自动回退 /v/api/v1/media/range/{mediaGuid}。
+	nasFallbackURL := curURL
 	sameUpstream := true
 	extUA := ""
 	extCookie := ""
+	extReferer := ""
+	extOrigin := ""
 	reqScope := gateway.FromContext(r.Context()).ScopeKey()
 	wantDirectLink := r.URL.Query().Get("directLink") == "1"
 	var dlEntry directLinkEntry
@@ -1019,6 +1022,8 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		}
 		extUA = dlEntry.UserAgent
 		extCookie = dlEntry.Cookie
+		extReferer = dlEntry.Referer
+		extOrigin = dlEntry.Origin
 	}
 
 	origURL := curURL
@@ -1031,9 +1036,18 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 		usedCachedResolved = true
 	}
 
+	isCloudAuthFail := func(code int) bool {
+		return code == http.StatusUnauthorized ||
+			code == http.StatusForbidden ||
+			code == http.StatusGone ||
+			code == http.StatusPreconditionFailed
+	}
+
 	var resp *http.Response
 	var err error
-	for attempt := 0; attempt < 2; attempt++ {
+	refreshedDirect := false
+	fellBackToNas := false
+	for attempt := 0; attempt < 3; attempt++ {
 		resp = nil
 		err = nil
 		for hop := 0; hop < 10; hop++ {
@@ -1062,8 +1076,15 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 				} else {
 					req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
 				}
-				if hop == 0 && !usedCachedResolved && extCookie != "" {
+				// 云盘直链（尤其是夸克 __puus Cookie 与 Referer）在 302 跨域跳转和缓存命中后仍需持续携带
+				if extCookie != "" {
 					req.Header.Set("Cookie", extCookie)
+				}
+				if extReferer != "" {
+					req.Header.Set("Referer", extReferer)
+				}
+				if extOrigin != "" {
+					req.Header.Set("Origin", extOrigin)
 				}
 			}
 			if rg := r.Header.Get("Range"); rg != "" {
@@ -1071,11 +1092,19 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 			}
 			resp, err = directStreamClient.Do(req)
 			if err != nil {
-				if usedCachedResolved && attempt == 0 {
+				if usedCachedResolved {
 					directResolvedCache.Delete(resolvedKey)
 					curURL = origURL
 					sameUpstream = origSameUpstream
 					usedCachedResolved = false
+					resp = nil
+					break
+				}
+				if !sameUpstream && !fellBackToNas {
+					directResolvedCache.Delete(resolvedKey)
+					curURL = nasFallbackURL
+					sameUpstream = true
+					fellBackToNas = true
 					resp = nil
 					break
 				}
@@ -1115,7 +1144,7 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 				}
 				continue
 			}
-			if usedCachedResolved && attempt == 0 && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) {
+			if usedCachedResolved && (isCloudAuthFail(resp.StatusCode) || resp.StatusCode == http.StatusNotFound) {
 				_ = resp.Body.Close()
 				directResolvedCache.Delete(resolvedKey)
 				curURL = origURL
@@ -1123,6 +1152,40 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 				usedCachedResolved = false
 				resp = nil
 				break
+			}
+			// 云盘直链 401/403/410/412：先驱逐直链缓存重签一次；若已重签过或直链仍不可用/5xx，自动回退飞牛 NAS 中转
+			if !sameUpstream && (isCloudAuthFail(resp.StatusCode) || resp.StatusCode >= http.StatusInternalServerError) {
+				if isCloudAuthFail(resp.StatusCode) && !refreshedDirect && wantDirectLink {
+					_ = resp.Body.Close()
+					refreshedDirect = true
+					directResolvedCache.Delete(resolvedKey)
+					invalidateDirectLink(reqScope, mediaGUID)
+					if fresh, ok := b.resolveDirectLinkForMedia(r, creds, reqScope, mediaGUID); ok && fresh.URL != "" && !fresh.IsM3u8 {
+						curURL = fresh.URL
+						origURL = fresh.URL
+						extUA = fresh.UserAgent
+						extCookie = fresh.Cookie
+						extReferer = fresh.Referer
+						extOrigin = fresh.Origin
+						if parsedDL, perr := url.Parse(curURL); perr == nil && upstreamParsed != nil {
+							sameUpstream = strings.EqualFold(parsedDL.Host, upstreamParsed.Host)
+						} else {
+							sameUpstream = false
+						}
+						origSameUpstream = sameUpstream
+						resp = nil
+						break
+					}
+				}
+				if !fellBackToNas {
+					_ = resp.Body.Close()
+					directResolvedCache.Delete(resolvedKey)
+					curURL = nasFallbackURL
+					sameUpstream = true
+					fellBackToNas = true
+					resp = nil
+					break
+				}
 			}
 			if !usedCachedResolved && curURL != origURL && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				directResolvedCache.Store(resolvedKey, resolvedDirectURL{

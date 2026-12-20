@@ -199,6 +199,82 @@ fun PlayerSideSheet(
                 }
 
                 PlayerPanelSheet.SPEED -> {
+                    item {
+                        val curSpeed = playerState.speed.toFloat().coerceIn(0.25f, 4.0f)
+                        val speedDisplay = String.format(java.util.Locale.US, "%.2fx", curSpeed)
+                            .replace(Regex("0x$"), "x")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "自定义倍速",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = speedDisplay,
+                                    color = PlayerGlassTokens.SeekFg,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Slider(
+                                value = curSpeed,
+                                onValueChange = { v ->
+                                    val snapped = (v * 20f).roundToInt() / 20.0
+                                    onSelectSpeed(snapped.coerceIn(0.25, 4.0))
+                                },
+                                valueRange = 0.25f..4.0f,
+                                modifier = Modifier.height(28.dp),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = PlayerGlassTokens.SeekFg,
+                                    inactiveTrackColor = PlayerGlassTokens.SeekBg,
+                                ),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                SpeedMicroChip(
+                                    label = "-0.1x",
+                                    onClick = {
+                                        val next = (((playerState.speed - 0.1) * 20.0).roundToInt() / 20.0).coerceIn(0.25, 4.0)
+                                        onSelectSpeed(next)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                SpeedMicroChip(
+                                    label = "1.0x",
+                                    selected = kotlin.math.abs(playerState.speed - 1.0) < 0.01,
+                                    onClick = { onSelectSpeed(1.0) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                SpeedMicroChip(
+                                    label = "+0.1x",
+                                    onClick = {
+                                        val next = (((playerState.speed + 0.1) * 20.0).roundToInt() / 20.0).coerceIn(0.25, 4.0)
+                                        onSelectSpeed(next)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            HorizontalDivider(
+                                color = Color.White.copy(alpha = 0.08f),
+                                thickness = 0.6.dp,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
                     items(SPEED_OPTIONS) { s ->
                         SheetOptionRow(
                             label = if (s == 1.0) "1.0x 正常" else "${s}x",
@@ -207,6 +283,8 @@ fun PlayerSideSheet(
                         )
                     }
                     item {
+                        val curLp = longPressSpeed.coerceIn(1.2f, 4.0f)
+                        val lpDisplay = String.format(java.util.Locale.US, "%.1fx", curLp)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -214,38 +292,78 @@ fun PlayerSideSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             HorizontalDivider(color = Color.White.copy(alpha = 0.08f), thickness = 0.6.dp)
-                            Text(
-                                text = "长按画面倍速（松手自动恢复）",
-                                color = PlayerGlassTokens.MutedText,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "长按画面倍速（松手恢复）",
+                                    color = PlayerGlassTokens.MutedText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = lpDisplay,
+                                    color = PlayerGlassTokens.SeekFg,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 LONG_PRESS_SPEED_OPTIONS.forEach { lp ->
-                                    val selected = kotlin.math.abs(longPressSpeed - lp) < 0.05f
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (selected) Color.White.copy(alpha = 0.22f)
-                                                else Color.White.copy(alpha = 0.06f),
-                                            )
-                                            .clickable { onSelectLongPressSpeed(lp) }
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = if (lp % 1f == 0f) "${lp.toInt()}.0x" else "${lp}x",
-                                            color = if (selected) PlayerGlassTokens.SeekFg else Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        )
-                                    }
+                                    val selected = kotlin.math.abs(curLp - lp) < 0.05f
+                                    SpeedMicroChip(
+                                        label = if (lp % 1f == 0f) "${lp.toInt()}.0x" else "${lp}x",
+                                        selected = selected,
+                                        onClick = { onSelectLongPressSpeed(lp) },
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
+                            }
+                            Slider(
+                                value = curLp,
+                                onValueChange = { v ->
+                                    val snapped = (v * 10f).roundToInt() / 10f
+                                    onSelectLongPressSpeed(snapped.coerceIn(1.2f, 4.0f))
+                                },
+                                valueRange = 1.2f..4.0f,
+                                modifier = Modifier.height(28.dp),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = PlayerGlassTokens.SeekFg,
+                                    inactiveTrackColor = PlayerGlassTokens.SeekBg,
+                                ),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                SpeedMicroChip(
+                                    label = "-0.1x",
+                                    onClick = {
+                                        val next = (((curLp - 0.1f) * 10f).roundToInt() / 10f).coerceIn(1.2f, 4.0f)
+                                        onSelectLongPressSpeed(next)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                SpeedMicroChip(
+                                    label = "默认 2.0x",
+                                    selected = kotlin.math.abs(curLp - 2.0f) < 0.05f,
+                                    onClick = { onSelectLongPressSpeed(2.0f) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                SpeedMicroChip(
+                                    label = "+0.1x",
+                                    onClick = {
+                                        val next = (((curLp + 0.1f) * 10f).roundToInt() / 10f).coerceIn(1.2f, 4.0f)
+                                        onSelectLongPressSpeed(next)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
                         }
                     }
@@ -565,6 +683,34 @@ private fun ScaleStepChip(
             color = Color.White.copy(alpha = 0.9f),
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun SpeedMicroChip(
+    label: String,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                if (selected) Color.White.copy(alpha = 0.22f)
+                else Color.White.copy(alpha = 0.06f),
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) PlayerGlassTokens.SeekFg else Color.White,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
         )
     }
 }

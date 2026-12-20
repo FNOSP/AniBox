@@ -80,7 +80,7 @@ import java.io.File
  * 手机端启动/全局更新弹窗（Apple Liquid Glass 液态玻璃版）：
  * - Android 12+ 复用主内容 GraphicsLayer + GPU BlurEffect 实时采样模糊弹窗背后真实画面；
  * - 通透琉璃染色 + 45° 对角镜面折射高光边 + 同心圆圆角（外 28dp / 内槽 18dp / 按钮全胶囊）；
- * - 集成应用内 CF/镜像自动测速下载、进度与速度展示、未知来源权限引导及系统安装器拉起。
+ * - 集成应用内腾讯 CNB / 官网备用自动测速下载、进度与速度展示、未知来源权限引导及系统安装器拉起。
  */
 @Composable
 fun MobileUpdatePromptDialog(

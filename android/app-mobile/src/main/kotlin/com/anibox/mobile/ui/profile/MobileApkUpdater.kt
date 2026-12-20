@@ -45,7 +45,7 @@ private data class ProbedSource(
 
 /**
  * 手机端应用内 APK 下载与系统安装器拉起工具：
- * - 自动构建「自建镜像 / Workers 镜像 / GitHub 直连」候选线路，并发测速选择延迟最低的最快源；
+ * - 优先使用腾讯 CNB 国内满速直链，并支持官网备用 / 自建镜像 / Workers 镜像 / GitHub 直连自动测速与故障转移；
  * - 使用 OkHttp 流式下载（自动跟随重定向），支持实时进度/线路回调、取消与备用线路自动切换；
  * - 下载至 `cacheDir/updates/AniBox-<version>.apk`，先写 `.part` 临时文件再原子重命名；
  * - 校验 Android 8.0+ `REQUEST_INSTALL_PACKAGES` 权限后，通过 `FileProvider` 调起系统安装器。
@@ -109,28 +109,33 @@ object MobileApkUpdater {
     private fun labelForUrl(url: String): String {
         val lower = url.lowercase()
         return when {
-            lower.startsWith("https://690075.xyz") || lower.startsWith("https://www.690075.xyz") -> "CF 官网"
-            lower.contains("gh.690075.xyz") -> "CF 自建镜像"
-            lower.contains("workers.dev") -> "CF Workers 镜像"
+            lower.contains("cnb.cool") -> "腾讯 CNB"
+            lower.startsWith("https://690075.xyz") || lower.startsWith("https://www.690075.xyz") -> "官网备用"
+            lower.contains("gh.690075.xyz") -> "自建镜像"
+            lower.contains("workers.dev") -> "Workers 镜像"
             lower.contains("github.com") -> "GitHub 兜底"
-            else -> "镜像线路"
+            else -> "备用线路"
         }
     }
 
     private fun buildCandidates(rawUrl: String, fallbackUrls: List<String>): List<DownloadSourceCandidate> {
         val allUrls = (listOf(rawUrl) + fallbackUrls).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val seen = LinkedHashSet<String>()
-        val cfList = mutableListOf<DownloadSourceCandidate>()
+        val cnbList = mutableListOf<DownloadSourceCandidate>()
+        val officialList = mutableListOf<DownloadSourceCandidate>()
+        val mirrorList = mutableListOf<DownloadSourceCandidate>()
         val githubList = mutableListOf<DownloadSourceCandidate>()
 
         fun addCandidate(url: String) {
             if (!seen.add(url)) return
             val label = labelForUrl(url)
             val cand = DownloadSourceCandidate(label, url)
-            if (url.contains("github.com", ignoreCase = true)) {
-                githubList += cand
-            } else {
-                cfList += cand
+            val lower = url.lowercase()
+            when {
+                lower.contains("cnb.cool") -> cnbList += cand
+                lower.startsWith("https://690075.xyz") || lower.startsWith("https://www.690075.xyz") -> officialList += cand
+                lower.contains("github.com") -> githubList += cand
+                else -> mirrorList += cand
             }
         }
 
@@ -147,7 +152,7 @@ object MobileApkUpdater {
                 addCandidate("https://github.com/FNOSP/AniBox/releases/download/$tag/$fileName")
             }
         }
-        return cfList + githubList
+        return cnbList + officialList + mirrorList + githubList
     }
 
     private fun probeSingleSource(candidate: DownloadSourceCandidate): ProbedSource? {
@@ -196,6 +201,16 @@ object MobileApkUpdater {
         return ProbedSource(candidate.label, candidate.url, ms)
     }
 
+    private fun tierForUrl(url: String): Int {
+        val lower = url.lowercase()
+        return when {
+            lower.contains("cnb.cool") -> 0
+            lower.startsWith("https://690075.xyz") || lower.startsWith("https://www.690075.xyz") -> 1
+            lower.contains("github.com") -> 3
+            else -> 2
+        }
+    }
+
     private suspend fun selectOrderedSources(rawUrl: String, fallbackUrls: List<String>): List<ProbedSource> = coroutineScope {
         val candidates = buildCandidates(rawUrl, fallbackUrls)
         if (candidates.size <= 1) {
@@ -203,7 +218,9 @@ object MobileApkUpdater {
         }
         val probed = candidates.map { candidate ->
             async(Dispatchers.IO) { probeSingleSource(candidate) }
-        }.awaitAll().filterNotNull().sortedBy { it.latencyMs }
+        }.awaitAll().filterNotNull().sortedWith(
+            compareBy<ProbedSource> { tierForUrl(it.url) }.thenBy { it.latencyMs }
+        )
 
         if (probed.isNotEmpty()) {
             probed
@@ -233,7 +250,7 @@ object MobileApkUpdater {
             }
         }
 
-        onProgress(ApkDownloadProgress(0L, -1L, 0L, "正在测速选择最快 CF/镜像线路..."))
+        onProgress(ApkDownloadProgress(0L, -1L, 0L, "正在测速选择最快下载线路..."))
         val orderedSources = selectOrderedSources(url, fallbackUrls)
 
         val partFile = File(dir, "${finalFile.name}.part")

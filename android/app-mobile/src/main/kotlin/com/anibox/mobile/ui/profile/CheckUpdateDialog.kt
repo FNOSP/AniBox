@@ -225,7 +225,7 @@ fun CheckUpdateDialog(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "正在从官网与镜像检查更新...",
+                        text = "正在从腾讯 CNB 检查更新...",
                         fontSize = 13.sp,
                         color = palette.text1,
                     )
@@ -269,6 +269,7 @@ fun CheckUpdateDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -287,11 +288,19 @@ fun CheckUpdateDialog(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.text0,
+                            modifier = Modifier.weight(1f),
                         )
+                        if (info.sourceLabel.isNotBlank()) {
+                            Text(
+                                text = info.sourceLabel,
+                                fontSize = 12.sp,
+                                color = palette.text2,
+                            )
+                        }
                     }
                     if (!info.hasMobileRelease) {
                         Text(
-                            text = "官网与镜像暂未发现更高版本的手机端 APK，已自动忽略其他端发版。",
+                            text = "暂未发现更高版本的手机端安装包，已自动忽略其他端发版。",
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
                             color = palette.text2,

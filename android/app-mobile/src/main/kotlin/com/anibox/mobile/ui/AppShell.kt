@@ -56,6 +56,7 @@ import com.anibox.mobile.ui.detail.DetailScreen
 import com.anibox.mobile.ui.home.HomeScreen
 import com.anibox.mobile.ui.library.LibraryDetailScreen
 import com.anibox.mobile.ui.library.LibraryScreen
+import com.anibox.mobile.ui.person.PersonScreen
 import com.anibox.mobile.ui.player.FullPlayerScreen
 import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.ui.profile.MobileReleaseResult
@@ -64,6 +65,43 @@ import com.anibox.mobile.ui.profile.MobileUpdatePromptDialog
 import com.anibox.mobile.ui.profile.PlayerPrefStore
 import com.anibox.mobile.ui.profile.ProfileScreen
 import kotlinx.coroutines.delay
+
+private fun findAncestorLibrary(route: AppRoute): AppRoute.Library? {
+    var cur: AppRoute? = route
+    repeat(16) {
+        when (val node = cur) {
+            is AppRoute.Library -> return node
+            is AppRoute.Detail -> cur = node.backTo
+            is AppRoute.Person -> cur = node.backTo
+            is AppRoute.Player -> cur = node.backTo
+            else -> return null
+        }
+    }
+    return null
+}
+
+private fun routeDepth(route: AppRoute): Int {
+    var depth = 0
+    var cur: AppRoute? = route
+    repeat(16) {
+        when (val node = cur) {
+            is AppRoute.Detail -> {
+                depth++
+                cur = node.backTo
+            }
+            is AppRoute.Person -> {
+                depth++
+                cur = node.backTo
+            }
+            is AppRoute.Library -> {
+                depth++
+                return depth
+            }
+            else -> return depth
+        }
+    }
+    return depth
+}
 
 private sealed interface AppRoute {
     data object Main : AppRoute
@@ -75,6 +113,12 @@ private sealed interface AppRoute {
     data class Detail(
         val itemGuid: String,
         val seedItem: FnMediaItem? = null,
+        val backTo: AppRoute = Main,
+    ) : AppRoute
+    data class Person(
+        val id: Int,
+        val name: String,
+        val profileUrl: String? = null,
         val backTo: AppRoute = Main,
     ) : AppRoute
     data class Player(
@@ -138,7 +182,7 @@ fun AppShell(
     val layout = LocalAniBoxLayout.current
     val useTabletTopCapsule = layout.isTablet
     var lastLibraryRoute by remember { mutableStateOf<AppRoute.Library?>(null) }
-    var lastDetailRoute by remember { mutableStateOf<AppRoute.Detail?>(null) }
+    var lastOverlayRoute by remember { mutableStateOf<AppRoute?>(null) }
     var lastPlayerRoute by remember { mutableStateOf<AppRoute.Player?>(null) }
 
     val r = route
@@ -155,7 +199,7 @@ fun AppShell(
         onPlayerActiveChanged(r is AppRoute.Player)
         if (r is AppRoute.Main) tabCollapsed = false
         if (r is AppRoute.Library) lastLibraryRoute = r
-        if (r is AppRoute.Detail) lastDetailRoute = r
+        if (r is AppRoute.Detail || r is AppRoute.Person) lastOverlayRoute = r
         if (r is AppRoute.Player) lastPlayerRoute = r
     }
     LaunchedEffect(profileSubPageOpen) {
@@ -167,6 +211,7 @@ fun AppShell(
     // - 发现页 / 我的页 / 媒体库 / 登录页 -> 浅色主题深色图标(!isDark)，深色主题白色图标
     val useDarkStatusBarIcons = when {
         r is AppRoute.Detail -> false
+        r is AppRoute.Person -> false
         r is AppRoute.Player -> false
         r is AppRoute.Main && currentTab == MainTab.HOME -> false
         else -> !isDark
@@ -222,8 +267,8 @@ fun AppShell(
     }
 
     // Glasmio iOS 27 导航视差：被二级页覆盖时，底层主页向左平滑位移 30%
-    val isCoveredBySubRoute = r is AppRoute.Library || r is AppRoute.Detail || r is AppRoute.Login ||
-        (r is AppRoute.Player && r.backTo !is AppRoute.Main)
+    val isCoveredBySubRoute = r is AppRoute.Library || r is AppRoute.Detail || r is AppRoute.Person ||
+        r is AppRoute.Login || (r is AppRoute.Player && r.backTo !is AppRoute.Main)
     val mainParallaxFraction by animateFloatAsState(
         targetValue = if (isCoveredBySubRoute) -GlasmioMotion.NavigationParallax else 0f,
         animationSpec = GlasmioMotion.navFloatSpec(),
@@ -432,15 +477,11 @@ fun AppShell(
             }
         }
 
-        val activeLibraryRoute: AppRoute.Library? = when (r) {
-            is AppRoute.Library -> r
-            is AppRoute.Detail -> r.backTo as? AppRoute.Library
-            is AppRoute.Player -> (r.backTo as? AppRoute.Library)
-                ?: ((r.backTo as? AppRoute.Detail)?.backTo as? AppRoute.Library)
-            else -> null
+        val activeLibraryRoute: AppRoute.Library? = remember(r) {
+            findAncestorLibrary(r)
         }
 
-        // 媒体库在进入作品详情页或播放器期间保持存活，返回时 0ms 原位恢复滚动位置与已加载分页
+        // 媒体库在进入作品详情页、演员页或播放器期间保持存活，返回时 0ms 原位恢复滚动位置与已加载分页
         AnimatedVisibility(
             visible = activeLibraryRoute != null && session != null,
             enter = GlasmioMotion.pushEnter(),
@@ -468,45 +509,93 @@ fun AppShell(
             }
         }
 
+        // 详情页与演职人员页共享覆盖层，支持 Detail -> Person -> Detail 任意深度切换与精准返回
+        val activeOverlayRoute: AppRoute? = when {
+            r is AppRoute.Detail || r is AppRoute.Person -> r
+            r is AppRoute.Player && (r.backTo is AppRoute.Detail || r.backTo is AppRoute.Person) -> r.backTo
+            else -> null
+        }
+
         AnimatedVisibility(
-            visible = (r is AppRoute.Detail || (r is AppRoute.Player && r.backTo is AppRoute.Detail)) && session != null,
+            visible = activeOverlayRoute != null && session != null,
             enter = GlasmioMotion.pushEnter(),
             exit = GlasmioMotion.popExit(),
         ) {
-            val detailRoute = (r as? AppRoute.Detail)
-                ?: ((r as? AppRoute.Player)?.backTo as? AppRoute.Detail)
-                ?: lastDetailRoute
-            if (detailRoute != null && session != null) {
-                AtmosphereBackground {
-                    DetailScreen(
-                        itemGuid = detailRoute.itemGuid,
-                        session = session,
-                        repository = mediaRepository,
-                        seedItem = detailRoute.seedItem,
-                        onBack = { route = detailRoute.backTo },
-                        onPlayGuid = { playGuid, epList, mediaGuid ->
-                            route = AppRoute.Player(
-                                targetGuid = playGuid,
-                                episodes = epList,
-                                preferredMediaGuid = mediaGuid,
-                                backTo = detailRoute,
+            val overlayRoute = activeOverlayRoute ?: lastOverlayRoute
+            if (overlayRoute != null && session != null) {
+                AnimatedContent(
+                    targetState = overlayRoute,
+                    transitionSpec = {
+                        val pushing = routeDepth(targetState) >= routeDepth(initialState)
+                        GlasmioMotion.levelTransition(forward = pushing)
+                    },
+                    label = "detailPersonOverlay",
+                ) { currentOverlay ->
+                    AtmosphereBackground {
+                        when (currentOverlay) {
+                            is AppRoute.Detail -> DetailScreen(
+                                itemGuid = currentOverlay.itemGuid,
+                                session = session,
+                                repository = mediaRepository,
+                                seedItem = currentOverlay.seedItem,
+                                onBack = { route = currentOverlay.backTo },
+                                onPlayGuid = { playGuid, epList, mediaGuid ->
+                                    route = AppRoute.Player(
+                                        targetGuid = playGuid,
+                                        episodes = epList,
+                                        preferredMediaGuid = mediaGuid,
+                                        backTo = currentOverlay,
+                                    )
+                                },
+                                onPlayDirect = { req, onlineCtx ->
+                                    route = AppRoute.Player(
+                                        targetGuid = null,
+                                        directRequest = req,
+                                        onlinePlayContext = onlineCtx,
+                                        backTo = currentOverlay,
+                                    )
+                                },
+                                onOpenPerson = { member ->
+                                    route = AppRoute.Person(
+                                        id = member.id,
+                                        name = member.name,
+                                        profileUrl = member.profileUrl,
+                                        backTo = currentOverlay,
+                                    )
+                                },
                             )
-                        },
-                        onPlayDirect = { req, onlineCtx ->
-                            route = AppRoute.Player(
-                                targetGuid = null,
-                                directRequest = req,
-                                onlinePlayContext = onlineCtx,
-                                backTo = detailRoute,
+
+                            is AppRoute.Person -> PersonScreen(
+                                personId = currentOverlay.id,
+                                personName = currentOverlay.name,
+                                initialProfileUrl = currentOverlay.profileUrl,
+                                session = session,
+                                repository = mediaRepository,
+                                onBack = { route = currentOverlay.backTo },
+                                onOpenLibraryItem = { itemGuid ->
+                                    route = AppRoute.Detail(
+                                        itemGuid = itemGuid,
+                                        backTo = currentOverlay,
+                                    )
+                                },
+                                onOpenDiscoverItem = { seed ->
+                                    route = AppRoute.Detail(
+                                        itemGuid = seed.guid,
+                                        seedItem = seed,
+                                        backTo = currentOverlay,
+                                    )
+                                },
                             )
-                        },
-                    )
+
+                            else -> Unit
+                        }
+                    }
                 }
             }
         }
 
         AnimatedVisibility(
-            visible = r is AppRoute.Login || ((r is AppRoute.Library || r is AppRoute.Detail) && session == null),
+            visible = r is AppRoute.Login || ((r is AppRoute.Library || r is AppRoute.Detail || r is AppRoute.Person) && session == null),
             enter = GlasmioMotion.pushEnter(),
             exit = GlasmioMotion.popExit(),
         ) {

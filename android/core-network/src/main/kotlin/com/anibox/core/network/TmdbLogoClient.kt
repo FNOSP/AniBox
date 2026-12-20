@@ -3,6 +3,8 @@ package com.anibox.core.network
 import com.anibox.core.model.TmdbCastMember
 import com.anibox.core.model.TmdbDetailExtras
 import com.anibox.core.model.TmdbEpisodeMeta
+import com.anibox.core.model.TmdbPersonDetail
+import com.anibox.core.model.TmdbPersonWork
 import com.anibox.core.model.TmdbRecommendation
 import com.anibox.core.model.TmdbReviewItem
 import kotlinx.coroutines.Dispatchers
@@ -206,6 +208,147 @@ class TmdbLogoClient(
         }.getOrDefault(emptyMap())
     }
 
+    /**
+     * 对齐桌面端 tmdb_person：拉取演员/演职人员详细资料与全部参演/制作作品（movie + tv 合并去重）。
+     * 若缺少 id 则按姓名先走 /3/search/person 精确匹配 -> popularity 降序兜底。
+     */
+    suspend fun fetchPersonDetail(
+        id: Int = 0,
+        name: String = "",
+    ): Result<TmdbPersonDetail> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("TMDB 镜像未配置"))
+        runCatching {
+            val resolvedId = if (id > 0) {
+                id
+            } else {
+                val trimmed = name.trim()
+                if (trimmed.isEmpty()) error("缺少合法的演职人员 id 或姓名")
+                val cacheKey = trimmed.lowercase()
+                personIdCache[cacheKey] ?: run {
+                    val q = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
+                    val sr = getSigned("/3/search/person?query=$q&language=zh-CN&page=1")
+                        ?: error("未获取到演职人员搜索结果")
+                    val picked = pickSearchPersonId(sr, trimmed)
+                        ?: error("未在 TMDB 找到「$trimmed」")
+                    personIdCache[cacheKey] = picked
+                    picked
+                }
+            }
+            personCache[resolvedId]?.let { return@runCatching it }
+            val path = "/3/person/$resolvedId?language=zh-CN&append_to_response=combined_credits,external_ids"
+            val d = getSigned(path) ?: error("拉取演职人员详情失败")
+            val detail = parsePersonDetail(d, resolvedId)
+            personCache[resolvedId] = detail
+            detail
+        }
+    }
+
+    private fun pickSearchPersonId(searchObj: JsonObject, name: String): Int? {
+        val arr = searchObj["results"] as? JsonArray ?: return null
+        val needle = name.trim().lowercase()
+        var bestExact = false
+        var bestPop = -1.0
+        var bestId: Int? = null
+        for (el in arr) {
+            val o = el as? JsonObject ?: continue
+            val pid = o.int("id")?.takeIf { it > 0 } ?: continue
+            val nm = o.str("name").orEmpty().trim().lowercase()
+            val orig = o.str("original_name").orEmpty().trim().lowercase()
+            val exact = needle.isNotEmpty() && (nm == needle || orig == needle)
+            val pop = o.double("popularity") ?: 0.0
+            if (bestId == null || (exact && !bestExact) || (exact == bestExact && pop > bestPop)) {
+                bestId = pid
+                bestExact = exact
+                bestPop = pop
+            }
+        }
+        return bestId
+    }
+
+    private fun parsePersonDetail(d: JsonObject, fallbackId: Int): TmdbPersonDetail {
+        val credits = d["combined_credits"] as? JsonObject
+        val workMap = LinkedHashMap<Pair<String, Int>, TmdbPersonWork>()
+
+        // cast 优先：保留角色名
+        ((credits?.get("cast") as? JsonArray).orEmpty()).forEach { el ->
+            val o = el as? JsonObject ?: return@forEach
+            val work = parsePersonWork(o) ?: return@forEach
+            val key = work.mediaType to work.tmdbId
+            if (!workMap.containsKey(key)) {
+                workMap[key] = work
+            }
+        }
+        // crew 补齐：同一作品合并 job 与缺失字段
+        ((credits?.get("crew") as? JsonArray).orEmpty()).forEach { el ->
+            val o = el as? JsonObject ?: return@forEach
+            val work = parsePersonWork(o) ?: return@forEach
+            val key = work.mediaType to work.tmdbId
+            val existing = workMap[key]
+            if (existing == null) {
+                workMap[key] = work
+            } else {
+                workMap[key] = existing.copy(
+                    job = existing.job.ifBlank { work.job },
+                    posterUrl = existing.posterUrl ?: work.posterUrl,
+                    backdropUrl = existing.backdropUrl ?: work.backdropUrl,
+                    year = existing.year.ifBlank { work.year },
+                    episodeCount = if (existing.episodeCount > 0) existing.episodeCount else work.episodeCount,
+                )
+            }
+        }
+
+        val works = workMap.values.sortedWith(
+            compareByDescending<TmdbPersonWork> { it.voteCount }
+                .thenByDescending { it.year.toIntOrNull() ?: 0 },
+        )
+        val aka = ((d["also_known_as"] as? JsonArray).orEmpty())
+            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .distinct()
+            .take(4)
+
+        return TmdbPersonDetail(
+            tmdbId = d.int("id") ?: fallbackId,
+            name = d.str("name").orEmpty(),
+            originalName = d.str("original_name").orEmpty(),
+            profileUrl = d.str("profile_path")?.let { "$TMDB_MIRROR_BASE/img/t/p/w500$it" },
+            biography = d.str("biography").orEmpty().trim(),
+            birthday = d.str("birthday").orEmpty(),
+            deathday = d.str("deathday").orEmpty(),
+            placeOfBirth = d.str("place_of_birth").orEmpty(),
+            knownFor = d.str("known_for_department").orEmpty(),
+            gender = d.int("gender") ?: 0,
+            alsoKnownAs = aka,
+            works = works,
+        )
+    }
+
+    private fun parsePersonWork(o: JsonObject): TmdbPersonWork? {
+        val mt = o.str("media_type") ?: return null
+        if (mt != "movie" && mt != "tv") return null
+        val id = o.int("id")?.takeIf { it > 0 } ?: return null
+        val title = if (mt == "movie") {
+            o.str("title") ?: o.str("original_title")
+        } else {
+            o.str("name") ?: o.str("original_name")
+        } ?: return null
+        val origTitle = if (mt == "movie") o.str("original_title") else o.str("original_name")
+        val dateStr = if (mt == "movie") o.str("release_date") else o.str("first_air_date")
+        return TmdbPersonWork(
+            tmdbId = id,
+            mediaType = mt,
+            title = title,
+            originalTitle = origTitle.orEmpty(),
+            posterUrl = o.str("poster_path")?.let { "$TMDB_MIRROR_BASE/img/t/p/w342$it" },
+            backdropUrl = o.str("backdrop_path")?.let { "$TMDB_MIRROR_BASE/img/t/p/w1280$it" },
+            year = dateStr.orEmpty().take(4),
+            voteAverage = o.double("vote_average") ?: 0.0,
+            voteCount = o.int("vote_count") ?: 0,
+            character = o.str("character").orEmpty(),
+            job = o.str("job").orEmpty(),
+            episodeCount = o.int("episode_count") ?: 0,
+        )
+    }
+
     private fun searchTmdbId(title: String, mt: String, year: String = ""): Int? {
         val q = URLEncoder.encode(title.trim(), "UTF-8").replace("+", "%20")
         val targetYear = year.trim().take(4).toIntOrNull()
@@ -253,7 +396,12 @@ class TmdbLogoClient(
                 (roles?.firstOrNull() as? JsonObject)?.str("character").orEmpty()
             }
             val profile = o.str("profile_path")?.let { "$TMDB_MIRROR_BASE/img/t/p/w185$it" }
-            TmdbCastMember(name = name, character = character, profileUrl = profile)
+            TmdbCastMember(
+                id = o.int("id") ?: 0,
+                name = name,
+                character = character,
+                profileUrl = profile,
+            )
         }
     }
 
@@ -338,5 +486,7 @@ class TmdbLogoClient(
 
     companion object {
         const val TMDB_MIRROR_BASE = "https://tmdb.690075.xyz"
+        private val personCache = java.util.concurrent.ConcurrentHashMap<Int, TmdbPersonDetail>()
+        private val personIdCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
     }
 }

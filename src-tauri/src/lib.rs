@@ -169,6 +169,8 @@ mod tvbox_xml;
 #[cfg(not(feature = "store"))]
 mod resource_search;
 #[cfg(not(feature = "store"))]
+mod sorani;
+#[cfg(not(feature = "store"))]
 mod webrs;
 // [lc-1747] webrs 常驻隐藏 WebView 单例服务（嗅探 / 反爬验证共用基建）
 #[cfg(not(feature = "store"))]
@@ -3708,6 +3710,7 @@ async fn play_item(
     // 直播没有 quality 概念，跳过。
     if !is_live {
         player::spawn_push_qualities(&app, &cfg, &res.play_guid);
+        player::spawn_push_versions(&app, &cfg, &res.play_guid, &res.media_guid);
     }
 
     // [lc-1615] 落一笔本机播放历史（观影记录页数据源）：走到这里 = 已解析出可播地址并
@@ -4026,6 +4029,126 @@ async fn apply_quality_switch(
     libmpv::trace(&format!(
         "[quality] 切换流程结束 height={height} reload={need_reload}（{}）",
         if need_reload { "已重新起播" } else { "原地生效" }
+    ));
+    Ok(())
+}
+
+/// 播放器底栏「切换版本」命令（由前端收到 `anibox-version-switch` 事件后调用）：
+/// 按选中的 `media_guid` 重新调用飞牛 `play/info` 绑定新版本流，保留当前播放进度原位续播，
+/// 并同步刷新清晰度档位与底栏选中态。
+#[tauri::command]
+async fn apply_version_switch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    media_guid: String,
+) -> Result<(), String> {
+    let target_mg = media_guid.trim().to_string();
+    if target_mg.is_empty() {
+        return Err("缺少目标版本 media_guid".into());
+    }
+    let mut cfg = state.config.read().await.clone();
+    let meta = fnos_progress::current_meta().ok_or_else(|| "当前没有可切换版本的播放会话".to_string())?;
+    let item_guid = meta.item_guid.clone();
+    if meta.media_guid == target_mg {
+        libmpv::trace(&format!("[version] 目标版本与当前一致，跳过重复切换 media_guid={target_mg}"));
+        return Ok(());
+    }
+    libmpv::trace(&format!(
+        "[version] apply_version_switch item_guid={item_guid} {} -> {target_mg}",
+        meta.media_guid
+    ));
+
+    // 读取当前播放进度与标题，切版本后无缝续播
+    let (pos, dur, cur_title) = {
+        let sess = {
+            let slot = state.mpv.lock().await;
+            slot.as_ref().cloned()
+        };
+        match sess {
+            Some(s) => {
+                let get_num = |v: Value| -> f64 {
+                    v.get("data").and_then(|d| d.as_f64()).unwrap_or(0.0)
+                };
+                let pos = s
+                    .command(json!(["get_property", "time-pos"]))
+                    .await
+                    .map(get_num)
+                    .unwrap_or(0.0);
+                let dur = s
+                    .command(json!(["get_property", "duration"]))
+                    .await
+                    .map(get_num)
+                    .unwrap_or(0.0);
+                let title = s
+                    .command(json!(["get_property", "media-title"]))
+                    .await
+                    .ok()
+                    .and_then(|v| v.get("data").and_then(|d| d.as_str()).map(str::to_string))
+                    .unwrap_or_default();
+                let _ = s
+                    .command_no_reply(json!(["show-text", "正在切换版本…", "2500"]))
+                    .await;
+                (pos, dur, title)
+            }
+            None => (0.0, 0.0, String::new()),
+        }
+    };
+
+    // 绑定新版本 media_guid 到飞牛服务端 play/info
+    let res = resolve_play_guid(&app, &state, &mut cfg, &item_guid, Some(&target_mg)).await?;
+    fnos_progress::remember(fnos_progress::PlayMeta {
+        item_guid: res.play_guid.clone(),
+        media_guid: res.media_guid.clone(),
+        video_guid: res.video_guid.clone(),
+        audio_guid: res.audio_guid.clone(),
+        subtitle_guid: res.subtitle_guid.clone(),
+    });
+
+    proxy::ensure(&cfg.proxy_path, &state.proxy_child).await?;
+    let base_url = proxy::play_url(&cfg, &res.play_guid);
+    let url = format!("{base_url}&ver={}", urlencoding::encode(&target_mg));
+    let title = if !cur_title.is_empty() {
+        cur_title
+    } else {
+        res.media_title.clone()
+    };
+
+    player::launch(
+        &app,
+        &state,
+        &cfg,
+        &url,
+        &title,
+        pos,
+        dur,
+        None,
+        &[],
+        None,
+        false,
+    )
+    .await?;
+
+    let sess = {
+        let slot = state.mpv.lock().await;
+        slot.as_ref().cloned()
+    };
+    if let Some(sess) = sess {
+        let _ = sess
+            .command_no_reply(json!(["set", "user-data/anibox/version", target_mg.clone()]))
+            .await;
+        let _ = sess
+            .command_no_reply(json!(["set", "user-data/anibox/quality", "0"]))
+            .await;
+        let _ = sess
+            .command_no_reply(json!(["show-text", "已切换版本", "2500"]))
+            .await;
+    }
+    // 切换版本后刷新清晰度档位与版本选中状态
+    player::spawn_push_qualities(&app, &cfg, &res.play_guid);
+    player::spawn_push_versions(&app, &cfg, &res.play_guid, &res.media_guid);
+    libmpv::trace(&format!(
+        "[version] 切换完成 item_guid={} media_guid={} resume={pos:.1}s",
+        res.play_guid, res.media_guid
     ));
     Ok(())
 }
@@ -5650,6 +5773,8 @@ pub fn run() {
                 mpv_integrated_cancel,
                 // [lc-2305] 切清晰度（前端收到 anibox-quality-switch 事件后调）
                 apply_quality_switch,
+                // 播放器底栏切版本（前端收到 anibox-version-switch 事件后调）
+                apply_version_switch,
                 mpv_toggle_pause,
                 player_source,
                 lat_trace,
@@ -5980,6 +6105,22 @@ pub fn run() {
         duanju::duanju_auto_next,
         // [lc-1500] 在线资源（Kazumi 规则源）：发现页无源条目 → 搜索/选集/解析直链 → mpv
         // [lc-1501] 多源聚合搜索 + 用户加源/删源（Kazumi「播放来源 / 我的规则」同款）
+        #[cfg(not(feature = "store"))]
+        sorani::sorani_account_status,
+        #[cfg(not(feature = "store"))]
+        sorani::sorani_login_config,
+        #[cfg(not(feature = "store"))]
+        sorani::sorani_register_config,
+        #[cfg(not(feature = "store"))]
+        sorani::sorani_captcha,
+        #[cfg(not(feature = "store"))]
+        sorani::sorani_send_code,
+        #[cfg(not(feature = "store"))]
+        sorani::sorani_register,
+        #[cfg(not(feature = "store"))]
+        sorani::sorani_login,
+        #[cfg(not(feature = "store"))]
+        sorani::sorani_logout,
         webrs::webrs_rules,
         webrs::webrs_search,
         webrs::webrs_search_multi,

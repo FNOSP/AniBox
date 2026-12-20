@@ -180,7 +180,7 @@ impl<S: GatePeek> Iterator for GatedLines<S> {
 }
 
 /// 观察 id ↔ 属性名（前端 switch 依赖这些 id；6=fullscreen 只用于镜像到 Tauri 窗口）
-const OBSERVED: [(u64, &str); 19] = [
+const OBSERVED: [(u64, &str); 20] = [
     (1, "time-pos"),
     (2, "duration"),
     (3, "pause"),
@@ -219,6 +219,8 @@ const OBSERVED: [(u64, &str); 19] = [
     (18, "user-data/anibox/danmu-multi-platforms"),
     // 播放器「弹幕聚合设置」菜单更新单集条数上限。
     (19, "user-data/anibox/danmu-multi-max-count"),
+    // 播放器底栏「版本」菜单切换视频版本请求（写入目标 media_guid，读一次即清空）。
+    (20, "user-data/anibox/version-request"),
 ];
 
 /// [lc-2301] 「短剧清晰度切换请求」的观察 id（与 OBSERVED 里的条目对应）。
@@ -232,6 +234,8 @@ const DANMU_MULTI_AGGREGATE_ID: u64 = 17;
 const DANMU_MULTI_PLATFORMS_ID: u64 = 18;
 /// 播放器内更新「单集聚合上限」观察 id（读一次就清空）。
 const DANMU_MULTI_MAX_COUNT_ID: u64 = 19;
+/// 播放器底栏切换多版本视频请求观察 id（读一次就清空）。
+const VERSION_REQUEST_ID: u64 = 20;
 
 /// [lc-2125] 对外暴露观察表：复用会话时要重注册（mpv 常驻，升级后旧会话缺新属性）。
 pub fn observed_properties() -> &'static [(u64, &'static str)] {
@@ -1514,6 +1518,58 @@ impl MpvSession {
                             .to_string()
                                 + "\n";
                             write_from_reader(&tx, &line);
+                        }
+                    }
+                    // 播放器底栏「切换版本」请求：写入目标 media_guid，1.5s 内同值去重，转发前端调 apply_version_switch
+                    if id == VERSION_REQUEST_ID {
+                        if let Some(raw) = v.get("data").and_then(|x| x.as_str()) {
+                            let mg = raw.trim().trim_matches('"').to_string();
+                            if !mg.is_empty() {
+                                static LAST_VER: std::sync::OnceLock<
+                                    std::sync::Mutex<(String, std::time::Instant)>,
+                                > = std::sync::OnceLock::new();
+                                let now = std::time::Instant::now();
+                                let slot = LAST_VER.get_or_init(|| {
+                                    std::sync::Mutex::new((
+                                        String::new(),
+                                        now - std::time::Duration::from_secs(10),
+                                    ))
+                                });
+                                let dup = {
+                                    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+                                    let same = guard.0 == mg
+                                        && now.duration_since(guard.1)
+                                            < std::time::Duration::from_millis(1500);
+                                    if !same {
+                                        guard.0 = mg.clone();
+                                        guard.1 = now;
+                                    }
+                                    same
+                                };
+                                if dup {
+                                    crate::libmpv::trace(&format!(
+                                        "[version] 忽略重复请求 media_guid={mg}（1.5s 内同值）"
+                                    ));
+                                } else {
+                                    match app2.emit(
+                                        "anibox-version-switch",
+                                        json!({ "media_guid": mg }),
+                                    ) {
+                                        Ok(_) => crate::libmpv::trace(&format!(
+                                            "[version] emit 成功 media_guid={mg}，等前端调命令"
+                                        )),
+                                        Err(e) => crate::libmpv::trace(&format!(
+                                            "[version] emit 失败：{e}"
+                                        )),
+                                    }
+                                }
+                                let line = json!({
+                                    "command": ["set_property", "user-data/anibox/version-request", ""],
+                                })
+                                .to_string()
+                                    + "\n";
+                                write_from_reader(&tx, &line);
+                            }
                         }
                     }
                     // 软件内一体模式：右上角 ✕ / q 写入退播请求 → 异步原位切回主窗（绝不在读线程阻塞）

@@ -777,6 +777,25 @@ function App() {
     };
   }, []);
 
+  /* 播放器底栏切版本：mpv 底栏版本菜单点了某个版本 → Rust emit → 调命令原位续播切换 */
+  useEffect(() => {
+    let alive = true;
+    const un = listen<{ media_guid?: string }>("anibox-version-switch", (e) => {
+      if (!alive) return;
+      const mg = typeof e.payload?.media_guid === "string" ? e.payload.media_guid.trim() : "";
+      if (!mg) return;
+      console.info("[version] 收到切换版本请求 media_guid=" + mg);
+      invoke("apply_version_switch", { mediaGuid: mg }).catch((err) => {
+        console.error("[version] 切换版本失败:", err);
+      });
+    });
+    un.catch((e) => console.error("[version] 监听注册失败:", e));
+    return () => {
+      alive = false;
+      un.then((f) => f()).catch(() => {});
+    };
+  }, []);
+
   useEffect(() => {
     // 用户名 / 服务器地址：侧栏底部卡片展示用
     invoke<Config>("get_config")

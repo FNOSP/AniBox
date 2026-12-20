@@ -1072,12 +1072,16 @@ class FnMediaRepository(
     ): Map<String, String> = buildMap {
         if (streamDirect != null) {
             if (streamDirect.cookie.isNotBlank()) put("Cookie", streamDirect.cookie)
-            put(
-                "User-Agent",
-                streamDirect.userAgent.ifBlank {
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                },
-            )
+            val isQuark = streamDirect.cloudStorageType == FN_CLOUD_TYPE_QUARK || looksLikeQuarkUrl(directExternalUrl)
+            val rawUa = streamDirect.userAgent.trim()
+            val resolvedUa = if (isQuark && (rawUa.isBlank() || rawUa.equals("trim_player", ignoreCase = true))) {
+                QUARK_DESKTOP_UA
+            } else {
+                rawUa.ifBlank {
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                }
+            }
+            put("User-Agent", resolvedUa)
             val referer = streamDirect.referer.ifBlank {
                 if (streamDirect.cloudStorageType == FN_CLOUD_TYPE_QUARK || looksLikeQuarkUrl(directExternalUrl)) {
                     "https://pan.quark.cn/"
@@ -1436,7 +1440,13 @@ class FnMediaRepository(
                 buildJsonObject {
                     put(
                         "User-Agent",
-                        buildJsonArray { add(JsonPrimitive("trim_player")) },
+                        buildJsonArray {
+                            add(
+                                JsonPrimitive(
+                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                                ),
+                            )
+                        },
                     )
                 },
             )
@@ -2233,5 +2243,7 @@ class FnMediaRepository(
 
     companion object {
         private const val FN_CLOUD_TYPE_QUARK = 4
+        private const val QUARK_DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch"
     }
 }

@@ -25164,3 +25164,33 @@ esourcespp.asar`
   3. 桌面端诊断日志贯通：`src-tauri/src/proxy.rs` 接管 `proxy.exe` 的 `stdout` 并由独立线程全速排空，把关键云盘直连/重签/回退/错误日志并入 `%TEMP%\anibox.log`（`[proxy]` 前缀），便于用户测试时一键定位问题；同步重编更新 `third_party/proxy/proxy.exe`
 - 主要文件：`proxy/pkg/utils/utils.go`、`proxy/internal/logic/api/playvideo.go`、`src-tauri/src/proxy.rs`
 - 验证：`go build -ldflags=-s -o ../third_party/proxy/proxy.exe .` 编译通过；`node tests/verify_proxy_quark.mjs` 6/6 端到端用例通过（含新增 Case 6 夸克直链 403 + NAS 404 → 自动三级回退 `play/play` HLS）；`cargo check --lib` 0 错误通过
+
+
+## lc-2955
+
+- 时间：2026-12-20 22:33
+- 摘要：
+  1. 修复桌面端首页水波纹轮播切换结束瞬间画面抖动与微闪：`HeroRippleBackdrop.tsx` 的 `coverUv` 垂直锚点由 `0.5` 对齐至 `0.22`（与 CSS `background-position: center 22%` 数学等价）；WebGL `<canvas>` 同步补齐 `filter: saturate(1.06) contrast(1.02)`；水波纹期间暂停底层 Ken Burns 并在结束帧重置 `mediaKey` 从 `scale(1)` 0% 起步，实现撤掉画布时 100% 像素级无缝衔接
+- 主要文件：`src/components/home/HeroRippleBackdrop.tsx`
+- 验证：`npm run build`（`tsc && vite build`）构建通过，0 错误
+
+
+## lc-2956
+
+- 时间：2026-12-20 22:38
+- 摘要：
+  1. 桌面端首页水波纹轮播「波前同步」前景编排优化：`54-spotlight-home.css` 将旧前景退场与新前景入场按水波推进方向分区错峰——下一张（水波从右向左扫）时文字区先在 `280ms/390ms` 随波交接，左侧竖屏封面等待水波波前涌至封面位置（`480ms/550ms`）才随波融散并轻弹浮现；上一张（水波从左向右扫）自动反向编排，先切左侧封面（`160ms/230ms`）再切右侧文字（`290ms/350ms`）
+  2. 克制液态浮现动效：收紧封面与文字入场位移与旋转幅度（封面由 `116px / 2.6deg / scale(0.84)` 收敛为 `20px / 0.8deg / scale(0.935)`），`SpotlightHero.tsx` 同步将水波时长对齐 `960ms`、幽灵退场回收延长至 `760ms` 防止旧封面提前闪没
+- 主要文件：`src/styles/54-spotlight-home.css`、`src/components/home/SpotlightHero.tsx`
+- 验证：`npm run build`（`tsc && vite build`）构建通过，0 错误
+
+
+## lc-2955
+
+- 时间：2026-12-20 22:44
+- 摘要：
+  1. 三端夸克限速根因修复：排查用户完整诊断包（`anibox-mpv.log`）确认 92 GB 4K 蓝光原盘《教父3》流已打开但全程被夸克限速在 33~56 KB/s；三端（桌面 `proxy/pkg/fnapi/api.go` & `playvideo.go`、手机 `FnMediaRepository.kt`、Web `webapp_stream_strm_sub.go`）移除向飞牛 `/v/api/v1/stream` 传死 `"trim_player"` UA 的写法（改用标准浏览器 UA），并在夸克直链请求时对空/`trim_player` UA 自动切换为夸克桌面客户端 UA（`quark-cloud-drive/2.5.20`）+ `Referer: https://pan.quark.cn/`
+  2. 桌面端防旧版代理残留劫持：Go 代理新增 `/api/v1/health`（返回 `ver=20261220-quark-v3`）；`src-tauri/src/proxy.rs` 启动时校验 22346 端口代理版本，若存在旧版残留 `proxy.exe` 则自动在备用端口 `22348` 拉起新版代理并接管 `stdout` 日志写入 `anibox.log`，确保新版修复与 `[proxy]` 诊断日志必然生效
+  3. 同步重编 `third_party/proxy/proxy.exe` 与手机端 `release/AniBox-1.29.apk`（Build 48；模拟器 `127.0.0.1:16384` 当前未启动，待启动后安装）
+- 主要文件：`proxy/internal/logic/register.go`、`proxy/pkg/fnapi/api.go`、`proxy/internal/logic/api/playvideo.go`、`src-tauri/src/proxy.rs`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`fpk/src/go/internal/bridge/webapp_stream_strm_sub.go`
+- 验证：`node tests/verify_proxy_quark.mjs` 6/6 通过；`cargo check --lib` 0 错误通过；手机端 `:app-mobile:assembleDebug` 构建并归档成功（模拟器 `127.0.0.1:16384` 未启动）

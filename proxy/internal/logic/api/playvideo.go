@@ -148,22 +148,34 @@ func looksLikeQuarkURL(raw string) bool {
 	return strings.Contains(host, "quark.cn") || strings.Contains(host, "uc.cn") || strings.Contains(host, "ucweb.com")
 }
 
+const quarkDesktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch"
+
 func buildCloudDirectHeaders(baseReq *http.Request, cloudInfo *CloudStorageInfo, streamData fnapi.StreamResponse) map[string]string {
 	headers := utils.PassthroughHeaders(baseReq)
+	isQuark := cloudInfo.CloudType == QuarkPan || looksLikeQuarkURL(cloudInfo.DownloadURL)
 	if cloudInfo.Cookie != "" {
 		headers["Cookie"] = cloudInfo.Cookie
 	}
-	if ua := getStreamUserAgent(streamData); ua != "" {
+	ua := getStreamUserAgent(streamData)
+	if isQuark {
+		// 夸克 CDN 对 trim_player / 非官方客户端 UA 会直接限速至 30~60KB/s：
+		// 若飞牛未下发夸克专属 UA（或回显了 trim_player），改用夸克桌面客户端 UA。
+		if ua == "" || strings.EqualFold(ua, "trim_player") || strings.HasPrefix(strings.ToLower(ua), "go-http-client") {
+			headers["User-Agent"] = quarkDesktopUA
+		} else {
+			headers["User-Agent"] = ua
+		}
+	} else if ua != "" {
 		headers["User-Agent"] = ua
 	} else {
-		// [lc-1003] 云盘未返回 UA 时，Go 默认发 "Go-http-client/1.1"，百度/115/夸克直链常对此类
+		// [lc-1003] 云盘未返回 UA 时，Go 默认发 "Go-http-client/1.1"，百度/115 直链常对此类
 		// 非浏览器 UA 限速或降权（即便 SVIP 也可能被按客户端类型节流）。补一个浏览器 UA，
 		// 确保拿到满速。仅当 fnOS 未下发 UA 时才生效，不会覆盖其下发的签名 UA。
-		headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+		headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 	}
 	if cloudInfo.Referer != "" {
 		headers["Referer"] = cloudInfo.Referer
-	} else if (cloudInfo.CloudType == QuarkPan || looksLikeQuarkURL(cloudInfo.DownloadURL)) && headers["Referer"] == "" {
+	} else if isQuark && headers["Referer"] == "" {
 		// 夸克网盘直链节点常校验 Referer，飞牛未显式下发时补齐标准 Referer
 		headers["Referer"] = "https://pan.quark.cn/"
 	}

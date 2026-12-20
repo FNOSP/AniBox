@@ -2,21 +2,67 @@
 //! 先探测 127.0.0.1:22346 是否已在监听（复用已运行实例），否则 spawn proxy.exe 并轮询端口就绪。
 
 use serde_json::Value;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 pub const PROXY_PORT: u16 = 22346;
+const PROXY_FALLBACK_PORT: u16 = 22348;
+const EXPECTED_PROXY_VER: &str = "20261220-quark-v3";
 
-fn port_ready() -> bool {
-    std::net::TcpStream::connect(("127.0.0.1", PROXY_PORT)).is_ok()
+static ACTIVE_PROXY_PORT: AtomicU16 = AtomicU16::new(PROXY_PORT);
+
+pub fn active_port() -> u16 {
+    ACTIVE_PROXY_PORT.load(Ordering::Relaxed)
 }
 
-/// 就绪则直接返回；否则拉起 proxy.exe 并等待端口监听（最长 8s）。
+fn port_ready(port: u16) -> bool {
+    std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+}
+
+async fn is_expected_proxy(port: u16) -> bool {
+    if !port_ready(port) {
+        return false;
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(1200))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let url = format!("http://127.0.0.1:{port}/api/v1/health");
+    let Ok(resp) = client.get(&url).send().await else {
+        return false;
+    };
+    if !resp.status().is_success() {
+        return false;
+    }
+    let Ok(val) = resp.json::<Value>().await else {
+        return false;
+    };
+    val.get("ver").and_then(|v| v.as_str()) == Some(EXPECTED_PROXY_VER)
+}
+
+/// 就绪则直接返回；若 22346 被旧版残留 proxy.exe 占用，则自动在备用端口 22348 拉起新版 proxy.exe。
 pub async fn ensure(
     proxy_path: &str,
     holder: &tokio::sync::Mutex<Option<std::process::Child>>,
 ) -> Result<(), String> {
-    if port_ready() {
+    if is_expected_proxy(PROXY_PORT).await {
+        ACTIVE_PROXY_PORT.store(PROXY_PORT, Ordering::Relaxed);
         return Ok(());
     }
+    if is_expected_proxy(PROXY_FALLBACK_PORT).await {
+        ACTIVE_PROXY_PORT.store(PROXY_FALLBACK_PORT, Ordering::Relaxed);
+        return Ok(());
+    }
+    let target_port = if port_ready(PROXY_PORT) {
+        crate::libmpv::trace(&format!(
+            "[proxy] 127.0.0.1:{PROXY_PORT} 存在旧版代理残留，改在 127.0.0.1:{PROXY_FALLBACK_PORT} 启动新版 proxy"
+        ));
+        PROXY_FALLBACK_PORT
+    } else {
+        PROXY_PORT
+    };
     if !std::path::Path::new(proxy_path).exists() {
         #[cfg(target_os = "windows")]
         let hint = "third_party/proxy/proxy.exe";
@@ -45,6 +91,7 @@ pub async fn ensure(
     // [perf-mem] 为 Go 代理设置软内存上限（64MiB），促使 GC 及时归还闲置堆内存给 OS
     // 接管 stdout 并由独立线程全速排空，把关键网盘/回退/错误日志并入 anibox.log 便于定位播放故障
     cmd.env("GOMEMLIMIT", "64MiB")
+        .env("ANIBOX_PROXY_ADDR", format!("127.0.0.1:{target_port}"))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
     // CREATE_NO_WINDOW 仅 Windows 有；其它平台无需处理。
@@ -67,6 +114,7 @@ pub async fn ensure(
                 }
                 if s.contains("[cloud]")
                     || s.contains("云存储")
+                    || s.contains("开始代理")
                     || s.contains("重签")
                     || s.contains("回退")
                     || s.contains("响应状态")
@@ -81,12 +129,16 @@ pub async fn ensure(
     }
     let _ = holder.lock().await.insert(child);
     for _ in 0..40 {
-        if port_ready() {
+        if port_ready(target_port) {
+            ACTIVE_PROXY_PORT.store(target_port, Ordering::Relaxed);
+            crate::libmpv::trace(&format!(
+                "[proxy] 已就绪 127.0.0.1:{target_port} (ver={EXPECTED_PROXY_VER})"
+            ));
             return Ok(());
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
-    Err("Go 代理启动超时（127.0.0.1:22346 未监听）".into())
+    Err(format!("Go 代理启动超时（127.0.0.1:{target_port} 未监听）"))
 }
 
 /// [lc-101] 预检直链：Go 代理解析失败时返回的是 **HTTP 500 + JSON 错误体**
@@ -152,7 +204,7 @@ pub fn play_url(cfg: &crate::config::Config, item_guid: &str) -> String {
     };
     format!(
         "http://127.0.0.1:{}/api/v1/playvideo/{}?token={}&skipVerify=1&account={}&domain={}&useNasLocal={}&sourceIndex=0{}",
-        PROXY_PORT,
+        active_port(),
         item_guid,
         cfg.token,
         cfg.username,
@@ -174,7 +226,7 @@ pub fn qualities_url(cfg: &crate::config::Config, item_guid: &str) -> String {
     };
     format!(
         "http://127.0.0.1:{}/api/v1/qualities/{}?token={}&skipVerify=1&account={}&domain={}&useNasLocal={}&sourceIndex=0{}",
-        PROXY_PORT,
+        active_port(),
         item_guid,
         cfg.token,
         cfg.username,
@@ -190,5 +242,5 @@ fn _unused(_v: &Value) {}
 /// [lc-2305] 转码会话创建地址（POST）。代理侧会带着 token/cookie/domain
 /// 去调飞牛 `play/play`，返回 HLS 的 `play_link`。
 pub fn transcode_url(_cfg: &crate::config::Config) -> String {
-    format!("http://127.0.0.1:{PROXY_PORT}/api/v1/transcode")
+    format!("http://127.0.0.1:{}/api/v1/transcode", active_port())
 }

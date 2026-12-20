@@ -96,22 +96,52 @@ func parseQueryParam(c *gin.Context) (*PlayVideoParams, error) {
 	return &params, nil
 }
 
+// isQuarkThrottledOriginal 判断是否为夸克非 VIP 会被硬限速的原画下载直链（dl-pc-* / resolution="原画"）
+func isQuarkThrottledOriginal(q fnapi.DirectLinkQuality) bool {
+	res := strings.TrimSpace(q.Resolution)
+	if res == "原画" || strings.EqualFold(res, "original") {
+		return true
+	}
+	u, err := url.Parse(strings.TrimSpace(q.URL))
+	if err == nil {
+		host := strings.ToLower(u.Hostname())
+		if strings.HasPrefix(host, "dl-pc-") || strings.HasPrefix(host, "dl-") {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseCloudInfo 解析云存储信息
 func ParseCloudInfo(info fnapi.StreamResponse) *CloudStorageInfo {
 	if info.CloudStorageInfo == nil || info.CloudStorageInfo.Disabled {
 		return nil
 	}
 
-	// 跳过空 URL，取第一条可用直链（避免首项无直链时返回空目标导致 500）
-	var chosen *fnapi.DirectLinkQuality
+	// 收集所有非空直链
+	validLinks := make([]*fnapi.DirectLinkQuality, 0, len(info.DirectLinkQualities))
 	for i := range info.DirectLinkQualities {
 		if strings.TrimSpace(info.DirectLinkQualities[i].URL) != "" {
-			chosen = &info.DirectLinkQualities[i]
-			break
+			validLinks = append(validLinks, &info.DirectLinkQualities[i])
 		}
 	}
-	if chosen == nil {
+	if len(validLinks) == 0 {
 		return nil
+	}
+
+	// 夸克非 VIP（is_vip=false）：[0] 原画下载直链（dl-pc-*）被夸克硬限速至 30~60KB/s，
+	// 实测 [1] 在线播放流（video-play-* / 流畅）可达 ~1.8MB/s+，优先选非限速在线流（对齐飞牛官方行为）。
+	// 夸克 VIP/SVIP（is_vip=true）仍走 [0] 原画。
+	chosen := validLinks[0]
+	if CloudType(info.CloudStorageInfo.CloudStorageType) == QuarkPan &&
+		!info.CloudStorageInfo.IsVIP &&
+		len(validLinks) > 1 {
+		for _, cand := range validLinks {
+			if !isQuarkThrottledOriginal(*cand) {
+				chosen = cand
+				break
+			}
+		}
 	}
 
 	result := &CloudStorageInfo{

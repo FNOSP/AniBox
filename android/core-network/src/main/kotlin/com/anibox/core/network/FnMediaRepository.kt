@@ -1028,6 +1028,40 @@ class FnMediaRepository(
         error("直播源暂不可用：$reason")
     }
 
+    /**
+     * 从 /v/api/v1/stream 响应中挑选最优直链：
+     * 夸克非 VIP（cloudType=4 && isVip=false）时，[0] 原画（dl-pc-*）被硬限速 ~50KB/s，
+     * 优先选用 [1] 在线播放流（video-play-* / 流畅，实测 1.8MB/s+）；VIP/SVIP 保持选用原画。
+     */
+    private fun pickPreferredDirectLink(
+        data: JsonObject,
+        cloudType: Int,
+        isVip: Boolean,
+    ): String? {
+        val qualities = data["direct_link_qualities"] as? JsonArray
+        if (qualities != null && qualities.isNotEmpty()) {
+            val valid = qualities.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val u = (obj.str("url") ?: obj.str("play_url"))?.trim().orEmpty()
+                if (u.startsWith("http://", true) || u.startsWith("https://", true)) obj to u else null
+            }
+            if (valid.isNotEmpty()) {
+                if (cloudType == FN_CLOUD_TYPE_QUARK && !isVip && valid.size > 1) {
+                    val fast = valid.firstOrNull { (obj, u) ->
+                        val res = obj.str("resolution")?.trim().orEmpty()
+                        val host = runCatching { URI(u).host?.lowercase().orEmpty() }.getOrDefault("")
+                        val isThrottledOrig = res == "原画" || res.equals("original", ignoreCase = true) ||
+                            host.startsWith("dl-pc-") || host.startsWith("dl-")
+                        !isThrottledOrig
+                    }
+                    if (fast != null) return fast.second
+                }
+                return valid.first().second
+            }
+        }
+        return extractDirectLinkFromPlayInfo(data)
+    }
+
     private fun extractDirectLinkFromPlayInfo(infoObj: JsonObject): String? {
         listOf("direct_url", "play_url", "stream_url", "url").forEach { key ->
             val u = infoObj.str(key)
@@ -1463,13 +1497,14 @@ class FnMediaRepository(
         val cloudObj = data["cloud_storage_info"] as? JsonObject
         val cloudDisabled = (cloudObj?.get("disabled") as? JsonPrimitive)?.content?.equals("true", ignoreCase = true) == true
         val cloudType = cloudObj?.int("cloud_storage_type") ?: 0
+        val cloudIsVip = (cloudObj?.get("is_vip") as? JsonPrimitive)?.booleanOrNull ?: true
         val dlArr = data["direct_link_qualities"] as? JsonArray
         MobilePlayTracer.log(
             "FnPlay",
-            "/v/api/v1/stream cloudType=$cloudType disabled=$cloudDisabled dlCount=${dlArr?.size ?: 0} hdrKeys=${(data["header"] as? JsonObject)?.keys}",
+            "/v/api/v1/stream cloudType=$cloudType vip=$cloudIsVip disabled=$cloudDisabled dlCount=${dlArr?.size ?: 0} hdrKeys=${(data["header"] as? JsonObject)?.keys}",
         )
         if (cloudDisabled) return null
-        val url = extractDirectLinkFromPlayInfo(data) ?: return null
+        val url = pickPreferredDirectLink(data, cloudType, cloudIsVip) ?: return null
         val isM3u8 = dlArr?.firstOrNull { el ->
             val obj = el as? JsonObject ?: return@firstOrNull false
             (obj.str("url") ?: obj.str("play_url")) == url

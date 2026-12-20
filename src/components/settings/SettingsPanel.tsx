@@ -1059,8 +1059,8 @@ export function SettingsPanel({
   };
 
   /* [lc-1561] 自建弹幕接口（danmu_api）：地址多行输入 + 连通测试。
-     保存走 onSettings → Rust 侧落盘后**立即**桥给 Node 客户端并同步 Lua 闸门，
-     所以改完不必重启应用重启 mpv。地址非敏感，明文回填（对齐主仓库：地址不写进 conf）。 */
+     保存走 onSettings → Rust 侧落盘后**立即**写入配置桥并同步 Lua 闸门，
+     所以改完不必重启应用或 mpv。地址非敏感，明文回填（不写进 conf）。 */
   const [dmBases, setDmBases] = useState(
     () => (settings.danmuApiBases || []).join("\n"),
   );
@@ -1233,7 +1233,7 @@ export function SettingsPanel({
     try {
       const list = parseBases(dmBases);
       if (!list.length) {
-        // 留空 = 测试内置源
+        // 留空时由后端返回已移除内置 Node.js danmu_api 的明确提示
         setDmNote(await invoke<string>("test_danmu_api", { url: "" }));
         return;
       }
@@ -1303,8 +1303,8 @@ export function SettingsPanel({
     }
   };
 
-  /* [bili-account] B 站账号 + Node 环境（弹幕分类）。
-     Cookie 真值沿用现有存储：mpv 脚本目录下的 bili_cookie.txt（bili_danmaku.js 直接读它），
+  /* [bili-account] B 站账号（弹幕分类）。
+     Cookie 真值沿用现有存储：mpv 脚本目录下的 bili_cookie.txt（Rust 弹幕服务直接读它），
      不复制进 config.json；后端命令只做读写与体检，不写日志。 */
   const [bili, setBili] = useState<BiliStatus | null>(null);
   const [biliCookie, setBiliCookie] = useState("");
@@ -2701,7 +2701,7 @@ export function SettingsPanel({
                     <textarea
                       className="set-ta"
                       rows={2}
-                      placeholder={"留空即用内置源（本机自动启动）\n如需覆盖：http://192.168.31.170:9321/你的TOKEN"}
+                      placeholder={"留空时自动使用纯 Rust 的 B站、腾讯、爱奇艺、弹弹play 弹幕\n自建示例：http://192.168.31.170:9321/你的TOKEN"}
                       value={dmBases}
                       disabled={busy}
                       onChange={(e) => setDmBases(e.target.value)}

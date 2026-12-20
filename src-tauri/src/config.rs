@@ -183,6 +183,10 @@ pub struct Config {
     /// 自建弹幕接口开关（默认开启：使用内置实例或用户填写的地址）
     #[serde(default = "default_true")]
     pub danmu_api_enabled: bool,
+    /// 自建弹幕源多元聚合开关（默认开启）：命中同作品多个平台官方条目时
+    /// （如腾讯/B站/优酷/爱奇艺等），并发拉取各平台并按条目去重合并；关闭则取首个命中。
+    #[serde(default = "default_true")]
+    pub danmu_multi_aggregate: bool,
     /// [lc-1753] 在线资源搜索开关（默认关闭）：设置面板开启前展示「不存储、不分发
     /// 任何资源」声明；开启后才在无资源的剧集/动漫详情页显示在线资源搜索面板。
     /// 内容全部来自用户自行添加的第三方规则/采集源，本软件不内置任何源。
@@ -540,6 +544,7 @@ impl Default for Config {
             bgm_remember: true,
             bgm_username: String::new(),
             danmu_api_enabled: true,
+            danmu_multi_aggregate: true,
             webrs_panel_enabled: false,
             danmu_api_base: String::new(),
             danmu_api_bases: Vec::new(),

@@ -110,7 +110,7 @@ pub fn result_json(o: &SelfHostedOutcome) -> Value {
         "danmaku_count": o.danmaku_count,
         "source": client::SOURCE_LABEL,
         "cid": Value::Null,
-        "aggregated_from": Value::Null,
+        "aggregated_from": o.aggregated_from.clone(),
         "cookie_status": Value::Null,
         "season_id": Value::Null,
         "epid": Value::Null,
@@ -146,7 +146,7 @@ pub async fn danmaku_fetch_selfhosted(
     if bases.is_empty() {
         return Err("未配置自建弹幕接口地址".into());
     }
-    let client = client::SelfHostedClient::new(bases);
+    let client = client::SelfHostedClient::new(bases).with_multi_aggregate(cfg.danmu_multi_aggregate);
     let ep = ep.unwrap_or(0);
     let season = season.unwrap_or(0).max(0) as u32;
     let series = {

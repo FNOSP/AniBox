@@ -299,7 +299,7 @@ async fn handle_danmaku(target: &str, upstream: u16) -> (u16, String, Vec<u8>) {
         return proxy(upstream, "GET", target, &[], &[]).await;
     }
 
-    let client = SelfHostedClient::new(bases);
+    let client = SelfHostedClient::new(bases).with_multi_aggregate(cfg.multi_aggregate);
     let ep = parse_i64(&q, "ep").unwrap_or(0);
     let season = parse_u32(&q, "season");
     let threshold = parse_i64(&q, "threshold").unwrap_or(0);

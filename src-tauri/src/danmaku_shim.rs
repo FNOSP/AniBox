@@ -403,9 +403,13 @@ pub fn write_danmu_config(cfg: &crate::config::Config) -> Result<(), String> {
         "enabled": cfg.danmu_api_enabled,
         // [auto-dd] 用户是否**显式配置**了自建源（开关打开且至少填了一个地址）。
         // 注意不能看上面的 base/bases：地址留空时 Rust 会回落内置实例（127.0.0.1:22352），
-        // Lua 侧据此无法区分「用户填的」和「内置兜底」。MPV 起播的自动判定需要这个原始事实：
-        // 未配置自建源 + 未登录 B站 → 直接走弹弹play（见 apis/dandanplay.lua:dd_auto_preferred）。
+        // Lua 侧据此无法区分「用户填的」和「内置兜底」。保留 userConfigured 兼容旧消费者。
         "userConfigured": cfg.danmu_api_enabled && !crate::danmaku::user_bases(cfg).is_empty(),
+        // 自建源是否已启用且有可用地址（含零配置内置实例 127.0.0.1:22352）。
+        // Lua 侧 dd_self_hosted_configured 优先读此字段，避免内置零配置源被 DD_AUTO_PREFERRED 误跳过。
+        "selfHostedReady": cfg.danmu_api_enabled && !bases.is_empty(),
+        // 自建源多元聚合开关（默认开启）：同作品命中多平台官方条目时并发拉取并去重合并。
+        "multiAggregate": cfg.danmu_multi_aggregate,
         // [lc-2166] ddFallbackBelow（兜底阈值）已随「三源全拉」退役：弹弹play 恒拉叠加，
         // Lua 侧不再读该键，配置桥不再下发。
         "base": base,
@@ -440,6 +444,7 @@ pub fn write_play_meta(
     title: &str,
     season: i64,
     episode: i64,
+    media_type: &str,
 ) {
     let path = std::env::temp_dir().join("anibox-play-meta.json");
     let payload = serde_json::json!({
@@ -448,6 +453,7 @@ pub fn write_play_meta(
         "title": title,
         "season": season,
         "episode": episode,
+        "mediaType": media_type,
     });
     if let Ok(s) = serde_json::to_string_pretty(&payload) {
         let _ = std::fs::write(&path, s);

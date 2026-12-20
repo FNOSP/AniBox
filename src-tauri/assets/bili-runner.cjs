@@ -230,11 +230,12 @@ async function runBiliDanmakuInner(title, ep, out, threshold, season, timeoutMs 
                     }
                     catch (_) { /* 清理失败无害，下次覆盖 */ }
                     log.info(`[biliRunner] 三源全拉：自建源 ${selfLines.length} 条 → 已叠加内置B站 ${biliLines.length} 条，合并去重后 ${mergedCount} 条`);
+                    const aggHint = pre.aggregated_from ? `，多元聚合：${pre.aggregated_from}` : '';
                     traces.push({
                         id: 'danmu_api', attempted: true, used: true,
                         detail: pre.matched_title
-                            ? `命中《${pre.matched_title}》（精确匹配，${selfLines.length} 条，已叠加内置B站）`
-                            : `精确匹配命中（${selfLines.length} 条，已叠加内置B站）`,
+                            ? `命中《${pre.matched_title}》（${selfLines.length} 条${aggHint}，已叠加内置B站）`
+                            : `精确匹配命中（${selfLines.length} 条${aggHint}，已叠加内置B站）`,
                         count: selfLines.length,
                     });
                     traces.push({
@@ -257,9 +258,10 @@ async function runBiliDanmakuInner(title, ep, out, threshold, season, timeoutMs 
                 }
                 // B站 链路失败：保留自建源弹幕（out 未被触碰），如实标注失败根因
                 log.warn('[biliRunner] 自建源命中但内置B站叠加失败，仅用自建源: ' + ((biliRes && biliRes.error) || '未知'));
+                const aggHintFail = pre.aggregated_from ? `，多元聚合：${pre.aggregated_from}` : '';
                 traces.push({
                     id: 'danmu_api', attempted: true, used: true,
-                    detail: pre.matched_title ? `命中《${pre.matched_title}》（精确匹配）` : '精确匹配命中',
+                    detail: pre.matched_title ? `命中《${pre.matched_title}》（精确匹配${aggHintFail}）` : `精确匹配命中${aggHintFail}`,
                     count: pre.danmaku_count,
                 });
                 traces.push({
@@ -269,9 +271,10 @@ async function runBiliDanmakuInner(title, ep, out, threshold, season, timeoutMs 
                 return { ...pre, sources: traces };
             }
         }
+        const aggHintSolo = pre.aggregated_from ? `，多元聚合：${pre.aggregated_from}` : '';
         traces.push({
             id: 'danmu_api', attempted: true, used: true,
-            detail: pre.matched_title ? `命中《${pre.matched_title}》（精确匹配）` : '精确匹配命中',
+            detail: pre.matched_title ? `命中《${pre.matched_title}》（精确匹配${aggHintSolo}）` : `精确匹配命中${aggHintSolo}`,
             count: pre.danmaku_count,
         });
         // 合并被关（threshold=0）或自建源 XML 读空 → 内置 B站 本轮未参与，如实标注
@@ -748,6 +751,12 @@ async function runBiliDanmakuCandidates(title, ep, season, timeoutMs = 60000) {
  */
 async function runBiliDanmakuByBvid(title, bvid, out, threshold, epNum = 0, timeoutMs = 60000, forceCid, // [lc-1195] 用户从分P 列表手动选定的 cid（直接用，跳过 ep_num 匹配）
 seriesKey = '') {
+    // 一键聚合全部自建源候选（伪 bvid = `dmapi-all:<animeId:epId>,...`）
+    const dmapiAllIds = typeof danmuApi.parsePrefixedAllIds === 'function'
+        ? danmuApi.parsePrefixedAllIds(bvid)
+        : null;
+    if (dmapiAllIds)
+        return danmuApi.fetchByIds(dmapiAllIds, String(title || ''), out, seriesKey);
     // [lc-1101] 用户从候选列表选定的是自建源条目（伪 bvid = `dmapi:<episodeId>`）→ 按 id 直取。
     //   这条分支【不降级】：该 id 不是 B站 bvid，拿给内置链路必然失败，直接回错误更有诊断价值。
     const dmapiId = danmuApi.parsePrefixedId(bvid);

@@ -319,12 +319,13 @@ function buildSourceTraces(r) {
     // 这里按「谁提供的」如实写，而不是硬套三源模板。
     const src = String((r && r.source) || '');
     if (ok && src.indexOf('自建源') >= 0) {
+        const agg = r.aggregated_from ? ('多元聚合：' + r.aggregated_from) : '手动选定条目直取';
         return [
             {
                 id: 'danmu_api',
                 attempted: true,
                 used: true,
-                detail: '手动选定条目直取',
+                detail: agg,
                 count: Number(r.danmaku_count) || 0,
             },
             { id: 'bilibili', attempted: false, used: false, skippedReason: '手动选定自建源条目，未参与' },
@@ -684,6 +685,7 @@ async function handle(req, res) {
                     bvid: r.bvid || bvid,
                     title: r.title || '',
                     matched_title: r.matched_title || '',
+                    aggregated_from: r.aggregated_from || null,
                     danmaku_count: r.danmaku_count || 0,
                     source: r.source || '',
                     cid: r.cid == null ? null : r.cid,

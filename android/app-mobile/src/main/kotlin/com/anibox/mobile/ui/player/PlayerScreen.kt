@@ -778,10 +778,18 @@ fun FullPlayerScreen(
                     return@LaunchedEffect
                 }
                 SavedSubtitleKind.NAS -> {
+                    val subHints = buildList {
+                        if (seriesTitle.isNotBlank()) add(seriesTitle)
+                        val activeVer = mediaVersions.firstOrNull { it.mediaGuid == activeMediaGuid }
+                        if (activeVer != null) {
+                            addAll(com.anibox.core.model.NasSubtitleMatcher.hintsFromPath(activeVer.filePath, activeVer.fileName))
+                        }
+                    }.distinct()
                     val matchedNas = TrackPreferenceMemoryStore.matchSavedNasSubtitle(
                         nasSubtitles = nasSubtitles,
                         saved = savedSub,
                         activeMediaGuid = activeMediaGuid,
+                        mediaHints = subHints,
                     )
                     if (matchedNas != null && loadAndAttachNasSubtitle(matchedNas, key, fromUser = false)) {
                         return@LaunchedEffect
@@ -804,9 +812,17 @@ fun FullPlayerScreen(
         }
 
         // 无记忆或记忆轨道未命中：优先自动加载当前版本的 NAS 外挂字幕（如 jpsc / jptc / chs 等）
+        val autoSubHints = buildList {
+            if (seriesTitle.isNotBlank()) add(seriesTitle)
+            val activeVer = mediaVersions.firstOrNull { it.mediaGuid == activeMediaGuid }
+            if (activeVer != null) {
+                addAll(com.anibox.core.model.NasSubtitleMatcher.hintsFromPath(activeVer.filePath, activeVer.fileName))
+            }
+        }.distinct()
         val autoExternal = TrackPreferenceMemoryStore.pickBestAutoExternalSubtitle(
             nasSubtitles = nasSubtitles,
             activeMediaGuid = activeMediaGuid,
+            mediaHints = autoSubHints,
         )
         if (autoExternal != null && loadAndAttachNasSubtitle(autoExternal, key, fromUser = false)) {
             return@LaunchedEffect

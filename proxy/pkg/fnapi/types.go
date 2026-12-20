@@ -296,6 +296,8 @@ type StreamListResponse struct {
 type Header struct {
 	UserAgent []string `json:"User-Agent,omitempty"`
 	Cookie    []string `json:"Cookie,omitempty"`
+	Referer   []string `json:"Referer,omitempty"`
+	Origin    []string `json:"Origin,omitempty"`
 }
 
 // StreamRequestData 流请求数据

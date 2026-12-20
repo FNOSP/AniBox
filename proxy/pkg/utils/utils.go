@@ -83,15 +83,28 @@ func PassthroughHeaders(req *http.Request) map[string]string {
 //
 // 原先 DynamicProxy 与 cloud.go 的 NewCloudStorageHandler 都在函数内部新建 Transport。
 // 按 skipVerify 分成两个池（TLS 配置不同不能混用）。
+type upstreamClientKey struct {
+	skipVerify           bool
+	preserveCloudHeaders bool
+}
+
 var (
-	upstreamClients   = map[bool]*http.Client{}
+	upstreamClients   = map[upstreamClientKey]*http.Client{}
 	upstreamClientsMu sync.Mutex
 )
 
 func upstreamClient(skipVerify bool) *http.Client {
+	return upstreamClientWithRedirect(skipVerify, false)
+}
+
+func upstreamClientWithRedirect(skipVerify, preserveCloudHeaders bool) *http.Client {
+	key := upstreamClientKey{
+		skipVerify:           skipVerify,
+		preserveCloudHeaders: preserveCloudHeaders,
+	}
 	upstreamClientsMu.Lock()
 	defer upstreamClientsMu.Unlock()
-	if c, ok := upstreamClients[skipVerify]; ok {
+	if c, ok := upstreamClients[key]; ok {
 		return c
 	}
 
@@ -124,10 +137,24 @@ func upstreamClient(skipVerify bool) *http.Client {
 			if auth := via[0].Header.Get("Authorization"); auth != "" && req.Header.Get("Authorization") == "" {
 				req.Header.Set("Authorization", auth)
 			}
+			// 云盘直链（尤其是夸克 __puus Cookie / Referer / UA）在 302 跨域名跳转到 CDN 节点时，
+			// Go net/http 默认会剥离 Cookie，导致 CDN 返回 403/412。仅云盘直链模式恢复这些头，
+			// NAS 本地模式不跨域传 Cookie，避免泄露飞牛 Trim-MC-token。
+			if preserveCloudHeaders {
+				if cookie := via[0].Header.Get("Cookie"); cookie != "" && req.Header.Get("Cookie") == "" {
+					req.Header.Set("Cookie", cookie)
+				}
+				if ref := via[0].Header.Get("Referer"); ref != "" && req.Header.Get("Referer") == "" {
+					req.Header.Set("Referer", ref)
+				}
+				if ua := via[0].Header.Get("User-Agent"); ua != "" && req.Header.Get("User-Agent") == "" {
+					req.Header.Set("User-Agent", ua)
+				}
+			}
 			return nil
 		},
 	}
-	upstreamClients[skipVerify] = c
+	upstreamClients[key] = c
 	return c
 }
 
@@ -139,12 +166,41 @@ func DynamicProxy(c *gin.Context, targetURL string, extraHeaders map[string]stri
 	DynamicProxyWithRefresh(c, targetURL, extraHeaders, skipVerify, nil)
 }
 
-// UpstreamRefreshFunc 上游云盘直链返回 403/410 时调用的重签回调：
+// UpstreamRefreshFunc 上游云盘直链返回 401/403/410/412 时调用的重签回调：
 // 驱逐旧缓存并重新向 NAS 获取最新直链与附加头，返回 ok=true 时用新地址重试一次。
 type UpstreamRefreshFunc func() (newTargetURL string, newExtraHeaders map[string]string, ok bool)
 
-// DynamicProxyWithRefresh 透明代理（支持云盘直链 403/410 自动重签重试，避免短错误体污染 mpv 流长度）。
+// UpstreamFallbackFunc 云盘直链网络失败或重签后仍被拒绝（401/403/410/412/5xx）时的回退回调：
+// 用于自动降级到飞牛 NAS 本地转发，避免网盘风控导致完全无法播放。
+type UpstreamFallbackFunc func() (fallbackURL string, fallbackHeaders map[string]string, fallbackSkipVerify bool, ok bool)
+
+// DynamicProxyOptions 透明代理扩展选项。
+type DynamicProxyOptions struct {
+	Refresh              UpstreamRefreshFunc
+	Fallback             UpstreamFallbackFunc
+	PreserveCloudHeaders bool
+}
+
+// DynamicProxyWithRefresh 透明代理（支持云盘直链 401/403/410/412 自动重签重试，避免短错误体污染 mpv 流长度）。
 func DynamicProxyWithRefresh(c *gin.Context, targetURL string, extraHeaders map[string]string, skipVerify bool, refresh UpstreamRefreshFunc) {
+	DynamicProxyWithOptions(c, targetURL, extraHeaders, skipVerify, DynamicProxyOptions{
+		Refresh:              refresh,
+		PreserveCloudHeaders: refresh != nil,
+	})
+}
+
+func isAuthOrExpiredStatus(code int) bool {
+	return code == http.StatusUnauthorized ||
+		code == http.StatusForbidden ||
+		code == http.StatusGone ||
+		code == http.StatusPreconditionFailed
+}
+
+// DynamicProxyWithOptions 透明代理（支持重签刷新、跨域保留云盘头与失败回退 NAS 中转）。
+func DynamicProxyWithOptions(c *gin.Context, targetURL string, extraHeaders map[string]string, skipVerify bool, opts DynamicProxyOptions) {
+	refresh := opts.Refresh
+	fallback := opts.Fallback
+	preserveCloudHeaders := opts.PreserveCloudHeaders
 	// 使用recover来捕获可能的panic
 	defer func() {
 		if err := recover(); err != nil {
@@ -260,7 +316,47 @@ func DynamicProxyWithRefresh(c *gin.Context, targetURL string, extraHeaders map[
 	// "Unable to load file or stream"。必须在代理侧用**原始 UA + Range** 跟随重定向，
 	// 把最终的 200/206 视频流交给播放器。
 	// [lc-1004] Client/Transport 改为全局复用（见 upstreamClient），重定向策略一并上移。
-	client := upstreamClient(skipVerify)
+	client := upstreamClientWithRedirect(skipVerify, preserveCloudHeaders)
+
+	tryFallback := func(reason string) (*http.Response, bool) {
+		if fallback == nil {
+			return nil, false
+		}
+		fbURL, fbHeaders, fbSkipVerify, ok := fallback()
+		if !ok || fbURL == "" {
+			return nil, false
+		}
+		ft, perr := url.Parse(fbURL)
+		if perr != nil {
+			logger.Errorf("回退 NAS 地址解析失败: %v", perr)
+			return nil, false
+		}
+		logger.Warnf("云盘直链异常（%s），自动回退飞牛 NAS 中转", reason)
+		target = ft
+		targetNoUser = *ft
+		targetNoUser.User = nil
+		if fbHeaders != nil {
+			extraHeaders = fbHeaders
+		}
+		var fbBody io.Reader
+		if len(bodyBytes) > 0 {
+			fbBody = bytes.NewReader(bodyBytes)
+		}
+		fbReq, rerr := buildUpstream(targetNoUser.String(), fbBody)
+		if rerr != nil {
+			logger.Errorf("构造回退 NAS 请求失败: %v", rerr)
+			return nil, false
+		}
+		fbClient := upstreamClientWithRedirect(fbSkipVerify, false)
+		fbResp, derr := fbClient.Do(fbReq)
+		if derr != nil {
+			logger.Errorf("回退 NAS 请求失败: %v", derr)
+			return nil, false
+		}
+		logger.Infof("回退 NAS 响应: %s, len=%s, range=%s",
+			fbResp.Status, fbResp.Header.Get("Content-Length"), fbResp.Header.Get("Content-Range"))
+		return fbResp, true
+	}
 
 	resp, err := client.Do(upstream)
 	if err != nil {
@@ -269,52 +365,70 @@ func DynamicProxyWithRefresh(c *gin.Context, targetURL string, extraHeaders map[
 			logger.Debugf("代理错误，但响应已开始写入: %v", err)
 			return
 		}
-		logger.Errorf("代理上游请求失败: %v", err)
-		c.JSON(502, gin.H{"error": "Proxy error", "details": err.Error()})
-		return
+		if fbResp, ok := tryFallback(err.Error()); ok {
+			resp = fbResp
+		} else {
+			logger.Errorf("代理上游请求失败: %v", err)
+			c.JSON(502, gin.H{"error": "Proxy error", "details": err.Error()})
+			return
+		}
 	}
 
-	// 上游云盘直链返回 403/410（如 115 直链过期或瞬时风控 pmt 3-2）：
-	// 切勿直接把 79 字节错误体透传给 mpv（FFmpeg 收到 seek 403 后会把流总长度改写成错误体大小，
+	// 上游云盘直链返回 401/403/410/412（如 115 直链过期或夸克 Cookie/签名失效 412）：
+	// 切勿直接把短错误体透传给 mpv（FFmpeg 收到 seek 403 后会把流总长度改写成错误体大小，
 	// 导致 MKV 瞬间判定 EOF 并直接蹦到电影最后一帧卡死）。先尝试重签新直链重试一次。
-	if (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusGone) && refresh != nil {
-		logger.Warnf("上游返回 %s，尝试驱逐缓存并重签直链重试", resp.Status)
+	if isAuthOrExpiredStatus(resp.StatusCode) && refresh != nil {
+		origStatus := resp.Status
+		logger.Warnf("上游返回 %s，尝试驱逐缓存并重签直链重试", origStatus)
 		_ = resp.Body.Close()
+		refreshedOK := false
 		if newURL, newHeaders, ok := refresh(); ok && newURL != "" {
 			nt, perr := url.Parse(newURL)
 			if perr != nil {
 				logger.Errorf("重签直链 URL 解析失败: %v", perr)
-				c.JSON(http.StatusBadGateway, gin.H{"error": "invalid refreshed url"})
+			} else {
+				target = nt
+				targetNoUser = *nt
+				targetNoUser.User = nil
+				if newHeaders != nil {
+					extraHeaders = newHeaders
+				}
+				var retryBody io.Reader
+				if len(bodyBytes) > 0 {
+					retryBody = bytes.NewReader(bodyBytes)
+				}
+				retryReq, rerr := buildUpstream(targetNoUser.String(), retryBody)
+				if rerr != nil {
+					logger.Errorf("构造重签重试请求失败: %v", rerr)
+				} else {
+					retryResp, derr := client.Do(retryReq)
+					if derr != nil {
+						logger.Errorf("重签直链重试请求失败: %v", derr)
+					} else {
+						resp = retryResp
+						refreshedOK = true
+						logger.Infof("重签重试后上游响应: %s, len=%s, range=%s",
+							resp.Status, resp.Header.Get("Content-Length"), resp.Header.Get("Content-Range"))
+					}
+				}
+			}
+		}
+		if !refreshedOK {
+			if fbResp, ok := tryFallback("上游 " + origStatus + " 且重签失败"); ok {
+				resp = fbResp
+			} else {
+				c.JSON(http.StatusBadGateway, gin.H{"error": "upstream forbidden and refresh failed"})
 				return
 			}
-			target = nt
-			targetNoUser = *nt
-			targetNoUser.User = nil
-			if newHeaders != nil {
-				extraHeaders = newHeaders
-			}
-			var retryBody io.Reader
-			if len(bodyBytes) > 0 {
-				retryBody = bytes.NewReader(bodyBytes)
-			}
-			retryReq, rerr := buildUpstream(targetNoUser.String(), retryBody)
-			if rerr != nil {
-				logger.Errorf("构造重签重试请求失败: %v", rerr)
-				c.JSON(http.StatusBadGateway, gin.H{"error": "build retry request failed"})
-				return
-			}
-			retryResp, derr := client.Do(retryReq)
-			if derr != nil {
-				logger.Errorf("重签直链重试请求失败: %v", derr)
-				c.JSON(http.StatusBadGateway, gin.H{"error": "Proxy retry error", "details": derr.Error()})
-				return
-			}
-			resp = retryResp
-			logger.Infof("重签重试后上游响应: %s, len=%s, range=%s",
-				resp.Status, resp.Header.Get("Content-Length"), resp.Header.Get("Content-Range"))
-		} else {
-			c.JSON(http.StatusBadGateway, gin.H{"error": "upstream forbidden and refresh failed"})
-			return
+		}
+	}
+
+	// 重签后仍被云盘拒绝（401/403/410/412）或云盘上游 5xx：自动回退到飞牛 NAS 中转。
+	if (isAuthOrExpiredStatus(resp.StatusCode) || resp.StatusCode >= http.StatusInternalServerError) && fallback != nil {
+		badStatus := resp.Status
+		if fbResp, ok := tryFallback("上游返回 " + badStatus); ok {
+			_ = resp.Body.Close()
+			resp = fbResp
 		}
 	}
 	defer resp.Body.Close()

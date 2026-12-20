@@ -44,6 +44,9 @@ type CloudStorageInfo struct {
 	CloudType   CloudType `json:"cloudType"`
 	DownloadURL string    `json:"downloadUrl"`
 	Cookie      string    `json:"cookie"`
+	Referer     string    `json:"referer"`
+	Origin      string    `json:"origin"`
+	IsM3U8      bool      `json:"isM3u8"`
 }
 
 // SkipInfo 跳过片头片尾信息

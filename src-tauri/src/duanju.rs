@@ -226,7 +226,19 @@ async fn ensure_ready(app: &tauri::AppHandle) -> Result<(), String> {
     // 记下站源清单（id/name/available/adult/…）。call_async 已解包 envelope（成功时
     // 返回 data 本体），sources 就在顶层；初始化失败时不置 READY，下次再试。
     if let Some(sources) = resp.get("sources").cloned() {
-        let _ = SOURCES.set(sources);
+        let filtered = match sources {
+            Value::Array(arr) => Value::Array(
+                arr.into_iter()
+                    .filter(|s| {
+                        let id = s.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                        !REMOVED_ADULT_SOURCES.contains(&id)
+                            && !MIGRATED_TO_ONLINE_SOURCES.contains(&id)
+                    })
+                    .collect(),
+            ),
+            other => other,
+        };
+        let _ = SOURCES.set(filtered);
     }
     READY.store(true, std::sync::atomic::Ordering::Release);
     Ok(())
@@ -238,6 +250,12 @@ async fn ensure_ready(app: &tauri::AppHandle) -> Result<(), String> {
 ///   · 数据目录没有该模块 → 复制随包版；
 ///   · 随包版本更高 → 整目录替换（红果取流接口适配随模块版本走，必须跟新）；
 ///   · 数据目录版本相同/更高 → 不动（不降级）。
+/// 已实测失效并清除的 18+ 模块（防止随包更新/旧数据目录残留重新回灌）。
+const REMOVED_ADULT_SOURCES: &[&str] = &["huangguoai", "yeguo", "heitao", "missav"];
+
+/// 已迁出短剧标签、改由在线源（webrs）统一管理的番剧站源。
+const MIGRATED_TO_ONLINE_SOURCES: &[&str] = &["sorani"];
+
 fn deploy_modules(app: &tauri::AppHandle, data_dir: &std::path::Path) {
     let Some(src_root) = crate::config::duanju_modules_dir(app) else {
         return;
@@ -252,6 +270,10 @@ fn deploy_modules(app: &tauri::AppHandle, data_dir: &std::path::Path) {
             continue;
         }
         let id = ent.file_name().to_string_lossy().into_owned();
+        if REMOVED_ADULT_SOURCES.contains(&id.as_str()) {
+            let _ = std::fs::remove_dir_all(dst_root.join(&id));
+            continue;
+        }
         let bundled = read_module_version(&path);
         let installed = read_module_version(&dst_root.join(&id));
         if version_le(&bundled, &installed) {
@@ -833,6 +855,12 @@ async fn play_impl(
                 .await;
             let _ = sess
                 .command_no_reply(json!(["set", "user-data/anibox/quality", "0"]))
+                .await;
+            let _ = sess
+                .command_no_reply(json!(["set", "user-data/anibox/versions", ""]))
+                .await;
+            let _ = sess
+                .command_no_reply(json!(["set", "user-data/anibox/version", ""]))
                 .await;
         }
     }

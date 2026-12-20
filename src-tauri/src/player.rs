@@ -993,6 +993,243 @@ pub fn spawn_push_qualities(app: &AppHandle, cfg: &crate::config::Config, item_g
     });
 }
 
+fn format_version_size(bytes: i64) -> String {
+    if bytes <= 0 {
+        return String::new();
+    }
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.0} MB", b / MB)
+    } else {
+        format!("{} KB", bytes / 1024)
+    }
+}
+
+fn format_version_label(s: &serde_json::Value, file_name: &str, idx: usize) -> String {
+    let str_of = |k: &str| -> String {
+        s.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let mut parts: Vec<String> = Vec::new();
+    let res = str_of("resolution_type");
+    if !res.is_empty() {
+        parts.push(res.to_uppercase());
+    } else {
+        let h = s.get("height").and_then(|v| v.as_i64()).unwrap_or(0);
+        if h >= 2100 {
+            parts.push("4K".into());
+        } else if h >= 1000 {
+            parts.push("1080P".into());
+        } else if h >= 700 {
+            parts.push("720P".into());
+        } else if h > 0 {
+            parts.push(format!("{h}P"));
+        }
+    }
+    let cr = str_of("color_range_type");
+    if !cr.is_empty() && !cr.eq_ignore_ascii_case("SDR") {
+        if cr.eq_ignore_ascii_case("DolbyVision") {
+            parts.push("杜比视界".into());
+        } else {
+            parts.push(cr);
+        }
+    }
+    let codec = str_of("codec_name");
+    if !codec.is_empty() {
+        parts.push(codec.to_uppercase());
+    }
+    let is_strm = s.get("ext1").and_then(|v| v.as_i64()).unwrap_or(0) == -1
+        || file_name.to_ascii_lowercase().ends_with(".strm");
+    if is_strm {
+        parts.push("STRM".into());
+    }
+    if !parts.is_empty() {
+        parts.join(" ")
+    } else if !file_name.is_empty() {
+        file_name.chars().take(28).collect()
+    } else {
+        format!("版本 {}", idx + 1)
+    }
+}
+
+/// 起播后后台查询多版本清单（飞牛 `/v/api/v1/stream/list/{guid}`），
+/// 存在 2 个及以上版本时推送给 mpv 底栏按钮（`user-data/anibox/versions` & `version`）；
+/// 单版本或非飞牛源（云盘/Emby/直播）写入空串，底栏隐藏版本按钮（与手机端口径一致）。
+pub fn spawn_push_versions(
+    app: &AppHandle,
+    cfg: &crate::config::Config,
+    item_guid: &str,
+    active_media_guid: &str,
+) {
+    let app2 = app.clone();
+    let cfg_cloned = cfg.clone();
+    let guid = item_guid.trim().to_string();
+    let active_mg = active_media_guid.trim().to_string();
+
+    tauri::async_runtime::spawn(async move {
+        let clear_versions = |app_ref: &AppHandle| {
+            let app3 = app_ref.clone();
+            async move {
+                let sess = {
+                    let st = app3.state::<crate::AppState>();
+                    let slot = st.mpv.lock().await;
+                    slot.as_ref().cloned()
+                };
+                if let Some(sess) = sess {
+                    let _ = sess
+                        .command_no_reply(json!(["set", "user-data/anibox/versions", ""]))
+                        .await;
+                    let _ = sess
+                        .command_no_reply(json!(["set", "user-data/anibox/version", ""]))
+                        .await;
+                }
+            }
+        };
+
+        if guid.is_empty()
+            || cfg_cloned.token.is_empty()
+            || crate::cloud_as_fn::parse(&guid).is_some()
+            || crate::emby_as_fn::parse(&guid).is_some()
+        {
+            clear_versions(&app2).await;
+            return;
+        }
+
+        let client = crate::fnapi::new_client();
+        let path = format!("/v/api/v1/stream/list/{}", guid);
+        let raw = match client
+            .call(&cfg_cloned.server, &path, "GET", &cfg_cloned.token, None)
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                crate::libmpv::trace(&format!("[version] 查询版本列表失败（忽略）：{e}"));
+                clear_versions(&app2).await;
+                return;
+            }
+        };
+        let data = raw.get("data").cloned().unwrap_or(raw);
+        let streams = data
+            .get("video_streams")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if streams.len() < 2 {
+            clear_versions(&app2).await;
+            return;
+        }
+
+        let file_meta: std::collections::HashMap<String, (String, i64)> = data
+            .get("files")
+            .and_then(|v| v.as_array())
+            .map(|files| {
+                files
+                    .iter()
+                    .filter_map(|f| {
+                        let g = f.get("guid").and_then(|v| v.as_str())?.trim().to_string();
+                        if g.is_empty() {
+                            return None;
+                        }
+                        let name = f
+                            .get("file_name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let size = ["file_size", "size", "bytes", "fsize", "fileSize"]
+                            .iter()
+                            .find_map(|k| {
+                                f.get(*k).and_then(|v| {
+                                    v.as_i64().or_else(|| {
+                                        v.as_str().and_then(|s| s.trim().parse::<i64>().ok())
+                                    })
+                                })
+                            })
+                            .unwrap_or(0);
+                        Some((g, (name, size)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut items: Vec<serde_json::Value> = Vec::with_capacity(streams.len());
+        let mut seen = std::collections::HashSet::new();
+        for (idx, s) in streams.iter().enumerate() {
+            let mg = s
+                .get("media_guid")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if mg.is_empty() || !seen.insert(mg.clone()) {
+                continue;
+            }
+            let (fname, fsize) = file_meta
+                .get(&mg)
+                .cloned()
+                .unwrap_or_else(|| (String::new(), 0));
+            let label = format_version_label(s, &fname, idx);
+            let size_txt = format_version_size(fsize);
+            let detail = match (size_txt.is_empty(), fname.is_empty()) {
+                (false, false) => format!("{size_txt}  {fname}"),
+                (false, true) => size_txt,
+                (true, false) => fname,
+                (true, true) => String::new(),
+            };
+            items.push(json!({
+                "guid": mg,
+                "label": label,
+                "detail": detail,
+            }));
+        }
+
+        if items.len() < 2 {
+            clear_versions(&app2).await;
+            return;
+        }
+
+        let current_mg = if !active_mg.is_empty()
+            && items
+                .iter()
+                .any(|it| it.get("guid").and_then(|v| v.as_str()) == Some(active_mg.as_str()))
+        {
+            active_mg
+        } else {
+            items[0]
+                .get("guid")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+
+        let sess = {
+            let st = app2.state::<crate::AppState>();
+            let slot = st.mpv.lock().await;
+            slot.as_ref().cloned()
+        };
+        let Some(sess) = sess else { return };
+        let payload = serde_json::to_string(&items).unwrap_or_default();
+        crate::libmpv::trace(&format!(
+            "[version] 推送 {} 个可选版本给底栏（current={}）",
+            items.len(),
+            current_mg
+        ));
+        let _ = sess
+            .command_no_reply(json!(["set", "user-data/anibox/version", current_mg]))
+            .await;
+        let _ = sess
+            .command_no_reply(json!(["set", "user-data/anibox/versions", payload]))
+            .await;
+    });
+}
+
 /// [lc-2305] 一个清晰度档位（照抄 FlyNarwhal 的 QualityResponse 精简版）。
 #[derive(Clone, Debug)]
 pub struct QualityTier {

@@ -911,31 +911,57 @@ async function fetchXmlText(episodeId) {
     }
     return { body, count };
 }
-/** 把多个 XML 正文按 `<d ...>...</d>` 条目级去重合并并落盘，返回去重后的条目数。 */
+/** 把多个 XML 正文按 `<d ...>...</d>` 条目级去重合并并流式分块落盘，降低大弹幕库内存峰值。 */
 function writeMergedXml(out, bodies) {
     const seen = new Set();
-    const uniq = [];
-    for (const body of bodies) {
-        const lines = String(body || '').match(DM_ENTRY_RE) || [];
-        for (const raw of lines) {
-            const l = raw.trim();
-            if (!l || seen.has(l))
-                continue;
-            seen.add(l);
-            uniq.push(l);
-        }
-    }
-    if (!uniq.length)
-        return 0;
+    let count = 0;
+    let fd = -1;
     try {
         const dir = path.dirname(out);
         if (dir && !fs.existsSync(dir))
             fs.mkdirSync(dir, { recursive: true });
-        const merged = ['<?xml version="1.0" encoding="UTF-8"?>', '<danmaku>', ...uniq, '</danmaku>'].join('\n') + '\n';
-        fs.writeFileSync(out, merged, 'utf8');
-        return uniq.length;
+        fd = fs.openSync(out, 'w');
+        fs.writeSync(fd, '<?xml version="1.0" encoding="UTF-8"?>\n<danmaku>\n', null, 'utf8');
+        let chunk = [];
+        let chunkBytes = 0;
+        const flush = () => {
+            if (!chunk.length)
+                return;
+            fs.writeSync(fd, chunk.join('\n') + '\n', null, 'utf8');
+            chunk = [];
+            chunkBytes = 0;
+        };
+        for (let i = 0; i < bodies.length; i++) {
+            const body = String(bodies[i] || '');
+            // 及时释放上游引用，让 GC 在处理下一个平台前可回收上一个大字符串
+            bodies[i] = '';
+            DM_ENTRY_RE.lastIndex = 0;
+            let m;
+            while ((m = DM_ENTRY_RE.exec(body)) !== null) {
+                const l = m[0].trim();
+                if (!l || seen.has(l))
+                    continue;
+                seen.add(l);
+                count++;
+                chunk.push(l);
+                chunkBytes += l.length;
+                if (chunk.length >= 2000 || chunkBytes >= 262144)
+                    flush();
+            }
+        }
+        flush();
+        fs.writeSync(fd, '</danmaku>\n', null, 'utf8');
+        fs.closeSync(fd);
+        fd = -1;
+        if (count === 0) {
+            try { fs.unlinkSync(out); } catch (_) {}
+        }
+        return count;
     }
     catch (e) {
+        if (fd >= 0) {
+            try { fs.closeSync(fd); } catch (_) {}
+        }
         log.warn(`[danmuApi] 写合并 XML 失败: ${e?.message || e} | out=${out}`);
         return 0;
     }

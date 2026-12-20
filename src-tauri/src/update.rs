@@ -2,9 +2,9 @@
 //!
 //! 设计要点（对齐旧项目 Fntv-Plus 的 updateChecker / mirrorInstaller / patchApplier）：
 //!   · 更新清单按固定顺序依次尝试，**命中即停**：
-//!       1) 自建 GitHub 镜像 `/version/{owner}/{repo}?branch=release`（含 workers.dev 兜底）；
-//!       2) Gitee 公开 raw；
-//!       3) 原生 GitHub raw（`release` 分支的 `resource/wiki/update-check.json`）。
+//!       1) 腾讯 CNB 独立桌面端静态清单（`update-desktop.json`，国内三网直连免鉴权）；
+//!       2) 自建 GitHub 镜像 `/version/{owner}/{repo}?branch=release`（含 workers.dev 兜底）；
+//!       3) 原生 GitHub raw（`main` 分支的 `resource/wiki/update-check.json`）。
 //!     每源 5 秒超时，失败（网络 / 404 / JSON 解析失败 / 清单无版本号）才进入下一源；
 //!     可用 `FNTV_UPDATE_MANIFEST` 覆盖为单一清单地址（本地调试）。
 //!   · 全量包走自建 GitHub 镜像 `/app/resolve` 解析出文件，再流式下载（Range 断点续传），
@@ -34,9 +34,9 @@ use tokio::io::AsyncWriteExt;
 use crate::libmpv::trace;
 use crate::update_cache;
 
-/// 默认更新清单（Gitee 公开 raw，随发版 push 到 main 分支）—— 三源里的第二源。
-pub const DEFAULT_MANIFEST_URL: &str =
-    "https://gitee.com/YDMY007/fntv-plus/raw/main/resource/wiki/update-check.json";
+/// 腾讯 CNB 桌面端独立更新清单（公开免鉴权，国内三网直连）—— 第一源。
+pub const CNB_DESKTOP_MANIFEST_URL: &str =
+    "https://cnb.cool/anibox-releases/app/-/git/raw/main/update-desktop.json";
 /// 原生 GitHub 清单（AniBox 仓库 main 分支——清单随仓库默认分支维护：`resource/wiki/update-check.json`）—— 第三源。
 pub const NATIVE_MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/FNOSP/AniBox/main/resource/wiki/update-check.json";
@@ -177,7 +177,7 @@ pub struct UpdateInfo {
     /// 当前架构标识（x64 / arm64）。
     #[serde(default)]
     pub arch: String,
-    /// 本次结果实际命中的更新源（镜像 / Gitee / 原生 GitHub）。
+    /// 本次结果实际命中的更新源（腾讯 CNB / 自建镜像 / 原生 GitHub）。
     #[serde(default)]
     pub source: String,
     /// 冷却剩余秒数（命中缓存时 > 0）。
@@ -887,7 +887,6 @@ fn client() -> reqwest::Client {
 enum ManifestSource {
     OfficialCnb,
     Mirror,
-    Gitee,
     GitHub,
     Custom,
 }
@@ -895,16 +894,15 @@ enum ManifestSource {
 impl ManifestSource {
     fn label(self) -> &'static str {
         match self {
-            ManifestSource::OfficialCnb => "官网 (CNB)",
+            ManifestSource::OfficialCnb => "腾讯 CNB",
             ManifestSource::Mirror => "自建镜像",
-            ManifestSource::Gitee => "Gitee",
             ManifestSource::GitHub => "原生 GitHub",
             ManifestSource::Custom => "自定义清单",
         }
     }
 }
 
-/// 有序候选源：镜像（主址 + workers 兜底）→ Gitee → 原生 GitHub。
+/// 有序候选源：腾讯 CNB → 自建镜像（主址 + workers 兜底）→ 原生 GitHub。
 /// `FNTV_UPDATE_MANIFEST` 设置时只走该地址（本地调试 / 测试用）。
 fn manifest_candidates() -> Vec<(ManifestSource, String)> {
     if let Ok(u) = std::env::var("FNTV_UPDATE_MANIFEST") {
@@ -914,10 +912,10 @@ fn manifest_candidates() -> Vec<(ManifestSource, String)> {
         }
     }
     let mut out: Vec<(ManifestSource, String)> = Vec::new();
+    out.push((ManifestSource::OfficialCnb, CNB_DESKTOP_MANIFEST_URL.to_string()));
     for host in mirror_hosts() {
         out.push((ManifestSource::Mirror, format!("{host}{MIRROR_VERSION_PATH}")));
     }
-    out.push((ManifestSource::Gitee, DEFAULT_MANIFEST_URL.to_string()));
     out.push((ManifestSource::GitHub, NATIVE_MANIFEST_URL.to_string()));
     out
 }
@@ -930,7 +928,7 @@ fn mirror_hosts_with_secret(custom_env: Option<String>, has_secret: bool) -> Vec
             out.push(h);
         }
     }
-    // 仅持有官方 GitHub 镜像密钥时才纳入自建镜像；无密钥（fork 构建）跳过自建镜像直走 Gitee / GitHub 官方源
+    // 仅持有官方 GitHub 镜像密钥时才纳入自建镜像；无密钥（fork 构建）跳过自建镜像直走 CNB / GitHub 官方源
     if has_secret {
         for d in DEFAULT_MIRRORS {
             if !out.iter().any(|x| x == d) {
@@ -1081,29 +1079,16 @@ async fn resolve_asset_from_official_api(version: &str) -> Result<Asset, String>
     })
 }
 
-/// 依次尝试官网 CNB 与三源清单：
-/// - 若未设置 `FNTV_UPDATE_MANIFEST`，优先合并官网 `/api/app-version` 的桌面端版本与腾讯 CNB 国内直链；
-/// - 其余情况按 镜像 → Gitee → 原生 GitHub 顺序回退。
+/// 依次尝试更新源清单：腾讯 CNB → 自建镜像 → 原生 GitHub（命中即停）。
+/// - `FNTV_UPDATE_MANIFEST` 设置时只走自定义清单；
+/// - 当三个清单源均失败时，额外尝试官网 `/api/app-version` 兜底。
 async fn fetch_manifest_ordered() -> Result<(Manifest, ManifestSource), String> {
     let custom_override = std::env::var("FNTV_UPDATE_MANIFEST")
         .ok()
         .map(|s| !s.trim().is_empty())
         .unwrap_or(false);
 
-    let official_node = if !custom_override {
-        match fetch_official_desktop_node().await {
-            Ok(n) => Some(n),
-            Err(e) => {
-                trace(&format!("[update] 官网 CNB 版本源暂不可用: {e}"));
-                None
-            }
-        }
-    } else {
-        None
-    };
-
     let mut errors: Vec<String> = Vec::new();
-    let mut legacy_hit: Option<(Manifest, ManifestSource)> = None;
     for (source, url) in manifest_candidates() {
         match fetch_manifest_at(source, &url).await {
             Ok(m) => {
@@ -1113,8 +1098,7 @@ async fn fetch_manifest_ordered() -> Result<(Manifest, ManifestSource), String> 
                     url,
                     m.raw_version()
                 ));
-                legacy_hit = Some((m, source));
-                break;
+                return Ok((m, source));
             }
             Err(e) => {
                 trace(&format!(
@@ -1127,58 +1111,24 @@ async fn fetch_manifest_ordered() -> Result<(Manifest, ManifestSource), String> 
         }
     }
 
-    if let Some(node) = official_node {
-        let off_ver = normalize_display_version(if node.version.trim().is_empty() {
-            &node.tag
-        } else {
-            &node.version
-        });
-        let off_url = if !node.cnb_url.trim().is_empty() {
-            node.cnb_url.trim().to_string()
-        } else {
-            node.url.trim().to_string()
-        };
-        let off_pub = if !node.published_at.trim().is_empty() {
-            node.published_at.trim().to_string()
-        } else {
-            node.date.trim().to_string()
-        };
-        match legacy_hit {
-            Some((mut m, src)) => {
-                let leg_ver = normalize_display_version(&m.raw_version());
-                let cmp = compare_versions(&off_ver, &leg_ver);
-                if cmp == std::cmp::Ordering::Greater {
-                    m.version = off_ver.clone();
-                    m.tag_name = if node.tag.trim().is_empty() {
-                        format!("v{off_ver}")
-                    } else {
-                        node.tag.trim().to_string()
-                    };
-                    if !off_url.is_empty() {
-                        m.download_url = off_url;
-                    }
-                    if !off_pub.is_empty() {
-                        m.date = off_pub;
-                    }
-                    if !node.notes.trim().is_empty() {
-                        m.notes = node.notes;
-                    }
-                    trace(&format!(
-                        "[update] 官网 CNB 版本（{}）高于 {}，优先采用官网 CNB 直链",
-                        m.version,
-                        src.label()
-                    ));
-                    return Ok((m, ManifestSource::OfficialCnb));
-                } else if cmp == std::cmp::Ordering::Equal
-                    && !off_url.is_empty()
-                    && check_asset_for_platform(&off_url, target_os_slug(), target_arch_slug()).is_ok()
-                {
-                    m.download_url = off_url;
-                    return Ok((m, ManifestSource::OfficialCnb));
-                }
-                return Ok((m, src));
-            }
-            None => {
+    if !custom_override {
+        match fetch_official_desktop_node().await {
+            Ok(node) => {
+                let off_ver = normalize_display_version(if node.version.trim().is_empty() {
+                    &node.tag
+                } else {
+                    &node.version
+                });
+                let off_url = if !node.cnb_url.trim().is_empty() {
+                    node.cnb_url.trim().to_string()
+                } else {
+                    node.url.trim().to_string()
+                };
+                let off_pub = if !node.published_at.trim().is_empty() {
+                    node.published_at.trim().to_string()
+                } else {
+                    node.date.trim().to_string()
+                };
                 let mut m: Manifest = serde_json::from_str("{}").unwrap_or_else(|_| unreachable!());
                 m.version = off_ver.clone();
                 m.tag_name = if node.tag.trim().is_empty() {
@@ -1191,17 +1141,18 @@ async fn fetch_manifest_ordered() -> Result<(Manifest, ManifestSource), String> 
                 m.notes = node.notes;
                 m.html_url = "https://690075.xyz".to_string();
                 trace(&format!(
-                    "[update] 使用更新源: 官网 (CNB) → 版本 {}",
+                    "[update] 使用官网兜底源 (CNB) → 版本 {}",
                     m.version
                 ));
                 return Ok((m, ManifestSource::OfficialCnb));
             }
+            Err(e) => {
+                trace(&format!("[update] 官网兜底源暂不可用: {e}"));
+                errors.push(format!("官网 (CNB): {e}"));
+            }
         }
     }
 
-    if let Some(hit) = legacy_hit {
-        return Ok(hit);
-    }
     Err(format!("所有更新源均失败（{}）", errors.join("；")))
 }
 
@@ -1953,13 +1904,24 @@ async fn probe_one(
     }
 }
 
-/// 依次探测三个源（镜像主址 → workers 兜底 → Gitee → 原生 GitHub），只读、不改更新状态。
+/// 依次探测三个源（腾讯 CNB → 自建镜像 → 原生 GitHub），只读、不改更新状态。
 #[tauri::command]
 pub async fn update_source_probe() -> Result<ProbeReport, String> {
     if crate::store_edition::IS_STORE_EDITION {
         return Err("商店版更新由 Microsoft Store 自动管理，不支持外部更新源探测。".into());
     }
     let mut items: Vec<ProbeItem> = Vec::new();
+
+    items.push(
+        probe_one(
+            "cnb",
+            "腾讯 CNB",
+            ManifestSource::OfficialCnb,
+            CNB_DESKTOP_MANIFEST_URL,
+            true,
+        )
+        .await,
+    );
 
     // 自建镜像：主址失败再试 workers 兜底（同属一个「源」）
     let hosts = mirror_hosts();
@@ -1984,16 +1946,6 @@ pub async fn update_source_probe() -> Result<ProbeReport, String> {
         items.push(item);
     }
 
-    items.push(
-        probe_one(
-            "gitee",
-            "Gitee",
-            ManifestSource::Gitee,
-            DEFAULT_MANIFEST_URL,
-            true,
-        )
-        .await,
-    );
     items.push(
         probe_one(
             "github",
@@ -2164,7 +2116,7 @@ async fn download_inner(app: &AppHandle, version: &str, my_gen: u64) -> Result<D
         }
     }
 
-    // 2) 解析失败 → 清单 downloadUrl 兜底（清单本身也按 镜像 → Gitee → 原生 GitHub 取）
+    // 2) 解析失败 → 清单 downloadUrl 兜底（清单本身也按 腾讯 CNB → 自建镜像 → 原生 GitHub 取）
     //    兜底时必须校验平台/架构，绝不把其它平台的包静默下给用户。
     let (url, file, size) = match asset {
         Some(a) => {

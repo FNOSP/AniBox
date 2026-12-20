@@ -3276,7 +3276,7 @@ export function SettingsPanel({
                         <div>
                           <span className="set-k">检测源</span>
                           <div className="set-desc">
-                            依次探测 自建镜像 → Gitee → 原生 GitHub（只读，不改变更新状态；每源 30 秒冷却）
+                            依次探测 腾讯 CNB → 自建镜像 → 原生 GitHub（只读，不改变更新状态；每源 30 秒冷却）
                           </div>
                         </div>
                         <button

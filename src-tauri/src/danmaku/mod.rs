@@ -1,59 +1,69 @@
-//! 自建弹幕源（danmu_api）Rust 实现 —— 模块入口。
+//! 弹幕子系统 —— 纯 Rust 实现，全面替代 Node.js shim。
 //!
-//! 默认引擎仍是 node（行为与接入前完全一致）；显式开启后 Rust 直接接管
-//! 127.0.0.1:22347，Node 原 shim 退到内部端口 22348，B 站/字幕等未重写端点原样反代。
-//!
-//! 开关：
-//!   · 配置字段 `danmu_engine`：`"node"`（默认）| `"rust"`
-//!   · 环境变量 `ANIBOX_DANMAKU_ENGINE=rust` 可临时覆盖（便于测试）
+//! 监听 127.0.0.1:22347（Lua 硬编码端口），原生承接：
+//!   · 自建源（`danmu_api`，含多元聚合、平台白名单、单集条数上限）
+//!   · 内置 B 站弹幕（Cookie 体检、WBI 签名、两轮搜索、分P、protobuf seg.so 解析）
+//!   · 外部源（腾讯视频、爱奇艺；优酷保留按 vid 拉取模块）
+//!   · NAS 外挂字幕代理（`/nas-subtitles*`，直接复用 `crate::nas_subtitle`）
 
+pub mod bilibili;
 pub mod builtin;
 pub mod client;
-// [danmaku-diagnose] 设置面板「诊断」：逐项检查 Node / 自建源 / 业务匹配 / shim / Cookie / 播放上下文
+// [danmaku-diagnose] 设置面板「诊断」：逐项检查弹幕服务 / 自建源 / 业务匹配 / Cookie / 播放上下文
 pub mod diagnose;
+pub mod ext_common;
+pub mod iqiyi;
 pub mod matching;
 pub mod memory;
+pub mod nas_sub_http;
+pub mod orchestrator;
 pub mod server;
 // [lc-2330] 弹幕共享映射（inbox.690075.xyz）：一季选对一次，同组设备自动命中
 pub mod shared_map;
 // 详情页弹幕三源数据摘要（自建源 / B站 / 弹弹play）
 pub mod summary;
+pub mod tencent;
 pub mod types;
 pub mod xml;
+pub mod youku;
 
 use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Mutex;
 use types::SelfHostedOutcome;
 
-/// Lua 硬编码的弹幕 shim 端口（Rust / Node 谁接管由引擎决定）。
+/// Lua 硬编码的弹幕服务端口（纯 Rust 原生监听）。
 pub const LISTEN_PORT: u16 = 22347;
 
-/// 解析当前生效的弹幕引擎（环境变量优先于配置）。
-pub fn resolve_engine(cfg: &crate::config::Config) -> &'static str {
-    if let Ok(v) = std::env::var("ANIBOX_DANMAKU_ENGINE") {
-        let v = v.trim().to_ascii_lowercase();
-        if v == "rust" {
-            return "rust";
-        }
-        if v == "node" {
-            return "node";
-        }
-    }
-    if cfg.danmu_engine.trim().eq_ignore_ascii_case("rust") {
-        "rust"
-    } else {
-        "node"
-    }
+static SCRIPT_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// 设置/更新 `uosc_danmaku` 脚本目录（用于读取 `bili_cookie.txt`、`danmaku_block_types.json` 等）。
+pub fn set_script_dir(dir: Option<PathBuf>) {
+    *SCRIPT_DIR.lock().unwrap_or_else(|e| e.into_inner()) = dir;
 }
 
-pub fn start_engine(upstream: u16) -> Result<(), String> {
-    server::start(LISTEN_PORT, upstream)
+/// 读取当前记录的 `uosc_danmaku` 脚本目录。
+pub fn current_script_dir() -> Option<PathBuf> {
+    SCRIPT_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// 当前弹幕引擎（已全量迁移至纯 Rust，不再启动 Node.js）。
+pub fn resolve_engine(_cfg: &crate::config::Config) -> &'static str {
+    "rust"
+}
+
+pub fn start_engine(script_dir: Option<PathBuf>) -> Result<(), String> {
+    if script_dir.is_some() {
+        set_script_dir(script_dir);
+    }
+    server::start(LISTEN_PORT)
 }
 
 pub fn stop_engine() {
     server::stop();
 }
 
-/// 用户**显式填写**的地址列表（去空/去尾斜杠/去重）。为空表示使用内置源。
+/// 用户**显式填写**的地址列表（去空/去尾斜杠/去重）。
 pub fn user_bases(cfg: &crate::config::Config) -> Vec<String> {
     let mut list: Vec<String> = cfg
         .danmu_api_bases
@@ -72,24 +82,20 @@ pub fn user_bases(cfg: &crate::config::Config) -> Vec<String> {
     list
 }
 
-/// 零配置解析：用户填了就用用户的；没填就用内置实例（`127.0.0.1:22352/<TOKEN>`）。
+/// 生效的自建源地址列表（已剔除内置 Node.js `danmu_api`，仅返回用户配置的地址）。
 pub fn effective_bases(cfg: &crate::config::Config) -> Vec<String> {
-    let user = user_bases(cfg);
-    if user.is_empty() {
-        vec![builtin::base()]
-    } else {
-        user
-    }
+    user_bases(cfg)
 }
 
-/// 首个生效地址（Node 侧 `base` 字段、Lua 闸门同步用）。
+/// 首个生效地址（Lua 闸门同步用）。
 pub fn effective_base(cfg: &crate::config::Config) -> String {
     effective_bases(cfg).into_iter().next().unwrap_or_default()
 }
 
-/// 当前是否使用内置实例（= 用户没有填写任何地址）。
-pub fn uses_builtin(cfg: &crate::config::Config) -> bool {
-    user_bases(cfg).is_empty()
+/// 内置 Node.js 实例已全量剔除，恒返回 false。
+#[allow(dead_code)]
+pub fn uses_builtin(_cfg: &crate::config::Config) -> bool {
+    false
 }
 
 /// 与 shim `/danmaku` 同构的结果 JSON。
@@ -220,22 +226,12 @@ mod tests {
     }
 
     #[test]
-    fn node_internal_port_avoids_webrs_beacon_range() {
-        // webrs::ensure_beacon 的候选范围是 [22348,22349,22350]；
-        // 内部 Node 端口必须避开，否则 beacon 先占 22348 时 Node 起不来、反代全 502。
-        let port = crate::danmaku_shim::NODE_INTERNAL_PORT;
-        assert_eq!(port, 22351);
-        assert!(![22348u16, 22349, 22350].contains(&port));
-    }
-
-    #[test]
-    fn engine_resolution_defaults_to_node() {
+    fn engine_resolution_always_rust() {
         let mut cfg = crate::config::Config::default();
-        // 环境变量若被外部设置，跳过该断言
-        if std::env::var("ANIBOX_DANMAKU_ENGINE").is_err() {
-            assert_eq!(resolve_engine(&cfg), "node");
-            cfg.danmu_engine = "rust".into();
-            assert_eq!(resolve_engine(&cfg), "rust");
-        }
+        assert_eq!(resolve_engine(&cfg), "rust");
+        cfg.danmu_engine = "node".into();
+        assert_eq!(resolve_engine(&cfg), "rust");
+        assert!(!uses_builtin(&cfg));
+        assert!(effective_bases(&cfg).is_empty());
     }
 }

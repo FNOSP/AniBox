@@ -1,14 +1,20 @@
-//! 极简 HTTP/1.1 服务（`std::net::TcpListener` + 每连接一个线程，零新增依赖）。
+//! 纯 Rust 本地 HTTP/1.1 弹幕与 NAS 字幕服务（监听 `127.0.0.1:22347`）。
 //!
-//! Rust 引擎开启时监听 127.0.0.1:22347（Lua 硬编码端口），路由：
-//!   GET /health                        → {ok:true,engine:"rust",...}
-//!   GET /danmaku?...                   → 自建源三跳；命中/未命中都反代内部 Node 端口
-//!                                        （[lc-2166] 三源全拉：命中也合并内置 B站，threshold=0 显式关闭）
-//!   GET /danmaku-candidates?...        → 自建源候选置顶 + 反代 Node 候选并重排 index
-//!   其余（含 /danmaku-pages、/danmaku-by-bvid、/danmaku-cookie-status、NAS 字幕）→ 原样反代
+//! 全面替代 Node.js `danmaku-shim.cjs`，零反代、零 Node 子进程：
+//!   GET /health                  → { ok: true, ready: true, engine: "rust" }
+//!   GET /danmaku                 → 自建源 + B站 + 腾讯 + 爱奇艺 并发编排与合并
+//!   GET /danmaku-candidates      → 自建源候选置顶 + B站四路候选
+//!   GET /danmaku-pages           → B站分P列表
+//!   GET /danmaku-by-bvid         → 手动选定 `bvid` / `pgc:` / `dmapi:` / `dmapi-all:` 直取
+//!   GET /danmaku-cookie-status   → B站 Cookie 体检并刷新 `bili_cookie_status.json`
+//!   GET /nas-subtitles           → NAS 外挂字幕列表
+//!   GET /nas-subtitle-file       → 下载并缓存单条 NAS 外挂字幕
+//!   GET /nas-subtitle-search     → fnOS 在线字幕搜索
+//!   GET /nas-subtitle-download   → fnOS 在线字幕下载并缓存
 
-use crate::danmaku::client::SelfHostedClient;
-use crate::danmaku::result_json;
+use crate::danmaku::bilibili;
+use crate::danmaku::nas_sub_http;
+use crate::danmaku::orchestrator;
 use crate::danmaku::types::DanmuConfigFile;
 use crate::danmaku::xml;
 use serde_json::{json, Value};
@@ -31,8 +37,8 @@ pub fn is_running() -> bool {
     SERVER.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
-/// 启动 Rust 弹幕服务（幂等）。`upstream` = 内部 Node shim 端口（B站/字幕反代目标）。
-pub fn start(listen: u16, upstream: u16) -> Result<(), String> {
+/// 启动纯 Rust 弹幕服务（幂等）。
+pub fn start(listen: u16) -> Result<(), String> {
     let mut guard = SERVER.lock().unwrap_or_else(|e| e.into_inner());
     if guard.is_some() {
         return Ok(());
@@ -49,7 +55,7 @@ pub fn start(listen: u16, upstream: u16) -> Result<(), String> {
                     std::thread::spawn(move || {
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
                         let _ = stream.set_write_timeout(Some(Duration::from_secs(200)));
-                        handle_conn(stream, upstream);
+                        handle_conn(stream);
                     });
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -63,13 +69,18 @@ pub fn start(listen: u16, upstream: u16) -> Result<(), String> {
         stop,
         join: Some(join),
     });
+    // 启动时异步刷新一次 B站 Cookie 状态文件（供 Lua 面板读取，不阻塞监听）
+    tauri::async_runtime::spawn(async move {
+        let dir = crate::danmaku::current_script_dir();
+        let _ = bilibili::refresh_cookie_status_file(dir.as_deref()).await;
+    });
     crate::libmpv::trace(&format!(
-        "[danmaku] Rust 引擎已监听 127.0.0.1:{listen}（上游 Node {upstream}）"
+        "[danmaku] 纯 Rust 弹幕服务已监听 127.0.0.1:{listen}"
     ));
     Ok(())
 }
 
-/// 停止 Rust 弹幕服务并释放 22347（切回 node 引擎时用）。
+/// 停止纯 Rust 弹幕服务并释放端口。
 pub fn stop() {
     let handle = SERVER.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(mut h) = handle {
@@ -77,7 +88,7 @@ pub fn stop() {
         if let Some(join) = h.join.take() {
             let _ = join.join();
         }
-        crate::libmpv::trace("[danmaku] Rust 引擎已停止");
+        crate::libmpv::trace("[danmaku] 纯 Rust 弹幕服务已停止");
     }
 }
 
@@ -106,18 +117,15 @@ fn write_response(stream: &mut TcpStream, status: u16, content_type: &str, body:
 }
 
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|w| w == needle)
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
-/// 请求体上限（shim 端点都是 GET；留余量给可能的 POST，但拒绝按声明长度无限分配）。
 const MAX_REQUEST_BODY: usize = 4 * 1024 * 1024;
 
 fn read_request(
     stream: &mut TcpStream,
-) -> Result<(String, String, Vec<(String, String)>, Vec<u8>), (u16, &'static str)> {
+) -> Result<(String, String), (u16, &'static str)> {
     let mut data: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 4096];
     let header_end;
@@ -129,7 +137,6 @@ fn read_request(
             return Err((400, "连接在请求头完成前关闭"));
         }
         data.extend_from_slice(&tmp[..n]);
-        // 先做上限检查再找终止符：否则「超大缓冲区恰好带 \r\n\r\n」会绕过限制
         if data.len() > MAX_HEADER_BYTES {
             return Err((400, "请求头过大"));
         }
@@ -144,43 +151,22 @@ fn read_request(
     let mut parts = req_line.split_whitespace();
     let method = parts.next().unwrap_or("GET").to_string();
     let target = parts.next().unwrap_or("/").to_string();
-    let mut headers: Vec<(String, String)> = Vec::new();
     let mut content_length = 0usize;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
-            let k = k.trim().to_lowercase();
-            let v = v.trim().to_string();
-            if k == "content-length" {
-                content_length = v.parse().unwrap_or(0);
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_length = v.trim().parse().unwrap_or(0);
             }
-            headers.push((k, v));
         }
     }
     if content_length > MAX_REQUEST_BODY {
         return Err((413, "请求体过大"));
     }
-    let mut body = data[header_end..].to_vec();
-    if body.len() > MAX_REQUEST_BODY {
-        return Err((413, "请求体过大"));
-    }
-    while body.len() < content_length {
-        let n = stream
-            .read(&mut tmp)
-            .map_err(|_| (400u16, "读取请求体失败"))?;
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&tmp[..n]);
-        if body.len() > MAX_REQUEST_BODY {
-            return Err((413, "请求体过大"));
-        }
-    }
-    body.truncate(content_length);
-    Ok((method, target, headers, body))
+    Ok((method, target))
 }
 
-fn handle_conn(mut stream: TcpStream, upstream: u16) {
-    let (method, target, headers, body) = match read_request(&mut stream) {
+fn handle_conn(mut stream: TcpStream) {
+    let (method, target) = match read_request(&mut stream) {
         Ok(r) => r,
         Err((status, msg)) => {
             let value = json!({"ok": false, "error": msg});
@@ -194,8 +180,7 @@ fn handle_conn(mut stream: TcpStream, upstream: u16) {
             return;
         }
     };
-    let (status, ctype, resp) =
-        tauri::async_runtime::block_on(route(&method, &target, &headers, &body, upstream));
+    let (status, ctype, resp) = tauri::async_runtime::block_on(route(&method, &target));
     write_response(&mut stream, status, &ctype, &resp);
 }
 
@@ -255,14 +240,12 @@ fn parse_u32(q: &HashMap<String, String>, key: &str) -> u32 {
         .unwrap_or(0)
 }
 
-async fn route(
-    method: &str,
-    target: &str,
-    headers: &[(String, String)],
-    body: &[u8],
-    upstream: u16,
-) -> (u16, String, Vec<u8>) {
+async fn route(method: &str, target: &str) -> (u16, String, Vec<u8>) {
+    if method != "GET" && method != "HEAD" {
+        return json_body(404, &json!({ "ok": false, "error": "仅支持 GET 请求" }));
+    }
     let path = target_path(target);
+    let q = query_params(target);
     match path {
         "/health" => json_body(
             200,
@@ -270,17 +253,38 @@ async fn route(
                 "ok": true,
                 "ready": true,
                 "engine": "rust",
-                "upstream_port": upstream,
             }),
         ),
-        "/danmaku" => handle_danmaku(target, upstream).await,
-        "/danmaku-candidates" => handle_candidates(target, upstream).await,
-        _ => proxy(upstream, method, target, headers, body).await,
+        "/danmaku" => handle_danmaku(&q).await,
+        "/danmaku-candidates" => handle_candidates(&q).await,
+        "/danmaku-pages" => handle_pages(&q).await,
+        "/danmaku-by-bvid" => handle_by_bvid(&q).await,
+        "/danmaku-cookie-status" => {
+            let dir = crate::danmaku::current_script_dir();
+            let v = bilibili::refresh_cookie_status_file(dir.as_deref()).await;
+            json_body(200, &v)
+        }
+        "/nas-subtitles" => {
+            let (st, v) = nas_sub_http::handle_list(&q).await;
+            json_body(st, &v)
+        }
+        "/nas-subtitle-file" => {
+            let (st, v) = nas_sub_http::handle_file(&q).await;
+            json_body(st, &v)
+        }
+        "/nas-subtitle-search" => {
+            let (st, v) = nas_sub_http::handle_search(&q).await;
+            json_body(st, &v)
+        }
+        "/nas-subtitle-download" => {
+            let (st, v) = nas_sub_http::handle_download(&q).await;
+            json_body(st, &v)
+        }
+        _ => json_body(404, &json!({ "ok": false, "error": "未知端点" })),
     }
 }
 
-async fn handle_danmaku(target: &str, upstream: u16) -> (u16, String, Vec<u8>) {
-    let q = query_params(target);
+async fn handle_danmaku(q: &HashMap<String, String>) -> (u16, String, Vec<u8>) {
     let title = q.get("title").cloned().unwrap_or_default();
     let out = q.get("out").cloned().unwrap_or_default();
     if title.trim().is_empty() || out.trim().is_empty() {
@@ -294,165 +298,86 @@ async fn handle_danmaku(target: &str, upstream: u16) -> (u16, String, Vec<u8>) {
     }
 
     let cfg = read_danmu_config();
-    let bases = cfg.effective_bases();
-    if !cfg.enabled || bases.is_empty() {
-        return proxy(upstream, "GET", target, &[], &[]).await;
-    }
-
-    let client = SelfHostedClient::new(bases)
-        .with_multi_aggregate(cfg.multi_aggregate)
-        .with_multi_platforms(cfg.multi_platforms)
-        .with_multi_max_count(cfg.multi_max_count);
-    let ep = parse_i64(&q, "ep").unwrap_or(0);
-    let season = parse_u32(&q, "season");
-    let threshold = parse_i64(&q, "threshold").unwrap_or(0);
+    let dir = crate::danmaku::current_script_dir();
+    let ep = parse_i64(q, "ep").unwrap_or(0);
+    let season = parse_u32(q, "season");
+    let threshold = parse_i64(q, "threshold").unwrap_or(0);
     let alt = q.get("alt").cloned().unwrap_or_default();
+    let is_preview = q.get("preview").map(|s| s == "1").unwrap_or(false);
     let mut series = q.get("guid").cloned().unwrap_or_default();
-    if series.is_empty() {
+    if series.is_empty() && !is_preview {
         series = read_series_key();
     }
 
-    let outcome = client
-        .auto_fetch(&title, ep, &out, season, "", &series, &alt)
-        .await;
-
-    match outcome {
-        Some(o) if o.ok => {
-            // [lc-2166] 三源全拉：自建源命中也交给内部 Node 走「自建源 + 内置B站」合并语义
-            //（不再按条数短路；threshold=0 仍可显式关闭合并）。Node 侧条目级合并去重，
-            // 重复请求自建源一次（本地服务，代价可忽略）；失败保留自建源结果。
-            if threshold > 0 {
-                let (st, ct, b) = proxy(upstream, "GET", target, &[], &[]).await;
-                if (200..300).contains(&st) {
-                    return (st, ct, b);
-                }
-                crate::libmpv::trace(
-                    "[danmaku] 自建源命中但反代 Node 合并B站失败，保留自建源结果",
-                );
-            }
-            json_body(200, &result_json(&o))
-        }
-        _ => proxy(upstream, "GET", target, &[], &[]).await,
-    }
+    let res = orchestrator::run_all(
+        &cfg,
+        dir.as_deref(),
+        &title,
+        ep,
+        &out,
+        threshold,
+        season,
+        &series,
+        &alt,
+    )
+    .await;
+    json_body(200, &res)
 }
 
-fn is_self_candidate(c: &Value) -> bool {
-    c.get("source").and_then(|v| v.as_str()) == Some("自建源")
-        || c.get("bvid")
-            .and_then(|v| v.as_str())
-            .map(|s| s.starts_with("dmapi:"))
-            .unwrap_or(false)
-}
-
-async fn handle_candidates(target: &str, upstream: u16) -> (u16, String, Vec<u8>) {
-    let q = query_params(target);
+async fn handle_candidates(q: &HashMap<String, String>) -> (u16, String, Vec<u8>) {
     let title = q.get("title").cloned().unwrap_or_default();
     if title.trim().is_empty() {
         return json_body(400, &json!({"ok": false, "error": "缺少 title 参数"}));
     }
-    let ep = parse_i64(&q, "ep").unwrap_or(0);
-    let season = parse_u32(&q, "season");
-
+    let ep = parse_i64(q, "ep").unwrap_or(0);
+    let season = parse_u32(q, "season");
     let cfg = read_danmu_config();
-    let bases = cfg.effective_bases();
-    if !cfg.enabled || bases.is_empty() {
-        return proxy(upstream, "GET", target, &[], &[]).await;
-    }
-
-    let client = SelfHostedClient::new(bases);
-    let self_cands = client.candidates(&title, ep, season).await;
-    let self_count = self_cands.len();
-    let self_empty = self_cands.is_empty();
-
-    let (ust, _uct, ub) = proxy(upstream, "GET", target, &[], &[]).await;
-    let upstream_json: Value = if (200..300).contains(&ust) {
-        serde_json::from_slice(&ub).unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    };
-    let upstream_cands: Vec<Value> = upstream_json
-        .get("candidates")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-
-    let mut merged: Vec<Value> = Vec::new();
-    if self_empty {
-        merged.extend(upstream_cands);
-    } else {
-        merged.extend(self_cands);
-        for c in upstream_cands {
-            if is_self_candidate(&c) {
-                continue;
-            }
-            merged.push(c);
-        }
-    }
-    for (i, c) in merged.iter_mut().enumerate() {
-        if let Some(obj) = c.as_object_mut() {
-            obj.insert("index".into(), json!(i));
-        }
-    }
-
-    let self_status = json!({
-        "active": true,
-        "matched": !self_empty,
-        "count": self_count,
-    });
-
-    if merged.is_empty() {
-        let err = upstream_json
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("未找到候选");
-        return json_body(
-            200,
-            &json!({"ok": false, "error": err, "selfHosted": self_status}),
-        );
-    }
-    json_body(
-        200,
-        &json!({"ok": true, "candidates": merged, "selfHosted": self_status}),
-    )
+    let dir = crate::danmaku::current_script_dir();
+    let res = orchestrator::candidates(&cfg, dir.as_deref(), &title, ep, season).await;
+    json_body(200, &res)
 }
 
-async fn proxy(
-    upstream: u16,
-    method: &str,
-    target: &str,
-    headers: &[(String, String)],
-    body: &[u8],
-) -> (u16, String, Vec<u8>) {
-    let url = format!("http://127.0.0.1:{upstream}{target}");
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(200))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
-    let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap_or(reqwest::Method::GET);
-    let mut rb = client.request(m, &url);
-    for (k, v) in headers {
-        if matches!(k.as_str(), "content-type" | "authorization" | "accept") {
-            rb = rb.header(k, v);
-        }
+async fn handle_pages(q: &HashMap<String, String>) -> (u16, String, Vec<u8>) {
+    let bvid = q.get("bvid").cloned().unwrap_or_default();
+    if bvid.trim().is_empty() {
+        return json_body(400, &json!({"ok": false, "error": "缺少 bvid 参数"}));
     }
-    if !body.is_empty() {
-        rb = rb.body(body.to_vec());
+    let dir = crate::danmaku::current_script_dir();
+    let res = bilibili::list_pages(dir.as_deref(), &bvid).await;
+    json_body(200, &res)
+}
+
+async fn handle_by_bvid(q: &HashMap<String, String>) -> (u16, String, Vec<u8>) {
+    let title = q.get("title").cloned().unwrap_or_default();
+    let bvid = q.get("bvid").cloned().unwrap_or_default();
+    let out = q.get("out").cloned().unwrap_or_default();
+    if bvid.trim().is_empty() || out.trim().is_empty() {
+        return json_body(400, &json!({"ok": false, "error": "缺少 bvid 或 out 参数"}));
     }
-    match rb.send().await {
-        Ok(resp) => {
-            let status = resp.status().as_u16();
-            let ctype = resp
-                .headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("application/json; charset=utf-8")
-                .to_string();
-            let bytes = resp.bytes().await.map(|b| b.to_vec()).unwrap_or_default();
-            (status, ctype, bytes)
-        }
-        Err(e) => json_body(
-            502,
-            &json!({"ok": false, "error": format!("上游弹幕服务不可达: {e}")}),
-        ),
+    if !xml::is_safe_path(&out) {
+        return json_body(
+            403,
+            &json!({"ok": false, "error": "out 路径不在允许的弹幕缓存目录内"}),
+        );
     }
+    let ep = parse_i64(q, "ep").unwrap_or(0);
+    let cid = parse_i64(q, "cid").unwrap_or(0);
+    let mut series = q.get("guid").cloned().unwrap_or_default();
+    if series.is_empty() {
+        series = read_series_key();
+    }
+    let cfg = read_danmu_config();
+    let dir = crate::danmaku::current_script_dir();
+    let res = orchestrator::fetch_by_bvid(
+        &cfg,
+        dir.as_deref(),
+        &title,
+        &bvid,
+        &out,
+        ep,
+        cid,
+        &series,
+    )
+    .await;
+    json_body(200, &res)
 }

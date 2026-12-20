@@ -91,22 +91,31 @@ pub fn write_raw(out: &str, body: &str) -> std::io::Result<()> {
     write_text(out, body)
 }
 
-/// 按条目合并去重，统一 `<danmaku>` 根后写盘，返回去重后的条目数。
+/// 按条目合并去重，统一 `<danmaku>` 根后流式写盘，返回去重后的条目数。
 #[allow(dead_code)]
 pub fn merge_and_write(out: &str, lines: &[String]) -> std::io::Result<i64> {
-    let mut seen = std::collections::HashSet::new();
-    let mut uniq: Vec<&str> = Vec::new();
-    for l in lines {
-        if seen.insert(l.as_str()) {
-            uniq.push(l.as_str());
+    use std::io::{BufWriter, Write};
+    let path = PathBuf::from(out);
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() && !dir.exists() {
+            std::fs::create_dir_all(dir)?;
         }
     }
-    let body = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<danmaku>\n{}\n</danmaku>\n",
-        uniq.join("\n")
-    );
-    write_text(out, &body)?;
-    Ok(uniq.len() as i64)
+    let file = std::fs::File::create(path)?;
+    let mut w = BufWriter::with_capacity(64 * 1024, file);
+    w.write_all(b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<danmaku>\n")?;
+    let mut seen = std::collections::HashSet::with_capacity(lines.len().min(65536));
+    let mut count = 0i64;
+    for l in lines {
+        if seen.insert(l.as_str()) {
+            w.write_all(l.as_bytes())?;
+            w.write_all(b"\n")?;
+            count += 1;
+        }
+    }
+    w.write_all(b"</danmaku>\n")?;
+    w.flush()?;
+    Ok(count)
 }
 
 /// 从磁盘读 XML 并抽条目（不存在返回空）。

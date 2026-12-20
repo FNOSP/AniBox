@@ -330,9 +330,8 @@ pub async fn danmaku_detail_summary(
     let dd_enabled: Vec<_> = dd_sources.into_iter().filter(|s| s.enabled).collect();
     let bili_logged_in = read_bili_logged_in(&state).await;
 
-    // [perf-mem] 弹幕子进程已改为按需懒启动：首次打开详情页查弹幕时异步预热，不阻塞首屏且省去浏览态常驻 Node 进程
+    // [perf-mem] 弹幕服务按需启动（纯 Rust，零 Node.js 进程）
     crate::danmaku_shim::spawn_warmup(app.clone());
-    crate::danmaku::builtin::spawn_warmup(app.clone());
 
     let http = shared_http();
 

@@ -16,12 +16,17 @@ import (
 
 /* ───────────────────────── STRM / 云盘直链缓存与无转码直连 ───────────────────────── */
 
-const fnCloudTypeSTRM = 9001
+const (
+	fnCloudTypeQuark = 4
+	fnCloudTypeSTRM  = 9001
+)
 
 type directLinkEntry struct {
 	URL       string
 	UserAgent string
 	Cookie    string
+	Referer   string
+	Origin    string
 	IsM3u8    bool
 	CloudType int
 	ExpiresAt time.Time
@@ -82,6 +87,9 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 	}
 	cloudType := 0
 	if cs, ok := st["cloud_storage_info"].(map[string]any); ok {
+		if disabled, _ := cs["disabled"].(bool); disabled {
+			return
+		}
 		cloudType = int(numAt(cs, "cloud_storage_type"))
 	}
 	dlList, _ := st["direct_link_qualities"].([]any)
@@ -118,10 +126,15 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 	if !isM3u8 && strings.Contains(strings.ToLower(u.Path), ".m3u8") {
 		isM3u8 = true
 	}
-	var ua, cookie string
+	var ua, cookie, referer, origin string
 	if hdr, ok := st["header"].(map[string]any); ok {
 		ua = firstNonEmptyStrSlice(hdr["User-Agent"])
 		cookie = joinCookieSlice(hdr["Cookie"])
+		referer = firstNonEmptyStrSlice(hdr["Referer"])
+		origin = firstNonEmptyStrSlice(hdr["Origin"])
+	}
+	if cloudType == fnCloudTypeQuark && referer == "" {
+		referer = "https://pan.quark.cn/"
 	}
 	now := time.Now()
 	directLinkMu.Lock()
@@ -135,10 +148,21 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 		URL:       rawURL,
 		UserAgent: ua,
 		Cookie:    cookie,
+		Referer:   referer,
+		Origin:    origin,
 		IsM3u8:    isM3u8,
 		CloudType: cloudType,
 		ExpiresAt: now.Add(15 * time.Minute),
 	}
+}
+
+func invalidateDirectLink(scope, mediaGUID string) {
+	if mediaGUID == "" {
+		return
+	}
+	directLinkMu.Lock()
+	delete(directLinkStore, directLinkCacheKey(scope, mediaGUID))
+	directLinkMu.Unlock()
 }
 
 func lookupDirectLink(scope, mediaGUID string) (directLinkEntry, bool) {
@@ -187,8 +211,34 @@ type extHlsSession struct {
 	targetURL string
 	ua        string
 	cookie    string
+	referer   string
+	origin    string
 	scope     string
 	at        time.Time
+}
+
+var extHlsClient = &http.Client{
+	Timeout:   30 * time.Second,
+	Transport: streamClient.Transport,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return fmt.Errorf("stopped after 10 redirects")
+		}
+		// 云盘外链 HLS（如夸克）跨域重定向时保留 Cookie / Referer / UA
+		if c := via[0].Header.Get("Cookie"); c != "" && req.Header.Get("Cookie") == "" {
+			req.Header.Set("Cookie", c)
+		}
+		if ref := via[0].Header.Get("Referer"); ref != "" && req.Header.Get("Referer") == "" {
+			req.Header.Set("Referer", ref)
+		}
+		if ua := via[0].Header.Get("User-Agent"); ua != "" && req.Header.Get("User-Agent") == "" {
+			req.Header.Set("User-Agent", ua)
+		}
+		if ori := via[0].Header.Get("Origin"); ori != "" && req.Header.Get("Origin") == "" {
+			req.Header.Set("Origin", ori)
+		}
+		return nil
+	},
 }
 
 var (
@@ -287,9 +337,11 @@ func (b *Bridge) handleStreamDirectHls(w http.ResponseWriter, r *http.Request, g
 		targetURL: entry.URL,
 		ua:        entry.UserAgent,
 		cookie:    entry.Cookie,
+		referer:   entry.Referer,
+		origin:    entry.Origin,
 		scope:     scope,
 	})
-	b.proxyExtHlsTarget(w, r, entry.URL, entry.UserAgent, entry.Cookie, sid)
+	b.proxyExtHlsTarget(w, r, entry.URL, entry.UserAgent, entry.Cookie, entry.Referer, entry.Origin, sid)
 }
 
 func (b *Bridge) handleStreamExtHls(w http.ResponseWriter, r *http.Request) {
@@ -310,10 +362,10 @@ func (b *Bridge) handleStreamExtHls(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "非法外部 HLS 目标地址")
 		return
 	}
-	b.proxyExtHlsTarget(w, r, target, sess.ua, sess.cookie, sid)
+	b.proxyExtHlsTarget(w, r, target, sess.ua, sess.cookie, sess.referer, sess.origin, sid)
 }
 
-func (b *Bridge) proxyExtHlsTarget(w http.ResponseWriter, r *http.Request, targetURL, ua, cookie, sid string) {
+func (b *Bridge) proxyExtHlsTarget(w http.ResponseWriter, r *http.Request, targetURL, ua, cookie, referer, origin, sid string) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -327,10 +379,16 @@ func (b *Bridge) proxyExtHlsTarget(w http.ResponseWriter, r *http.Request, targe
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
 	}
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
 	if rg := r.Header.Get("Range"); rg != "" {
 		req.Header.Set("Range", rg)
 	}
-	resp, err := streamClient.Do(req)
+	resp, err := extHlsClient.Do(req)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, "直链 HLS 拉取失败: "+err.Error())
 		return

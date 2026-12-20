@@ -25033,3 +25033,15 @@ esourcespp.asar`
   4. 代理（测试端口支持）：`proxy/main.go` 支持可选环境变量 `ANIBOX_PROXY_ADDR`（默认仍为 `127.0.0.1:22346`），便于在不干扰运行中实例的前提下独立验证，并重新编译更新 `third_party/proxy/proxy.exe`
 - 主要文件：`proxy/pkg/fnapi/types.go`、`proxy/internal/logic/api/define.go`、`proxy/internal/logic/api/playvideo.go`、`proxy/pkg/utils/utils.go`、`proxy/main.go`
 - 验证：`go build -ldflags=-s -o ../third_party/proxy/proxy.exe .` 编译通过；`node tests/verify_proxy_quark.mjs` 端到端 5/5 通过（302 跨域保留 Cookie+Referer、M3U8 200 重写、412 自动重签、403 自动回退 NAS 中转、首项空 URL 跳过）
+
+
+## lc-2944
+
+- 时间：2026-12-20 18:40
+- 摘要：
+  1. Web 端（fpk）：修复 `webapp_stream_strm_sub.go` 缓存直链时未解析 `Referer` / `Origin`、未跳过 `cloud_storage_info.disabled` 及未为夸克网盘（`cloud_storage_type=4`）补齐 `Referer: https://pan.quark.cn/` 的问题；外链 HLS 代理（`extHlsClient`）支持跨域重定向保留 `Cookie` / `Referer` / `User-Agent`
+  2. Web 端（fpk）：修复 `webapp_stream.go` 中 `handleStreamDirect` 仅在 `hop == 0 && !usedCachedResolved` 携带云盘 `Cookie` 导致夸克 302 跳转及后续 Range 请求 403/412 的问题；遇到 `401 / 403 / 410 / 412` 先驱逐缓存重签一次，重签仍失败或 5xx/网络异常时自动回退飞牛 NAS 本地转发（`/v/api/v1/media/range/{mediaGuid}`）
+  3. 手机端（Android）：`FnMediaRepository.kt` 的 `callStreamDirectLink` 补充 `cloud_storage_info.disabled` 检查、`cloud_storage_type` 及 `Referer` / `Origin` 解析，对夸克网盘补齐 `Referer: https://pan.quark.cn/` 并增加 0-0 轻量探活（跨域 302 全程保 Cookie/Referer、401/403/410/412 重签、彻底失败自动回退飞牛 NAS 中转）
+  4. 手机端（Android）：修复 `MpvPlayerController.kt` 构造 `http-header-fields` 时直接丢弃含逗号整条 `Cookie` 的问题，改为仅剔除含逗号的无关子段以保留核心鉴权 Cookie
+- 主要文件：`fpk/src/go/internal/bridge/webapp_stream_strm_sub.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`
+- 验证：Web 端 `go test ./internal/bridge -run TestDirect` 通过（包编译 0 错误）；手机端 `:app-mobile:assembleDebug` 构建成功，归档 `release/AniBox-1.28.apk` 并已安装及冷启动拉起模拟器 `127.0.0.1:16384`

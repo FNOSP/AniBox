@@ -465,15 +465,28 @@ class MpvPlayerController(
         }
 
         // 每次加载前重置 HTTP 头，防止上次飞牛内网鉴权头污染 STRM / 外部 CDN 直链；
-        // mpv http-header-fields 以英文逗号分隔字段，过滤含逗号的值避免把头撕碎导致 CDN 断连。
+        // mpv http-header-fields 以英文逗号分隔字段：对 Cookie 仅剔除含逗号的无关子段，避免整条夸克/网盘 Cookie 被误丢。
         instance.setPropertyString("user-agent", request.userAgent?.takeIf { it.isNotBlank() } ?: "AniBox-Mobile/1.0")
         instance.setPropertyString("referrer", request.referer.orEmpty())
-        val safeHeaders = request.headers.entries.filter { (k, v) ->
-            k.isNotBlank() && v.isNotBlank() && !k.contains(',') && !v.contains(',') &&
-                !k.equals("User-Agent", ignoreCase = true) && !k.equals("Referer", ignoreCase = true)
+        val safeHeaders = request.headers.entries.mapNotNull { (rawKey, rawVal) ->
+            val k = rawKey.trim()
+            if (k.isBlank() || k.contains(',') ||
+                k.equals("User-Agent", ignoreCase = true) || k.equals("Referer", ignoreCase = true)
+            ) {
+                return@mapNotNull null
+            }
+            val cleanedVal = if (k.equals("Cookie", ignoreCase = true) && rawVal.contains(',')) {
+                rawVal.split(';')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.contains(',') }
+                    .joinToString("; ")
+            } else {
+                rawVal.trim()
+            }
+            if (cleanedVal.isBlank() || cleanedVal.contains(',')) null else (k to cleanedVal)
         }
         val headerValue = if (safeHeaders.isNotEmpty()) {
-            safeHeaders.joinToString(",") { "${it.key.trim()}: ${it.value.trim()}" }
+            safeHeaders.joinToString(",") { "${it.first}: ${it.second}" }
         } else {
             ""
         }

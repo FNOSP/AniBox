@@ -565,18 +565,36 @@ class FnMediaRepository(
                 mediaGuid = o.str("media_guid").orEmpty(),
             )
         }
+        val fileHintsByMediaGuid = files.mapNotNull { fObj ->
+            val mg = fObj.str("guid") ?: fObj.str("media_guid").orEmpty()
+            val fp = fObj.str("path").orEmpty()
+            val fn = fp.substringAfterLast('/').substringAfterLast('\\')
+                .ifBlank { fObj.str("name").orEmpty() }
+            val hints = com.anibox.core.model.NasSubtitleMatcher.hintsFromPath(fp, fn)
+            if (mg.isNotBlank() && hints.isNotEmpty()) mg to hints else null
+        }.toMap()
+        val defaultFileHints = com.anibox.core.model.NasSubtitleMatcher.hintsFromPath(filePath, fileName)
+
         val extSubSuffixes = listOf(".srt", ".ass", ".ssa", ".vtt", ".sub", ".sup")
         val subs = (data["subtitle_streams"] as? JsonArray).orEmpty().mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val lang = o.str("language").orEmpty()
             val codec = o.str("codec_name") ?: o.str("format").orEmpty()
             val rawTitle = o.str("title").orEmpty()
+            val mediaGuid = o.str("media_guid").orEmpty()
             val isExtFlag = (o["extra_file"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() == 1 ||
                 (o["extra_file"] as? JsonPrimitive)?.booleanOrNull == true ||
                 (o["is_external"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() == 1 ||
                 (o["is_external"] as? JsonPrimitive)?.booleanOrNull == true ||
                 !o.str("url").isNullOrBlank() ||
                 extSubSuffixes.any { rawTitle.trim().endsWith(it, ignoreCase = true) }
+            // 过滤飞牛服务端元数据错配的异剧外挂字幕（如《借出去的魔力》S1E10 返回《佐罗 - S01E10》）
+            if (isExtFlag && rawTitle.isNotBlank()) {
+                val hints = fileHintsByMediaGuid[mediaGuid] ?: defaultFileHints
+                if (com.anibox.core.model.NasSubtitleMatcher.isDefinitelyMismatchedExternal(rawTitle, hints)) {
+                    return@mapNotNull null
+                }
+            }
             FnTrackItem(
                 guid = o.str("guid").orEmpty(),
                 title = rawTitle.ifBlank {
@@ -584,7 +602,7 @@ class FnMediaRepository(
                 },
                 language = lang,
                 codec = codec,
-                mediaGuid = o.str("media_guid").orEmpty(),
+                mediaGuid = mediaGuid,
                 isExternal = isExtFlag,
             )
         }

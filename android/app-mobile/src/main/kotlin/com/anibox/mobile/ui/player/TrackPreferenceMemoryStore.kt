@@ -3,6 +3,7 @@ package com.anibox.mobile.ui.player
 import android.content.Context
 import com.anibox.core.model.FnTrackItem
 import com.anibox.core.model.MpvTrack
+import com.anibox.core.model.NasSubtitleMatcher
 import org.json.JSONObject
 
 /**
@@ -193,17 +194,21 @@ class TrackPreferenceMemoryStore(context: Context) {
 
         /**
          * 从飞牛 NAS 字幕列表中自动挑选默认外挂字幕（如 jpsc / jptc / chs / cht 等）：
-         * 优先当前视频版本的外挂字幕，按简体双语 > 繁体双语 > 简中 > 繁中 > 其他中文 > 其他外挂字幕排序。
+         * 优先当前视频版本的外挂字幕，按简体双语 > 繁体双语 > 简中 > 繁中 > 其他中文 > 其他外挂字幕排序；
+         * 并通过 NasSubtitleMatcher 严格剔除飞牛服务端元数据错配的异剧外挂字幕。
          */
         fun pickBestAutoExternalSubtitle(
             nasSubtitles: List<FnTrackItem>,
             activeMediaGuid: String?,
+            mediaHints: List<String> = emptyList(),
         ): FnTrackItem? {
             val versionScoped = nasSubtitles.filter { sub ->
                 sub.guid.isNotBlank() &&
                     (activeMediaGuid.isNullOrBlank() || sub.mediaGuid.isBlank() || sub.mediaGuid == activeMediaGuid)
             }
-            val externalOnly = versionScoped.filter { it.isExternal }
+            val externalOnly = versionScoped.filter {
+                it.isExternal && NasSubtitleMatcher.matchesForAutoLoad(it.title, mediaHints)
+            }
             if (externalOnly.isEmpty()) return null
             return externalOnly.maxByOrNull { scoreSubtitleNaturalPreference(it.title, it.language, it.codec) }
         }
@@ -227,14 +232,19 @@ class TrackPreferenceMemoryStore(context: Context) {
             nasSubtitles: List<FnTrackItem>,
             saved: SavedSubtitlePref,
             activeMediaGuid: String?,
+            mediaHints: List<String> = emptyList(),
         ): FnTrackItem? {
             if (nasSubtitles.isEmpty()) return null
-            if (saved.guid.isNotBlank()) {
-                nasSubtitles.firstOrNull { it.guid == saved.guid }?.let { return it }
+            val validSubs = nasSubtitles.filter { sub ->
+                !sub.isExternal || !NasSubtitleMatcher.isDefinitelyMismatchedExternal(sub.title, mediaHints)
             }
-            val scoped = nasSubtitles.filter { sub ->
+            if (validSubs.isEmpty()) return null
+            if (saved.guid.isNotBlank()) {
+                validSubs.firstOrNull { it.guid == saved.guid }?.let { return it }
+            }
+            val scoped = validSubs.filter { sub ->
                 activeMediaGuid.isNullOrBlank() || sub.mediaGuid.isBlank() || sub.mediaGuid == activeMediaGuid
-            }.ifEmpty { nasSubtitles }
+            }.ifEmpty { validSubs }
             val savedTokens = extractSubSignatureTokens(saved.title, saved.lang)
             val best = scoped.mapIndexed { idx, sub ->
                 var score = 0

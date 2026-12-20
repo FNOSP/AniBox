@@ -172,11 +172,19 @@ fun CheckUpdateDialog(
 
     ProfileSubPageScaffold(
         title = "检查手机端更新",
+        scrollable = false,
         onBack = {
             if (downloading) cancelDownload()
             onDismiss()
         },
     ) {
+        // 顶部与中间内容自适应伸展，底部按钮固定贴合屏幕底部安全区
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         // 当前版本信息
         Column(
             modifier = Modifier
@@ -252,6 +260,7 @@ fun CheckUpdateDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .clip(RoundedCornerShape(16.dp))
                         .background(
                             if (info.hasUpdate) palette.primarySoft else palette.success.copy(alpha = 0.12f)
@@ -291,7 +300,7 @@ fun CheckUpdateDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 220.dp)
+                                .weight(1f, fill = false)
                                 .verticalScroll(rememberScrollState()),
                         ) {
                             ReleaseNotesView(notes = info.notes)
@@ -453,7 +462,9 @@ fun CheckUpdateDialog(
             }
         }
 
-        // 底部操作区
+        }
+
+        // 底部操作区（固定贴底）
         val info = release
         val hasApkUrl = info?.hasUpdate == true && info.apkDownloadUrl.isNotBlank()
         val fallbackUrl = info?.apkDownloadUrl?.takeIf { info.hasUpdate && it.isNotBlank() }
@@ -461,7 +472,9 @@ fun CheckUpdateDialog(
             ?: MobileReleaseResult.OFFICIAL_SITE_URL
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // 左按钮：下载中显示「取消下载」，其余情况显示「重新检查」

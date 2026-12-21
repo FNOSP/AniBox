@@ -25574,3 +25574,14 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/SchedulePeriodDecor.kt`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.29.3.apk`（47,586,342 B / 45.38 MB，SHA-256：`B829163B102D097E7A73D10DE48F41DB1002FDAAA0C79213B39B666C68A94023`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 11918 正常运行）
+
+
+## lc-2991
+
+- 时间：2026-12-21 13:41
+- 摘要：
+  1. 手机端正式发布升版至 `v1.30`（Build 68）：更新 `android/app-mobile/build.gradle.kts` 的 `versionName` 为 `1.30`，编译归档 `D:\GitHub\AniBox\release\AniBox-1.30.apk` 并完成模拟器覆盖安装与冷启动验收。
+  2. 整理自上个正式版 `v1.29`（Build 46）至 `v1.30` 的完整发布更新日志（含夸克 10MiB 三并发流式代理与非 VIP 选流修复、无边框液态玻璃设置页重设计、问题诊断与播放熔断、每日放送时间线与折叠动画等全部变更）。
+- 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.30.apk`（47,586,314 B / 45.38 MB，SHA-256：`74C909B28D974BDEB9A165F7FDFD28787FD6AEF570E33519210E2E7E4CFB4899`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 12240 正常运行）

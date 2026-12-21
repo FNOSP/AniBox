@@ -1,7 +1,13 @@
 package com.anibox.mobile.ui.library
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -228,25 +234,40 @@ fun DiscoverCalendarContent(
                             )
                         }
 
-                        if (isExpanded && list.isNotEmpty()) {
-                            items(
-                                count = list.size,
-                                key = { idx -> "tl_${pageWeekday}_${period.name}_${list[idx].id}_$idx" },
-                            ) { idx ->
-                                val bgm = list[idx]
-                                val inLib = remember(bgm.id, libIndex) {
-                                    DiscoverMatcher.findInLib(libIndex, bgm) != null
+                        if (list.isNotEmpty()) {
+                            item(key = "period_body_${pageWeekday}_${period.name}") {
+                                AnimatedVisibility(
+                                    visible = isExpanded,
+                                    enter = expandVertically(
+                                        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                                        expandFrom = Alignment.Top,
+                                    ) + fadeIn(animationSpec = tween(durationMillis = 220)),
+                                    exit = shrinkVertically(
+                                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                                        shrinkTowards = Alignment.Top,
+                                    ) + fadeOut(animationSpec = tween(durationMillis = 160)),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        list.forEachIndexed { idx, bgm ->
+                                            val inLib = remember(bgm.id, libIndex) {
+                                                DiscoverMatcher.findInLib(libIndex, bgm) != null
+                                            }
+                                            ScheduleTimelineRow(
+                                                item = bgm,
+                                                period = period,
+                                                inLibrary = inLib,
+                                                isFirst = idx == 0,
+                                                isLast = idx == list.lastIndex,
+                                                session = session,
+                                                repository = repository,
+                                                onClick = { onClickBgm(bgm) },
+                                            )
+                                        }
+                                    }
                                 }
-                                ScheduleTimelineRow(
-                                    item = bgm,
-                                    period = period,
-                                    inLibrary = inLib,
-                                    isFirst = idx == 0,
-                                    isLast = idx == list.lastIndex,
-                                    session = session,
-                                    repository = repository,
-                                    onClick = { onClickBgm(bgm) },
-                                )
                             }
                         }
                     }

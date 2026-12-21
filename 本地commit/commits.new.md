@@ -25563,3 +25563,14 @@ esourcespp.asar`
   4. fpk 升版打包：更新 `fpk/manifest` 至 `1.5.42`，构建并校验双架构合一包 `D:\GitHub\AniBox\release\AniBox-1.5.42-all.fpk`（5 项密钥双架构完整注入）。
 - 主要文件：`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/manifest`、`本地commit/commits.new.md`
 - 验证：`tsc --noEmit` + `vite build` 通过；`build-fpk.exe release --version 1.5.42 --arch all` 通过，SHA-256 `a5dcdd775f384d8fd2160caed6926f7596db8d40f7ad6f75b83d14363cdbda9e`
+
+
+## lc-2990
+
+- 时间：2026-12-21 13:39
+- 摘要：
+  1. 每日放送折叠动画补齐：`DiscoverCalendarContent.kt` 为上午/下午/晚间时段列表补充 `AnimatedVisibility` 垂直展开（250ms `FastOutSlowInEasing`）与收起（200ms `FastOutSlowInEasing`）淡入淡出过渡；`SchedulePeriodDecor.kt` 为时段标题右侧箭头补充 180° 平滑旋转动画。
+  2. 手机端升版打包：`android/app-mobile/build.gradle.kts` 将 `versionName` 由 `1.29.2` 提升至 `1.29.3`（Build 67），归档 `D:\GitHub\AniBox\release\AniBox-1.29.3.apk` 并完成模拟器覆盖安装与冷启动验收。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/SchedulePeriodDecor.kt`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.29.3.apk`（47,586,342 B / 45.38 MB，SHA-256：`B829163B102D097E7A73D10DE48F41DB1002FDAAA0C79213B39B666C68A94023`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 11918 正常运行）

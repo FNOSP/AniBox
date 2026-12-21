@@ -25740,3 +25740,14 @@ esourcespp.asar`
   3. 超分列表折叠：`PlayerQualitySheet` 中将 11 档 Anime4K/FSR 着色器折叠为单行（仅展示当前使用项），点击平滑展开选择、选中自动收起
 - 主要文件：`MpvPlayerController.kt`、`PlayerQualitySheet.kt`、`PlayerTopBar.kt`、`PlayerStatsDialog.kt`、`PlayerSideSheet.kt`、`PlayerScreen.kt`
 - 验证：`:app-mobile:assembleDebug` 构建通过（Build 77）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `6A5B014DB803ED55CA064A0000CB5B974C9A99B692D7DB395B4CE48B4E032434`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `15396`）
+
+
+## lc-3006
+
+- 时间：2026-12-21 16:18
+- 摘要：
+  1. 修复 FN ID 跳转域名解析错误（`ERR_NAME_NOT_RESOLVED`）：`webapp_fnid.go` 接入飞牛官方 FN Connect 接口（`POST https://5ddd.com/api/v1/fn/con`），自动解析真实中继域名（如 `ydmy007.5ddd.com:443` → `https://ydmy007.5ddd.com`，兜底 DDNS / 局域网 IPv4 / `*.5ddd.com`）并拉起飞牛官方 `/signin` 登录页。
+  2. Web 端（fpk）升版打包至 `1.5.47`：构建并校验双架构二合一包 `D:\GitHub\AniBox\release\AniBox-1.5.47-all.fpk`。
+- 主要文件：`fpk/src/go/internal/bridge/webapp_fnid.go`、`fpk/manifest`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.5.47-all.fpk`（28,239,445 B / 26.93 MB，SHA-256：`B399BBDD1243D5C7062FCCBA7887AC6CF183ADF38C3D973B2EA9F4B1529FBAA2`）
+- 验证：实测 `5ddd.com/api/v1/fn/con` 解析 `ydmy007` 返回 `ydmy007.5ddd.com:443`；Go 单测与 `go build ./...` 通过；`build-fpk.exe release --version 1.5.47 --arch all` 通过，双架构 5 项密钥与 `1.5.47`/`https://5ddd.com/api/v1/fn/con`/`/v/oauth/result` 全量命中

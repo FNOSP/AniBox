@@ -310,7 +310,7 @@ fun DetailScreen(
         if (currentType == "LiveChannel") return@LaunchedEffect
         if (currentType !in setOf("Movie", "Video") && episodes.isEmpty()) return@LaunchedEffect
         loadingStream = true
-        val fetchedStream = repository.fetchStreamInfo(session, defaultPlayGuid)
+        val fetchedStream = runCatching { repository.fetchStreamInfo(session, defaultPlayGuid) }.getOrNull()
         streamInfo = fetchedStream
         selectedMediaGuid = fetchedStream?.mediaVersions?.firstOrNull()?.mediaGuid
         loadingStream = false

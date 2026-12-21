@@ -25609,3 +25609,14 @@ esourcespp.asar`
   4. 同步更新 `AGENTS.md` 四端独立检测清单规则。
 - 主要文件：`tools/publish-cnb-release.mjs`、`fpk/src/go/internal/bridge/webapp_update.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/webapp/src/lib/webUpdate.ts`、`fpk/webapp/src/components/update/WebUpdateModal.tsx`、`fpk/webapp/src/components/update/WebUpdateModal.css`、`fpk/webapp/src/components/settings/SystemAboutSection.tsx`、`fpk/webapp/src/App.tsx`、`AGENTS.md`
 - 验证：`go test ./internal/bridge -run TestWebappUpdateCheck -v` 3/3 PASS；`fpk/webapp` `tsc --noEmit -p tsconfig.build.json && vite build` 通过；CNB `update-web.json` HTTP 200 校验通过
+
+
+## lc-2994
+
+- 时间：2026-12-21 14:04
+- 摘要：
+  1. 彻底修复手机端外网切流连接内网 NAS 超时（`SocketTimeoutException`）直接闪退的问题：根因是 `FnMediaRepository.loadHomeData` 使用了 `coroutineScope { runCatching { async { fetchLibraries(...) } } }`，子协程异常会直接取消父 `coroutineScope` 并绕过 `runCatching` 抛出到 `HomeScreen` 主线程；已改为 `runCatching { supervisorScope { ... } }`，并在 `HomeScreen.kt` 补齐 `catch (err: Exception)` 上报 `connectionManager?.reportFailure(session, err)` 触发优雅切线提示。
+  2. 同步补齐 `DetailScreen.kt`（`fetchStreamInfo`）与 `ProfilePlatformCard.kt`（`fetchAllLibraryItems`）的 `runCatching` 防护，并将 `HomeScreen` TMDB 补拉区块改为 `supervisorScope`。
+- 主要文件：`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/HomeScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfilePlatformCard.kt`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.30.apk`（Build 70，47,590,542 B / 45.39 MB，SHA-256：`E24DE5AD2F1B132501FCB105C408E392F3D7D0BAE07442ADBCF969329E957797`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 13035 正常运行）

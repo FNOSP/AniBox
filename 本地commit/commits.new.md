@@ -25652,3 +25652,13 @@ esourcespp.asar`
   4. 设置页即时切换：`AccountSourcesSection.tsx` 在「飞牛影视账号」分组新增「使用模式」分段胶囊（多人使用 / 单人直连），切换后即时生效并自动刷新第三方同步账号状态。
 - 主要文件：`fpk/src/go/internal/bridge/webapp_account_mode.go`、`fpk/src/go/internal/bridge/webapp_login.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/bridge/watch_history.go`、`fpk/src/go/internal/bridge/community_invoke.go`、`fpk/src/go/internal/bridge/community_images.go`、`fpk/src/go/internal/bridge/desktop_bgm.go`、`fpk/src/go/internal/bridge/desktop_trakt.go`、`fpk/src/go/internal/bridge/desktop_trakt_tracking.go`、`fpk/src/go/internal/bridge/desktop_feedback.go`、`fpk/src/go/internal/bridge/desktop_invoke.go`、`fpk/src/go/internal/config/config.go`、`fpk/src/go/cmd/fntvplus/main.go`、`fpk/wizard/install`、`fpk/wizard/upgrade`、`fpk/cmd/install_callback`、`fpk/cmd/main`、`fpk/webapp/src/components/settings/AccountSourcesSection.tsx`
 - 验证：`go test ./internal/bridge -run 'TestAccountMode|TestWebappLogin|TestWebappUpdateCheck' -v` 与 `go test ./internal/config`、`go build ./...` 全部通过；`fpk/webapp` `tsc --noEmit -p tsconfig.build.json && vite build` 通过；`wizard/install` 与 `wizard/upgrade` JSON 校验通过
+
+
+## lc-2998
+
+- 时间：2026-12-21 15:40
+- 摘要：
+  1. Web 端（fpk）升版打包至 `1.5.43`：更新 `fpk/manifest` 版本号与更新日志，构建双架构二合一包 `D:\GitHub\AniBox\release\AniBox-1.5.43-all.fpk`（含多人/单人账号模式方案 B 全量隔离、安装/升级向导、设置页实时切换、以及腾讯 CNB 独立更新检测与更新弹窗）。
+- 主要文件：`fpk/manifest`、`本地commit/commits.new.md`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.5.43-all.fpk`（27,788,044 B / 26.50 MB，SHA-256：`6FBD288EA8B131396C8A8810D339DE4396BDB0EE05F23CB7E6F60CB3BBA91F0F`）
+- 验证：`build-fpk.exe release --version 1.5.43 --arch all` 通过；双架构二进制 5 项密钥与 `1.5.43`/`update-web.json`/`webapp/update/check`/`webapp/account-mode` 标记全量命中

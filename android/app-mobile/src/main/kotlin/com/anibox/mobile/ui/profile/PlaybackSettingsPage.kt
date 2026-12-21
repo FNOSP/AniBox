@@ -53,12 +53,7 @@ fun PlaybackSettingsPage(
         // 1. 解码与画质
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ProfileSectionHeader("解码与画质")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.bg2.copy(alpha = 0.55f)),
-            ) {
+            SettingsGroupCard {
                 ProfileMenuItem(
                     icon = Icons.Rounded.AutoAwesome,
                     iconTint = Color(0xFF5B7FFF),
@@ -139,12 +134,7 @@ fun PlaybackSettingsPage(
         // 2. 播放与字幕
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ProfileSectionHeader("播放与字幕")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.bg2.copy(alpha = 0.55f)),
-            ) {
+            SettingsGroupCard {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -208,12 +198,7 @@ fun PlaybackSettingsPage(
         // 3. 手势与时间
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ProfileSectionHeader("手势与时间")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.bg2.copy(alpha = 0.55f)),
-            ) {
+            SettingsGroupCard {
                 ProfileSwitchItem(
                     icon = Icons.Rounded.TouchApp,
                     iconTint = Color(0xFFF76B15),

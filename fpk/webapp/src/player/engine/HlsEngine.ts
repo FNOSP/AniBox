@@ -180,10 +180,10 @@ export class HlsEngine implements MediaEngine {
         startFragPrefetch: true,
         enableWorker: true,
         enableWebVTT: true,
-        manifestLoadingTimeOut: 15000,
-        manifestLoadingMaxRetry: 4,
+        manifestLoadingTimeOut: 20000,
+        manifestLoadingMaxRetry: 5,
         manifestLoadingRetryDelay: 600,
-        fragLoadingTimeOut: 25000,
+        fragLoadingTimeOut: 30000,
         fragLoadingMaxRetry: 6,
         fragLoadingRetryDelay: 800,
         nudgeMaxRetry: 6,
@@ -194,6 +194,34 @@ export class HlsEngine implements MediaEngine {
       // 关闭 hls.js 默认的原生黑底字幕显示，改由 useHlsVttSubtitle 读取 textTracks cues 渲染自定义样式
       hls.subtitleDisplay = false;
       this.hls = hls;
+      // 记录一次性续播校正：部分飞牛转码流在首帧 loadedmetadata 后会把 currentTime 重置为 0，此处做兜底对齐
+      let pendingStartResume = startPos > 1 ? startPos : 0;
+      const vRef = this.video;
+      const verifyStartResume = () => {
+        if (!pendingStartResume || this.hls !== hls || !vRef) return;
+        const targetSec = pendingStartResume;
+        const dur = Number.isFinite(vRef.duration) ? vRef.duration : 0;
+        if (dur > 0 && targetSec >= dur - 2) {
+          pendingStartResume = 0;
+          return;
+        }
+        if (vRef.currentTime < 3 && Math.abs(vRef.currentTime - targetSec) > 4) {
+          try {
+            vRef.currentTime = targetSec;
+          } catch {
+            /* ignore */
+          }
+        }
+        pendingStartResume = 0;
+      };
+      if (pendingStartResume > 0) {
+        const onMeta = () => verifyStartResume();
+        vRef.addEventListener("loadedmetadata", onMeta, { once: true });
+        this.pendingMetaCleanup = () => {
+          pendingStartResume = 0;
+          vRef.removeEventListener("loadedmetadata", onMeta);
+        };
+      }
       hls.attachMedia(this.video);
       hls.on(Hls.Events.MEDIA_ATTACHED, () => {
         if (this.hls === hls) {
@@ -229,6 +257,9 @@ export class HlsEngine implements MediaEngine {
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (this.hls !== hls) return;
         syncSubtitleTrackActive(hls.subtitleTracks.length);
+        if (startPos > 1) {
+          hls.startLoad(startPos);
+        }
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (this.hls !== hls) return;
@@ -321,7 +352,10 @@ export class HlsEngine implements MediaEngine {
     const v = this.video;
     if (!v) return;
     v.play().catch((e) => {
-      if (e && (e.name === "NotAllowedError" || String(e).includes("play()"))) {
+      // ⚠ 严禁把 AbortError（切源/重加载打断上一次 play()，其消息里也含 "play()" 字样）误判为自动播放限制！
+      //   否则每次直连回退转码或切清晰度/字幕都会误把播放器静音。
+      if (!e || e.name === "AbortError") return;
+      if (e.name === "NotAllowedError") {
         v.muted = true;
         this.ev.onAutoplayMuted?.();
         v.play().catch(() => {});

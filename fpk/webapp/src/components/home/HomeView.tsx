@@ -629,9 +629,11 @@ export function HomeView({
                   onEditMeta={onEditMeta}
                   onRefreshMeta={onRefreshMeta}
                   onDeleteMedia={onDeleteMedia}
-                  onOpen={(x) =>
-                    x.type === "Directory" || x.type === "Folder" ? onOpenFolder(lib, x) : onOpenItem(x)
-                  }
+                  onOpen={(x) => {
+                    const t = String(x.type ?? "").trim().toLowerCase();
+                    if (t === "directory" || t === "folder") onOpenFolder(lib, x);
+                    else onOpenItem(x);
+                  }}
                 />
               ))}
             </ScrollRow>

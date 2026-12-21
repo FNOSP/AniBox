@@ -14,6 +14,7 @@ import {
   EyeOff as IcoEyeOffL,
   FilePenLine as IcoEditMetaL,
   Film as IcoFilmL,
+  Folder as IcoFolderL,
   Heart as IcoHeartL,
   Link2Off as IcoUnlinkL,
   Loader2 as IcoLoaderL,
@@ -122,6 +123,8 @@ export function PosterCard({
   onWatchedChange?: (item: MediaItem, watched: boolean) => void;
   onFavoriteChange?: (item: MediaItem, favorited: boolean) => void;
 }) {
+  const typeLower = String(item.type ?? "").trim().toLowerCase();
+  const isFolder = typeLower === "directory" || typeLower === "folder";
   const isRealMedia = REAL_MEDIA_TYPES.has(item.type ?? "");
   const isPlayable = item.type === "Movie" || item.type === "Episode" || item.type === "Video";
   const canManageFn = isRealMedia && !isExternalGuid(item.guid ?? "");
@@ -359,7 +362,9 @@ export function PosterCard({
             />
           </>
         ) : (
-          <div className="poster-empty"><IcoFilmL size={22} strokeWidth={1.8} /></div>
+          <div className="poster-empty">
+            {isFolder ? <IcoFolderL size={24} strokeWidth={1.8} /> : <IcoFilmL size={22} strokeWidth={1.8} />}
+          </div>
         )}
         {isRealMedia ? (
           /* [lc-1654] 飞牛同款四按钮覆盖层：点击一律 stopPropagation，不触发卡片 onOpen */

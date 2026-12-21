@@ -129,7 +129,16 @@ export function LibView({
       }
       {
         const [sc, st] = sortKeyRef.current ? sortKeyRef.current.split("|") : [null, null];
-        return fetchLibPage(lib.guid, null, page, serverFilters() ?? undefined, sc, st);
+        const flt = serverFilters();
+        const res = await fetchLibPage(lib.guid, null, page, flt ?? undefined, sc, st);
+        if (page === 1 && !flt && res.list.length === 0) {
+          // 个人视频/其他类媒体库根层可能包含非默认白名单类型或分组视频，或需 parent_guid 查询：依次兜底重查
+          const relaxed = await fetchLibPage(lib.guid, null, 1, null, sc, st, true).catch(() => null);
+          if (relaxed && relaxed.list.length > 0) return relaxed;
+          const byParent = await fetchLibPage(lib.guid, lib.guid, 1, null, "sort_title", "ASC", true).catch(() => null);
+          if (byParent && byParent.list.length > 0) return byParent;
+        }
+        return res;
       }
     },
     [lib.guid],
@@ -272,10 +281,11 @@ export function LibView({
   }, [loading, loadMore, items.length, moreBusy, moreErr]);
 
   async function openItem(item: MediaItem) {
-    // 未识别文件夹（Directory / Folder）继续逐层钻取；
+    // 未识别文件夹（Directory / Folder，兼容大小写）继续逐层钻取；
     // TV/Movie/Episode/Video 一律进详情页 —— 已识别剧集的「季/集」由详情页走
     // season/list + episode/list 获取，item/list 白名单里根本没有 Season/Episode。
-    if (item.type !== "Directory" && item.type !== "Folder") {
+    const itemType = String(item.type ?? "").trim().toLowerCase();
+    if (itemType !== "directory" && itemType !== "folder") {
       onOpenItem(item);
       return;
     }

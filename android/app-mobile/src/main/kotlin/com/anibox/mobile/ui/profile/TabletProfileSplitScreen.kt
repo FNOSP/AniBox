@@ -128,8 +128,8 @@ internal fun TabletProfileSplitScreen(
     val layout = LocalAniBoxLayout.current
     val connectionManager = LocalFnConnectionManager.current
     val connState = connectionManager?.state?.collectAsState()?.value ?: FnConnectionState.Idle
-    val pageBg = if (palette.isDark) Color(0xFF0E1118) else Color(0xFFF3F5F9)
-    val cardSurface = if (palette.isDark) Color(0xFF171C26) else Color.White
+    val pageBg = Color.Transparent
+    val cardSurface = if (palette.isDark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.48f)
     val dividerColor = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
     val sidebarWidth = when {
         layout.widthDp >= 1120 -> 320.dp

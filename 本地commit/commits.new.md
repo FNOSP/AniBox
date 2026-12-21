@@ -25519,3 +25519,14 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileListComponents.kt`、`ProfileSubPageScaffold.kt`、`ProfileScreen.kt`、`PlaybackSettingsPage.kt`、`SubtitleApiSettingsPage.kt`、`SettingsBackupDialog.kt`、`DiagnosticsLabDialog.kt`、`ProfileSettingsDialog.kt`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,576,486 B / 45.37 MB，SHA-256：`722A592A964B7FAA950AA0ED628DF4C0B8ACC6449CE4B58F19B849F29AD2BF64`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 9548 正常运行）
+
+
+## lc-2986
+
+- 时间：2026-12-21 13:14
+- 摘要：
+  1. 手机端个人页与设置二级页全面升级无边框通透液态玻璃风格：移除 `ProfileScreen`、`ProfileSubPageScaffold` 与 `TabletProfileSplitScreen` 盖住全站 `AtmosphereBackground` 彩色弥散光晕的实心不透明背景，改为透明透出氛围光影与 `AtmosphereBackground` 包裹；`SettingsGroupCard` 去除硬边框与实心纯白底，升级为无边框通透半透明液态玻璃渐变卡，同步软化搜索框胶囊与顶部折叠微雾渐变。
+  2. 顶部合并置顶「GitHub 开源 + AniBox 官网」双栏液态玻璃入口卡：新增 `ProjectOfficialLinkCard` 置于「我的 / 设置」最顶部（左半 `GitHub 开源 / FNOSP/AniBox`，右半 `AniBox 官网 / 690075.xyz`，中间 0.6dp 柔光竖线分隔），同时移除底部重复的「开源与官网」分组。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileListComponents.kt`、`ProfileScreen.kt`、`ProfileSubPageScaffold.kt`、`ProfileCollapsibleHeader.kt`、`TabletProfileSplitScreen.kt`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,581,730 B / 45.38 MB，SHA-256：`C58BB7F7F07BBF49C8477968FDFFA855831ADC5FA8AB40CFCF4ECD0462FEE4CA`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 9887 正常运行）

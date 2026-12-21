@@ -24,7 +24,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -36,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,7 +53,7 @@ import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
 /**
- * 系统设置风格的大圆角分组卡片（22dp 圆角 + 柔和 1dp 玻璃高光描边，深浅双色自适应）。
+ * 无边框通透液态玻璃分组卡片（22dp 大圆角，无硬边框，靠半透明磨砂与顶部柔光渐变与氛围背景自然分层）。
  */
 @Composable
 fun SettingsGroupCard(
@@ -58,17 +61,128 @@ fun SettingsGroupCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = AniBoxColors.palette
-    val surfaceColor = if (palette.isDark) Color(0xFF191E2A) else Color.White
-    val borderColor = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+    val glassBrush = if (palette.isDark) {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.115f),
+            0.35f to Color.White.copy(alpha = 0.075f),
+            1f to Color.White.copy(alpha = 0.06f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.58f),
+            0.35f to Color.White.copy(alpha = 0.44f),
+            1f to Color.White.copy(alpha = 0.36f),
+        )
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
-            .background(surfaceColor)
-            .border(0.8.dp, borderColor, RoundedCornerShape(22.dp))
+            .background(glassBrush)
             .padding(vertical = 4.dp),
         content = content,
     )
+}
+
+/**
+ * 顶部「GitHub 开源 + AniBox 官网」二合一无边框液态玻璃双栏入口卡。
+ */
+@Composable
+fun ProjectOfficialLinkCard(
+    onOpenGithub: () -> Unit,
+    onOpenOfficialSite: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+    val glassBrush = if (palette.isDark) {
+        Brush.horizontalGradient(
+            0f to Color(0xFF5B7FFF).copy(alpha = 0.16f),
+            0.5f to Color.White.copy(alpha = 0.09f),
+            1f to Color(0xFF00A2C7).copy(alpha = 0.15f),
+        )
+    } else {
+        Brush.horizontalGradient(
+            0f to Color.White.copy(alpha = 0.62f),
+            0.5f to Color.White.copy(alpha = 0.46f),
+            1f to Color.White.copy(alpha = 0.58f),
+        )
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(glassBrush)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DualLinkCell(
+            icon = androidx.compose.material.icons.Icons.Rounded.Star,
+            iconBgColor = Color(0xFFE59400),
+            title = "GitHub 开源",
+            subtitle = "FNOSP/AniBox",
+            onClick = onOpenGithub,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .width(0.6.dp)
+                .height(34.dp)
+                .background(
+                    if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+                ),
+        )
+        DualLinkCell(
+            icon = androidx.compose.material.icons.Icons.Rounded.Language,
+            iconBgColor = Color(0xFF3E63DD),
+            title = "AniBox 官网",
+            subtitle = "690075.xyz",
+            onClick = onOpenOfficialSite,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun DualLinkCell(
+    icon: ImageVector,
+    iconBgColor: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .glasmioPressScale(pressedScale = 0.97f)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsSolidIconBadge(icon = icon, containerColor = iconBgColor)
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.text0,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = palette.text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 /**
@@ -204,7 +318,7 @@ fun <T> SettingsGroupSegmentedRow(
     onSelect: (T) -> Unit,
 ) {
     val palette = AniBoxColors.palette
-    val trackBg = if (palette.isDark) Color(0xFF10141D) else Color(0xFFF0F2F6)
+    val trackBg = if (palette.isDark) Color.Black.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.06f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -277,7 +391,7 @@ fun SettingsSearchBar(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
-    val pillColor = if (palette.isDark) Color(0xFF232938) else Color(0xFFE9EBEF)
+    val pillColor = if (palette.isDark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.54f)
     Row(
         modifier = modifier
             .fillMaxWidth()

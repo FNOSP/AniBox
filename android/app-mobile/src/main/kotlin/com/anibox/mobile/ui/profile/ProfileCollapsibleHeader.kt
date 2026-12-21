@@ -72,8 +72,8 @@ internal fun ProfileCollapsibleHeader(
             .background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to pageBg.copy(alpha = 0.96f),
-                        0.76f to pageBg.copy(alpha = 0.88f),
+                        0.0f to pageBg.copy(alpha = 0.78f),
+                        0.72f to pageBg.copy(alpha = 0.56f),
                         1.0f to Color.Transparent,
                     ),
                 ),

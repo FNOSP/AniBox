@@ -131,7 +131,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = autoBuildNumber
-        versionName = "1.29.3"
+        versionName = "1.30"
         buildConfigField("String", "FN_AUTHX_KEY", fnAuthxKey.asBuildConfigString())
         buildConfigField("String", "FN_AUTHX_SECRET", fnAuthxSecret.asBuildConfigString())
         buildConfigField("String", "FNTV_TMDB_SECRET", tmdbMirrorSecret.asBuildConfigString())

@@ -25448,3 +25448,14 @@ esourcespp.asar`
 - 主要文件：`fpk/webapp/src/styles/54-spotlight-home.css`、`fpk/manifest`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.5.38-all.fpk`（27,672,949 B / 26.39 MB，SHA-256：`c1ec8404835c82527a5875a67d479910cec23e88ffcfde65d5c3af53e1eb5262`）
 - 验证：`build-fpk.exe release --version 1.5.38 --arch all` 通过，双架构二进制标记与 5 项凭据注入验证命中
+
+## lc-2980
+
+- 时间：2026-12-21 12:41
+- 摘要：
+  1. Web 播放器（转码起播）：`PlaybackManager.ts` 将起播 `requestTranscode` 前端超时由 15 秒放宽至 45 秒并新增首次失败自动静默重试 1 次，Go 后端 `fnos_http.go` 将 `fnStreamNoRedirectClient` 超时放宽至 55 秒，消除高码率/网盘冷启动报「创建转码会话失败」需手动重试的问题；STRM/原画直连看门狗收紧至 4-5 秒缩短起播黑屏。
+  2. Web 播放器（声音静音）：修复 `HlsEngine.ts` 的 `play()` 误将切流/回退产生的 `AbortError`（消息含 `"play()"`）判定为自动播放限制而直接静音的缺陷；真实手势过期静音时在 `PlayerPage.tsx` 补齐任意点击/按键自动恢复声音。
+  3. Web 播放器（续播位置）：修复 `HlsEngine.ts` 打开 HLS 转码流时未在 `MANIFEST_PARSED` / `loadedmetadata` 强制对齐 `startPosition` 的问题；修复 `PlaybackManager.ts` 未真正出画前停止/重试将 `0s` 上报覆盖飞牛服务端历史进度的缺陷，并补齐 `play_ts` 与本地观影台账兜底。
+  4. fpk 升版打包：更新 `fpk/manifest` 至 `1.5.39`，构建并校验双架构合一包 `D:\GitHub\AniBox\release\AniBox-1.5.39-all.fpk`（5 项密钥双架构完整注入）。
+- 主要文件：`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/src/go/internal/bridge/fnos_http.go`、`fpk/manifest`、`本地commit/commits.new.md`
+- 验证：`tsc --noEmit` + `vite build` 通过；`build-fpk.exe release --version 1.5.39 --arch all` 通过，SHA-256 `8ee157cea21b551d4a489a2c4c1e0216b5c166aeca9336e85dfad46ffaa8c6bb`

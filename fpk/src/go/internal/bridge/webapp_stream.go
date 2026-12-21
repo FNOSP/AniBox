@@ -1003,14 +1003,15 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 	extOrigin := ""
 	reqScope := gateway.FromContext(r.Context()).ScopeKey()
 	wantDirectLink := r.URL.Query().Get("directLink") == "1"
+	forceNasProxy := r.URL.Query().Get("nasProxy") == "1"
 	var dlEntry directLinkEntry
 	var hasDL bool
-	if wantDirectLink {
-		dlEntry, hasDL = b.resolveDirectLinkForMedia(r, creds, reqScope, mediaGUID)
-	} else {
-		dlEntry, hasDL = lookupDirectLink(reqScope, mediaGUID)
-		if hasDL && dlEntry.CloudType != fnCloudTypeSTRM {
-			hasDL = false
+	if !forceNasProxy {
+		if wantDirectLink {
+			dlEntry, hasDL = b.resolveDirectLinkForMedia(r, creds, reqScope, mediaGUID)
+		} else {
+			// 默认命中任意已缓存的网盘直链（含夸克/115/阿里/STRM），不再仅限 STRM，对齐飞牛推荐「网盘直连播放」与桌面端逻辑
+			dlEntry, hasDL = lookupDirectLink(reqScope, mediaGUID)
 		}
 	}
 	if hasDL && dlEntry.URL != "" && !dlEntry.IsM3u8 {

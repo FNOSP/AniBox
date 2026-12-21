@@ -1013,6 +1013,19 @@ func (b *Bridge) handleStreamDirect(w http.ResponseWriter, r *http.Request, guid
 			// 默认命中任意已缓存的网盘直链（含夸克/115/阿里/STRM），不再仅限 STRM，对齐飞牛推荐「网盘直连播放」与桌面端逻辑
 			dlEntry, hasDL = lookupDirectLink(reqScope, mediaGUID)
 		}
+		// 若前端显式指定 directLinkQualityIndex（例如浏览器无法直连原画 MKV/HDR/DTS，改选夸克云端预转码在线流），
+		// 精确切换到对应变体 URL。
+		if hasDL && len(dlEntry.Variants) > 0 {
+			if idxStr := strings.TrimSpace(r.URL.Query().Get("directLinkQualityIndex")); idxStr != "" {
+				if idx := atoiSafe(idxStr); idx >= 0 && idx < len(dlEntry.Variants) {
+					v := dlEntry.Variants[idx]
+					if v.URL != "" {
+						dlEntry.URL = v.URL
+						dlEntry.IsM3u8 = v.IsM3u8
+					}
+				}
+			}
+		}
 	}
 	if hasDL && dlEntry.URL != "" && !dlEntry.IsM3u8 {
 		// 夸克网盘直链（含 88VIP / SVIP）优先走 10MiB 分片 + 3 并发滑窗，避免单次大 Range 被夸克限速；

@@ -19,16 +19,14 @@
   opacity: 0;
   pointer-events: none;
   z-index: -1;
-  flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 .view-pane.active {
-  position: relative;
-  inset: auto;
   visibility: visible;
   opacity: 1;
   pointer-events: auto;
-  z-index: auto;
+  z-index: 1;
 }
 
 /* [lc-123-rev6] 首页 ↔ 发现 的页面切换动画：进入/离开**各一套**（去发现往左、回首页往右）。

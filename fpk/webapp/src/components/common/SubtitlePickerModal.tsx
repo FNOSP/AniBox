@@ -95,10 +95,20 @@ export function SubtitlePickerModal({
           .map((s: any) => {
             const trimId = String(s?.trim_id ?? s?.trimId ?? s?.id ?? "").trim();
             if (!trimId) return null;
-            const title = String(s?.name ?? s?.title ?? s?.file_name ?? trimId).trim();
+            // 飞牛 /v/api/v1/subtitle/search 返回的真实文件名字段是 filename（见 fntv_nas_sub.lua:157）
+            const title = String(
+              s?.filename ?? s?.file_name ?? s?.name ?? s?.title ?? trimId,
+            ).trim() || trimId;
             const fmt = String(s?.format ?? s?.ext ?? "").trim().toUpperCase();
-            const src = String(s?.source ?? s?.lan ?? "").trim();
-            const hint = [fmt, src].filter(Boolean).join(" ");
+            const src = String(s?.source ?? "").trim();
+            const dlCount = Number(s?.download ?? 0);
+            const hint = [
+              fmt,
+              src,
+              dlCount > 0 ? `下载 ${dlCount} 次` : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
             return { kind: "fnos", id: trimId, title, hint };
           })
           .filter((x: SubItem | null): x is SubItem => x !== null);

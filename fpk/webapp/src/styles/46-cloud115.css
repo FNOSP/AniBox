@@ -452,7 +452,9 @@
 /* ══════════════════════ [lc-1783] 应用内下载字幕弹窗 ══════════════════════ */
 
 .sp-modal {
-  max-width: 640px;
+  max-width: 680px;
+  /* 挂在播放器全屏容器（color:#fff）内时必须重置为页面主题字色，避免浅色主题白底白字 */
+  color: var(--text);
 }
 
 .sp-list {
@@ -470,6 +472,7 @@
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--glass);
+  color: var(--text);
 }
 
 .sp-badge {
@@ -478,6 +481,13 @@
   border-radius: var(--r-sm);
   font-size: var(--fs-cap);
   font-weight: 600;
+  background: var(--sel-bg);
+  color: var(--text-strong);
+}
+
+.sp-fnos {
+  background: rgb(var(--accent-rgb) / 0.16);
+  color: var(--accent);
 }
 
 .sp-xunlei {
@@ -486,18 +496,36 @@
 }
 
 .sp-assrt {
-  background: rgba(255, 176, 66, 0.16);
+  background: rgba(255, 176, 66, 0.18);
+  color: #b86e00;
+}
+
+[data-theme="dark"] .sp-assrt {
   color: var(--gold);
 }
 
 .sp-osub {
-  background: rgba(94, 200, 148, 0.16);
+  background: rgba(94, 200, 148, 0.18);
+  color: #1c7c4d;
+}
+
+[data-theme="dark"] .sp-osub {
   color: var(--good);
+}
+
+.sp-subhd,
+.sp-acgrip {
+  background: rgba(90, 200, 250, 0.18);
+  color: var(--accent);
 }
 
 /* [lc-2230] 光鸭匿名字幕源（按番号匹配） */
 .sp-guangya {
   background: rgba(178, 132, 255, 0.18);
+  color: #7c3aed;
+}
+
+[data-theme="dark"] .sp-guangya {
   color: #b284ff;
 }
 
@@ -508,16 +536,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-ctl);
+  font-weight: 500;
+  color: var(--text-strong);
 }
 
 .sp-hint {
   flex: none;
-  max-width: 150px;
+  max-width: 210px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-cap);
-  opacity: 0.55;
+  color: var(--text-2);
+  opacity: 0.85;
 }
 
 /* [lc-1793] 字幕源行右侧统一凭证按钮（未配置=浅字提示，已配置=强调） */

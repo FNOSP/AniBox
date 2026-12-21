@@ -25530,3 +25530,14 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileListComponents.kt`、`ProfileScreen.kt`、`ProfileSubPageScaffold.kt`、`ProfileCollapsibleHeader.kt`、`TabletProfileSplitScreen.kt`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,581,730 B / 45.38 MB，SHA-256：`C58BB7F7F07BBF49C8477968FDFFA855831ADC5FA8AB40CFCF4ECD0462FEE4CA`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 9887 正常运行）
+
+
+## lc-2987
+
+- 时间：2026-12-21 13:23
+- 摘要：
+  1. 彻底清除设置卡片与顶部双入口卡内所有分割黑线：`SettingsCardDivider` 改为 0dp 透明占位，移除 `ProjectOfficialLinkCard` 中间竖线，实现真正零黑线、零深色描边的无边框设计。
+  2. 显著增强液态玻璃折射质感：在 `ProfileListComponents.kt` 新增 `frostedLiquidGlass` 统一表面修饰符，叠加高通透半透明渐变底、45° 斜向柔光反光带与 1.25dp 纯白顶部折射高光边，同步应用至 `SettingsGroupCard`、`ProjectOfficialLinkCard` 与 `SettingsSearchBar`。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileListComponents.kt`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,582,630 B / 45.38 MB，SHA-256：`9D6B6DD5EACB6391A6943EDFDBDB1CD643D7D7A6D3FCFEDFE0EDDEBE3D3A5EB2`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 10321 正常运行）

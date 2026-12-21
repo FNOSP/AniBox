@@ -25597,3 +25597,15 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdatePromptDialog.kt`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.30.apk`（47,589,706 B / 45.39 MB，SHA-256：`04BF4524414D23104E15BDC7550B8CBF1DA0E6C8BF92E1EADA18CF7D36448D6C`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 12725 正常运行）
+
+
+## lc-2993
+
+- 时间：2026-12-21 14:00
+- 摘要：
+  1. 腾讯 CNB 建立 Web 端独立更新检测单：`anibox-releases/app` 仓库 `main` 分支新增免鉴权 `update-web.json`；`tools/publish-cnb-release.mjs` 补齐 `web-v*` 映射到 `update-web.json` 与 `platform=web`，后续发版自动推送更新清单并清理超出最新 3 版的旧 Release。
+  2. Web 端（fpk）Go 后端新增更新检测接口：`webapp_update.go` 注册 `GET /app/anibox/api/bridge/webapp/update/check`，采用「① 腾讯 CNB `update-web.json` → ② 官网 `/api/app-version` → ③ GitHub Releases 兜底（严格校验 Web 标题 + `.fpk` 资产并仅截取 Web 章节）」三层优先级，不强制走 GitHub。
+  3. Web 前端新增更新提示与浏览器直链下载：新增 `webUpdate.ts`（6 小时缓存且绑定运行版本号防误报、支持忽略版本与浏览器直接下载 `.fpk`）与 `WebUpdateModal.tsx/.css`；接入 `App.tsx` 启动静默检查与 `SystemAboutSection.tsx`「当前版本」手动「检查更新」入口。
+  4. 同步更新 `AGENTS.md` 四端独立检测清单规则。
+- 主要文件：`tools/publish-cnb-release.mjs`、`fpk/src/go/internal/bridge/webapp_update.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/webapp/src/lib/webUpdate.ts`、`fpk/webapp/src/components/update/WebUpdateModal.tsx`、`fpk/webapp/src/components/update/WebUpdateModal.css`、`fpk/webapp/src/components/settings/SystemAboutSection.tsx`、`fpk/webapp/src/App.tsx`、`AGENTS.md`
+- 验证：`go test ./internal/bridge -run TestWebappUpdateCheck -v` 3/3 PASS；`fpk/webapp` `tsc --noEmit -p tsconfig.build.json && vite build` 通过；CNB `update-web.json` HTTP 200 校验通过

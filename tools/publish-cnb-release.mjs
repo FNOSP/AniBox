@@ -187,6 +187,7 @@ async function pruneOldReleases({ repo, token, prefix, keep = 3 }) {
 function resolveManifestFileName(tag, explicit) {
   if (explicit) return explicit;
   if (tag.startsWith('mobile-v')) return 'update-mobile.json';
+  if (tag.startsWith('web-v')) return 'update-web.json';
   if (tag.startsWith('tv-v')) return 'update-tv.json';
   if (/^v\d/.test(tag)) return 'update-desktop.json';
   return '';
@@ -194,7 +195,7 @@ function resolveManifestFileName(tag, explicit) {
 
 function extractVersionFromTagOrFile(tag, fileName) {
   const fromFile = String(fileName || '').match(/(\d+\.\d+(?:\.\d+)?)/);
-  if (fromFile && (tag.startsWith('mobile-v') || tag.startsWith('tv-v'))) {
+  if (fromFile && (tag.startsWith('mobile-v') || tag.startsWith('web-v') || tag.startsWith('tv-v'))) {
     return fromFile[1];
   }
   const fromTag = String(tag || '').match(/(\d+\.\d+(?:\.\d+)?)/);
@@ -265,6 +266,7 @@ async function main() {
     const sha256 = crypto.createHash('sha256').update(fileBuf).digest('hex').toUpperCase();
     const nowIso = new Date().toISOString();
     const platform = manifestFile === 'update-mobile.json' ? 'mobile'
+      : manifestFile === 'update-web.json' ? 'web'
       : manifestFile === 'update-tv.json' ? 'tv'
       : 'desktop';
     const version = extractVersionFromTagOrFile(args.tag, uploaded.fileName);

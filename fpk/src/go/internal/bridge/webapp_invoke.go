@@ -85,6 +85,8 @@ func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/login", b.handleWebappLogin)
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/logout", b.handleWebappLogout)
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
+	// Web 端（fpk）更新检测：腾讯 CNB 独立清单优先，官网其次，GitHub 兜底
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/update/check", b.handleWebappUpdateCheck)
 	// [lc-2535] 社区 v2 命令族 + 图片管线（token 服务端持有），见 community_invoke.go
 	b.MountCommunity(mux)
 	// [lc-2540] 桌面命令族（trakt_/bgm_/iptv_ 等下划线命名 → 各 desktop_*.go）

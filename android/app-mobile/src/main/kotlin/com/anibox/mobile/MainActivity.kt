@@ -16,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -41,10 +42,13 @@ import com.anibox.mobile.ui.AppShell
 import com.anibox.mobile.ui.components.FnImageMemoryCache
 import com.anibox.mobile.ui.components.LaunchSplashOverlay
 import com.anibox.mobile.ui.player.PlayerPipHelper
+import com.anibox.mobile.ui.profile.CrashHistoryStore
 import com.anibox.mobile.ui.profile.PlayerPrefStore
+import com.anibox.mobile.ui.profile.UiPerformanceSampler
 import com.anibox.mobile.ui.theme.AniBoxTheme
 import com.anibox.mobile.ui.theme.LocalThemeTransitionController
 import com.anibox.mobile.ui.theme.ProvideAniBoxLayout
+import com.anibox.mobile.ui.theme.ThemeMode
 import com.anibox.mobile.ui.theme.ThemePreferenceStore
 import com.anibox.mobile.ui.theme.ThemeTransitionHost
 
@@ -98,6 +102,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashHistoryStore.installCrashHandler(this)
         // Android 12+ 系统冷启动首帧就绪后立即无缝交接给 Compose 优雅品牌启动层，消除双闪屏
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { splashView ->
@@ -138,11 +143,21 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var session by remember { mutableStateOf(sessionStore.load()) }
-            var isDark by remember { mutableStateOf(themeStore.loadDarkTheme()) }
+            var themeMode by remember { mutableStateOf(themeStore.loadThemeMode()) }
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+            }
 
             LaunchedEffect(Unit) {
                 onSessionChangedFromManager = { updated ->
                     session = updated
+                }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    CrashHistoryStore.syncSystemExitReasons(this@MainActivity)
+                    UiPerformanceSampler.ensureLoaded(this@MainActivity)
                 }
             }
             LaunchedEffect(session) {
@@ -154,9 +169,9 @@ class MainActivity : ComponentActivity() {
                 ThemeTransitionHost(
                     isDark = isDark,
                     onCommitThemeToggle = {
-                        val next = !isDark
-                        isDark = next
-                        themeStore.saveDarkTheme(next)
+                        val nextMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                        themeMode = nextMode
+                        themeStore.saveThemeMode(nextMode)
                     },
                 ) {
                     val themeTransitionController = LocalThemeTransitionController.current
@@ -192,6 +207,7 @@ class MainActivity : ComponentActivity() {
                                 mediaRepository = mediaRepository,
                                 session = session,
                                 isDark = isDark,
+                                themeMode = themeMode,
                                 isInPipMode = isInPipMode,
                                 onPlayerActiveChanged = { active ->
                                     isPlayerActive = active
@@ -201,10 +217,14 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onToggleTheme = {
                                     themeTransitionController?.toggle() ?: run {
-                                        val next = !isDark
-                                        isDark = next
-                                        themeStore.saveDarkTheme(next)
+                                        val nextMode = if (isDark) ThemeMode.LIGHT else ThemeMode.DARK
+                                        themeMode = nextMode
+                                        themeStore.saveThemeMode(nextMode)
                                     }
+                                },
+                                onSelectThemeMode = { mode ->
+                                    themeMode = mode
+                                    themeStore.saveThemeMode(mode)
                                 },
                                 onSaveSession = { newSession ->
                                     val saved = sessionStore.save(newSession)
@@ -305,6 +325,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        UiPerformanceSampler.stopIfRunning()
         onSessionChangedFromManager = null
         BackgroundAudioService.stop(this)
         BackgroundAudioService.currentTitleProvider = null

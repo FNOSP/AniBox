@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Favorite
@@ -82,6 +83,7 @@ internal enum class TabletProfilePane {
     PLATFORM_SYNC,
     DANMAKU,
     SETTINGS,
+    DIAGNOSTICS,
     FEEDBACK,
     SPONSOR,
     UPDATE,
@@ -178,6 +180,12 @@ internal fun TabletProfileSplitScreen(
     )
 
     val supportItems = listOf(
+        SplitNavItem(
+            pane = TabletProfilePane.DIAGNOSTICS,
+            title = "问题诊断",
+            icon = Icons.Rounded.BugReport,
+            iconBg = Color(0xFFE06388),
+        ),
         SplitNavItem(
             pane = TabletProfilePane.FEEDBACK,
             title = "问题反馈",

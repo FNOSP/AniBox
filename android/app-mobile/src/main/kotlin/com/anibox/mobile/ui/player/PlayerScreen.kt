@@ -387,7 +387,14 @@ fun FullPlayerScreen(
     }
 
     DisposableEffect(activity) {
+        com.anibox.mobile.ui.profile.PlayerCrashGuard.markPlaybackEntered(
+            context = context,
+            shader = playerPref.defaultShader,
+            hwdecMode = playerPref.hwdecMode,
+            title = directRequest?.title ?: initialGuid.orEmpty(),
+        )
         onDispose {
+            com.anibox.mobile.ui.profile.PlayerCrashGuard.markPlaybackExitedCleanly(context)
             BackgroundAudioService.stop(context)
             BackgroundAudioService.currentTitleProvider = null
             PlayerPipHelper.disableAutoEnter(activity)
@@ -1099,6 +1106,11 @@ fun FullPlayerScreen(
         if (autoAdvancedForGuid == key) return@LaunchedEffect
         autoAdvancedForGuid = key
 
+        if (!playerPref.autoPlayNext) {
+            controlsVisible = true
+            return@LaunchedEffect
+        }
+
         if (onlinePlayContext != null) {
             val nextIdx = activeOnlineIndex + 1
             if (nextIdx in onlinePlayContext.episodes.indices) {
@@ -1285,9 +1297,11 @@ fun FullPlayerScreen(
             PlayerGestureOverlay(
                 locked = screenLocked,
                 sheetOpen = activeSheet != null,
+                gesturesEnabled = playerPref.gesturesEnabled,
                 positionSec = state.positionSec,
                 durationSec = state.durationSec,
                 longPressSpeed = playerPref.longPressSpeed,
+                seekStepSeconds = playerPref.seekStepSeconds,
                 onSingleTap = {
                     if (activeSheet != null) {
                         activeSheet = null
@@ -1298,6 +1312,11 @@ fun FullPlayerScreen(
                 },
                 onDoubleTap = {
                     controller.togglePause()
+                    interactionTick++
+                },
+                onDoubleTapSeek = { delta ->
+                    controller.seekRelative(delta)
+                    skipToast = if (delta > 0) "快进 ${delta.toInt()} 秒" else "快退 ${(-delta).toInt()} 秒"
                     interactionTick++
                 },
                 onLongPressSpeedStart = {

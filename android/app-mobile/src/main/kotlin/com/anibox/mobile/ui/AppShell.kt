@@ -66,8 +66,22 @@ import com.anibox.mobile.tvbox.OnlinePlayContext
 import com.anibox.mobile.ui.profile.MobileReleaseResult
 import com.anibox.mobile.ui.profile.MobileUpdateChecker
 import com.anibox.mobile.ui.profile.MobileUpdatePromptDialog
+import com.anibox.mobile.ui.profile.PlaybackCrashRecovery
+import com.anibox.mobile.ui.profile.PlayerCrashGuard
+import com.anibox.mobile.ui.profile.PlayerPrefConfig
 import com.anibox.mobile.ui.profile.PlayerPrefStore
 import com.anibox.mobile.ui.profile.ProfileScreen
+import com.anibox.mobile.ui.profile.UiPerformanceSampler
+import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.ThemeMode
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 private fun findAncestorLibrary(route: AppRoute): AppRoute.Library? {
@@ -146,19 +160,36 @@ fun AppShell(
     mediaRepository: FnMediaRepository,
     session: FnSession?,
     isDark: Boolean,
+    themeMode: ThemeMode = if (isDark) ThemeMode.DARK else ThemeMode.LIGHT,
     isInPipMode: Boolean = false,
     onPlayerActiveChanged: (Boolean) -> Unit = {},
     onToggleTheme: () -> Unit,
+    onSelectThemeMode: (ThemeMode) -> Unit = { onToggleTheme() },
     onSaveSession: (FnSession) -> Unit,
     onClearSession: () -> Unit,
 ) {
     val context = LocalContext.current
     val prefStore = remember(context) { PlayerPrefStore(context) }
     var playerPrefs by remember { mutableStateOf(prefStore.load()) }
+    var crashRecoveryAlert by remember { mutableStateOf<PlaybackCrashRecovery?>(null) }
+    val perfSamplerState by UiPerformanceSampler.state.collectAsState()
+
+    fun applyPlayerPrefs(next: PlayerPrefConfig) {
+        playerPrefs = next
+        prefStore.save(next)
+        controller.applyShader(next.defaultShader)
+        controller.setHwdec(next.effectiveMpvHwdec)
+        controller.setSubtitleScale(next.subtitleScale)
+    }
 
     LaunchedEffect(Unit) {
+        val recovery = PlayerCrashGuard.checkAndRecoverIfNeeded(context, prefStore)
+        if (recovery != null) {
+            playerPrefs = recovery.updatedPrefs
+            crashRecoveryAlert = recovery
+        }
         controller.applyShader(playerPrefs.defaultShader)
-        controller.setHwdec(if (playerPrefs.hwdecEnabled) "mediacodec-copy" else "no")
+        controller.setHwdec(playerPrefs.effectiveMpvHwdec)
         controller.setSubtitleScale(playerPrefs.subtitleScale)
     }
 
@@ -396,26 +427,34 @@ fun AppShell(
                             session = session,
                             repository = mediaRepository,
                             isDark = isDark,
+                            themeMode = themeMode,
+                            playerPrefs = playerPrefs,
                             defaultShader = playerPrefs.defaultShader,
                             autoAnimeShaderEnabled = playerPrefs.autoAnimeShaderEnabled,
                             hwdecEnabled = playerPrefs.hwdecEnabled,
                             onToggleTheme = onToggleTheme,
+                            onSelectThemeMode = onSelectThemeMode,
+                            onUpdatePlayerPrefs = { next -> applyPlayerPrefs(next) },
                             onSelectShader = { preset ->
-                                val next = playerPrefs.copy(defaultShader = preset)
-                                playerPrefs = next
-                                prefStore.save(next)
-                                controller.applyShader(preset)
+                                applyPlayerPrefs(playerPrefs.copy(defaultShader = preset))
                             },
                             onToggleAutoAnimeShader = { enabled ->
-                                val next = playerPrefs.copy(autoAnimeShaderEnabled = enabled)
-                                playerPrefs = next
-                                prefStore.save(next)
+                                applyPlayerPrefs(playerPrefs.copy(autoAnimeShaderEnabled = enabled))
                             },
                             onToggleHwdec = { enabled ->
-                                val next = playerPrefs.copy(hwdecEnabled = enabled)
-                                playerPrefs = next
-                                prefStore.save(next)
-                                controller.setHwdec(if (enabled) "mediacodec-copy" else "no")
+                                val nextMode = if (enabled) {
+                                    if (playerPrefs.hwdecMode == com.anibox.mobile.ui.profile.HwdecMode.SOFTWARE) {
+                                        com.anibox.mobile.ui.profile.HwdecMode.MEDIACODEC_COPY
+                                    } else {
+                                        playerPrefs.hwdecMode
+                                    }
+                                } else {
+                                    com.anibox.mobile.ui.profile.HwdecMode.SOFTWARE
+                                }
+                                applyPlayerPrefs(playerPrefs.copy(hwdecEnabled = enabled, hwdecMode = nextMode))
+                            },
+                            onStartHomePerfSample = {
+                                currentTab = MainTab.HOME
                             },
                             onOpenLogin = { route = AppRoute.Login },
                             onLogout = {
@@ -741,6 +780,41 @@ fun AppShell(
                 },
                 onDismiss = {
                     dismissedConnKey = activeConnAlertKey
+                },
+            )
+        }
+
+        if (perfSamplerState.running && r !is AppRoute.Player) {
+            val p = AniBoxColors.palette
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 10.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(p.primary)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "正在采样首页流畅度  剩余 ${perfSamplerState.remainingSec}s",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.primaryOn,
+                )
+            }
+        }
+
+        crashRecoveryAlert?.let { recovery ->
+            LiquidConfirmDialog(
+                title = recovery.title,
+                message = recovery.message,
+                confirmText = "知道了",
+                cancelText = "查看诊断",
+                onConfirm = { crashRecoveryAlert = null },
+                onDismiss = {
+                    crashRecoveryAlert = null
+                    currentTab = MainTab.PROFILE
+                    reopenDiagnosticsLab = true
                 },
             )
         }

@@ -25459,3 +25459,16 @@ esourcespp.asar`
   4. fpk 升版打包：更新 `fpk/manifest` 至 `1.5.39`，构建并校验双架构合一包 `D:\GitHub\AniBox\release\AniBox-1.5.39-all.fpk`（5 项密钥双架构完整注入）。
 - 主要文件：`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/src/go/internal/bridge/fnos_http.go`、`fpk/manifest`、`本地commit/commits.new.md`
 - 验证：`tsc --noEmit` + `vite build` 通过；`build-fpk.exe release --version 1.5.39 --arch all` 通过，SHA-256 `8ee157cea21b551d4a489a2c4c1e0216b5c166aeca9336e85dfad46ffaa8c6bb`
+
+
+## lc-2981
+
+- 时间：2026-12-21 12:47
+- 摘要：
+  1. 手机端崩溃追踪与熔断（P0）：新增 `CrashHistoryStore`（全局 `UncaughtExceptionHandler` + Android 11+ `ApplicationExitInfo` 捕获 Java/Native/ANR/LMK 异常退出并脱敏落盘）与 `PlayerCrashGuard`（播放前落盘会话标记、异常中断重开自动降级安全配置并弹窗提示）。
+  2. 手机端诊断包分享闭环（P0）：`file_paths.xml` 补充 `diagnostics/` 路径，`MobileDiagnosticsCollector` 将环境摘要、崩溃记录、播放轨迹、性能采样与进程 Logcat 统一打入 ZIP，并通过 `FileProvider` 直接拉起系统分享。
+  3. 手机端设置页与问题诊断重构（P1）：新增独立 `PlaybackSettingsPage`（硬件解码器 4 档、默认超分、字幕缩放、自动连播、后台纯音频、滑动手势开关、长按倍速、双击左右快进退步进，全部接入播放器生效）；主题支持「跟随系统 / 浅色 / 深色」三选一；「问题诊断」上移至「我的 / 支持」一级入口（带未读异常红点），顶部新增一键复制「设备与环境」卡，重组为「异常与日志 / 网络探活 / 高级联调」3 个 Tab，同步适配平板分栏。
+  4. 手机端流畅度采样与配置备份（P2）：新增 `UiPerformanceSampler`（基于 `Window.OnFrameMetricsAvailableListener` 15 秒采样 P50 / P95 / >50ms 掉帧数，切回首页顶部显示倒计时胶囊）与 `SettingsBackupManager` / `SettingsBackupDialog`（支持一键导出脱敏备份码与剪贴板恢复，不含任何密码/Token/Cookie）。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CrashHistoryStore.kt`、`PlayerCrashGuard.kt`、`UiPerformanceSampler.kt`、`SettingsBackupManager.kt`、`SettingsBackupDialog.kt`、`PlaybackSettingsPage.kt`、`DiagnosticsLabDialog.kt`、`MobileDiagnosticsCollector.kt`、`ProfileSettingsDialog.kt`、`ProfileScreen.kt`、`TabletProfileSplitScreen.kt`、`PlayerPrefStore.kt`、`ui/theme/ThemePreferenceStore.kt`、`MainActivity.kt`、`ui/AppShell.kt`、`ui/player/PlayerScreen.kt`、`ui/player/PlayerGestureOverlay.kt`、`res/xml/file_paths.xml`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,525,694 B / 45.32 MB，SHA-256：`4331726217B15D585C7928DEFD466CD695938959DC260E300571E44F35D21755`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 8733 正常运行）

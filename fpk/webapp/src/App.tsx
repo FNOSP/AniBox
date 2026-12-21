@@ -31,9 +31,10 @@ import {
 import { PlayerPage } from "./player/PlayerPage";
 import { HomePage } from "./pages/HomePage";
 import { LibraryPage } from "./pages/LibraryPage";
+import { LibView } from "./components/library/LibView";
 import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { FavPage, CatPage } from "./pages/BrowsePage";
+import { FavPage } from "./pages/BrowsePage";
 import { AppToastHost } from "./components/common/AppToastHost";
 import { MetaEditModal, type MetaTarget } from "./components/detail/MetaEditModal";
 import { DeleteMediaModal, type DeleteMediaTarget } from "./components/common/DeleteMediaModal";
@@ -431,13 +432,42 @@ export function WebApp() {
   }, [refreshFavTotal]);
 
   /* ── 视图导航 ── */
+  const openLib = useCallback((lib: Lib) => {
+    setSelectedLib(lib);
+    setLibFolder(null);
+    setPage("home");
+    setView("lib");
+    location.hash = `#lib/${lib.guid}`;
+  }, []);
+  const openLibFolder = useCallback((lib: Lib, folder: MediaItem) => {
+    setSelectedLib(lib);
+    setLibFolder(folder);
+    setPage("home");
+    setView("lib");
+    location.hash = `#lib/${lib.guid}`;
+  }, []);
   const openItem = useCallback(
     (item: MediaItem | any, from?: DetailFrom) => {
+      // 个人视频/未识别文件夹（Directory / Folder）绝不误进 DetailView：统一转入 LibView 逐层钻取
+      const t = String(item?.type ?? "").trim().toLowerCase();
+      if (t === "directory" || t === "folder") {
+        const parentGuid = String(item?.parent_guid ?? item?.parentGuid ?? "").trim();
+        const matchedLib =
+          libs.find((l) => l.guid === parentGuid) ??
+          selectedLib ??
+          ({
+            guid: parentGuid || String(item?.guid ?? ""),
+            title: String(item?.title ?? "个人视频"),
+            category: "Others",
+          } as Lib);
+        openLibFolder(matchedLib, item as MediaItem);
+        return;
+      }
       setDetailItem(item);
       setDetailFrom(from ?? (page === "discover" ? "discover" : "home"));
       setView("detail");
     },
-    [page],
+    [page, libs, selectedLib, openLibFolder],
   );
   // 与桌面端对齐：发现页 TMDB 卡片合成 discover-<tmdbId> 占位 MediaItem，避免 DetailView 误请求飞牛 get_item_detail
   const openDiscoverDetail = useCallback(
@@ -496,20 +526,6 @@ export function WebApp() {
     },
     [openItem, detailFrom],
   );
-  const openLib = useCallback((lib: Lib) => {
-    setSelectedLib(lib);
-    setLibFolder(null);
-    setPage("home");
-    setView("lib");
-    location.hash = `#lib/${lib.guid}`;
-  }, []);
-  const openLibFolder = useCallback((lib: Lib, folder: MediaItem) => {
-    setSelectedLib(lib);
-    setLibFolder(folder);
-    setPage("home");
-    setView("lib");
-    location.hash = `#lib/${lib.guid}`;
-  }, []);
   const openCat = useCallback((cat: { key: string; types: string[] }) => {
     setCatTarget(cat);
     setView("cat");
@@ -676,6 +692,22 @@ export function WebApp() {
   }, [view, detailFrom, sidebarOpen, closeSettings, closePerson]);
 
   const toastShown = useDelayedUnmount(err !== "");
+  const [detailMounted, detailClosing] = useDelayedUnmount(view === "detail" && !!detailItem);
+  const [libMounted, libClosing] = useDelayedUnmount(view === "lib");
+  const [catMounted, catClosing] = useDelayedUnmount(view === "cat" && !!catTarget);
+  const [historyMounted, historyClosing] = useDelayedUnmount(view === "history");
+  const [personMounted, personClosing] = useDelayedUnmount(view === "person" && !!personTarget);
+  const catVirtualLib = useMemo<Lib | null>(
+    () =>
+      catTarget
+        ? {
+            guid: `_cat:${catTarget.types.join(",")}`,
+            title: catTarget.key,
+            category: "Others",
+          }
+        : null,
+    [catTarget],
+  );
   useEffect(() => {
     if (!err) return;
     const t = window.setTimeout(() => setErr(""), 6000);
@@ -952,7 +984,7 @@ export function WebApp() {
           </div>
         )}
         {sessionOk && (
-          <div className={`view-pane${view === "home" ? " active" : ""}`}>
+          <div className={`view-pane${view === "home" ? " active" : ""}`} aria-hidden={view !== "home" || undefined}>
             <HomePage
               active={view === "home"}
               libs={libs}
@@ -974,108 +1006,131 @@ export function WebApp() {
             />
           </div>
         )}
-        {view === "lib" && (
-          <LibraryPage
-            libs={libs}
-            activeLib={activeLib}
-            initialFolder={libFolder}
-            onBackHome={() => {
-              setLibFolder(null);
-              navTo("home");
-            }}
-            reportErr={reportErr}
-            onOpenItem={(it) => openItem(it, "lib")}
-            onPlay={openPlayer}
-            onOpenPerson={openPerson}
-            onMatchMeta={posterMatchMeta}
-            onUnscrapMeta={posterUnscrapMeta}
-            onEditMeta={posterEditMeta}
-            onRefreshMeta={posterRefreshMeta}
-            onDeleteMedia={setDeleteTarget}
-          />
+        {(view === "lib" || libMounted) && (
+          <div className={`view-pane active${libClosing || view !== "lib" ? " view-out pane-exit" : " view-in"}`}>
+            <LibraryPage
+              libs={libs}
+              activeLib={activeLib}
+              initialFolder={libFolder}
+              onBackHome={() => {
+                setLibFolder(null);
+                navTo("home");
+              }}
+              reportErr={reportErr}
+              onOpenItem={(it) => openItem(it, "lib")}
+              onPlay={openPlayer}
+              onOpenPerson={openPerson}
+              onMatchMeta={posterMatchMeta}
+              onUnscrapMeta={posterUnscrapMeta}
+              onEditMeta={posterEditMeta}
+              onRefreshMeta={posterRefreshMeta}
+              onDeleteMedia={setDeleteTarget}
+            />
+          </div>
         )}
         {view === "fav" && (
-          <FavPage
-            reportErr={reportErr}
-            onOpenItem={(it) => openItem(it, "fav")}
-            onBack={() => navTo("home")}
-          />
+          <div className="view-pane active view-in">
+            <FavPage
+              reportErr={reportErr}
+              onOpenItem={(it) => openItem(it, "fav")}
+              onBack={() => navTo("home")}
+            />
+          </div>
         )}
-        {view === "cat" && catTarget && (
-          <CatPage
-            cat={catTarget}
-            reportErr={reportErr}
-            onOpenItem={(it) => openItem(it, "cat")}
-            onBack={() => navTo("home")}
-          />
+        {(view === "cat" || catMounted) && catVirtualLib && (
+          <div className={`view-pane active${catClosing || view !== "cat" ? " view-out pane-exit" : " view-in"}`}>
+            <LibView
+              key={catVirtualLib.guid}
+              lib={catVirtualLib}
+              onBackHome={() => navTo("home")}
+              onOpenItem={(it) => openItem(it, "cat")}
+              onMatchMeta={posterMatchMeta}
+              onUnscrapMeta={posterUnscrapMeta}
+              onEditMeta={posterEditMeta}
+              onRefreshMeta={posterRefreshMeta}
+              onDeleteMedia={setDeleteTarget}
+            />
+          </div>
         )}
-        {view === "detail" && detailItemNonNull && (
-          <DetailView
-            key={detailItemNonNull.guid}
-            base={detailItemNonNull as any}
-            detailStyle={settings.detailStyle ?? "polaris"}
-            movieDetailStyle={settings.movieDetailStyle === "classic" ? "classic" : "editorial"}
-            onAmbientSrc={onDetailAmbientSrc}
-            onBack={() => {
-              setView(
-                detailFrom === "discover"
-                  ? "discover"
-                  : detailFrom === "lib"
-                    ? "lib"
-                    : detailFrom === "history"
-                      ? "history"
-                      : detailFrom === "fav"
-                        ? "fav"
-                        : detailFrom === "cat"
-                          ? "cat"
-                          : detailFrom === "person"
-                            ? "person"
-                            : "home",
-              );
-            }}
-            onOpenPerson={openPerson}
-            onOpenTmdb={openTmdbRecommendation}
-          />
+        {(view === "detail" || detailMounted) && detailItemNonNull && (
+          <div className={`view-pane active${detailClosing || view !== "detail" ? " view-out pane-exit" : " view-in"}`}>
+            <DetailView
+              key={detailItemNonNull.guid}
+              base={detailItemNonNull as any}
+              detailStyle={settings.detailStyle ?? "polaris"}
+              movieDetailStyle={settings.movieDetailStyle === "classic" ? "classic" : "editorial"}
+              onAmbientSrc={onDetailAmbientSrc}
+              onBack={() => {
+                setView(
+                  detailFrom === "discover"
+                    ? "discover"
+                    : detailFrom === "lib"
+                      ? "lib"
+                      : detailFrom === "history"
+                        ? "history"
+                        : detailFrom === "fav"
+                          ? "fav"
+                          : detailFrom === "cat"
+                            ? "cat"
+                            : detailFrom === "person"
+                              ? "person"
+                              : "home",
+                );
+              }}
+              onOpenPerson={openPerson}
+              onOpenTmdb={openTmdbRecommendation}
+            />
+          </div>
         )}
         {view === "discover" && (
-          <DiscoverView
-            active
-            guest={false}
-            communityUnread={cUnread}
-            onOpenDetail={openDiscoverDetail}
-            onOpenBgm={openDiscoverBgm}
-            onOpenLib={openDiscoverLib}
-            onRequireLogin={() => {}}
-          />
+          <div className="view-pane active view-in">
+            <DiscoverView
+              active
+              guest={false}
+              communityUnread={cUnread}
+              onOpenDetail={openDiscoverDetail}
+              onOpenBgm={openDiscoverBgm}
+              onOpenLib={openDiscoverLib}
+              onRequireLogin={() => {}}
+            />
+          </div>
         )}
-        {view === "history" && (
-          <WatchHistoryView onBack={() => navTo("home")} onOpenItem={(it) => openItem(it as any, "history")} />
+        {(view === "history" || historyMounted) && (
+          <div className={`view-pane active${historyClosing || view !== "history" ? " view-out pane-exit" : " view-in"}`}>
+            <WatchHistoryView onBack={() => navTo("home")} onOpenItem={(it) => openItem(it as any, "history")} />
+          </div>
         )}
         {view === "search" && (
-          <SearchPage
-            reportErr={reportErr}
-            onOpenItem={(it) => openItem(it, page === "discover" ? "discover" : "home")}
-            onClose={() => navTo(page)}
-          />
+          <div className="view-pane active view-in">
+            <SearchPage
+              reportErr={reportErr}
+              onOpenItem={(it) => openItem(it, page === "discover" ? "discover" : "home")}
+              onClose={() => navTo(page)}
+            />
+          </div>
         )}
         {view === "settings" && (
-          <SettingsPage
-            theme={theme}
-            onChangeTheme={setTheme}
-            settings={settings}
-            patchSettings={patchSettings}
-            gatewayUser={gatewayUser}
-            mediaUsername={username}
-            onLogout={handleLogout}
-            onBack={closeSettings}
-          />
+          <div className="view-pane active view-in">
+            <SettingsPage
+              theme={theme}
+              onChangeTheme={setTheme}
+              settings={settings}
+              patchSettings={patchSettings}
+              gatewayUser={gatewayUser}
+              mediaUsername={username}
+              onLogout={handleLogout}
+              onBack={closeSettings}
+            />
+          </div>
         )}
-        {view === "person" && personTarget && (
-          <PersonPage
-            target={personTarget}
-            onBack={closePerson}
-            onOpenWork={openPersonWork}
-          />
+        {(view === "person" || personMounted) && personTarget && (
+          <div className={`view-pane active${personClosing || view !== "person" ? " view-out pane-exit" : " view-in"}`}>
+            <PersonPage
+              target={personTarget}
+              onBack={closePerson}
+              onOpenWork={openPersonWork}
+            />
+          </div>
         )}
       </div>
       </div>

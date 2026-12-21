@@ -354,9 +354,18 @@ export function HomePage({
         }
       })();
 
-      // 每个库的第一页（并行）
+      // 每个库的第一页（并行）；个人视频等特殊库返回空时自动放宽类型与分组过滤兜底重查
       libsArr.forEach((lib, idx) => {
         fetchLibPage(lib.guid, null, 1)
+          .then(async (res) => {
+            if (res.list.length === 0) {
+              const relaxed = await fetchLibPage(lib.guid, null, 1, null, null, null, true).catch(() => null);
+              if (relaxed && relaxed.list.length > 0) return relaxed;
+              const byParent = await fetchLibPage(lib.guid, lib.guid, 1, null, "sort_title", "ASC", true).catch(() => null);
+              if (byParent && byParent.list.length > 0) return byParent;
+            }
+            return res;
+          })
           .then(({ list, total }) => {
             setLibRows((rows) => {
               const next = [...rows];

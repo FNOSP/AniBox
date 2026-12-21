@@ -25349,3 +25349,18 @@ esourcespp.asar`
   3. 高级检索：搜索框与筛选标签行接入顶栏滚动折叠联动，向下滑动浏览海报时平滑向上收起，向上拉回时丝滑展开（输入关键词时保持可见）。
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/LibraryScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverSearchContent.kt`
 - 验证：`:app-mobile:assembleDebug` 编译 0 错误通过；归档至 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并安装冷启动模拟器 `127.0.0.1:16384` 通过
+
+
+## lc-2972
+
+- 时间：2026-12-21 11:06
+- 摘要：
+  1. Web 端同步桌面端首页水波纹轮播与弹簧动效：新增 `HeroRippleBackdrop.tsx`，同步更新 `SpotlightHero.tsx` 与 `54-spotlight-home.css`（WebGL 水波纹幕布转场、波前同步封面交接、消除结束色差抖动）
+  2. Web 端同步桌面端无抖动页面转场：更新 `03-shell.css`、`29-transitions.css`、`useDelayedUnmount.ts` 与 `App.tsx`，所有 `.view-pane` 恒定 `position: absolute; inset: 0` 且常驻隐藏保持布局盒，全屏详情/库/分类/历史/演员页改为原地纯淡入淡出（退场层 `z-index: 42` 覆盖顶部胶囊）
+  3. 修复 Web 端个人视频展示与直接打不开问题：
+     - 侧栏「其他 / 全部」分类（`view === "cat"`）改由完整 `LibView`（虚拟库 `_cat:*`）渲染，彻底支持个人视频文件夹逐层钻取与返回上一级
+     - `App.tsx` 的 `openItem` 增加 `Directory` / `Folder` 拦截护栏，任意入口点到文件夹自动转入文件夹浏览，不再误送进 `DetailView` 报错打不开
+     - `LibView.tsx` 库根层与 `HomePage.tsx` 首页横排补齐空结果两级兜底（`noTypeFilter` 放宽类型/分组过滤 + `parent_guid` 兜底），避免个人视频库展示为空
+     - `PosterCard.tsx` 为无封面个人视频文件夹展示 `Folder` 图标区分普通影片
+- 主要文件：`fpk/webapp/src/components/home/HeroRippleBackdrop.tsx`、`fpk/webapp/src/components/home/SpotlightHero.tsx`、`fpk/webapp/src/styles/54-spotlight-home.css`、`fpk/webapp/src/styles/03-shell.css`、`fpk/webapp/src/styles/29-transitions.css`、`fpk/webapp/src/hooks/useDelayedUnmount.ts`、`fpk/webapp/src/App.tsx`、`fpk/webapp/src/components/library/LibView.tsx`、`fpk/webapp/src/pages/HomePage.tsx`、`fpk/webapp/src/components/common/PosterCard.tsx`、`fpk/webapp/src/components/home/HomeView.tsx`
+- 验证：`fpk/webapp` 下 `npm run build`（`tsc --noEmit -p tsconfig.build.json && vite build`）通过（0 错误）

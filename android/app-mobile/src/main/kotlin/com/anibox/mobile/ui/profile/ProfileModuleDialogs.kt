@@ -76,9 +76,10 @@ fun DanmakuHubDialog(
 
     Box(modifier = Modifier.fillMaxSize()) {
         ProfileSubPageScaffold(
-            title = "弹幕与源",
+            title = "弹幕设置",
             onBack = onDismiss,
         ) {
+            DanmakuLivePreviewCard(config = danmakuConfig)
             ProfileDanmakuSection(
                 danmakuConfig = danmakuConfig,
                 onUpdateDanmakuConfig = onUpdateDanmakuConfig,

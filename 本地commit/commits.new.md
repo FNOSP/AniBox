@@ -25483,3 +25483,16 @@ esourcespp.asar`
   4. fpk 升版打包：更新 `fpk/manifest` 至 `1.5.40`，构建并校验双架构合一包 `D:\GitHub\AniBox\release\AniBox-1.5.40-all.fpk`（5 项密钥双架构完整注入）。
 - 主要文件：`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/browserCapabilities.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/src/go/internal/bridge/webapp_stream.go`、`fpk/manifest`、`本地commit/commits.new.md`
 - 验证：`tsc --noEmit` + `vite build` 通过；`build-fpk.exe release --version 1.5.40 --arch all` 通过，SHA-256 `ec5c3490c2a6ae3300e1dd4ba3f72dcad35808a657bfd230aa56afd5de0974ae`
+
+
+## lc-2983
+
+- 时间：2026-12-21 12:55
+- 摘要：
+  1. 手机端「应用设置」界面重构：参考系统设置与 LumiPlayer 分层规范，重构为「播放 / 显示 / 缓存与数据 / 支持与关于」四大纯色大圆角卡片分组，统一采用实心彩底圆角图标与三段胶囊分段器，视觉层次清晰统一。
+  2. 手机端「播放」分组齐备三入口：整合「播放设置」、「弹幕设置」（顶部新增 `DanmakuLivePreviewCard` 实时滚动/顶底弹幕预览窗，调整字号/不透明度/速度/区域/描边/屏蔽即时生效）与全新「在线字幕 / 字幕 API」（`SubtitleApiStore` + `SubtitleApiSettingsPage`，支持首选语言、OpenSubtitles 与 SubDL API Key 独立配置及真实在线连通性测试）。
+  3. 手机端「界面性能」与「清理海报缓存」落地：新增 `UiPerformancePrefStore`（`自动 / 流畅优先 / 效果优先` + `界面动效` 开关，接入 `AppShell` 实时控制离屏液态玻璃模糊录制与视差动画）；新增 `PosterCacheManager` 精准统计并清理海报内存与磁盘缓存（`img_disk_7d`、`img_http_cache`），不误删诊断包与更新包。
+  4. 配置备份同步：扩展 `SettingsBackupManager` 纳入界面性能偏好与首选字幕语言（绝不导出字幕 API Key）。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/UiPerformancePrefStore.kt`、`SubtitleApiStore.kt`、`SubtitleApiSettingsPage.kt`、`PosterCacheManager.kt`、`DanmakuLivePreviewCard.kt`、`ProfileSettingsDialog.kt`、`PlaybackSettingsPage.kt`、`ProfileModuleDialogs.kt`、`ProfileScreen.kt`、`SettingsBackupManager.kt`、`ui/AppShell.kt`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,570,434 B / 45.37 MB，SHA-256：`D89B8C8DFE4A89BD7F5940C8224985DC4ADB4ED55A71DFDCA40E6A91530B221D`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 9110 正常运行）

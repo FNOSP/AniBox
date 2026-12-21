@@ -32,6 +32,8 @@ object SettingsBackupManager {
         val danmakuStore = DanmakuConfigStore(appCtx)
         val danmakuSourceStore = DanmakuSourceStore(appCtx)
         val ratingConfig = RatingDisplayPrefStore.current(appCtx)
+        val uiPerf = UiPerformancePrefStore.current(appCtx)
+        val subApi = SubtitleApiStore(appCtx).load()
 
         val player = playerStore.load()
         val dm = danmakuStore.load()
@@ -42,6 +44,14 @@ object SettingsBackupManager {
             put("appVersion", BuildConfig.VERSION_NAME)
             put("exportedAt", System.currentTimeMillis())
             put("themeMode", themeStore.loadThemeMode().key)
+            put(
+                "uiPerf",
+                JSONObject().apply {
+                    put("mode", uiPerf.mode.key)
+                    put("motionEnabled", uiPerf.motionEnabled)
+                }
+            )
+            put("subtitlePreferredLang", subApi.preferredLanguage.code)
             put(
                 "player",
                 JSONObject().apply {
@@ -121,6 +131,27 @@ object SettingsBackupManager {
             ThemePreferenceStore(appCtx).saveThemeMode(mode)
             restoredTheme = mode
             restored.add("主题")
+        }
+
+        root.optJSONObject("uiPerf")?.let { u ->
+            UiPerformancePrefStore.update(appCtx) {
+                UiPerformanceConfig(
+                    mode = UiPerformanceMode.fromKey(u.optString("mode", UiPerformanceMode.AUTO.key)),
+                    motionEnabled = u.optBoolean("motionEnabled", true),
+                )
+            }
+            restored.add("界面性能")
+        }
+
+        if (root.has("subtitlePreferredLang")) {
+            val subStore = SubtitleApiStore(appCtx)
+            val cur = subStore.load()
+            subStore.save(
+                cur.copy(
+                    preferredLanguage = SubtitlePreferredLanguage.fromCode(root.optString("subtitlePreferredLang"))
+                )
+            )
+            restored.add("字幕语言")
         }
 
         var restoredPlayer: PlayerPrefConfig? = null

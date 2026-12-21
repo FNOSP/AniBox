@@ -71,6 +71,8 @@ import com.anibox.mobile.ui.profile.PlayerCrashGuard
 import com.anibox.mobile.ui.profile.PlayerPrefConfig
 import com.anibox.mobile.ui.profile.PlayerPrefStore
 import com.anibox.mobile.ui.profile.ProfileScreen
+import com.anibox.mobile.ui.profile.UiPerformanceMode
+import com.anibox.mobile.ui.profile.UiPerformancePrefStore
 import com.anibox.mobile.ui.profile.UiPerformanceSampler
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.ThemeMode
@@ -173,6 +175,7 @@ fun AppShell(
     var playerPrefs by remember { mutableStateOf(prefStore.load()) }
     var crashRecoveryAlert by remember { mutableStateOf<PlaybackCrashRecovery?>(null) }
     val perfSamplerState by UiPerformanceSampler.state.collectAsState()
+    val uiPerfConfig by UiPerformancePrefStore.observe(context).collectAsState()
 
     fun applyPlayerPrefs(next: PlayerPrefConfig) {
         playerPrefs = next
@@ -318,20 +321,24 @@ fun AppShell(
         }
     }
 
-    // Glasmio iOS 27 导航视差：被二级页覆盖时，底层主页向左平滑位移 30%
+    // Glasmio iOS 27 导航视差：被二级页覆盖时，底层主页向左平滑位移 30%（关闭界面动效或流畅优先时直接置 0）
     val isCoveredBySubRoute = r is AppRoute.Library || r is AppRoute.Detail || r is AppRoute.Person ||
         r is AppRoute.Login || (r is AppRoute.Player && r.backTo !is AppRoute.Main)
     val mainParallaxFraction by animateFloatAsState(
-        targetValue = if (isCoveredBySubRoute) -GlasmioMotion.NavigationParallax else 0f,
+        targetValue = if (isCoveredBySubRoute && uiPerfConfig.motionEnabled) -GlasmioMotion.NavigationParallax else 0f,
         animationSpec = GlasmioMotion.navFloatSpec(),
         label = "mainParallax",
     )
 
-    // 仅在底层主界面真正需要实时模糊（底部液态玻璃导航栏可见 / 更新弹窗 / 磨砂确认弹窗打开）时才录制 backdropLayer，
-    // 详情页 / 媒体库 / 播放器 / 平板顶部胶囊 / 收起导航栏期间完全跳过离屏重录，显著降低 GPU 负载。
+    // 仅在底层主界面真正需要实时模糊（底部液态玻璃导航栏可见 / 更新弹窗 / 磨砂确认弹窗打开）且未选「流畅优先」时才录制 backdropLayer
     val hideMainNav = (session == null && currentTab == MainTab.HOME) ||
         (!useTabletTopCapsule && currentTab == MainTab.PROFILE && profileSubPageOpen)
-    val shouldRecordBackdrop = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+    val allowBackdropBlur = when (uiPerfConfig.mode) {
+        UiPerformanceMode.SMOOTH -> false
+        UiPerformanceMode.QUALITY -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        UiPerformanceMode.AUTO -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    }
+    val shouldRecordBackdrop = allowBackdropBlur && (
         (!isCoveredBySubRoute && r !is AppRoute.Player && !hideMainNav && !useTabletTopCapsule) ||
             (pendingUpdatePrompt != null && r !is AppRoute.Player) ||
             ((showExitAppConfirm || confirmDialogHost.activeRequest != null || showConnectionDialog) && r !is AppRoute.Player)

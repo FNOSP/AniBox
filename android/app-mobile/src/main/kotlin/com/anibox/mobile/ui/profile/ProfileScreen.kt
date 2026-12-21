@@ -153,18 +153,21 @@ fun ProfileScreen(
     val feedbackStore = remember(context) { FeedbackLocalStore(context) }
     val traktPrefs = remember(context) { TraktSessionPrefs(context) }
     val bgmPrefs = remember(context) { BgmSessionPrefs(context) }
+    val subtitleApiStore = remember(context) { SubtitleApiStore(context) }
+    val uiPerfConfig by UiPerformancePrefStore.observe(context).collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     var aniboxAccount by remember { mutableStateOf(accountStore.load()) }
     var danmakuConfig by remember { mutableStateOf(danmakuStore.load()) }
     var danmakuSources by remember { mutableStateOf(danmakuSourceStore.load()) }
+    var subtitleApiConfig by remember { mutableStateOf(subtitleApiStore.load()) }
     var watchHistory by remember { mutableStateOf<List<FnMediaItem>>(emptyList()) }
     var historyLoading by remember { mutableStateOf(false) }
     var watchRatings by remember { mutableStateOf(historyStore.loadAllRatings()) }
     var feedbackCount by remember { mutableIntStateOf(feedbackStore.loadTickets().size) }
     var updateResult by remember { mutableStateOf(MobileUpdateChecker.loadCached(context)) }
-    var cacheBytes by remember { mutableLongStateOf(0L) }
-    var cacheClearedHint by remember { mutableStateOf<String?>(null) }
+    var posterCacheBytes by remember { mutableLongStateOf(0L) }
+    var posterCacheClearedHint by remember { mutableStateOf<String?>(null) }
 
     var showFnAccountPage by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
@@ -178,6 +181,7 @@ fun ProfileScreen(
     var showOfflineDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showPlaybackSettingsPage by remember { mutableStateOf(false) }
+    var showSubtitleApiPage by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var crashUnreadCount by remember { mutableIntStateOf(CrashHistoryStore.unreadCount(context)) }
     val offlineTasks by com.anibox.mobile.offline.OfflineCacheManager.tasks.collectAsState()
@@ -200,7 +204,7 @@ fun ProfileScreen(
 
     val hasAnySubPageOpen = showFnAccountPage || showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
         showPlatformDialog || showTvboxDialog || showDanmakuDialog || showOfflineDialog || showSettingsDialog ||
-        showPlaybackSettingsPage || showBackupDialog ||
+        showPlaybackSettingsPage || showSubtitleApiPage || showBackupDialog ||
         showDiagnosticsLab || showShaderDialog || showFeedbackDialog ||
         showSponsorDialog || showUpdateDialog || showPrivacyDialog || showAboutDialog
     LaunchedEffect(hasAnySubPageOpen) {
@@ -218,8 +222,8 @@ fun ProfileScreen(
     }
 
     LaunchedEffect(Unit) {
-        cacheBytes = withContext(Dispatchers.IO) {
-            computeDirSizeBytes(context.cacheDir)
+        posterCacheBytes = withContext(Dispatchers.IO) {
+            PosterCacheManager.computePosterCacheBytes(context)
         }
         MobileUpdateChecker.check(context, force = false).onSuccess { updateResult = it }
     }
@@ -326,7 +330,7 @@ fun ProfileScreen(
         ),
         SettingsRowSpec(
             title = "应用设置",
-            keywords = "settings player shader hwdec cache theme backup 播放 着色器 硬解 字幕 手势 主题 备份 缓存 评分 关于",
+            keywords = "settings player shader hwdec cache theme backup subtitle opensubtitles subdl perf 播放 弹幕 在线字幕 字幕API 界面性能 流畅 动效 海报缓存 主题 备份 评分 关于",
             trailingText = settingsStatus,
             icon = Icons.Rounded.Settings,
             iconBgColor = Color(0xFF6E56CF),
@@ -507,31 +511,34 @@ fun ProfileScreen(
                         )
                         TabletProfilePane.SETTINGS -> ProfileSettingsDialog(
                             themeMode = themeMode,
+                            uiPerfConfig = uiPerfConfig,
                             playerPrefs = playerPrefs,
-                            cacheSizeText = formatCacheSize(cacheBytes),
-                            cacheHint = cacheClearedHint,
+                            danmakuEnabled = danmakuConfig.enabled,
+                            subtitleApiSummary = subtitleApiConfig.summaryText(),
+                            posterCacheSizeText = formatCacheSize(posterCacheBytes),
+                            posterCacheHint = posterCacheClearedHint,
                             ratingSummaryText = ratingDisplayConfig.summaryText(),
                             crashUnreadCount = crashUnreadCount,
                             onSelectThemeMode = onSelectThemeMode,
+                            onUpdateUiPerf = { next -> UiPerformancePrefStore.update(context) { next } },
                             onOpenPlaybackSettings = { showPlaybackSettingsPage = true },
+                            onOpenDanmakuSettings = { showDanmakuDialog = true },
+                            onOpenSubtitleApiSettings = { showSubtitleApiPage = true },
                             onOpenRatingDisplay = { showRatingDisplayDialog = true },
                             onOpenBackupRestore = { showBackupDialog = true },
                             onOpenDiagnosticsLab = {
                                 crashUnreadCount = 0
                                 showDiagnosticsLab = true
                             },
-                            onClearCache = {
+                            onClearPosterCache = {
                                 scope.launch {
                                     val freed = withContext(Dispatchers.IO) {
-                                        val before = computeDirSizeBytes(context.cacheDir)
-                                        context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() }
-                                        val after = computeDirSizeBytes(context.cacheDir)
-                                        (before - after).coerceAtLeast(0L)
+                                        PosterCacheManager.clearPosterCache(context)
                                     }
-                                    cacheBytes = withContext(Dispatchers.IO) {
-                                        computeDirSizeBytes(context.cacheDir)
+                                    posterCacheBytes = withContext(Dispatchers.IO) {
+                                        PosterCacheManager.computePosterCacheBytes(context)
                                     }
-                                    cacheClearedHint = "已释放 ${formatCacheSize(freed)}"
+                                    posterCacheClearedHint = "已释放 ${formatCacheSize(freed)}"
                                 }
                             },
                             onOpenAbout = { showAboutDialog = true },
@@ -836,31 +843,34 @@ fun ProfileScreen(
     ) {
         ProfileSettingsDialog(
             themeMode = themeMode,
+            uiPerfConfig = uiPerfConfig,
             playerPrefs = playerPrefs,
-            cacheSizeText = formatCacheSize(cacheBytes),
-            cacheHint = cacheClearedHint,
+            danmakuEnabled = danmakuConfig.enabled,
+            subtitleApiSummary = subtitleApiConfig.summaryText(),
+            posterCacheSizeText = formatCacheSize(posterCacheBytes),
+            posterCacheHint = posterCacheClearedHint,
             ratingSummaryText = ratingDisplayConfig.summaryText(),
             crashUnreadCount = crashUnreadCount,
             onSelectThemeMode = onSelectThemeMode,
+            onUpdateUiPerf = { next -> UiPerformancePrefStore.update(context) { next } },
             onOpenPlaybackSettings = { showPlaybackSettingsPage = true },
+            onOpenDanmakuSettings = { showDanmakuDialog = true },
+            onOpenSubtitleApiSettings = { showSubtitleApiPage = true },
             onOpenRatingDisplay = { showRatingDisplayDialog = true },
             onOpenBackupRestore = { showBackupDialog = true },
             onOpenDiagnosticsLab = {
                 crashUnreadCount = 0
                 showDiagnosticsLab = true
             },
-            onClearCache = {
+            onClearPosterCache = {
                 scope.launch {
                     val freed = withContext(Dispatchers.IO) {
-                        val before = computeDirSizeBytes(context.cacheDir)
-                        context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() }
-                        val after = computeDirSizeBytes(context.cacheDir)
-                        (before - after).coerceAtLeast(0L)
+                        PosterCacheManager.clearPosterCache(context)
                     }
-                    cacheBytes = withContext(Dispatchers.IO) {
-                        computeDirSizeBytes(context.cacheDir)
+                    posterCacheBytes = withContext(Dispatchers.IO) {
+                        PosterCacheManager.computePosterCacheBytes(context)
                     }
-                    cacheClearedHint = "已释放 ${formatCacheSize(freed)}"
+                    posterCacheClearedHint = "已释放 ${formatCacheSize(freed)}"
                 }
             },
             onOpenAbout = { showAboutDialog = true },
@@ -878,6 +888,20 @@ fun ProfileScreen(
             onUpdatePrefs = onUpdatePlayerPrefs,
             onOpenShaderPicker = { showShaderDialog = true },
             onDismiss = { showPlaybackSettingsPage = false },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showSubtitleApiPage,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        SubtitleApiSettingsPage(
+            onConfigChanged = { subtitleApiConfig = it },
+            onDismiss = {
+                subtitleApiConfig = subtitleApiStore.load()
+                showSubtitleApiPage = false
+            },
         )
     }
 

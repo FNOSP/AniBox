@@ -16,10 +16,14 @@ export interface MpvDanmakuStylePanelProps {
 }
 
 const FONT_PRESETS = [
-  { px: 24, label: "小" },
-  { px: 30, label: "标准" },
-  { px: 36, label: "大" },
-  { px: 42, label: "特大" },
+  { px: 18, label: "18" },
+  { px: 22, label: "22" },
+  { px: 26, label: "26" },
+  { px: 30, label: "30" },
+  { px: 34, label: "34" },
+  { px: 38, label: "38" },
+  { px: 44, label: "44" },
+  { px: 50, label: "50" },
 ];
 
 const OPACITY_PRESETS = [
@@ -121,7 +125,7 @@ export const MpvDanmakuStylePanel = memo(function MpvDanmakuStylePanel({
           <span className="mpv-dm-style-label">字号</span>
           <span className="mpv-dm-style-val">{fontPxFromScale(st.fontScale)}px</span>
         </div>
-        <div className="mpv-dm-seg">
+        <div className="mpv-dm-seg is-grid4">
           {FONT_PRESETS.map((opt, idx) => (
             <button
               key={opt.px}

@@ -25364,3 +25364,18 @@ esourcespp.asar`
      - `PosterCard.tsx` 为无封面个人视频文件夹展示 `Folder` 图标区分普通影片
 - 主要文件：`fpk/webapp/src/components/home/HeroRippleBackdrop.tsx`、`fpk/webapp/src/components/home/SpotlightHero.tsx`、`fpk/webapp/src/styles/54-spotlight-home.css`、`fpk/webapp/src/styles/03-shell.css`、`fpk/webapp/src/styles/29-transitions.css`、`fpk/webapp/src/hooks/useDelayedUnmount.ts`、`fpk/webapp/src/App.tsx`、`fpk/webapp/src/components/library/LibView.tsx`、`fpk/webapp/src/pages/HomePage.tsx`、`fpk/webapp/src/components/common/PosterCard.tsx`、`fpk/webapp/src/components/home/HomeView.tsx`
 - 验证：`fpk/webapp` 下 `npm run build`（`tsc --noEmit -p tsconfig.build.json && vite build`）通过（0 错误）
+
+
+## lc-2973
+
+- 时间：2026-12-21 11:13
+- 摘要：
+  1. 修复 Web 播放器频繁报 `HLS 网络加载失败 (fragLoadError)`（尤其是点击字幕时）：
+     - `HlsEngine.ts` 拦截字幕分片加载错误（`SUBTITLE_LOAD_ERROR` / `SUBTITLE_TRACK_LOAD_TIMEOUT` / `frag.type === "subtitle"`），不再当成致命错误杀掉主视频流；放宽分片超时与重试次数（`fragLoadingMaxRetry: 6`、`MAX_NET_RETRIES: 5` 阶梯退避），重拉时从当前播放进度续接
+     - `PlaybackManager.ts` 新增转码态 `fragLoadError` / `fragLoadTimeOut` / `levelLoadError` 自动重建会话自愈逻辑（最多 2 次：首次保留当前字幕重建，若仍失败且启用了服务端内嵌字幕则自动降级关闭内嵌字幕保活视频播放）
+  2. 实现字幕自动优先选择简体中文 / 繁体中文：
+     - 新增纯函数模块 `pickPreferredSubtitle.ts`，严格按「简体中文 > 繁体中文 > 通用中文」排序，同语言层级优先外挂文本字幕，其次内嵌文本（WebVTT）与位图（PGS/SUP）
+     - `PlaybackManager.ts` 转码起播时一步直接带上首选内嵌中文字幕 `subtitleGuid`，避免起播后再二次重启转码；`PlayerPage.tsx` 自动选轨支持同步该状态并在直连态下静默挂载首选简繁中文字幕
+  3. 扩展 Web 播放器弹幕字号预设：`MpvDanmakuStylePanel.tsx`、`MpvMenusContent.ts` 与 `60-player.css` 将字号预设从 4 档扩展为 8 档（`18 / 22 / 26 / 30 / 34 / 38 / 44 / 50px`），面板采用 4 列 × 2 行网格整齐排布
+- 主要文件：`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/subtitles/pickPreferredSubtitle.ts`、`fpk/webapp/src/player/components/MpvDanmakuStylePanel.tsx`、`fpk/webapp/src/player/components/MpvMenusContent.ts`、`fpk/webapp/src/styles/60-player.css`
+- 验证：`fpk/webapp` 下 `npm run build`（`tsc --noEmit -p tsconfig.build.json && vite build`）通过（0 错误）

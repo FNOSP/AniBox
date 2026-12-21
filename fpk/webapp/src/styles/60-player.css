@@ -793,6 +793,10 @@
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
 }
+.mpv-dm-seg.is-grid4 {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(4, 1fr);
+}
 .mpv-dm-seg-btn {
   appearance: none;
   border: 0;

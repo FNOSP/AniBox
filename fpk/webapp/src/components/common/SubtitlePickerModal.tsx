@@ -1,39 +1,67 @@
-/* [lc-1783] 应用内「下载字幕」弹窗（补齐：此前字幕搜索只能进 mpv 窗口的 uosc 菜单）。
-   入口：详情页标题行「字」按钮。流程：默认填剧名 → Rust subtitle_search 扇出
-   （迅雷/assrt/OpenSubtitles，同一份 subtitle-sources.json 配置）→ 列表选择 →
-   subtitle_download 下载到 %TEMP%/anibox-subtitles（与 NAS 自动挂载/shim 菜单互享缓存）
-   → mpv 在播时自动 sub-add select 挂载。样式复用 .meta-* 弹层骨架。 */
+/* 应用内「字幕搜索与下载」弹窗：
+   · 飞牛官方字幕搜索（POST /v/api/v1/subtitle/search + /download，下载直落 NAS 媒体库并支持播放器即时挂载）；
+   · 全网六源字幕搜索（迅雷 / assrt / OpenSubtitles / SubHD / ACG / 光鸭，下载后浏览器即时解码挂载）。 */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@/platform";
 import { Captions as IcoCaptionsL, Download as IcoDlL, Search as IcoSearchL, X as IcoXL } from "lucide-react";
 
 type SubItem = {
-  kind: "xunlei" | "assrt" | "osub" | "acgrip" | "subhd" | "guangya" | string;
+  kind: "fnos" | "xunlei" | "assrt" | "osub" | "acgrip" | "subhd" | "guangya" | string;
   id: string;
   title: string;
   hint: string;
 };
 
-type DownloadResp = { path?: string; title?: string; mounted?: boolean };
+type DownloadResp = { path?: string; title?: string; mounted?: boolean; data?: string };
+
+export interface NasDownloadedSubtitle {
+  guid: string;
+  title: string;
+  format: string;
+  language: string;
+}
+
+export interface BytesDownloadedSubtitle {
+  title: string;
+  dataBase64: string;
+}
 
 const KIND_LABEL: Record<string, string> = {
+  fnos: "飞牛",
   xunlei: "迅雷",
   assrt: "assrt",
   osub: "OpenSubs",
   acgrip: "ACG",
   subhd: "SubHD",
-  // [lc-2230] 光鸭匿名源（按番号匹配，JavHub 那条线命中率高）
   guangya: "光鸭",
 };
 
+const FNOS_LANGS: Array<{ code: string; label: string }> = [
+  { code: "zh-CN", label: "简体中文" },
+  { code: "zh-TW", label: "繁体中文" },
+  { code: "en", label: "英语" },
+  { code: "ja", label: "日语" },
+];
+
 export function SubtitlePickerModal({
   defaultQuery,
+  mediaGuid,
+  portalContainer,
+  onNasSubtitleDownloaded,
+  onSubtitleBytesDownloaded,
   onClose,
 }: {
   defaultQuery: string;
+  mediaGuid?: string;
+  portalContainer?: HTMLElement | null;
+  onNasSubtitleDownloaded?: (sub: NasDownloadedSubtitle) => void;
+  onSubtitleBytesDownloaded?: (sub: BytesDownloadedSubtitle) => void;
   onClose: () => void;
 }) {
+  const hasFnos = Boolean(mediaGuid && mediaGuid.trim());
+  const [tab, setTab] = useState<"fnos" | "web">(hasFnos ? "fnos" : "web");
+  const [lan, setLan] = useState("zh-CN");
   const [query, setQuery] = useState(defaultQuery);
   const [items, setItems] = useState<SubItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -41,43 +69,102 @@ export function SubtitlePickerModal({
   const [err, setErr] = useState("");
   const [notice, setNotice] = useState("");
   const alive = useRef(true);
-  const autoSearched = useRef("");
+  const searchSeqRef = useRef(0);
 
-  const search = useCallback(async (q: string) => {
+  const searchFnos = useCallback(
+    async (targetLan: string) => {
+      if (!mediaGuid?.trim()) return;
+      const seq = ++searchSeqRef.current;
+      setLoading(true);
+      setErr("");
+      setNotice("");
+      try {
+        const r = await invoke<any>("fnos_subtitle_search", {
+          mediaGuid: mediaGuid.trim(),
+          lan: targetLan,
+        });
+        if (!alive.current || searchSeqRef.current !== seq) return;
+        const rawList = Array.isArray(r?.subtitles)
+          ? r.subtitles
+          : Array.isArray(r?.data?.subtitles)
+            ? r.data.subtitles
+            : Array.isArray(r?.items)
+              ? r.items
+              : [];
+        const mapped: SubItem[] = rawList
+          .map((s: any) => {
+            const trimId = String(s?.trim_id ?? s?.trimId ?? s?.id ?? "").trim();
+            if (!trimId) return null;
+            const title = String(s?.name ?? s?.title ?? s?.file_name ?? trimId).trim();
+            const fmt = String(s?.format ?? s?.ext ?? "").trim().toUpperCase();
+            const src = String(s?.source ?? s?.lan ?? "").trim();
+            const hint = [fmt, src].filter(Boolean).join(" ");
+            return { kind: "fnos", id: trimId, title, hint };
+          })
+          .filter((x: SubItem | null): x is SubItem => x !== null);
+        setItems(mapped);
+        if (mapped.length === 0) setErr("飞牛暂未搜到该语言字幕，可切换语言或使用全网搜索");
+      } catch (e) {
+        if (alive.current && searchSeqRef.current === seq) {
+          setItems([]);
+          setErr(String(e));
+        }
+      } finally {
+        if (alive.current && searchSeqRef.current === seq) setLoading(false);
+      }
+    },
+    [mediaGuid],
+  );
+
+  const searchWeb = useCallback(async (q: string) => {
     const term = q.trim();
     if (!term) return;
+    const seq = ++searchSeqRef.current;
     setLoading(true);
     setErr("");
     setNotice("");
     try {
       const r = await invoke<{ items: SubItem[] }>("subtitle_search", { query: term });
-      if (!alive.current) return;
-      setItems(Array.isArray(r?.items) ? r.items : []);
-      if (!r?.items?.length) setErr("没有搜到字幕，换个关键词再试");
+      if (!alive.current || searchSeqRef.current !== seq) return;
+      const list = Array.isArray(r?.items) ? r.items : [];
+      setItems(list);
+      if (list.length === 0) setErr("没有搜到字幕，换个关键词再试");
     } catch (e) {
-      if (alive.current) setErr(String(e));
+      if (alive.current && searchSeqRef.current === seq) {
+        setItems([]);
+        setErr(String(e));
+      }
     } finally {
-      if (alive.current) setLoading(false);
+      if (alive.current && searchSeqRef.current === seq) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     alive.current = true;
-    if (autoSearched.current !== defaultQuery) {
-      autoSearched.current = defaultQuery;
-      void search(defaultQuery);
-    }
     return () => {
       alive.current = false;
     };
-  }, [defaultQuery, search]);
+  }, []);
+
+  useEffect(() => {
+    if (tab === "fnos" && hasFnos) {
+      void searchFnos(lan);
+    } else if (tab === "web" && query.trim()) {
+      void searchWeb(query);
+    }
+    // 仅在切 tab / 切语言 / 初始打开时自动触发；输入关键词时由回车或按钮触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, lan, hasFnos]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
   const download = async (it: SubItem) => {
@@ -86,18 +173,41 @@ export function SubtitlePickerModal({
     setErr("");
     setNotice("");
     try {
+      if (it.kind === "fnos" && mediaGuid?.trim()) {
+        const r = await invoke<any>("fnos_subtitle_download", {
+          mediaGuid: mediaGuid.trim(),
+          trimId: it.id,
+        });
+        if (!alive.current) return;
+        const d = r?.data ?? r ?? {};
+        const guid = String(d?.guid ?? "").trim();
+        const title = String(d?.title ?? d?.file_name ?? it.title).trim();
+        const format = String(d?.format ?? "").trim();
+        const language = String(d?.language ?? lan).trim();
+        if (guid && onNasSubtitleDownloaded) {
+          onNasSubtitleDownloaded({ guid, title, format, language });
+          onClose();
+          return;
+        }
+        setNotice(`已下载到飞牛媒体库：${title}`);
+        return;
+      }
+
       const r = await invoke<DownloadResp>("subtitle_download", {
         kind: it.kind,
         id: it.id,
         filename: it.title,
       });
       if (!alive.current) return;
+      if (r?.data && onSubtitleBytesDownloaded) {
+        onSubtitleBytesDownloaded({ title: r.title ?? it.title, dataBase64: r.data });
+        onClose();
+        return;
+      }
       if (r?.mounted) {
-        setNotice(`已下载并挂载到播放器：${r.title ?? it.title}`);
+        setNotice(`已下载并挂载：${r.title ?? it.title}`);
       } else {
-        setNotice(
-          `已下载到本地缓存（${r.title ?? it.title}）。当前没有正在播放的媒体，播放时会自动加载同名字幕；也可在 mpv「加载字幕」菜单手动选择。`,
-        );
+        setNotice(`已下载字幕：${r.title ?? it.title}`);
       }
     } catch (e) {
       if (alive.current) setErr(String(e));
@@ -111,7 +221,7 @@ export function SubtitlePickerModal({
       <div className="meta-modal sp-modal" onClick={(e) => e.stopPropagation()}>
         <div className="meta-h">
           <h3>
-            <IcoCaptionsL size={15} strokeWidth={2} /> 下载字幕
+            <IcoCaptionsL size={15} strokeWidth={2} /> 字幕搜索
           </h3>
           <span className="meta-sub" title={defaultQuery}>
             {defaultQuery}
@@ -122,21 +232,65 @@ export function SubtitlePickerModal({
         </div>
 
         <div className="meta-b">
-          <div className="meta-row mp-search">
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && !loading && search(query)}
-              placeholder="输入剧名 / 电影名"
-              autoFocus
-            />
-            <button className="meta-btn" disabled={loading || !query.trim()} onClick={() => search(query)}>
-              <IcoSearchL size={13} strokeWidth={2} /> {loading ? "搜索中…" : "搜索"}
-            </button>
-          </div>
-          <p className="meta-dim">
-            {["迅雷", "assrt", "OpenSubtitles", "光鸭（番号）"].join(" + ")}
-          </p>
+          {hasFnos && (
+            <div className="meta-row" style={{ gap: 8, marginBottom: 8 }}>
+              <button
+                type="button"
+                className={`meta-btn${tab === "fnos" ? " is-active" : ""}`}
+                style={tab === "fnos" ? { background: "var(--accent-solid)", color: "#fff", borderColor: "transparent" } : undefined}
+                onClick={() => setTab("fnos")}
+              >
+                飞牛字幕
+              </button>
+              <button
+                type="button"
+                className={`meta-btn${tab === "web" ? " is-active" : ""}`}
+                style={tab === "web" ? { background: "var(--accent-solid)", color: "#fff", borderColor: "transparent" } : undefined}
+                onClick={() => setTab("web")}
+              >
+                全网搜索
+              </button>
+            </div>
+          )}
+
+          {tab === "fnos" && hasFnos ? (
+            <div className="meta-row" style={{ gap: 6, flexWrap: "wrap" }}>
+              {FNOS_LANGS.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  className="meta-btn"
+                  style={lan === opt.code ? { background: "var(--sel-bg-strong)", borderColor: "var(--accent)" } : undefined}
+                  disabled={loading}
+                  onClick={() => setLan(opt.code)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="meta-btn"
+                style={{ marginLeft: "auto" }}
+                disabled={loading}
+                onClick={() => void searchFnos(lan)}
+              >
+                <IcoSearchL size={13} strokeWidth={2} /> {loading ? "搜索中…" : "重新搜索"}
+              </button>
+            </div>
+          ) : (
+            <div className="meta-row mp-search">
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && !loading && void searchWeb(query)}
+                placeholder="输入剧名 / 电影名"
+                autoFocus
+              />
+              <button className="meta-btn" disabled={loading || !query.trim()} onClick={() => void searchWeb(query)}>
+                <IcoSearchL size={13} strokeWidth={2} /> {loading ? "搜索中…" : "搜索"}
+              </button>
+            </div>
+          )}
 
           {err && <p className="meta-err">{err}</p>}
           {notice && <p className="meta-dim">{notice}</p>}
@@ -155,11 +309,10 @@ export function SubtitlePickerModal({
                   <button
                     className="meta-btn"
                     disabled={!!downloading}
-                    title="下载（播放中会自动挂载）"
                     onClick={() => void download(it)}
                   >
                     <IcoDlL size={12} strokeWidth={2} />
-                    {downloading === it.id ? "下载中…" : "下载"}
+                    {downloading === it.id ? "下载中…" : onNasSubtitleDownloaded || onSubtitleBytesDownloaded ? "使用" : "下载"}
                   </button>
                 </div>
               ))}
@@ -168,6 +321,6 @@ export function SubtitlePickerModal({
         </div>
       </div>
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }

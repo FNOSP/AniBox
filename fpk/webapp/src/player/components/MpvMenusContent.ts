@@ -91,6 +91,7 @@ export interface MenuBuildContext {
   onReplay: () => void;
   onToggleDanmaku: () => void;
   onSelectSub: (guid: string | null) => void;
+  onOpenSubSearch: () => void;
   onPickLocalSub: () => void;
   onStepSubOffset: (delta: number | null) => void;
   onStepSubScale: (delta: number | null) => void;
@@ -249,6 +250,11 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
         meta: styleSummaryParts.join(" "),
         submenu: "sub-style",
         sep: true,
+      },
+      {
+        id: "sub-search-online",
+        label: "搜索在线字幕…",
+        action: () => ctx.onOpenSubSearch(),
       },
       {
         id: "sub-load-file",

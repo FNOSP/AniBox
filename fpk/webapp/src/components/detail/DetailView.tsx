@@ -4223,6 +4223,7 @@ export function DetailView({
       {subPickerOpen && (
         <SubtitlePickerModal
           defaultQuery={title || base.title}
+          mediaGuid={selectedMediaGuid || mediaVersions[0]?.media_guid || String((data as any)?.media_guid ?? "")}
           onClose={() => setSubPickerOpen(false)}
         />
       )}

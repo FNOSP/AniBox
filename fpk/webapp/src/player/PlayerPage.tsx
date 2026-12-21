@@ -39,6 +39,11 @@ import {
 import { TextSubtitleOverlay } from "./subtitles/TextSubtitleOverlay";
 import { pickPreferredSubtitle } from "./subtitles/pickPreferredSubtitle";
 import { useHlsVttSubtitle } from "./subtitles/useHlsVttSubtitle";
+import {
+  SubtitlePickerModal,
+  type BytesDownloadedSubtitle,
+  type NasDownloadedSubtitle,
+} from "../components/common/SubtitlePickerModal";
 import { padEp, type EpisodeItem, type SeasonOption } from "./episodeTypes";
 import { MpvTopBar } from "./components/MpvTopBar";
 import { MpvBottomBar } from "./components/MpvBottomBar";
@@ -168,6 +173,7 @@ export function PlayerPage({
   const [activeSubGuid, setActiveSubGuid] = useState<string | null>(null);
   const [subLoadingGuid, setSubLoadingGuid] = useState<string | null>(null);
   const [localSubName, setLocalSubName] = useState("");
+  const [subSearchOpen, setSubSearchOpen] = useState(false);
   const [textCues, setTextCues] = useState<SubtitleCue[]>([]);
   const [subStyle, setSubStyle] = useState<SubtitleStyle>(() => loadSubtitleStyle());
   const [subOffsetSec, setSubOffsetSec] = useState(0);
@@ -911,6 +917,53 @@ export function PlayerPage({
       }
     },
     [snap?.subtitleTracks, mountSubtitleContent, disableNativeVideoTracks, showOsdText],
+  );
+
+  const handleNasSubtitleDownloaded = useCallback(
+    (sub: NasDownloadedSubtitle) => {
+      mgrRef.current?.appendExternalSubtitleTrack({
+        guid: sub.guid,
+        title: sub.title,
+        language: sub.language,
+        codec: sub.format,
+        format: sub.format,
+        isDefault: false,
+        isExternal: true,
+      });
+      void loadSubtitleTrack(sub.guid);
+    },
+    [loadSubtitleTrack],
+  );
+
+  const handleBytesSubtitleDownloaded = useCallback(
+    async (sub: BytesDownloadedSubtitle) => {
+      const seq = ++subLoadSeqRef.current;
+      try {
+        const binStr = atob(sub.dataBase64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+        const text = decodeSubtitleBytes(bytes.buffer);
+        if (subLoadSeqRef.current !== seq) return;
+        if (mgrRef.current?.snapshot().currentBurnInSubGuid) {
+          void mgrRef.current.switchBurnInSubtitle(null).catch(() => {});
+        }
+        setLocalSubName(sub.title);
+        setActiveSubGuid("__local__");
+        setSubLoadingGuid(null);
+        activeSubRawRef.current = { text, formatHint: sub.title };
+        const mounted = await mountSubtitleContent(text, sub.title, seq);
+        if (subLoadSeqRef.current !== seq) return;
+        if (!mounted.ok) {
+          showOsdText("字幕解析失败：未识别到有效字幕行", 2800);
+          return;
+        }
+        showOsdText(`已加载字幕：${sub.title}`);
+      } catch {
+        if (subLoadSeqRef.current !== seq) return;
+        showOsdText("字幕解码失败");
+      }
+    },
+    [mountSubtitleContent, showOsdText],
   );
 
   const handleLocalSubtitleFile = useCallback(
@@ -1690,6 +1743,7 @@ export function PlayerPage({
       onReplay: handleReplay,
       onToggleDanmaku: handleToggleDanmaku,
       onSelectSub: (guid) => void loadSubtitleTrack(guid),
+      onOpenSubSearch: () => setSubSearchOpen(true),
       onPickLocalSub: () => localSubInputRef.current?.click(),
       onStepSubOffset: (delta) =>
         setSubOffsetSec((v) => {
@@ -1998,6 +2052,16 @@ export function PlayerPage({
         onMenuButtonClick={handleMenuButtonClick}
         onHoverChange={setHoverChrome}
       />
+      {subSearchOpen && (
+        <SubtitlePickerModal
+          defaultQuery={activeTarget.tvTitle || activeTarget.title || ""}
+          mediaGuid={snap?.mediaGuid || activeTarget.mediaGuid || ""}
+          portalContainer={rootRef.current}
+          onNasSubtitleDownloaded={handleNasSubtitleDownloaded}
+          onSubtitleBytesDownloaded={(sub) => void handleBytesSubtitleDownloaded(sub)}
+          onClose={() => setSubSearchOpen(false)}
+        />
+      )}
     </div>
   );
 }

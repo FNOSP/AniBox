@@ -1,6 +1,8 @@
 package com.anibox.mobile.ui.library
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -9,10 +11,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -37,34 +45,43 @@ internal enum class SchedulePeriod(
     val accentDark: Color,
     val brushLight: Color,
     val brushDark: Color,
+    val highlightBgLight: Color,
+    val highlightBgDark: Color,
+    val lineLight: Color,
+    val lineDark: Color,
 ) {
     MORNING(
         title = "上午",
-        accentLight = Color(0xFFE08A1E),
-        accentDark = Color(0xFFFFC95C),
+        accentLight = Color(0xFFE89A2E),
+        accentDark = Color(0xFFFFCA62),
         brushLight = Color(0xFFFDE08D),
-        brushDark = Color(0x88E8B34A),
+        brushDark = Color(0x99E8B34A),
+        highlightBgLight = Color(0xFFFAF7EE),
+        highlightBgDark = Color(0x22E8B34A),
+        lineLight = Color(0xFFF1D494),
+        lineDark = Color(0x66FFCA62),
     ),
     AFTERNOON(
         title = "下午",
-        accentLight = Color(0xFF3B82F6),
+        accentLight = Color(0xFF4F8FF6),
         accentDark = Color(0xFF7CB4FF),
         brushLight = Color(0xFF93C5FD),
-        brushDark = Color(0x885C9BFF),
+        brushDark = Color(0x995C9BFF),
+        highlightBgLight = Color(0xFFF2F7FF),
+        highlightBgDark = Color(0x225C9BFF),
+        lineLight = Color(0xFFBBD6FC),
+        lineDark = Color(0x667CB4FF),
     ),
     EVENING(
-        title = "晚上",
-        accentLight = Color(0xFF8B5CF6),
+        title = "晚间",
+        accentLight = Color(0xFF8B6CF6),
         accentDark = Color(0xFFB794F6),
         brushLight = Color(0xFFC4B5FD),
-        brushDark = Color(0x889F7AEA),
-    ),
-    ALL_DAY(
-        title = "当日放送",
-        accentLight = Color(0xFF0EA5E9),
-        accentDark = Color(0xFF7DD3FC),
-        brushLight = Color(0xFFBAE6FD),
-        brushDark = Color(0x8838BDF8),
+        brushDark = Color(0x999F7AEA),
+        highlightBgLight = Color(0xFFF6F3FE),
+        highlightBgDark = Color(0x229F7AEA),
+        lineLight = Color(0xFFD4C9FA),
+        lineDark = Color(0x66B794F6),
     ),
 }
 
@@ -78,40 +95,48 @@ internal fun currentSchedulePeriod(now: LocalTime = LocalTime.now()): SchedulePe
 }
 
 /**
- * 解析 Bangumi/TMDB 放送时间文案（如 "23:30"、"01:00"、"12:00 更新"）并归入对应时段。
- * 深夜 00:00–04:59 归入晚上档（符合日本深夜动画排期习惯）。
+ * 解析放送时间（如 "21:00"、"01:30"、"12:00 更新"）并归入上午 / 下午 / 晚间；
+ * 深夜 00:00–04:59 及未标明具体时刻的条目统一归入晚间黄金档。
  */
 internal fun resolvePeriodForAirTime(airTimeLabel: String): SchedulePeriod {
     val match = Regex("(\\d{1,2})\\s*[:：]\\s*(\\d{2})").find(airTimeLabel)
-        ?: return SchedulePeriod.ALL_DAY
-    val hour = match.groupValues[1].toIntOrNull() ?: return SchedulePeriod.ALL_DAY
+        ?: return SchedulePeriod.EVENING
+    val hour = match.groupValues[1].toIntOrNull() ?: return SchedulePeriod.EVENING
     return when {
         hour in 5..11 -> SchedulePeriod.MORNING
         hour in 12..17 -> SchedulePeriod.AFTERNOON
-        hour in 18..23 || hour in 0..4 -> SchedulePeriod.EVENING
-        else -> SchedulePeriod.ALL_DAY
+        else -> SchedulePeriod.EVENING
     }
 }
 
 /**
- * 追番排期时段头部装饰：
- * 复刻青空次元上午(暖太阳)/下午(云遮太阳)/晚上(弯月星辰) + 彩笔手绘下划线 + 四芒星点缀。
+ * 追番排期时段折叠标题行（对齐参考图：上午/下午/晚间 + 太阳/云/弯月插画 + 手绘彩笔底线 + 共 N 部 + 折叠箭头）。
  */
 @Composable
 internal fun SchedulePeriodHeader(
     period: SchedulePeriod,
     count: Int,
-    isCurrentPeriodToday: Boolean,
+    expanded: Boolean,
+    highlighted: Boolean,
+    onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
     val accent = if (palette.isDark) period.accentDark else period.accentLight
     val brushColor = if (palette.isDark) period.brushDark else period.brushLight
+    val rowBg = if (highlighted) {
+        if (palette.isDark) period.highlightBgDark else period.highlightBgLight
+    } else {
+        Color.Transparent
+    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 2.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(rowBg)
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -119,20 +144,19 @@ internal fun SchedulePeriodHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PeriodDecorEmblem(period = period, modifier = Modifier.size(30.dp))
+            PeriodDecorEmblem(period = period, modifier = Modifier.size(28.dp))
 
             Box(contentAlignment = Alignment.BottomStart) {
-                // 彩笔手绘感底部高光笔触
                 Canvas(
                     modifier = Modifier
-                        .width(if (period == SchedulePeriod.ALL_DAY) 78.dp else 48.dp)
-                        .height(8.dp)
+                        .width(50.dp)
+                        .height(7.dp)
                         .padding(bottom = 1.dp),
                 ) {
                     drawRoundRect(
                         brush = Brush.horizontalGradient(
                             colors = listOf(
-                                brushColor.copy(alpha = 0.85f),
+                                brushColor.copy(alpha = 0.90f),
                                 brushColor.copy(alpha = 0.45f),
                             ),
                         ),
@@ -143,56 +167,33 @@ internal fun SchedulePeriodHeader(
                 }
                 Text(
                     text = period.title,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = palette.text0,
                     modifier = Modifier.padding(bottom = 2.dp, start = 2.dp, end = 4.dp),
                 )
             }
 
-            // 精致四芒星点缀
-            SparkleStar(color = accent, modifier = Modifier.size(13.dp))
-
-            if (isCurrentPeriodToday) {
-                Text(
-                    text = "精彩放送中",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = accent,
-                )
-            }
+            SparkleStar(color = accent, modifier = Modifier.size(12.dp))
         }
 
-        Text(
-            text = "$count 部",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = palette.text2,
-        )
-    }
-}
-
-@Composable
-internal fun ScheduleCaptionMoonIcon(
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.62f, h * 0.12f)
-            cubicTo(w * 0.24f, h * 0.18f, w * 0.14f, h * 0.60f, w * 0.36f, h * 0.82f)
-            cubicTo(w * 0.56f, h * 0.98f, w * 0.84f, h * 0.86f, w * 0.90f, h * 0.68f)
-            cubicTo(w * 0.66f, h * 0.74f, w * 0.44f, h * 0.56f, w * 0.48f, h * 0.32f)
-            cubicTo(w * 0.50f, h * 0.22f, w * 0.55f, h * 0.16f, w * 0.62f, h * 0.12f)
-            close()
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "共 $count 部",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Normal,
+                color = palette.text2,
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = if (expanded) "收起" else "展开",
+                tint = palette.text2,
+                modifier = Modifier.size(18.dp),
+            )
         }
-        drawPath(
-            path = path,
-            color = tint,
-            style = Stroke(width = w * 0.09f, cap = StrokeCap.Round),
-        )
     }
 }
 
@@ -210,7 +211,6 @@ private fun PeriodDecorEmblem(
                 val cy = h * 0.52f
                 val r = w * 0.24f
                 val rayColor = Color(0xFFE88F3C)
-                // 8 道暖阳短射线
                 for (i in 0 until 8) {
                     val angle = i * (PI / 4.0)
                     val sx = cx + (r * 1.32f) * cos(angle).toFloat()
@@ -234,8 +234,7 @@ private fun PeriodDecorEmblem(
                 )
             }
 
-            SchedulePeriod.AFTERNOON, SchedulePeriod.ALL_DAY -> {
-                // 右上暖太阳
+            SchedulePeriod.AFTERNOON -> {
                 val sunCenter = Offset(w * 0.62f, h * 0.38f)
                 val sunR = w * 0.20f
                 for (i in -2..2) {
@@ -261,7 +260,6 @@ private fun PeriodDecorEmblem(
                     center = sunCenter,
                     style = Stroke(width = w * 0.05f),
                 )
-                // 前景白云
                 val cloudPath = Path().apply {
                     addOval(Rect(w * 0.14f, h * 0.46f, w * 0.56f, h * 0.84f))
                     addOval(Rect(w * 0.34f, h * 0.40f, w * 0.72f, h * 0.80f))
@@ -278,7 +276,6 @@ private fun PeriodDecorEmblem(
             }
 
             SchedulePeriod.EVENING -> {
-                // 柔和金黄弯月 + 右上小星
                 val moonPath = Path().apply {
                     moveTo(w * 0.52f, h * 0.14f)
                     cubicTo(w * 0.14f, h * 0.22f, w * 0.08f, h * 0.68f, w * 0.34f, h * 0.84f)
@@ -293,7 +290,6 @@ private fun PeriodDecorEmblem(
                     color = Color(0xFF7B7792),
                     style = Stroke(width = w * 0.05f, cap = StrokeCap.Round),
                 )
-                // 右上星光
                 drawSparklePath(
                     cx = w * 0.76f,
                     cy = h * 0.30f,

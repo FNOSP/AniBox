@@ -1194,17 +1194,26 @@ export class PlaybackManager {
     // ③ 直连态转内嵌字幕或原地切轨失败 → 通过 play/play 创建携带 subtitle_guid 的转码会话
     const activeTier = this.resolveCurrentTier();
     const srcH = this.sourceMeta.sourceHeight || 1080;
-    const resolution = activeTier?.resolution || fnResolutionForHeight(this.currentHeight || srcH);
-    const bitrate = ensureBps(
-      activeTier?.bitrate || (this.currentHeight === 0 ? this.sourceMeta.videoBitrate : 0),
-      activeTier?.height || this.currentHeight || srcH,
-    );
-    const channels = pickTranscodeChannels(this.sourceMeta.audioChannels);
     const videoEncoder = pickTranscodeVideoEncoder(
       String(this.qualities?.codecName ?? this.sourceMeta.videoCodec),
       this.sourceMeta.videoProfile,
     );
     const forcedSdr = this.computeForcedSdr(videoEncoder);
+    const heavyCloudSub =
+      (this.isStrm || this.hasDirectLink) &&
+      (srcH > 1080 || (this.sourceMeta.videoBitrate > 18_000_000 && forcedSdr > 0));
+    const smoothTier =
+      heavyCloudSub && this.tiers.length > 1
+        ? (this.tiers.find((t) => !t.isRemux && t.height > 0 && t.height <= Math.min(srcH, 1080)) ?? activeTier)
+        : activeTier;
+    const targetH = smoothTier?.height || this.currentHeight || (heavyCloudSub ? Math.min(srcH, 1080) : srcH);
+    const resolution = smoothTier?.resolution || fnResolutionForHeight(targetH);
+    const rawBitrate = ensureBps(
+      smoothTier?.bitrate || (this.currentHeight === 0 ? this.sourceMeta.videoBitrate : 0),
+      targetH,
+    );
+    const bitrate = heavyCloudSub && rawBitrate > 10_000_000 ? 10_000_000 : rawBitrate;
+    const channels = pickTranscodeChannels(this.sourceMeta.audioChannels);
 
     const r = await withTimeout(
       requestTranscode({
@@ -1226,6 +1235,24 @@ export class PlaybackManager {
       45000,
     );
     if (prevLink) void stopStream(prevLink);
+
+    // 关键补救：飞牛 /v/api/v1/play/play 首次建转码会话常忽略 subtitle_guid，导致 m3u8 里缺 WebVTT 字幕轨；
+    // 建完会话后立即补调一次 media.resetSubtitle 确保 VTT 字幕轨真实激活再打开 HLS。
+    if (nextGuid && nextMode === "vtt" && subIdx >= 0) {
+      try {
+        await withTimeout(
+          requestResetSubtitle({
+            playLink: r.playLink,
+            subtitleIndex: subIdx,
+            startSeconds: Math.floor(pos),
+          }),
+          "激活内嵌字幕轨",
+          15000,
+        );
+      } catch (resetErr) {
+        console.warn("[playback] 新建转码后补调 media.resetSubtitle 失败（仍继续加载 HLS）:", resetErr);
+      }
+    }
 
     this.currentBurnInSubGuid = nextGuid;
     this.currentServerSubMode = nextMode;

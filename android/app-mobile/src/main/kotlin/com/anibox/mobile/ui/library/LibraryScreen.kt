@@ -419,9 +419,10 @@ fun LibraryScreen(
                     libIndex = libIndex,
                     onSelectWeekday = { selectedWeekday = it },
                     onClickBgm = handleClickBgm,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = subScreenTopPad),
+                    headerTopInset = subScreenTopPad,
+                    expandedHeaderInset = expandedHeaderInset,
+                    scrollToTopSignal = scrollToTopSignal,
+                    modifier = Modifier.fillMaxSize(),
                 )
 
                 DiscoverTab.SEARCH -> DiscoverSearchContent(
@@ -467,7 +468,10 @@ fun LibraryScreen(
                     onSelectSortByRating = { classicSortByRating = it },
                     onOpenLocalItem = { local -> onOpenDetail(local.guid) },
                     onClickTmdb = handleClickTmdb,
-                    modifier = Modifier.padding(top = subScreenTopPad),
+                    headerTopInset = subScreenTopPad,
+                    expandedHeaderInset = expandedHeaderInset,
+                    scrollToTopSignal = scrollToTopSignal,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
             }

@@ -2,6 +2,7 @@ package com.anibox.mobile.ui.library
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,15 +33,21 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.anibox.core.model.DiscoverMediaItem
 import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
@@ -48,6 +56,7 @@ import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
+import com.anibox.mobile.ui.theme.glasmioPressScale
 
 private val KIND_OPTIONS = listOf("tv" to "剧集", "movie" to "电影")
 private val SUB_OPTIONS = listOf("season" to "当季", "popular" to "热门", "upcoming" to "即将播出")
@@ -76,125 +85,30 @@ fun DiscoverSearchContent(
     onSelectSortByRating: (Boolean) -> Unit,
     onOpenLocalItem: (FnMediaItem) -> Unit,
     onClickTmdb: (DiscoverMediaItem) -> Unit,
+    headerTopInset: Dp = 0.dp,
+    expandedHeaderInset: Dp = 0.dp,
+    scrollToTopSignal: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
     val hasActiveQuery = query.trim().isNotEmpty()
+    val frostBase = if (palette.isDark) Color(0xFF162033) else Color(0xFFEBF2FC)
+    val gridState = rememberLazyGridState()
+    val gridTopPadding = expandedHeaderInset + if (hasActiveQuery) 58.dp else 98.dp
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // 顶部液态玻璃搜索框
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .liquidGlassSurface(cornerRadius = 14.dp, isDark = palette.isDark, strong = true)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = palette.text2,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "搜索飞牛媒体库或 TMDB 作品...",
-                            fontSize = 13.sp,
-                            color = palette.text3,
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = TextStyle(color = palette.text0, fontSize = 13.sp),
-                        cursorBrush = SolidColor(palette.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onTriggerSearch() }),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "清空",
-                        tint = palette.text2,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clickable(onClick = onClearSearch),
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.primary)
-                    .clickable(onClick = onTriggerSearch)
-                    .padding(horizontal = 15.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "搜索",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.primaryOn,
-                )
-            }
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) {
+            gridState.animateScrollToItem(0)
         }
+    }
 
-        // 未搜索时显示 TMDB 筛选芯片（剧集/电影 + 当季/热门/即将 + 排序）
-        if (!hasActiveQuery) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(KIND_OPTIONS, key = { "k_${it.first}" }) { (k, label) ->
-                    FilterChipItem(
-                        label = label,
-                        selected = mediaType == k,
-                        onClick = { onSelectMediaType(k) },
-                    )
-                }
-                items(SUB_OPTIONS, key = { "s_${it.first}" }) { (s, label) ->
-                    FilterChipItem(
-                        label = label,
-                        selected = subTab == s,
-                        onClick = { onSelectSubTab(s) },
-                    )
-                }
-                items(SORT_OPTIONS, key = { "sort_${it.first}" }) { (byRating, label) ->
-                    FilterChipItem(
-                        label = label,
-                        selected = sortByRating == byRating,
-                        onClick = { onSelectSortByRating(byRating) },
-                    )
-                }
-            }
-        }
-
-        // 结果网格
+    Box(modifier = modifier.fillMaxSize()) {
+        // 1. 底层全屏结果网格（滚动时海报直接穿过顶部透明搜索栏、筛选 Tab 栏与主顶栏背后）
         if (searching && tmdbResults.isEmpty() && localMatches.isEmpty()) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                    .fillMaxSize()
+                    .padding(top = gridTopPadding),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
@@ -205,14 +119,13 @@ fun DiscoverSearchContent(
         } else {
             val layout = LocalAniBoxLayout.current
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(layout.posterGridColumns),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = layout.horizontalPadding,
                     end = layout.horizontalPadding,
-                    top = 4.dp,
+                    top = gridTopPadding,
                     bottom = if (layout.useNavigationRail) 40.dp else 112.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(if (layout.isTablet) 16.dp else 10.dp),
@@ -309,6 +222,128 @@ fun DiscoverSearchContent(
                 }
             }
         }
+
+        // 2. 顶层悬浮透明搜索框 + 筛选 Tab 栏（参考精选顶栏透明渐变遮罩，背后透出滚动海报）
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .zIndex(5f)
+                .padding(top = headerTopInset)
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to frostBase.copy(alpha = 0.64f),
+                            0.74f to frostBase.copy(alpha = 0.40f),
+                            1.0f to Color.Transparent,
+                        )
+                    )
+                )
+                .padding(bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .liquidGlassSurface(cornerRadius = 14.dp, isDark = palette.isDark, strong = true)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = palette.text2,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "搜索飞牛媒体库或 TMDB 作品...",
+                                fontSize = 13.sp,
+                                color = palette.text3,
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = TextStyle(color = palette.text0, fontSize = 13.sp),
+                            cursorBrush = SolidColor(palette.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { onTriggerSearch() }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "清空",
+                            tint = palette.text2,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable(onClick = onClearSearch),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.primary)
+                        .clickable(onClick = onTriggerSearch)
+                        .padding(horizontal = 15.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "搜索",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.primaryOn,
+                    )
+                }
+            }
+
+            if (!hasActiveQuery) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(KIND_OPTIONS, key = { "k_${it.first}" }) { (k, label) ->
+                        FilterChipItem(
+                            label = label,
+                            selected = mediaType == k,
+                            onClick = { onSelectMediaType(k) },
+                        )
+                    }
+                    items(SUB_OPTIONS, key = { "s_${it.first}" }) { (s, label) ->
+                        FilterChipItem(
+                            label = label,
+                            selected = subTab == s,
+                            onClick = { onSelectSubTab(s) },
+                        )
+                    }
+                    items(SORT_OPTIONS, key = { "sort_${it.first}" }) { (byRating, label) ->
+                        FilterChipItem(
+                            label = label,
+                            selected = sortByRating == byRating,
+                            onClick = { onSelectSortByRating(byRating) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -321,6 +356,7 @@ private fun FilterChipItem(
     val palette = AniBoxColors.palette
     Box(
         modifier = Modifier
+            .glasmioPressScale(0.95f)
             .clip(RoundedCornerShape(999.dp))
             .then(
                 if (selected) {
@@ -329,7 +365,11 @@ private fun FilterChipItem(
                     Modifier.liquidGlassSurface(cornerRadius = 999.dp, isDark = palette.isDark)
                 }
             )
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 13.dp, vertical = 6.dp),
     ) {
         Text(

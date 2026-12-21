@@ -675,6 +675,7 @@ fun ProfileScreen(
                 .graphicsLayer { translationX = size.width * subPageParallax }
                 .nestedScroll(headerNestedScroll),
         ) {
+            ProfileLiquidBackdrop()
             val layout = LocalAniBoxLayout.current
             val sidePad = layout.centeredHorizontalPadding(820)
             LazyColumn(

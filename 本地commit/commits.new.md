@@ -25541,3 +25541,14 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileListComponents.kt`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,582,630 B / 45.38 MB，SHA-256：`9D6B6DD5EACB6391A6943EDFDBDB1CD643D7D7A6D3FCFEDFE0EDDEBE3D3A5EB2`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 10321 正常运行）
+
+
+## lc-2988
+
+- 时间：2026-12-21 13:26
+- 摘要：
+  1. 解决手机端「我的 / 设置」仅顶部卡片有玻璃感、下方分组卡被厚雾盖平的问题：在 `ProfileListComponents.kt` 新增全屏均匀弥散彩光氛围层 `ProfileLiquidBackdrop`（覆盖上/中/下全区域青蓝、冰紫、柔粉、晴空蓝光晕）并接入 `ProfileScreen` 与 `ProfileSubPageScaffold`。
+  2. 强化全部 `SettingsGroupCard` 的液态玻璃折射质感：为 `frostedLiquidGlass` 加入冰蓝/淡紫玻璃微染色渐变、更强的 45° 斜向反光带与 1.35dp 纯白顶部折射高光边，让整页上下每一张设置卡片都具备一致、通透的液态玻璃效果。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileListComponents.kt`、`ProfileScreen.kt`、`ProfileSubPageScaffold.kt`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,584,466 B / 45.38 MB，SHA-256：`D4B5570C4AB06759A3AC13DCDEB6B8C49590B0082B04B9E50ABE258C5A789C4F`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 10656 正常运行）

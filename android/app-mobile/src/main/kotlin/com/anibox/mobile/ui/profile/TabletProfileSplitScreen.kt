@@ -162,13 +162,6 @@ internal fun TabletProfileSplitScreen(
             iconBg = Color(0xFF0090FF),
         ),
         SplitNavItem(
-            pane = TabletProfilePane.PLATFORM_SYNC,
-            title = "平台同步",
-            badge = platformStatus,
-            icon = Icons.Rounded.Sync,
-            iconBg = Color(0xFF30A46C),
-        ),
-        SplitNavItem(
             pane = TabletProfilePane.DANMAKU,
             title = "弹幕与源",
             badge = danmakuStatus,

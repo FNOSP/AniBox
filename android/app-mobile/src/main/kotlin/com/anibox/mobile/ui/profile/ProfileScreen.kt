@@ -269,11 +269,11 @@ fun ProfileScreen(
         ),
         SettingsRowSpec(
             title = "观影记录",
-            keywords = "history watch 历史 观看 进度",
+            keywords = "history watch trakt bgm bangumi 历史 观看 进度 平台 同步 追番",
             trailingText = historyStatus,
             icon = Icons.Rounded.History,
             iconBgColor = Color(0xFF0090FF),
-            onClick = { if (session == null) onOpenLogin() else showHistoryDialog = true },
+            onClick = { showHistoryDialog = true },
         ),
         SettingsRowSpec(
             title = "外观主题",
@@ -293,14 +293,6 @@ fun ProfileScreen(
             icon = Icons.Rounded.Public,
             iconBgColor = Color(0xFF0090FF),
             onClick = { showTvboxDialog = true },
-        ),
-        SettingsRowSpec(
-            title = "平台同步",
-            keywords = "trakt bgm bangumi 同步 追番",
-            trailingText = platformStatus,
-            icon = Icons.Rounded.Sync,
-            iconBgColor = Color(0xFF30A46C),
-            onClick = { showPlatformDialog = true },
         ),
         SettingsRowSpec(
             title = "离线缓存",

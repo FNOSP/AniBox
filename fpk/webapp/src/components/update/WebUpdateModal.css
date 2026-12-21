@@ -1,0 +1,132 @@
+/* components/update/WebUpdateModal.css —— Web 端更新提示弹窗样式（适配深浅主题） */
+.wum-modal {
+  max-width: 520px;
+}
+
+.wum-hd {
+  padding-bottom: 12px;
+}
+
+.wum-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wum-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent, #3b82f6);
+  background: color-mix(in srgb, var(--accent, #3b82f6) 14%, transparent);
+}
+
+.wum-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-3, rgba(255, 255, 255, 0.56));
+}
+
+.wum-body {
+  max-height: 300px;
+  overflow-y: auto;
+  padding-top: 4px;
+}
+
+.wum-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-2, rgba(255, 255, 255, 0.84));
+}
+
+.wum-h {
+  margin: 6px 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1, #fff);
+}
+
+.wum-quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--accent, #3b82f6);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--accent, #3b82f6) 8%, transparent);
+}
+
+.wum-li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.wum-bullet {
+  width: 5px;
+  height: 5px;
+  margin-top: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--accent, #3b82f6);
+}
+
+.wum-p,
+.wum-empty {
+  margin: 0;
+}
+
+.wum-code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: rgba(128, 128, 128, 0.16);
+}
+
+.wum-guide {
+  margin: 0 20px 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2, rgba(255, 255, 255, 0.78));
+  background: rgba(128, 128, 128, 0.1);
+}
+
+.wum-acts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wum-acts-left,
+.wum-acts-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wum-link-btn,
+.wum-dl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wum-modal {
+    transition: none;
+  }
+}

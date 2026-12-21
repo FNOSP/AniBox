@@ -22,7 +22,13 @@ import { DiscoverView } from "./components/discover/DiscoverView";
 import { WatchHistoryView } from "./components/history/WatchHistoryView";
 import { PersonPage } from "./components/person/PersonPage";
 import { DisclaimerModal } from "./components/disclaimer/DisclaimerModal";
+import { WebUpdateModal } from "./components/update/WebUpdateModal";
 import { FeedbackPanel } from "./components/feedback/FeedbackPanel";
+import {
+  checkWebUpdate,
+  isWebVersionIgnored,
+  type WebUpdateResult,
+} from "./lib/webUpdate";
 import {
   readAckedDisclaimerVersion,
   shouldShowDisclaimerForVersion,
@@ -98,6 +104,8 @@ export function WebApp() {
   const [personTarget, setPersonTarget] = useState<PersonTarget | null>(null);
   const [playTarget, setPlayTarget] = useState<PlayTarget | null>(null);
   const [livePlay, setLivePlay] = useState<{ title: string; url: string } | null>(null); // [lc-2540] IPTV 直播（platform iptv_play 改派）
+  const [webUpdateInfo, setWebUpdateInfo] = useState<WebUpdateResult | null>(null);
+  const webUpdateCheckedRef = useRef(false);
   const [err, setErr] = useState("");
   const [booting, setBooting] = useState(true);
   const bootMsg = "加载中…";
@@ -416,6 +424,28 @@ export function WebApp() {
       })
       .catch(() => {});
   }, [sessionOk, loadLibs, reportErr]);
+
+  // Web 端启动静默检查更新（CNB 独立清单优先 → 官网 → GitHub 兜底，6 小时本地缓存）
+  useEffect(() => {
+    if (!sessionOk || webUpdateCheckedRef.current) return;
+    webUpdateCheckedRef.current = true;
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      void getLiveVersion()
+        .then((ver) => checkWebUpdate(false, ver))
+        .then((res) => {
+          if (!alive) return;
+          if (res.hasUpdate && res.downloadUrl && !isWebVersionIgnored(res.latestVersion)) {
+            setWebUpdateInfo(res);
+          }
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [sessionOk]);
 
   const refreshFavTotal = useCallback(() => {
     invoke<any>("get_favorites_list", { page: 1 })
@@ -1142,6 +1172,9 @@ export function WebApp() {
           onExit={handleDisclaimerExit}
           onClose={handleDisclaimerAgree}
         />
+      )}
+      {!disclaimerOpen && webUpdateInfo && (
+        <WebUpdateModal info={webUpdateInfo} onClose={() => setWebUpdateInfo(null)} />
       )}
       {feedbackOpen && (
         <FeedbackPanel

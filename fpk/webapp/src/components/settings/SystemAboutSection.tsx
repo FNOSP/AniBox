@@ -1,7 +1,7 @@
 // components/settings/SystemAboutSection.tsx —— 「缓存与关于」设置分组。
 // 提供浏览器本地缓存实时统计与安全清理、服务运行状态以及复用 DisclaimerModal 查看免责声明。
 import { useState } from "react";
-import { FileText as IcoFile, Trash2 as IcoTrash } from "lucide-react";
+import { FileText as IcoFile, RefreshCw as IcoRefresh, Trash2 as IcoTrash } from "lucide-react";
 import {
   clearDiscoverLocalCache,
   clearVisualLocalCache,
@@ -9,7 +9,9 @@ import {
   inspectLocalCaches,
   type LocalCacheSummary,
 } from "../../lib/localCacheStats";
+import { checkWebUpdate, type WebUpdateResult } from "../../lib/webUpdate";
 import { DisclaimerModal } from "../disclaimer/DisclaimerModal";
+import { WebUpdateModal } from "../update/WebUpdateModal";
 import { showAppToast } from "../../lib/metaApply";
 import { SettingsGroup, SettingsRow } from "./SettingsControls";
 
@@ -28,6 +30,27 @@ export function SystemAboutSection({
 }) {
   const [cache, setCache] = useState<LocalCacheSummary>(inspectLocalCaches);
   const [disclaimerOpen, setDisclaimerOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<WebUpdateResult | null>(null);
+
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const res = await checkWebUpdate(true, serverInfo.version);
+      if (res.hasUpdate && res.downloadUrl) {
+        setUpdateInfo(res);
+      } else {
+        const ver = res.currentVersion || serverInfo.version || "";
+        showAppToast(ver ? `当前已是最新版本 (v${ver})` : "当前已是最新版本");
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "检查更新失败，请稍后重试";
+      showAppToast(msg);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const handleClearDiscover = () => {
     clearDiscoverLocalCache();
@@ -95,9 +118,20 @@ export function SystemAboutSection({
         <SettingsRow
           label="当前版本"
           control={
-            <span className="spg-val-text">
-              {serverInfo.version ? `AniBox ${serverInfo.version}` : "—"}
-            </span>
+            <div className="spg-inline-group">
+              <span className="spg-val-text">
+                {serverInfo.version ? `AniBox ${serverInfo.version}` : "—"}
+              </span>
+              <button
+                type="button"
+                className="spg-btn"
+                disabled={checkingUpdate}
+                onClick={handleCheckUpdate}
+              >
+                <IcoRefresh size={13} />
+                {checkingUpdate ? "检查中…" : "检查更新"}
+              </button>
+            </div>
           }
         />
         <SettingsRow
@@ -136,6 +170,9 @@ export function SystemAboutSection({
 
       {disclaimerOpen && (
         <DisclaimerModal variant="info" onClose={() => setDisclaimerOpen(false)} />
+      )}
+      {updateInfo && (
+        <WebUpdateModal info={updateInfo} onClose={() => setUpdateInfo(null)} />
       )}
     </div>
   );

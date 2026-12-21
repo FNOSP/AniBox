@@ -25686,3 +25686,13 @@ esourcespp.asar`
   5. 高频细节：顶部栏新增飞牛片源一键收藏星标，新增 `TrackFormatHelper.kt` 规范化展示音轨与字幕的语言/声道（2.0/5.1/7.1）/编码，复用已有 `PlayerStatusCluster` 时钟与电量显示
 - 主要文件：`PlayerSystemHooks.kt`、`PlayerSleepTimer.kt`、`OnlineSubtitleClient.kt`、`LocalSubtitleFileHelper.kt`、`PlayerSubtitleExtraPanel.kt`、`TrackFormatHelper.kt`、`PlayerScreen.kt`、`PlayerTopBar.kt`、`PlayerSideSheet.kt`、`PlayerBottomPanel.kt`、`MpvPlayerController.kt`、`FnMediaModels.kt`
 - 验证：`:app-mobile:assembleDebug` 构建通过（Build 74）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `F308EFDF2ED9DCEF56C9F29F00C7530AD07621794A46DCDCC49A49947BCC03B8`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `14443`）
+
+## lc-3001
+
+- 时间：2026-12-21 15:58
+- 摘要：
+  1. 动态内存缓冲预算：新增 `PlaybackBudget.kt`，按设备物理内存与低内存状态分 4 档动态设置 MPV `demuxer-max-bytes` / `demuxer-max-back-bytes` / `demuxer-readahead-secs`（48~192 MiB），并在软解与杜比视界下为中低内存机型自动收紧缓冲与关闭 `deband` 防 OOM
+  2. 起播黑屏看门狗与两级自动降级：在 `MpvPlayerController.kt` 新增 5.5 秒首帧出画看门狗，有声无画黑屏时自动按「硬解 → 软解 → `vo=gpu` 兼容渲染模式」逐级降级恢复
+  3. 友好提示：通过 `PlayerUiState.fallbackNotice` 透传至 `PlayerScreen.kt` 胶囊提示，清晰告知用户自动降级与杜比视界省力切换状态
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/PlaybackBudget.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 构建通过（Build 75）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `A8C843F931D5994160CB6066C694D891AA2D06E0ACCE8D4E4752FA51E7747A84`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `14748`）

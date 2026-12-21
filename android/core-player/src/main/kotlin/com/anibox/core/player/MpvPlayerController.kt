@@ -47,6 +47,8 @@ data class PlayerUiState(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val isDolbyVision: Boolean = false,
+    val fallbackNotice: String? = null,
+    val fallbackNoticeTick: Int = 0,
     val lastLog: String = "",
     val error: String? = null,
 ) {
@@ -79,6 +81,13 @@ class MpvPlayerController(
     private var tlsRetryAttempted: Boolean = false
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var pendingRetryRunnable: Runnable? = null
+    private var videoWatchdogRunnable: Runnable? = null
+    @Volatile
+    private var softDecodeFallbackTried: Boolean = false
+    @Volatile
+    private var legacyVoFallbackTried: Boolean = false
+    @Volatile
+    private var forcedLegacyBackend: Boolean = false
     @Volatile
     private var pendingResumeSec: Double = 0.0
     @Volatile
@@ -155,6 +164,7 @@ class MpvPlayerController(
                     refreshTracks()
                     refreshVideoDimensions()
                     checkAndHandleDolbyVision()
+                    scheduleVideoWatchdog(playbackGen.get())
                     MobilePlayTracer.log(
                         "MPV",
                         "FILE_LOADED surface=${currentSurface != null} w=${_state.value.videoWidth} h=${_state.value.videoHeight} hwdec=${mpv?.getPropertyString("hwdec-current").orEmpty()}",
@@ -171,6 +181,9 @@ class MpvPlayerController(
 
                 MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG -> {
                     refreshVideoDimensions()
+                    if (_state.value.videoWidth > 0 && _state.value.videoHeight > 0) {
+                        cancelVideoWatchdog()
+                    }
                     checkAndHandleDolbyVision()
                 }
 
@@ -295,6 +308,15 @@ class MpvPlayerController(
 
     fun initialize(backend: MpvRenderBackend = _state.value.backend) {
         if (mpv != null) return
+        val effectiveBackend = if (forcedLegacyBackend) MpvRenderBackend.OPENGL_LEGACY else backend
+        val budget = PlaybackBudget.resolve(
+            context = appContext,
+            isSoftwareDecode = preferredHwdec.equals("no", ignoreCase = true),
+        )
+        Log.i(
+            TAG,
+            "init mpv backend=${effectiveBackend.displayName} ram=${String.format(java.util.Locale.US, "%.1fGB", budget.totalRamGb)} demuxerMax=${budget.maxMiB}MiB readahead=${budget.readaheadSecs}s",
+        )
         runCatching {
             Os.setenv("FONTCONFIG_FILE", fontInfo.fontsConf.absolutePath, true)
             Os.setenv("FONTCONFIG_PATH", fontInfo.configDir.absolutePath, true)
@@ -319,9 +341,9 @@ class MpvPlayerController(
         // profile=fast 必须在自定义渲染/HDR 参数之前应用，避免覆盖 tone-mapping / fbo-format 等设置
         instance.setOptionString("profile", "fast")
         instance.setOptionString("osd-level", "0")
-        instance.setOptionString("vo", backend.vo)
+        instance.setOptionString("vo", effectiveBackend.vo)
         instance.setOptionString("gpu-context", "android")
-        instance.setOptionString("gpu-api", backend.gpuApi)
+        instance.setOptionString("gpu-api", effectiveBackend.gpuApi)
         // 使用 16bit 半精度浮点 FBO 保留 HDR10 / HLG / Dolby Vision 10bit 色彩精度，避免 8bit 截断色带
         instance.setOptionString("fbo-format", "rgba16f")
         instance.setOptionString("tone-mapping", "bt.2446a")
@@ -336,8 +358,9 @@ class MpvPlayerController(
         instance.setOptionString("vd-lavc-threads", "0")
         instance.setOptionString("keep-open", "yes")
         instance.setOptionString("cache", "yes")
-        instance.setOptionString("demuxer-max-bytes", "134217728")
-        instance.setOptionString("demuxer-readahead-secs", "60")
+        instance.setOptionString("demuxer-max-bytes", budget.maxBytes.toString())
+        instance.setOptionString("demuxer-max-back-bytes", budget.maxBackBytes.toString())
+        instance.setOptionString("demuxer-readahead-secs", budget.readaheadSecs.toString())
         instance.setOptionString("cache-pause-wait", "0.5")
         instance.setOptionString("network-timeout", "20")
         // multiple_requests=0 禁止 FFmpeg 复用可能已被 STRM/网盘 CDN 关闭的 HTTPS 持久连接，避免 mbedtls_ssl_read -0x0
@@ -374,7 +397,7 @@ class MpvPlayerController(
         instance.observeProperty("video-format", MPVLib.MpvFormat.MPV_FORMAT_STRING)
 
         mpv = instance
-        _state.value = _state.value.copy(isReady = true, backend = backend, error = null)
+        _state.value = _state.value.copy(isReady = true, backend = effectiveBackend, error = null)
 
         currentSurface?.let { instance.attachSurface(it) }
         pendingRequest?.let {
@@ -730,6 +753,9 @@ class MpvPlayerController(
     fun prepareForSwitch() {
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRetryRunnable = null
+        cancelVideoWatchdog()
+        softDecodeFallbackTried = false
+        legacyVoFallbackTried = false
         loadedCurrentFile = false
         stopRequested = true
         awaitingNewStartFile = true
@@ -765,6 +791,9 @@ class MpvPlayerController(
     fun stop() {
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRetryRunnable = null
+        cancelVideoWatchdog()
+        softDecodeFallbackTried = false
+        legacyVoFallbackTried = false
         playbackGen.incrementAndGet()
         playerActive = false
         pausedWaitingSurface = false
@@ -944,11 +973,119 @@ class MpvPlayerController(
             )
             runCatching {
                 instance.setPropertyString("hwdec", "no")
+                val softBudget = PlaybackBudget.resolve(appContext, isSoftwareDecode = true)
+                instance.setPropertyString("demuxer-max-bytes", softBudget.maxBytes.toString())
+                instance.setPropertyString("demuxer-max-back-bytes", softBudget.maxBackBytes.toString())
+                instance.setPropertyString("demuxer-readahead-secs", softBudget.readaheadSecs.toString())
+                if (isDv && softBudget.totalRamGb <= 6.5f) {
+                    instance.setPropertyBoolean("deband", false)
+                }
             }
+            val lowRamDv = isDv && PlaybackBudget.resolve(appContext, isSoftwareDecode = true).totalRamGb <= 6.5f
             _state.value = _state.value.copy(
                 hwdecCurrent = runCatching { instance.getPropertyString("hwdec-current") }.getOrNull().orEmpty(),
+                debandEnabled = if (lowRamDv) false else _state.value.debandEnabled,
             )
+            if (isDv) {
+                emitFallbackNotice("杜比视界片源，已启用软件色调映射与省力缓冲")
+            }
         }
+    }
+
+    private fun cancelVideoWatchdog() {
+        videoWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        videoWatchdogRunnable = null
+    }
+
+    private fun emitFallbackNotice(message: String) {
+        val prev = _state.value
+        _state.value = prev.copy(
+            fallbackNotice = message,
+            fallbackNoticeTick = prev.fallbackNoticeTick + 1,
+        )
+    }
+
+    /**
+     * 起播首帧出画看门狗：
+     * 加载完成后 5.5 秒内若仍无有效视频画面（vo-configured=false 或输出宽高为 0 且帧率为 0），
+     * 自动按「硬解 -> 软解 -> 兼容渲染后端 (vo=gpu)」逐级降级恢复，避免特定机型黑屏有声无画。
+     */
+    private fun scheduleVideoWatchdog(expectedGen: Long) {
+        cancelVideoWatchdog()
+        val runnable = Runnable {
+            if (playbackGen.get() != expectedGen || !playerActive || stopRequested || currentSurface == null) {
+                return@Runnable
+            }
+            val instance = mpv ?: return@Runnable
+            val isPaused = runCatching { instance.getPropertyBoolean("pause") }.getOrNull() == true
+            if (isPaused) return@Runnable
+
+            val hasVideoTrack = runCatching { instance.getPropertyString("vid") }.getOrNull()
+                ?.let { it.isNotBlank() && it != "no" && it != "false" } ?: false
+            if (!hasVideoTrack) return@Runnable
+
+            val voConfigured = runCatching { instance.getPropertyBoolean("vo-configured") }.getOrNull() ?: false
+            val outW = runCatching { instance.getPropertyInt("video-out-params/dw") }.getOrNull() ?: 0
+            val outH = runCatching { instance.getPropertyInt("video-out-params/dh") }.getOrNull() ?: 0
+            val vfFps = runCatching { instance.getPropertyDouble("estimated-vf-fps") }.getOrNull() ?: 0.0
+            val videoShowing = voConfigured && (outW > 0 && outH > 0 || vfFps > 0.5)
+            if (videoShowing) return@Runnable
+
+            val curHw = runCatching { instance.getPropertyString("hwdec-current") }.getOrNull().orEmpty().lowercase()
+            val confHw = runCatching { instance.getPropertyString("hwdec") }.getOrNull().orEmpty().lowercase()
+            val usingHw = (curHw.isNotBlank() && curHw != "no") || (confHw.isNotBlank() && confHw != "no")
+
+            if (!softDecodeFallbackTried && usingHw) {
+                softDecodeFallbackTried = true
+                Log.w(TAG, "Video watchdog triggered (vo=$voConfigured out=${outW}x$outH fps=$vfFps): switching to software decode")
+                MobilePlayTracer.log("MPV-WD", "blackscreen fallback -> hwdec=no")
+                runCatching {
+                    instance.setPropertyString("hwdec", "no")
+                    val softBudget = PlaybackBudget.resolve(appContext, isSoftwareDecode = true)
+                    instance.setPropertyString("demuxer-max-bytes", softBudget.maxBytes.toString())
+                    instance.setPropertyString("demuxer-max-back-bytes", softBudget.maxBackBytes.toString())
+                    val pos = _state.value.positionSec.coerceAtLeast(0.0)
+                    if (pos > 0.5) {
+                        instance.command(arrayOf("seek", pos.toString(), "absolute"))
+                    }
+                }
+                _state.value = _state.value.copy(
+                    hwdecCurrent = runCatching { instance.getPropertyString("hwdec-current") }.getOrNull().orEmpty(),
+                )
+                emitFallbackNotice("检测到画面异常，已自动切换软件解码重试")
+                scheduleVideoWatchdog(expectedGen)
+            } else if (!legacyVoFallbackTried && _state.value.backend != MpvRenderBackend.OPENGL_LEGACY) {
+                legacyVoFallbackTried = true
+                forcedLegacyBackend = true
+                val req = currentRequest ?: return@Runnable
+                val resumePos = _state.value.positionSec.coerceAtLeast(req.startPositionSec)
+                Log.w(TAG, "Video watchdog stage-2 triggered: rebuilding MPV with OPENGL_LEGACY (vo=gpu)")
+                MobilePlayTracer.log("MPV-WD", "blackscreen fallback -> vo=gpu @${resumePos.toInt()}s")
+                emitFallbackNotice("当前渲染模式异常，已自动切换兼容模式播放")
+                rebuildWithLegacyBackend(req.copy(startPositionSec = resumePos))
+            }
+        }
+        videoWatchdogRunnable = runnable
+        mainHandler.postDelayed(runnable, 5_500L)
+    }
+
+    private fun rebuildWithLegacyBackend(resumeRequest: PlaybackRequest) {
+        val surface = currentSurface
+        runCatching {
+            mpv?.let { old ->
+                old.removeObserver(eventObserver)
+                old.removeLogObserver(logObserver)
+                old.detachSurface()
+                old.destroy()
+            }
+        }
+        mpv = null
+        preferredHwdec = "no"
+        initialize(MpvRenderBackend.OPENGL_LEGACY)
+        if (surface != null) {
+            attachSurface(surface, lastSurfaceWidth, lastSurfaceHeight)
+        }
+        load(resumeRequest)
     }
 
     fun setDeband(enabled: Boolean) {

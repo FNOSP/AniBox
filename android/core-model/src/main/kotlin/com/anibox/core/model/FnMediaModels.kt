@@ -302,6 +302,7 @@ data class MpvTrack(
     val codec: String,
     val selected: Boolean,
     val external: Boolean = false,
+    val channels: Int = 0,
 ) {
     val displayLabel: String
         get() {

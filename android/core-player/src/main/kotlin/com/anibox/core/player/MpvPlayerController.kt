@@ -33,6 +33,8 @@ data class PlayerUiState(
     val currentAid: Int = -1,
     val currentSid: Int = -1,
     val subtitleScale: Float = 1.18f,
+    val subtitleDelaySec: Double = 0.0,
+    val subtitleColorPreset: String = "default",
     val backend: MpvRenderBackend = MpvRenderBackend.OPENGL,
     val shaderPreset: ShaderPreset = ShaderPreset.OFF,
     val hwdecCurrent: String = "",
@@ -581,6 +583,7 @@ class MpvPlayerController(
                     codec = obj.optString("codec", ""),
                     selected = selected,
                     external = obj.optBoolean("external", false),
+                    channels = obj.optInt("demux-channel-count", 0),
                 )
                 when (type) {
                     "audio" -> {
@@ -626,6 +629,43 @@ class MpvPlayerController(
         preferredSubtitleScale = clamped
         mpv?.setPropertyDouble("sub-scale", clamped.toDouble())
         _state.value = _state.value.copy(subtitleScale = clamped)
+    }
+
+    /** 控制栏弹出时抬升字幕，收起时落回默认位置（MPV sub-pos：0 顶 ~ 100 底） */
+    fun setSubtitlePos(pos: Int) {
+        val clamped = pos.coerceIn(60, 100)
+        mpv?.setPropertyInt("sub-pos", clamped)
+    }
+
+    /** 字幕时间轴偏移（秒），正值延后、负值提前 */
+    fun setSubtitleDelay(delaySec: Double) {
+        val snapped = (kotlin.math.round(delaySec.coerceIn(-30.0, 30.0) * 10.0) / 10.0)
+        mpv?.setPropertyDouble("sub-delay", snapped)
+        _state.value = _state.value.copy(subtitleDelaySec = snapped)
+    }
+
+    /** 字幕颜色预设：default（原色）/ white（统一白色）/ gold（统一金色） */
+    fun setSubtitleColorPreset(preset: String) {
+        val instance = mpv
+        val normalized = when (preset) {
+            "white", "gold" -> preset
+            else -> "default"
+        }
+        when (normalized) {
+            "white" -> {
+                instance?.setPropertyString("sub-ass-override", "force")
+                instance?.setPropertyString("sub-color", "#FFFFFFFF")
+            }
+            "gold" -> {
+                instance?.setPropertyString("sub-ass-override", "force")
+                instance?.setPropertyString("sub-color", "#FFFFD54F")
+            }
+            else -> {
+                instance?.setPropertyString("sub-ass-override", "no")
+                instance?.setPropertyString("sub-color", "#FFFFFFFF")
+            }
+        }
+        _state.value = _state.value.copy(subtitleColorPreset = normalized)
     }
 
     fun setAspectMode(mode: VideoAspectMode) {
@@ -676,6 +716,11 @@ class MpvPlayerController(
     fun pause() {
         mpv?.setPropertyBoolean("pause", true)
         _state.value = _state.value.copy(isPlaying = false)
+    }
+
+    fun resume() {
+        mpv?.setPropertyBoolean("pause", false)
+        _state.value = _state.value.copy(isPlaying = true)
     }
 
     /**

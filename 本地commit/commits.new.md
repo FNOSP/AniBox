@@ -25674,3 +25674,15 @@ esourcespp.asar`
 - 主要文件：`fpk/src/go/internal/bridge/webapp_login.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/bridge/webapp_account_mode.go`、`fpk/src/go/cmd/fntvplus/main.go`、`fpk/cmd/install_callback`、`fpk/webapp/src/components/shell/LoginGate.tsx`、`fpk/webapp/src/components/shell/LoginGate.css`、`fpk/manifest`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.5.44-all.fpk`（27,788,646 B / 26.50 MB，SHA-256：`6E217624185A09DCE8E69A4A10DEC22544D1AA1A9450F8973D775931F27F10C0`）
 - 验证：`go test ./internal/bridge -run 'TestAccountMode|TestWebappLogin|TestWebappUpdateCheck' -v` 与 `go build ./...` 通过；`build-fpk.exe release --version 1.5.44 --arch all` 通过，双架构 5 项密钥与 `1.5.44`/`.wizard_account_mode_pending`/`lg-brand`/`lg-pwd-toggle` 全量命中
+
+## lc-3000
+
+- 时间：2026-12-21 15:53
+- 摘要：
+  1. 播放器系统媒体联动：新增 `PlayerSystemHooks.kt`，接入 `AudioFocus` 音频焦点管理、耳机/蓝牙断开自动暂停（`ACTION_AUDIO_BECOMING_NOISY`）及 `MediaSession` 蓝牙线控与锁屏状态同步
+  2. 睡眠定时关闭：新增 `PlayerSleepTimer.kt` 与顶部倒计时入口，支持播完本集及 15/30/45/60/90 分钟定时自动暂停并退出
+  3. 字幕避让与微调：扩展 `MpvPlayerController` 支持 `sub-pos` 控制栏弹出自动抬升避让、`sub-delay` 时间轴偏移及颜色预设（原色/统一白色/统一金色）
+  4. 字幕闭环：新增 `OnlineSubtitleClient.kt`（复用 OpenSubtitles/SubDL API 配置在线搜索下载挂载）、`LocalSubtitleFileHelper.kt`（SAF 导入本地 SRT/ASS/VTT 自动探测 UTF-8/UTF-16/GB18030 防乱码）与 `PlayerSubtitleExtraPanel.kt`
+  5. 高频细节：顶部栏新增飞牛片源一键收藏星标，新增 `TrackFormatHelper.kt` 规范化展示音轨与字幕的语言/声道（2.0/5.1/7.1）/编码，复用已有 `PlayerStatusCluster` 时钟与电量显示
+- 主要文件：`PlayerSystemHooks.kt`、`PlayerSleepTimer.kt`、`OnlineSubtitleClient.kt`、`LocalSubtitleFileHelper.kt`、`PlayerSubtitleExtraPanel.kt`、`TrackFormatHelper.kt`、`PlayerScreen.kt`、`PlayerTopBar.kt`、`PlayerSideSheet.kt`、`PlayerBottomPanel.kt`、`MpvPlayerController.kt`、`FnMediaModels.kt`
+- 验证：`:app-mobile:assembleDebug` 构建通过（Build 74）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `F308EFDF2ED9DCEF56C9F29F00C7530AD07621794A46DCDCC49A49947BCC03B8`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `14443`）

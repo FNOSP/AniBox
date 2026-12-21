@@ -4,11 +4,14 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -206,6 +209,12 @@ fun FullPlayerScreen(
     var activeSheet by remember { mutableStateOf<PlayerPanelSheet?>(null) }
     var screenLocked by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableIntStateOf(0) }
+    var sleepPreset by remember { mutableStateOf(SleepTimerPreset.OFF) }
+    var sleepEndElapsedMs by remember { mutableStateOf(0L) }
+    var sleepRemainingMs by remember { mutableStateOf(0L) }
+    var isFavorite by remember { mutableStateOf(false) }
+    var favoriteTargetGuid by remember { mutableStateOf<String?>(null) }
+    var togglingFavorite by remember { mutableStateOf(false) }
 
     var danmakuItems by remember { mutableStateOf<List<DanmakuItem>>(emptyList()) }
     var danmakuConfig by remember(context) { mutableStateOf(danmakuStore.load()) }
@@ -218,6 +227,24 @@ fun FullPlayerScreen(
     var nasSubtitles by remember { mutableStateOf<List<FnTrackItem>>(emptyList()) }
     var activeNasSubGuid by remember { mutableStateOf<String?>(null) }
     var loadingNasSubGuid by remember { mutableStateOf<String?>(null) }
+
+    val localSubPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            LocalSubtitleFileHelper.importFromUri(context, uri)
+                .onSuccess { imported ->
+                    activeNasSubGuid = null
+                    controller.addAssSubtitle(imported.filePath, select = true, title = imported.displayName)
+                    skipToast = "已加载本地字幕：${imported.displayName}"
+                    activeSheet = null
+                }
+                .onFailure { err ->
+                    skipToast = err.message ?: "加载本地字幕失败"
+                }
+        }
+    }
     var nasSubtitlesLoadedForKey by remember { mutableStateOf<String?>(null) }
     var audioRestoredForKey by remember { mutableStateOf<String?>(null) }
     var subtitleAppliedForKey by remember { mutableStateOf<String?>(null) }
@@ -356,10 +383,58 @@ fun FullPlayerScreen(
         val label = listOf(seriesTitle, episodeTag, episodeTitle)
             .filter { it.isNotBlank() }
             .distinct()
-            .joinToString(" · ")
+            .joinToString("  ")
         BackgroundAudioService.currentTitleProvider = { label.ifBlank { "AniBox 后台播放中" } }
         if (playerPref.backgroundAudioEnabled) {
             PlayerPipHelper.disableAutoEnter(activity)
+        }
+    }
+
+    // 控制栏弹出时自动抬升字幕避让，收起时平滑回落底部
+    LaunchedEffect(controlsVisible, screenLocked, isInPipMode, activeSheet, state.isReady) {
+        if (!state.isReady) return@LaunchedEffect
+        val bottomBarVisible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null
+        controller.setSubtitlePos(if (bottomBarVisible) 82 else 100)
+    }
+
+    // 睡眠定时倒计时：到点自动暂停并退出播放页
+    LaunchedEffect(sleepPreset, sleepEndElapsedMs, isExiting) {
+        if (isExiting || sleepPreset == SleepTimerPreset.OFF || sleepPreset == SleepTimerPreset.END_OF_EPISODE) {
+            sleepRemainingMs = 0L
+            return@LaunchedEffect
+        }
+        while (!isExiting && sleepEndElapsedMs > 0L) {
+            val left = sleepEndElapsedMs - SystemClock.elapsedRealtime()
+            if (left <= 0L) {
+                sleepRemainingMs = 0L
+                sleepPreset = SleepTimerPreset.OFF
+                sleepEndElapsedMs = 0L
+                controller.pause()
+                handleExit()
+                break
+            }
+            sleepRemainingMs = left
+            delay(1000L)
+        }
+    }
+
+    // 查询当前飞牛影视片源的收藏状态（供顶部一键收藏按钮展示与切换）
+    LaunchedEffect(currentGuid, session?.token, activeDirectRequest?.url) {
+        val guid = currentGuid
+        if (guid.isNullOrBlank() || session == null || repository == null || activeDirectRequest != null) {
+            favoriteTargetGuid = null
+            isFavorite = false
+            return@LaunchedEffect
+        }
+        runCatching { repository.fetchItemDetail(session, guid) }.getOrNull()?.let { item ->
+            val target = item.parentGuid.takeIf { it.isNotBlank() && item.episodeNumber > 0 } ?: item.guid
+            favoriteTargetGuid = target
+            if (target == item.guid) {
+                isFavorite = item.isFavorite
+            } else {
+                val parent = runCatching { repository.fetchItemDetail(session, target) }.getOrNull()
+                isFavorite = parent?.isFavorite ?: item.isFavorite
+            }
         }
     }
 
@@ -1072,6 +1147,51 @@ fun FullPlayerScreen(
         if (currentIndex >= 0 && currentIndex + 1 < episodes.size) episodes[currentIndex + 1] else null
     }
 
+    // 系统级媒体联动：音频焦点管理 + 耳机/蓝牙断开自动暂停 + MediaSession 蓝牙线控
+    val systemHooks = remember(controller) {
+        PlayerSystemHooks(
+            context = context,
+            onPlay = { controller.resume() },
+            onPause = { controller.pause() },
+            onSeekToSec = { sec -> controller.seekTo(sec) },
+            onSkipNext = {
+                if (onlinePlayContext != null) {
+                    val nextIdx = activeOnlineIndex + 1
+                    if (nextIdx in onlinePlayContext.episodes.indices) {
+                        switchOnlineEpisode(nextIdx)
+                    }
+                } else {
+                    nextEpisode?.let { currentGuid = it.guid }
+                }
+            },
+            isCurrentlyPlaying = { controller.state.value.isPlaying },
+        )
+    }
+    DisposableEffect(systemHooks) {
+        systemHooks.install()
+        onDispose { systemHooks.release() }
+    }
+    LaunchedEffect(seriesTitle, episodeTag, episodeTitle, state.durationSec) {
+        val title = listOf(seriesTitle, episodeTag, episodeTitle)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("  ")
+        systemHooks.updateMetadata(title, state.durationSec)
+    }
+    LaunchedEffect(state.isPlaying, state.speed, nextEpisode?.guid, activeOnlineIndex) {
+        val hasNext = if (onlinePlayContext != null) {
+            (activeOnlineIndex + 1) in onlinePlayContext.episodes.indices
+        } else {
+            nextEpisode != null
+        }
+        systemHooks.updatePlaybackState(
+            isPlaying = state.isPlaying,
+            positionSec = state.positionSec,
+            speed = state.speed,
+            hasNext = hasNext,
+        )
+    }
+
     // 加载当前作品持久化的片头/片尾跳过配置
     LaunchedEffect(seriesTitle) {
         val key = seriesTitle.ifBlank { currentGuid.orEmpty() }
@@ -1105,6 +1225,14 @@ fun FullPlayerScreen(
         if (loadedMediaKey != key) return@LaunchedEffect
         if (autoAdvancedForGuid == key) return@LaunchedEffect
         autoAdvancedForGuid = key
+
+        if (sleepPreset == SleepTimerPreset.END_OF_EPISODE) {
+            sleepPreset = SleepTimerPreset.OFF
+            sleepEndElapsedMs = 0L
+            controller.pause()
+            handleExit()
+            return@LaunchedEffect
+        }
 
         if (!playerPref.autoPlayNext) {
             controlsVisible = true
@@ -1601,13 +1729,45 @@ fun FullPlayerScreen(
                 .align(Alignment.TopCenter)
                 .displayCutoutPadding(),
         ) {
+            val sleepBadge = when (sleepPreset) {
+                SleepTimerPreset.OFF -> ""
+                SleepTimerPreset.END_OF_EPISODE -> "本集"
+                else -> formatSleepCountdown(sleepRemainingMs)
+            }
             PlayerTopBar(
                 episodeTag = episodeTag,
                 episodeTitle = episodeTitle,
                 shaderPreset = state.shaderPreset,
                 showRotateButton = !isTabletDevice,
+                showFavoriteButton = favoriteTargetGuid != null && session != null && repository != null,
+                isFavorite = isFavorite,
+                sleepBadgeText = sleepBadge,
                 backgroundAudioEnabled = playerPref.backgroundAudioEnabled,
                 onBack = handleExit,
+                onToggleFavorite = {
+                    val target = favoriteTargetGuid
+                    if (!togglingFavorite && !target.isNullOrBlank() && session != null && repository != null) {
+                        val nextFav = !isFavorite
+                        togglingFavorite = true
+                        isFavorite = nextFav
+                        interactionTick++
+                        scope.launch {
+                            repository.setItemFavorite(session, target, nextFav)
+                                .onSuccess {
+                                    skipToast = if (nextFav) "已加入收藏" else "已取消收藏"
+                                }
+                                .onFailure { err ->
+                                    isFavorite = !nextFav
+                                    skipToast = err.message ?: "收藏状态更新失败"
+                                }
+                            togglingFavorite = false
+                        }
+                    }
+                },
+                onOpenSleep = {
+                    activeSheet = PlayerPanelSheet.SLEEP
+                    interactionTick++
+                },
                 onToggleBackgroundAudio = {
                     val next = playerPref.copy(backgroundAudioEnabled = !playerPref.backgroundAudioEnabled)
                     playerPref = next
@@ -1739,6 +1899,25 @@ fun FullPlayerScreen(
                     activeQualityId = activeQualityId,
                     switchingQuality = switchingQuality,
                     skipConfig = skipConfig,
+                    sleepPreset = sleepPreset,
+                    sleepRemainingMs = sleepRemainingMs,
+                    onSelectSleepPreset = { preset ->
+                        sleepPreset = preset
+                        if (preset.minutes > 0) {
+                            val durMs = preset.minutes * 60_000L
+                            sleepEndElapsedMs = SystemClock.elapsedRealtime() + durMs
+                            sleepRemainingMs = durMs
+                            skipToast = "已设定 ${preset.label}后自动关闭"
+                        } else {
+                            sleepEndElapsedMs = 0L
+                            sleepRemainingMs = 0L
+                            skipToast = when (preset) {
+                                SleepTimerPreset.END_OF_EPISODE -> "将在本集播完后自动关闭"
+                                else -> "已关闭定时关闭"
+                            }
+                        }
+                        activeSheet = null
+                    },
                     episodes = episodes,
                     currentGuid = currentGuid,
                     onSelectShader = {
@@ -1830,6 +2009,21 @@ fun FullPlayerScreen(
                     onChangeSubtitleScale = { scale ->
                         controller.setSubtitleScale(scale)
                         onSubtitleScaleChanged(scale)
+                    },
+                    onChangeSubtitleDelay = { delaySec ->
+                        controller.setSubtitleDelay(delaySec)
+                    },
+                    onChangeSubtitleColorPreset = { preset ->
+                        controller.setSubtitleColorPreset(preset)
+                    },
+                    onImportLocalSubtitle = {
+                        localSubPicker.launch(arrayOf("*/*"))
+                    },
+                    onApplyOnlineSubtitle = { imported ->
+                        activeNasSubGuid = null
+                        controller.addAssSubtitle(imported.filePath, select = true, title = imported.displayName)
+                        skipToast = "已挂载在线字幕：${imported.displayName}"
+                        activeSheet = null
                     },
                     onSelectVersion = { ver ->
                         val guid = currentGuid

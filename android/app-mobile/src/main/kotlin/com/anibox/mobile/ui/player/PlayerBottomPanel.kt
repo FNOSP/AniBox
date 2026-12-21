@@ -59,6 +59,7 @@ enum class PlayerPanelSheet {
     SHADER,
     SPEED,
     SKIP,
+    SLEEP,
     EPISODES,
     STATS,
 }

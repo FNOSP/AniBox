@@ -192,7 +192,9 @@ fun ProfilePlatformCard(
                                 scope.launch {
                                     traktSyncBusy = true
                                     traktProgress = TraktSyncProgress("scanning", "准备扫描飞牛媒体库…", 2)
-                                    val libItems = repository.fetchAllLibraryItems(session, force = false)
+                                    val libItems = runCatching {
+                                        repository.fetchAllLibraryItems(session, force = false)
+                                    }.getOrDefault(emptyList())
                                     traktClient.syncLibraryHistory(libItems) { prog ->
                                         traktProgress = prog
                                     }

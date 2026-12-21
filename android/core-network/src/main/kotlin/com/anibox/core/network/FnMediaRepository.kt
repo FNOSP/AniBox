@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
@@ -74,8 +75,8 @@ class FnMediaRepository(
         val posterPath: String? = null,
     )
 
-    suspend fun loadHomeData(session: FnSession): Result<FnHomeData> = coroutineScope {
-        runCatching {
+    suspend fun loadHomeData(session: FnSession): Result<FnHomeData> = runCatching {
+        supervisorScope {
             val libsDeferred = async { fetchLibraries(session) }
             val continueDeferred = async { runCatching { fetchContinueWatching(session) }.getOrDefault(emptyList()) }
             // 对齐桌面端 src-tauri/src/lib.rs::get_carousel_items：

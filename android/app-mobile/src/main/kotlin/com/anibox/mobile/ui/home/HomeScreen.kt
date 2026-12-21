@@ -130,7 +130,7 @@ fun HomeScreen(
                         }.joinToString(" | "),
                     )
                     if (tmdbLogoClient.isConfigured && data.heroItems.isNotEmpty()) {
-                        coroutineScope {
+                        kotlinx.coroutines.supervisorScope {
                             data.heroItems.forEach { hero ->
                                 launch {
                                     val isMovie = hero.type == "Movie"
@@ -190,6 +190,9 @@ fun HomeScreen(
                         }
                     }
                 }
+        } catch (err: Exception) {
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            connectionManager?.reportFailure(session, err)
         } finally {
             isRefreshing = false
             initialLoadDone = true

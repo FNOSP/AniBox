@@ -114,10 +114,12 @@ func NewServer(d Deps) *Server {
 		http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 	})
 
-	// 2e) 飞牛 OAuth 授权回调（位于 gatewayPrefix /app/anibox 下）：
-	//      服务端直接用 code 换取 Trim-MC-token 并按当前 X-Trim-Userid 加密绑定存储 + 写同源 Cookie，
+	// 2e) 飞牛 OAuth 授权回调（同时兼容 /v/oauth/result 与 /app/anibox/oauth/result）：
+	//      服务端直接用 code 换取 Trim-MC-token 并按当前账号模式绑定存储 + 写同源 Cookie，
 	//      然后干净 302 回 /app/anibox/web/（授权码不暴露给浏览器历史）。
 	mux.HandleFunc("/app/anibox/oauth/result", br.HandleWebappOAuthCallback)
+	mux.HandleFunc("/v/oauth/result", br.HandleWebappOAuthCallback)
+	mux.HandleFunc("/app/anibox/v/oauth/result", br.HandleWebappOAuthCallback)
 
 	// 2d) [fpk-webapp] 网页端图片代理：/app/anibox/img/（按当前用户隔离取 NAS token）。
 	imgCache := filepath.Join(d.VarDir, "imgcache")

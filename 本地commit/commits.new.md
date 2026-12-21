@@ -25718,3 +25718,15 @@ esourcespp.asar`
   3. 超分线条锐化叠加：`ShaderChainBuilder` 新增 `appendDeblur` 叠加 `adaptive_sharpen_RT.glsl`，配合 `setShaderDeblur` 开关增强动漫线条清晰度
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/ShaderChainBuilder.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerQualitySheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSideSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
 - 验证：`:app-mobile:assembleDebug` 构建通过（Build 76）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `766B7A5211B1E906FCD20B4F7FD81A6E637DBD0D2C33CDEF3FDA580DEA02D12D`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `14995`）
+
+
+## lc-3004
+
+- 时间：2026-12-21 16:09
+- 摘要：
+  1. FN ID 登录改为对齐手机端的飞牛官方页跳转授权：`LoginGate.tsx` 的 FN ID 标签页仅保留「输入 FN ID + 前往飞牛登录」按钮，不再在本页要求输入账号密码；点击后经 `POST /app/anibox/api/bridge/webapp/fnid-oauth-start` 拼装与手机端一致的干净官方授权链接 `<targetBase>/signin?client_id=<appId>&redirect_uri=<origin>/v/oauth/result`（`state` 与 `targetBase` 存入短时 HttpOnly Cookie `anibox_oauth_ctx`，无多余 query 参数避免飞牛 SPA 黑屏）。
+  2. 回调换票与多用户身份缓存：`proxy.go` 直接挂载 `/v/oauth/result` 与 `/app/anibox/v/oauth/result` 到 `HandleWebappOAuthCallback`，换票成功后自动写入当前浏览器 `anibox_fn_token` 并解析缓存飞牛用户身份以支持多人模式隔离。
+  3. Web 端（fpk）升版打包至 `1.5.46`：构建并校验双架构二合一包 `D:\GitHub\AniBox\release\AniBox-1.5.46-all.fpk`。
+- 主要文件：`fpk/src/go/internal/bridge/webapp_fnid.go`、`fpk/src/go/internal/bridge/webapp_oauth.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/proxy/proxy.go`、`fpk/webapp/src/components/shell/LoginGate.tsx`、`fpk/manifest`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.5.46-all.fpk`（28,219,107 B / 26.91 MB，SHA-256：`97491BC15DA0EB0D1E075BD547E8A80D9BC52540B38E53699C8EED50121D5460`）
+- 验证：`go test ./internal/bridge -run 'TestAccountMode|TestWebappLogin|TestQuickOAuth|TestWebappUpdateCheck' -v` 与 `go build ./...` 通过；`build-fpk.exe release --version 1.5.46 --arch all` 通过，双架构 5 项密钥与 `1.5.46`/`webapp/fnid-oauth-start`/`/v/oauth/result`/`anibox_oauth_ctx` 全量命中

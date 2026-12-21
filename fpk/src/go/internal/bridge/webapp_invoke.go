@@ -81,9 +81,9 @@ func (a webappArgs) raw(key string) json.RawMessage {
 // MountWebapp 把 webapp 命令族挂到 bridge 路由（Mount 末尾调用）。
 func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/invoke", b.webappInvoke)
-	// 账号密码直连登录桥、FN ID 登录、飞牛快捷授权入口与注销接口
+	// 账号密码直连登录桥、FN ID 飞牛官方页授权跳转、飞牛快捷授权入口与注销接口
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/login", b.handleWebappLogin)
-	mux.HandleFunc("/app/anibox/api/bridge/webapp/fnid-login", b.handleWebappFnIdLogin)
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/fnid-oauth-start", b.handleWebappFnIdOAuthStart)
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/logout", b.handleWebappLogout)
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
 	// 账号使用模式（单人直连 vs 多人独立浏览器）读写与切换

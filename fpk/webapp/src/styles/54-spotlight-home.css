@@ -100,11 +100,27 @@
 .sphot-hero {
   position: relative;
   width: 100%;
+  /* 严格贴齐当前视口高度（不再用 min-height:700px 撑破矮屏/高 DPI 浏览器窗口），
+     确保贴底的「继续观看」模块完整显示在首屏最底边而不被截断。 */
   height: 100vh;
-  min-height: 700px;
+  height: 100dvh;
+  min-height: 0;
   overflow: hidden;
   background: #0a0a0e;
   isolation: isolate;
+}
+
+/* 矮屏/高 DPI 浏览器窗口紧凑避让：确保主舞台与完整贴底「继续观看」零重叠 */
+@media (max-height: 720px) {
+  .sphot-hero.has-continue .sphot-deck {
+    bottom: calc(var(--sphot-cont-h, 220px) + 10px);
+  }
+  .sphot-poster-card {
+    width: clamp(104px, 9.2vw, 136px);
+  }
+  .sphot-overview {
+    -webkit-line-clamp: 2;
+  }
 }
 
 /* 裸首页（游客态无库与记录）：锁满一屏，不撑多余高度 */

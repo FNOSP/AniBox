@@ -422,10 +422,11 @@ export function canDirectPlayNative(
     return { supported: false, reason: "强制 SDR 映射" };
   }
 
-  // 0b) STRM 直连放行（对齐飞牛官方 A2/FZ(9001)）：
-  //     许多 STRM 文件未完全探测出 wrapper/codec，或经云盘直链下发标准 MP4/MKV；
-  //     除明确不可直连的致命组合外，优先放行原画直连（起播失败仍有 8s 看门狗与 onerror 自动无感回退转码）。
-  if (input.isStrm) {
+  // 0b) 网盘直连 / STRM 优先放行（对齐飞牛官方「网盘直连播放（推荐）」与桌面端逻辑）：
+  //     涵盖飞牛挂载的夸克网盘（cloud_storage_type=4）、115、阿里云盘、百度网盘及 STRM（9001）；
+  //     除明确不可直连的致命组合（RExt、不支持的音频/容器、需色调映射的 HDR/DV）外，一律优先走网盘直连，
+  //     避免落入 NAS 单线程中转/转码导致黑屏几十秒或触发网盘限速（起播失败仍有看门狗自动无感回退转码）。
+  if (input.isStrm || input.hasDirectLink) {
     if (isHevcRext(profile)) return { supported: false, reason: "RExt 色度采样需转码" };
     if (container === "mkv" && !caps.containers.mkv) {
       return { supported: false, reason: "浏览器不支持 MKV 原生直连" };

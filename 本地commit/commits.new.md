@@ -25379,3 +25379,14 @@ esourcespp.asar`
   3. 扩展 Web 播放器弹幕字号预设：`MpvDanmakuStylePanel.tsx`、`MpvMenusContent.ts` 与 `60-player.css` 将字号预设从 4 档扩展为 8 档（`18 / 22 / 26 / 30 / 34 / 38 / 44 / 50px`），面板采用 4 列 × 2 行网格整齐排布
 - 主要文件：`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/subtitles/pickPreferredSubtitle.ts`、`fpk/webapp/src/player/components/MpvDanmakuStylePanel.tsx`、`fpk/webapp/src/player/components/MpvMenusContent.ts`、`fpk/webapp/src/styles/60-player.css`
 - 验证：`fpk/webapp` 下 `npm run build`（`tsc --noEmit -p tsconfig.build.json && vite build`）通过（0 错误）
+
+
+## lc-2974
+
+- 时间：2026-12-21 11:38
+- 摘要：
+  1. Go 桥接后端：`webapp_invoke.go` 新增 `fnos_subtitle_search`（`POST /v/api/v1/subtitle/search`）与 `fnos_subtitle_download`（`POST /v/api/v1/subtitle/download`）两个飞牛原生在线字幕搜索/下载命令（完整 Authx 签名，下载直接落盘 NAS 媒体库）
+  2. Web 前端字幕搜索弹窗升级：`SubtitlePickerModal.tsx` 支持「飞牛字幕（简/繁/英/日）+ 全网六源搜索」双标签切换，新增全屏安全挂载容器 `portalContainer` 及飞牛/全网下载后的播放器实时挂载回调；`platform/index.ts` 注册新命令并保留 `subtitle_download` 返回的 base64 字幕字节
+  3. Web 播放器与详情页接入：`MpvMenusContent.ts` 字幕菜单新增「搜索在线字幕…」入口；`PlaybackManager.ts` 暴露 `mediaGuid` 并提供 `appendExternalSubtitleTrack`；`PlayerPage.tsx` 接入弹窗并在下载后实时解码/加载挂载到当前播放画面；`DetailView.tsx` 同步透传当前 `mediaGuid` 支持详情页直接搜索飞牛官方字幕
+- 主要文件：`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/webapp/src/platform/index.ts`、`fpk/webapp/src/components/common/SubtitlePickerModal.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/components/MpvMenusContent.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`
+- 验证：`go build ./internal/bridge/...` 通过；`fpk/webapp` 下 `npm run build`（`tsc --noEmit -p tsconfig.build.json && vite build`）通过（0 错误）

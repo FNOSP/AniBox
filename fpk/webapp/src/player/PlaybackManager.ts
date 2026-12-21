@@ -95,6 +95,8 @@ export interface PlaybackSnapshot {
   forcedSdrActive: boolean;
   currentAudioGuid: string;
   currentBurnInSubGuid: string;
+  /** 当前播放文件的 media_guid（供飞牛原生在线字幕搜索/下载使用） */
+  mediaGuid: string;
   /** 服务端内嵌字幕模式：none=无，vtt=HLS WebVTT 分片轨（可自定义样式），burnin=位图硬烧录 */
   currentServerSubMode: "none" | "vtt" | "burnin";
   isStrm: boolean;
@@ -1329,6 +1331,14 @@ export class PlaybackManager {
     return `${this.currentHeight}p`;
   }
 
+  /** 飞牛原生在线字幕下载成功后，将其即时追加到当前字幕轨列表并刷新快照 */
+  appendExternalSubtitleTrack(track: TrackDesc): void {
+    if (!track.guid) return;
+    if (this.subtitleTracks.some((t) => t.guid === track.guid)) return;
+    this.subtitleTracks = [...this.subtitleTracks, { ...track, isExternal: true }];
+    this.emitSnapshot();
+  }
+
   snapshot(): PlaybackSnapshot {
     return {
       badge: this.badge,
@@ -1342,6 +1352,7 @@ export class PlaybackManager {
       forcedSdrActive: this.forcedSdrActive,
       currentAudioGuid: this.currentAudioGuid,
       currentBurnInSubGuid: this.currentBurnInSubGuid,
+      mediaGuid: String(this.qualities?.mediaGuid ?? this.target?.mediaGuid ?? this.playInfo?.media_guid ?? ""),
       currentServerSubMode: this.currentServerSubMode,
       isStrm: this.isStrm,
       audioTracks: this.audioTracks,

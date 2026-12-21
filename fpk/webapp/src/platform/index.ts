@@ -64,6 +64,8 @@ const WEBAPP_CMDS: Record<string, (args: any) => any> = {
   get_media_versions: (a) => ({ guid: a?.guid }),
   get_stream_list: (a) => ({ guid: a?.guid }),
   play_info: (a) => ({ guid: a?.guid ?? a?.itemGuid, mediaGuid: a?.mediaGuid }),
+  fnos_subtitle_search: (a) => ({ mediaGuid: a?.mediaGuid, lan: a?.lan ?? "zh-CN" }),
+  fnos_subtitle_download: (a) => ({ mediaGuid: a?.mediaGuid, trimId: a?.trimId }),
   get_favorites: (a) => ({ body: a?.body }),
   favorite_get: (a) => ({ guid: a?.guid }),
   favorite_toggle: (a) => ({ payload: a?.payload ?? a }),
@@ -681,14 +683,14 @@ export async function invoke<T = unknown>(cmd: string, args?: any, ...rest: any[
     const r = await apiPost("/app/anibox/api/bridge/webapp/desktop/invoke", { cmd, args: payload });
     if (r && r.ok === false && r.error) throw new Error(String(r.error));
     const resp = r as { mounted?: boolean; title?: string; data?: string };
-    // 网页端无本地缓存目录：base64 留 localStorage（同名字幕下次播放可复用；超出配额静默跳过）
+    // 网页端无本地缓存目录：base64 留 localStorage 备忘，同时原样返回 data 给调用方供播放器即时挂载
     if (resp?.data) {
       try {
         localStorage.setItem(`fntv:subtitle:${resp.title ?? "sub"}`, resp.data);
-        return { mounted: false, title: resp.title } as T;
       } catch {
         /* 容量超限：仍返回原始响应 */
       }
+      return { mounted: false, title: resp.title, data: resp.data } as T;
     }
     return r as T;
   }

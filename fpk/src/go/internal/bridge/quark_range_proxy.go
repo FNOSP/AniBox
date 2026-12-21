@@ -204,9 +204,9 @@ func (b *Bridge) tryServeQuarkChunkedDirect(
 	w http.ResponseWriter,
 	r *http.Request,
 	dl directLinkEntry,
-	_ string,
+	ext string,
 ) bool {
-	return tryServeFpkQuarkChunked(w, r, dl.URL, dl.Cookie, dl.UserAgent, dl.Referer, dl.Origin)
+	return tryServeFpkQuarkChunked(w, r, dl.URL, dl.Cookie, dl.UserAgent, dl.Referer, dl.Origin, ext)
 }
 
 // tryServeFpkQuarkChunked 对非 M3U8 夸克直链执行 10MiB × 3 并发边下边吐滑窗代理。
@@ -219,6 +219,7 @@ func tryServeFpkQuarkChunked(
 	ua string,
 	referer string,
 	origin string,
+	ext string,
 ) bool {
 	if r.Method != http.MethodGet {
 		return false
@@ -269,7 +270,13 @@ func tryServeFpkQuarkChunked(
 	}
 
 	parts := splitFpkQuarkRange(reqRange, fpkQuarkChunkSize)
-	w.Header().Set("Content-Type", meta.ContentType)
+	outCT := meta.ContentType
+	if outCT == "" || strings.Contains(strings.ToLower(outCT), "octet-stream") {
+		if guessed := mimeForVideoExt(ext); guessed != "" {
+			outCT = guessed
+		}
+	}
+	w.Header().Set("Content-Type", outCT)
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Length", strconv.FormatInt(reqRange.Len(), 10))

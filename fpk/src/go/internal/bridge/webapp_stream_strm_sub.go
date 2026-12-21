@@ -21,6 +21,12 @@ const (
 	fnCloudTypeSTRM  = 9001
 )
 
+type directLinkVariant struct {
+	URL        string
+	Resolution string
+	IsM3u8     bool
+}
+
 type directLinkEntry struct {
 	URL       string
 	UserAgent string
@@ -29,6 +35,7 @@ type directLinkEntry struct {
 	Origin    string
 	IsM3u8    bool
 	CloudType int
+	Variants  []directLinkVariant
 	ExpiresAt time.Time
 }
 
@@ -166,6 +173,22 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 			referer = "https://pan.quark.cn/"
 		}
 	}
+	variants := make([]directLinkVariant, 0, len(validDL))
+	for _, m := range validDL {
+		uStr := strings.TrimSpace(strAt(m, "url"))
+		if uStr == "" {
+			continue
+		}
+		m3u8, _ := m["is_m3u8"].(bool)
+		if !m3u8 && strings.Contains(strings.ToLower(uStr), ".m3u8") {
+			m3u8 = true
+		}
+		variants = append(variants, directLinkVariant{
+			URL:        uStr,
+			Resolution: strings.TrimSpace(strAt(m, "resolution")),
+			IsM3u8:     m3u8,
+		})
+	}
 	now := time.Now()
 	directLinkMu.Lock()
 	defer directLinkMu.Unlock()
@@ -182,6 +205,7 @@ func cacheDirectLinkFromStream(scope, mediaGUID string, st map[string]any) {
 		Origin:    origin,
 		IsM3u8:    isM3u8,
 		CloudType: cloudType,
+		Variants:  variants,
 		ExpiresAt: now.Add(15 * time.Minute),
 	}
 }
@@ -359,6 +383,17 @@ func (b *Bridge) handleStreamDirectHls(w http.ResponseWriter, r *http.Request, g
 	}
 	scope := gateway.FromContext(r.Context()).ScopeKey()
 	entry, ok := b.resolveDirectLinkForMedia(r, creds, scope, mediaGUID)
+	if ok && len(entry.Variants) > 0 {
+		if idxStr := strings.TrimSpace(r.URL.Query().Get("directLinkQualityIndex")); idxStr != "" {
+			if idx := atoiSafe(idxStr); idx >= 0 && idx < len(entry.Variants) {
+				v := entry.Variants[idx]
+				if v.URL != "" {
+					entry.URL = v.URL
+					entry.IsM3u8 = v.IsM3u8
+				}
+			}
+		}
+	}
 	if !ok || entry.URL == "" {
 		writeErr(w, http.StatusNotFound, "未找到可用的 STRM/网盘直链")
 		return

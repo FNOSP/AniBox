@@ -30,20 +30,28 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Animation
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -292,7 +300,70 @@ fun ProfileScreen(
         ),
     )
 
+    val playbackSummary = buildString {
+        append(playerPrefs.hwdecMode.displayName)
+        if (playerPrefs.defaultShader != ShaderPreset.OFF) {
+            append(" / ")
+            append(playerPrefs.defaultShader.displayName)
+        }
+    }
+    val offlineSummary = run {
+        val done = offlineTasks.count { it.status == com.anibox.mobile.offline.OfflineDownloadStatus.COMPLETED }
+        val active = offlineTasks.count {
+            it.status == com.anibox.mobile.offline.OfflineDownloadStatus.DOWNLOADING ||
+                it.status == com.anibox.mobile.offline.OfflineDownloadStatus.QUEUED
+        }
+        when {
+            active > 0 -> "下载中 $active"
+            done > 0 -> "$done 集"
+            else -> null
+        }
+    }
+    fun clearPosterCacheNow() {
+        scope.launch {
+            val freed = withContext(Dispatchers.IO) {
+                PosterCacheManager.clearPosterCache(context)
+            }
+            posterCacheBytes = withContext(Dispatchers.IO) {
+                PosterCacheManager.computePosterCacheBytes(context)
+            }
+            posterCacheClearedHint = "已释放 ${formatCacheSize(freed)}"
+        }
+    }
+
     val mediaGroupRows = listOf(
+        SettingsRowSpec(
+            title = "播放设置",
+            keywords = "play player shader hwdec subtitle speed gesture 播放 解码 硬解 超分 字幕 倍速 手势 连播",
+            trailingText = playbackSummary,
+            icon = Icons.Rounded.PlayArrow,
+            iconBgColor = Color(0xFFFF7A1A),
+            onClick = { showPlaybackSettingsPage = true },
+        ),
+        SettingsRowSpec(
+            title = "弹幕设置",
+            keywords = "danmaku bilibili dandanplay 弹幕 弹弹 预览 屏蔽",
+            trailingText = if (danmakuConfig.enabled) "开" else "关",
+            icon = Icons.Rounded.ChatBubbleOutline,
+            iconBgColor = Color(0xFF5E5CE6),
+            onClick = { showDanmakuDialog = true },
+        ),
+        SettingsRowSpec(
+            title = "在线字幕 / 字幕 API",
+            keywords = "subtitle opensubtitles subdl api 在线字幕 字幕 密钥",
+            trailingText = subtitleApiConfig.summaryText(),
+            icon = Icons.Rounded.ClosedCaption,
+            iconBgColor = Color(0xFF30D158),
+            onClick = { showSubtitleApiPage = true },
+        ),
+        SettingsRowSpec(
+            title = "离线缓存",
+            keywords = "offline download cache 离线 缓存 下载 本地",
+            trailingText = offlineSummary,
+            icon = Icons.Rounded.Downloading,
+            iconBgColor = Color(0xFF00A2C7),
+            onClick = { showOfflineDialog = true },
+        ),
         SettingsRowSpec(
             title = "在线源",
             keywords = "tvbox webrs maccms t4 xml 在线源 采集 订阅 爬虫",
@@ -301,40 +372,51 @@ fun ProfileScreen(
             iconBgColor = Color(0xFF0090FF),
             onClick = { showTvboxDialog = true },
         ),
+    )
+
+    val displaySearchRows = listOf(
         SettingsRowSpec(
-            title = "离线缓存",
-            keywords = "offline download cache 离线 缓存 下载 弹幕 本地",
-            trailingText = run {
-                val done = offlineTasks.count { it.status == com.anibox.mobile.offline.OfflineDownloadStatus.COMPLETED }
-                val active = offlineTasks.count {
-                    it.status == com.anibox.mobile.offline.OfflineDownloadStatus.DOWNLOADING ||
-                        it.status == com.anibox.mobile.offline.OfflineDownloadStatus.QUEUED
-                }
-                when {
-                    active > 0 -> "下载中 $active"
-                    done > 0 -> "$done 集"
-                    else -> null
-                }
-            },
-            icon = Icons.Rounded.Downloading,
-            iconBgColor = Color(0xFF00A2C7),
-            onClick = { showOfflineDialog = true },
-        ),
-        SettingsRowSpec(
-            title = "弹幕与源",
-            keywords = "danmaku bilibili dandanplay 弹幕 弹弹",
-            trailingText = danmakuStatus,
-            icon = Icons.Rounded.ChatBubbleOutline,
-            iconBgColor = Color(0xFFF76B15),
-            onClick = { showDanmakuDialog = true },
-        ),
-        SettingsRowSpec(
-            title = "应用设置",
-            keywords = "settings player shader hwdec cache theme backup subtitle opensubtitles subdl perf 播放 弹幕 在线字幕 字幕API 界面性能 流畅 动效 海报缓存 主题 备份 评分 关于",
-            trailingText = settingsStatus,
-            icon = Icons.Rounded.Settings,
-            iconBgColor = Color(0xFF6E56CF),
+            title = "外观主题",
+            keywords = "theme dark light system 主题 深色 浅色 跟随系统",
+            trailingText = themeMode.displayName,
+            icon = Icons.Rounded.Palette,
+            iconBgColor = Color(0xFF636366),
             onClick = { showSettingsDialog = true },
+        ),
+        SettingsRowSpec(
+            title = "界面性能",
+            keywords = "performance smooth quality 性能 流畅 效果 模糊",
+            trailingText = uiPerfConfig.mode.displayName,
+            icon = Icons.Rounded.Speed,
+            iconBgColor = Color(0xFF0A84FF),
+            onClick = { showSettingsDialog = true },
+        ),
+        SettingsRowSpec(
+            title = "多平台评分显示",
+            keywords = "rating tmdb imdb trakt letterboxd 评分 豆瓣 烂番茄",
+            trailingText = ratingDisplayConfig.summaryText(),
+            icon = Icons.Rounded.Star,
+            iconBgColor = Color(0xFFF5B724),
+            onClick = { showRatingDisplayDialog = true },
+        ),
+    )
+
+    val cacheDataRows = listOf(
+        SettingsRowSpec(
+            title = "清理海报缓存",
+            keywords = "poster cache clear 海报 缓存 清理 图片",
+            subtitle = posterCacheClearedHint,
+            trailingText = formatCacheSize(posterCacheBytes),
+            icon = Icons.Rounded.DeleteOutline,
+            iconBgColor = Color(0xFFFF9F0A),
+            onClick = { clearPosterCacheNow() },
+        ),
+        SettingsRowSpec(
+            title = "配置备份与恢复",
+            keywords = "backup restore export import 备份 恢复 迁移 导出",
+            icon = Icons.Rounded.Backup,
+            iconBgColor = Color(0xFF12A594),
+            onClick = { showBackupDialog = true },
         ),
     )
 
@@ -360,13 +442,6 @@ fun ProfileScreen(
             onClick = { showFeedbackDialog = true },
         ),
         SettingsRowSpec(
-            title = "赞赏支持",
-            keywords = "sponsor donate 赞赏 发电 捐赠",
-            icon = Icons.Rounded.Favorite,
-            iconBgColor = Color(0xFFE93D82),
-            onClick = { showSponsorDialog = true },
-        ),
-        SettingsRowSpec(
             title = "检查更新",
             keywords = "update version 更新 版本",
             trailingText = updateStatus,
@@ -376,11 +451,26 @@ fun ProfileScreen(
             onClick = { showUpdateDialog = true },
         ),
         SettingsRowSpec(
+            title = "赞赏支持",
+            keywords = "sponsor donate 赞赏 发电 捐赠",
+            icon = Icons.Rounded.Favorite,
+            iconBgColor = Color(0xFFE93D82),
+            onClick = { showSponsorDialog = true },
+        ),
+        SettingsRowSpec(
             title = "隐私说明",
             keywords = "privacy 隐私 权限 本地",
             icon = Icons.Rounded.VerifiedUser,
             iconBgColor = Color(0xFF687076),
             onClick = { showPrivacyDialog = true },
+        ),
+        SettingsRowSpec(
+            title = "关于 AniBox",
+            keywords = "about version 关于 版本",
+            trailingText = "v${BuildConfig.VERSION_NAME}",
+            icon = Icons.Rounded.Info,
+            iconBgColor = Color(0xFF8E8E93),
+            onClick = { showAboutDialog = true },
         ),
     )
 
@@ -417,13 +507,15 @@ fun ProfileScreen(
         trimmedQuery,
         accountGroupRows,
         mediaGroupRows,
+        displaySearchRows,
+        cacheDataRows,
         supportGroupRows,
         linkGroupRows,
     ) {
         if (trimmedQuery.isEmpty()) {
             emptyList()
         } else {
-            (accountGroupRows + mediaGroupRows + supportGroupRows + linkGroupRows).filter { row ->
+            (accountGroupRows + mediaGroupRows + displaySearchRows + cacheDataRows + supportGroupRows + linkGroupRows).filter { row ->
                 row.title.lowercase().contains(trimmedQuery) ||
                     row.keywords.lowercase().contains(trimmedQuery) ||
                     row.trailingText.orEmpty().lowercase().contains(trimmedQuery)
@@ -615,7 +707,8 @@ fun ProfileScreen(
                     }
                 } else {
                     SettingsGroupCard {
-                        filteredRows.forEach { row ->
+                        filteredRows.forEachIndexed { idx, row ->
+                            if (idx > 0) SettingsCardDivider()
                             SettingsGroupRow(
                                 icon = row.icon,
                                 iconBgColor = row.iconBgColor,
@@ -630,20 +723,6 @@ fun ProfileScreen(
                 }
             }
         } else {
-            item(key = "link_group") {
-                SettingsGroupCard {
-                    linkGroupRows.forEach { row ->
-                        SettingsGroupRow(
-                            icon = row.icon,
-                            iconBgColor = row.iconBgColor,
-                            title = row.title,
-                            trailingText = row.trailingText,
-                            onClick = row.onClick,
-                        )
-                    }
-                }
-            }
-
             if (hasMobileUpdate) {
                 item(key = "update_banner") {
                     SettingsGroupCard {
@@ -661,59 +740,164 @@ fun ProfileScreen(
             }
 
             item(key = "account_group") {
-                SettingsGroupCard {
-                    ProfileAccountHeroCard(
-                        fnSession = session,
-                        onOpenFnLogin = {
-                            if (session != null) showFnAccountPage = true else onOpenLogin()
-                        },
-                        onFnLogout = onLogout,
-                    )
-                    accountGroupRows.forEach { row ->
-                        SettingsGroupRow(
-                            icon = row.icon,
-                            iconBgColor = row.iconBgColor,
-                            title = row.title,
-                            trailingText = row.trailingText,
-                            showAlertDot = row.showAlertDot,
-                            onClick = row.onClick,
+                Column {
+                    SettingsGroupCard {
+                        ProfileAccountHeroCard(
+                            fnSession = session,
+                            onOpenFnLogin = {
+                                if (session != null) showFnAccountPage = true else onOpenLogin()
+                            },
+                            onFnLogout = onLogout,
                         )
+                        accountGroupRows.forEach { row ->
+                            SettingsCardDivider()
+                            SettingsGroupRow(
+                                icon = row.icon,
+                                iconBgColor = row.iconBgColor,
+                                title = row.title,
+                                trailingText = row.trailingText,
+                                showAlertDot = row.showAlertDot,
+                                onClick = row.onClick,
+                            )
+                        }
                     }
                 }
             }
 
             item(key = "media_group") {
-                SettingsGroupCard {
-                    mediaGroupRows.forEach { row ->
-                        SettingsGroupRow(
-                            icon = row.icon,
-                            iconBgColor = row.iconBgColor,
-                            title = row.title,
-                            trailingText = row.trailingText,
-                            showAlertDot = row.showAlertDot,
-                            onClick = row.onClick,
+                Column {
+                    SettingsSectionTitle("播放")
+                    SettingsGroupCard {
+                        mediaGroupRows.forEachIndexed { idx, row ->
+                            if (idx > 0) SettingsCardDivider()
+                            SettingsGroupRow(
+                                icon = row.icon,
+                                iconBgColor = row.iconBgColor,
+                                title = row.title,
+                                trailingText = row.trailingText,
+                                showAlertDot = row.showAlertDot,
+                                onClick = row.onClick,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "display_group") {
+                Column {
+                    SettingsSectionTitle("显示")
+                    SettingsGroupCard {
+                        SettingsGroupSegmentedRow(
+                            icon = Icons.Rounded.Palette,
+                            iconBgColor = Color(0xFF636366),
+                            title = "外观主题",
+                            options = ThemeMode.entries.map { it to it.displayName },
+                            selected = themeMode,
+                            onSelect = onSelectThemeMode,
                         )
+                        SettingsCardDivider()
+                        SettingsGroupSegmentedRow(
+                            icon = Icons.Rounded.Speed,
+                            iconBgColor = Color(0xFF0A84FF),
+                            title = "界面性能",
+                            options = UiPerformanceMode.entries.map { it to it.displayName },
+                            selected = uiPerfConfig.mode,
+                            onSelect = { mode ->
+                                UiPerformancePrefStore.update(context) { it.copy(mode = mode) }
+                            },
+                        )
+                        SettingsCardDivider()
+                        SettingsGroupSwitchRow(
+                            icon = Icons.Rounded.Animation,
+                            iconBgColor = Color(0xFF8C72EE),
+                            title = "界面动效",
+                            checked = uiPerfConfig.motionEnabled,
+                            onCheckedChange = { enabled ->
+                                UiPerformancePrefStore.update(context) { it.copy(motionEnabled = enabled) }
+                            },
+                        )
+                        SettingsCardDivider()
+                        SettingsGroupRow(
+                            icon = Icons.Rounded.Star,
+                            iconBgColor = Color(0xFFF5B724),
+                            title = "多平台评分显示",
+                            trailingText = ratingDisplayConfig.summaryText(),
+                            onClick = { showRatingDisplayDialog = true },
+                        )
+                    }
+                }
+            }
+
+            item(key = "cache_data_group") {
+                Column {
+                    SettingsSectionTitle("缓存与数据")
+                    SettingsGroupCard {
+                        cacheDataRows.forEachIndexed { idx, row ->
+                            if (idx > 0) SettingsCardDivider()
+                            SettingsGroupRow(
+                                icon = row.icon,
+                                iconBgColor = row.iconBgColor,
+                                title = row.title,
+                                subtitle = row.subtitle,
+                                trailingText = row.trailingText,
+                                showChevron = idx != 0,
+                                onClick = row.onClick,
+                            )
+                        }
                     }
                 }
             }
 
             item(key = "support_group") {
-                SettingsGroupCard {
-                    supportGroupRows.forEach { row ->
-                        SettingsGroupRow(
-                            icon = row.icon,
-                            iconBgColor = row.iconBgColor,
-                            title = row.title,
-                            trailingText = row.trailingText,
-                            showAlertDot = row.showAlertDot,
-                            onClick = row.onClick,
-                        )
+                Column {
+                    SettingsSectionTitle("支持与关于")
+                    SettingsGroupCard {
+                        supportGroupRows.forEachIndexed { idx, row ->
+                            if (idx > 0) SettingsCardDivider()
+                            SettingsGroupRow(
+                                icon = row.icon,
+                                iconBgColor = row.iconBgColor,
+                                title = row.title,
+                                trailingText = row.trailingText,
+                                showAlertDot = row.showAlertDot,
+                                onClick = row.onClick,
+                            )
+                        }
                     }
                 }
             }
 
-            item(key = "bottom_spacer") {
-                Spacer(modifier = Modifier.height(8.dp))
+            item(key = "link_group") {
+                Column {
+                    SettingsSectionTitle("开源与官网")
+                    SettingsGroupCard {
+                        linkGroupRows.forEachIndexed { idx, row ->
+                            if (idx > 0) SettingsCardDivider()
+                            SettingsGroupRow(
+                                icon = row.icon,
+                                iconBgColor = row.iconBgColor,
+                                title = row.title,
+                                trailingText = row.trailingText,
+                                onClick = row.onClick,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "version_footer") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "AniBox v${BuildConfig.VERSION_NAME}",
+                        fontSize = 12.sp,
+                        color = palette.text3,
+                    )
+                }
             }
         }
     }

@@ -63,8 +63,8 @@ fun SubtitleApiSettingsPage(
         onBack = onDismiss,
     ) {
         // 1. 首选字幕语言
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ProfileSectionHeader("首选搜索语言")
+        Column {
+            SettingsSectionTitle("首选搜索语言")
             SettingsGroupCard {
                 FlowRow(
                     modifier = Modifier
@@ -97,8 +97,8 @@ fun SubtitleApiSettingsPage(
         }
 
         // 2. OpenSubtitles
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ProfileSectionHeader("OpenSubtitles")
+        Column {
+            SettingsSectionTitle("OpenSubtitles")
             SettingsGroupCard {
                 Column(
                     modifier = Modifier
@@ -111,14 +111,10 @@ fun SubtitleApiSettingsPage(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("启用 OpenSubtitles", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text0)
-                        Switch(
+                        Text("启用 OpenSubtitles", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.text0)
+                        SettingsAppleSwitch(
                             checked = config.openSubtitlesEnabled,
                             onCheckedChange = { config = config.copy(openSubtitlesEnabled = it) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = palette.primaryOn,
-                                checkedTrackColor = palette.primary,
-                            ),
                         )
                     }
                     OutlinedTextField(
@@ -161,8 +157,8 @@ fun SubtitleApiSettingsPage(
         }
 
         // 3. SubDL
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ProfileSectionHeader("SubDL")
+        Column {
+            SettingsSectionTitle("SubDL")
             SettingsGroupCard {
                 Column(
                     modifier = Modifier
@@ -175,14 +171,10 @@ fun SubtitleApiSettingsPage(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("启用 SubDL", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text0)
-                        Switch(
+                        Text("启用 SubDL", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.text0)
+                        SettingsAppleSwitch(
                             checked = config.subdlEnabled,
                             onCheckedChange = { config = config.copy(subdlEnabled = it) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = palette.primaryOn,
-                                checkedTrackColor = palette.primary,
-                            ),
                         )
                     }
                     OutlinedTextField(

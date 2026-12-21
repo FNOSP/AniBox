@@ -1,6 +1,10 @@
 package com.anibox.mobile.ui.profile
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,9 +31,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,7 +50,7 @@ import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
 /**
- * 系统设置风格的大圆角纯色分组卡片（浅色纯白 / 深色深灰，无硬边，靠底色与卡片色差分离）。
+ * 系统设置风格的大圆角分组卡片（22dp 圆角 + 柔和 1dp 玻璃高光描边，深浅双色自适应）。
  */
 @Composable
 fun SettingsGroupCard(
@@ -51,15 +58,211 @@ fun SettingsGroupCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = AniBoxColors.palette
-    val surfaceColor = if (palette.isDark) Color(0xFF1B202B) else Color.White
+    val surfaceColor = if (palette.isDark) Color(0xFF191E2A) else Color.White
+    val borderColor = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(surfaceColor)
+            .border(0.8.dp, borderColor, RoundedCornerShape(22.dp))
             .padding(vertical = 4.dp),
         content = content,
     )
+}
+
+/**
+ * 统一分组小标题（对齐 13sp 柔和灰风格）。
+ */
+@Composable
+fun SettingsSectionTitle(
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+    Text(
+        text = title,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = palette.text2,
+        modifier = modifier.padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
+    )
+}
+
+/**
+ * 设置卡片行间细分隔线（与图标右侧文案左缘精确对齐）。
+ */
+@Composable
+fun SettingsCardDivider(
+    startPadding: Dp = 62.dp,
+) {
+    val palette = AniBoxColors.palette
+    HorizontalDivider(
+        color = palette.divider.copy(alpha = if (palette.isDark) 0.55f else 0.7f),
+        thickness = 0.5.dp,
+        modifier = Modifier.padding(start = startPadding, end = 16.dp),
+    )
+}
+
+/**
+ * Apple 风格弹簧胶囊开关（50dp × 30dp，开启态翠绿 #30D158 + 白色圆钮轻阴影）。
+ */
+@Composable
+fun SettingsAppleSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) Color(0xFF30D158) else if (palette.isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.14f),
+        label = "apple_switch_track",
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 22.dp else 2.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+        label = "apple_switch_thumb",
+    )
+    Box(
+        modifier = modifier
+            .size(width = 50.dp, height = 30.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(trackColor)
+            .clickable { onCheckedChange(!checked) },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(26.dp)
+                .shadow(2.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Color.White),
+        )
+    }
+}
+
+/**
+ * 统一开关行（带实心彩底图标 + Apple 风格胶囊开关）。
+ */
+@Composable
+fun SettingsGroupSwitchRow(
+    icon: ImageVector,
+    iconBgColor: Color,
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val palette = AniBoxColors.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsSolidIconBadge(icon = icon, containerColor = iconBgColor)
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.text0,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = palette.text2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        SettingsAppleSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * 统一分段选择行（带实心彩底图标 + 内嵌三段/四段胶囊选择器）。
+ */
+@Composable
+fun <T> SettingsGroupSegmentedRow(
+    icon: ImageVector? = null,
+    iconBgColor: Color = Color(0xFF0A84FF),
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    val palette = AniBoxColors.palette
+    val trackBg = if (palette.isDark) Color(0xFF10141D) else Color(0xFFF0F2F6)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                SettingsSolidIconBadge(icon = icon, containerColor = iconBgColor)
+                Spacer(modifier = Modifier.width(14.dp))
+            }
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.text0,
+                modifier = Modifier.weight(1f),
+            )
+            val currentLabel = options.firstOrNull { it.first == selected }?.second.orEmpty()
+            Text(
+                text = currentLabel,
+                fontSize = 12.5.sp,
+                color = palette.text2,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(trackBg)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            options.forEach { (value, label) ->
+                val active = value == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (active) palette.primary else Color.Transparent)
+                        .clickable { onSelect(value) }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (active) palette.primaryOn else palette.text1,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -143,7 +346,7 @@ fun SettingsSolidIconBadge(
     Box(
         modifier = modifier
             .size(32.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {

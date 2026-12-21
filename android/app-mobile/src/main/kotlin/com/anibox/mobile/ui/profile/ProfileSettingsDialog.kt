@@ -1,16 +1,6 @@
 package com.anibox.mobile.ui.profile
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Backup
@@ -23,28 +13,14 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.anibox.core.model.ShaderPreset
 import com.anibox.mobile.BuildConfig
-import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.ThemeMode
 
 /**
- * 重构后的应用设置页面：
- * 参考系统设置与 LumiPlayer 分层规范，按「播放」「显示」「缓存与数据」「支持与关于」四大分组，
- * 使用纯色大圆角分组卡 + 实心彩底圆角图标，层次清晰、视觉克制。
+ * 应用设置面板（用于平板分栏与搜索直达，与手机端主设置页完全统一组件与视觉风格）。
  */
 @Composable
 fun ProfileSettingsDialog(
@@ -69,7 +45,6 @@ fun ProfileSettingsDialog(
     onOpenAbout: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val palette = AniBoxColors.palette
     val playbackSummary = buildString {
         append(playerPrefs.hwdecMode.displayName)
         if (playerPrefs.defaultShader != ShaderPreset.OFF) {
@@ -82,9 +57,8 @@ fun ProfileSettingsDialog(
         title = "应用设置",
         onBack = onDismiss,
     ) {
-        // 1. 播放
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ProfileSectionHeader("播放")
+        Column {
+            SettingsSectionTitle("播放")
             SettingsGroupCard {
                 SettingsGroupRow(
                     icon = Icons.Rounded.PlayArrow,
@@ -112,11 +86,10 @@ fun ProfileSettingsDialog(
             }
         }
 
-        // 2. 显示
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ProfileSectionHeader("显示")
+        Column {
+            SettingsSectionTitle("显示")
             SettingsGroupCard {
-                SettingsSegmentedRow(
+                SettingsGroupSegmentedRow(
                     icon = Icons.Rounded.Palette,
                     iconBgColor = Color(0xFF636366),
                     title = "外观主题",
@@ -125,7 +98,7 @@ fun ProfileSettingsDialog(
                     onSelect = onSelectThemeMode,
                 )
                 SettingsCardDivider()
-                SettingsSegmentedRow(
+                SettingsGroupSegmentedRow(
                     icon = Icons.Rounded.Speed,
                     iconBgColor = Color(0xFF0A84FF),
                     title = "界面性能",
@@ -134,7 +107,7 @@ fun ProfileSettingsDialog(
                     onSelect = { mode -> onUpdateUiPerf(uiPerfConfig.copy(mode = mode)) },
                 )
                 SettingsCardDivider()
-                SettingsSwitchRow(
+                SettingsGroupSwitchRow(
                     icon = Icons.Rounded.Animation,
                     iconBgColor = Color(0xFF8C72EE),
                     title = "界面动效",
@@ -154,9 +127,8 @@ fun ProfileSettingsDialog(
             }
         }
 
-        // 3. 缓存与数据
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ProfileSectionHeader("缓存与数据")
+        Column {
+            SettingsSectionTitle("缓存与数据")
             SettingsGroupCard {
                 SettingsGroupRow(
                     icon = Icons.Rounded.DeleteOutline,
@@ -177,9 +149,8 @@ fun ProfileSettingsDialog(
             }
         }
 
-        // 4. 支持与关于
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ProfileSectionHeader("支持与关于")
+        Column {
+            SettingsSectionTitle("支持与关于")
             SettingsGroupCard {
                 SettingsGroupRow(
                     icon = Icons.Rounded.BugReport,
@@ -203,121 +174,6 @@ fun ProfileSettingsDialog(
                         onOpenAbout()
                     },
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsCardDivider() {
-    val palette = AniBoxColors.palette
-    HorizontalDivider(
-        color = palette.divider,
-        thickness = 0.6.dp,
-        modifier = Modifier.padding(start = 62.dp, end = 16.dp),
-    )
-}
-
-@Composable
-private fun SettingsSwitchRow(
-    icon: ImageVector,
-    iconBgColor: Color,
-    title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val palette = AniBoxColors.palette
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SettingsSolidIconBadge(icon = icon, containerColor = iconBgColor)
-        Spacer(modifier = Modifier.width(14.dp))
-        Text(
-            text = title,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = palette.text0,
-            modifier = Modifier.weight(1f),
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = palette.primaryOn,
-                checkedTrackColor = palette.primary,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun <T> SettingsSegmentedRow(
-    icon: ImageVector,
-    iconBgColor: Color,
-    title: String,
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-) {
-    val palette = AniBoxColors.palette
-    val trackBg = if (palette.isDark) Color(0xFF121620) else Color(0xFFF0F2F6)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SettingsSolidIconBadge(icon = icon, containerColor = iconBgColor)
-            Spacer(modifier = Modifier.width(14.dp))
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.text0,
-                modifier = Modifier.weight(1f),
-            )
-            val currentLabel = options.firstOrNull { it.first == selected }?.second.orEmpty()
-            Text(
-                text = currentLabel,
-                fontSize = 12.5.sp,
-                color = palette.text2,
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(trackBg)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            options.forEach { (value, label) ->
-                val active = value == selected
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (active) palette.primary else Color.Transparent)
-                        .clickable { onSelect(value) }
-                        .padding(vertical = 7.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (active) palette.primaryOn else palette.text1,
-                        maxLines = 1,
-                    )
-                }
             }
         }
     }

@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { PlayGlyph } from "../common/PlayGlyph";
+import { HeroRippleBackdrop, prefetchRippleImage } from "./HeroRippleBackdrop";
 import { SpotlightDock } from "./SpotlightDock";
 import { SpotlightMetaBar } from "./SpotlightMetaBar";
 import { sampleChromeTone } from "../../lib/chrome";
@@ -43,10 +44,10 @@ import type { ChromeTone, MediaItem, PlayTarget } from "../../types";
 
 /** 自动轮播单张停留时长（ms），与 CSS --sphot-cycle 严格同源 */
 const AUTO_MS = 7000;
-/** 银幕背景物理弹簧推镜时长（ms） */
+/** 水波纹幕布转场时长（ms） */
 const BG_SPRING_MS = 960;
-/** 旧前景幽灵退场回收时长（ms，略大于 280ms 抽离动画，防中途闪烁） */
-const EXIT_GHOST_MS = 320;
+/** 旧前景幽灵退场回收时长（ms，覆盖水波扫过左侧竖屏封面 480ms 延迟 + 220ms 退场） */
+const EXIT_GHOST_MS = 760;
 
 type StageSnapshot = {
   key: number;
@@ -129,9 +130,9 @@ export function SpotlightHero({
   /** 首屏底部是否存在「继续观看」区块：无时主舞台自然下沉至黄金底缘 */
   hasContinue?: boolean;
   onPlay: (t: PlayTarget) => void;
-  /** 统一续播起播入口（优先上次播放记录，未看过剧集自动播第 1 集而非最新集） */
+  /** 统一续播起播入口（优先使用上次播放记录，未看过剧集自动落到第 1 集而非最新集） */
   onPlayHero?: (item: MediaItem) => void;
-  /** 当前展示条目变化回调 */
+  /** 当前展示条目变化回调（供父级按需预解析不在 continueList 中的剧集进度） */
   onActiveItem?: (item: MediaItem | null) => void;
   onDetail: (item: MediaItem) => void;
   /** 顶栏自适应反色采样回调 */
@@ -141,12 +142,8 @@ export function SpotlightHero({
 }) {
   const n = items.length;
   const [idx, setIdx] = useState(0);
-  const [front, setFront] = useState<"A" | "B">("A");
-  const [layerSrc, setLayerSrc] = useState<{ A: string; B: string }>({ A: "", B: "" });
-  // 双槽独立代次：切换时仅递增进入槽，使新背景从 0 帧完整起跳、旧背景原位无缝退缩
-  const [layerGen, setLayerGen] = useState<{ A: number; B: number }>({ A: 1, B: 0 });
   const [copyKey, setCopyKey] = useState(0);
-  // 区分「首次加载安静渐显」与「真正切页弹性推镜」，列表刷新重置后绝不误播横扫
+  // 区分「首次加载安静渐显」与「真正切页水波纹幕布揭开」，列表刷新重置后绝不误播转场
   const [hasSwapped, setHasSwapped] = useState(false);
   const [slideDir, setSlideDir] = useState<1 | -1>(1);
   // 切换瞬间保留一份旧前景快照，顺切换方向利落抽离与新前景弹簧入场形成无缝交接
@@ -218,15 +215,9 @@ export function SpotlightHero({
       }
 
       setIdx(target);
-      const src = backdropOf(items[target]);
-      const back = front === "A" ? "B" : "A";
-      const nextKey = copyKey + 1;
-      setLayerSrc((prev) => ({ ...prev, [back]: src }));
-      setLayerGen((prev) => ({ ...prev, [back]: nextKey + 1 }));
-      setFront(back);
-      setCopyKey(nextKey);
+      setCopyKey((k) => k + 1);
     },
-    [idx, n, front, items, logos, posters, meta, resumeMap, visualReady, copyKey, reduced, backdropOf],
+    [idx, n, items, logos, posters, meta, resumeMap, visualReady, copyKey, reduced],
   );
 
   const step = useCallback((delta: -1 | 1) => goTo(idx + delta, delta), [goTo, idx]);
@@ -241,38 +232,10 @@ export function SpotlightHero({
     setHasSwapped(false);
     setSlideDir(1);
     setIdx(0);
-    setFront("A");
-    setLayerSrc({ A: backdropOf(items[0]), B: "" });
-    setLayerGen({ A: 1, B: 0 });
     setCopyKey((k) => k + 1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n]);
 
-  // 当前项背景图更新（首次异步到位或详情页替换艺术图后）：
-  // · 若前台槽当前为空 → 直接上屏；
-  // · 若前台槽已有旧图 → 先静默预解码新图再原地替换，彻底消除切换瞬间闪黑。
   const activeSrc = activeItem ? backdropOf(activeItem) : "";
-  const frontSrc = layerSrc[front];
-  useEffect(() => {
-    if (frontSrc === activeSrc) return;
-    if (!activeSrc || !frontSrc || typeof Image === "undefined") {
-      setLayerSrc((prev) => (prev[front] === activeSrc ? prev : { ...prev, [front]: activeSrc }));
-      return;
-    }
-    let alive = true;
-    const img = new Image();
-    const commit = () => {
-      if (!alive) return;
-      setLayerSrc((prev) => (prev[front] === activeSrc ? prev : { ...prev, [front]: activeSrc }));
-    };
-    img.onload = commit;
-    img.onerror = commit;
-    img.src = activeSrc;
-    if (img.complete && img.naturalWidth > 0) commit();
-    return () => {
-      alive = false;
-    };
-  }, [activeSrc, front, frontSrc]);
 
   // 自动轮播：只依赖 (n, copyKey, paused)，完全与 CSS 进度条动画严丝合缝
   useEffect(() => {
@@ -302,6 +265,15 @@ export function SpotlightHero({
   useEffect(() => {
     onActiveSrc?.(activeSrc || null);
   }, [activeSrc, onActiveSrc]);
+
+  // 后台预热当前页前后相邻剧照，确保 WebGL 水波纹切页 0ms 命中纹理
+  useEffect(() => {
+    if (n < 2) return;
+    const nextUrl = backdropOf(items[(idx + 1) % n]);
+    const prevUrl = backdropOf(items[(idx - 1 + n) % n]);
+    if (nextUrl) prefetchRippleImage(nextUrl);
+    if (prevUrl) prefetchRippleImage(prevUrl);
+  }, [idx, n, items, backdropOf]);
 
   useEffect(() => {
     onActiveItem?.(activeItem ?? null);
@@ -440,36 +412,21 @@ export function SpotlightHero({
 
   return (
     <div
-      className={`sphot-hero${hasContinue ? " has-continue" : ""}${reduced ? " no-motion" : ""}`}
+      className={`sphot-hero${hasContinue ? " has-continue" : ""}${reduced ? " no-motion" : ""}${
+        !active || docHidden ? " is-inactive" : ""
+      }`}
       data-dir={slideDir}
       style={heroVars}
     >
-      {/* 1. 双缓冲电影银幕背景：外层走物理弹簧视差推镜，内层独立运行景深微缩与 Ken Burns 缓呼吸 */}
-      {(["A", "B"] as const).map((slot) => {
-        const isFront = front === slot;
-        const hasImg = !!layerSrc[slot];
-        const animMode = !hasImg
-          ? "empty"
-          : isFront
-            ? hasSwapped
-              ? "enter"
-              : "init"
-            : "exit";
-        return (
-          <div
-            key={`${slot}-${layerGen[slot]}`}
-            className={`sphot-bg sphot-bg-${slot}${hasImg ? "" : " is-empty"}`}
-            data-front={isFront ? "1" : "0"}
-            data-anim={animMode}
-            aria-hidden="true"
-          >
-            <div
-              className="sphot-bg-media"
-              style={hasImg ? { backgroundImage: `url('${layerSrc[slot]}')` } : undefined}
-            />
-          </div>
-        );
-      })}
+      {/* 1. WebGL 水波纹幕布背景转场（静止时零 GPU 开销并保留 Ken Burns 呼吸，切页时 960ms 硬件水波揭开） */}
+      <HeroRippleBackdrop
+        activeSrc={activeSrc}
+        direction={slideDir}
+        hasSwapped={hasSwapped}
+        transitionKey={copyKey}
+        reduced={reduced}
+        durationMs={BG_SPRING_MS}
+      />
 
       {/* 2. mpv clear 同款柔糊渐隐暗角 + 动态环境光晕染 */}
       <div className="sphot-scrim-top" aria-hidden="true" />

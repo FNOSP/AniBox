@@ -25415,3 +25415,16 @@ esourcespp.asar`
 - 主要文件：`fpk/webapp/src/components/common/SubtitlePickerModal.tsx`、`fpk/webapp/src/styles/46-cloud115.css`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/PlayerPage.tsx`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.5.36-all.fpk`（27,672,711 B / 26.39 MB，SHA-256：`ac365c9b257ccb728e46c10cd9c943ba70c4b5edd4f9c79428066331fa3f5dfb`）
 - 验证：`build-fpk.exe release --version 1.5.36 --arch all` 完整通过，双架构二进制标记与 5 项凭据注入全部验证命中
+
+
+## lc-2977
+
+- 时间：2026-12-21 12:26
+- 摘要：
+  1. 修复首屏「继续观看」下沉截断（Web 与桌面端同步）：`54-spotlight-home.css` 移除 `.sphot-hero` 硬编码的 `min-height: 700px`，改用 `height: 100vh; height: 100dvh; min-height: 0` 严格贴齐当前视口底边，并补齐 `@media (max-height: 720px)` 紧凑避让确保主舞台与完整贴底的「继续观看」零重叠
+  2. 加宽字幕搜索弹窗并完整展示长标题：`SubtitlePickerModal.tsx` 与 `46-cloud115.css` 将 `.sp-modal` 扩宽至 `min(92vw, 960px)`，每条字幕改为两行排布（上行最多 2 行完整文件名、下行来源徽标与格式/下载次数）
+  3. 缩短 Web 端起播黑屏等待：`PlaybackManager.ts` 将 STRM/原画直连起播看门狗由 10s/12s 收紧至 5s/6s，浏览器无法直连或挂起时快速切换飞牛转码
+  4. 升版打包 `v1.5.37`：更新 `fpk/manifest` 为 `1.5.37` 并完成双架构二合一打包（5 项凭据完整注入）
+- 主要文件：`fpk/webapp/src/styles/54-spotlight-home.css`、`src/styles/54-spotlight-home.css`、`fpk/webapp/src/components/common/SubtitlePickerModal.tsx`、`fpk/webapp/src/styles/46-cloud115.css`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/manifest`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.5.37-all.fpk`（27,672,614 B / 26.39 MB，SHA-256：`499b79dba5ee4545acd9052ea83610d27f62e944e6ed88c8a434acbca5f3a965`）
+- 验证：`build-fpk.exe release --version 1.5.37 --arch all` 通过；双架构二进制命中 `1.5.37`、`100dvh`、`sp-subline`、`tryServeQuarkChunkedDirect`、`fnos_subtitle_search` 及 5 项凭据注入

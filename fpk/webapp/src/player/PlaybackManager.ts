@@ -604,8 +604,8 @@ export class PlaybackManager {
       };
       await this.engine!.openHls(url, { startSec: resumeSec });
       this.armDirectWatchdog(() => {
-        triggerDirectFallback(new Error("STRM 直连起播超时（12s 未就绪）"));
-      }, 12000);
+        triggerDirectFallback(new Error("STRM 直连起播超时（5s 未就绪）"));
+      }, 5000);
       this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();
       this.ev.onEngineReady?.(this.engine!);
@@ -629,12 +629,12 @@ export class PlaybackManager {
         await startOriginalTranscode("自动兼容转码", resumeSec);
       };
       await this.engine!.openDirect(url, { startSec: resumeSec });
-      // STRM 远端网盘直连超时 10s 自动切转码，避免长时间死等转圈
+      // STRM/原画直连超时快速回退转码（5s/6s），避免浏览器对不兼容封装/高码率流死等十几秒黑屏
       this.armDirectWatchdog(
         () => {
-          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（10s 未就绪）" : "原画直连起播超时（12s 未就绪）"));
+          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（5s 未就绪）" : "原画直连起播超时（6s 未就绪）"));
         },
-        this.isStrm ? 10000 : 12000,
+        this.isStrm ? 5000 : 6000,
       );
       this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();

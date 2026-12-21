@@ -102,8 +102,17 @@ export function isAssSubtitle(text: string, formatHint?: string): boolean {
 }
 
 function parseTimestamp(raw: string): number {
-  const cleaned = raw.trim().replace(",", ".");
+  const cleaned = raw.trim().replace(/\s+/g, "").replace(",", ".");
   const parts = cleaned.split(":");
+  if (parts.length === 4) {
+    // 兼容非标准 4 段时间戳（如 00:01:23:450 或 00:01:23:45）
+    const h = Number(parts[0]) || 0;
+    const m = Number(parts[1]) || 0;
+    const s = Number(parts[2]) || 0;
+    const fracRaw = parts[3] || "0";
+    const frac = fracRaw.length <= 2 ? (Number(fracRaw) || 0) / 100 : (Number(fracRaw) || 0) / Math.pow(10, fracRaw.length);
+    return h * 3600 + m * 60 + s + frac;
+  }
   if (parts.length === 3) {
     const h = Number(parts[0]) || 0;
     const m = Number(parts[1]) || 0;
@@ -116,6 +125,26 @@ function parseTimestamp(raw: string): number {
     return m * 60 + s;
   }
   return Number(cleaned) || 0;
+}
+
+/** 解析 WebVTT X-TIMESTAMP-MAP=MPEGTS:...,LOCAL:... 的时间基准偏移（秒）。 */
+function parseVttTimestampMapOffset(headerLines: string[]): number {
+  for (const line of headerLines) {
+    if (!/^X-TIMESTAMP-MAP\s*=/i.test(line)) continue;
+    const mpegMatch = line.match(/MPEGTS\s*:\s*(\d+)/i);
+    const localMatch = line.match(/LOCAL\s*:\s*(\d{1,3}:\d{2}(?::\d{2})?(?:[.,]\d{1,6})?)/i);
+    if (!mpegMatch) continue;
+    const mpegSec = Number(mpegMatch[1]) / 90000;
+    const localSec = localMatch ? parseTimestamp(localMatch[1]) : 0;
+    if (Number.isFinite(mpegSec) && Number.isFinite(localSec)) {
+      const diff = mpegSec - localSec;
+      // 常规 HLS MPEGTS 初始封装偏移常在 0~120s 或 10s(900000)；忽略超大的绝对系统时钟戳（如 33-bit 回绕）
+      if (Math.abs(diff) > 0.001 && Math.abs(diff) < 36000) {
+        return diff;
+      }
+    }
+  }
+  return 0;
 }
 
 function cleanCueText(raw: string): string {
@@ -133,51 +162,94 @@ function cleanCueText(raw: string): string {
     .trim();
 }
 
-/** 解析 SRT 或 WebVTT 为有序时间片段列表（容忍空白行、无毫秒与 VTT 尾缀）。 */
+/** 解析 SRT 或 WebVTT 为有序时间片段列表（逐行状态机，容忍缺空行、空白行、无毫秒与 X-TIMESTAMP-MAP）。 */
 export function parseTextSubtitles(content: string): SubtitleCue[] {
   const normalized = content
     .replace(/^\uFEFF/, "")
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n");
-  // 容忍空行中含有空格或制表符（网盘 SRT 常见）
-  const blocks = normalized.split(/\n[ \t]*\n+/);
+  const rawLines = normalized.split("\n");
   const cues: SubtitleCue[] = [];
 
   const timeRe =
-    /(\d{1,3}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)\s*-->\s*(\d{1,3}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)/;
+    /(\d{1,3}:\d{2}(?::\d{2})?(?:[.,:]\s*\d{1,6})?)\s*-->\s*(\d{1,3}:\d{2}(?::\d{2})?(?:[.,:]\s*\d{1,6})?)/;
 
-  for (const block of blocks) {
-    const lines = block
-      .split("\n")
-      .map((l) => l.trimEnd())
-      .filter((l) => l.trim().length > 0);
-    if (lines.length === 0) continue;
-    const firstTrim = lines[0].trim();
-    if (/^WEBVTT\b/i.test(firstTrim) || /^NOTE\b/i.test(firstTrim) || /^STYLE\b/i.test(firstTrim) || /^REGION\b/i.test(firstTrim)) {
+  const headerSample: string[] = [];
+  for (let i = 0; i < Math.min(rawLines.length, 16); i++) {
+    const t = rawLines[i].trim();
+    if (t.includes("-->")) break;
+    if (t) headerSample.push(t);
+  }
+  const vttMapOffset = parseVttTimestampMapOffset(headerSample);
+
+  let curStart = -1;
+  let curEnd = -1;
+  let curLines: string[] = [];
+  let skipBlock = false;
+
+  const flushCue = () => {
+    if (curStart >= 0 && curEnd > curStart && curLines.length > 0) {
+      // 若连续 cue 之间缺少空行，最后一行纯数字通常是下一条 SRT 的序号，自动剥离避免粘连
+      const trimmedEnd = [...curLines];
+      if (trimmedEnd.length >= 2 && /^\d+$/.test(trimmedEnd[trimmedEnd.length - 1].trim())) {
+        trimmedEnd.pop();
+      }
+      const joined = trimmedEnd.join("\n");
+      const text = cleanCueText(joined);
+      if (text) {
+        const isTop = /\{\\an[789]\b/.test(joined);
+        const start = Math.max(0, curStart + vttMapOffset);
+        const end = Math.max(start + 0.05, curEnd + vttMapOffset);
+        cues.push({ start, end, text, align: isTop ? "top" : "bottom" });
+      }
+    }
+    curStart = -1;
+    curEnd = -1;
+    curLines = [];
+  };
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].trimEnd();
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      flushCue();
+      skipBlock = false;
       continue;
     }
 
-    let timeIdx = -1;
-    for (let i = 0; i < Math.min(3, lines.length); i++) {
-      if (lines[i].includes("-->")) {
-        timeIdx = i;
-        break;
+    if (curStart < 0 && (/^WEBVTT\b/i.test(trimmed) || /^X-TIMESTAMP-MAP\s*=/i.test(trimmed))) {
+      continue;
+    }
+    if (curStart < 0 && (/^NOTE\b/i.test(trimmed) || /^STYLE\b/i.test(trimmed) || /^REGION\b/i.test(trimmed))) {
+      skipBlock = true;
+      continue;
+    }
+    if (skipBlock) {
+      continue;
+    }
+
+    if (trimmed.includes("-->")) {
+      const match = trimmed.match(timeRe);
+      if (match) {
+        // 如果上一条 cue 之间没空行，先提交上一条（并剥离末尾误收的下一条纯数字序号）
+        flushCue();
+        const start = parseTimestamp(match[1]);
+        const end = parseTimestamp(match[2]);
+        if (end > start) {
+          curStart = start;
+          curEnd = end;
+          curLines = [];
+        }
+        continue;
       }
     }
-    if (timeIdx < 0) continue;
 
-    const match = lines[timeIdx].match(timeRe);
-    if (!match) continue;
-
-    const start = parseTimestamp(match[1]);
-    const end = parseTimestamp(match[2]);
-    if (!(end > start)) continue;
-
-    const text = cleanCueText(lines.slice(timeIdx + 1).join("\n"));
-    if (!text) continue;
-    const isTop = /\{\\an[789]\b/.test(lines.slice(timeIdx + 1).join("\n"));
-    cues.push({ start, end, text, align: isTop ? "top" : "bottom" });
+    if (curStart >= 0) {
+      curLines.push(line);
+    }
   }
+  flushCue();
 
   cues.sort((a, b) => a.start - b.start || a.end - b.end);
   return cues;
@@ -191,8 +263,10 @@ export function parseAssSubtitles(content: string): SubtitleCue[] {
     .replace(/\r/g, "\n");
   const lines = normalized.split("\n");
 
+  let inScriptInfo = false;
   let inEvents = false;
   let inStyles = false;
+  let timerScale = 1;
   let styleNameIdx = 0;
   let styleAlignIdx = -1;
   const topStyles = new Set<string>();
@@ -211,8 +285,20 @@ export function parseAssSubtitles(content: string): SubtitleCue[] {
 
     if (line.startsWith("[") && line.endsWith("]")) {
       const sec = line.toLowerCase();
+      inScriptInfo = sec === "[script info]";
       inEvents = sec === "[events]";
       inStyles = sec === "[v4+ styles]" || sec === "[v4 styles]";
+      continue;
+    }
+
+    if (inScriptInfo) {
+      if (/^Timer\s*:/i.test(line)) {
+        const rawTimer = Number(line.slice(line.indexOf(":") + 1).trim());
+        // ASS 规范：Timer 为播放速度百分比（默认 100.0000），非 100 时需按 100 / Timer 换算真实时间轴
+        if (Number.isFinite(rawTimer) && rawTimer >= 50 && rawTimer <= 200 && Math.abs(rawTimer - 100) > 0.0001) {
+          timerScale = 100 / rawTimer;
+        }
+      }
       continue;
     }
 
@@ -282,8 +368,8 @@ export function parseAssSubtitles(content: string): SubtitleCue[] {
     // 过滤纯矢量绘图指令（如 {\p1}m 0 0 l 100 0...），避免把坐标代码当文字显示
     if (/\{\\[^}]*p[1-9]\d*[^}]*\}/i.test(textRaw)) continue;
 
-    const start = parseTimestamp(startRaw);
-    const end = parseTimestamp(endRaw);
+    const start = parseTimestamp(startRaw) * timerScale;
+    const end = parseTimestamp(endRaw) * timerScale;
     if (!(end > start)) continue;
 
     const styleName = (parts[styleIdx] || "").toLowerCase();
@@ -332,15 +418,38 @@ export function parseAnySubtitles(
   return { format, cues };
 }
 
-/** 查找当前播放时刻命中的全部字幕片段（支持时间轴偏移）。 */
+/** 查找当前播放时刻命中的全部字幕片段（支持时间轴偏移；二分加速 + 半开区间防边界闪烁）。 */
 export function findActiveCues(cues: SubtitleCue[], timeSec: number, offsetSec = 0): SubtitleCue[] {
-  if (cues.length === 0) return [];
+  if (cues.length === 0 || !Number.isFinite(timeSec)) return [];
   const t = timeSec - offsetSec;
+
+  // 二分找出最后一个 start <= t 的位置（所有可能命中的 cue 必在 [0..right] 内）
+  let lo = 0;
+  let hi = cues.length - 1;
+  let right = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (cues[mid].start <= t) {
+      right = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (right < 0) return [];
+
+  // 字幕单条持续时间极少超过 600s；向前回扫仅处理覆盖当前 t 的活跃区间
   const active: SubtitleCue[] = [];
-  for (let i = 0; i < cues.length; i++) {
+  for (let i = right; i >= 0; i--) {
     const c = cues[i];
-    if (c.start > t) break;
-    if (c.end >= t) active.push(c);
+    if (c.end > t || (c.end === t && c.end - c.start < 0.05)) {
+      active.push(c);
+    } else if (t - c.start > 600) {
+      break;
+    }
+  }
+  if (active.length > 1) {
+    active.reverse();
   }
   return active;
 }

@@ -364,6 +364,16 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
               {data.items.map((item, idx) => {
                 const isCover = data.coversMode && item.cover !== undefined;
                 const isDetail = !!data.isDetail;
+                if (item.notice) {
+                  return (
+                    <div key={item.id}>
+                      {item.sep && <div className="mpv-menu-sep" />}
+                      <div className="mpv-menu-notice" role="note">
+                        {item.label}
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <div key={item.id}>
                     {item.sep && <div className="mpv-menu-sep" />}
@@ -371,12 +381,14 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
                       type="button"
                       role="menuitem"
                       disabled={item.disabled}
+                      aria-disabled={item.disabled || item.locked || undefined}
                       className={[
                         "mpv-menu-row",
                         isCover ? "has-cover" : "",
                         isDetail ? "is-detail-row" : "",
                         item.active ? "is-active" : "",
                         item.disabled ? "is-disabled" : "",
+                        item.locked ? "is-locked" : "",
                         hoverIdx === idx ? "is-kb-hover" : "",
                       ]
                         .filter(Boolean)

@@ -102,7 +102,11 @@ export const MpvSubtitleStylePanel = memo(function MpvSubtitleStylePanel({
   );
 
   const offsetText =
-    Math.abs(offsetSec) < 0.05 ? "0.0s" : `${offsetSec > 0 ? "+" : ""}${offsetSec.toFixed(1)}s`;
+    Math.abs(offsetSec) < 0.05
+      ? "0.0s"
+      : offsetSec > 0
+        ? `+${offsetSec.toFixed(1)}s 延后`
+        : `${offsetSec.toFixed(1)}s 提前`;
 
   return (
     <div className="mpv-dm-style-panel mpv-sub-style-panel">

@@ -1263,24 +1263,8 @@ export class PlaybackManager {
     );
     if (prevLink) void stopStream(prevLink);
 
-    // 关键补救：飞牛 /v/api/v1/play/play 首次建转码会话常忽略 subtitle_guid，导致 m3u8 里缺 WebVTT 字幕轨；
-    // 建完会话后立即补调一次 media.resetSubtitle 确保 VTT 字幕轨真实激活再打开 HLS。
-    if (nextGuid && nextMode === "vtt" && subIdx >= 0) {
-      try {
-        await withTimeout(
-          requestResetSubtitle({
-            playLink: r.playLink,
-            subtitleIndex: subIdx,
-            startSeconds: Math.floor(pos),
-          }),
-          "激活内嵌字幕轨",
-          15000,
-        );
-      } catch (resetErr) {
-        console.warn("[playback] 新建转码后补调 media.resetSubtitle 失败（仍继续加载 HLS）:", resetErr);
-      }
-    }
-
+    // 对齐飞牛官方新建转码协议：play/play 已直接携带 subtitle_guid，不再重复调 media.resetSubtitle
+    // 踢坏刚启动的切片器（仅已有转码会话原地切轨走上方分支②）。
     this.currentBurnInSubGuid = nextGuid;
     this.currentServerSubMode = nextMode;
     this.transcodeNetRetryCount = 0;
@@ -1289,11 +1273,6 @@ export class PlaybackManager {
       this.currentTierKey = tierKey(smoothTier);
     }
     this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
-    this.engine.setHlsSubtitleEnabled?.(nextMode === "vtt");
-    const openUrl = nextGuid && nextMode === "vtt"
-      ? `${r.playLink}${r.playLink.includes("?") ? "&" : "?"}_subr=${Date.now()}`
-      : r.playLink;
-    await this.engine.openHls(openUrl, { startSec: pos });
     this.currentLink = r.playLink;
     this.isTranscode = true;
     this.forcedSdrActive = forcedSdr > 0;
@@ -1301,6 +1280,13 @@ export class PlaybackManager {
       state: "transcode",
       reason: nextMode === "burnin" ? "位图字幕烧录" : nextMode === "vtt" ? "内嵌字幕" : "原画转码",
     };
+    // 在 openHls 之前先发布快照，确保 SUBTITLE_TRACK_LOADED 到达时前端 hlsVttEnabled 已就绪
+    this.emitSnapshot();
+    this.engine.setHlsSubtitleEnabled?.(nextMode === "vtt");
+    const openUrl = nextGuid && nextMode === "vtt"
+      ? `${r.playLink}${r.playLink.includes("?") ? "&" : "?"}_subr=${Date.now()}`
+      : r.playLink;
+    await this.engine.openHls(openUrl, { startSec: pos });
     if (pos > 2 || this.playbackStableForReport) {
       this.reporter.immediate(pos, this.engine.duration);
     }

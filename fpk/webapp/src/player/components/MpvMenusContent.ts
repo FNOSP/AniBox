@@ -25,6 +25,10 @@ export interface MpvMenuItem {
   sep?: boolean;
   keepOpen?: boolean;
   disabled?: boolean;
+  /** 锁定态：视觉置灰不可选中，但允许点击弹出原因提示 */
+  locked?: boolean;
+  /** 说明横条：用于简洁展示限制说明（如直连禁用内嵌字幕提示） */
+  notice?: boolean;
   action?: () => void;
 }
 
@@ -75,6 +79,7 @@ export interface MenuBuildContext {
   danmakuCtrl: DanmakuController | null;
   activeSubGuid: string | null;
   subLoadingGuid: string | null;
+  embeddedSubLocked: boolean;
   subOffsetSec: number;
   subFontScale: number;
   subBottomPct: number;
@@ -211,21 +216,43 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
       });
     }
     const tracks = ctx.snap?.subtitleTracks ?? [];
-    tracks.forEach((t, idx) => {
+    const externalTracks = tracks.filter((t) => Boolean(t.isExternal || t.url));
+    const embeddedTracks = tracks.filter((t) => !t.isExternal && !t.url);
+    const orderedTracks = [...externalTracks, ...embeddedTracks];
+    const embeddedLockedNoticeText = "由于浏览器限制，无法使用内嵌字幕";
+    let insertedEmbeddedNotice = false;
+
+    orderedTracks.forEach((t, idx) => {
+      const isExternal = Boolean(t.isExternal || t.url);
+      const isLockedEmbedded = !isExternal && ctx.embeddedSubLocked;
+
+      if (isLockedEmbedded && !insertedEmbeddedNotice) {
+        insertedEmbeddedNotice = true;
+        items.push({
+          id: "sub-embedded-locked-notice",
+          label: embeddedLockedNoticeText,
+          sep: idx > 0 || !ctx.localSubName,
+          disabled: true,
+          notice: true,
+        });
+      }
+
       const lang = langName(t.language);
       const label = t.title || lang || `轨道 ${idx + 1}`;
       const metaParts: string[] = [];
       if (t.title && lang && t.title !== lang) metaParts.push(lang);
       const c = codecName(t.format || t.codec);
       if (c) metaParts.push(c);
-      if (t.isExternal) {
+      if (isExternal) {
         metaParts.push("外挂");
       } else if (t.isBitmap) {
         metaParts.push("内嵌位图");
       } else {
         metaParts.push("内嵌");
       }
-      if (burnInGuid && burnInGuid === t.guid) {
+      if (isLockedEmbedded) {
+        metaParts.push("不可用");
+      } else if (burnInGuid && burnInGuid === t.guid) {
         metaParts.push(ctx.snap?.currentServerSubMode === "burnin" ? "烧录中" : "已启用");
       } else if (ctx.subLoadingGuid === t.guid) {
         metaParts.push("加载中…");
@@ -234,9 +261,17 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
         id: `sub-${t.guid}-${idx}`,
         label,
         meta: metaParts.join(" ") || undefined,
-        active: ctx.activeSubGuid === t.guid,
-        sep: idx === 0 && !ctx.localSubName,
-        action: () => ctx.onSelectSub(t.guid),
+        active: !isLockedEmbedded && ctx.activeSubGuid === t.guid,
+        sep: idx === 0 && !ctx.localSubName && !isLockedEmbedded,
+        locked: isLockedEmbedded,
+        keepOpen: isLockedEmbedded,
+        action: () => {
+          if (isLockedEmbedded) {
+            ctx.onToast(embeddedLockedNoticeText);
+            return;
+          }
+          ctx.onSelectSub(t.guid);
+        },
       });
     });
     const styleSummaryParts = [`${Math.round(ctx.subFontScale * 100)}%`];

@@ -25803,3 +25803,15 @@ esourcespp.asar`
 - 主要文件：`fpk/src/go/internal/bridge/webapp_stream_subextract.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/engine/MediaEngine.ts`、`fpk/webapp/src/player/subtitles/useDirectHlsVtt.ts`、`fpk/webapp/src/player/subtitles/JassubSubtitle.ts`、`fpk/webapp/src/player/subtitles/useHlsVttSubtitle.ts`、`fpk/manifest`（1.5.58）
 - 验证：`npm run check`（`tsc --noEmit -p tsconfig.build.json`）通过；Go 后端 12 项字幕/流代理单元测试全通过；双架构包 `D:\GitHub\AniBox\release\AniBox-1.5.58-all.fpk`（28,478,604 字节，SHA-256 `24799760D59E3B8D1544999A0CDF36D90D443927BCDDACBA3DDEF8ECAAEE1236`），amd64/arm64 双二进制 5 项密钥与改动标记布尔校验全命中；飞牛实机播放效果 UNVERIFIED（待安装至飞牛环境验收）
 
+## lc-3012 / web 1.5.59
+
+- 时间：2026-12-21 20:56
+- 摘要：
+  1. 对齐飞牛官方网盘直连字幕策略：网盘/STRM/云存储处于直连态时锁定内嵌字幕，字幕菜单外挂优先排序并在内嵌区明确显示「由于浏览器限制，无法使用内嵌字幕」（点击与快捷键循环均提示该文案，绝不自动切转码或卡加载）
+  2. 本地硬盘与转码态内嵌字幕加固：修复 `PlaybackManager.switchBurnInSubtitle` 新建转码已带 `subtitle_guid` 后仍重复调 `resetSubtitle` 踢坏切片器及 `emitSnapshot` 时序竞态，`HlsEngine` 空分片列表不提前 handoff，并在 `PlayerPage` 新增 12 秒内嵌出字超时看门狗（超时自动切换可用外挂字幕或提示在线搜索）
+  3. 彻底修复外置字幕音画同步问题：`TextSubtitleOverlay` 移除 `timeupdate` 滞后 `currentSec` 每 250ms 倒拨 Bug，升级为 `video.requestVideoFrameCallback(metadata.mediaTime)` 逐帧精确同步且仅在台词变化时重渲染；修复 `JassubSubtitle` `timeOffset` 符号反转与暂停态不重绘问题；修复 `PlayerPage` `mountSubtitleContent` 闭包依赖导致调偏移整轨重载 ASS 字幕的 Bug；`subtitleParser` 升级为逐行状态机（修复缺空行 SRT 粘连）、支持 WebVTT `X-TIMESTAMP-MAP` 与 ASS `Timer` 缩放及二分半开区间防交界闪烁
+  4. 新增 `subtitleOffsetStore.ts` 按「条目 + 字幕轨」精确记忆外置字幕偏移量，并在字幕样式面板明确标注「提前 / 延后」方向语义
+- 主要文件：`fpk/webapp/src/player/subtitles/TextSubtitleOverlay.tsx`、`fpk/webapp/src/player/subtitles/JassubSubtitle.ts`、`fpk/webapp/src/player/subtitles/subtitleParser.ts`、`fpk/webapp/src/player/subtitles/subtitleOffsetStore.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/components/MpvMenusContent.ts`、`fpk/webapp/src/player/components/MpvMenuPopup.tsx`、`fpk/webapp/src/player/components/MpvSubtitleStylePanel.tsx`、`fpk/webapp/src/styles/60-player.css`、`fpk/manifest`（1.5.59）
+- 验证：`npm run check`（`tsc --noEmit -p tsconfig.build.json`）通过；`tests/verify-fpk-subtitle-parser.mjs` 10/10 全通过；Go 后端字幕与流代理单元测试全通过；双架构包 `D:\GitHub\AniBox\release\AniBox-1.5.59-all.fpk`（28,482,264 字节，SHA-256 `772144C21C96ABE7A47F4F2ABC05D01BF1252E0E8C300D094D338EAE682E8143`），amd64/arm64 双二进制 5 项密钥与 6 项改动标记布尔校验全命中；飞牛实机效果 UNVERIFIED（待覆盖安装至飞牛验收）
+
+

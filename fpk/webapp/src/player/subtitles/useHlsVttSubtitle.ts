@@ -34,18 +34,38 @@ function cleanVttCueText(raw: string): string[] {
     .filter(Boolean);
 }
 
-function extractActiveLines(track: TextTrack | null): string[] {
-  if (!track || !track.activeCues || track.activeCues.length === 0) return [];
+function extractActiveLines(track: TextTrack | null, currentSec?: number): string[] {
+  if (!track) return [];
   const out: string[] = [];
   const seen = new Set<string>();
-  for (let i = 0; i < track.activeCues.length; i++) {
-    const cue = track.activeCues[i] as VTTCue | undefined;
-    const text = cue && typeof cue.text === "string" ? cue.text : "";
-    if (!text) continue;
+  const pushCue = (cue: TextTrackCue | undefined) => {
+    const text = cue && typeof (cue as VTTCue).text === "string" ? (cue as VTTCue).text : "";
+    if (!text) return;
     for (const line of cleanVttCueText(text)) {
       if (!seen.has(line)) {
         seen.add(line);
         out.push(line);
+      }
+    }
+  };
+  if (track.activeCues && track.activeCues.length > 0) {
+    for (let i = 0; i < track.activeCues.length; i++) {
+      pushCue(track.activeCues[i]);
+    }
+  }
+  // 兜底：部分浏览器在 mode="hidden" 下动态 addCue 或改写 startTime 后不会立刻刷新 activeCues，
+  // 直接按 video.currentTime 扫描 track.cues 确保字幕必出。
+  if (
+    out.length === 0 &&
+    typeof currentSec === "number" &&
+    Number.isFinite(currentSec) &&
+    track.cues &&
+    track.cues.length > 0
+  ) {
+    for (let i = 0; i < track.cues.length; i++) {
+      const cue = track.cues[i];
+      if (cue.startTime <= currentSec && currentSec <= cue.endTime) {
+        pushCue(cue);
       }
     }
   }
@@ -105,7 +125,7 @@ export function useHlsVttSubtitle(opts: {
     const refresh = () => {
       if (disposed || !activeTrack) return;
       applyOffsetToTrack(activeTrack);
-      const next = extractActiveLines(activeTrack);
+      const next = extractActiveLines(activeTrack, video.currentTime);
       setLines((prev) => (linesEqual(prev, next) ? prev : next));
     };
 
@@ -127,8 +147,16 @@ export function useHlsVttSubtitle(opts: {
       );
       if (all.length === 0) return;
 
-      // 优先选择已加载 cues 的轨道；将其他原生轨保持 disabled 防止重复叠字
-      const best = all.find((t) => t.cues && t.cues.length > 0) ?? all[all.length - 1];
+      // 从后往前优先选择最新且已加载 cues 的轨道（HTML5 video.textTracks 会永久保留历史旧轨，
+      // 绝不能从 index=0 往前找，否则会误绑已废弃的旧轨并把新轨置为 disabled）。
+      let best: TextTrack | null = null;
+      for (let i = all.length - 1; i >= 0; i--) {
+        if (all[i].cues && all[i].cues!.length > 0) {
+          best = all[i];
+          break;
+        }
+      }
+      if (!best) best = all[all.length - 1];
       for (const t of all) {
         if (t !== best && t.mode !== "disabled") {
           try {
@@ -202,9 +230,9 @@ export function useHlsVttSubtitle(opts: {
   useEffect(() => {
     if (!enabled || !boundTrackRef.current) return;
     applyOffsetToTrack(boundTrackRef.current);
-    const next = extractActiveLines(boundTrackRef.current);
+    const next = extractActiveLines(boundTrackRef.current, video?.currentTime);
     setLines((prev) => (linesEqual(prev, next) ? prev : next));
-  }, [enabled, offsetSec]);
+  }, [enabled, offsetSec, video]);
 
   return lines;
 }

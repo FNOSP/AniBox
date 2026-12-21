@@ -47,6 +47,8 @@ export class HlsEngine implements MediaEngine {
   private mediaRetries = 0;
   private audioSwapped = false;
   private hlsSubEnabled = false;
+  private hlsSubRetryCount = 0;
+  private hlsSubRetryTimer: number | null = null;
 
   constructor(events: MediaEngineEvents = {}) {
     this.ev = events;
@@ -191,7 +193,7 @@ export class HlsEngine implements MediaEngine {
           xhr.withCredentials = true;
         },
       });
-      // 关闭 hls.js 默认的原生黑底字幕显示，改由 useHlsVttSubtitle 读取 textTracks cues 渲染自定义样式
+      this.clearExistingTextTracks();
       hls.subtitleDisplay = false;
       this.hls = hls;
       // 记录一次性续播兜底：仅在首次 canplay 时若 hls.js 仍未定位到 startPos（停在 0~2s），再补一次 seek，
@@ -229,35 +231,57 @@ export class HlsEngine implements MediaEngine {
           hls.loadSource(url);
         }
       });
-      const syncSubtitleTrackActive = (tracksLen: number) => {
+      const syncSubtitleTrackActive = (tracksLen: number, fromManifest = false) => {
         hls.subtitleDisplay = false;
         if (this.hlsSubEnabled && tracksLen > 0) {
+          this.hlsSubRetryCount = 0;
+          this.clearSubRetryTimer();
           hls.subtitleTrack = 0;
-          // 确保至少一条原生 textTrack 处于 hidden（非 disabled），促使 hls.js 立即拉取 WebVTT 分片
           if (this.video?.textTracks) {
             const tts = Array.from(this.video.textTracks).filter(
               (t) => t.kind === "subtitles" || t.kind === "captions",
             );
-            if (tts.length > 0 && tts.every((t) => t.mode === "disabled")) {
-              try {
-                tts[0].mode = "hidden";
-              } catch {
-                /* ignore */
+            if (tts.length > 0) {
+              const latest = tts[tts.length - 1];
+              for (const t of tts) {
+                try {
+                  if (t === latest) {
+                    if (t.mode !== "hidden") t.mode = "hidden";
+                  } else if (t.mode !== "disabled") {
+                    t.mode = "disabled";
+                  }
+                } catch {
+                  /* ignore */
+                }
               }
             }
           }
         } else {
           hls.subtitleTrack = -1;
+          // 飞牛 resetSubtitle 后 m3u8 偶尔延迟写入字幕轨：首份无字幕轨时退避后重拉（最多 2 次）
+          if (fromManifest && this.hlsSubEnabled && tracksLen === 0 && this.hlsSubRetryCount < 2) {
+            this.hlsSubRetryCount += 1;
+            const retryUrl = this.currentUrl;
+            const resumeAt = this.position;
+            this.clearSubRetryTimer();
+            this.hlsSubRetryTimer = window.setTimeout(() => {
+              this.hlsSubRetryTimer = null;
+              if (this.hls !== hls || !this.hlsSubEnabled || hls.subtitleTracks.length > 0) return;
+              if (retryUrl && retryUrl === this.currentUrl) {
+                void this.openHls(retryUrl, { startSec: resumeAt > 0.5 ? resumeAt : undefined });
+              }
+            }, 900);
+          }
         }
       };
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
         if (this.hls !== hls) return;
         const list = data?.subtitleTracks ?? hls.subtitleTracks ?? [];
-        syncSubtitleTrackActive(list.length);
+        syncSubtitleTrackActive(list.length, false);
       });
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (this.hls !== hls) return;
-        syncSubtitleTrackActive(hls.subtitleTracks.length);
+        syncSubtitleTrackActive(hls.subtitleTracks.length, true);
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (this.hls !== hls) return;
@@ -321,8 +345,42 @@ export class HlsEngine implements MediaEngine {
     }
   }
 
+  private clearSubRetryTimer(): void {
+    if (this.hlsSubRetryTimer !== null) {
+      window.clearTimeout(this.hlsSubRetryTimer);
+      this.hlsSubRetryTimer = null;
+    }
+  }
+
+  private clearExistingTextTracks(): void {
+    const v = this.video;
+    if (!v || !v.textTracks) return;
+    try {
+      for (let i = 0; i < v.textTracks.length; i++) {
+        const t = v.textTracks[i];
+        if (t.kind !== "subtitles" && t.kind !== "captions") continue;
+        try {
+          while (t.cues && t.cues.length > 0) t.removeCue(t.cues[0]);
+        } catch {
+          /* ignore */
+        }
+        try {
+          t.mode = "disabled";
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   setHlsSubtitleEnabled(enabled: boolean): void {
     this.hlsSubEnabled = enabled;
+    if (!enabled) {
+      this.hlsSubRetryCount = 0;
+      this.clearSubRetryTimer();
+    }
     if (!this.hls) return;
     this.hls.subtitleDisplay = false;
     if (enabled && this.hls.subtitleTracks.length > 0) {
@@ -340,6 +398,7 @@ export class HlsEngine implements MediaEngine {
 
   private teardownHls(): void {
     this.clearRetryTimer();
+    this.clearSubRetryTimer();
     if (this.hls) {
       this.hls.destroy();
       this.hls = null;

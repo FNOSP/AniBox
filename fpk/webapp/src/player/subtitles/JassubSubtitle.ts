@@ -89,6 +89,24 @@ export async function attachJassub(
       maxRenderHeight: 1080,
     });
 
+    // 等待 JASSUB Worker/WASM 就绪（最多 5 秒）；若超时或失败则销毁并返回 null，自动降级至文本引擎避免静默无字幕
+    const readyPromise: Promise<unknown> | undefined = (jassub as any).ready;
+    if (readyPromise && typeof readyPromise.then === "function") {
+      const ok = await Promise.race([
+        readyPromise.then(() => true).catch(() => false),
+        new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 5000)),
+      ]);
+      if (!ok) {
+        try {
+          jassub.destroy();
+        } catch {
+          /* ignore */
+        }
+        console.warn("[jassub] Worker/WASM 初始化超时或失败，自动降级至文本渲染");
+        return null;
+      }
+    }
+
     // 强修正 JASSUB 容器绝对定位，避免在 flex 舞台容器中被挤出屏幕右侧
     const parentEl = (jassub as any)._canvasParent as HTMLElement | undefined;
     if (parentEl) {

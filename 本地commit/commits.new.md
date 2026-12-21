@@ -25437,3 +25437,14 @@ esourcespp.asar`
   2. 每日放送：每分钟自动感知当前时间，停留在页面期间跨点时自动收起已过时段，同时记录用户手动展开状态、不覆盖手动操作；非今日日期仍默认全天展开方便查阅。
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/SchedulePeriodDecor.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`
 - 验证：`:app-mobile:assembleDebug` 编译 0 错误通过；归档至 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并安装冷启动模拟器 `127.0.0.1:16384` 通过
+
+
+## lc-2979
+
+- 时间：2026-12-21 12:30
+- 摘要：
+  1. 彻底修复 Web 端大屏缩放（`--ui-zoom`）下首屏「继续观看」下沉被截断问题：`fpk/webapp/src/styles/54-spotlight-home.css` 将 `.sphot-hero` 高度由 `100vh/100dvh` 改为 `var(--vh, 100vh)`（即 `calc(100vh / var(--ui-zoom, 1))`），精准抵消大屏 CSS `zoom` 放大，保证任意分辨率与窗口缩放下「继续观看」完整贴底显示
+  2. 升版打包 `v1.5.38`：更新 `fpk/manifest` 为 `1.5.38` 并完成双架构二合一完整打包（5 项凭据完整注入）
+- 主要文件：`fpk/webapp/src/styles/54-spotlight-home.css`、`fpk/manifest`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.5.38-all.fpk`（27,672,949 B / 26.39 MB，SHA-256：`c1ec8404835c82527a5875a67d479910cec23e88ffcfde65d5c3af53e1eb5262`）
+- 验证：`build-fpk.exe release --version 1.5.38 --arch all` 通过，双架构二进制标记与 5 项凭据注入验证命中

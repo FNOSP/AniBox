@@ -311,13 +311,17 @@ export function SubtitlePickerModal({
             <div className="sp-list">
               {items.map((it) => (
                 <div className="sp-item" key={`${it.kind}:${it.id}`}>
-                  <span className={`sp-badge sp-${it.kind}`}>{KIND_LABEL[it.kind] ?? it.kind}</span>
-                  <span className="sp-name" title={it.title}>
-                    {it.title}
-                  </span>
-                  <span className="sp-hint">{it.hint}</span>
+                  <div className="sp-info">
+                    <div className="sp-name" title={it.title}>
+                      {it.title}
+                    </div>
+                    <div className="sp-subline">
+                      <span className={`sp-badge sp-${it.kind}`}>{KIND_LABEL[it.kind] ?? it.kind}</span>
+                      {it.hint && <span className="sp-hint">{it.hint}</span>}
+                    </div>
+                  </div>
                   <button
-                    className="meta-btn"
+                    className="meta-btn sp-use-btn"
                     disabled={!!downloading}
                     onClick={() => void download(it)}
                   >

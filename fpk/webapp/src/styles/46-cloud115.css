@@ -452,7 +452,8 @@
 /* ══════════════════════ [lc-1783] 应用内下载字幕弹窗 ══════════════════════ */
 
 .sp-modal {
-  max-width: 680px;
+  width: min(92vw, 960px);
+  max-width: 960px;
   /* 挂在播放器全屏容器（color:#fff）内时必须重置为页面主题字色，避免浅色主题白底白字 */
   color: var(--text);
 }
@@ -467,12 +468,32 @@
 .sp-item {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--glass);
   color: var(--text);
+}
+
+.sp-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sp-subline {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.sp-use-btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 .sp-badge {
@@ -530,22 +551,20 @@
 }
 
 .sp-name {
-  flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--fs-ctl);
   font-weight: 500;
+  line-height: 1.45;
   color: var(--text-strong);
+  word-break: break-all;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .sp-hint {
   flex: none;
-  max-width: 210px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--fs-cap);
   color: var(--text-2);
   opacity: 0.85;

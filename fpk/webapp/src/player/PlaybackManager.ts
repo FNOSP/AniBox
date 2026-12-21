@@ -537,24 +537,24 @@ export class PlaybackManager {
         this.currentBurnInSubGuid = "";
         this.currentServerSubMode = "none";
       }
-      // STRM 4K/杜比视界高码率片源在 Web 端需要服务端实时色调映射/转码时，直接请求 4K 原码率
-      // 极易把 NAS 算力与外网吞吐打满导致每 3 秒卡顿；默认优先选 ≤1080p 流畅转码档（用户仍可在清晰度菜单手动切 4K）。
-      const heavyStrmTranscode =
-        this.isStrm &&
+      // 网盘/STRM 4K/杜比视界高码率片源在 Web 端被迫走服务端实时色调映射/转码时，直接请求 4K 原码率
+      // 极易把 NAS 算力与网盘单线程拉流吞吐双双打满导致每几秒卡顿；默认优先选 ≤1080p 流畅转码档（用户仍可在清晰度菜单手动切 4K）。
+      const heavyCloudTranscode =
+        (this.isStrm || this.hasDirectLink) &&
         (srcH > 1080 || (this.sourceMeta.videoBitrate > 18_000_000 && forcedSdr > 0));
       const preferSmoothTier =
-        (safeMode || heavyStrmTranscode) && this.tiers.length > 1
+        (safeMode || heavyCloudTranscode) && this.tiers.length > 1
           ? (this.tiers.find((t) => !t.isRemux && t.height > 0 && t.height <= Math.min(srcH, 1080)) ?? remuxTier)
           : remuxTier;
       const targetHeight =
         preferSmoothTier && !preferSmoothTier.isRemux
           ? preferSmoothTier.height
-          : safeMode || heavyStrmTranscode
+          : safeMode || heavyCloudTranscode
             ? Math.min(srcH, 1080)
             : srcH;
       const resolution = preferSmoothTier?.resolution || fnResolutionForHeight(targetHeight);
       const rawBitrate = ensureBps(preferSmoothTier?.bitrate || this.sourceMeta.videoBitrate, targetHeight);
-      const bitrate = heavyStrmTranscode && rawBitrate > 12_000_000 ? 12_000_000 : rawBitrate;
+      const bitrate = heavyCloudTranscode && rawBitrate > 10_000_000 ? 10_000_000 : rawBitrate;
       const channels = safeMode ? 2 : pickTranscodeChannels(this.sourceMeta.audioChannels);
 
       if ((safeMode || opts?.dropSub || this.isTranscode) && this.currentLink && this.isTranscode) {
@@ -672,6 +672,56 @@ export class PlaybackManager {
       this.ev.onEngineReady?.(this.engine!);
       this.engine?.play();
       return;
+    }
+
+    // ①-b 原画因编码/音频/HDR 无法在浏览器直接硬解时，优先检查网盘云端预转码在线直连流（如夸克 SVIP 的 4K/1080P 在线流）：
+    //      云端在线流已转为标准 H.264/HEVC + AAC + SDR，浏览器原生秒播、零 NAS 转码、无 1~2s HLS 切片延迟、满速不卡顿！
+    if (this.hasDirectLink && isDefaultAudio && dlList.length > 1) {
+      const cloudStreamIdx = dlList.findIndex((q: any, idx: number) => {
+        if (idx === 0) return false;
+        const u = typeof q?.url === "string" ? q.url.trim().toLowerCase() : "";
+        if (!u) return false;
+        const res = String(q?.resolution ?? "").trim().toLowerCase();
+        if (res === "原画" || res === "original") return false;
+        return true;
+      });
+      if (cloudStreamIdx > 0) {
+        const pickedCloud = dlList[cloudStreamIdx];
+        const pickedUrl = String(pickedCloud?.url ?? "").trim();
+        const pickedIsM3u8 = !!pickedCloud?.is_m3u8 || /\.m3u8(?:$|\?)/i.test(pickedUrl);
+        const pickedRes = String(pickedCloud?.resolution ?? "").trim();
+        const cloudUrl = pickedIsM3u8
+          ? directHlsUrl(itemGuid, mediaGuid, cloudStreamIdx)
+          : directUrl(itemGuid, mediaGuid, "mp4", true, cloudStreamIdx);
+        this.badge = {
+          state: pickedIsM3u8 ? "direct-proxy" : "native",
+          reason: pickedRes ? `网盘直连 ${pickedRes}` : "网盘在线直连",
+        };
+        this.currentLink = cloudUrl;
+        this.isTranscode = false;
+        this.forcedSdrActive = false;
+        this.currentHeight = 0;
+        this.currentTierKey = this.tiers[0] ? tierKey(this.tiers[0]) : "original";
+        this.directStable = false;
+        this.directFallbackArmed = true;
+        this.directFallbackFn = async () => {
+          this.canDirectOriginal = false;
+          await startOriginalTranscode(directProbe.reason || "自动兼容转码", resumeSec);
+        };
+        if (pickedIsM3u8) {
+          await this.engine!.openHls(cloudUrl, { startSec: resumeSec });
+        } else {
+          await this.engine!.openDirect(cloudUrl, { startSec: resumeSec });
+        }
+        this.armDirectWatchdog(() => {
+          triggerDirectFallback(new Error("网盘在线直连起播超时（5s 未就绪）"));
+        }, 5000);
+        this.startReporting(itemGuid, resumeSec);
+        this.emitSnapshot();
+        this.ev.onEngineReady?.(this.engine!);
+        this.engine?.play();
+        return;
+      }
     }
 
     if (this.shouldTryWasm()) {
@@ -1539,19 +1589,31 @@ export class PlaybackManager {
   }
 }
 
-function directUrl(guid: string, mediaGuid?: string, ext?: string, useDirectLink = false): string {
+function directUrl(
+  guid: string,
+  mediaGuid?: string,
+  ext?: string,
+  useDirectLink = false,
+  directLinkQualityIndex?: number,
+): string {
   const params = new URLSearchParams();
   if (mediaGuid) params.set("mediaGuid", mediaGuid);
   const cleanExt = (ext || "").toLowerCase().trim();
   if (cleanExt && cleanExt !== "strm") params.set("ext", cleanExt);
   if (useDirectLink) params.set("directLink", "1");
+  if (typeof directLinkQualityIndex === "number" && directLinkQualityIndex >= 0) {
+    params.set("directLinkQualityIndex", String(directLinkQualityIndex));
+  }
   const qs = params.toString();
   return `/app/anibox/api/bridge/webapp/stream/direct/${encodeURIComponent(guid)}${qs ? `?${qs}` : ""}`;
 }
 
-function directHlsUrl(guid: string, mediaGuid?: string): string {
+function directHlsUrl(guid: string, mediaGuid?: string, directLinkQualityIndex?: number): string {
   const params = new URLSearchParams();
   if (mediaGuid) params.set("mediaGuid", mediaGuid);
+  if (typeof directLinkQualityIndex === "number" && directLinkQualityIndex >= 0) {
+    params.set("directLinkQualityIndex", String(directLinkQualityIndex));
+  }
   const qs = params.toString();
   return `/app/anibox/api/bridge/webapp/stream/direct-hls/${encodeURIComponent(guid)}${qs ? `?${qs}` : ""}`;
 }

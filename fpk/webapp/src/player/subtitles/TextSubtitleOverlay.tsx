@@ -1,7 +1,7 @@
 // player/subtitles/TextSubtitleOverlay.tsx —— SRT / WebVTT / ASS 清晰文本字幕覆盖层。
 // 支持顶部/底部双区对齐、自定义字号、底距、颜色、描边、背景底框、透明度、加粗与底栏动态抬升。
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { findActiveCues, type SubtitleCue } from "./subtitleParser";
 import { buildSubtitleTextShadow, type SubtitleStyle } from "./subtitleStyle";
 
@@ -9,6 +9,7 @@ export function TextSubtitleOverlay({
   cues,
   liveLines = [],
   currentSec,
+  video,
   offsetSec,
   style,
   osdRaised,
@@ -17,13 +18,35 @@ export function TextSubtitleOverlay({
   /** 来自 HLS WebVTT 分片内嵌字幕的实时文本行（与 cues 共用全部自定义样式） */
   liveLines?: string[];
   currentSec: number;
+  /** 绑定真实 <video> 实例，使用 rAF 逐帧同步 currentTime（消除浏览器 timeupdate 250ms 抖动） */
+  video?: HTMLVideoElement | null;
   offsetSec: number;
   style: SubtitleStyle;
   osdRaised: boolean;
 }) {
+  const [liveSec, setLiveSec] = useState(currentSec);
+
+  useEffect(() => {
+    setLiveSec(currentSec);
+  }, [currentSec]);
+
+  useEffect(() => {
+    if (!video || cues.length === 0) return;
+    let rafId = 0;
+    const tick = () => {
+      const t = video.currentTime;
+      if (Number.isFinite(t)) {
+        setLiveSec((prev) => (Math.abs(prev - t) >= 0.03 ? t : prev));
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [video, cues.length]);
+
   const active = useMemo(
-    () => findActiveCues(cues, currentSec, offsetSec),
-    [cues, currentSec, offsetSec],
+    () => findActiveCues(cues, liveSec, offsetSec),
+    [cues, liveSec, offsetSec],
   );
 
   const hasLive = liveLines.length > 0;

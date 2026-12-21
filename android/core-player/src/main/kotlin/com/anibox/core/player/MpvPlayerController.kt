@@ -359,6 +359,10 @@ class MpvPlayerController(
         instance.setOptionString("hwdec-codecs", "all")
         // 自动多线程 FFmpeg 软解，保障 4K 杜比视界 / HDR10 / 10bit 软解流畅播放
         instance.setOptionString("vd-lavc-threads", "0")
+        // 渲染吃紧时自动丢弃过期视频帧，死保音画绝对同步；关闭重型缩放置换减轻移动端 GPU 负载
+        instance.setOptionString("framedrop", "vo")
+        instance.setOptionString("correct-downscaling", "no")
+        instance.setOptionString("sigmoid-upscaling", "no")
         instance.setOptionString("keep-open", "yes")
         instance.setOptionString("cache", "yes")
         instance.setOptionString("demuxer-max-bytes", budget.maxBytes.toString())
@@ -981,6 +985,8 @@ class MpvPlayerController(
             )
             runCatching {
                 instance.setPropertyString("hwdec", "no")
+                instance.setPropertyString("vd-lavc-fast", "yes")
+                instance.setPropertyString("framedrop", "vo")
                 val softBudget = PlaybackBudget.resolve(appContext, isSoftwareDecode = true)
                 instance.setPropertyString("demuxer-max-bytes", softBudget.maxBytes.toString())
                 instance.setPropertyString("demuxer-max-back-bytes", softBudget.maxBackBytes.toString())
@@ -1108,45 +1114,31 @@ class MpvPlayerController(
         _state.value = _state.value.copy(toneMapping = mode)
     }
 
-    /** 智能补帧（注入设备真实刷新率 + 禁用整数倍跳过阈值 + mitchell 时间域插值） */
+    /** 智能补帧（对齐竞品稳健方案：轻量 oversample + display-resample + framedrop=vo 保音画同步） */
     fun setFrameInterpolation(enabled: Boolean) {
         val instance = mpv
-        val refreshHz = detectDisplayRefreshRate()
         if (enabled) {
-            instance?.setPropertyDouble("display-fps-override", refreshHz.toDouble())
+            instance?.setPropertyString("framedrop", "vo")
             instance?.setPropertyString("video-sync", "display-resample")
-            instance?.setPropertyDouble("interpolation-threshold", -1.0)
-            instance?.setPropertyString("tscale", "mitchell")
+            instance?.setPropertyString("tscale", "oversample")
             instance?.setPropertyBoolean("interpolation", true)
-            Log.i(TAG, "frameInterpolation=ON displayFpsOverride=$refreshHz tscale=mitchell threshold=-1")
+            Log.i(TAG, "frameInterpolation=ON video-sync=display-resample tscale=oversample")
         } else {
             instance?.setPropertyBoolean("interpolation", false)
             instance?.setPropertyString("video-sync", "audio")
-            instance?.setPropertyDouble("display-fps-override", 0.0)
-            Log.i(TAG, "frameInterpolation=OFF")
+            Log.i(TAG, "frameInterpolation=OFF video-sync=audio")
+        }
+        // 切换同步模式后在当前位置轻度校准时钟，防止瞬时音画漂移
+        if (instance != null && loadedCurrentFile && _state.value.positionSec > 0.5) {
+            runCatching { instance.command(arrayOf("seek", "0", "relative")) }
         }
         _state.value = _state.value.copy(frameInterpolationEnabled = enabled)
-        val hzLabel = kotlin.math.round(refreshHz).toInt()
-        emitFallbackNotice(if (enabled) "已开启智能补帧 (${hzLabel}Hz)" else "已关闭智能补帧")
+        emitFallbackNotice(if (enabled) "已开启智能补帧" else "已关闭智能补帧")
     }
 
-    /** 读取实时插帧状态供「视频详情」核验 */
+    /** 读取补帧状态供「更多与详情」展示 */
     fun readInterpolationStatus(): String {
-        val instance = mpv ?: return if (_state.value.frameInterpolationEnabled) "已开启" else "未开启"
-        val enabled = _state.value.frameInterpolationEnabled
-        if (!enabled) return "未开启"
-        val active = runCatching { instance.getPropertyBoolean("interpolation-active") }.getOrNull() ?: false
-        val dispFps = runCatching { instance.getPropertyDouble("display-fps") }.getOrNull() ?: 0.0
-        val hz = if (dispFps > 1.0) kotlin.math.round(dispFps).toInt() else kotlin.math.round(detectDisplayRefreshRate()).toInt()
-        return if (active) "已生效 (${hz}Hz)" else "待生效 (${hz}Hz)"
-    }
-
-    private fun detectDisplayRefreshRate(): Float {
-        return runCatching {
-            val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
-            val display = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
-            display?.refreshRate?.takeIf { it in 24f..240f } ?: 60f
-        }.getOrDefault(60f)
+        return if (_state.value.frameInterpolationEnabled) "已开启 (流畅重采样)" else "未开启"
     }
 
     /** 动态范围 / 杜比视界策略：auto（自动）/ soft_tm（软件色调映射）/ passthrough（原样直连） */

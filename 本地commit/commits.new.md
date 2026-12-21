@@ -25631,3 +25631,12 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/ConnectionSwitchDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CrashHistoryStore.kt`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.30.apk`（Build 71，47,590,606 B / 45.39 MB，SHA-256：`7D26E0E3293A05ECD83AB658374EB96E764FB498106A39B584DFABA80B9DD502`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 13299 正常运行）
+
+## lc-2996
+
+- 时间：2026-12-21 14:25
+- 摘要：
+  1. 手机端：版本号提升至 `1.30.1`（Build 72），供本地真机/模拟器自测（不发版）
+  2. 归档产物：`D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `92E934A79A0FB74403A397C73290DACDF98C824A17569058742EB8D88763AD5C`）
+- 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 构建通过；已覆盖安装至模拟器 `127.0.0.1:16384` 并冷启动拉起（PID `13692`）

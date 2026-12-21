@@ -50,16 +50,20 @@ func (b *Bridge) storedFnToken() string {
 }
 
 // TokenForRequest 返回当前请求可用的飞牛影视 Trim-MC-token：
-//   - 多人使用模式（account_mode=multi）：仅读取当前浏览器 Cookie，绝不回落服务端共享 token；
-//   - 单人直连模式（account_mode=single）：优先浏览器 Cookie，其次服务端持久化 token。
+//   - 多人使用模式（account_mode=multi）：仅读取当前浏览器专属 anibox_fn_token，
+//     绝不复用同域原生 Trim-MC-token，也不回落服务端共享 token；
+//   - 单人直连模式（account_mode=single）：优先浏览器 Cookie（anibox_fn_token / 原生 Trim-MC-token），其次服务端持久化 token。
 func (b *Bridge) TokenForRequest(r *http.Request) string {
+	if b.IsMultiAccountMode() {
+		if r == nil {
+			return ""
+		}
+		return extractAniboxCookieToken(r.Header.Get("Cookie"))
+	}
 	if r != nil {
 		if tok := extractCookieToken(r.Header.Get("Cookie")); tok != "" {
 			return tok
 		}
-	}
-	if b.IsMultiAccountMode() {
-		return ""
 	}
 	return b.storedFnToken()
 }

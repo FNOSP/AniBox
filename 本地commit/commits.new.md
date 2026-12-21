@@ -25662,3 +25662,15 @@ esourcespp.asar`
 - 主要文件：`fpk/manifest`、`本地commit/commits.new.md`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.5.43-all.fpk`（27,788,044 B / 26.50 MB，SHA-256：`6FBD288EA8B131396C8A8810D339DE4396BDB0EE05F23CB7E6F60CB3BBA91F0F`）
 - 验证：`build-fpk.exe release --version 1.5.43 --arch all` 通过；双架构二进制 5 项密钥与 `1.5.43`/`update-web.json`/`webapp/update/check`/`webapp/account-mode` 标记全量命中
+
+
+## lc-2999
+
+- 时间：2026-12-21 15:52
+- 摘要：
+  1. 多人使用模式打开直进登录页修复：`webapp_login.go` / `webapp_invoke.go` / `webapp_account_mode.go` 在 `account_mode=multi` 下严格只认 AniBox 独立 Cookie `anibox_fn_token`，彻底禁止自动复用同域原生飞牛 `Trim-MC-token`；`install_callback` 写入一次性 `.wizard_account_mode_pending` 标记，由 `main.go` 首次启动立即覆写 `config.json` 并清理旧服务端共享 token，确保安装/升级向导显式选「多人使用」后打开即进入登录页。
+  2. 登录页 Apple 风格精修：新增 `LoginGate.css` 并重构 `LoginGate.tsx`，移除浅色模式下生硬脏黑阴影，采用 Radix Slate 柔和环境光画布、通透磨砂卡片、AniBox 品牌图标、同心圆圆角、柔和聚焦蓝环、密码显隐切换与完整浅深双主题适配。
+  3. Web 端（fpk）升版打包至 `1.5.44`：构建并校验双架构二合一包 `D:\GitHub\AniBox\release\AniBox-1.5.44-all.fpk`。
+- 主要文件：`fpk/src/go/internal/bridge/webapp_login.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/bridge/webapp_account_mode.go`、`fpk/src/go/cmd/fntvplus/main.go`、`fpk/cmd/install_callback`、`fpk/webapp/src/components/shell/LoginGate.tsx`、`fpk/webapp/src/components/shell/LoginGate.css`、`fpk/manifest`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.5.44-all.fpk`（27,788,646 B / 26.50 MB，SHA-256：`6E217624185A09DCE8E69A4A10DEC22544D1AA1A9450F8973D775931F27F10C0`）
+- 验证：`go test ./internal/bridge -run 'TestAccountMode|TestWebappLogin|TestWebappUpdateCheck' -v` 与 `go build ./...` 通过；`build-fpk.exe release --version 1.5.44 --arch all` 通过，双架构 5 项密钥与 `1.5.44`/`.wizard_account_mode_pending`/`lg-brand`/`lg-pwd-toggle` 全量命中

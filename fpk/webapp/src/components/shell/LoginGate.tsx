@@ -1,7 +1,9 @@
-// LoginGate —— 飞牛影视登录页：飞牛一键快捷授权 + 账号密码直登同屏并存，永不卡死。
+// LoginGate —— 飞牛影视登录页：飞牛一键快捷授权 + 账号密码直登同屏并存。
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Eye, EyeOff, KeyRound } from "lucide-react";
 import { invoke } from "@/platform";
+import "./LoginGate.css";
 
 export interface GatewayIdentity {
   uid: string;
@@ -25,6 +27,7 @@ export function LoginGate({
 }) {
   const [username, setUsername] = useState(gateway?.username ?? "");
   const [password, setPassword] = useState("");
+  const [showPwd, setShowPwd] = useState(false);
   const [state, setState] = useState<LoginState>(initialError ? "err" : "idle");
   const [errMsg, setErrMsg] = useState(initialError ?? "");
   const [showUpstreamBox, setShowUpstreamBox] = useState(false);
@@ -143,207 +146,101 @@ export function LoginGate({
     [username, password, busy, onSuccess],
   );
 
-  const style = useMemo(
-    () => ({
-      wrap: {
-        position: "fixed" as const,
-        inset: 0,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "var(--bg-1, #101014)",
-        zIndex: 1000,
-        padding: 16,
-      },
-      card: {
-        display: "flex",
-        flexDirection: "column" as const,
-        alignItems: "stretch",
-        gap: 12,
-        width: 360,
-        maxWidth: "100%",
-        padding: "28px 28px 24px",
-        borderRadius: 16,
-        background: "var(--bg-2, #17171c)",
-        border: "1px solid var(--line, rgba(255,255,255,.1))",
-        boxShadow: "0 24px 64px rgba(0, 0, 0, .42)",
-      },
-      title: {
-        fontSize: 18,
-        fontWeight: 600,
-        color: "var(--text-strong, #fff)",
-        textAlign: "center" as const,
-        marginBottom: 4,
-      },
-      desc: {
-        fontSize: 13,
-        lineHeight: 1.5,
-        color: "var(--text-2, rgba(255,255,255,.66))",
-        textAlign: "center" as const,
-      },
-      field: {
-        width: "100%",
-        boxSizing: "border-box" as const,
-        borderRadius: 10,
-        border: "1px solid var(--line-strong, rgba(255,255,255,.14))",
-        background: "var(--bg-3, rgba(255,255,255,.06))",
-        color: "var(--text-strong, #fff)",
-        fontSize: 13,
-        padding: "10px 14px",
-        outline: "none",
-      },
-      err: {
-        fontSize: 12,
-        lineHeight: 1.5,
-        color: "#ff7a7a",
-        width: "100%",
-        padding: "8px 12px",
-        borderRadius: 8,
-        background: "rgba(255, 100, 100, .1)",
-        boxSizing: "border-box" as const,
-      },
-      primary: {
-        appearance: "none" as const,
-        border: "none",
-        borderRadius: 10,
-        padding: "11px 16px",
-        marginTop: 2,
-        width: "100%",
-        fontSize: 13,
-        fontWeight: 600,
-        cursor: busy ? "default" : "pointer",
-        color: "#fff",
-        background: "var(--accent-solid, #0071e3)",
-        opacity: busy ? 0.6 : 1,
-        transition: "opacity 150ms ease, filter 150ms ease",
-      },
-      divider: {
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-        margin: "2px 0",
-        color: "var(--text-muted, var(--text-2, #8e8e93))",
-        fontSize: 12,
-      },
-      dividerLine: {
-        flex: 1,
-        height: 1,
-        background: "var(--line, rgba(128,128,128,.22))",
-      },
-      upstreamLink: {
-        appearance: "none" as const,
-        border: "none",
-        background: "transparent",
-        padding: 0,
-        marginTop: 6,
-        fontSize: 12,
-        color: "var(--accent-solid, #0071e3)",
-        cursor: "pointer",
-        textDecoration: "underline",
-      },
-      upstreamRow: {
-        display: "flex",
-        gap: 8,
-        marginTop: 8,
-      },
-      upstreamSave: {
-        appearance: "none" as const,
-        border: "none",
-        borderRadius: 8,
-        padding: "0 12px",
-        fontSize: 12,
-        fontWeight: 600,
-        cursor: upstreamBusy ? "default" : "pointer",
-        color: "#fff",
-        background: "var(--accent-solid, #0071e3)",
-        whiteSpace: "nowrap" as const,
-        opacity: upstreamBusy ? 0.6 : 1,
-      },
-      upstreamNote: {
-        fontSize: 12,
-        color: "var(--text-2, #8e8e93)",
-        marginTop: 6,
-      },
-      secondary: {
-        appearance: "none" as const,
-        border: "1px solid var(--line-strong, rgba(255,255,255,.16))",
-        borderRadius: 10,
-        padding: "10px 16px",
-        width: "100%",
-        fontSize: 13,
-        fontWeight: 500,
-        cursor: busy ? "default" : "pointer",
-        color: "var(--text-strong, #fff)",
-        background: "var(--bg-3, rgba(255,255,255,.05))",
-        opacity: busy ? 0.6 : 1,
-        transition: "opacity 150ms ease, background 150ms ease",
-      },
-    }),
-    [busy, upstreamBusy],
-  );
-
   return (
-    <div style={style.wrap} role="dialog" aria-modal="true" aria-label="登录飞牛影视">
-      <form style={style.card} onSubmit={submit}>
-        <div style={style.title}>登录飞牛影视</div>
-        {detail ? <div style={style.desc}>{detail}</div> : null}
+    <div className="lg-wrap" role="dialog" aria-modal="true" aria-label="登录飞牛影视">
+      <form className="lg-card" onSubmit={submit}>
+        <div className="lg-brand">
+          <img
+            className="lg-logo"
+            src="/app/anibox/web/anibox-logo-128.png"
+            alt="AniBox"
+            width={52}
+            height={52}
+          />
+          <h1 className="lg-title">登录 AniBox</h1>
+          {detail ? <p className="lg-desc">{detail}</p> : null}
+        </div>
+
         {state === "err" && errMsg ? (
-          <div style={style.err}>
+          <div className="lg-err" role="alert">
             <div>{errMsg}</div>
             {isConnError ? (
-              <button type="button" style={style.upstreamLink} onClick={() => void openUpstreamBox()}>
+              <button type="button" className="lg-upstream-link" onClick={() => void openUpstreamBox()}>
                 {showUpstreamBox ? "收起飞牛服务地址设置" : "修改飞牛影视服务地址"}
               </button>
             ) : null}
           </div>
         ) : null}
+
         {showUpstreamBox ? (
-          <div>
-            <div style={style.upstreamRow}>
+          <div className="lg-upstream-box">
+            <div className="lg-upstream-row">
               <input
-                style={style.field}
+                className="lg-field"
                 type="text"
                 value={upstreamVal}
                 placeholder="如 http://127.0.0.1:5666 或留空自动探测"
                 onChange={(e) => setUpstreamVal(e.target.value)}
               />
-              <button type="button" style={style.upstreamSave} onClick={() => void saveUpstream()} disabled={upstreamBusy}>
+              <button
+                type="button"
+                className="lg-upstream-save"
+                onClick={() => void saveUpstream()}
+                disabled={upstreamBusy}
+              >
                 保存
               </button>
             </div>
-            {upstreamSaved ? <div style={style.upstreamNote}>{upstreamSaved}</div> : null}
+            {upstreamSaved ? <div className="lg-upstream-note">{upstreamSaved}</div> : null}
           </div>
         ) : null}
+
         <button
           type="button"
-          style={style.primary}
+          className="lg-primary"
           onClick={() => void startQuickAuth()}
           disabled={busy}
         >
-          {state === "oauth" ? "跳转授权中…" : "飞牛一键授权登录"}
+          <KeyRound size={15} strokeWidth={2.1} aria-hidden="true" />
+          <span>{state === "oauth" ? "跳转授权中…" : "飞牛一键授权登录"}</span>
         </button>
-        <div style={style.divider} aria-hidden="true">
-          <span style={style.dividerLine} />
+
+        <div className="lg-divider" aria-hidden="true">
+          <span className="lg-divider-line" />
           <span>或使用账号密码</span>
-          <span style={style.dividerLine} />
+          <span className="lg-divider-line" />
         </div>
-        <input
-          style={style.field}
-          type="text"
-          value={username}
-          autoComplete="username"
-          placeholder="飞牛账号"
-          onChange={(e) => setUsername(e.target.value)}
-        />
-        <input
-          style={style.field}
-          type="password"
-          value={password}
-          autoComplete="current-password"
-          placeholder="密码"
-          onChange={(e) => setPassword(e.target.value)}
-        />
-        <button type="submit" style={style.secondary} disabled={busy}>
+
+        <div className="lg-fields">
+          <input
+            className="lg-field"
+            type="text"
+            value={username}
+            autoComplete="username"
+            placeholder="飞牛账号"
+            onChange={(e) => setUsername(e.target.value)}
+          />
+          <div className="lg-input-wrap">
+            <input
+              className="lg-field has-toggle"
+              type={showPwd ? "text" : "password"}
+              value={password}
+              autoComplete="current-password"
+              placeholder="密码"
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className="lg-pwd-toggle"
+              aria-label={showPwd ? "隐藏密码" : "显示密码"}
+              onClick={() => setShowPwd((v) => !v)}
+            >
+              {showPwd ? <EyeOff size={16} strokeWidth={1.8} /> : <Eye size={16} strokeWidth={1.8} />}
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" className="lg-secondary" disabled={busy}>
           {state === "busy" ? "登录中…" : "账号密码登录"}
         </button>
       </form>

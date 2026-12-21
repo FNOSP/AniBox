@@ -52,6 +52,8 @@ fi
 NEW_MODE="$CUR_MODE"
 if [ "$WIZ_MODE" = "single" ] || [ "$WIZ_MODE" = "multi" ]; then
   NEW_MODE="$WIZ_MODE"
+  # 显式在安装/升级向导选择账号模式时，写入一次性覆写标记，确保首次启动立即生效
+  printf '%s\n' "$WIZ_MODE" > "$TRIM_PKGETC/.wizard_account_mode_pending" 2>/dev/null || true
 fi
 
 {

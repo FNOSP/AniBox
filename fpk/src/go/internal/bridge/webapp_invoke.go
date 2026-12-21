@@ -627,8 +627,8 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			candidates = append(candidates, tok)
 		}
 		addCand(aniboxTok)
-		addCand(nativeTok)
 		if !multiMode {
+			addCand(nativeTok)
 			addCand(storedTok)
 		}
 		if len(candidates) == 0 {

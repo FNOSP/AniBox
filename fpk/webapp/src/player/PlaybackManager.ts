@@ -49,7 +49,6 @@ import {
   type QualityTier,
 } from "./quality";
 import { ProgressReporter } from "./progress";
-import { isTrackBitmap, isTrackExternalText, pickPreferredSubtitle } from "./subtitles/pickPreferredSubtitle";
 import type { PlayTarget } from "../types";
 
 export type PlayBadge =
@@ -512,17 +511,11 @@ export class PlaybackManager {
       const safeMode = !!opts?.forceSafeH264;
       const videoEncoder = safeMode ? "h264" : pickTranscodeVideoEncoder(vCodec, vProfile);
       const forcedSdr = safeMode ? 1 : this.computeForcedSdr(videoEncoder);
-      // 首次走转码起播时，若无外挂中文字幕且存在首选内嵌中文字幕（简 > 繁 > 通用中文），直接一步带上 subtitleGuid，
-      // 避免起播后再二次 resetSubtitle/重建转码触发 fragLoadError。
+      // 若本次重建要求降级关闭内嵌字幕，清零字幕状态（正常起播不靠 play/play 假激活内嵌 VTT，
+      // 交由 PlayerPage 在流就绪后通过 media.resetSubtitle 真实挂载，避免 UI 显示已启用但画面无字幕）
       if (opts?.dropSub) {
         this.currentBurnInSubGuid = "";
         this.currentServerSubMode = "none";
-      } else if (!this.currentBurnInSubGuid) {
-        const autoPick = pickPreferredSubtitle(this.subtitleTracks);
-        if (autoPick && !isTrackExternalText(autoPick)) {
-          this.currentBurnInSubGuid = autoPick.guid;
-          this.currentServerSubMode = isTrackBitmap(autoPick) ? "burnin" : "vtt";
-        }
       }
       // STRM 4K/杜比视界高码率片源在 Web 端需要服务端实时色调映射/转码时，直接请求 4K 原码率
       // 极易把 NAS 算力与外网吞吐打满导致每 3 秒卡顿；默认优先选 ≤1080p 流畅转码档（用户仍可在清晰度菜单手动切 4K）。

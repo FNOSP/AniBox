@@ -25402,3 +25402,16 @@ esourcespp.asar`
 - 主要文件：`fpk/manifest`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.5.36-all.fpk`（27,672,186 B / 26.39 MB，SHA-256：`73ae6e8e11750422b90cea8db58b60b2116edde42a74feaf56d478bcea0fa614`）
 - 验证：双架构二进制均命中 `1.5.36`、`fnos_subtitle_search`、`fnos_subtitle_download`、`/v/api/v1/subtitle/search`、`/v/api/v1/subtitle/download`、`paneFadeOut`、`搜索在线字幕` 标记
+
+
+## lc-2976
+
+- 时间：2026-12-21 12:17
+- 摘要：
+  1. 修复飞牛字幕搜索弹窗文件名全是数字编码（`trim_id`）及浅色主题白底白字看不清：`SubtitlePickerModal.tsx` 优先读取飞牛真实文件名字段 `filename` 并展示格式/来源/下载次数；`46-cloud115.css` 给 `.sp-modal` / `.sp-name` / `.sp-hint` 显式声明主题文字色（避免挂载在播放器容器内继承 `color:#fff`）并补齐 `.sp-fnos` 等来源徽标高对比度配色
+  2. 修复首播字幕显示「已启用」但画面无字幕、需关闭再重选才显示的问题：`PlaybackManager.ts` 移除起播 `play/play` 阶段假激活内嵌字幕状态；`PlayerPage.tsx` 将 `videoEl` 提升为响应式 state 并在起播就绪后挂载，转码态统一通过 `media.resetSubtitle` 真实激活 VTT 轨；`HlsEngine.ts` 选中字幕轨后同步将 `textTracks` 置为 `hidden` 促发即时分片拉取
+  3. 保护夸克/STRM 原画直连不卡顿：确认 `fpk` 已内建桌面端同款 10MiB 三并发边下边吐夸克代理（`tryServeQuarkChunkedDirect`），同时禁止自动选内嵌字幕将原画直连（夸克/STRM）强行踢入飞牛单线程转码，避免触发夸克限速卡顿
+  4. 保持 `v1.5.36` 版本号重打双架构二合一包（5 项密钥完整注入）
+- 主要文件：`fpk/webapp/src/components/common/SubtitlePickerModal.tsx`、`fpk/webapp/src/styles/46-cloud115.css`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/PlayerPage.tsx`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.5.36-all.fpk`（27,672,711 B / 26.39 MB，SHA-256：`ac365c9b257ccb728e46c10cd9c943ba70c4b5edd4f9c79428066331fa3f5dfb`）
+- 验证：`build-fpk.exe release --version 1.5.36 --arch all` 完整通过，双架构二进制标记与 5 项凭据注入全部验证命中

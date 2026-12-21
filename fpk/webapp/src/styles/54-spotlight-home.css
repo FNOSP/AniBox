@@ -100,10 +100,9 @@
 .sphot-hero {
   position: relative;
   width: 100%;
-  /* 严格贴齐当前视口高度（不再用 min-height:700px 撑破矮屏/高 DPI 浏览器窗口），
-     确保贴底的「继续观看」模块完整显示在首屏最底边而不被截断。 */
-  height: 100vh;
-  height: 100dvh;
+  /* Web 端大屏存在 <html style="zoom: var(--ui-zoom)">，必须用 --vh (= 100vh / --ui-zoom)
+     抵消 zoom 放大，否则 100vh 会溢出为 120% 视口高、把贴底「继续观看」顶出屏幕底边。 */
+  height: var(--vh, 100vh);
   min-height: 0;
   overflow: hidden;
   background: #0a0a0e;
@@ -125,7 +124,7 @@
 
 /* 裸首页（游客态无库与记录）：锁满一屏，不撑多余高度 */
 .home-spotlight.home-bare .sphot-hero {
-  min-height: 100vh;
+  min-height: var(--vh, 100vh);
 }
 
 /* ── 1. 双缓冲银幕背景：物理弹簧视差推镜（外轨）+ 景深缩放与 Ken Burns 呼吸（内层） ── */

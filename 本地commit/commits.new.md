@@ -25472,3 +25472,14 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CrashHistoryStore.kt`、`PlayerCrashGuard.kt`、`UiPerformanceSampler.kt`、`SettingsBackupManager.kt`、`SettingsBackupDialog.kt`、`PlaybackSettingsPage.kt`、`DiagnosticsLabDialog.kt`、`MobileDiagnosticsCollector.kt`、`ProfileSettingsDialog.kt`、`ProfileScreen.kt`、`TabletProfileSplitScreen.kt`、`PlayerPrefStore.kt`、`ui/theme/ThemePreferenceStore.kt`、`MainActivity.kt`、`ui/AppShell.kt`、`ui/player/PlayerScreen.kt`、`ui/player/PlayerGestureOverlay.kt`、`res/xml/file_paths.xml`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,525,694 B / 45.32 MB，SHA-256：`4331726217B15D585C7928DEFD466CD695938959DC260E300571E44F35D21755`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 8733 正常运行）
+
+## lc-2982
+
+- 时间：2026-12-21 12:51
+- 摘要：
+  1. Web 播放器（网盘直连）：`PlaybackManager.ts` 与 `browserCapabilities.ts` 将网盘直连放行与 `directLink=1` 透传由仅限 STRM（`cloud_storage_type=9001`）扩展至全部网盘直链（含飞牛挂载的夸克网盘 `4`/115/阿里云盘等），对齐飞牛官方「网盘直连播放（推荐）」与桌面端逻辑。
+  2. Go 后端（流代理）：`webapp_stream.go` 移除 `handleStreamDirect` 中 `CloudType != fnCloudTypeSTRM` 丢弃非 STRM 直链缓存的限制，使夸克网盘默认直接命中桌面端同款 `tryServeQuarkChunkedDirect`（10MiB 三并发滑窗），大幅消除起播长时间黑屏与限速卡顿。
+  3. Web 播放器（字幕同步）：`HlsEngine.ts` 移除 `MANIFEST_PARSED` 重复调用 `hls.startLoad(startPos)`，并将续播兜底校验从 `loadedmetadata` 移至首次 `canplay`，避免与 `hls.js` 内部 `startPosition` 和 WebVTT 字幕 PTS 对齐发生竞态导致字幕错位。
+  4. fpk 升版打包：更新 `fpk/manifest` 至 `1.5.40`，构建并校验双架构合一包 `D:\GitHub\AniBox\release\AniBox-1.5.40-all.fpk`（5 项密钥双架构完整注入）。
+- 主要文件：`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/browserCapabilities.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/src/go/internal/bridge/webapp_stream.go`、`fpk/manifest`、`本地commit/commits.new.md`
+- 验证：`tsc --noEmit` + `vite build` 通过；`build-fpk.exe release --version 1.5.40 --arch all` 通过，SHA-256 `ec5c3490c2a6ae3300e1dd4ba3f72dcad35808a657bfd230aa56afd5de0974ae`

@@ -147,26 +147,30 @@ export function useHlsVttSubtitle(opts: {
       );
       if (all.length === 0) return;
 
-      // 从后往前优先选择最新且已加载 cues 的轨道（HTML5 video.textTracks 会永久保留历史旧轨，
-      // 绝不能从 index=0 往前找，否则会误绑已废弃的旧轨并把新轨置为 disabled）。
+      // 优先选择 hls.js 当前激活（mode 为 hidden/showing）且已有 cues 的轨道，
+      // 绝不在此粗暴将其他轨道置为 disabled，否则会触发 hls.js onTextTracksChanged 误关正在加载分片的新轨。
+      const activeModeTracks = all.filter((t) => t.mode === "hidden" || t.mode === "showing");
       let best: TextTrack | null = null;
-      for (let i = all.length - 1; i >= 0; i--) {
-        if (all[i].cues && all[i].cues!.length > 0) {
-          best = all[i];
+      for (let i = activeModeTracks.length - 1; i >= 0; i--) {
+        if (activeModeTracks[i].cues && activeModeTracks[i].cues!.length > 0) {
+          best = activeModeTracks[i];
           break;
         }
       }
-      if (!best) best = all[all.length - 1];
-      for (const t of all) {
-        if (t !== best && t.mode !== "disabled") {
-          try {
-            t.mode = "disabled";
-          } catch {
-            /* ignore */
+      if (!best && activeModeTracks.length > 0) {
+        best = activeModeTracks[activeModeTracks.length - 1];
+      }
+      if (!best) {
+        for (let i = all.length - 1; i >= 0; i--) {
+          if (all[i].cues && all[i].cues!.length > 0) {
+            best = all[i];
+            break;
           }
         }
       }
-      if (best.mode !== "hidden") {
+      if (!best) best = all[all.length - 1];
+      // 仅当浏览器/原生 HLS 尚未激活任何轨时，才将选中的轨道置为 hidden
+      if (activeModeTracks.length === 0 && best.mode !== "hidden") {
         try {
           best.mode = "hidden";
         } catch {

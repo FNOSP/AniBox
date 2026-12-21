@@ -19,6 +19,7 @@ import { DanmakuService } from "./danmaku/DanmakuService";
 import {
   attachJassub,
   isBitmapSubtitleCodec,
+  subtitleExtractUrl,
   subtitleProxyUrl,
   type JassubHandle,
 } from "./subtitles/JassubSubtitle";
@@ -39,6 +40,7 @@ import {
 import { TextSubtitleOverlay } from "./subtitles/TextSubtitleOverlay";
 import { isTrackExternalText, pickPreferredSubtitle } from "./subtitles/pickPreferredSubtitle";
 import { useHlsVttSubtitle } from "./subtitles/useHlsVttSubtitle";
+import { useDirectHlsVtt, type HlsVttFragment } from "./subtitles/useDirectHlsVtt";
 import {
   SubtitlePickerModal,
   type BytesDownloadedSubtitle,
@@ -176,6 +178,7 @@ export function PlayerPage({
   const [localSubName, setLocalSubName] = useState("");
   const [subSearchOpen, setSubSearchOpen] = useState(false);
   const [textCues, setTextCues] = useState<SubtitleCue[]>([]);
+  const [hlsVttFrags, setHlsVttFrags] = useState<HlsVttFragment[]>([]);
   const [subStyle, setSubStyle] = useState<SubtitleStyle>(() => loadSubtitleStyle());
   const [subOffsetSec, setSubOffsetSec] = useState(0);
   const activeSubRawRef = useRef<{ text: string; formatHint: string } | null>(null);
@@ -390,12 +393,15 @@ export function PlayerPage({
     setDuration(0);
     setBufferedEnd(0);
     setAutoplayMuted(false);
+    setSnap(null);
     setActiveSubGuid(null);
     setSubLoadingGuid(null);
     setLocalSubName("");
     setTextCues([]);
+    setHlsVttFrags([]);
     activeSubRawRef.current = null;
     userTouchedSubRef.current = false;
+    autoSubMountedForRef.current = "";
     setSubOffsetSec(0);
     setAbLoopA(null);
     setAbLoopB(null);
@@ -413,6 +419,10 @@ export function PlayerPage({
         if (dead) return;
         setError("");
         setBooting(false);
+        const eng = mgr.engineRef as { setSubtitleFragmentsListener?: (cb: ((frags: HlsVttFragment[]) => void) | null) => void } | null;
+        eng?.setSubtitleFragmentsListener?.((frags) => {
+          if (!dead) setHlsVttFrags(frags);
+        });
         const v = mgr.engineRef?.videoElement ?? null;
         setVideoEl(v);
         if (v) v.loop = fileLoopRef.current;
@@ -843,17 +853,21 @@ export function PlayerPage({
         }
       };
 
-      // 飞牛官方网页协议（对齐 bf29a647 源码）：
-      //   1. 内嵌位图字幕（SUP/PGS/VobSub）→ 服务端转码硬烧录进视频帧；
-      //   2. 内嵌文本字幕（ASS/SSA/SRT/VTT）：
-      //      · 飞牛 /subtitle/dl 不支持内嵌轨，手动选轨或已处于转码态时直接调 media.resetSubtitle / play/play 启用 HLS WebVTT；
-      //      · 仅直连态自动挂载时才短超时静默试探 /subtitle/dl，绝不自动把夸克/STRM 直连踢进转码。
+      // 字幕分流策略（最稳优先，本机与网盘分治）：
+      //   1. 内嵌位图字幕（SUP/PGS/VobSub）→ 飞牛服务端转码硬烧录；
+      //   2. 外挂文本字幕（extra_file=1 / url）→ 直接拉 /subtitle/dl，全程保持原画/网盘直连零转码秒出；
+      //   3. 内嵌文本字幕（ASS/SSA/SRT/VTT）：
+      //      · 网盘 / STRM / 云存储媒体，或当前已处于转码态 → 直接走飞牛官方 HLS WebVTT 通道
+      //        （不再单开 ffmpeg 重拉几 GB 网盘 MKV 导致卡死「加载中…」）；
+      //      · 本机真硬盘直连媒体 → 走 Go /subtitle-extract?localOnly=1 秒抽全集保持零转码；
+      //        若实为远程挂载盘或 8s 未产出真实对白，自动无缝回退飞牛 HLS WebVTT。
       if (isBitmap) {
         if (noTranscodeFallback) return;
         await enableServerEmbeddedSub("burnin", "正在加载位图字幕");
         return;
       }
-      if (isEmbedded && (snap?.badge.state === "transcode" || (!isAuto && !noTranscodeFallback))) {
+      if (isEmbedded && (snap?.isCloudMedia || snap?.badge.state === "transcode")) {
+        if (noTranscodeFallback) return;
         await enableServerEmbeddedSub("vtt", "正在加载内嵌字幕");
         return;
       }
@@ -866,7 +880,7 @@ export function PlayerPage({
 
       const ac = new AbortController();
       subAbortRef.current = ac;
-      const fetchTimeoutMs = isEmbedded ? (isAuto ? 3500 : 10000) : isAuto ? 10000 : 30000;
+      const fetchTimeoutMs = isEmbedded ? 15000 : isAuto ? 10000 : 30000;
       let timedOut = false;
       const timer = window.setTimeout(() => {
         timedOut = true;
@@ -876,7 +890,31 @@ export function PlayerPage({
       try {
         let text = subCacheRef.current.get(guid);
         if (text === undefined) {
-          const res = await fetch(subtitleProxyUrl(guid), {
+          let fetchUrl = subtitleProxyUrl(guid);
+          if (isEmbedded) {
+            const mediaGuid = snap?.mediaGuid || activeTarget.mediaGuid || "";
+            if (!mediaGuid) {
+              throw new Error("缺少 mediaGuid");
+            }
+            const embeddedTracks = (snap?.subtitleTracks ?? []).filter(
+              (t) => !t.isExternal && !t.url,
+            );
+            const subOrder = Math.max(0, embeddedTracks.findIndex((t) => t.guid === guid));
+            const startSec =
+              mgrRef.current?.resolveResumeAwarePosition?.() ||
+              mgrRef.current?.engineRef?.position ||
+              mgrRef.current?.snapshot().positionSec ||
+              0;
+            fetchUrl = subtitleExtractUrl(guid, {
+              mediaGuid,
+              subIndex: typeof track?.index === "number" ? track.index : undefined,
+              subOrder,
+              codec: codecHint,
+              startSec,
+              localOnly: true,
+            });
+          }
+          const res = await fetch(fetchUrl, {
             credentials: "include",
             signal: ac.signal,
           });
@@ -890,16 +928,96 @@ export function PlayerPage({
             }
             throw new Error(errDetail);
           }
-          const buf = await res.arrayBuffer();
-          text = decodeSubtitleBytes(buf);
-          if (!text.trim()) {
-            throw new Error("字幕内容为空");
+          const isStreamingExtract =
+            isEmbedded &&
+            res.headers.get("X-Sub-Extract-Cache") === "STREAM" &&
+            !!res.body;
+          if (isStreamingExtract && res.body) {
+            // 流式抽取（仅本机真实硬盘命中）：收到首批真实字幕立刻渲染，保留 15s 首句兜底超时防止死等
+            window.clearTimeout(timer);
+            let firstCueTimer: number | null = window.setTimeout(() => {
+              timedOut = true;
+              ac.abort();
+            }, 15000);
+            const clearFirstCueTimer = () => {
+              if (firstCueTimer !== null) {
+                window.clearTimeout(firstCueTimer);
+                firstCueTimer = null;
+              }
+            };
+            if (mgrRef.current?.snapshot().currentBurnInSubGuid) {
+              void mgrRef.current.switchBurnInSubtitle(null).catch(() => {});
+            }
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder("utf-8");
+            let acc = "";
+            let lastFlushAt = 0;
+            let firstShown = false;
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (subLoadSeqRef.current !== seq) {
+                  void reader.cancel();
+                  return;
+                }
+                if (done) break;
+                acc += decoder.decode(value, { stream: true });
+                const now = performance.now();
+                // 尚未出首句时不节流，彻底避免首块 WEBVTT 文件头吃掉 120ms 窗口把首批字幕憋在内存里
+                if (acc.length > 0 && (!firstShown || now - lastFlushAt >= 120)) {
+                  const { cues } = parseAnySubtitles(acc, codecHint);
+                  if (cues.length > 0) {
+                    lastFlushAt = now;
+                    activeSubRawRef.current = { text: acc, formatHint: codecHint };
+                    setTextCues(cues);
+                    if (!firstShown) {
+                      firstShown = true;
+                      clearFirstCueTimer();
+                      setSubLoadingGuid(null);
+                      if (!isAuto) showOsdText(`字幕：${trackLabel}`);
+                    }
+                  }
+                }
+              }
+              acc += decoder.decode();
+            } finally {
+              clearFirstCueTimer();
+              reader.releaseLock();
+            }
+            text = acc;
+            if (!text.trim()) {
+              throw new Error("字幕内容为空");
+            }
+            const finalParsed = parseAnySubtitles(text, codecHint);
+            if (finalParsed.cues.length === 0) {
+              // 严禁把仅含 WEBVTT 文件头的空壳写入缓存，直接抛出交由 catch 走飞牛 HLS 兜底
+              throw new Error("未抽取到有效字幕行");
+            }
+            activeSubRawRef.current = { text, formatHint: codecHint };
+            setTextCues(finalParsed.cues);
+            setSubLoadingGuid(null);
+            if (!firstShown && !isAuto) showOsdText(`字幕：${trackLabel}`);
+            if (subCacheRef.current.size >= 16) {
+              const oldestKey = subCacheRef.current.keys().next().value;
+              if (oldestKey) subCacheRef.current.delete(oldestKey);
+            }
+            subCacheRef.current.set(guid, text);
+            return;
+          } else {
+            const buf = await res.arrayBuffer();
+            text = decodeSubtitleBytes(buf);
+            if (!text.trim()) {
+              throw new Error("字幕内容为空");
+            }
           }
-          if (subCacheRef.current.size >= 16) {
-            const oldestKey = subCacheRef.current.keys().next().value;
-            if (oldestKey) subCacheRef.current.delete(oldestKey);
+          const precheck = parseAnySubtitles(text, codecHint);
+          if (precheck.cues.length > 0) {
+            if (subCacheRef.current.size >= 16) {
+              const oldestKey = subCacheRef.current.keys().next().value;
+              if (oldestKey) subCacheRef.current.delete(oldestKey);
+            }
+            subCacheRef.current.set(guid, text);
           }
-          subCacheRef.current.set(guid, text);
         }
         if (subLoadSeqRef.current !== seq) return;
 
@@ -951,7 +1069,7 @@ export function PlayerPage({
         }
       }
     },
-    [snap?.subtitleTracks, snap?.badge.state, mountSubtitleContent, disableNativeVideoTracks, showOsdText],
+    [snap?.subtitleTracks, snap?.mediaGuid, snap?.isCloudMedia, snap?.badge.state, activeTarget.mediaGuid, mountSubtitleContent, disableNativeVideoTracks, showOsdText],
   );
 
   const handleNasSubtitleDownloaded = useCallback(
@@ -1064,8 +1182,8 @@ export function PlayerPage({
       console.info("[subtitle] auto pick embedded (transcode):", pickedAny.title || pickedAny.language, pickedAny.guid);
       void loadSubtitleTrack(pickedAny.guid, { auto: true });
     } else if (!pickedAny.isBitmap && !isBitmapSubtitleCodec(pickedAny.format || pickedAny.codec || "")) {
-      console.info("[subtitle] auto probe embedded (direct):", pickedAny.title || pickedAny.language, pickedAny.guid);
-      void loadSubtitleTrack(pickedAny.guid, { auto: true, noTranscodeFallback: true });
+      console.info("[subtitle] auto pick embedded (direct->vtt):", pickedAny.title || pickedAny.language, pickedAny.guid);
+      void loadSubtitleTrack(pickedAny.guid, { auto: true });
     }
   }, [booting, videoEl, snap?.subtitleTracks, snap?.badge.state, activeTarget.guid, retryKey, activeSubGuid, loadSubtitleTrack]);
 
@@ -1752,13 +1870,28 @@ export function PlayerPage({
   const videoDisplayW = videoEl?.clientWidth ?? 0;
   const videoDisplayH = videoEl?.clientHeight ?? 0;
 
-  // 飞牛内嵌文本字幕（HLS WebVTT 分片轨）实时桥接至自定义样式 TextSubtitleOverlay
+  // 飞牛内嵌文本字幕（HLS WebVTT 分片轨）：
+  // 1) hls.js 模式优先走 useDirectHlsVtt 按需直拉 .vtt 分片（绕过 hls.js SubtitleStreamController ERR_ABORTED 卡死）；
+  // 2) Safari 原生 HLS 无 SUBTITLE_TRACK_LOADED 时自动回退 useHlsVttSubtitle。
+  const hlsVttEnabled = snap?.currentServerSubMode === "vtt" && !!activeSubGuid && !localSubName;
+  const handleHlsSubSessionExpired = useCallback(() => {
+    mgrRef.current?.engineRef?.refreshHlsSubtitleTrack?.();
+  }, []);
+  const directHlsVttCues = useDirectHlsVtt({
+    video: videoEl,
+    fragments: hlsVttFrags,
+    enabled: hlsVttEnabled,
+    offsetSec: subOffsetSec,
+    revision: `${activeTarget.guid}:${activeSubGuid ?? ""}:${snap?.currentServerSubMode ?? "none"}`,
+    onSessionExpired: handleHlsSubSessionExpired,
+  });
   const hlsVttLines = useHlsVttSubtitle({
     video: videoEl,
-    enabled: snap?.currentServerSubMode === "vtt" && !!activeSubGuid && !localSubName,
+    enabled: hlsVttEnabled && hlsVttFrags.length === 0,
     offsetSec: subOffsetSec,
     revision: `${activeTarget.guid}:${activeSubGuid ?? ""}:${snap?.currentServerSubMode ?? "none"}`,
   });
+  const effectiveCues = textCues.length > 0 ? textCues : directHlsVttCues;
 
   // 当前菜单数据构建
   const menuData = useMemo(() => {
@@ -1940,7 +2073,7 @@ export function PlayerPage({
 
       {/* 2. 文本/ASS/内嵌HLS分片 清晰字幕层（支持顶部/底部双区对齐、自定义样式与底栏动态抬升） */}
       <TextSubtitleOverlay
-        cues={textCues}
+        cues={effectiveCues}
         liveLines={hlsVttLines}
         currentSec={pos}
         video={videoEl}

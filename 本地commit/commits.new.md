@@ -25792,3 +25792,14 @@ esourcespp.asar`
   4. `PlaybackManager.ts` 与 `HlsEngine.ts` 在 `resetSubtitle` 后及无字幕轨退避重拉时附加 `_subr=` 防缓存参数，并补齐 `[subtitle]` 诊断日志
 - 主要文件：`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/manifest`（1.5.49）
 - 验证：`tsc -p tsconfig.build.json` 通过；双架构包 `D:\GitHub\AniBox\release\AniBox-1.5.49-all.fpk`（28,240,359 字节，SHA-256 `778DD7DFA38D35480E9D869FBD5985FB8E56730F7A29EB4EE3C875AE41B162CA`），5 项密钥注入日志齐全；实机字幕效果 UNVERIFIED（待飞牛环境验收）
+
+## lc-3011 / web 1.5.58
+
+- 时间：2026-12-21 20:33
+- 摘要：
+  1. 根治 Web 端网盘内嵌字幕一直显示「加载中…」不显示问题（最稳优先分治）：`PlaybackSnapshot` 新增 `isCloudMedia` 判定（覆盖 `cloud_storage_type>0`、STRM、`direct_link_qualities`），网盘/云存储与转码态内嵌文本字幕不再走 Go `ffmpeg` 单连接全量抽轨，直接走飞牛官方 HLS WebVTT 通道；外挂文本字幕仍保持原画/网盘直连零转码秒出
+  2. 修复 Go `/stream/subtitle-extract` 假首包死锁与误判挂载盘：`hasSubtitleCuePayload` 校验真正出现时间戳+对白文本行（或 `Dialogue:`）才写 200 并 flush，杜绝 8 字节 `WEBVTT\n\n` 空头骗过 8s 超时导致前端死等 90s；`resolveLocalMediaPath` 结合 `cloud_storage_info` 与 `/proc/self/mountinfo` 严格排除 FUSE/rclone/WebDAV/SMB/NFS 远程挂载；仅完整正常退出才写缓存防止残缺字幕污染；前端支持 `localOnly=1`、首句绕过 120ms 节流、保留 15s 首句超时且禁止缓存空壳
+  3. 全面加固飞牛 HLS WebVTT 兜底通道：Go `serveHlsSegmentWithRetry` 对 `.vtt` 分片同步拦截 200 JSON/HTML 错误体并将退避重试放宽至 8 次、HLS 会话 TTL 延长至 30 分钟；`HlsEngine` 字幕轨延迟写入退避重拉升至 5 次且保持播放态、新增 `refreshHlsSubtitleTrack`；`useDirectHlsVtt` 取消 5 次失败永久放弃分片锁死、支持 `offsetSec`、410 会话自动刷新与 Seek 0ms 释放槽位；`toSubtitleDescs` 兼容字符串型 `index`
+- 主要文件：`fpk/src/go/internal/bridge/webapp_stream_subextract.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/engine/MediaEngine.ts`、`fpk/webapp/src/player/subtitles/useDirectHlsVtt.ts`、`fpk/webapp/src/player/subtitles/JassubSubtitle.ts`、`fpk/webapp/src/player/subtitles/useHlsVttSubtitle.ts`、`fpk/manifest`（1.5.58）
+- 验证：`npm run check`（`tsc --noEmit -p tsconfig.build.json`）通过；Go 后端 12 项字幕/流代理单元测试全通过；双架构包 `D:\GitHub\AniBox\release\AniBox-1.5.58-all.fpk`（28,478,604 字节，SHA-256 `24799760D59E3B8D1544999A0CDF36D90D443927BCDDACBA3DDEF8ECAAEE1236`），amd64/arm64 双二进制 5 项密钥与改动标记布尔校验全命中；飞牛实机播放效果 UNVERIFIED（待安装至飞牛环境验收）
+

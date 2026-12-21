@@ -9,6 +9,7 @@
 
 import Hls from "hls.js";
 import type { MediaEngine, MediaEngineEvents, EngineKind } from "./MediaEngine";
+import type { HlsVttFragment } from "../subtitles/useDirectHlsVtt";
 
 const LS_VOLUME_KEY = "fntv:player-volume";
 const MAX_NET_RETRIES = 5;
@@ -49,6 +50,8 @@ export class HlsEngine implements MediaEngine {
   private hlsSubEnabled = false;
   private hlsSubRetryCount = 0;
   private hlsSubRetryTimer: number | null = null;
+  private subFragsHandedOff = false;
+  private onSubtitleFrags: ((frags: HlsVttFragment[]) => void) | null = null;
 
   constructor(events: MediaEngineEvents = {}) {
     this.ev = events;
@@ -182,6 +185,7 @@ export class HlsEngine implements MediaEngine {
         startFragPrefetch: true,
         enableWorker: true,
         enableWebVTT: true,
+        renderTextTracksNatively: false,
         manifestLoadingTimeOut: 20000,
         manifestLoadingMaxRetry: 5,
         manifestLoadingRetryDelay: 600,
@@ -194,6 +198,7 @@ export class HlsEngine implements MediaEngine {
         },
       });
       this.clearExistingTextTracks();
+      this.subFragsHandedOff = false;
       hls.subtitleDisplay = false;
       this.hls = hls;
       // 记录一次性续播兜底：仅在首次 canplay 时若 hls.js 仍未定位到 startPos（停在 0~2s），再补一次 seek，
@@ -208,7 +213,7 @@ export class HlsEngine implements MediaEngine {
           pendingStartResume = 0;
           return;
         }
-        if (vRef.currentTime < 2 && Math.abs(vRef.currentTime - targetSec) > 5) {
+        if (vRef.currentTime < 0.5 && Math.abs(vRef.currentTime - targetSec) > 5) {
           try {
             vRef.currentTime = targetSec;
           } catch {
@@ -231,8 +236,15 @@ export class HlsEngine implements MediaEngine {
           hls.loadSource(url);
         }
       });
+      const pickTrackIdx = (): number => {
+        const list = hls.subtitleTracks ?? [];
+        if (list.length === 0) return -1;
+        const defIdx = list.findIndex((t) => t.default);
+        return defIdx >= 0 ? defIdx : 0;
+      };
       const syncSubtitleTrackActive = (tracksLen: number, fromManifest = false) => {
         hls.subtitleDisplay = false;
+        if (this.subFragsHandedOff) return;
         if (this.hlsSubEnabled) {
           console.info("[subtitle][hls]", {
             event: fromManifest ? "MANIFEST_PARSED" : "SUBTITLE_TRACKS_UPDATED",
@@ -243,49 +255,59 @@ export class HlsEngine implements MediaEngine {
         if (this.hlsSubEnabled && tracksLen > 0) {
           this.hlsSubRetryCount = 0;
           this.clearSubRetryTimer();
-          hls.subtitleTrack = 0;
-          if (this.video?.textTracks) {
-            const tts = Array.from(this.video.textTracks).filter(
-              (t) => t.kind === "subtitles" || t.kind === "captions",
-            );
-            if (tts.length > 0) {
-              const latest = tts[tts.length - 1];
-              for (const t of tts) {
-                try {
-                  if (t === latest) {
-                    if (t.mode !== "hidden") t.mode = "hidden";
-                  } else if (t.mode !== "disabled") {
-                    t.mode = "disabled";
-                  }
-                } catch {
-                  /* ignore */
-                }
-              }
-            }
+          // 交由 hls.js 自身 toggleTrackModes() 维护对应 TextTrack 的 mode="hidden"，
+          // 绝不在此手动改写其他 TextTrack 为 disabled，避免触发 hls.js onTextTracksChanged 将 subtitleTrack 误重置为 -1。
+          const targetIdx = pickTrackIdx();
+          if (targetIdx >= 0 && hls.subtitleTrack !== targetIdx) {
+            hls.subtitleTrack = targetIdx;
           }
         } else {
           hls.subtitleTrack = -1;
-          // 飞牛 resetSubtitle 后 m3u8 偶尔延迟写入字幕轨：首份无字幕轨时带防缓存参数退避重拉（最多 2 次）
-          if (fromManifest && this.hlsSubEnabled && tracksLen === 0 && this.hlsSubRetryCount < 2) {
+          // 飞牛 resetSubtitle 后 m3u8 偶尔延迟写入字幕轨（尤其网盘片源冷启动）：
+          // 首份无字幕轨时带防缓存参数退避重拉（最多 5 次，覆盖 ~8s 窗口），并保持播放状态不中断。
+          const subRetryDelays = [800, 1200, 1600, 2000, 2500];
+          if (fromManifest && this.hlsSubEnabled && tracksLen === 0 && this.hlsSubRetryCount < subRetryDelays.length) {
+            const delayMs = subRetryDelays[this.hlsSubRetryCount];
             this.hlsSubRetryCount += 1;
             const baseUrl = this.currentUrl.replace(/([?&])_subr=\d+&?/, "$1").replace(/[?&]$/, "");
             const retryUrl = `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}_subr=${Date.now()}`;
-            const resumeAt = this.position;
             this.clearSubRetryTimer();
             this.hlsSubRetryTimer = window.setTimeout(() => {
               this.hlsSubRetryTimer = null;
               if (this.hls !== hls || !this.hlsSubEnabled || hls.subtitleTracks.length > 0) return;
-              void this.openHls(retryUrl, { startSec: resumeAt > 0.5 ? resumeAt : undefined });
-            }, 900);
+              const wasPlaying = !this.paused;
+              const resumeAt = this.position;
+              void this.openHls(retryUrl, { startSec: resumeAt > 0.5 ? resumeAt : undefined }).then(() => {
+                if (wasPlaying) this.play();
+              });
+            }, delayMs);
           }
         }
       };
       hls.on(Hls.Events.SUBTITLE_TRACK_LOADED, (_e, data) => {
         if (this.hls !== hls || !this.hlsSubEnabled) return;
+        const rawFrags = data?.details?.fragments ?? [];
+        const mapped: HlsVttFragment[] = rawFrags
+          .filter((f: any) => f && typeof f.url === "string" && f.url.length > 0)
+          .map((f: any) => {
+            const start = Number(f.start) || 0;
+            const duration = Number(f.duration) || 0;
+            const end = Number(f.end) || start + duration;
+            return { url: String(f.url), start, end, duration };
+          });
         console.info("[subtitle][hls] SUBTITLE_TRACK_LOADED:", {
           id: data?.id,
-          fragments: data?.details?.fragments?.length ?? 0,
+          fragments: mapped.length,
         });
+        if (mapped.length > 0 && this.onSubtitleFrags) {
+          this.onSubtitleFrags(mapped);
+          // 拿到全量 VOD .vtt 分片列表后立即停掉 hls.js SubtitleStreamController，
+          // 改由 useDirectHlsVtt 按需直拉，避免 hls.js 首个分片 ERR_ABORTED 后停拉 15~40s。
+          if (!data?.details?.live) {
+            this.subFragsHandedOff = true;
+            hls.subtitleTrack = -1;
+          }
+        }
       });
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
         if (this.hls !== hls) return;
@@ -388,19 +410,37 @@ export class HlsEngine implements MediaEngine {
     }
   }
 
+  setSubtitleFragmentsListener(cb: ((frags: HlsVttFragment[]) => void) | null): void {
+    this.onSubtitleFrags = cb;
+  }
+
   setHlsSubtitleEnabled(enabled: boolean): void {
     this.hlsSubEnabled = enabled;
+    this.subFragsHandedOff = false;
     if (!enabled) {
       this.hlsSubRetryCount = 0;
       this.clearSubRetryTimer();
+      this.onSubtitleFrags?.([]);
     }
     if (!this.hls) return;
     this.hls.subtitleDisplay = false;
     if (enabled && this.hls.subtitleTracks.length > 0) {
-      this.hls.subtitleTrack = 0;
+      const defIdx = this.hls.subtitleTracks.findIndex((t) => t.default);
+      this.hls.subtitleTrack = defIdx >= 0 ? defIdx : 0;
     } else if (!enabled) {
       this.hls.subtitleTrack = -1;
     }
+  }
+
+  refreshHlsSubtitleTrack(): void {
+    if (!this.hlsSubEnabled || !this.currentUrl || !this.video) return;
+    const wasPlaying = !this.paused;
+    const resumeAt = this.position;
+    const baseUrl = this.currentUrl.replace(/([?&])_subr=\d+&?/, "$1").replace(/[?&]$/, "");
+    const retryUrl = `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}_subr=${Date.now()}`;
+    void this.openHls(retryUrl, { startSec: resumeAt > 0.5 ? resumeAt : undefined }).then(() => {
+      if (wasPlaying) this.play();
+    });
   }
 
   reloadHlsForSubtitle(startSec?: number): void {
@@ -412,6 +452,8 @@ export class HlsEngine implements MediaEngine {
   private teardownHls(): void {
     this.clearRetryTimer();
     this.clearSubRetryTimer();
+    this.subFragsHandedOff = false;
+    this.onSubtitleFrags?.([]);
     if (this.hls) {
       this.hls.destroy();
       this.hls = null;

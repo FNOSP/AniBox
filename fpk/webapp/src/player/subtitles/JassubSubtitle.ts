@@ -44,6 +44,30 @@ export function subtitleProxyUrl(guid: string): string {
   return `/app/anibox/api/bridge/webapp/stream/subtitle/${encodeURIComponent(guid)}`;
 }
 
+export function subtitleExtractUrl(
+  guid: string,
+  opts: { mediaGuid: string; subIndex?: number; subOrder?: number; codec?: string; startSec?: number; localOnly?: boolean },
+): string {
+  const qs = new URLSearchParams();
+  qs.set("mediaGuid", opts.mediaGuid);
+  if (typeof opts.subIndex === "number" && opts.subIndex >= 0) {
+    qs.set("subIndex", String(opts.subIndex));
+  }
+  if (typeof opts.subOrder === "number" && opts.subOrder >= 0) {
+    qs.set("subOrder", String(opts.subOrder));
+  }
+  if (opts.codec) {
+    qs.set("codec", opts.codec);
+  }
+  if (typeof opts.startSec === "number" && Number.isFinite(opts.startSec) && opts.startSec > 2) {
+    qs.set("startSec", String(Math.floor(opts.startSec)));
+  }
+  if (opts.localOnly) {
+    qs.set("localOnly", "1");
+  }
+  return `/app/anibox/api/bridge/webapp/stream/subtitle-extract/${encodeURIComponent(guid)}?${qs.toString()}`;
+}
+
 const SERVER_FONT_URL = "/app/anibox/api/bridge/webapp/stream/font";
 let serverFontProbePromise: Promise<string | null> | null = null;
 

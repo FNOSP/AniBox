@@ -99,6 +99,8 @@ export interface MediaEngine {
   setHlsSubtitleEnabled?(enabled: boolean): void;
   /** media.resetSubtitle 原地切轨后刷新当前 HLS 播放列表与字幕分片缓冲 */
   reloadHlsForSubtitle?(startSec?: number): void;
+  /** HLS 字幕会话过期（410）时刷新当前 m3u8 获取新 sid 与字幕分片列表 */
+  refreshHlsSubtitleTrack?(): void;
   destroy(): void;
   get videoElement(): HTMLVideoElement | null;
 }

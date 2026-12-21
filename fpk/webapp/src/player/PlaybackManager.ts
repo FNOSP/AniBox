@@ -99,6 +99,8 @@ export interface PlaybackSnapshot {
   /** 服务端内嵌字幕模式：none=无，vtt=HLS WebVTT 分片轨（可自定义样式），burnin=位图硬烧录 */
   currentServerSubMode: "none" | "vtt" | "burnin";
   isStrm: boolean;
+  /** 是否为网盘/STRM/云存储媒体（直连网盘大文件不走独立 ffmpeg 抽轨，内嵌字幕直走飞牛 HLS WebVTT） */
+  isCloudMedia: boolean;
   audioTracks: TrackDesc[];
   subtitleTracks: TrackDesc[];
   positionSec: number;
@@ -150,6 +152,7 @@ export class PlaybackManager {
   private currentBurnInSubGuid = "";
   private currentServerSubMode: "none" | "vtt" | "burnin" = "none";
   private isStrm = false;
+  private isCloudMedia = false;
   private hasDirectLink = false;
   private directLinkIsM3u8 = false;
   private directLinkUrl = "";
@@ -194,6 +197,7 @@ export class PlaybackManager {
     this.currentBurnInSubGuid = "";
     this.currentServerSubMode = "none";
     this.isStrm = false;
+    this.isCloudMedia = false;
     this.hasDirectLink = false;
     this.directLinkIsM3u8 = false;
     this.directLinkUrl = "";
@@ -443,6 +447,15 @@ export class PlaybackManager {
         : null);
     this.isStrm = cloudType === 9001 || rawExt.toLowerCase() === "strm";
     this.hasDirectLink = !!firstDL;
+    this.isCloudMedia =
+      this.isStrm ||
+      this.hasDirectLink ||
+      cloudType > 0 ||
+      Boolean(
+        qs?.cloudStorageInfo?.cloud_storage_name ||
+          qs?.cloudStorageInfo?.mount_type ||
+          qs?.cloudStorageInfo?.remote,
+      );
     this.directLinkUrl = typeof firstDL?.url === "string" ? firstDL.url.trim() : "";
     this.directLinkIsM3u8 = !!firstDL?.is_m3u8 || /\.m3u8(?:$|\?)/i.test(this.directLinkUrl);
     const rawAudioList = qs?.mediainfo?.audio_streams_full ?? qs?.mediainfo?.audio_streams ?? [];
@@ -870,7 +883,7 @@ export class PlaybackManager {
     if (!this.target || !this.qualities || !this.engine) return;
     const itemGuid = String(this.playInfo?.item?.guid ?? this.target.guid);
     const mediaGuid = String(this.qualities?.mediaGuid ?? "");
-    const pos = this.engine.position;
+    const pos = this.resolveResumeAwarePosition();
     const targetTier = typeof heightOrTier === "object" ? heightOrTier : undefined;
     const height = typeof heightOrTier === "number" ? heightOrTier : heightOrTier.isRemux ? 0 : heightOrTier.height;
     const channels = pickTranscodeChannels(this.sourceMeta.audioChannels);
@@ -975,7 +988,7 @@ export class PlaybackManager {
     }
     const itemGuid = String(this.playInfo?.item?.guid ?? this.target.guid);
     const mediaGuid = String(this.qualities?.mediaGuid ?? "");
-    const pos = this.engine.position;
+    const pos = this.resolveResumeAwarePosition();
     const wasPlaying = !this.engine.paused;
     const prevLink = this.isTranscode ? this.currentLink : "";
     const picked = this.audioTracks.find((a) => a.guid === audioGuid);
@@ -1094,7 +1107,9 @@ export class PlaybackManager {
     this.isTranscode = true;
     this.forcedSdrActive = forcedSdr > 0;
     this.badge = { state: "transcode", reason: "音轨转码" };
-    this.reporter.immediate(pos, this.engine.duration);
+    if (pos > 2 || this.playbackStableForReport) {
+      this.reporter.immediate(pos, this.engine.duration);
+    }
     if (wasPlaying) this.engine.play();
     this.emitSnapshot();
   }
@@ -1120,9 +1135,15 @@ export class PlaybackManager {
     }
     const itemGuid = String(this.playInfo?.item?.guid ?? this.target.guid);
     const mediaGuid = String(this.qualities?.mediaGuid ?? "");
-    const pos = this.engine.position;
+    const pos = this.resolveResumeAwarePosition();
     const wasPlaying = !this.engine.paused;
     const prevLink = this.isTranscode ? this.currentLink : "";
+
+    // 切入服务端字幕时解除直连看门狗与回退武装，避免旧看门狗超时反过来重建覆盖当前转码字幕流
+    if (nextGuid) {
+      this.clearDirectWatchdog();
+      this.directFallbackArmed = false;
+    }
 
     // ① 关闭服务端内嵌字幕且原画支持直连时，自动恢复无损直连
     if (!nextGuid && this.canDirectOriginal && this.currentHeight === 0 && !this.directFallbackUsed) {
@@ -1263,6 +1284,10 @@ export class PlaybackManager {
     this.currentBurnInSubGuid = nextGuid;
     this.currentServerSubMode = nextMode;
     this.transcodeNetRetryCount = 0;
+    if (smoothTier && !smoothTier.isRemux) {
+      this.currentHeight = smoothTier.height;
+      this.currentTierKey = tierKey(smoothTier);
+    }
     this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
     this.engine.setHlsSubtitleEnabled?.(nextMode === "vtt");
     const openUrl = nextGuid && nextMode === "vtt"
@@ -1276,7 +1301,9 @@ export class PlaybackManager {
       state: "transcode",
       reason: nextMode === "burnin" ? "位图字幕烧录" : nextMode === "vtt" ? "内嵌字幕" : "原画转码",
     };
-    this.reporter.immediate(pos, this.engine.duration);
+    if (pos > 2 || this.playbackStableForReport) {
+      this.reporter.immediate(pos, this.engine.duration);
+    }
     if (wasPlaying) this.engine.play();
     this.emitSnapshot();
   }
@@ -1293,7 +1320,7 @@ export class PlaybackManager {
 
     const itemGuid = String(this.playInfo?.item?.guid ?? this.target.guid);
     const mediaGuid = String(this.qualities?.mediaGuid ?? "");
-    const pos = this.engine.position;
+    const pos = this.resolveResumeAwarePosition();
     const wasPlaying = !this.engine.paused;
     const prevLink = this.isTranscode ? this.currentLink : "";
     const pickedAudio = this.audioTracks.find((a) => a.guid === this.currentAudioGuid);
@@ -1386,7 +1413,9 @@ export class PlaybackManager {
       state: "transcode",
       reason: forcedSdr > 0 ? "HDR→SDR 映射" : nextProbe.reason || "原画转码",
     };
-    this.reporter.immediate(pos, this.engine.duration);
+    if (pos > 2 || this.playbackStableForReport) {
+      this.reporter.immediate(pos, this.engine.duration);
+    }
     if (wasPlaying) this.engine.play();
     this.emitSnapshot();
   }
@@ -1471,6 +1500,7 @@ export class PlaybackManager {
       mediaGuid: String(this.qualities?.mediaGuid ?? this.target?.mediaGuid ?? this.playInfo?.media_guid ?? ""),
       currentServerSubMode: this.currentServerSubMode,
       isStrm: this.isStrm,
+      isCloudMedia: this.isCloudMedia,
       audioTracks: this.audioTracks,
       subtitleTracks: this.subtitleTracks,
       positionSec: this.engine?.position ?? 0,
@@ -1494,6 +1524,16 @@ export class PlaybackManager {
   private canSmartDirect(): boolean {
     const h = Number(this.qualities?.height ?? 0);
     return h > 0 && h <= 1080;
+  }
+
+  /** 起播尚未完成续播点对齐时（video.currentTime 仍为 0），优先回退到 pendingResumeTargetSec，
+   *  防止自动挂字幕/切清晰度/切音轨/切色彩模式把续播进度误重置为 0 并覆盖上报服务端历史。 */
+  public resolveResumeAwarePosition(): number {
+    const cur = this.engine?.position ?? 0;
+    if (cur < 2 && this.pendingResumeTargetSec > 2 && !this.playbackStableForReport) {
+      return this.pendingResumeTargetSec;
+    }
+    return cur;
   }
 
   private clearDirectWatchdog(): void {
@@ -1678,22 +1718,31 @@ function toSubtitleDescs(list: any, currentMediaGuid = ""): TrackDesc[] {
       : arr;
   return filtered
     .filter((s: any) => String(s?.guid ?? "").trim() !== "")
-    .map((s: any, idx: number) => ({
-      guid: String(s?.guid ?? "").trim(),
-      index: typeof s?.index === "number" ? s.index : idx,
-      title: String(s?.title || s?.language || `字幕 ${idx + 1}`),
-      language: String(s?.language ?? ""),
-      codec: String(s?.codec_name ?? s?.format ?? ""),
-      format: String(s?.format ?? s?.codec_name ?? ""),
-      isDefault: Number(s?.is_default) === 1,
-      isExternal:
-        Number(s?.extra_file ?? 0) === 1 ||
-        Number(s?.is_external ?? s?.isExternal ?? 0) === 1 ||
-        Boolean(String(s?.url ?? "").trim()),
-      isBitmap: Number(s?.is_bitmap ?? 0) === 1,
-      mediaGuid: String(s?.media_guid ?? "").trim() || undefined,
-      url: String(s?.url ?? "").trim() || undefined,
-    }));
+    .map((s: any, idx: number) => {
+      const rawIdx = s?.index;
+      const parsedIdx =
+        typeof rawIdx === "number" && Number.isFinite(rawIdx)
+          ? rawIdx
+          : typeof rawIdx === "string" && rawIdx.trim() !== "" && Number.isFinite(Number(rawIdx))
+            ? Number(rawIdx)
+            : idx;
+      return {
+        guid: String(s?.guid ?? "").trim(),
+        index: parsedIdx,
+        title: String(s?.title || s?.language || `字幕 ${idx + 1}`),
+        language: String(s?.language ?? ""),
+        codec: String(s?.codec_name ?? s?.format ?? ""),
+        format: String(s?.format ?? s?.codec_name ?? ""),
+        isDefault: Number(s?.is_default) === 1,
+        isExternal:
+          Number(s?.extra_file ?? 0) === 1 ||
+          Number(s?.is_external ?? s?.isExternal ?? 0) === 1 ||
+          Boolean(String(s?.url ?? "").trim()),
+        isBitmap: Number(s?.is_bitmap ?? 0) === 1,
+        mediaGuid: String(s?.media_guid ?? "").trim() || undefined,
+        url: String(s?.url ?? "").trim() || undefined,
+      };
+    });
 }
 
 function parseFrameRate(raw: unknown): number {

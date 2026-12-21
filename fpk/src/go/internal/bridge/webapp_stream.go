@@ -683,10 +683,10 @@ var (
 func newHlsSession(c hlsCred) string {
 	hlsSessionsMu.Lock()
 	defer hlsSessionsMu.Unlock()
-	// 顺手清过期（>10 分钟未刷新）
+	// 顺手清过期（>30 分钟未刷新；每次分片访问会自动续期，覆盖长片与长时间暂停）
 	now := time.Now()
 	for k, at := range hlsSessionAt {
-		if now.Sub(at) > 10*time.Minute {
+		if now.Sub(at) > 30*time.Minute {
 			delete(hlsSessions, k)
 			delete(hlsSessionAt, k)
 		}
@@ -739,6 +739,9 @@ func (b *Bridge) handleStreamHls(w http.ResponseWriter, r *http.Request, upstrea
 		return
 	}
 	target := strings.TrimRight(b.effectiveUpstream(), "/") + "/" + strings.TrimLeft(upstream, "/")
+	if rawQ := stripProxyQueryParams(r.URL.RawQuery); rawQ != "" {
+		target += "?" + rawQ
+	}
 	isPlaylist := strings.HasSuffix(strings.ToLower(strings.SplitN(upstream, "?", 2)[0]), ".m3u8")
 
 	if isPlaylist {
@@ -794,7 +797,31 @@ func (b *Bridge) serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request
 		}
 		return b.doFnOSRequest(r.Context(), fnStreamNoRedirectClient, http.MethodGet, target, nil, hdr, creds.Host)
 	}
-	const maxTries = 6
+	isVtt := strings.HasSuffix(strings.ToLower(signPath), ".vtt")
+	maxTries := 6
+	if isVtt {
+		// 网盘/大文件切入内嵌字幕或 seek 后，飞牛切片器生成首个 .vtt 分片常需 5~8 秒；适当放宽重试避免误报 404
+		maxTries = 8
+	}
+	vttDelays := []time.Duration{
+		300 * time.Millisecond,
+		500 * time.Millisecond,
+		800 * time.Millisecond,
+		1000 * time.Millisecond,
+		1200 * time.Millisecond,
+		1500 * time.Millisecond,
+		1800 * time.Millisecond,
+	}
+	sleepCtx := func(d time.Duration) bool {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-r.Context().Done():
+			return false
+		case <-t.C:
+			return true
+		}
+	}
 	for attempt := 1; attempt <= maxTries; attempt++ {
 		resp, err := send()
 		if err != nil {
@@ -804,25 +831,26 @@ func (b *Bridge) serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request
 			if attempt == maxTries {
 				return false
 			}
-			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+			if !sleepCtx(time.Duration(attempt) * 500 * time.Millisecond) {
+				return true
+			}
 			continue
 		}
 		switch resp.StatusCode {
 		case http.StatusOK, http.StatusPartialContent:
 			ct := strings.ToLower(resp.Header.Get("Content-Type"))
-			isVtt := strings.HasSuffix(strings.ToLower(signPath), ".vtt")
-			// 守卫：飞牛分片未就绪/异常时偶尔以 200 返回 JSON/HTML 错误文本或 0 字节，
-			// 若直接透传给 hls.js 会立即触发 MEDIA_ERROR(fragParsingError)；此处拦截并退避重试。
-			if !isVtt && (strings.Contains(ct, "application/json") ||
-				strings.Contains(ct, "text/html") ||
-				strings.Contains(ct, "text/plain") ||
-				resp.ContentLength == 0) {
+			// 守卫：飞牛分片未就绪/异常时偶尔以 200 返回 JSON/HTML 错误文本或 0 字节；
+			// 视频与 .vtt 字幕分片均需拦截，避免前端把 JSON 误缓存为空字幕或触发 fragParsingError。
+			isInvalidJsonOrHtml := strings.Contains(ct, "application/json") || strings.Contains(ct, "text/html")
+			if isInvalidJsonOrHtml || (!isVtt && (strings.Contains(ct, "text/plain") || resp.ContentLength == 0)) {
 				_ = resp.Body.Close()
 				if attempt == maxTries {
 					writeErr(w, http.StatusBadGateway, "segment invalid or empty")
 					return true
 				}
-				time.Sleep(time.Duration(attempt) * 400 * time.Millisecond)
+				if !sleepCtx(time.Duration(attempt) * 400 * time.Millisecond) {
+					return true
+				}
 				continue
 			}
 			defer resp.Body.Close()
@@ -839,7 +867,17 @@ func (b *Bridge) serveHlsSegmentWithRetry(w http.ResponseWriter, r *http.Request
 				writeErr(w, resp.StatusCode, "segment not ready")
 				return true
 			}
-			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+			delay := time.Duration(attempt) * 500 * time.Millisecond
+			if isVtt {
+				idx := attempt - 1
+				if idx >= len(vttDelays) {
+					idx = len(vttDelays) - 1
+				}
+				delay = vttDelays[idx]
+			}
+			if !sleepCtx(delay) {
+				return true
+			}
 		default:
 			_ = resp.Body.Close()
 			return false
@@ -887,6 +925,20 @@ func rewriteHlsToProxy(content string, base *url.URL, selfBase, qp string) strin
 }
 
 var reHlsURI = regexp.MustCompile(`URI="[^"]*"`)
+
+// stripProxyQueryParams 移除代理私有参数（sid / _subr），保留飞牛原始 query 参数（如字幕 m3u8 的 idx=...）。
+func stripProxyQueryParams(rawQuery string) string {
+	if rawQuery == "" {
+		return ""
+	}
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return ""
+	}
+	q.Del("sid")
+	q.Del("_subr")
+	return q.Encode()
+}
 
 /* ───────────────────────── direct：原始文件直读（Range 透传） ───────────────────────── */
 
@@ -1547,6 +1599,14 @@ func (b *Bridge) MountWebappStream(mux *http.ServeMux) {
 			return
 		}
 		b.handleStreamSubtitle(w, r, guid)
+	})
+	mux.HandleFunc(prefix+"subtitle-extract/", func(w http.ResponseWriter, r *http.Request) {
+		guid := strings.Trim(strings.TrimPrefix(r.URL.Path, prefix+"subtitle-extract/"), "/")
+		if guid == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 guid")
+			return
+		}
+		b.handleStreamSubtitleExtract(w, r, guid)
 	})
 	mux.HandleFunc(prefix+"font", b.handleStreamSubtitleFont)
 }

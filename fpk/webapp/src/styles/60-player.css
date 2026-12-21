@@ -1048,6 +1048,23 @@
   cursor: default;
   opacity: 0.56;
 }
+.mpv-menu-row.is-locked {
+  cursor: not-allowed;
+  opacity: 0.54;
+}
+.mpv-menu-row.is-locked:hover,
+.mpv-menu-row.is-locked.is-kb-hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.mpv-menu-notice {
+  margin: 4px 6px 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(78, 161, 255, 0.12);
+  color: #b7d7ff;
+  font-size: 12px;
+  line-height: 1.4;
+}
 .mpv-menu-row.has-cover {
   min-height: 58px;
   padding: 6px 10px;

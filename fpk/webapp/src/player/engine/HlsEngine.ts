@@ -307,6 +307,8 @@ export class HlsEngine implements MediaEngine {
             this.subFragsHandedOff = true;
             hls.subtitleTrack = -1;
           }
+        } else if (mapped.length === 0) {
+          this.subFragsHandedOff = false;
         }
       });
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {

@@ -160,7 +160,19 @@ export async function attachJassub(
       },
       setTimeOffset(sec: number) {
         try {
-          (jassub as any).timeOffset = sec;
+          // 统一与 mpv / 文本引擎口径一致：sec > 0 表示字幕延后出现（查询 mediaTime - sec）；
+          // JASSUB 内部采用 mediaTime + timeOffset，因此此处必须取反。
+          const jassubOffset = Number.isFinite(sec) ? -sec : 0;
+          (jassub as any).timeOffset = jassubOffset;
+          // 暂停或静止帧下主动触发一次即时重绘，确保微调偏移立即可见
+          if (video && Number.isFinite(video.currentTime)) {
+            const targetTime = Math.max(0, video.currentTime + jassubOffset);
+            if ((jassub as any)._onDemandRender && typeof (jassub as any).sendMessage === "function") {
+              (jassub as any).sendMessage("demand", { time: targetTime });
+            } else if (typeof (jassub as any).setCurrentTime === "function") {
+              (jassub as any).setCurrentTime(video.paused, targetTime);
+            }
+          }
         } catch {
           /* ignore */
         }

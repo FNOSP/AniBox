@@ -233,6 +233,13 @@ export class HlsEngine implements MediaEngine {
       });
       const syncSubtitleTrackActive = (tracksLen: number, fromManifest = false) => {
         hls.subtitleDisplay = false;
+        if (this.hlsSubEnabled) {
+          console.info("[subtitle][hls]", {
+            event: fromManifest ? "MANIFEST_PARSED" : "SUBTITLE_TRACKS_UPDATED",
+            tracksLen,
+            activeTrack: hls.subtitleTrack,
+          });
+        }
         if (this.hlsSubEnabled && tracksLen > 0) {
           this.hlsSubRetryCount = 0;
           this.clearSubRetryTimer();
@@ -258,22 +265,28 @@ export class HlsEngine implements MediaEngine {
           }
         } else {
           hls.subtitleTrack = -1;
-          // 飞牛 resetSubtitle 后 m3u8 偶尔延迟写入字幕轨：首份无字幕轨时退避后重拉（最多 2 次）
+          // 飞牛 resetSubtitle 后 m3u8 偶尔延迟写入字幕轨：首份无字幕轨时带防缓存参数退避重拉（最多 2 次）
           if (fromManifest && this.hlsSubEnabled && tracksLen === 0 && this.hlsSubRetryCount < 2) {
             this.hlsSubRetryCount += 1;
-            const retryUrl = this.currentUrl;
+            const baseUrl = this.currentUrl.replace(/([?&])_subr=\d+&?/, "$1").replace(/[?&]$/, "");
+            const retryUrl = `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}_subr=${Date.now()}`;
             const resumeAt = this.position;
             this.clearSubRetryTimer();
             this.hlsSubRetryTimer = window.setTimeout(() => {
               this.hlsSubRetryTimer = null;
               if (this.hls !== hls || !this.hlsSubEnabled || hls.subtitleTracks.length > 0) return;
-              if (retryUrl && retryUrl === this.currentUrl) {
-                void this.openHls(retryUrl, { startSec: resumeAt > 0.5 ? resumeAt : undefined });
-              }
+              void this.openHls(retryUrl, { startSec: resumeAt > 0.5 ? resumeAt : undefined });
             }, 900);
           }
         }
       };
+      hls.on(Hls.Events.SUBTITLE_TRACK_LOADED, (_e, data) => {
+        if (this.hls !== hls || !this.hlsSubEnabled) return;
+        console.info("[subtitle][hls] SUBTITLE_TRACK_LOADED:", {
+          id: data?.id,
+          fragments: data?.details?.fragments?.length ?? 0,
+        });
+      });
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
         if (this.hls !== hls) return;
         const list = data?.subtitleTracks ?? hls.subtitleTracks ?? [];

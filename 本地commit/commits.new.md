@@ -25318,3 +25318,13 @@ esourcespp.asar`
   4. 前端：`useDelayedUnmount.ts` 默认卸载延迟增加 30ms 余量并在 `prefers-reduced-motion` 下瞬时卸载，避免定时器早于 CSS 退场动画触发导致末帧截断闪烁
 - 主要文件：`src/styles/03-shell.css`、`src/styles/29-transitions.css`、`src/App.tsx`、`src/hooks/useDelayedUnmount.ts`
 - 验证：`npx tsc --noEmit` 与 `npm run build` 均通过（0 错误）
+
+## lc-2969
+
+- 时间：2026-12-21 10:56
+- 摘要：
+  1. 每日放送：引入 `HorizontalPager` 支持左右手势丝滑切换周一至周日，顶部星期栏选中状态与底部短杠双向同步。
+  2. 每日放送：移除外层硬性顶部 `padding`，将星期 Tab 栏改为紧贴主顶栏下方的透明渐变悬浮层，滚动时时间线与封面可从背后通透穿过。
+  3. 高级检索：同步移除外层硬性顶部 `padding`，将顶部液态玻璃搜索框与筛选芯片 Tab 栏改为与精选面板一致的透明渐变悬浮层，滚动时影视海报从背后透出，并优化筛选芯片按压缩放无矩形水波阴影。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/LibraryScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverSearchContent.kt`
+- 验证：`:app-mobile:assembleDebug` 编译 0 错误通过；归档至 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并安装冷启动模拟器 `127.0.0.1:16384` 通过

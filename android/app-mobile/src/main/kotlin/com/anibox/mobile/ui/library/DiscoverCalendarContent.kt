@@ -22,25 +22,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.anibox.core.model.BgmCalendarDay
 import com.anibox.core.model.BgmCalendarItem
 import com.anibox.core.model.FnMediaItem
@@ -49,6 +57,7 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
+import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
@@ -69,7 +78,8 @@ private fun extractTimeOnly(raw: String): String {
 
 /**
  * 追番放送表（按参考图还原）：
- * - 顶部 7 列「周一 12/21 … 周日 12/27」，选中项圆角薰衣草紫块 + 底部短横杠；
+ * - 顶部 7 列「周一 12/21 … 周日 12/27」，选中项圆角薰衣草紫块 + 底部短横杠，透明渐变悬浮透底；
+ * - 支持左右滑动 HorizontalPager 丝滑切换周一至周日；
  * - 下方固定展示「上午 / 下午 / 晚间」三个可折叠时段区（含太阳/云/弯月插画与共 N 部）；
  * - 时段内部采用竖条时间线展示：左侧时刻 + 连载/库内小标签 | 中间竖向时间线与空心圆点 | 竖版封面 | 番名 + 集数。
  */
@@ -83,185 +93,237 @@ fun DiscoverCalendarContent(
     libIndex: Map<String, FnMediaItem>,
     onSelectWeekday: (Int) -> Unit,
     onClickBgm: (BgmCalendarItem) -> Unit,
+    headerTopInset: Dp = 0.dp,
+    expandedHeaderInset: Dp = 0.dp,
+    scrollToTopSignal: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+    val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
     val todayWeekday = today.dayOfWeek.value
     val weekStart = remember(today) { mondayOfWeek(today) }
     val nowPeriod = remember { currentSchedulePeriod() }
 
-    val activeDay = days.firstOrNull { it.weekdayId == selectedWeekday }
-    val activeItems = activeDay?.items.orEmpty()
+    val initialPage = (selectedWeekday - 1).coerceIn(0, 6)
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 7 })
 
-    val itemsByPeriod = remember(activeItems) {
-        val grouped = activeItems.groupBy { resolvePeriodForAirTime(it.airTimeLabel) }
-        mapOf(
-            SchedulePeriod.MORNING to grouped[SchedulePeriod.MORNING].orEmpty().sortedBy { extractTimeOnly(it.airTimeLabel) },
-            SchedulePeriod.AFTERNOON to grouped[SchedulePeriod.AFTERNOON].orEmpty().sortedBy { extractTimeOnly(it.airTimeLabel) },
-            SchedulePeriod.EVENING to grouped[SchedulePeriod.EVENING].orEmpty().sortedBy { extractTimeOnly(it.airTimeLabel) },
-        )
+    // 左右滑动切换星期时同步外部状态
+    LaunchedEffect(pagerState.currentPage) {
+        val pageWeekday = pagerState.currentPage + 1
+        if (pageWeekday != selectedWeekday) {
+            onSelectWeekday(pageWeekday)
+        }
+    }
+    // 外部更改 selectedWeekday 时同步 Pager 位置
+    LaunchedEffect(selectedWeekday) {
+        val target = (selectedWeekday - 1).coerceIn(0, 6)
+        if (target != pagerState.currentPage && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(target)
+        }
     }
 
-    // 默认全部展开（有内容的时段直接显示时间线，用户也可点击标题折叠）
-    val expandedState = remember(selectedWeekday) {
-        mutableStateMapOf(
-            SchedulePeriod.MORNING to true,
-            SchedulePeriod.AFTERNOON to true,
-            SchedulePeriod.EVENING to true,
-        )
-    }
+    val daysByWeekday = remember(days) { days.associateBy { it.weekdayId } }
+    val frostBase = if (palette.isDark) Color(0xFF162033) else Color(0xFFEBF2FC)
+    val listTopPadding = expandedHeaderInset + 70.dp
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // 1. 顶部 7 列星期日期栏（周一 12/21 .. 周日 12/27）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            for (wd in 1..7) {
-                val date = weekStart.plusDays((wd - 1).toLong())
-                val selected = wd == selectedWeekday
-                val isToday = wd == todayWeekday
-                val pillBg by animateColorAsState(
-                    targetValue = if (selected) SCHEDULE_PRIMARY_PURPLE else Color.Transparent,
-                    animationSpec = tween(180),
-                    label = "weekPillBg_$wd",
+    Box(modifier = modifier.fillMaxSize()) {
+        // 1. 底层全屏左右滑动 Pager（滚动时内容穿过顶部透明星期栏与主顶栏背后）
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize(),
+        ) { page ->
+            val pageWeekday = page + 1
+            val pageItems = daysByWeekday[pageWeekday]?.items.orEmpty()
+            val itemsByPeriod = remember(pageItems) {
+                val grouped = pageItems.groupBy { resolvePeriodForAirTime(it.airTimeLabel) }
+                mapOf(
+                    SchedulePeriod.MORNING to grouped[SchedulePeriod.MORNING].orEmpty().sortedBy { extractTimeOnly(it.airTimeLabel) },
+                    SchedulePeriod.AFTERNOON to grouped[SchedulePeriod.AFTERNOON].orEmpty().sortedBy { extractTimeOnly(it.airTimeLabel) },
+                    SchedulePeriod.EVENING to grouped[SchedulePeriod.EVENING].orEmpty().sortedBy { extractTimeOnly(it.airTimeLabel) },
                 )
-                val dateStr = String.format(Locale.US, "%02d/%02d", date.monthValue, date.dayOfMonth)
-                Column(
+            }
+            val expandedState = remember(pageWeekday) {
+                mutableStateMapOf(
+                    SchedulePeriod.MORNING to true,
+                    SchedulePeriod.AFTERNOON to true,
+                    SchedulePeriod.EVENING to true,
+                )
+            }
+            val listState = rememberLazyListState()
+            LaunchedEffect(scrollToTopSignal) {
+                if (scrollToTopSignal > 0 && pagerState.currentPage == page) {
+                    listState.animateScrollToItem(0)
+                }
+            }
+
+            if (loading && pageItems.isEmpty()) {
+                Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { onSelectWeekday(wd) },
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                        .fillMaxSize()
+                        .padding(top = listTopPadding),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .glasmioPressScale(0.93f)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(pillBg),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text(
-                            text = FULL_WEEKDAYS[wd - 1],
-                            style = TextStyle(
-                                fontSize = 13.5.sp,
-                                lineHeight = 15.sp,
-                                fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Medium,
-                                color = when {
-                                    selected -> Color.White
-                                    isToday -> SCHEDULE_PRIMARY_PURPLE
-                                    else -> palette.text0
-                                },
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = dateStr,
-                            style = TextStyle(
-                                fontSize = 11.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                                color = when {
-                                    selected -> Color.White.copy(alpha = 0.90f)
-                                    isToday -> SCHEDULE_PRIMARY_PURPLE.copy(alpha = 0.85f)
-                                    else -> palette.text2
-                                },
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
-                    // 选中态底部精致小短杠（对齐参考图）
-                    Box(
-                        modifier = Modifier
-                            .width(14.dp)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) SCHEDULE_PRIMARY_PURPLE else Color.Transparent),
+                    CircularProgressIndicator(
+                        color = SCHEDULE_PRIMARY_PURPLE,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(28.dp),
                     )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = listTopPadding,
+                        bottom = 112.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val periods = listOf(
+                        SchedulePeriod.MORNING,
+                        SchedulePeriod.AFTERNOON,
+                        SchedulePeriod.EVENING,
+                    )
+                    periods.forEach { period ->
+                        val list = itemsByPeriod[period].orEmpty()
+                        val isExpanded = expandedState[period] != false
+                        val isCurrentHighlight = pageWeekday == todayWeekday && period == nowPeriod
+
+                        item(key = "period_hdr_${pageWeekday}_${period.name}") {
+                            SchedulePeriodHeader(
+                                period = period,
+                                count = list.size,
+                                expanded = isExpanded,
+                                highlighted = isCurrentHighlight,
+                                onToggle = { expandedState[period] = !isExpanded },
+                            )
+                        }
+
+                        if (isExpanded && list.isNotEmpty()) {
+                            items(
+                                count = list.size,
+                                key = { idx -> "tl_${pageWeekday}_${period.name}_${list[idx].id}_$idx" },
+                            ) { idx ->
+                                val bgm = list[idx]
+                                val inLib = remember(bgm.id, libIndex) {
+                                    DiscoverMatcher.findInLib(libIndex, bgm) != null
+                                }
+                                ScheduleTimelineRow(
+                                    item = bgm,
+                                    period = period,
+                                    inLibrary = inLib,
+                                    isFirst = idx == 0,
+                                    isLast = idx == list.lastIndex,
+                                    session = session,
+                                    repository = repository,
+                                    onClick = { onClickBgm(bgm) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // 2. 三时段折叠区 + 竖条时间线主体
-        if (loading && activeItems.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(
-                    color = SCHEDULE_PRIMARY_PURPLE,
-                    strokeWidth = 2.5.dp,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = 2.dp,
-                    bottom = 112.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val periods = listOf(
-                    SchedulePeriod.MORNING,
-                    SchedulePeriod.AFTERNOON,
-                    SchedulePeriod.EVENING,
-                )
-                periods.forEach { period ->
-                    val list = itemsByPeriod[period].orEmpty()
-                    val isExpanded = expandedState[period] != false
-                    val isCurrentHighlight = selectedWeekday == todayWeekday && period == nowPeriod
-
-                    item(key = "period_hdr_${selectedWeekday}_${period.name}") {
-                        SchedulePeriodHeader(
-                            period = period,
-                            count = list.size,
-                            expanded = isExpanded,
-                            highlighted = isCurrentHighlight,
-                            onToggle = { expandedState[period] = !isExpanded },
+        // 2. 顶层悬浮透明星期 Tab 栏（紧贴精选同款透明渐变顶栏下方，内容可从背后透出）
+        val activeWeekday = pagerState.currentPage + 1
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .zIndex(5f)
+                .padding(top = headerTopInset)
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to frostBase.copy(alpha = 0.62f),
+                            0.74f to frostBase.copy(alpha = 0.40f),
+                            1.0f to Color.Transparent,
                         )
-                    }
-
-                    if (isExpanded && list.isNotEmpty()) {
-                        items(
-                            count = list.size,
-                            key = { idx -> "tl_${selectedWeekday}_${period.name}_${list[idx].id}_$idx" },
-                        ) { idx ->
-                            val bgm = list[idx]
-                            val inLib = remember(bgm.id, libIndex) {
-                                DiscoverMatcher.findInLib(libIndex, bgm) != null
-                            }
-                            ScheduleTimelineRow(
-                                item = bgm,
-                                period = period,
-                                inLibrary = inLib,
-                                isFirst = idx == 0,
-                                isLast = idx == list.lastIndex,
-                                session = session,
-                                repository = repository,
-                                onClick = { onClickBgm(bgm) },
+                    )
+                )
+                .padding(bottom = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                for (wd in 1..7) {
+                    val date = weekStart.plusDays((wd - 1).toLong())
+                    val selected = wd == activeWeekday
+                    val isToday = wd == todayWeekday
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) SCHEDULE_PRIMARY_PURPLE else Color.Transparent,
+                        animationSpec = tween(180),
+                        label = "weekPillBg_$wd",
+                    )
+                    val dateStr = String.format(Locale.US, "%02d/%02d", date.monthValue, date.dayOfMonth)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    onSelectWeekday(wd)
+                                    scope.launch { pagerState.animateScrollToPage(wd - 1) }
+                                },
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .glasmioPressScale(0.93f)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(pillBg),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = FULL_WEEKDAYS[wd - 1],
+                                style = TextStyle(
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 15.sp,
+                                    fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Medium,
+                                    color = when {
+                                        selected -> Color.White
+                                        isToday -> SCHEDULE_PRIMARY_PURPLE
+                                        else -> palette.text0
+                                    },
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = dateStr,
+                                style = TextStyle(
+                                    fontSize = 11.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                    color = when {
+                                        selected -> Color.White.copy(alpha = 0.90f)
+                                        isToday -> SCHEDULE_PRIMARY_PURPLE.copy(alpha = 0.85f)
+                                        else -> palette.text2
+                                    },
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .width(14.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) SCHEDULE_PRIMARY_PURPLE else Color.Transparent),
+                        )
                     }
                 }
             }

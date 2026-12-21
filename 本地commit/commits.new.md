@@ -25751,3 +25751,13 @@ esourcespp.asar`
 - 主要文件：`fpk/src/go/internal/bridge/webapp_fnid.go`、`fpk/manifest`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.5.47-all.fpk`（28,239,445 B / 26.93 MB，SHA-256：`B399BBDD1243D5C7062FCCBA7887AC6CF183ADF38C3D973B2EA9F4B1529FBAA2`）
 - 验证：实测 `5ddd.com/api/v1/fn/con` 解析 `ydmy007` 返回 `ydmy007.5ddd.com:443`；Go 单测与 `go build ./...` 通过；`build-fpk.exe release --version 1.5.47 --arch all` 通过，双架构 5 项密钥与 `1.5.47`/`https://5ddd.com/api/v1/fn/con`/`/v/oauth/result` 全量命中
+
+## lc-3007
+
+- 时间：2026-12-21 16:20
+- 摘要：
+  1. 音画同步与渲染稳健化：`MpvPlayerController` 初始化启用 `framedrop=vo`、`correct-downscaling=no`、`sigmoid-upscaling=no`，软解杜比视界同步启用 `vd-lavc-fast=yes`，防止多项画质增强叠加导致 GPU 过载与音画不同步
+  2. 补帧对齐竞品稳健方案：`setFrameInterpolation` 改回轻量 `tscale=oversample` + `video-sync=display-resample`，移除干扰时钟的 `display-fps-override` 与 `interpolation-threshold=-1`，并在切换同步模式时自动对齐当前播放时钟
+  3. 详情展示精简：`readInterpolationStatus()` 改为简洁展示「已开启 (流畅重采样)」/「未开启」
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 构建通过（Build 78）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `6FC133B171D6C6AE00EBD4A42CD0D872451E675B7F07673A41CDB3AEE2D83521`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `15749`）

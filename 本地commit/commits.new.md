@@ -25319,7 +25319,7 @@ esourcespp.asar`
 - 主要文件：`src/styles/03-shell.css`、`src/styles/29-transitions.css`、`src/App.tsx`、`src/hooks/useDelayedUnmount.ts`
 - 验证：`npx tsc --noEmit` 与 `npm run build` 均通过（0 错误）
 
-## lc-2969
+## lc-2970
 
 - 时间：2026-12-21 10:56
 - 摘要：
@@ -25328,3 +25328,14 @@ esourcespp.asar`
   3. 高级检索：同步移除外层硬性顶部 `padding`，将顶部液态玻璃搜索框与筛选芯片 Tab 栏改为与精选面板一致的透明渐变悬浮层，滚动时影视海报从背后透出，并优化筛选芯片按压缩放无矩形水波阴影。
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/LibraryScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverSearchContent.kt`
 - 验证：`:app-mobile:assembleDebug` 编译 0 错误通过；归档至 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并安装冷启动模拟器 `127.0.0.1:16384` 通过
+
+
+## lc-2970
+
+- 时间：2026-12-21 10:56
+- 摘要：
+  1. 样式：所有 `.view-pane` 恒定保持 `position: absolute; inset: 0`（取消 `.active` 时在 `absolute` 与 `relative` 间来回切换），保证首页、详情页等全屏层始终锁定在同一坐标系内零像素错位
+  2. 样式：全屏 `.view-pane.view-in` / `.view-pane.view-out` 改用原地纯淡入淡出（`paneFadeIn` / `paneFadeOut`），移除导致边缘露缝和与顶栏/胶囊横向错位的 `translateX` 位移；局部子视图（`.webrs-sub`、详情页标签页）保留轻滑入效果
+  3. 前端：`App.tsx` 移除返回首页时叠加在底层主页上的 `view-back` 位移类，让首页原地静止对齐，仅由上层退场详情页原地平滑淡出揭开
+- 主要文件：`src/styles/03-shell.css`、`src/styles/29-transitions.css`、`src/App.tsx`
+- 验证：`npm run build`（`tsc && vite build`）通过（0 错误）

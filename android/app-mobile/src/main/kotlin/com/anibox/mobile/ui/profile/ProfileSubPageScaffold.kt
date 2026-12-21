@@ -154,6 +154,7 @@ fun ProfileSubPageScaffold(
         pageContent()
     } else {
         AtmosphereBackground {
+            ProfileLiquidBackdrop()
             pageContent()
         }
     }

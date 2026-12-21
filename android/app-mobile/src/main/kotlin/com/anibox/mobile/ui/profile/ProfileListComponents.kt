@@ -3,6 +3,7 @@ package com.anibox.mobile.ui.profile
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -58,7 +60,97 @@ import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
 /**
- * 内部通用：无边框高通透液态玻璃表面（零黑线、零深色描边，仅靠通透渐变底 + 45° 斜向反光带 + 顶部纯白折射光边呈现明显玻璃质感）。
+ * 个人页与设置二级页专属通透彩光氛围底：
+ * 在上、中、下全屏均匀铺设大半径柔和弥散彩光，无厚白/厚灰雾罩遮挡，让每一张液态玻璃卡在任意滚动位置都能清晰透出背景光影。
+ */
+@Composable
+fun ProfileLiquidBackdrop(
+    modifier: Modifier = Modifier,
+) {
+    val palette = AniBoxColors.palette
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        if (palette.isDark) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.26f), Color.Transparent),
+                    center = Offset(w * 0.14f, h * 0.14f),
+                    radius = w * 0.85f,
+                ),
+                radius = w * 0.85f,
+                center = Offset(w * 0.14f, h * 0.14f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF818CF8).copy(alpha = 0.28f), Color.Transparent),
+                    center = Offset(w * 0.88f, h * 0.34f),
+                    radius = w * 0.92f,
+                ),
+                radius = w * 0.92f,
+                center = Offset(w * 0.88f, h * 0.34f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFC084FC).copy(alpha = 0.22f), Color.Transparent),
+                    center = Offset(w * 0.18f, h * 0.62f),
+                    radius = w * 0.88f,
+                ),
+                radius = w * 0.88f,
+                center = Offset(w * 0.18f, h * 0.62f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF2DD4BF).copy(alpha = 0.20f), Color.Transparent),
+                    center = Offset(w * 0.82f, h * 0.86f),
+                    radius = w * 0.86f,
+                ),
+                radius = w * 0.86f,
+                center = Offset(w * 0.82f, h * 0.86f),
+            )
+        } else {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF60A5FA).copy(alpha = 0.34f), Color.Transparent),
+                    center = Offset(w * 0.14f, h * 0.14f),
+                    radius = w * 0.85f,
+                ),
+                radius = w * 0.85f,
+                center = Offset(w * 0.14f, h * 0.14f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFA78BFA).copy(alpha = 0.32f), Color.Transparent),
+                    center = Offset(w * 0.88f, h * 0.34f),
+                    radius = w * 0.92f,
+                ),
+                radius = w * 0.92f,
+                center = Offset(w * 0.88f, h * 0.34f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFF472B6).copy(alpha = 0.24f), Color.Transparent),
+                    center = Offset(w * 0.16f, h * 0.62f),
+                    radius = w * 0.88f,
+                ),
+                radius = w * 0.88f,
+                center = Offset(w * 0.16f, h * 0.62f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.28f), Color.Transparent),
+                    center = Offset(w * 0.84f, h * 0.86f),
+                    radius = w * 0.88f,
+                ),
+                radius = w * 0.88f,
+                center = Offset(w * 0.84f, h * 0.86f),
+            )
+        }
+    }
+}
+
+/**
+ * 内部通用：无边框高通透液态玻璃表面（零黑线、零深色描边，通过通透微染色渐变 + 45° 玻璃反光带 + 纯白顶部折射高光边呈现强烈液态玻璃质感）。
  */
 private fun Modifier.frostedLiquidGlass(
     cornerRadius: Dp = 22.dp,
@@ -67,30 +159,34 @@ private fun Modifier.frostedLiquidGlass(
 ): Modifier {
     val shape = RoundedCornerShape(cornerRadius)
     val baseBrush = tintedBrush ?: if (isDark) {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.16f),
-            0.45f to Color.White.copy(alpha = 0.09f),
-            1f to Color.White.copy(alpha = 0.06f),
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF93C5FD).copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.08f),
+                Color(0xFFC4B5FD).copy(alpha = 0.11f),
+            ),
         )
     } else {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.56f),
-            0.45f to Color.White.copy(alpha = 0.34f),
-            1f to Color.White.copy(alpha = 0.24f),
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.54f),
+                Color(0xFFE0F2FE).copy(alpha = 0.30f),
+                Color.White.copy(alpha = 0.24f),
+            ),
         )
     }
     val diagonalGlare = Brush.linearGradient(
         colors = listOf(
-            Color.White.copy(alpha = if (isDark) 0.11f else 0.34f),
-            Color.White.copy(alpha = if (isDark) 0.02f else 0.06f),
+            Color.White.copy(alpha = if (isDark) 0.16f else 0.44f),
+            Color.White.copy(alpha = if (isDark) 0.03f else 0.10f),
             Color.Transparent,
         ),
     )
     val rimLight = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = if (isDark) 0.42f else 0.94f),
-        0.32f to Color.White.copy(alpha = if (isDark) 0.10f else 0.36f),
-        0.72f to Color.Transparent,
-        1f to Color.White.copy(alpha = if (isDark) 0.14f else 0.45f),
+        0f to Color.White.copy(alpha = if (isDark) 0.52f else 0.96f),
+        0.28f to Color.White.copy(alpha = if (isDark) 0.14f else 0.42f),
+        0.70f to Color.Transparent,
+        1f to Color.White.copy(alpha = if (isDark) 0.20f else 0.55f),
     )
     return this
         .clip(shape)
@@ -104,7 +200,7 @@ private fun Modifier.frostedLiquidGlass(
                 topLeft = Offset(0.75f, 0.75f),
                 size = Size(size.width - 1.5f, size.height - 1.5f),
                 cornerRadius = CornerRadius(r, r),
-                style = Stroke(width = 1.25.dp.toPx()),
+                style = Stroke(width = 1.35.dp.toPx()),
             )
         }
 }

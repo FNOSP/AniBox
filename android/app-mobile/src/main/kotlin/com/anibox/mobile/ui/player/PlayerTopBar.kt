@@ -154,6 +154,7 @@ fun PlayerTopBar(
                     modifier = Modifier.size(moreIconSize),
                 )
             }
+            PlayerStatusCluster(isTabletUi = isTabletUi)
         }
     }
 }

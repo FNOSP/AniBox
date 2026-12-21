@@ -68,9 +68,25 @@ func main() {
 	if err != nil {
 		log.Fatalf("load config %s: %v", cfgPath, err)
 	}
-	if dm := strings.ToLower(strings.TrimSpace(*defaultAccountModeFlag)); dm == "single" || dm == "multi" {
+	// 安装/升级向导显式选择的账号模式（一次性覆写标记优先于旧 config.json）
+	pendingModePath := filepath.Join(*etcDir, ".wizard_account_mode_pending")
+	if rawMode, err := os.ReadFile(pendingModePath); err == nil {
+		if pm := strings.ToLower(strings.TrimSpace(string(rawMode))); pm == "single" || pm == "multi" {
+			_ = cfg.SetSetting("account_mode", pm)
+			if pm == "multi" {
+				_ = cfg.DeleteSetting("webapp_fn_token")
+				_ = cfg.DeleteSettingsByPrefix("webapp_fn_token:")
+			}
+			log.Printf("[fntvplus] 已应用安装向导账号模式: %s", pm)
+		}
+		_ = os.Remove(pendingModePath)
+	} else if dm := strings.ToLower(strings.TrimSpace(*defaultAccountModeFlag)); dm == "single" || dm == "multi" {
 		if cur, ok := cfg.GetSetting("account_mode"); !ok || strings.TrimSpace(cur) == "" {
 			_ = cfg.SetSetting("account_mode", dm)
+			if dm == "multi" {
+				_ = cfg.DeleteSetting("webapp_fn_token")
+				_ = cfg.DeleteSettingsByPrefix("webapp_fn_token:")
+			}
 		}
 	}
 

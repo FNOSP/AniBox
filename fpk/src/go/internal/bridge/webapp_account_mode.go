@@ -193,7 +193,7 @@ func (b *Bridge) UserScopeKey(r *http.Request) (scope string, allowLegacy bool) 
 	if r == nil {
 		return "anon", false
 	}
-	tok := extractCookieToken(r.Header.Get("Cookie"))
+	tok := extractAniboxCookieToken(r.Header.Get("Cookie"))
 	if tok == "" {
 		return "anon", false
 	}

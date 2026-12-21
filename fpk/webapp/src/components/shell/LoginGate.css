@@ -1,0 +1,412 @@
+/* components/shell/LoginGate.css —— Apple 风格飞牛影视登录页（Radix Slate / Blue 浅深双主题） */
+
+.lg-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+  /* 浅色默认：Radix Slate 柔和冷灰画布 + 极淡环境光 */
+  background:
+    radial-gradient(640px 420px at 50% 18%, rgba(59, 130, 246, 0.08), transparent 70%),
+    radial-gradient(520px 380px at 78% 82%, rgba(99, 102, 241, 0.06), transparent 72%),
+    linear-gradient(180deg, #f9fafb 0%, #f1f5f9 100%);
+  color: #1c2024;
+  -webkit-font-smoothing: antialiased;
+}
+
+[data-theme="dark"] .lg-wrap {
+  background:
+    radial-gradient(640px 420px at 50% 18%, rgba(59, 130, 246, 0.14), transparent 70%),
+    radial-gradient(520px 380px at 78% 82%, rgba(99, 102, 241, 0.10), transparent 72%),
+    linear-gradient(180deg, #0d1017 0%, #11141c 100%);
+  color: #edeef0;
+}
+
+.lg-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 392px;
+  max-width: 100%;
+  padding: 32px 28px 28px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 12px 32px -8px rgba(15, 23, 42, 0.08),
+    0 24px 60px -20px rgba(15, 23, 42, 0.06);
+  animation: lg-card-in 250ms ease-out both;
+}
+
+[data-theme="dark"] .lg-card {
+  background: rgba(24, 27, 36, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.06) inset,
+    0 16px 40px -12px rgba(0, 0, 0, 0.45),
+    0 32px 72px -24px rgba(0, 0, 0, 0.50);
+}
+
+@keyframes lg-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.lg-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.lg-logo {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  object-fit: cover;
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.08),
+    0 8px 20px -6px rgba(0, 113, 227, 0.22);
+}
+
+[data-theme="dark"] .lg-logo {
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.35),
+    0 8px 24px -6px rgba(59, 130, 246, 0.28);
+}
+
+.lg-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  color: #1c2024;
+  text-align: center;
+}
+
+[data-theme="dark"] .lg-title {
+  color: #f4f5f7;
+}
+
+.lg-desc {
+  margin: -4px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #60646c;
+  text-align: center;
+}
+
+[data-theme="dark"] .lg-desc {
+  color: #9ba1a6;
+}
+
+.lg-err {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #ce2c31;
+  background: rgba(229, 72, 77, 0.08);
+  border: 1px solid rgba(229, 72, 77, 0.18);
+}
+
+[data-theme="dark"] .lg-err {
+  color: #ff9592;
+  background: rgba(229, 72, 77, 0.14);
+  border-color: rgba(229, 72, 77, 0.26);
+}
+
+.lg-upstream-link {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #0071e3;
+  cursor: pointer;
+  text-decoration: none;
+  transition: opacity 150ms ease;
+}
+
+.lg-upstream-link:hover {
+  opacity: 0.78;
+  text-decoration: underline;
+}
+
+[data-theme="dark"] .lg-upstream-link {
+  color: #60a5fa;
+}
+
+.lg-upstream-box {
+  margin-bottom: 14px;
+}
+
+.lg-upstream-row {
+  display: flex;
+  gap: 8px;
+}
+
+.lg-upstream-save {
+  appearance: none;
+  border: none;
+  border-radius: 12px;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #fff;
+  background: #0071e3;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, transform 120ms ease, opacity 150ms ease;
+}
+
+.lg-upstream-save:hover:not(:disabled) {
+  background: #0066cc;
+}
+
+.lg-upstream-save:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.lg-upstream-save:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.lg-upstream-note {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #60646c;
+}
+
+[data-theme="dark"] .lg-upstream-note {
+  color: #9ba1a6;
+}
+
+.lg-primary {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(180deg, #0a84ff 0%, #0071e3 100%);
+  box-shadow: 0 1px 2px rgba(0, 113, 227, 0.24), 0 6px 16px -6px rgba(0, 113, 227, 0.42);
+  cursor: pointer;
+  transition: filter 150ms ease, transform 120ms ease, opacity 150ms ease;
+}
+
+.lg-primary:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.lg-primary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.lg-primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.lg-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 16px;
+  font-size: 12px;
+  color: #8b8d98;
+}
+
+[data-theme="dark"] .lg-divider {
+  color: #696e77;
+}
+
+.lg-divider-line {
+  flex: 1;
+  height: 1px;
+  background: rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="dark"] .lg-divider-line {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.lg-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lg-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.lg-field {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(248, 250, 252, 0.9);
+  color: #1c2024;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.lg-field.has-toggle {
+  padding-right: 42px;
+}
+
+.lg-field::placeholder {
+  color: #8b8d98;
+}
+
+.lg-field:hover {
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
+.lg-field:focus {
+  background: #ffffff;
+  border-color: #0071e3;
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.15);
+}
+
+[data-theme="dark"] .lg-field {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f4f5f7;
+}
+
+[data-theme="dark"] .lg-field::placeholder {
+  color: #696e77;
+}
+
+[data-theme="dark"] .lg-field:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+[data-theme="dark"] .lg-field:focus {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+
+.lg-pwd-toggle {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #8b8d98;
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.lg-pwd-toggle:hover {
+  color: #1c2024;
+  background: rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="dark"] .lg-pwd-toggle {
+  color: #7c828d;
+}
+
+[data-theme="dark"] .lg-pwd-toggle:hover {
+  color: #edeef0;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.lg-secondary {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 44px;
+  margin-top: 14px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  color: #1c2024;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease, opacity 150ms ease;
+}
+
+.lg-secondary:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.20);
+}
+
+.lg-secondary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.lg-secondary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+[data-theme="dark"] .lg-secondary {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f5f7;
+}
+
+[data-theme="dark"] .lg-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-card {
+    animation: none;
+  }
+  .lg-primary,
+  .lg-secondary,
+  .lg-field,
+  .lg-pwd-toggle,
+  .lg-upstream-save,
+  .lg-upstream-link {
+    transition: none;
+  }
+}

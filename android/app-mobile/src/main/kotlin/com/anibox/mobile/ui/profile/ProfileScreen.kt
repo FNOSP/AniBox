@@ -523,7 +523,7 @@ fun ProfileScreen(
         }
     }
 
-    val pageBg = if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
+    val headerFogBg = if (palette.isDark) Color(0xFF141C2B) else Color(0xFFE7EFFC)
     var headerCollapsed by remember { mutableStateOf(false) }
     val headerNestedScroll = rememberDiscoverHeaderNestedScroll(
         collapsed = headerCollapsed,
@@ -673,7 +673,6 @@ fun ProfileScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { translationX = size.width * subPageParallax }
-                .background(pageBg)
                 .nestedScroll(headerNestedScroll),
         ) {
             val layout = LocalAniBoxLayout.current
@@ -723,6 +722,21 @@ fun ProfileScreen(
                 }
             }
         } else {
+            item(key = "top_project_official_card") {
+                ProjectOfficialLinkCard(
+                    onOpenGithub = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_REPO_URL)))
+                        }
+                    },
+                    onOpenOfficialSite = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OFFICIAL_SITE_URL)))
+                        }
+                    },
+                )
+            }
+
             if (hasMobileUpdate) {
                 item(key = "update_banner") {
                     SettingsGroupCard {
@@ -867,24 +881,6 @@ fun ProfileScreen(
                 }
             }
 
-            item(key = "link_group") {
-                Column {
-                    SettingsSectionTitle("开源与官网")
-                    SettingsGroupCard {
-                        linkGroupRows.forEachIndexed { idx, row ->
-                            if (idx > 0) SettingsCardDivider()
-                            SettingsGroupRow(
-                                icon = row.icon,
-                                iconBgColor = row.iconBgColor,
-                                title = row.title,
-                                trailingText = row.trailingText,
-                                onClick = row.onClick,
-                            )
-                        }
-                    }
-                }
-            }
-
             item(key = "version_footer") {
                 Box(
                     modifier = Modifier
@@ -907,7 +903,7 @@ fun ProfileScreen(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
                 collapsed = headerCollapsed && !isSearching,
-                pageBg = pageBg,
+                pageBg = headerFogBg,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }

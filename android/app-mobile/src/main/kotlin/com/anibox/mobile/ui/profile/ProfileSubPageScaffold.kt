@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
@@ -61,16 +62,15 @@ fun ProfileSubPageScaffold(
     val layout = LocalAniBoxLayout.current
     val embedded = LocalEmbeddedInSplitPane.current
     val sidePad = if (embedded) 0.dp else layout.centeredHorizontalPadding(820)
-    val pageBg = if (embedded) Color.Transparent else if (palette.isDark) Color(0xFF0F1218) else Color(0xFFF4F5F7)
 
     if (!embedded) {
         BackHandler(onBack = onBack)
     }
 
+    val pageContent: @Composable () -> Unit = {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (!embedded) Modifier.background(pageBg) else Modifier)
             .then(
                 if (!embedded) {
                     Modifier.clickable(
@@ -147,5 +147,14 @@ fun ProfileSubPageScaffold(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
+    }
+    }
+
+    if (embedded) {
+        pageContent()
+    } else {
+        AtmosphereBackground {
+            pageContent()
+        }
     }
 }

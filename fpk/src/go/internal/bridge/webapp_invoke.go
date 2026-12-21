@@ -237,6 +237,36 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			payload["media_guid"] = mg
 		}
 		b.webappCallFn(w, func() (map[string]any, error) { return fnPost("/v/api/v1/play/info", payload) })
+	case "fnos_subtitle_search": // 飞牛原生在线字幕搜索：POST /v/api/v1/subtitle/search {lan, media_guid}
+		mg := strings.TrimSpace(args.str("mediaGuid"))
+		if mg == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 mediaGuid")
+			return
+		}
+		lan := strings.TrimSpace(args.str("lan"))
+		if lan == "" {
+			lan = "zh-CN"
+		}
+		b.webappCallFn(w, func() (map[string]any, error) {
+			return fnPost("/v/api/v1/subtitle/search", map[string]any{
+				"lan":        lan,
+				"media_guid": mg,
+			})
+		})
+	case "fnos_subtitle_download": // 飞牛原生在线字幕下载到 NAS：POST /v/api/v1/subtitle/download
+		mg := strings.TrimSpace(args.str("mediaGuid"))
+		trimID := strings.TrimSpace(args.str("trimId"))
+		if mg == "" || trimID == "" {
+			writeErr(w, http.StatusBadRequest, "缺少 mediaGuid 或 trimId")
+			return
+		}
+		b.webappCallFn(w, func() (map[string]any, error) {
+			return fnPost("/v/api/v1/subtitle/download", map[string]any{
+				"media_guid":    mg,
+				"trim_id":       trimID,
+				"sync_download": 1,
+			})
+		})
 
 	/* ── 收藏 / 观看状态 ── */
 	case "get_favorites": // POST /v/api/v1/item/list {tags:{type:[...]}} 由前端构造（同 item/list 通道）

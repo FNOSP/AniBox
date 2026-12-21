@@ -119,12 +119,12 @@ fun ConnectionSwitchDialog(
 
     val canRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropLayer != null
     val glassTint = when {
-        canRealBlur && palette.isDark -> Color(0x70181B22)
-        canRealBlur -> Color(0x78F7F8FA)
-        palette.isDark -> Color(0xE81A1D24)
-        else -> Color(0xECF4F5F7)
+        canRealBlur && palette.isDark -> Color(0xDC171C27)
+        canRealBlur -> Color(0xE2F5F7FC)
+        palette.isDark -> Color(0xF2171B24)
+        else -> Color(0xF5F6F8FC)
     }
-    val innerBorder = if (palette.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.72f)
+    val innerBorder = if (palette.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.88f)
     val inputBg = if (palette.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
     val secondaryBtnBg = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.07f)
 
@@ -133,7 +133,7 @@ fun ConnectionSwitchDialog(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.34f))
+            .background(Color.Black.copy(alpha = 0.44f))
             // 强弹窗：点击空白遮罩不关闭，防止误触忽略
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -153,28 +153,26 @@ fun ConnectionSwitchDialog(
                 .clip(shape)
                 .onGloballyPositioned { cardOriginInRoot = it.positionInRoot() },
         ) {
-            // 独立背景实时模糊层（绝不模糊前景文字与输入框）
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .drawWithContent {
-                        if (canRealBlur && backdropLayer != null) {
+            // 独立背景实时模糊层：graphicsLayer(BlurEffect) 必须在 drawWithContent 之前生效，叠加高可读磨砂雾罩杜绝透字重影
+            if (canRealBlur && backdropLayer != null) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            renderEffect = BlurEffect(42f, 42f, TileMode.Clamp)
+                        }
+                        .drawWithContent {
                             val dx = backdropOriginInRoot.x - cardOriginInRoot.x
                             val dy = backdropOriginInRoot.y - cardOriginInRoot.y
                             translate(left = dx, top = dy) {
                                 drawLayer(backdropLayer)
                             }
-                        }
-                    }
-                    .then(
-                        if (canRealBlur) {
-                            Modifier.graphicsLayer {
-                                renderEffect = BlurEffect(28f, 28f, TileMode.Clamp)
-                            }
-                        } else {
-                            Modifier
                         },
-                    )
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
                     .background(glassTint),
             )
             // 顶部内高光

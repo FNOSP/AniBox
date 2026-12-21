@@ -114,6 +114,10 @@ object CrashHistoryStore {
                 if (ts <= lastSeen) continue
                 if (ts > newestTs) newestTs = ts
                 val kind = mapExitReason(info.reason) ?: continue
+                // 后台缓存态（importance >= 300，如 IMPORTANCE_CACHED=400）被系统常规 LMK 回收属于正常生命周期，不记为异常崩溃
+                if (kind == CrashKind.LOW_MEMORY && info.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
+                    continue
+                }
                 val traceSnippet = readExitTraceSnippet(info)
                 val desc = MobileDiagnosticsCollector.redact(
                     info.description?.trim().orEmpty().ifBlank {
@@ -181,13 +185,19 @@ object CrashHistoryStore {
                     val o = arr.optJSONObject(i) ?: continue
                     val id = o.optString("id").trim()
                     if (id.isEmpty()) continue
+                    val kind = CrashKind.fromKey(o.optString("kind"))
+                    val reason = o.optString("reason", "")
+                    // 自动过滤旧版误记的后台缓存态常规 LMK 回收（importance=300/400）
+                    if (kind == CrashKind.LOW_MEMORY && (reason.contains("importance=400") || reason.contains("importance=300"))) {
+                        continue
+                    }
                     add(
                         CrashRecord(
                             id = id,
-                            kind = CrashKind.fromKey(o.optString("kind")),
+                            kind = kind,
                             timestampMs = o.optLong("ts", 0L),
                             appVersion = o.optString("ver", ""),
-                            reason = o.optString("reason", ""),
+                            reason = reason,
                             detail = o.optString("detail", ""),
                         )
                     )

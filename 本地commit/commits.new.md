@@ -25771,3 +25771,13 @@ esourcespp.asar`
   3. 设置摘要更新：`SubtitleApiStore.kt` 默认摘要改为「内置 3 源」，`PlayerSubtitleExtraPanel.kt` 搜索结果展示上限提升至 24 条
 - 主要文件：`DiagnosticsLabDialog.kt`、`OnlineSubtitleClient.kt`、`SubtitleApiStore.kt`、`PlayerSubtitleExtraPanel.kt`
 - 验证：`:app-mobile:assembleDebug` 构建通过（Build 79）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `58567A87348D14354170802AFAF670FA01E4C6D4F36E123C3DDFA1376DD6CA7F`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `16277`）
+
+## lc-3009 / web 1.5.48
+
+- 时间：2026-12-21 16:45
+- 摘要：
+  1. Web 播放器 HlsEngine：重建 hls 会话前清理历史残留 textTrack，字幕轨选择改为绑定最新轨，首份 m3u8 缺字幕轨时退避重拉最多 2 次
+  2. useHlsVttSubtitle：从后往前选择最新有 cue 的轨，activeCues 为空时按 video.currentTime 扫描 cues 兜底
+  3. JassubSubtitle：等待 Worker/WASM 就绪，超时 5 秒自动降级文本渲染
+- 主要文件：`HlsEngine.ts`、`useHlsVttSubtitle.ts`、`JassubSubtitle.ts`、`fpk/manifest`（1.5.48）
+- 验证：tsc -p tsconfig.build.json 通过；AniBox-1.5.48-all.fpk SHA-256 517224D419434114A0D59986846B329569DB2A5B71B0995596035ADBB599735D，5 项密钥注入日志齐全；字幕实机效果 UNVERIFIED（需飞牛环境验收）

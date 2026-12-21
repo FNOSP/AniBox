@@ -124,7 +124,6 @@ fun DiscoverCalendarContent(
     }
 
     val daysByWeekday = remember(days) { days.associateBy { it.weekdayId } }
-    val frostBase = if (palette.isDark) Color(0xFF162033) else Color(0xFFEBF2FC)
     val listTopPadding = expandedHeaderInset + 70.dp
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -229,7 +228,7 @@ fun DiscoverCalendarContent(
             }
         }
 
-        // 2. 顶层悬浮透明星期 Tab 栏（紧贴精选同款透明渐变顶栏下方，内容可从背后透出）
+        // 2. 顶层悬浮透明星期 Tab 栏（纯透明底，避免与主顶栏渐变产生接缝横线，内容从背后通透滑过）
         val activeWeekday = pagerState.currentPage + 1
         Box(
             modifier = Modifier
@@ -237,16 +236,7 @@ fun DiscoverCalendarContent(
                 .fillMaxWidth()
                 .zIndex(5f)
                 .padding(top = headerTopInset)
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to frostBase.copy(alpha = 0.62f),
-                            0.74f to frostBase.copy(alpha = 0.40f),
-                            1.0f to Color.Transparent,
-                        )
-                    )
-                )
-                .padding(bottom = 8.dp),
+                .padding(bottom = 6.dp),
         ) {
             Row(
                 modifier = Modifier

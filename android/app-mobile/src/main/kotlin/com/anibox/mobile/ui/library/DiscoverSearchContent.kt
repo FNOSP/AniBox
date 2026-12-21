@@ -1,5 +1,12 @@
 package com.anibox.mobile.ui.library
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -87,14 +94,16 @@ fun DiscoverSearchContent(
     onClickTmdb: (DiscoverMediaItem) -> Unit,
     headerTopInset: Dp = 0.dp,
     expandedHeaderInset: Dp = 0.dp,
+    collapsed: Boolean = false,
     scrollToTopSignal: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
     val hasActiveQuery = query.trim().isNotEmpty()
-    val frostBase = if (palette.isDark) Color(0xFF162033) else Color(0xFFEBF2FC)
     val gridState = rememberLazyGridState()
     val gridTopPadding = expandedHeaderInset + if (hasActiveQuery) 58.dp else 98.dp
+    // 往下滑浏览海报时平滑收起搜索框与筛选标签，往上拉时再展开（已输入关键词时保持可见方便修改）
+    val controlsVisible = !collapsed || hasActiveQuery
 
     LaunchedEffect(scrollToTopSignal) {
         if (scrollToTopSignal > 0) {
@@ -223,25 +232,29 @@ fun DiscoverSearchContent(
             }
         }
 
-        // 2. 顶层悬浮透明搜索框 + 筛选 Tab 栏（参考精选顶栏透明渐变遮罩，背后透出滚动海报）
-        Column(
+        // 2. 顶层悬浮透明搜索框 + 筛选 Tab 栏（纯透明底无缝衔接主顶栏；下滑平滑收起、上拉再展开）
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(animationSpec = tween(220)) + expandVertically(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                expandFrom = Alignment.Top,
+            ),
+            exit = fadeOut(animationSpec = tween(180)) + shrinkVertically(
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                shrinkTowards = Alignment.Top,
+            ),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .zIndex(5f)
-                .padding(top = headerTopInset)
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to frostBase.copy(alpha = 0.64f),
-                            0.74f to frostBase.copy(alpha = 0.40f),
-                            1.0f to Color.Transparent,
-                        )
-                    )
-                )
-                .padding(bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(top = headerTopInset),
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -342,6 +355,7 @@ fun DiscoverSearchContent(
                         )
                     }
                 }
+            }
             }
         }
     }

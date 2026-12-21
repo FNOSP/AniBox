@@ -1,0 +1,478 @@
+/**
+ * 桌面端首页轮播 WebGL 水波纹幕布转场背景（1:1 移植自 banner_ripple_transition.frag）：
+ * - 静止停留时展示常规背景层（0% GPU/CPU 开销，完整保留现有 Ken Burns 呼吸与暗角羽化）；
+ * - 切页期间（默认 900ms）自动唤起 WebGL <canvas> 硬件渲染双频正弦水波纹幕布 + 反向折射畸变 + 冷白高光；
+ * - 若 WebGL 不可用、开启减弱动效或图片纹理加载异常，自动静默回退为平滑淡入，绝不黑屏或报错。
+ */
+
+import { useEffect, useRef, useState } from "react";
+
+const VERTEX_SHADER_SRC = `
+attribute vec2 aPosition;
+attribute vec2 aTexCoord;
+varying vec2 vUv;
+
+void main() {
+  vUv = aTexCoord;
+  gl_Position = vec4(aPosition, 0.0, 1.0);
+}
+`;
+
+const FRAGMENT_SHADER_SRC = `
+precision highp float;
+
+uniform vec2 uSize;
+uniform vec2 uFromSize;
+uniform vec2 uToSize;
+uniform float uProgress;
+uniform float uDirection;
+uniform sampler2D uFromImage;
+uniform sampler2D uToImage;
+
+varying vec2 vUv;
+
+vec2 coverUv(vec2 uv, vec2 canvasSize, vec2 imageSize) {
+  float canvasAspect = canvasSize.x / max(canvasSize.y, 1.0);
+  float imageAspect = imageSize.x / max(imageSize.y, 1.0);
+  vec2 scale = vec2(1.0);
+  if (imageAspect > canvasAspect) {
+    scale.x = canvasAspect / imageAspect;
+  } else {
+    scale.y = imageAspect / canvasAspect;
+  }
+  // 与 CSS background-position: center 22% 严格数学等价，消除切换结束时的纵向跳变
+  return vec2(
+    (uv.x * scale.x) + (0.5 * (1.0 - scale.x)),
+    (uv.y * scale.y) + (0.22 * (1.0 - scale.y))
+  );
+}
+
+void main() {
+  vec2 uv = vUv;
+  float progress = clamp(uProgress, 0.0, 1.0);
+  float eased = (progress * progress) * (3.0 - (2.0 * progress));
+  float fromRight = uDirection > 0.0 ? 1.0 : 0.0;
+  float axis = fromRight > 0.5 ? (1.0 - uv.x) : uv.x;
+
+  float verticalWave = sin(((uv.y * 3.2) + (eased * 1.4)) * 6.28318) * 0.03;
+  verticalWave += sin(((uv.y * 7.4) - (eased * 2.1)) * 6.28318) * 0.012;
+
+  float front = (eased * 1.18) - 0.09;
+  float boundary = axis + verticalWave;
+  float waveWidth = 0.135;
+
+  float reveal = 1.0 - smoothstep(front - waveWidth, front + waveWidth, boundary);
+  float edge = 1.0 - smoothstep(0.0, waveWidth * 1.85, abs(boundary - front));
+  float rippleLife = smoothstep(0.0, 0.08, progress) * (1.0 - smoothstep(0.94, 1.0, progress));
+
+  float edgeWave = sin(((boundary - front) * 70.0) + (uv.y * 18.0)) * edge;
+  float signedDirection = fromRight > 0.5 ? -1.0 : 1.0;
+  vec2 distortion = vec2(
+    signedDirection * ((edgeWave * 0.018) + (edge * 0.006)),
+    (cos(((boundary - front) * 52.0) + (uv.y * 13.0)) * edge) * 0.01
+  ) * rippleLife;
+
+  vec2 fromUv = clamp(coverUv(uv + (distortion * 1.45), uSize, uFromSize), 0.0, 1.0);
+  vec2 toUv = clamp(coverUv(uv - (distortion * 0.88), uSize, uToSize), 0.0, 1.0);
+
+  vec4 fromColor = texture2D(uFromImage, fromUv);
+  vec4 toColor = texture2D(uToImage, toUv);
+
+  float blend = clamp(max(reveal, smoothstep(0.94, 1.0, progress)), 0.0, 1.0);
+  vec3 rgb = mix(fromColor.rgb, toColor.rgb, blend);
+
+  float highlight = edge * rippleLife;
+  rgb += vec3(0.18, 0.22, 0.24) * highlight;
+  rgb = mix(rgb, rgb * 0.88, highlight * 0.38);
+  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+}
+`;
+
+// 轻量图片解码缓存（上限 24 张），确保相邻轮播切页 0ms 命中纹理
+const MAX_CACHED_IMAGES = 24;
+const imageCache = new Map<string, HTMLImageElement>();
+const inflightLoads = new Map<string, Promise<HTMLImageElement | null>>();
+
+function loadRippleImage(url: string): Promise<HTMLImageElement | null> {
+  if (!url) return Promise.resolve(null);
+  const hit = imageCache.get(url);
+  if (hit && hit.complete && hit.naturalWidth > 0) {
+    return Promise.resolve(hit);
+  }
+  const pending = inflightLoads.get(url);
+  if (pending) return pending;
+
+  const task = new Promise<HTMLImageElement | null>((resolve) => {
+    if (typeof Image === "undefined") {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.decoding = "async";
+    const finish = (ok: boolean) => {
+      inflightLoads.delete(url);
+      if (ok && img.naturalWidth > 0) {
+        if (imageCache.size >= MAX_CACHED_IMAGES) {
+          const oldest = imageCache.keys().next().value;
+          if (oldest) imageCache.delete(oldest);
+        }
+        imageCache.set(url, img);
+        resolve(img);
+      } else {
+        resolve(null);
+      }
+    };
+    img.onload = () => finish(true);
+    img.onerror = () => finish(false);
+    img.src = url;
+    if (img.complete && img.naturalWidth > 0) finish(true);
+  });
+
+  inflightLoads.set(url, task);
+  return task;
+}
+
+/** 后台静默预热即将切换的剧照，保证水波纹切页首帧 0ms 命中 */
+export function prefetchRippleImage(url: string): void {
+  if (!url || imageCache.has(url) || inflightLoads.has(url)) return;
+  void loadRippleImage(url);
+}
+
+interface GlResources {
+  gl: WebGLRenderingContext;
+  program: WebGLProgram;
+  buffer: WebGLBuffer;
+  texFrom: WebGLTexture;
+  texTo: WebGLTexture;
+  aPosition: number;
+  aTexCoord: number;
+  uSize: WebGLUniformLocation | null;
+  uFromSize: WebGLUniformLocation | null;
+  uToSize: WebGLUniformLocation | null;
+  uProgress: WebGLUniformLocation | null;
+  uDirection: WebGLUniformLocation | null;
+  uFromImage: WebGLUniformLocation | null;
+  uToImage: WebGLUniformLocation | null;
+}
+
+function compileShader(gl: WebGLRenderingContext, type: number, src: string): WebGLShader | null {
+  const shader = gl.createShader(type);
+  if (!shader) return null;
+  gl.shaderSource(shader, src);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+function createGlResources(canvas: HTMLCanvasElement): GlResources | null {
+  const gl = canvas.getContext("webgl", {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    preserveDrawingBuffer: false,
+    powerPreference: "high-performance",
+  });
+  if (!gl) return null;
+
+  const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return null;
+  }
+
+  const program = gl.createProgram();
+  if (!program) return null;
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  const buffer = gl.createBuffer();
+  const texFrom = gl.createTexture();
+  const texTo = gl.createTexture();
+  if (!buffer || !texFrom || !texTo) {
+    if (buffer) gl.deleteBuffer(buffer);
+    if (texFrom) gl.deleteTexture(texFrom);
+    if (texTo) gl.deleteTexture(texTo);
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  // 全屏四边形（位置 x,y + 纹理坐标 u,v，其中 v=0 为顶部，与原版着色器一致）
+  const quad = new Float32Array([
+    -1, -1, 0, 1,
+     1, -1, 1, 1,
+    -1,  1, 0, 0,
+     1,  1, 1, 0,
+  ]);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+
+  const initTex = (tex: WebGLTexture) => {
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  };
+  initTex(texFrom);
+  initTex(texTo);
+
+  return {
+    gl,
+    program,
+    buffer,
+    texFrom,
+    texTo,
+    aPosition: gl.getAttribLocation(program, "aPosition"),
+    aTexCoord: gl.getAttribLocation(program, "aTexCoord"),
+    uSize: gl.getUniformLocation(program, "uSize"),
+    uFromSize: gl.getUniformLocation(program, "uFromSize"),
+    uToSize: gl.getUniformLocation(program, "uToSize"),
+    uProgress: gl.getUniformLocation(program, "uProgress"),
+    uDirection: gl.getUniformLocation(program, "uDirection"),
+    uFromImage: gl.getUniformLocation(program, "uFromImage"),
+    uToImage: gl.getUniformLocation(program, "uToImage"),
+  };
+}
+
+function disposeGlResources(res: GlResources | null) {
+  if (!res) return;
+  const { gl } = res;
+  gl.deleteTexture(res.texFrom);
+  gl.deleteTexture(res.texTo);
+  gl.deleteBuffer(res.buffer);
+  gl.deleteProgram(res.program);
+}
+
+export function HeroRippleBackdrop({
+  activeSrc,
+  direction,
+  hasSwapped,
+  transitionKey,
+  reduced = false,
+  durationMs = 900,
+}: {
+  activeSrc: string;
+  direction: 1 | -1;
+  hasSwapped: boolean;
+  transitionKey: number;
+  reduced?: boolean;
+  durationMs?: number;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glRef = useRef<GlResources | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const prevSrcRef = useRef<string>("");
+
+  const [displaySrc, setDisplaySrc] = useState<string>(activeSrc);
+  const [rippling, setRippling] = useState(false);
+  // 每次水波纹结束递增，确保底层 Ken Burns 从 scale(1) 0% 帧起步，撤掉 canvas 时零跳变
+  const [mediaKey, setMediaKey] = useState(0);
+
+  // 组件卸载时彻底释放 WebGL 资源与动画帧
+  useEffect(() => {
+    return () => {
+      if (rafRef.current != null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      disposeGlResources(glRef.current);
+      glRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const stopRaf = () => {
+      if (rafRef.current != null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+
+    const prevSrc = prevSrcRef.current;
+
+    // 首次加载、同图刷新或开启减弱动效：不跑水波纹，直接更新静态背景
+    if (!activeSrc || !hasSwapped || reduced || !prevSrc || prevSrc === activeSrc) {
+      stopRaf();
+      setRippling(false);
+      if (activeSrc) {
+        prevSrcRef.current = activeSrc;
+        setDisplaySrc(activeSrc);
+        prefetchRippleImage(activeSrc);
+      } else {
+        setDisplaySrc("");
+      }
+      return;
+    }
+
+    // 真正切页：并发确保旧图与新图解码完成后，启动 WebGL 水波纹幕布动画
+    void (async () => {
+      const [fromImg, toImg] = await Promise.all([
+        loadRippleImage(prevSrc),
+        loadRippleImage(activeSrc),
+      ]);
+      if (cancelled) return;
+
+      const canvas = canvasRef.current;
+      const host = containerRef.current;
+      if (!fromImg || !toImg || !canvas || !host) {
+        prevSrcRef.current = activeSrc;
+        setDisplaySrc(activeSrc);
+        setRippling(false);
+        return;
+      }
+
+      if (!glRef.current) {
+        glRef.current = createGlResources(canvas);
+      }
+      const res = glRef.current;
+      if (!res) {
+        prevSrcRef.current = activeSrc;
+        setDisplaySrc(activeSrc);
+        setRippling(false);
+        return;
+      }
+
+      const { gl } = res;
+      const rect = host.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = Math.max(1, Math.round(rect.width * dpr));
+      const ch = Math.max(1, Math.round(rect.height * dpr));
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+
+      try {
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, res.texFrom);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fromImg);
+
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, res.texTo);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, toImg);
+      } catch {
+        // 跨域或其他纹理异常时静默降级为直接切换，保证界面不报错
+        prevSrcRef.current = activeSrc;
+        setDisplaySrc(activeSrc);
+        setRippling(false);
+        return;
+      }
+
+      const fromW = fromImg.naturalWidth || 1;
+      const fromH = fromImg.naturalHeight || 1;
+      const toW = toImg.naturalWidth || 1;
+      const toH = toImg.naturalHeight || 1;
+      const dirVal = direction > 0 ? 1.0 : -1.0;
+
+      const drawProgress = (p: number) => {
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.useProgram(res.program);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, res.texFrom);
+        gl.uniform1i(res.uFromImage, 0);
+
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, res.texTo);
+        gl.uniform1i(res.uToImage, 1);
+
+        gl.uniform2f(res.uSize, canvas.width, canvas.height);
+        gl.uniform2f(res.uFromSize, fromW, fromH);
+        gl.uniform2f(res.uToSize, toW, toH);
+        gl.uniform1f(res.uProgress, p);
+        gl.uniform1f(res.uDirection, dirVal);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, res.buffer);
+        gl.enableVertexAttribArray(res.aPosition);
+        gl.vertexAttribPointer(res.aPosition, 2, gl.FLOAT, false, 16, 0);
+        gl.enableVertexAttribArray(res.aTexCoord);
+        gl.vertexAttribPointer(res.aTexCoord, 2, gl.FLOAT, false, 16, 8);
+
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      };
+
+      stopRaf();
+      drawProgress(0);
+      setRippling(true);
+      // 底层静态图提前换为目标图，动画结束撤掉画布时 0 闪烁
+      setDisplaySrc(activeSrc);
+      prevSrcRef.current = activeSrc;
+
+      const startTime = performance.now();
+      const tick = (now: number) => {
+        if (cancelled) return;
+        const elapsed = now - startTime;
+        const p = Math.min(1, Math.max(0, elapsed / durationMs));
+        drawProgress(p);
+        if (p < 1) {
+          rafRef.current = window.requestAnimationFrame(tick);
+        } else {
+          rafRef.current = null;
+          setMediaKey((k) => k + 1);
+          setRippling(false);
+        }
+      };
+      rafRef.current = window.requestAnimationFrame(tick);
+    })();
+
+    return () => {
+      cancelled = true;
+      stopRaf();
+    };
+  }, [activeSrc, direction, hasSwapped, transitionKey, reduced, durationMs]);
+
+  return (
+    <div
+      ref={containerRef}
+      className={`sphot-bg sphot-bg-ripple${displaySrc ? "" : " is-empty"}`}
+      data-front="1"
+      data-anim={displaySrc ? "init" : "empty"}
+      aria-hidden="true"
+    >
+      <div
+        key={mediaKey}
+        className="sphot-bg-media"
+        style={
+          displaySrc
+            ? {
+                backgroundImage: `url('${displaySrc}')`,
+                ...(rippling ? { animation: "none" } : null),
+              }
+            : undefined
+        }
+      />
+      <canvas
+        ref={canvasRef}
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: "100%",
+          height: "100%",
+          display: "block",
+          pointerEvents: "none",
+          filter: "saturate(1.06) contrast(1.02)",
+          opacity: rippling ? 1 : 0,
+        }}
+      />
+    </div>
+  );
+}

@@ -334,8 +334,9 @@ class MpvPlayerController(
         instance.setOptionString("vd-lavc-threads", "0")
         instance.setOptionString("keep-open", "yes")
         instance.setOptionString("cache", "yes")
-        instance.setOptionString("demuxer-max-bytes", "67108864")
-        instance.setOptionString("demuxer-readahead-secs", "20")
+        instance.setOptionString("demuxer-max-bytes", "134217728")
+        instance.setOptionString("demuxer-readahead-secs", "60")
+        instance.setOptionString("cache-pause-wait", "0.5")
         instance.setOptionString("network-timeout", "20")
         // multiple_requests=0 禁止 FFmpeg 复用可能已被 STRM/网盘 CDN 关闭的 HTTPS 持久连接，避免 mbedtls_ssl_read -0x0
         instance.setOptionString(

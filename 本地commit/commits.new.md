@@ -25251,3 +25251,17 @@ esourcespp.asar`
   3. `webapp_invoke.go`（`probe_session`）：首次无标记访问且非网络故障时，若浏览器带旧 `Trim-MC-token`，先将有效 token 转存至 `anibox_fn_token` 与服务端持久化实现免重登，再一次性下发 `Trim-MC-token; Path=/; Max-Age=-1` 并打标；已迁移后若原生 `Trim-MC-token` 仍明确鉴权失效（非 5xx/断连），兜底清理一次失效 Cookie；网络故障时不清理也不提前打标
 - 主要文件：`fpk/src/go/internal/bridge/webapp_login.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`
 - 验证：`go vet ./internal/bridge` 通过；`internal/bridge` 定向单测 **13/13 PASS**（覆盖首次迁移免重登、已迁移有效不碰、已迁移失效兜底清、全新浏览器打标、断连跳过迁移、退出不动原生）；按用户要求未重新打包 `.fpk`，`fpk/manifest` 保持 `1.5.35` 未升版
+
+
+## lc-2961
+
+- 时间：2026-12-21 10:05
+- 摘要：
+  1. 逐行对照 `FNOSP/FlyNarwhal`（`CdnRangeSession` / `CdnHttpRangeSource` / `cdn_request_headers`）定位出此前 `lc-2959` 依然卡顿的 4 个核心缺陷并三端彻底重构：
+     - **缺陷 #1（最致命）**：旧版 `QuarkRangeProxyServer.kt` / `quark_range_proxy.go` 均为 `f.get()` / `io.ReadFull` 死等整块 10 MiB 读完才输出第 1 个字节，导致 mpv 探文件头/尾与分片边界反复硬卡；三端全部改为 **StreamingChunk 边下边吐模式**（上游每收 32KB 立刻 `signalAll`/`Broadcast` 唤醒下游 flush 给播放器，首字节零阻塞）
+     - **缺陷 #2（手机端致命）**：旧版客户端断开时 `Future.cancel(true)` 无法中断阻塞态 OkHttp `Call`，旧的 3 条 10 MiB 线程持续占用夸克并发配额并撞爆 OkHttp 默认 `maxRequestsPerHost=5`；改为维护 `activeCalls` 同步 `call.cancel()` 强断全部上游连接、`maxRequestsPerHost=16`，并对齐 FlyNarwhal 改为 **chunk 0 拿到 206 头后才开放 3 并发滑窗预读**
+     - **缺陷 #3**：三端补齐强制 `Accept-Encoding: identity`（禁用透明压缩破坏 Range 偏移），改为黑名单头过滤以完整保留飞牛 `/v/api/v1/stream` 下发的全部有效头，且不再强行把飞牛下发的 UA 篡改为 `quark-cloud-drive`（统一传 `Chrome/143.0.0.0` 并原样透传飞牛签名头）
+     - **缺陷 #4**：支持单分片断点续传重试（从 `start + accepted` 续传），并提升手机端 mpv 直链缓冲至 `demuxer-max-bytes=128MiB`、`demuxer-readahead-secs=60s`、`cache-pause-wait=0.5`
+  2. 桌面端健康版本升至 `20261221-quark-v6` 并重编 `third_party/proxy/proxy.exe`；手机端内测版本升至 `1.29.2`（Build 52）归档至 `release/AniBox-1.29.2.apk`（支持从 `1.29.1` 盖包安装且兼容下次正式版 `1.30`）
+- 主要文件：`android/core-network/src/main/kotlin/com/anibox/core/network/QuarkRangeProxyServer.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`、`proxy/pkg/utils/quark_range_proxy.go`、`proxy/internal/logic/api/playvideo.go`、`proxy/pkg/fnapi/api.go`、`proxy/internal/logic/register.go`、`src-tauri/src/proxy.rs`、`fpk/src/go/internal/bridge/quark_range_proxy.go`
+- 验证：`node tests/verify_proxy_quark.mjs` 7/7 通过；Web 端 `go test ./internal/bridge -run TestDirect` 通过；`cargo check --lib` 0 错误通过；手机端 `:app-mobile:assembleDebug` 构建并归档 `release/AniBox-1.29.2.apk` 成功（模拟器 `127.0.0.1:16384` 未启动）

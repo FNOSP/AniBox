@@ -187,21 +187,11 @@ func buildCloudDirectHeaders(baseReq *http.Request, cloudInfo *CloudStorageInfo,
 		headers["Cookie"] = cloudInfo.Cookie
 	}
 	ua := getStreamUserAgent(streamData)
-	if isQuark {
-		// 夸克 CDN 对 trim_player / 非官方客户端 UA 会直接限速至 30~60KB/s：
-		// 若飞牛未下发夸克专属 UA（或回显了 trim_player），改用夸克桌面客户端 UA。
-		if ua == "" || strings.EqualFold(ua, "trim_player") || strings.HasPrefix(strings.ToLower(ua), "go-http-client") {
-			headers["User-Agent"] = quarkDesktopUA
-		} else {
-			headers["User-Agent"] = ua
-		}
-	} else if ua != "" {
+	if ua != "" && !strings.EqualFold(ua, "trim_player") && !strings.HasPrefix(strings.ToLower(ua), "go-http-client") {
+		// 严格保留飞牛 /v/api/v1/stream 下发的签名 UA（对齐 FlyNarwhal），避免篡改 UA 触发夸克降速
 		headers["User-Agent"] = ua
 	} else {
-		// [lc-1003] 云盘未返回 UA 时，Go 默认发 "Go-http-client/1.1"，百度/115 直链常对此类
-		// 非浏览器 UA 限速或降权（即便 SVIP 也可能被按客户端类型节流）。补一个浏览器 UA，
-		// 确保拿到满速。仅当 fnOS 未下发 UA 时才生效，不会覆盖其下发的签名 UA。
-		headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+		headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 	}
 	if cloudInfo.Referer != "" {
 		headers["Referer"] = cloudInfo.Referer

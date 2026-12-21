@@ -1086,6 +1086,7 @@ class FnMediaRepository(
         val userAgent: String = "",
         val referer: String = "",
         val origin: String = "",
+        val rawHeaders: Map<String, String> = emptyMap(),
         val cloudStorageType: Int = 0,
         val isM3u8: Boolean = false,
         val fileGuid: String = "",
@@ -1105,15 +1106,16 @@ class FnMediaRepository(
         defaultHeaders: Map<String, String>,
     ): Map<String, String> = buildMap {
         if (streamDirect != null) {
+            // 先完整保留飞牛 /v/api/v1/stream 下发的全部 header（对齐 FlyNarwhal normalizeCdnRequestHeaders）
+            streamDirect.rawHeaders.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+            }
             if (streamDirect.cookie.isNotBlank()) put("Cookie", streamDirect.cookie)
-            val isQuark = streamDirect.cloudStorageType == FN_CLOUD_TYPE_QUARK || looksLikeQuarkUrl(directExternalUrl)
             val rawUa = streamDirect.userAgent.trim()
-            val resolvedUa = if (isQuark && (rawUa.isBlank() || rawUa.equals("trim_player", ignoreCase = true))) {
-                QUARK_DESKTOP_UA
+            val resolvedUa = if (rawUa.isNotBlank() && !rawUa.equals("trim_player", ignoreCase = true)) {
+                rawUa
             } else {
-                rawUa.ifBlank {
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                }
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
             }
             put("User-Agent", resolvedUa)
             val referer = streamDirect.referer.ifBlank {
@@ -1156,7 +1158,7 @@ class FnMediaRepository(
         if (firstProbe.ok) {
             val target = firstProbe.finalUrl.ifBlank { initial.url }
             if (!initial.isM3u8 && firstProbe.totalSize > 0L) {
-                QuarkRangeProxyServer.register(target, initialHeaders, firstProbe.totalSize, firstProbe.contentType)
+                QuarkRangeProxyServer.register(initial.url, initialHeaders, firstProbe.totalSize, firstProbe.contentType)
                     ?.let { localUrl -> return@withContext localUrl to emptyMap() }
             }
             return@withContext target to initialHeaders
@@ -1180,7 +1182,7 @@ class FnMediaRepository(
                 if (secondProbe.ok) {
                     val target = secondProbe.finalUrl.ifBlank { refreshed.url }
                     if (!refreshed.isM3u8 && secondProbe.totalSize > 0L) {
-                        QuarkRangeProxyServer.register(target, refreshedHeaders, secondProbe.totalSize, secondProbe.contentType)
+                        QuarkRangeProxyServer.register(refreshed.url, refreshedHeaders, secondProbe.totalSize, secondProbe.contentType)
                             ?.let { localUrl -> return@withContext localUrl to emptyMap() }
                     }
                     return@withContext target to refreshedHeaders
@@ -1317,7 +1319,16 @@ class FnMediaRepository(
             put(
                 "header",
                 buildJsonObject {
-                    put("User-Agent", buildJsonArray { add(JsonPrimitive("trim_player")) })
+                    put(
+                        "User-Agent",
+                        buildJsonArray {
+                            add(
+                                JsonPrimitive(
+                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+                                ),
+                            )
+                        },
+                    )
                 },
             )
             put("level", JsonPrimitive(1))
@@ -1499,7 +1510,7 @@ class FnMediaRepository(
                         buildJsonArray {
                             add(
                                 JsonPrimitive(
-                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
                                 ),
                             )
                         },
@@ -1540,28 +1551,31 @@ class FnMediaRepository(
             ?.str("guid")
             .orEmpty()
         val hdrObj = data["header"] as? JsonObject
-        val cookie = (hdrObj?.get("Cookie") as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }
-            ?.joinToString("; ")
-            .orEmpty()
-        val ua = (hdrObj?.get("User-Agent") as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }
-            ?.firstOrNull()
-            .orEmpty()
-        val referer = (hdrObj?.get("Referer") as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }
-            ?.firstOrNull()
-            .orEmpty()
-        val origin = (hdrObj?.get("Origin") as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }
-            ?.firstOrNull()
-            .orEmpty()
+        val rawHeaders = buildMap<String, String> {
+            hdrObj?.forEach { (k, v) ->
+                val name = k.trim()
+                if (name.isEmpty()) return@forEach
+                val sep = if (name.equals("cookie", ignoreCase = true)) "; " else ", "
+                val joined = when (v) {
+                    is JsonArray -> v.mapNotNull { (it as? JsonPrimitive)?.content?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                        .joinToString(sep)
+                    is JsonPrimitive -> v.content.trim()
+                    else -> ""
+                }
+                if (joined.isNotEmpty()) put(name, joined)
+            }
+        }
+        val cookie = rawHeaders.entries.firstOrNull { it.key.equals("cookie", ignoreCase = true) }?.value.orEmpty()
+        val ua = rawHeaders.entries.firstOrNull { it.key.equals("user-agent", ignoreCase = true) }?.value.orEmpty()
+        val referer = rawHeaders.entries.firstOrNull { it.key.equals("referer", ignoreCase = true) }?.value.orEmpty()
+        val origin = rawHeaders.entries.firstOrNull { it.key.equals("origin", ignoreCase = true) }?.value.orEmpty()
         return FnStreamDirectLink(
             url = url,
             cookie = cookie,
             userAgent = ua,
             referer = referer,
             origin = origin,
+            rawHeaders = rawHeaders,
             cloudStorageType = cloudType,
             isM3u8 = isM3u8,
             fileGuid = fileGuid,

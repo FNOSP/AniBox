@@ -145,10 +145,9 @@ fun LibraryScreen(
     val shelvesMap = remember { mutableStateMapOf<String, List<DiscoverMediaItem>>().apply { putAll(DiscoverMemoryCache.shelves) } }
     var loadingKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    // Bangumi 每日放送状态（含「放送表 / 我的追剧」二级切换）
+    // Bangumi 每日放送状态
     var bgmDays by remember { mutableStateOf(DiscoverMemoryCache.bgmDays) }
     var selectedWeekday by remember { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
-    var calendarSubMode by remember { mutableIntStateOf(0) } // 0: 放送表, 1: 追剧周历
 
     // Trakt 实时风向标榜单状态
     var traktShows by remember { mutableStateOf(DiscoverMemoryCache.traktShows) }
@@ -411,96 +410,19 @@ fun LibraryScreen(
                     topContentPadding = expandedHeaderInset,
                 )
 
-                DiscoverTab.CALENDAR -> {
-                    val palette = AniBoxColors.palette
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = subScreenTopPad),
-                    ) {
-                        // 每日放送内置二级切换：新番放送表 / 我的追剧周历（浮起玻璃胶囊 + 平滑内容过渡）
-                        val pillBg = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
-                        val activeChipBg = if (palette.isDark) Color.White.copy(alpha = 0.16f) else Color.White
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(pillBg)
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            listOf("新番放送表", "我的追剧").forEachIndexed { idx, label ->
-                                val active = calendarSubMode == idx
-                                val bgColor by animateColorAsState(
-                                    targetValue = if (active) activeChipBg else Color.Transparent,
-                                    animationSpec = tween(180),
-                                    label = "calSubBg_$idx",
-                                )
-                                val fgColor by animateColorAsState(
-                                    targetValue = if (active) palette.text0 else palette.text2,
-                                    animationSpec = tween(180),
-                                    label = "calSubFg_$idx",
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .then(
-                                            if (active && !palette.isDark) {
-                                                Modifier.shadow(3.dp, RoundedCornerShape(9.dp), ambientColor = Color.Black.copy(alpha = 0.07f), spotColor = Color.Black.copy(alpha = 0.07f))
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(bgColor)
-                                        .clickable { calendarSubMode = idx }
-                                        .padding(vertical = 7.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = fgColor,
-                                    )
-                                }
-                            }
-                        }
-
-                        AnimatedContent(
-                            targetState = calendarSubMode,
-                            transitionSpec = { GlasmioMotion.tabSwitchTransition() },
-                            modifier = Modifier.weight(1f),
-                            label = "calendarSubModeSwitch",
-                        ) { mode ->
-                            if (mode == 0) {
-                                DiscoverCalendarContent(
-                                    session = session,
-                                    repository = repository,
-                                    days = bgmDays,
-                                    selectedWeekday = selectedWeekday,
-                                    loading = "bgm" in loadingKeys,
-                                    libIndex = libIndex,
-                                    onSelectWeekday = { selectedWeekday = it },
-                                    onClickBgm = handleClickBgm,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                DiscoverTrackingContent(
-                                    session = session,
-                                    repository = repository,
-                                    traktClient = traktClient,
-                                    bgmDays = bgmDays,
-                                    libIndex = libIndex,
-                                    onClickTmdb = handleClickTmdb,
-                                    onClickBgm = handleClickBgm,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
-                    }
-                }
+                DiscoverTab.CALENDAR -> DiscoverCalendarContent(
+                    session = session,
+                    repository = repository,
+                    days = bgmDays,
+                    selectedWeekday = selectedWeekday,
+                    loading = "bgm" in loadingKeys,
+                    libIndex = libIndex,
+                    onSelectWeekday = { selectedWeekday = it },
+                    onClickBgm = handleClickBgm,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = subScreenTopPad),
+                )
 
                 DiscoverTab.SEARCH -> DiscoverSearchContent(
                     session = session,

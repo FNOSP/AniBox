@@ -1487,11 +1487,38 @@ function App() {
     } else applyLaunchPage();
   }, [carousel.length, loadGuestHome, applyLaunchPage]);
 
+  // [lc-1513] 子页（库/详情）转场：进出都播动画；返回时目标常驻页补一次轻归位（view-back，不闪透明）
+  const [pageAnim, setPageAnim] = useState<string | null>(null);
+  const pageAnimTimer = useRef<number | null>(null);
+  const clearPageAnim = useCallback(() => {
+    if (pageAnimTimer.current) {
+      window.clearTimeout(pageAnimTimer.current);
+      pageAnimTimer.current = null;
+    }
+    setPageAnim(null);
+  }, []);
+  const triggerPageBack = useCallback(() => {
+    if (prefersReducedMotion()) {
+      clearPageAnim();
+      return;
+    }
+    if (pageAnimTimer.current) window.clearTimeout(pageAnimTimer.current);
+    setPageAnim("view-back");
+    pageAnimTimer.current = window.setTimeout(() => {
+      pageAnimTimer.current = null;
+      setPageAnim(null);
+    }, DUR.move + 80);
+  }, [clearPageAnim]);
+
   // 回首页：数据还在内存就直接切视图（进详情/库再回来不重拉），否则完整加载
   const goHome = useCallback(() => {
     // [lc-2637] 用户显式点「首页」= 导航意图：序号自增（正在飞的取数回来后不得再抢落点）
     navSeqRef.current += 1;
-    const wasHome = viewRef.current === "home";
+    const prevView = viewRef.current;
+    const wasHome = prevView === "home";
+    if (!wasHome && prevView !== "discover" && prevView !== "login") {
+      triggerPageBack();
+    }
     setPage("home");
     // 切视图**立即**发生（有数据直接显示，没数据由 homeLoading 渲染骨架屏）——
     // 不再依赖 loadHome 在末尾 setView("home")：那条路径现在只在「登录页→首页」时才动视图，
@@ -1501,7 +1528,7 @@ function App() {
     if (wasHome || carousel.length > 0) return;
     if (guest) void loadGuestHome();
     else void loadHome();
-  }, [carousel.length, loadHome, loadGuestHome, guest]);
+  }, [carousel.length, loadHome, loadGuestHome, guest, triggerPageBack]);
 
   // [lc-123] 去发现页：**不预取**（DiscoverView 的首拉闸门是 active=view==="discover"），
   // 首页数据原样留在内存（切回来不重拉）
@@ -1521,8 +1548,6 @@ function App() {
     leaving: "home" | "discover";
   } | null>(null);
   const animTimer = useRef<number | null>(null);
-  // [lc-1513] 子页（库/详情）转场：进出都播动画；返回时目标 pane 补一次淡入
-  const [pageAnim, setPageAnim] = useState<string | null>(null);
   const [libEnterAnim, setLibEnterAnim] = useState(false);
   const [detailMounted, detailClosing] = useDelayedUnmount(view === "detail" && !!detailItem);
   // [lc-1700] 演员页：条件挂载 + 延迟卸载（与详情页同套转场）
@@ -2134,8 +2159,8 @@ function App() {
       `view-pane${active ? " active" : ""}` +
       (paneAnim && (entering || leaving) ? ` anim-${paneAnim.dir}` : "") +
       (leaving ? " leaving" : "") +
-      // [lc-1513] 从详情页返回：目标主页补一次进入淡入（class 添加即触发）
-      (pageAnim && active ? " view-in" : "")
+      // [lc-1513] 从子页返回：目标主页补一次轻归位（class 添加即触发，不闪透明）
+      (pageAnim && active && !paneAnim ? ` ${pageAnim}` : "")
     );
   };
 
@@ -2279,9 +2304,11 @@ function App() {
           )}
           <div
             className={paneCls("home")}
-            onAnimationEnd={() => {
+            aria-hidden={view !== "home" || undefined}
+            onAnimationEnd={(e) => {
+              if (e.target !== e.currentTarget) return;
               clearPaneAnim();
-              setPageAnim(null);
+              clearPageAnim();
             }}
           >
             {homeReady ? (
@@ -2330,9 +2357,11 @@ function App() {
               首次拉取的闸门是 active={view === "discover"}（不进这一页就不发任何请求） */}
           <div
             className={paneCls("discover")}
-            onAnimationEnd={() => {
+            aria-hidden={view !== "discover" || undefined}
+            onAnimationEnd={(e) => {
+              if (e.target !== e.currentTarget) return;
               clearPaneAnim();
-              setPageAnim(null);
+              clearPageAnim();
             }}
           >
             <DiscoverView
@@ -2347,8 +2376,11 @@ function App() {
           </div>
           {(view === "lib" || libMounted) && activeLib && (
             <div
-              className={`view-pane active${libClosing ? " view-out" : libEnterAnim ? " view-in" : ""}${view !== "lib" ? " pane-exit" : ""}`}
-              onAnimationEnd={() => setLibEnterAnim(false)}
+              className={`view-pane active${libClosing || view !== "lib" ? " view-out pane-exit" : libEnterAnim ? " view-back" : ""}`}
+              onAnimationEnd={(e) => {
+                if (e.target !== e.currentTarget) return;
+                setLibEnterAnim(false);
+              }}
             >
               {/* [lc-1727] key = 库 + 起始文件夹：切库/换入口时强制重挂载，
                   把层级栈与分页游标（page/total）一起重置，避免上一库的「已加载 120 条」
@@ -2370,7 +2402,7 @@ function App() {
           {/* [lc-1615] 观影记录页：条件挂载 + view-in/view-out 转场（与库/详情页同套）。
               从详情返回时本 pane 重新挂载（view-in 随挂载触发），无需额外补动画。 */}
           {(view === "history" || historyMounted) && (
-            <div className={`view-pane active${historyClosing ? " view-out" : " view-in"}${view !== "history" ? " pane-exit" : ""}`}>
+            <div className={`view-pane active${historyClosing || view !== "history" ? " view-out pane-exit" : " view-in"}`}>
               <WatchHistoryView onBack={goHome} onOpenItem={openHistoryItem} />
             </div>
           )}
@@ -2405,7 +2437,7 @@ function App() {
               再延迟卸载；返回目标（home/discover/lib）同时补一次 view-in 淡入，
               不会出现「返回后旧视图瞬间闪回、新视图硬切」。 */}
           {(view === "detail" || detailMounted) && detailItem && (
-            <div className={`view-pane active${detailClosing ? " view-out" : " view-in"}${view !== "detail" ? " pane-exit" : ""}`}>
+            <div className={`view-pane active${detailClosing || view !== "detail" ? " view-out pane-exit" : " view-in"}`}>
               {/* [lc-2597] 网盘条目**不再有专属详情页**：后端 `cloud_as_fn` 让
                   `fncloud:` guid 在 get_item_detail / get_seasons / get_episodes 上返回
                   飞牛同形状的数据，这里统一走 DetailView（original / polaris 两套版式
@@ -2424,13 +2456,11 @@ function App() {
                 onOpenTmdb={openTmdbRecommendation}
                 onOpenPerson={openPerson}
                 onBack={() => {
-                  // 返回动画：目标 pane 补一次进入淡入（class 添加即触发，animationend 后移除）
+                  // 返回动画：目标 pane 补一次轻归位（class 添加即触发，animationend + 兜底定时器清理）
                   if (detailFrom === "lib") setLibEnterAnim(true);
                   // [lc-1615] history 不补 pageAnim：本 pane 重新挂载时自带 view-in。
-                  // （pageAnim 只被 home/discover 的 animationend 清理；目标 pane 非激活时会滞留，
-                  //   下次进首页才补播一次「过期的」淡入。）
                   // [lc-1700] person 同理（演员页 pane 重新挂载自带 view-in）。
-                  else if (detailFrom !== "history" && detailFrom !== "person") setPageAnim("view-in");
+                  else if (detailFrom !== "history" && detailFrom !== "person") triggerPageBack();
                   setView(
                     detailFrom === "discover"
                       ? "discover"
@@ -2450,7 +2480,7 @@ function App() {
               返回 → setView("detail")，detailItem 原样保留（从哪部作品进来就回哪部）。 */}
           {(view === "person" || personMounted) && personTarget && (
             <div
-              className={`view-pane active${personClosing ? " view-out" : " view-in"}${view !== "person" ? " pane-exit" : ""}`}
+              className={`view-pane active${personClosing || view !== "person" ? " view-out pane-exit" : " view-in"}`}
             >
               <PersonPage target={personTarget} onBack={closePerson} onOpenWork={openPersonWork} />
             </div>

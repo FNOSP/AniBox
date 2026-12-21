@@ -25265,3 +25265,56 @@ esourcespp.asar`
   2. 桌面端健康版本升至 `20261221-quark-v6` 并重编 `third_party/proxy/proxy.exe`；手机端内测版本升至 `1.29.2`（Build 52）归档至 `release/AniBox-1.29.2.apk`（支持从 `1.29.1` 盖包安装且兼容下次正式版 `1.30`）
 - 主要文件：`android/core-network/src/main/kotlin/com/anibox/core/network/QuarkRangeProxyServer.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`、`proxy/pkg/utils/quark_range_proxy.go`、`proxy/internal/logic/api/playvideo.go`、`proxy/pkg/fnapi/api.go`、`proxy/internal/logic/register.go`、`src-tauri/src/proxy.rs`、`fpk/src/go/internal/bridge/quark_range_proxy.go`
 - 验证：`node tests/verify_proxy_quark.mjs` 7/7 通过；Web 端 `go test ./internal/bridge -run TestDirect` 通过；`cargo check --lib` 0 错误通过；手机端 `:app-mobile:assembleDebug` 构建并归档 `release/AniBox-1.29.2.apk` 成功（模拟器 `127.0.0.1:16384` 未启动）
+
+
+## lc-2964
+
+- 时间：2026-12-21 10:27
+- 摘要：
+  1. 手机端追番排期表替换每日放送：新增 `SchedulePeriodDecor.kt` 矢量复刻青空次元上午（暖太阳）/ 下午（云遮太阳）/ 晚上（弯月星辰）三套时段头饰、手绘彩笔下划线与四芒星点缀；重构 `DiscoverCalendarContent.kt` 为顶部 7 天星期胶囊条 + 时段氛围摘要条 + 按上午/下午/晚上时段分组的自适应竖版海报网格，保留库内已收录绿标与评分/放送时间展示
+  2. 全屏播放器右上角细粒度状态指示：新增 `PlayerStatusCluster.kt` 实时监听系统电量与充电状态，1:1 矢量复刻 5 档圆角电池图标（充电闪电 / 满电 4 格 / 高电 3 格 / 中电 2 格 / 低电 1 格红警）+ 精确电量百分比与 `HH:mm` 等宽系统时间，并接入 `PlayerTopBar.kt` 最右上角
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/SchedulePeriodDecor.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerStatusCluster.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerTopBar.kt`
+- 验证：`:app-mobile:assembleDebug` 编译通过（0 错误 0 新增警告）；归档 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并已覆盖安装及冷启动拉起模拟器 `127.0.0.1:16384`，`logcat` 无崩溃异常
+
+
+## lc-2965
+
+- 时间：2026-12-21 10:34
+- 摘要：
+  1. 移除每日放送二级板块：`LibraryScreen.kt` 去掉「新番放送表」与「我的追剧」二级切换胶囊，点击「每日放送」直达放送表视图
+  2. 放送表顶部星期条与三时段区对齐参考图：`DiscoverCalendarContent.kt` 与 `SchedulePeriodDecor.kt` 还原「周一 12/21 … 周日 12/27」薰衣草蓝紫选中块 + 底部小短杠；固定展示「上午 / 下午 / 晚间」三组可折叠标题行（右侧「共 N 部」+ 展开/收起箭头，当前时段柔和底托）
+  3. 竖条时间线列表：`DiscoverCalendarContent.kt` 将番剧网格改为竖条时间线（左侧加粗时刻 + 连载中/库内已有标签 | 中间贯穿竖线与空心圆环节点 | 竖版高清封面 | 右侧两行番名与集数/评分）
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/LibraryScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/SchedulePeriodDecor.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`
+- 验证：`:app-mobile:assembleDebug` 编译通过（0 错误 0 新增警告）；归档 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并已覆盖安装及冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2966
+
+- 时间：2026-12-21 10:38
+- 摘要：
+  1. 修复放送表顶部星期按钮比例拉长与点击四周阴影：`DiscoverCalendarContent.kt` 将星期选中块收紧为 `46×46dp`（`RoundedCornerShape(13.dp)`）并关闭文字 `includeFontPadding`，使用 `indication = null` + `glasmioPressScale(0.93f)` 替代矩形水波纹按压阴影；`SchedulePeriodDecor.kt` 折叠行同步去除矩形水波纹阴影
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/SchedulePeriodDecor.kt`
+- 验证：`:app-mobile:assembleDebug` 编译成功；归档 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并已覆盖安装及冷启动拉起模拟器 `127.0.0.1:16384`
+
+
+## lc-2967
+
+- 时间：2026-12-21 10:49
+- 摘要：
+  1. 平台同步统一收口进「观影记录」：`ProfileScreen.kt` 与 `TabletProfileSplitScreen.kt` 移除独立「平台同步」菜单项；`WatchHistoryDialog.kt` 顶部新增「观影记录 / Bangumi / Trakt」三段切换栏（支持未登录飞牛时直接进入配置同步）
+  2. 1:1 复刻桌面端原版 Bangumi 追番同步环形图：新增 `WatchHistorySyncTab.kt`，完整还原五状态配色与顺时针扇区分布（想看 `#E9A23C` / 在看 `#37A75F` / 看过 `#4A87F0` / 搁置 `#9AA1A8` / 放弃 `#ED5B52`）、圆环中心总计「N 部番剧」、右侧图例点击高亮联动下方收藏番剧清单；平板端自动左右分栏、手机端上下紧凑排布
+  3. 整合 Trakt 同步标签页：支持设备码连接、累计播放/剧集/电影统计、扫描飞牛媒体库实时进度同步与 Trakt 观看历史弹窗
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/WatchHistorySyncTab.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/WatchHistoryDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/TabletProfileSplitScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 编译成功（0 错误 0 新增警告）；归档 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并已覆盖安装及冷启动拉起模拟器 `127.0.0.1:16384`，`logcat` 无异常
+
+
+## lc-2968
+
+- 时间：2026-12-21 10:52
+- 摘要：
+  1. 样式：将 `.view-pane` 非激活态由 `display: none` 改为保持布局盒的隐身层（`position: absolute; inset: 0; visibility: hidden; opacity: 0; z-index: -1`），彻底消除详情页返回首页时首页整树重建布局、滚动位置跳变、`ResizeObserver` 重算及首屏 CSS 动画重播造成的抖动
+  2. 样式：重构返回转场动效——退场页（`.view-out`）改为向右轻滑平滑淡出且 `z-index: 42` 覆盖顶部胶囊（`z-index: 40`）防提前穿帮；新增 `.view-back` 令回归底层页保持 `opacity: 1` 不闪底色、仅做 `-10px → 0` 轻归位，与上方退场页同向衔接
+  3. 前端：`App.tsx` 在子页切换首帧同步挂载 `view-out pane-exit`（消除 `useDelayedUnmount` 晚一帧切类的首帧停滞）；给 `.view-pane` 的 `onAnimationEnd` 补齐 `e.target === e.currentTarget` 校验防止子元素动画冒泡中途撕掉转场类；`goHome` 返回首页同步复用 `triggerPageBack`（带兜底定时器）
+  4. 前端：`useDelayedUnmount.ts` 默认卸载延迟增加 30ms 余量并在 `prefers-reduced-motion` 下瞬时卸载，避免定时器早于 CSS 退场动画触发导致末帧截断闪烁
+- 主要文件：`src/styles/03-shell.css`、`src/styles/29-transitions.css`、`src/App.tsx`、`src/hooks/useDelayedUnmount.ts`
+- 验证：`npx tsc --noEmit` 与 `npm run build` 均通过（0 错误）

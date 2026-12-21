@@ -25696,3 +25696,15 @@ esourcespp.asar`
   3. 友好提示：通过 `PlayerUiState.fallbackNotice` 透传至 `PlayerScreen.kt` 胶囊提示，清晰告知用户自动降级与杜比视界省力切换状态
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/PlaybackBudget.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
 - 验证：`:app-mobile:assembleDebug` 构建通过（Build 75）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `A8C843F931D5994160CB6066C694D891AA2D06E0ACCE8D4E4752FA51E7747A84`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `14748`）
+
+
+## lc-3002
+
+- 时间：2026-12-21 16:01
+- 摘要：
+  1. 登录页全屏背景图 + 透明 PNG Logo + 液态玻璃窗：`LoginGate.css` / `LoginGate.tsx` 套用用户提供的全屏背景图（`public/login-bg.jpg`）与 256×256 透明 PNG 猫耳 Logo（`public/anibox-logo-256.png`，无白底无矩形边框，仅贴合轮廓柔光投影），登录卡片升级为高通透液态玻璃（`blur(28px) saturate(175%)` + 玻璃高光描边）。
+  2. 移除黑屏跨端口飞牛授权并接入 FN ID 登录：新增 `webapp_fnid.go`（`POST /app/anibox/api/bridge/webapp/fnid-login`），支持解析 `https://5ddd.com/<fnId>` 并直连飞牛登录；登录页替换为与手机端对齐的「账号登录 / FN ID」玻璃分段切换，彻底消除独立端口下点击飞牛授权跳转黑屏的问题。
+  3. Web 端（fpk）升版打包至 `1.5.45`：构建并校验双架构二合一包 `D:\GitHub\AniBox\release\AniBox-1.5.45-all.fpk`。
+- 主要文件：`fpk/src/go/internal/bridge/webapp_fnid.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/webapp/src/components/shell/LoginGate.tsx`、`fpk/webapp/src/components/shell/LoginGate.css`、`fpk/webapp/public/login-bg.jpg`、`fpk/webapp/public/anibox-logo-256.png`、`fpk/manifest`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.5.45-all.fpk`（28,217,232 B / 26.91 MB，SHA-256：`F3F3549AA7E9AACD2E7FFA7D43041EE03675EFEFAC8F6F87739A0EC29F7CDBA9`）
+- 验证：`go test ./internal/bridge -run 'TestAccountMode|TestWebappLogin|TestWebappUpdateCheck' -v` 与 `go build ./...` 通过；`build-fpk.exe release --version 1.5.45 --arch all` 通过，双架构 5 项密钥与 `1.5.45`/`webapp/fnid-login`/`login-bg.jpg`/`anibox-logo-256.png`/`lg-tab-thumb` 全量命中

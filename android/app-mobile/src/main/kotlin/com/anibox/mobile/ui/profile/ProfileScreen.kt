@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
@@ -88,6 +89,7 @@ import com.anibox.mobile.ui.library.TraktSessionPrefs
 import com.anibox.mobile.ui.player.DanmakuConfigStore
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
+import com.anibox.mobile.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -117,13 +119,18 @@ fun ProfileScreen(
     session: FnSession?,
     repository: FnMediaRepository? = null,
     isDark: Boolean,
+    themeMode: ThemeMode = if (isDark) ThemeMode.DARK else ThemeMode.LIGHT,
+    playerPrefs: PlayerPrefConfig = PlayerPrefConfig(),
     defaultShader: ShaderPreset,
     autoAnimeShaderEnabled: Boolean = true,
     hwdecEnabled: Boolean,
     onToggleTheme: () -> Unit,
+    onSelectThemeMode: (ThemeMode) -> Unit = { onToggleTheme() },
+    onUpdatePlayerPrefs: (PlayerPrefConfig) -> Unit = {},
     onSelectShader: (ShaderPreset) -> Unit,
     onToggleAutoAnimeShader: (Boolean) -> Unit = {},
     onToggleHwdec: (Boolean) -> Unit,
+    onStartHomePerfSample: () -> Unit = {},
     onOpenLogin: () -> Unit,
     onLogout: () -> Unit,
     onOpenPlayer: () -> Unit,
@@ -170,6 +177,9 @@ fun ProfileScreen(
     var showDanmakuDialog by remember { mutableStateOf(false) }
     var showOfflineDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showPlaybackSettingsPage by remember { mutableStateOf(false) }
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var crashUnreadCount by remember { mutableIntStateOf(CrashHistoryStore.unreadCount(context)) }
     val offlineTasks by com.anibox.mobile.offline.OfflineCacheManager.tasks.collectAsState()
     LaunchedEffect(Unit) {
         com.anibox.mobile.offline.OfflineCacheManager.ensureInitialized(context)
@@ -190,6 +200,7 @@ fun ProfileScreen(
 
     val hasAnySubPageOpen = showFnAccountPage || showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
         showPlatformDialog || showTvboxDialog || showDanmakuDialog || showOfflineDialog || showSettingsDialog ||
+        showPlaybackSettingsPage || showBackupDialog ||
         showDiagnosticsLab || showShaderDialog || showFeedbackDialog ||
         showSponsorDialog || showUpdateDialog || showPrivacyDialog || showAboutDialog
     LaunchedEffect(hasAnySubPageOpen) {
@@ -275,14 +286,6 @@ fun ProfileScreen(
             iconBgColor = Color(0xFF0090FF),
             onClick = { showHistoryDialog = true },
         ),
-        SettingsRowSpec(
-            title = "外观主题",
-            keywords = "theme dark light 深色 浅色 夜间 护眼",
-            trailingText = if (isDark) "深色" else "浅色",
-            icon = if (isDark) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-            iconBgColor = Color(0xFF00A2C7),
-            onClick = onToggleTheme,
-        ),
     )
 
     val mediaGroupRows = listOf(
@@ -323,7 +326,7 @@ fun ProfileScreen(
         ),
         SettingsRowSpec(
             title = "应用设置",
-            keywords = "settings player shader hwdec cache 播放 着色器 硬解 缓存 评分 诊断 关于",
+            keywords = "settings player shader hwdec cache theme backup 播放 着色器 硬解 字幕 手势 主题 备份 缓存 评分 关于",
             trailingText = settingsStatus,
             icon = Icons.Rounded.Settings,
             iconBgColor = Color(0xFF6E56CF),
@@ -332,6 +335,18 @@ fun ProfileScreen(
     )
 
     val supportGroupRows = listOf(
+        SettingsRowSpec(
+            title = "问题诊断",
+            keywords = "diagnostics crash logcat network strm 诊断 崩溃 闪退 日志 探活 性能",
+            trailingText = if (crashUnreadCount > 0) "$crashUnreadCount 条异常" else null,
+            icon = Icons.Rounded.BugReport,
+            iconBgColor = Color(0xFFE06388),
+            showAlertDot = crashUnreadCount > 0,
+            onClick = {
+                crashUnreadCount = 0
+                showDiagnosticsLab = true
+            },
+        ),
         SettingsRowSpec(
             title = "问题反馈",
             keywords = "feedback bug 反馈 建议 工单",
@@ -491,19 +506,20 @@ fun ProfileScreen(
                             onDismiss = { danmakuSources = danmakuSourceStore.load() },
                         )
                         TabletProfilePane.SETTINGS -> ProfileSettingsDialog(
-                            isDark = isDark,
-                            defaultShader = defaultShader,
-                            autoAnimeShaderEnabled = autoAnimeShaderEnabled,
-                            hwdecEnabled = hwdecEnabled,
+                            themeMode = themeMode,
+                            playerPrefs = playerPrefs,
                             cacheSizeText = formatCacheSize(cacheBytes),
                             cacheHint = cacheClearedHint,
                             ratingSummaryText = ratingDisplayConfig.summaryText(),
-                            onToggleTheme = onToggleTheme,
+                            crashUnreadCount = crashUnreadCount,
+                            onSelectThemeMode = onSelectThemeMode,
+                            onOpenPlaybackSettings = { showPlaybackSettingsPage = true },
                             onOpenRatingDisplay = { showRatingDisplayDialog = true },
-                            onOpenShaderPicker = { showShaderDialog = true },
-                            onToggleAutoAnimeShader = onToggleAutoAnimeShader,
-                            onToggleHwdec = onToggleHwdec,
-                            onOpenDiagnosticsLab = { showDiagnosticsLab = true },
+                            onOpenBackupRestore = { showBackupDialog = true },
+                            onOpenDiagnosticsLab = {
+                                crashUnreadCount = 0
+                                showDiagnosticsLab = true
+                            },
                             onClearCache = {
                                 scope.launch {
                                     val freed = withContext(Dispatchers.IO) {
@@ -519,6 +535,19 @@ fun ProfileScreen(
                                 }
                             },
                             onOpenAbout = { showAboutDialog = true },
+                            onDismiss = {},
+                        )
+                        TabletProfilePane.DIAGNOSTICS -> DiagnosticsLabDialog(
+                            session = session,
+                            defaultShader = defaultShader,
+                            hwdecEnabled = hwdecEnabled,
+                            hwdecMode = playerPrefs.hwdecMode,
+                            onSelectShader = onSelectShader,
+                            onToggleHwdec = onToggleHwdec,
+                            onLaunchTestPlayer = onOpenPlayer,
+                            onLaunchDirectRequest = onOpenDirectPlayer,
+                            onStartHomePerfSample = onStartHomePerfSample,
+                            onOpenFeedback = { showFeedbackDialog = true },
                             onDismiss = {},
                         )
                         TabletProfilePane.FEEDBACK -> FeedbackDialog(
@@ -806,19 +835,20 @@ fun ProfileScreen(
         exit = GlasmioMotion.popExit(),
     ) {
         ProfileSettingsDialog(
-            isDark = isDark,
-            defaultShader = defaultShader,
-            autoAnimeShaderEnabled = autoAnimeShaderEnabled,
-            hwdecEnabled = hwdecEnabled,
+            themeMode = themeMode,
+            playerPrefs = playerPrefs,
             cacheSizeText = formatCacheSize(cacheBytes),
             cacheHint = cacheClearedHint,
             ratingSummaryText = ratingDisplayConfig.summaryText(),
-            onToggleTheme = onToggleTheme,
+            crashUnreadCount = crashUnreadCount,
+            onSelectThemeMode = onSelectThemeMode,
+            onOpenPlaybackSettings = { showPlaybackSettingsPage = true },
             onOpenRatingDisplay = { showRatingDisplayDialog = true },
-            onOpenShaderPicker = { showShaderDialog = true },
-            onToggleAutoAnimeShader = onToggleAutoAnimeShader,
-            onToggleHwdec = onToggleHwdec,
-            onOpenDiagnosticsLab = { showDiagnosticsLab = true },
+            onOpenBackupRestore = { showBackupDialog = true },
+            onOpenDiagnosticsLab = {
+                crashUnreadCount = 0
+                showDiagnosticsLab = true
+            },
             onClearCache = {
                 scope.launch {
                     val freed = withContext(Dispatchers.IO) {
@@ -835,6 +865,35 @@ fun ProfileScreen(
             },
             onOpenAbout = { showAboutDialog = true },
             onDismiss = { showSettingsDialog = false },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showPlaybackSettingsPage,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        PlaybackSettingsPage(
+            prefs = playerPrefs,
+            onUpdatePrefs = onUpdatePlayerPrefs,
+            onOpenShaderPicker = { showShaderDialog = true },
+            onDismiss = { showPlaybackSettingsPage = false },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showBackupDialog,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        SettingsBackupDialog(
+            onRestored = { restoredTheme, restoredPlayer ->
+                restoredTheme?.let { onSelectThemeMode(it) }
+                restoredPlayer?.let { onUpdatePlayerPrefs(it) }
+                danmakuConfig = danmakuStore.load()
+                danmakuSources = danmakuSourceStore.load()
+            },
+            onDismiss = { showBackupDialog = false },
         )
     }
 
@@ -867,12 +926,20 @@ fun ProfileScreen(
             session = session,
             defaultShader = defaultShader,
             hwdecEnabled = hwdecEnabled,
+            hwdecMode = playerPrefs.hwdecMode,
             onSelectShader = onSelectShader,
             onToggleHwdec = onToggleHwdec,
             onLaunchTestPlayer = onOpenPlayer,
             onLaunchDirectRequest = onOpenDirectPlayer,
+            onStartHomePerfSample = {
+                showDiagnosticsLab = false
+                onStartHomePerfSample()
+            },
             onOpenFeedback = { showFeedbackDialog = true },
-            onDismiss = { showDiagnosticsLab = false },
+            onDismiss = {
+                crashUnreadCount = CrashHistoryStore.unreadCount(context)
+                showDiagnosticsLab = false
+            },
         )
     }
 

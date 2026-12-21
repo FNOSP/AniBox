@@ -66,11 +66,14 @@ private data class GestureHud(
 fun PlayerGestureOverlay(
     locked: Boolean,
     sheetOpen: Boolean = false,
+    gesturesEnabled: Boolean = true,
     positionSec: Double,
     durationSec: Double,
     longPressSpeed: Float = 2.0f,
+    seekStepSeconds: Int = 10,
     onSingleTap: () -> Unit,
     onDoubleTap: () -> Unit,
+    onDoubleTapSeek: (Double) -> Unit = {},
     onLongPressSpeedStart: () -> Unit = {},
     onLongPressSpeedEnd: () -> Unit = {},
     onSeekCommit: (Double) -> Unit,
@@ -91,8 +94,10 @@ fun PlayerGestureOverlay(
     val latestLocked by rememberUpdatedState(locked)
     val latestSheetOpen by rememberUpdatedState(sheetOpen)
     val latestLongPressSpeed by rememberUpdatedState(longPressSpeed)
+    val latestSeekStep by rememberUpdatedState(seekStepSeconds)
     val latestOnSingleTap by rememberUpdatedState(onSingleTap)
     val latestOnDoubleTap by rememberUpdatedState(onDoubleTap)
+    val latestOnDoubleTapSeek by rememberUpdatedState(onDoubleTapSeek)
     val latestOnLongPressStart by rememberUpdatedState(onLongPressSpeedStart)
     val latestOnLongPressEnd by rememberUpdatedState(onLongPressSpeedEnd)
     val latestOnSeekCommit by rememberUpdatedState(onSeekCommit)
@@ -153,7 +158,13 @@ fun PlayerGestureOverlay(
                                 (secondDown.position.y - firstUp.position.y).toDouble(),
                             )
                             if (dist <= maxDoubleTapDistancePx) {
-                                latestOnDoubleTap()
+                                val w = boxSize.width.toFloat()
+                                val tapX = secondDown.position.x
+                                when {
+                                    w > 0f && tapX < w * 0.25f -> latestOnDoubleTapSeek(-latestSeekStep.toDouble())
+                                    w > 0f && tapX > w * 0.75f -> latestOnDoubleTapSeek(latestSeekStep.toDouble())
+                                    else -> latestOnDoubleTap()
+                                }
                             } else {
                                 latestOnSingleTap()
                             }
@@ -161,8 +172,8 @@ fun PlayerGestureOverlay(
                     }
                 }
             }
-            .pointerInput(locked) {
-                if (locked) return@pointerInput
+            .pointerInput(locked, gesturesEnabled) {
+                if (locked || !gesturesEnabled) return@pointerInput
                 var mode = GestureMode.NONE
                 var startX = 0f
                 var totalDx = 0f

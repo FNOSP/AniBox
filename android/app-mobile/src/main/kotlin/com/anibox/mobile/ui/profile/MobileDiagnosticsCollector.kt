@@ -2,8 +2,10 @@ package com.anibox.mobile.ui.profile
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Process
+import androidx.core.content.FileProvider
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.MobilePlayTracer
 import com.anibox.core.model.ShaderPreset
@@ -21,15 +23,17 @@ import java.util.zip.ZipOutputStream
 data class DiagnosticsSnapshot(
     val headerText: String,
     val logcatText: String,
+    val crashSummaryText: String,
     val combinedForUpload: String,
     val lineCount: Int,
 )
 
 /**
- * 手机端日志采集、隐私脱敏与 ZIP 诊断包生成工具：
- * - 采集本进程 logcat（仅限当前 PID，无需额外权限）
+ * 手机端日志采集、隐私脱敏、环境摘要与 ZIP 诊断包生成/分享工具：
+ * - 采集本进程 logcat（仅限当前 PID，无需额外权限）与内存播放链路轨迹
+ * - 自动纳入 CrashHistoryStore 持久化的历史崩溃与异常退出记录
  * - 自动遮蔽 password / token / cookie / SESSDATA / Bearer / X-Signature / 手机号 / 邮箱
- * - 支持生成可直接附带在反馈工单 `log` 字段的纯文本（上限 256KB），以及本地 `.zip` 诊断包
+ * - 支持生成可直接附带在反馈工单 `log` 字段的纯文本（上限 240KB），以及通过 FileProvider 系统分享 `.zip` 诊断包
  */
 object MobileDiagnosticsCollector {
     private const val MAX_UPLOAD_CHARS = 240_000
@@ -49,19 +53,71 @@ object MobileDiagnosticsCollector {
         return out
     }
 
+    fun buildEnvironmentRows(
+        context: Context,
+        session: FnSession?,
+        shader: ShaderPreset?,
+        hwdecEnabled: Boolean?,
+        hwdecMode: HwdecMode? = null,
+    ): List<Pair<String, String>> {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val availMb = memInfo.availMem / (1024L * 1024L)
+        val totalMb = memInfo.totalMem / (1024L * 1024L)
+        val dm = context.resources.displayMetrics
+        val swDp = context.resources.configuration.smallestScreenWidthDp
+        val cacheBytes = computeDirSizeBytes(context.cacheDir)
+        val decodeText = when {
+            hwdecMode != null -> "${hwdecMode.displayName} (${hwdecMode.mpvValue})"
+            hwdecEnabled == true -> "mediacodec-copy"
+            hwdecEnabled == false -> "software"
+            else -> "默认"
+        }
+        val secretsOk = BuildConfig.FN_AUTHX_KEY.isNotBlank() &&
+            BuildConfig.FNTV_TMDB_SECRET.isNotBlank() &&
+            BuildConfig.FNTV_BGM_SECRET.isNotBlank()
+
+        return buildList {
+            add("应用版本" to "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})")
+            add("设备型号" to "${Build.MANUFACTURER} ${Build.MODEL}")
+            add("系统版本" to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            add("CPU 架构" to Build.SUPPORTED_ABIS.joinToString(", "))
+            add("屏幕规格" to "${dm.widthPixels}x${dm.heightPixels} / ${dm.densityDpi}dpi / 短边 ${swDp}dp")
+            add("内存与缓存" to "${availMb}MB 可用 / ${totalMb}MB 总计，缓存 ${formatCacheSize(cacheBytes)}")
+            add("飞牛连接" to if (session != null) "已连接 (${redact(session.server)})" else "未连接")
+            if (shader != null) add("默认超分" to shader.displayName)
+            add("解码配置" to decodeText)
+            add("镜像签名" to if (secretsOk) "完整注入" else "部分缺失")
+        }
+    }
+
     suspend fun collect(
         context: Context,
         session: FnSession? = null,
         shader: ShaderPreset? = null,
         hwdecEnabled: Boolean? = null,
+        hwdecMode: HwdecMode? = null,
         maxLines: Int = 500,
     ): DiagnosticsSnapshot = withContext(Dispatchers.IO) {
-        val header = buildEnvironmentSummary(context, session, shader, hwdecEnabled)
+        CrashHistoryStore.syncSystemExitReasons(context)
+        UiPerformanceSampler.ensureLoaded(context)
+        val header = buildEnvironmentSummary(context, session, shader, hwdecEnabled, hwdecMode)
         val rawLogcat = readOwnPidLogcat(maxLines)
         val safeTrace = redact(MobilePlayTracer.dump())
         val safeLogcat = redact(rawLogcat)
+        val crashText = redact(CrashHistoryStore.formatAllForExport(context))
+        val perfJson = UiPerformanceSampler.state.value.lastResult?.toJsonString()
         val combined = buildString {
             append(header)
+            if (crashText.isNotBlank() && !crashText.startsWith("(暂无")) {
+                append("\n\n=== RECENT CRASH / EXIT RECORDS ===\n")
+                append(crashText.take(24_000))
+            }
+            if (!perfJson.isNullOrBlank()) {
+                append("\n\n=== UI PERFORMANCE SAMPLE ===\n")
+                append(perfJson)
+            }
             append("\n\n=== PLAYBACK TRACE (in-memory, always available) ===\n")
             append(safeTrace)
             append("\n\n=== APP LOGCAT (last $maxLines lines, redacted) ===\n")
@@ -71,6 +127,7 @@ object MobileDiagnosticsCollector {
         DiagnosticsSnapshot(
             headerText = header,
             logcatText = safeLogcat,
+            crashSummaryText = crashText,
             combinedForUpload = combined,
             lineCount = if (safeLogcat.isBlank()) 0 else safeLogcat.lines().size,
         )
@@ -88,12 +145,33 @@ object MobileDiagnosticsCollector {
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = File(context.cacheDir, "diagnostics").apply { mkdirs() }
+            // 仅保留最近 5 个历史 ZIP，避免缓存膨胀
+            dir.listFiles()
+                ?.filter { it.name.endsWith(".zip") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(4)
+                ?.forEach { it.delete() }
+
             val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
             val outFile = File(dir, "anibox-mobile-diag-$stamp.zip")
             ZipOutputStream(FileOutputStream(outFile)).use { zos ->
-                zos.putNextEntry(ZipEntry("diagnostics.txt"))
+                zos.putNextEntry(ZipEntry("environment.txt"))
                 zos.write(snapshot.headerText.toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("crash_history.txt"))
+                zos.write(snapshot.crashSummaryText.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("playback_trace.txt"))
+                zos.write(redact(MobilePlayTracer.dump()).toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                UiPerformanceSampler.state.value.lastResult?.let { sample ->
+                    zos.putNextEntry(ZipEntry("perf_sample.json"))
+                    zos.write(sample.toJsonString().toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
 
                 zos.putNextEntry(ZipEntry("app_logcat.txt"))
                 zos.write(snapshot.logcatText.toByteArray(Charsets.UTF_8))
@@ -103,30 +181,38 @@ object MobileDiagnosticsCollector {
         }
     }
 
+    fun shareZip(context: Context, zipFile: File): Result<Unit> = runCatching {
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            zipFile,
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "AniBox 诊断日志包 (${zipFile.name})")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(intent, "分享诊断日志包").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
     fun buildEnvironmentSummary(
         context: Context,
         session: FnSession?,
         shader: ShaderPreset?,
         hwdecEnabled: Boolean?,
+        hwdecMode: HwdecMode? = null,
     ): String {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        am?.getMemoryInfo(memInfo)
-        val availMb = memInfo.availMem / (1024L * 1024L)
-        val totalMb = memInfo.totalMem / (1024L * 1024L)
-        val dm = context.resources.displayMetrics
         val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-        val cacheBytes = computeDirSizeBytes(context.cacheDir)
-
+        val rows = buildEnvironmentRows(context, session, shader, hwdecEnabled, hwdecMode)
         return buildString {
             appendLine("AniBox Mobile ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) [${BuildConfig.BUILD_TYPE}]")
             appendLine("BuildTime: ${BuildConfig.BUILD_TIME}  CapturedAt: $now")
-            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}  Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString(", ")}  Screen: ${dm.widthPixels}x${dm.heightPixels} (${(dm.density * 100).toInt()}%)")
-            appendLine("Memory: ${availMb}MB free / ${totalMb}MB total  Cache: ${formatCacheSize(cacheBytes)}")
-            appendLine("FnSession: ${if (session != null) "connected (${session.server})" else "disconnected"}")
-            if (shader != null) appendLine("DefaultShader: ${shader.displayName}")
-            if (hwdecEnabled != null) appendLine("Hwdec: ${if (hwdecEnabled) "mediacodec-copy" else "software"}")
+            rows.forEach { (k, v) -> appendLine("$k: $v") }
             appendLine(
                 "SecretsInjected: authx=${BuildConfig.FN_AUTHX_KEY.isNotBlank()} " +
                     "tmdb=${BuildConfig.FNTV_TMDB_SECRET.isNotBlank()} " +

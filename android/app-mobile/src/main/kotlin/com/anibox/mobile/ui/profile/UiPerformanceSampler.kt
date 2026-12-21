@@ -1,0 +1,204 @@
+package com.anibox.mobile.ui.profile
+
+import android.app.Activity
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.FrameMetrics
+import android.view.Window
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+data class PerformanceSampleResult(
+    val capturedAt: String,
+    val elapsedMs: Long,
+    val viewport: String,
+    val refreshRateHz: Int,
+    val samples: Int,
+    val medianMs: Double,
+    val p95Ms: Double,
+    val longFrames: Int,
+) {
+    fun toJsonString(): String = JSONObject().apply {
+        put("at", capturedAt)
+        put("elapsedMs", elapsedMs)
+        put("viewport", viewport)
+        put("refreshRateHz", refreshRateHz)
+        put("samples", samples)
+        put("medianMs", medianMs)
+        put("p95Ms", p95Ms)
+        put("longFramesOver50ms", longFrames)
+    }.toString(2)
+
+    fun summaryLine(): String {
+        val jankPct = if (samples > 0) ((longFrames * 100.0) / samples) else 0.0
+        return String.format(
+            Locale.US,
+            "%s  %dHz  %d 帧\n帧耗时 P50 %.1f ms / P95 %.1f ms\n超过 50 ms：%d 帧（%.1f%%）",
+            viewport,
+            refreshRateHz,
+            samples,
+            medianMs,
+            p95Ms,
+            longFrames,
+            jankPct,
+        )
+    }
+}
+
+data class PerformanceSamplerState(
+    val running: Boolean = false,
+    val remainingSec: Int = 0,
+    val lastResult: PerformanceSampleResult? = null,
+)
+
+/**
+ * 原生 UI 流畅度 15 秒采样器：
+ * - 基于 Window.OnFrameMetricsAvailableListener 统计真实帧总耗时（P50 / P95 / >50ms 掉帧数）
+ * - 自动在 15 秒后停止、落盘结果并更新 StateFlow，供诊断页展示与复制
+ */
+object UiPerformanceSampler {
+    private const val PREFS_NAME = "anibox_perf_sample_v1"
+    private const val KEY_LAST_JSON = "last_sample_json"
+    private const val SAMPLE_DURATION_MS = 15_000L
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val _state = MutableStateFlow(PerformanceSamplerState())
+    val state: StateFlow<PerformanceSamplerState> = _state.asStateFlow()
+
+    private var activeWindow: Window? = null
+    private var activeListener: Window.OnFrameMetricsAvailableListener? = null
+    private var tickRunnable: Runnable? = null
+
+    fun ensureLoaded(context: Context) {
+        if (_state.value.lastResult != null) return
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_LAST_JSON, null) ?: return
+        parseJson(raw)?.let { parsed ->
+            _state.value = _state.value.copy(lastResult = parsed)
+        }
+    }
+
+    fun startSampling(activity: Activity): Boolean {
+        if (_state.value.running) return false
+        val appCtx = activity.applicationContext
+        val window = activity.window ?: return false
+        val frameDurationsMs = ArrayList<Double>(2048)
+        val startMs = System.currentTimeMillis()
+
+        val listener = Window.OnFrameMetricsAvailableListener { _, frameMetrics, _ ->
+            val totalNs = frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (totalNs > 0L) {
+                synchronized(frameDurationsMs) {
+                    if (frameDurationsMs.size < 4000) {
+                        frameDurationsMs.add(totalNs / 1_000_000.0)
+                    }
+                }
+            }
+        }
+
+        activeWindow = window
+        activeListener = listener
+        window.addOnFrameMetricsAvailableListener(listener, mainHandler)
+        _state.value = _state.value.copy(running = true, remainingSec = (SAMPLE_DURATION_MS / 1000L).toInt())
+
+        val dm = appCtx.resources.displayMetrics
+        val viewport = "${dm.widthPixels}x${dm.heightPixels}"
+        @Suppress("DEPRECATION")
+        val refreshRate = runCatching {
+            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity.display else activity.windowManager.defaultDisplay
+            disp?.refreshRate?.roundToInt()?.coerceAtLeast(30) ?: 60
+        }.getOrDefault(60)
+
+        val ticker = object : Runnable {
+            override fun run() {
+                val elapsed = System.currentTimeMillis() - startMs
+                val remainMs = SAMPLE_DURATION_MS - elapsed
+                if (remainMs > 0L) {
+                    _state.value = _state.value.copy(
+                        running = true,
+                        remainingSec = ((remainMs + 999L) / 1000L).toInt().coerceAtLeast(1),
+                    )
+                    mainHandler.postDelayed(this, 500L)
+                } else {
+                    finishSampling(appCtx, startMs, viewport, refreshRate, frameDurationsMs)
+                }
+            }
+        }
+        tickRunnable = ticker
+        mainHandler.postDelayed(ticker, 500L)
+        return true
+    }
+
+    fun stopIfRunning() {
+        tickRunnable?.let { mainHandler.removeCallbacks(it) }
+        tickRunnable = null
+        val w = activeWindow
+        val l = activeListener
+        if (w != null && l != null) {
+            runCatching { w.removeOnFrameMetricsAvailableListener(l) }
+        }
+        activeWindow = null
+        activeListener = null
+        if (_state.value.running) {
+            _state.value = _state.value.copy(running = false, remainingSec = 0)
+        }
+    }
+
+    private fun finishSampling(
+        appCtx: Context,
+        startMs: Long,
+        viewport: String,
+        refreshRate: Int,
+        frameDurationsMs: List<Double>,
+    ) {
+        stopIfRunning()
+        val sorted = synchronized(frameDurationsMs) {
+            frameDurationsMs.filter { it.isFinite() && it > 0.0 }.sorted()
+        }
+        val median = if (sorted.isEmpty()) 0.0 else sorted[sorted.size / 2]
+        val p95 = if (sorted.isEmpty()) 0.0 else sorted[((sorted.size - 1) * 0.95).toInt().coerceIn(0, sorted.lastIndex)]
+        val longFrames = sorted.count { it > 50.0 }
+        val result = PerformanceSampleResult(
+            capturedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()),
+            elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+            viewport = viewport,
+            refreshRateHz = refreshRate,
+            samples = sorted.size,
+            medianMs = (median * 100.0).roundToInt() / 100.0,
+            p95Ms = (p95 * 100.0).roundToInt() / 100.0,
+            longFrames = longFrames,
+        )
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LAST_JSON, result.toJsonString())
+            .apply()
+        _state.value = PerformanceSamplerState(
+            running = false,
+            remainingSec = 0,
+            lastResult = result,
+        )
+    }
+
+    private fun parseJson(raw: String): PerformanceSampleResult? = runCatching {
+        val o = JSONObject(raw)
+        PerformanceSampleResult(
+            capturedAt = o.optString("at", ""),
+            elapsedMs = o.optLong("elapsedMs", 0L),
+            viewport = o.optString("viewport", ""),
+            refreshRateHz = o.optInt("refreshRateHz", 60),
+            samples = o.optInt("samples", 0),
+            medianMs = o.optDouble("medianMs", 0.0),
+            p95Ms = o.optDouble("p95Ms", 0.0),
+            longFrames = o.optInt("longFramesOver50ms", 0),
+        )
+    }.getOrNull()
+}

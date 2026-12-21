@@ -50,8 +50,9 @@ func newFnOSClient(timeout time.Duration) *http.Client {
 }
 
 // fnStreamNoRedirectClient 流媒体/播放/字幕/HLS 专用的飞牛上游客户端（长超时 + 禁压缩 + 自签容忍）。
+// 飞牛为网盘/STRM 或高码率 4K 片源冷启动转码（play/play）可能耗时 20~40 秒，超时放宽至 55 秒避免误杀。
 var fnStreamNoRedirectClient = &http.Client{
-	Timeout: 30 * time.Second,
+	Timeout: 55 * time.Second,
 	Transport: &http.Transport{
 		Proxy:               nil,
 		DisableCompression:  true,

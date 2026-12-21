@@ -194,7 +194,8 @@ export class HlsEngine implements MediaEngine {
       // 关闭 hls.js 默认的原生黑底字幕显示，改由 useHlsVttSubtitle 读取 textTracks cues 渲染自定义样式
       hls.subtitleDisplay = false;
       this.hls = hls;
-      // 记录一次性续播校正：部分飞牛转码流在首帧 loadedmetadata 后会把 currentTime 重置为 0，此处做兜底对齐
+      // 记录一次性续播兜底：仅在首次 canplay 时若 hls.js 仍未定位到 startPos（停在 0~2s），再补一次 seek，
+      // 绝不在 loadedmetadata 抢先改 currentTime，避免打断 hls.js 内部 startPosition 与 WebVTT 字幕 PTS 对齐。
       let pendingStartResume = startPos > 1 ? startPos : 0;
       const vRef = this.video;
       const verifyStartResume = () => {
@@ -205,7 +206,7 @@ export class HlsEngine implements MediaEngine {
           pendingStartResume = 0;
           return;
         }
-        if (vRef.currentTime < 3 && Math.abs(vRef.currentTime - targetSec) > 4) {
+        if (vRef.currentTime < 2 && Math.abs(vRef.currentTime - targetSec) > 5) {
           try {
             vRef.currentTime = targetSec;
           } catch {
@@ -215,11 +216,11 @@ export class HlsEngine implements MediaEngine {
         pendingStartResume = 0;
       };
       if (pendingStartResume > 0) {
-        const onMeta = () => verifyStartResume();
-        vRef.addEventListener("loadedmetadata", onMeta, { once: true });
+        const onCanPlay = () => verifyStartResume();
+        vRef.addEventListener("canplay", onCanPlay, { once: true });
         this.pendingMetaCleanup = () => {
           pendingStartResume = 0;
-          vRef.removeEventListener("loadedmetadata", onMeta);
+          vRef.removeEventListener("canplay", onCanPlay);
         };
       }
       hls.attachMedia(this.video);
@@ -257,9 +258,6 @@ export class HlsEngine implements MediaEngine {
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (this.hls !== hls) return;
         syncSubtitleTrackActive(hls.subtitleTracks.length);
-        if (startPos > 1) {
-          hls.startLoad(startPos);
-        }
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (this.hls !== hls) return;

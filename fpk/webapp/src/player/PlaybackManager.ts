@@ -52,7 +52,7 @@ import { ProgressReporter } from "./progress";
 import type { PlayTarget } from "../types";
 
 export type PlayBadge =
-  | { state: "native"; reason: "" }
+  | { state: "native"; reason: string }
   | { state: "transcode"; reason: string }
   | { state: "wasm"; reason: string }
   | { state: "direct-proxy"; reason: string };
@@ -514,8 +514,7 @@ export class PlaybackManager {
       hdrMeta: this.buildHdrMeta(),
       hdrMode: this.hdrColorMode,
     });
-    const allowDirectStrmM3u8 =
-      this.isStrm &&
+    const allowDirectLinkM3u8 =
       this.hasDirectLink &&
       this.directLinkIsM3u8 &&
       isDefaultAudio &&
@@ -618,10 +617,10 @@ export class PlaybackManager {
       await startOriginalTranscode(dropSub ? "已恢复播放" : "正在重连转码", pos, { dropSub });
     };
 
-    // 0) STRM / 网盘直链为 HLS m3u8 且无需 HDR→SDR 服务端映射时直接走同源外部 HLS 代理，零转码
-    if (allowDirectStrmM3u8) {
+    // 0) 网盘/STRM 直链为 HLS m3u8 且无需 HDR→SDR 服务端映射时直接走同源外部 HLS 代理，零转码
+    if (allowDirectLinkM3u8) {
       const url = directHlsUrl(itemGuid, mediaGuid);
-      this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+      this.badge = { state: "direct-proxy", reason: this.isStrm ? "STRM 直连" : "网盘直连" };
       this.currentLink = url;
       this.isTranscode = false;
       this.forcedSdrActive = false;
@@ -646,9 +645,9 @@ export class PlaybackManager {
     }
 
     if (directProbe.supported) {
-      // ① 原画无损直连（含 STRM 云盘直链透传；挂载自动高码率转码回退）
-      const url = directUrl(itemGuid, mediaGuid, ext || wrapper, this.isStrm && this.hasDirectLink);
-      this.badge = { state: "native", reason: "" };
+      // ① 原画无损直连（所有网盘直链：夸克/115/阿里/STRM 一律默认走网盘直连播放，对齐飞牛推荐与桌面端；挂载自动转码回退）
+      const url = directUrl(itemGuid, mediaGuid, ext || wrapper, this.hasDirectLink);
+      this.badge = { state: "native", reason: this.hasDirectLink ? "网盘直连" : "" };
       this.currentLink = url;
       this.isTranscode = false;
       this.forcedSdrActive = false;
@@ -880,9 +879,9 @@ export class PlaybackManager {
         ? this.sourceMeta.fileName.split(".").pop() ?? ""
         : "";
       const ext = rawExt.toLowerCase() === "strm" ? this.sourceMeta.wrapper : rawExt || this.sourceMeta.wrapper;
-      const url = this.isStrm && this.directLinkIsM3u8
+      const url = this.hasDirectLink && this.directLinkIsM3u8
         ? directHlsUrl(itemGuid, mediaGuid)
-        : directUrl(itemGuid, mediaGuid, ext, this.isStrm && this.hasDirectLink);
+        : directUrl(itemGuid, mediaGuid, ext, this.hasDirectLink);
       this.directStable = false;
       this.directFallbackUsed = false;
       this.directFallbackArmed = true;
@@ -890,12 +889,12 @@ export class PlaybackManager {
         this.canDirectOriginal = false;
         await this.switchTo(0);
       };
-      if (this.isStrm && this.directLinkIsM3u8) {
+      if (this.hasDirectLink && this.directLinkIsM3u8) {
         await this.engine.openHls(url, { startSec: pos });
-        this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+        this.badge = { state: "direct-proxy", reason: this.isStrm ? "STRM 直连" : "网盘直连" };
       } else {
         await this.engine.openDirect(url, { startSec: pos });
-        this.badge = { state: "native", reason: "" };
+        this.badge = { state: "native", reason: this.hasDirectLink ? "网盘直连" : "" };
       }
       this.currentLink = url;
       this.isTranscode = false;
@@ -956,15 +955,15 @@ export class PlaybackManager {
       this.canDirectOriginal = true;
       this.currentAudioGuid = audioGuid;
       this.applyPickedAudioMeta(picked);
-      const url = this.isStrm && this.directLinkIsM3u8
+      const url = this.hasDirectLink && this.directLinkIsM3u8
         ? directHlsUrl(itemGuid, mediaGuid)
-        : directUrl(itemGuid, mediaGuid, ext || this.sourceMeta.wrapper, this.isStrm && this.hasDirectLink);
-      if (this.isStrm && this.directLinkIsM3u8) {
+        : directUrl(itemGuid, mediaGuid, ext || this.sourceMeta.wrapper, this.hasDirectLink);
+      if (this.hasDirectLink && this.directLinkIsM3u8) {
         await this.engine.openHls(url, { startSec: pos });
-        this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+        this.badge = { state: "direct-proxy", reason: this.isStrm ? "STRM 直连" : "网盘直连" };
       } else {
         await this.engine.openDirect(url, { startSec: pos });
-        this.badge = { state: "native", reason: "" };
+        this.badge = { state: "native", reason: this.hasDirectLink ? "网盘直连" : "" };
       }
       this.currentLink = url;
       this.isTranscode = false;
@@ -1085,15 +1084,15 @@ export class PlaybackManager {
         ? this.sourceMeta.fileName.split(".").pop() ?? ""
         : "";
       const ext = rawExt.toLowerCase() === "strm" ? this.sourceMeta.wrapper : rawExt || this.sourceMeta.wrapper;
-      const url = this.isStrm && this.directLinkIsM3u8
+      const url = this.hasDirectLink && this.directLinkIsM3u8
         ? directHlsUrl(itemGuid, mediaGuid)
-        : directUrl(itemGuid, mediaGuid, ext, this.isStrm && this.hasDirectLink);
-      if (this.isStrm && this.directLinkIsM3u8) {
+        : directUrl(itemGuid, mediaGuid, ext, this.hasDirectLink);
+      if (this.hasDirectLink && this.directLinkIsM3u8) {
         await this.engine.openHls(url, { startSec: pos });
-        this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+        this.badge = { state: "direct-proxy", reason: this.isStrm ? "STRM 直连" : "网盘直连" };
       } else {
         await this.engine.openDirect(url, { startSec: pos });
-        this.badge = { state: "native", reason: "" };
+        this.badge = { state: "native", reason: this.hasDirectLink ? "网盘直连" : "" };
       }
       this.currentLink = url;
       this.isTranscode = false;
@@ -1234,18 +1233,18 @@ export class PlaybackManager {
     // ① 原画档且允许直连（无内嵌字幕）→ 切换至无损直连
     if (nextProbe.supported && this.currentHeight === 0 && !this.currentBurnInSubGuid) {
       if (prevLink) void stopStream(prevLink);
-      const url = this.isStrm && this.directLinkIsM3u8
+      const url = this.hasDirectLink && this.directLinkIsM3u8
         ? directHlsUrl(itemGuid, mediaGuid)
-        : directUrl(itemGuid, mediaGuid, ext || this.sourceMeta.wrapper, this.isStrm && this.hasDirectLink);
+        : directUrl(itemGuid, mediaGuid, ext || this.sourceMeta.wrapper, this.hasDirectLink);
       this.directStable = false;
       this.directFallbackUsed = false;
       this.directFallbackArmed = true;
-      if (this.isStrm && this.directLinkIsM3u8) {
+      if (this.hasDirectLink && this.directLinkIsM3u8) {
         await this.engine.openHls(url, { startSec: pos });
-        this.badge = { state: "direct-proxy", reason: "STRM 直连" };
+        this.badge = { state: "direct-proxy", reason: this.isStrm ? "STRM 直连" : "网盘直连" };
       } else {
         await this.engine.openDirect(url, { startSec: pos });
-        this.badge = { state: "native", reason: "" };
+        this.badge = { state: "native", reason: this.hasDirectLink ? "网盘直连" : "" };
       }
       this.currentLink = url;
       this.isTranscode = false;

@@ -169,7 +169,7 @@ const DM_STYLE_FIELDS: Array<{
   label: string;
   presets: string[];
 }> = [
-  { key: "fontsize", label: "大小", presets: ["24", "30", "36", "42"] },
+  { key: "fontsize", label: "大小", presets: ["18", "22", "26", "30", "34", "38", "44", "50"] },
   { key: "outline", label: "描边", presets: ["0", "1.0", "1.2", "1.5", "2.0"] },
   { key: "shadow", label: "阴影", presets: ["0", "1", "2"] },
   { key: "scrolltime", label: "速度（停留时长）", presets: ["8", "12", "16", "20"] },

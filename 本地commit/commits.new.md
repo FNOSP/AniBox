@@ -25496,3 +25496,14 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/UiPerformancePrefStore.kt`、`SubtitleApiStore.kt`、`SubtitleApiSettingsPage.kt`、`PosterCacheManager.kt`、`DanmakuLivePreviewCard.kt`、`ProfileSettingsDialog.kt`、`PlaybackSettingsPage.kt`、`ProfileModuleDialogs.kt`、`ProfileScreen.kt`、`SettingsBackupManager.kt`、`ui/AppShell.kt`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,570,434 B / 45.37 MB，SHA-256：`D89B8C8DFE4A89BD7F5940C8224985DC4ADB4ED55A71DFDCA40E6A91530B221D`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 9110 正常运行）
+
+## lc-2984
+
+- 时间：2026-12-21 13:03
+- 摘要：
+  1. Web 播放器（夸克/网盘云端在线直连）：`PlaybackManager.ts` 在原画因 4K HDR/DV 或 DTS/TrueHD/EAC3 无法被浏览器直接硬解时，优先检测并启用飞牛下发的 `direct_link_qualities` 网盘云端预转码在线直连流（标准 H.264/HEVC+AAC+SDR，零 NAS 转码、满速不卡顿、无 HLS 切片延迟）；必须回落 NAS 转码时，将全部网盘（含夸克）纳入流畅码率保护（≤1080p/10Mbps，可手动切 4K）。
+  2. Go 后端（直连变体与 MIME）：`webapp_stream_strm_sub.go` 与 `webapp_stream.go` 缓存全部 `direct_link_qualities` 变体并支持按 `directLinkQualityIndex` 精确切流（直连 MP4 与直连 M3U8 均支持）；`quark_range_proxy.go` 补齐 `application/octet-stream` 的视频 MIME 推断。
+  3. Web 播放器（字幕逐帧同步）：`TextSubtitleOverlay.tsx` 与 `PlayerPage.tsx` 绑定真实 `<video>` 实例改用 `requestAnimationFrame` 逐帧同步 `currentTime`；`useHlsVttSubtitle.ts` 轮询间隔缩短至 120ms。
+  4. fpk 升版打包：更新 `fpk/manifest` 至 `1.5.41`，构建并校验双架构合一包 `D:\GitHub\AniBox\release\AniBox-1.5.41-all.fpk`（5 项密钥双架构完整注入）。
+- 主要文件：`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/subtitles/TextSubtitleOverlay.tsx`、`fpk/webapp/src/player/subtitles/useHlsVttSubtitle.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/src/go/internal/bridge/quark_range_proxy.go`、`fpk/src/go/internal/bridge/webapp_stream_strm_sub.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`fpk/manifest`、`本地commit/commits.new.md`
+- 验证：`tsc --noEmit` + `vite build` 通过；`build-fpk.exe release --version 1.5.41 --arch all` 通过，SHA-256 `98804842b631652c881b14ae2bc370940bf0315c243e51462a57345a72483726`

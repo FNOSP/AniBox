@@ -25390,3 +25390,15 @@ esourcespp.asar`
   3. Web 播放器与详情页接入：`MpvMenusContent.ts` 字幕菜单新增「搜索在线字幕…」入口；`PlaybackManager.ts` 暴露 `mediaGuid` 并提供 `appendExternalSubtitleTrack`；`PlayerPage.tsx` 接入弹窗并在下载后实时解码/加载挂载到当前播放画面；`DetailView.tsx` 同步透传当前 `mediaGuid` 支持详情页直接搜索飞牛官方字幕
 - 主要文件：`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/webapp/src/platform/index.ts`、`fpk/webapp/src/components/common/SubtitlePickerModal.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/components/MpvMenusContent.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`
 - 验证：`go build ./internal/bridge/...` 通过；`fpk/webapp` 下 `npm run build`（`tsc --noEmit -p tsconfig.build.json && vite build`）通过（0 错误）
+
+
+## lc-2975
+
+- 时间：2026-12-21 12:06
+- 摘要：
+  1. Web 端（fpk）升版至 `v1.5.36` 并完成双架构二合一（`linux/amd64` + `linux/arm64`）完整打包
+  2. 同步更新 `fpk/manifest` 版本号（`1.5.35` → `1.5.36`）与 `changelog`
+  3. 完整注入 `FNTV_TMDB_SECRET`、`FNTV_BGM_SECRET`、`ANIBOX_OPENSUB_KEY`、`FNTV_AUTHX_KEY`、`FNTV_AUTHX_SECRET` 五项本地凭据（amd64/arm64 双架构均命中）
+- 主要文件：`fpk/manifest`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.5.36-all.fpk`（27,672,186 B / 26.39 MB，SHA-256：`73ae6e8e11750422b90cea8db58b60b2116edde42a74feaf56d478bcea0fa614`）
+- 验证：双架构二进制均命中 `1.5.36`、`fnos_subtitle_search`、`fnos_subtitle_download`、`/v/api/v1/subtitle/search`、`/v/api/v1/subtitle/download`、`paneFadeOut`、`搜索在线字幕` 标记

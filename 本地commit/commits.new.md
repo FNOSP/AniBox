@@ -25552,3 +25552,14 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileListComponents.kt`、`ProfileScreen.kt`、`ProfileSubPageScaffold.kt`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,584,466 B / 45.38 MB，SHA-256：`D4B5570C4AB06759A3AC13DCDEB6B8C49590B0082B04B9E50ABE258C5A789C4F`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 10656 正常运行）
+
+## lc-2989
+
+- 时间：2026-12-21 13:36
+- 摘要：
+  1. Go 后端（全局搜索）：修复 `webapp_invoke.go` 的 `search_items` 直接原样透传飞牛 `{code, data}` 未解包归一化导致 Web 端右上角搜索永远无结果的缺陷，现 1:1 对齐桌面端 `search_item_view` 归一化为 `{list, total, query, category, page}` 并按 `guid` 去重，同时支持 GET 异常时降级 POST 重试。
+  2. Web 播放器（直连态字幕挂载）：`PlayerPage.tsx` 在网盘/原画直连态遇到内嵌文本字幕时，先尝试经 `/subtitle/dl/{guid}` 零转码直接抽取前端渲染（自动挂载与手动选轨均生效，绝不打断夸克满速直连）；补齐 `activeSubRawRef` 守卫防止零转码渲染的内嵌字幕被误清零选中态，并将 `autoSubMountedForRef` 关联 `retryKey`。
+  3. Web 播放器（转码切字幕必出字）：`PlaybackManager.ts` 在 `switchBurnInSubtitle` 从直连态新建转码会话后立即补调一次 `media.resetSubtitle`，彻底解决飞牛 `play/play` 首次建转码忽略 `subtitle_guid` 导致手动点击内嵌字幕后画面仍无字的问题，并对网盘切字幕转码套用 ≤1080p/10Mbps 流畅保护。
+  4. fpk 升版打包：更新 `fpk/manifest` 至 `1.5.42`，构建并校验双架构合一包 `D:\GitHub\AniBox\release\AniBox-1.5.42-all.fpk`（5 项密钥双架构完整注入）。
+- 主要文件：`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/manifest`、`本地commit/commits.new.md`
+- 验证：`tsc --noEmit` + `vite build` 通过；`build-fpk.exe release --version 1.5.42 --arch all` 通过，SHA-256 `a5dcdd775f384d8fd2160caed6926f7596db8d40f7ad6f75b83d14363cdbda9e`

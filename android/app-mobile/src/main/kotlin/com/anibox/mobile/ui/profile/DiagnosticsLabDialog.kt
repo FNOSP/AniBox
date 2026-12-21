@@ -11,6 +11,7 @@ import android.view.Display
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -507,20 +508,37 @@ fun DiagnosticsLabDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("ALL", "E", "W", "I").forEach { lvl ->
-                                    val on = logFilter == lvl
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                listOf(
+                                    "ALL" to "ALL",
+                                    "E" to "ERROR",
+                                    "W" to "WARN",
+                                    "I" to "INFO",
+                                ).forEach { (code, label) ->
+                                    val on = logFilter == code
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(if (on) palette.primary else palette.bg2.copy(alpha = 0.65f))
-                                            .clickable { logFilter = lvl }
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                            .clickable { logFilter = code }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
                                     ) {
-                                        Text(lvl, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (on) palette.primaryOn else palette.text1)
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (on) palette.primaryOn else palette.text1,
+                                            maxLines = 1,
+                                        )
                                     }
                                 }
                             }
+                            Spacer(modifier = Modifier.width(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SmallIconBtn(Icons.Rounded.Refresh, "刷新") { refreshDiagnostics() }
                                 SmallIconBtn(Icons.Rounded.DeleteSweep, "清空") {

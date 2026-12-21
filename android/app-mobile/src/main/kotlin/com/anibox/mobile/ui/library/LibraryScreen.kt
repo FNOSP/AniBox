@@ -359,14 +359,17 @@ fun LibraryScreen(
             state = refreshState,
             modifier = Modifier.fillMaxSize(),
             indicator = {
-                TransparentRefreshIndicator(
-                    state = refreshState,
-                    isRefreshing = manualRefreshing,
-                    tint = AniBoxColors.palette.text0,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = subScreenTopPad),
-                )
+                // 每日放送右上角已有刷新按钮，避免在星期栏正中重叠出现第二个刷新图标
+                if (activeTab != DiscoverTab.CALENDAR) {
+                    TransparentRefreshIndicator(
+                        state = refreshState,
+                        isRefreshing = manualRefreshing,
+                        tint = AniBoxColors.palette.text0,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = subScreenTopPad),
+                    )
+                }
             },
         ) {
             AnimatedContent(
@@ -470,6 +473,7 @@ fun LibraryScreen(
                     onClickTmdb = handleClickTmdb,
                     headerTopInset = subScreenTopPad,
                     expandedHeaderInset = expandedHeaderInset,
+                    collapsed = headerCollapsed,
                     scrollToTopSignal = scrollToTopSignal,
                     modifier = Modifier.fillMaxSize(),
                 )

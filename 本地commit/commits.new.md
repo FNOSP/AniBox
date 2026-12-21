@@ -25339,3 +25339,13 @@ esourcespp.asar`
   3. 前端：`App.tsx` 移除返回首页时叠加在底层主页上的 `view-back` 位移类，让首页原地静止对齐，仅由上层退场详情页原地平滑淡出揭开
 - 主要文件：`src/styles/03-shell.css`、`src/styles/29-transitions.css`、`src/App.tsx`
 - 验证：`npm run build`（`tsc && vite build`）通过（0 错误）
+
+## lc-2971
+
+- 时间：2026-12-21 11:01
+- 摘要：
+  1. 每日放送：移除顶栏下方居中的下拉刷新重复指示器（保留右上角刷新按钮），避免刷新时与星期栏重叠。
+  2. 每日放送 & 高级检索：移除子页悬浮层的第二段渐变背景，彻底消除顶栏渐隐与子栏之间的水平接缝横线。
+  3. 高级检索：搜索框与筛选标签行接入顶栏滚动折叠联动，向下滑动浏览海报时平滑向上收起，向上拉回时丝滑展开（输入关键词时保持可见）。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/LibraryScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverSearchContent.kt`
+- 验证：`:app-mobile:assembleDebug` 编译 0 错误通过；归档至 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并安装冷启动模拟器 `127.0.0.1:16384` 通过

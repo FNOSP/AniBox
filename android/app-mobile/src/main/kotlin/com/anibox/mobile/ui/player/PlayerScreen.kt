@@ -1208,6 +1208,14 @@ fun FullPlayerScreen(
         }
     }
 
+    // MPV 黑屏看门狗自动降级或杜比视界省力切换友好提示
+    LaunchedEffect(state.fallbackNoticeTick) {
+        val notice = state.fallbackNotice
+        if (!notice.isNullOrBlank()) {
+            skipToast = notice
+        }
+    }
+
     // 当前集自然播完（eof-reached）自动连播下一集（多版本视频自动延续选定版本；末集或电影停在片尾并呼出控制栏便于重播）
     LaunchedEffect(
         state.eofReached,

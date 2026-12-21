@@ -37,7 +37,7 @@ import {
   type SubtitleStyle,
 } from "./subtitles/subtitleStyle";
 import { TextSubtitleOverlay } from "./subtitles/TextSubtitleOverlay";
-import { pickPreferredSubtitle } from "./subtitles/pickPreferredSubtitle";
+import { isTrackExternalText, pickPreferredSubtitle } from "./subtitles/pickPreferredSubtitle";
 import { useHlsVttSubtitle } from "./subtitles/useHlsVttSubtitle";
 import {
   SubtitlePickerModal,
@@ -141,6 +141,7 @@ export function PlayerPage({
 
   // 播放实时状态
   const [snap, setSnap] = useState<PlaybackSnapshot | null>(null);
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [eofReached, setEofReached] = useState(false);
   const [buffering, setBuffering] = useState(true);
@@ -365,6 +366,7 @@ export function PlayerPage({
     let dead = false;
     setBooting(true);
     setBuffering(true);
+    setVideoEl(null);
     setStalled(false);
     setEofReached(false);
     setShowNextHint(false);
@@ -395,7 +397,8 @@ export function PlayerPage({
         if (dead) return;
         setError("");
         setBooting(false);
-        const v = mgr.engineRef?.videoElement;
+        const v = mgr.engineRef?.videoElement ?? null;
+        setVideoEl(v);
         if (v) v.loop = fileLoopRef.current;
         flashFormatBadge();
       },
@@ -995,22 +998,34 @@ export function PlayerPage({
     [mountSubtitleContent, showOsdText],
   );
 
-  // 自动挂载首选字幕（严格按 简体中文 > 繁体中文 > 通用中文；支持外挂与内嵌字幕）
+  // 自动挂载首选字幕（简体中文 > 繁体中文 > 通用中文）：
+  //   · 等待 videoEl 与起播完成（!booting），杜绝首播漏绑 textTracks / JASSUB 导致「显示已启用但无字幕」；
+  //   · 外挂中文字幕：任何模式均零转码秒开挂载；
+  //   · 内嵌中文字幕：仅当已处于转码态时自动通过 media.resetSubtitle 真实激活，
+  //     保护夸克/STRM 原画直连不被自动字幕强踢进飞牛单线程转码而卡顿。
   const autoSubMountedForRef = useRef("");
   useEffect(() => {
-    const tracks = snap?.subtitleTracks ?? [];
+    if (booting || !videoEl || !snap) return;
+    const tracks = snap.subtitleTracks ?? [];
     if (tracks.length === 0) return;
     if (autoSubMountedForRef.current === activeTarget.guid) return;
     autoSubMountedForRef.current = activeTarget.guid;
-    // 若 PlaybackManager 转码起播时已一步带上内嵌中文字幕，直接同步 UI 选中态，避免二次重启转码
-    if (snap?.currentBurnInSubGuid) {
-      setActiveSubGuid(snap.currentBurnInSubGuid);
-      setSubLoadingGuid(null);
+
+    const extTracks = tracks.filter(isTrackExternalText);
+    const pickedExt = pickPreferredSubtitle(extTracks);
+    if (pickedExt) {
+      void loadSubtitleTrack(pickedExt.guid, { auto: true });
       return;
     }
-    const picked = pickPreferredSubtitle(tracks);
-    if (picked) void loadSubtitleTrack(picked.guid, { auto: true });
-  }, [snap?.subtitleTracks, snap?.currentBurnInSubGuid, activeTarget.guid, loadSubtitleTrack]);
+
+    // 仅在已经处于转码态时自动挂载内嵌简繁中文字幕（不把夸克/原画直连强切转码）
+    if (snap.badge.state === "transcode") {
+      const pickedAny = pickPreferredSubtitle(tracks);
+      if (pickedAny) {
+        void loadSubtitleTrack(pickedAny.guid, { auto: true });
+      }
+    }
+  }, [booting, videoEl, snap?.subtitleTracks, snap?.badge.state, activeTarget.guid, loadSubtitleTrack]);
 
   // 服务端降级关闭内嵌字幕时同步 UI 选中态（避免界面仍高亮失效字幕）
   useEffect(() => {
@@ -1691,13 +1706,12 @@ export function PlayerPage({
 
   const formatBadges = useMemo(() => deriveFormatBadges(snap?.sourceMeta), [snap?.sourceMeta]);
 
-  const videoEl = mgrRef.current?.engineRef?.videoElement;
   const videoDisplayW = videoEl?.clientWidth ?? 0;
   const videoDisplayH = videoEl?.clientHeight ?? 0;
 
   // 飞牛内嵌文本字幕（HLS WebVTT 分片轨）实时桥接至自定义样式 TextSubtitleOverlay
   const hlsVttLines = useHlsVttSubtitle({
-    video: videoEl ?? null,
+    video: videoEl,
     enabled: snap?.currentServerSubMode === "vtt" && !!activeSubGuid && !localSubName,
     offsetSec: subOffsetSec,
     revision: `${activeTarget.guid}:${activeSubGuid ?? ""}:${snap?.currentServerSubMode ?? "none"}`,

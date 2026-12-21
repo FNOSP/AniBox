@@ -200,22 +200,35 @@ export class HlsEngine implements MediaEngine {
           hls.loadSource(url);
         }
       });
-      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
-        if (this.hls !== hls) return;
+      const syncSubtitleTrackActive = (tracksLen: number) => {
         hls.subtitleDisplay = false;
-        const list = data?.subtitleTracks ?? hls.subtitleTracks ?? [];
-        if (this.hlsSubEnabled && list.length > 0) {
+        if (this.hlsSubEnabled && tracksLen > 0) {
           hls.subtitleTrack = 0;
+          // 确保至少一条原生 textTrack 处于 hidden（非 disabled），促使 hls.js 立即拉取 WebVTT 分片
+          if (this.video?.textTracks) {
+            const tts = Array.from(this.video.textTracks).filter(
+              (t) => t.kind === "subtitles" || t.kind === "captions",
+            );
+            if (tts.length > 0 && tts.every((t) => t.mode === "disabled")) {
+              try {
+                tts[0].mode = "hidden";
+              } catch {
+                /* ignore */
+              }
+            }
+          }
         } else {
           hls.subtitleTrack = -1;
         }
+      };
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_e, data) => {
+        if (this.hls !== hls) return;
+        const list = data?.subtitleTracks ?? hls.subtitleTracks ?? [];
+        syncSubtitleTrackActive(list.length);
       });
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (this.hls !== hls) return;
-        hls.subtitleDisplay = false;
-        if (this.hlsSubEnabled && hls.subtitleTracks.length > 0) {
-          hls.subtitleTrack = 0;
-        }
+        syncSubtitleTrackActive(hls.subtitleTracks.length);
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (this.hls !== hls) return;

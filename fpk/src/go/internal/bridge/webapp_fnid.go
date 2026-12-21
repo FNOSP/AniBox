@@ -1,188 +1,203 @@
-// webapp_fnid.go —— FN ID 登录桥（对齐手机端 FN ID 远程连接：解析 5ddd.com/<fnId> 并直连飞牛登录）。
+// webapp_fnid.go —— FN ID 飞牛官方页授权跳转（对齐手机端：填 FN ID → 跳飞牛官方 /signin 登录 → 回调 /v/oauth/result 换票）。
 package bridge
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 )
 
-var reFnIdOrigin = regexp.MustCompile(`https?://[a-zA-Z0-9._-]+(?::\d{2,5})?`)
+const oauthCtxCookieName = "anibox_oauth_ctx"
 
-// resolveFnIdOrigin 访问 https://5ddd.com/<fnId> 追踪重定向或响应体中的跳转地址，解析真实飞牛服务 origin。
-func resolveFnIdOrigin(ctx context.Context, fnId string) (string, error) {
-	cleanID := strings.TrimSpace(strings.TrimPrefix(fnId, "/"))
-	if cleanID == "" {
+type oauthCtxCookie struct {
+	State      string `json:"s"`
+	TargetBase string `json:"t,omitempty"`
+}
+
+func setOAuthCtxCookie(w http.ResponseWriter, r *http.Request, state, targetBase string) {
+	if w == nil {
+		return
+	}
+	isHTTPS := requestScheme(r) == "https"
+	if strings.TrimSpace(state) == "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     oauthCtxCookieName,
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			Expires:  time.Unix(0, 0),
+			HttpOnly: true,
+			Secure:   isHTTPS,
+			SameSite: http.SameSiteLaxMode,
+		})
+		return
+	}
+	raw, _ := json.Marshal(oauthCtxCookie{State: state, TargetBase: strings.TrimRight(targetBase, "/")})
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthCtxCookieName,
+		Value:    url.QueryEscape(string(raw)),
+		Path:     "/",
+		MaxAge:   300,
+		HttpOnly: true,
+		Secure:   isHTTPS,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func readOAuthCtxCookie(r *http.Request) (state, targetBase string) {
+	if r == nil {
+		return "", ""
+	}
+	raw := extractCookieByName(r.Header.Get("Cookie"), oauthCtxCookieName)
+	if raw == "" {
+		return "", ""
+	}
+	decoded, err := url.QueryUnescape(raw)
+	if err != nil {
+		decoded = raw
+	}
+	var c oauthCtxCookie
+	if json.Unmarshal([]byte(decoded), &c) != nil {
+		return "", ""
+	}
+	return strings.TrimSpace(c.State), strings.TrimRight(strings.TrimSpace(c.TargetBase), "/")
+}
+
+// normalizeFnIdTarget 将用户输入的 FN ID（如 mynas）或完整地址归一化为飞牛官方访问基址。
+func normalizeFnIdTarget(raw string) (string, error) {
+	s := strings.TrimSpace(strings.TrimPrefix(raw, "/"))
+	if s == "" {
 		return "", fmt.Errorf("请填写 FN ID")
 	}
-	// 如果用户直接填了完整 URL（如 https://xxx.fnos.net 或 http://192.168.1.2:5666），直接归一化返回
-	if strings.HasPrefix(strings.ToLower(cleanID), "http://") || strings.HasPrefix(strings.ToLower(cleanID), "https://") {
-		if u, err := url.Parse(cleanID); err == nil && u.Host != "" {
-			return u.Scheme + "://" + u.Host, nil
-		}
-	}
-
-	portalURL := "https://5ddd.com/" + url.PathEscape(cleanID)
-	cli := &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 6 {
-				return http.ErrUseLastResponse
-			}
-			return nil
-		},
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, portalURL, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-
-	resp, err := cli.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("连接 FN Connect 失败：%v", err)
-	}
-	defer resp.Body.Close()
-
-	// 1) 若最终 URL 已跳离 5ddd.com 门户，直接取该 origin
-	if resp.Request != nil && resp.Request.URL != nil {
-		h := strings.ToLower(resp.Request.URL.Hostname())
-		if h != "" && h != "5ddd.com" && !strings.HasSuffix(h, ".5ddd.com") {
-			return resp.Request.URL.Scheme + "://" + resp.Request.URL.Host, nil
-		}
-	}
-
-	// 2) 若响应体 HTML/JS 里包含真实 NAS 跳转 URL，提取首个非门户 origin
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
-	for _, m := range reFnIdOrigin.FindAllString(string(body), 16) {
-		u, perr := url.Parse(m)
-		if perr != nil || u.Host == "" {
-			continue
-		}
-		h := strings.ToLower(u.Hostname())
-		if h == "5ddd.com" || strings.HasSuffix(h, ".5ddd.com") || h == "w3.org" || strings.HasSuffix(h, ".w3.org") {
-			continue
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		u, err := url.Parse(s)
+		if err != nil || u.Host == "" {
+			return "", fmt.Errorf("FN ID 或地址格式不正确")
 		}
 		return u.Scheme + "://" + u.Host, nil
 	}
-
-	return "", fmt.Errorf("未解析到该 FN ID 对应的飞牛地址，请检查 FN ID 是否正确或改用账号登录")
+	// 兼容用户粘贴 5ddd.com/xxx
+	if strings.HasPrefix(lower, "5ddd.com/") {
+		s = strings.TrimSpace(s[len("5ddd.com/"):])
+	}
+	s = strings.Trim(s, "/")
+	if s == "" {
+		return "", fmt.Errorf("请填写有效的 FN ID")
+	}
+	// 若已经带点（域名或 IP），默认补 https://；否则按飞牛 FN Connect 标准子域 https://<fnId>.fnos.net
+	if strings.Contains(s, ".") || strings.Contains(s, ":") {
+		if isPrivateOrLoopbackHostname(stripHostPort(s)) {
+			return "http://" + s, nil
+		}
+		return "https://" + s, nil
+	}
+	return "https://" + s + ".fnos.net", nil
 }
 
-// handleWebappFnIdLogin POST {fnId, username, password}
-// 先通过 FN ID 解析飞牛地址（失败时若本机上游可用则自动回落本机上游），再执行飞牛影视直连登录。
-func (b *Bridge) handleWebappFnIdLogin(w http.ResponseWriter, r *http.Request) {
+// fetchOAuthAppIDFromBase 向指定飞牛基址拉取 /v/api/v1/sys/config 获取 nas_oauth.app_id。
+func (b *Bridge) fetchOAuthAppIDFromBase(ctx context.Context, base string) (string, error) {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" {
+		return "", fmt.Errorf("empty base")
+	}
+	cfgPath := "/v/api/v1/sys/config"
+	hdr := make(http.Header)
+	if authx := genAuthx(cfgPath, ""); authx != "" {
+		hdr.Set("Authx", authx)
+	}
+	hdr.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
+	hostHeader := ""
+	if u, err := url.Parse(base); err == nil && u.Host != "" {
+		hostHeader = u.Hostname()
+	}
+	resp, err := b.doFnOSRequest(ctx, b.fnClient, http.MethodGet, base+cfgPath, nil, hdr, hostHeader)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Code int `json:"code"`
+		Data struct {
+			NasOauth struct {
+				AppID string `json:"app_id"`
+			} `json:"nas_oauth"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil || out.Code != 0 {
+		return "", fmt.Errorf("sys/config decode failed (code=%d)", out.Code)
+	}
+	return strings.TrimSpace(out.Data.NasOauth.AppID), nil
+}
+
+// handleWebappFnIdOAuthStart POST {fnId, origin}
+// 生成直接跳转飞牛官方 /signin 的授权链接（与手机端同口径，用户在飞牛官方页输账号密码，授权后跳回 /v/oauth/result）。
+func (b *Bridge) handleWebappFnIdOAuthStart(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "POST only")
 		return
 	}
 	var body struct {
-		FnID     string `json:"fnId"`
-		Username string `json:"username"`
-		Password string `json:"password"`
+		FnID   string `json:"fnId"`
+		Origin string `json:"origin"`
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 32<<10))
 	if err != nil || json.Unmarshal(raw, &body) != nil {
 		writeErr(w, http.StatusBadRequest, "bad body")
 		return
 	}
-	fnID := strings.TrimSpace(body.FnID)
-	username := strings.TrimSpace(body.Username)
-	if fnID == "" {
-		writeErr(w, http.StatusBadRequest, "请填写 FN ID")
-		return
-	}
-	if username == "" || body.Password == "" {
-		writeErr(w, http.StatusBadRequest, "请填写飞牛账号与密码")
+	targetBase, err := normalizeFnIdTarget(body.FnID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
+	origin := strings.TrimRight(strings.TrimSpace(body.Origin), "/")
+	if origin == "" {
+		origin = resolvePublicOrigin(r)
+	}
+	if origin == "" {
+		writeErr(w, http.StatusBadGateway, "无法识别当前访问地址，请重试")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	targetBase, rerr := resolveFnIdOrigin(ctx, fnID)
-	if rerr != nil {
-		// 若 FN ID 外网解析超时但本机上游存在，提示具体原因并允许回退账号登录
-		writeErr(w, http.StatusBadGateway, rerr.Error())
+	// 优先从 FN ID 对应的飞牛地址获取 app_id；若中继暂不可达，回退使用本机飞牛的 app_id
+	appID, fetchErr := b.fetchOAuthAppIDFromBase(ctx, targetBase)
+	if appID == "" {
+		if localAppID, lerr := b.fetchOAuthAppIDFromBase(ctx, b.effectiveUpstream()); lerr == nil && localAppID != "" {
+			appID = localAppID
+		} else if fetchErr != nil {
+			writeErr(w, http.StatusBadGateway, "无法获取飞牛授权配置，请检查 FN ID 是否正确："+fetchErr.Error())
+			return
+		}
+	}
+	if appID == "" {
+		writeErr(w, http.StatusBadGateway, "当前飞牛系统未开启快捷授权，请改用账号登录")
 		return
 	}
 
-	payload, _ := json.Marshal(map[string]any{
-		"app_name": "trimemedia-web",
-		"username": username,
-		"password": body.Password,
+	// 将 state 与 targetBase 存入短时 HttpOnly Cookie，保持 redirect_uri 干净无 query 参数（与手机端 /v/oauth/result 完全一致）
+	state := issueOAuthState()
+	setOAuthCtxCookie(w, r, state, targetBase)
+
+	callback := origin + "/v/oauth/result"
+	signinURL := targetBase + "/signin?client_id=" + url.QueryEscape(appID) +
+		"&redirect_uri=" + url.QueryEscape(callback)
+
+	log.Printf("[webapp-fnid] 发起 FN ID 官方页登录跳转 (target=%s callback=%s)", targetBase, callback)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"signin_url": signinURL,
+		"target":     targetBase,
+		"callback":   callback,
 	})
-	hdr := make(http.Header)
-	if authx := genAuthx("/v/api/v1/login", string(payload)); authx != "" {
-		hdr.Set("Authx", authx)
-	}
-	hdr.Set("Content-Type", "application/json")
-	hdr.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anibox")
-
-	targetU, _ := url.Parse(targetBase)
-	targetHost := ""
-	if targetU != nil {
-		targetHost = targetU.Hostname()
-	}
-
-	resp, err := b.doFnOSRequest(ctx, b.fnClient, http.MethodPost, strings.TrimRight(targetBase, "/")+"/v/api/v1/login", payload, hdr, targetHost)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "无法连接 FN ID 对应的飞牛服务："+err.Error())
-		return
-	}
-	defer resp.Body.Close()
-
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var out map[string]any
-	_ = json.Unmarshal(data, &out)
-
-	if c, ok := out["code"].(float64); ok && c == 0 {
-		tok := ""
-		if dataObj, ok := out["data"].(map[string]any); ok {
-			if t, ok := dataObj["token"].(string); ok && strings.TrimSpace(t) != "" {
-				tok = strings.TrimSpace(t)
-				delete(dataObj, "token")
-				if cleaned, err := json.Marshal(out); err == nil {
-					data = cleaned
-				}
-			}
-		}
-		if tok == "" {
-			for _, sc := range resp.Cookies() {
-				if strings.EqualFold(sc.Name, "Trim-MC-token") && strings.TrimSpace(sc.Value) != "" {
-					tok = strings.TrimSpace(sc.Value)
-					break
-				}
-			}
-		}
-		if tok != "" {
-			b.saveFnTokenFor(w, r, tok)
-			if dataObj, ok := out["data"].(map[string]any); ok {
-				g, u := extractFnUserIdentityFromMap(dataObj)
-				if u == "" {
-					u = username
-				}
-				b.cacheTokenIdentity(tok, g, u)
-			} else {
-				b.cacheTokenIdentity(tok, "", username)
-			}
-			log.Printf("[webapp-fnid] FN ID 登录成功 (fnId=%s user=%s mode=%s target=%s)", fnID, username, b.AccountMode(), targetBase)
-		}
-	}
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
 }

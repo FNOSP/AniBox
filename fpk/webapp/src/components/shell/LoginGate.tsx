@@ -1,7 +1,7 @@
 // LoginGate —— 飞牛影视登录页：全屏背景图 + 透明 PNG Logo + 液态玻璃窗口 + 账号/FN ID 双模式登录。
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Cloud, Eye, EyeOff, User } from "lucide-react";
+import { Cloud, ExternalLink, Eye, EyeOff, User } from "lucide-react";
 import { invoke } from "@/platform";
 import "./LoginGate.css";
 
@@ -102,13 +102,42 @@ export function LoginGate({
     async (e?: React.FormEvent) => {
       e?.preventDefault();
       if (busy) return;
-      const u = username.trim();
-      const fid = fnId.trim();
-      if (tab === "fnid" && !fid) {
-        setState("err");
-        setErrMsg("请填写 FN ID");
+      if (tab === "fnid") {
+        const fid = fnId.trim();
+        if (!fid) {
+          setState("err");
+          setErrMsg("请填写 FN ID");
+          return;
+        }
+        setState("busy");
+        setErrMsg("");
+        try {
+          const res = await fetch("/app/anibox/api/bridge/webapp/fnid-oauth-start", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fnId: fid, origin: location.origin }),
+          });
+          const data = (await res.json().catch(() => null)) as
+            | { ok?: boolean; signin_url?: string; error?: string; message?: string }
+            | null;
+          if (!res.ok || !data?.signin_url) {
+            setState("err");
+            setErrMsg(String(data?.error || data?.message || `获取飞牛登录页失败（HTTP ${res.status}）`));
+            return;
+          }
+          location.href = data.signin_url;
+          return;
+        } catch (ex) {
+          setState("err");
+          setErrMsg(String(ex instanceof Error ? ex.message : ex));
+        } finally {
+          setState((prev) => (prev === "busy" ? "idle" : prev));
+        }
         return;
       }
+
+      const u = username.trim();
       if (!u || !password) {
         setState("err");
         setErrMsg("请填写飞牛账号与密码");
@@ -117,30 +146,6 @@ export function LoginGate({
       setState("busy");
       setErrMsg("");
       try {
-        if (tab === "fnid") {
-          const res = await fetch("/app/anibox/api/bridge/webapp/fnid-login", {
-            method: "POST",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ fnId: fid, username: u, password }),
-          });
-          const data = (await res.json().catch(() => null)) as
-            | { code?: number; msg?: string; error?: string; message?: string }
-            | null;
-          if (!res.ok || !data) {
-            setState("err");
-            setErrMsg(String(data?.error || data?.msg || data?.message || `FN ID 登录失败（HTTP ${res.status}）`));
-            return;
-          }
-          if (typeof data.code === "number" && data.code !== 0) {
-            setState("err");
-            setErrMsg(String(data.error || data.msg || data.message || `登录失败（code=${data.code}）`));
-            return;
-          }
-          onSuccess();
-          return;
-        }
-
         const r = await invoke<{ code?: number; msg?: string; error?: string; message?: string }>("webapp_login", {
           username: u,
           password,
@@ -249,40 +254,50 @@ export function LoginGate({
               type="text"
               value={fnId}
               autoComplete="off"
-              placeholder="FN ID（例如 mynas）"
+              placeholder="输入 FN ID"
               onChange={(e) => setFnId(e.target.value)}
             />
-          ) : null}
-          <input
-            className="lg-field"
-            type="text"
-            value={username}
-            autoComplete="username"
-            placeholder="飞牛账号"
-            onChange={(e) => setUsername(e.target.value)}
-          />
-          <div className="lg-input-wrap">
-            <input
-              className="lg-field has-toggle"
-              type={showPwd ? "text" : "password"}
-              value={password}
-              autoComplete="current-password"
-              placeholder="密码"
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <button
-              type="button"
-              className="lg-pwd-toggle"
-              aria-label={showPwd ? "隐藏密码" : "显示密码"}
-              onClick={() => setShowPwd((v) => !v)}
-            >
-              {showPwd ? <EyeOff size={16} strokeWidth={1.8} /> : <Eye size={16} strokeWidth={1.8} />}
-            </button>
-          </div>
+          ) : (
+            <>
+              <input
+                className="lg-field"
+                type="text"
+                value={username}
+                autoComplete="username"
+                placeholder="飞牛账号"
+                onChange={(e) => setUsername(e.target.value)}
+              />
+              <div className="lg-input-wrap">
+                <input
+                  className="lg-field has-toggle"
+                  type={showPwd ? "text" : "password"}
+                  value={password}
+                  autoComplete="current-password"
+                  placeholder="密码"
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="lg-pwd-toggle"
+                  aria-label={showPwd ? "隐藏密码" : "显示密码"}
+                  onClick={() => setShowPwd((v) => !v)}
+                >
+                  {showPwd ? <EyeOff size={16} strokeWidth={1.8} /> : <Eye size={16} strokeWidth={1.8} />}
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
         <button type="submit" className="lg-primary" disabled={busy}>
-          {state === "busy" ? (tab === "fnid" ? "连接并登录中…" : "登录中…") : "登录"}
+          {tab === "fnid" ? (
+            <>
+              <span>{state === "busy" ? "正在跳转飞牛登录…" : "前往飞牛登录"}</span>
+              {state !== "busy" ? <ExternalLink size={14} strokeWidth={2.1} aria-hidden="true" /> : null}
+            </>
+          ) : (
+            <span>{state === "busy" ? "登录中…" : "登录"}</span>
+          )}
         </button>
       </form>
     </div>

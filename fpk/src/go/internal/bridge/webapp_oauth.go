@@ -274,7 +274,7 @@ func (b *Bridge) handleWebappOAuthStart(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// HandleWebappOAuthCallback GET /app/anibox/oauth/result?code=xxx[&state=yyy]
+// HandleWebappOAuthCallback GET /v/oauth/result?code=xxx 或 /app/anibox/oauth/result?code=xxx[&state=yyy]
 func (b *Bridge) HandleWebappOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -283,6 +283,11 @@ func (b *Bridge) HandleWebappOAuthCallback(w http.ResponseWriter, r *http.Reques
 	q := r.URL.Query()
 	code := strings.TrimSpace(q.Get("code"))
 	state := strings.TrimSpace(q.Get("state"))
+	cookieState, targetBase := readOAuthCtxCookie(r)
+	setOAuthCtxCookie(w, r, "", "")
+	if state == "" {
+		state = cookieState
+	}
 	if code == "" {
 		if errParam := strings.TrimSpace(q.Get("error")); errParam != "" {
 			http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape("授权未完成："+errParam), http.StatusFound)
@@ -293,11 +298,15 @@ func (b *Bridge) HandleWebappOAuthCallback(w http.ResponseWriter, r *http.Reques
 	}
 	if state != "" && !consumeOAuthState(state) {
 		log.Printf("[webapp-oauth] state 已过期或不匹配")
-		http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape("授权状态已过期，请重新点击快捷授权或使用账号密码登录"), http.StatusFound)
+		http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape("授权状态已过期，请重新点击前往飞牛登录"), http.StatusFound)
 		return
 	}
 
-	tok, apiCode, msg, err := b.oauthTokenByCode(r, code)
+	tok, apiCode, msg, err := b.oauthTokenByCode(r, code, targetBase)
+	if err != nil && targetBase != "" {
+		// 若 FN ID 中继换票网络波动，回退本机上游再试一次
+		tok, apiCode, msg, err = b.oauthTokenByCode(r, code, "")
+	}
 	if err != nil {
 		log.Printf("[webapp-oauth] 换票网络失败: %v", err)
 		http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape("连接飞牛授权服务失败："+err.Error()), http.StatusFound)
@@ -305,16 +314,18 @@ func (b *Bridge) HandleWebappOAuthCallback(w http.ResponseWriter, r *http.Reques
 	}
 	if apiCode != 0 || tok == "" {
 		log.Printf("[webapp-oauth] 换票失败: code=%d msg=%s", apiCode, msg)
-		http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape(fmt.Sprintf("快捷授权换票失败（code=%d %s），请重试或使用账号密码登录", apiCode, msg)), http.StatusFound)
+		http.Redirect(w, r, "/app/anibox/web/?oauth_err="+url.QueryEscape(fmt.Sprintf("授权换票失败（code=%d %s），请重试或改用账号登录", apiCode, msg)), http.StatusFound)
 		return
 	}
 
 	b.saveFnTokenFor(w, r, tok)
-	log.Printf("[webapp-oauth] 飞牛快捷授权成功并保存 token (len=%d)", len(tok))
+	// 立即解析并缓存当前飞牛用户身份，保证多人模式下首屏数据严格隔离
+	b.resolveTokenIdentity(r, tok)
+	log.Printf("[webapp-oauth] 飞牛官方页授权成功 (mode=%s len=%d)", b.AccountMode(), len(tok))
 	http.Redirect(w, r, "/app/anibox/web/", http.StatusFound)
 }
 
-func (b *Bridge) oauthTokenByCode(r *http.Request, code string) (string, int, string, error) {
+func (b *Bridge) oauthTokenByCode(r *http.Request, code, overrideBase string) (string, int, string, error) {
 	payload, _ := json.Marshal(map[string]any{"source": "Trim-NAS", "code": code})
 	hdr := make(http.Header)
 	if authx := genAuthx("/v/api/v1/auth", string(payload)); authx != "" {
@@ -327,12 +338,18 @@ func (b *Bridge) oauthTokenByCode(r *http.Request, code string) (string, int, st
 			hdr.Set("Cookie", c)
 		}
 	}
+	base := strings.TrimRight(strings.TrimSpace(overrideBase), "/")
+	if base == "" {
+		base = strings.TrimRight(b.effectiveUpstream(), "/")
+	}
 	hostHeader := ""
-	if r != nil {
+	if u, err := url.Parse(base); err == nil && u.Host != "" && !isLoopbackHostname(u.Hostname()) {
+		hostHeader = u.Hostname()
+	} else if r != nil {
 		hostHeader = stripHostPort(r.Host)
 	}
 	ctx := r.Context()
-	resp, err := b.doFnOSRequest(ctx, b.fnClient, http.MethodPost, b.effectiveUpstream()+"/v/api/v1/auth", payload, hdr, hostHeader)
+	resp, err := b.doFnOSRequest(ctx, b.fnClient, http.MethodPost, base+"/v/api/v1/auth", payload, hdr, hostHeader)
 	if err != nil {
 		return "", 0, "", err
 	}

@@ -1,38 +1,36 @@
-/* ══════════════ [lc-1513] 页面转场动画（进入右入 / 返回右出 + 底页轻归位）══════════════
-   view-pane / webrs 二级视图 / 详情页标签页共用。时长刻意短（~0.2s）——
-   转场是反馈不是表演。prefers-reduced-motion 时全关（用户系统设置）。 */
+/* ══════════════ [lc-1513] 页面转场动画 ══════════════
+   · 局部子视图（webrs 二级视图 / 详情页标签页）沿用轻滑淡入（viewIn / viewOut）；
+   · 全屏 .view-pane（详情页 / 库 / 观影记录 / 演员页）改为原地纯淡入淡出（paneFadeIn / paneFadeOut），
+     不做横向 translateX 偏移：全屏贴边画面做水平位移会与静止的顶栏/胶囊产生左右错位与露边抖动。
+     返回首页时底层首页完全静止在原位，上方退场页在 z-index: 42 原地平滑淡出揭开。 */
 @keyframes viewIn {
   from { opacity: 0; transform: translateX(14px); }
   to   { opacity: 1; transform: none; }
 }
 @keyframes viewOut {
   from { opacity: 1; transform: translateX(0); }
-  to   { opacity: 0; transform: translateX(18px); }
+  to   { opacity: 0; transform: translateX(14px); }
 }
-/* 返回底层常驻页（首页/发现/库）专用：保持 opacity:1 不闪底色，仅做克制的左侧归位微移，
-   与上方退场页向右滑出同向衔接，避免双层半透明叠加发灰或掉帧。 */
-@keyframes viewBack {
-  from { transform: translateX(-10px); }
-  to   { transform: none; }
+@keyframes paneFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes paneFadeOut {
+  from { opacity: 1; }
+  to   { opacity: 0; }
 }
 .view-in {
   animation: viewIn var(--dur-page) var(--ease-enter) both;
-  will-change: opacity, transform;
 }
 .view-out {
   animation: viewOut var(--dur-move) var(--ease-enter) both;
-  will-change: opacity, transform;
 }
-.view-back {
-  animation: viewBack var(--dur-move) var(--ease-enter) both;
-  will-change: transform;
+.view-pane.view-in {
+  animation: paneFadeIn var(--dur-move) var(--ease-enter) both;
+  will-change: opacity;
 }
-/* [lc-1649] 退场的 view-pane 必须**脱离文档流**。
-   详情/库/记录页退场的那 ~200ms 里，目标页（home/discover）同时也已经是 .active，
-   两个 `flex: 1` 的兄弟在 .view-stack（flex-direction: column）里会被**上下对半劈开** ——
-   用户看到的就是「返回时画面裂成上下两半」。与首页↔发现的 .leaving 用同一套做法：
-   absolute 叠在进入侧之上，不改列布局；z-index: 42 高于 .navbar(40) 且低于侧栏(45)/顶栏(50)，
-   避免顶部胶囊先一步穿透未退完的详情页提前闪现。 */
+/* [lc-1649] 退场的 view-pane 叠在目标页与 .navbar(40) 之上（z-index: 42 < 侧栏 45 / 顶栏 50），
+   原地平滑淡出把底下静止对齐的首页揭开，零位移、零错位、零露边。 */
 .view-pane.view-out {
   position: absolute;
   inset: 0;
@@ -42,9 +40,10 @@
   opacity: 1;
   z-index: 42;
   pointer-events: none;
+  animation: paneFadeOut var(--dur-move) var(--ease-enter) both;
+  will-change: opacity;
 }
-/* [lc-1649] 同一个道理，覆盖「切走的第一帧」：由 App 按 `view !== 本页` 直接挂 pane-exit，
-   从切走那一刻就脱离文档流并叠在进入侧上方。 */
+/* [lc-1649] 覆盖切走的第一帧，与 .view-out 保持同一层叠高度与脱流态。 */
 .view-pane.pane-exit {
   position: absolute;
   inset: 0;
@@ -61,7 +60,8 @@
 @media (prefers-reduced-motion: reduce) {
   .view-in,
   .view-out,
-  .view-back,
+  .view-pane.view-in,
+  .view-pane.view-out,
   .webrs-sub.view-in {
     animation: none;
     will-change: auto;

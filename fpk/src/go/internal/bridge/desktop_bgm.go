@@ -622,17 +622,17 @@ func (b *Bridge) bgmCmdMatch(a map[string]any) (any, error) {
 
 // ───────────────────────── 账号族（bgm_account.rs） ─────────────────────────
 
-func (b *Bridge) bgmToken() string   { return getSetting(b.cfg, "bgm_token") }
-func (b *Bridge) bgmUsername() string { return getSetting(b.cfg, "bgm_username") }
+func (b *Bridge) bgmTokenFor(r *http.Request) string    { return b.getUserSetting(r, "bgm_token") }
+func (b *Bridge) bgmUsernameFor(r *http.Request) string { return b.getUserSetting(r, "bgm_username") }
 
-func (b *Bridge) bgmRemember() bool {
-	v := getSetting(b.cfg, "bgm_remember")
+func (b *Bridge) bgmRememberFor(r *http.Request) bool {
+	v := b.getUserSetting(r, "bgm_remember")
 	return v == "" || v == "1" || v == "true"
 }
 
-// bgmCollectTable 本地追番表（桌面 bgm-collect.json → config 键 bgm_collect）。
-func (b *Bridge) bgmCollectTable() map[string]map[string]any {
-	raw := getSetting(b.cfg, "bgm_collect")
+// bgmCollectTableFor 本地追番表（单人模式读 bgm_collect，多人模式按用户隔离）。
+func (b *Bridge) bgmCollectTableFor(r *http.Request) map[string]map[string]any {
+	raw := b.getUserSetting(r, "bgm_collect")
 	if raw == "" {
 		return map[string]map[string]any{}
 	}
@@ -643,9 +643,9 @@ func (b *Bridge) bgmCollectTable() map[string]map[string]any {
 	return m
 }
 
-func (b *Bridge) bgmCollectSave(m map[string]map[string]any) {
+func (b *Bridge) bgmCollectSaveFor(r *http.Request, m map[string]map[string]any) {
 	raw, _ := json.Marshal(m)
-	_ = b.cfg.SetSetting("bgm_collect", string(raw))
+	_ = b.setUserSetting(r, "bgm_collect", string(raw))
 }
 
 func bgmCollectLabel(kind int64) string {
@@ -698,24 +698,24 @@ func bgmAPIErrorText(err error) string {
 	return msg
 }
 
-func (b *Bridge) bgmCmdAccountStatus() (any, error) {
-	token := b.bgmToken()
+func (b *Bridge) bgmCmdAccountStatus(r *http.Request) (any, error) {
+	token := b.bgmTokenFor(r)
 	if token == "" {
-		return map[string]any{"bound": false, "verified": false, "username": b.bgmUsername(), "error": "", "remember": b.bgmRemember()}, nil
+		return map[string]any{"bound": false, "verified": false, "username": b.bgmUsernameFor(r), "error": "", "remember": b.bgmRememberFor(r)}, nil
 	}
 	if username, err := b.bgmMe(token); err == nil {
-		if b.bgmUsername() == "" && username != "" {
-			_ = b.cfg.SetSetting("bgm_username", username)
+		if b.bgmUsernameFor(r) == "" && username != "" {
+			_ = b.setUserSetting(r, "bgm_username", username)
 		}
-		return map[string]any{"bound": true, "verified": true, "username": username, "error": "", "remember": b.bgmRemember()}, nil
+		return map[string]any{"bound": true, "verified": true, "username": username, "error": "", "remember": b.bgmRememberFor(r)}, nil
 	} else if msg := bgmAPIErrorText(err); strings.Contains(msg, "过于频繁") || strings.Contains(msg, "拒绝访问") {
 		// 网络/风控失败不误判为未绑定
-		return map[string]any{"bound": true, "verified": false, "username": b.bgmUsername(), "error": msg, "remember": b.bgmRemember()}, nil
+		return map[string]any{"bound": true, "verified": false, "username": b.bgmUsernameFor(r), "error": msg, "remember": b.bgmRememberFor(r)}, nil
 	}
-	return map[string]any{"bound": true, "verified": false, "username": b.bgmUsername(), "error": bgmAPIErrorText(errors.New("HTTP 401")), "remember": b.bgmRemember()}, nil
+	return map[string]any{"bound": true, "verified": false, "username": b.bgmUsernameFor(r), "error": bgmAPIErrorText(errors.New("HTTP 401")), "remember": b.bgmRememberFor(r)}, nil
 }
 
-func (b *Bridge) bgmCmdAccountBind(a map[string]any) (any, error) {
+func (b *Bridge) bgmCmdAccountBind(r *http.Request, a map[string]any) (any, error) {
 	token := strings.TrimSpace(strOf(a["token"]))
 	if token == "" {
 		return nil, errors.New("Token 不能为空")
@@ -728,9 +728,9 @@ func (b *Bridge) bgmCmdAccountBind(a map[string]any) (any, error) {
 	if a["remember"] != nil {
 		remember = boolOf(a["remember"])
 	}
-	_ = b.cfg.SetSetting("bgm_token", token)
-	_ = b.cfg.SetSetting("bgm_username", username)
-	_ = b.cfg.SetSetting("bgm_remember", boolStr(remember))
+	_ = b.setUserSetting(r, "bgm_token", token)
+	_ = b.setUserSetting(r, "bgm_username", username)
+	_ = b.setUserSetting(r, "bgm_remember", boolStr(remember))
 	return map[string]any{"bound": true, "verified": true, "username": username, "error": "", "remember": remember}, nil
 }
 
@@ -741,25 +741,25 @@ func boolStr(v bool) string {
 	return "0"
 }
 
-func (b *Bridge) bgmCmdAccountUnbind() (any, error) {
-	_ = b.cfg.SetSetting("bgm_token", "")
-	_ = b.cfg.SetSetting("bgm_username", "")
+func (b *Bridge) bgmCmdAccountUnbind(r *http.Request) (any, error) {
+	_ = b.setUserSetting(r, "bgm_token", "")
+	_ = b.setUserSetting(r, "bgm_username", "")
 	return nil, nil
 }
 
-func (b *Bridge) bgmCmdSetRemember(a map[string]any) (any, error) {
+func (b *Bridge) bgmCmdSetRemember(r *http.Request, a map[string]any) (any, error) {
 	remember := boolOf(a["remember"])
-	_ = b.cfg.SetSetting("bgm_remember", boolStr(remember))
+	_ = b.setUserSetting(r, "bgm_remember", boolStr(remember))
 	if !remember {
 		// 与桌面一致：磁盘 token 净化（内存副本即本次进程，网页端无内存副本 → 直接清）
-		_ = b.cfg.SetSetting("bgm_token", "")
+		_ = b.setUserSetting(r, "bgm_token", "")
 	}
-	return b.bgmCmdAccountStatus()
+	return b.bgmCmdAccountStatus(r)
 }
 
-func (b *Bridge) bgmCmdCollectGet(a map[string]any) (any, error) {
+func (b *Bridge) bgmCmdCollectGet(r *http.Request, a map[string]any) (any, error) {
 	id := fmt.Sprint(int64Of(a["subjectId"]))
-	tbl := b.bgmCollectTable()
+	tbl := b.bgmCollectTableFor(r)
 	kind := int64(0)
 	updatedAt := int64(0)
 	if e, ok := tbl[id]; ok {
@@ -772,13 +772,13 @@ func (b *Bridge) bgmCmdCollectGet(a map[string]any) (any, error) {
 	}, nil
 }
 
-func (b *Bridge) bgmCmdCollectSet(a map[string]any) (any, error) {
+func (b *Bridge) bgmCmdCollectSet(r *http.Request, a map[string]any) (any, error) {
 	id := fmt.Sprint(int64Of(a["subjectId"]))
 	kind := int64Of(a["kind"])
-	tbl := b.bgmCollectTable()
+	tbl := b.bgmCollectTableFor(r)
 	if kind <= 0 {
 		delete(tbl, id)
-		b.bgmCollectSave(tbl)
+		b.bgmCollectSaveFor(r, tbl)
 		return map[string]any{"ok": true, "synced": true, "type": kind, "label": bgmCollectLabel(kind)}, nil
 	}
 	e := tbl[id]
@@ -798,9 +798,9 @@ func (b *Bridge) bgmCmdCollectSet(a map[string]any) (any, error) {
 	e["type"] = kind
 	e["updated_at"] = time.Now().Unix()
 	tbl[id] = e
-	b.bgmCollectSave(tbl)
+	b.bgmCollectSaveFor(r, tbl)
 
-	token := b.bgmToken()
+	token := b.bgmTokenFor(r)
 	if token == "" {
 		return nil, errors.New("未绑定 Bangumi 账号")
 	}
@@ -810,8 +810,8 @@ func (b *Bridge) bgmCmdCollectSet(a map[string]any) (any, error) {
 	return map[string]any{"ok": true, "synced": true, "type": kind, "label": bgmCollectLabel(kind)}, nil
 }
 
-func (b *Bridge) bgmCmdCollectStats() (any, error) {
-	tbl := b.bgmCollectTable()
+func (b *Bridge) bgmCmdCollectStats(r *http.Request) (any, error) {
+	tbl := b.bgmCollectTableFor(r)
 	byType := map[string]int64{}
 	byID := map[string]int64{}
 	list := []map[string]any{}
@@ -825,12 +825,12 @@ func (b *Bridge) bgmCmdCollectStats() (any, error) {
 	return map[string]any{"total": len(tbl), "byType": byType, "byId": byID, "list": list}, nil
 }
 
-func (b *Bridge) bgmCmdEpisodeWatched(a map[string]any) (any, error) {
+func (b *Bridge) bgmCmdEpisodeWatched(r *http.Request, a map[string]any) (any, error) {
 	episodeID := int64Of(a["episodeId"])
 	if episodeID <= 0 {
 		return nil, errors.New("缺少 episodeId")
 	}
-	token := b.bgmToken()
+	token := b.bgmTokenFor(r)
 	if token == "" {
 		return nil, errors.New("未绑定 Bangumi 账号")
 	}
@@ -845,7 +845,7 @@ func (b *Bridge) bgmCmdEpisodeWatched(a map[string]any) (any, error) {
 	return out, nil
 }
 
-func (b *Bridge) bgmCmdWatchingCovers(a map[string]any) (any, error) {
+func (b *Bridge) bgmCmdWatchingCovers(r *http.Request, a map[string]any) (any, error) {
 	limit := int64Of(a["limit"])
 	if limit <= 0 {
 		limit = 12
@@ -853,7 +853,7 @@ func (b *Bridge) bgmCmdWatchingCovers(a map[string]any) (any, error) {
 	if limit > 30 {
 		limit = 30
 	}
-	tbl := b.bgmCollectTable()
+	tbl := b.bgmCollectTableFor(r)
 	type entry struct {
 		id        int64
 		name, cov string
@@ -883,9 +883,9 @@ func (b *Bridge) bgmCmdWatchingCovers(a map[string]any) (any, error) {
 			needFetch = true
 		}
 	}
-	if needFetch && b.bgmToken() != "" {
-		if me, err := b.bgmMe(b.bgmToken()); err == nil && me != "" {
-			if raw, err2 := b.bgmCall(http.MethodGet, fmt.Sprintf("/v0/users/%s/collections?subject_type=2&type=3&limit=%d&offset=0", url.PathEscape(me), maxI64(int64(limit), 12)), b.bgmToken(), ""); err2 == nil {
+	if tok := b.bgmTokenFor(r); needFetch && tok != "" {
+		if me, err := b.bgmMe(tok); err == nil && me != "" {
+			if raw, err2 := b.bgmCall(http.MethodGet, fmt.Sprintf("/v0/users/%s/collections?subject_type=2&type=3&limit=%d&offset=0", url.PathEscape(me), maxI64(int64(limit), 12)), tok, ""); err2 == nil {
 				var v struct {
 					Data []any `json:"data"`
 				}
@@ -915,7 +915,7 @@ func (b *Bridge) bgmCmdWatchingCovers(a map[string]any) (any, error) {
 						tbl[idKey] = e2
 						entries = append(entries, entry{id: sid, name: name, cov: cover, updatedAt: int64Of(m["updated_at"])})
 					}
-					b.bgmCollectSave(tbl)
+					b.bgmCollectSaveFor(r, tbl)
 				}
 			}
 		}

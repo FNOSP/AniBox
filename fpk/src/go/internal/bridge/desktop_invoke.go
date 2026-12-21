@@ -68,33 +68,33 @@ func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, 
 	switch cmd {
 	/* ── trakt（desktop_trakt.go）── */
 	case "trakt_status":
-		return b.traktCmdStatus()
+		return b.traktCmdStatus(r)
 	case "trakt_set_credentials":
-		return b.traktCmdSetCredentials(a)
+		return b.traktCmdSetCredentials(r, a)
 	case "trakt_clear_credentials":
-		return b.traktCmdClearCredentials()
+		return b.traktCmdClearCredentials(r)
 	case "trakt_device_start":
 		return b.traktCmdDeviceStart()
 	case "trakt_device_poll":
-		return b.traktCmdDevicePoll(a)
+		return b.traktCmdDevicePoll(r, a)
 	case "trakt_disconnect":
-		return b.traktCmdDisconnect()
+		return b.traktCmdDisconnect(r)
 	case "trakt_discover":
 		return b.traktCmdDiscover(a)
 	case "trakt_calendar_week":
 		return b.traktCmdCalendarWeek(a, fnPost, r)
 	case "trakt_toggle_watch":
-		return b.traktCmdToggleWatch(a)
+		return b.traktCmdToggleWatch(r, a)
 	case "trakt_dismiss_continue":
-		return b.traktCmdDismissContinue(a)
+		return b.traktCmdDismissContinue(r, a)
 	case "trakt_watch_history":
-		return b.traktCmdWatchHistory(a)
+		return b.traktCmdWatchHistory(r, a)
 	case "trakt_user_stats":
-		return b.traktCmdUserStats(a)
+		return b.traktCmdUserStats(r, a)
 	case "trakt_scrobble":
-		return b.traktCmdScrobble(a)
+		return b.traktCmdScrobble(r, a)
 	case "trakt_sync_history":
-		return b.traktCmdSyncHistory(fnPost)
+		return b.traktCmdSyncHistory(r, fnPost)
 	case "trakt_tracking_overview":
 		return b.traktCmdTrackingOverview(a, fnPost, r)
 
@@ -127,23 +127,23 @@ func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, 
 	case "bgm_match_clear":
 		return b.bgmCmdMatchClear(a)
 	case "bgm_account_status":
-		return b.bgmCmdAccountStatus()
+		return b.bgmCmdAccountStatus(r)
 	case "bgm_account_bind":
-		return b.bgmCmdAccountBind(a)
+		return b.bgmCmdAccountBind(r, a)
 	case "bgm_account_unbind":
-		return b.bgmCmdAccountUnbind()
+		return b.bgmCmdAccountUnbind(r)
 	case "bgm_account_set_remember":
-		return b.bgmCmdSetRemember(a)
+		return b.bgmCmdSetRemember(r, a)
 	case "bgm_collect_get":
-		return b.bgmCmdCollectGet(a)
+		return b.bgmCmdCollectGet(r, a)
 	case "bgm_collect_set":
-		return b.bgmCmdCollectSet(a)
+		return b.bgmCmdCollectSet(r, a)
 	case "bgm_collect_stats":
-		return b.bgmCmdCollectStats()
+		return b.bgmCmdCollectStats(r)
 	case "bgm_episode_watched":
-		return b.bgmCmdEpisodeWatched(a)
+		return b.bgmCmdEpisodeWatched(r, a)
 	case "bgm_watching_covers":
-		return b.bgmCmdWatchingCovers(a)
+		return b.bgmCmdWatchingCovers(r, a)
 	case "bgm_person":
 		return b.handleBgmPerson(a)
 	case "bgm_person_works":
@@ -245,7 +245,7 @@ func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, 
 			guid := strings.TrimSpace(strOf(a["itemGuid"]))
 			action := strings.TrimSpace(strOf(a["action"]))
 			progress := jsNum(a["progress"])
-			if !b.traktConnected() || guid == "" || strings.HasPrefix(guid, "webrs:") ||
+			if !b.traktConnectedFor(r) || guid == "" || strings.HasPrefix(guid, "webrs:") ||
 				(action != "start" && action != "pause" && action != "stop") {
 				return map[string]any{"skipped": true}, nil
 			}
@@ -268,7 +268,7 @@ func (b *Bridge) desktopDispatch(r *http.Request, cmd string, a map[string]any, 
 			if strings.EqualFold(strOf(item["type"]), "movie") {
 				mt = "movie"
 			}
-			res, err := b.traktCmdScrobble(map[string]any{
+			res, err := b.traktCmdScrobble(r, map[string]any{
 				"action": action, "mediaType": mt, "tmdbId": tid, "progress": progress,
 				"season": item["season_number"], "episode": item["episode_number"],
 			})

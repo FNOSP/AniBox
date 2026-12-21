@@ -54,6 +54,7 @@ func main() {
 	destDir := flag.String("dest", envOr("TRIM_APPDEST", "."), "应用安装目录（payload 来源）")
 	upstreamFlag := flag.String("upstream", "", "回环上游地址覆盖（如 http://127.0.0.1:5666）")
 	versionFlag := flag.String("version", "", "应用版本号（缺省时按 TRIM_APPVER → manifest → 编译期注入 依次兜底）")
+	defaultAccountModeFlag := flag.String("default-account-mode", envOr("FNTV_ACCOUNT_MODE", ""), "首次安装默认账号模式（single / multi，仅当 config.json 未配置时生效）")
 	flag.Parse()
 
 	// [v1.8.0] 版本号不再写常量，运行时解析（打包器自动维护 manifest）。
@@ -66,6 +67,11 @@ func main() {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		log.Fatalf("load config %s: %v", cfgPath, err)
+	}
+	if dm := strings.ToLower(strings.TrimSpace(*defaultAccountModeFlag)); dm == "single" || dm == "multi" {
+		if cur, ok := cfg.GetSetting("account_mode"); !ok || strings.TrimSpace(cur) == "" {
+			_ = cfg.SetSetting("account_mode", dm)
+		}
 	}
 
 	// [v0.19.0] 前端诊断日志（client.log）按次清零：日志只保留本次运行的会话，

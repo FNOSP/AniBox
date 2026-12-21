@@ -25640,3 +25640,15 @@ esourcespp.asar`
   2. 归档产物：`D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `92E934A79A0FB74403A397C73290DACDF98C824A17569058742EB8D88763AD5C`）
 - 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`
 - 验证：`:app-mobile:assembleDebug` 构建通过；已覆盖安装至模拟器 `127.0.0.1:16384` 并冷启动拉起（PID `13692`）
+
+
+## lc-2997
+
+- 时间：2026-12-21 14:29
+- 摘要：
+  1. 账号使用模式与多用户隔离核心（方案 B）：新增 `webapp_account_mode.go`，支持 `multi`（多人使用：账号仅存各自浏览器本地 HttpOnly Cookie `anibox_fn_token`，基于当前飞牛用户 `guid`/`username` 派生隔离作用域）与 `single`（单人直连：服务端共享会话供局域网新设备免密复用），提供 `GET/POST /app/anibox/api/bridge/webapp/account-mode` 实时切换并同步清理/回填服务端共享 token。
+  2. 全量个人数据按人隔离：`watch_history.go`（观影记录/年度报告/个人评分）、`community_invoke.go` / `community_images.go`（社区会话与设备码）、`desktop_feedback.go`（反馈工单索引）、`desktop_bgm.go`（Bangumi 绑定与追番表）、`desktop_trakt.go` / `desktop_trakt_tracking.go`（Trakt 授权、历史、统计与追剧订阅）全部接入 `UserScopeKey(r)` 与用户隔离键（`user_pref:<scope>:*`，其中 token/secret 自动加密落盘）。
+  3. 安装/升级向导与启动透传：`fpk/wizard/install` 与 `fpk/wizard/upgrade` 新增「账号使用模式」单选配置（新装默认多人使用，升级默认保持当前设置不变）；`fpk/cmd/install_callback` 落盘 `FNTV_ACCOUNT_MODE` 至 `wizard.env`，`fpk/cmd/main` 启动透传 `--default-account-mode` 并在 `main.go` 仅于 `config.json` 未设置时初始化，不覆盖用户在设置页修改的值。
+  4. 设置页即时切换：`AccountSourcesSection.tsx` 在「飞牛影视账号」分组新增「使用模式」分段胶囊（多人使用 / 单人直连），切换后即时生效并自动刷新第三方同步账号状态。
+- 主要文件：`fpk/src/go/internal/bridge/webapp_account_mode.go`、`fpk/src/go/internal/bridge/webapp_login.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/bridge/watch_history.go`、`fpk/src/go/internal/bridge/community_invoke.go`、`fpk/src/go/internal/bridge/community_images.go`、`fpk/src/go/internal/bridge/desktop_bgm.go`、`fpk/src/go/internal/bridge/desktop_trakt.go`、`fpk/src/go/internal/bridge/desktop_trakt_tracking.go`、`fpk/src/go/internal/bridge/desktop_feedback.go`、`fpk/src/go/internal/bridge/desktop_invoke.go`、`fpk/src/go/internal/config/config.go`、`fpk/src/go/cmd/fntvplus/main.go`、`fpk/wizard/install`、`fpk/wizard/upgrade`、`fpk/cmd/install_callback`、`fpk/cmd/main`、`fpk/webapp/src/components/settings/AccountSourcesSection.tsx`
+- 验证：`go test ./internal/bridge -run 'TestAccountMode|TestWebappLogin|TestWebappUpdateCheck' -v` 与 `go test ./internal/config`、`go build ./...` 全部通过；`fpk/webapp` `tsc --noEmit -p tsconfig.build.json && vite build` 通过；`wizard/install` 与 `wizard/upgrade` JSON 校验通过

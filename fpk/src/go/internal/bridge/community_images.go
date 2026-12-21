@@ -36,7 +36,7 @@ func (b *Bridge) communityImageUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	scope, allowLegacy := communityReqScope(r)
+	scope, allowLegacy := b.communityReqScope(r)
 	s := b.communitySessionGetFor(scope, allowLegacy)
 	if s == nil {
 		writeErr(w, http.StatusOK, "请先登录社区账号")
@@ -147,7 +147,7 @@ func (b *Bridge) communityImageUpload(w http.ResponseWriter, r *http.Request) {
 
 // communityImageData 反馈私有图 → base64 data URL（Rust community_images.rs:537 同口径）。
 func (b *Bridge) communityImageData(w http.ResponseWriter, r *http.Request) {
-	scope, allowLegacy := communityReqScope(r)
+	scope, allowLegacy := b.communityReqScope(r)
 	s := b.communitySessionGetFor(scope, allowLegacy)
 	if s == nil {
 		writeErr(w, http.StatusOK, "请先登录社区账号")

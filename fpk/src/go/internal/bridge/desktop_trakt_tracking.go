@@ -242,8 +242,8 @@ func containsI64(arr []int64, v int64) bool {
 // traktCmdTrackingOverview 追剧页主数据源（合并 Trakt + 本地订阅 + 飞牛媒体库在更剧集，并严格剔除已完结项）。
 func (b *Bridge) traktCmdTrackingOverview(a map[string]any, fnPost fnOSPostFunc, r *http.Request) (any, error) {
 	force := boolOf(a["force"])
-	slug := b.traktUserSlug()
-	scope := watchScopeFromRequest(r)
+	slug := b.traktUserSlugFor(r)
+	scope := b.watchScopeFromRequest(r)
 	cacheKey := "json:trakt:tracking:v3:" + scope + ":" + slug
 	if !force {
 		if c := traktMemCache.get(cacheKey, 4*time.Hour); c != nil {
@@ -251,11 +251,11 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any, fnPost fnOSPostFunc,
 		}
 	}
 	today := todayYmd()
-	localSubs := b.traktSubsGet()
+	localSubs := b.traktSubsGetFor(r)
 	libTVIDs := b.collectOngoingLibraryTVIDs(scope, force, fnPost)
 
 	// 未连接 Trakt：本地订阅 ∪ 飞牛媒体库自动识别的在更剧集（仅保留真正在更/待播，不混入已完结老剧）
-	if !b.traktConnected() {
+	if !b.traktConnectedFor(r) {
 		reqs := [][2]any{}
 		seenReq := map[string]bool{}
 		pushReq := func(mt string, tid int64) {
@@ -352,7 +352,7 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any, fnPost fnOSPostFunc,
 	}
 	for _, p := range paths {
 		go func(p string) {
-			st, raw, err := b.traktReqRaw(http.MethodGet, p, "")
+			st, raw, err := b.traktReqRawFor(r, http.MethodGet, p, "")
 			ch <- resT{st, raw, err}
 		}(p)
 	}
@@ -424,7 +424,7 @@ func (b *Bridge) traktCmdTrackingOverview(a map[string]any, fnPost fnOSPostFunc,
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				st, raw, err := b.traktReqRaw(http.MethodGet, fmt.Sprintf("/shows/%d/progress/watched?hidden=false&specials=false", tid), "")
+				st, raw, err := b.traktReqRawFor(r, http.MethodGet, fmt.Sprintf("/shows/%d/progress/watched?hidden=false&specials=false", tid), "")
 				if err == nil && st < 400 {
 					var v map[string]any
 					if json.Unmarshal(raw, &v) == nil {

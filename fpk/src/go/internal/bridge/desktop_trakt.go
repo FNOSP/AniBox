@@ -25,8 +25,56 @@ const (
 
 var traktMemCache = &syncMapTTL{}
 
-// traktReqRaw 直连 Trakt API（字节级响应，支持数组返回值；401 自动刷新一次重试）。
-func (b *Bridge) traktReqRaw(method, path, body string) (int, []byte, error) {
+func (b *Bridge) traktTokenFor(r *http.Request) string     { return b.getUserSetting(r, "trakt_access_token") }
+func (b *Bridge) traktRefreshFor(r *http.Request) string   { return b.getUserSetting(r, "trakt_refresh_token") }
+func (b *Bridge) traktExpiresAtFor(r *http.Request) string { return b.getUserSetting(r, "trakt_expires_at") }
+
+func (b *Bridge) traktRefreshTokenFor(r *http.Request) bool {
+	rt := b.traktRefreshFor(r)
+	if rt == "" {
+		return false
+	}
+	payload := map[string]any{
+		"refresh_token": rt,
+		"client_id":     b.traktClientID(),
+		"grant_type":    "refresh_token",
+	}
+	if sec := b.traktSecret(); sec != "" {
+		payload["client_secret"] = sec
+	}
+	req, err := http.NewRequest(http.MethodPost, traktAuth+"/oauth/token", strings.NewReader(mustJSONCommunity(payload)))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var tok struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int64  `json:"expires_in"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tok) != nil || tok.AccessToken == "" {
+		return false
+	}
+	_ = b.setUserSetting(r, "trakt_access_token", tok.AccessToken)
+	if tok.RefreshToken != "" {
+		_ = b.setUserSetting(r, "trakt_refresh_token", tok.RefreshToken)
+	}
+	if tok.ExpiresIn > 0 {
+		_ = b.setUserSetting(r, "trakt_expires_at", fmt.Sprintf("%d", time.Now().Add(time.Duration(tok.ExpiresIn)*time.Second).UnixMilli()))
+	}
+	return true
+}
+
+// traktReqRawFor 直连 Trakt API（按请求用户作用域取 token，401 自动刷新一次重试）。
+func (b *Bridge) traktReqRawFor(r *http.Request, method, path, body string) (int, []byte, error) {
 	call := func() (int, []byte, error) {
 		req, err := http.NewRequest(method, traktAPI+path, strings.NewReader(body))
 		if err != nil {
@@ -35,7 +83,7 @@ func (b *Bridge) traktReqRaw(method, path, body string) (int, []byte, error) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("trakt-api-version", "2")
 		req.Header.Set("trakt-api-key", b.traktClientID())
-		if tk := b.traktToken(); tk != "" {
+		if tk := b.traktTokenFor(r); tk != "" {
 			req.Header.Set("Authorization", "Bearer "+tk)
 		}
 		resp, err := b.client.Do(req)
@@ -51,7 +99,7 @@ func (b *Bridge) traktReqRaw(method, path, body string) (int, []byte, error) {
 		return 0, nil, err
 	}
 	if st == http.StatusUnauthorized {
-		if b.traktRefreshToken() {
+		if b.traktRefreshTokenFor(r) {
 			st, data, err = call()
 			if err != nil {
 				return 0, nil, err
@@ -61,17 +109,23 @@ func (b *Bridge) traktReqRaw(method, path, body string) (int, []byte, error) {
 	return st, data, nil
 }
 
-func (b *Bridge) traktConnected() bool { return b.traktToken() != "" || b.traktRefresh() != "" }
+func (b *Bridge) traktReqRaw(method, path, body string) (int, []byte, error) {
+	return b.traktReqRawFor(nil, method, path, body)
+}
 
-func (b *Bridge) traktUserSlug() string {
-	if s := getSetting(b.cfg, "trakt_user_slug"); s != "" {
+func (b *Bridge) traktConnectedFor(r *http.Request) bool {
+	return b.traktTokenFor(r) != "" || b.traktRefreshFor(r) != ""
+}
+
+func (b *Bridge) traktUserSlugFor(r *http.Request) string {
+	if s := b.getUserSetting(r, "trakt_user_slug"); s != "" {
 		return s
 	}
 	return "me"
 }
 
-// traktPublicStatusV2 桌面 public_status 形状。
-func (b *Bridge) traktPublicStatusV2() map[string]any {
+// traktPublicStatusV2For 桌面 public_status 形状（按用户作用域隔离）。
+func (b *Bridge) traktPublicStatusV2For(r *http.Request) map[string]any {
 	id := b.traktClientID()
 	source := "builtin"
 	if id != "" && id != traktBuiltinClientID {
@@ -79,37 +133,40 @@ func (b *Bridge) traktPublicStatusV2() map[string]any {
 	}
 	return map[string]any{
 		"configured":     true,
-		"connected":      b.traktConnected(),
-		"username":       getSetting(b.cfg, "trakt_username"),
-		"userSlug":       getSetting(b.cfg, "trakt_user_slug"),
+		"connected":      b.traktConnectedFor(r),
+		"username":       b.getUserSetting(r, "trakt_username"),
+		"userSlug":       b.getUserSetting(r, "trakt_user_slug"),
 		"clientSource":   source,
 		"customClientId": getSetting(b.cfg, "trakt_client_id"),
-		"expiresAt":      toInt64(b.traktExpiresAt()),
+		"expiresAt":      toInt64(b.traktExpiresAtFor(r)),
 	}
 }
 
-func (b *Bridge) traktCmdStatus() (any, error) { return b.traktPublicStatusV2(), nil }
+func (b *Bridge) traktCmdStatus(r *http.Request) (any, error) { return b.traktPublicStatusV2For(r), nil }
 
-func (b *Bridge) traktCmdSetCredentials(a map[string]any) (any, error) {
+func (b *Bridge) traktCmdSetCredentials(r *http.Request, a map[string]any) (any, error) {
 	clientID := strings.TrimSpace(strOf(a["clientId"]))
 	if clientID == "" {
 		return nil, errors.New("Client ID 不能为空")
 	}
 	if clientID != b.traktClientID() {
 		for _, k := range []string{"trakt_access_token", "trakt_refresh_token", "trakt_expires_at", "trakt_username", "trakt_user_slug"} {
-			_ = b.cfg.SetSetting(k, "")
+			_ = b.setUserSetting(r, k, "")
 		}
 	}
 	_ = b.cfg.SetSetting("trakt_client_id", clientID)
 	_ = b.cfg.SetSetting("trakt_client_secret", strOf(a["clientSecret"]))
-	return b.traktPublicStatusV2(), nil
+	return b.traktPublicStatusV2For(r), nil
 }
 
-func (b *Bridge) traktCmdClearCredentials() (any, error) {
-	for _, k := range []string{"trakt_access_token", "trakt_refresh_token", "trakt_expires_at", "trakt_username", "trakt_user_slug", "trakt_client_id", "trakt_client_secret"} {
+func (b *Bridge) traktCmdClearCredentials(r *http.Request) (any, error) {
+	for _, k := range []string{"trakt_access_token", "trakt_refresh_token", "trakt_expires_at", "trakt_username", "trakt_user_slug"} {
+		_ = b.setUserSetting(r, k, "")
+	}
+	for _, k := range []string{"trakt_client_id", "trakt_client_secret"} {
 		_ = b.cfg.SetSetting(k, "")
 	}
-	return b.traktPublicStatusV2(), nil
+	return b.traktPublicStatusV2For(r), nil
 }
 
 func (b *Bridge) traktCmdDeviceStart() (any, error) {
@@ -135,7 +192,7 @@ func (b *Bridge) traktCmdDeviceStart() (any, error) {
 	return out, nil
 }
 
-func (b *Bridge) traktCmdDevicePoll(a map[string]any) (any, error) {
+func (b *Bridge) traktCmdDevicePoll(r *http.Request, a map[string]any) (any, error) {
 	code := strings.TrimSpace(strOf(a["deviceCode"]))
 	payload := map[string]any{"code": code, "client_id": b.traktClientID()}
 	if sec := b.traktSecret(); sec != "" {
@@ -157,12 +214,12 @@ func (b *Bridge) traktCmdDevicePoll(a map[string]any) (any, error) {
 				ExpiresIn    int64  `json:"expires_in"`
 			}
 			if json.Unmarshal(raw, &tok) == nil && tok.AccessToken != "" {
-				_ = b.cfg.SetSetting("trakt_access_token", tok.AccessToken)
+				_ = b.setUserSetting(r, "trakt_access_token", tok.AccessToken)
 				if tok.RefreshToken != "" {
-					_ = b.cfg.SetSetting("trakt_refresh_token", tok.RefreshToken)
+					_ = b.setUserSetting(r, "trakt_refresh_token", tok.RefreshToken)
 				}
-				_ = b.cfg.SetSetting("trakt_expires_at", fmt.Sprintf("%d", time.Now().Add(time.Duration(tok.ExpiresIn)*time.Second).UnixMilli()))
-				if _, data, e2 := b.traktReqRaw(http.MethodGet, "/users/settings", ""); e2 == nil {
+				_ = b.setUserSetting(r, "trakt_expires_at", fmt.Sprintf("%d", time.Now().Add(time.Duration(tok.ExpiresIn)*time.Second).UnixMilli()))
+				if _, data, e2 := b.traktReqRawFor(r, http.MethodGet, "/users/settings", ""); e2 == nil {
 					var ui struct {
 						User struct {
 							Name     string `json:"name"`
@@ -177,11 +234,11 @@ func (b *Bridge) traktCmdDevicePoll(a map[string]any) (any, error) {
 						if un == "" {
 							un = ui.User.Username
 						}
-						_ = b.cfg.SetSetting("trakt_username", un)
-						_ = b.cfg.SetSetting("trakt_user_slug", ui.User.IDs.Slug)
+						_ = b.setUserSetting(r, "trakt_username", un)
+						_ = b.setUserSetting(r, "trakt_user_slug", ui.User.IDs.Slug)
 					}
 				}
-				return map[string]any{"status": "ok", "session": b.traktPublicStatusV2()}, nil
+				return map[string]any{"status": "ok", "session": b.traktPublicStatusV2For(r)}, nil
 			}
 		}
 		switch resp.StatusCode {
@@ -199,8 +256,8 @@ func (b *Bridge) traktCmdDevicePoll(a map[string]any) (any, error) {
 	return nil, herr
 }
 
-func (b *Bridge) traktCmdDisconnect() (any, error) {
-	if tk := b.traktToken(); tk != "" {
+func (b *Bridge) traktCmdDisconnect(r *http.Request) (any, error) {
+	if tk := b.traktTokenFor(r); tk != "" {
 		payload := map[string]any{"token": tk, "client_id": b.traktClientID()}
 		if sec := b.traktSecret(); sec != "" {
 			payload["client_secret"] = sec
@@ -212,9 +269,9 @@ func (b *Bridge) traktCmdDisconnect() (any, error) {
 		}
 	}
 	for _, k := range []string{"trakt_access_token", "trakt_refresh_token", "trakt_expires_at", "trakt_username", "trakt_user_slug"} {
-		_ = b.cfg.SetSetting(k, "")
+		_ = b.setUserSetting(r, k, "")
 	}
-	return b.traktPublicStatusV2(), nil
+	return b.traktPublicStatusV2For(r), nil
 }
 
 // ───────────────────────── discover ─────────────────────────
@@ -400,9 +457,9 @@ func (b *Bridge) traktCmdDiscover(a map[string]any) (any, error) {
 
 // ───────────────────────── 追剧主体 ─────────────────────────
 
-// traktSubs 本地订阅表（桌面 trakt_calendar_subs.json → config 键）。
-func (b *Bridge) traktSubsGet() []map[string]any {
-	raw := getSetting(b.cfg, "trakt_calendar_subs")
+// traktSubsGetFor 本地订阅表（单人模式读 trakt_calendar_subs，多人模式按用户隔离）。
+func (b *Bridge) traktSubsGetFor(r *http.Request) []map[string]any {
+	raw := b.getUserSetting(r, "trakt_calendar_subs")
 	if raw == "" {
 		return []map[string]any{}
 	}
@@ -413,9 +470,9 @@ func (b *Bridge) traktSubsGet() []map[string]any {
 	return arr
 }
 
-func (b *Bridge) traktSubsSave(arr []map[string]any) {
+func (b *Bridge) traktSubsSaveFor(r *http.Request, arr []map[string]any) {
 	raw, _ := json.Marshal(arr)
-	_ = b.cfg.SetSetting("trakt_calendar_subs", string(raw))
+	_ = b.setUserSetting(r, "trakt_calendar_subs", string(raw))
 }
 
 func (b *Bridge) miniBatch(pairs [][2]any) map[string]map[string]any {
@@ -502,8 +559,8 @@ func (b *Bridge) traktCmdCalendarWeek(a map[string]any, fnPost fnOSPostFunc, r *
 		return nil, errors.New("startDate 格式无效")
 	}
 	force := boolOf(a["force"])
-	slug := b.traktUserSlug()
-	scope := watchScopeFromRequest(r)
+	slug := b.traktUserSlugFor(r)
+	scope := b.watchScopeFromRequest(r)
 	cacheKey := fmt.Sprintf("json:trakt:cal:v5:%s:%s:%s:%d", scope, slug, start, days)
 	if !force {
 		if c := traktMemCache.get(cacheKey, 4*time.Hour); c != nil {
@@ -516,15 +573,15 @@ func (b *Bridge) traktCmdCalendarWeek(a map[string]any, fnPost fnOSPostFunc, r *
 	var wlExtraTVIDs []int64
 	seenWlExtra := map[int64]bool{}
 
-	if b.traktConnected() {
-		st, calRaw, calErr := b.traktReqRaw(http.MethodGet, "/calendars/my/shows/"+start+"/"+fmt.Sprint(days), "")
+	if b.traktConnectedFor(r) {
+		st, calRaw, calErr := b.traktReqRawFor(r, http.MethodGet, "/calendars/my/shows/"+start+"/"+fmt.Sprint(days), "")
 		if calErr != nil {
 			return nil, calErr
 		}
 		if st >= 400 {
 			return nil, fmt.Errorf("Trakt 请求失败（HTTP %d）", st)
 		}
-		_, wlRaw, _ := b.traktReqRaw(http.MethodGet, "/sync/watchlist/shows/added/asc?limit=40", "")
+		_, wlRaw, _ := b.traktReqRawFor(r, http.MethodGet, "/sync/watchlist/shows/added/asc?limit=40", "")
 		var calArr []any
 		_ = json.Unmarshal(calRaw, &calArr)
 		var wlArr []any
@@ -573,7 +630,7 @@ func (b *Bridge) traktCmdCalendarWeek(a map[string]any, fnPost fnOSPostFunc, r *
 	// 本地追剧订阅：走真实 TMDB 本周分集排期（不再错填首播日期）
 	var subTVIDs []int64
 	var subMovieIDs []int64
-	for _, sub := range b.traktSubsGet() {
+	for _, sub := range b.traktSubsGetFor(r) {
 		tid := int64Of(sub["tmdb_id"])
 		mt := strOr(sub["media_type"], "tv")
 		if tid <= 0 || covered[tid] {
@@ -631,7 +688,7 @@ func (b *Bridge) traktCmdCalendarWeek(a map[string]any, fnPost fnOSPostFunc, r *
 	return out, nil
 }
 
-func (b *Bridge) traktCmdToggleWatch(a map[string]any) (any, error) {
+func (b *Bridge) traktCmdToggleWatch(r *http.Request, a map[string]any) (any, error) {
 	mt := "tv"
 	if strOf(a["mediaType"]) == "movie" {
 		mt = "movie"
@@ -641,7 +698,7 @@ func (b *Bridge) traktCmdToggleWatch(a map[string]any) (any, error) {
 	key := mt + "s"
 	body := mustJSONCommunity(map[string]any{key: []any{map[string]any{"ids": map[string]any{"tmdb": tid}}}})
 
-	subs := b.traktSubsGet()
+	subs := b.traktSubsGetFor(r)
 	kept := []map[string]any{}
 	for _, sub := range subs {
 		if !(int64Of(sub["tmdb_id"]) == tid && strOr(sub["media_type"], "tv") == mt) {
@@ -651,16 +708,16 @@ func (b *Bridge) traktCmdToggleWatch(a map[string]any) (any, error) {
 	if follow {
 		kept = append([]map[string]any{{"tmdb_id": tid, "media_type": mt, "added_at": time.Now().UnixMilli()}}, kept...)
 	}
-	b.traktSubsSave(kept)
+	b.traktSubsSaveFor(r, kept)
 
 	synced := false
 	releaseDate := ""
-	if b.traktConnected() {
+	if b.traktConnectedFor(r) {
 		op := "/sync/watchlist"
 		if !follow {
 			op = "/sync/watchlist/remove"
 		}
-		if st, _, err := b.traktReqRaw(http.MethodPost, op, body); err == nil && st < 400 {
+		if st, _, err := b.traktReqRawFor(r, http.MethodPost, op, body); err == nil && st < 400 {
 			synced = true
 		}
 		if m := b.miniMeta(mt, tid); m != nil {
@@ -673,15 +730,15 @@ func (b *Bridge) traktCmdToggleWatch(a map[string]any) (any, error) {
 	}, nil
 }
 
-func (b *Bridge) traktCmdDismissContinue(a map[string]any) (any, error) {
+func (b *Bridge) traktCmdDismissContinue(r *http.Request, a map[string]any) (any, error) {
 	for _, id := range toAnyArr(a["playbackIds"]) {
 		if pid := int64Of(id); pid > 0 {
-			_, _, _ = b.traktReqRaw(http.MethodDelete, fmt.Sprintf("/sync/playback/%d", pid), "")
+			_, _, _ = b.traktReqRawFor(r, http.MethodDelete, fmt.Sprintf("/sync/playback/%d", pid), "")
 		}
 	}
 	if tid := int64Of(a["showTmdbId"]); tid > 0 {
 		body := mustJSONCommunity(map[string]any{"shows": []any{map[string]any{"ids": map[string]any{"tmdb": tid}}}})
-		st, _, err := b.traktReqRaw(http.MethodPost, "/users/hidden/progress_watched", body)
+		st, _, err := b.traktReqRawFor(r, http.MethodPost, "/users/hidden/progress_watched", body)
 		if err != nil || st >= 400 {
 			return nil, errors.New("Trakt 隐藏请求失败")
 		}
@@ -689,15 +746,16 @@ func (b *Bridge) traktCmdDismissContinue(a map[string]any) (any, error) {
 	return map[string]any{"ok": true}, nil
 }
 
-func (b *Bridge) traktCmdWatchHistory(a map[string]any) (any, error) {
-	slug := b.traktUserSlug()
-	cacheKey := "json:trakt:history:v1:" + slug
+func (b *Bridge) traktCmdWatchHistory(r *http.Request, a map[string]any) (any, error) {
+	slug := b.traktUserSlugFor(r)
+	scope := b.watchScopeFromRequest(r)
+	cacheKey := "json:trakt:history:v1:" + scope + ":" + slug
 	if !boolOf(a["force"]) {
 		if c := traktMemCache.get(cacheKey, traktStatsTTL); c != nil {
 			return c, nil
 		}
 	}
-	st, raw, err := b.traktReqRaw(http.MethodGet, "/users/me/history?extended=full&limit=100", "")
+	st, raw, err := b.traktReqRawFor(r, http.MethodGet, "/users/me/history?extended=full&limit=100", "")
 	if err != nil {
 		return nil, err
 	}
@@ -796,9 +854,10 @@ func maxI64(a, b int64) int64 {
 	return b
 }
 
-func (b *Bridge) traktCmdUserStats(a map[string]any) (any, error) {
-	slug := b.traktUserSlug()
-	cacheKey := "json:trakt:stats:v3:" + slug
+func (b *Bridge) traktCmdUserStats(r *http.Request, a map[string]any) (any, error) {
+	slug := b.traktUserSlugFor(r)
+	scope := b.watchScopeFromRequest(r)
+	cacheKey := "json:trakt:stats:v3:" + scope + ":" + slug
 	if !boolOf(a["force"]) {
 		if c := traktMemCache.get(cacheKey, traktStatsTTL); c != nil {
 			return c, nil
@@ -866,11 +925,11 @@ func (b *Bridge) traktCmdUserStats(a map[string]any) (any, error) {
 		return int64Of(m["watchedMovies"]) == 0 && int64Of(m["watchedShows"]) == 0 && int64Of(m["watchedEpisodes"]) == 0 && int64Of(m["totalPlays"]) == 0
 	}
 	var parsed map[string]any
-	st, raw, err := b.traktReqRaw(http.MethodGet, "/users/"+slug+"/stats", "")
+	st, raw, err := b.traktReqRawFor(r, http.MethodGet, "/users/"+slug+"/stats", "")
 	if err == nil && st < 400 {
 		parsed = parse(raw)
 	} else if slug != "me" {
-		st2, raw2, err2 := b.traktReqRaw(http.MethodGet, "/users/me/stats", "")
+		st2, raw2, err2 := b.traktReqRawFor(r, http.MethodGet, "/users/me/stats", "")
 		if err2 == nil && st2 < 400 {
 			parsed = parse(raw2)
 		}
@@ -887,7 +946,7 @@ func (b *Bridge) traktCmdUserStats(a map[string]any) (any, error) {
 		wg3.Add(1)
 		go func() {
 			defer wg3.Done()
-			_, raw, e := b.traktReqRaw(http.MethodGet, path, "")
+			_, raw, e := b.traktReqRawFor(r, http.MethodGet, path, "")
 			mu.Lock()
 			defer mu.Unlock()
 			if e != nil {
@@ -952,7 +1011,7 @@ func (b *Bridge) traktCmdUserStats(a map[string]any) (any, error) {
 	return rt, nil
 }
 
-func (b *Bridge) traktCmdScrobble(a map[string]any) (any, error) {
+func (b *Bridge) traktCmdScrobble(r *http.Request, a map[string]any) (any, error) {
 	action := strOf(a["action"])
 	if action != "start" && action != "pause" && action != "stop" {
 		return nil, errors.New("action 需 start|pause|stop")
@@ -984,7 +1043,7 @@ func (b *Bridge) traktCmdScrobble(a map[string]any) (any, error) {
 			"episode":  map[string]any{"season": season, "number": episode},
 		}
 	}
-	st, raw, err := b.traktReqRaw(http.MethodPost, "/scrobble/"+action, mustJSONCommunity(body))
+	st, raw, err := b.traktReqRawFor(r, http.MethodPost, "/scrobble/"+action, mustJSONCommunity(body))
 	if err != nil {
 		return nil, err
 	}
@@ -998,7 +1057,7 @@ func (b *Bridge) traktCmdScrobble(a map[string]any) (any, error) {
 
 // traktCmdSyncHistory 飞牛库扫描 + 分批上传（桌面 trakt_sync.rs:1264；进度事件网页端省略，
 // 完成后一次性返回）。fnGet = 浏览器会话的 fnOS POST 调用。
-func (b *Bridge) traktCmdSyncHistory(fnGet fnOSPostFunc) (any, error) {
+func (b *Bridge) traktCmdSyncHistory(r *http.Request, fnGet fnOSPostFunc) (any, error) {
 	var movies, shows []map[string]any
 	seenM, seenS := map[int64]bool{}, map[int64]bool{}
 	skipped := 0
@@ -1060,7 +1119,7 @@ func (b *Bridge) traktCmdSyncHistory(fnGet fnOSPostFunc) (any, error) {
 			} else {
 				payload["shows"] = batch
 			}
-			st, raw, err := b.traktReqRaw(http.MethodPost, "/sync/history", mustJSONCommunity(payload))
+			st, raw, err := b.traktReqRawFor(r, http.MethodPost, "/sync/history", mustJSONCommunity(payload))
 			if err != nil {
 				return err
 			}

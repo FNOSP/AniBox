@@ -28,7 +28,6 @@ import (
 	"sync"
 	"time"
 
-	"fntvplus/internal/gateway"
 	"fntvplus/internal/mirror"
 )
 
@@ -44,16 +43,9 @@ const (
 var communityStoreMu sync.Mutex
 
 // communityReqScope 提取当前请求的多用户隔离作用域及是否允许读取旧全局迁移槽位。
-// 统一网关模式下按 X-Trim-Userid 严格分用户存储；仅 TCP 模式或网关管理员首次升级允许迁移旧全局键。
-func communityReqScope(r *http.Request) (scope string, allowLegacy bool) {
-	if r == nil {
-		return "tcp", true
-	}
-	u := gateway.FromContext(r.Context())
-	if !u.ViaGateway {
-		return "tcp", true
-	}
-	return u.ScopeKey(), u.IsAdmin
+// 统一网关模式下按 X-Trim-Userid 隔离；多人使用模式下按飞牛账号隔离；仅单人直连模式或网关管理员首次升级允许迁移旧全局键。
+func (b *Bridge) communityReqScope(r *http.Request) (scope string, allowLegacy bool) {
+	return b.UserScopeKey(r)
 }
 
 // communitySession 服务端按用户隔离持久化的社区会话（含 token；绝不下发浏览器）。
@@ -126,7 +118,9 @@ func (b *Bridge) communitySessionSaveFor(scope string, s *communitySession) {
 			return
 		}
 	}
-	_ = b.cfg.SetSetting("webapp_community_session", string(raw))
+	if scope == "tcp" {
+		_ = b.cfg.SetSetting("webapp_community_session", string(raw))
+	}
 }
 
 func (b *Bridge) communitySessionClearFor(scope string, allowLegacy bool) {
@@ -257,7 +251,7 @@ func (b *Bridge) communityRequestFor(scope string, allowLegacy bool, method, pat
 }
 
 func (b *Bridge) communityRequestWithReq(r *http.Request, method, path string, body any, authed bool) (any, error) {
-	scope, allowLegacy := communityReqScope(r)
+	scope, allowLegacy := b.communityReqScope(r)
 	return b.communityRequestFor(scope, allowLegacy, method, path, body, authed)
 }
 
@@ -478,7 +472,7 @@ func (b *Bridge) communityInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	scope, allowLegacy := communityReqScope(r)
+	scope, allowLegacy := b.communityReqScope(r)
 	data, err := b.communityDispatch(scope, allowLegacy, body.Cmd, args)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})

@@ -50,12 +50,16 @@ func (b *Bridge) storedFnToken() string {
 }
 
 // TokenForRequest 返回当前请求可用的飞牛影视 Trim-MC-token：
-// 优先浏览器 Cookie 中自带的 Trim-MC-token，其次服务端持久化 token（无则空串）。
+//   - 多人使用模式（account_mode=multi）：仅读取当前浏览器 Cookie，绝不回落服务端共享 token；
+//   - 单人直连模式（account_mode=single）：优先浏览器 Cookie，其次服务端持久化 token。
 func (b *Bridge) TokenForRequest(r *http.Request) string {
 	if r != nil {
 		if tok := extractCookieToken(r.Header.Get("Cookie")); tok != "" {
 			return tok
 		}
+	}
+	if b.IsMultiAccountMode() {
+		return ""
 	}
 	return b.storedFnToken()
 }
@@ -96,13 +100,15 @@ func setFnTokenCookie(w http.ResponseWriter, r *http.Request, tok string) {
 	})
 }
 
-// saveFnTokenFor 将有效的 Trim-MC-token 加密保存到服务端并同步下发同源 Cookie。
+// saveFnTokenFor 保存飞牛影视 token：
+//   - 多人使用模式：仅写入当前浏览器专属 HttpOnly Cookie（anibox_fn_token），不落盘服务端全局键；
+//   - 单人直连模式：加密保存到服务端 config.json 并同步下发浏览器 Cookie。
 func (b *Bridge) saveFnTokenFor(w http.ResponseWriter, r *http.Request, tok string) {
 	tok = strings.TrimSpace(tok)
 	if tok == "" {
 		return
 	}
-	if b != nil && b.cfg != nil {
+	if !b.IsMultiAccountMode() && b != nil && b.cfg != nil {
 		if err := b.cfg.SetSetting(fnTokenSettingKey, tok); err != nil {
 			log.Printf("[webapp-login] 保存飞牛影视 token 失败: %v", err)
 		}
@@ -111,9 +117,11 @@ func (b *Bridge) saveFnTokenFor(w http.ResponseWriter, r *http.Request, tok stri
 	setFnTokenCookie(w, r, tok)
 }
 
-// clearFnTokenFor 清除服务端全部飞牛影视 token 及浏览器同源 Cookie。
+// clearFnTokenFor 清除登录态：
+//   - 多人使用模式：仅清除当前浏览器 Cookie，绝不影响其他用户的登录态；
+//   - 单人直连模式：同时清除服务端持久化 token 与浏览器 Cookie。
 func (b *Bridge) clearFnTokenFor(w http.ResponseWriter, r *http.Request) {
-	if b != nil && b.cfg != nil {
+	if !b.IsMultiAccountMode() && b != nil && b.cfg != nil {
 		_ = b.cfg.DeleteSetting(fnTokenSettingKey)
 		_ = b.cfg.DeleteSettingsByPrefix(fnTokenSettingKey + ":")
 	}
@@ -412,7 +420,16 @@ func (b *Bridge) handleWebappLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		if tok != "" {
 			b.saveFnTokenFor(w, r, tok)
-			log.Printf("[webapp-login] 账号登录成功并保存飞牛 token (user=%s len=%d)", username, len(tok))
+			if dataObj, ok := out["data"].(map[string]any); ok {
+				g, u := extractFnUserIdentityFromMap(dataObj)
+				if u == "" {
+					u = username
+				}
+				b.cacheTokenIdentity(tok, g, u)
+			} else {
+				b.cacheTokenIdentity(tok, "", username)
+			}
+			log.Printf("[webapp-login] 账号登录成功 (user=%s mode=%s len=%d)", username, b.AccountMode(), len(tok))
 		}
 	}
 

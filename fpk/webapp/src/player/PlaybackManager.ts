@@ -1164,7 +1164,7 @@ export class PlaybackManager {
       : -1;
     if (this.isTranscode && prevLink && (!nextGuid || subIdx >= 0)) {
       try {
-        await withTimeout(
+        const resetRes = await withTimeout(
           requestResetSubtitle({
             playLink: prevLink,
             subtitleIndex: subIdx,
@@ -1173,11 +1173,17 @@ export class PlaybackManager {
           nextGuid ? "原地切换内嵌字幕" : "关闭内嵌字幕",
           30000,
         );
+        console.info("[subtitle] resetSubtitle ok:", {
+          subtitleIndex: subIdx,
+          mode: nextMode,
+          updateM3u8: (resetRes as any)?.updateM3u8,
+        });
         this.currentBurnInSubGuid = nextGuid;
         this.currentServerSubMode = nextMode;
         this.transcodeNetRetryCount = 0;
         this.engine.setHlsSubtitleEnabled?.(nextMode === "vtt");
-        await this.engine.openHls(prevLink, { startSec: pos });
+        const reloadUrl = `${prevLink}${prevLink.includes("?") ? "&" : "?"}_subr=${Date.now()}`;
+        await this.engine.openHls(reloadUrl, { startSec: pos });
         this.badge = {
           state: "transcode",
           reason: nextMode === "burnin" ? "位图字幕烧录" : nextMode === "vtt" ? "内嵌字幕" : "原画转码",
@@ -1259,7 +1265,10 @@ export class PlaybackManager {
     this.transcodeNetRetryCount = 0;
     this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
     this.engine.setHlsSubtitleEnabled?.(nextMode === "vtt");
-    await this.engine.openHls(r.playLink, { startSec: pos });
+    const openUrl = nextGuid && nextMode === "vtt"
+      ? `${r.playLink}${r.playLink.includes("?") ? "&" : "?"}_subr=${Date.now()}`
+      : r.playLink;
+    await this.engine.openHls(openUrl, { startSec: pos });
     this.currentLink = r.playLink;
     this.isTranscode = true;
     this.forcedSdrActive = forcedSdr > 0;

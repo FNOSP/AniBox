@@ -25781,3 +25781,14 @@ esourcespp.asar`
   3. JassubSubtitle：等待 Worker/WASM 就绪，超时 5 秒自动降级文本渲染
 - 主要文件：`HlsEngine.ts`、`useHlsVttSubtitle.ts`、`JassubSubtitle.ts`、`fpk/manifest`（1.5.48）
 - 验证：tsc -p tsconfig.build.json 通过；AniBox-1.5.48-all.fpk SHA-256 517224D419434114A0D59986846B329569DB2A5B71B0995596035ADBB599735D，5 项密钥注入日志齐全；字幕实机效果 UNVERIFIED（需飞牛环境验收）
+
+## lc-3010 / web 1.5.49
+
+- 时间：2026-12-21 17:07
+- 摘要：
+  1. 对照飞牛官方网页播放器源码（`bf29a647...js`）核实字幕协议：仅 `extra_file=1` 外挂字幕走 `/subtitle/dl`，内嵌字幕走 `media.resetSubtitle` / `play/play` 且 `updateM3u8` 后重建 HLS 实例
+  2. 修复 `PlayerPage.tsx` 中 `autoSubMountedForRef` 在直连态静默试探失败后永久锁死问题：key 纳入播放模式（`tc`/`dr`），一旦进入转码态立即自动补挂首选内嵌中文字幕，同时引入 `userTouchedSubRef` 区分用户手动关闭
+  3. 手动点击内嵌文本字幕直接走服务端 `media.resetSubtitle`/`play/play`，不再白等 `/subtitle/dl` 10s 超时
+  4. `PlaybackManager.ts` 与 `HlsEngine.ts` 在 `resetSubtitle` 后及无字幕轨退避重拉时附加 `_subr=` 防缓存参数，并补齐 `[subtitle]` 诊断日志
+- 主要文件：`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/manifest`（1.5.49）
+- 验证：`tsc -p tsconfig.build.json` 通过；双架构包 `D:\GitHub\AniBox\release\AniBox-1.5.49-all.fpk`（28,240,359 字节，SHA-256 `778DD7DFA38D35480E9D869FBD5985FB8E56730F7A29EB4EE3C875AE41B162CA`），5 项密钥注入日志齐全；实机字幕效果 UNVERIFIED（待飞牛环境验收）

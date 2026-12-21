@@ -395,6 +395,7 @@ export function PlayerPage({
     setLocalSubName("");
     setTextCues([]);
     activeSubRawRef.current = null;
+    userTouchedSubRef.current = false;
     setSubOffsetSec(0);
     setAbLoopA(null);
     setAbLoopB(null);
@@ -707,6 +708,7 @@ export function PlayerPage({
   const subLoadSeqRef = useRef(0);
   const subAbortRef = useRef<AbortController | null>(null);
   const subCacheRef = useRef<Map<string, string>>(new Map());
+  const userTouchedSubRef = useRef(false);
   const subAssModeRef = useRef<SubtitleAssMode>(subStyle.assMode);
   const subOpacityRef = useRef<number>(subStyle.opacity);
   subAssModeRef.current = subStyle.assMode;
@@ -788,6 +790,7 @@ export function PlayerPage({
       subAbortRef.current = null;
       const isAuto = !!opts?.auto;
       const noTranscodeFallback = !!opts?.noTranscodeFallback;
+      if (!isAuto) userTouchedSubRef.current = true;
       setLocalSubName("");
 
       if (!guid) {
@@ -840,18 +843,17 @@ export function PlayerPage({
         }
       };
 
-      // 飞牛服务端机制（对齐官方 k2/Ov + 夸克/网盘直连保护）：
+      // 飞牛官方网页协议（对齐 bf29a647 源码）：
       //   1. 内嵌位图字幕（SUP/PGS/VobSub）→ 服务端转码硬烧录进视频帧；
-      //   2. 已处于转码态的内嵌文本字幕 → 直接经 media.resetSubtitle 原地激活 HLS WebVTT 轨；
-      //   3. 处于网盘/原画直连态的内嵌文本字幕 → 先尝试走 /subtitle/dl/{guid} 零转码前端直取；
-      //      若飞牛支持直接抽取，则完全不中断夸克直连秒出字幕；若不支持再回退服务端转码（仅手动选轨时允许回退，
-      //      自动挂载绝不强踢夸克直连进转码）。
+      //   2. 内嵌文本字幕（ASS/SSA/SRT/VTT）：
+      //      · 飞牛 /subtitle/dl 不支持内嵌轨，手动选轨或已处于转码态时直接调 media.resetSubtitle / play/play 启用 HLS WebVTT；
+      //      · 仅直连态自动挂载时才短超时静默试探 /subtitle/dl，绝不自动把夸克/STRM 直连踢进转码。
       if (isBitmap) {
         if (noTranscodeFallback) return;
         await enableServerEmbeddedSub("burnin", "正在加载位图字幕");
         return;
       }
-      if (isEmbedded && snap?.badge.state === "transcode") {
+      if (isEmbedded && (snap?.badge.state === "transcode" || (!isAuto && !noTranscodeFallback))) {
         await enableServerEmbeddedSub("vtt", "正在加载内嵌字幕");
         return;
       }
@@ -864,7 +866,7 @@ export function PlayerPage({
 
       const ac = new AbortController();
       subAbortRef.current = ac;
-      const fetchTimeoutMs = isEmbedded ? (isAuto ? 6000 : 10000) : isAuto ? 10000 : 30000;
+      const fetchTimeoutMs = isEmbedded ? (isAuto ? 3500 : 10000) : isAuto ? 10000 : 30000;
       let timedOut = false;
       const timer = window.setTimeout(() => {
         timedOut = true;
@@ -983,6 +985,7 @@ export function PlayerPage({
         setLocalSubName(sub.title);
         setActiveSubGuid("__local__");
         setSubLoadingGuid(null);
+        userTouchedSubRef.current = true;
         activeSubRawRef.current = { text, formatHint: sub.title };
         const mounted = await mountSubtitleContent(text, sub.title, seq);
         if (subLoadSeqRef.current !== seq) return;
@@ -1012,6 +1015,7 @@ export function PlayerPage({
         setLocalSubName(file.name);
         setActiveSubGuid("__local__");
         setSubLoadingGuid(null);
+        userTouchedSubRef.current = true;
         activeSubRawRef.current = { text, formatHint: file.name };
         const mounted = await mountSubtitleContent(text, file.name, seq);
         if (subLoadSeqRef.current !== seq) return;
@@ -1029,22 +1033,27 @@ export function PlayerPage({
   );
 
   // 自动挂载首选字幕（简体中文 > 繁体中文 > 通用中文）：
-  //   · 等待 videoEl 与起播完成（!booting），杜绝首播漏绑 textTracks / JASSUB 导致「显示已启用但无字幕」；
-  //   · 外挂中文字幕：任何模式均零转码秒开挂载；
-  //   · 内嵌中文字幕：转码态通过 media.resetSubtitle 激活；网盘/原画直连态先静默尝试 /subtitle/dl 零转码拉取
-  //     （成功即挂、失败绝不强踢夸克直连进转码）。
+  //   · 等待 videoEl 与起播完成（!booting）；
+  //   · 外挂中文字幕（extra_file=1 / is_external=1 / url）：任何模式零转码秒开挂载；
+  //   · 内嵌中文字幕：转码态直接走 media.resetSubtitle；直连态静默试探但不锁死，
+  //     一旦回退或切换至转码态仍会自动补挂首选内嵌中文字幕。
   const autoSubMountedForRef = useRef("");
   useEffect(() => {
     if (booting || !videoEl || !snap) return;
+    if (userTouchedSubRef.current) return;
     const tracks = snap.subtitleTracks ?? [];
     if (tracks.length === 0) return;
-    const mountKey = `${activeTarget.guid}#${retryKey}`;
+    const modeTag = snap.badge.state === "transcode" ? "tc" : "dr";
+    const mountKey = `${activeTarget.guid}#${retryKey}#${modeTag}`;
     if (autoSubMountedForRef.current === mountKey) return;
     autoSubMountedForRef.current = mountKey;
+
+    if (activeSubGuid && activeSubRawRef.current) return;
 
     const extTracks = tracks.filter(isTrackExternalText);
     const pickedExt = pickPreferredSubtitle(extTracks);
     if (pickedExt) {
+      console.info("[subtitle] auto pick external:", pickedExt.title || pickedExt.language, pickedExt.guid);
       void loadSubtitleTrack(pickedExt.guid, { auto: true });
       return;
     }
@@ -1052,12 +1061,13 @@ export function PlayerPage({
     const pickedAny = pickPreferredSubtitle(tracks);
     if (!pickedAny) return;
     if (snap.badge.state === "transcode") {
+      console.info("[subtitle] auto pick embedded (transcode):", pickedAny.title || pickedAny.language, pickedAny.guid);
       void loadSubtitleTrack(pickedAny.guid, { auto: true });
     } else if (!pickedAny.isBitmap && !isBitmapSubtitleCodec(pickedAny.format || pickedAny.codec || "")) {
-      // 直连态静默尝试零转码抽取内嵌文本字幕（绝不自动切转码）
+      console.info("[subtitle] auto probe embedded (direct):", pickedAny.title || pickedAny.language, pickedAny.guid);
       void loadSubtitleTrack(pickedAny.guid, { auto: true, noTranscodeFallback: true });
     }
-  }, [booting, videoEl, snap?.subtitleTracks, snap?.badge.state, activeTarget.guid, retryKey, loadSubtitleTrack]);
+  }, [booting, videoEl, snap?.subtitleTracks, snap?.badge.state, activeTarget.guid, retryKey, activeSubGuid, loadSubtitleTrack]);
 
   // 服务端降级关闭内嵌字幕时同步 UI 选中态（避免界面仍高亮失效字幕；前端已零转码直取渲染的不受影响）
   useEffect(() => {

@@ -25620,3 +25620,14 @@ esourcespp.asar`
 - 主要文件：`android/core-network/src/main/kotlin/com/anibox/core/network/FnMediaRepository.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/home/HomeScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfilePlatformCard.kt`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.30.apk`（Build 70，47,590,542 B / 45.39 MB，SHA-256：`E24DE5AD2F1B132501FCB105C408E392F3D7D0BAE07442ADBCF969329E957797`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 13035 正常运行）
+
+
+## lc-2995
+
+- 时间：2026-12-21 14:06
+- 摘要：
+  1. 修复网络环境切换弹窗全透重影问题：`ConnectionSwitchDialog.kt` 修正 `graphicsLayer(BlurEffect)` 与 `drawWithContent` 的修饰符顺序（此前 `BlurEffect` 写在 `drawWithContent` 之后导致底层背景完全未模糊），并将磨砂雾罩与暗幕提升至高可读浓度，确保任何底层页面下弹窗文字清晰不透字。
+  2. 过滤后台缓存态正常内存回收误报：`CrashHistoryStore.kt` 仅在前台可见态（`importance <= IMPORTANCE_VISIBLE`）触发 `REASON_LOW_MEMORY` 时才记为低内存异常，自动忽略并过滤 `importance=300/400`（如后台闲置 `IMPORTANCE_CACHED=400` 被 Android LMK 正常回收）的历史与新增记录。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/ConnectionSwitchDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CrashHistoryStore.kt`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.30.apk`（Build 71，47,590,606 B / 45.39 MB，SHA-256：`7D26E0E3293A05ECD83AB658374EB96E764FB498106A39B584DFABA80B9DD502`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 13299 正常运行）

@@ -174,10 +174,10 @@ export function useHlsVttSubtitle(opts: {
     video.addEventListener("seeked", onVideoEvent);
     video.addEventListener("timeupdate", refresh);
 
-    // 轻轮询兜底：HLS 字幕分片异步到达时确保首个 cue 一到达就立刻显示
+    // 轻轮询兜底：HLS 字幕分片异步到达时确保首个 cue 一到达就立刻显示（120ms 高响应）
     const pollId = window.setInterval(() => {
       pickAndBind();
-    }, 350);
+    }, 120);
 
     pickAndBind();
 

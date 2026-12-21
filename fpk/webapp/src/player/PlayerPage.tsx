@@ -1915,6 +1915,7 @@ export function PlayerPage({
         cues={textCues}
         liveLines={hlsVttLines}
         currentSec={pos}
+        video={videoEl}
         offsetSec={subOffsetSec}
         style={subStyle}
         osdRaised={osdVisible}

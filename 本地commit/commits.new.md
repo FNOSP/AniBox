@@ -25585,3 +25585,15 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/build.gradle.kts`、`android/app-mobile/build-number.properties`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.30.apk`（47,586,314 B / 45.38 MB，SHA-256：`74C909B28D974BDEB9A165F7FDFD28787FD6AEF570E33519210E2E7E4CFB4899`）
 - 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 12240 正常运行）
+
+
+## lc-2992
+
+- 时间：2026-12-21 13:53
+- 摘要：
+  1. 手机端更新检测极速提速：`MobileUpdateChecker.kt` 将腾讯 CNB 与官网 `/api/app-version` 由串行等待改为 `supervisorScope + select` 并发竞速（谁先返回有效结果即刻采用并取消另一路），同时将连接/读取超时由 `6s/8s` 收紧至 `3.5s/4.5s`，仅双源均失败时回退 GitHub。
+  2. 每次启动实时检测：`AppShell.kt` 将启动延迟由 `1500ms` 缩短至 `300ms` 且传入 `force = true`，每次打开 App 均实时检测最新版本。
+  3. 跳过此版改为暂缓 7 天：`MobileUpdateChecker.ignoreVersion` 写入 7 天截止时间（`ignored_until`），满 7 天自动恢复提醒，期间若发布更高版本立即提醒；更新弹窗按钮文案同步更新为「暂缓 7 天」。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdateChecker.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/MobileUpdatePromptDialog.kt`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.30.apk`（47,589,706 B / 45.39 MB，SHA-256：`04BF4524414D23104E15BDC7550B8CBF1DA0E6C8BF92E1EADA18CF7D36448D6C`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 12725 正常运行）

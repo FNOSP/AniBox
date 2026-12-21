@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -84,6 +85,12 @@ private enum class HistoryViewMode {
     LIST,
 }
 
+private enum class HistoryTopTab(val label: String) {
+    RECORDS("观影记录"),
+    BANGUMI("Bangumi"),
+    TRAKT("Trakt"),
+}
+
 /**
  * 对齐桌面端 WatchHistoryView.tsx 的观影记录与统计页：
  * - 顶部操作栏：年度报告入口 + 纯图标无底板刷新
@@ -104,6 +111,7 @@ fun WatchHistoryDialog(
     onDismiss: () -> Unit,
 ) {
     val palette = AniBoxColors.palette
+    var topTab by remember { mutableStateOf(HistoryTopTab.RECORDS) }
     var filter by remember { mutableStateOf(HistoryFilter.ALL) }
     var viewMode by remember { mutableStateOf(HistoryViewMode.GRID) }
     var ratingTarget by remember { mutableStateOf<FnMediaItem?>(null) }
@@ -160,64 +168,127 @@ fun WatchHistoryDialog(
             onBack = onDismiss,
             scrollable = false,
             trailingAction = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                if (topTab == HistoryTopTab.RECORDS) {
                     Row(
-                        modifier = Modifier
-                            .glasmioPressScale(0.95f)
-                            .clip(CircleShape)
-                            .background(if (palette.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f))
-                            .clickable { showReportPage = true }
-                            .padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = palette.text0,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "年度报告",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.text0,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clickable(enabled = !loading, onClick = onRefresh),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (loading) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                color = palette.text0,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        } else {
+                        Row(
+                            modifier = Modifier
+                                .glasmioPressScale(0.95f)
+                                .clip(CircleShape)
+                                .background(if (palette.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f))
+                                .clickable { showReportPage = true }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新",
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
                                 tint = palette.text0,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(14.dp),
                             )
+                            Text(
+                                text = "年度报告",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.text0,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable(enabled = !loading, onClick = onRefresh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (loading) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = palette.text0,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "刷新",
+                                    tint = palette.text0,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
             },
         ) {
-            LazyColumn(
+            // 顶部三段式切换栏：观影记录 / Bangumi / Trakt（平台同步统一收口在此）
+            val segTrackBg = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+            val segActiveBg = if (palette.isDark) Color.White.copy(alpha = 0.16f) else Color.White
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(segTrackBg)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                HistoryTopTab.entries.forEach { tab ->
+                    val selected = topTab == tab
+                    val bg by animateColorAsState(
+                        targetValue = if (selected) segActiveBg else Color.Transparent,
+                        animationSpec = tween(180),
+                        label = "histTabBg_${tab.name}",
+                    )
+                    val fg by animateColorAsState(
+                        targetValue = if (selected) palette.text0 else palette.text2,
+                        animationSpec = tween(180),
+                        label = "histTabFg_${tab.name}",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(bg)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { topTab = tab },
+                            )
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = tab.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = fg,
+                        )
+                    }
+                }
+            }
+
+            AnimatedContent(
+                targetState = topTab,
+                transitionSpec = { GlasmioMotion.tabSwitchTransition() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+                label = "historyTopTabSwitch",
+            ) { activeTopTab ->
+                when (activeTopTab) {
+                    HistoryTopTab.BANGUMI -> BangumiSyncTabContent(modifier = Modifier.fillMaxSize())
+                    HistoryTopTab.TRAKT -> TraktSyncTabContent(
+                        session = session,
+                        repository = repository,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    HistoryTopTab.RECORDS -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                 // 1. 观影活跃度统计卡（对齐桌面端 .hist-stats）
                 item(key = "stats_card") {
                     SettingsGroupCard {
@@ -493,6 +564,8 @@ fun WatchHistoryDialog(
                                 }
                             }
                         }
+                    }
+                }
                     }
                 }
             }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +48,7 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.glasmioPressScale
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
@@ -132,44 +136,57 @@ fun DiscoverCalendarContent(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onSelectWeekday(wd) },
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelectWeekday(wd) },
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(pillBg)
-                            .padding(vertical = 8.dp),
+                            .size(46.dp)
+                            .glasmioPressScale(0.93f)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(pillBg),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
                             text = FULL_WEEKDAYS[wd - 1],
-                            fontSize = 13.5.sp,
-                            fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Medium,
-                            color = when {
-                                selected -> Color.White
-                                isToday -> SCHEDULE_PRIMARY_PURPLE
-                                else -> palette.text0
-                            },
+                            style = TextStyle(
+                                fontSize = 13.5.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Medium,
+                                color = when {
+                                    selected -> Color.White
+                                    isToday -> SCHEDULE_PRIMARY_PURPLE
+                                    else -> palette.text0
+                                },
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = dateStr,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                            color = when {
-                                selected -> Color.White.copy(alpha = 0.90f)
-                                isToday -> SCHEDULE_PRIMARY_PURPLE.copy(alpha = 0.85f)
-                                else -> palette.text2
-                            },
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                color = when {
+                                    selected -> Color.White.copy(alpha = 0.90f)
+                                    isToday -> SCHEDULE_PRIMARY_PURPLE.copy(alpha = 0.85f)
+                                    else -> palette.text2
+                                },
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                     }
                     // 选中态底部精致小短杠（对齐参考图）
                     Box(
                         modifier = Modifier
-                            .width(16.dp)
+                            .width(14.dp)
                             .height(3.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(if (selected) SCHEDULE_PRIMARY_PURPLE else Color.Transparent),

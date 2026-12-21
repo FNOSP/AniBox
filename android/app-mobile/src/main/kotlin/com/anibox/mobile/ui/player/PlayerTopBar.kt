@@ -12,12 +12,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,15 +42,9 @@ fun PlayerTopBar(
     episodeTitle: String,
     shaderPreset: ShaderPreset,
     showRotateButton: Boolean = true,
-    showFavoriteButton: Boolean = false,
-    isFavorite: Boolean = false,
     sleepBadgeText: String = "",
-    backgroundAudioEnabled: Boolean = false,
     onBack: () -> Unit,
-    onToggleFavorite: () -> Unit = {},
     onOpenSleep: () -> Unit = {},
-    onToggleBackgroundAudio: () -> Unit = {},
-    onTakeScreenshot: () -> Unit = {},
     onToggleOrientation: () -> Unit = {},
     onOpenShader: () -> Unit,
     onOpenStats: () -> Unit,
@@ -128,16 +118,6 @@ fun PlayerTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 8.dp else 4.dp),
         ) {
-            if (showFavoriteButton) {
-                MpvControlButton(onClick = onToggleFavorite, size = btnSize) {
-                    Icon(
-                        imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                        contentDescription = if (isFavorite) "取消收藏" else "收藏",
-                        tint = if (isFavorite) Color(0xFFFFD54F) else Color.White,
-                        modifier = Modifier.size(if (isTabletUi) 24.dp else 20.dp),
-                    )
-                }
-            }
             if (sleepBadgeText.isNotBlank()) {
                 Row(
                     modifier = Modifier
@@ -159,31 +139,6 @@ fun PlayerTopBar(
                         fontWeight = FontWeight.Medium,
                     )
                 }
-            } else {
-                MpvControlButton(onClick = onOpenSleep, size = btnSize) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bedtime,
-                        contentDescription = "睡眠定时",
-                        tint = Color.White,
-                        modifier = Modifier.size(if (isTabletUi) 22.dp else 18.dp),
-                    )
-                }
-            }
-            MpvControlButton(onClick = onToggleBackgroundAudio, size = btnSize) {
-                Icon(
-                    imageVector = Icons.Rounded.Headphones,
-                    contentDescription = if (backgroundAudioEnabled) "关闭后台播放" else "开启后台播放",
-                    tint = if (backgroundAudioEnabled) PlayerGlassTokens.SeekFg else Color.White,
-                    modifier = Modifier.size(if (isTabletUi) 23.dp else 19.dp),
-                )
-            }
-            MpvControlButton(onClick = onTakeScreenshot, size = btnSize) {
-                Icon(
-                    imageVector = Icons.Rounded.PhotoCamera,
-                    contentDescription = "带弹幕截图",
-                    tint = Color.White,
-                    modifier = Modifier.size(if (isTabletUi) 23.dp else 19.dp),
-                )
             }
             if (showRotateButton) {
                 MpvControlButton(onClick = onToggleOrientation, size = btnSize) {
@@ -198,7 +153,7 @@ fun PlayerTopBar(
             MpvControlButton(onClick = onOpenStats, size = btnSize) {
                 Icon(
                     imageVector = Icons.Rounded.MoreHoriz,
-                    contentDescription = "视频详情与媒体统计",
+                    contentDescription = "更多工具与视频详情",
                     tint = Color.White,
                     modifier = Modifier.size(moreIconSize),
                 )

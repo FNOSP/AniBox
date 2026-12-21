@@ -1747,61 +1747,11 @@ fun FullPlayerScreen(
                 episodeTitle = episodeTitle,
                 shaderPreset = state.shaderPreset,
                 showRotateButton = !isTabletDevice,
-                showFavoriteButton = favoriteTargetGuid != null && session != null && repository != null,
-                isFavorite = isFavorite,
                 sleepBadgeText = sleepBadge,
-                backgroundAudioEnabled = playerPref.backgroundAudioEnabled,
                 onBack = handleExit,
-                onToggleFavorite = {
-                    val target = favoriteTargetGuid
-                    if (!togglingFavorite && !target.isNullOrBlank() && session != null && repository != null) {
-                        val nextFav = !isFavorite
-                        togglingFavorite = true
-                        isFavorite = nextFav
-                        interactionTick++
-                        scope.launch {
-                            repository.setItemFavorite(session, target, nextFav)
-                                .onSuccess {
-                                    skipToast = if (nextFav) "已加入收藏" else "已取消收藏"
-                                }
-                                .onFailure { err ->
-                                    isFavorite = !nextFav
-                                    skipToast = err.message ?: "收藏状态更新失败"
-                                }
-                            togglingFavorite = false
-                        }
-                    }
-                },
                 onOpenSleep = {
                     activeSheet = PlayerPanelSheet.SLEEP
                     interactionTick++
-                },
-                onToggleBackgroundAudio = {
-                    val next = playerPref.copy(backgroundAudioEnabled = !playerPref.backgroundAudioEnabled)
-                    playerPref = next
-                    playerPrefStore.save(next)
-                    skipToast = if (next.backgroundAudioEnabled) {
-                        "已开启后台纯音频播放（切后台不暂停）"
-                    } else {
-                        "已关闭后台纯音频播放"
-                    }
-                    interactionTick++
-                },
-                onTakeScreenshot = {
-                    interactionTick++
-                    scope.launch {
-                        val res = PlayerScreenshotHelper.captureAndSave(
-                            context = context,
-                            surfaceView = surfaceViewRef,
-                            danmakuView = danmakuViewRef,
-                            includeDanmaku = danmakuConfig.enabled && filteredDanmaku.isNotEmpty(),
-                        )
-                        if (res.uri != null) {
-                            screenshotToast = res
-                        } else {
-                            skipToast = res.error ?: "截图失败"
-                        }
-                    }
                 },
                 onToggleOrientation = {
                     val currentlyPortrait = when (orientationOverride) {
@@ -1925,6 +1875,67 @@ fun FullPlayerScreen(
                             }
                         }
                         activeSheet = null
+                    },
+                    showFavoriteButton = favoriteTargetGuid != null && session != null && repository != null,
+                    isFavorite = isFavorite,
+                    sleepBadgeText = when (sleepPreset) {
+                        SleepTimerPreset.OFF -> ""
+                        SleepTimerPreset.END_OF_EPISODE -> "本集"
+                        else -> formatSleepCountdown(sleepRemainingMs)
+                    },
+                    backgroundAudioEnabled = playerPref.backgroundAudioEnabled,
+                    onToggleFavorite = {
+                        val target = favoriteTargetGuid
+                        if (!togglingFavorite && !target.isNullOrBlank() && session != null && repository != null) {
+                            val nextFav = !isFavorite
+                            togglingFavorite = true
+                            isFavorite = nextFav
+                            interactionTick++
+                            scope.launch {
+                                repository.setItemFavorite(session, target, nextFav)
+                                    .onSuccess {
+                                        skipToast = if (nextFav) "已加入收藏" else "已取消收藏"
+                                    }
+                                    .onFailure { err ->
+                                        isFavorite = !nextFav
+                                        skipToast = err.message ?: "收藏状态更新失败"
+                                    }
+                                togglingFavorite = false
+                            }
+                        }
+                    },
+                    onOpenSleep = {
+                        activeSheet = PlayerPanelSheet.SLEEP
+                        interactionTick++
+                    },
+                    onToggleBackgroundAudio = {
+                        val next = playerPref.copy(backgroundAudioEnabled = !playerPref.backgroundAudioEnabled)
+                        playerPref = next
+                        playerPrefStore.save(next)
+                        skipToast = if (next.backgroundAudioEnabled) {
+                            "已开启后台纯音频播放（切后台不暂停）"
+                        } else {
+                            "已关闭后台纯音频播放"
+                        }
+                        interactionTick++
+                    },
+                    onTakeScreenshot = {
+                        activeSheet = null
+                        interactionTick++
+                        scope.launch {
+                            delay(160L)
+                            val res = PlayerScreenshotHelper.captureAndSave(
+                                context = context,
+                                surfaceView = surfaceViewRef,
+                                danmakuView = danmakuViewRef,
+                                includeDanmaku = danmakuConfig.enabled && filteredDanmaku.isNotEmpty(),
+                            )
+                            if (res.uri != null) {
+                                screenshotToast = res
+                            } else {
+                                skipToast = res.error ?: "截图失败"
+                            }
+                        }
                     },
                     episodes = episodes,
                     currentGuid = currentGuid,

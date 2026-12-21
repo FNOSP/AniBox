@@ -1108,19 +1108,45 @@ class MpvPlayerController(
         _state.value = _state.value.copy(toneMapping = mode)
     }
 
-    /** 智能补帧（MPV 原生 display-resample + oversample 时间域重采样插帧） */
+    /** 智能补帧（注入设备真实刷新率 + 禁用整数倍跳过阈值 + mitchell 时间域插值） */
     fun setFrameInterpolation(enabled: Boolean) {
         val instance = mpv
+        val refreshHz = detectDisplayRefreshRate()
         if (enabled) {
+            instance?.setPropertyDouble("display-fps-override", refreshHz.toDouble())
             instance?.setPropertyString("video-sync", "display-resample")
+            instance?.setPropertyDouble("interpolation-threshold", -1.0)
+            instance?.setPropertyString("tscale", "mitchell")
             instance?.setPropertyBoolean("interpolation", true)
-            instance?.setPropertyString("tscale", "oversample")
+            Log.i(TAG, "frameInterpolation=ON displayFpsOverride=$refreshHz tscale=mitchell threshold=-1")
         } else {
             instance?.setPropertyBoolean("interpolation", false)
             instance?.setPropertyString("video-sync", "audio")
+            instance?.setPropertyDouble("display-fps-override", 0.0)
+            Log.i(TAG, "frameInterpolation=OFF")
         }
         _state.value = _state.value.copy(frameInterpolationEnabled = enabled)
-        emitFallbackNotice(if (enabled) "已开启智能补帧（刷新率平滑重采样）" else "已关闭智能补帧")
+        val hzLabel = kotlin.math.round(refreshHz).toInt()
+        emitFallbackNotice(if (enabled) "已开启智能补帧 (${hzLabel}Hz)" else "已关闭智能补帧")
+    }
+
+    /** 读取实时插帧状态供「视频详情」核验 */
+    fun readInterpolationStatus(): String {
+        val instance = mpv ?: return if (_state.value.frameInterpolationEnabled) "已开启" else "未开启"
+        val enabled = _state.value.frameInterpolationEnabled
+        if (!enabled) return "未开启"
+        val active = runCatching { instance.getPropertyBoolean("interpolation-active") }.getOrNull() ?: false
+        val dispFps = runCatching { instance.getPropertyDouble("display-fps") }.getOrNull() ?: 0.0
+        val hz = if (dispFps > 1.0) kotlin.math.round(dispFps).toInt() else kotlin.math.round(detectDisplayRefreshRate()).toInt()
+        return if (active) "已生效 (${hz}Hz)" else "待生效 (${hz}Hz)"
+    }
+
+    private fun detectDisplayRefreshRate(): Float {
+        return runCatching {
+            val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
+            val display = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            display?.refreshRate?.takeIf { it in 24f..240f } ?: 60f
+        }.getOrDefault(60f)
     }
 
     /** 动态范围 / 杜比视界策略：auto（自动）/ soft_tm（软件色调映射）/ passthrough（原样直连） */

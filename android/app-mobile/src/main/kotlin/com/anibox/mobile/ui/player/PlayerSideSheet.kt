@@ -74,6 +74,14 @@ fun PlayerSideSheet(
     sleepPreset: SleepTimerPreset = SleepTimerPreset.OFF,
     sleepRemainingMs: Long = 0L,
     onSelectSleepPreset: (SleepTimerPreset) -> Unit = {},
+    showFavoriteButton: Boolean = false,
+    isFavorite: Boolean = false,
+    sleepBadgeText: String = "",
+    backgroundAudioEnabled: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
+    onOpenSleep: () -> Unit = {},
+    onToggleBackgroundAudio: () -> Unit = {},
+    onTakeScreenshot: () -> Unit = {},
     episodes: List<FnEpisode>,
     currentGuid: String?,
     onSelectShader: (ShaderPreset) -> Unit,
@@ -119,7 +127,7 @@ fun PlayerSideSheet(
         PlayerPanelSheet.SKIP -> "跳过片头片尾"
         PlayerPanelSheet.SLEEP -> "定时关闭"
         PlayerPanelSheet.EPISODES -> "选集 (${episodes.size})"
-        PlayerPanelSheet.STATS -> "视频详情"
+        PlayerPanelSheet.STATS -> "更多与详情"
     }
 
     val layout = LocalAniBoxLayout.current
@@ -565,6 +573,14 @@ fun PlayerSideSheet(
                         PlayerStatsSheetContent(
                             controller = controller,
                             aspectMode = playerState.aspectMode,
+                            showFavoriteButton = showFavoriteButton,
+                            isFavorite = isFavorite,
+                            sleepBadgeText = sleepBadgeText,
+                            backgroundAudioEnabled = backgroundAudioEnabled,
+                            onToggleFavorite = onToggleFavorite,
+                            onOpenSleep = onOpenSleep,
+                            onToggleBackgroundAudio = onToggleBackgroundAudio,
+                            onTakeScreenshot = onTakeScreenshot,
                             onSelectAspect = onSelectAspect,
                         )
                     }

@@ -25730,3 +25730,13 @@ esourcespp.asar`
 - 主要文件：`fpk/src/go/internal/bridge/webapp_fnid.go`、`fpk/src/go/internal/bridge/webapp_oauth.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/src/go/internal/proxy/proxy.go`、`fpk/webapp/src/components/shell/LoginGate.tsx`、`fpk/manifest`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.5.46-all.fpk`（28,219,107 B / 26.91 MB，SHA-256：`97491BC15DA0EB0D1E075BD547E8A80D9BC52540B38E53699C8EED50121D5460`）
 - 验证：`go test ./internal/bridge -run 'TestAccountMode|TestWebappLogin|TestQuickOAuth|TestWebappUpdateCheck' -v` 与 `go build ./...` 通过；`build-fpk.exe release --version 1.5.46 --arch all` 通过，双架构 5 项密钥与 `1.5.46`/`webapp/fnid-oauth-start`/`/v/oauth/result`/`anibox_oauth_ctx` 全量命中
+
+## lc-3005
+
+- 时间：2026-12-21 16:12
+- 摘要：
+  1. 补帧生效修复：`MpvPlayerController.setFrameInterpolation` 主动读取屏幕真实刷新率注入 `display-fps-override`，同时设置 `interpolation-threshold=-1`（解决 120Hz 屏播 24fps 番剧因整数倍被 MPV 自动跳过插帧的问题）并改用 `tscale=mitchell`，新增 `readInterpolationStatus()` 在详情面板实时展示「已生效 (120Hz)」状态
+  2. 顶栏与详情面板整理：精简 `PlayerTopBar`（仅留返回/标题、激活时定时徽章、旋转屏幕、`···` 更多与时间电量），将「收藏 / 定时 / 后台听 / 截图」收口为 `PlayerStatsDialog` 顶部一行圆角快捷工具栏
+  3. 超分列表折叠：`PlayerQualitySheet` 中将 11 档 Anime4K/FSR 着色器折叠为单行（仅展示当前使用项），点击平滑展开选择、选中自动收起
+- 主要文件：`MpvPlayerController.kt`、`PlayerQualitySheet.kt`、`PlayerTopBar.kt`、`PlayerStatsDialog.kt`、`PlayerSideSheet.kt`、`PlayerScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 构建通过（Build 77）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `6A5B014DB803ED55CA064A0000CB5B974C9A99B692D7DB395B4CE48B4E032434`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `15396`）

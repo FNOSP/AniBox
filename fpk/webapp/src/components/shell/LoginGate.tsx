@@ -1,7 +1,7 @@
-// LoginGate —— 飞牛影视登录页：飞牛一键快捷授权 + 账号密码直登同屏并存。
+// LoginGate —— 飞牛影视登录页：全屏背景图 + 透明 PNG Logo + 液态玻璃窗口 + 账号/FN ID 双模式登录。
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Eye, EyeOff, KeyRound } from "lucide-react";
+import { Cloud, Eye, EyeOff, User } from "lucide-react";
 import { invoke } from "@/platform";
 import "./LoginGate.css";
 
@@ -12,7 +12,8 @@ export interface GatewayIdentity {
   viaGateway: boolean;
 }
 
-type LoginState = "idle" | "busy" | "oauth" | "err";
+type LoginTab = "account" | "fnid";
+type LoginState = "idle" | "busy" | "err";
 
 export function LoginGate({
   gateway,
@@ -25,6 +26,8 @@ export function LoginGate({
   initialError?: string;
   onSuccess: () => void;
 }) {
+  const [tab, setTab] = useState<LoginTab>("account");
+  const [fnId, setFnId] = useState("");
   const [username, setUsername] = useState(gateway?.username ?? "");
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
@@ -93,39 +96,51 @@ export function LoginGate({
     }
   }, [upstreamBusy, upstreamVal]);
 
-  const busy = state === "busy" || state === "oauth";
-
-  const startQuickAuth = useCallback(async () => {
-    if (busy) return;
-    setState("oauth");
-    setErrMsg("");
-    try {
-      const r = await invoke<{ signin_url?: string; error?: string }>("webapp_oauth_start");
-      if (r?.signin_url) {
-        location.href = r.signin_url;
-        return;
-      }
-      setState("err");
-      setErrMsg(r?.error || "未获取到飞牛授权地址，请直接使用账号密码登录");
-    } catch (ex) {
-      setState("err");
-      setErrMsg(ex instanceof Error ? ex.message : String(ex));
-    }
-  }, [busy]);
+  const busy = state === "busy";
 
   const submit = useCallback(
     async (e?: React.FormEvent) => {
       e?.preventDefault();
       if (busy) return;
       const u = username.trim();
+      const fid = fnId.trim();
+      if (tab === "fnid" && !fid) {
+        setState("err");
+        setErrMsg("请填写 FN ID");
+        return;
+      }
       if (!u || !password) {
         setState("err");
-        setErrMsg("请填写账号与密码");
+        setErrMsg("请填写飞牛账号与密码");
         return;
       }
       setState("busy");
       setErrMsg("");
       try {
+        if (tab === "fnid") {
+          const res = await fetch("/app/anibox/api/bridge/webapp/fnid-login", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fnId: fid, username: u, password }),
+          });
+          const data = (await res.json().catch(() => null)) as
+            | { code?: number; msg?: string; error?: string; message?: string }
+            | null;
+          if (!res.ok || !data) {
+            setState("err");
+            setErrMsg(String(data?.error || data?.msg || data?.message || `FN ID 登录失败（HTTP ${res.status}）`));
+            return;
+          }
+          if (typeof data.code === "number" && data.code !== 0) {
+            setState("err");
+            setErrMsg(String(data.error || data.msg || data.message || `登录失败（code=${data.code}）`));
+            return;
+          }
+          onSuccess();
+          return;
+        }
+
         const r = await invoke<{ code?: number; msg?: string; error?: string; message?: string }>("webapp_login", {
           username: u,
           password,
@@ -143,7 +158,7 @@ export function LoginGate({
         setState((prev) => (prev === "busy" ? "idle" : prev));
       }
     },
-    [username, password, busy, onSuccess],
+    [tab, fnId, username, password, busy, onSuccess],
   );
 
   return (
@@ -152,13 +167,45 @@ export function LoginGate({
         <div className="lg-brand">
           <img
             className="lg-logo"
-            src="/app/anibox/web/anibox-logo-128.png"
+            src="/app/anibox/web/anibox-logo-256.png"
             alt="AniBox"
-            width={52}
-            height={52}
+            width={64}
+            height={64}
           />
           <h1 className="lg-title">登录 AniBox</h1>
           {detail ? <p className="lg-desc">{detail}</p> : null}
+        </div>
+
+        <div className="lg-tabs" role="tablist" aria-label="登录方式">
+          <span className={`lg-tab-thumb${tab === "fnid" ? " is-fnid" : ""}`} aria-hidden="true" />
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "account"}
+            className={`lg-tab${tab === "account" ? " on" : ""}`}
+            onClick={() => {
+              setTab("account");
+              setErrMsg("");
+              if (state === "err") setState("idle");
+            }}
+          >
+            <User size={14} strokeWidth={2} aria-hidden="true" />
+            <span>账号登录</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "fnid"}
+            className={`lg-tab${tab === "fnid" ? " on" : ""}`}
+            onClick={() => {
+              setTab("fnid");
+              setErrMsg("");
+              if (state === "err") setState("idle");
+            }}
+          >
+            <Cloud size={14} strokeWidth={2} aria-hidden="true" />
+            <span>FN ID</span>
+          </button>
         </div>
 
         {state === "err" && errMsg ? (
@@ -195,23 +242,17 @@ export function LoginGate({
           </div>
         ) : null}
 
-        <button
-          type="button"
-          className="lg-primary"
-          onClick={() => void startQuickAuth()}
-          disabled={busy}
-        >
-          <KeyRound size={15} strokeWidth={2.1} aria-hidden="true" />
-          <span>{state === "oauth" ? "跳转授权中…" : "飞牛一键授权登录"}</span>
-        </button>
-
-        <div className="lg-divider" aria-hidden="true">
-          <span className="lg-divider-line" />
-          <span>或使用账号密码</span>
-          <span className="lg-divider-line" />
-        </div>
-
         <div className="lg-fields">
+          {tab === "fnid" ? (
+            <input
+              className="lg-field"
+              type="text"
+              value={fnId}
+              autoComplete="off"
+              placeholder="FN ID（例如 mynas）"
+              onChange={(e) => setFnId(e.target.value)}
+            />
+          ) : null}
           <input
             className="lg-field"
             type="text"
@@ -240,8 +281,8 @@ export function LoginGate({
           </div>
         </div>
 
-        <button type="submit" className="lg-secondary" disabled={busy}>
-          {state === "busy" ? "登录中…" : "账号密码登录"}
+        <button type="submit" className="lg-primary" disabled={busy}>
+          {state === "busy" ? (tab === "fnid" ? "连接并登录中…" : "登录中…") : "登录"}
         </button>
       </form>
     </div>

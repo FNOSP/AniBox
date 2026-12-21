@@ -25428,3 +25428,12 @@ esourcespp.asar`
 - 主要文件：`fpk/webapp/src/styles/54-spotlight-home.css`、`src/styles/54-spotlight-home.css`、`fpk/webapp/src/components/common/SubtitlePickerModal.tsx`、`fpk/webapp/src/styles/46-cloud115.css`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/manifest`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.5.37-all.fpk`（27,672,614 B / 26.39 MB，SHA-256：`499b79dba5ee4545acd9052ea83610d27f62e944e6ed88c8a434acbca5f3a965`）
 - 验证：`build-fpk.exe release --version 1.5.37 --arch all` 通过；双架构二进制命中 `1.5.37`、`100dvh`、`sp-subline`、`tryServeQuarkChunkedDirect`、`fnos_subtitle_search` 及 5 项凭据注入
+
+## lc-2978
+
+- 时间：2026-12-21 12:28
+- 摘要：
+  1. 每日放送：新增 `isSchedulePeriodPassed` 时段过期判定，今日放送表在过 12:00 后自动折叠「上午」、过 18:00 后自动折叠「上午」与「下午」。
+  2. 每日放送：每分钟自动感知当前时间，停留在页面期间跨点时自动收起已过时段，同时记录用户手动展开状态、不覆盖手动操作；非今日日期仍默认全天展开方便查阅。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/SchedulePeriodDecor.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/library/DiscoverCalendarContent.kt`
+- 验证：`:app-mobile:assembleDebug` 编译 0 错误通过；归档至 `D:\GitHub\AniBox\release\AniBox-1.29.apk` 并安装冷启动模拟器 `127.0.0.1:16384` 通过

@@ -97,6 +97,21 @@ internal fun currentSchedulePeriod(now: LocalTime = LocalTime.now()): SchedulePe
 }
 
 /**
+ * 判断今日某时段是否已过结束时间点（用于自动折叠）：
+ * - 上午（05:00–11:59）：过了 12:00 自动折叠；
+ * - 下午（12:00–17:59）：过了 18:00 自动折叠；
+ * - 晚间（18:00–04:59）：当日最终档，不自动折叠。
+ */
+internal fun isSchedulePeriodPassed(
+    period: SchedulePeriod,
+    now: LocalTime = LocalTime.now(),
+): Boolean = when (period) {
+    SchedulePeriod.MORNING -> now.hour >= 12
+    SchedulePeriod.AFTERNOON -> now.hour >= 18
+    SchedulePeriod.EVENING -> false
+}
+
+/**
  * 解析放送时间（如 "21:00"、"01:30"、"12:00 更新"）并归入上午 / 下午 / 晚间；
  * 深夜 00:00–04:59 及未标明具体时刻的条目统一归入晚间黄金档。
  */

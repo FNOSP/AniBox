@@ -32,8 +32,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,9 +59,11 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
@@ -103,7 +107,14 @@ fun DiscoverCalendarContent(
     val today = remember { LocalDate.now() }
     val todayWeekday = today.dayOfWeek.value
     val weekStart = remember(today) { mondayOfWeek(today) }
-    val nowPeriod = remember { currentSchedulePeriod() }
+    var nowTime by remember { mutableStateOf(LocalTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            nowTime = LocalTime.now()
+        }
+    }
+    val nowPeriod = currentSchedulePeriod(nowTime)
 
     val initialPage = (selectedWeekday - 1).coerceIn(0, 6)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { 7 })
@@ -143,12 +154,24 @@ fun DiscoverCalendarContent(
                     SchedulePeriod.EVENING to grouped[SchedulePeriod.EVENING].orEmpty().sortedBy { extractTimeOnly(it.airTimeLabel) },
                 )
             }
+            val isTodayPage = pageWeekday == todayWeekday
+            val manualToggled = remember(pageWeekday) { mutableSetOf<SchedulePeriod>() }
             val expandedState = remember(pageWeekday) {
                 mutableStateMapOf(
-                    SchedulePeriod.MORNING to true,
-                    SchedulePeriod.AFTERNOON to true,
-                    SchedulePeriod.EVENING to true,
+                    SchedulePeriod.MORNING to !(isTodayPage && isSchedulePeriodPassed(SchedulePeriod.MORNING, nowTime)),
+                    SchedulePeriod.AFTERNOON to !(isTodayPage && isSchedulePeriodPassed(SchedulePeriod.AFTERNOON, nowTime)),
+                    SchedulePeriod.EVENING to !(isTodayPage && isSchedulePeriodPassed(SchedulePeriod.EVENING, nowTime)),
                 )
+            }
+            // 停留在今日页期间跨过 12:00 / 18:00 时，自动折叠已过时段（尊重用户手动展开操作）
+            LaunchedEffect(isTodayPage, nowTime.hour) {
+                if (isTodayPage) {
+                    SchedulePeriod.entries.forEach { period ->
+                        if (isSchedulePeriodPassed(period, nowTime) && period !in manualToggled) {
+                            expandedState[period] = false
+                        }
+                    }
+                }
             }
             val listState = rememberLazyListState()
             LaunchedEffect(scrollToTopSignal) {
@@ -198,7 +221,10 @@ fun DiscoverCalendarContent(
                                 count = list.size,
                                 expanded = isExpanded,
                                 highlighted = isCurrentHighlight,
-                                onToggle = { expandedState[period] = !isExpanded },
+                                onToggle = {
+                                    manualToggled.add(period)
+                                    expandedState[period] = !isExpanded
+                                },
                             )
                         }
 

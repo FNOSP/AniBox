@@ -25507,3 +25507,15 @@ esourcespp.asar`
   4. fpk 升版打包：更新 `fpk/manifest` 至 `1.5.41`，构建并校验双架构合一包 `D:\GitHub\AniBox\release\AniBox-1.5.41-all.fpk`（5 项密钥双架构完整注入）。
 - 主要文件：`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/subtitles/TextSubtitleOverlay.tsx`、`fpk/webapp/src/player/subtitles/useHlsVttSubtitle.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/src/go/internal/bridge/quark_range_proxy.go`、`fpk/src/go/internal/bridge/webapp_stream_strm_sub.go`、`fpk/src/go/internal/bridge/webapp_stream.go`、`fpk/manifest`、`本地commit/commits.new.md`
 - 验证：`tsc --noEmit` + `vite build` 通过；`build-fpk.exe release --version 1.5.41 --arch all` 通过，SHA-256 `98804842b631652c881b14ae2bc370940bf0315c243e51462a57345a72483726`
+
+
+## lc-2985
+
+- 时间：2026-12-21 13:07
+- 摘要：
+  1. 手机端「我的 / 设置」主页面直出全部设置功能：`ProfileScreen.kt` 取消多余的「应用设置」中转弹窗层级，直接在主页面按「播放 / 显示 / 缓存与数据 / 支持与关于 / 开源与官网」五组平铺展示「播放设置、弹幕设置、在线字幕 / 字幕 API、离线缓存、在线源、外观主题三段切换、界面性能三段切换、界面动效开关、多平台评分显示、清理海报缓存、配置备份与恢复、问题诊断、问题反馈、检查更新、赞赏支持、隐私说明、关于 AniBox」。
+  2. 统一全局设置与子页面视觉样式：`ProfileListComponents.kt` 升级为 22dp 大圆角带玻璃高光描边的 `SettingsGroupCard`、13sp 清晰分组标题 `SettingsSectionTitle`、精确对齐图标右缘的 0.5dp `SettingsCardDivider`、50×30dp Apple 风格弹簧绿色胶囊开关 `SettingsAppleSwitch` 及公共 `SettingsGroupSwitchRow` / `SettingsGroupSegmentedRow`；`ProfileSubPageScaffold.kt` 返回按钮升级为圆形柔和底按钮。
+  3. 全套设置二级页样式统一：同步翻新 `PlaybackSettingsPage.kt`、`SubtitleApiSettingsPage.kt`、`SettingsBackupDialog.kt`、`DiagnosticsLabDialog.kt`、`ProfileSettingsDialog.kt`，全部使用同一套卡片、分隔线、胶囊开关与分段器。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileListComponents.kt`、`ProfileSubPageScaffold.kt`、`ProfileScreen.kt`、`PlaybackSettingsPage.kt`、`SubtitleApiSettingsPage.kt`、`SettingsBackupDialog.kt`、`DiagnosticsLabDialog.kt`、`ProfileSettingsDialog.kt`
+- 产物：`D:\GitHub\AniBox\release\AniBox-1.29.2.apk`（47,576,486 B / 45.37 MB，SHA-256：`722A592A964B7FAA950AA0ED628DF4C0B8ACC6449CE4B58F19B849F29AD2BF64`）
+- 验证：`:app-mobile:assembleDebug` 0 错误通过；已覆盖安装并冷启动模拟器 `127.0.0.1:16384`（进程 PID 9548 正常运行）

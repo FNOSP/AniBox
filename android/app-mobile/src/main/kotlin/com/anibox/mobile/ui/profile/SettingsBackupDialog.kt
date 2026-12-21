@@ -53,25 +53,25 @@ fun SettingsBackupDialog(
         title = "配置备份与恢复",
         onBack = onDismiss,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(palette.bg2.copy(alpha = 0.55f))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "包含主题、播放设置、多平台评分、弹幕样式与自定义弹幕源地址。",
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-                color = palette.text1,
-            )
-            Text(
-                text = "不包含账号密码、登录凭据或 Cookie。",
-                fontSize = 12.sp,
-                color = palette.text2,
-            )
+        SettingsGroupCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "包含主题、界面性能、播放设置、多平台评分、弹幕样式与自定义弹幕源地址。",
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    color = palette.text1,
+                )
+                Text(
+                    text = "不包含账号密码、登录凭据、字幕 API Key 或 Cookie。",
+                    fontSize = 12.sp,
+                    color = palette.text2,
+                )
+            }
         }
 
         Row(

@@ -298,47 +298,48 @@ fun DiagnosticsLabDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     // 1. 设备与环境（整卡点击复制）
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(palette.bg2.copy(alpha = 0.55f))
-                            .clickable {
-                                val text = MobileDiagnosticsCollector.buildEnvironmentSummary(
-                                    context = context,
-                                    session = session,
-                                    shader = defaultShader,
-                                    hwdecEnabled = hwdecEnabled,
-                                    hwdecMode = hwdecMode,
-                                )
-                                copyToClipboard("AniBox 设备环境", text, "已复制设备与环境信息")
-                            }
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    SettingsGroupCard(
+                        modifier = Modifier.clickable {
+                            val text = MobileDiagnosticsCollector.buildEnvironmentSummary(
+                                context = context,
+                                session = session,
+                                shader = defaultShader,
+                                hwdecEnabled = hwdecEnabled,
+                                hwdecMode = hwdecMode,
+                            )
+                            copyToClipboard("AniBox 设备环境", text, "已复制设备与环境信息")
+                        },
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
-                            Text("设备与环境", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.text0)
-                            Text("点击复制", fontSize = 12.sp, color = palette.primary)
-                        }
-                        envRows.forEach { (k, v) ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(k, fontSize = 12.sp, color = palette.text2)
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = v,
-                                    fontSize = 12.sp,
-                                    color = palette.text0,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Text("设备与环境", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text0)
+                                Text("点击复制", fontSize = 12.sp, color = palette.primary)
+                            }
+                            envRows.forEach { (k, v) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Text(k, fontSize = 12.sp, color = palette.text2)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = v,
+                                        fontSize = 12.sp,
+                                        color = palette.text0,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -435,65 +436,65 @@ fun DiagnosticsLabDialog(
                     }
 
                     // 3. 首页性能 15 秒采样
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(palette.bg2.copy(alpha = 0.52f))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    SettingsGroupCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.Speed, contentDescription = null, tint = palette.primary, modifier = Modifier.size(16.dp))
-                            Text("首页流畅度采样", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.text0)
-                        }
-                        val sampleText = when {
-                            perfState.running -> "正在采样中，剩余 ${perfState.remainingSec} 秒"
-                            perfState.lastResult != null -> perfState.lastResult!!.summaryLine()
-                            else -> "切回首页滑动 15 秒，统计帧耗时 P50 / P95 与掉帧数"
-                        }
-                        Text(sampleText, fontSize = 12.sp, lineHeight = 18.sp, color = palette.text2)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(palette.primary)
-                                    .clickable(enabled = !perfState.running) {
-                                        val act = context as? Activity
-                                        if (act != null && UiPerformanceSampler.startSampling(act)) {
-                                            onDismiss()
-                                            onStartHomePerfSample()
-                                        } else {
-                                            actionHint = "无法启动性能采样"
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(
-                                    text = if (perfState.running) "采样中 (${perfState.remainingSec}s)" else "采样首页 15 秒",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.primaryOn,
-                                )
+                                Icon(Icons.Rounded.Speed, contentDescription = null, tint = palette.primary, modifier = Modifier.size(16.dp))
+                                Text("首页流畅度采样", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = palette.text0)
                             }
-                            if (perfState.lastResult != null) {
+                            val sampleText = when {
+                                perfState.running -> "正在采样中，剩余 ${perfState.remainingSec} 秒"
+                                perfState.lastResult != null -> perfState.lastResult!!.summaryLine()
+                                else -> "切回首页滑动 15 秒，统计帧耗时 P50 / P95 与掉帧数"
+                            }
+                            Text(sampleText, fontSize = 12.sp, lineHeight = 18.sp, color = palette.text2)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(palette.bg1.copy(alpha = 0.8f))
-                                        .clickable {
-                                            perfState.lastResult?.let {
-                                                copyToClipboard("AniBox 性能采样", it.toJsonString(), "已复制性能采样 JSON")
+                                        .background(palette.primary)
+                                        .clickable(enabled = !perfState.running) {
+                                            val act = context as? Activity
+                                            if (act != null && UiPerformanceSampler.startSampling(act)) {
+                                                onDismiss()
+                                                onStartHomePerfSample()
+                                            } else {
+                                                actionHint = "无法启动性能采样"
                                             }
                                         }
                                         .padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("复制采样", fontSize = 12.sp, color = palette.text0)
+                                    Text(
+                                        text = if (perfState.running) "采样中 (${perfState.remainingSec}s)" else "采样首页 15 秒",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.primaryOn,
+                                    )
+                                }
+                                if (perfState.lastResult != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.bg2.copy(alpha = 0.72f))
+                                            .clickable {
+                                                perfState.lastResult?.let {
+                                                    copyToClipboard("AniBox 性能采样", it.toJsonString(), "已复制性能采样 JSON")
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("复制采样", fontSize = 12.sp, color = palette.text0)
+                                    }
                                 }
                             }
                         }
@@ -752,31 +753,27 @@ fun DiagnosticsLabDialog(
                         Text("拉起默认基准流测试超分", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = palette.primaryOn)
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.bg2.copy(alpha = 0.55f))
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column {
-                            Text("硬件解码加速", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.text0)
-                            Text(
-                                text = if (hwdecEnabled) hwdecMode.displayName else "软件解码",
-                                fontSize = 12.sp,
-                                color = palette.text2,
+                    SettingsGroupCard {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text("硬件解码加速", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text0)
+                                Text(
+                                    text = if (hwdecEnabled) hwdecMode.displayName else "软件解码",
+                                    fontSize = 12.sp,
+                                    color = palette.text2,
+                                )
+                            }
+                            SettingsAppleSwitch(
+                                checked = hwdecEnabled,
+                                onCheckedChange = onToggleHwdec,
                             )
                         }
-                        Switch(
-                            checked = hwdecEnabled,
-                            onCheckedChange = onToggleHwdec,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = palette.primaryOn,
-                                checkedTrackColor = palette.primary,
-                            ),
-                        )
                     }
 
                     Text("超分着色器即时切换", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.text2)

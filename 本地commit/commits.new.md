@@ -25761,3 +25761,13 @@ esourcespp.asar`
   3. 详情展示精简：`readInterpolationStatus()` 改为简洁展示「已开启 (流畅重采样)」/「未开启」
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/build-number.properties`
 - 验证：`:app-mobile:assembleDebug` 构建通过（Build 78）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `6FC133B171D6C6AE00EBD4A42CD0D872451E675B7F07673A41CDB3AEE2D83521`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `15749`）
+
+## lc-3008
+
+- 时间：2026-12-21 16:28
+- 摘要：
+  1. 问题诊断日志级别标签完整显示：`DiagnosticsLabDialog.kt` 中 `ALL` / `E` / `W` / `I` 改为完整单词 `ALL` / `ERROR` / `WARN` / `INFO` 并支持横向自适应防挤压
+  2. 手机端接入内置免配 3 源在线字幕：`OnlineSubtitleClient.kt` 对齐桌面端与 Web 端 `desktop_subtitle.go`，默认并发接入迅雷字幕、伪射手（Assrt 内置共享 token）、光雅字幕 3 个开箱即用源，并支持与用户自配的 OpenSubtitles / SubDL 合并并发搜索与自动解压挂载
+  3. 设置摘要更新：`SubtitleApiStore.kt` 默认摘要改为「内置 3 源」，`PlayerSubtitleExtraPanel.kt` 搜索结果展示上限提升至 24 条
+- 主要文件：`DiagnosticsLabDialog.kt`、`OnlineSubtitleClient.kt`、`SubtitleApiStore.kt`、`PlayerSubtitleExtraPanel.kt`
+- 验证：`:app-mobile:assembleDebug` 构建通过（Build 79）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `58567A87348D14354170802AFAF670FA01E4C6D4F36E123C3DDFA1376DD6CA7F`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `16277`）

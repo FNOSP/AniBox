@@ -283,7 +283,7 @@ fun PlayerSubtitleExtraSection(
                 )
             }
 
-            hits.take(12).forEach { hit ->
+            hits.take(24).forEach { hit ->
                 val isDownloading = downloadingId == hit.id
                 Row(
                     modifier = Modifier

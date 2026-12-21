@@ -32,10 +32,11 @@ data class SubtitleApiConfig(
 ) {
     fun summaryText(): String {
         val active = buildList {
+            add("内置 3 源")
             if (openSubtitlesEnabled && openSubtitlesApiKey.isNotBlank()) add("OpenSubtitles")
             if (subdlEnabled && subdlApiKey.isNotBlank()) add("SubDL")
         }
-        return if (active.isEmpty()) "未配置" else active.joinToString(" / ")
+        return active.joinToString(" / ")
     }
 }
 

@@ -37,9 +37,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
@@ -53,7 +58,59 @@ import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 
 /**
- * 无边框通透液态玻璃分组卡片（22dp 大圆角，无硬边框，靠半透明磨砂与顶部柔光渐变与氛围背景自然分层）。
+ * 内部通用：无边框高通透液态玻璃表面（零黑线、零深色描边，仅靠通透渐变底 + 45° 斜向反光带 + 顶部纯白折射光边呈现明显玻璃质感）。
+ */
+private fun Modifier.frostedLiquidGlass(
+    cornerRadius: Dp = 22.dp,
+    isDark: Boolean,
+    tintedBrush: Brush? = null,
+): Modifier {
+    val shape = RoundedCornerShape(cornerRadius)
+    val baseBrush = tintedBrush ?: if (isDark) {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.16f),
+            0.45f to Color.White.copy(alpha = 0.09f),
+            1f to Color.White.copy(alpha = 0.06f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.56f),
+            0.45f to Color.White.copy(alpha = 0.34f),
+            1f to Color.White.copy(alpha = 0.24f),
+        )
+    }
+    val diagonalGlare = Brush.linearGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isDark) 0.11f else 0.34f),
+            Color.White.copy(alpha = if (isDark) 0.02f else 0.06f),
+            Color.Transparent,
+        ),
+    )
+    val rimLight = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = if (isDark) 0.42f else 0.94f),
+        0.32f to Color.White.copy(alpha = if (isDark) 0.10f else 0.36f),
+        0.72f to Color.Transparent,
+        1f to Color.White.copy(alpha = if (isDark) 0.14f else 0.45f),
+    )
+    return this
+        .clip(shape)
+        .background(baseBrush)
+        .drawWithContent {
+            drawRect(brush = diagonalGlare)
+            drawContent()
+            val r = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+            drawRoundRect(
+                brush = rimLight,
+                topLeft = Offset(0.75f, 0.75f),
+                size = Size(size.width - 1.5f, size.height - 1.5f),
+                cornerRadius = CornerRadius(r, r),
+                style = Stroke(width = 1.25.dp.toPx()),
+            )
+        }
+}
+
+/**
+ * 无边框通透液态玻璃分组卡片（22dp 大圆角，彻底无黑线无硬边，具备明显通透磨砂与顶部折射光感）。
  */
 @Composable
 fun SettingsGroupCard(
@@ -61,31 +118,17 @@ fun SettingsGroupCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = AniBoxColors.palette
-    val glassBrush = if (palette.isDark) {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.115f),
-            0.35f to Color.White.copy(alpha = 0.075f),
-            1f to Color.White.copy(alpha = 0.06f),
-        )
-    } else {
-        Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.58f),
-            0.35f to Color.White.copy(alpha = 0.44f),
-            1f to Color.White.copy(alpha = 0.36f),
-        )
-    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(glassBrush)
+            .frostedLiquidGlass(cornerRadius = 22.dp, isDark = palette.isDark)
             .padding(vertical = 4.dp),
         content = content,
     )
 }
 
 /**
- * 顶部「GitHub 开源 + AniBox 官网」二合一无边框液态玻璃双栏入口卡。
+ * 顶部「GitHub 开源 + AniBox 官网」二合一无边框液态玻璃双栏入口卡（无中间黑线）。
  */
 @Composable
 fun ProjectOfficialLinkCard(
@@ -96,24 +139,28 @@ fun ProjectOfficialLinkCard(
     val palette = AniBoxColors.palette
     val glassBrush = if (palette.isDark) {
         Brush.horizontalGradient(
-            0f to Color(0xFF5B7FFF).copy(alpha = 0.16f),
-            0.5f to Color.White.copy(alpha = 0.09f),
-            1f to Color(0xFF00A2C7).copy(alpha = 0.15f),
+            0f to Color(0xFF5B7FFF).copy(alpha = 0.22f),
+            0.5f to Color.White.copy(alpha = 0.11f),
+            1f to Color(0xFF00A2C7).copy(alpha = 0.20f),
         )
     } else {
         Brush.horizontalGradient(
-            0f to Color.White.copy(alpha = 0.62f),
-            0.5f to Color.White.copy(alpha = 0.46f),
-            1f to Color.White.copy(alpha = 0.58f),
+            0f to Color(0xFF8AB4FF).copy(alpha = 0.24f),
+            0.5f to Color.White.copy(alpha = 0.42f),
+            1f to Color(0xFF7DD3FC).copy(alpha = 0.24f),
         )
     }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(glassBrush)
-            .padding(vertical = 6.dp),
+            .frostedLiquidGlass(
+                cornerRadius = 22.dp,
+                isDark = palette.isDark,
+                tintedBrush = glassBrush,
+            )
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         DualLinkCell(
             icon = androidx.compose.material.icons.Icons.Rounded.Star,
@@ -122,14 +169,6 @@ fun ProjectOfficialLinkCard(
             subtitle = "FNOSP/AniBox",
             onClick = onOpenGithub,
             modifier = Modifier.weight(1f),
-        )
-        Box(
-            modifier = Modifier
-                .width(0.6.dp)
-                .height(34.dp)
-                .background(
-                    if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
-                ),
         )
         DualLinkCell(
             icon = androidx.compose.material.icons.Icons.Rounded.Language,
@@ -204,18 +243,13 @@ fun SettingsSectionTitle(
 }
 
 /**
- * 设置卡片行间细分隔线（与图标右侧文案左缘精确对齐）。
+ * 无边框设计：不再绘制行间分割黑线，保留空占位以便调用处无感兼容。
  */
 @Composable
 fun SettingsCardDivider(
     startPadding: Dp = 62.dp,
 ) {
-    val palette = AniBoxColors.palette
-    HorizontalDivider(
-        color = palette.divider.copy(alpha = if (palette.isDark) 0.55f else 0.7f),
-        thickness = 0.5.dp,
-        modifier = Modifier.padding(start = startPadding, end = 16.dp),
-    )
+    Spacer(modifier = Modifier.height(0.dp))
 }
 
 /**
@@ -391,13 +425,11 @@ fun SettingsSearchBar(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
-    val pillColor = if (palette.isDark) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.54f)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(999.dp))
-            .background(pillColor)
+            .frostedLiquidGlass(cornerRadius = 999.dp, isDark = palette.isDark)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -74,9 +74,16 @@ var redactedKeys = map[string]bool{
 	"webapp_fn_token":     true,
 }
 
-// IsSecretKey 判断键是否必须加密落盘（含按用户隔离的 webapp_fn_token:*）。
+// IsSecretKey 判断键是否必须加密落盘（含按用户隔离的 webapp_fn_token:* 与 user_pref:* 中的 token/secret）。
 func IsSecretKey(key string) bool {
-	return secretAtRest[key] || strings.HasPrefix(key, "webapp_fn_token:")
+	if secretAtRest[key] || strings.HasPrefix(key, "webapp_fn_token:") {
+		return true
+	}
+	if strings.HasPrefix(key, "user_pref:") {
+		lower := strings.ToLower(key)
+		return strings.Contains(lower, "token") || strings.Contains(lower, "secret")
+	}
+	return false
 }
 
 // IsRedactedKey 判断键是否在对外配置快照中必须严格遮蔽。

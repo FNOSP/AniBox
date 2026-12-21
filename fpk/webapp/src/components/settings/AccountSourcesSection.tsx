@@ -11,7 +11,14 @@ import { TraktConnectModal } from "../discover/tracking/TraktConnectModal";
 import { BgmSettingsModal } from "../discover/tracking/BgmSettingsModal";
 import { useBgmSyncActions } from "../discover/tracking/usePlatformSync";
 import { showAppToast } from "../../lib/metaApply";
-import { SettingsGroup, SettingsRow } from "./SettingsControls";
+import { SettingsGroup, SettingsRow, SettingsSegmented } from "./SettingsControls";
+
+type AccountMode = "single" | "multi";
+
+const ACCOUNT_MODE_OPTIONS: { value: AccountMode; label: string }[] = [
+  { value: "multi", label: "多人使用" },
+  { value: "single", label: "单人直连" },
+];
 
 export function AccountSourcesSection({
   gateway,
@@ -30,6 +37,24 @@ export function AccountSourcesSection({
   const [bgmStats, setBgmStats] = useState<BgmCollectStats>({ total: 0, byType: {} });
   const [bgmModalOpen, setBgmModalOpen] = useState(false);
 
+  const [accountMode, setAccountMode] = useState<AccountMode>("single");
+  const [accountModeBusy, setAccountModeBusy] = useState(false);
+
+  const loadAccountMode = useCallback(async () => {
+    try {
+      const r = await fetch("/app/anibox/api/bridge/webapp/account-mode", {
+        method: "GET",
+        credentials: "include",
+      });
+      const j = await r.json().catch(() => null);
+      if (r.ok && j?.ok && (j.mode === "single" || j.mode === "multi")) {
+        setAccountMode(j.mode);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const refreshSources = useCallback(async () => {
     const [t, a, s] = await Promise.all([
       fetchTraktStatus().catch(() => null),
@@ -42,8 +67,37 @@ export function AccountSourcesSection({
   }, []);
 
   useEffect(() => {
+    void loadAccountMode();
     void refreshSources();
-  }, [refreshSources]);
+  }, [loadAccountMode, refreshSources]);
+
+  const handleChangeAccountMode = async (next: AccountMode) => {
+    if (accountModeBusy || next === accountMode) return;
+    setAccountModeBusy(true);
+    try {
+      const r = await fetch("/app/anibox/api/bridge/webapp/account-mode", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: next }),
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.ok) {
+        throw new Error(String(j?.error || `切换失败 (${r.status})`));
+      }
+      setAccountMode(next);
+      showAppToast(
+        next === "multi"
+          ? "已切换为多人使用模式，账号与个人数据按浏览器隔离"
+          : "已切换为单人直连模式，局域网新设备可复用当前会话",
+      );
+      void refreshSources();
+    } catch (e) {
+      showAppToast(e instanceof Error ? e.message : "切换账号模式失败");
+    } finally {
+      setAccountModeBusy(false);
+    }
+  };
 
   const bgmSync = useBgmSyncActions(refreshSources);
 
@@ -79,6 +133,21 @@ export function AccountSourcesSection({
           label="当前账号"
           control={<span className="spg-val-text">{mediaUsername || "已登录"}</span>}
         />
+        {isAdmin && (
+          <SettingsRow
+            label="使用模式"
+            value={accountMode === "multi" ? "各浏览器独立账号与数据" : "服务端共享会话"}
+            control={
+              <SettingsSegmented
+                options={ACCOUNT_MODE_OPTIONS}
+                value={accountMode}
+                onChange={(v) => void handleChangeAccountMode(v)}
+                ariaLabel="账号使用模式"
+                compact
+              />
+            }
+          />
+        )}
         {isAdmin && (
           <SettingsRow
             label="服务管理台"

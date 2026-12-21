@@ -32,6 +32,16 @@ resolve_port() {
   printf '%s' "$p"
 }
 
+resolve_account_mode() {
+  local m=""
+  if [ -f "$ENVFILE" ]; then
+    # shellcheck disable=SC1090
+    . "$ENVFILE" 2>/dev/null || true
+    m="${FNTV_ACCOUNT_MODE:-}"
+  fi
+  printf '%s' "$m"
+}
+
 port_ready() {
   local p="$1"
   if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then
@@ -70,10 +80,11 @@ start() {
   if ! mkdir -p "$TRIM_PKGVAR" "$TRIM_PKGETC" 2>>"$LOG"; then
     fail_msg "启动失败：无法创建应用数据或配置目录，请检查存储空间与目录权限。"
   fi
-  local port
+  local port account_mode
   port="$(resolve_port)"
+  account_mode="$(resolve_account_mode)"
   log "==== start requested ===="
-  log "uname -m=$ARCH BIN=$BIN PORT=$port TRIM_APPVER=${TRIM_APPVER:-<empty>}"
+  log "uname -m=$ARCH BIN=$BIN PORT=$port ACCOUNT_MODE=${account_mode:-<default>} TRIM_APPVER=${TRIM_APPVER:-<empty>}"
 
   if is_running; then
     log "already running (pid $(cat "$PIDFILE"))"
@@ -106,6 +117,7 @@ start() {
     --port "$port" \
     --socket "" \
     --version "${TRIM_APPVER:-}" \
+    --default-account-mode "$account_mode" \
     --etc "$TRIM_PKGETC" \
     --var "$TRIM_PKGVAR" \
     --dest "$TRIM_APPDEST" \

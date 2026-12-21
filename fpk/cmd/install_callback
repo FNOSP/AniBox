@@ -17,20 +17,24 @@ chmod +x "$TRIM_APPDEST/server/anibox" "$TRIM_APPDEST/server/anibox-arm64" 2>/de
 # 清理历史统一网关遗留 socket
 rm -f "$TRIM_APPDEST/anibox.sock" "$TRIM_APPDEST/fntvplus.sock" 2>/dev/null || true
 
-# ── 安装/升级向导端口配置落盘 ──
+# ── 安装/升级向导端口与账号模式配置落盘 ──
 ENVFILE="$TRIM_PKGETC/wizard.env"
 LOGFILE="$TRIM_PKGVAR/wizard_install.log"
 CUR_SVC=""
+CUR_MODE=""
 if [ -f "$ENVFILE" ]; then
   # shellcheck disable=SC1090
   . "$ENVFILE" 2>/dev/null || true
   CUR_SVC="${FNTV_SERVICE_PORT:-}"
+  CUR_MODE="${FNTV_ACCOUNT_MODE:-}"
 fi
 
 WIZ_PORT="${wizard_service_port:-}"
+WIZ_MODE="${wizard_account_mode:-}"
 {
   echo "==== install_callback ($(date '+%Y-%m-%d %H:%M:%S')) ===="
   echo "wizard_service_port=${WIZ_PORT:-<unset>} existing=${CUR_SVC:-<unset>}"
+  echo "wizard_account_mode=${WIZ_MODE:-<unset>} existing=${CUR_MODE:-<unset>}"
 } >> "$LOGFILE" 2>&1
 
 # 覆盖安装时如果向导传的是默认 22350 且用户此前已改过其他端口，仅当向导非空且（尚无旧值或明确改值）时更新：
@@ -45,10 +49,18 @@ if [ -z "$NEW_SVC" ]; then
   NEW_SVC="${TRIM_SERVICE_PORT:-22350}"
 fi
 
+NEW_MODE="$CUR_MODE"
+if [ "$WIZ_MODE" = "single" ] || [ "$WIZ_MODE" = "multi" ]; then
+  NEW_MODE="$WIZ_MODE"
+fi
+
 {
-  echo "# AniBox 服务端口配置（由 cmd/install_callback 生成，供 cmd/main 启动读取）"
-  echo "# 手动改动本文件后重启应用即可生效。"
+  echo "# AniBox 服务与账号模式配置（由 cmd/install_callback 生成，供 cmd/main 启动读取）"
+  echo "# 手动改动本文件后重启应用即可生效；账号模式亦可在设置页实时修改。"
   echo "FNTV_SERVICE_PORT=$NEW_SVC"
+  if [ -n "$NEW_MODE" ]; then
+    echo "FNTV_ACCOUNT_MODE=$NEW_MODE"
+  fi
 } > "$ENVFILE"
 
 # 同步桌面入口 ui/config 中的 port 与最终生效端口一致

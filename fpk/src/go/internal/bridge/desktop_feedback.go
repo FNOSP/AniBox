@@ -384,7 +384,7 @@ func (b *Bridge) handleFeedbackSubmit(r *http.Request, a map[string]any) (any, e
 	if msg == "" {
 		return nil, errors.New("反馈内容不能为空")
 	}
-	scope := watchScopeFromRequest(r)
+	scope := b.watchScopeFromRequest(r)
 	aid := b.ensureFeedbackAID(scope)
 	page := strings.TrimSpace(strOf(a["page"]))
 	contact := strings.TrimSpace(strOf(a["contact"]))
@@ -438,7 +438,7 @@ func (b *Bridge) handleFeedbackSubmit(r *http.Request, a map[string]any) (any, e
 }
 
 func (b *Bridge) handleFeedbackList(r *http.Request) (any, error) {
-	scope := watchScopeFromRequest(r)
+	scope := b.watchScopeFromRequest(r)
 	feedbackStoreMu.Lock()
 	local := b.loadFeedbackIndexLocked(scope)
 	feedbackStoreMu.Unlock()
@@ -695,7 +695,8 @@ func (b *Bridge) handleFeedbackDiagnostics(r *http.Request) (any, error) {
 		"弹弹play: " + yes(b.ddpEnabled()),
 		"自建弹幕源: " + yes(strings.EqualFold(getSetting(b.cfg, "danmuApiEnabled"), "true") || b.cfgBool("danmuApiEnabled")),
 		"B 站弹幕 Cookie: " + map[bool]string{true: "已配置", false: "未配置"}[b.biliCookie() != ""],
-		"Trakt 连接: " + map[bool]string{true: "已连接", false: "未连接"}[b.traktConnected()],
+		"Trakt 连接: " + map[bool]string{true: "已连接", false: "未连接"}[b.traktConnectedFor(r)],
+		"账号使用模式: " + b.AccountMode(),
 	}
 	return map[string]any{"text": strings.Join(lines, "\n")}, nil
 }

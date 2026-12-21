@@ -24,8 +24,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"fntvplus/internal/gateway"
 )
 
 const (
@@ -122,11 +120,9 @@ func sanitizeWatchScope(scope string) string {
 	return out
 }
 
-func watchScopeFromRequest(r *http.Request) string {
-	if r == nil {
-		return "tcp"
-	}
-	return gateway.FromContext(r.Context()).ScopeKey()
+func (b *Bridge) watchScopeFromRequest(r *http.Request) string {
+	scope, _ := b.UserScopeKey(r)
+	return scope
 }
 
 func writeJSONAtomic(path string, v any) error {
@@ -489,7 +485,7 @@ func (b *Bridge) recordWatchProgressFromReport(r *http.Request, payload map[stri
 		}
 	}
 
-	scope := watchScopeFromRequest(r)
+	scope := b.watchScopeFromRequest(r)
 	watchStoreMu.Lock()
 	defer watchStoreMu.Unlock()
 	recs := b.loadWatchRecordsLocked(scope)
@@ -560,7 +556,7 @@ func (b *Bridge) handleRecordWatchSession(r *http.Request, args webappArgs) map[
 		rec.BgmID = cwStr(payload, "bgmId", "bgm_id")
 	}
 
-	scope := watchScopeFromRequest(r)
+	scope := b.watchScopeFromRequest(r)
 	watchStoreMu.Lock()
 	defer watchStoreMu.Unlock()
 	recs := b.loadWatchRecordsLocked(scope)
@@ -579,7 +575,7 @@ func (b *Bridge) handleGetMyRating(r *http.Request, args webappArgs) any {
 	if key == "" {
 		return nil
 	}
-	scope := watchScopeFromRequest(r)
+	scope := b.watchScopeFromRequest(r)
 	watchStoreMu.Lock()
 	defer watchStoreMu.Unlock()
 	ratings := b.loadWatchRatingsLocked(scope)
@@ -602,7 +598,7 @@ func (b *Bridge) handleSetMyRating(r *http.Request, args webappArgs) map[string]
 	}
 	review := args.str("review")
 
-	scope := watchScopeFromRequest(r)
+	scope := b.watchScopeFromRequest(r)
 	watchStoreMu.Lock()
 	defer watchStoreMu.Unlock()
 	ratings := b.loadWatchRatingsLocked(scope)
@@ -621,7 +617,7 @@ func (b *Bridge) handleSetMyRating(r *http.Request, args webappArgs) map[string]
 
 // handleGetWatchReport 年度报告数据源（服务端持久化台账 + 日级台账，秒开不触网，对齐 Rust report_data）。
 func (b *Bridge) handleGetWatchReport(r *http.Request, args webappArgs) map[string]any {
-	scope := watchScopeFromRequest(r)
+	scope := b.watchScopeFromRequest(r)
 	clientLocal := parseClientLocalRecords(args.raw("localEntries"))
 
 	watchStoreMu.Lock()
@@ -688,7 +684,7 @@ func (b *Bridge) handleWatchHistory(
 	args webappArgs,
 	fnGet func(string) (map[string]any, error),
 ) map[string]any {
-	scope := watchScopeFromRequest(r)
+	scope := b.watchScopeFromRequest(r)
 	clientLocal := parseClientLocalRecords(args.raw("localEntries"))
 	clientRatings := parseClientRatings(args.raw("localRatings"))
 

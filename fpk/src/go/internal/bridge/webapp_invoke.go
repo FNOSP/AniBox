@@ -85,6 +85,8 @@ func (b *Bridge) MountWebapp(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/login", b.handleWebappLogin)
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/logout", b.handleWebappLogout)
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/oauth/start", b.handleWebappOAuthStart)
+	// 账号使用模式（单人直连 vs 多人独立浏览器）读写与切换
+	mux.HandleFunc("/app/anibox/api/bridge/webapp/account-mode", b.handleWebappAccountMode)
 	// Web 端（fpk）更新检测：腾讯 CNB 独立清单优先，官网其次，GitHub 兜底
 	mux.HandleFunc("/app/anibox/api/bridge/webapp/update/check", b.handleWebappUpdateCheck)
 	// [lc-2535] 社区 v2 命令族 + 图片管线（token 服务端持有），见 community_invoke.go
@@ -607,7 +609,11 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		aniboxTok := extractAniboxCookieToken(cookieHeader)
 		nativeTok := extractNativeCookieToken(cookieHeader)
 		migrated := hasLegacyCookieMigrated(cookieHeader)
-		storedTok := b.storedFnToken()
+		multiMode := b.IsMultiAccountMode()
+		storedTok := ""
+		if !multiMode {
+			storedTok = b.storedFnToken()
+		}
 		var candidates []string
 		addCand := func(tok string) {
 			if tok == "" {
@@ -622,7 +628,9 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 		addCand(aniboxTok)
 		addCand(nativeTok)
-		addCand(storedTok)
+		if !multiMode {
+			addCand(storedTok)
+		}
 		if len(candidates) == 0 {
 			if !migrated {
 				markLegacyCookieMigrated(w, r)
@@ -656,8 +664,11 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			dataObj, _ := v["data"].(map[string]any)
 			if (!hasCode || codeVal == 0) && dataObj != nil &&
 				(dataObj["username"] != nil || dataObj["guid"] != nil || dataObj["user"] != nil) {
-				// 双向同步：原生或服务端 token 有效时仅同步写入 AniBox 专属 anibox_fn_token，不改写原生 Trim-MC-token
-				if cand != storedTok || cand != aniboxTok {
+				// 缓存飞牛用户身份，供多人模式派生隔离作用域
+				g, uname := extractFnUserIdentityFromMap(dataObj)
+				b.cacheTokenIdentity(cand, g, uname)
+				// 同步写入 AniBox 专属 anibox_fn_token（单人模式同步落盘服务端，多人模式仅写当前浏览器 Cookie）
+				if (!multiMode && cand != storedTok) || cand != aniboxTok {
 					b.saveFnTokenFor(w, r, cand)
 				}
 				// 方案二：每个浏览器首次访问且已转存有效会话后，一次性清除旧版遗留的根路径 HttpOnly Trim-MC-token 并打标；

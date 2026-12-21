@@ -37,8 +37,11 @@ data class PlayerUiState(
     val subtitleColorPreset: String = "default",
     val backend: MpvRenderBackend = MpvRenderBackend.OPENGL,
     val shaderPreset: ShaderPreset = ShaderPreset.OFF,
+    val shaderDeblurEnabled: Boolean = false,
     val hwdecCurrent: String = "",
     val debandEnabled: Boolean = false,
+    val frameInterpolationEnabled: Boolean = false,
+    val dynamicRangePolicy: String = "auto", // auto | soft_tm | passthrough
     val toneMapping: String = "auto",
     val brightness: Int = 0,
     val contrast: Int = 0,
@@ -372,7 +375,11 @@ class MpvPlayerController(
         instance.setOptionString("tls-verify", "no")
         instance.setOptionString("ytdl", "no")
 
-        val initialChain = ShaderChainBuilder.buildChain(shaderDir, _state.value.shaderPreset)
+        val initialChain = ShaderChainBuilder.buildChain(
+            shaderDir = shaderDir,
+            preset = _state.value.shaderPreset,
+            appendDeblur = _state.value.shaderDeblurEnabled,
+        )
         if (initialChain.isNotEmpty()) {
             instance.setOptionString("glsl-shaders", initialChain)
         }
@@ -961,6 +968,7 @@ class MpvPlayerController(
         if (isDv && !_state.value.isDolbyVision) {
             _state.value = _state.value.copy(isDolbyVision = true)
         }
+        if (_state.value.dynamicRangePolicy == "passthrough") return
         if (!isHdrOrHighBit || userLockedHwdecForCurrentFile) return
 
         val currentHw = runCatching { instance.getPropertyString("hwdec-current") }.getOrNull().orEmpty().lowercase()
@@ -1100,6 +1108,67 @@ class MpvPlayerController(
         _state.value = _state.value.copy(toneMapping = mode)
     }
 
+    /** 智能补帧（MPV 原生 display-resample + oversample 时间域重采样插帧） */
+    fun setFrameInterpolation(enabled: Boolean) {
+        val instance = mpv
+        if (enabled) {
+            instance?.setPropertyString("video-sync", "display-resample")
+            instance?.setPropertyBoolean("interpolation", true)
+            instance?.setPropertyString("tscale", "oversample")
+        } else {
+            instance?.setPropertyBoolean("interpolation", false)
+            instance?.setPropertyString("video-sync", "audio")
+        }
+        _state.value = _state.value.copy(frameInterpolationEnabled = enabled)
+        emitFallbackNotice(if (enabled) "已开启智能补帧（刷新率平滑重采样）" else "已关闭智能补帧")
+    }
+
+    /** 动态范围 / 杜比视界策略：auto（自动）/ soft_tm（软件色调映射）/ passthrough（原样直连） */
+    fun setDynamicRangePolicy(policy: String) {
+        val normalized = when (policy) {
+            "soft_tm", "passthrough" -> policy
+            else -> "auto"
+        }
+        val instance = mpv
+        when (normalized) {
+            "soft_tm" -> {
+                userLockedHwdecForCurrentFile = false
+                instance?.setPropertyString("target-colorspace-hint", "no")
+                instance?.setPropertyString("hwdec", "no")
+                val softBudget = PlaybackBudget.resolve(appContext, isSoftwareDecode = true)
+                instance?.setPropertyString("demuxer-max-bytes", softBudget.maxBytes.toString())
+                instance?.setPropertyString("demuxer-max-back-bytes", softBudget.maxBackBytes.toString())
+                emitFallbackNotice("动态范围：已切换软件色调映射")
+            }
+            "passthrough" -> {
+                userLockedHwdecForCurrentFile = false
+                instance?.setPropertyString("target-colorspace-hint", "yes")
+                instance?.setPropertyString("hwdec", preferredHwdec)
+                emitFallbackNotice("动态范围：已切换原样直连")
+            }
+            else -> {
+                userLockedHwdecForCurrentFile = false
+                autoSoftForColorSpace = false
+                instance?.setPropertyString("target-colorspace-hint", "no")
+                instance?.setPropertyString("hwdec", preferredHwdec)
+                checkAndHandleDolbyVision()
+                emitFallbackNotice("动态范围：已切回自动匹配")
+            }
+        }
+        _state.value = _state.value.copy(
+            dynamicRangePolicy = normalized,
+            hwdecCurrent = runCatching { instance?.getPropertyString("hwdec-current") }.getOrNull().orEmpty(),
+        )
+    }
+
+    /** 超分附加线条锐化 / 去模糊开关 */
+    fun setShaderDeblur(enabled: Boolean) {
+        val preset = _state.value.shaderPreset
+        val chain = ShaderChainBuilder.buildChain(shaderDir, preset, appendDeblur = enabled)
+        mpv?.setPropertyString("glsl-shaders", chain)
+        _state.value = _state.value.copy(shaderDeblurEnabled = enabled)
+    }
+
     fun setColorEq(
         brightness: Int = _state.value.brightness,
         contrast: Int = _state.value.contrast,
@@ -1121,10 +1190,14 @@ class MpvPlayerController(
     fun resetColorEq() = setColorEq(0, 0, 0, 0)
 
     fun applyShader(preset: ShaderPreset) {
-        val chain = ShaderChainBuilder.buildChain(shaderDir, preset)
+        val chain = ShaderChainBuilder.buildChain(
+            shaderDir = shaderDir,
+            preset = preset,
+            appendDeblur = _state.value.shaderDeblurEnabled,
+        )
         mpv?.setPropertyString("glsl-shaders", chain)
         _state.value = _state.value.copy(shaderPreset = preset)
-        Log.i(TAG, "applyShader=${preset.key} files=${preset.shaderFiles.size}")
+        Log.i(TAG, "applyShader=${preset.key} deblur=${_state.value.shaderDeblurEnabled} files=${preset.shaderFiles.size}")
     }
 
     fun addAssSubtitle(path: String, select: Boolean = true, title: String = "外挂字幕") {

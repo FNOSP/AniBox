@@ -25708,3 +25708,13 @@ esourcespp.asar`
 - 主要文件：`fpk/src/go/internal/bridge/webapp_fnid.go`、`fpk/src/go/internal/bridge/webapp_invoke.go`、`fpk/webapp/src/components/shell/LoginGate.tsx`、`fpk/webapp/src/components/shell/LoginGate.css`、`fpk/webapp/public/login-bg.jpg`、`fpk/webapp/public/anibox-logo-256.png`、`fpk/manifest`
 - 产物：`D:\GitHub\AniBox\release\AniBox-1.5.45-all.fpk`（28,217,232 B / 26.91 MB，SHA-256：`F3F3549AA7E9AACD2E7FFA7D43041EE03675EFEFAC8F6F87739A0EC29F7CDBA9`）
 - 验证：`go test ./internal/bridge -run 'TestAccountMode|TestWebappLogin|TestWebappUpdateCheck' -v` 与 `go build ./...` 通过；`build-fpk.exe release --version 1.5.45 --arch all` 通过，双架构 5 项密钥与 `1.5.45`/`webapp/fnid-login`/`login-bg.jpg`/`anibox-logo-256.png`/`lg-tab-thumb` 全量命中
+
+## lc-3003
+
+- 时间：2026-12-21 16:05
+- 摘要：
+  1. 智能补帧：`MpvPlayerController` 新增 `setFrameInterpolation`（`video-sync=display-resample` + `interpolation=yes` + `tscale=oversample`），并在「画质与超分」面板提供一键开关
+  2. 动态范围 / 杜比视界策略：`MpvPlayerController` 新增 `setDynamicRangePolicy`（`auto` 自动 / `soft_tm` 软件映射 / `passthrough` 原样直连），并在面板提供 3 档快速切换
+  3. 超分线条锐化叠加：`ShaderChainBuilder` 新增 `appendDeblur` 叠加 `adaptive_sharpen_RT.glsl`，配合 `setShaderDeblur` 开关增强动漫线条清晰度
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/ShaderChainBuilder.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerQualitySheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSideSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 构建通过（Build 76）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（SHA-256 `766B7A5211B1E906FCD20B4F7FD81A6E637DBD0D2C33CDEF3FDA580DEA02D12D`）并已安装至模拟器 `127.0.0.1:16384` 冷启动（PID `14995`）

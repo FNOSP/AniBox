@@ -1932,6 +1932,9 @@ fun FullPlayerScreen(
                         manualShaderTouched = true
                         controller.applyShader(it)
                     },
+                    onToggleShaderDeblur = { controller.setShaderDeblur(it) },
+                    onToggleFrameInterpolation = { controller.setFrameInterpolation(it) },
+                    onSelectDynamicRangePolicy = { controller.setDynamicRangePolicy(it) },
                     onSelectAspect = { controller.setAspectMode(it) },
                     onSetHwdec = { controller.setHwdec(it) },
                     onToggleDeband = { controller.setDeband(it) },

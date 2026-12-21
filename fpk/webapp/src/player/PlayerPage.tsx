@@ -37,6 +37,7 @@ import {
   type SubtitleStyle,
 } from "./subtitles/subtitleStyle";
 import { TextSubtitleOverlay } from "./subtitles/TextSubtitleOverlay";
+import { pickPreferredSubtitle } from "./subtitles/pickPreferredSubtitle";
 import { useHlsVttSubtitle } from "./subtitles/useHlsVttSubtitle";
 import { padEp, type EpisodeItem, type SeasonOption } from "./episodeTypes";
 import { MpvTopBar } from "./components/MpvTopBar";
@@ -785,17 +786,12 @@ export function PlayerPage({
       const isEmbedded = !!track && !track.isExternal && !track.url;
 
       const enableServerEmbeddedSub = async (mode: "vtt" | "burnin", hint: string) => {
-        if (isAuto) {
-          setActiveSubGuid(null);
-          setSubLoadingGuid(null);
-          return false;
-        }
         activeSubRawRef.current = null;
         jassubRef.current?.clear();
         setTextCues([]);
         setActiveSubGuid(guid);
         setSubLoadingGuid(guid);
-        showOsdText(`${hint}：${trackLabel}…`, 3200);
+        if (!isAuto) showOsdText(`${hint}：${trackLabel}…`, 3200);
         try {
           await mgrRef.current?.switchBurnInSubtitle(guid, {
             mode,
@@ -803,16 +799,18 @@ export function PlayerPage({
           });
           if (subLoadSeqRef.current !== seq) return false;
           setSubLoadingGuid(null);
-          showOsdText(
-            mode === "burnin" ? `位图字幕已启用：${trackLabel}` : `内嵌字幕已启用：${trackLabel}`,
-          );
+          if (!isAuto) {
+            showOsdText(
+              mode === "burnin" ? `位图字幕已启用：${trackLabel}` : `内嵌字幕已启用：${trackLabel}`,
+            );
+          }
           return true;
         } catch (subErr: any) {
           if (subLoadSeqRef.current !== seq) return false;
           console.warn("[subtitle] 服务端内嵌字幕加载失败:", subErr);
           setActiveSubGuid(null);
           setSubLoadingGuid(null);
-          showOsdText(`字幕加载失败：${subErr?.message ?? subErr}`, 3200);
+          if (!isAuto) showOsdText(`字幕加载失败：${subErr?.message ?? subErr}`, 3200);
           return false;
         }
       };
@@ -944,23 +942,33 @@ export function PlayerPage({
     [mountSubtitleContent, showOsdText],
   );
 
-  // 自动挂载首选外挂文本字幕（不自动触发内嵌字幕转码，保护 STRM/原画直连零转码起播）
+  // 自动挂载首选字幕（严格按 简体中文 > 繁体中文 > 通用中文；支持外挂与内嵌字幕）
   const autoSubMountedForRef = useRef("");
   useEffect(() => {
     const tracks = snap?.subtitleTracks ?? [];
     if (tracks.length === 0) return;
     if (autoSubMountedForRef.current === activeTarget.guid) return;
     autoSubMountedForRef.current = activeTarget.guid;
-    const externalText = tracks.filter(
-      (t) => (t.isExternal || !!t.url) && !t.isBitmap && !isBitmapSubtitleCodec(t.format || t.codec),
-    );
-    if (externalText.length === 0) return;
-    const picked =
-      externalText.find((t) => t.isDefault) ??
-      externalText.find((t) => /zh|chi|chs|cht|中|简|繁/i.test(`${t.language} ${t.title}`)) ??
-      externalText[0];
+    // 若 PlaybackManager 转码起播时已一步带上内嵌中文字幕，直接同步 UI 选中态，避免二次重启转码
+    if (snap?.currentBurnInSubGuid) {
+      setActiveSubGuid(snap.currentBurnInSubGuid);
+      setSubLoadingGuid(null);
+      return;
+    }
+    const picked = pickPreferredSubtitle(tracks);
     if (picked) void loadSubtitleTrack(picked.guid, { auto: true });
-  }, [snap?.subtitleTracks, activeTarget.guid, loadSubtitleTrack]);
+  }, [snap?.subtitleTracks, snap?.currentBurnInSubGuid, activeTarget.guid, loadSubtitleTrack]);
+
+  // 服务端降级关闭内嵌字幕时同步 UI 选中态（避免界面仍高亮失效字幕）
+  useEffect(() => {
+    if (!snap || !activeSubGuid || activeSubGuid === "__local__") return;
+    const cur = snap.subtitleTracks.find((t) => t.guid === activeSubGuid);
+    if (!cur) return;
+    const isEmbeddedOrBitmap = !!cur.isBitmap || isBitmapSubtitleCodec(cur.format || cur.codec || "") || (!cur.isExternal && !cur.url);
+    if (isEmbeddedOrBitmap && !subLoadingGuid && snap.currentServerSubMode === "none" && !snap.currentBurnInSubGuid) {
+      setActiveSubGuid(null);
+    }
+  }, [snap?.currentServerSubMode, snap?.currentBurnInSubGuid, snap?.subtitleTracks, activeSubGuid, subLoadingGuid]);
 
   // 切换 ASS 渲染方式（自定义样式 vs ASS 原生特效）时即时热重挂当前字幕
   useEffect(() => {

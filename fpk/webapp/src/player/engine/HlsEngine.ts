@@ -11,9 +11,9 @@ import Hls from "hls.js";
 import type { MediaEngine, MediaEngineEvents, EngineKind } from "./MediaEngine";
 
 const LS_VOLUME_KEY = "fntv:player-volume";
-const MAX_NET_RETRIES = 3;
+const MAX_NET_RETRIES = 5;
 const MAX_MEDIA_RETRIES = 2;
-const NET_BACKOFF_MS = [400, 1000, 2000];
+const NET_BACKOFF_MS = [500, 1200, 2000, 3000, 4000];
 
 function readSavedVolume(): number {
   try {
@@ -181,11 +181,11 @@ export class HlsEngine implements MediaEngine {
         enableWorker: true,
         enableWebVTT: true,
         manifestLoadingTimeOut: 15000,
-        manifestLoadingMaxRetry: 3,
-        manifestLoadingRetryDelay: 500,
-        fragLoadingTimeOut: 20000,
-        fragLoadingMaxRetry: 4,
-        fragLoadingRetryDelay: 600,
+        manifestLoadingMaxRetry: 4,
+        manifestLoadingRetryDelay: 600,
+        fragLoadingTimeOut: 25000,
+        fragLoadingMaxRetry: 6,
+        fragLoadingRetryDelay: 800,
         nudgeMaxRetry: 6,
         xhrSetup: (xhr) => {
           xhr.withCredentials = true;
@@ -218,7 +218,17 @@ export class HlsEngine implements MediaEngine {
         }
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
-        if (!data.fatal || this.hls !== hls) return;
+        if (this.hls !== hls) return;
+        // 字幕分片加载失败绝不视为致命错误杀掉主视频流（NAS 刚切字幕或冷启动抽取 VTT 时常短暂 404/超时）
+        const isSubtitleErr =
+          data.details === Hls.ErrorDetails.SUBTITLE_LOAD_ERROR ||
+          data.details === Hls.ErrorDetails.SUBTITLE_TRACK_LOAD_TIMEOUT ||
+          (data as any)?.frag?.type === "subtitle";
+        if (isSubtitleErr) {
+          console.warn("[hls] 字幕分片加载异常，忽略以避免中断视频播放:", data.details);
+          return;
+        }
+        if (!data.fatal) return;
         switch (data.type) {
           case Hls.ErrorTypes.NETWORK_ERROR: {
             const isManifestErr =
@@ -235,7 +245,10 @@ export class HlsEngine implements MediaEngine {
             this.retryTimer = window.setTimeout(() => {
               this.retryTimer = null;
               if (this.hls === hls) {
-                hls.startLoad();
+                const resumeAt = this.video && Number.isFinite(this.video.currentTime) && this.video.currentTime > 0
+                  ? this.video.currentTime
+                  : -1;
+                hls.startLoad(resumeAt);
               }
             }, delay);
             break;

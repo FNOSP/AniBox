@@ -49,6 +49,7 @@ import {
   type QualityTier,
 } from "./quality";
 import { ProgressReporter } from "./progress";
+import { isTrackBitmap, isTrackExternalText, pickPreferredSubtitle } from "./subtitles/pickPreferredSubtitle";
 import type { PlayTarget } from "../types";
 
 export type PlayBadge =
@@ -163,6 +164,8 @@ export class PlaybackManager {
   private directFallbackFn: ((err: Error) => Promise<void>) | null = null;
   private transcodeSafeRetryUsed = false;
   private transcodeSafeRetryFn: ((err: Error) => Promise<void>) | null = null;
+  private transcodeNetRetryCount = 0;
+  private transcodeNetRetryFn: ((err: Error, dropSub: boolean) => Promise<void>) | null = null;
   private directWatchdogTimer: number | null = null;
   private seekSeq = 0;
   private badge: PlayBadge = { state: "native", reason: "" };
@@ -199,7 +202,41 @@ export class PlaybackManager {
     this.directFallbackFn = null;
     this.transcodeSafeRetryUsed = false;
     this.transcodeSafeRetryFn = null;
+    this.transcodeNetRetryCount = 0;
+    this.transcodeNetRetryFn = null;
     this.clearDirectWatchdog();
+
+    const triggerTranscodeNetRecover = (err: Error) => {
+      if (
+        this.destroyed ||
+        !this.isTranscode ||
+        this.isLive ||
+        !this.transcodeNetRetryFn
+      ) {
+        return false;
+      }
+      const msg = String(err?.message ?? err ?? "");
+      if (!/fragLoadError|fragLoadTimeOut|levelLoadError|levelLoadTimeOut|manifestLoadError|网络加载失败/i.test(msg)) {
+        return false;
+      }
+      // 最多自动重建 2 次：第 1 次保留当前字幕重建会话；若仍失败且当前启用了服务端内嵌字幕，第 2 次降级关闭内嵌字幕保活视频
+      const maxRecover = this.currentBurnInSubGuid ? 2 : 1;
+      if (this.transcodeNetRetryCount >= maxRecover) {
+        return false;
+      }
+      this.transcodeNetRetryCount += 1;
+      const dropSub = this.transcodeNetRetryCount >= 2 && !!this.currentBurnInSubGuid;
+      console.warn(
+        `[playback] HLS 分片网络加载失败，自动重建转码会话 (第 ${this.transcodeNetRetryCount} 次${dropSub ? "，降级关闭内嵌字幕" : ""}):`,
+        err,
+      );
+      void this.transcodeNetRetryFn(err, dropSub).catch((retryErr) => {
+        if (!this.destroyed) {
+          events.onError?.(retryErr instanceof Error ? retryErr : new Error(String(retryErr)));
+        }
+      });
+      return true;
+    };
 
     const triggerTranscodeSafeFallback = (err: Error) => {
       if (
@@ -262,11 +299,15 @@ export class PlaybackManager {
           this.clearDirectWatchdog();
           this.directStable = true;
           this.directFallbackArmed = false;
+        } else {
+          // 转码流稳定出画后归零会话重建计数，确保后续长时间播放仍可自愈
+          this.transcodeNetRetryCount = 0;
         }
         events.onPlaying?.();
       },
       onError: (err: Error) => {
         if (triggerDirectFallback(err)) return;
+        if (triggerTranscodeNetRecover(err)) return;
         if (triggerTranscodeSafeFallback(err)) return;
         events.onError?.(err);
       },
@@ -462,13 +503,25 @@ export class PlaybackManager {
     const startOriginalTranscode = async (
       reason: string,
       atSec: number,
-      opts?: { forceSafeH264?: boolean },
+      opts?: { forceSafeH264?: boolean; dropSub?: boolean },
     ) => {
       const remuxTier = this.tiers[0];
       const srcH = this.sourceMeta.sourceHeight || 1080;
       const safeMode = !!opts?.forceSafeH264;
       const videoEncoder = safeMode ? "h264" : pickTranscodeVideoEncoder(vCodec, vProfile);
       const forcedSdr = safeMode ? 1 : this.computeForcedSdr(videoEncoder);
+      // 首次走转码起播时，若无外挂中文字幕且存在首选内嵌中文字幕（简 > 繁 > 通用中文），直接一步带上 subtitleGuid，
+      // 避免起播后再二次 resetSubtitle/重建转码触发 fragLoadError。
+      if (opts?.dropSub) {
+        this.currentBurnInSubGuid = "";
+        this.currentServerSubMode = "none";
+      } else if (!this.currentBurnInSubGuid) {
+        const autoPick = pickPreferredSubtitle(this.subtitleTracks);
+        if (autoPick && !isTrackExternalText(autoPick)) {
+          this.currentBurnInSubGuid = autoPick.guid;
+          this.currentServerSubMode = isTrackBitmap(autoPick) ? "burnin" : "vtt";
+        }
+      }
       // STRM 4K/杜比视界高码率片源在 Web 端需要服务端实时色调映射/转码时，直接请求 4K 原码率
       // 极易把 NAS 算力与外网吞吐打满导致每 3 秒卡顿；默认优先选 ≤1080p 流畅转码档（用户仍可在清晰度菜单手动切 4K）。
       const heavyStrmTranscode =
@@ -489,12 +542,13 @@ export class PlaybackManager {
       const bitrate = heavyStrmTranscode && rawBitrate > 12_000_000 ? 12_000_000 : rawBitrate;
       const channels = safeMode ? 2 : pickTranscodeChannels(this.sourceMeta.audioChannels);
 
-      if (safeMode && this.currentLink && this.isTranscode) {
+      if ((safeMode || opts?.dropSub || this.isTranscode) && this.currentLink && this.isTranscode) {
         void stopStream(this.currentLink);
       }
 
       this.forcedSdrActive = forcedSdr > 0;
       this.badge = { state: "transcode", reason };
+      this.engine?.setHlsSubtitleEnabled?.(this.currentServerSubMode === "vtt");
       this.emitSnapshot();
 
       const r = await withTimeout(
@@ -530,6 +584,11 @@ export class PlaybackManager {
     this.transcodeSafeRetryFn = async () => {
       const pos = this.engine?.position || resumeSec;
       await startOriginalTranscode("兼容模式转码", pos, { forceSafeH264: true });
+    };
+    // 注册 HLS 分片网络加载失败（如 fragLoadError / NAS 回收转码会话 / 切字幕冷启动超时）自动重建回调
+    this.transcodeNetRetryFn = async (_err, dropSub) => {
+      const pos = this.engine?.position || resumeSec;
+      await startOriginalTranscode(dropSub ? "已恢复播放" : "正在重连转码", pos, { dropSub });
     };
 
     // 0) STRM / 网盘直链为 HLS m3u8 且无需 HDR→SDR 服务端映射时直接走同源外部 HLS 代理，零转码
@@ -1034,6 +1093,7 @@ export class PlaybackManager {
         );
         this.currentBurnInSubGuid = nextGuid;
         this.currentServerSubMode = nextMode;
+        this.transcodeNetRetryCount = 0;
         this.engine.setHlsSubtitleEnabled?.(nextMode === "vtt");
         await this.engine.openHls(prevLink, { startSec: pos });
         this.badge = {
@@ -1087,6 +1147,7 @@ export class PlaybackManager {
 
     this.currentBurnInSubGuid = nextGuid;
     this.currentServerSubMode = nextMode;
+    this.transcodeNetRetryCount = 0;
     this.sourceMeta = { ...this.sourceMeta, activeBitrate: r.bitrate || bitrate };
     this.engine.setHlsSubtitleEnabled?.(nextMode === "vtt");
     await this.engine.openHls(r.playLink, { startSec: pos });

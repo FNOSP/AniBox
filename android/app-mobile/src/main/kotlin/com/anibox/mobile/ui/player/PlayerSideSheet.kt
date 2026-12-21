@@ -71,6 +71,9 @@ fun PlayerSideSheet(
     activeQualityId: String = "original",
     switchingQuality: Boolean = false,
     skipConfig: SkipConfig,
+    sleepPreset: SleepTimerPreset = SleepTimerPreset.OFF,
+    sleepRemainingMs: Long = 0L,
+    onSelectSleepPreset: (SleepTimerPreset) -> Unit = {},
     episodes: List<FnEpisode>,
     currentGuid: String?,
     onSelectShader: (ShaderPreset) -> Unit,
@@ -89,6 +92,10 @@ fun PlayerSideSheet(
     onSelectSubtitle: (Int?) -> Unit,
     onSelectNasSubtitle: (FnTrackItem) -> Unit,
     onChangeSubtitleScale: (Float) -> Unit = {},
+    onChangeSubtitleDelay: (Double) -> Unit = {},
+    onChangeSubtitleColorPreset: (String) -> Unit = {},
+    onImportLocalSubtitle: () -> Unit = {},
+    onApplyOnlineSubtitle: (LocalSubtitleImportResult) -> Unit = {},
     onSelectVersion: (FnMediaVersion) -> Unit = {},
     onSelectQuality: (FnQualityOption) -> Unit = {},
     onUpdateDanmakuConfig: (DanmakuConfig) -> Unit,
@@ -107,6 +114,7 @@ fun PlayerSideSheet(
         PlayerPanelSheet.SHADER -> "画质与超分"
         PlayerPanelSheet.SPEED -> "播放倍速"
         PlayerPanelSheet.SKIP -> "跳过片头片尾"
+        PlayerPanelSheet.SLEEP -> "定时关闭"
         PlayerPanelSheet.EPISODES -> "选集 (${episodes.size})"
         PlayerPanelSheet.STATS -> "视频详情"
     }
@@ -115,7 +123,8 @@ fun PlayerSideSheet(
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
     val isNarrowPortrait = !isTabletUi && layout.widthDp < 500
     val isWideSheet = sheet == PlayerPanelSheet.STATS || sheet == PlayerPanelSheet.SHADER ||
-        sheet == PlayerPanelSheet.SKIP || sheet == PlayerPanelSheet.DANMAKU
+        sheet == PlayerPanelSheet.SKIP || sheet == PlayerPanelSheet.DANMAKU ||
+        sheet == PlayerPanelSheet.SUBTITLE
     val sheetWidth = when {
         isNarrowPortrait -> (layout.widthDp * 0.86f).dp.coerceIn(280.dp, 360.dp)
         isTabletUi && isWideSheet -> 446.dp
@@ -356,13 +365,24 @@ fun PlayerSideSheet(
                     }
                 }
 
+                PlayerPanelSheet.SLEEP -> {
+                    item {
+                        PlayerSleepSheetContent(
+                            activePreset = sleepPreset,
+                            remainingMs = sleepRemainingMs,
+                            onSelectPreset = onSelectSleepPreset,
+                        )
+                    }
+                }
+
                 PlayerPanelSheet.AUDIO -> {
                     if (playerState.audioTracks.isEmpty()) {
                         item { SheetEmptyHint("当前视频无可选音轨") }
                     } else {
                         items(playerState.audioTracks, key = { it.id }) { track ->
                             SheetOptionRow(
-                                label = track.displayLabel,
+                                label = TrackFormatHelper.formatAudioPrimary(track),
+                                subtitle = TrackFormatHelper.formatAudioSubtitle(track),
                                 selected = track.id == playerState.currentAid || track.selected,
                                 onClick = { onSelectAudio(track.id) },
                             )
@@ -439,7 +459,8 @@ fun PlayerSideSheet(
                     if (embeddedSubTracks.isNotEmpty()) {
                         items(embeddedSubTracks, key = { "mpv_${it.id}" }) { track ->
                             SheetOptionRow(
-                                label = track.displayLabel,
+                                label = TrackFormatHelper.formatSubtitlePrimary(track),
+                                subtitle = TrackFormatHelper.formatSubtitleMeta(track),
                                 selected = activeNasSubGuid == null && (track.id == playerState.currentSid || track.selected),
                                 onClick = { onSelectSubtitle(track.id) },
                             )
@@ -451,16 +472,18 @@ fun PlayerSideSheet(
                             Text(
                                 text = "飞牛 NAS 字幕",
                                 color = PlayerGlassTokens.MutedText,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                             )
                         }
                         items(nasSubtitles, key = { "nas_${it.guid}" }) { sub ->
                             val subLabel = buildList {
                                 if (sub.title.isNotBlank()) add(sub.title)
-                                if (sub.language.isNotBlank() && !sub.title.contains(sub.language, true)) add(sub.language)
-                                if (sub.codec.isNotBlank()) add(sub.codec.uppercase())
-                            }.joinToString(" / ").ifBlank { "外挂字幕" }
+                                val langText = TrackFormatHelper.formatLanguage(sub.language)
+                                if (langText.isNotBlank() && !sub.title.contains(langText, true)) add(langText)
+                                val codecText = TrackFormatHelper.formatCodec(sub.codec)
+                                if (codecText.isNotBlank()) add(codecText)
+                            }.joinToString("  ").ifBlank { "外挂字幕" }
                             val isLoading = loadingNasSubGuid == sub.guid
                             SheetOptionRow(
                                 label = if (isLoading) "正在加载 $subLabel..." else subLabel,
@@ -471,7 +494,24 @@ fun PlayerSideSheet(
                         }
                     }
                     if (embeddedSubTracks.isEmpty() && nasSubtitles.isEmpty()) {
-                        item { SheetEmptyHint("当前视频暂无可用字幕轨") }
+                        item { SheetEmptyHint("当前视频暂无内置字幕轨") }
+                    }
+                    item {
+                        HorizontalDivider(
+                            color = Color.White.copy(alpha = 0.08f),
+                            thickness = 0.6.dp,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                        PlayerSubtitleExtraSection(
+                            subtitleDelaySec = playerState.subtitleDelaySec,
+                            subtitleColorPreset = playerState.subtitleColorPreset,
+                            defaultQuery = defaultDanmakuQuery,
+                            activeEpisodeNum = activeEpisodeNum,
+                            onChangeDelay = onChangeSubtitleDelay,
+                            onChangeColorPreset = onChangeSubtitleColorPreset,
+                            onImportLocalSubtitle = onImportLocalSubtitle,
+                            onApplyOnlineSubtitle = onApplyOnlineSubtitle,
+                        )
                     }
                 }
 

@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,8 +46,13 @@ fun PlayerTopBar(
     episodeTitle: String,
     shaderPreset: ShaderPreset,
     showRotateButton: Boolean = true,
+    showFavoriteButton: Boolean = false,
+    isFavorite: Boolean = false,
+    sleepBadgeText: String = "",
     backgroundAudioEnabled: Boolean = false,
     onBack: () -> Unit,
+    onToggleFavorite: () -> Unit = {},
+    onOpenSleep: () -> Unit = {},
     onToggleBackgroundAudio: () -> Unit = {},
     onTakeScreenshot: () -> Unit = {},
     onToggleOrientation: () -> Unit = {},
@@ -120,6 +128,47 @@ fun PlayerTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 8.dp else 4.dp),
         ) {
+            if (showFavoriteButton) {
+                MpvControlButton(onClick = onToggleFavorite, size = btnSize) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        contentDescription = if (isFavorite) "取消收藏" else "收藏",
+                        tint = if (isFavorite) Color(0xFFFFD54F) else Color.White,
+                        modifier = Modifier.size(if (isTabletUi) 24.dp else 20.dp),
+                    )
+                }
+            }
+            if (sleepBadgeText.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clickable(onClick = onOpenSleep)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bedtime,
+                        contentDescription = "睡眠定时",
+                        tint = PlayerGlassTokens.SeekFg,
+                        modifier = Modifier.size(if (isTabletUi) 18.dp else 15.dp),
+                    )
+                    Text(
+                        text = sleepBadgeText,
+                        color = PlayerGlassTokens.SeekFg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            } else {
+                MpvControlButton(onClick = onOpenSleep, size = btnSize) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bedtime,
+                        contentDescription = "睡眠定时",
+                        tint = Color.White,
+                        modifier = Modifier.size(if (isTabletUi) 22.dp else 18.dp),
+                    )
+                }
+            }
             MpvControlButton(onClick = onToggleBackgroundAudio, size = btnSize) {
                 Icon(
                     imageVector = Icons.Rounded.Headphones,

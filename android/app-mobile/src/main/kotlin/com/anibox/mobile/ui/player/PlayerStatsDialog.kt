@@ -10,9 +10,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,13 +49,23 @@ import java.util.Locale
 fun PlayerStatsSheetContent(
     controller: MpvPlayerController,
     aspectMode: VideoAspectMode,
+    showFavoriteButton: Boolean = false,
+    isFavorite: Boolean = false,
+    sleepBadgeText: String = "",
+    backgroundAudioEnabled: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
+    onOpenSleep: () -> Unit = {},
+    onToggleBackgroundAudio: () -> Unit = {},
+    onTakeScreenshot: () -> Unit = {},
     onSelectAspect: (VideoAspectMode) -> Unit,
 ) {
     var stats by remember { mutableStateOf(controller.readMediaStats()) }
+    var interpText by remember { mutableStateOf(controller.readInterpolationStatus()) }
 
     LaunchedEffect(Unit) {
         while (true) {
             stats = controller.readMediaStats()
+            interpText = controller.readInterpolationStatus()
             delay(1000L)
         }
     }
@@ -94,28 +113,53 @@ fun PlayerStatsSheetContent(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        DetailInfoRow("视频", videoLine)
-        DetailInfoRow("硬解", stats.hwdec.ifBlank { "软件" })
-        DetailInfoRow("色彩", colorLine)
-        DetailInfoRow("码率", bitrateLine)
-        DetailInfoRow("音频", audioLine)
-        DetailInfoRow("网速", cacheLine)
-        DetailInfoRow("掉帧", "VO ${stats.droppedFrames} / 解码 ${stats.decoderDroppedFrames}")
+        // 1. 顶部精简快捷操作栏（把原本拥挤在顶栏的低频按钮统一收口在此）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (showFavoriteButton) {
+                QuickToolTile(
+                    icon = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    label = if (isFavorite) "已收藏" else "收藏",
+                    active = isFavorite,
+                    activeColor = Color(0xFFFFD54F),
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            QuickToolTile(
+                icon = Icons.Rounded.Bedtime,
+                label = sleepBadgeText.ifBlank { "定时" },
+                active = sleepBadgeText.isNotBlank(),
+                onClick = onOpenSleep,
+                modifier = Modifier.weight(1f),
+            )
+            QuickToolTile(
+                icon = Icons.Rounded.Headphones,
+                label = if (backgroundAudioEnabled) "后台开" else "后台听",
+                active = backgroundAudioEnabled,
+                onClick = onToggleBackgroundAudio,
+                modifier = Modifier.weight(1f),
+            )
+            QuickToolTile(
+                icon = Icons.Rounded.PhotoCamera,
+                label = "截图",
+                active = false,
+                onClick = onTakeScreenshot,
+                modifier = Modifier.weight(1f),
+            )
+        }
 
-        HorizontalDivider(
-            color = Color.White.copy(alpha = 0.08f),
-            thickness = 0.7.dp,
-            modifier = Modifier.padding(vertical = 3.dp),
-        )
-
+        // 2. 画面比例
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("比例", color = PlayerGlassTokens.MutedText, fontSize = 12.sp)
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Row(
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -144,6 +188,59 @@ fun PlayerStatsSheetContent(
                 }
             }
         }
+
+        HorizontalDivider(
+            color = Color.White.copy(alpha = 0.08f),
+            thickness = 0.7.dp,
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+
+        // 3. 实时媒体信息（精简紧凑，含补帧实时生效核验）
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            DetailInfoRow("视频", videoLine)
+            DetailInfoRow("解码", stats.hwdec.ifBlank { "软件" })
+            DetailInfoRow("补帧", interpText)
+            DetailInfoRow("色彩", colorLine)
+            DetailInfoRow("音频", audioLine)
+            DetailInfoRow("码率", bitrateLine)
+            DetailInfoRow("缓冲", cacheLine)
+            DetailInfoRow("掉帧", "VO ${stats.droppedFrames} / 解码 ${stats.decoderDroppedFrames}")
+        }
+    }
+}
+
+@Composable
+private fun QuickToolTile(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color = PlayerGlassTokens.SeekFg,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) activeColor.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.07f))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) activeColor else Color.White.copy(alpha = 0.90f),
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = label,
+            color = if (active) activeColor else Color.White.copy(alpha = 0.85f),
+            fontSize = 12.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

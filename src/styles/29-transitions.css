@@ -1,4 +1,4 @@
-/* ══════════════ [lc-1513] 页面转场动画（进入淡入右滑 / 返回淡出左滑）══════════════
+/* ══════════════ [lc-1513] 页面转场动画（进入右入 / 返回右出 + 底页轻归位）══════════════
    view-pane / webrs 二级视图 / 详情页标签页共用。时长刻意短（~0.2s）——
    转场是反馈不是表演。prefers-reduced-motion 时全关（用户系统设置）。 */
 @keyframes viewIn {
@@ -6,37 +6,53 @@
   to   { opacity: 1; transform: none; }
 }
 @keyframes viewOut {
-  from { opacity: 1; transform: none; }
-  to   { opacity: 0; transform: translateX(-14px); }
+  from { opacity: 1; transform: translateX(0); }
+  to   { opacity: 0; transform: translateX(18px); }
+}
+/* 返回底层常驻页（首页/发现/库）专用：保持 opacity:1 不闪底色，仅做克制的左侧归位微移，
+   与上方退场页向右滑出同向衔接，避免双层半透明叠加发灰或掉帧。 */
+@keyframes viewBack {
+  from { transform: translateX(-10px); }
+  to   { transform: none; }
 }
 .view-in {
   animation: viewIn var(--dur-page) var(--ease-enter) both;
+  will-change: opacity, transform;
 }
 .view-out {
-  animation: viewOut var(--dur-move) var(--ease-exit) both;
+  animation: viewOut var(--dur-move) var(--ease-enter) both;
+  will-change: opacity, transform;
+}
+.view-back {
+  animation: viewBack var(--dur-move) var(--ease-enter) both;
+  will-change: transform;
 }
 /* [lc-1649] 退场的 view-pane 必须**脱离文档流**。
    详情/库/记录页退场的那 ~200ms 里，目标页（home/discover）同时也已经是 .active，
    两个 `flex: 1` 的兄弟在 .view-stack（flex-direction: column）里会被**上下对半劈开** ——
    用户看到的就是「返回时画面裂成上下两半」。与首页↔发现的 .leaving 用同一套做法：
-   absolute 叠在进入侧之上，不改列布局。 */
+   absolute 叠在进入侧之上，不改列布局；z-index: 42 高于 .navbar(40) 且低于侧栏(45)/顶栏(50)，
+   避免顶部胶囊先一步穿透未退完的详情页提前闪现。 */
 .view-pane.view-out {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
   visibility: visible;
+  opacity: 1;
+  z-index: 42;
   pointer-events: none;
 }
-/* [lc-1649] 同一个道理，但覆盖「切走的第一帧」：useDelayedUnmount 的 closing 是在 effect 里
-   才置真的，首帧退场 pane 还带着 view-in —— 仅靠 .view-out 仍会闪一帧上下劈开。
-   所以由 App 按 `view !== 本页` 直接挂 pane-exit，从切走那一刻就脱离文档流。 */
+/* [lc-1649] 同一个道理，覆盖「切走的第一帧」：由 App 按 `view !== 本页` 直接挂 pane-exit，
+   从切走那一刻就脱离文档流并叠在进入侧上方。 */
 .view-pane.pane-exit {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
   visibility: visible;
+  opacity: 1;
+  z-index: 42;
   pointer-events: none;
 }
 .webrs-sub.view-in {
@@ -45,8 +61,10 @@
 @media (prefers-reduced-motion: reduce) {
   .view-in,
   .view-out,
+  .view-back,
   .webrs-sub.view-in {
     animation: none;
+    will-change: auto;
   }
 }
 

@@ -1,6 +1,7 @@
 /* ─────────────── 侧栏 ─────────────── */
 
-/* 视图栈：首页常驻挂载，切页只切换 active（防图片重请求与状态丢失） */
+/* 视图栈：首页/发现页常驻挂载，非 active 时保持布局盒隐身（不走 display:none），
+   避免返回首页时整树重建布局、scrollTop 复位、ResizeObserver 重算及 CSS 入场动画重播导致画面抖动。 */
 .view-stack {
   position: relative; /* [lc-123-rev2] 浮层胶囊（.navbar，absolute）的定位上下文 = 内容区 */
   flex: 1;
@@ -10,17 +11,24 @@
   flex-direction: column;
 }
 .view-pane {
-  display: none; /* 非 active pane 隐藏（display:flex 只在 .active 上出现，无需 important） */
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
   visibility: hidden;
+  opacity: 0;
   pointer-events: none;
+  z-index: -1;
   flex: 1;
   min-height: 0;
 }
 .view-pane.active {
-  display: flex;
-  flex-direction: column;
+  position: relative;
+  inset: auto;
   visibility: visible;
+  opacity: 1;
   pointer-events: auto;
+  z-index: auto;
 }
 
 /* [lc-123-rev6] 首页 ↔ 发现 的页面切换动画：进入/离开**各一套**（去发现往左、回首页往右）。
@@ -55,6 +63,8 @@
   display: flex;
   flex-direction: column;
   visibility: visible;
+  opacity: 1;
+  z-index: 2;
   pointer-events: none;
 }
 .view-pane.anim-to-discover,

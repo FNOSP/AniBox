@@ -185,22 +185,60 @@ func (b *Bridge) webappInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		b.webappCallFn(w, func() (map[string]any, error) { return fnGet("/v/api/v1/episode/list/"+guid) })
-	case "search_items": // GET /v/api/v1/search/list?q=（个别版本仅收 POST，降级重试照 Rust lib.rs:1675）
+	case "search_items": // GET /v/api/v1/search/list?q=（个别版本仅收 POST，降级重试并按桌面端 search_item_view 归一化，对齐 Rust lib.rs:2121）
 		q := strings.TrimSpace(args.str("query"))
+		cat := args.str("category")
+		pageNum := args.integer("page", 1)
 		if q == "" {
-			writeJSON(w, http.StatusOK, map[string]any{"list": []any{}, "total": 0, "query": ""})
+			writeJSON(w, http.StatusOK, map[string]any{
+				"list":     []any{},
+				"total":    0,
+				"query":    "",
+				"category": cat,
+				"page":     pageNum,
+			})
 			return
 		}
 		// GET+query 的签名口径照 Rust build_query：URL 带编码值，签名数据 = 原始 k=v 串
 		v, err := b.callFnOSGetQuery("/v/api/v1/search/list", [][2]string{{"q", q}}, call)
-		if err != nil {
-			v, err = fnPost("/v/api/v1/search/list", map[string]any{"q": q})
+		if err != nil || !fnRespOK(v) {
+			if v2, err2 := fnPost("/v/api/v1/search/list", map[string]any{"q": q}); err2 == nil && fnRespOK(v2) {
+				v, err = v2, nil
+			}
 		}
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, v)
+		if !fnRespOK(v) {
+			writeErr(w, http.StatusBadGateway, fmt.Sprintf("搜索接口返回错误: %v", v["msg"]))
+			return
+		}
+		rawList := extractSearchRawList(v)
+		out := make([]map[string]any, 0, len(rawList))
+		seen := make(map[string]struct{}, len(rawList))
+		for _, item := range rawList {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			view := normalizeSearchItemView(m)
+			guid, _ := view["guid"].(string)
+			if guid != "" {
+				if _, dup := seen[guid]; dup {
+					continue
+				}
+				seen[guid] = struct{}{}
+			}
+			out = append(out, view)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"list":     out,
+			"total":    len(out),
+			"query":    q,
+			"category": cat,
+			"page":     pageNum,
+		})
 	case "get_continue_watching": // GET /v/api/v1/play/list → 剧级改写（见 continue_watching.go）
 		b.webappCallFn(w, func() (map[string]any, error) { return b.handleContinueWatching(fnGet) })
 	case "get_watch_history": // 飞牛 play/list ∪ 服务端多用户台账 → 季/剧富化与作品级聚合（见 watch_history.go）
@@ -808,6 +846,137 @@ func (b *Bridge) callFnOSGetQuery(path string, query [][2]string, call fnOSCall)
 	var out map[string]any
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 8*1024*1024)).Decode(&out)
 	return out, nil
+}
+
+// extractSearchRawList 解包飞牛 /v/api/v1/search/list 的响应（data 为数组或 {list:[...]}，或顶层 list）。
+func extractSearchRawList(v map[string]any) []any {
+	if v == nil {
+		return nil
+	}
+	if d, ok := v["data"]; ok {
+		if arr, ok := d.([]any); ok {
+			return arr
+		}
+		if dm, ok := d.(map[string]any); ok {
+			if arr, ok := dm["list"].([]any); ok {
+				return arr
+			}
+		}
+	}
+	if arr, ok := v["list"].([]any); ok {
+		return arr
+	}
+	return nil
+}
+
+func searchPickStr(o map[string]any, keys ...string) string {
+	for _, k := range keys {
+		val, ok := o[k]
+		if !ok || val == nil {
+			continue
+		}
+		switch t := val.(type) {
+		case string:
+			if s := strings.TrimSpace(t); s != "" {
+				return s
+			}
+		case float64:
+			if t == float64(int64(t)) {
+				return fmt.Sprintf("%d", int64(t))
+			}
+			return fmt.Sprintf("%g", t)
+		case int64:
+			return fmt.Sprintf("%d", t)
+		case int:
+			return fmt.Sprintf("%d", t)
+		}
+	}
+	return ""
+}
+
+func searchPickNum(o map[string]any, keys ...string) (int64, bool) {
+	for _, k := range keys {
+		val, ok := o[k]
+		if !ok || val == nil {
+			continue
+		}
+		switch t := val.(type) {
+		case float64:
+			return int64(t), true
+		case int64:
+			return t, true
+		case int:
+			return int64(t), true
+		case string:
+			if n := atoiSafe(t); n > 0 || strings.TrimSpace(t) == "0" {
+				return int64(n), true
+			}
+		}
+	}
+	return 0, false
+}
+
+func searchPickPos(o map[string]any, keys ...string) any {
+	for _, k := range keys {
+		if n, ok := searchPickNum(o, k); ok && n > 0 {
+			return n
+		}
+	}
+	return nil
+}
+
+// normalizeSearchItemView 1:1 对齐桌面端 src-tauri/src/lib.rs::search_item_view。
+func normalizeSearchItemView(o map[string]any) map[string]any {
+	guid := searchPickStr(o, "guid", "id")
+	title := searchPickStr(o, "title", "name", "tv_title")
+	ty := searchPickStr(o, "type")
+	poster := searchPickStr(o, "poster", "profile", "avatar", "image")
+	if poster == "" {
+		if pl, ok := o["poster_list"].([]any); ok && len(pl) > 0 {
+			switch first := pl[0].(type) {
+			case string:
+				poster = strings.TrimSpace(first)
+			case map[string]any:
+				poster = searchPickStr(first, "path", "url")
+			}
+		}
+	}
+	date := searchPickStr(o, "release_date", "first_air_date", "air_date", "date")
+	year := ""
+	if len(date) >= 4 {
+		head := date[:4]
+		allDigit := true
+		for i := 0; i < 4; i++ {
+			if head[i] < '0' || head[i] > '9' {
+				allDigit = false
+				break
+			}
+		}
+		if allDigit {
+			year = head
+		}
+	}
+	rating := searchPickStr(o, "vote_average", "rating")
+	episodes := searchPickPos(o, "local_number_of_episodes", "number_of_episodes")
+	seasons := searchPickPos(o, "local_number_of_seasons", "number_of_seasons")
+	var works any
+	if n, ok := searchPickNum(o, "number_of_item", "number_of_works"); ok {
+		works = n
+	}
+	overview := searchPickStr(o, "overview", "description", "biography")
+	return map[string]any{
+		"guid":     guid,
+		"title":    title,
+		"type":     ty,
+		"poster":   poster,
+		"year":     year,
+		"rating":   rating,
+		"episodes": episodes,
+		"seasons":  seasons,
+		"works":    works,
+		"overview": overview,
+		"item":     o,
+	}
 }
 
 // extractPayloadMap 兼容 { payload: {...} } 嵌套传参与直接平铺传参。

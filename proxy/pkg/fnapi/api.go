@@ -215,7 +215,7 @@ func (s *ApiService) RecordPlayStatus(statusData PlayStatusData) (*ApiResponse[i
 func (s *ApiService) GetStream(mediaGUID, ip string) (*ApiResponse[StreamResponse], error) {
 	data := StreamRequestData{
 		Header: Header{
-			UserAgent: []string{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"},
+			UserAgent: []string{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"},
 		},
 		Level:     1,
 		MediaGUID: mediaGUID,
@@ -307,7 +307,7 @@ func (s *ApiService) GetStreamListCached(itemGUID string) (*ApiResponse[StreamLi
 func streamCacheKey(mediaGUID, account string) string {
 	data := StreamRequestData{
 		Header: Header{
-			UserAgent: []string{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"},
+			UserAgent: []string{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"},
 		},
 		Level:     1,
 		MediaGUID: mediaGUID,

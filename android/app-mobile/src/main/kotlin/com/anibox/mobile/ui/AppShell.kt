@@ -226,8 +226,8 @@ fun AppShell(
         dismissedConnKey != activeConnAlertKey
 
     LaunchedEffect(Unit) {
-        delay(1500)
-        MobileUpdateChecker.check(context, force = false).onSuccess { res ->
+        delay(300)
+        MobileUpdateChecker.check(context, force = true).onSuccess { res ->
             if (res.hasUpdate && !MobileUpdateChecker.isVersionIgnored(context, res.latestVersion)) {
                 pendingUpdatePrompt = res
             }

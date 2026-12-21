@@ -3,6 +3,9 @@ package com.anibox.mobile.ui.profile
 import android.content.Context
 import com.anibox.mobile.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,7 +43,9 @@ object MobileUpdateChecker {
     private const val GITHUB_API_URL = "https://api.github.com/repos/FNOSP/AniBox/releases?per_page=20"
     private const val PREFS_NAME = "anibox_mobile_update_cache"
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+    private const val IGNORE_SNOOZE_MS = 7L * 24L * 60L * 60L * 1000L
     private const val KEY_IGNORED_VERSION = "ignored_version"
+    private const val KEY_IGNORED_UNTIL = "ignored_until"
     private const val KEY_CACHE_APP_VERSION = "cache_app_version"
 
     fun isVersionIgnored(context: Context, version: String): Boolean {
@@ -48,15 +53,24 @@ object MobileUpdateChecker {
         if (target.isEmpty()) return false
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val ignored = prefs.getString(KEY_IGNORED_VERSION, "").orEmpty().trim()
-        return ignored.isNotEmpty() && compareVersion(ignored, target) >= 0
+        if (ignored.isEmpty()) return false
+        val until = prefs.getLong(KEY_IGNORED_UNTIL, 0L)
+        if (until > 0L && System.currentTimeMillis() >= until) {
+            // 7 天暂缓期已过，自动恢复提醒
+            prefs.edit().remove(KEY_IGNORED_VERSION).remove(KEY_IGNORED_UNTIL).apply()
+            return false
+        }
+        return compareVersion(ignored, target) >= 0
     }
 
     fun ignoreVersion(context: Context, version: String) {
         val target = version.trim()
         if (target.isEmpty()) return
+        val until = System.currentTimeMillis() + IGNORE_SNOOZE_MS
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_IGNORED_VERSION, target)
+            .putLong(KEY_IGNORED_UNTIL, until)
             .apply()
     }
     private val MOBILE_TITLE_LINE_REGEX = Regex(
@@ -97,19 +111,28 @@ object MobileUpdateChecker {
                 loadCached(context)?.let { return@withContext Result.success(it) }
             }
             runCatching {
-                val cnb = runCatching { fetchFromCnbManifest() }.getOrNull()
-                val official = if (cnb == null) {
-                    runCatching { fetchFromOfficialSite() }.getOrNull()
-                } else {
-                    null
+                // 并发竞速拉取腾讯 CNB 与官网 API：谁先返回有效结果就立刻采用，避免单路抖动拖慢检测
+                val fastWinner = supervisorScope {
+                    val cnbJob = async { runCatching { fetchFromCnbManifest() }.getOrNull() }
+                    val siteJob = async { runCatching { fetchFromOfficialSite() }.getOrNull() }
+                    val first = select<Pair<Boolean, MobileReleaseResult?>> {
+                        cnbJob.onAwait { true to it }
+                        siteJob.onAwait { false to it }
+                    }
+                    val chosen = first.second ?: run {
+                        if (first.first) siteJob.await() else cnbJob.await()
+                    }
+                    if (first.first) siteJob.cancel() else cnbJob.cancel()
+                    chosen
                 }
-                val github = if (cnb == null && official == null) {
-                    fetchFromGitHubReleases()
+
+                val github = if (fastWinner == null) {
+                    runCatching { fetchFromGitHubReleases() }.getOrNull()
                 } else {
                     null
                 }
 
-                val result = cnb ?: official ?: github ?: MobileReleaseResult(
+                val result = fastWinner ?: github ?: MobileReleaseResult(
                     hasMobileRelease = false,
                     hasUpdate = false,
                     latestVersion = BuildConfig.VERSION_NAME,
@@ -128,8 +151,8 @@ object MobileUpdateChecker {
     private fun httpGet(url: String, accept: String = "application/json"): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 6000
-            readTimeout = 8000
+            connectTimeout = 3500
+            readTimeout = 4500
             setRequestProperty("Accept", accept)
             setRequestProperty("User-Agent", "AniBox-Mobile/${BuildConfig.VERSION_NAME}")
         }

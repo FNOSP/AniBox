@@ -637,7 +637,7 @@ fun MobileUpdatePromptDialog(
                             horizontalArrangement = Arrangement.Center,
                         ) {
                             Text(
-                                text = "忽略此版",
+                                text = "暂缓 7 天",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = palette.text1,

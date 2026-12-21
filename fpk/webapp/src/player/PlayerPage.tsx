@@ -361,6 +361,21 @@ export function PlayerPage({
     return () => window.clearTimeout(t);
   }, [booting]);
 
+  // 浏览器因手势过期被迫静音起播时，在用户下一次任意点击/按键时自动恢复有声播放
+  useEffect(() => {
+    if (!autoplayMuted) return;
+    const unlockAudio = () => {
+      mgrRef.current?.setMuted(false);
+      setAutoplayMuted(false);
+    };
+    window.addEventListener("pointerdown", unlockAudio, { capture: true, once: true });
+    window.addEventListener("keydown", unlockAudio, { capture: true, once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlockAudio, { capture: true });
+      window.removeEventListener("keydown", unlockAudio, { capture: true });
+    };
+  }, [autoplayMuted]);
+
   // 主起播生命周期
   useEffect(() => {
     let dead = false;

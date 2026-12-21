@@ -162,6 +162,9 @@ export class PlaybackManager {
   private directFallbackArmed = false;
   private directFallbackUsed = false;
   private directStable = false;
+  /** 仅当视频真正开始出画且已过初始续播点对齐后，才允许将当前位置上报覆盖服务端历史记录 */
+  private playbackStableForReport = false;
+  private pendingResumeTargetSec = 0;
   private directFallbackFn: ((err: Error) => Promise<void>) | null = null;
   private transcodeSafeRetryUsed = false;
   private transcodeSafeRetryFn: ((err: Error) => Promise<void>) | null = null;
@@ -200,6 +203,8 @@ export class PlaybackManager {
     this.directFallbackArmed = false;
     this.directFallbackUsed = false;
     this.directStable = false;
+    this.playbackStableForReport = false;
+    this.pendingResumeTargetSec = 0;
     this.directFallbackFn = null;
     this.transcodeSafeRetryUsed = false;
     this.transcodeSafeRetryFn = null;
@@ -304,6 +309,7 @@ export class PlaybackManager {
           // 转码流稳定出画后归零会话重建计数，确保后续长时间播放仍可自愈
           this.transcodeNetRetryCount = 0;
         }
+        this.playbackStableForReport = true;
         events.onPlaying?.();
       },
       onError: (err: Error) => {
@@ -334,7 +340,21 @@ export class PlaybackManager {
     const item = info?.item ?? {};
     const itemGuid = String(item.guid ?? target.guid);
     const preferredMediaGuid = String(target.mediaGuid ?? info?.media_guid ?? item.media_guid ?? "").trim();
-    let resumeSec = target.fromStart ? 0 : (Number(info?.ts ?? item.ts ?? 0) || 0);
+    let resumeSec = target.fromStart
+      ? 0
+      : (Number(info?.ts ?? info?.play_ts ?? item.ts ?? item.play_ts ?? 0) || 0);
+    if (!target.fromStart && resumeSec <= 0) {
+      // 飞牛 play/info 偶发未同步到刚写入的进度时，兜底读取本地观影台账未看完记录
+      try {
+        const mod = await import("../lib/watchHistoryLocal");
+        const localEntry = mod.getLocalEntry(itemGuid) ?? mod.getLocalEntry(target.guid);
+        if (localEntry && !localEntry.finished && localEntry.positionMs > 5000) {
+          resumeSec = Math.floor(localEntry.positionMs / 1000);
+        }
+      } catch {
+        /* ignore */
+      }
+    }
     if (target.fromStart) {
       // 从头开始播放：归零服务端播放进度（不阻塞起播）
       void invoke("report_watch_progress", {
@@ -349,6 +369,7 @@ export class PlaybackManager {
     if (knownDuration > 0 && (resumeSec >= knownDuration - 30 || resumeSec >= knownDuration)) {
       resumeSec = 0;
     }
+    this.pendingResumeTargetSec = resumeSec;
 
     // 直播流优先直连 HLS
     const liveUrl = (info as any)?.live_url ?? (info as any)?.liveUrl;
@@ -546,24 +567,35 @@ export class PlaybackManager {
       this.engine?.setHlsSubtitleEnabled?.(this.currentServerSubMode === "vtt");
       this.emitSnapshot();
 
-      const r = await withTimeout(
-        requestTranscode({
-          itemGuid,
-          mediaGuid,
-          fileGuid,
-          videoGuid,
-          audioGuid: this.currentAudioGuid || audioGuid,
-          subtitleGuid: this.currentBurnInSubGuid || "",
-          videoEncoder,
-          resolution,
-          bitrate,
-          channels,
-          forcedSdr,
-          startSeconds: Math.floor(atSec),
-          oldPlayLink: "",
-        }),
-        "创建转码会话",
-      );
+      const transcodeBody = {
+        itemGuid,
+        mediaGuid,
+        fileGuid,
+        videoGuid,
+        audioGuid: this.currentAudioGuid || audioGuid,
+        subtitleGuid: this.currentBurnInSubGuid || "",
+        videoEncoder,
+        resolution,
+        bitrate,
+        channels,
+        forcedSdr,
+        startSeconds: Math.floor(atSec),
+        oldPlayLink: "",
+      };
+      // 飞牛首次为网盘/STRM 或高码率片源冷启动 FFmpeg 转码常需 15~25 秒，单次给 45s 上限；
+      // 若首次偶发瞬时超时或网关波动，自动静默重试 1 次，避免用户刚进播放就看到「创建转码会话失败」必须手动点重试。
+      let r: { playLink: string; inPlace: boolean; encoder?: string; bitrate?: number };
+      try {
+        r = await withTimeout(requestTranscode(transcodeBody), "创建转码会话", 45000);
+      } catch (firstErr) {
+        if (this.destroyed) return;
+        console.warn("[playback] 首次创建转码会话失败，自动重试一次:", firstErr);
+        this.badge = { state: "transcode", reason: "正在重连转码" };
+        this.emitSnapshot();
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        if (this.destroyed) return;
+        r = await withTimeout(requestTranscode(transcodeBody), "创建转码会话", 45000);
+      }
       if (this.destroyed) {
         void stopStream(r.playLink);
         return;
@@ -629,12 +661,12 @@ export class PlaybackManager {
         await startOriginalTranscode("自动兼容转码", resumeSec);
       };
       await this.engine!.openDirect(url, { startSec: resumeSec });
-      // STRM/原画直连超时快速回退转码（5s/6s），避免浏览器对不兼容封装/高码率流死等十几秒黑屏
+      // STRM/原画直连超时快速回退转码（4s/5s），避免浏览器对不兼容封装/高码率流死等十几秒黑屏
       this.armDirectWatchdog(
         () => {
-          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（5s 未就绪）" : "原画直连起播超时（6s 未就绪）"));
+          triggerDirectFallback(new Error(this.isStrm ? "STRM 直连起播超时（4s 未就绪）" : "原画直连起播超时（5s 未就绪）"));
         },
-        this.isStrm ? 5000 : 6000,
+        this.isStrm ? 4000 : 5000,
       );
       this.startReporting(itemGuid, resumeSec);
       this.emitSnapshot();
@@ -775,6 +807,12 @@ export class PlaybackManager {
   }
 
   setCurrent(positionSec: number, durationSec: number): void {
+    // 防止起播尚未真正出画（或续播点尚未对齐）时把 0~2s 的假位置上报覆盖飞牛服务端历史进度
+    if (!this.playbackStableForReport) return;
+    if (this.pendingResumeTargetSec > 5 && positionSec < 3) return;
+    if (this.pendingResumeTargetSec > 0 && Math.abs(positionSec - this.pendingResumeTargetSec) <= 8) {
+      this.pendingResumeTargetSec = 0;
+    }
     this.reporter.current = { position: positionSec, duration: durationSec };
   }
 
@@ -1475,7 +1513,8 @@ export class PlaybackManager {
   }
 
   async stop(): Promise<void> {
-    await this.reporter.stop(this.engine?.position ?? 0, this.engine?.duration ?? 0);
+    const pos = this.playbackStableForReport ? (this.engine?.position ?? 0) : 0;
+    await this.reporter.stop(pos, this.engine?.duration ?? 0);
   }
 
   destroy(): void {
@@ -1485,7 +1524,8 @@ export class PlaybackManager {
     this.seekSeq += 1;
     this.directFallbackArmed = false;
     this.directFallbackFn = null;
-    void this.reporter.stop(this.engine?.position ?? 0, this.engine?.duration ?? 0);
+    const pos = this.playbackStableForReport ? (this.engine?.position ?? 0) : 0;
+    void this.reporter.stop(pos, this.engine?.duration ?? 0);
     this.reporter.destroy();
     this.engine?.destroy();
     this.engine = null;

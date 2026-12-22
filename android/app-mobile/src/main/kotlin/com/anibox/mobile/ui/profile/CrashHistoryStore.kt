@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.MobilePlayTracer
 import com.anibox.mobile.BuildConfig
 import org.json.JSONArray
@@ -23,6 +24,9 @@ enum class CrashKind(val key: String, val label: String) {
     INIT("init", "启动失败"),
     SIGNALED("signaled", "被系统终止"),
     PLAYBACK_GUARD("playback_guard", "播放异常中断"),
+    PLAYBACK_ERROR("playback_err", "播放报错"),
+    NETWORK_ERROR("network_err", "网络报错"),
+    APP_ERROR("app_err", "应用报错"),
     OTHER("other", "异常退出");
 
     companion object {
@@ -51,7 +55,7 @@ object CrashHistoryStore {
     private const val KEY_RECORDS = "records_json"
     private const val KEY_LAST_SEEN_EXIT_TS = "last_seen_exit_ts"
     private const val KEY_UNREAD_COUNT = "unread_count"
-    private const val MAX_RECORDS = 30
+    private const val MAX_RECORDS = 60
     private const val MAX_DETAIL_CHARS = 8_000
 
     @Volatile
@@ -61,6 +65,42 @@ object CrashHistoryStore {
         if (handlerInstalled) return
         handlerInstalled = true
         val appCtx = context.applicationContext
+        AppErrorReporter.registerSink(object : AppErrorReporter.Sink {
+            override fun onError(category: String, summary: String, detail: String, timestampMs: Long) {
+                runCatching {
+                    val kind = when {
+                        category.contains("播放") || category.contains("切换版本") || category.contains("码率") || category.contains("mpv", ignoreCase = true) ->
+                            CrashKind.PLAYBACK_ERROR
+                        category.contains("网络") || category.contains("接口") || category.contains("同步") || category.contains("反馈") || category.contains("更新") ->
+                            CrashKind.NETWORK_ERROR
+                        else -> CrashKind.APP_ERROR
+                    }
+                    val safeSummary = MobileDiagnosticsCollector.redact("[$category] $summary").take(240)
+                    val safeDetail = MobileDiagnosticsCollector.redact(
+                        buildString {
+                            if (detail.isNotBlank()) appendLine(detail)
+                            val trace = MobilePlayTracer.dump()
+                            if (trace.isNotBlank() && !trace.startsWith("(暂无")) {
+                                if (isNotEmpty()) appendLine()
+                                appendLine("=== PLAYBACK TRACE ===")
+                                append(trace.take(2_000))
+                            }
+                        }
+                    ).take(MAX_DETAIL_CHARS)
+                    appendRecordSync(
+                        context = appCtx,
+                        record = CrashRecord(
+                            id = "${kind.key}_${timestampMs}_${safeSummary.hashCode()}",
+                            kind = kind,
+                            timestampMs = timestampMs,
+                            appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            reason = safeSummary,
+                            detail = safeDetail,
+                        ),
+                    )
+                }
+            }
+        })
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
@@ -247,10 +287,15 @@ object CrashHistoryStore {
     private fun appendRecordSync(context: Context, record: CrashRecord) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val existing = loadRecords(context)
-        // 避免同 3 秒内 Java Handler 与 ApplicationExitInfo 重复记录同一崩溃
+        // 避免同 3 秒内 Java Handler 与 ApplicationExitInfo 或同类报错重复记录
         val dup = existing.any {
             it.id == record.id ||
-                (it.kind == record.kind && kotlin.math.abs(it.timestampMs - record.timestampMs) < 3_000L)
+                (it.kind == record.kind &&
+                    it.reason == record.reason &&
+                    kotlin.math.abs(it.timestampMs - record.timestampMs) < 3_000L) ||
+                ((record.kind == CrashKind.JAVA || record.kind == CrashKind.NATIVE || record.kind == CrashKind.ANR) &&
+                    it.kind == record.kind &&
+                    kotlin.math.abs(it.timestampMs - record.timestampMs) < 3_000L)
         }
         if (dup) return
 

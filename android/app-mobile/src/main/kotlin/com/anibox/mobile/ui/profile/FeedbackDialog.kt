@@ -1,5 +1,7 @@
 package com.anibox.mobile.ui.profile
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.background
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.network.FeedbackClient
@@ -157,6 +160,13 @@ fun FeedbackDialog(
     var tickets by remember { mutableStateOf(store.loadTickets()) }
     var activeThread by remember { mutableStateOf<FeedbackThread?>(null) }
     var replyText by remember { mutableStateOf("") }
+    var errorRecords by remember { mutableStateOf(CrashHistoryStore.loadRecords(context)) }
+    var errorCopiedHint by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        errorRecords = CrashHistoryStore.loadRecords(context)
+        CrashHistoryStore.markAllRead(context)
+    }
 
     LaunchedEffect(tabIndex, tickets.size) {
         if (tabIndex == 1 && tickets.isNotEmpty()) {
@@ -253,10 +263,127 @@ fun FeedbackDialog(
                                 color = palette.text0,
                             )
                             Text(
-                                text = "包含设备环境与最近 500 行进程日志，已遮蔽密码与令牌",
+                                text = "包含设备环境、${errorRecords.size} 条报错记录与进程日志",
                                 fontSize = 11.sp,
                                 color = palette.text2,
                             )
+                        }
+                    }
+
+                    // 已捕获的软件报错与异常记录预览（点单条可复制详情）
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.bg2.copy(alpha = 0.42f))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "已捕获报错 (${errorRecords.size})",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.text0,
+                            )
+                            if (errorRecords.isNotEmpty()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "复制全部",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.primary,
+                                        modifier = Modifier.clickable {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(
+                                                ClipData.newPlainText(
+                                                    "AniBox 报错记录",
+                                                    CrashHistoryStore.formatAllForExport(context),
+                                                )
+                                            )
+                                            errorCopiedHint = "已复制全部报错记录"
+                                        },
+                                    )
+                                    Text(
+                                        text = "清空",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.danger,
+                                        modifier = Modifier.clickable {
+                                            CrashHistoryStore.clearRecords(context)
+                                            errorRecords = emptyList()
+                                            errorCopiedHint = "已清空报错记录"
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        if (!errorCopiedHint.isNullOrBlank()) {
+                            Text(errorCopiedHint!!, fontSize = 12.sp, color = palette.success)
+                        }
+                        if (errorRecords.isEmpty()) {
+                            Text(
+                                text = "暂无软件报错或异常退出记录",
+                                fontSize = 12.sp,
+                                color = palette.text2,
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 180.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                items(errorRecords, key = { it.id }) { rec ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.bg1.copy(alpha = 0.78f))
+                                            .clickable {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                cm?.setPrimaryClip(
+                                                    ClipData.newPlainText(
+                                                        "AniBox 报错详情",
+                                                        CrashHistoryStore.formatRecordForCopy(rec),
+                                                    )
+                                                )
+                                                errorCopiedHint = "已复制「${rec.kind.label}」详情"
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = rec.kind.label,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palette.danger,
+                                            )
+                                            Text(
+                                                text = rec.formattedTime(),
+                                                fontSize = 12.sp,
+                                                color = palette.text2,
+                                            )
+                                        }
+                                        Text(
+                                            text = rec.reason.ifBlank { "未返回附加描述" },
+                                            fontSize = 12.sp,
+                                            color = palette.text1,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -306,7 +433,10 @@ fun FeedbackDialog(
                                             "反馈已提交（工单号 $ticketId）"
                                         }
                                     }.onFailure {
-                                        err = it.message ?: "提交失败"
+                                        val msg = it.message ?: "提交失败"
+                                        AppErrorReporter.reportThrowable("反馈", msg, it)
+                                        errorRecords = CrashHistoryStore.loadRecords(context)
+                                        err = msg
                                     }
                                     busy = false
                                 }

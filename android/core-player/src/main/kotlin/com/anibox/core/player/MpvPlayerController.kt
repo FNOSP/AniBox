@@ -118,6 +118,34 @@ class MpvPlayerController(
     private var currentRequestHintsHdr: Boolean = false
     @Volatile
     private var awaitingNewStartFile: Boolean = false
+    private val recentErrorLogs = java.util.ArrayDeque<String>()
+
+    private fun recordErrorLog(entry: String) {
+        synchronized(recentErrorLogs) {
+            if (recentErrorLogs.size >= 8) {
+                recentErrorLogs.removeFirst()
+            }
+            recentErrorLogs.addLast(entry)
+        }
+    }
+
+    private fun clearErrorLogs() {
+        synchronized(recentErrorLogs) {
+            recentErrorLogs.clear()
+        }
+    }
+
+    private fun snapshotErrorLogs(): List<String> = synchronized(recentErrorLogs) {
+        recentErrorLogs.toList()
+    }
+
+    private fun resolveEffectiveErrorLog(fallback: String): String {
+        val logs = snapshotErrorLogs()
+        val specific = logs.lastOrNull {
+            !it.contains("avformat_open_input() failed", ignoreCase = true)
+        }
+        return specific ?: logs.lastOrNull() ?: fallback
+    }
 
     fun currentGeneration(): Long = playbackGen.get()
 
@@ -209,21 +237,33 @@ class MpvPlayerController(
                     val wasLoading = _state.value.isLoading
                     val failedBeforeLoad = !loadedCurrentFile && !stopRequested && wasLoading
                     val last = _state.value.lastLog
-                    MobilePlayTracer.log("MPV", "END_FILE loaded=$loadedCurrentFile wasLoading=$wasLoading stop=$stopRequested lastLog=$last")
+                    val errorLogs = snapshotErrorLogs()
+                    val effectiveErr = resolveEffectiveErrorLog(last)
+                    MobilePlayTracer.log(
+                        "MPV",
+                        "END_FILE loaded=$loadedCurrentFile wasLoading=$wasLoading stop=$stopRequested lastLog=$last effectiveErr=$effectiveErr",
+                    )
                     val retryReq = currentRequest
-                    val isTransientTlsError = failedBeforeLoad && (
-                        last.contains("mbedtls", ignoreCase = true) ||
-                            last.contains("tls:", ignoreCase = true) ||
-                            last.contains("ssl", ignoreCase = true) ||
-                            last.contains("Connection reset", ignoreCase = true) ||
-                            last.contains("End of file", ignoreCase = true)
-                        )
-                    if (isTransientTlsError && !tlsRetryAttempted && retryReq != null && playerActive) {
-                        // STRM / 网盘 HTTPS 直链在切版本或带 start 续播建连时，上游 CDN 偶发提前关闭 TLS 连接（mbedtls_ssl_read -0x0）；
+                    val isGenericOpenFailed = errorLogs.any {
+                        it.contains("avformat_open_input() failed", ignoreCase = true)
+                    } || last.contains("avformat_open_input() failed", ignoreCase = true)
+                    val isTransientTlsError = failedBeforeLoad && errorLogs.plus(last).any { msg ->
+                        msg.contains("mbedtls", ignoreCase = true) ||
+                            msg.contains("tls:", ignoreCase = true) ||
+                            msg.contains("ssl", ignoreCase = true) ||
+                            msg.contains("Connection reset", ignoreCase = true) ||
+                            msg.contains("End of file", ignoreCase = true)
+                    }
+                    val shouldRetryWithDeferSeek = failedBeforeLoad &&
+                        isGenericOpenFailed &&
+                        retryReq != null &&
+                        retryReq.startPositionSec > 0.5
+                    if ((isTransientTlsError || shouldRetryWithDeferSeek) && !tlsRetryAttempted && retryReq != null && playerActive) {
+                        // STRM / 网盘 HTTPS 直链在切版本或带 start 续播建连时，上游 CDN 偶发提前关闭 TLS 连接或拒绝开播 Range；
                         // 退避 350ms 后自动重试一次，且改由 FILE_LOADED 后再 seek，避免开播阶段连续 Range 触发断连。
                         tlsRetryAttempted = true
                         val retryGen = playbackGen.get()
-                        Log.w(TAG, "Transient TLS error before load ($last), scheduling automatic retry...")
+                        Log.w(TAG, "Transient open/TLS error before load (effective=$effectiveErr), scheduling automatic retry...")
                         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
                         val runnable = Runnable {
                             if (playbackGen.get() == retryGen && playerActive && !stopRequested) {
@@ -236,11 +276,11 @@ class MpvPlayerController(
                     }
                     val errMsg = if (failedBeforeLoad) {
                         when {
-                            last.contains("Failed to recognize file format", ignoreCase = true) ->
+                            effectiveErr.contains("Failed to recognize file format", ignoreCase = true) ->
                                 "无法识别媒体格式，该播放源可能已失效"
-                            last.contains("timeout", ignoreCase = true) ->
+                            effectiveErr.contains("timeout", ignoreCase = true) ->
                                 "连接视频流超时，请稍后重试"
-                            last.isNotBlank() -> "播放失败：$last"
+                            effectiveErr.isNotBlank() -> "播放失败：$effectiveErr"
                             else -> "视频流加载失败，请检查线路或网络"
                         }
                     } else {
@@ -299,9 +339,11 @@ class MpvPlayerController(
             val trimmed = text.trim()
             if (trimmed.isEmpty()) return
             if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) {
-                Log.e(TAG, "[$prefix] $trimmed")
-                MobilePlayTracer.log("MPV-E", "[$prefix] $trimmed")
-                _state.value = _state.value.copy(lastLog = "[$prefix] $trimmed")
+                val entry = "[$prefix] $trimmed"
+                Log.e(TAG, entry)
+                MobilePlayTracer.log("MPV-E", entry)
+                recordErrorLog(entry)
+                _state.value = _state.value.copy(lastLog = entry)
             } else if (level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_WARN) {
                 Log.w(TAG, "[$prefix] $trimmed")
                 MobilePlayTracer.log("MPV-W", "[$prefix] $trimmed")
@@ -478,8 +520,8 @@ class MpvPlayerController(
         }
     }
 
-    fun load(request: PlaybackRequest) {
-        loadInternal(request, deferStartSeek = false, isRetry = false)
+    fun load(request: PlaybackRequest, deferStartSeek: Boolean = false) {
+        loadInternal(request, deferStartSeek = deferStartSeek, isRetry = false)
     }
 
     private fun loadInternal(
@@ -545,6 +587,7 @@ class MpvPlayerController(
         loadedCurrentFile = false
         stopRequested = false
         awaitingNewStartFile = true
+        clearErrorLogs()
         userLockedHwdecForCurrentFile = false
         lastAddedExternalSid = -1
         val preHint = inspectRequestColorHints(request)
@@ -770,6 +813,7 @@ class MpvPlayerController(
         loadedCurrentFile = false
         stopRequested = true
         awaitingNewStartFile = true
+        clearErrorLogs()
         mpv?.let {
             runCatching {
                 it.setPropertyBoolean("pause", true)

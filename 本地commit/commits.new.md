@@ -25814,4 +25814,15 @@ esourcespp.asar`
 - 主要文件：`fpk/webapp/src/player/subtitles/TextSubtitleOverlay.tsx`、`fpk/webapp/src/player/subtitles/JassubSubtitle.ts`、`fpk/webapp/src/player/subtitles/subtitleParser.ts`、`fpk/webapp/src/player/subtitles/subtitleOffsetStore.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/engine/HlsEngine.ts`、`fpk/webapp/src/player/components/MpvMenusContent.ts`、`fpk/webapp/src/player/components/MpvMenuPopup.tsx`、`fpk/webapp/src/player/components/MpvSubtitleStylePanel.tsx`、`fpk/webapp/src/styles/60-player.css`、`fpk/manifest`（1.5.59）
 - 验证：`npm run check`（`tsc --noEmit -p tsconfig.build.json`）通过；`tests/verify-fpk-subtitle-parser.mjs` 10/10 全通过；Go 后端字幕与流代理单元测试全通过；双架构包 `D:\GitHub\AniBox\release\AniBox-1.5.59-all.fpk`（28,482,264 字节，SHA-256 `772144C21C96ABE7A47F4F2ABC05D01BF1252E0E8C300D094D338EAE682E8143`），amd64/arm64 双二进制 5 项密钥与 6 项改动标记布尔校验全命中；飞牛实机效果 UNVERIFIED（待覆盖安装至飞牛验收）
 
+## lc-3013 / mobile 1.30.1 (build 80)
+
+- 时间：2026-12-22 13:15
+- 摘要：
+  1. 播放器：修复 `MpvPlayerController` 仅保留最后一条 ERROR 日志导致真实底层报错（如 TLS 断连、HTTP 403/412、超时、无法识别格式）被 `[lavf] avformat_open_input() failed` 覆盖，致使错误提示失真且瞬时 TLS 自动重试失效的问题；新增周期内最多 8 条的 `recentErrorLogs` 队列，判定重试与生成提示时优先提取具体根因
+  2. 播放器：遇到 `avformat_open_input() failed` 且请求带续播起点时自动退避 350ms 改用 `deferStartSeek = true` 重试一次
+  3. 手机端：`PlayerScreen` 切换版本时调用 `controller.load(..., deferStartSeek = true)`，先从 0 安全建连，待 `FILE_LOADED` 后再 seek 到 `resumePos`，避免在 `avformat_open_input()` 探测阶段触发并发 Range / 提前断连
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 号 79 → 80）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（47,694,170 字节，SHA-256 `6FD8F1849CC001DE6344CFB8087B0AA5B0A114D62679A3F77FE136298DE3681B`）；模拟器 `127.0.0.1:16384` 未启动无法连接，实机安装与切换版本效果 UNVERIFIED
+
+
 

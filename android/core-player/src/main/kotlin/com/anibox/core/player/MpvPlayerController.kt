@@ -4,6 +4,7 @@ import android.content.Context
 import android.system.Os
 import android.util.Log
 import android.view.Surface
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.MobilePlayTracer
 import com.anibox.core.model.MpvMediaStats
 import com.anibox.core.model.MpvTrack
@@ -285,6 +286,24 @@ class MpvPlayerController(
                         }
                     } else {
                         _state.value.error
+                    }
+                    if (failedBeforeLoad && !errMsg.isNullOrBlank()) {
+                        AppErrorReporter.report(
+                            category = "播放器",
+                            summary = errMsg,
+                            detail = buildString {
+                                retryReq?.let {
+                                    appendLine("URL: ${MobilePlayTracer.briefUrl(it.url)}")
+                                    appendLine("Title: ${it.title}")
+                                    appendLine("StartPos: ${it.startPositionSec}s  Retried: $tlsRetryAttempted")
+                                }
+                                appendLine("Backend: ${_state.value.backend.displayName}  Hwdec: ${mpv?.getPropertyString("hwdec-current").orEmpty()}")
+                                if (errorLogs.isNotEmpty()) {
+                                    appendLine("--- MPV Errors ---")
+                                    errorLogs.forEach { appendLine(it) }
+                                }
+                            },
+                        )
                     }
                     _state.value = _state.value.copy(
                         isLoading = false,

@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
+import com.anibox.core.model.MobilePlayTracer
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.network.StrmResolveTrace
@@ -353,7 +354,7 @@ fun DiagnosticsLabDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = if (crashRecords.isEmpty()) "最近异常退出" else "最近异常退出 (${crashRecords.size})",
+                                text = if (crashRecords.isEmpty()) "报错与异常记录" else "报错与异常记录 (${crashRecords.size})",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.text0,
@@ -362,15 +363,15 @@ fun DiagnosticsLabDialog(
                                 if (crashRecords.isNotEmpty()) {
                                     SmallTextBtn("复制全部") {
                                         copyToClipboard(
-                                            "AniBox 异常记录",
+                                            "AniBox 报错与异常记录",
                                             CrashHistoryStore.formatAllForExport(context),
-                                            "已复制全部异常记录",
+                                            "已复制全部报错与异常记录",
                                         )
                                     }
                                     SmallTextBtn("清空", isDanger = true) {
                                         CrashHistoryStore.clearRecords(context)
                                         crashRecords = emptyList()
-                                        actionHint = "已清空异常记录"
+                                        actionHint = "已清空报错与异常记录"
                                     }
                                 }
                             }
@@ -383,11 +384,11 @@ fun DiagnosticsLabDialog(
                                     .background(palette.bg2.copy(alpha = 0.42f))
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                             ) {
-                                Text("暂无闪退或异常退出记录", fontSize = 12.sp, color = palette.text2)
+                                Text("暂无报错或异常退出记录", fontSize = 12.sp, color = palette.text2)
                             }
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                crashRecords.take(8).forEach { rec ->
+                                crashRecords.forEach { rec ->
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -553,10 +554,38 @@ fun DiagnosticsLabDialog(
                             }
                         }
 
-                        val rawLines = snap?.logcatText?.lines().orEmpty()
+                        val traceLines = remember(snap) {
+                            MobileDiagnosticsCollector.redact(MobilePlayTracer.dump())
+                                .lines()
+                                .filter { it.isNotBlank() && !it.startsWith("(暂无") }
+                        }
+                        val logcatLines = snap?.logcatText?.lines().orEmpty().filter { it.isNotBlank() }
+                        val rawLines = remember(traceLines, logcatLines) {
+                            buildList {
+                                if (traceLines.isNotEmpty()) {
+                                    add("=== 内存链路与报错轨迹 (${traceLines.size} 条) ===")
+                                    addAll(traceLines)
+                                }
+                                if (logcatLines.isNotEmpty()) {
+                                    if (isNotEmpty()) add("=== 进程 Logcat (${logcatLines.size} 行) ===")
+                                    addAll(logcatLines)
+                                }
+                            }
+                        }
                         val filteredLines = remember(rawLines, logFilter) {
-                            if (logFilter == "ALL") rawLines
-                            else rawLines.filter { it.contains(" $logFilter/") || it.contains("$logFilter/") }
+                            when (logFilter) {
+                                "ALL" -> rawLines
+                                "E" -> rawLines.filter {
+                                    it.contains(" E/") || it.contains("E/") ||
+                                        it.contains("[ERR-") || it.contains("[MPV-E]") ||
+                                        it.startsWith("===")
+                                }
+                                "W" -> rawLines.filter {
+                                    it.contains(" W/") || it.contains("W/") ||
+                                        it.contains("[MPV-W]") || it.startsWith("===")
+                                }
+                                else -> rawLines.filter { it.contains(" $logFilter/") || it.contains("$logFilter/") || it.startsWith("===") }
+                            }
                         }
 
                         Box(
@@ -577,8 +606,9 @@ fun DiagnosticsLabDialog(
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     items(filteredLines.takeLast(180)) { line ->
                                         val color = when {
-                                            line.contains(" E/") -> Color(0xFFFF7A85)
-                                            line.contains(" W/") -> Color(0xFFFFC86B)
+                                            line.startsWith("===") -> palette.primary
+                                            line.contains(" E/") || line.contains("[ERR-") || line.contains("[MPV-E]") -> Color(0xFFFF7A85)
+                                            line.contains(" W/") || line.contains("[MPV-W]") -> Color(0xFFFFC86B)
                                             else -> Color(0xFFD5E1F5)
                                         }
                                         Text(

@@ -63,6 +63,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.anibox.core.model.AppErrorReporter
 import com.anibox.core.model.DanmakuItem
 import com.anibox.core.network.FnApiClient
 import com.anibox.mobile.auth.LocalFnConnectionManager
@@ -241,7 +242,9 @@ fun FullPlayerScreen(
                     activeSheet = null
                 }
                 .onFailure { err ->
-                    skipToast = err.message ?: "加载本地字幕失败"
+                    val msg = err.message ?: "加载本地字幕失败"
+                    AppErrorReporter.reportThrowable("字幕", msg, err)
+                    skipToast = msg
                 }
         }
     }
@@ -1898,7 +1901,9 @@ fun FullPlayerScreen(
                                     }
                                     .onFailure { err ->
                                         isFavorite = !nextFav
-                                        skipToast = err.message ?: "收藏状态更新失败"
+                                        val msg = err.message ?: "收藏状态更新失败"
+                                        AppErrorReporter.reportThrowable("收藏", msg, err)
+                                        skipToast = msg
                                     }
                                 togglingFavorite = false
                             }
@@ -1933,7 +1938,9 @@ fun FullPlayerScreen(
                             if (res.uri != null) {
                                 screenshotToast = res
                             } else {
-                                skipToast = res.error ?: "截图失败"
+                                val msg = res.error ?: "截图失败"
+                                AppErrorReporter.report("截图", msg)
+                                skipToast = msg
                             }
                         }
                     },
@@ -2113,7 +2120,9 @@ fun FullPlayerScreen(
                                     }
                                     .onFailure { err ->
                                         statusText = null
-                                        skipToast = "切换版本失败：${err.message ?: "请重试"}"
+                                        val msg = "切换版本失败：${err.message ?: "请重试"}"
+                                        AppErrorReporter.reportThrowable("切换版本", msg, err)
+                                        skipToast = msg
                                     }
                             }
                         }
@@ -2189,7 +2198,9 @@ fun FullPlayerScreen(
                                         )
                                         skipToast = "已切换至 ${opt.label}"
                                     }.onFailure { err ->
-                                        skipToast = "切换码率失败：${err.message ?: "NAS 转码不可用"}"
+                                        val msg = "切换码率失败：${err.message ?: "NAS 转码不可用"}"
+                                        AppErrorReporter.reportThrowable("切换码率", msg, err)
+                                        skipToast = msg
                                     }
                                     switchingQuality = false
                                 }

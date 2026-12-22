@@ -25824,5 +25824,18 @@ esourcespp.asar`
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 号 79 → 80）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（47,694,170 字节，SHA-256 `6FD8F1849CC001DE6344CFB8087B0AA5B0A114D62679A3F77FE136298DE3681B`）；模拟器 `127.0.0.1:16384` 未启动无法连接，实机安装与切换版本效果 UNVERIFIED
 
+## lc-3014 / mobile 1.30.1 (build 81)
+
+- 时间：2026-12-22 13:19
+- 摘要：
+  1. 新增全局统一报错总线 `AppErrorReporter`（`core-model`，零 Android 依赖，支持启动前缓冲回放并同步写入 `MobilePlayTracer`）
+  2. `CrashHistoryStore` 扩展 `PLAYBACK_ERROR` / `NETWORK_ERROR` / `APP_ERROR` 三类运行时报错，上限由 30 提至 60 条，启动时注册 `AppErrorReporter` Sink 自动脱敏落盘并按 3 秒去重
+  3. 播放器与交互报错全接入：`MpvPlayerController` 播前失败、`PlayerScreen`（切换版本/码率、本地字幕、收藏、截图失败）与 `FeedbackDialog`（反馈提交失败）统一上报至 `AppErrorReporter`
+  4. `DiagnosticsLabDialog`（「问题诊断」）升级为「报错与异常记录」并移除 `.take(8)` 截断完整展示，实时日志窗合并展示 `MobilePlayTracer` 内存链路/报错轨迹与 `logcat`
+  5. `FeedbackDialog`（「问题反馈」）直接展示已捕获的全部报错与异常记录列表，支持单条/全部复制详情、清空，提交工单时自动附带
+- 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/AppErrorReporter.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/CrashHistoryStore.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/DiagnosticsLabDialog.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/FeedbackDialog.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 号 80 → 81）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（47,711,350 字节，SHA-256 `28717EC826774E78DEAB9C68EA7A333AB7DB32E614A4D941A131C4DA7238FED3`）；模拟器 `127.0.0.1:16384` 未启动无法连接，实机效果 UNVERIFIED
+
+
 
 

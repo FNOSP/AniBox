@@ -2103,7 +2103,8 @@ fun FullPlayerScreen(
                                                 referer = customReferer,
                                                 initialShader = state.shaderPreset,
                                                 hdrHint = ver.hdr.takeIf { it.isNotBlank() },
-                                            )
+                                            ),
+                                            deferStartSeek = true,
                                         )
                                         skipToast = "已切换版本：${ver.label}"
                                         qualityBundle = runCatching {

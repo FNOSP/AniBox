@@ -25914,4 +25914,14 @@ esourcespp.asar`
 - 主要文件：`android/gradle/libs.versions.toml`、`android/core-player/build.gradle.kts`、`android/core-player/src/main/kotlin/com/anibox/core/player/PlaybackEngineMode.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/ExoPlayerEngine.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlayerPrefStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlaybackSettingsPage.kt`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 号 84 → 86）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（50,344,668 字节，SHA-256 `95BEC2C07D5FB7FFEEFADE2A6529C60F631E2AC63FCDE1F48D9171D3673C6C36`）；模拟器 `127.0.0.1:16384` 未启动（10061 拒绝连接），真机杜比视界硬解效果 UNVERIFIED
 
+## lc-3022 / mobile v1.31 准备发布（升版与更新日志）
+
+- 时间：2026-12-23 19:20
+- 摘要：
+  1. 将手机端 `versionName` 由 `1.30.1` 提升至 `1.31`（`versionCode` 由 `autoBuildNumber` 在打包时自动递增）
+  2. 新增 `docs/wiki/CHANGELOG_mobile_v1.31.md`（按仓库三端发版标题规范编写 `## 📱 手机端 v1.31（2026-12-23）`）
+- 主要文件：`android/app-mobile/build.gradle.kts`、`docs/wiki/CHANGELOG_mobile_v1.31.md`
+- 验证：仅准备版本号与更新日志，尚未打 Release 包与发布上传
+
+
 

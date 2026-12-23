@@ -44,9 +44,8 @@ class MobileTvboxEngine private constructor(context: Context) {
     ): Flow<TvboxSourceSearchGroup> = channelFlow {
         val rawKw = keyword.trim()
         if (rawKw.isEmpty() || sources.isEmpty()) return@channelFlow
-        val queryCandidates = buildSearchQueries(rawKw)
-        val primaryKw = queryCandidates.firstOrNull() ?: rawKw
-        val fallbackKw = queryCandidates.getOrNull(1)
+        val queryCandidates = SearchKeywordChain.build(rawKw)
+        if (queryCandidates.isEmpty()) return@channelFlow
 
         // 严格尊重用户在「在线源」里自定义的先后排序顺序发射并发请求
         val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
@@ -66,12 +65,12 @@ class MobileTvboxEngine private constructor(context: Context) {
                                     }.orEmpty()
                                 }
                             }
-                            val firstHit = filterRelevantItems(primaryKw, runOnce(primaryKw))
-                            if (firstHit.isNotEmpty() || fallbackKw.isNullOrBlank()) {
-                                firstHit
-                            } else {
-                                filterRelevantItems(fallbackKw, runOnce(fallbackKw))
+                            var hits: List<TvboxSearchItem> = emptyList()
+                            for (candidate in queryCandidates) {
+                                hits = filterRelevantItems(candidate, runOnce(candidate))
+                                if (hits.isNotEmpty()) break
                             }
+                            hits
                         }
                     }
                     when {
@@ -80,10 +79,13 @@ class MobileTvboxEngine private constructor(context: Context) {
                             source = src,
                             items = result.getOrDefault(emptyList()),
                         )
-                        else -> TvboxSourceSearchGroup(
-                            source = src,
-                            error = result.exceptionOrNull()?.message?.take(60) ?: "请求失败",
-                        )
+                        else -> {
+                            val verdict = PageEvaluator.classifyThrowable(result.exceptionOrNull())
+                            TvboxSourceSearchGroup(
+                                source = src,
+                                error = verdict.shortErrorLabel.ifBlank { "请求失败" },
+                            )
+                        }
                     }
                 }
                 send(group)
@@ -147,36 +149,8 @@ class MobileTvboxEngine private constructor(context: Context) {
                 .map { it.first }
         }
 
-        /**
-         * 清洗搜索词并生成主标题兜底词：
-         * 1. 去掉末尾句号/感叹号、年份括号、Season/第X季等，避免采集站严格匹配返 0 条；
-         * 2. 若带冒号/破折号副标题或超长标题，追加主标题作为 0 命中时的二次兜底词。
-         */
-        private fun buildSearchQueries(raw: String): List<String> {
-            val cleaned = raw.trim()
-                .replace(Regex("[（(]\\s*(19|20)\\d{2}\\s*[）)]"), "")
-                .replace(Regex("[。！!？?]+$"), "")
-                .trim()
-            val out = LinkedHashSet<String>()
-            if (cleaned.isNotEmpty()) out += cleaned
-            val mainPart = cleaned
-                .split(Regex("[：:·—\\-]"))
-                .firstOrNull()
-                ?.replace(Regex("\\s*(第[一二三四五六七八九十0-9]+季|Season\\s*\\d+|S\\d+)$", RegexOption.IGNORE_CASE), "")
-                ?.trim()
-                .orEmpty()
-            if (mainPart.length >= 2 && mainPart != cleaned) {
-                out += mainPart
-            } else if (cleaned.length > 10) {
-                out += cleaned.take(8)
-            }
-            return out.toList()
-        }
-
-        private fun normalizeTitle(raw: String): String {
-            return raw.lowercase()
-                .replace(Regex("[\\s\\p{Punct}·•：:；;，,。.！!？?（）()【】\\[\\]《》<>「」『』—\\-_/~]+"), "")
-        }
+        private fun normalizeTitle(raw: String): String =
+            SearchKeywordChain.normalizeForMatch(raw)
 
         private fun matchScore(nq: String, nt: String): Int {
             if (nt.isEmpty()) return 0

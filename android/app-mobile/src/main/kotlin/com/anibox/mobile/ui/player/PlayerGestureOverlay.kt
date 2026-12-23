@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material3.Icon
@@ -45,6 +46,10 @@ import kotlin.math.roundToInt
 /** 收紧双击判定窗口至 180ms，兼顾双击暂停与快速单击显隐控制栏防误触 */
 private const val PLAYER_DOUBLE_TAP_TIMEOUT_MS = 180L
 private const val PLAYER_LONG_PRESS_TIMEOUT_MS = 380L
+/** 横滑进度条时，从左到右最大跨度（借鉴 animeko：刚好覆盖约 90s OP/ED） */
+private const val PLAYER_SWIPE_SEEK_MAX_SECONDS = 97.0
+/** 横滑快进/快退时，手指相对按下点上滑超过该距离即取消本次跳转，滑回即恢复 */
+private const val PLAYER_SWIPE_SEEK_CANCEL_UP_DP = 144f
 
 private enum class GestureMode { NONE, SEEK, BRIGHTNESS, VOLUME }
 
@@ -52,6 +57,7 @@ private data class GestureHud(
     val mode: GestureMode,
     val label: String,
     val forward: Boolean = true,
+    val cancelled: Boolean = false,
 )
 
 /**
@@ -88,6 +94,8 @@ fun PlayerGestureOverlay(
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var hud by remember { mutableStateOf<GestureHud?>(null) }
     var longPressActive by remember { mutableStateOf(false) }
+    // 票据保护：防止快速连按/取消边界下旧的结束回调误关新一轮长按倍速
+    val longPressTicketRef = remember { intArrayOf(0) }
 
     val latestPositionSec by rememberUpdatedState(positionSec)
     val latestDurationSec by rememberUpdatedState(durationSec)
@@ -124,6 +132,7 @@ fun PlayerGestureOverlay(
                         }
                         val stillPressed = currentEvent.changes.any { it.pressed }
                         if (!moved && stillPressed && !latestLocked && !latestSheetOpen) {
+                            val myTicket = ++longPressTicketRef[0]
                             longPressActive = true
                             latestOnLongPressStart()
                             try {
@@ -134,8 +143,10 @@ fun PlayerGestureOverlay(
                                     if (ev.changes.none { it.pressed }) break
                                 }
                             } finally {
-                                longPressActive = false
-                                latestOnLongPressEnd()
+                                if (longPressTicketRef[0] == myTicket) {
+                                    longPressActive = false
+                                    latestOnLongPressEnd()
+                                }
                             }
                         }
                         return@awaitEachGesture
@@ -174,10 +185,13 @@ fun PlayerGestureOverlay(
             }
             .pointerInput(locked, gesturesEnabled) {
                 if (locked || !gesturesEnabled) return@pointerInput
+                val cancelUpDistancePx = PLAYER_SWIPE_SEEK_CANCEL_UP_DP * density
                 var mode = GestureMode.NONE
                 var startX = 0f
+                var startY = 0f
                 var totalDx = 0f
                 var totalDy = 0f
+                var seekCancelled = false
                 var startPos = 0.0
                 var startBrightness = 0.5f
                 var startVolume = 0
@@ -187,8 +201,10 @@ fun PlayerGestureOverlay(
                     onDragStart = { offset ->
                         mode = GestureMode.NONE
                         startX = offset.x
+                        startY = offset.y
                         totalDx = 0f
                         totalDy = 0f
+                        seekCancelled = false
                         startPos = latestPositionSec
                         val curB = activity?.window?.attributes?.screenBrightness ?: -1f
                         startBrightness = if (curB < 0f) 0.5f else curB.coerceIn(0.05f, 1f)
@@ -220,14 +236,25 @@ fun PlayerGestureOverlay(
                             GestureMode.SEEK -> {
                                 val dur = latestDurationSec
                                 if (dur > 1.0) {
-                                    val deltaSec = (totalDx / w) * 120.0
-                                    val target = (startPos + deltaSec).coerceIn(0.0, dur)
-                                    val sign = if (deltaSec >= 0) "+" else ""
-                                    hud = GestureHud(
-                                        mode = GestureMode.SEEK,
-                                        label = "${formatPlayerTime(target)} / ${formatPlayerTime(dur)}  (${sign}${deltaSec.roundToInt()}s)",
-                                        forward = deltaSec >= 0,
-                                    )
+                                    // 基准线取手指按下点 startY，避免 touch slop 吃掉垂直偏移
+                                    seekCancelled = (startY - change.position.y) > cancelUpDistancePx
+                                    if (seekCancelled) {
+                                        hud = GestureHud(
+                                            mode = GestureMode.SEEK,
+                                            label = "松手取消跳转",
+                                            cancelled = true,
+                                        )
+                                    } else {
+                                        val deltaSec = (totalDx / w) * PLAYER_SWIPE_SEEK_MAX_SECONDS
+                                        val target = (startPos + deltaSec).coerceIn(0.0, dur)
+                                        val sign = if (deltaSec >= 0) "+" else ""
+                                        hud = GestureHud(
+                                            mode = GestureMode.SEEK,
+                                            label = "${formatPlayerTime(target)} / ${formatPlayerTime(dur)}  (${sign}${deltaSec.roundToInt()}s)",
+                                            forward = deltaSec >= 0,
+                                            cancelled = false,
+                                        )
+                                    }
                                 }
                             }
 
@@ -261,16 +288,18 @@ fun PlayerGestureOverlay(
                     },
                     onDragEnd = {
                         val dur = latestDurationSec
-                        if (mode == GestureMode.SEEK && dur > 1.0) {
+                        if (mode == GestureMode.SEEK && !seekCancelled && dur > 1.0) {
                             val w = boxSize.width.toFloat().coerceAtLeast(1f)
-                            val deltaSec = (totalDx / w) * 120.0
+                            val deltaSec = (totalDx / w) * PLAYER_SWIPE_SEEK_MAX_SECONDS
                             val target = (startPos + deltaSec).coerceIn(0.0, dur)
                             latestOnSeekCommit(target)
                         }
+                        seekCancelled = false
                         hud = null
                         mode = GestureMode.NONE
                     },
                     onDragCancel = {
+                        seekCancelled = false
                         hud = null
                         mode = GestureMode.NONE
                     },
@@ -316,7 +345,11 @@ fun PlayerGestureOverlay(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val icon = when (h.mode) {
-                    GestureMode.SEEK -> if (h.forward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind
+                    GestureMode.SEEK -> when {
+                        h.cancelled -> Icons.Rounded.Close
+                        h.forward -> Icons.Rounded.FastForward
+                        else -> Icons.Rounded.FastRewind
+                    }
                     GestureMode.BRIGHTNESS -> Icons.Rounded.Brightness6
                     GestureMode.VOLUME -> Icons.AutoMirrored.Rounded.VolumeUp
                     GestureMode.NONE -> Icons.Rounded.FastForward
@@ -324,7 +357,7 @@ fun PlayerGestureOverlay(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = PlayerGlassTokens.SeekFg,
+                    tint = if (h.cancelled) Color(0xFFFF8E8E) else PlayerGlassTokens.SeekFg,
                     modifier = Modifier.size(20.dp),
                 )
                 Text(

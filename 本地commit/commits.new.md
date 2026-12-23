@@ -25839,3 +25839,15 @@ esourcespp.asar`
 
 
 
+## lc-3015 / mobile 1.30.1 (build 82)
+
+- 时间：2026-12-23 18:01
+- 摘要：
+  1. 弹幕系统：新增 `DanmakuFrameTimeSmoother`（借鉴 animeko 不对称 EMA 帧间隔平滑器，消除掉帧/调度抖动后弹幕加速追赶）并接入 `DanmakuView`
+  2. 弹幕系统：新增 `DanmakuSanitizer` 清洗异常换行符防轨道错位；新增 `DanmakuRuleFilter` 支持普通子串（忽略大小写）与 `/regex/` 正则规则并安全跳过非法正则
+  3. 弹幕系统：修复 `PlayerScreen` 中 `blockColor` 直接丢弃彩色弹幕与预览卡不一致的问题，改为在 `DanmakuView` 内统一转白色渲染，保留弹幕密度
+  4. 播放器手势：`PlayerGestureOverlay` 新增横滑快进/快退上滑 `144.dp` 取消跳转（滑回自动恢复，以按下点 `startY` 为基准）；横滑满屏跨度调优为 `97s`（覆盖约 90s OP/ED）；长按倍速增加 `ticket` 防竞态保护
+  5. 在线源：新增 `PageEvaluator`（解析优先、限流先于验证码的统一状态判决）与 `SearchKeywordChain`（搜索切分标点与匹配标点解耦、最多 3 级关键词回退链）并接入 `MobileTvboxEngine`，精准区分超时/限流/需验证/请求失败（未引入“一起看”功能）
+- 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/DanmakuSanitizer.kt`、`android/core-model/src/main/kotlin/com/anibox/core/model/DanmakuRuleFilter.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuFrameTimeSmoother.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerGestureOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/PageEvaluator.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/SearchKeywordChain.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/MobileTvboxEngine.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 号 81 → 82）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（47,718,874 字节，SHA-256 `E6509051AB8A3070B143759933733E16CB15B3CF39FE8A69972D8A2470522A08`）；模拟器 `127.0.0.1:16384` 未启动（10061 拒绝连接），实机安装与交互效果 UNVERIFIED
+

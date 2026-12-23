@@ -55,6 +55,7 @@ fun DanmakuOverlay(
                 followSpeed = config.followSpeed,
                 timeOffsetSec = config.timeOffsetSec,
                 massiveMode = config.massiveMode,
+                blockColor = config.blockColor,
             )
         },
     )

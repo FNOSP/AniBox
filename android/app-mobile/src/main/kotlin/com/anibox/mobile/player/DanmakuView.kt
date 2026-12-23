@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import com.anibox.core.model.DanmakuItem
 import com.anibox.core.model.DanmakuMode
+import com.anibox.core.model.DanmakuSanitizer
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -47,6 +48,7 @@ class DanmakuView(context: Context) : View(context) {
     private var targetPosSec: Double = 0.0
     private var smoothPosSec: Double = 0.0
     private var lastDrawNanos: Long = 0L
+    private val frameTimeSmoother = DanmakuFrameTimeSmoother()
 
     private var opacity: Float = 0.92f
     private var fontSizeSp: Float = 17f
@@ -59,6 +61,7 @@ class DanmakuView(context: Context) : View(context) {
     private var followSpeed: Boolean = true
     private var timeOffsetSec: Double = 0.0
     private var massiveMode: Boolean = false
+    private var blockColor: Boolean = false
 
     private var lastTextSizePx: Float = -1f
     private var lastStrokeFactor: Float = -1f
@@ -118,6 +121,7 @@ class DanmakuView(context: Context) : View(context) {
         followSpeed: Boolean,
         timeOffsetSec: Double,
         massiveMode: Boolean,
+        blockColor: Boolean = false,
     ) {
         val crossSec = scrollDurationSec.coerceIn(6.0, 18.0)
         val clampedArea = areaRatio.coerceIn(0.25f, 1.0f)
@@ -128,6 +132,7 @@ class DanmakuView(context: Context) : View(context) {
             (dedupEnabled != this.dedupEnabled) ||
             (massiveMode != this.massiveMode)
 
+        val colorModeChanged = blockColor != this.blockColor
         val visualChanged = (enabled != danmakuEnabled) ||
             (opacity != this.opacity) ||
             (fontSizeSp != this.fontSizeSp) ||
@@ -136,7 +141,8 @@ class DanmakuView(context: Context) : View(context) {
             (showScroll != this.showScroll) ||
             (showTop != this.showTop) ||
             (showBottom != this.showBottom) ||
-            (timeOffsetSec != this.timeOffsetSec)
+            (timeOffsetSec != this.timeOffsetSec) ||
+            colorModeChanged
 
         val wasPlaying = isPlaying
         danmakuEnabled = enabled
@@ -154,6 +160,10 @@ class DanmakuView(context: Context) : View(context) {
         this.followSpeed = followSpeed
         this.timeOffsetSec = timeOffsetSec.coerceIn(-10.0, 10.0)
         this.massiveMode = massiveMode
+        this.blockColor = blockColor
+        if (colorModeChanged) {
+            bitmapCache.evictAll()
+        }
 
         if (relayoutNeeded) {
             rawItemsRef = items
@@ -161,7 +171,9 @@ class DanmakuView(context: Context) : View(context) {
             val prepared = if (dedupEnabled) {
                 mergeDuplicates(items, DEDUP_WINDOW_SEC)
             } else {
-                items.sortedBy { it.timeSec }.map { it to it.text.trim() }.filter { it.second.isNotEmpty() }
+                items.sortedBy { it.timeSec }
+                    .map { it to DanmakuSanitizer.sanitizeText(it.text) }
+                    .filter { it.second.isNotEmpty() }
             }
             placed = layoutTracks(prepared, crossSec, massiveMode)
             bitmapCache.evictAll()
@@ -186,6 +198,7 @@ class DanmakuView(context: Context) : View(context) {
         super.onDetachedFromWindow()
         bitmapCache.evictAll()
         lastDrawNanos = 0L
+        frameTimeSmoother.reset()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -200,7 +213,9 @@ class DanmakuView(context: Context) : View(context) {
         val nowNanos = System.nanoTime()
         if (isPlaying) {
             if (lastDrawNanos != 0L) {
-                val dtSec = ((nowNanos - lastDrawNanos) / 1_000_000_000.0).coerceIn(0.0, 0.04)
+                val rawDeltaNanos = nowNanos - lastDrawNanos
+                val smoothedNanos = frameTimeSmoother.smooth(rawDeltaNanos)
+                val dtSec = (smoothedNanos / 1_000_000_000.0).coerceIn(0.0, 0.25)
                 val drift = targetPosSec - smoothPosSec
                 val rateFactor = if (abs(drift) > 0.6) {
                     1.0 + (drift.coerceIn(-0.8, 0.8) * 0.03)
@@ -328,7 +343,7 @@ class DanmakuView(context: Context) : View(context) {
 
         val c = Canvas(bmp)
         val baseline = strokePad - fm.ascent
-        val rgb = colorRgb and 0xFFFFFF
+        val rgb = if (blockColor) 0xFFFFFF else (colorRgb and 0xFFFFFF)
         fillPaint.color = (0xFF shl 24) or rgb
         if (hasStroke) {
             c.drawText(text, strokePad.toFloat(), baseline, strokePaint)
@@ -348,7 +363,7 @@ class DanmakuView(context: Context) : View(context) {
         val counts = ArrayList<Int>(sorted.size)
 
         for (item in sorted) {
-            val clean = item.text.trim()
+            val clean = DanmakuSanitizer.sanitizeText(item.text)
             if (clean.isEmpty()) continue
             val key = "${item.mode.ordinal}|$clean"
             val prevIdx = lastSeen[key]

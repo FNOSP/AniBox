@@ -25873,3 +25873,13 @@ esourcespp.asar`
 - 主要文件：`fpk/webapp/src/player/components/MpvSkipPanel.tsx`、`fpk/webapp/src/player/formatTime.ts`、`fpk/webapp/src/player/components/MpvMenuPopup.tsx`、`fpk/webapp/src/player/components/MpvMenusContent.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/hooks/useHoverMenu.ts`、`fpk/webapp/src/styles/60-player.css`
 - 验证：`fpk/webapp` 执行 `npm run build`（`tsc --noEmit -p tsconfig.build.json && vite build`）0 错误通过，产物生成于 `D:\GitHub\AniBox\fpk\webapp\dist\`；`parseTimeInput` 边界用例 10/10 通过（未打 `.fpk` 包、未升版本号；浏览器实机交互未验证 UNVERIFIED）
 
+## lc-3018 / mobile 播放器跳过片头片尾提示移至左上角并优化样式
+
+- 时间：2026-12-23 18:22
+- 摘要：
+  1. 位置调整：将 `PlayerScreen.kt` 中跳过片头/片尾轻量提示胶囊（`skipToast`）从左下角（`Alignment.BottomStart`, `bottom = 92.dp`）移至左上角（`Alignment.TopStart`, `start = 20.dp, top = 56.dp`，避开顶栏与挖孔区域）
+  2. 视觉与排版升级：毛玻璃圆角卡片（`cornerRadius = 12.dp`）+ 左侧 `Icons.Rounded.SkipNext` 图标（`#7EC8FF`, `16.dp`），文字改为高对比度白色半粗体（`#F5F7FA`, `13.sp`, `letterSpacing = 0.2.sp`, `tnum` 等宽数字）
+  3. 动效优化：进入使用 `fadeIn(220ms) + slideInVertically(-it/3, FastOutSlowInEasing)`，退出使用 `fadeOut(180ms)`
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 号 82 → 83）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（47,719,310 字节，SHA-256 `FB25631DABE824E8C64F8D7662AAFF5ECE80DD41FCBF61A7DC2B9B94F0A2C216`）；模拟器 `127.0.0.1:16384` 未启动（10061 拒绝连接），实机安装与视觉效果 UNVERIFIED
+

@@ -51,6 +51,8 @@ data class PlayerUiState(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val isDolbyVision: Boolean = false,
+    val activeEngine: PlaybackEngineMode = PlaybackEngineMode.MPV,
+    val preferredEngineMode: PlaybackEngineMode = PlaybackEngineMode.AUTO,
     val fallbackNotice: String? = null,
     val fallbackNoticeTick: Int = 0,
     val lastLog: String = "",
@@ -106,7 +108,56 @@ class MpvPlayerController(
     @Volatile
     private var preferredHwdec: String = "mediacodec-copy"
     @Volatile
+    private var preferredEngineMode: PlaybackEngineMode = PlaybackEngineMode.AUTO
+    @Volatile
+    private var activeEngine: PlaybackEngineMode = PlaybackEngineMode.MPV
+    @Volatile
+    private var skipExoForCurrentLoad: Boolean = false
+    @Volatile
     private var preferredSubtitleScale: Float = 1.18f
+
+    private val exoEngine = ExoPlayerEngine(
+        context = appContext,
+        onStateSnapshot = { snap ->
+            if (activeEngine != PlaybackEngineMode.EXOPLAYER) return@ExoPlayerEngine
+            _state.value = _state.value.copy(
+                isReady = true,
+                isLoading = snap.isLoading,
+                isBuffering = snap.isBuffering,
+                isPlaying = snap.isPlaying,
+                eofReached = snap.eofReached,
+                positionSec = snap.positionSec,
+                durationSec = snap.durationSec,
+                speed = snap.speed,
+                audioTracks = snap.audioTracks,
+                subtitleTracks = snap.subtitleTracks,
+                currentAid = snap.currentAid,
+                currentSid = snap.currentSid,
+                videoWidth = snap.videoWidth,
+                videoHeight = snap.videoHeight,
+                isDolbyVision = snap.isDolbyVision,
+                hwdecCurrent = snap.hwdecCurrent,
+                activeEngine = PlaybackEngineMode.EXOPLAYER,
+                preferredEngineMode = preferredEngineMode,
+                error = snap.error,
+            )
+        },
+        onFallbackToMpv = { req, resumeSec, reason ->
+            if (!playerActive) return@ExoPlayerEngine
+            Log.w(TAG, "ExoPlayer fallback to libmpv software decode: $reason")
+            activeEngine = PlaybackEngineMode.MPV
+            skipExoForCurrentLoad = true
+            _state.value = _state.value.copy(activeEngine = PlaybackEngineMode.MPV)
+            emitFallbackNotice("直通内核不支持当前流，已自动切回 libmpv 软解")
+            val retryReq = if (resumeSec > 0.5) req.copy(startPositionSec = resumeSec) else req
+            currentSurface?.let { s ->
+                mpv?.attachSurface(s)
+                mpv?.setPropertyString("vo", _state.value.backend.vo)
+                mpv?.setPropertyString("force-window", "yes")
+            }
+            loadInternal(retryReq, deferStartSeek = true, isRetry = true)
+        },
+    )
     @Volatile
     private var lastAddedExternalSid: Int = -1
     @Volatile
@@ -484,6 +535,10 @@ class MpvPlayerController(
             lastSurfaceWidth = width
             lastSurfaceHeight = height
         }
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.attachSurface(surface)
+            return
+        }
         val instance = mpv ?: run {
             initialize()
             mpv
@@ -532,11 +587,27 @@ class MpvPlayerController(
 
     fun detachSurface() {
         currentSurface = null
+        exoEngine.detachSurface()
         mpv?.let {
             it.setPropertyString("vo", "null")
             it.setPropertyString("force-window", "no")
             it.detachSurface()
         }
+    }
+
+    fun setPreferredEngineMode(mode: PlaybackEngineMode) {
+        preferredEngineMode = mode
+        _state.value = _state.value.copy(preferredEngineMode = mode)
+    }
+
+    /** 在播放过程中手动切换播放内核（libmpv / ExoPlayer 直通），保留当前播放进度 */
+    fun switchEngine(mode: PlaybackEngineMode) {
+        setPreferredEngineMode(mode)
+        val req = currentRequest ?: return
+        val resumePos = _state.value.positionSec.coerceAtLeast(0.0)
+        skipExoForCurrentLoad = (mode == PlaybackEngineMode.MPV)
+        prepareForSwitch()
+        load(req.copy(startPositionSec = resumePos), deferStartSeek = true)
     }
 
     fun load(request: PlaybackRequest, deferStartSeek: Boolean = false) {
@@ -556,6 +627,49 @@ class MpvPlayerController(
         currentRequest = request
         if (!isRetry) {
             tlsRetryAttempted = false
+            skipExoForCurrentLoad = false
+        }
+        val preHint = inspectRequestColorHints(request)
+        val shouldUseExo = !isTv && !skipExoForCurrentLoad && (
+            preferredEngineMode == PlaybackEngineMode.EXOPLAYER ||
+                (preferredEngineMode == PlaybackEngineMode.AUTO && preHint.isDolbyVision)
+            )
+        if (shouldUseExo) {
+            activeEngine = PlaybackEngineMode.EXOPLAYER
+            mpv?.let {
+                runCatching {
+                    it.setPropertyBoolean("pause", true)
+                    it.command(arrayOf("stop"))
+                    it.setPropertyString("vo", "null")
+                    it.setPropertyString("force-window", "no")
+                    it.detachSurface()
+                }
+            }
+            currentSurface?.let { exoEngine.attachSurface(it) }
+            _state.value = _state.value.copy(
+                activeEngine = PlaybackEngineMode.EXOPLAYER,
+                preferredEngineMode = preferredEngineMode,
+                isDolbyVision = preHint.isDolbyVision,
+                isLoading = true,
+                error = null,
+            )
+            if (preferredEngineMode == PlaybackEngineMode.AUTO && preHint.isDolbyVision) {
+                emitFallbackNotice("杜比视界已启用 ExoPlayer 直通硬解")
+            }
+            exoEngine.load(
+                request = request,
+                allowFallback = preferredEngineMode == PlaybackEngineMode.AUTO,
+                deferStartSeek = deferStartSeek,
+            )
+            return
+        }
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.stop()
+            activeEngine = PlaybackEngineMode.MPV
+            _state.value = _state.value.copy(activeEngine = PlaybackEngineMode.MPV)
+            currentSurface?.let { s ->
+                mpv?.attachSurface(s)
+            }
         }
         val instance = mpv ?: run {
             pendingRequest = request
@@ -609,7 +723,6 @@ class MpvPlayerController(
         clearErrorLogs()
         userLockedHwdecForCurrentFile = false
         lastAddedExternalSid = -1
-        val preHint = inspectRequestColorHints(request)
         currentRequestHintsDv = preHint.isDolbyVision
         currentRequestHintsHdr = preHint.isHdrOr10Bit
         if ((preHint.isDolbyVision || preHint.isHdrOr10Bit) && preferredHwdec.contains("mediacodec", ignoreCase = true)) {
@@ -702,12 +815,20 @@ class MpvPlayerController(
     }
 
     fun selectAudioTrack(trackId: Int) {
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.selectAudioTrack(trackId)
+            return
+        }
         val instance = mpv ?: return
         instance.setPropertyString("aid", trackId.toString())
         refreshTracks()
     }
 
     fun selectSubtitleTrack(trackId: Int?) {
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.selectSubtitleTrack(trackId ?: -1)
+            return
+        }
         val instance = mpv ?: return
         if (trackId == null || trackId <= 0) {
             instance.setPropertyString("sid", "no")
@@ -793,6 +914,10 @@ class MpvPlayerController(
     }
 
     fun togglePause() {
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.togglePause()
+            return
+        }
         val instance = mpv ?: return
         val atEof = runCatching { instance.getPropertyBoolean("eof-reached") }.getOrNull() == true ||
             (_state.value.durationSec > 1.0 && _state.value.positionSec >= _state.value.durationSec - 0.5)
@@ -810,11 +935,19 @@ class MpvPlayerController(
     }
 
     fun pause() {
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.pause()
+            return
+        }
         mpv?.setPropertyBoolean("pause", true)
         _state.value = _state.value.copy(isPlaying = false)
     }
 
     fun resume() {
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.resume()
+            return
+        }
         mpv?.setPropertyBoolean("pause", false)
         _state.value = _state.value.copy(isPlaying = true)
     }
@@ -833,6 +966,7 @@ class MpvPlayerController(
         stopRequested = true
         awaitingNewStartFile = true
         clearErrorLogs()
+        exoEngine.stop()
         mpv?.let {
             runCatching {
                 it.setPropertyBoolean("pause", true)
@@ -877,6 +1011,7 @@ class MpvPlayerController(
         currentRequest = null
         pendingResumeSec = 0.0
         lastAddedExternalSid = -1
+        exoEngine.stop()
         mpv?.let {
             it.setPropertyBoolean("pause", true)
             it.command(arrayOf("stop"))
@@ -892,16 +1027,28 @@ class MpvPlayerController(
 
     fun seekTo(positionSec: Double) {
         val clamped = positionSec.coerceAtLeast(0.0)
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.seekTo(clamped)
+            return
+        }
         mpv?.command(arrayOf("seek", clamped.toString(), "absolute"))
         _state.value = _state.value.copy(positionSec = clamped)
     }
 
     fun seekRelative(deltaSec: Double) {
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.seekBy(deltaSec)
+            return
+        }
         mpv?.command(arrayOf("seek", deltaSec.toString(), "relative"))
     }
 
     fun setSpeed(speed: Double) {
         val clamped = speed.coerceIn(0.25, 4.0)
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.setSpeed(clamped)
+            return
+        }
         mpv?.setPropertyDouble("speed", clamped)
         _state.value = _state.value.copy(speed = clamped)
     }
@@ -1282,6 +1429,10 @@ class MpvPlayerController(
     }
 
     fun addAssSubtitle(path: String, select: Boolean = true, title: String = "外挂字幕") {
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            exoEngine.addExternalSubtitle(path, select = select)
+            return
+        }
         val instance = mpv ?: return
         val mode = if (select) "select" else "auto"
         val prevExtSid = lastAddedExternalSid
@@ -1304,6 +1455,9 @@ class MpvPlayerController(
     }
 
     fun readMediaStats(): MpvMediaStats {
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            return exoEngine.collectStats()
+        }
         val instance = mpv ?: return MpvMediaStats()
         fun str(prop: String) = runCatching { instance.getPropertyString(prop) }.getOrNull().orEmpty()
         fun dbl(prop: String) = runCatching { instance.getPropertyDouble(prop) }.getOrNull() ?: 0.0
@@ -1342,6 +1496,7 @@ class MpvPlayerController(
 
     fun destroy() {
         detachSurface()
+        exoEngine.release()
         mpv?.let {
             it.removeObserver(eventObserver)
             it.removeLogObserver(logObserver)

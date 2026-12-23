@@ -181,6 +181,7 @@ fun AppShell(
         playerPrefs = next
         prefStore.save(next)
         controller.applyShader(next.defaultShader)
+        controller.setPreferredEngineMode(next.engineMode)
         controller.setHwdec(next.effectiveMpvHwdec)
         controller.setSubtitleScale(next.subtitleScale)
     }
@@ -192,6 +193,7 @@ fun AppShell(
             crashRecoveryAlert = recovery
         }
         controller.applyShader(playerPrefs.defaultShader)
+        controller.setPreferredEngineMode(playerPrefs.engineMode)
         controller.setHwdec(playerPrefs.effectiveMpvHwdec)
         controller.setSubtitleScale(playerPrefs.subtitleScale)
     }

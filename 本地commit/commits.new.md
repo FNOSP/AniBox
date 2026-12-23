@@ -25902,3 +25902,16 @@ esourcespp.asar`
 - 主要文件：`fpk/webapp/src/player/components/MpvSkipPanel.tsx`、`fpk/webapp/src/styles/60-player.css`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSkipSheet.kt`、`tools/patch-smart-skip-menu-simple.mjs`、`tools/stage-bundle-resources.mjs`
 - 验证：`patch-smart-skip-menu-simple.mjs` 首次成功、二次幂等跳过；`fpk/webapp` `npm run build` 0 错误通过；手机端 `:app-mobile:assembleDebug` 成功（versionName 保持 `1.30.1`，build 号 83 → 84），归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（47,718,406 字节，SHA-256 `455FE79E48309880A2B7912C0757E840FFDB6E675805383C38D63078EBF6354C`）；模拟器 `127.0.0.1:16384` 未启动（10061 拒绝连接），实机效果 UNVERIFIED
 
+## lc-3021 / mobile 1.30.1 (build 86) — libmpv + Media3 ExoPlayer 双引擎直通杜比视界
+
+- 时间：2026-12-23 19:14
+- 摘要：
+  1. 依赖引入：`libs.versions.toml` 与 `core-player/build.gradle.kts` 新增 Media3 ExoPlayer `1.5.1`（`media3-exoplayer` / `media3-exoplayer-hls` / `media3-common`）
+  2. 新增 `PlaybackEngineMode`（`AUTO` / `MPV` / `EXOPLAYER`），默认 `AUTO` 模式下检测到杜比视界自动走 ExoPlayer Surface 零拷贝直通硬解，其余片源继续走 `libmpv`
+  3. 新增 `ExoPlayerEngine`：直接将 MediaCodec 解码输出绑定至 `Surface`（不经 OpenGL/libplacebo 拷贝，完整保留 DOVI RPU / HDR10+ 动态元数据）；支持自定义请求头（UA / Referer / Cookie / Authorization / Authx）、HLS、外挂字幕、音轨/字幕切换、统计采集与异常上报；遇不支持流自动触发 `onFallbackToMpv` 无缝回退 `libmpv` 软解
+  4. `MpvPlayerController` 门面整合双引擎路由、`attachSurface`/`detachSurface` 移交与播放中一键切换 `switchEngine()`，零破坏性兼容现有全部调用点
+  5. `PlayerPrefStore`、`AppShell` 与 `PlaybackSettingsPage` 持久化并新增「播放内核」分段切换
+- 主要文件：`android/gradle/libs.versions.toml`、`android/core-player/build.gradle.kts`、`android/core-player/src/main/kotlin/com/anibox/core/player/PlaybackEngineMode.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/ExoPlayerEngine.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlayerPrefStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlaybackSettingsPage.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 号 84 → 86）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（50,344,668 字节，SHA-256 `95BEC2C07D5FB7FFEEFADE2A6529C60F631E2AC63FCDE1F48D9171D3673C6C36`）；模拟器 `127.0.0.1:16384` 未启动（10061 拒绝连接），真机杜比视界硬解效果 UNVERIFIED
+
+

@@ -25883,3 +25883,12 @@ esourcespp.asar`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 号 82 → 83）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（47,719,310 字节，SHA-256 `FB25631DABE824E8C64F8D7662AAFF5ECE80DD41FCBF61A7DC2B9B94F0A2C216`）；模拟器 `127.0.0.1:16384` 未启动（10061 拒绝连接），实机安装与视觉效果 UNVERIFIED
 
+## lc-3019 / desktop & web 左上角跳过提示位置与样式统一优化
+
+- 时间：2026-12-23 18:26
+- 摘要：
+  1. 桌面端（mpv）：新增构建期幂等补丁 `tools/patch-smart-skip-ask-style.mjs` 并挂入 `tools/stage-bundle-resources.mjs`，修正 `smart_skip/ask.lua` 中注释写 `\an7` 但实际写成 `\an1`（左下角）的问题；改为左上角 `{\an7\pos(pad_x,pad_y)}`（避开标题栏），主文案使用高对比白色半粗体、按键提示改为柔和浅灰次级字号并去除中点 `·` 分隔符
+  2. Web 端（fpk）：将 `.mpv-osd-text`（原本就在左上角 `top: 56px; left: 24px` 的裸白字阴影）升级为毛玻璃圆角卡片胶囊（`border-radius: 12px`、`blur(14px)`、`13px` 半粗体等宽数字、220ms `ease-out` 进入动效），三端视觉风格统一
+- 主要文件：`tools/patch-smart-skip-ask-style.mjs`、`tools/stage-bundle-resources.mjs`、`fpk/webapp/src/styles/60-player.css`（本地同步已修 `third_party/fntv-mpv/portable_config/scripts/smart_skip/ask.lua`）
+- 验证：`patch-smart-skip-ask-style.mjs` 首次应用成功、二次执行幂等跳过；`fpk/webapp` 执行 `npm run build` 0 错误通过（未打 `.fpk` 包、未打桌面端安装包、未升版本号；实机视觉效果 UNVERIFIED）
+

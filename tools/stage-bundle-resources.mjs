@@ -221,6 +221,8 @@ function collect() {
     'patch-smart-skip-nil-guard.mjs',
     // [lc-3019] smart_skip 左上角跳过提示位置修正与样式优化
     'patch-smart-skip-ask-style.mjs',
+    // [lc-3020] smart_skip 菜单极简化与 show_message 左上角样式优化
+    'patch-smart-skip-menu-simple.mjs',
     // [lc-2341/2338] 处理顺序流（modernz 详情弹窗一行）+ 插帧 ResumePrime
     'patch-anibox-mpv.mjs',
     // [lc-2719] 弹幕整数分频高刷、倍速防重叠排版、精确小数秒与 hdr_mode 去重

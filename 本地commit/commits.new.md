@@ -25892,3 +25892,13 @@ esourcespp.asar`
 - 主要文件：`tools/patch-smart-skip-ask-style.mjs`、`tools/stage-bundle-resources.mjs`、`fpk/webapp/src/styles/60-player.css`（本地同步已修 `third_party/fntv-mpv/portable_config/scripts/smart_skip/ask.lua`）
 - 验证：`patch-smart-skip-ask-style.mjs` 首次应用成功、二次执行幂等跳过；`fpk/webapp` 执行 `npm run build` 0 错误通过（未打 `.fpk` 包、未打桌面端安装包、未升版本号；实机视觉效果 UNVERIFIED）
 
+## lc-3020 / 三端跳过片头片尾面板极致精简（含手机端手动输入与桌面端 show_message 左上角修正）
+
+- 时间：2026-12-23 19:03
+- 摘要：
+  1. Web 端（`MpvSkipPanel.tsx`）：移除提前秒数 5 档预设、快跳时长 5 档预设、试跳/回到原位等多余行，精简为「跳过/自动跳过开关 + 片头起止输入(附当前) + 片尾起止输入(附当前) + 提前 `-`/`+` & 清除」
+  2. 手机端（`PlayerSkipSheet.kt`）：移除两排 `60/85/90/105/120` 预设档位与重复分隔线，精简为「跳过片头 / 跳过片尾」两张极简卡片，**新增手动输入**（支持 `1:30` 或纯秒数 `90`）+ 一键「当前 / 剩余」
+  3. 桌面端（`patch-smart-skip-menu-simple.mjs` 挂入 `stage-bundle-resources.mjs`）：精简 `smart_skip/menu.lua` 的 `glass_menu_props()`（移除说明行、识别方式子菜单、显示窗口子菜单与快跳时长），仅留「跳过片头片尾 / 自动跳过 / 标记 / 提前出现 `-5/+5` / 清除标记」；同时修复 `smart_skip/mutils.lua` 的 `show_message()` 从左下角 `\an1` 移至左上角 `\an7` 并优化文字描边样式
+- 主要文件：`fpk/webapp/src/player/components/MpvSkipPanel.tsx`、`fpk/webapp/src/styles/60-player.css`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerSkipSheet.kt`、`tools/patch-smart-skip-menu-simple.mjs`、`tools/stage-bundle-resources.mjs`
+- 验证：`patch-smart-skip-menu-simple.mjs` 首次成功、二次幂等跳过；`fpk/webapp` `npm run build` 0 错误通过；手机端 `:app-mobile:assembleDebug` 成功（versionName 保持 `1.30.1`，build 号 83 → 84），归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（47,718,406 字节，SHA-256 `455FE79E48309880A2B7912C0757E840FFDB6E675805383C38D63078EBF6354C`）；模拟器 `127.0.0.1:16384` 未启动（10061 拒绝连接），实机效果 UNVERIFIED
+

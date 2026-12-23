@@ -2,6 +2,7 @@ package com.anibox.mobile.ui.profile
 
 import android.content.Context
 import com.anibox.core.model.ShaderPreset
+import com.anibox.core.player.PlaybackEngineMode
 
 enum class HwdecMode(
     val key: String,
@@ -25,6 +26,7 @@ enum class HwdecMode(
 data class PlayerPrefConfig(
     val defaultShader: ShaderPreset = ShaderPreset.OFF,
     val autoAnimeShaderEnabled: Boolean = true,
+    val engineMode: PlaybackEngineMode = PlaybackEngineMode.AUTO,
     val hwdecEnabled: Boolean = true,
     val hwdecMode: HwdecMode = HwdecMode.MEDIACODEC_COPY,
     val subtitleScale: Float = DEFAULT_SUBTITLE_SCALE,
@@ -60,6 +62,7 @@ class PlayerPrefStore(context: Context) {
         return PlayerPrefConfig(
             defaultShader = ShaderPreset.fromKey(prefs.getString("default_shader", ShaderPreset.OFF.key)),
             autoAnimeShaderEnabled = prefs.getBoolean("auto_anime_shader_enabled", true),
+            engineMode = PlaybackEngineMode.fromKey(prefs.getString("engine_mode", PlaybackEngineMode.AUTO.key)),
             hwdecEnabled = mode != HwdecMode.SOFTWARE,
             hwdecMode = mode,
             subtitleScale = prefs.getFloat("subtitle_scale", PlayerPrefConfig.DEFAULT_SUBTITLE_SCALE)
@@ -83,6 +86,7 @@ class PlayerPrefStore(context: Context) {
         prefs.edit()
             .putString("default_shader", config.defaultShader.key)
             .putBoolean("auto_anime_shader_enabled", config.autoAnimeShaderEnabled)
+            .putString("engine_mode", config.engineMode.key)
             .putBoolean("hwdec_enabled", syncedMode != HwdecMode.SOFTWARE)
             .putString("hwdec_mode", syncedMode.key)
             .putFloat("subtitle_scale", config.subtitleScale.coerceIn(0.5f, 2.5f))

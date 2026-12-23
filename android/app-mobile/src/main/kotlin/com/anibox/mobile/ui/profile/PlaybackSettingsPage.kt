@@ -13,6 +13,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.core.player.PlaybackEngineMode
 import com.anibox.mobile.ui.theme.AniBoxColors
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -63,6 +65,17 @@ fun PlaybackSettingsPage(
                     checked = prefs.autoAnimeShaderEnabled,
                     onCheckedChange = { enabled ->
                         onUpdatePrefs(prefs.copy(autoAnimeShaderEnabled = enabled))
+                    },
+                )
+                SettingsCardDivider()
+                SettingsGroupSegmentedRow(
+                    icon = Icons.Rounded.Tune,
+                    iconBgColor = Color(0xFF0A84FF),
+                    title = "播放内核",
+                    options = PlaybackEngineMode.entries.map { it to it.displayName },
+                    selected = prefs.engineMode,
+                    onSelect = { mode ->
+                        onUpdatePrefs(prefs.copy(engineMode = mode))
                     },
                 )
                 SettingsCardDivider()

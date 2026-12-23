@@ -10,6 +10,8 @@
 //   5. 首次加载/续播/seek/尺寸变化/样式变化均以真实字号走 relocateCursor 二分定位 + 回填在飞弹幕；
 //   6. 窄屏超长顶部/底部固定弹幕按画布宽等比缩放居中，不裁出画布外。
 
+import { DanmakuFrameTimeSmoother } from "./DanmakuFrameTimeSmoother";
+
 export interface DanmakuItem {
   time: number;   // 秒
   type: number;   // 1/2/3=滚动 4=底部 5=顶部
@@ -144,6 +146,9 @@ export class DanmakuEngine {
   private enabled = true;
   private timeOffset = 0;
   private pendingOffsetRelocate = false;
+  private readonly frameSmoother = new DanmakuFrameTimeSmoother();
+  private smoothTime = -1;
+  private lastRafMs = 0;
 
   /** 外部驱动入口：引擎在 rAF 里读 video.currentTime（暂停跳帧省电）。 */
   attach(canvas: HTMLCanvasElement, video: HTMLVideoElement): void {
@@ -211,10 +216,24 @@ export class DanmakuEngine {
     }
   }
 
-  /** 切集/换条目：整体重置（位图随 active 回收）。 */
+  /** 切集/换条目：清洗换行符后整体重置（位图随 active 回收）。 */
   loadItems(items: DanmakuItem[]): void {
-    this.items = ensureAscending(items.slice());
+    const sanitized = items
+      .map((item) => {
+        if (item.text.indexOf("\n") === -1 && item.text.indexOf("\r") === -1) return item;
+        return {
+          ...item,
+          text: item.text
+            .replace(/\r\n|\n\r|\n|\r/g, " ")
+            .trim(),
+        };
+      })
+      .filter((item) => item.text.length > 0);
+    this.items = ensureAscending(sanitized);
     this.resetRenderState();
+    this.smoothTime = -1;
+    this.lastRafMs = 0;
+    this.frameSmoother.reset();
     this.renderDirty = true;
     if (this.enabled && this.canvas && this.video) {
       this.startRender();
@@ -269,6 +288,9 @@ export class DanmakuEngine {
   detach(): void {
     this.stopRender();
     this.cleanupAttach();
+    this.smoothTime = -1;
+    this.lastRafMs = 0;
+    this.frameSmoother.reset();
     this.canvas = null;
     this.ctx = null;
     this.video = null;
@@ -639,8 +661,30 @@ export class DanmakuEngine {
       needRelocate = true;
     }
     if (this.ensureLanes(n)) needRelocate = true;
-    if (needRelocate) this.relocateCursor(t, fontSize);
+    if (needRelocate) {
+      this.relocateCursor(t, fontSize);
+      this.smoothTime = t;
+      this.lastRafMs = 0;
+      this.frameSmoother.reset();
+    }
     this.lastTime = t;
+
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (paused) {
+      this.smoothTime = t;
+      this.lastRafMs = 0;
+    } else if (this.smoothTime < 0 || Math.abs(t - this.smoothTime) > 1.2) {
+      this.smoothTime = t;
+      this.lastRafMs = nowMs;
+    } else {
+      const smoothedMs = this.lastRafMs > 0 ? this.frameSmoother.smooth(nowMs - this.lastRafMs) : 0;
+      const rate = Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1;
+      const drift = t - this.smoothTime;
+      const driftFactor = Math.abs(drift) > 0.35 ? 1 + Math.max(-0.8, Math.min(0.8, drift)) * 0.04 : 1;
+      this.smoothTime += (Math.min(250, smoothedMs) / 1000) * rate * driftFactor;
+      this.lastRafMs = nowMs;
+    }
+    const drawTime = paused ? t : this.smoothTime;
 
     ctx.setTransform(dprNow, 0, 0, dprNow, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
@@ -699,7 +743,7 @@ export class DanmakuEngine {
         continue;
       }
       const dur = a.fix ? fixDuration : st.scrollDuration;
-      const rawElapsed = t - a.appear;
+      const rawElapsed = drawTime - a.appear;
       if (rawElapsed >= dur || rawElapsed < BACKWARD_JITTER_DELETE_SEC) {
         this.active.delete(i);
         continue;

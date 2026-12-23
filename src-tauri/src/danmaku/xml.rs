@@ -23,12 +23,25 @@ pub fn count_entries(body: &str) -> i64 {
     re_d_tag().find_iter(body).count() as i64
 }
 
-/// 抽取全部 `<d ...>...</d>` 条目行（trim 后）。
+/// 清洗单条 `<d ...>text</d>` 中正文的异常换行符，避免多行弹幕破坏轨道对齐。
+#[allow(dead_code)]
+pub fn sanitize_entry_line(line: &str) -> String {
+    if !line.contains('\n') && !line.contains('\r') {
+        return line.trim().to_string();
+    }
+    line.replace("\r\n", " ")
+        .replace("\n\r", " ")
+        .replace(['\n', '\r'], " ")
+        .trim()
+        .to_string()
+}
+
+/// 抽取全部 `<d ...>...</d>` 条目行（trim 并清洗硬换行）。
 #[allow(dead_code)]
 pub fn extract_lines(body: &str) -> Vec<String> {
     re_entry()
         .find_iter(body)
-        .map(|m| m.as_str().trim().to_string())
+        .map(|m| sanitize_entry_line(m.as_str()))
         .filter(|l| !l.is_empty())
         .collect()
 }

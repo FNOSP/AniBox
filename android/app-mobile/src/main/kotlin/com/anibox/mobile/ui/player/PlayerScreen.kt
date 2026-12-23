@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1583,27 +1585,43 @@ fun FullPlayerScreen(
             }
         }
 
-        // 4b. 跳过片头/片尾轻量提示胶囊（左下角浮现 2.6s 自动淡出）
+        // 4b. 跳过片头/片尾轻量提示胶囊（左上角浮现，2.6s 自动淡出）
         AnimatedVisibility(
             visible = !isInPipMode && skipToast != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = tween(durationMillis = 220)) +
+                slideInVertically(
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    initialOffsetY = { -it / 3 },
+                ),
+            exit = fadeOut(animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing)),
             modifier = Modifier
-                .align(Alignment.BottomStart)
+                .align(Alignment.TopStart)
                 .displayCutoutPadding()
-                .padding(start = 20.dp, bottom = 92.dp),
+                .padding(start = 20.dp, top = 56.dp),
         ) {
             skipToast?.let { toastText ->
-                Box(
+                Row(
                     modifier = Modifier
-                        .mpvGlassPanel(cornerRadius = 999.dp, baseColor = Color(0xBA17181C))
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .mpvGlassPanel(cornerRadius = 12.dp, baseColor = Color(0xCC12141A))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = null,
+                        tint = Color(0xFF7EC8FF),
+                        modifier = Modifier.size(16.dp),
+                    )
                     Text(
                         text = toastText,
-                        color = PlayerGlassTokens.SeekFg,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFF5F7FA),
+                        style = TextStyle(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.2.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
                     )
                 }
             }

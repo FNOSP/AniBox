@@ -1072,6 +1072,31 @@
   border-color: rgba(239, 68, 68, 0.42);
   color: #fca5a5;
 }
+.mpv-skip-simple-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 0;
+}
+.mpv-skip-clear-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--mpv-clear-muted);
+  font-family: var(--mpv-font);
+  font-size: 12px;
+  font-weight: 500;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.mpv-skip-clear-btn:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.40);
+  color: #fca5a5;
+}
 
 /* 手动搜索弹幕输入框 */
 .mpv-menu-search-bar {

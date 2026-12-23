@@ -51,8 +51,6 @@ export interface SkipManualState {
   outroStart: number;
   outroEnd: number;
   leadSec: number;
-  introWindowSec: number;
-  outroWindowSec: number;
   manualSkipDurSec: number;
   preSeekPos: number | null;
 }
@@ -117,19 +115,10 @@ export interface MenuBuildContext {
     op:
       | "toggle_enabled"
       | "toggle_auto"
-      | "mark_intro_start"
-      | "mark_intro_end"
-      | "mark_outro_start"
-      | "mark_outro_end"
       | "test_intro_end"
       | "test_outro_start"
       | "back_pre_seek"
-      | "clear_marks"
-      | "step_lead"
-      | "step_intro_window"
-      | "step_outro_window"
-      | "step_manual_dur",
-    delta?: number,
+      | "clear_marks",
   ) => void;
   onToast: (msg: string) => void;
 }
@@ -653,189 +642,11 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
     };
   }
 
-  // ── 6. 跳过片头片尾菜单（1:1 复刻 smart_skip/menu.lua:426-521）──
+  // ── 6. 跳过片头片尾面板（实际内容由同屏直控组件 MpvSkipPanel 渲染）──
   if (kind === "skip") {
-    const sk = ctx.skipState;
-    const introMarked = sk.introEnd > sk.introStart;
-    const outroMarked = sk.outroEnd > sk.outroStart;
-    const marksHint =
-      introMarked && outroMarked
-        ? "片头+片尾已标"
-        : introMarked
-          ? "仅片头已标"
-          : outroMarked
-            ? "仅片尾已标"
-            : "未标记";
     return {
       title: "跳过片头片尾",
-      items: [
-        {
-          id: "sk-desc",
-          label: sk.autoSkip
-            ? "识别到片头/片尾后自动跳过（每集一次）"
-            : "进入片头/片尾区间时出现按钮，点击跳过",
-          disabled: true,
-        },
-        {
-          id: "sk-enabled",
-          label: sk.enabled ? "关闭片头片尾跳过" : "开启片头片尾跳过",
-          meta: sk.enabled ? "已开启" : "已关闭",
-          active: sk.enabled,
-          keepOpen: true,
-          action: () => ctx.onSkipAction("toggle_enabled"),
-        },
-        {
-          id: "sk-auto",
-          label: "识别到直接自动跳过",
-          meta: sk.autoSkip ? "已开启" : "已关闭",
-          active: sk.autoSkip,
-          keepOpen: true,
-          action: () => ctx.onSkipAction("toggle_auto"),
-        },
-        {
-          id: "sk-marks",
-          label: "标记片头片尾",
-          meta: marksHint,
-          submenu: "skip-marks",
-        },
-        {
-          id: "sk-timing",
-          label: "按钮显示时机",
-          meta: `提前 ${sk.leadSec} 秒`,
-          submenu: "skip-timing",
-        },
-        {
-          id: "sk-dur-info",
-          label: `快速跳过时长：${sk.manualSkipDurSec} 秒`,
-          meta: "快捷键 Backspace",
-          sep: true,
-          disabled: true,
-        },
-        {
-          id: "sk-dur-minus",
-          label: "− 10 秒",
-          keepOpen: true,
-          action: () => ctx.onSkipAction("step_manual_dur", -10),
-        },
-        {
-          id: "sk-dur-plus",
-          label: "+ 10 秒",
-          keepOpen: true,
-          action: () => ctx.onSkipAction("step_manual_dur", 10),
-        },
-      ],
-    };
-  }
-
-  if (kind === "skip-marks") {
-    const sk = ctx.skipState;
-    const introMarked = sk.introEnd > sk.introStart;
-    const outroMarked = sk.outroEnd > sk.outroStart;
-    const curStr = formatShortTs(ctx.pos);
-    const items: MpvMenuItem[] = [
-      {
-        id: "skm-intro-status",
-        label: introMarked
-          ? `片头：${formatShortTs(sk.introStart)} ~ ${formatShortTs(sk.introEnd)}（${Math.floor(sk.introEnd - sk.introStart)} 秒）`
-          : "片头：未标记",
-        active: introMarked,
-        disabled: true,
-      },
-      {
-        id: "skm-outro-status",
-        label: outroMarked
-          ? `片尾：${formatShortTs(sk.outroStart)} ~ ${formatShortTs(sk.outroEnd)}（${Math.floor(sk.outroEnd - sk.outroStart)} 秒）`
-          : "片尾：未标记",
-        active: outroMarked,
-        disabled: true,
-      },
-    ];
-    if (introMarked) {
-      items.push({
-        id: "skm-test-intro",
-        label: "试跳：跳到片头终点",
-        meta: "校准打点",
-        sep: true,
-        keepOpen: true,
-        action: () => ctx.onSkipAction("test_intro_end"),
-      });
-    } else {
-      items.push(
-        {
-          id: "skm-intro-s",
-          label: `片头起点 = 当前 ${curStr}`,
-          sep: true,
-          keepOpen: true,
-          action: () => ctx.onSkipAction("mark_intro_start"),
-        },
-        {
-          id: "skm-intro-e",
-          label: `片头终点 = 当前 ${curStr}`,
-          keepOpen: true,
-          action: () => ctx.onSkipAction("mark_intro_end"),
-        },
-      );
-    }
-    if (outroMarked) {
-      items.push({
-        id: "skm-test-outro",
-        label: "试跳：跳到片尾起点",
-        meta: "校准打点",
-        sep: true,
-        keepOpen: true,
-        action: () => ctx.onSkipAction("test_outro_start"),
-      });
-    } else {
-      items.push(
-        {
-          id: "skm-outro-s",
-          label: `片尾起点 = 当前 ${curStr}`,
-          sep: true,
-          keepOpen: true,
-          action: () => ctx.onSkipAction("mark_outro_start"),
-        },
-        {
-          id: "skm-outro-e",
-          label: `片尾终点 = 当前 ${curStr}`,
-          keepOpen: true,
-          action: () => ctx.onSkipAction("mark_outro_end"),
-        },
-      );
-    }
-    if (sk.preSeekPos !== null) {
-      items.push({
-        id: "skm-back-pos",
-        label: `回到原位（${formatShortTs(sk.preSeekPos)}）`,
-        keepOpen: true,
-        action: () => ctx.onSkipAction("back_pre_seek"),
-      });
-    }
-    items.push({
-      id: "skm-clear",
-      label: "清除全部标记",
-      meta: "恢复自动识别",
-      sep: true,
-      keepOpen: true,
-      action: () => ctx.onSkipAction("clear_marks"),
-    });
-    return { title: "标记片头片尾", items };
-  }
-
-  if (kind === "skip-timing") {
-    const sk = ctx.skipState;
-    return {
-      title: "按钮显示时机",
-      items: [
-        { id: "skt-lead-info", label: `按钮提前出现：${sk.leadSec} 秒`, disabled: true },
-        { id: "skt-lead-m", label: "− 5 秒", keepOpen: true, action: () => ctx.onSkipAction("step_lead", -5) },
-        { id: "skt-lead-p", label: "+ 5 秒", keepOpen: true, action: () => ctx.onSkipAction("step_lead", 5) },
-        { id: "skt-iw-info", label: `片头显示窗口：${sk.introWindowSec} 秒`, sep: true, disabled: true },
-        { id: "skt-iw-m", label: "− 30 秒", keepOpen: true, action: () => ctx.onSkipAction("step_intro_window", -30) },
-        { id: "skt-iw-p", label: "+ 30 秒", keepOpen: true, action: () => ctx.onSkipAction("step_intro_window", 30) },
-        { id: "skt-ow-info", label: `片尾显示窗口：${sk.outroWindowSec} 秒`, sep: true, disabled: true },
-        { id: "skt-ow-m", label: "− 30 秒", keepOpen: true, action: () => ctx.onSkipAction("step_outro_window", -30) },
-        { id: "skt-ow-p", label: "+ 30 秒", keepOpen: true, action: () => ctx.onSkipAction("step_outro_window", 30) },
-      ],
+      items: [],
     };
   }
 

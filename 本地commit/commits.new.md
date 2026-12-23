@@ -25851,3 +25851,25 @@ esourcespp.asar`
 - 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/DanmakuSanitizer.kt`、`android/core-model/src/main/kotlin/com/anibox/core/model/DanmakuRuleFilter.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuFrameTimeSmoother.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuView.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/player/DanmakuOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerGestureOverlay.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/PageEvaluator.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/SearchKeywordChain.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/MobileTvboxEngine.kt`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 号 81 → 82）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（47,718,874 字节，SHA-256 `E6509051AB8A3070B143759933733E16CB15B3CF39FE8A69972D8A2470522A08`）；模拟器 `127.0.0.1:16384` 未启动（10061 拒绝连接），实机安装与交互效果 UNVERIFIED
 
+## lc-3016 / fpk & desktop 弹幕平滑与换行清洗同步
+
+- 时间：2026-12-23 18:10
+- 摘要：
+  1. fpk 网页端：新增 `DanmakuFrameTimeSmoother.ts`（不对称低通 EMA 帧间隔平滑器，与 Android 端参数一致），并接入 `DanmakuEngine.ts` 的渲染时钟推进，消除掉帧后弹幕突然加速追赶
+  2. fpk 网页端：`DanmakuEngine.loadItems` 增加异常换行符清洗（`\r\n`/`\n\r`/`\n`/`\r` 合并为空格并过滤空条目）
+  3. 桌面端 Rust：`src-tauri/src/danmaku/xml.rs` 新增 `sanitize_entry_line` 并在 `extract_lines` 中清洗硬换行符，防多行弹幕破坏轨道对齐
+- 主要文件：`fpk/webapp/src/player/danmaku/DanmakuFrameTimeSmoother.ts`、`fpk/webapp/src/player/danmaku/DanmakuEngine.ts`、`src-tauri/src/danmaku/xml.rs`
+- 验证：`fpk/webapp` 执行 `npm run check`（`tsc --noEmit -p tsconfig.build.json`）通过；桌面端执行 `cargo test --manifest-path src-tauri/Cargo.toml danmaku::xml` 3/3 全通过（未打 `.fpk` 包、未升版本号）
+
+## lc-3017 / fpk 播放器跳过片头片尾面板重构与提前出现 Bug 修复
+
+- 时间：2026-12-23 18:20
+- 摘要：
+  1. 修复跳过按钮提前很久出现的 Bug：移除 `PlayerPage.tsx` 中 `skipPrompt` 的 `inWin`（`introWindowSec` / `outroWindowSec`）误触发判定，改为严格按标记区间起点减去 `leadSec` 显示，确保设置提前 5 秒即精确提前 5 秒出现
+  2. 新增同屏直控面板 `MpvSkipPanel.tsx`，替代原有 `skip → skip-marks → skip-timing` 三级嵌套菜单：顶部「跳过功能 / 自动跳过」胶囊开关，片头/片尾区间支持手动输入（`m:ss` / `h:mm:ss` / 纯秒数，兼容中文冒号）与一键「当前」取时间，支持试跳、返回原位、清除标记及「提前出现秒数」「快跳时长」分段直调
+  3. `formatTime.ts` 新增纯函数 `parseTimeInput` 用于解析手动输入的时间字符串并校验边界
+  4. `MpvMenusContent.ts`、`MpvMenuPopup.tsx`、`useHoverMenu.ts` 移除废弃的 `skip-marks` / `skip-timing` 子菜单与旧窗口字段
+  5. `60-player.css` 补充 `.mpv-skip-panel` 紧凑卡片样式（字号 ≥12px），为 `.mpv-skip-btn` 增加 `blur(14px)` 层次与 240ms `ease-out` 进入动效，去掉文案多余中点分隔符
+- 主要文件：`fpk/webapp/src/player/components/MpvSkipPanel.tsx`、`fpk/webapp/src/player/formatTime.ts`、`fpk/webapp/src/player/components/MpvMenuPopup.tsx`、`fpk/webapp/src/player/components/MpvMenusContent.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/hooks/useHoverMenu.ts`、`fpk/webapp/src/styles/60-player.css`
+- 验证：`fpk/webapp` 执行 `npm run build`（`tsc --noEmit -p tsconfig.build.json && vite build`）0 错误通过，产物生成于 `D:\GitHub\AniBox\fpk\webapp\dist\`；`parseTimeInput` 边界用例 10/10 通过（未打 `.fpk` 包、未升版本号；浏览器实机交互未验证 UNVERIFIED）
+

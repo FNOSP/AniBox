@@ -26,6 +26,31 @@ export function formatShortTs(sec: number | undefined | null): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/**
+ * 解析手动输入的时间字符串（支持纯秒数、m:ss、h:mm:ss，兼容中文冒号）。
+ * 返回非负整数秒；无效输入返回 null。
+ */
+export function parseTimeInput(raw: string): number | null {
+  const s = raw.trim().replace(/：/g, ":");
+  if (!s) return null;
+  if (/^\d+(\.\d+)?$/.test(s)) {
+    const n = Math.floor(Number(s));
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  const parts = s.split(":");
+  if (parts.length < 2 || parts.length > 3) return null;
+  if (!parts.every((p) => /^\d+$/.test(p))) return null;
+  const nums = parts.map(Number);
+  if (nums.length === 2) {
+    const [m, sec] = nums;
+    if (sec >= 60) return null;
+    return m * 60 + sec;
+  }
+  const [h, m, sec] = nums;
+  if (m >= 60 || sec >= 60) return null;
+  return h * 3600 + m * 60 + sec;
+}
+
 /** 码率 bps → "12.4Mbps" / "850kbps"（对齐 modernz.lua:3956-3957） */
 export function formatBitrate(bps: number | undefined): string {
   const n = Number(bps) || 0;

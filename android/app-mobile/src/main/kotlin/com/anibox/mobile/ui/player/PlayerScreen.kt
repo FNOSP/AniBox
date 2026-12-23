@@ -1375,19 +1375,10 @@ fun FullPlayerScreen(
         }
 
         // 2. 弹幕覆盖层（画中画小窗模式下同步渲染，自动按小窗比例缩小字号并收敛到上半区，清爽不遮挡）
-        val filteredDanmaku = remember(danmakuItems, danmakuConfig.blockColor, danmakuConfig.blockedKeywords) {
-            val kws = danmakuConfig.blockedKeywords.map { it.lowercase() }.filter { it.isNotEmpty() }
-            if (!danmakuConfig.blockColor && kws.isEmpty()) {
-                danmakuItems
-            } else {
-                danmakuItems.filter { dm ->
-                    val colorPass = !danmakuConfig.blockColor || (dm.colorRgb and 0xFFFFFF) == 0xFFFFFF
-                    if (!colorPass) return@filter false
-                    if (kws.isEmpty()) return@filter true
-                    val lower = dm.text.lowercase()
-                    kws.none { lower.contains(it) }
-                }
-            }
+        // 屏蔽彩色改为在 DanmakuView 内统一转白色渲染，保留弹幕信息且与预览卡保持一致；
+        // 关键词支持普通子串（忽略大小写）与 /regex/ 正则规则。
+        val filteredDanmaku = remember(danmakuItems, danmakuConfig.blockedKeywords) {
+            com.anibox.core.model.DanmakuRuleFilter(danmakuConfig.blockedKeywords).filter(danmakuItems)
         }
         val effectiveDanmakuConfig = remember(danmakuConfig, isInPipMode) {
             if (isInPipMode) {

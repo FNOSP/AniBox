@@ -22,8 +22,6 @@ export type MpvMenuKind =
   | "chapters"
   | "quality"
   | "skip"
-  | "skip-marks"
-  | "skip-timing"
   | "detail"
   | "playlist"
   | "playlist-seasons"

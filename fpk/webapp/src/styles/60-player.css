@@ -941,6 +941,138 @@
   transform: scale(1.12);
 }
 
+/* 同屏精简版跳过片头片尾直控面板 */
+.mpv-skip-panel {
+  width: 312px;
+  gap: 10px;
+}
+.mpv-skip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.mpv-skip-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mpv-skip-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.mpv-skip-link-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  font-family: var(--mpv-font);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mpv-clear-accent);
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+.mpv-skip-link-btn:hover {
+  opacity: 0.82;
+}
+.mpv-skip-field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.mpv-skip-field {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 5px 0 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.mpv-skip-field:focus-within {
+  border-color: var(--mpv-clear-accent);
+  background: rgba(0, 0, 0, 0.34);
+}
+.mpv-skip-field-label {
+  font-size: 12px;
+  color: var(--mpv-clear-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.mpv-skip-input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--mpv-clear-fg);
+  font-family: var(--mpv-font);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 0;
+}
+.mpv-skip-input::placeholder {
+  color: rgba(244, 245, 248, 0.28);
+  font-weight: 400;
+}
+.mpv-skip-now-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(244, 245, 248, 0.88);
+  font-family: var(--mpv-font);
+  font-size: 12px;
+  font-weight: 600;
+  height: 20px;
+  padding: 0 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.mpv-skip-now-btn:hover {
+  background: var(--mpv-clear-accent);
+  color: #ffffff;
+}
+.mpv-skip-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+.mpv-skip-foot-btn {
+  appearance: none;
+  flex: 1;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--mpv-clear-fg);
+  font-family: var(--mpv-font);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.mpv-skip-foot-btn:hover {
+  background: var(--mpv-clear-hover);
+}
+.mpv-skip-foot-btn.is-danger:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.42);
+  color: #fca5a5;
+}
+
 /* 手动搜索弹幕输入框 */
 .mpv-menu-search-bar {
   display: flex;
@@ -1287,7 +1419,17 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
 }
 
-/* 跳过片头 / 片尾浮标（smart_skip/ask.lua clear 浅灰纱底一致风格） */
+/* 跳过片头 / 片尾浮标（clear 浅灰纱底一致风格 + 柔和进入动效） */
+@keyframes mpv-skip-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 .mpv-skip-btn {
   appearance: none;
   border: 1px solid var(--mpv-clear-border);
@@ -1296,26 +1438,31 @@
   bottom: 122px;
   z-index: 28;
   height: 38px;
-  padding: 0 18px;
+  padding: 0 16px;
   border-radius: 12px;
   background: var(--mpv-clear-bg);
   color: var(--mpv-clear-fg);
   font-family: var(--mpv-font);
   font-size: 14px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
   gap: 7px;
   cursor: pointer;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.44);
-  transition: transform 140ms ease, background-color 140ms ease;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
+  animation: mpv-skip-in 240ms ease-out;
+  transition: transform 140ms ease, background-color 140ms ease, border-color 140ms ease;
 }
 .mpv-skip-btn:hover {
   transform: translateY(-1px);
   background: var(--mpv-clear-bg-hover);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 .mpv-skip-btn:active {
-  transform: translateY(0);
+  transform: translateY(0) scale(0.98);
 }
 
 /* 播完下一集提示（fntv_next_hint.lua:35, 101-106） */

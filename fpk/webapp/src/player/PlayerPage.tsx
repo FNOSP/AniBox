@@ -83,8 +83,6 @@ const LS_AUTO_NEXT = PLAYER_PREF_KEYS.autoNext;
 const LS_SKIP_ENABLED = PLAYER_PREF_KEYS.skipEnabled;
 const LS_AUTO_SKIP = PLAYER_PREF_KEYS.autoSkip;
 const LS_SKIP_LEAD = PLAYER_PREF_KEYS.skipLead;
-const LS_SKIP_INTRO_WIN = PLAYER_PREF_KEYS.skipIntroWin;
-const LS_SKIP_OUTRO_WIN = PLAYER_PREF_KEYS.skipOutroWin;
 const LS_SKIP_MANUAL_DUR = PLAYER_PREF_KEYS.skipManualDur;
 const LS_FORMAT_BADGE = PLAYER_PREF_KEYS.formatBadge;
 const EMBEDDED_SUB_LOCKED_TIP = "由于浏览器限制，无法使用内嵌字幕";
@@ -219,7 +217,7 @@ export function PlayerPage({
   const [currentEpGuid, setCurrentEpGuid] = useState("");
   const [epMeta, setEpMeta] = useState<{ epNo?: number; seasonNo?: number; epTitle?: string; showTitle?: string }>({});
 
-  // 跳过片头片尾（对齐 smart_skip/menu.lua 完整状态）
+  // 跳过片头片尾（同屏直控面板）
   const [skipState, setSkipState] = useState<SkipManualState>(() => ({
     enabled: readBool(LS_SKIP_ENABLED, true),
     autoSkip: readBool(LS_AUTO_SKIP, false),
@@ -228,8 +226,6 @@ export function PlayerPage({
     outroStart: 0,
     outroEnd: 0,
     leadSec: readNum(LS_SKIP_LEAD, 5, 0, 60),
-    introWindowSec: readNum(LS_SKIP_INTRO_WIN, 0, 0, 600),
-    outroWindowSec: readNum(LS_SKIP_OUTRO_WIN, 0, 0, 600),
     manualSkipDurSec: readNum(LS_SKIP_MANUAL_DUR, 85, 5, 300),
     preSeekPos: null,
   }));
@@ -332,8 +328,6 @@ export function PlayerPage({
   useEffect(() => writeLS(LS_SKIP_ENABLED, skipState.enabled ? "1" : "0"), [skipState.enabled]);
   useEffect(() => writeLS(LS_AUTO_SKIP, skipState.autoSkip ? "1" : "0"), [skipState.autoSkip]);
   useEffect(() => writeLS(LS_SKIP_LEAD, String(skipState.leadSec)), [skipState.leadSec]);
-  useEffect(() => writeLS(LS_SKIP_INTRO_WIN, String(skipState.introWindowSec)), [skipState.introWindowSec]);
-  useEffect(() => writeLS(LS_SKIP_OUTRO_WIN, String(skipState.outroWindowSec)), [skipState.outroWindowSec]);
   useEffect(() => writeLS(LS_SKIP_MANUAL_DUR, String(skipState.manualSkipDurSec)), [skipState.manualSkipDurSec]);
   useEffect(() => saveSubtitleStyle(subStyle), [subStyle]);
   useEffect(() => writeLS(LS_FORMAT_BADGE, formatBadgeEnabled ? "1" : "0"), [formatBadgeEnabled]);
@@ -1429,28 +1423,26 @@ export function PlayerPage({
     }
   }, [pos, duration, liveUrl, skipState.enabled, skipState.autoSkip, effectiveIntro, effectiveOutro, nextEp, playlistLoop, showOsdText, switchToEpisode]);
 
-  // 跳过浮标计算（时间窗口 ∪ 标记区间，对齐 smart_skip/menu.lua:297）
+  // 跳过浮标计算（严格按标记区间起点减去 leadSec 提前出现，移除旧窗口字段的误触发）
   const skipPrompt = useMemo<{ kind: "intro" | "outro"; label: string } | null>(() => {
     if (!skipState.enabled || !duration || liveUrl) return null;
     if (effectiveIntro) {
-      const inRange = pos >= Math.max(0, effectiveIntro.start - skipState.leadSec) && pos < effectiveIntro.end - 1;
-      const inWin = skipState.introWindowSec > 0 && pos <= skipState.introWindowSec && pos < effectiveIntro.end - 1;
-      if (inRange || inWin) {
+      const showAt = Math.max(0, effectiveIntro.start - skipState.leadSec);
+      if (pos >= showAt && pos < effectiveIntro.end - 1) {
         return { kind: "intro", label: `跳过片头 → ${formatShortTs(effectiveIntro.end)}` };
       }
     }
     if (effectiveOutro) {
-      const inRange = pos >= Math.max(30, effectiveOutro.start - skipState.leadSec) && pos < effectiveOutro.end - 1;
-      const inWin = skipState.outroWindowSec > 0 && duration - pos <= skipState.outroWindowSec && pos > 30;
-      if (inRange || inWin) {
+      const showAt = Math.max(0, effectiveOutro.start - skipState.leadSec);
+      if (pos >= showAt && pos < effectiveOutro.end - 1) {
         return {
           kind: "outro",
-          label: nextEp ? "跳过片尾 · 下一集" : `跳过片尾 → ${formatShortTs(effectiveOutro.end)}`,
+          label: nextEp ? "跳过片尾 下一集" : `跳过片尾 → ${formatShortTs(effectiveOutro.end)}`,
         };
       }
     }
     return null;
-  }, [skipState, duration, liveUrl, effectiveIntro, effectiveOutro, pos, nextEp]);
+  }, [skipState.enabled, skipState.leadSec, duration, liveUrl, effectiveIntro, effectiveOutro, pos, nextEp]);
 
   const handleTriggerSkip = useCallback(() => {
     if (!skipPrompt) return;
@@ -1487,8 +1479,27 @@ export function PlayerPage({
     [activeTarget.guid, duration],
   );
 
+  const handleUpdateSkipRange = useCallback(
+    (patch: { introStart?: number; introEnd?: number; outroStart?: number; outroEnd?: number }) => {
+      setSkipState((s) => {
+        const next = { ...s, ...patch };
+        persistManualMarks(next);
+        return next;
+      });
+    },
+    [persistManualMarks],
+  );
+
+  const handleSetSkipLead = useCallback((sec: number) => {
+    setSkipState((s) => ({ ...s, leadSec: Math.max(0, Math.min(60, Math.round(sec))) }));
+  }, []);
+
+  const handleSetSkipManualDur = useCallback((sec: number) => {
+    setSkipState((s) => ({ ...s, manualSkipDurSec: Math.max(5, Math.min(300, Math.round(sec))) }));
+  }, []);
+
   const handleSkipAction = useCallback(
-    (op: Parameters<typeof buildMpvMenu>[0]["onSkipAction"] extends (a: infer A, ...rest: any[]) => any ? A : never, delta = 0) => {
+    (op: Parameters<typeof buildMpvMenu>[0]["onSkipAction"] extends (a: infer A, ...rest: any[]) => any ? A : never) => {
       const curPos = mgrRef.current?.engineRef?.position ?? pos;
       if (op === "toggle_enabled") {
         setSkipState((s) => {
@@ -1501,38 +1512,6 @@ export function PlayerPage({
           const next = !s.autoSkip;
           showOsdText(next ? "自动跳过片头片尾：开启" : "自动跳过片头片尾：关闭");
           return { ...s, autoSkip: next };
-        });
-      } else if (op === "mark_intro_start") {
-        setSkipState((s) => {
-          const next = { ...s, introStart: Math.floor(curPos) };
-          persistManualMarks(next);
-          showOsdText(`片头起点已标记：${formatShortTs(curPos)}`);
-          return next;
-        });
-      } else if (op === "mark_intro_end") {
-        setSkipState((s) => {
-          const endVal = Math.max(Math.floor(curPos), s.introStart + 1);
-          const next = { ...s, introEnd: endVal };
-          persistManualMarks(next);
-          showOsdText(`片头终点已标记：${formatShortTs(endVal)}`);
-          return next;
-        });
-      } else if (op === "mark_outro_start") {
-        setSkipState((s) => {
-          const st = Math.floor(curPos);
-          const endVal = s.outroEnd > st ? s.outroEnd : duration > st ? Math.floor(duration) : st + 60;
-          const next = { ...s, outroStart: st, outroEnd: endVal };
-          persistManualMarks(next);
-          showOsdText(`片尾起点已标记：${formatShortTs(st)}`);
-          return next;
-        });
-      } else if (op === "mark_outro_end") {
-        setSkipState((s) => {
-          const endVal = Math.max(Math.floor(curPos), s.outroStart + 1);
-          const next = { ...s, outroEnd: endVal };
-          persistManualMarks(next);
-          showOsdText(`片尾终点已标记：${formatShortTs(endVal)}`);
-          return next;
         });
       } else if (op === "test_intro_end") {
         if (skipState.introEnd > 0) {
@@ -1554,17 +1533,9 @@ export function PlayerPage({
         setServerSkip(null);
         void invoke("skip-manual:clear", [{ guid: activeTarget.guid }]).catch(() => {});
         showOsdText("已清除全部片头片尾标记");
-      } else if (op === "step_lead") {
-        setSkipState((s) => ({ ...s, leadSec: Math.max(0, Math.min(60, s.leadSec + delta)) }));
-      } else if (op === "step_intro_window") {
-        setSkipState((s) => ({ ...s, introWindowSec: Math.max(0, Math.min(600, s.introWindowSec + delta)) }));
-      } else if (op === "step_outro_window") {
-        setSkipState((s) => ({ ...s, outroWindowSec: Math.max(0, Math.min(600, s.outroWindowSec + delta)) }));
-      } else if (op === "step_manual_dur") {
-        setSkipState((s) => ({ ...s, manualSkipDurSec: Math.max(5, Math.min(300, s.manualSkipDurSec + delta)) }));
       }
     },
-    [pos, duration, skipState, activeTarget.guid, persistManualMarks, showOsdText],
+    [pos, skipState.introEnd, skipState.outroStart, skipState.preSeekPos, activeTarget.guid, showOsdText],
   );
 
   // 全屏状态监听
@@ -2278,6 +2249,21 @@ export function PlayerPage({
           onResetSubStyle={resetSubStyle}
           onStepSubOffset={applyStepSubOffset}
           onPickLocalSub={() => localSubInputRef.current?.click()}
+          skipPanelProps={{
+            skipState,
+            currentPos: pos,
+            duration,
+            hasServerSkip: !!(serverSkip && (serverSkip.skipStart > 0 || serverSkip.skipEnd > 0)),
+            onToggleEnabled: () => handleSkipAction("toggle_enabled"),
+            onToggleAuto: () => handleSkipAction("toggle_auto"),
+            onUpdateRange: handleUpdateSkipRange,
+            onSetLeadSec: handleSetSkipLead,
+            onSetManualSkipDurSec: handleSetSkipManualDur,
+            onTestIntroEnd: () => handleSkipAction("test_intro_end"),
+            onTestOutroStart: () => handleSkipAction("test_outro_start"),
+            onBackPreSeek: () => handleSkipAction("back_pre_seek"),
+            onClearMarks: () => handleSkipAction("clear_marks"),
+          }}
           searchDefaultText={
             danmakuCtrl?.state.meta?.searchTitle ||
             epMeta.showTitle ||

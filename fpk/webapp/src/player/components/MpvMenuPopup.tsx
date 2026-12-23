@@ -13,6 +13,7 @@ import type { DanmakuController } from "../danmaku/DanmakuLayer";
 import { MpvSpeedWheel } from "./MpvSpeedWheel";
 import { MpvDanmakuStylePanel } from "./MpvDanmakuStylePanel";
 import { MpvSubtitleStylePanel } from "./MpvSubtitleStylePanel";
+import { MpvSkipPanel, type MpvSkipPanelProps } from "./MpvSkipPanel";
 import type { SubtitleStyle } from "../subtitles/subtitleStyle";
 
 export interface MpvMenuPopupProps {
@@ -29,6 +30,7 @@ export interface MpvMenuPopupProps {
   onResetSubStyle?: () => void;
   onStepSubOffset?: (delta: number | null) => void;
   onPickLocalSub?: () => void;
+  skipPanelProps?: Omit<MpvSkipPanelProps, "onPinMenu" | "onToast">;
   searchDefaultText?: string;
   onChangeSpeed: (speed: number) => void;
   onSearchDanmaku?: (keyword: string) => void;
@@ -56,6 +58,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
   onResetSubStyle,
   onStepSubOffset,
   onPickLocalSub,
+  skipPanelProps,
   searchDefaultText = "",
   onChangeSpeed,
   onSearchDanmaku,
@@ -106,7 +109,8 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
   const maxW = Math.min(520, Math.max(268, containerW - 24));
   const isDmStyle = menu.kind === "danmaku-style";
   const isSubStyle = menu.kind === "sub-style";
-  const isCustomPanel = isDmStyle || isSubStyle;
+  const isSkipPanel = menu.kind === "skip";
+  const isCustomPanel = isDmStyle || isSubStyle || isSkipPanel;
 
   // 直接在 layout 阶段测量并写入坐标，零 React 二次重渲染、零首帧错位跳动
   useLayoutEffect(() => {
@@ -356,6 +360,12 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
               onResetStyle={onResetSubStyle}
               onStepOffset={onStepSubOffset}
               onPickLocalSub={onPickLocalSub}
+              onPinMenu={onPinMenu}
+              onToast={onToast}
+            />
+          ) : isSkipPanel && skipPanelProps ? (
+            <MpvSkipPanel
+              {...skipPanelProps}
               onPinMenu={onPinMenu}
               onToast={onToast}
             />

@@ -100,10 +100,10 @@ export function fetchSmartSkipList(): Promise<SmartSkipListSnapshot> {
   return reqJson<SmartSkipListSnapshot>("/app/anibox/api/bridge/smart-skip/list");
 }
 
-export function scanLocalSeriesForSkip(): Promise<LocalScanResult> {
+export function scanLocalSeriesForSkip(force = false): Promise<LocalScanResult> {
   return reqJson<LocalScanResult>("/app/anibox/api/bridge/smart-skip/scan-local", {
     method: "POST",
-    body: "{}",
+    body: JSON.stringify({ force }),
   });
 }
 

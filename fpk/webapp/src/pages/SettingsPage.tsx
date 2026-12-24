@@ -2,13 +2,13 @@
 // 职责：管理分类导航、响应顶栏刷新、拉取服务端运行状态，组合五个独立设置分区组件。
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChevronLeft as IcoBack,
   HardDrive as IcoCache,
   KeyRound as IcoNas,
   MessageSquare as IcoDanmaku,
   Palette as IcoPalette,
   PlayCircle as IcoPlay,
   UserCheck as IcoUser,
+  X as IcoClose,
 } from "@/components/icons";
 import type { GatewayIdentity } from "../components/shell/LoginGate";
 import type { AppSettings } from "../types";
@@ -61,6 +61,7 @@ export function SettingsPage({
   onLogout,
   onBack,
   onOpenSmartSkip,
+  closing = false,
 }: {
   theme: "light" | "dark";
   onChangeTheme: (next: "light" | "dark") => void;
@@ -71,6 +72,7 @@ export function SettingsPage({
   onLogout?: () => void;
   onBack?: () => void;
   onOpenSmartSkip?: () => void;
+  closing?: boolean;
 }) {
   const [tab, setTab] = useState<SettingsTabKey>(readInitialTab);
   const [serverInfo, setServerInfo] = useState<ServerStatusInfo & { gateway?: GatewayIdentity }>({});
@@ -116,27 +118,20 @@ export function SettingsPage({
   const activeTabLabel = TABS.find((t) => t.key === tab)?.label ?? "设置";
 
   return (
-    <div className="spg-scroll">
-      {/* 顶栏：与侧边栏「全部 / 分类 / 片头片尾」统一的左对齐全宽页头 */}
-      <div className="page-head spg-top-head">
-        {onBack && (
-          <button
-            type="button"
-            className="back spg-circle-back"
-            onClick={onBack}
-            title="返回上一页 (Esc)"
-            aria-label="返回上一页"
-          >
-            <IcoBack size={16} strokeWidth={2} aria-hidden="true" />
-          </button>
-        )}
-        <h3>设置</h3>
-        <span className="muted">{activeTabLabel}</span>
-      </div>
-
-      <div className="settings-page spg-shell">
+    <div
+      className={`spg-modal-mask${closing ? " is-closing" : ""}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label="设置"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onBack?.();
+      }}
+    >
+      <div className={`spg-modal-dialog${closing ? " is-closing" : ""}`}>
+        {/* 左侧固定导航栏 */}
         <aside className="spg-nav" aria-label="设置分类">
-          <nav className="spg-nav-card" role="tablist" aria-orientation="vertical">
+          <div className="spg-modal-brand">设置</div>
+          <nav className="spg-nav-list" role="tablist" aria-orientation="vertical">
             {TABS.map((item) => {
               const Icon = item.icon;
               const active = tab === item.key;
@@ -157,37 +152,55 @@ export function SettingsPage({
           </nav>
         </aside>
 
-        <main className="spg-main" key={tab} role="tabpanel">
-          {tab === "appearance" && (
-            <AppearanceSection
-              theme={theme}
-              onChangeTheme={onChangeTheme}
-              settings={settings}
-              patchSettings={patchSettings}
-            />
-          )}
-          {tab === "playback" && <PlaybackSection />}
-          {tab === "danmaku" && (
-            <DanmakuSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
-          )}
-          {tab === "nas" && (
-            <NasServicesSection
-              canEditSources={canEditSources}
-              refreshSeq={refreshSeq}
-              onOpenSmartSkip={onOpenSmartSkip}
-            />
-          )}
-          {tab === "account" && (
-            <AccountSourcesSection
-              gateway={effectiveGateway}
-              mediaUsername={mediaUsername}
-              onLogout={onLogout}
-            />
-          )}
-          {tab === "system" && (
-            <SystemAboutSection serverInfo={serverInfo} isAdmin={isAdmin} />
-          )}
-        </main>
+        {/* 右侧主体：固定标题头 + 独立滚动内容区 */}
+        <div className="spg-modal-content">
+          <header className="spg-modal-head">
+            <h2 className="spg-modal-title">{activeTabLabel}</h2>
+            {onBack && (
+              <button
+                type="button"
+                className="spg-close-btn"
+                onClick={onBack}
+                title="关闭 (Esc)"
+                aria-label="关闭设置"
+              >
+                <IcoClose size={16} strokeWidth={2} aria-hidden="true" />
+              </button>
+            )}
+          </header>
+
+          <main className="spg-main" key={tab} role="tabpanel">
+            {tab === "appearance" && (
+              <AppearanceSection
+                theme={theme}
+                onChangeTheme={onChangeTheme}
+                settings={settings}
+                patchSettings={patchSettings}
+              />
+            )}
+            {tab === "playback" && <PlaybackSection />}
+            {tab === "danmaku" && (
+              <DanmakuSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+            )}
+            {tab === "nas" && (
+              <NasServicesSection
+                canEditSources={canEditSources}
+                refreshSeq={refreshSeq}
+                onOpenSmartSkip={onOpenSmartSkip}
+              />
+            )}
+            {tab === "account" && (
+              <AccountSourcesSection
+                gateway={effectiveGateway}
+                mediaUsername={mediaUsername}
+                onLogout={onLogout}
+              />
+            )}
+            {tab === "system" && (
+              <SystemAboutSection serverInfo={serverInfo} isAdmin={isAdmin} />
+            )}
+          </main>
+        </div>
       </div>
     </div>
   );

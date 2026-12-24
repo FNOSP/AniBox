@@ -8,7 +8,7 @@ import {
   Send as IcoSend,
   Smile as IcoSmile,
   X as IcoX,
-} from "lucide-react";
+} from "@/components/icons";
 import { createPost, type CommunityPost } from "../../lib/community";
 import type { PresetAvatar } from "../../lib/presetAvatars";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";

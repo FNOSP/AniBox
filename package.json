@@ -1,7 +1,7 @@
 {
   "name": "anibox",
   "private": true,
-  "version": "4.7.0",
+  "version": "4.7.1",
   "description": "AniBox —— 飞牛影视（fnOS）第三方桌面客户端",
   "license": "AGPL-3.0",
   "repository": {
@@ -26,6 +26,7 @@
     "@tauri-apps/plugin-dialog": "^2.8.3",
     "@tauri-apps/plugin-opener": "^2",
     "lucide-react": "^1.56.0",
+    "motion": "^15.0.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Eye as IcoEye, ThumbsUp as IcoThumb } from "lucide-react";
+import { Eye as IcoEye, ThumbsUp as IcoThumb } from "@/components/icons";
 
 export type TraktComment = {
   id: number;

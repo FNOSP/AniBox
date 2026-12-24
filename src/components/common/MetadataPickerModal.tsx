@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { Check as IcoCheckL, Search as IcoSearchL, Star as IcoStarL, Trash2 as IcoTrashL, X as IcoXL } from "lucide-react";
+import { Check as IcoCheckL, Search as IcoSearchL, Star as IcoStarL, Trash2 as IcoTrashL, X as IcoXL } from "@/components/icons";
 import { imgUrl } from "../../lib/images";
 import { backfillFnosText, writeMetadataOverride } from "../../lib/metaApply";
 

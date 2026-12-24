@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { AlertTriangle as IcoWarnL, FileVideo as IcoFileL, Loader2 as IcoLoaderL, Trash2 as IcoTrashL, X as IcoXL } from "lucide-react";
+import { AlertTriangle as IcoWarnL, FileVideo as IcoFileL, Loader2 as IcoLoaderL, Trash2 as IcoTrashL, X as IcoXL } from "@/components/icons";
 import { showAppToast } from "../../lib/metaApply";
 
 export type DeleteMediaTarget = {

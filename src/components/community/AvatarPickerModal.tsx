@@ -2,7 +2,7 @@
    · 全员可从内置 Fluent 3D 表情库中选择头像或恢复默认首字母；
    · 仅管理员显示「上传自定义图片」入口，普通用户不可自定义。 */
 import { useMemo, useState } from "react";
-import { RotateCcw as IcoReset, Upload as IcoUpload, X as IcoX } from "lucide-react";
+import { RotateCcw as IcoReset, Upload as IcoUpload, X as IcoX } from "@/components/icons";
 import {
   PRESET_AVATARS,
   PRESET_AVATAR_GROUPS,

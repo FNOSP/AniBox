@@ -17,7 +17,7 @@ import {
   Shield as IcoShield,
   Sparkles as IcoSparkle,
   Wrench as IcoWrench,
-} from "lucide-react";
+} from "@/components/icons";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDirDialog } from "@tauri-apps/plugin-dialog";
 

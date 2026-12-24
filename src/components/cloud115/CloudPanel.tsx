@@ -21,7 +21,7 @@ import {
   Plus as IcoPlusL,
   RefreshCw as IcoRefreshL,
   Trash2 as IcoTrashL,
-} from "lucide-react";
+} from "@/components/icons";
 import { PlayGlyph } from "../common/PlayGlyph";
 
 type ProviderInfo = { id: string; label: string; logged: boolean; userName: string };

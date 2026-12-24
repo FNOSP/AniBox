@@ -24,7 +24,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   browseAll,
   favoriteFolder,

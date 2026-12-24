@@ -19,7 +19,7 @@
  *  占位盒内部的一切。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink, Loader2, RotateCw } from "lucide-react";
+import { ExternalLink, Loader2, RotateCw } from "@/components/icons";
 import { loadSites, refreshSites } from "./api";
 import { InlineSiteView } from "./InlineSiteView";
 import type { ResourceSite, ResourceSiteGroup } from "./types";

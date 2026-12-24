@@ -17,7 +17,7 @@ import {
   Settings as IcoGearL,
   Tag as IcoTagL,
   Users as IcoUsersL,
-} from "lucide-react";
+} from "@/components/icons";
 
 type JavLibT = { provider: string; label?: string; scannedAtMs: number; count: number; entries: JavEntryT[] };
 type ProviderInfo = { id: string; label: string; logged: boolean; userName: string };

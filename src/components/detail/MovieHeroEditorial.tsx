@@ -15,7 +15,7 @@
  *   右栏  层叠海报轮播 + 播放/收藏/元数据 + 版本条 + 主创 + 配音
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Star as IcoStarL } from "lucide-react";
+import { Star as IcoStarL } from "@/components/icons";
 import { PlayGlyph } from "../common/PlayGlyph";
 import { imgUrl, isHdStills4kEnabled, tmdbImg } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";

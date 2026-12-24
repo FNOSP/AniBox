@@ -1,7 +1,7 @@
 /* Polaris 排行横排书架（.pw-disc-shelf--rank + .pw-disc-rk-n）：
    Apple TV Top-10 式大数字号码牌压在 16:9 横卡左缘后面，内置分段胶囊 + 声波刷新钮。 */
 import { useRef } from "react";
-import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm, Star as IcoStar } from "lucide-react";
+import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm, Star as IcoStar } from "@/components/icons";
 import { useHorizontalFade } from "../../../hooks/useHorizontalFade";
 import { tmdbImg } from "../../../lib/images";
 import type { TmdbDiscoverItem } from "../../../types";

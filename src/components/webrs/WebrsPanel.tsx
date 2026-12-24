@@ -1,8 +1,10 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createPortal } from "react-dom";
+import { CheckCircle2, CircleMinus, Lock, Settings, X, Zap } from "@/components/icons";
 import { useDelayedUnmount } from "../../hooks/useDelayedUnmount";
 import { PlayGlyph } from "../common/PlayGlyph";
 // [lc-2336] TVBox 配置导入（单链接）——独立组件，避免继续往本文件堆新功能
@@ -954,17 +956,17 @@ export function WebrsPanel({
 
   // [lc-1622] 每个源一行状态（照 Kazumi source_sheet_view 的 statusLabel）：
   // ✅ 可直接播放 / 🔒 需要验证 / ⚪ 无结果 / ✗ 检索失败。
-  const statusMeta = (g: WebrsGroup): { icon: string; label: string; cls: string } => {
+  const statusMeta = (g: WebrsGroup): { icon: ReactNode; label: string; cls: string } => {
     switch (g.status) {
       case "ok":
         // [lc-1747] via:"harvest" = 验证通过后收割页缓存的结果（本次没发网络请求）
-        return { icon: "✅", label: `可直接播放 · ${g.items.length} 个结果${g.via === "harvest" ? "（验证缓存）" : ""}`, cls: "ok" };
+        return { icon: <CheckCircle2 size={14} />, label: `可直接播放 · ${g.items.length} 个结果${g.via === "harvest" ? "（验证缓存）" : ""}`, cls: "ok" };
       case "captcha":
-        return { icon: "🔒", label: "需要验证", cls: "captcha" };
+        return { icon: <Lock size={14} />, label: "需要验证", cls: "captcha" };
       case "empty":
-        return { icon: "⚪", label: "无结果", cls: "empty" };
+        return { icon: <CircleMinus size={14} />, label: "无结果", cls: "empty" };
       default:
-        return { icon: "✗", label: "检索失败", cls: "error" };
+        return { icon: <X size={14} />, label: "检索失败", cls: "error" };
     }
   };
 
@@ -992,7 +994,7 @@ export function WebrsPanel({
             setAddErr("");
           }}
         >
-          ⚙
+          <Settings size={15} />
         </button>
       </div>
       {/* [lc-1775] 本条目的在线观看记录（最近几集 + 上次源 + 时间）——独立一行，
@@ -1191,7 +1193,7 @@ export function WebrsPanel({
             <div className="webrs-mgr-body">
               <div className="webrs-mgr-acts">
                 <button onClick={testAll} disabled={testing} title="对全部源各发一次真实搜索，检验源是否可用">
-                  {testing ? "测试中…" : "⚡ 一键测试"}
+                  {testing ? "测试中…" : <><Zap size={13} style={{ marginRight: 4 }} />一键测试</>}
                 </button>
                 <button onClick={() => setAllSources(true)}>全选</button>
                 <button onClick={() => setAllSources(false)}>清空</button>

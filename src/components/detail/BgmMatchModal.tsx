@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { Search as IcoSearch, X as IcoX } from "lucide-react";
+import { Search as IcoSearch, X as IcoX } from "@/components/icons";
 import { bgmImg } from "../../lib/images";
 import type { BgmMatch } from "../../types";
 

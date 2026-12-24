@@ -16,7 +16,7 @@
             液态玻璃视觉、滤镜注册、降级路径全部保留。 */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { House as IcoHouseL, Search as IcoSearchL } from "lucide-react";
+import { House as IcoHouseL, Search as IcoSearchL } from "@/components/icons";
 import { upsertLensFilter, supportsBackdropFilterUrl } from "../../lib/liquid/lensRegistry";
 import { FILTER_IDS, FALLBACK_CLASS, PANEL_REFRACTION } from "../../lib/liquid/types";
 import { prefersReducedMotion } from "../../lib/motion";

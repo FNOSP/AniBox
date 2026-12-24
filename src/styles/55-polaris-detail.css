@@ -601,6 +601,490 @@ html:not(.perf) .pdt-close {
 /* Polaris @6348：收藏态图标是系统红 #ff3b30 + 实心 */
 .pdt-icon-btn.is-fav > svg { color: #ff3b30; }
 .pdt-icon-btn.is-watch > svg { color: var(--accent, #2e7cf6); }
+.pdt-icon-btn.is-online {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: transparent;
+  color: #000;
+}
+.pdt-icon-btn.is-online > svg { color: #000; }
+
+/* ══════════ Polaris 新版在线资源面板（原生暗色玻璃反白语言） ══════════ */
+.pdt-ol {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: rgba(255, 255, 255, 0.92);
+  margin-bottom: 32px;
+  animation: pdt-ol-in 250ms ease-out both;
+}
+@keyframes pdt-ol-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.pdt-ol-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.pdt-ol-title {
+  margin-bottom: 0;
+}
+
+.pdt-ol-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.pdt-ol-search:focus-within {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.32);
+}
+.pdt-ol-search-ico {
+  flex: none;
+  color: rgba(255, 255, 255, 0.55);
+}
+.pdt-ol-input {
+  width: 220px;
+  max-width: 34vw;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.95);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.pdt-ol-input::placeholder {
+  color: rgba(255, 255, 255, 0.42);
+}
+.pdt-ol-submit {
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #000;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.pdt-ol-submit:hover:not(:disabled) {
+  background: #fff;
+}
+.pdt-ol-submit:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.pdt-ol-submit:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pdt-ol-icon-btn {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.88);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.pdt-ol-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+/* 来源切换药丸栏 */
+.pdt-ol-sources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pdt-ol-src-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+}
+.pdt-ol-count {
+  font-size: 12px;
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+}
+.pdt-ol-src-pill.active .pdt-ol-count {
+  opacity: 0.6;
+}
+.pdt-ol-tag {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0 6px;
+  line-height: 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.92);
+}
+.pdt-ol-src-pill.active .pdt-ol-tag {
+  background: rgba(0, 0, 0, 0.12);
+  color: #000;
+}
+.pdt-ol-src-more {
+  height: 30px;
+  padding: 0 12px;
+  color: rgba(255, 255, 255, 0.56);
+  background: rgba(255, 255, 255, 0.04);
+}
+.pdt-ol-src-more.on {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+/* 折叠的未命中 / 异常源明细 */
+.pdt-ol-others {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.pdt-ol-other-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.72);
+}
+.pdt-ol-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+}
+.pdt-ol-dot.captcha { background: #f5b942; }
+.pdt-ol-dot.error { background: #f26368; }
+.pdt-ol-other-name { color: rgba(255, 255, 255, 0.88); }
+.pdt-ol-other-st { color: rgba(255, 255, 255, 0.48); }
+
+/* 匹配条目横向切换 */
+.pdt-ol-matches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pdt-ol-match {
+  max-width: 280px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.86);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.pdt-ol-match:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.pdt-ol-match.active {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: transparent;
+  color: #000;
+  font-weight: 600;
+}
+
+/* 线路与选集区 */
+.pdt-ol-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pdt-ol-roads {
+  margin-bottom: 2px;
+}
+.pdt-ol-ep-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+}
+.pdt-ol-ep {
+  height: 44px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.92);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  overflow: hidden;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+.pdt-ol-ep span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pdt-ol-ep:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+.pdt-ol-ep:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.pdt-ol-ep.active {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: transparent;
+  color: #000;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+.pdt-ol-ep.busy {
+  opacity: 0.72;
+}
+.pdt-ol-ep:disabled {
+  cursor: default;
+}
+
+/* 提示与操作条 */
+.pdt-ol-status {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.68);
+}
+.pdt-ol-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.pdt-ol-alert.err {
+  background: rgba(242, 99, 104, 0.14);
+  border-color: rgba(242, 99, 104, 0.34);
+  color: #ffd5d7;
+}
+.pdt-ol-alert.auth {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.pdt-ol-cta {
+  height: 28px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.95);
+  color: #000;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pdt-ol-cta:hover { background: #fff; }
+.pdt-ol-mini-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.92);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pdt-ol-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+.pdt-ol-empty {
+  padding: 28px 0;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+/* 骨架屏 */
+.pdt-ol-skeleton {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pdt-ol-sk-pill,
+.pdt-ol-ep-sk {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05) 0%,
+    rgba(255, 255, 255, 0.11) 50%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  background-size: 200% 100%;
+  animation: pdt-ol-shimmer 1.4s ease-in-out infinite;
+}
+.pdt-ol-sk-pill {
+  width: 84px;
+  height: 30px;
+  border-radius: 999px;
+}
+.pdt-ol-sk-pill.wide { width: 128px; }
+.pdt-ol-ep-sk {
+  height: 44px;
+  border-radius: 10px;
+}
+@keyframes pdt-ol-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* 源筛选暗色玻璃弹窗 */
+.pdt-ol-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(12px);
+  animation: pdt-ol-fade 180ms ease-out both;
+}
+@keyframes pdt-ol-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.pdt-ol-modal {
+  width: min(440px, 100%);
+  max-height: min(560px, 82vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  background: rgba(24, 24, 30, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.94);
+  overflow: hidden;
+}
+.pdt-ol-modal-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.pdt-ol-modal-hd h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+}
+.pdt-ol-modal-hd span {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+}
+.pdt-ol-modal-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pdt-ol-modal-list {
+  padding: 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pdt-ol-modal-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+.pdt-ol-modal-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.pdt-ol-modal-row.on {
+  color: #fff;
+}
+.pdt-ol-chk {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.pdt-ol-chk.on {
+  background: #fff;
+  border-color: #fff;
+  color: #000;
+}
+.pdt-ol-modal-name {
+  flex: 1;
+  font-weight: 500;
+}
+.pdt-ol-modal-kind {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pdt-ol,
+  .pdt-ol-mask,
+  .pdt-ol-sk-pill,
+  .pdt-ol-ep-sk {
+    animation: none;
+  }
+}
 
 .pdt-action-note {
   padding: 6px 12px;

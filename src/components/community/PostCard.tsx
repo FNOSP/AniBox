@@ -11,7 +11,7 @@ import {
   ShieldCheck as IcoShield,
   Star as IcoStar,
   Trash2 as IcoTrash,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   PLAN_STATUS_META,
   adminDeletePost,

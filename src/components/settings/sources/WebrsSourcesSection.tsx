@@ -7,7 +7,7 @@ import {
   RefreshCw as IcoRefresh,
   Trash2 as IcoTrash,
   Zap as IcoZap,
-} from "lucide-react";
+} from "@/components/icons";
 import { AppSettings } from "../../../types";
 import { TvboxImport } from "../../webrs/TvboxImport";
 import {
@@ -19,6 +19,7 @@ import {
   WebrsRuleInfo,
   WebrsUpdateItem,
 } from "../../webrs/WebrsPanel";
+import { SoraniAuthModal, notifySoraniAuthChanged } from "../../webrs/SoraniAuthModal";
 
 type SubGroup = "maccms" | "kazumi";
 type TestStatus = { status: string; count: number; error: string };
@@ -87,6 +88,41 @@ export function WebrsSourcesSection({
   const [kcatBusy, setKcatBusy] = useState(false);
   const [kRowBusy, setKRowBusy] = useState<Record<string, "install" | "update">>({});
   const [catNote, setCatNote] = useState("");
+  const [soraniAcct, setSoraniAcct] = useState<{ loggedIn: boolean; name: string; email: string } | null>(null);
+  const [soraniAuthOpen, setSoraniAuthOpen] = useState(false);
+
+  const loadSoraniAcct = useCallback(async () => {
+    try {
+      const r = await invoke<{ loggedIn?: boolean; name?: string; email?: string }>(
+        "sorani_account_status",
+      );
+      setSoraniAcct({
+        loggedIn: !!r?.loggedIn,
+        name: r?.name ?? "",
+        email: r?.email ?? "",
+      });
+    } catch {
+      setSoraniAcct({ loggedIn: false, name: "", email: "" });
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSoraniAcct();
+    const onChanged = () => void loadSoraniAcct();
+    window.addEventListener("anibox:sorani-auth-changed", onChanged);
+    return () => window.removeEventListener("anibox:sorani-auth-changed", onChanged);
+  }, [loadSoraniAcct]);
+
+  const logoutSorani = async () => {
+    try {
+      await invoke("sorani_logout");
+      setSoraniAcct({ loggedIn: false, name: "", email: "" });
+      notifySoraniAuthChanged();
+      setNote("已退出青空账号");
+    } catch (e) {
+      setErr(String(e));
+    }
+  };
 
   const notifyWebrs = () => window.dispatchEvent(new Event("anibox:webrs-changed"));
 
@@ -647,6 +683,41 @@ export function WebrsSourcesSection({
       {err && <div className="src-alert err">{err}</div>}
       {note && <div className="src-alert ok">{note}</div>}
 
+      {/* 青空次元（sorani）账号 —— 固定显示在「设置 → 源 → 点播源」顶部 */}
+      <div className="set-group">
+        <div className="set-row">
+          <div>
+            <span className="set-k">青空账号（sorani）</span>
+            <div className="set-desc">
+              {soraniAcct === null
+                ? "读取中…"
+                : soraniAcct.loggedIn
+                  ? `已登录 ${soraniAcct.name || soraniAcct.email || "青空账号"}`
+                  : "未登录，登录后可直取 m3u8 播放"}
+            </div>
+          </div>
+          <div className="src-tools">
+            {soraniAcct?.loggedIn ? (
+              <button
+                type="button"
+                className="set-btn danger"
+                onClick={() => void logoutSorani()}
+              >
+                退出登录
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="set-btn primary"
+                onClick={() => setSoraniAuthOpen(true)}
+              >
+                登录 / 注册
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* 已安装源列表 */}
       <div className="set-group">
         <div className="src-list-hd">
@@ -695,6 +766,21 @@ export function WebrsSourcesSection({
                     <span className="src-badge dim">v{r.version}</span>
                   )}
                   <span className="src-spacer" />
+                  {r.name.toLowerCase() === "sorani" && (
+                    soraniAcct?.loggedIn ? (
+                      <span className="src-badge ok" title={soraniAcct.email || undefined}>
+                        已登录 {soraniAcct.name || ""}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="set-btn"
+                        onClick={() => setSoraniAuthOpen(true)}
+                      >
+                        登录 / 注册
+                      </button>
+                    )
+                  )}
                   {t && (
                     <span
                       className={`src-badge ${
@@ -748,6 +834,17 @@ export function WebrsSourcesSection({
           </div>
         )}
       </div>
+
+      {soraniAuthOpen && (
+        <SoraniAuthModal
+          onDone={(acct) => {
+            setSoraniAuthOpen(false);
+            setSoraniAcct(acct);
+            setNote(`已登录青空账号 ${acct.name || acct.email}`);
+          }}
+          onClose={() => setSoraniAuthOpen(false)}
+        />
+      )}
     </div>
   );
 }

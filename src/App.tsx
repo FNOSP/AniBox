@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Lock as IcoLock } from "lucide-react";
+import { Lock as IcoLock } from "@/components/icons";
 import { DetailView } from "./components/detail/DetailView";
 import {
   IntegratedCurtain,

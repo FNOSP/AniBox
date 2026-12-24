@@ -12,7 +12,7 @@
    外壳复用仓库既有的 `.ddet-mask` 遮罩模式（同详情页简介弹窗），关闭动画沿用 lc-1592。 */
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { CalendarDays as IcoCalL, ChevronDown as IcoChevD, X as IcoXL } from "lucide-react";
+import { CalendarDays as IcoCalL, ChevronDown as IcoChevD, X as IcoXL } from "@/components/icons";
 import { BgmCalendarItem } from "../../types";
 import { bgmImg } from "../../lib/images";
 import { DUR } from "../../lib/motion";

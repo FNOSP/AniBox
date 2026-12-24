@@ -13,7 +13,7 @@ import {
   LayoutList as IcoList,
   Link2 as IcoLink,
   X as IcoX,
-} from "lucide-react";
+} from "@/components/icons";
 import { tmdbImg } from "../../../lib/images";
 import { useCapsuleLens } from "../../../lib/liquid/useCapsuleLens";
 import { invalidatePersistPrefix, readPersist, writePersist } from "../../../lib/discoverCache";

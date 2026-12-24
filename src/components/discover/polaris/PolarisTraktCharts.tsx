@@ -1,6 +1,6 @@
 /* Polaris 双栏榜单卡（.pw-disc-charts）：
    左「Trakt 实时热门剧集 Top 10」、右「Trakt 热门电影 Top 10」（2 列 × 5 行紧凑编号列表）。 */
-import { Film as IcoFilm } from "lucide-react";
+import { Film as IcoFilm } from "@/components/icons";
 import { tmdbImg } from "../../../lib/images";
 import type { TmdbDiscoverItem } from "../../../types";
 

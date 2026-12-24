@@ -18,7 +18,7 @@
  *  UA/JS 挑战拦 curl 但正常浏览器能开 —— iframe 会白屏，子 webview 在站点看来就是正常浏览器。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, X } from "@/components/icons";
 import { closeSiteInline, openSite, openSiteInline, siteNav, syncSiteBounds } from "./api";
 import { linkHost } from "./types";
 

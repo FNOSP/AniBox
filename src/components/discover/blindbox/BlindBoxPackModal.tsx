@@ -12,7 +12,7 @@ import {
   Volume2 as IcoVolOn,
   VolumeX as IcoVolOff,
   X as IcoClose,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   drawBlindBoxPack,
   type BlindBoxFilterMode,

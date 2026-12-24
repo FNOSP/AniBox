@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Film } from "lucide-react";
+import { ChevronDown, ChevronUp, Film } from "@/components/icons";
 import { tmdbThumbUrl } from "../../lib/images";
 import type { MediaItem } from "../../types";
 

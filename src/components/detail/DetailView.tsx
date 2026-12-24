@@ -10,7 +10,7 @@ import {
   LayoutGrid as IcoGridL,
   LayoutList as IcoListL,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import { DetailSkeleton } from "./DetailSkeleton";
 // [lc-1629] 飞牛每集/条目自定义元数据操作弹层（编辑元数据 / 手动匹配 / 刷新 / 解除匹配）
 import { MetaEditModal, type MetaTarget } from "./MetaEditModal";
@@ -48,6 +48,7 @@ import { MovieHeroEditorial } from "./MovieHeroEditorial";
 import { PolarisDetail } from "./polaris/PolarisDetail";
 import { PolarisSkeleton } from "./polaris/PolarisSkeleton";
 import { PolarisArtwork, type ImagePools } from "./polaris/PolarisArtwork";
+import { PolarisOnlinePanel } from "./polaris/PolarisOnlinePanel";
 // [lc-1747] 在线播放恢复挂载（lc-1627 曾因功能搁置而注释，配套 Rust 加固已就位）。
 import { WebrsPanel } from "../webrs/WebrsPanel";
 // [lc-1783] 应用内下载字幕弹窗（迅雷/assrt/OpenSubtitles 扇出，下载自动挂载）
@@ -3558,6 +3559,20 @@ export function DetailView({
               });
             },
             onSubtitle: () => setSubPickerOpen(true),
+            webrsOn,
+            onlineMode,
+            onToggleOnline: () => setOnlineMode((v) => !v),
+            onlineSlot: webrsOn ? (
+              <PolarisOnlinePanel
+                title={title || base.title}
+                kind={
+                  Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0 || isAnimeItem
+                    ? undefined
+                    : "maccms"
+                }
+                poster={poster || movieBackdrop || undefined}
+              />
+            ) : undefined,
             favItem: {
               guid: base.guid,
               title,
@@ -4029,7 +4044,7 @@ export function DetailView({
 <WebrsPanel
                   title={title || base.title}
                   kind={
-                    Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0
+                    Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0 || isAnimeItem
                       ? undefined
                       : "maccms"
                   }
@@ -4048,7 +4063,7 @@ export function DetailView({
 <WebrsPanel
                   title={title || base.title}
                   kind={
-                    Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0
+                    Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0 || isAnimeItem
                       ? undefined
                       : "maccms"
                   }
@@ -4101,7 +4116,7 @@ export function DetailView({
 <WebrsPanel
                   title={title || base.title}
                   kind={
-                    Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0
+                    Number(base.bgm_id ?? 0) > 0 || Number(bgm?.subject_id ?? 0) > 0 || isAnimeItem
                       ? undefined
                       : "maccms"
                   }

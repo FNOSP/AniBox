@@ -1,7 +1,7 @@
 /* Polaris 环境光沉浸专题卡片（.pw-disc-amb）：
    背景取首张海报 blur(60px) 环境光晕，内置分段切换器 + 2:3 竖版海报书架 + 35ms 交错入场。 */
 import { useRef } from "react";
-import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm, Star as IcoStar } from "lucide-react";
+import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm, Star as IcoStar } from "@/components/icons";
 import { useHorizontalFade } from "../../../hooks/useHorizontalFade";
 import { tmdbImg } from "../../../lib/images";
 import type { TmdbDiscoverItem } from "../../../types";

@@ -7,7 +7,10 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
+  AlertTriangle as IcoWarn,
+  Ban as IcoBan,
   Check as IcoCheck,
+  CheckCircle2 as IcoOk,
   ChevronDown as IcoChevron,
   Star as IcoStar,
   X as IcoXL,
@@ -18,7 +21,7 @@ import {
   MessageSquare as IcoMsg,
   User as IcoUser,
   Info as IcoInfo,
-} from "lucide-react";
+} from "@/components/icons";
 import { DisclaimerModal } from "../disclaimer/DisclaimerModal";
 // [lc-2009] 滤镜速查弹窗（折叠块版式，数据在 src/lib/shaderGuide.ts，可随新版 UI 同步搬走）
 import { ShaderGuideModal } from "./ShaderGuideModal";
@@ -165,7 +168,10 @@ const MULTI_AGG_PLATFORMS: ReadonlyArray<{ key: string; label: string }> = [
 const ALL_MULTI_AGG_KEYS = MULTI_AGG_PLATFORMS.map((p) => p.key);
 
 const diagIcon = (status: DiagStatus) =>
-  status === "ok" ? "✅" : status === "warn" ? "⚠️" : "❌";
+  status === "ok" ? "[OK]" : status === "warn" ? "[WARN]" : "[FAIL]";
+
+const renderDiagIcon = (status: DiagStatus) =>
+  status === "ok" ? <IcoOk size={14} /> : status === "warn" ? <IcoWarn size={14} /> : <IcoBan size={14} />;
 
 
 const asText = (v: unknown): string => {
@@ -2770,7 +2776,7 @@ export function SettingsPanel({
                           <ul className="set-diag-list">
                             {diagResult.checks.map((c) => (
                               <li key={c.id} className={`set-diag-item ${c.status}`}>
-                                <span className="set-diag-ico">{diagIcon(c.status)}</span>
+                                <span className="set-diag-ico">{renderDiagIcon(c.status)}</span>
                                 <span className="set-diag-label">{c.label}</span>
                                 <span className="set-diag-time">{c.timeMs}ms</span>
                                 <span className="set-diag-detail">{c.detail}</span>
@@ -2902,9 +2908,17 @@ export function SettingsPanel({
                           className="set-desc"
                           style={{ color: pixivTestResult.ok ? "var(--accent)" : "var(--danger)" }}
                         >
-                          {pixivTestResult.ok
-                            ? `✅ 通（${pixivTestResult.via}，${pixivTestResult.ms}ms，${pixivTestResult.items ?? 0} 条）`
-                            : `❌ 不通（${pixivTestResult.via}，${pixivTestResult.ms}ms）`}
+                          {pixivTestResult.ok ? (
+                            <>
+                              <IcoOk size={13} style={{ marginRight: 4 }} />
+                              通（{pixivTestResult.via}，{pixivTestResult.ms}ms，{pixivTestResult.items ?? 0} 条）
+                            </>
+                          ) : (
+                            <>
+                              <IcoBan size={13} style={{ marginRight: 4 }} />
+                              不通（{pixivTestResult.via}，{pixivTestResult.ms}ms）
+                            </>
+                          )}
                         </span>
                       )}
                     </div>

@@ -3,7 +3,7 @@
    · board="feedback"：分类胶囊（优化建议 / 反馈Bug）+ 简明标题 + 详细描述 */
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Film as IcoFilm, Search as IcoSearch, Send as IcoSend, Star as IcoStar } from "lucide-react";
+import { Film as IcoFilm, Search as IcoSearch, Send as IcoSend, Star as IcoStar } from "@/components/icons";
 import { createPost, type CommunityPost } from "../../lib/community";
 import { tmdbImg } from "../../lib/images";
 

@@ -12,7 +12,7 @@ import {
   RefreshCw as IcoRefresh,
   Send as IcoSend,
   UserRound as IcoUser,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   COMMUNITY_NICK_MAX,
   confirmPasswordReset,

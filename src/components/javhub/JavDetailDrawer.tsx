@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { imgUrl } from "../../lib/images";
-import { Clipboard as IcoCopy, Languages as IcoLang, RefreshCw as IcoRefreshL, X as IcoX } from "lucide-react";
+import { AlertTriangle as IcoAlert, Clipboard as IcoCopy, Languages as IcoLang, RefreshCw as IcoRefreshL, X as IcoX } from "@/components/icons";
 import { PlayGlyph } from "../common/PlayGlyph";
 
 type JavFileT = { provider: string; fileId: string; name: string; size: number; part: number };
@@ -213,7 +213,7 @@ export function JavDetailDrawer({
           )}
 
           {/* 错误横幅 */}
-          {e.status === 2 && e.lastError && <div className="jvd-err">⚠ {e.lastError}</div>}
+          {e.status === 2 && e.lastError && <div className="jvd-err"><IcoAlert size={14} style={{ marginRight: 5 }} />{e.lastError}</div>}
 
           {/* 演员 / 厂商系列 */}
           <div className="jvd-grid2">

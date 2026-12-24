@@ -1,6 +1,6 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 import { useState } from "react";
-import { User as IcoUserL } from "lucide-react";
+import { User as IcoUserL } from "@/components/icons";
 import { bgmImg } from "../../lib/images";
 
 export function BgmCastRow({

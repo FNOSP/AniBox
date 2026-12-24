@@ -4,7 +4,7 @@
    与首页浮层胶囊同一套透色折射玻璃，能融入当前环境底色，
    不再是压在灰底上的不透明白色药丸。 */
 import { useRef } from "react";
-import { Compass as IcoCompass, Tv as IcoTv, Users as IcoUsers } from "lucide-react";
+import { Compass as IcoCompass, Tv as IcoTv, Users as IcoUsers } from "@/components/icons";
 import { useCapsuleLens } from "../../lib/liquid/useCapsuleLens";
 
 export type DiscoverTabKey = "discover" | "tracking" | "community";

@@ -13,7 +13,7 @@ import {
   Trash2 as IcoTrash,
   UserRound as IcoUser,
   X as IcoX,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   COMMUNITY_NICK_MAX,
   changeNick,

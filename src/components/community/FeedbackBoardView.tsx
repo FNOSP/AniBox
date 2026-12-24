@@ -2,7 +2,7 @@
    · 上方双栏看板：左半边「官方计划版（优化建议）」+ 右半边「反馈 Bug」，支持自定义添加与就地编辑；
    · 下方列表：全量用户反馈建议池，选择「优化建议 / 反馈Bug」创建后自动上对应订选榜。 */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bug as IcoBug, Edit3 as IcoEdit, Pin as IcoPin } from "lucide-react";
+import { Bug as IcoBug, Edit3 as IcoEdit, Pin as IcoPin } from "@/components/icons";
 import {
   PLAN_STATUS_META,
   deletePost,

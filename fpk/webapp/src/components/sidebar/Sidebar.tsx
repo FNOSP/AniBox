@@ -2,7 +2,7 @@
 import { useEffect, useState, type Ref } from "react";
 import { getVersion } from "@/platform/api-app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
-import { ChevronDown as IcoChevronDownL, ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Settings as IcoGearL } from "@/components/icons";
+import { ChevronDown as IcoChevronDownL, ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Settings as IcoGearL, Sparkles as IcoSparklesL } from "@/components/icons";
 import { SIDEBAR_BRAND_TITLE, SIDEBAR_SPONSOR_HINT } from "../sponsor/sponsorConfig";
 
 
@@ -36,6 +36,7 @@ export function Sidebar({
   onOpenSponsor,
   onOpenFeedback,
   onOpenHistory,
+  onOpenSmartSkip,
   feedbackUnread = 0,
   rootRef,
 }: {
@@ -66,6 +67,8 @@ export function Sidebar({
   onOpenFeedback: () => void;
   /** [lc-1615] 打开观影记录页（原「阶段3接入」toast 占位改真页面） */
   onOpenHistory: () => void;
+  /** 打开 NAS 本地片头片尾分析独立管理页 */
+  onOpenSmartSkip?: () => void;
   /** [lc-1701] 未读工单数（>0 时「反馈」入口显示红色数字角标） */
   feedbackUnread?: number;
 }) {
@@ -101,6 +104,14 @@ export function Sidebar({
         收藏
         <span className="side-count">{favTotal ?? ""}</span>
       </div>
+      {onOpenSmartSkip && (
+        <div className={`side-item ${activeGuid === "_smart_skip" ? "active" : ""}`} onClick={onOpenSmartSkip}>
+          <span className="side-ico">
+            <IcoSparklesL size={15} strokeWidth={1.8} />
+          </span>{" "}
+          片头片尾
+        </div>
+      )}
       {/* [lc-2364] Pixiv 图库入口**已隐藏**（用户要求搁置）。
           搁置原因（实测，不是猜测）：本机到 www.pixiv.net 的 TCP 443 在 TLS 握手
           阶段被 RST、QUIC 也 ERR_QUIC_PROTOCOL_ERROR（Chrome 验证），

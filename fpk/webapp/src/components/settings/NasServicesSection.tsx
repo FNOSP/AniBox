@@ -35,20 +35,53 @@ function maskAuthCode(code: string): string {
 }
 
 async function copyText(text: string, label: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    showAppToast(`已复制${label}`);
-  } catch {
-    showAppToast(`复制${label}失败，请手动复制`);
+  if (!text) {
+    showAppToast(`${label}为空`);
+    return;
   }
+  // 1. 优先尝试现代 Clipboard API（HTTPS / localhost 安全上下文）
+  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      showAppToast(`已复制${label}`);
+      return;
+    } catch {
+      // 回落到 execCommand 降级方案
+    }
+  }
+  // 2. HTTP 局域网降级兜底：隐藏 textarea + document.execCommand("copy")
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    if (ok) {
+      showAppToast(`已复制${label}`);
+      return;
+    }
+  } catch {
+    /* ignore */
+  }
+  showAppToast(`复制${label}失败，请手动复制`);
 }
 
 export function NasServicesSection({
   canEditSources,
   refreshSeq = 0,
+  onOpenSmartSkip,
 }: {
   canEditSources: boolean;
   refreshSeq?: number;
+  onOpenSmartSkip?: () => void;
 }) {
   const [authSnap, setAuthSnap] = useState<ClientAuthSnapshot | null>(null);
   const [showCode, setShowCode] = useState(false);
@@ -339,17 +372,28 @@ export function NasServicesSection({
       <SettingsGroup
         title="NAS 智能跳过片头片尾"
         action={
-          canEditSources && (skipSum?.segmentCount ?? 0) > 0 ? (
-            <button
-              type="button"
-              className="spg-btn"
-              disabled={skipBusy}
-              onClick={() => void handleClearSkip()}
-            >
-              <IcoTrash size={14} />
-              <span>清空缓存</span>
-            </button>
-          ) : undefined
+          <div style={{ display: "flex", gap: 8 }}>
+            {onOpenSmartSkip && (
+              <button
+                type="button"
+                className="spg-btn"
+                onClick={onOpenSmartSkip}
+              >
+                <span>打开分析管理页</span>
+              </button>
+            )}
+            {canEditSources && (skipSum?.segmentCount ?? 0) > 0 && (
+              <button
+                type="button"
+                className="spg-btn"
+                disabled={skipBusy}
+                onClick={() => void handleClearSkip()}
+              >
+                <IcoTrash size={14} />
+                <span>清空缓存</span>
+              </button>
+            )}
+          </div>
         }
       >
         <SettingsRow

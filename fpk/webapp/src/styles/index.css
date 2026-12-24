@@ -118,3 +118,6 @@
 
 /* 继续观看与媒体库卡片悬浮操作栏、Portal 菜单及确认弹窗 */
 @import "./76-card-actions.css";
+
+/* NAS 本地片头片尾分析独立管理页 */
+@import "./78-smart-skip.css";

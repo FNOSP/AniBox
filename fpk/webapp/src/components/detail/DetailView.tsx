@@ -3711,6 +3711,8 @@ export function DetailView({
               {isSeries && !noFnOS && (
                 <NasSkipAnalyzeButton
                   seasonGuid={seasons[seasonIdx]?.guid || base.guid}
+                  seriesTitle={base.tv_title || base.title}
+                  seasonTitle={seasons[seasonIdx]?.title || (seasons[seasonIdx]?.season_number ? `第 ${seasons[seasonIdx]?.season_number} 季` : "")}
                   episodes={episodes}
                 />
               )}

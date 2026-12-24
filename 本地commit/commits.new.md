@@ -26114,3 +26114,15 @@ esourcespp.asar`
   4. 手机端播放器联动（`PlayerScreen.kt`）：自动将 NAS 内置 `danmu_api` 并入播放弹幕源，并在剧集起播时自动查询 NAS 本地片头片尾分段并填充/自动跳过
 - 主要文件：`src-tauri/src/lib.rs`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceSettingsPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
 - 验证：桌面端 `cargo check --lib` 通过；手机端 `:app-mobile:assembleDebug` 构建通过（`versionName = 1.31`，build 119），归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,767,162 字节，SHA-256 `57FB9923BE673ADBB2A42B33321940B86AB8CCB3F10170E7E95249CE66FFF384`），已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+
+## lc-3041
+
+- 时间：2026-12-24 23:51
+- 摘要：
+  1. Web 端复制修复：`NasServicesSection.tsx` 的 `copyText` 增加隐藏 `<textarea>` + `document.execCommand("copy")` 降级兜底，彻底解决 HTTP 局域网访问飞牛 NAS 时 `navigator.clipboard` 不可用导致一键复制失败的问题。
+  2. Go 后端严格本地文件鉴别（`smart_skip_local.go` + `smart_skip_nas.go`）：新增 `classifyLocalMediaPath` 四重鉴别（路径格式排除 URL/`.strm` → 飞牛云盘元数据 `cloud_storage_info`/`direct_link_qualities` 排除网盘 → `/proc/self/mountinfo` 排除 `fuse*/rclone/clouddrive/alist/webdav/smb/nfs` 远程挂载 → `os.Stat` 验证本机真实硬盘文件），严格确保片头片尾分析仅针对 NAS 本地文件、网盘全部自动排除。
+  3. 后端片头片尾管理接口：新增 `/smart-skip/scan-local`（全库扫描并自动区分 NAS 本地剧集 vs 已排除网盘/STRM 剧集）、`/smart-skip/analyze-season`（后端直接拉集并严格本地过滤后入队分析）、`/smart-skip/list`（分段明细与任务队列）与 `/smart-skip/delete`（单集/整季缓存精准删除）。
+  4. 新建侧边栏独立「片头片尾」管理页：拆分 `lib/smartSkipApi.ts`、`pages/SmartSkipPage.tsx`、`styles/78-smart-skip.css`，在 `Sidebar.tsx` 与 `App.tsx` 接入独立入口，支持一键筛选本地剧集、一键分析单季或全部未分析季、展开查看被自动排除的网盘剧集及原因、实时任务进度、按剧集查看每集 OP/ED 区间与置信度及跳过策略设置；详情页 `NasSkipAnalyzeButton.tsx` 同步切换至后端 `/analyze-season`。
+  5. FPK 打包：构建 `AniBox-1.5.64-all.fpk` 双架构包（完整注入 5 组密钥，同时包含此前内置 `danmu_api` 自定义 TOKEN 自动补齐）。
+- 主要文件：`fpk/src/go/internal/bridge/smart_skip_local.go`、`fpk/src/go/internal/bridge/smart_skip_nas.go`、`fpk/webapp/src/lib/smartSkipApi.ts`、`fpk/webapp/src/pages/SmartSkipPage.tsx`、`fpk/webapp/src/styles/78-smart-skip.css`、`fpk/webapp/src/components/sidebar/Sidebar.tsx`、`fpk/webapp/src/components/settings/NasServicesSection.tsx`、`fpk/webapp/src/components/detail/NasSkipAnalyzeButton.tsx`、`fpk/webapp/src/App.tsx`、`fpk/manifest`
+- 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 通过；`npx tsc -p tsconfig.build.json --noEmit` 通过；`build-fpk.exe release --arch all` 打包 `AniBox-1.5.64-all.fpk` 成功并通过二进制标记校验

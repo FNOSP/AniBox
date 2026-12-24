@@ -26228,3 +26228,11 @@ esourcespp.asar`
   4. 打包 `AniBox-1.5.69-all.fpk` 双架构包（完整注入 5 组密钥）。
 - 主要文件：`fpk/webapp/src/App.tsx`、`fpk/webapp/src/pages/SettingsPage.tsx`、`fpk/webapp/src/styles/65-settings-web.css`、`fpk/manifest`
 - 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.69` 打包成功
+
+## lc-3051
+
+- 时间：2026-12-25 00:27
+- 摘要：
+  1. 修复书架页 `ArchiveRegionToolbar` 排序下拉胶囊异常打省略号（`最近...`）并挤掉下拉箭头的问题：移除与左侧胶囊平分宽度的多余 `Spacer(Modifier.weight(1f))`，改为单一 `Box(Modifier.weight(1f), Alignment.CenterStart)` 承载，完整显示「最近阅读」及下拉图标
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/ArchiveDesignTokens.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（build 125，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起

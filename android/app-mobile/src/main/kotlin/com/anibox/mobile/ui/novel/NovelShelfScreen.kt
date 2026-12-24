@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -52,6 +53,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.anibox.mobile.device.AniBoxHaptics
 import com.anibox.mobile.device.HapticEvent
+import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.theme.glasmioPressScale
 import kotlinx.coroutines.launch
 
 /**
@@ -136,7 +139,7 @@ fun NovelShelfScreen(
     val activeFilterCount = if (archiveState.shelfFilter == ShelfReadingFilter.ALL) 0 else 1
     val searchBarVisible = showSearch && !searchBarCollapsed
     val listTopPadding by animateDpAsState(
-        targetValue = if (searchBarVisible) 128.dp else 74.dp,
+        targetValue = if (searchBarVisible) 114.dp else 62.dp,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
         label = "novel_shelf_top_pad",
     )
@@ -326,7 +329,7 @@ fun NovelShelfScreen(
             }
         }
 
-        // 悬浮渐隐顶栏 + 滚动自动收缩液态玻璃搜索框
+        // 极简悬浮渐隐顶栏 + 滚动自动收缩液态玻璃搜索框（与书城页光学对齐）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -334,56 +337,103 @@ fun NovelShelfScreen(
                 .zIndex(10f)
                 .background(
                     Brush.verticalGradient(
-                        0f to colors.pageStart.copy(alpha = 0.96f),
-                        0.76f to colors.pageStart.copy(alpha = 0.86f),
+                        0f to colors.pageStart.copy(alpha = 0.94f),
+                        0.76f to colors.pageStart.copy(alpha = 0.80f),
                         1f to colors.pageStart.copy(alpha = 0f),
                     ),
                 )
                 .statusBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 14.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 10.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ArchiveMasthead(
-                    title = "书架",
-                    code = "02 / PERSONAL ARCHIVE",
+                Text(
+                    text = "书架",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.ink,
+                    maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
-                ArchiveGlassIconButton(
-                    icon = Icons.Rounded.Public,
-                    contentDescription = "书源管理",
-                    onClick = {
-                        AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
-                        showSourceDialog = true
-                    },
-                )
-                ArchiveGlassIconButton(
-                    icon = Icons.Rounded.Add,
-                    contentDescription = "导入本地 TXT / EPUB",
-                    onClick = {
-                        AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
-                        importLauncher.launch(arrayOf("text/plain", "application/epub+zip", "*/*"))
-                    },
-                )
-                ArchiveGlassIconButton(
-                    icon = Icons.Rounded.Search,
-                    contentDescription = "搜索书架",
-                    active = searchBarVisible,
-                    onClick = {
-                        AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
-                        if (!searchBarVisible) {
-                            showSearch = true
-                            searchBarCollapsed = false
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .glasmioPressScale(0.92f)
+                        .clip(CircleShape)
+                        .liquidGlassSurface(cornerRadius = 999.dp, isDark = colors.isDark, strong = true)
+                        .clickable {
+                            AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
+                            showSourceDialog = true
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = "书源管理",
+                        tint = colors.ink,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .glasmioPressScale(0.92f)
+                        .clip(CircleShape)
+                        .liquidGlassSurface(cornerRadius = 999.dp, isDark = colors.isDark, strong = true)
+                        .clickable {
+                            AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
+                            importLauncher.launch(arrayOf("text/plain", "application/epub+zip", "*/*"))
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "导入本地 TXT / EPUB",
+                        tint = colors.ink,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .glasmioPressScale(0.92f)
+                        .clip(CircleShape)
+                        .then(
+                            if (searchBarVisible) {
+                                Modifier.background(if (colors.isDark) Color(0xFFF2F2F2) else Color(0xFF1C1D1B))
+                            } else {
+                                Modifier.liquidGlassSurface(cornerRadius = 999.dp, isDark = colors.isDark, strong = true)
+                            },
+                        )
+                        .clickable {
+                            AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
+                            if (!searchBarVisible) {
+                                showSearch = true
+                                searchBarCollapsed = false
+                            } else {
+                                showSearch = false
+                                searchBarCollapsed = false
+                                searchQuery = ""
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "搜索书架",
+                        tint = if (searchBarVisible) {
+                            if (colors.isDark) Color(0xFF141413) else Color.White
                         } else {
-                            showSearch = false
-                            searchBarCollapsed = false
-                            searchQuery = ""
-                        }
-                    },
-                )
+                            colors.ink
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
 
             NovelCollapsibleSearchBar(

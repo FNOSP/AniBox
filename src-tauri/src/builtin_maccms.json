@@ -1,15 +1,15 @@
 [
   {
-    "name": "非凡资源",
+    "name": "魔都动漫",
     "version": "1.0.0",
-    "baseURL": "https://ffzy5.tv",
+    "baseURL": "https://www.mdzyapi.com",
     "searchMode": "api",
     "searchApiConfig": {
       "request": {
         "method": "GET",
-        "url": "https://ffzy5.tv/api.php/provide/vod",
+        "url": "https://www.mdzyapi.com/api.php/provide/vod",
         "query": {
-          "ac": "videolist",
+          "ac": "list",
           "wd": "@keyword"
         }
       },
@@ -21,7 +21,205 @@
     "chapterApiConfig": {
       "request": {
         "method": "GET",
-        "url": "https://ffzy5.tv/api.php/provide/vod",
+        "url": "https://www.mdzyapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "@source"
+        }
+      },
+      "format": "delimited",
+      "roadNamesPath": "$.list[*].vod_play_from",
+      "roadEpisodesPath": "$.list[*].vod_play_url"
+    }
+  },
+  {
+    "name": "非凡影视",
+    "version": "1.0.0",
+    "baseURL": "https://api.ffzyapi.com",
+    "searchMode": "api",
+    "searchApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.ffzyapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "@keyword"
+        }
+      },
+      "listPath": "$.list[*]",
+      "namePath": "$.vod_name",
+      "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.ffzyapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "@source"
+        }
+      },
+      "format": "delimited",
+      "roadNamesPath": "$.list[*].vod_play_from",
+      "roadEpisodesPath": "$.list[*].vod_play_url"
+    }
+  },
+  {
+    "name": "光速资源",
+    "version": "1.0.0",
+    "baseURL": "https://api.guangsuapi.com",
+    "searchMode": "api",
+    "searchApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.guangsuapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "@keyword"
+        }
+      },
+      "listPath": "$.list[*]",
+      "namePath": "$.vod_name",
+      "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.guangsuapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "@source"
+        }
+      },
+      "format": "delimited",
+      "roadNamesPath": "$.list[*].vod_play_from",
+      "roadEpisodesPath": "$.list[*].vod_play_url"
+    }
+  },
+  {
+    "name": "金鹰资源",
+    "version": "1.0.0",
+    "baseURL": "https://jinyingzy.com",
+    "searchMode": "api",
+    "searchApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://jinyingzy.com/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "@keyword"
+        }
+      },
+      "listPath": "$.list[*]",
+      "namePath": "$.vod_name",
+      "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://jinyingzy.com/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "@source"
+        }
+      },
+      "format": "delimited",
+      "roadNamesPath": "$.list[*].vod_play_from",
+      "roadEpisodesPath": "$.list[*].vod_play_url"
+    }
+  },
+  {
+    "name": "红牛资源",
+    "version": "1.0.0",
+    "baseURL": "https://www.hongniuzy2.com",
+    "searchMode": "api",
+    "searchApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://www.hongniuzy2.com/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "@keyword"
+        }
+      },
+      "listPath": "$.list[*]",
+      "namePath": "$.vod_name",
+      "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://www.hongniuzy2.com/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "@source"
+        }
+      },
+      "format": "delimited",
+      "roadNamesPath": "$.list[*].vod_play_from",
+      "roadEpisodesPath": "$.list[*].vod_play_url"
+    }
+  },
+  {
+    "name": "电影天堂",
+    "version": "1.0.0",
+    "baseURL": "https://api.dyttcj.com",
+    "searchMode": "api",
+    "searchApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.dyttcj.com/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "@keyword"
+        }
+      },
+      "listPath": "$.list[*]",
+      "namePath": "$.vod_name",
+      "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.dyttcj.com/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "@source"
+        }
+      },
+      "format": "delimited",
+      "roadNamesPath": "$.list[*].vod_play_from",
+      "roadEpisodesPath": "$.list[*].vod_play_url"
+    }
+  },
+  {
+    "name": "优酷资源",
+    "version": "1.0.0",
+    "baseURL": "https://api.ukuapi88.com",
+    "searchMode": "api",
+    "searchApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.ukuapi88.com/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "@keyword"
+        }
+      },
+      "listPath": "$.list[*]",
+      "namePath": "$.vod_name",
+      "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://api.ukuapi88.com/api.php/provide/vod",
         "query": {
           "ac": "detail",
           "ids": "@source"
@@ -42,7 +240,7 @@
         "method": "GET",
         "url": "https://360zy.com/api.php/provide/vod",
         "query": {
-          "ac": "videolist",
+          "ac": "list",
           "wd": "@keyword"
         }
       },
@@ -66,6 +264,39 @@
     }
   },
   {
+    "name": "豪华资源",
+    "version": "1.0.0",
+    "baseURL": "https://hhzyapi.com",
+    "searchMode": "api",
+    "searchApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://hhzyapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "@keyword"
+        }
+      },
+      "listPath": "$.list[*]",
+      "namePath": "$.vod_name",
+      "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://hhzyapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "@source"
+        }
+      },
+      "format": "delimited",
+      "roadNamesPath": "$.list[*].vod_play_from",
+      "roadEpisodesPath": "$.list[*].vod_play_url"
+    }
+  },
+  {
     "name": "大白猪资源",
     "version": "1.0.0",
     "baseURL": "https://api.apibdzy.com",
@@ -75,7 +306,7 @@
         "method": "GET",
         "url": "https://api.apibdzy.com/api.php/provide/vod",
         "query": {
-          "ac": "videolist",
+          "ac": "list",
           "wd": "@keyword"
         }
       },
@@ -99,16 +330,16 @@
     }
   },
   {
-    "name": "建安资源",
+    "name": "虎牙资源",
     "version": "1.0.0",
-    "baseURL": "http://154.219.117.232:9981",
+    "baseURL": "https://www.huyaapi.com",
     "searchMode": "api",
     "searchApiConfig": {
       "request": {
         "method": "GET",
-        "url": "http://154.219.117.232:9981/jacloudapi.php/provide/vod",
+        "url": "https://www.huyaapi.com/api.php/provide/vod",
         "query": {
-          "ac": "videolist",
+          "ac": "list",
           "wd": "@keyword"
         }
       },
@@ -120,7 +351,73 @@
     "chapterApiConfig": {
       "request": {
         "method": "GET",
-        "url": "http://154.219.117.232:9981/jacloudapi.php/provide/vod",
+        "url": "https://www.huyaapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "@source"
+        }
+      },
+      "format": "delimited",
+      "roadNamesPath": "$.list[*].vod_play_from",
+      "roadEpisodesPath": "$.list[*].vod_play_url"
+    }
+  },
+  {
+    "name": "爱奇艺资源",
+    "version": "1.0.0",
+    "baseURL": "https://iqiyizyapi.com",
+    "searchMode": "api",
+    "searchApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://iqiyizyapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "@keyword"
+        }
+      },
+      "listPath": "$.list[*]",
+      "namePath": "$.vod_name",
+      "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://iqiyizyapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "detail",
+          "ids": "@source"
+        }
+      },
+      "format": "delimited",
+      "roadNamesPath": "$.list[*].vod_play_from",
+      "roadEpisodesPath": "$.list[*].vod_play_url"
+    }
+  },
+  {
+    "name": "量子资源",
+    "version": "1.0.0",
+    "baseURL": "https://lzzyapi.com",
+    "searchMode": "api",
+    "searchApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://lzzyapi.com/api.php/provide/vod",
+        "query": {
+          "ac": "list",
+          "wd": "@keyword"
+        }
+      },
+      "listPath": "$.list[*]",
+      "namePath": "$.vod_name",
+      "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+      "request": {
+        "method": "GET",
+        "url": "https://lzzyapi.com/api.php/provide/vod",
         "query": {
           "ac": "detail",
           "ids": "@source"

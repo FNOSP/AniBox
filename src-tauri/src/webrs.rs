@@ -355,7 +355,24 @@ async fn seed_rules(app: &AppHandle) -> Result<(), String> {
             continue;
         }
         let p = dir.join(format!("{name}.json"));
-        if !p.exists() {
+        let mut need_write = !p.exists();
+        // 平滑升级旧版 sorani.json（/api/video → 相关度排序更优的 /api/video/search）
+        if !need_write && name.eq_ignore_ascii_case("sorani") {
+            if let Ok(raw) = tokio::fs::read_to_string(&p).await {
+                if let Ok(cur) = serde_json::from_str::<Value>(&raw) {
+                    let cur_url = cur
+                        .get("searchApiConfig")
+                        .and_then(|c| c.get("request"))
+                        .and_then(|r| r.get("url"))
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("");
+                    if cur_url == "https://api.sorani.cc/sorani-cms/api/video" {
+                        need_write = true;
+                    }
+                }
+            }
+        }
+        if need_write {
             // 原文落盘（Value 序列化），不经过 Rule 结构体 —— 免得丢掉未建模的字段
             let body = serde_json::to_string_pretty(&v).unwrap_or_default();
             let _ = tokio::fs::write(&p, body).await;
@@ -375,6 +392,18 @@ async fn seed_maccms(app: &AppHandle) -> Result<(), String> {
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| format!("创建采集源目录失败: {e}"))?;
+    // 清理已知失效的旧版内置采集源（仅当文件内容仍指向旧失效域名时才移除/升级，不伤用户自定义源）
+    for (legacy_name, legacy_host) in [
+        ("非凡资源", "ffzy5.tv"),
+        ("建安资源", "154.219.117.232:9981"),
+    ] {
+        let lp = dir.join(format!("{legacy_name}.json"));
+        if let Ok(raw) = tokio::fs::read_to_string(&lp).await {
+            if raw.contains(legacy_host) {
+                let _ = tokio::fs::remove_file(&lp).await;
+            }
+        }
+    }
     for v in serde_json::from_str::<Vec<Value>>(BUILTIN_MACCMS_JSON).unwrap_or_default() {
         let Some(name) = v.get("name").and_then(|n| n.as_str()) else {
             continue;
@@ -383,7 +412,16 @@ async fn seed_maccms(app: &AppHandle) -> Result<(), String> {
             continue;
         }
         let p = dir.join(format!("{name}.json"));
-        if tokio::fs::try_exists(&p).await.unwrap_or(false) {
+        let mut need_write = !tokio::fs::try_exists(&p).await.unwrap_or(false);
+        if !need_write {
+            // 若旧版同名内置源仍指向已超时域名（如 cj.lziapi.com），自动平滑升级为新版可用域名
+            if let Ok(raw) = tokio::fs::read_to_string(&p).await {
+                if raw.contains("cj.lziapi.com") || raw.contains("ffzy5.tv") {
+                    need_write = true;
+                }
+            }
+        }
+        if !need_write {
             continue; // 已在本地：不覆盖用户改动，也不复活用户删掉的源
         }
         let body = serde_json::to_string_pretty(&v).unwrap_or_default();
@@ -401,7 +439,11 @@ pub async fn load_rules(app: &AppHandle) -> Result<Vec<Rule>, String> {
     for dir in [rules_dir(app)?, maccms_dir(app)?] {
         read_rules_dir(&dir, &mut out).await?;
     }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.sort_by(|a, b| {
+        let pa = if a.name.eq_ignore_ascii_case("sorani") { 0 } else { 1 };
+        let pb = if b.name.eq_ignore_ascii_case("sorani") { 0 } else { 1 };
+        pa.cmp(&pb).then_with(|| a.name.cmp(&b.name))
+    });
     Ok(out)
 }
 
@@ -1511,11 +1553,13 @@ pub async fn webrs_search(app: AppHandle, rule_name: String, keyword: String) ->
 
 /// [lc-1501] 多源聚合搜索（对齐 Kazumi「播放来源」）：并发跑**全部**规则，
 /// 按源分组回传 status：ok（有结果）/ empty（无结果）/ error（检索失败，带 error 文案）。
+/// 传入 `search_id` 时每完成一个源立刻 `emit("webrs-search-chunk", ...)` 实现“先搜出来的先展示”。
 #[tauri::command]
 pub async fn webrs_search_multi(
     app: AppHandle,
     keyword: String,
     rules: Option<Vec<String>>,
+    search_id: Option<String>,
 ) -> Result<Value, String> {
     let keyword = keyword.trim().to_string();
     if keyword.is_empty() {
@@ -1534,6 +1578,7 @@ pub async fn webrs_search_multi(
     if rules.is_empty() {
         return Err("没有已启用的源 —— 点 ⚙ 勾选要用的源".into());
     }
+    let total = rules.len();
     let mut set: tokio::task::JoinSet<Value> = tokio::task::JoinSet::new();
     for rule in rules {
         let keyword = keyword.clone();
@@ -1556,9 +1601,17 @@ pub async fn webrs_search_multi(
                         .collect::<Vec<_>>()
                 });
             }
-            match rule_search(&app_c, &rule, &keyword).await {
-                Ok(items) if items.is_empty() => json!({ "name": name, "status": "empty", "error": "", "items": [] }),
-                Ok(items) => json!({
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                rule_search(&app_c, &rule, &keyword),
+            )
+            .await
+            {
+                Err(_) => json!({ "name": name, "status": "error", "error": "超时", "items": [] }),
+                Ok(Ok(items)) if items.is_empty() => {
+                    json!({ "name": name, "status": "empty", "error": "", "items": [] })
+                }
+                Ok(Ok(items)) => json!({
                     "name": name,
                     "status": "ok",
                     "error": "",
@@ -1569,28 +1622,51 @@ pub async fn webrs_search_multi(
                         .collect::<Vec<_>>()
                 }),
                 // [lc-1606] 需要人机验证：单独 status，前端据此弹出验证流程
-                Err(SearchError::Captcha) => json!({ "name": name, "status": "captcha", "error": "需要人机验证", "items": [] }),
-                Err(SearchError::Other(e)) => json!({ "name": name, "status": "error", "error": e, "items": [] }),
+                Ok(Err(SearchError::Captcha)) => {
+                    json!({ "name": name, "status": "captcha", "error": "需要人机验证", "items": [] })
+                }
+                Ok(Err(SearchError::Other(e))) => {
+                    json!({ "name": name, "status": "error", "error": e, "items": [] })
+                }
             }
         });
     }
-    let mut groups = Vec::new();
+    let sid = search_id.unwrap_or_default();
+    let mut groups = Vec::with_capacity(total);
+    let mut done = 0usize;
     while let Some(res) = set.join_next().await {
         if let Ok(v) = res {
+            done += 1;
+            if !sid.is_empty() {
+                let _ = app.emit(
+                    "webrs-search-chunk",
+                    json!({
+                        "searchId": sid,
+                        "group": v,
+                        "done": done,
+                        "total": total,
+                    }),
+                );
+            }
             groups.push(v);
         }
     }
     groups.sort_by(|a, b| {
+        let na = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        let nb = b.get("name").and_then(|n| n.as_str()).unwrap_or("");
         let sa = a.get("status").and_then(|s| s.as_str()).unwrap_or("");
         let sb = b.get("status").and_then(|s| s.as_str()).unwrap_or("");
-        let ka = if sa == "ok" { 0 } else { 1 };
-        let kb = if sb == "ok" { 0 } else { 1 };
-        ka.cmp(&kb).then_with(|| {
-            a.get("name")
-                .and_then(|n| n.as_str())
-                .unwrap_or("")
-                .cmp(b.get("name").and_then(|n| n.as_str()).unwrap_or(""))
-        })
+        // 青空（sorani）番剧源优先置顶：有结果时永远排第 1
+        let rank = |name: &str, status: &str| {
+            let is_sorani = name.eq_ignore_ascii_case("sorani");
+            match (is_sorani, status == "ok") {
+                (true, true) => 0,
+                (false, true) => 1,
+                (true, false) => 2,
+                (false, false) => 3,
+            }
+        };
+        rank(na, sa).cmp(&rank(nb, sb)).then_with(|| na.cmp(nb))
     });
     Ok(json!(groups))
 }
@@ -2553,6 +2629,17 @@ pub async fn webrs_resolve(
     }
 
     let page_url = join_url(&rule.base_url, &resolved_target).ok_or("播放页 URL 无效")?;
+    // 青空次元（sorani）：优先走官方播放 API 直取 m3u8 直链（免 webview 嗅探）
+    if rule.name.eq_ignore_ascii_case("sorani") {
+        let play_url = crate::sorani::resolve_episode_play_url(&app, &page_url).await?;
+        let r = if out_referer.is_empty() {
+            format!("{}/", crate::sorani::SITE_BASE_URL)
+        } else {
+            out_referer
+        };
+        crate::libmpv::trace(&format!("[webrs] sorani API 直出: {play_url}"));
+        return Ok(json!({ "url": play_url, "referer": r, "ua": ua, "via": "sorani" }));
+    }
     // [lc-1606] useLegacyParser：该站的播放器藏在 iframe 里，外层页拿不到直链
     let legacy = rule.use_legacy_parser;
 

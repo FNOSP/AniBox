@@ -25957,3 +25957,13 @@ esourcespp.asar`
   4. `AppShell` + `DetailScreen` + `DetailEpisodeRail`：新增 `detailRefreshSignal` 通知底层保活详情页静默刷新 `detail` 与 `episodes`（保留 TMDB 剧照/标题不闪烁），并优先叠加 `MediaActionStateBus.progressOverrides`，实现退出播放器 0ms 瞬时展示剧集进度条与电影/单集「继续播放」按钮
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/MediaCardActionSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailEpisodeRail.kt`、`android/app-mobile/build-number.properties`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 94 → 95）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,118,234 字节，SHA-256 `CDE0BF832B262DD6C7C39175595D0F953A1E735C20C38A7FD2B064BAC5457172`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+
+## lc-3026 / desktop — 同步 13 个高速内置在线源与流式“先搜先现”搜索
+
+- 时间：2026-12-24 14:19
+- 摘要：
+  1. `builtin_maccms.json`：同步手机端 13 个实测可用且含 `.m3u8` 直链的高速苹果CMS采集源（魔都动漫、非凡影视新域名、光速、金鹰、红牛、电影天堂、优酷、360、豪华、大白猪、虎牙、爱奇艺、量子新域名），统一改用轻量 `ac=list` 搜索提速
+  2. `webrs.rs`：`seed_maccms` 自动清理旧版失效内置源（`ffzy5.tv` / 建安资源）并平滑升级旧量子域名（`cj.lziapi.com`）；`webrs_search_multi` 新增可选 `search_id` 参数与单源 8s 超时保护，每完成一个源立即 `emit("webrs-search-chunk", ...)` 实时推送前端
+  3. `PolarisOnlinePanel.tsx` & `WebrsPanel.tsx`：订阅 `webrs-search-chunk` 实现“先搜出来的先展示”增量渲染；新版 Polaris 面板收到首个命中源立即自动展开选集（失败时自动顺延尝试下一个命中源），顶栏实时展示已命中源数与完成进度
+- 主要文件：`src-tauri/src/builtin_maccms.json`、`src-tauri/src/webrs.rs`、`src/components/detail/polaris/PolarisOnlinePanel.tsx`、`src/components/webrs/WebrsPanel.tsx`
+- 验证：`npx tsc --noEmit` 0 错误通过；`cargo check`（`src-tauri`）0 错误通过

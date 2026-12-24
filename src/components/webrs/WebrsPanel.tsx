@@ -7,6 +7,7 @@ import { useDelayedUnmount } from "../../hooks/useDelayedUnmount";
 import { PlayGlyph } from "../common/PlayGlyph";
 // [lc-2336] TVBox 配置导入（单链接）——独立组件，避免继续往本文件堆新功能
 import { TvboxImport } from "./TvboxImport";
+import { SoraniAuthModal } from "./SoraniAuthModal";
 
 export type WebrsSearchItem = { name: string; url: string };
 
@@ -94,6 +95,8 @@ export function WebrsPanel({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [soraniAuthOpen, setSoraniAuthOpen] = useState(false);
+  const pendingSoraniEp = useRef<WebrsSearchItem | null>(null);
   // 源管理
   const [srcs, setSrcs] = useState<WebrsRuleInfo[]>([]);
   // [lc-1754] 当前上下文可见的源（按 kind 过滤；缺 kind 字段的老源视为 kazumi）
@@ -199,6 +202,7 @@ export function WebrsPanel({
   // [lc-1748] 最近一次 webrs 起播时间（ms）：mpv-end 只在该窗口内才归因到在线源播放，
   // 避免把库内播放的失败误报到本面板。
   const lastPlayAt = useRef(0);
+  const activeSearchIdRef = useRef("");
 
   const kindOf = useCallback(
     (name: string): "kazumi" | "maccms" =>
@@ -330,6 +334,40 @@ export function WebrsPanel({
     [manualVerify, manualVerifyUrlFor],
   );
 
+  useEffect(() => {
+    let alive = true;
+    let un: (() => void) | undefined;
+    listen<{ searchId: string; group: WebrsGroup }>("webrs-search-chunk", (ev) => {
+      if (!alive) return;
+      const p = ev.payload;
+      if (!p || p.searchId !== activeSearchIdRef.current || !p.group) return;
+      setGroups((prev) => {
+        const base = prev ?? [];
+        const merged = [...base.filter((x) => x.name !== p.group.name), p.group];
+        return merged.sort((a, b) => {
+          const rank = (g: WebrsGroup) => {
+            const isSorani = g.name.toLowerCase() === "sorani";
+            if (isSorani && g.status === "ok") return 0;
+            if (g.status === "ok") return 1;
+            if (isSorani) return 2;
+            return 3;
+          };
+          const d = rank(a) - rank(b);
+          return d !== 0 ? d : a.name.localeCompare(b.name);
+        });
+      });
+    })
+      .then((fn) => {
+        if (alive) un = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      if (un) un();
+    };
+  }, []);
+
   const doSearch = useCallback(
     async (k: string) => {
       const key = k.trim();
@@ -339,13 +377,22 @@ export function WebrsPanel({
         setSrcHint("还没有勾选任何源，点右侧 ⚙ 选择要用的源");
         return;
       }
+      const sid = `webrs-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      activeSearchIdRef.current = sid;
       setSrcHint("");
       setBusy(true);
       setErr("");
       setSel(null);
       setRoads([]);
+      setGroups([]);
+      setExpanded({});
       try {
-        const r = await invoke<WebrsGroup[]>("webrs_search_multi", { keyword: key, rules: picked });
+        const r = await invoke<WebrsGroup[]>("webrs_search_multi", {
+          keyword: key,
+          rules: picked,
+          searchId: sid,
+        });
+        if (activeSearchIdRef.current !== sid) return;
         setGroups(r);
         // [lc-1622] 照 Kazumi「播放来源」：默认**全部展开**（不再只展开第一个）。
         // expanded 里没有某源的键 = 视为展开（见渲染处的 `expanded[name] !== false`）。
@@ -363,10 +410,11 @@ export function WebrsPanel({
           }
         }
       } catch (e) {
+        if (activeSearchIdRef.current !== sid) return;
         setErr(String(e));
         setGroups([]);
       } finally {
-        setBusy(false);
+        if (activeSearchIdRef.current === sid) setBusy(false);
       }
     },
     [viewSrcs, isEnabled, startCaptcha],
@@ -630,7 +678,11 @@ export function WebrsPanel({
       lastPlayAt.current = Date.now();
       setSubBusy(`已在独立播放器窗口播放 · ${sel.item.name} · ${ep.name}（${r.via === "webview" ? "嗅探直链" : "页面直解"}）`);
     } catch (e) {
-      setErr(String(e));
+      const msg = String(e);
+      if (sel.rule.toLowerCase() === "sorani" && msg.includes("登录")) {
+        pendingSoraniEp.current = ep;
+      }
+      setErr(msg);
       setSubBusy("");
     } finally {
       sniffTask.current = null;
@@ -975,10 +1027,31 @@ export function WebrsPanel({
         <div className="webrs-err">
           {err}
           {/* [lc-1747] 选集视图里解析/嗅探失败 → 手动验证兜底入口（同站点挑战过一次全站生效） */}
-          {sel && (
-            <ManualVerifyButton rule={sel.rule} urlFor={manualVerifyUrlFor} onOpen={openManualVerify} />
+          {sel && sel.rule.toLowerCase() === "sorani" && err.includes("登录") ? (
+            <button
+              className="webrs-manual"
+              onClick={() => setSoraniAuthOpen(true)}
+            >
+              登录 / 注册青空
+            </button>
+          ) : (
+            sel && (
+              <ManualVerifyButton rule={sel.rule} urlFor={manualVerifyUrlFor} onOpen={openManualVerify} />
+            )
           )}
         </div>
+      )}
+      {soraniAuthOpen && (
+        <SoraniAuthModal
+          onDone={() => {
+            setSoraniAuthOpen(false);
+            setErr("");
+            const ep = pendingSoraniEp.current;
+            pendingSoraniEp.current = null;
+            if (ep) void playEp(ep);
+          }}
+          onClose={() => setSoraniAuthOpen(false)}
+        />
       )}
       {srcHint && !err && <div className="webrs-hint">{srcHint}</div>}
       {subBusy && <div className="webrs-note">{subBusy}</div>}

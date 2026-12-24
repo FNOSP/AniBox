@@ -26246,3 +26246,13 @@ esourcespp.asar`
   3. 手机端同步「NAS 片头片尾分析」二级管理页（`NasServiceStore.kt` + `NasSmartSkipPage.kt` + `NasServiceSettingsPage.kt` + `ProfileScreen.kt`）：补齐远程分析列表、本地剧集扫描、按季触发分析、单集/整季手动微调、缓存删除/清空与跳过策略配置，并在「我的」与「NAS 增强服务」挂载入口，归档 `AniBox-1.31.apk` 并完成模拟器安装拉起。
 - 主要文件：`fpk/src/go/internal/bridge/client_auth.go`、`fpk/src/go/internal/bridge/smart_skip_local.go`、`fpk/manifest`、`src-tauri/src/nas_service.rs`、`src-tauri/src/lib.rs`、`src/lib/smartSkipApi.ts`、`src/pages/SmartSkipPage.tsx`、`src/styles/78-smart-skip.css`、`src/styles/index.css`、`src/components/sidebar/Sidebar.tsx`、`src/components/settings/NasServiceTab.tsx`、`src/components/settings/SettingsPanel.tsx`、`src/App.tsx`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceSettingsPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`
 - 验证：`go test` 通过；桌面端 `npx tsc --noEmit` + `cargo check --lib` 通过；手机端 `:app-mobile:assembleDebug` 通过；`build-fpk.exe release --arch all --version 1.5.70` 打包成功
+
+## lc-3054
+
+- 时间：2026-12-25 00:46
+- 摘要：
+  1. 重构手机端「片头片尾分析」页面（`NasSmartSkipPage` + 新增 `NasSmartSkipComponents`）：接入飞牛媒体库海报索引，在本地剧集、结果分组、已排除网盘卡片均采用「左边 2:3 圆角封面 + 右边数据与操作」布局
+  2. 重做顶部控制区：去除折行蓝白药丸，改为状态圆点 + 紧凑图标轻按钮（扫描/刷新）+ 单行 4 等分 Apple 风格液态玻璃分段控制器（Spring 滑动高亮）
+  3. 补齐并重做本地剧集筛选与排序栏：支持「全部 / 未分析 / 已分析 / 部分分析」实时计数筛选胶囊，及「未分析优先 / 已分析优先 / 集数最多 / 按名称」排序切换
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipComponents.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（build 128）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起

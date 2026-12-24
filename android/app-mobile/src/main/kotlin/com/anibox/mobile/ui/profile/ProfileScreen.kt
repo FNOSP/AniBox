@@ -1151,6 +1151,8 @@ fun ProfileScreen(
         exit = GlasmioMotion.popExit(),
     ) {
         NasSmartSkipPage(
+            session = session,
+            repository = repository,
             onOpenNasSettings = {
                 showNasSmartSkipPage = false
                 showNasServicePage = true

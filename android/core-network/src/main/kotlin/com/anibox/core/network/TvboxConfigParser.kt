@@ -130,7 +130,14 @@ object TvboxConfigParser {
         val (text, stego) = extractConfigText(rawBytes)
         val cleaned = stripJsonCommentsAndTrailingCommas(text.trimStart('\uFEFF'))
         val root = runCatching { json.parseToJsonElement(cleaned) as? JsonObject }.getOrNull()
-            ?: throw IllegalArgumentException("配置 JSON 解析失败，请确认链接为有效 TVBox 配置")
+            ?: throw IllegalArgumentException("配置 JSON 解析失败，请确认链接为有效配置")
+
+        // 自动识别 Animeko 数据源订阅 JSON（SubscriptionUpdateData / 旧版 exportedMediaSourceDataList）
+        val animekoMediaSources = (root["mediaSources"] as? JsonArray)
+            ?: ((root["exportedMediaSourceDataList"] as? JsonObject)?.get("mediaSources") as? JsonArray)
+        if (animekoMediaSources != null && root["sites"] !is JsonArray) {
+            return parseAnimekoSubscription(configUrl, rawBytes.size, stego, animekoMediaSources)
+        }
 
         // 顶层 spider 字段（形如 "https://.../spider.jar;md5;xxxx" 或 "./spider.jar"）
         val globalSpiderRaw = root.strVal("spider").orEmpty()
@@ -471,6 +478,101 @@ object TvboxConfigParser {
             out.append(c)
         }
         return out.toString()
+    }
+
+    /**
+     * 解析 Animeko 数据源订阅 JSON（SubscriptionUpdateData）：
+     * - 抽取 `web-selector`（ANI_SELECTOR）与 `json-api`（ANI_JSON_API），其余类型计入 skippedOther；
+     * - 按订阅里的 `tier` 升序排列（0 最优，默认 2）；
+     * - 完整 `arguments` JSON 序列化进 `TvboxVodSource.ext`，零侵入复用既有持久化与排序。
+     */
+    private fun parseAnimekoSubscription(
+        configUrl: String,
+        rawBytes: Int,
+        stego: Boolean,
+        mediaSources: JsonArray,
+    ): TvboxImportPreview {
+        val parsed = mutableListOf<Pair<Int, TvboxVodSource>>()
+        val seenIds = HashSet<String>()
+        var skippedOther = 0
+
+        for (el in mediaSources) {
+            val item = el as? JsonObject ?: continue
+            val factoryId = item.strVal("factoryId")?.lowercase().orEmpty()
+            val args = item["arguments"] as? JsonObject ?: continue
+            val searchCfg = args["searchConfig"] as? JsonObject ?: continue
+            val name = cleanName(args.strVal("name").orEmpty())
+            val tier = args.intVal("tier") ?: 2
+            val stableId = item.strVal("id")
+
+            when (factoryId) {
+                "web-selector" -> {
+                    val searchUrl = searchCfg.strVal("searchUrl").orEmpty()
+                    if (searchUrl.isBlank()) {
+                        skippedOther++
+                        continue
+                    }
+                    val baseUrl = searchCfg.strVal("rawBaseUrl").orEmpty().ifBlank { searchUrl }
+                    val sourceId = if (!stableId.isNullOrBlank()) {
+                        "ani_sel_${stableId.replace(Regex("[^a-zA-Z0-9_-]"), "_")}"
+                    } else {
+                        makeSourceId("ani_sel", searchUrl, name)
+                    }
+                    if (!seenIds.add(sourceId)) continue
+                    val matchVideo = searchCfg["matchVideo"] as? JsonObject
+                    val videoHeaders = matchVideo?.get("addHeadersToVideo") as? JsonObject
+                    val referer = videoHeaders?.strVal("referer").orEmpty()
+                    parsed += tier to TvboxVodSource(
+                        id = sourceId,
+                        name = name.ifBlank { hostOf(baseUrl) },
+                        kind = TvboxSourceKind.ANI_SELECTOR,
+                        api = searchUrl,
+                        ext = args.toString(),
+                        referer = referer,
+                        enabled = true,
+                    )
+                }
+
+                "json-api" -> {
+                    val baseUrl = searchCfg.strVal("baseUrl").orEmpty()
+                    val searchStage = searchCfg["search"] as? JsonObject
+                    val searchReq = searchStage?.get("request") as? JsonObject
+                    val searchUrl = searchReq?.strVal("url").orEmpty()
+                    val entryUrl = resolveRelUrl(baseUrl, searchUrl).ifBlank { baseUrl }
+                    if (entryUrl.isBlank()) {
+                        skippedOther++
+                        continue
+                    }
+                    val sourceId = if (!stableId.isNullOrBlank()) {
+                        "ani_api_${stableId.replace(Regex("[^a-zA-Z0-9_-]"), "_")}"
+                    } else {
+                        makeSourceId("ani_api", entryUrl, name)
+                    }
+                    if (!seenIds.add(sourceId)) continue
+                    parsed += tier to TvboxVodSource(
+                        id = sourceId,
+                        name = name.ifBlank { hostOf(entryUrl) },
+                        kind = TvboxSourceKind.ANI_JSON_API,
+                        api = entryUrl,
+                        ext = args.toString(),
+                        referer = "",
+                        enabled = true,
+                    )
+                }
+
+                else -> skippedOther++
+            }
+        }
+
+        val sortedVod = parsed.sortedBy { it.first }.map { it.second }
+        return TvboxImportPreview(
+            url = configUrl,
+            rawBytes = rawBytes,
+            stego = stego,
+            vodSources = sortedVod,
+            liveSources = emptyList(),
+            skippedOtherCount = skippedOther,
+        )
     }
 
     private fun JsonObject.strVal(key: String): String? =

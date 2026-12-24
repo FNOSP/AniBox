@@ -111,6 +111,8 @@ class TvboxClient {
                     TvboxSourceKind.XML -> fetchXmlRoads(source, vodId)
                     TvboxSourceKind.T4 -> fetchT4Roads(source, vodId)
                     TvboxSourceKind.CSP -> throw IllegalStateException("CSP 插件源由 Android 运行时执行")
+                    TvboxSourceKind.ANI_SELECTOR,
+                    TvboxSourceKind.ANI_JSON_API -> throw IllegalStateException("Animeko 订阅源由 Android 运行时执行")
                 }
             }
         }
@@ -196,7 +198,9 @@ class TvboxClient {
                 val body2 = runCatching { httpGetText(u2, ua = TVBOX_UA, referer = source.referer, client = searchHttp) }.getOrNull()
                 if (body2 != null) parseSearchXml(body2, source) else emptyList()
             }
-            TvboxSourceKind.CSP -> emptyList()
+            TvboxSourceKind.CSP,
+            TvboxSourceKind.ANI_SELECTOR,
+            TvboxSourceKind.ANI_JSON_API -> emptyList()
         }
     }
 

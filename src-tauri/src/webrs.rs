@@ -88,6 +88,9 @@ pub struct Rule {
     /// TVBox 扩展源配置（XML / T4 / drpy JS）。
     #[serde(rename = "tvboxConfig")]
     pub tvbox_config: Option<crate::tvbox_t4::TvboxRuleConfig>,
+    /// Animeko 订阅源配置（`web-selector` / `json-api`）。
+    #[serde(rename = "animekoConfig")]
+    pub animeko_config: Option<crate::animeko_source::AnimekoRuleConfig>,
 }
 
 /// [lc-1606] 反爬验证配置（逐字段对齐 Kazumi `lib/plugins/anti_crawler_config.dart`）。
@@ -1437,6 +1440,11 @@ async fn rule_search(
             .await
             .map_err(SearchError::Other);
     }
+    if let Some(ani_cfg) = &rule.animeko_config {
+        return crate::animeko_source::search(ani_cfg, keyword)
+            .await
+            .map_err(SearchError::Other);
+    }
 
     let items: Vec<(String, String)> = if rule.search_mode == "api" {
         let cfg = rule
@@ -2343,6 +2351,9 @@ pub async fn webrs_chapters(app: AppHandle, rule_name: String, url: String) -> R
             .ok_or("drpy 规则缺少 tvboxConfig")?;
         return crate::tvbox_drpy::chapters(&app, &cfg.api, &cfg.ext, &url).await;
     }
+    if let Some(ani_cfg) = &rule.animeko_config {
+        return crate::animeko_source::chapters(ani_cfg, &url).await;
+    }
 
     // ── api 选集（sorani / xfdmnext）：模板请求拿 JSON，roadsPath/episodesPath 逐层抽取 ──
     if rule.chapter_mode == "api" {
@@ -2606,7 +2617,16 @@ pub async fn webrs_resolve(
 
     // TVBox T4 / drpy 源：先经对应引擎把 `t4play://` 解析为直链或待嗅探播放页
     let mut resolved_target = url.clone();
-    if let Some(tb) = &rule.tvbox_config {
+    if let Some(ani_cfg) = &rule.animeko_config {
+        let r = crate::animeko_source::resolve_play(ani_cfg, &url).await?;
+        if !r.needs_parse {
+            crate::libmpv::trace(&format!("[webrs] Animeko 直出: {}", r.url));
+            return Ok(json!({ "url": r.url, "referer": r.referer, "ua": r.ua, "via": "animeko" }));
+        }
+        resolved_target = r.url;
+        ua = r.ua;
+        out_referer = r.referer;
+    } else if let Some(tb) = &rule.tvbox_config {
         if tb.kind == "t4" {
             let r = crate::tvbox_t4::resolve_play(&tb.api, &tb.ext, &url, &ua, &out_referer).await?;
             if !r.needs_parse {

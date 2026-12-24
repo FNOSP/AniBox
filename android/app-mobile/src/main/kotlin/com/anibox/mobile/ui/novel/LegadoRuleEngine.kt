@@ -487,7 +487,14 @@ object LegadoRuleEngine {
 
     private fun evalJsonNode(root: Any?, path: String): Any? {
         if (root == null || path.isBlank()) return null
-        val cleaned = path.trim().removePrefix("$.").removePrefix("$")
+        val trimmed = path.trim()
+        // 兼容 `$..key[*]` 递归字段查找
+        if (trimmed.startsWith("$..")) {
+            val targetKey = trimmed.removePrefix("$..").removeSuffix("[*]").substringBefore('.').trim()
+            if (targetKey.isEmpty()) return null
+            return findJsonKeyRecursive(root, targetKey)
+        }
+        val cleaned = trimmed.removePrefix("$.").removePrefix("$").replace("[*]", "")
         if (cleaned.isEmpty()) return root
         var cur: Any? = root
         for (part in cleaned.split('.')) {
@@ -502,15 +509,40 @@ object LegadoRuleEngine {
         return cur
     }
 
+    private fun findJsonKeyRecursive(node: Any?, key: String): Any? {
+        when (node) {
+            is JSONObject -> {
+                if (node.has(key)) return node.opt(key)
+                val it = node.keys()
+                while (it.hasNext()) {
+                    val found = findJsonKeyRecursive(node.opt(it.next()), key)
+                    if (found != null) return found
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val found = findJsonKeyRecursive(node.opt(i), key)
+                    if (found != null) return found
+                }
+            }
+        }
+        return null
+    }
+
     private fun evalJsonField(node: Any?, ruleRaw: String): String {
         if (node == null || ruleRaw.isBlank()) return ""
         val withoutJs = ruleRaw.substringBefore("@js:").substringBefore("<js>").trim()
         val regexSplitIdx = withoutJs.indexOf("##")
         val expr = if (regexSplitIdx >= 0) withoutJs.substring(0, regexSplitIdx).trim() else withoutJs
-        val regexPart = if (regexSplitIdx >= 0) withoutJs.substring(regexSplitIdx) else ""
+        val regexPart = if (regexSplitIdx >= 0) withoutJs.substring(regexIdxOrEnd(withoutJs, regexSplitIdx)) else ""
 
         val rawVal = if (expr.contains("{{")) {
             Regex("\\{\\{([^}]+)\\}\\}").replace(expr) { m ->
+                val inner = m.groupValues[1].trim()
+                evalJsonNode(node, inner)?.toString().orEmpty()
+            }
+        } else if (expr.contains("{\$")) {
+            Regex("\\{(\\$[^}]+)\\}").replace(expr) { m ->
                 val inner = m.groupValues[1].trim()
                 evalJsonNode(node, inner)?.toString().orEmpty()
             }
@@ -521,6 +553,8 @@ object LegadoRuleEngine {
         }
         return applyRegexReplacements(rawVal, regexPart).trim()
     }
+
+    private fun regexIdxOrEnd(s: String, idx: Int): Int = idx.coerceIn(0, s.length)
 
     // ---- Jsoup Legado 链式选择器求值 ----
 
@@ -581,9 +615,14 @@ object LegadoRuleEngine {
     }
 
     private fun stepJsoupSegment(inputs: List<Element>, seg: String): List<Element> {
+        // 支持 Legado 排除语法（如 `tag.tr!0`）
+        val exclParts = seg.split('!')
+        val cleanSeg = exclParts[0]
+        val excludedIndices = exclParts.drop(1).mapNotNull { it.toIntOrNull() }.toSet()
+
         // 支持 [0:1] 切片
-        val sliceMatch = Regex("^(.*?)\\[(\\d+):(\\d+)\\]$").find(seg)
-        val baseSeg = sliceMatch?.groupValues?.get(1) ?: seg
+        val sliceMatch = Regex("^(.*?)\\[(\\d+):(\\d+)\\]$").find(cleanSeg)
+        val baseSeg = sliceMatch?.groupValues?.get(1) ?: cleanSeg
         val sliceStart = sliceMatch?.groupValues?.get(2)?.toIntOrNull()
         val sliceEnd = sliceMatch?.groupValues?.get(3)?.toIntOrNull()
 
@@ -615,10 +654,17 @@ object LegadoRuleEngine {
                 matched.addAll(found)
             }
         }
-        return if (sliceStart != null && sliceEnd != null) {
-            matched.subList(sliceStart.coerceIn(0, matched.size), (sliceEnd + 1).coerceIn(0, matched.size))
+        val filtered = if (excludedIndices.isNotEmpty()) {
+            matched.filterIndexed { index, _ ->
+                index !in excludedIndices && (index - matched.size) !in excludedIndices
+            }
         } else {
             matched
+        }
+        return if (sliceStart != null && sliceEnd != null) {
+            filtered.subList(sliceStart.coerceIn(0, filtered.size), (sliceEnd + 1).coerceIn(0, filtered.size))
+        } else {
+            filtered
         }
     }
 

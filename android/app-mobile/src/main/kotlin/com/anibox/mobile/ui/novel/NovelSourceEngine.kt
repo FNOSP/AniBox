@@ -42,7 +42,7 @@ data class NovelBookSource(
 
 data class NovelSourceState(
     val sources: List<NovelBookSource> = NovelSourceEngine.builtInSources,
-    val activeSourceId: String = "sudugu",
+    val activeSourceId: String = "kuwo",
 ) {
     val activeSource: NovelBookSource
         get() = sources.firstOrNull { it.id == activeSourceId && it.enabled }
@@ -137,27 +137,27 @@ object NovelSourceEngine {
             {
               "bookSourceName": "得奇小说网",
               "bookSourceUrl": "https://www.deqixs.com",
-              "exploreUrl": "全部小说::/fenlei/0/{{page}}.html\n玄幻小说::/fenlei/1/{{page}}.html\n重生小说::/fenlei/2/{{page}}.html\n都市小说::/fenlei/3/{{page}}.html\n军史小说::/fenlei/4/{{page}}.html\n网游小说::/fenlei/5/{{page}}.html\n科幻小说::/fenlei/6/{{page}}.html\n灵异小说::/fenlei/7/{{page}}.html\n言情小说::/fenlei/8/{{page}}.html",
-              "searchUrl": "/tag/?key={{key}}",
+              "exploreUrl": "玄幻小说::/fenlei/1/{{page}}.html\n重生小说::/fenlei/2/{{page}}.html\n都市小说::/fenlei/3/{{page}}.html\n军史小说::/fenlei/4/{{page}}.html\n网游小说::/fenlei/5/{{page}}.html\n科幻小说::/fenlei/6/{{page}}.html\n灵异小说::/fenlei/7/{{page}}.html\n言情小说::/fenlei/8/{{page}}.html\n全部小说::/fenlei/0/{{page}}.html",
+              "searchUrl": "/search.html,{'method':'post','body':'s={{key}}'}",
               "ruleExplore": {
-                "bookList": "class.item",
-                "name": "tag.dt.0@tag.a.0@text",
-                "author": "tag.dt.0@tag.span.0@text",
-                "bookUrl": "tag.dt.0@tag.a.0@href",
+                "bookList": "class.rec-focus-book",
+                "name": "tag.h2.0@tag.a.0@text",
+                "author": "tag.p.0@text##作者：",
+                "bookUrl": "tag.h2.0@tag.a.0@href",
                 "coverUrl": "tag.img.0@src",
-                "intro": "tag.dd.0@text"
+                "intro": "tag.p.1@text"
               },
               "ruleSearch": {
-                "bookList": "class.item",
-                "name": "tag.dt.0@tag.a.0@text",
-                "author": "tag.dt.0@tag.span.0@text",
-                "bookUrl": "tag.dt.0@tag.a.0@href",
+                "bookList": "class.rec-focus-book",
+                "name": "tag.h2.0@tag.a.0@text",
+                "author": "tag.p.0@text##作者：",
+                "bookUrl": "tag.h2.0@tag.a.0@href",
                 "coverUrl": "tag.img.0@src",
-                "intro": "tag.dd.0@text"
+                "intro": "tag.p.1@text"
               },
               "ruleBookInfo": {
                 "name": "tag.h1.0@text",
-                "coverUrl": "class.image.0@tag.img.0@src",
+                "coverUrl": "class.book-img.0@tag.img.0@src",
                 "intro": "class.intro.0@text"
               },
               "ruleToc": {
@@ -167,6 +167,97 @@ object NovelSourceEngine {
               },
               "ruleContent": {
                 "content": "id.txt.0@tag.p@text"
+              }
+            }
+            """.trimIndent(),
+        ),
+        NovelBookSource(
+            id = "biqukun",
+            name = "笔趣阁（全品类）",
+            baseUrl = "https://www.biqukun.com",
+            kind = NovelSourceKind.LEGADO_JSON,
+            group = "全品类",
+            builtIn = true,
+            rawRuleJson = """
+            {
+              "bookSourceName": "笔趣阁（全品类）",
+              "bookSourceUrl": "https://www.biqukun.com",
+              "exploreUrl": "玄幻小说::/xiaoshuo1/index{{page}}.html\n修真小说::/xiaoshuo2/index{{page}}.html\n都市小说::/xiaoshuo3/index{{page}}.html\n穿越小说::/xiaoshuo4/index{{page}}.html\n网游小说::/xiaoshuo5/index{{page}}.html\n科幻小说::/xiaoshuo6/index{{page}}.html",
+              "searchUrl": "/modules/article/search.php,{'method':'post','body':'searchkey={{key}}'}",
+              "ruleExplore": {
+                "bookList": "class.item",
+                "name": "tag.dt.0@tag.a.0@text",
+                "author": "tag.dt.0@tag.span.0@text",
+                "bookUrl": "tag.dt.0@tag.a.0@href",
+                "coverUrl": "tag.img.0@src",
+                "intro": "tag.dd.0@text"
+              },
+              "ruleSearch": {
+                "bookList": "class.grid@tag.tr!0",
+                "name": "tag.td.0@tag.a.0@text",
+                "author": "tag.td.2@text",
+                "bookUrl": "tag.td.0@tag.a.0@href",
+                "lastChapter": "tag.td.1@tag.a.0@text"
+              },
+              "ruleBookInfo": {
+                "name": "id.info@tag.h1.0@text",
+                "author": "id.info@tag.p.0@text##作.*者：",
+                "coverUrl": "id.fmimg@tag.img.0@src",
+                "intro": "id.intro@tag.p.0@text"
+              },
+              "ruleToc": {
+                "chapterList": "id.list@tag.dd",
+                "chapterName": "tag.a@text",
+                "chapterUrl": "tag.a@href"
+              },
+              "ruleContent": {
+                "content": "id.content@html"
+              }
+            }
+            """.trimIndent(),
+        ),
+        NovelBookSource(
+            id = "ishuquge",
+            name = "书趣阁（全品类）",
+            baseUrl = "https://www.ishuquge.la",
+            kind = NovelSourceKind.LEGADO_JSON,
+            group = "全品类",
+            builtIn = true,
+            rawRuleJson = """
+            {
+              "bookSourceName": "书趣阁（全品类）",
+              "bookSourceUrl": "https://www.ishuquge.la",
+              "exploreUrl": "玄幻小说::/category/1_{{page}}.html\n武侠小说::/category/2_{{page}}.html\n都市小说::/category/3_{{page}}.html\n历史小说::/category/4_{{page}}.html\n侦探小说::/category/5_{{page}}.html\n网游小说::/category/6_{{page}}.html\n科幻小说::/category/7_{{page}}.html",
+              "searchUrl": "https://www.ishuquge.la/search.php,{'method':'post','body':'searchkey={{key}}'}",
+              "ruleExplore": {
+                "bookList": "class.l@li",
+                "name": "class.s2@a@text",
+                "author": "class.s4@text",
+                "bookUrl": "class.s2@a@href",
+                "kind": "class.s5@text",
+                "lastChapter": "class.s3@a@text"
+              },
+              "ruleSearch": {
+                "bookList": "class.bookbox",
+                "name": "h4@tag.a@text",
+                "author": "class.author@text##作者：",
+                "bookUrl": "h4@tag.a@href",
+                "kind": "class.cat@text##分类：",
+                "lastChapter": "class.update@a@text"
+              },
+              "ruleBookInfo": {
+                "name": "class.info@tag.h2@text",
+                "author": "class.info@class.small@tag.span.0@text##作者：",
+                "coverUrl": "class.cover@img@src",
+                "intro": "class.intro@text##简介："
+              },
+              "ruleToc": {
+                "chapterList": "class.listmain@tag.dd",
+                "chapterName": "tag.a@text",
+                "chapterUrl": "tag.a@href"
+              },
+              "ruleContent": {
+                "content": "id.content@html##看小说,去书趣阁.*阅读环境好\\.|http.*html|请记住本书.*com|最新网址.*la"
               }
             }
             """.trimIndent(),
@@ -233,10 +324,16 @@ object NovelSourceEngine {
         ),
     )
 
-    /** 公开社区全品类 Legado 书源参考订阅（供用户在「书源导入」一键填入） */
+    /** 公开社区全品类 Legado 书源参考订阅（供用户在「书源管理 → 一键导入」直接拉取） */
     val communityLegadoPresets: List<Pair<String, String>> = listOf(
         "XIU2 精选全网 22 源" to
             "https://cdn.jsdmirror.com/gh/XIU2/Yuedu/shuyuan",
+        "破冰全品类 128 源" to
+            "https://legado.aoaostar.com/sources/4dc410d1.json",
+        "大灰狼精选 86 源" to
+            "https://legado.aoaostar.com/sources/e3e5d620.json",
+        "aoaostar 全量综合书源库" to
+            "https://legado.aoaostar.com/sources/b778fe6b.json",
         "吉的轻小说书源" to
             "https://fastly.jsdelivr.net/gh/jiwangyihao/source-j-legado@main/bilinovel.json",
     )
@@ -309,7 +406,7 @@ object NovelSourceEngine {
                 val c = cookies[src.id].orEmpty()
                 if (c.isNotEmpty()) src.copy(cookie = c) else src
             }
-            val activeId = prefs.getString(KEY_ACTIVE_ID, "sudugu") ?: "sudugu"
+            val activeId = prefs.getString(KEY_ACTIVE_ID, "kuwo") ?: "kuwo"
             _state.value = NovelSourceState(
                 sources = mergedBuiltIns + custom,
                 activeSourceId = activeId,

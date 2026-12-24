@@ -48,13 +48,16 @@ type Deps struct {
 	Stats    *stats.Stats   // 匿名使用统计（nil = 不挂统计路由）
 	Gate     *security.Gate // 访问密码门禁（nil = 不启用，端口直连默认开放）
 	VarDir   string         // TRIM_PKGVAR（日志所在目录，供管理页日志查看）
+	DestDir  string         // TRIM_APPDEST（应用安装目录，用于定位内置 danmu_api）
 	Version  string         // 应用版本（展示用）
 	SelfPort int            // 本服务监听 TCP 端口（上游自动发现时排除自身）
 }
 
 // Server 持有全部路由。
 type Server struct {
-	root http.Handler // 门禁（可选）+ mux
+	root        http.Handler // 门禁（可选）+ mux
+	externalAPI http.Handler // /api/v1/** 对外授权码接口（自带 ABK1_ 签名校验，不受 HTML 门禁阻断）
+	bridge      *bridge.Bridge
 }
 
 // NewServer 组装路由与处理器。
@@ -70,8 +73,15 @@ func NewServer(d Deps) *Server {
 	//     这些接口由增强页面调用；端口直连模式下与页面同源，不再单独做身份校验。
 	br := bridge.New(d.Config, d.Upstream.String())
 	br.SetRuntimeInfo(d.VarDir, d.Version)
+	br.SetDestDir(d.DestDir)
 	br.SetSelfPort(d.SelfPort)
+	br.StartBuiltinDanmuIfEnabled()
+	s.bridge = br
+	s.externalAPI = br.ExternalAPIHandler()
 	mux.Handle("/app/anibox/api/bridge/", br.MuxHandler())
+	// 内置 huangxd-/danmu_api 反代入口（供 Web 端与局域网客户端直接调用）
+	mux.HandleFunc("/app/anibox/danmu-api/", br.BuiltinDanmuProxyHandler("/app/anibox/danmu-api"))
+	mux.HandleFunc("/danmu-api/", br.BuiltinDanmuProxyHandler("/danmu-api"))
 
 	// 2) 管理页 + 设置/状态/日志 API（管理页 GET 只读；设置/日志可写入）。
 	info := admin.Info{
@@ -170,7 +180,19 @@ func NewServer(d Deps) *Server {
 
 // ServeHTTP 实现 http.Handler。
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// 对外授权码 API（/api/v1/**）自带 ABK1_ 签名/令牌鉴权，独立于 Web 访问密码门禁
+	if s.externalAPI != nil && strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		s.externalAPI.ServeHTTP(w, r)
+		return
+	}
 	s.root.ServeHTTP(w, r)
+}
+
+// Close 优雅停止后台托管子进程（如内置 danmu_api）。
+func (s *Server) Close() {
+	if s != nil && s.bridge != nil {
+		s.bridge.Close()
+	}
 }
 
 // makeProxy 返回一个反代处理器：

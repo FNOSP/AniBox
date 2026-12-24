@@ -124,9 +124,11 @@ func main() {
 		Stats:    stat,
 		Gate:     gate,
 		VarDir:   *varDir,
+		DestDir:  *destDir,
 		Version:  appVersion,
 		SelfPort: tcpPortNum,
 	})
+	defer srv.Close()
 
 	// 纯统一网关主模式（fnOS 上架合规口径）：
 	//   ① 飞牛统一网关 Unix socket（主入口）：fnOS 校验 NAS 登录态并注入 X-Trim-Userid /
@@ -187,6 +189,7 @@ func main() {
 			}
 		case sig := <-sigCh:
 			log.Printf("[fntvplus] 收到退出信号 %v，优雅关闭统一网关服务…", sig)
+			srv.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			_ = sockSrv.Shutdown(ctx)
 			cancel()
@@ -214,6 +217,7 @@ func main() {
 	go func() {
 		sig := <-sigCh
 		log.Printf("[fntvplus] 收到退出信号 %v，优雅关闭服务…", sig)
+		srv.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		_ = tcpSrv.Shutdown(ctx)
 		if sockSrv != nil {

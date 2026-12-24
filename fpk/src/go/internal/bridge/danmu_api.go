@@ -25,7 +25,13 @@ import (
 const danmuSourceLabel = "自建源(danmu_api)"
 const danmuIDPrefix = "dmapi:"
 
-func (b *Bridge) danmuBase() string   { return strings.TrimSpace(getSetting(b.cfg, "danmuApiBase")) }
+func (b *Bridge) danmuBase() string {
+	if u := strings.TrimSpace(getSetting(b.cfg, "danmuApiBase")); u != "" {
+		return u
+	}
+	// 未手动填写外部 danmu_api 地址时，自动无缝回落到内置托管的 huangxd-/danmu_api 实例
+	return b.BuiltinDanmuLocalBase()
+}
 func (b *Bridge) danmuIsActive() bool { return b.danmuBase() != "" }
 
 var (

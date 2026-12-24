@@ -26045,3 +26045,16 @@ esourcespp.asar`
   1. 手机端底栏：将右侧图书/影视模式切换球图标配色由浅色模式蓝色（`palette.accent`）统一调整为与左侧底栏一致的纯黑白配色（浅色 `Color.Black` / 深色 `Color.White`）
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/BottomNavBar.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（build 116）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+
+## lc-3035 / fpk 1.5.60
+
+- 时间：2026-12-24 21:20
+- 摘要：
+  1. FPK 依赖与启动环境：`fpk/manifest` 声明前置依赖 `install_dep_apps=nodejs_v22`，`fpk/cmd/main` 优先将 `/var/apps/nodejs_v22/target/bin` 加入 `PATH`，后端透传 `DestDir` 并优雅回收子进程
+  2. 外部客户端授权码体系：新增 `client_auth.go`（借鉴飞鲸 `FNK2_` 设计 `ABK1_` 授权码、HKDF+HMAC-SHA256 防重放签名、`X-Anibox-Auth` 校验、设备激活与列表/吊销管理，独立于 Web HTML 访问密码门禁暴露 `/api/v1/**`）
+  3. NAS 本地智能片头片尾分析引擎：新增 `smart_skip_nas.go`（基于本机 `ffmpeg` 800Hz→4Hz 音频能量包络 + 同季跨集归一化互相关比对，支持异步任务状态轮询、持久化缓存、`/api/v1/analysis/*` 三端共享，并在 `skip.go` 优先命中本地分析结果）
+  4. 内置 `huangxd-/danmu_api` 多平台弹幕引擎：新增 `scripts/stage-danmu-api.mjs` 裁剪跨平台纯 JS 生产依赖（剔除 `esbuild` 原生二进制，保留 AGPL-3.0 许可），新增 `danmu_builtin.go` 托管启停与端口隔离，经 `/danmu-api/*` 与 `/api/v1/danmu/*` 统一反代暴露，Web 端未填外部地址时自动无缝接管
+  5. Web 设置页管理界面：新增 `nasServicesApi.ts` 与 `NasServicesSection.tsx`，在设置中心新增「NAS 服务」分组管理授权码、已激活设备、内置弹幕引擎与智能跳过配置
+- 主要文件：`fpk/manifest`、`fpk/cmd/main`、`fpk/scripts/stage-danmu-api.mjs`、`fpk/tools/buildfpk/main.go`、`fpk/src/go/internal/bridge/client_auth.go`、`fpk/src/go/internal/bridge/smart_skip_nas.go`、`fpk/src/go/internal/bridge/danmu_builtin.go`、`fpk/webapp/src/components/settings/NasServicesSection.tsx`、`fpk/webapp/src/lib/nasServicesApi.ts`、`fpk/webapp/src/pages/SettingsPage.tsx`
+- 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 与 `go test ./internal/proxy/...` 通过；本机 `node danmu_api/server.js` 冒烟返回 HTTP 200；`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all` 完整注入全部密钥并产出 `D:\GitHub\AniBox\release\AniBox-1.5.60-all.fpk`（38.1 MB，SHA-256 `2C0FD2B525E15BF74214D25ABF802A78B2347E20F6055307BE92EA169A799365`）

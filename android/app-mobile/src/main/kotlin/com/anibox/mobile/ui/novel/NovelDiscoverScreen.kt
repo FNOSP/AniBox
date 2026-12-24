@@ -1,7 +1,9 @@
 package com.anibox.mobile.ui.novel
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Public
@@ -55,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.anibox.mobile.device.AniBoxHaptics
 import com.anibox.mobile.device.HapticEvent
+import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.glasmioPressScale
 import kotlinx.coroutines.delay
 
@@ -152,7 +156,7 @@ fun NovelDiscoverScreen(
     val isSearchingMode = showSearch && searchQuery.trim().isNotEmpty()
     val searchBarVisible = showSearch && !searchBarCollapsed
     val listTopPadding by animateDpAsState(
-        targetValue = if (searchBarVisible) 128.dp else 74.dp,
+        targetValue = if (searchBarVisible) 114.dp else 62.dp,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
         label = "novel_discover_top_pad",
     )
@@ -183,74 +187,109 @@ fun NovelDiscoverScreen(
             contentPadding = PaddingValues(top = listTopPadding, bottom = 124.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // 书源快速切换胶囊条
-            item(key = "discover_source_strip") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(sourceState.sources.filter { it.enabled }, key = { it.id }) { src ->
-                        val selected = src.id == activeSource.id
-                        Box(
-                            modifier = Modifier
-                                .glasmioPressScale(0.96f)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) colors.accent else colors.glassBg)
-                                .border(
-                                    width = 0.8.dp,
-                                    color = if (selected) colors.accent else colors.outline,
-                                    shape = RoundedCornerShape(999.dp),
-                                )
-                                .clickable {
-                                    AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
-                                    NovelSourceEngine.selectActiveSource(context, src.id)
-                                }
-                                .padding(horizontal = 13.dp, vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = src.name,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) Color.White else colors.ink,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 频道 / 排行榜分类胶囊条（非搜索态）
-            if (!isSearchingMode && categories.isNotEmpty()) {
-                item(key = "discover_category_strip") {
+            // 书源切换（Apple 极简纯文字底划线导航）+ 频道轻盈小胶囊
+            item(key = "discover_source_and_category") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
-                        itemsIndexed(categories, key = { idx, c -> "${activeSource.id}_${idx}_${c.title}" }) { idx, cat ->
-                            val selected = idx == selectedCategoryIdx
-                            Box(
+                        items(sourceState.sources.filter { it.enabled }, key = { it.id }) { src ->
+                            val selected = src.id == activeSource.id
+                            val shortName = remember(src.name) {
+                                src.name
+                                    .replace(Regex("（[^）]*）"), "")
+                                    .replace(Regex("\\([^)]*\\)"), "")
+                                    .trim()
+                                    .ifEmpty { src.name }
+                            }
+                            val labelColor by animateColorAsState(
+                                targetValue = if (selected) colors.ink else colors.muted.copy(alpha = 0.68f),
+                                animationSpec = tween(150),
+                                label = "source_tab_color",
+                            )
+                            val barWidth by animateDpAsState(
+                                targetValue = if (selected) 18.dp else 0.dp,
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                                label = "source_tab_bar",
+                            )
+                            Column(
                                 modifier = Modifier
-                                    .glasmioPressScale(0.96f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (selected) colors.accent.copy(alpha = 0.16f) else Color.Transparent)
-                                    .border(
-                                        width = 0.7.dp,
-                                        color = if (selected) colors.accent.copy(alpha = 0.55f) else colors.outline,
-                                        shape = RoundedCornerShape(6.dp),
-                                    )
-                                    .clickable {
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
                                         AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
-                                        selectedCategoryIdx = idx
+                                        NovelSourceEngine.selectActiveSource(context, src.id)
                                     }
-                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                                    .padding(vertical = 2.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
-                                    text = cat.title,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) colors.accent else colors.muted,
+                                    text = shortName,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = labelColor,
                                     maxLines = 1,
                                 )
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(barWidth)
+                                        .height(2.5.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.ink),
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isSearchingMode && categories.isNotEmpty()) {
+                        val activeChipBg = if (colors.isDark) Color(0xFFF2F2F2) else Color(0xFF1C1D1B)
+                        val activeChipFg = if (colors.isDark) Color(0xFF141413) else Color.White
+                        val idleChipBg = if (colors.isDark) {
+                            Color.White.copy(alpha = 0.08f)
+                        } else {
+                            Color.Black.copy(alpha = 0.05f)
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(categories, key = { idx, c -> "${activeSource.id}_${idx}_${c.title}" }) { idx, cat ->
+                                val selected = idx == selectedCategoryIdx
+                                val chipBg by animateColorAsState(
+                                    targetValue = if (selected) activeChipBg else idleChipBg,
+                                    animationSpec = tween(150),
+                                    label = "cat_chip_bg",
+                                )
+                                val chipFg by animateColorAsState(
+                                    targetValue = if (selected) activeChipFg else colors.muted,
+                                    animationSpec = tween(150),
+                                    label = "cat_chip_fg",
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .glasmioPressScale(0.95f)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(chipBg)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            AniBoxHaptics.trigger(context, HapticEvent.SELECT, view)
+                                            selectedCategoryIdx = idx
+                                        }
+                                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = cat.title,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = chipFg,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }
@@ -573,7 +612,7 @@ fun NovelDiscoverScreen(
             }
         }
 
-        // 悬浮渐隐顶栏 + 滚动自动收缩液态玻璃搜索框（与影视发现页同步）
+        // 极简悬浮渐隐顶栏 + 滚动自动收缩液态玻璃搜索框（对齐影视发现页视觉层级）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -581,49 +620,84 @@ fun NovelDiscoverScreen(
                 .zIndex(10f)
                 .background(
                     Brush.verticalGradient(
-                        0f to colors.pageStart.copy(alpha = 0.96f),
-                        0.76f to colors.pageStart.copy(alpha = 0.86f),
+                        0f to colors.pageStart.copy(alpha = 0.94f),
+                        0.76f to colors.pageStart.copy(alpha = 0.80f),
                         1f to colors.pageStart.copy(alpha = 0f),
                     ),
                 )
                 .statusBarsPadding()
-                .padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 14.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 10.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ArchiveMasthead(
-                    title = "书城",
-                    code = "READING ARCHIVE / ${activeSource.name}",
-                    brand = true,
+                Text(
+                    text = "书城",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.ink,
+                    maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
-                ArchiveGlassIconButton(
-                    icon = Icons.Rounded.Public,
-                    contentDescription = "书源管理与导入",
-                    onClick = {
-                        AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
-                        showSourceDialog = true
-                    },
-                )
-                ArchiveGlassIconButton(
-                    icon = Icons.Rounded.Search,
-                    contentDescription = "全网搜书",
-                    active = searchBarVisible,
-                    onClick = {
-                        AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
-                        if (!searchBarVisible) {
-                            showSearch = true
-                            searchBarCollapsed = false
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .glasmioPressScale(0.92f)
+                        .clip(CircleShape)
+                        .liquidGlassSurface(cornerRadius = 999.dp, isDark = colors.isDark, strong = true)
+                        .clickable {
+                            AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
+                            showSourceDialog = true
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = "书源管理与导入",
+                        tint = colors.ink,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .glasmioPressScale(0.92f)
+                        .clip(CircleShape)
+                        .then(
+                            if (searchBarVisible) {
+                                Modifier.background(if (colors.isDark) Color(0xFFF2F2F2) else Color(0xFF1C1D1B))
+                            } else {
+                                Modifier.liquidGlassSurface(cornerRadius = 999.dp, isDark = colors.isDark, strong = true)
+                            },
+                        )
+                        .clickable {
+                            AniBoxHaptics.trigger(context, HapticEvent.TAP, view)
+                            if (!searchBarVisible) {
+                                showSearch = true
+                                searchBarCollapsed = false
+                            } else {
+                                showSearch = false
+                                searchBarCollapsed = false
+                                searchQuery = ""
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "全网搜书",
+                        tint = if (searchBarVisible) {
+                            if (colors.isDark) Color(0xFF141413) else Color.White
                         } else {
-                            showSearch = false
-                            searchBarCollapsed = false
-                            searchQuery = ""
-                        }
-                    },
-                )
+                            colors.ink
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
 
             NovelCollapsibleSearchBar(

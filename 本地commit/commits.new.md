@@ -26188,3 +26188,13 @@ esourcespp.asar`
   3. 打包 `AniBox-1.5.67-all.fpk` 双架构包（完整注入 5 组密钥）。
 - 主要文件：`fpk/webapp/src/pages/SmartSkipPage.tsx`、`fpk/webapp/src/styles/78-smart-skip.css`、`fpk/manifest`
 - 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.67` 打包成功
+
+## lc-3048
+
+- 时间：2026-12-25 00:15
+- 摘要：
+  1. 重构小说书城顶部 UI：去除冗余英文副标题与杂乱图标，对齐影视发现页 `22sp` 粗体顶栏与 `36dp` 液态玻璃圆形操作按钮
+  2. 优化书源与频道两排筛选视觉层级：书源切换改为 Apple 极简纯文字底划线导航（自动精简括号后缀），频道分类改为黑白高对比轻盈圆角小胶囊，彻底消除两排控件风格割裂与高饱和蓝视觉噪音
+  3. 同步书架页顶栏为同款极简液态玻璃样式，确保相邻 Tab 切换无缝光学对齐
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelDiscoverScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelShelfScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（build 123，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起

@@ -311,18 +311,24 @@ func (b *Bridge) BuiltinDanmuStatus() BuiltinDanmuStatus {
 	}
 }
 
-// BuiltinDanmuLocalBase 若内置引擎正在运行，返回内部回环地址 http://127.0.0.1:<port>。
+// BuiltinDanmuLocalBase 若内置引擎正在运行，返回内部回环地址（若配置了自定义 TOKEN 自动附加前缀）。
 func (b *Bridge) BuiltinDanmuLocalBase() string {
 	if b == nil || b.builtinDanmu == nil || !b.builtinDanmuEnabled() {
 		return ""
 	}
 	m := b.builtinDanmu
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.running || m.port <= 0 {
+	running := m.running
+	port := m.port
+	m.mu.Unlock()
+	if !running || port <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d", m.port)
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if tok := strings.TrimSpace(b.readBuiltinDanmuConfig().Token); tok != "" && tok != "87654321" {
+		base += "/" + url.PathEscape(tok)
+	}
+	return base
 }
 
 // proxyToBuiltinDanmu 将去掉 stripPrefix 后的路径透明反代至内置 danmu_api。

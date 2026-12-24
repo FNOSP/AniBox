@@ -82,15 +82,26 @@ pub fn user_bases(cfg: &crate::config::Config) -> Vec<String> {
     list
 }
 
-/// 生效的自建源地址列表（已剔除内置 Node.js `danmu_api`，并自动合并 NAS 增强服务内置弹幕源）。
+/// 生效的自建源地址列表：
+///   - 若「自建弹幕接口」开关开启，包含用户手动填写的 `danmu_api_bases`；
+///   - 若「NAS 服务 → 共享内置多平台弹幕源」开启，独立并入 NAS 内置弹幕地址（不受手动自建开关关停影响）。
 pub fn effective_bases(cfg: &crate::config::Config) -> Vec<String> {
-    let mut list = user_bases(cfg);
+    let mut list = if cfg.danmu_api_enabled {
+        user_bases(cfg)
+    } else {
+        Vec::new()
+    };
     if let Some(nas_base) = crate::nas_service::effective_nas_danmu_base(cfg) {
         if !list.iter().any(|u| u == &nas_base) {
             list.push(nas_base);
         }
     }
     list
+}
+
+/// 是否存在任意已启用的弹幕 API 源（手动自建或 NAS 内置共享）。
+pub fn is_self_hosted_active(cfg: &crate::config::Config) -> bool {
+    !effective_bases(cfg).is_empty()
 }
 
 /// 首个生效地址（Lua 闸门同步用）。

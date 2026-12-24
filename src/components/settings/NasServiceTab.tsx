@@ -28,6 +28,24 @@ interface NasServiceActivateResult {
   message: string;
 }
 
+interface NasDanmuDebugStep {
+  step: string;
+  ok: boolean;
+  ms: number;
+  summary: string;
+  detail: string;
+}
+
+interface NasDanmuDebugReport {
+  ok: boolean;
+  keyword: string;
+  episode: number;
+  nasDanmuBase: string;
+  effectiveBases: string[];
+  selfHostedActive: boolean;
+  steps: NasDanmuDebugStep[];
+}
+
 export function NasServiceTab() {
   const [cfg, setCfg] = useState<NasServiceConfigView | null>(null);
   const [serverUrl, setServerUrl] = useState("");
@@ -35,6 +53,28 @@ export function NasServiceTab() {
   const [busy, setBusy] = useState(false);
   const [probe, setProbe] = useState<NasServiceActivateResult | null>(null);
   const [note, setNote] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [dbgKeyword, setDbgKeyword] = useState("凡人修仙传");
+  const [dbgEp, setDbgEp] = useState(1);
+  const [dbgBusy, setDbgBusy] = useState(false);
+  const [dbgReport, setDbgReport] = useState<NasDanmuDebugReport | null>(null);
+  const [dbgErr, setDbgErr] = useState<string | null>(null);
+
+  const runDanmuDebug = async () => {
+    setDbgBusy(true);
+    setDbgErr(null);
+    setDbgReport(null);
+    try {
+      const rep = await invoke<NasDanmuDebugReport>("nas_service_debug_danmu", {
+        keyword: dbgKeyword.trim() || "凡人修仙传",
+        episode: Math.max(1, Number(dbgEp) || 1),
+      });
+      setDbgReport(rep);
+    } catch (e) {
+      setDbgErr(String(e));
+    } finally {
+      setDbgBusy(false);
+    }
+  };
 
   useEffect(() => {
     invoke<NasServiceConfigView>("nas_service_get_config")
@@ -249,6 +289,113 @@ export function NasServiceTab() {
             </div>
           </div>
         )}
+      </div>
+
+      <div className="set-group">
+        <div className="set-row set-row-col">
+          <div className="set-label">NAS 弹幕匹配 Debug 测试</div>
+          <div className="set-desc">
+            逐跳实测「配置开关 → 搜索番剧 → 获取分集 → 拉取弹幕」，快速排查匹配不到弹幕的原因
+          </div>
+          <div style={{ display: "flex", gap: 8, width: "100%", alignItems: "center" }}>
+            <input
+              type="text"
+              className="set-input"
+              style={{ flex: 1 }}
+              value={dbgKeyword}
+              onChange={(e) => setDbgKeyword(e.target.value)}
+              placeholder="输入片名关键词（如：凡人修仙传）"
+              disabled={dbgBusy}
+            />
+            <input
+              type="number"
+              min={1}
+              className="set-input"
+              style={{ width: 76 }}
+              value={dbgEp}
+              onChange={(e) => setDbgEp(Math.max(1, Number(e.target.value) || 1))}
+              disabled={dbgBusy}
+              title="测试集号"
+            />
+            <button
+              type="button"
+              className="set-btn primary"
+              disabled={dbgBusy}
+              onClick={() => void runDanmuDebug()}
+            >
+              {dbgBusy ? "测试中…" : "开始测试"}
+            </button>
+          </div>
+
+          {dbgErr && (
+            <div style={{ fontSize: 12.5, color: "var(--err, #ef4444)", marginTop: 6 }}>
+              测试异常：{dbgErr}
+            </div>
+          )}
+
+          {dbgReport && (
+            <div
+              style={{
+                marginTop: 8,
+                width: "100%",
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "rgba(128,128,128,0.08)",
+                fontSize: 12.5,
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ color: dbgReport.ok ? "var(--ok, #22c55e)" : "var(--err, #ef4444)" }}>
+                  {dbgReport.ok ? "全链路测试通过" : "测试未命中或失败"}
+                </strong>
+                <button
+                  type="button"
+                  className="set-btn"
+                  onClick={() => {
+                    const txt = JSON.stringify(dbgReport, null, 2);
+                    void navigator.clipboard?.writeText(txt);
+                  }}
+                >
+                  复制日志
+                </button>
+              </div>
+              {dbgReport.steps.map((s, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    paddingTop: 6,
+                    borderTop: "1px solid rgba(128,128,128,0.14)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <span style={{ fontWeight: 500 }}>
+                      {s.ok ? "✓" : "✕"} {s.step}
+                    </span>
+                    <span style={{ opacity: 0.7 }}>{s.ms > 0 ? `${s.ms}ms` : ""}</span>
+                  </div>
+                  <div style={{ opacity: 0.85, marginTop: 2 }}>{s.summary}</div>
+                  {s.detail && (
+                    <pre
+                      style={{
+                        margin: "4px 0 0",
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-all",
+                        fontSize: 11.5,
+                        opacity: 0.72,
+                        fontFamily: "monospace",
+                      }}
+                    >
+                      {s.detail}
+                    </pre>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

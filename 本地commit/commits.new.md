@@ -26091,3 +26091,14 @@ esourcespp.asar`
   3. 消除自定义 TOKEN 冲突（`fpk/src/go/internal/bridge/danmu_builtin.go`）：`/danmu-api/` 反代遇到直接请求 `/api/v2/...` 且用户配置了非默认 `TOKEN` 时自动补齐 `/<TOKEN>` 前缀，桌面端/Web 端免改地址无缝兼容
 - 主要文件：`src/components/settings/SettingsPanel.tsx`、`src-tauri/src/nas_service.rs`、`fpk/src/go/internal/bridge/danmu_builtin.go`
 - 验证：`npx tsc --noEmit` 通过；`cargo test --lib nas_service` 通过；`go test ./internal/bridge/...` 定向测试通过
+
+
+## lc-3039
+
+- 时间：2026-12-24 23:02
+- 摘要：
+  1. 彻底解耦「自建弹幕接口」开关与「NAS 共享内置弹幕源」：`danmaku/mod.rs` 新增 `is_self_hosted_active(cfg)`，关闭手动自建弹幕开关（`danmu_api_enabled=false`）不再连带关闭 NAS 共享的内置 `danmu_api`；`danmaku_shim.rs`、`lib.rs`、`nas_service.rs` 全面改用 `is_self_hosted_active` 同步运行时配置与 mpv Lua 闸门
+  2. 新增桌面端「NAS 弹幕匹配 Debug 测试」工具：`nas_service.rs` 新增 `nas_service_debug_danmu` 命令，逐跳实测「配置开关与生效源 → search/anime → bangumi/{id} → comment/{epId}」并返回耗时、命中候选与弹幕条数；`NasServiceTab.tsx` 新增交互测试卡片与一键复制日志
+  3. Web 端 `danmu_builtin.go`：`BuiltinDanmuLocalBase()` 自动适配非默认 `TOKEN` 前缀
+- 主要文件：`src-tauri/src/danmaku/mod.rs`、`src-tauri/src/danmaku_shim.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/nas_service.rs`、`src/components/settings/NasServiceTab.tsx`、`fpk/src/go/internal/bridge/danmu_builtin.go`
+- 验证：`npx tsc --noEmit` 通过；`cargo test --lib nas_service` 通过；`go test ./internal/bridge/...` 定向测试通过

@@ -71,11 +71,31 @@ import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.launch
 
 /**
- * 进程内轻量化收藏/已看状态覆盖表，实现首页与媒体库跨页实时同步。
+ * 进程内轻量化收藏/已看/播放进度状态覆盖表，实现播放器、首页、详情页与媒体库跨页 0ms 实时同步。
  */
 object MediaActionStateBus {
+    data class ProgressOverride(
+        val watchedSec: Double,
+        val durationSec: Double,
+    ) {
+        val progress: Float
+            get() = if (durationSec > 1.0) (watchedSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f
+    }
+
     val favoriteOverrides = mutableStateMapOf<String, Boolean>()
     val watchedOverrides = mutableStateMapOf<String, Boolean>()
+    val progressOverrides = mutableStateMapOf<String, ProgressOverride>()
+
+    fun recordProgress(guid: String, watchedSec: Double, durationSec: Double) {
+        if (guid.isBlank() || durationSec <= 1.0 || watchedSec <= 0.5) return
+        progressOverrides[guid] = ProgressOverride(
+            watchedSec = watchedSec.coerceIn(0.0, durationSec),
+            durationSec = durationSec,
+        )
+        if (watchedSec / durationSec >= 0.92) {
+            watchedOverrides[guid] = true
+        }
+    }
 }
 
 enum class MediaActionSheetMode {

@@ -203,6 +203,7 @@ fun AppShell(
     var tabCollapsed by remember { mutableStateOf(false) }
     var scrollToTopSignal by remember { mutableIntStateOf(0) }
     var homeRefreshSignal by remember { mutableIntStateOf(0) }
+    var detailRefreshSignal by remember { mutableIntStateOf(0) }
     var discoverScrollToTopSignal by remember { mutableIntStateOf(0) }
     var discoverRefreshSignal by remember { mutableIntStateOf(0) }
     var reopenDiagnosticsLab by remember { mutableStateOf(false) }
@@ -608,6 +609,7 @@ fun AppShell(
                                 session = session,
                                 repository = mediaRepository,
                                 seedItem = currentOverlay.seedItem,
+                                refreshSignal = detailRefreshSignal,
                                 onBack = { route = currentOverlay.backTo },
                                 onPlayGuid = { playGuid, epList, mediaGuid ->
                                     route = AppRoute.Player(
@@ -711,14 +713,18 @@ fun AppShell(
                             playerPrefs = next
                             prefStore.save(next)
                         },
-                        onProgressReported = { homeRefreshSignal++ },
+                        onProgressReported = {
+                            homeRefreshSignal++
+                            detailRefreshSignal++
+                        },
                         onBack = {
                             if (playerRoute.returnToDiagnosticsLab) {
                                 reopenDiagnosticsLab = true
                             }
                             route = playerRoute.backTo
-                            if (playerRoute.backTo is AppRoute.Main) {
-                                homeRefreshSignal++
+                            homeRefreshSignal++
+                            if (playerRoute.backTo is AppRoute.Detail) {
+                                detailRefreshSignal++
                             }
                         },
                     )

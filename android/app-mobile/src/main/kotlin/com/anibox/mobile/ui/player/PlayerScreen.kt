@@ -26,13 +26,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -80,9 +84,12 @@ import com.anibox.core.model.FnTrackItem
 import com.anibox.core.model.MpvMediaStats
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
+import com.anibox.core.model.VideoAspectMode
 import com.anibox.core.network.DandanplayClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.MpvPlayerController
+import com.anibox.core.player.PlaybackEngineMode
+import com.anibox.mobile.ui.components.MediaActionStateBus
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.player.DanmakuOverlay
@@ -276,7 +283,22 @@ fun FullPlayerScreen(
     val handleExit: () -> Unit = {
         if (!isExiting) {
             isExiting = true
-            // 1. 先暂停并捕获当前会话代数，异步释放解码器（若期间已起播新视频则不误杀）
+            // 1. 停止解码器前先快照最新播放进度并立即写入进程总线 + 异步上报飞牛，
+            //    避免 stopIfGeneration 先把 positionSec 清零导致退出进度丢失。
+            val exitInfo = activePlayInfo
+            val exitState = controller.state.value
+            val exitPos = exitState.positionSec
+            val exitDur = exitState.durationSec
+            if (exitInfo != null && !exitInfo.isLive && exitPos > 1.0 && exitDur > 1.0) {
+                MediaActionStateBus.recordProgress(exitInfo.itemGuid, exitPos, exitDur)
+                if (session != null && repository != null) {
+                    CoroutineScope(Dispatchers.IO).launch {
+                        repository.reportPlayProgress(session, exitInfo, exitPos, exitDur)
+                            .onSuccess { onProgressReported() }
+                    }
+                }
+            }
+            // 2. 暂停并捕获当前会话代数，异步释放解码器（若期间已起播新视频则不误杀）
             val exitGen = controller.currentGeneration()
             controller.pause()
             val quitLink = activeTranscodePlayLink
@@ -1124,6 +1146,7 @@ fun FullPlayerScreen(
             delay(10_000L)
             val s = controller.state.value
             if (s.positionSec > 1.0 && s.durationSec > 1.0) {
+                MediaActionStateBus.recordProgress(info.itemGuid, s.positionSec, s.durationSec)
                 repository.reportPlayProgress(session, info, s.positionSec, s.durationSec)
                     .onSuccess { onProgressReported() }
             }
@@ -1136,6 +1159,7 @@ fun FullPlayerScreen(
             val info = activePlayInfo
             val s = controller.state.value
             if (info != null && !info.isLive && session != null && repository != null && s.positionSec > 1.0 && s.durationSec > 1.0) {
+                MediaActionStateBus.recordProgress(info.itemGuid, s.positionSec, s.durationSec)
                 CoroutineScope(Dispatchers.IO).launch {
                     repository.reportPlayProgress(session, info, s.positionSec, s.durationSec)
                         .onSuccess { onProgressReported() }
@@ -1330,11 +1354,13 @@ fun FullPlayerScreen(
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        // 1. 底层 libmpv 渲染 Surface（退出过渡期立即移除 SurfaceView，防止硬件层晚释放残留黑洞）
+        // 1. 底层渲染 Surface（退出过渡期立即移除 SurfaceView，防止硬件层晚释放残留黑洞；
+        //    ExoPlayer 直通模式下按 aspectMode 与视频宽高比精确控制 SurfaceView 尺寸，支持适应/铺满/16:9/拉伸）
         if (!isExiting) {
-            AndroidView(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
                     .onGloballyPositioned { coords ->
                         if (isInPipMode) return@onGloballyPositioned
                         val b = coords.boundsInWindow()
@@ -1348,32 +1374,74 @@ fun FullPlayerScreen(
                             videoBoundsRect = rect
                         }
                     },
-                factory = { ctx ->
-                    SurfaceView(ctx).apply {
-                        isClickable = false
-                        isFocusable = false
-                        surfaceViewRef = this
-                        holder.addCallback(object : SurfaceHolder.Callback {
-                            override fun surfaceCreated(holder: SurfaceHolder) {
-                                controller.attachSurface(holder.surface, width, height)
-                            }
-
-                            override fun surfaceChanged(
-                                holder: SurfaceHolder,
-                                format: Int,
-                                width: Int,
-                                height: Int,
-                            ) {
-                                controller.setSurfaceSize(width, height)
-                            }
-
-                            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                controller.detachSurface()
-                            }
-                        })
+                contentAlignment = Alignment.Center,
+            ) {
+                val surfaceModifier = if (state.activeEngine == PlaybackEngineMode.EXOPLAYER) {
+                    val cW = maxWidth.value.coerceAtLeast(1f)
+                    val cH = maxHeight.value.coerceAtLeast(1f)
+                    val containerRatio = cW / cH
+                    val videoRatio = if (state.videoWidth > 0 && state.videoHeight > 0) {
+                        state.videoWidth.toFloat() / state.videoHeight.toFloat()
+                    } else {
+                        16f / 9f
                     }
-                },
-            )
+                    when (state.aspectMode) {
+                        VideoAspectMode.STRETCH -> Modifier.fillMaxSize()
+                        VideoAspectMode.FIT -> {
+                            if (videoRatio > containerRatio) {
+                                Modifier.width(maxWidth).height((cW / videoRatio).dp)
+                            } else {
+                                Modifier.width((cH * videoRatio).dp).height(maxHeight)
+                            }
+                        }
+                        VideoAspectMode.FILL -> {
+                            if (videoRatio > containerRatio) {
+                                Modifier.width((cH * videoRatio).dp).height(maxHeight)
+                            } else {
+                                Modifier.width(maxWidth).height((cW / videoRatio).dp)
+                            }
+                        }
+                        VideoAspectMode.RATIO_16_9 -> {
+                            val r169 = 16f / 9f
+                            if (r169 > containerRatio) {
+                                Modifier.width(maxWidth).height((cW / r169).dp)
+                            } else {
+                                Modifier.width((cH * r169).dp).height(maxHeight)
+                            }
+                        }
+                    }
+                } else {
+                    Modifier.fillMaxSize()
+                }
+                AndroidView(
+                    modifier = surfaceModifier,
+                    factory = { ctx ->
+                        SurfaceView(ctx).apply {
+                            isClickable = false
+                            isFocusable = false
+                            surfaceViewRef = this
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) {
+                                    controller.attachSurface(holder.surface, width, height)
+                                }
+
+                                override fun surfaceChanged(
+                                    holder: SurfaceHolder,
+                                    format: Int,
+                                    width: Int,
+                                    height: Int,
+                                ) {
+                                    controller.setSurfaceSize(width, height)
+                                }
+
+                                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                    controller.detachSurface()
+                                }
+                            })
+                        }
+                    },
+                )
+            }
         }
 
         // 2. 弹幕覆盖层（画中画小窗模式下同步渲染，自动按小窗比例缩小字号并收敛到上半区，清爽不遮挡）

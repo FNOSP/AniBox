@@ -405,35 +405,53 @@ object LegadoRuleEngine {
         var lastError: Throwable? = null
         repeat(2) { attempt ->
             try {
-                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    requestMethod = method
-                    connectTimeout = 15_000
-                    readTimeout = 20_000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", UA)
-                    setRequestProperty("Referer", referer)
-                    setRequestProperty("Accept", "text/html,application/xhtml+xml,application/json,*/*;q=0.8")
-                    if (cookie.isNotBlank()) setRequestProperty("Cookie", cookie)
-                    if (method == "POST") {
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                var currentUrl = urlStr
+                var currentMethod = method
+                var currentReferer = referer
+                for (hop in 0 until 6) {
+                    val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = currentMethod
+                        connectTimeout = 15_000
+                        readTimeout = 20_000
+                        // 手动处理重定向以兼容 HTTPS <-> HTTP 跨协议跳转
+                        instanceFollowRedirects = false
+                        setRequestProperty("User-Agent", UA)
+                        setRequestProperty("Referer", currentReferer)
+                        setRequestProperty("Accept", "text/html,application/xhtml+xml,application/json,*/*;q=0.8")
+                        if (cookie.isNotBlank()) setRequestProperty("Cookie", cookie)
+                        if (currentMethod == "POST") {
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                        }
+                    }
+                    try {
+                        if (currentMethod == "POST" && bodyStr.isNotEmpty()) {
+                            conn.outputStream.use { it.write(bodyStr.toByteArray(Charsets.UTF_8)) }
+                        }
+                        val code = conn.responseCode
+                        if (code in setOf(301, 302, 303, 307, 308)) {
+                            val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                            if (loc.isNotEmpty()) {
+                                currentReferer = currentUrl
+                                currentUrl = encodeNonAsciiInUrl(URL(URL(currentUrl), loc).toString())
+                                if (code == 301 || code == 302 || code == 303) {
+                                    currentMethod = "GET"
+                                }
+                                continue
+                            }
+                        }
+                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                        val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                        if (code !in 200..299) {
+                            throw IllegalStateException("HTTP $code")
+                        }
+                        val detectedCharset = detectCharset(charsetName, conn.contentType, bytes)
+                        return String(bytes, detectedCharset)
+                    } finally {
+                        conn.disconnect()
                     }
                 }
-                return try {
-                    if (method == "POST" && bodyStr.isNotEmpty()) {
-                        conn.outputStream.use { it.write(bodyStr.toByteArray(Charsets.UTF_8)) }
-                    }
-                    val code = conn.responseCode
-                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                    val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-                    if (code !in 200..299) {
-                        throw IllegalStateException("HTTP $code")
-                    }
-                    val detectedCharset = detectCharset(charsetName, conn.contentType, bytes)
-                    String(bytes, detectedCharset)
-                } finally {
-                    conn.disconnect()
-                }
+                throw IllegalStateException("重定向次数过多")
             } catch (e: Throwable) {
                 lastError = e
                 // 仅对网络超时/瞬断重试一次；明确的 HTTP 4xx 直接抛出

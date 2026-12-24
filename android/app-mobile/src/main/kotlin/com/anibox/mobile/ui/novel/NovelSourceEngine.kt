@@ -77,51 +77,136 @@ object NovelSourceEngine {
      */
     val builtInSources: List<NovelBookSource> = listOf(
         NovelBookSource(
-            id = "sudugu",
-            name = "速读谷（全品类）",
-            baseUrl = "https://www.sudugu.co",
+            id = "kuwo",
+            name = "酷我小说（全网）",
+            baseUrl = "https://appi.kuwo.cn",
+            kind = NovelSourceKind.LEGADO_JSON,
+            group = "全网搜索",
+            builtIn = true,
+            rawRuleJson = """
+            {
+              "bookSourceName": "酷我小说（全网）",
+              "bookSourceUrl": "https://appi.kuwo.cn",
+              "exploreUrl": "玄幻热榜::/novels/api/book/search?keyword=玄幻&pi={{page}}&ps=24\n都市热榜::/novels/api/book/search?keyword=都市&pi={{page}}&ps=24\n仙侠修真::/novels/api/book/search?keyword=修真&pi={{page}}&ps=24\n科幻未来::/novels/api/book/search?keyword=科幻&pi={{page}}&ps=24\n言情甜宠::/novels/api/book/search?keyword=言情&pi={{page}}&ps=24\n历史架空::/novels/api/book/search?keyword=历史&pi={{page}}&ps=24\n悬疑推理::/novels/api/book/search?keyword=悬疑&pi={{page}}&ps=24",
+              "searchUrl": "/novels/api/book/search?keyword={{key}}&pi={{page}}&ps=30",
+              "ruleSearch": {
+                "bookList": "$.data",
+                "name": "$.title",
+                "author": "$.author_name",
+                "bookUrl": "/novels/api/book/{{$.book_id}}",
+                "coverUrl": "$.cover_url",
+                "intro": "$.intro",
+                "kind": "{{$.category_name}},{{$.status}}",
+                "wordCount": "$.all_words"
+              },
+              "ruleBookInfo": {
+                "init": "$.data",
+                "name": "$.title",
+                "author": "$.author_name",
+                "coverUrl": "$.cover_url",
+                "intro": "$.intro",
+                "kind": "{{$.category_name}},{{$.status}}",
+                "tocUrl": "/novels/api/book/{{$.book_id}}/chapters?paging=0",
+                "wordCount": "$.all_words"
+              },
+              "ruleToc": {
+                "chapterList": "$.data",
+                "chapterName": "$.chapter_title",
+                "chapterUrl": "/novels/api/book/{{$.book_id}}/chapters/{{$.chapter_id}}"
+              },
+              "ruleContent": {
+                "content": "$.data.content"
+              }
+            }
+            """.trimIndent(),
+        ),
+        NovelBookSource(
+            id = "biqukun",
+            name = "笔趣阁（全品类）",
+            baseUrl = "http://www.xbiqukun.com",
             kind = NovelSourceKind.LEGADO_JSON,
             group = "全品类",
             builtIn = true,
             rawRuleJson = """
             {
-              "bookSourceName": "速读谷（全品类）",
-              "bookSourceUrl": "https://www.sudugu.co",
-              "exploreUrl": "总排行榜::/top.html\n最近更新::/top/lastupdate/{{page}}.html\n完本排行::/quanben/{{page}}.html\n玄幻小说::/fenlei/1/{{page}}/\n仙侠小说::/fenlei/2/{{page}}/\n都市小说::/fenlei/3/{{page}}/\n历史小说::/fenlei/4/{{page}}/\n科幻小说::/fenlei/6/{{page}}/\n言情小说::/fenlei/7/{{page}}/\n轻小说::/fenlei/8/{{page}}/\n游戏小说::/fenlei/10/{{page}}/\n悬疑小说::/fenlei/12/{{page}}/",
-              "searchUrl": "/modules/article/search.php,{'method':'post','body':'searchkey={{key}}&action=login&searchtype=all&submit='}",
+              "bookSourceName": "笔趣阁（全品类）",
+              "bookSourceUrl": "http://www.xbiqukun.com",
+              "exploreUrl": "玄幻小说::/xiaoshuo1/index{{page}}.html\n修真小说::/xiaoshuo2/index{{page}}.html\n都市小说::/xiaoshuo3/index{{page}}.html\n穿越小说::/xiaoshuo4/index{{page}}.html\n网游小说::/xiaoshuo5/index{{page}}.html\n科幻小说::/xiaoshuo6/index{{page}}.html",
+              "searchUrl": "/modules/article/search.php,{'method':'post','body':'searchkey={{key}}'}",
               "ruleExplore": {
                 "bookList": "class.item",
-                "name": "tag.img.0@alt",
-                "author": "class.itemtxt.0@tag.p.1@tag.a.0@text##作者：",
-                "bookUrl": "tag.a.0@href",
+                "name": "tag.dt.0@tag.a.0@text",
+                "author": "tag.dt.0@tag.span.0@text",
+                "bookUrl": "tag.dt.0@tag.a.0@href",
                 "coverUrl": "tag.img.0@src",
-                "kind": "class.itemtxt.0@tag.p.0@tag.span@text",
-                "lastChapter": "class.itemtxt.0@tag.li.0@tag.a.0@text"
+                "intro": "tag.dd.0@text"
+              },
+              "ruleSearch": {
+                "bookList": "class.grid@tag.tr!0",
+                "name": "tag.td.0@tag.a.0@text",
+                "author": "tag.td.2@text",
+                "bookUrl": "tag.td.0@tag.a.0@href",
+                "lastChapter": "tag.td.1@tag.a.0@text"
+              },
+              "ruleBookInfo": {
+                "name": "id.info@tag.h1.0@text",
+                "author": "id.info@tag.p.0@text##作.*者：",
+                "coverUrl": "id.fmimg@tag.img.0@src",
+                "intro": "id.intro@tag.p.0@text"
+              },
+              "ruleToc": {
+                "chapterList": "id.list@tag.dd",
+                "chapterName": "tag.a@text",
+                "chapterUrl": "tag.a@href"
+              },
+              "ruleContent": {
+                "content": "id.content@html"
+              }
+            }
+            """.trimIndent(),
+        ),
+        NovelBookSource(
+            id = "ishuquge",
+            name = "书趣阁（全品类）",
+            baseUrl = "http://www.xshuquge.info",
+            kind = NovelSourceKind.LEGADO_JSON,
+            group = "全品类",
+            builtIn = true,
+            rawRuleJson = """
+            {
+              "bookSourceName": "书趣阁（全品类）",
+              "bookSourceUrl": "http://www.xshuquge.info",
+              "exploreUrl": "玄幻小说::/category/1_{{page}}.html\n武侠小说::/category/2_{{page}}.html\n都市小说::/category/3_{{page}}.html\n历史小说::/category/4_{{page}}.html\n侦探小说::/category/5_{{page}}.html\n网游小说::/category/6_{{page}}.html\n科幻小说::/category/7_{{page}}.html",
+              "searchUrl": "http://www.xshuquge.info/search.php,{'method':'post','body':'searchkey={{key}}'}",
+              "ruleExplore": {
+                "bookList": "class.l@li",
+                "name": "class.s2@a@text",
+                "author": "class.s4@text",
+                "bookUrl": "class.s2@a@href",
+                "kind": "class.s5@text",
+                "lastChapter": "class.s3@a@text"
               },
               "ruleSearch": {
                 "bookList": "class.bookbox",
-                "name": "tag.a.0@text",
-                "author": "class.author.0@text##作者：",
-                "bookUrl": "tag.a.0@href",
-                "intro": "class.update.0@textNodes",
-                "lastChapter": "class.cat.0@tag.a.0@text"
+                "name": "h4@tag.a@text",
+                "author": "class.author@text##作者：",
+                "bookUrl": "h4@tag.a@href",
+                "kind": "class.cat@text##分类：",
+                "lastChapter": "class.update@a@text"
               },
               "ruleBookInfo": {
-                "name": "tag.img.0@alt",
-                "author": "class.itemtxt.0@tag.p.1@tag.a.0@text##作者：",
-                "coverUrl": "tag.img.0@src",
-                "intro": "class.des.0@html",
-                "kind": "class.itemtxt.0@tag.p.0@tag.span@text",
-                "lastChapter": "class.itemtxt.0@tag.li.0@tag.a.0@text"
+                "name": "class.info@tag.h2@text",
+                "author": "class.info@class.small@tag.span.0@text##作者：",
+                "coverUrl": "class.cover@img@src",
+                "intro": "class.intro@text##简介："
               },
               "ruleToc": {
-                "chapterList": "id.list.0@tag.a",
-                "chapterName": "text",
-                "chapterUrl": "href"
+                "chapterList": "class.listmain@tag.dd",
+                "chapterName": "tag.a@text",
+                "chapterUrl": "tag.a@href"
               },
               "ruleContent": {
-                "content": "class.con.0@html",
-                "replaceRegex": "##[\\(（]本章完[\\)）]$"
+                "content": "id.content@html##看小说,去书趣阁.*阅读环境好\\.|http.*html|请记住本书.*com|最新网址.*la"
               }
             }
             """.trimIndent(),
@@ -172,141 +257,6 @@ object NovelSourceEngine {
             """.trimIndent(),
         ),
         NovelBookSource(
-            id = "biqukun",
-            name = "笔趣阁（全品类）",
-            baseUrl = "https://www.biqukun.com",
-            kind = NovelSourceKind.LEGADO_JSON,
-            group = "全品类",
-            builtIn = true,
-            rawRuleJson = """
-            {
-              "bookSourceName": "笔趣阁（全品类）",
-              "bookSourceUrl": "https://www.biqukun.com",
-              "exploreUrl": "玄幻小说::/xiaoshuo1/index{{page}}.html\n修真小说::/xiaoshuo2/index{{page}}.html\n都市小说::/xiaoshuo3/index{{page}}.html\n穿越小说::/xiaoshuo4/index{{page}}.html\n网游小说::/xiaoshuo5/index{{page}}.html\n科幻小说::/xiaoshuo6/index{{page}}.html",
-              "searchUrl": "/modules/article/search.php,{'method':'post','body':'searchkey={{key}}'}",
-              "ruleExplore": {
-                "bookList": "class.item",
-                "name": "tag.dt.0@tag.a.0@text",
-                "author": "tag.dt.0@tag.span.0@text",
-                "bookUrl": "tag.dt.0@tag.a.0@href",
-                "coverUrl": "tag.img.0@src",
-                "intro": "tag.dd.0@text"
-              },
-              "ruleSearch": {
-                "bookList": "class.grid@tag.tr!0",
-                "name": "tag.td.0@tag.a.0@text",
-                "author": "tag.td.2@text",
-                "bookUrl": "tag.td.0@tag.a.0@href",
-                "lastChapter": "tag.td.1@tag.a.0@text"
-              },
-              "ruleBookInfo": {
-                "name": "id.info@tag.h1.0@text",
-                "author": "id.info@tag.p.0@text##作.*者：",
-                "coverUrl": "id.fmimg@tag.img.0@src",
-                "intro": "id.intro@tag.p.0@text"
-              },
-              "ruleToc": {
-                "chapterList": "id.list@tag.dd",
-                "chapterName": "tag.a@text",
-                "chapterUrl": "tag.a@href"
-              },
-              "ruleContent": {
-                "content": "id.content@html"
-              }
-            }
-            """.trimIndent(),
-        ),
-        NovelBookSource(
-            id = "ishuquge",
-            name = "书趣阁（全品类）",
-            baseUrl = "https://www.ishuquge.la",
-            kind = NovelSourceKind.LEGADO_JSON,
-            group = "全品类",
-            builtIn = true,
-            rawRuleJson = """
-            {
-              "bookSourceName": "书趣阁（全品类）",
-              "bookSourceUrl": "https://www.ishuquge.la",
-              "exploreUrl": "玄幻小说::/category/1_{{page}}.html\n武侠小说::/category/2_{{page}}.html\n都市小说::/category/3_{{page}}.html\n历史小说::/category/4_{{page}}.html\n侦探小说::/category/5_{{page}}.html\n网游小说::/category/6_{{page}}.html\n科幻小说::/category/7_{{page}}.html",
-              "searchUrl": "https://www.ishuquge.la/search.php,{'method':'post','body':'searchkey={{key}}'}",
-              "ruleExplore": {
-                "bookList": "class.l@li",
-                "name": "class.s2@a@text",
-                "author": "class.s4@text",
-                "bookUrl": "class.s2@a@href",
-                "kind": "class.s5@text",
-                "lastChapter": "class.s3@a@text"
-              },
-              "ruleSearch": {
-                "bookList": "class.bookbox",
-                "name": "h4@tag.a@text",
-                "author": "class.author@text##作者：",
-                "bookUrl": "h4@tag.a@href",
-                "kind": "class.cat@text##分类：",
-                "lastChapter": "class.update@a@text"
-              },
-              "ruleBookInfo": {
-                "name": "class.info@tag.h2@text",
-                "author": "class.info@class.small@tag.span.0@text##作者：",
-                "coverUrl": "class.cover@img@src",
-                "intro": "class.intro@text##简介："
-              },
-              "ruleToc": {
-                "chapterList": "class.listmain@tag.dd",
-                "chapterName": "tag.a@text",
-                "chapterUrl": "tag.a@href"
-              },
-              "ruleContent": {
-                "content": "id.content@html##看小说,去书趣阁.*阅读环境好\\.|http.*html|请记住本书.*com|最新网址.*la"
-              }
-            }
-            """.trimIndent(),
-        ),
-        NovelBookSource(
-            id = "kuwo",
-            name = "酷我小说（全网）",
-            baseUrl = "https://appi.kuwo.cn",
-            kind = NovelSourceKind.LEGADO_JSON,
-            group = "全网搜索",
-            builtIn = true,
-            rawRuleJson = """
-            {
-              "bookSourceName": "酷我小说（全网）",
-              "bookSourceUrl": "https://appi.kuwo.cn",
-              "exploreUrl": "玄幻热榜::/novels/api/book/search?keyword=玄幻&pi={{page}}&ps=24\n都市热榜::/novels/api/book/search?keyword=都市&pi={{page}}&ps=24\n仙侠修真::/novels/api/book/search?keyword=修真&pi={{page}}&ps=24\n科幻未来::/novels/api/book/search?keyword=科幻&pi={{page}}&ps=24\n言情甜宠::/novels/api/book/search?keyword=言情&pi={{page}}&ps=24\n历史架空::/novels/api/book/search?keyword=历史&pi={{page}}&ps=24\n悬疑推理::/novels/api/book/search?keyword=悬疑&pi={{page}}&ps=24",
-              "searchUrl": "/novels/api/book/search?keyword={{key}}&pi={{page}}&ps=30",
-              "ruleSearch": {
-                "bookList": "$.data",
-                "name": "$.title",
-                "author": "$.author_name",
-                "bookUrl": "/novels/api/book/{{$.book_id}}",
-                "coverUrl": "$.cover_url",
-                "intro": "$.intro",
-                "kind": "{{$.category_name}},{{$.status}}",
-                "wordCount": "$.all_words"
-              },
-              "ruleBookInfo": {
-                "init": "$.data",
-                "name": "$.title",
-                "author": "$.author_name",
-                "coverUrl": "$.cover_url",
-                "intro": "$.intro",
-                "kind": "{{$.category_name}},{{$.status}}",
-                "tocUrl": "/novels/api/book/{{$.book_id}}/chapters?paging=0",
-                "wordCount": "$.all_words"
-              },
-              "ruleToc": {
-                "chapterList": "$.data",
-                "chapterName": "$.chapter_title",
-                "chapterUrl": "/novels/api/book/{{$.book_id}}/chapters/{{$.chapter_id}}"
-              },
-              "ruleContent": {
-                "content": "$.data.content"
-              }
-            }
-            """.trimIndent(),
-        ),
-        NovelBookSource(
             id = "wenku8_cc",
             name = "轻小说文库（主站）",
             baseUrl = "https://www.wenku8.cc",
@@ -321,6 +271,56 @@ object NovelSourceEngine {
             kind = NovelSourceKind.WENKU8_MIRROR,
             group = "轻小说",
             builtIn = true,
+        ),
+        NovelBookSource(
+            id = "sudugu",
+            name = "速读谷（备用）",
+            baseUrl = "https://www.sudugu.co",
+            kind = NovelSourceKind.LEGADO_JSON,
+            group = "全品类",
+            builtIn = true,
+            rawRuleJson = """
+            {
+              "bookSourceName": "速读谷（备用）",
+              "bookSourceUrl": "https://www.sudugu.co",
+              "exploreUrl": "总排行榜::/top.html\n最近更新::/top/lastupdate/{{page}}.html\n完本排行::/quanben/{{page}}.html\n玄幻小说::/fenlei/1/{{page}}/\n仙侠小说::/fenlei/2/{{page}}/\n都市小说::/fenlei/3/{{page}}/\n历史小说::/fenlei/4/{{page}}/\n科幻小说::/fenlei/6/{{page}}/\n言情小说::/fenlei/7/{{page}}/\n轻小说::/fenlei/8/{{page}}/\n游戏小说::/fenlei/10/{{page}}/\n悬疑小说::/fenlei/12/{{page}}/",
+              "searchUrl": "/modules/article/search.php,{'method':'post','body':'searchkey={{key}}&action=login&searchtype=all&submit='}",
+              "ruleExplore": {
+                "bookList": "class.item",
+                "name": "tag.img.0@alt",
+                "author": "class.itemtxt.0@tag.p.1@tag.a.0@text##作者：",
+                "bookUrl": "tag.a.0@href",
+                "coverUrl": "tag.img.0@src",
+                "kind": "class.itemtxt.0@tag.p.0@tag.span@text",
+                "lastChapter": "class.itemtxt.0@tag.li.0@tag.a.0@text"
+              },
+              "ruleSearch": {
+                "bookList": "class.bookbox",
+                "name": "tag.a.0@text",
+                "author": "class.author.0@text##作者：",
+                "bookUrl": "tag.a.0@href",
+                "intro": "class.update.0@textNodes",
+                "lastChapter": "class.cat.0@tag.a.0@text"
+              },
+              "ruleBookInfo": {
+                "name": "tag.img.0@alt",
+                "author": "class.itemtxt.0@tag.p.1@tag.a.0@text##作者：",
+                "coverUrl": "tag.img.0@src",
+                "intro": "class.des.0@html",
+                "kind": "class.itemtxt.0@tag.p.0@tag.span@text",
+                "lastChapter": "class.itemtxt.0@tag.li.0@tag.a.0@text"
+              },
+              "ruleToc": {
+                "chapterList": "id.list.0@tag.a",
+                "chapterName": "text",
+                "chapterUrl": "href"
+              },
+              "ruleContent": {
+                "content": "class.con.0@html",
+                "replaceRegex": "##[\\(（]本章完[\\)）]$"
+              }
+            }
+            """.trimIndent(),
         ),
     )
 
@@ -764,29 +764,40 @@ object NovelSourceEngine {
         charset: Charset,
         cookie: String = "",
     ): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/json,*/*;q=0.8")
-            setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
-            if (cookie.isNotBlank()) {
-                setRequestProperty("Cookie", cookie)
+        var currentUrl = urlStr
+        for (hop in 0 until 6) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/json,*/*;q=0.8")
+                setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9")
+                if (cookie.isNotBlank()) {
+                    setRequestProperty("Cookie", cookie)
+                }
+            }
+            try {
+                val code = conn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (loc.isNotEmpty()) {
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        continue
+                    }
+                }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                if (code !in 200..299) {
+                    throw IllegalStateException("HTTP $code")
+                }
+                return String(bytes, charset)
+            } finally {
+                conn.disconnect()
             }
         }
-        return try {
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-            if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code")
-            }
-            String(bytes, charset)
-        } finally {
-            conn.disconnect()
-        }
+        throw IllegalStateException("重定向次数过多")
     }
 
     // ---- Wenku8 HTML 解析器（移植自 TakaHoshino/Wenku8Reader Parsers.kt）----

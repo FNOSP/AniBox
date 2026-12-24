@@ -26146,3 +26146,13 @@ esourcespp.asar`
   3. 打包 `AniBox-1.5.65-all.fpk` 双架构包（完整注入 5 组密钥）。
 - 主要文件：`fpk/src/go/internal/bridge/smart_skip_local.go`、`fpk/webapp/src/pages/SmartSkipPage.tsx`、`fpk/webapp/src/styles/78-smart-skip.css`、`fpk/webapp/src/lib/smartSkipApi.ts`、`fpk/manifest`
 - 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 通过；`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.65` 打包成功
+
+## lc-3043
+
+- 时间：2026-12-25 00:03
+- 摘要：
+  1. 修复得奇小说网（`deqixs.com`）全站改版导致的 404：更新分类路径为 `/fenlei/0~8/{{page}}.html` 及新版列表/目录/正文 DOM 选择器（`tag.dt.0@tag.a.0@text`、`class.chapter-list.1@tag.a`、`id.txt.0@tag.p@text`）
+  2. 修复酷我小说（`appi.kuwo.cn`）明文 HTTP 与 URL 裸中文未编码问题：升级至 `https://appi.kuwo.cn`，并在 `LegadoRuleEngine` 补齐非 ASCII 字符 UTF-8 百分号编码
+  3. 优化 `LegadoRuleEngine` 超时与容错：连接/读取超时放宽至 `15s / 20s`，对超时与瞬断增加 1 次自动重试，缓解速读谷偶发 `timeout`
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/LegadoRuleEngine.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelSourceEngine.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（build 121，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起

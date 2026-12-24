@@ -198,21 +198,34 @@ fun DetailEpisodeRail(
                 )
             }
         } else {
-            val resumeGuid = remember(episodes) {
-                val hasHistory = episodes.any { it.watched || it.watchedSec > 5.0 }
-                episodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }?.guid
-                    ?: if (hasHistory) episodes.firstOrNull { !it.watched }?.guid else null
+            val effectiveEpisodes = episodes.map { ep ->
+                val progOv = com.anibox.mobile.ui.components.MediaActionStateBus.progressOverrides[ep.guid]
+                val watchedOv = com.anibox.mobile.ui.components.MediaActionStateBus.watchedOverrides[ep.guid]
+                if (progOv == null && watchedOv == null) {
+                    ep
+                } else {
+                    ep.copy(
+                        watchedSec = progOv?.watchedSec ?: ep.watchedSec,
+                        durationSec = progOv?.durationSec ?: ep.durationSec,
+                        watched = watchedOv ?: ep.watched,
+                    )
+                }
+            }
+            val resumeGuid = remember(effectiveEpisodes) {
+                val hasHistory = effectiveEpisodes.any { it.watched || it.watchedSec > 5.0 }
+                effectiveEpisodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }?.guid
+                    ?: if (hasHistory) effectiveEpisodes.firstOrNull { !it.watched }?.guid else null
             }
             val listState = rememberLazyListState()
             var lastAutoScrollKey by remember { mutableStateOf<String?>(null) }
 
-            LaunchedEffect(selectedSeason?.guid, episodes.size, resumeGuid) {
-                if (episodes.isEmpty()) return@LaunchedEffect
+            LaunchedEffect(selectedSeason?.guid, effectiveEpisodes.size, resumeGuid) {
+                if (effectiveEpisodes.isEmpty()) return@LaunchedEffect
                 val scrollKey = "${selectedSeason?.guid}:$resumeGuid"
                 if (scrollKey == lastAutoScrollKey) return@LaunchedEffect
                 lastAutoScrollKey = scrollKey
                 val targetIndex = if (resumeGuid != null) {
-                    episodes.indexOfFirst { it.guid == resumeGuid }.coerceAtLeast(0)
+                    effectiveEpisodes.indexOfFirst { it.guid == resumeGuid }.coerceAtLeast(0)
                 } else {
                     0
                 }
@@ -224,7 +237,7 @@ fun DetailEpisodeRail(
                 contentPadding = PaddingValues(horizontal = AniBoxSpace.lg),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(episodes, key = { it.guid }) { ep ->
+                items(effectiveEpisodes, key = { it.guid }) { ep ->
                     val isResume = ep.guid == resumeGuid
                     val heading = formatEpisodeHeading(ep)
                     val overview = ep.overview.replace("\n", " ").trim()
@@ -446,7 +459,18 @@ fun DetailEpisodeRail(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(episodes, key = { it.guid }) { ep ->
+                    items(episodes, key = { it.guid }) { rawEp ->
+                        val progOv = com.anibox.mobile.ui.components.MediaActionStateBus.progressOverrides[rawEp.guid]
+                        val watchedOv = com.anibox.mobile.ui.components.MediaActionStateBus.watchedOverrides[rawEp.guid]
+                        val ep = if (progOv == null && watchedOv == null) {
+                            rawEp
+                        } else {
+                            rawEp.copy(
+                                watchedSec = progOv?.watchedSec ?: rawEp.watchedSec,
+                                durationSec = progOv?.durationSec ?: rawEp.durationSec,
+                                watched = watchedOv ?: rawEp.watched,
+                            )
+                        }
                         val activeBg = when {
                             ep.watchedSec > 5.0 && !ep.watched -> palette.primary.copy(alpha = 0.22f)
                             ep.watched -> palette.bg2.copy(alpha = 0.65f)

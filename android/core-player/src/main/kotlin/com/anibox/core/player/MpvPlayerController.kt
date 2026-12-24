@@ -246,6 +246,7 @@ class MpvPlayerController(
                     }
                     refreshTracks()
                     refreshVideoDimensions()
+                    reapplyVisualAdjustmentsToMpv()
                     checkAndHandleDolbyVision()
                     scheduleVideoWatchdog(playbackGen.get())
                     MobilePlayTracer.log(
@@ -551,6 +552,7 @@ class MpvPlayerController(
         }
         instance.setPropertyString("vo", _state.value.backend.vo)
         instance.setPropertyString("force-window", "yes")
+        reapplyVisualAdjustmentsToMpv()
         if (pausedWaitingSurface && playerActive) {
             pausedWaitingSurface = false
             runCatching { instance.setPropertyBoolean("pause", false) }
@@ -886,6 +888,14 @@ class MpvPlayerController(
     }
 
     fun setAspectMode(mode: VideoAspectMode) {
+        _state.value = _state.value.copy(aspectMode = mode)
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            return
+        }
+        applyAspectModeToMpv(mode)
+    }
+
+    private fun applyAspectModeToMpv(mode: VideoAspectMode) {
         val instance = mpv ?: return
         when (mode) {
             VideoAspectMode.FIT -> {
@@ -910,7 +920,6 @@ class MpvPlayerController(
                 instance.setPropertyString("keepaspect", "no")
             }
         }
-        _state.value = _state.value.copy(aspectMode = mode)
     }
 
     fun togglePause() {
@@ -1403,16 +1412,42 @@ class MpvPlayerController(
         saturation: Int = _state.value.saturation,
         gamma: Int = _state.value.gamma,
     ) {
-        val instance = mpv ?: return
         val b = brightness.coerceIn(-50, 50)
         val c = contrast.coerceIn(-50, 50)
         val s = saturation.coerceIn(-50, 50)
         val g = gamma.coerceIn(-50, 50)
-        instance.setPropertyInt("brightness", b)
-        instance.setPropertyInt("contrast", c)
-        instance.setPropertyInt("saturation", s)
-        instance.setPropertyInt("gamma", g)
         _state.value = _state.value.copy(brightness = b, contrast = c, saturation = s, gamma = g)
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            if (b != 0 || c != 0 || s != 0 || g != 0) {
+                emitFallbackNotice("当前为 ExoPlayer 直通内核，色彩调节需切至 libmpv 生效")
+            }
+            return
+        }
+        applyColorEqToMpv(b, c, s, g)
+    }
+
+    private fun applyColorEqToMpv(b: Int, c: Int, s: Int, g: Int) {
+        val instance = mpv ?: return
+        // libmpv 的 brightness/contrast/saturation/gamma 为浮点选项，优先走 setPropertyDouble，
+        // 避免部分构建下 MPV_FORMAT_INT64 类型不匹配导致静默失效。
+        runCatching { instance.setPropertyDouble("brightness", b.toDouble()) }
+            .onFailure { runCatching { instance.setPropertyString("brightness", b.toString()) } }
+        runCatching { instance.setPropertyDouble("contrast", c.toDouble()) }
+            .onFailure { runCatching { instance.setPropertyString("contrast", c.toString()) } }
+        runCatching { instance.setPropertyDouble("saturation", s.toDouble()) }
+            .onFailure { runCatching { instance.setPropertyString("saturation", s.toString()) } }
+        runCatching { instance.setPropertyDouble("gamma", g.toDouble()) }
+            .onFailure { runCatching { instance.setPropertyString("gamma", g.toString()) } }
+    }
+
+    private fun reapplyVisualAdjustmentsToMpv() {
+        val st = _state.value
+        if (st.aspectMode != VideoAspectMode.FIT) {
+            applyAspectModeToMpv(st.aspectMode)
+        }
+        if (st.brightness != 0 || st.contrast != 0 || st.saturation != 0 || st.gamma != 0) {
+            applyColorEqToMpv(st.brightness, st.contrast, st.saturation, st.gamma)
+        }
     }
 
     fun resetColorEq() = setColorEq(0, 0, 0, 0)

@@ -94,6 +94,7 @@ fun DetailScreen(
     session: FnSession,
     repository: FnMediaRepository,
     seedItem: FnMediaItem? = null,
+    refreshSignal: Int = 0,
     onBack: () -> Unit,
     onPlayGuid: (String, List<FnEpisode>, String?) -> Unit,
     onPlayDirect: (PlaybackRequest, OnlinePlayContext) -> Unit = { _, _ -> },
@@ -293,13 +294,65 @@ fun DetailScreen(
         }
     }
 
-    val defaultPlayGuid = remember(detail, episodes) {
+    // 播放器退出或进度上报后静默刷新详情与选集进度（不清空列表、不转圈闪烁、保留已补齐的 TMDB 剧照与标题）
+    LaunchedEffect(refreshSignal) {
+        if (refreshSignal <= 0 || isDiscoverOnly) return@LaunchedEffect
+        runCatching {
+            val latestItem = repository.fetchItemDetail(session, itemGuid)
+            if (latestItem != null) {
+                detail = latestItem
+            }
+            val curType = latestItem?.type ?: detail?.type
+            if (curType == "Video" && !latestItem?.parentGuid.isNullOrBlank()) {
+                val latestFolder = repository.fetchFolderVideos(session, latestItem!!.parentGuid)
+                if (latestFolder.isNotEmpty()) {
+                    episodes = latestFolder
+                }
+            } else {
+                val season = selectedSeason
+                if (season != null) {
+                    val latestEps = repository.fetchEpisodes(session, season.guid)
+                    if (latestEps.isNotEmpty()) {
+                        val existingByGuid = episodes.associateBy { it.guid }
+                        episodes = latestEps.map { fresh ->
+                            val prev = existingByGuid[fresh.guid]
+                            if (prev != null) {
+                                fresh.copy(
+                                    title = prev.title.ifBlank { fresh.title },
+                                    overview = prev.overview.ifBlank { fresh.overview },
+                                    stillPath = prev.stillPath ?: fresh.stillPath,
+                                )
+                            } else {
+                                fresh
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val effectiveEpisodes = episodes.map { ep ->
+        val progOv = com.anibox.mobile.ui.components.MediaActionStateBus.progressOverrides[ep.guid]
+        val watchedOv = com.anibox.mobile.ui.components.MediaActionStateBus.watchedOverrides[ep.guid]
+        if (progOv == null && watchedOv == null) {
+            ep
+        } else {
+            ep.copy(
+                watchedSec = progOv?.watchedSec ?: ep.watchedSec,
+                durationSec = progOv?.durationSec ?: ep.durationSec,
+                watched = watchedOv ?: ep.watched,
+            )
+        }
+    }
+
+    val defaultPlayGuid = remember(detail, effectiveEpisodes) {
         if (detail?.type == "Video") {
             detail?.guid ?: itemGuid
         } else {
-            val resumeEp = episodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }
-                ?: episodes.firstOrNull { !it.watched }
-                ?: episodes.firstOrNull()
+            val resumeEp = effectiveEpisodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }
+                ?: effectiveEpisodes.firstOrNull { !it.watched }
+                ?: effectiveEpisodes.firstOrNull()
             resumeEp?.guid ?: detail?.guid ?: itemGuid
         }
     }
@@ -316,14 +369,27 @@ fun DetailScreen(
         loadingStream = false
     }
 
-    val playBtnLabel = remember(detail, episodes) {
-        if (detail?.type == "Video") {
-            "立即播放"
+    val detailProgressOv = com.anibox.mobile.ui.components.MediaActionStateBus.progressOverrides[detail?.guid ?: itemGuid]
+    val detailWatchedOv = com.anibox.mobile.ui.components.MediaActionStateBus.watchedOverrides[detail?.guid ?: itemGuid]
+    val playBtnLabel = remember(detail, effectiveEpisodes, detailProgressOv, detailWatchedOv) {
+        val effectiveDetailSec = detailProgressOv?.watchedSec ?: (detail?.watchedSec ?: 0.0)
+        val effectiveDetailWatched = detailWatchedOv ?: (detail?.watched == true)
+        if (detail?.type == "Video" || (detail?.type == "Movie" && effectiveEpisodes.isEmpty())) {
+            if (effectiveDetailSec > 5.0 && !effectiveDetailWatched) {
+                val totalSec = effectiveDetailSec.toInt()
+                val h = totalSec / 3600
+                val m = (totalSec % 3600) / 60
+                val s = totalSec % 60
+                val timeStr = if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%02d:%02d", m, s)
+                "继续播放 $timeStr"
+            } else {
+                "立即播放"
+            }
         } else {
-            val resumeEp = episodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }
+            val resumeEp = effectiveEpisodes.lastOrNull { it.watchedSec > 5.0 && !it.watched }
             when {
                 resumeEp != null -> "继续播放 第 ${resumeEp.episodeNumber} 集"
-                episodes.isNotEmpty() -> "播放 第 ${episodes.first().episodeNumber} 集"
+                effectiveEpisodes.isNotEmpty() -> "播放 第 ${effectiveEpisodes.first().episodeNumber} 集"
                 else -> "立即播放"
             }
         }

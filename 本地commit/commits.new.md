@@ -25946,3 +25946,14 @@ esourcespp.asar`
   3. `TvboxSourceStore` 升级自动迁移逻辑：老版本升级后自动将同名内置源刷新为新域名与新版 `spider.jar`（保留用户启用开关与自定义源，去重旧版重复项）
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/BuiltinTvboxSources.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/TvboxSourceStore.kt`、`android/app-mobile/build-number.properties`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 93 → 94）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,108,250 字节，SHA-256 `6B8BBEBC63EDFD20ABC02F1FEBC168B876B1B14AC90DA7206449E57670E62339`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+
+## lc-3025 / mobile 1.31 (build 95) — 修复画面调节失效与退出播放后详情页进度不显示
+
+- 时间：2026-12-24 14:09
+- 摘要：
+  1. `MpvPlayerController`：色彩微调（亮度/对比度/饱和度/伽马）改用 `setPropertyDouble`（带字符串回退），避免 `MPV_FORMAT_INT64` 与浮点选项不匹配静默失效；`FILE_LOADED` 与 `attachSurface` 恢复 `vo` 后自动重放画面比例与色彩调节；ExoPlayer 直通模式下调节色彩给出明确切至 libmpv 提示
+  2. `PlayerScreen`：ExoPlayer 直通模式下为 `SurfaceView` 外层增加 `BoxWithConstraints` 动态比例容器，按 `VideoAspectMode`（适应/铺满/16:9/拉伸）与真实视频宽高比实时调整尺寸与裁切
+  3. `PlayerScreen` + `MediaActionStateBus`：在 `handleExit` 停止解码器前抢先快照最新进度并立即写入 `MediaActionStateBus.recordProgress` 且异步上报飞牛，彻底消除 `stopIfGeneration` 清零 `positionSec` 导致退出进度丢失的竞态
+  4. `AppShell` + `DetailScreen` + `DetailEpisodeRail`：新增 `detailRefreshSignal` 通知底层保活详情页静默刷新 `detail` 与 `episodes`（保留 TMDB 剧照/标题不闪烁），并优先叠加 `MediaActionStateBus.progressOverrides`，实现退出播放器 0ms 瞬时展示剧集进度条与电影/单集「继续播放」按钮
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/MediaCardActionSheet.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailEpisodeRail.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 94 → 95）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,118,234 字节，SHA-256 `CDE0BF832B262DD6C7C39175595D0F953A1E735C20C38A7FD2B064BAC5457172`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面

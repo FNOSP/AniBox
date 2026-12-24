@@ -24,8 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import com.anibox.mobile.ui.components.AniBoxAnimatedIcon
+import com.anibox.mobile.ui.components.IconMotionStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -156,10 +157,12 @@ fun TabletTopCapsule(
                         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
+                        AniBoxAnimatedIcon(
                             imageVector = item.icon,
                             contentDescription = item.label,
                             tint = tint,
+                            triggerKey = if (selected) item.tab.name else false,
+                            style = if (item.tab == MainTab.DISCOVER) IconMotionStyle.WIGGLE else IconMotionStyle.BOUNCE,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(

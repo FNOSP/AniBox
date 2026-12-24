@@ -510,7 +510,7 @@ fun BottomNavBar(
                     AniBoxAnimatedIcon(
                         imageVector = if (isNovel) Icons.Rounded.Movie else Icons.Rounded.AutoStories,
                         contentDescription = if (isNovel) "切换至影视模式" else "切换至轻小说模式",
-                        tint = if (isDark) Color.White else palette.accent,
+                        tint = if (isDark) Color.White else Color.Black,
                         triggerKey = isNovel,
                         style = IconMotionStyle.BOUNCE,
                         modifier = Modifier.size(23.dp),

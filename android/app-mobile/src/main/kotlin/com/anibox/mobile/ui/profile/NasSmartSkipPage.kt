@@ -6,17 +6,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -36,18 +36,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.core.model.FnSession
+import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.glasmioPressScale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private enum class MobileSkipTab(val label: String) {
-    LOCAL("本地剧集"),
-    RESULTS("任务与结果"),
-    EXCLUDED("已排除网盘"),
-    SETTINGS("跳过设置"),
-}
 
 private fun formatSec(sec: Double): String {
     if (!sec.isFinite() || sec <= 0.0) return "--:--"
@@ -81,12 +78,34 @@ private fun statusLabel(st: String): String = when (st) {
     else -> st.ifBlank { "空闲" }
 }
 
+private fun normalizeTitleKey(raw: String): String =
+    raw.lowercase()
+        .replace(Regex("[\\s·•・:：\\-—_()（）\\[\\]【】]"), "")
+        .trim()
+
+private fun NasServiceStore.RemoteLocalSeries.totalEpisodes(): Int =
+    seasons.sumOf { it.episodeCount }
+
+private fun NasServiceStore.RemoteLocalSeries.analyzedEpisodes(): Int =
+    seasons.sumOf { it.analyzedCount }
+
+private fun NasServiceStore.RemoteLocalSeries.analysisCategory(): LocalSeriesFilter {
+    val total = totalEpisodes()
+    val done = analyzedEpisodes()
+    return when {
+        done <= 0 -> LocalSeriesFilter.UNANALYZED
+        total > 0 && done >= total -> LocalSeriesFilter.ANALYZED
+        else -> LocalSeriesFilter.PARTIAL
+    }
+}
+
 /**
- * 手机端「NAS 片头片尾分析」二级管理页（与 Web / 桌面端全功能同步）。
+ * 手机端「NAS 片头片尾分析」二级管理页（左封面右数据布局 + 单行液态玻璃分段栏 + 筛选与排序）。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NasSmartSkipPage(
+    session: FnSession? = null,
+    repository: FnMediaRepository? = null,
     onOpenNasSettings: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -96,9 +115,15 @@ fun NasSmartSkipPage(
     val store = remember(context) { NasServiceStore(context) }
 
     var tab by remember { mutableStateOf(MobileSkipTab.LOCAL) }
+    var localFilter by remember { mutableStateOf(LocalSeriesFilter.ALL) }
+    var localSort by remember { mutableStateOf(LocalSeriesSort.UNANALYZED_FIRST) }
+
     var snap by remember { mutableStateOf<NasServiceStore.RemoteSkipListSnapshot?>(null) }
     var localSeries by remember { mutableStateOf<List<NasServiceStore.RemoteLocalSeries>>(emptyList()) }
     var excludedSeries by remember { mutableStateOf<List<NasServiceStore.RemoteExcludedSeries>>(emptyList()) }
+    var posterByGuid by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var posterByTitle by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
     var loading by remember { mutableStateOf(true) }
     var scanning by remember { mutableStateOf(false) }
     var connectErr by remember { mutableStateOf<String?>(null) }
@@ -114,6 +139,17 @@ fun NasSmartSkipPage(
 
     fun toast(msg: String) {
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    fun resolvePoster(guid: String, title: String): String? {
+        if (guid.isNotBlank()) {
+            posterByGuid[guid]?.let { return it }
+        }
+        val key = normalizeTitleKey(title)
+        if (key.isNotEmpty()) {
+            posterByTitle[key]?.let { return it }
+        }
+        return null
     }
 
     fun reloadList(silent: Boolean = false) {
@@ -144,6 +180,27 @@ fun NasSmartSkipPage(
         }
     }
 
+    // 加载飞牛媒体库海报映射（仅走本地缓存，秒级命中）
+    LaunchedEffect(session?.token, repository) {
+        if (session != null && repository != null) {
+            runCatching {
+                val items = repository.fetchAllLibraryItems(session, force = false)
+                val byGuid = HashMap<String, String>(items.size)
+                val byTitle = HashMap<String, String>(items.size)
+                items.forEach { item ->
+                    val p = item.posterPath?.takeIf { it.isNotBlank() }
+                        ?: item.backdropPath?.takeIf { it.isNotBlank() }
+                        ?: return@forEach
+                    if (item.guid.isNotBlank()) byGuid[item.guid] = p
+                    val tk = normalizeTitleKey(item.title)
+                    if (tk.isNotEmpty() && !byTitle.containsKey(tk)) byTitle[tk] = p
+                }
+                posterByGuid = byGuid
+                posterByTitle = byTitle
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         reloadList(false)
         runScan(false, true)
@@ -157,8 +214,51 @@ fun NasSmartSkipPage(
         }
     }
 
+    val filterCounts = remember(localSeries) {
+        val unanalyzed = localSeries.count { it.analysisCategory() == LocalSeriesFilter.UNANALYZED }
+        val analyzed = localSeries.count { it.analysisCategory() == LocalSeriesFilter.ANALYZED }
+        val partial = localSeries.count { it.analysisCategory() == LocalSeriesFilter.PARTIAL }
+        mapOf(
+            LocalSeriesFilter.ALL to localSeries.size,
+            LocalSeriesFilter.UNANALYZED to unanalyzed,
+            LocalSeriesFilter.ANALYZED to analyzed,
+            LocalSeriesFilter.PARTIAL to partial,
+        )
+    }
+
+    val displayedLocalSeries = remember(localSeries, localFilter, localSort) {
+        val filtered = when (localFilter) {
+            LocalSeriesFilter.ALL -> localSeries
+            else -> localSeries.filter { it.analysisCategory() == localFilter }
+        }
+        when (localSort) {
+            LocalSeriesSort.UNANALYZED_FIRST -> filtered.sortedWith(
+                compareBy<NasServiceStore.RemoteLocalSeries> {
+                    when (it.analysisCategory()) {
+                        LocalSeriesFilter.UNANALYZED -> 0
+                        LocalSeriesFilter.PARTIAL -> 1
+                        LocalSeriesFilter.ANALYZED -> 2
+                        else -> 3
+                    }
+                }.thenByDescending { it.totalEpisodes() },
+            )
+            LocalSeriesSort.ANALYZED_FIRST -> filtered.sortedWith(
+                compareBy<NasServiceStore.RemoteLocalSeries> {
+                    when (it.analysisCategory()) {
+                        LocalSeriesFilter.ANALYZED -> 0
+                        LocalSeriesFilter.PARTIAL -> 1
+                        LocalSeriesFilter.UNANALYZED -> 2
+                        else -> 3
+                    }
+                }.thenByDescending { it.analyzedEpisodes() },
+            )
+            LocalSeriesSort.EPISODE_DESC -> filtered.sortedByDescending { it.totalEpisodes() }
+            LocalSeriesSort.TITLE_ASC -> filtered.sortedBy { it.title }
+        }
+    }
+
     ProfileSubPageScaffold(
-        title = "NAS 片头片尾分析",
+        title = "片头片尾分析",
         onBack = onDismiss,
     ) {
         if (connectErr != null) {
@@ -190,80 +290,35 @@ fun NasSmartSkipPage(
             return@ProfileSubPageScaffold
         }
 
-        // 顶部状态概览 + 分页胶囊
-        SettingsGroupCard {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (snap?.ffmpegReady == true) "NAS ffmpeg 已就绪" else "NAS 未检测到 ffmpeg",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (snap?.ffmpegReady == true) Color(0xFF30D158) else Color(0xFFFF9F0A),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.bg2.copy(alpha = 0.8f))
-                                .clickable(enabled = !scanning) { runScan(force = true, silent = false) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text(if (scanning) "筛选中…" else "重新扫描", fontSize = 12.sp, color = palette.text0)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.bg2.copy(alpha = 0.8f))
-                                .clickable(enabled = !loading) { reloadList(false) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text("刷新", fontSize = 12.sp, color = palette.text0)
-                        }
-                    }
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    MobileSkipTab.entries.forEach { item ->
-                        val active = tab == item
-                        val badge = when (item) {
-                            MobileSkipTab.LOCAL -> " ${localSeries.size}"
-                            MobileSkipTab.RESULTS -> " ${snap?.segments?.size ?: 0}"
-                            MobileSkipTab.EXCLUDED -> " ${excludedSeries.size}"
-                            MobileSkipTab.SETTINGS -> ""
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) palette.primary else palette.bg2.copy(alpha = 0.7f))
-                                .clickable { tab = item }
-                                .padding(horizontal = 11.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = "${item.label}$badge",
-                                fontSize = 12.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (active) Color.White else palette.text0,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        // 重新设计的顶部状态条 + 单行液态玻璃分段栏
+        NasSmartSkipHeaderCard(
+            ffmpegReady = snap?.ffmpegReady == true,
+            scanning = scanning,
+            loading = loading,
+            activeTab = tab,
+            localCount = localSeries.size,
+            resultCount = snap?.segments?.size ?: 0,
+            excludedCount = excludedSeries.size,
+            onSelectTab = { tab = it },
+            onScan = { runScan(force = true, silent = false) },
+            onRefresh = { reloadList(false) },
+        )
 
         when (tab) {
             MobileSkipTab.LOCAL -> {
+                if (localSeries.isNotEmpty()) {
+                    NasSmartSkipFilterSortBar(
+                        filter = localFilter,
+                        sort = localSort,
+                        counts = filterCounts,
+                        onSelectFilter = { localFilter = it },
+                        onCycleSort = {
+                            val entries = LocalSeriesSort.entries
+                            localSort = entries[(entries.indexOf(localSort) + 1) % entries.size]
+                        },
+                    )
+                }
+
                 if (scanning && localSeries.isEmpty()) {
                     SettingsGroupCard {
                         Row(
@@ -287,83 +342,193 @@ fun NasSmartSkipPage(
                             modifier = Modifier.padding(16.dp),
                         )
                     }
+                } else if (displayedLocalSeries.isEmpty()) {
+                    SettingsGroupCard {
+                        Text(
+                            text = "当前筛选「${localFilter.label}」下暂无剧集",
+                            fontSize = 13.sp,
+                            color = palette.text1,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
                 } else {
                     val taskMap = snap?.tasks?.associateBy { it.guid }.orEmpty()
-                    localSeries.forEach { series ->
+                    displayedLocalSeries.forEach { series ->
+                        val totalEp = series.totalEpisodes()
+                        val doneEp = series.analyzedEpisodes()
+                        val ratio = if (totalEp > 0) (doneEp.toFloat() / totalEp).coerceIn(0f, 1f) else 0f
+                        val cat = series.analysisCategory()
+                        val statusText = when (cat) {
+                            LocalSeriesFilter.ANALYZED -> "已分析"
+                            LocalSeriesFilter.PARTIAL -> "部分分析"
+                            else -> "未分析"
+                        }
+                        val statusColor = when (cat) {
+                            LocalSeriesFilter.ANALYZED -> Color(0xFF30D158)
+                            LocalSeriesFilter.PARTIAL -> Color(0xFFFF9F0A)
+                            else -> palette.text2
+                        }
+
                         SettingsGroupCard {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top,
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                // 左侧 2:3 剧集封面
+                                NasSmartSkipPosterThumb(
+                                    title = series.title,
+                                    posterPath = resolvePoster(series.seriesGuid, series.title),
+                                    repository = repository,
+                                    session = session,
+                                    width = 72.dp,
+                                    height = 104.dp,
+                                    cornerRadius = 10.dp,
+                                )
+
+                                // 右侧数据与操作区
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        text = series.title,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.text0,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = series.fsType.ifBlank { "local" },
-                                        fontSize = 11.sp,
-                                        color = Color(0xFF30D158),
-                                    )
-                                }
-                                series.seasons.forEach { sea ->
-                                    val task = taskMap[sea.seasonGuid]
-                                    val running = task?.status == "PENDING" || task?.status == "RUNNING"
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${sea.title}（已分析 ${sea.analyzedCount}/${sea.episodeCount} 集）",
-                                                fontSize = 12.sp,
-                                                color = palette.text1,
-                                            )
-                                            if (running && task != null) {
-                                                Text(
-                                                    text = "${statusLabel(task.status)} ${task.progress}%",
-                                                    fontSize = 11.sp,
-                                                    color = palette.primary,
-                                                )
-                                            }
-                                        }
+                                        Text(
+                                            text = series.title,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.text0,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (sea.analyzedCount == 0) palette.primary else palette.bg2)
-                                                .clickable(enabled = !running && snap?.ffmpegReady == true) {
-                                                    scope.launch {
-                                                        store.analyzeSeason(
-                                                            seasonGuid = sea.seasonGuid,
-                                                            seriesTitle = series.title,
-                                                            seasonTitle = sea.title,
-                                                            force = sea.analyzedCount > 0,
-                                                        ).onSuccess { cnt ->
-                                                            toast("已入队分析（本地 $cnt 集）")
-                                                            reloadList(true)
-                                                        }.onFailure { e ->
-                                                            toast(e.message ?: "提交失败")
-                                                        }
-                                                    }
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(statusColor.copy(alpha = 0.14f))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
                                         ) {
                                             Text(
-                                                text = if (running) "${task?.progress ?: 0}%" else if (sea.analyzedCount > 0) "重扫" else "分析",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = if (sea.analyzedCount == 0) Color.White else palette.text0,
+                                                text = statusText,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = statusColor,
                                             )
+                                        }
+                                    }
+
+                                    // 元数据摘要 + 进度条
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            val meta = buildList {
+                                                if (series.year.isNotBlank()) add(series.year)
+                                                add("${series.seasons.size} 季")
+                                                add(series.fsType.ifBlank { "local" })
+                                            }.joinToString("  ")
+                                            Text(meta, fontSize = 11.5.sp, color = palette.text2)
+                                            Text(
+                                                text = "$doneEp / $totalEp 集",
+                                                fontSize = 11.5.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.text1,
+                                            )
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { ratio },
+                                            color = statusColor,
+                                            trackColor = palette.bg2.copy(alpha = 0.65f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(99.dp)),
+                                        )
+                                    }
+
+                                    // 各季明细与分析按钮
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        series.seasons.forEach { sea ->
+                                            val task = taskMap[sea.seasonGuid]
+                                            val running = task?.status == "PENDING" || task?.status == "RUNNING"
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(palette.bg2.copy(alpha = 0.45f))
+                                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = sea.title,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = palette.text0,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = if (running && task != null) {
+                                                            "${statusLabel(task.status)} ${task.progress}%"
+                                                        } else {
+                                                            "已分析 ${sea.analyzedCount}/${sea.episodeCount} 集"
+                                                        },
+                                                        fontSize = 11.sp,
+                                                        color = if (running) palette.primary else palette.text2,
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                val isPrimaryBtn = sea.analyzedCount == 0 && !running
+                                                Box(
+                                                    modifier = Modifier
+                                                        .glasmioPressScale(0.95f)
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(
+                                                            if (isPrimaryBtn) {
+                                                                if (palette.isDark) Color(0xFFF2F2F2) else Color(0xFF1C1D1B)
+                                                            } else {
+                                                                palette.bg2
+                                                            },
+                                                        )
+                                                        .clickable(enabled = !running && snap?.ffmpegReady == true) {
+                                                            scope.launch {
+                                                                store.analyzeSeason(
+                                                                    seasonGuid = sea.seasonGuid,
+                                                                    seriesTitle = series.title,
+                                                                    seasonTitle = sea.title,
+                                                                    force = sea.analyzedCount > 0,
+                                                                ).onSuccess { cnt ->
+                                                                    toast("已入队分析（本地 $cnt 集）")
+                                                                    reloadList(true)
+                                                                }.onFailure { e ->
+                                                                    toast(e.message ?: "提交失败")
+                                                                }
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                                                ) {
+                                                    Text(
+                                                        text = if (running) "${task?.progress ?: 0}%" else if (sea.analyzedCount > 0) "重扫" else "分析",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (isPrimaryBtn) {
+                                                            if (palette.isDark) Color(0xFF141413) else Color.White
+                                                        } else {
+                                                            palette.text0
+                                                        },
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -437,8 +602,8 @@ fun NasSmartSkipPage(
                 } else {
                     groups.forEach { (key, list) ->
                         val first = list.first()
-                        val title = listOf(first.seriesTitle, first.seasonTitle).filter { it.isNotBlank() }.joinToString(" / ")
-                            .ifBlank { "剧集分组 ${key.take(8)}" }
+                        val seriesName = first.seriesTitle.ifBlank { "剧集分组 ${key.take(8)}" }
+                        val seasonName = first.seasonTitle
                         val expanded = expandedGroups[key] == true
                         val introHit = list.count { it.introEnd > it.introStart }
                         val outroHit = list.count { it.creditsEnd > it.creditsStart }
@@ -447,60 +612,109 @@ fun NasSmartSkipPage(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.text0)
-                                Text(
-                                    text = "已分析 ${list.size} 集，片头 $introHit/${list.size}，片尾 $outroHit/${list.size}",
-                                    fontSize = 12.sp,
-                                    color = palette.text1,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(palette.primary.copy(alpha = 0.14f))
-                                            .clickable {
-                                                expandedGroups = expandedGroups + (key to !expanded)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                // 左封面 + 右结果数据
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    NasSmartSkipPosterThumb(
+                                        title = seriesName,
+                                        posterPath = resolvePoster(first.seasonGuid, seriesName),
+                                        repository = repository,
+                                        session = session,
+                                        width = 64.dp,
+                                        height = 92.dp,
+                                        cornerRadius = 9.dp,
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Text(
-                                            text = if (expanded) "收起明细" else "展开查看 / 编辑",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = palette.primary,
+                                            text = seriesName,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.text0,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                    }
-                                    if (first.seasonGuid.isNotBlank()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFFFF453A).copy(alpha = 0.12f))
-                                                .clickable {
-                                                    scope.launch {
-                                                        store.deleteSkipCache(seasonGuid = first.seasonGuid).onSuccess {
-                                                            toast("已清除本季缓存")
-                                                            reloadList(true)
-                                                        }
+                                        if (seasonName.isNotBlank()) {
+                                            Text(
+                                                text = seasonName,
+                                                fontSize = 12.sp,
+                                                color = palette.text2,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                text = "片头 $introHit/${list.size}",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color(0xFF30D158),
+                                            )
+                                            Text(
+                                                text = "片尾 $outroHit/${list.size}",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.primary,
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .glasmioPressScale(0.95f)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(palette.bg2.copy(alpha = 0.75f))
+                                                    .clickable {
+                                                        expandedGroups = expandedGroups + (key to !expanded)
                                                     }
+                                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (expanded) "收起明细" else "查看 / 微调",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = palette.text0,
+                                                )
+                                            }
+                                            if (first.seasonGuid.isNotBlank()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .glasmioPressScale(0.95f)
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(Color(0xFFFF453A).copy(alpha = 0.12f))
+                                                        .clickable {
+                                                            scope.launch {
+                                                                store.deleteSkipCache(seasonGuid = first.seasonGuid).onSuccess {
+                                                                    toast("已清除本季缓存")
+                                                                    reloadList(true)
+                                                                }
+                                                            }
+                                                        }
+                                                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                                                ) {
+                                                    Text("清除本季", fontSize = 11.5.sp, color = Color(0xFFFF453A))
                                                 }
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        ) {
-                                            Text("清除本季", fontSize = 12.sp, color = Color(0xFFFF453A))
+                                            }
                                         }
                                     }
                                 }
 
                                 if (expanded) {
+                                    HorizontalDivider(color = palette.divider.copy(alpha = 0.5f))
                                     list.forEach { seg ->
                                         val isEditing = editingEp == seg.episodeGuid
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(10.dp))
-                                                .background(palette.bg2.copy(alpha = 0.55f))
+                                                .background(palette.bg2.copy(alpha = 0.5f))
                                                 .padding(10.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
@@ -643,20 +857,43 @@ fun NasSmartSkipPage(
                         )
                     }
                 } else {
-                    SettingsGroupCard {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            excludedSeries.forEach { ex ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                    excludedSeries.forEach { ex ->
+                        SettingsGroupCard {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                NasSmartSkipPosterThumb(
+                                    title = ex.title,
+                                    posterPath = resolvePoster(ex.seriesGuid, ex.title),
+                                    repository = repository,
+                                    session = session,
+                                    width = 48.dp,
+                                    height = 68.dp,
+                                    cornerRadius = 8.dp,
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text(ex.title, fontSize = 13.sp, color = palette.text0, modifier = Modifier.weight(1f))
-                                    Text(ex.reason, fontSize = 12.sp, color = palette.text1)
+                                    Text(
+                                        text = ex.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.text0,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = ex.reason,
+                                        fontSize = 12.sp,
+                                        color = palette.text2,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }

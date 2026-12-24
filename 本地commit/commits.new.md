@@ -25967,3 +25967,12 @@ esourcespp.asar`
   3. `PolarisOnlinePanel.tsx` & `WebrsPanel.tsx`：订阅 `webrs-search-chunk` 实现“先搜出来的先展示”增量渲染；新版 Polaris 面板收到首个命中源立即自动展开选集（失败时自动顺延尝试下一个命中源），顶栏实时展示已命中源数与完成进度
 - 主要文件：`src-tauri/src/builtin_maccms.json`、`src-tauri/src/webrs.rs`、`src/components/detail/polaris/PolarisOnlinePanel.tsx`、`src/components/webrs/WebrsPanel.tsx`
 - 验证：`npx tsc --noEmit` 0 错误通过；`cargo check`（`src-tauri`）0 错误通过
+
+## lc-3027 / mobile 1.31 (build 96) — 彻底修复双内核画面比例调节失效
+
+- 时间：2026-12-24 16:55
+- 摘要：
+  1. `MpvPlayerController`：画面比例属性改用原生强类型（`setPropertyBoolean("keepaspect", ...)` + `setPropertyDouble("panscan", ...)` + `setPropertyDouble("video-zoom", 0.0)`），并在切换比例时同步刷新 `android-surface-size`；针对 Android `vo=gpu-next` 下 `keepaspect=no` 易被忽略的问题，`STRETCH` 模式直接将 `video-aspect-override` 设为容器真实像素宽高比 `${w}:${h}` 强制铺满不裁切，屏幕尺寸变化时同步重算
+  2. `PlayerScreen`：ExoPlayer 直通模式下改用 `Modifier.requiredSize(...)` 替代 `Modifier.width/height`（突破父容器 `maxWidth/maxHeight` 限制），配合外层 `clipToBounds()` 让「适应 / 铺满 / 16:9 / 拉伸」全部真实生效
+- 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 95 → 96）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,119,474 字节，SHA-256 `54721652CA5F6A7CB28A03595F6BDEE30FAE73C4ABE7638D6DB4C5C1F8096B9C`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面

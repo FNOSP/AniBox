@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
@@ -1389,24 +1390,25 @@ fun FullPlayerScreen(
                         VideoAspectMode.STRETCH -> Modifier.fillMaxSize()
                         VideoAspectMode.FIT -> {
                             if (videoRatio > containerRatio) {
-                                Modifier.width(maxWidth).height((cW / videoRatio).dp)
+                                Modifier.requiredSize(width = maxWidth, height = (cW / videoRatio).dp)
                             } else {
-                                Modifier.width((cH * videoRatio).dp).height(maxHeight)
+                                Modifier.requiredSize(width = (cH * videoRatio).dp, height = maxHeight)
                             }
                         }
                         VideoAspectMode.FILL -> {
+                            // 使用 requiredSize 突破父容器 maxWidth/maxHeight 限制，配合外层 clipToBounds 实现等比放大裁切铺满
                             if (videoRatio > containerRatio) {
-                                Modifier.width((cH * videoRatio).dp).height(maxHeight)
+                                Modifier.requiredSize(width = (cH * videoRatio).dp, height = maxHeight)
                             } else {
-                                Modifier.width(maxWidth).height((cW / videoRatio).dp)
+                                Modifier.requiredSize(width = maxWidth, height = (cW / videoRatio).dp)
                             }
                         }
                         VideoAspectMode.RATIO_16_9 -> {
                             val r169 = 16f / 9f
                             if (r169 > containerRatio) {
-                                Modifier.width(maxWidth).height((cW / r169).dp)
+                                Modifier.requiredSize(width = maxWidth, height = (cW / r169).dp)
                             } else {
-                                Modifier.width((cH * r169).dp).height(maxHeight)
+                                Modifier.requiredSize(width = (cH * r169).dp, height = maxHeight)
                             }
                         }
                     }

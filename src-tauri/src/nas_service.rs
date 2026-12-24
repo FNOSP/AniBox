@@ -997,6 +997,50 @@ pub async fn nas_service_debug_danmu(
     })
 }
 
+/// 通用 NAS 片头片尾管理代理命令（白名单仅限 `/api/v1/analysis/*`，走 ABK1_ 防重放签名）。
+#[tauri::command]
+pub async fn nas_service_api_call(
+    state: tauri::State<'_, crate::AppState>,
+    method: String,
+    path: String,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let trimmed_path = path.trim();
+    if !trimmed_path.starts_with("/api/v1/analysis/") {
+        return Err("不允许的 NAS API 路径".into());
+    }
+    let m = method.trim().to_ascii_uppercase();
+    if m != "GET" && m != "POST" {
+        return Err("仅支持 GET / POST".into());
+    }
+    let cfg = state.config.read().await.clone();
+    if !cfg.nas_service_enabled {
+        return Err("请先在「设置 → NAS 服务」中启用并连接 AniBox NAS 服务".into());
+    }
+    let url = normalize_base_url(&cfg.nas_service_url);
+    let code = cfg.nas_service_auth_code.trim().to_string();
+    let iid = cfg.nas_service_instance_id.trim().to_string();
+    if url.is_empty() || code.is_empty() {
+        return Err("尚未配置 NAS 服务地址或 ABK1_ 授权码".into());
+    }
+    let timeout = if trimmed_path.contains("scan-local") || trimmed_path.contains("analyze-season") {
+        Duration::from_secs(60)
+    } else {
+        Duration::from_secs(15)
+    };
+    signed_request::<serde_json::Value>(
+        &url,
+        &code,
+        &iid,
+        &m,
+        trimmed_path,
+        None,
+        body.as_ref(),
+        timeout,
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

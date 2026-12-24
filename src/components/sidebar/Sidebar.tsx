@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
-import { ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL } from "@/components/icons";
+import { ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Search as IcoSearchL, Settings as IcoGearL, Sparkles as IcoSparklesL } from "@/components/icons";
 import { SIDEBAR_BRAND_TITLE, SIDEBAR_SPONSOR_HINT } from "../sponsor/sponsorConfig";
 import { ALLOW_JAVHUB, ALLOW_THIRD_PARTY_SOURCES } from "../../lib/storeEdition";
 
@@ -73,6 +73,7 @@ export function Sidebar({
   onOpenSponsor,
   onOpenFeedback,
   onOpenHistory,
+  onOpenSmartSkip,
   feedbackUnread = 0,
   rootRef,
 }: {
@@ -103,6 +104,8 @@ export function Sidebar({
   onOpenFeedback: () => void;
   /** [lc-1615] 打开观影记录页（原「阶段3接入」toast 占位改真页面） */
   onOpenHistory: () => void;
+  /** 打开 NAS 片头片尾分析独立管理页 */
+  onOpenSmartSkip?: () => void;
   /** [lc-1701] 未读工单数（>0 时「反馈」入口显示红色数字角标） */
   feedbackUnread?: number;
 }) {
@@ -154,6 +157,14 @@ export function Sidebar({
         trailing={favTotal != null ? <span className="side-count">{favTotal}</span> : undefined}
         onSelect={onOpenFav}
       />
+      {onOpenSmartSkip && (
+        <SideNavItem
+          active={activeGuid === "_smart_skip"}
+          icon={<IcoSparklesL size={15} strokeWidth={1.8} />}
+          label="片头片尾"
+          onSelect={onOpenSmartSkip}
+        />
+      )}
       {/* [lc-2364] Pixiv 图库入口**已隐藏**（用户要求搁置）。
           搁置原因（实测，不是猜测）：本机到 www.pixiv.net 的 TCP 443 在 TLS 握手
           阶段被 RST、QUIC 也 ERR_QUIC_PROTOCOL_ERROR（Chrome 验证），

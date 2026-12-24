@@ -559,6 +559,362 @@ class NasServiceStore(context: Context) {
         NasDebugReport("NAS 片头片尾接口 Debug", ok, steps)
     }
 
+    // ───────────────────────── 手机端远程片头片尾管理接口 (/api/v1/analysis/*) ─────────────────────────
+
+    data class RemoteSmartSkipConfig(
+        val enabled: Boolean = true,
+        val skipIntro: Boolean = true,
+        val skipCredits: Boolean = true,
+        val autoSkip: Boolean = false,
+        val autoAnalyzeOnPlay: Boolean = false,
+        val scheduleEnabled: Boolean = false,
+        val scheduleIntervalHours: Int = 24,
+        val introWindowSec: Int = 360,
+        val outroWindowSec: Int = 300,
+        val minSegmentSec: Int = 25,
+        val maxSegmentSec: Int = 180,
+        val corrThreshold: Double = 0.78,
+        val maxEpisodesPerSeason: Int = 24,
+    )
+
+    data class RemoteSkipSegment(
+        val episodeGuid: String,
+        val seasonGuid: String,
+        val seriesTitle: String,
+        val seasonTitle: String,
+        val episodeNumber: Int,
+        val introStart: Double,
+        val introEnd: Double,
+        val creditsStart: Double,
+        val creditsEnd: Double,
+        val confidence: Double,
+        val source: String,
+    )
+
+    data class RemoteSkipTask(
+        val guid: String,
+        val type: String,
+        val title: String,
+        val status: String,
+        val progress: Int,
+        val message: String,
+    )
+
+    data class RemoteSkipListSnapshot(
+        val ffmpegReady: Boolean,
+        val ffmpegPath: String,
+        val config: RemoteSmartSkipConfig,
+        val segments: List<RemoteSkipSegment>,
+        val tasks: List<RemoteSkipTask>,
+    )
+
+    data class RemoteLocalSeason(
+        val seasonGuid: String,
+        val title: String,
+        val episodeCount: Int,
+        val analyzedCount: Int,
+        val fsType: String,
+    )
+
+    data class RemoteLocalSeries(
+        val seriesGuid: String,
+        val title: String,
+        val year: String,
+        val fsType: String,
+        val seasons: List<RemoteLocalSeason>,
+    )
+
+    data class RemoteExcludedSeries(
+        val seriesGuid: String,
+        val title: String,
+        val reason: String,
+    )
+
+    data class RemoteLocalScanResult(
+        val localSeries: List<RemoteLocalSeries>,
+        val excludedSeries: List<RemoteExcludedSeries>,
+    )
+
+    private fun ensureEnabled(cfg: NasServiceConfig) {
+        if (!cfg.enabled || cfg.serverUrl.isBlank() || cfg.authCode.isBlank()) {
+            error("请先在「NAS 增强服务」中填写地址与 ABK1 授权码并激活")
+        }
+    }
+
+    private fun parseRemoteConfig(o: JSONObject?): RemoteSmartSkipConfig {
+        if (o == null) return RemoteSmartSkipConfig()
+        return RemoteSmartSkipConfig(
+            enabled = o.optBoolean("enabled", true),
+            skipIntro = o.optBoolean("skipIntro", true),
+            skipCredits = o.optBoolean("skipCredits", true),
+            autoSkip = o.optBoolean("autoSkip", false),
+            autoAnalyzeOnPlay = o.optBoolean("autoAnalyzeOnPlay", false),
+            scheduleEnabled = o.optBoolean("scheduleEnabled", false),
+            scheduleIntervalHours = o.optInt("scheduleIntervalHours", 24),
+            introWindowSec = o.optInt("introWindowSec", 360),
+            outroWindowSec = o.optInt("outroWindowSec", 300),
+            minSegmentSec = o.optInt("minSegmentSec", 25),
+            maxSegmentSec = o.optInt("maxSegmentSec", 180),
+            corrThreshold = o.optDouble("corrThreshold", 0.78),
+            maxEpisodesPerSeason = o.optInt("maxEpisodesPerSeason", 24),
+        )
+    }
+
+    suspend fun fetchAnalysisList(cfg: NasServiceConfig = load()): Result<RemoteSkipListSnapshot> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ensureEnabled(cfg)
+                val (st, root) = signedRequest(cfg, "GET", "/api/v1/analysis/list", timeoutMs = 15_000)
+                if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                    error(root.optString("msg", "拉取分析数据失败 (HTTP $st)"))
+                }
+                val data = root.optJSONObject("data") ?: JSONObject()
+                val segArr = data.optJSONArray("segments") ?: JSONArray()
+                val segments = buildList {
+                    for (i in 0 until segArr.length()) {
+                        val s = segArr.optJSONObject(i) ?: continue
+                        add(
+                            RemoteSkipSegment(
+                                episodeGuid = s.optString("episodeGuid"),
+                                seasonGuid = s.optString("seasonGuid"),
+                                seriesTitle = s.optString("seriesTitle"),
+                                seasonTitle = s.optString("seasonTitle"),
+                                episodeNumber = s.optInt("episodeNumber", 0),
+                                introStart = s.optDouble("introStart", 0.0),
+                                introEnd = s.optDouble("introEnd", 0.0),
+                                creditsStart = s.optDouble("creditsStart", 0.0),
+                                creditsEnd = s.optDouble("creditsEnd", 0.0),
+                                confidence = s.optDouble("confidence", 0.0),
+                                source = s.optString("source"),
+                            ),
+                        )
+                    }
+                }
+                val taskArr = data.optJSONArray("tasks") ?: JSONArray()
+                val tasks = buildList {
+                    for (i in 0 until taskArr.length()) {
+                        val t = taskArr.optJSONObject(i) ?: continue
+                        add(
+                            RemoteSkipTask(
+                                guid = t.optString("guid"),
+                                type = t.optString("type"),
+                                title = t.optString("title"),
+                                status = t.optString("status"),
+                                progress = t.optInt("progress", 0),
+                                message = t.optString("message"),
+                            ),
+                        )
+                    }
+                }
+                RemoteSkipListSnapshot(
+                    ffmpegReady = data.optBoolean("ffmpegReady", false),
+                    ffmpegPath = data.optString("ffmpegPath"),
+                    config = parseRemoteConfig(data.optJSONObject("config")),
+                    segments = segments,
+                    tasks = tasks,
+                )
+            }
+        }
+
+    suspend fun scanLocalSeries(force: Boolean = false, cfg: NasServiceConfig = load()): Result<RemoteLocalScanResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ensureEnabled(cfg)
+                val body = JSONObject().put("force", force)
+                val (st, root) = signedRequest(
+                    cfg = cfg,
+                    method = "POST",
+                    path = "/api/v1/analysis/scan-local",
+                    bodyJson = body,
+                    timeoutMs = 45_000,
+                )
+                if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                    error(root.optString("msg", "扫描本地剧集失败 (HTTP $st)"))
+                }
+                val data = root.optJSONObject("data") ?: JSONObject()
+                val localArr = data.optJSONArray("localSeries") ?: JSONArray()
+                val localSeries = buildList {
+                    for (i in 0 until localArr.length()) {
+                        val s = localArr.optJSONObject(i) ?: continue
+                        val seaArr = s.optJSONArray("seasons") ?: JSONArray()
+                        val seasons = buildList {
+                            for (j in 0 until seaArr.length()) {
+                                val sea = seaArr.optJSONObject(j) ?: continue
+                                add(
+                                    RemoteLocalSeason(
+                                        seasonGuid = sea.optString("seasonGuid"),
+                                        title = sea.optString("title"),
+                                        episodeCount = sea.optInt("episodeCount", 0),
+                                        analyzedCount = sea.optInt("analyzedCount", 0),
+                                        fsType = sea.optString("fsType", "local"),
+                                    ),
+                                )
+                            }
+                        }
+                        add(
+                            RemoteLocalSeries(
+                                seriesGuid = s.optString("seriesGuid"),
+                                title = s.optString("title"),
+                                year = s.optString("year"),
+                                fsType = s.optString("fsType", "local"),
+                                seasons = seasons,
+                            ),
+                        )
+                    }
+                }
+                val exArr = data.optJSONArray("excludedSeries") ?: JSONArray()
+                val excludedSeries = buildList {
+                    for (i in 0 until exArr.length()) {
+                        val ex = exArr.optJSONObject(i) ?: continue
+                        add(
+                            RemoteExcludedSeries(
+                                seriesGuid = ex.optString("seriesGuid"),
+                                title = ex.optString("title"),
+                                reason = ex.optString("reason"),
+                            ),
+                        )
+                    }
+                }
+                RemoteLocalScanResult(localSeries, excludedSeries)
+            }
+        }
+
+    suspend fun analyzeSeason(
+        seasonGuid: String,
+        seriesTitle: String,
+        seasonTitle: String,
+        force: Boolean = false,
+        cfg: NasServiceConfig = load(),
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val body = JSONObject()
+                .put("seasonGuid", seasonGuid)
+                .put("seriesTitle", seriesTitle)
+                .put("seasonTitle", seasonTitle)
+                .put("force", force)
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "POST",
+                path = "/api/v1/analysis/analyze-season",
+                bodyJson = body,
+                timeoutMs = 30_000,
+            )
+            if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                error(root.optString("msg", "提交分析失败 (HTTP $st)"))
+            }
+            root.optJSONObject("data")?.optInt("localEpisodes", 0) ?: 0
+        }
+    }
+
+    suspend fun updateSegment(
+        episodeGuid: String,
+        seasonGuid: String,
+        introStart: Double,
+        introEnd: Double,
+        creditsStart: Double,
+        creditsEnd: Double,
+        applyToSeason: Boolean,
+        cfg: NasServiceConfig = load(),
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val body = JSONObject()
+                .put("episodeGuid", episodeGuid)
+                .put("seasonGuid", seasonGuid)
+                .put("introStart", introStart)
+                .put("introEnd", introEnd)
+                .put("creditsStart", creditsStart)
+                .put("creditsEnd", creditsEnd)
+                .put("applyToSeason", applyToSeason)
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "POST",
+                path = "/api/v1/analysis/segment/update",
+                bodyJson = body,
+                timeoutMs = 15_000,
+            )
+            if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                error(root.optString("msg", "保存微调失败 (HTTP $st)"))
+            }
+            root.optJSONObject("data")?.optInt("updated", 1) ?: 1
+        }
+    }
+
+    suspend fun deleteSkipCache(
+        episodeGuid: String = "",
+        seasonGuid: String = "",
+        cfg: NasServiceConfig = load(),
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val body = JSONObject()
+                .put("episodeGuid", episodeGuid)
+                .put("seasonGuid", seasonGuid)
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "POST",
+                path = "/api/v1/analysis/delete",
+                bodyJson = body,
+                timeoutMs = 15_000,
+            )
+            if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                error(root.optString("msg", "删除缓存失败 (HTTP $st)"))
+            }
+            root.optJSONObject("data")?.optInt("removed", 0) ?: 0
+        }
+    }
+
+    suspend fun clearAllSkipCache(cfg: NasServiceConfig = load()): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "POST",
+                path = "/api/v1/analysis/clear",
+                bodyJson = JSONObject(),
+                timeoutMs = 15_000,
+            )
+            if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                error(root.optString("msg", "清空缓存失败 (HTTP $st)"))
+            }
+        }
+    }
+
+    suspend fun saveRemoteSmartSkipConfig(
+        remoteCfg: RemoteSmartSkipConfig,
+        cfg: NasServiceConfig = load(),
+    ): Result<RemoteSmartSkipConfig> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val body = JSONObject()
+                .put("enabled", remoteCfg.enabled)
+                .put("skipIntro", remoteCfg.skipIntro)
+                .put("skipCredits", remoteCfg.skipCredits)
+                .put("autoSkip", remoteCfg.autoSkip)
+                .put("autoAnalyzeOnPlay", remoteCfg.autoAnalyzeOnPlay)
+                .put("scheduleEnabled", remoteCfg.scheduleEnabled)
+                .put("scheduleIntervalHours", remoteCfg.scheduleIntervalHours)
+                .put("introWindowSec", remoteCfg.introWindowSec)
+                .put("outroWindowSec", remoteCfg.outroWindowSec)
+                .put("minSegmentSec", remoteCfg.minSegmentSec)
+                .put("maxSegmentSec", remoteCfg.maxSegmentSec)
+                .put("corrThreshold", remoteCfg.corrThreshold)
+                .put("maxEpisodesPerSeason", remoteCfg.maxEpisodesPerSeason)
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "POST",
+                path = "/api/v1/analysis/smart-skip-config",
+                bodyJson = body,
+                timeoutMs = 15_000,
+            )
+            if (st !in 200..299 || root.optInt("code", -1) != 0) {
+                error(root.optString("msg", "保存配置失败 (HTTP $st)"))
+            }
+            parseRemoteConfig(root.optJSONObject("data"))
+        }
+    }
+
     private fun httpGetText(url: String, timeoutMs: Int): Pair<Int, String> {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"

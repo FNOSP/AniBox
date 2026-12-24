@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun NasServiceSettingsPage(
     onConfigChanged: (NasServiceConfig) -> Unit = {},
+    onOpenSmartSkip: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -174,7 +175,7 @@ fun NasServiceSettingsPage(
                                             persist(config.copy(enabled = true, instanceId = r.instanceId))
                                             statusError = false
                                             statusText =
-                                                "激活成功 · v${r.serverVersion.ifBlank { "1.5.62" }} · 弹幕=${if (r.danmuApi) "运行中" else "未启动"} · 分析=${if (r.ffmpeg) "就绪" else "无ffmpeg"}"
+                                                "激活成功 / v${r.serverVersion.ifBlank { "1.5.70" }} / 弹幕=${if (r.danmuApi) "运行中" else "未启动"} / 分析=${if (r.ffmpeg) "就绪" else "无ffmpeg"}"
                                         }.onFailure { e ->
                                             statusError = true
                                             statusText = e.message ?: "连接失败"
@@ -230,6 +231,20 @@ fun NasServiceSettingsPage(
                     enabled = config.useSkip,
                     onCheckedChange = { persist(config.copy(autoSkipIntro = it)) },
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenSmartSkip() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("片头片尾分析管理", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.text0)
+                        Text("筛选 NAS 本地剧集、查看任务进度、手动微调分段", fontSize = 12.sp, color = palette.text1)
+                    }
+                    Text("进入 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = palette.primary)
+                }
             }
         }
 

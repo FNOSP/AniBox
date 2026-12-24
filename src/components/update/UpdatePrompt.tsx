@@ -18,7 +18,7 @@ import {
   Sparkles as IcoSparkles,
   Star as IcoStar,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import type { UpdateCheckResult, UpdateDownloadResult, UpdateProgress } from "../../types";
 import { asText, formatBytes, formatSpeed, versionLabel } from "../../lib/update";
 import { updateManager, type UpdateRuntimeState } from "../../lib/updateManager";

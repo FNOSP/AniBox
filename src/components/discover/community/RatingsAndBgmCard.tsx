@@ -1,6 +1,6 @@
 /* 追番状态环形图（Bangumi）与 1–5 星评分分布柱状图卡片（本机/社区评分 + Trakt 评分统计智能联动）。 */
 import { useEffect, useState } from "react";
-import { Star as IcoStar } from "lucide-react";
+import { Star as IcoStar } from "@/components/icons";
 import { BGAC_TYPES, type BgmCollectStats } from "../BgmAccountCard";
 import type { TraktUserStats } from "../../../lib/trakt";
 

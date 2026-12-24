@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Star as IcoStar, Tv as IcoTv } from "lucide-react";
+import { Star as IcoStar, Tv as IcoTv } from "@/components/icons";
 import { DState } from "./shared";
 
 /** urls = 该频道的全部线路（[lc-2096] 同频道多条线路合并；url = 首条，兼容旧缓存） */

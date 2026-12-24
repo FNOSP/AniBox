@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { X as IcoX } from "@/components/icons";
 import {
   ANIME_GUIDE,
   GUIDE_TIPS,
@@ -187,7 +188,7 @@ export function ShaderGuideModal({ open, onClose, onApply, chain, onChainChange 
       >
         <div className="sg-head">
           <span className="sg-title">滤镜速查</span>
-          <button type="button" className="sg-close" onClick={onClose} aria-label="关闭">✕</button>
+          <button type="button" className="sg-close" onClick={onClose} aria-label="关闭"><IcoX size={15} /></button>
         </div>
 
         <div className="sg-body">

@@ -7,7 +7,7 @@
  *   - 状态：行内唯一一枚暗透磨砂圆胶囊（连载中为新详情页同款暗透绿 `#7ee0a8` + 微光点）
  */
 
-import { Star } from "lucide-react";
+import { Star } from "@/components/icons";
 import type { HeroMeta, HeroMetaSegment } from "../../lib/heroMeta";
 import { buildMetaChips } from "../../lib/spotlightMeta";
 

@@ -13,7 +13,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Plus } from "lucide-react";
+import { Plus } from "@/components/icons";
 import { NetdiskBrowser } from "./NetdiskBrowser";
 import { NetdiskLoginModal } from "./NetdiskLoginModal";
 import {

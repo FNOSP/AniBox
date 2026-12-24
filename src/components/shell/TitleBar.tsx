@@ -1,7 +1,7 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy as IcoCopy, Menu as IcoMenuL, Minus as IcoMinus, RotateCw as IcoRotateCw, Square as IcoSquare, X as IcoXL } from "lucide-react";
+import { Copy as IcoCopy, Menu as IcoMenuL, Minus as IcoMinus, RotateCw as IcoRotateCw, Square as IcoSquare, X as IcoXL } from "@/components/icons";
 import { ChromeTone } from "../../types";
 import type { MediaItem } from "../../types";
 import { Tone, useAdaptiveTone } from "../../lib/adaptiveTone";

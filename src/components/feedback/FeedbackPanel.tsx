@@ -31,7 +31,7 @@ import {
   ScrollText as IcoDiag,
   Send as IcoSend,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import { fmtSize } from "../../lib/format";
 import { DUR } from "../../lib/motion";
 import type { FbListItem, FbUnreadInfo } from "../../lib/feedbackUnread";

@@ -8,7 +8,7 @@ import {
   Star as IcoStarL,
   Tv as IcoTvL,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   hitTypeLabel,
   hitYear,

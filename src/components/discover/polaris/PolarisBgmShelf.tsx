@@ -2,7 +2,7 @@
    从原本窄右栏垂直列表改造成符合 Polaris 发现流的横向书架（已在库排最前）。 */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { CalendarDays as IcoCal, ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm } from "lucide-react";
+import { CalendarDays as IcoCal, ChevronLeft as IcoLeft, ChevronRight as IcoRight, Film as IcoFilm } from "@/components/icons";
 import { bgmImg } from "../../../lib/images";
 import { readPersist, writePersist } from "../../../lib/discoverCache";
 import { useCapsuleLens } from "../../../lib/liquid/useCapsuleLens";

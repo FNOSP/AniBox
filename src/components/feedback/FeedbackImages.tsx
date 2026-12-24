@@ -3,7 +3,7 @@
  * 透明合白底 / HEIC→JPEG / GIF ≤1MB 原样）→ 卡片预览 → 提交工单时逐张上传。 */
 import { useCallback, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ImagePlus as IcoImgPlus, X as IcoX } from "lucide-react";
+import { ImagePlus as IcoImgPlus, X as IcoX } from "@/components/icons";
 import { discardPrepared, prepareImage, type PreparedImage } from "../../lib/community";
 
 function fmtSize(n: number): string {

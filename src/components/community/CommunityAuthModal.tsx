@@ -2,7 +2,7 @@
  * 供未登录态在社区页发言、反馈、回帖或详情页讨论时就地呼出，完成后通过会话总线全局同步。 */
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
-import { X as IcoX } from "lucide-react";
+import { X as IcoX } from "@/components/icons";
 import type { CommunitySession } from "../../lib/community";
 import { emitCommunitySession } from "../../lib/communitySessionBus";
 import { AuthPanel } from "./AuthPanel";

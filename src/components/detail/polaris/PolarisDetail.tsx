@@ -150,25 +150,32 @@ export function PolarisDetail({
           <div className="pdt-glass-stair2" aria-hidden="true" />
 
           <div className="pdt-console-inner">
-            {/* 版本条（原 Polaris 的「版本选择」+ 资源卡横排；这里放 video_streams）
-                [lc-2408] 不再传 filePath —— 选集上方那条路径已删（下方资源详情已有） */}
-            <PolarisVersions
-              versions={m.versions}
-              selected={m.selectedMediaGuid}
-              onSelect={(mg) => m.onVersionChange(mg)}
-            />
+            {/* 在线源面板（无本地资源的发现页条目自动展示；库内条目通过首屏在线源按钮切换） */}
+            {(m.onlineMode || m.noFnOS) && m.onlineSlot ? (
+              m.onlineSlot
+            ) : (
+              <>
+                {/* 版本条（原 Polaris 的「版本选择」+ 资源卡横排；这里放 video_streams）
+                    [lc-2408] 不再传 filePath —— 选集上方那条路径已删（下方资源详情已有） */}
+                <PolarisVersions
+                  versions={m.versions}
+                  selected={m.selectedMediaGuid}
+                  onSelect={(mg) => m.onVersionChange(mg)}
+                />
 
-            {/* 剧集横排（剧集限定） */}
-            <PolarisEpisodes m={m} />
+                {/* 剧集横排（剧集限定） */}
+                <PolarisEpisodes m={m} />
 
-            {/* [lc-2406] 技术规格网格（4 项媒体信息 + 弹幕三源卡片）+ 下方资源详情行 */}
-            <PolarisSpecs
-              version={selectedVersion}
-              specs={m.specs}
-              filePath={m.filePath}
-              danmaku={danmaku}
-              loading={Boolean(m.specsLoading)}
-            />
+                {/* [lc-2406] 技术规格网格（4 项媒体信息 + 弹幕三源卡片）+ 下方资源详情行 */}
+                <PolarisSpecs
+                  version={selectedVersion}
+                  specs={m.specs}
+                  filePath={m.filePath}
+                  danmaku={danmaku}
+                  loading={Boolean(m.specsLoading)}
+                />
+              </>
+            )}
 
             {/* 剧照横排 */}
             {/* [lc-2417] 剧照横排升级为「艺术图」选择器（照 WWPlayer 1.3.20）：

@@ -26,7 +26,7 @@ import {
   RefreshCw,
   Search,
   X,
-} from "lucide-react";
+} from "@/components/icons";
 import { hotSearches, prewarmSources, searchResources } from "./api";
 import { InlineSiteView } from "./InlineSiteView";
 import {

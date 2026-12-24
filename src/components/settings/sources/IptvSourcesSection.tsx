@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Plus as IcoPlus, RotateCcw as IcoReset, Trash2 as IcoTrash, Wifi as IcoWifi } from "lucide-react";
+import { Plus as IcoPlus, RotateCcw as IcoReset, Trash2 as IcoTrash, Wifi as IcoWifi } from "@/components/icons";
 import { AppSettings } from "../../../types";
 
 type IptvEntry = {

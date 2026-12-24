@@ -12,9 +12,8 @@ import { listen } from "@tauri-apps/api/event";
 import { DState, Dsk } from "./shared";
 import { djImg } from "../../lib/images";
 import { adultSourcesEnabled, isAdultSource, onAdultSourcesChange } from "../../lib/adultSources";
-import { SoraniLoginModal } from "./SoraniLoginModal";
 import { DuanjuLoading } from "./DuanjuLoading";
-import { Star as IcoStar, X as IcoXL, TrendingUp as IcoRank } from "lucide-react";
+import { Star as IcoStar, X as IcoXL, TrendingUp as IcoRank } from "@/components/icons";
 
 type DuanjuDrama = {
   id: string;
@@ -85,13 +84,16 @@ type DjSource = {
 
 /** 兜底站源表：duanju_init 没回 sources 时用（老核心 / 核心缺失），id 与顺序照旧；
  *  adult 与旧 ADULT_SOURCES 口径一致（红果为公开短剧内容不拦）。 */
+const EXCLUDED_DUANJU_IDS = new Set(["huangguoai", "yeguo", "heitao", "missav", "sorani"]);
+
 const FALLBACK_SOURCES: DjSource[] = [
   { id: "hongguo", name: "红果", adult: false },
-  { id: "jinguo", name: "剧果", adult: true },
+  { id: "beabox", name: "笔盒", adult: true },
+  { id: "dsd", name: "帝果", adult: true },
+  { id: "hanime1", name: "Hanime1", adult: true },
+  { id: "huangguo-video", name: "黄果视频", adult: true },
+  { id: "huangju", name: "剧果", adult: true },
   { id: "jinguoduanju", name: "禁果短剧", adult: true },
-  { id: "yeguo", name: "野果", adult: true },
-  { id: "heitao", name: "黑桃", adult: true },
-  { id: "huangdou", name: "黄豆", adult: true },
 ];
 
 /** ── [lc-2189] 站源健康：目录加载失败的站点从 chips 剔除（后台探测，localStorage 持久化）。
@@ -107,7 +109,9 @@ const HEALTH_TTL = 30 * 60 * 1000;
 function readSrcCache(): DjSource[] | null {
   try {
     const v = JSON.parse(localStorage.getItem(SRC_CACHE_KEY) || "null");
-    return Array.isArray(v) && v.length ? (v as DjSource[]) : null;
+    if (!Array.isArray(v)) return null;
+    const list = (v as DjSource[]).filter((s) => s && typeof s.id === "string" && !EXCLUDED_DUANJU_IDS.has(s.id));
+    return list.length ? list : null;
   } catch {
     return null;
   }
@@ -236,10 +240,7 @@ export function DuanjuPane() {
   const [sources, setSources] = useState<DjSource[] | null>(readSrcCache);
   // [lc-2189] 站源健康（失败站点从 chips 剔除；state 驱动渲染，localStorage 持久化）
   const [health, setHealth] = useState<SrcHealth>(readHealth);
-  // [lc-2181] 青空账号：登录弹窗开关 + 已登录账号名（空 = 未登录）
-  const [loginOpen, setLoginOpen] = useState(false);
-  const [acct, setAcct] = useState("");
-  // 播放因「需要登录」失败时记下待重试的播放参数，登录成功后自动重试
+  // 播放因「需要登录」失败时记下待重试的播放参数
   const lastPlay = useRef<{ idx: number; chapter: DuanjuChapter; name: string } | null>(null);
   // [lc-2237] 用户交互（开详情/起播）标记：健康探测在此期间让路，不抢核心读名额
   const userBusyRef = useRef(false);
@@ -385,7 +386,13 @@ export function DuanjuPane() {
       .then((d) => {
         if (!alive) return;
         const list = Array.isArray(d?.sources)
-          ? d.sources!.filter((s) => s && typeof s.id === "string" && typeof s.name === "string")
+          ? d.sources!.filter(
+              (s) =>
+                s &&
+                typeof s.id === "string" &&
+                typeof s.name === "string" &&
+                !EXCLUDED_DUANJU_IDS.has(s.id),
+            )
           : null;
         if (list && list.length) {
           setSources(list);
@@ -408,27 +415,6 @@ export function DuanjuPane() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // [lc-2181] 青空账号状态（会话在核心数据目录持久化，重启后仍有效）
-  useEffect(() => {
-    let alive = true;
-    invoke<{ loggedIn?: boolean; name?: string }>("duanju_account_status")
-      .then((r) => {
-        if (alive) setAcct(r?.loggedIn && r.name ? r.name : "");
-      })
-      .catch(() => {
-        /* 核心缺失时静默（chip 显示未登录态） */
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  function refreshAcct() {
-    invoke<{ loggedIn?: boolean; name?: string }>("duanju_account_status")
-      .then((r) => setAcct(r?.loggedIn && r.name ? r.name : ""))
-      .catch(() => setAcct(""));
-  }
 
   // 分类（随站源重取）
   useEffect(() => {
@@ -881,13 +867,8 @@ export function DuanjuPane() {
     }
   }
 
-  // [lc-2181] 播放失败提示含「登录」（青空：需要登录/登录已失效）→ 提供登录入口，
-  // 登录成功后自动重试上一次播放。
+  // 播放失败提示含「登录」时，提示前往「设置 → 站源 → 在线源」登录/注册青空账号
   const needLogin = /登录/.test(playErr);
-  function retryLastPlay() {
-    const lp = lastPlay.current;
-    if (lp && detail?.drama) play(lp.idx, lp.chapter, lp.name);
-  }
 
 
   // [lc-2189] chips 只列可用站源；失败过的剔除并留「重试」入口
@@ -1038,25 +1019,6 @@ export function DuanjuPane() {
             onClick={retryHiddenSources}
           >
             重试 {hiddenCount}
-          </button>
-        )}
-        {/* [lc-2181] 青空需登录才能播放：选中该站源时行尾给账号入口（登录/账号名·退出） */}
-        {source === "sorani" && (
-          <button
-            type="button"
-            className={`dj-chip sor-acct${acct ? " on" : ""}`}
-            title={acct ? `已登录 ${acct}，点击退出` : "青空播放需登录，点击登录"}
-            onClick={() => {
-              if (!acct) {
-                setLoginOpen(true);
-                return;
-              }
-              invoke<{ loggedIn?: boolean }>("duanju_logout")
-                .then(() => setAcct(""))
-                .catch(() => refreshAcct());
-            }}
-          >
-            {acct || "登录"}
           </button>
         )}
       </div>
@@ -1493,9 +1455,7 @@ export function DuanjuPane() {
                   {playErr && <div className="dj-hint">{playErr}</div>}
                   {needLogin && (
                     <div className="dj-hint">
-                      <button type="button" className="dj-chip sm" onClick={() => setLoginOpen(true)}>
-                        登录青空
-                      </button>
+                      青空账号已迁移至「设置 → 源 → 点播源」，请前往登录或注册
                     </div>
                   )}
                   <div className="dj-src">站源数据 guoapp（红果鉴，GPL-3.0）</div>
@@ -1505,18 +1465,6 @@ export function DuanjuPane() {
           </div>
         </div>,
         document.body,
-      )}
-
-      {/* [lc-2181] 青空登录：成功后刷新账号态；若播放因未登录失败，自动重试上一集 */}
-      {loginOpen && (
-        <SoraniLoginModal
-          onDone={(name) => {
-            setLoginOpen(false);
-            setAcct(name);
-            retryLastPlay();
-          }}
-          onClose={() => setLoginOpen(false)}
-        />
       )}
     </div>
   );

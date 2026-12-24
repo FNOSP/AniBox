@@ -1,7 +1,7 @@
 /* 新版影院演职人员页 · 首屏（对齐 PolarisHero 版式语言）：
  * 左：2:3 竖版肖像头像卡；右：渐变大姓名 / 原名 / 职业与生平元信息 / 作品统计 / 折叠简介。 */
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown as IcoChevronDownL } from "lucide-react";
+import { ChevronDown as IcoChevronDownL } from "@/components/icons";
 import type { PersonInfo } from "../../types";
 import { DEPARTMENT_CN, GENDER_CN, formatLifespan } from "./personModel";
 

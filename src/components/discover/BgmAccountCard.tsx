@@ -1,7 +1,7 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronUp as IcoChevU, Film as IcoFilmL } from "lucide-react";
+import { ChevronUp as IcoChevU, Film as IcoFilmL } from "@/components/icons";
 import { bgmImg } from "../../lib/images";
 import { BgmCalendarItem, BgmAccountState } from "../../types";
 

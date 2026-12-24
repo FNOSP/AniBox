@@ -20,7 +20,7 @@ import {
   FolderOpen as IcoFolderL,
   Search as IcoSearchL,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 
 /** 本地图片条目（后端 gallery_local 产出） */
 type LocalItem = { name: string; path: string; size: number; mtime: number };

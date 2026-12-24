@@ -1,6 +1,6 @@
 /* Trakt 观看历史与时长排行弹窗（个人数据面板与追剧页共用） */
 import { useEffect, useState } from "react";
-import { X as IcoX } from "lucide-react";
+import { X as IcoX } from "@/components/icons";
 import { fetchTraktWatchHistory, type TraktWatchHistorySummary } from "../../../lib/trakt";
 
 export function TraktHistoryModal({ onClose }: { onClose: () => void }) {

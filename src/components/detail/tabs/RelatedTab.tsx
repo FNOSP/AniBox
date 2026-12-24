@@ -1,5 +1,5 @@
 /* [lc-1536] 从 DetailView 拆出的标签页（纯搬移，逻辑与注释未改动）。 */
-import { Film as IcoFilmL } from "lucide-react";
+import { Film as IcoFilmL } from "@/components/icons";
 import { BgmListSkeleton } from "../BgmListSkeleton";
 import { ScrollRow } from "../../common/ScrollRow";
 import { bgmImg, tmdbImg } from "../../../lib/images";

@@ -6,7 +6,7 @@
    只有**电影**（!isSeries）走这套；剧集详情页保持原版式。下方仍接原有标签页。 */
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Star as IcoStarL } from "lucide-react";
+import { Star as IcoStarL } from "@/components/icons";
 import { PlayGlyph } from "../common/PlayGlyph";
 import { imgUrl, tmdbBackdropSize, tmdbImg } from "../../lib/images";
 import { prefersReducedMotion } from "../../lib/motion";

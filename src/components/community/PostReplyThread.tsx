@@ -2,7 +2,7 @@
    · 直接在动态卡片下方展开，无需跳走页面即可回帖或 @回复他人
    · 支持二级回复、本人删除、用户举报与管理员撤回 */
 import { useCallback, useEffect, useState } from "react";
-import { CornerDownRight as IcoReply, Flag as IcoFlag, Lock as IcoLock, Send as IcoSend, Trash2 as IcoTrash, X as IcoX } from "lucide-react";
+import { CornerDownRight as IcoReply, Flag as IcoFlag, Lock as IcoLock, Send as IcoSend, Trash2 as IcoTrash, X as IcoX } from "@/components/icons";
 import {
   adminRetractComment,
   communityTagOf,

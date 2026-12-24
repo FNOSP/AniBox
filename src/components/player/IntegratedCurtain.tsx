@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
-import { X as IcoClose } from "lucide-react";
+import { X as IcoClose } from "@/components/icons";
 
 /** 播放器进出过渡阶段（无黑屏毛玻璃景深方案）：
  *  - idle:     常态无过渡层

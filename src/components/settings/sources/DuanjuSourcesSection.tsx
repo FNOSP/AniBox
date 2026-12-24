@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { RefreshCw as IcoRefresh, Trash2 as IcoTrash } from "lucide-react";
+import { RefreshCw as IcoRefresh, Trash2 as IcoTrash } from "@/components/icons";
 import { ALLOW_ADULT_MODULES } from "../../../lib/storeEdition";
 import {
   ADULT_SOURCES_PHRASE,
@@ -22,13 +22,16 @@ type SrcHealth = Record<string, { fail: number; at: number }>;
 const SRC_CACHE_KEY = "anibox-dj-sources-v1";
 const SRC_HEALTH_KEY = "anibox-dj-src-health-v1";
 
+const EXCLUDED_DUANJU_IDS = new Set(["huangguoai", "yeguo", "heitao", "missav", "sorani"]);
+
 const FALLBACK_SOURCES: DjSource[] = [
   { id: "hongguo", name: "红果", adult: false },
-  { id: "jinguo", name: "剧果", adult: true },
+  { id: "beabox", name: "笔盒", adult: true },
+  { id: "dsd", name: "帝果", adult: true },
+  { id: "hanime1", name: "Hanime1", adult: true },
+  { id: "huangguo-video", name: "黄果视频", adult: true },
+  { id: "huangju", name: "剧果", adult: true },
   { id: "jinguoduanju", name: "禁果短剧", adult: true },
-  { id: "yeguo", name: "野果", adult: true },
-  { id: "heitao", name: "黑桃", adult: true },
-  { id: "huangdou", name: "黄豆", adult: true },
 ];
 
 function readHealth(): SrcHealth {
@@ -43,7 +46,10 @@ function readHealth(): SrcHealth {
 function readCachedSources(): DjSource[] {
   try {
     const v = JSON.parse(localStorage.getItem(SRC_CACHE_KEY) || "null");
-    return Array.isArray(v) && v.length ? (v as DjSource[]) : FALLBACK_SOURCES;
+    const list = Array.isArray(v)
+      ? (v as DjSource[]).filter((s) => s && typeof s.id === "string" && !EXCLUDED_DUANJU_IDS.has(s.id))
+      : [];
+    return list.length ? list : FALLBACK_SOURCES;
   } catch {
     return FALLBACK_SOURCES;
   }
@@ -56,7 +62,6 @@ export function DuanjuSourcesSection() {
   const [adultOn, setAdultOn] = useState(adultSourcesEnabled);
   const [adultAsk, setAdultAsk] = useState(false);
   const [adultText, setAdultText] = useState("");
-  const [account, setAccount] = useState<{ loggedIn: boolean; name: string } | null>(null);
   const [histCount, setHistCount] = useState<number | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [note, setNote] = useState<{ tone: "ok" | "err" | "dim"; text: string } | null>(null);
@@ -67,7 +72,9 @@ export function DuanjuSourcesSection() {
     try {
       const init = await invoke<{ sources?: DjSource[] | null }>("duanju_init");
       if (Array.isArray(init?.sources) && init.sources.length) {
-        const list = init.sources.filter((s) => s && typeof s.id === "string");
+        const list = init.sources.filter(
+          (s) => s && typeof s.id === "string" && !EXCLUDED_DUANJU_IDS.has(s.id),
+        );
         setSources(list);
         try {
           localStorage.setItem(SRC_CACHE_KEY, JSON.stringify(list));
@@ -77,12 +84,6 @@ export function DuanjuSourcesSection() {
       }
     } catch {
       /* 核心未就绪时保留缓存清单 */
-    }
-    try {
-      const acc = await invoke<{ loggedIn?: boolean; name?: string }>("duanju_account_status");
-      setAccount({ loggedIn: !!acc?.loggedIn, name: acc?.name ?? "" });
-    } catch {
-      setAccount({ loggedIn: false, name: "" });
     }
     try {
       const hist = await invoke<Record<string, unknown>>("duanju_history");
@@ -147,16 +148,6 @@ export function DuanjuSourcesSection() {
     setAdultAsk(false);
     setAdultText("");
     window.dispatchEvent(new Event("anibox:duanju-changed"));
-  };
-
-  const logoutAccount = async () => {
-    try {
-      await invoke("duanju_logout");
-      setAccount({ loggedIn: false, name: "" });
-      setNote({ tone: "ok", text: "已退出短剧账号" });
-    } catch (e) {
-      setNote({ tone: "err", text: String(e) });
-    }
   };
 
   const clearHistory = async () => {
@@ -243,24 +234,6 @@ export function DuanjuSourcesSection() {
             />
           </div>
         )}
-
-        <div className="set-row">
-          <div>
-            <span className="set-k">短剧账号</span>
-            <div className="set-desc">
-              {account === null
-                ? "读取中…"
-                : account.loggedIn
-                  ? `已登录 ${account.name || ""}`
-                  : "未登录"}
-            </div>
-          </div>
-          {account?.loggedIn && (
-            <button type="button" className="set-btn danger" onClick={() => void logoutAccount()}>
-              退出登录
-            </button>
-          )}
-        </div>
 
         <div className="set-row">
           <div>

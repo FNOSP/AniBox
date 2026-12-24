@@ -16,7 +16,7 @@ import {
   Search as IcoSearch,
   SlidersHorizontal as IcoFilter,
   X as IcoClose,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   WEBRS_ENABLED_KEY,
   WEBRS_MACCMS_KEY,

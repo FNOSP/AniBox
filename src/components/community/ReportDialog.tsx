@@ -1,7 +1,7 @@
 /* [lc-2446] 举报弹窗（登录用户可用；同人同内容去重由服务端 UNIQUE 约束保证）。
  * 3 个不同人举报同一内容 → 服务端自动隐藏待审。 */
 import { useState } from "react";
-import { Flag as IcoFlag } from "lucide-react";
+import { Flag as IcoFlag } from "@/components/icons";
 import { submitReport } from "../../lib/community";
 
 export function ReportDialog({

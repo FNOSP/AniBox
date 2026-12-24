@@ -13,7 +13,7 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronRight as IcoRight, RotateCw as IcoReload } from "lucide-react";
+import { ChevronRight as IcoRight, RotateCw as IcoReload } from "@/components/icons";
 import { DUR } from "../../lib/motion";
 
 type SoraniCaptcha = {

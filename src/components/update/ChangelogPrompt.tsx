@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { getVersion } from "@tauri-apps/api/app";
-import { FlaskConical as IcoFlask, Sparkles as IcoSparkles } from "lucide-react";
+import { FlaskConical as IcoFlask, Sparkles as IcoSparkles } from "@/components/icons";
 import {
   changelogFor,
   changelogSeen,

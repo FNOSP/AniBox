@@ -14,7 +14,7 @@ import {
   Search as IcoSearchL,
   Trash2 as IcoTrashL,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import { DeleteMediaModal, type DeleteMediaTarget } from "./DeleteMediaModal";
 import { UnscrapConfirmModal } from "./CardActionModals";
 import type { MediaItem } from "../../types";

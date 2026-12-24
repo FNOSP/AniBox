@@ -27,7 +27,7 @@ import {
   Pencil as IcoPencilL,
   RefreshCw as IcoRefreshL,
   Trash2 as IcoTrashL,
-} from "lucide-react";
+} from "@/components/icons";
 import { CardActionMenu, type CardMenuItem } from "../../common/CardActionMenu";
 import { useRailArrows } from "./RailArrows";
 import { epDurationBadge, epLabel, progressPct } from "./shared";

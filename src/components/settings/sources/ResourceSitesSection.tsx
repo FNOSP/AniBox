@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Flame as IcoFlame, RefreshCw as IcoRefresh } from "lucide-react";
+import { Flame as IcoFlame, RefreshCw as IcoRefresh } from "@/components/icons";
 
 type SiteGroup = { id: string; label: string };
 type SiteItem = { name: string; url: string; group: string };

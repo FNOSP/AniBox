@@ -1,7 +1,7 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Clapperboard as IcoClapL, ImagePlus as IcoImagePlusL, RotateCcw as IcoRotateL, Settings as IcoGearL, X as IcoXL } from "lucide-react";
+import { Clapperboard as IcoClapL, ImagePlus as IcoImagePlusL, RotateCcw as IcoRotateL, Settings as IcoGearL, X as IcoXL } from "@/components/icons";
 import { PosterCard } from "../common/PosterCard";
 import type { DeleteMediaTarget } from "../common/DeleteMediaModal";
 import { ScrollRow } from "../common/ScrollRow";

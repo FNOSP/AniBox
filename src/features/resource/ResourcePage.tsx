@@ -10,7 +10,7 @@
  *     不再自造 `.rs-tabs` 圆角底容器 —— 那套在项目里没有先例，视觉上与整窗割裂。
  */
 import { useState } from "react";
-import { Globe2, Search } from "lucide-react";
+import { Globe2, Search } from "@/components/icons";
 import { ResourceSearchPane } from "./ResourceSearchPane";
 import { ResourceSitesPane } from "./ResourceSitesPane";
 

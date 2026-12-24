@@ -153,6 +153,12 @@ export type PolarisModel = {
   /** 手动纠正 Bangumi 匹配弹窗入口 */
   onRematchBgm?: () => void;
 
+  /* ── 在线源（WebrsPanel）插槽 ── */
+  webrsOn?: boolean;
+  onlineMode?: boolean;
+  onToggleOnline?: () => void;
+  onlineSlot?: ReactNode;
+
   /* ── 标签页（沿用 DetailView 的七个面板，不重写）── */
   tabsNav: ReactNode;
   tabsBody: ReactNode;

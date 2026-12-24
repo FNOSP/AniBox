@@ -1,6 +1,6 @@
 /* 单帖详情页：完整动态卡片 + 默认展开全部楼中楼回帖交流 */
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft as IcoBack, Star as IcoStar } from "lucide-react";
+import { ArrowLeft as IcoBack, Star as IcoStar } from "@/components/icons";
 import {
   fetchPlanBatch,
   fetchPostDetail,

@@ -729,8 +729,13 @@ export function WebApp() {
   const toastShown = useDelayedUnmount(err !== "");
   const [detailMounted, detailClosing] = useDelayedUnmount(view === "detail" && !!detailItem);
   const [libMounted, libClosing] = useDelayedUnmount(view === "lib");
+  const [favMounted, favClosing] = useDelayedUnmount(view === "fav");
   const [catMounted, catClosing] = useDelayedUnmount(view === "cat" && !!catTarget);
+  const [discoverMounted, discoverClosing] = useDelayedUnmount(view === "discover");
   const [historyMounted, historyClosing] = useDelayedUnmount(view === "history");
+  const [searchMounted, searchClosing] = useDelayedUnmount(view === "search");
+  const [settingsMounted, settingsClosing] = useDelayedUnmount(view === "settings");
+  const [smartSkipMounted, smartSkipClosing] = useDelayedUnmount(view === "smart-skip");
   const [personMounted, personClosing] = useDelayedUnmount(view === "person" && !!personTarget);
   const catVirtualLib = useMemo<Lib | null>(
     () =>
@@ -1068,8 +1073,8 @@ export function WebApp() {
             />
           </div>
         )}
-        {view === "fav" && (
-          <div className="view-pane active view-in">
+        {(view === "fav" || favMounted) && (
+          <div className={`view-pane active${favClosing || view !== "fav" ? " view-out pane-exit" : " view-in"}`}>
             <FavPage
               reportErr={reportErr}
               onOpenItem={(it) => openItem(it, "fav")}
@@ -1122,10 +1127,10 @@ export function WebApp() {
             />
           </div>
         )}
-        {view === "discover" && (
-          <div className="view-pane active view-in">
+        {(view === "discover" || discoverMounted) && (
+          <div className={`view-pane active${discoverClosing || view !== "discover" ? " view-out pane-exit" : " view-in"}`}>
             <DiscoverView
-              active
+              active={view === "discover"}
               guest={false}
               communityUnread={cUnread}
               onOpenDetail={openDiscoverDetail}
@@ -1140,8 +1145,8 @@ export function WebApp() {
             <WatchHistoryView onBack={() => navTo("home")} onOpenItem={(it) => openItem(it as any, "history")} />
           </div>
         )}
-        {view === "search" && (
-          <div className="view-pane active view-in">
+        {(view === "search" || searchMounted) && (
+          <div className={`view-pane active${searchClosing || view !== "search" ? " view-out pane-exit" : " view-in"}`}>
             <SearchPage
               reportErr={reportErr}
               onOpenItem={(it) => openItem(it, page === "discover" ? "discover" : "home")}
@@ -1149,8 +1154,8 @@ export function WebApp() {
             />
           </div>
         )}
-        {view === "settings" && (
-          <div className="view-pane active view-in">
+        {(view === "settings" || settingsMounted) && (
+          <div className={`view-pane active${settingsClosing || view !== "settings" ? " view-out pane-exit" : " view-in"}`}>
             <SettingsPage
               theme={theme}
               onChangeTheme={setTheme}
@@ -1164,8 +1169,8 @@ export function WebApp() {
             />
           </div>
         )}
-        {view === "smart-skip" && (
-          <div className="view-pane active view-in">
+        {(view === "smart-skip" || smartSkipMounted) && (
+          <div className={`view-pane active${smartSkipClosing || view !== "smart-skip" ? " view-out pane-exit" : " view-in"}`}>
             <SmartSkipPage onBack={() => navTo(page)} refreshSeq={refreshTick} />
           </div>
         )}

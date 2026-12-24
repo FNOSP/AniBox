@@ -113,26 +113,30 @@ export function SettingsPage({
   const isAdmin = !effectiveGateway?.viaGateway || !!effectiveGateway?.isAdmin;
   const canEditSources = isAdmin;
 
+  const activeTabLabel = TABS.find((t) => t.key === tab)?.label ?? "设置";
+
   return (
     <div className="spg-scroll">
+      {/* 顶栏：与侧边栏「全部 / 分类 / 片头片尾」统一的左对齐全宽页头 */}
+      <div className="page-head spg-top-head">
+        {onBack && (
+          <button
+            type="button"
+            className="back spg-circle-back"
+            onClick={onBack}
+            title="返回上一页 (Esc)"
+            aria-label="返回上一页"
+          >
+            <IcoBack size={16} strokeWidth={2} aria-hidden="true" />
+          </button>
+        )}
+        <h3>设置</h3>
+        <span className="muted">{activeTabLabel}</span>
+      </div>
+
       <div className="settings-page spg-shell">
         <aside className="spg-nav" aria-label="设置分类">
-          <div className="spg-nav-head">
-            {onBack && (
-              <button
-                type="button"
-                className="spg-back-btn"
-                onClick={onBack}
-                title="返回上一页 (Esc)"
-                aria-label="返回上一页"
-              >
-                <IcoBack size={16} strokeWidth={2.2} aria-hidden="true" />
-                <span>返回</span>
-              </button>
-            )}
-            <h2 className="spg-page-title">设置</h2>
-          </div>
-          <nav className="spg-nav-list" role="tablist" aria-orientation="vertical">
+          <nav className="spg-nav-card" role="tablist" aria-orientation="vertical">
             {TABS.map((item) => {
               const Icon = item.icon;
               const active = tab === item.key;

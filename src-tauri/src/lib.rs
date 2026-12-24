@@ -100,6 +100,7 @@ mod favorites;
 // [lc-1599] 应用内反馈（工单制）：提交/列表/会话/回复（脱敏与本地索引见 feedback.rs 头部）
 mod feedback;
 mod fnapi;
+mod nas_service;
 // [progress] 把播放进度回传飞牛 `play/record`（「继续观看」的数据源；旧项目同名链路）
 mod fnos_progress;
 // [lc-1851] FN ID（飞牛 ID / FN Connect）远程登录：OAuth 窗口 + 伪导航信号（旧项目移植）
@@ -3519,6 +3520,24 @@ async fn play_item(
             resume_secs = -1.0;
         } else {
             resume_secs = res.pos_secs;
+            // 若已连接 AniBox NAS 增强服务并开启自动跳过片头，且当前为新集起播（进度 < 5s），
+            // 快速拉取 NAS 本地片头分析结果并直接跳到片头结束点。
+            if resume_secs < 5.0
+                && res.kind == "Episode"
+                && cfg.nas_service_enabled
+                && cfg.nas_service_use_skip
+                && cfg.nas_service_auto_skip_intro
+            {
+                if let Some(seg) = nas_service::fetch_segments_quick(&cfg, &res.play_guid).await {
+                    if seg.intro_end > 5.0 && (seg.duration <= 0.0 || seg.intro_end < seg.duration * 0.5) {
+                        libmpv::trace(&format!(
+                            "[nas-skip] 命中 NAS 片头分段 [{:.1}s ~ {:.1}s]，自动从 {:.1}s 起播",
+                            seg.intro_start, seg.intro_end, seg.intro_end
+                        ));
+                        resume_secs = seg.intro_end;
+                    }
+                }
+            }
         }
     }
     if res.kind == "Episode" && !res.parent_guid.is_empty() {
@@ -5778,6 +5797,12 @@ pub fn run() {
                 apply_version_switch,
                 mpv_toggle_pause,
                 player_source,
+                nas_service::nas_service_get_config,
+                nas_service::nas_service_save_config,
+                nas_service::nas_service_activate,
+                nas_service::nas_service_get_segments,
+                nas_service::nas_service_analyze_season,
+                nas_service::nas_service_analysis_status,
                 lat_trace,
                 mpv_set_ui_fullscreen,
                 mpv_seek,

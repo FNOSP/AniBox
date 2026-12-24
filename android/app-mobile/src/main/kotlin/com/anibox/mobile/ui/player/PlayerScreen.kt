@@ -1411,6 +1411,14 @@ fun FullPlayerScreen(
                                 Modifier.requiredSize(width = (cH * r169).dp, height = maxHeight)
                             }
                         }
+                        VideoAspectMode.RATIO_4_3 -> {
+                            val r43 = 4f / 3f
+                            if (r43 > containerRatio) {
+                                Modifier.requiredSize(width = maxWidth, height = (cW / r43).dp)
+                            } else {
+                                Modifier.requiredSize(width = (cH * r43).dp, height = maxHeight)
+                            }
+                        }
                     }
                 } else {
                     Modifier.fillMaxSize()

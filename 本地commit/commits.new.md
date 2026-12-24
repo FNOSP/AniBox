@@ -25985,3 +25985,12 @@ esourcespp.asar`
   2. `MpvPlayerController`：补充 `audio-buffer=0.5` 与 `autosync=30` 消除 `Audio device underrun detected` 引发的音画漂移；新增 `bypassHeavyShaderOn4kIfNeeded()`，4K 原生片源自动旁路重型超分着色器以保障帧率与音画同步；将废弃的 `video-aspect-override=-1` 替换为 `no`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlayerPrefStore.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/build-number.properties`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 96 → 97）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,120,074 字节，SHA-256 `C83B2E3F2841573CA09B35CA4859B0EE8D5D6E99023FD08B71EA07761D0E2B6B`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+
+## lc-3029 / mobile 1.31 (build 98) — 画面比例新增 4:3 选项
+
+- 时间：2026-12-24 17:02
+- 摘要：
+  1. `VideoAspectMode` 末尾新增 `RATIO_4_3("4:3")` 选项，播放器「比例」栏自动展示为「适应 / 铺满 / 16:9 / 拉伸 / 4:3」
+  2. `MpvPlayerController`（`video-aspect-override="4:3"`）与 `PlayerScreen` ExoPlayer 布局分支同步支持 `4:3`
+- 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/FnMediaModels.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 97 → 98）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,120,390 字节，SHA-256 `1841F089A6F48E3DC190BFBFD194459FF1ACF0B4A12D5D6F8019F05D396B8CF3`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面

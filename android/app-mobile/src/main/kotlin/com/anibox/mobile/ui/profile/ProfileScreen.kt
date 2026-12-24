@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Downloading
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
@@ -162,6 +164,7 @@ fun ProfileScreen(
     val traktPrefs = remember(context) { TraktSessionPrefs(context) }
     val bgmPrefs = remember(context) { BgmSessionPrefs(context) }
     val subtitleApiStore = remember(context) { SubtitleApiStore(context) }
+    val nasServiceStore = remember(context) { NasServiceStore(context) }
     val uiPerfConfig by UiPerformancePrefStore.observe(context).collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
@@ -169,6 +172,7 @@ fun ProfileScreen(
     var danmakuConfig by remember { mutableStateOf(danmakuStore.load()) }
     var danmakuSources by remember { mutableStateOf(danmakuSourceStore.load()) }
     var subtitleApiConfig by remember { mutableStateOf(subtitleApiStore.load()) }
+    var nasServiceConfig by remember { mutableStateOf(nasServiceStore.load()) }
     var watchHistory by remember { mutableStateOf<List<FnMediaItem>>(emptyList()) }
     var historyLoading by remember { mutableStateOf(false) }
     var watchRatings by remember { mutableStateOf(historyStore.loadAllRatings()) }
@@ -190,6 +194,8 @@ fun ProfileScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showPlaybackSettingsPage by remember { mutableStateOf(false) }
     var showSubtitleApiPage by remember { mutableStateOf(false) }
+    var showNasServicePage by remember { mutableStateOf(false) }
+    var showDeviceShellPage by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var crashUnreadCount by remember { mutableIntStateOf(CrashHistoryStore.unreadCount(context)) }
     val offlineTasks by com.anibox.mobile.offline.OfflineCacheManager.tasks.collectAsState()
@@ -212,7 +218,7 @@ fun ProfileScreen(
 
     val hasAnySubPageOpen = showFnAccountPage || showAccountDialog || showHistoryDialog || showRatingDisplayDialog ||
         showPlatformDialog || showTvboxDialog || showDanmakuDialog || showOfflineDialog || showSettingsDialog ||
-        showPlaybackSettingsPage || showSubtitleApiPage || showBackupDialog ||
+        showPlaybackSettingsPage || showSubtitleApiPage || showDeviceShellPage || showBackupDialog ||
         showDiagnosticsLab || showShaderDialog || showFeedbackDialog ||
         showSponsorDialog || showUpdateDialog || showPrivacyDialog || showAboutDialog
     LaunchedEffect(hasAnySubPageOpen) {
@@ -347,6 +353,14 @@ fun ProfileScreen(
             icon = Icons.Rounded.ChatBubbleOutline,
             iconBgColor = Color(0xFF5E5CE6),
             onClick = { showDanmakuDialog = true },
+        ),
+        SettingsRowSpec(
+            title = "NAS 增强服务",
+            keywords = "nas abk1 auth skip danmu 飞牛 授权码 片头片尾 内置弹幕 debug",
+            trailingText = nasServiceConfig.summaryText(),
+            icon = Icons.Rounded.Dns,
+            iconBgColor = Color(0xFF0A84FF),
+            onClick = { showNasServicePage = true },
         ),
         SettingsRowSpec(
             title = "在线字幕 / 字幕 API",
@@ -833,6 +847,14 @@ fun ProfileScreen(
                         )
                         SettingsCardDivider()
                         SettingsGroupRow(
+                            icon = Icons.Rounded.Smartphone,
+                            iconBgColor = Color(0xFF12A594),
+                            title = "设备与交互",
+                            trailingText = "图标 / 首页 / 触觉",
+                            onClick = { showDeviceShellPage = true },
+                        )
+                        SettingsCardDivider()
+                        SettingsGroupRow(
                             icon = Icons.Rounded.Star,
                             iconBgColor = Color(0xFFF5B724),
                             title = "多平台评分显示",
@@ -1060,6 +1082,16 @@ fun ProfileScreen(
     }
 
     AnimatedVisibility(
+        visible = showDeviceShellPage,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        DeviceShellSettingsPage(
+            onBack = { showDeviceShellPage = false },
+        )
+    }
+
+    AnimatedVisibility(
         visible = showPlaybackSettingsPage,
         enter = GlasmioMotion.pushEnter(),
         exit = GlasmioMotion.popExit(),
@@ -1082,6 +1114,20 @@ fun ProfileScreen(
             onDismiss = {
                 subtitleApiConfig = subtitleApiStore.load()
                 showSubtitleApiPage = false
+            },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showNasServicePage,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        NasServiceSettingsPage(
+            onConfigChanged = { nasServiceConfig = it },
+            onDismiss = {
+                nasServiceConfig = nasServiceStore.load()
+                showNasServicePage = false
             },
         )
     }

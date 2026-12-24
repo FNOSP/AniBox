@@ -165,6 +165,7 @@ fun FullPlayerScreen(
         )
     }
     val skipStore = remember(context) { SkipConfigStore(context) }
+    val nasServiceStore = remember(context) { com.anibox.mobile.ui.profile.NasServiceStore(context) }
     val danmakuStore = remember(context) { DanmakuConfigStore(context) }
     val trackMemoryStore = remember(context) { TrackPreferenceMemoryStore(context) }
     val playerPrefStore = remember(context) { com.anibox.mobile.ui.profile.PlayerPrefStore(context) }
@@ -1058,7 +1059,16 @@ fun FullPlayerScreen(
         val queryTitle = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() })
         if (queryTitle.isBlank()) return@LaunchedEffect
         danmakuItems = emptyList()
-        val enabledCustom = danmakuSourceSettings.customSources.filter { it.enabled && it.baseUrl.isNotBlank() }
+        val enabledCustom = buildList {
+            danmakuSourceSettings.customSources
+                .filter { it.enabled && it.baseUrl.isNotBlank() }
+                .forEach { add(it) }
+            nasServiceStore.effectiveDanmakuSource()?.let { nasSrc ->
+                if (none { it.baseUrl.trimEnd('/') == nasSrc.baseUrl.trimEnd('/') }) {
+                    add(0, nasSrc)
+                }
+            }
+        }
         danmakuStatus = "正在匹配弹幕..."
         danmakuMatchTitle = ""
 
@@ -1222,11 +1232,29 @@ fun FullPlayerScreen(
         )
     }
 
-    // 加载当前作品持久化的片头/片尾跳过配置
-    LaunchedEffect(seriesTitle) {
+    // 加载当前作品持久化的片头/片尾跳过配置，并优先合并 NAS 本地智能片头片尾分析结果
+    LaunchedEffect(seriesTitle, currentGuid) {
         val key = seriesTitle.ifBlank { currentGuid.orEmpty() }
-        if (key.isNotBlank()) {
-            skipConfig = skipStore.load(key)
+        val localCfg = if (key.isNotBlank()) skipStore.load(key) else SkipConfig()
+        skipConfig = localCfg
+        val guid = currentGuid.orEmpty().trim()
+        val nasCfg = nasServiceStore.load()
+        if (guid.isNotBlank() && nasCfg.enabled && nasCfg.useSkip) {
+            val seg = nasServiceStore.fetchSmartSkipSegment(guid)
+            if (seg != null && seg.found) {
+                val introSec = if (seg.introEnd > 5.0) seg.introEnd.toInt().coerceIn(5, 300) else localCfg.introSec
+                val outroSec = if (seg.creditsStart > 0.0 && seg.duration > seg.creditsStart) {
+                    (seg.duration - seg.creditsStart).toInt().coerceIn(5, 300)
+                } else {
+                    localCfg.outroSec
+                }
+                skipConfig = localCfg.copy(
+                    skipIntroEnabled = localCfg.skipIntroEnabled || (nasCfg.autoSkipIntro && seg.introEnd > 5.0),
+                    introSec = introSec,
+                    skipOutroEnabled = localCfg.skipOutroEnabled || (seg.creditsStart > 0.0 && seg.duration > seg.creditsStart),
+                    outroSec = outroSec,
+                )
+            }
         }
     }
 

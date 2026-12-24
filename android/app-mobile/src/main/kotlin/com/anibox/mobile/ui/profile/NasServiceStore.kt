@@ -1,0 +1,631 @@
+package com.anibox.mobile.ui.profile
+
+import android.content.Context
+import android.os.Build
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.TreeMap
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+data class NasServiceConfig(
+    val enabled: Boolean = false,
+    val serverUrl: String = "",
+    val authCode: String = "",
+    val instanceId: String = "",
+    val useDanmu: Boolean = true,
+    val useSkip: Boolean = true,
+    val autoSkipIntro: Boolean = true,
+) {
+    fun normalizedBaseUrl(): String {
+        val raw = serverUrl.trim().trimEnd('/')
+        if (raw.isEmpty()) return ""
+        return if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "http://$raw"
+    }
+
+    fun effectiveDanmuBase(): String {
+        if (!enabled || !useDanmu) return ""
+        val base = normalizedBaseUrl()
+        return if (base.isEmpty()) "" else "$base/danmu-api"
+    }
+
+    fun summaryText(): String = when {
+        !enabled -> "未启用"
+        serverUrl.isBlank() -> "未配置"
+        else -> "已启用"
+    }
+}
+
+data class NasActivateResult(
+    val ok: Boolean,
+    val serverVersion: String,
+    val smartSkip: Boolean,
+    val danmuApi: Boolean,
+    val ffmpeg: Boolean,
+    val instanceId: String,
+    val message: String,
+)
+
+data class NasSmartSkipSegment(
+    val episodeGuid: String,
+    val found: Boolean,
+    val introStart: Double,
+    val introEnd: Double,
+    val creditsStart: Double,
+    val creditsEnd: Double,
+    val duration: Double,
+    val confidence: Double,
+    val source: String,
+)
+
+data class NasDebugStep(
+    val step: String,
+    val ok: Boolean,
+    val ms: Long,
+    val summary: String,
+    val detail: String,
+)
+
+data class NasDebugReport(
+    val title: String,
+    val ok: Boolean,
+    val steps: List<NasDebugStep>,
+) {
+    fun toPrettyJson(): String {
+        val root = JSONObject()
+        root.put("title", title)
+        root.put("ok", ok)
+        val arr = JSONArray()
+        steps.forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("step", s.step)
+                    put("ok", s.ok)
+                    put("ms", s.ms)
+                    put("summary", s.summary)
+                    put("detail", s.detail)
+                }
+            )
+        }
+        root.put("steps", arr)
+        return root.toString(2)
+    }
+}
+
+/**
+ * AniBox NAS 增强服务（FPK v1.5.60+）手机端配置存储、ABK1_ 签名协议客户端与详细 Debug 诊断器。
+ */
+class NasServiceStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun load(): NasServiceConfig {
+        var inst = prefs.getString("instance_id", "").orEmpty().trim()
+        if (inst.isEmpty()) {
+            inst = generateInstanceId()
+            prefs.edit().putString("instance_id", inst).apply()
+        }
+        return NasServiceConfig(
+            enabled = prefs.getBoolean("enabled", false),
+            serverUrl = prefs.getString("server_url", "").orEmpty(),
+            authCode = prefs.getString("auth_code", "").orEmpty(),
+            instanceId = inst,
+            useDanmu = prefs.getBoolean("use_danmu", true),
+            useSkip = prefs.getBoolean("use_skip", true),
+            autoSkipIntro = prefs.getBoolean("auto_skip_intro", true),
+        )
+    }
+
+    fun save(config: NasServiceConfig) {
+        val inst = config.instanceId.ifBlank { generateInstanceId() }
+        prefs.edit()
+            .putBoolean("enabled", config.enabled)
+            .putString("server_url", config.normalizedBaseUrl())
+            .putString("auth_code", config.authCode.trim())
+            .putString("instance_id", inst)
+            .putBoolean("use_danmu", config.useDanmu)
+            .putBoolean("use_skip", config.useSkip)
+            .putBoolean("auto_skip_intro", config.autoSkipIntro)
+            .apply()
+    }
+
+    fun effectiveDanmakuSource(): CustomDanmakuSource? {
+        val cfg = load()
+        val base = cfg.effectiveDanmuBase()
+        if (base.isEmpty()) return null
+        return CustomDanmakuSource(
+            id = "nas_builtin_danmu_api",
+            name = "AniBox NAS 内置弹幕",
+            baseUrl = base,
+            token = "",
+            enabled = true,
+        )
+    }
+
+    // ───────────────────────── ABK1_ 签名算法（与 Go / Rust 逐字节对齐） ─────────────────────────
+
+    private fun parseAbk1(code: String): Pair<String, ByteArray> {
+        val trimmed = code.trim()
+        if (!trimmed.startsWith(ABK1_PREFIX)) error("授权码格式无效（应以 ABK1_ 开头）")
+        val encoded = trimmed.removePrefix(ABK1_PREFIX)
+        val secret = Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        if (secret.size != 32) error("授权码载荷长度无效")
+        val keyIdHex = sha256Hex(trimmed.toByteArray(Charsets.UTF_8))
+        val signKey = hkdfSha256(secret, ABK1_HKDF_SALT, ABK1_SIGN_KEY_INFO, 32)
+        return keyIdHex to signKey
+    }
+
+    private fun signAbk1(
+        code: String,
+        method: String,
+        path: String,
+        instanceId: String,
+        ts: String,
+        nonce: String,
+        query: Map<String, String>?,
+        body: ByteArray?,
+    ): String {
+        val (keyIdHex, signKey) = parseAbk1(code)
+        val dataMd5 = buildDataMd5(query, body)
+        val msg = listOf(
+            "ABK1",
+            method.uppercase(),
+            path,
+            ts,
+            nonce,
+            dataMd5,
+            instanceId,
+        ).joinToString("_")
+        val sig = hexLower(hmacSha256(signKey, msg.toByteArray(Charsets.UTF_8)))
+        return "keyid=$keyIdHex&ts=$ts&nonce=$nonce&sig=$sig"
+    }
+
+    private fun buildDataMd5(query: Map<String, String>?, body: ByteArray?): String {
+        if (body != null && body.isNotEmpty()) {
+            return md5Hex(body)
+        }
+        if (!query.isNullOrEmpty()) {
+            val sorted = TreeMap(query)
+            val joined = sorted.entries.joinToString("&") { "${it.key}=${it.value}" }
+            return md5Hex(joined.toByteArray(Charsets.UTF_8))
+        }
+        return md5Hex(ByteArray(0))
+    }
+
+    private suspend fun signedRequest(
+        cfg: NasServiceConfig,
+        method: String,
+        path: String,
+        query: Map<String, String>? = null,
+        bodyJson: JSONObject? = null,
+        timeoutMs: Int = 10_000,
+    ): Pair<Int, JSONObject> = withContext(Dispatchers.IO) {
+        val base = cfg.normalizedBaseUrl()
+        if (base.isEmpty()) error("请先填写 AniBox NAS 服务地址")
+        val code = cfg.authCode.trim()
+        if (code.isEmpty()) error("请先填写 ABK1 授权码")
+        val inst = cfg.instanceId.ifBlank { generateInstanceId() }
+
+        val bodyBytes = bodyJson?.toString()?.toByteArray(Charsets.UTF_8)
+        val ts = System.currentTimeMillis().toString()
+        val nonce = randomHex(8)
+        val authHeader = signAbk1(code, method, path, inst, ts, nonce, query, bodyBytes)
+
+        val fullUrl = buildString {
+            append(base)
+            append(path)
+            if (!query.isNullOrEmpty()) {
+                append('?')
+                append(
+                    TreeMap(query).entries.joinToString("&") { (k, v) ->
+                        "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+                    }
+                )
+            }
+        }
+
+        val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = method.uppercase()
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("X-Anibox-Auth", authHeader)
+            setRequestProperty("X-Anibox-Instance-Id", inst)
+            setRequestProperty("Accept", "application/json")
+            if (bodyBytes != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+        }
+        try {
+            if (bodyBytes != null) {
+                conn.outputStream.use { it.write(bodyBytes) }
+            }
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val root = runCatching { JSONObject(text) }.getOrElse {
+                JSONObject().apply {
+                    put("code", status)
+                    put("msg", "非 JSON 响应 (HTTP $status): ${text.take(160)}")
+                }
+            }
+            status to root
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    // ───────────────────────── 业务接口 ─────────────────────────
+
+    suspend fun activateAndProbe(cfg: NasServiceConfig, appVersion: String): Result<NasActivateResult> =
+        runCatching {
+            val inst = cfg.instanceId.ifBlank { generateInstanceId() }
+            val label = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "AniBox Android" }
+            val actBody = JSONObject().apply {
+                put("instanceId", inst)
+                put("instanceLabel", label)
+                put("clientVersion", appVersion)
+                put("platform", "android")
+            }
+            val (actStatus, actRoot) = signedRequest(
+                cfg = cfg.copy(instanceId = inst),
+                method = "POST",
+                path = "/api/v1/client/activate",
+                bodyJson = actBody,
+            )
+            if (actStatus !in 200..299 || actRoot.optInt("code", -1) != 0) {
+                error(actRoot.optString("msg").ifBlank { "激活失败 (HTTP $actStatus)" })
+            }
+
+            val (verStatus, verRoot) = signedRequest(
+                cfg = cfg.copy(instanceId = inst),
+                method = "GET",
+                path = "/api/v1/server/version",
+            )
+            if (verStatus !in 200..299 || verRoot.optInt("code", -1) != 0) {
+                error(verRoot.optString("msg").ifBlank { "版本探测失败 (HTTP $verStatus)" })
+            }
+            val data = verRoot.optJSONObject("data") ?: JSONObject()
+            NasActivateResult(
+                ok = true,
+                serverVersion = data.optString("version", ""),
+                smartSkip = data.optBoolean("smartSkip", false),
+                danmuApi = data.optBoolean("danmuApi", false),
+                ffmpeg = data.optBoolean("ffmpeg", false),
+                instanceId = inst,
+                message = "连接并激活成功",
+            )
+        }
+
+    suspend fun fetchSmartSkipSegment(episodeGuid: String): NasSmartSkipSegment? {
+        val cfg = load()
+        if (!cfg.enabled || !cfg.useSkip || episodeGuid.isBlank()) return null
+        return runCatching {
+            val (status, root) = signedRequest(
+                cfg = cfg,
+                method = "GET",
+                path = "/api/v1/analysis/segments",
+                query = mapOf("episodeGuid" to episodeGuid.trim()),
+                timeoutMs = 1500,
+            )
+            if (status !in 200..299 || root.optInt("code", -1) != 0) return null
+            val d = root.optJSONObject("data") ?: return null
+            if (!d.optBoolean("found", false)) return null
+            NasSmartSkipSegment(
+                episodeGuid = d.optString("episodeGuid", episodeGuid),
+                found = true,
+                introStart = d.optDouble("introStart", 0.0),
+                introEnd = d.optDouble("introEnd", 0.0),
+                creditsStart = d.optDouble("creditsStart", 0.0),
+                creditsEnd = d.optDouble("creditsEnd", 0.0),
+                duration = d.optDouble("duration", 0.0),
+                confidence = d.optDouble("confidence", 0.0),
+                source = d.optString("source", "nas-audio"),
+            )
+        }.getOrNull()
+    }
+
+    // ───────────────────────── 详细 Debug 测试接口 ─────────────────────────
+
+    /**
+     * 完整 4 步 Debug 测试：授权与服务端状态 → 搜索番剧 → 获取分集 → 拉取真实弹幕 XML。
+     */
+    suspend fun debugDanmuPipeline(
+        cfg: NasServiceConfig,
+        keyword: String,
+        episodeNumber: Int,
+    ): NasDebugReport = withContext(Dispatchers.IO) {
+        val kw = keyword.trim().ifBlank { "凡人修仙传" }
+        val epNum = episodeNumber.coerceAtLeast(1)
+        val steps = mutableListOf<NasDebugStep>()
+        val base = cfg.normalizedBaseUrl()
+        val danmuBase = if (base.isEmpty()) "" else "$base/danmu-api"
+
+        steps += NasDebugStep(
+            step = "0. 客户端配置检查",
+            ok = base.isNotEmpty() && cfg.authCode.isNotBlank(),
+            ms = 0,
+            summary = "服务启用=${cfg.enabled} / 共享弹幕=${cfg.useDanmu} / 智能跳过=${cfg.useSkip}",
+            detail = "serverUrl=$base\ndanmuBase=$danmuBase\ninstanceId=${cfg.instanceId}",
+        )
+        if (base.isEmpty()) {
+            return@withContext NasDebugReport("NAS 弹幕全链路 Debug", false, steps)
+        }
+
+        // 1. 授权码与服务端健康检查
+        val t0 = System.currentTimeMillis()
+        runCatching {
+            val (st, root) = signedRequest(cfg, "GET", "/api/v1/server/version", timeoutMs = 8000)
+            val d = root.optJSONObject("data")
+            val ok = st in 200..299 && root.optInt("code", -1) == 0
+            steps += NasDebugStep(
+                step = "1. ABK1 授权校验 (/api/v1/server/version)",
+                ok = ok,
+                ms = System.currentTimeMillis() - t0,
+                summary = if (ok) {
+                    "HTTP $st，版本 v${d?.optString("version")}，弹幕引擎=${d?.optBoolean("danmuApi")}，ffmpeg=${d?.optBoolean("ffmpeg")}"
+                } else {
+                    "HTTP $st，${root.optString("msg")}"
+                },
+                detail = root.toString(),
+            )
+        }.onFailure { e ->
+            steps += NasDebugStep(
+                step = "1. ABK1 授权校验 (/api/v1/server/version)",
+                ok = false,
+                ms = System.currentTimeMillis() - t0,
+                summary = "请求异常: ${e.message}",
+                detail = e.toString(),
+            )
+        }
+
+        // 2. search/anime
+        var pickedAnimeId = 0L
+        var pickedAnimeTitle = ""
+        val t1 = System.currentTimeMillis()
+        val searchUrl = "$danmuBase/api/v2/search/anime?keyword=${URLEncoder.encode(kw, "UTF-8")}"
+        val searchOk = runCatching {
+            val (st, text) = httpGetText(searchUrl, 15_000)
+            val root = runCatching { JSONObject(text) }.getOrNull()
+            val animes = root?.optJSONArray("animes") ?: JSONArray()
+            val previews = mutableListOf<String>()
+            for (i in 0 until minOf(animes.length(), 5)) {
+                val a = animes.optJSONObject(i) ?: continue
+                val id = a.optLong("animeId", 0L)
+                val title = a.optString("animeTitle", "")
+                val cnt = a.optInt("episodeCount", 0)
+                if (pickedAnimeId == 0L && id > 0L) {
+                    pickedAnimeId = id
+                    pickedAnimeTitle = title
+                }
+                previews += "[$id] $title (${cnt}集)"
+            }
+            val ok = st == 200 && animes.length() > 0
+            steps += NasDebugStep(
+                step = "2. 搜索番剧 (search/anime)",
+                ok = ok,
+                ms = System.currentTimeMillis() - t1,
+                summary = "HTTP $st，命中 ${animes.length()} 条候选",
+                detail = if (previews.isNotEmpty()) {
+                    "URL: $searchUrl\n前5候选:\n${previews.joinToString("\n")}"
+                } else {
+                    "URL: $searchUrl\n响应前240字: ${text.take(240)}"
+                },
+            )
+            ok
+        }.getOrElse { e ->
+            steps += NasDebugStep(
+                step = "2. 搜索番剧 (search/anime)",
+                ok = false,
+                ms = System.currentTimeMillis() - t1,
+                summary = "请求异常: ${e.message}",
+                detail = "URL: $searchUrl",
+            )
+            false
+        }
+        if (!searchOk || pickedAnimeId <= 0L) {
+            return@withContext NasDebugReport("NAS 弹幕全链路 Debug", false, steps)
+        }
+
+        // 3. bangumi/{animeId}
+        var pickedEpId = 0L
+        var pickedEpTitle = ""
+        val t2 = System.currentTimeMillis()
+        val bangumiUrl = "$danmuBase/api/v2/bangumi/$pickedAnimeId"
+        val bangumiOk = runCatching {
+            val (st, text) = httpGetText(bangumiUrl, 15_000)
+            val root = runCatching { JSONObject(text) }.getOrNull()
+            val eps = root?.optJSONObject("bangumi")?.optJSONArray("episodes") ?: JSONArray()
+            var target: JSONObject? = null
+            for (i in 0 until eps.length()) {
+                val obj = eps.optJSONObject(i) ?: continue
+                val numStr = obj.optString("episodeNumber", "")
+                if (numStr.toIntOrNull() == epNum) {
+                    target = obj
+                    break
+                }
+            }
+            if (target == null && eps.length() > 0) {
+                target = eps.optJSONObject((epNum - 1).coerceIn(0, eps.length() - 1))
+            }
+            pickedEpId = target?.optLong("episodeId", 0L) ?: 0L
+            pickedEpTitle = target?.optString("episodeTitle", "").orEmpty()
+            val ok = st == 200 && pickedEpId > 0L
+            steps += NasDebugStep(
+                step = "3. 获取分集 (bangumi/$pickedAnimeId)",
+                ok = ok,
+                ms = System.currentTimeMillis() - t2,
+                summary = "HTTP $st，《$pickedAnimeTitle》共 ${eps.length()} 集，选中 episodeId=$pickedEpId",
+                detail = "URL: $bangumiUrl\n选中分集: $pickedEpTitle",
+            )
+            ok
+        }.getOrElse { e ->
+            steps += NasDebugStep(
+                step = "3. 获取分集 (bangumi/$pickedAnimeId)",
+                ok = false,
+                ms = System.currentTimeMillis() - t2,
+                summary = "请求异常: ${e.message}",
+                detail = "URL: $bangumiUrl",
+            )
+            false
+        }
+        if (!bangumiOk || pickedEpId <= 0L) {
+            return@withContext NasDebugReport("NAS 弹幕全链路 Debug", false, steps)
+        }
+
+        // 4. comment/{epId}?format=xml&withRelated=true
+        val t3 = System.currentTimeMillis()
+        val commentUrl = "$danmuBase/api/v2/comment/$pickedEpId?format=xml&withRelated=true"
+        val commentOk = runCatching {
+            val (st, text) = httpGetText(commentUrl, 15_000)
+            val count = "<d ".toRegex().findAll(text).count()
+            val ok = st == 200 && count > 0
+            steps += NasDebugStep(
+                step = "4. 拉取弹幕 (comment/$pickedEpId)",
+                ok = ok,
+                ms = System.currentTimeMillis() - t3,
+                summary = "HTTP $st，解析到 $count 条弹幕（${text.length} 字符）",
+                detail = "URL: $commentUrl\n响应前240字: ${text.take(240)}",
+            )
+            ok
+        }.getOrElse { e ->
+            steps += NasDebugStep(
+                step = "4. 拉取弹幕 (comment/$pickedEpId)",
+                ok = false,
+                ms = System.currentTimeMillis() - t3,
+                summary = "请求异常: ${e.message}",
+                detail = "URL: $commentUrl",
+            )
+            false
+        }
+
+        NasDebugReport("NAS 弹幕全链路 Debug ($kw 第${epNum}集)", commentOk, steps)
+    }
+
+    /**
+     * 智能片头片尾接口 Debug 测试。
+     */
+    suspend fun debugSmartSkipEndpoint(
+        cfg: NasServiceConfig,
+        episodeGuid: String,
+    ): NasDebugReport = withContext(Dispatchers.IO) {
+        val guid = episodeGuid.trim().ifBlank { "debug-probe-guid" }
+        val steps = mutableListOf<NasDebugStep>()
+        val t0 = System.currentTimeMillis()
+        val ok = runCatching {
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "GET",
+                path = "/api/v1/analysis/segments",
+                query = mapOf("episodeGuid" to guid),
+                timeoutMs = 8000,
+            )
+            val codeOk = st in 200..299 && root.optInt("code", -1) == 0
+            val data = root.optJSONObject("data")
+            val found = data?.optBoolean("found", false) == true
+            steps += NasDebugStep(
+                step = "查询分段 (/api/v1/analysis/segments)",
+                ok = codeOk,
+                ms = System.currentTimeMillis() - t0,
+                summary = if (codeOk) {
+                    if (found) {
+                        "命中分段：片头 ${data?.optDouble("introStart")}s~${data?.optDouble("introEnd")}s，片尾 ${data?.optDouble("creditsStart")}s~${data?.optDouble("creditsEnd")}s"
+                    } else {
+                        "签名校验通过（HTTP $st），该 guid 暂无本地分析缓存"
+                    }
+                } else {
+                    "HTTP $st，${root.optString("msg")}"
+                },
+                detail = root.toString(2),
+            )
+            codeOk
+        }.getOrElse { e ->
+            steps += NasDebugStep(
+                step = "查询分段 (/api/v1/analysis/segments)",
+                ok = false,
+                ms = System.currentTimeMillis() - t0,
+                summary = "请求异常: ${e.message}",
+                detail = e.toString(),
+            )
+            false
+        }
+        NasDebugReport("NAS 片头片尾接口 Debug", ok, steps)
+    }
+
+    private fun httpGetText(url: String, timeoutMs: Int): Pair<Int, String> {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", "AniBoxMobile/1.31")
+        }
+        return try {
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            status to text
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "anibox_nas_service"
+        private const val ABK1_PREFIX = "ABK1_"
+        private val ABK1_HKDF_SALT = "anibox".toByteArray(Charsets.UTF_8)
+        private val ABK1_SIGN_KEY_INFO = "anibox_sign_v1".toByteArray(Charsets.UTF_8)
+
+        private fun generateInstanceId(): String {
+            val model = Build.MODEL.lowercase().filter { it.isLetterOrDigit() || it == '-' }.take(14).ifBlank { "phone" }
+            return "android-$model-anibox-${randomHex(3)}"
+        }
+
+        private fun randomHex(bytes: Int): String {
+            val buf = ByteArray(bytes)
+            SecureRandom().nextBytes(buf)
+            return hexLower(buf)
+        }
+
+        private fun sha256Hex(data: ByteArray): String =
+            hexLower(MessageDigest.getInstance("SHA-256").digest(data))
+
+        private fun md5Hex(data: ByteArray): String =
+            hexLower(MessageDigest.getInstance("MD5").digest(data))
+
+        private fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(key, "HmacSHA256"))
+            return mac.doFinal(data)
+        }
+
+        private fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, len: Int): ByteArray {
+            val prk = hmacSha256(salt, ikm)
+            val out = ByteArray(len)
+            var offset = 0
+            var prev = ByteArray(0)
+            var counter = 1
+            while (offset < len) {
+                val input = ByteArray(prev.size + info.size + 1)
+                System.arraycopy(prev, 0, input, 0, prev.size)
+                System.arraycopy(info, 0, input, prev.size, info.size)
+                input[input.size - 1] = counter.toByte()
+                prev = hmacSha256(prk, input)
+                val copyLen = minOf(prev.size, len - offset)
+                System.arraycopy(prev, 0, out, offset, copyLen)
+                offset += copyLen
+                counter++
+            }
+            return out
+        }
+
+        private fun hexLower(bytes: ByteArray): String =
+            bytes.joinToString("") { "%02x".format(it) }
+    }
+}

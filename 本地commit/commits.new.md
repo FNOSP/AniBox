@@ -26102,3 +26102,15 @@ esourcespp.asar`
   3. Web 端 `danmu_builtin.go`：`BuiltinDanmuLocalBase()` 自动适配非默认 `TOKEN` 前缀
 - 主要文件：`src-tauri/src/danmaku/mod.rs`、`src-tauri/src/danmaku_shim.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/nas_service.rs`、`src/components/settings/NasServiceTab.tsx`、`fpk/src/go/internal/bridge/danmu_builtin.go`
 - 验证：`npx tsc --noEmit` 通过；`cargo test --lib nas_service` 通过；`go test ./internal/bridge/...` 定向测试通过
+
+
+## lc-3040 / desktop + mobile 1.31 (build 119)
+
+- 时间：2026-12-24 23:38
+- 摘要：
+  1. 桌面端起播弹幕就绪加固（`src-tauri/src/lib.rs`）：`play_item` 起播前幂等调用 `danmaku_shim::write_danmu_config` 与 `danmaku_shim::ensure`，确保纯 Rust 本地弹幕服务（`127.0.0.1:22347`）与最新配置文件在每次播放前均处于就绪状态
+  2. 手机端接入 AniBox NAS 增强服务：新增 `NasServiceStore.kt`（纯 Kotlin 标准库实现与 Go/Rust 对齐的 `ABK1_` 授权码 HKDF+HMAC-SHA256 签名请求、设备激活探测、智能片头片尾分段拉取、以及逐跳弹幕全链路 Debug 测试 `debugDanmuPipeline` 与片头片尾接口测试 `debugSmartSkipEndpoint`）
+  3. 手机端设置页与详细 Debug 面板：新增 `NasServiceSettingsPage.kt` 并挂载于 `ProfileScreen.kt`「NAS 增强服务」入口，支持服务地址/授权码配置、测试并激活、功能联动开关及一键逐跳 Debug 测试与复制 JSON 日志
+  4. 手机端播放器联动（`PlayerScreen.kt`）：自动将 NAS 内置 `danmu_api` 并入播放弹幕源，并在剧集起播时自动查询 NAS 本地片头片尾分段并填充/自动跳过
+- 主要文件：`src-tauri/src/lib.rs`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceSettingsPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
+- 验证：桌面端 `cargo check --lib` 通过；手机端 `:app-mobile:assembleDebug` 构建通过（`versionName = 1.31`，build 119），归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,767,162 字节，SHA-256 `57FB9923BE673ADBB2A42B33321940B86AB8CCB3F10170E7E95249CE66FFF384`），已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面

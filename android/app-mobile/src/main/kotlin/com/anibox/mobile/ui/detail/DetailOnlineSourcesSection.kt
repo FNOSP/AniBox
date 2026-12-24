@@ -100,7 +100,10 @@ fun DetailOnlineSourcesSection(
     val cached = remember(workTitle) { OnlineSourceSessionCache.get(workTitle) }
     var searching by remember(workTitle) { mutableStateOf(false) }
     var completedCount by remember(workTitle) { mutableIntStateOf(0) }
+    var failedCount by remember(workTitle) { mutableIntStateOf(0) }
+    var timeoutCount by remember(workTitle) { mutableIntStateOf(0) }
     var searchJob by remember(workTitle) { mutableStateOf<Job?>(null) }
+    var roadsJob by remember(workTitle) { mutableStateOf<Job?>(null) }
     var hasSearched by remember(workTitle) { mutableStateOf(cached != null) }
     var groups by remember(workTitle) { mutableStateOf(cached?.groups.orEmpty()) }
 
@@ -111,6 +114,8 @@ fun DetailOnlineSourcesSection(
     var lastPlayedEpUrl by remember(workTitle) { mutableStateOf(cached?.lastPlayedEpUrl) }
     var resolvingEpUrl by remember(workTitle) { mutableStateOf<String?>(null) }
     var statusError by remember(workTitle) { mutableStateOf("") }
+    var userManuallyPicked by remember(workTitle) { mutableStateOf(false) }
+    val triedAutoKeys = remember(workTitle) { mutableSetOf<String>() }
 
     fun persistCache(
         nextGroups: List<TvboxSourceSearchGroup> = groups,
@@ -131,23 +136,51 @@ fun DetailOnlineSourcesSection(
         )
     }
 
-    fun loadItemRoads(item: TvboxSearchItem) {
+    fun itemKey(item: TvboxSearchItem): String = "${item.sourceId}|${item.vodId}"
+
+    fun loadItemRoads(item: TvboxSearchItem, isAuto: Boolean = false) {
         val src = enabledSources.firstOrNull { it.id == item.sourceId } ?: return
+        if (!isAuto) {
+            userManuallyPicked = true
+        } else {
+            triedAutoKeys += itemKey(item)
+        }
+        roadsJob?.cancel()
         selectedItem = item
         loadingRoads = true
         roads = emptyList()
         selectedRoadIdx = 0
         statusError = ""
         persistCache(nextSelected = item, nextRoads = emptyList(), nextRoadIdx = 0)
-        scope.launch {
+        roadsJob = scope.launch {
+            var loadedOk = false
             engine.fetchRoads(src, item.vodId).fold(
                 onSuccess = { loaded ->
-                    roads = loaded
-                    persistCache(nextSelected = item, nextRoads = loaded, nextRoadIdx = 0)
+                    if (loaded.isNotEmpty()) {
+                        loadedOk = true
+                        roads = loaded
+                        persistCache(nextSelected = item, nextRoads = loaded, nextRoadIdx = 0)
+                    } else if (!isAuto) {
+                        statusError = "未解析到有效选集"
+                    }
                 },
-                onFailure = { statusError = it.message ?: "获取选集失败" },
+                onFailure = {
+                    if (!isAuto) {
+                        statusError = it.message ?: "获取选集失败"
+                    }
+                },
             )
             loadingRoads = false
+            // 自动展开首个命中源失败时，顺延尝试下一个尚未试过的已命中源，避免顶部主按钮卡死
+            if (isAuto && !loadedOk && !userManuallyPicked) {
+                val nextCandidate = groups
+                    .asSequence()
+                    .flatMap { it.items.asSequence() }
+                    .firstOrNull { itemKey(it) !in triedAutoKeys }
+                if (nextCandidate != null) {
+                    loadItemRoads(nextCandidate, isAuto = true)
+                }
+            }
         }
     }
 
@@ -194,30 +227,42 @@ fun DetailOnlineSourcesSection(
 
     fun triggerSearch() {
         searchJob?.cancel()
+        roadsJob?.cancel()
         searching = true
         completedCount = 0
+        failedCount = 0
+        timeoutCount = 0
         hasSearched = true
         statusError = ""
         selectedItem = null
+        loadingRoads = false
         roads = emptyList()
         selectedRoadIdx = 0
         groups = emptyList()
+        userManuallyPicked = false
+        triedAutoKeys.clear()
         OnlineSourceSessionCache.clear(workTitle)
-        var autoExpanded = false
         val collected = mutableListOf<TvboxSourceSearchGroup>()
         searchJob = scope.launch {
             try {
                 engine.searchStream(enabledSources, workTitle).collect { g ->
                     completedCount++
+                    if (g.error == "超时") {
+                        timeoutCount++
+                    } else if (g.error.isNotBlank()) {
+                        failedCount++
+                    }
                     if (g.items.isNotEmpty()) {
                         collected += g
                         val snapshot = collected.toList()
                         groups = snapshot
                         persistCache(nextGroups = snapshot)
-                        // 首中即现：收到第一个命中源立刻自动展开其线路与选集，无需等所有慢源完成
-                        if (autoSearch && !autoExpanded) {
-                            autoExpanded = true
-                            g.items.firstOrNull()?.let { loadItemRoads(it) }
+                        // 首中即现：收到命中源且当前尚未成功展开任何线路时，立刻自动展开
+                        if (autoSearch && !userManuallyPicked && roads.isEmpty() && !loadingRoads) {
+                            val nextCandidate = g.items.firstOrNull { itemKey(it) !in triedAutoKeys }
+                            if (nextCandidate != null) {
+                                loadItemRoads(nextCandidate, isAuto = true)
+                            }
                         }
                     }
                 }
@@ -301,7 +346,11 @@ fun DetailOnlineSourcesSection(
                     color = palette.text0,
                 )
                 Text(
-                    text = if (searching) "已搜 $completedCount/${enabledSources.size}" else "${enabledSources.size} 个源",
+                    text = when {
+                        searching && hitItems.isNotEmpty() -> "已命中 ${hitItems.size} 条 ($completedCount/${enabledSources.size})"
+                        searching -> "已搜 $completedCount/${enabledSources.size}"
+                        else -> "${enabledSources.size} 个源"
+                    },
                     fontSize = 12.sp,
                     color = palette.text2,
                 )
@@ -312,7 +361,14 @@ fun DetailOnlineSourcesSection(
                     .glasmioPressScale(0.95f)
                     .clip(CircleShape)
                     .background(if (palette.isDark) Color.White.copy(alpha = 0.10f) else Color.White)
-                    .clickable(enabled = !searching) { triggerSearch() }
+                    .clickable {
+                        if (searching) {
+                            searchJob?.cancel()
+                            searching = false
+                        } else {
+                            triggerSearch()
+                        }
+                    }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -333,7 +389,7 @@ fun DetailOnlineSourcesSection(
                 }
                 Text(
                     text = when {
-                        searching -> "搜索中"
+                        searching -> "停止"
                         hasSearched -> "重新搜索"
                         else -> "搜索资源"
                     },
@@ -353,8 +409,17 @@ fun DetailOnlineSourcesSection(
         }
 
         if (hasSearched && !searching && hitItems.isEmpty()) {
+            val diagSuffix = buildList {
+                if (timeoutCount > 0) add("超时 $timeoutCount")
+                if (failedCount > 0) add("失败 $failedCount")
+            }.joinToString(" / ")
+            val emptyHint = if (diagSuffix.isNotBlank()) {
+                "未在当前启用的在线源中找到「$workTitle」（$diagSuffix）"
+            } else {
+                "未在当前启用的在线源中找到「$workTitle」"
+            }
             Text(
-                text = "未在当前启用的在线源中找到「$workTitle」",
+                text = emptyHint,
                 fontSize = 12.sp,
                 color = palette.text2,
             )

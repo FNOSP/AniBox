@@ -180,9 +180,9 @@ class AndroidCspSpiderRuntime(context: Context) {
     }
 
     private fun getOrCreateSpider(source: TvboxVodSource): Spider {
-        val jarUrl = source.jar.trim()
+        val jarUrl = normalizeJarUrl(source.jar)
         require(jarUrl.isNotBlank()) { "缺少 spider.jar 地址" }
-        val cacheKey = "${source.jar}|${source.api}|${source.ext}"
+        val cacheKey = "$jarUrl|${source.api}|${source.ext}"
         spiderCache[cacheKey]?.let { return it }
 
         val loader = getOrLoadClassLoader(jarUrl)
@@ -205,7 +205,13 @@ class AndroidCspSpiderRuntime(context: Context) {
         return instance
     }
 
-    private fun getOrLoadClassLoader(jarUrl: String): DexClassLoader {
+    private fun normalizeJarUrl(raw: String): String {
+        val cleaned = raw.trim().substringBefore(";md5;").substringBefore(';').trim()
+        return cleaned
+    }
+
+    private fun getOrLoadClassLoader(rawJarUrl: String): DexClassLoader {
+        val jarUrl = normalizeJarUrl(rawJarUrl)
         classLoaders[jarUrl]?.let { return it }
         val lock = jarLocks.computeIfAbsent(jarUrl) { Any() }
         synchronized(lock) {

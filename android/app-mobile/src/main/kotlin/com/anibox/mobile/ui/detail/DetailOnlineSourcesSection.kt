@@ -154,23 +154,26 @@ fun DetailOnlineSourcesSection(
         persistCache(nextSelected = item, nextRoads = emptyList(), nextRoadIdx = 0)
         roadsJob = scope.launch {
             var loadedOk = false
-            engine.fetchRoads(src, item.vodId).fold(
-                onSuccess = { loaded ->
-                    if (loaded.isNotEmpty()) {
-                        loadedOk = true
-                        roads = loaded
-                        persistCache(nextSelected = item, nextRoads = loaded, nextRoadIdx = 0)
-                    } else if (!isAuto) {
-                        statusError = "未解析到有效选集"
-                    }
-                },
-                onFailure = {
-                    if (!isAuto) {
-                        statusError = it.message ?: "获取选集失败"
-                    }
-                },
-            )
-            loadingRoads = false
+            try {
+                engine.fetchRoads(src, item.vodId).fold(
+                    onSuccess = { loaded ->
+                        if (loaded.isNotEmpty()) {
+                            loadedOk = true
+                            roads = loaded
+                            persistCache(nextSelected = item, nextRoads = loaded, nextRoadIdx = 0)
+                        } else if (!isAuto) {
+                            statusError = "未解析到有效选集"
+                        }
+                    },
+                    onFailure = {
+                        if (!isAuto) {
+                            statusError = it.message ?: "获取选集失败"
+                        }
+                    },
+                )
+            } finally {
+                loadingRoads = false
+            }
             // 自动展开首个命中源失败时，顺延尝试下一个尚未试过的已命中源，避免顶部主按钮卡死
             if (isAuto && !loadedOk && !userManuallyPicked) {
                 val nextCandidate = groups

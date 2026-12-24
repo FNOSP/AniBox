@@ -139,6 +139,9 @@
   border-radius: var(--r-full);
   font-size: var(--fs-cap);
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1;
   background: var(--hover);
   color: var(--text-2);
 }
@@ -382,7 +385,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
+}
+
+.sskip-task-head .sskip-card-title {
+  flex: 1;
+  min-width: 0;
 }
 
 .sskip-task-msg {
@@ -415,24 +423,106 @@
 
 .sskip-seg-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
   gap: 14px;
+  align-items: start;
 }
 
 .sskip-seg-card {
   border-radius: var(--r-lg);
   border: 1px solid var(--line);
   background: var(--panel);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
+  transition: border-color 150ms ease;
 }
 
-.sskip-seg-card-head {
+.sskip-seg-card:hover {
+  border-color: var(--line-strong);
+}
+
+.sskip-seg-summary {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  padding: 14px;
+}
+
+.sskip-seg-poster {
+  width: 78px;
+  height: 116px;
+  flex-shrink: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--hover);
+}
+
+.sskip-seg-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sskip-seg-summary-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sskip-seg-summary-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.sskip-seg-summary-top .sskip-card-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.sskip-seg-metrics {
+  display: flex;
+  align-items: center;
   gap: 10px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.sskip-seg-metrics .is-manual {
+  color: var(--accent, #0090ff);
+  font-weight: 500;
+}
+
+.sskip-seg-preview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+
+.sskip-seg-preview strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.sskip-seg-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.sskip-seg-detail {
+  border-top: 1px solid var(--line);
 }
 
 .sskip-seg-grid {

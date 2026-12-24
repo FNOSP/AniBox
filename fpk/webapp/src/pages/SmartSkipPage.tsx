@@ -4,7 +4,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check as IcoCheck,
+  ChevronDown as IcoChevronDown,
   ChevronLeft as IcoBack,
+  ChevronRight as IcoChevronRight,
   FilePenLine as IcoEdit,
   Film as IcoFilm,
   Play as IcoPlay,
@@ -71,6 +73,9 @@ export function SmartSkipPage({
   const [submittingSeason, setSubmittingSeason] = useState<Record<string, boolean>>({});
   const [batchBusy, setBatchBusy] = useState(false);
   const [cfgBusy, setCfgBusy] = useState(false);
+
+  // 已分析分段卡片展开状态（默认折叠，展示左封面 + 右汇总数据）
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   // 单集/整季手动微调状态
   const [editingEp, setEditingEp] = useState<string | null>(null);
@@ -152,13 +157,29 @@ export function SmartSkipPage({
     return map;
   }, [snap?.tasks]);
 
+  const posterBySeasonOrTitle = useMemo(() => {
+    const bySeason = new Map<string, string>();
+    const byTitle = new Map<string, string>();
+    for (const s of localSeries) {
+      if (!s.poster) continue;
+      if (s.title) byTitle.set(s.title, s.poster);
+      for (const sea of s.seasons) {
+        if (sea.seasonGuid) bySeason.set(sea.seasonGuid, s.poster);
+      }
+    }
+    return { bySeason, byTitle };
+  }, [localSeries]);
+
   const groupedSegments = useMemo(() => {
     const map = new Map<
       string,
       {
         key: string;
         seasonGuid: string;
+        seriesTitle: string;
+        seasonTitle: string;
         title: string;
+        poster: string;
         items: SmartSkipSegmentItem[];
       }
     >();
@@ -166,11 +187,20 @@ export function SmartSkipPage({
       const key = seg.seasonGuid || seg.seriesTitle || seg.episodeGuid;
       let group = map.get(key);
       if (!group) {
-        const labelParts = [seg.seriesTitle, seg.seasonTitle].filter(Boolean);
+        const sTitle = seg.seriesTitle || "";
+        const seaTitle = seg.seasonTitle || "";
+        const labelParts = [sTitle, seaTitle].filter(Boolean);
+        const poster =
+          (seg.seasonGuid ? posterBySeasonOrTitle.bySeason.get(seg.seasonGuid) : "") ||
+          (sTitle ? posterBySeasonOrTitle.byTitle.get(sTitle) : "") ||
+          "";
         group = {
           key,
           seasonGuid: seg.seasonGuid || "",
+          seriesTitle: sTitle,
+          seasonTitle: seaTitle,
           title: labelParts.length > 0 ? labelParts.join(" / ") : `剧集分组 ${key.slice(0, 8)}`,
+          poster,
           items: [],
         };
         map.set(key, group);
@@ -178,7 +208,7 @@ export function SmartSkipPage({
       group.items.push(seg);
     }
     return Array.from(map.values());
-  }, [snap?.segments]);
+  }, [snap?.segments, posterBySeasonOrTitle]);
 
   const handleAnalyzeSeason = async (
     seasonGuid: string,
@@ -562,142 +592,242 @@ export function SmartSkipPage({
             <div className="sskip-empty-panel">暂无已缓存的片头片尾分段</div>
           ) : (
             <div className="sskip-seg-cards">
-              {groupedSegments.map((grp) => (
-                <div key={grp.key} className="sskip-seg-card">
-                  <div className="sskip-seg-card-head">
-                    <span className="sskip-card-title">{grp.title}</span>
-                    {grp.seasonGuid && (
-                      <button
-                        type="button"
-                        className="sskip-mini-btn"
-                        onClick={() => void handleDeleteSegment({ seasonGuid: grp.seasonGuid })}
-                      >
-                        <IcoTrash size={12} />
-                        <span>清除本季</span>
-                      </button>
-                    )}
-                  </div>
-                  <div className="sskip-seg-grid is-head">
-                    <span>集数</span>
-                    <span>片头区间</span>
-                    <span>片尾区间</span>
-                    <span>来源 / 置信</span>
-                    <span>操作</span>
-                  </div>
-                  {grp.items.map((seg) => {
-                    const isEditing = editingEp === seg.episodeGuid;
-                    return (
-                      <div key={seg.episodeGuid} className="sskip-seg-item-wrap">
-                        <div className="sskip-seg-grid">
-                          <span>
-                            {seg.episodeNumber ? `第 ${seg.episodeNumber} 集` : seg.episodeGuid.slice(0, 8)}
-                          </span>
-                          <span className="sskip-mono">{formatSkipRange(seg.introStart, seg.introEnd)}</span>
-                          <span className="sskip-mono">
-                            {formatSkipRange(seg.creditsStart, seg.creditsEnd)}
-                          </span>
-                          <span className="sskip-mono">
-                            {seg.source === "manual"
-                              ? "手动"
-                              : seg.confidence > 0
-                                ? `${Math.round(seg.confidence * 100)}%`
-                                : "—"}
-                          </span>
-                          <div className="sskip-seg-ops">
-                            <button
-                              type="button"
-                              className="sskip-del-icon"
-                              title="手动微调片头片尾"
-                              onClick={() => openManualEdit(seg)}
-                            >
-                              <IcoEdit size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              className="sskip-del-icon"
-                              title="删除该集缓存"
-                              onClick={() => void handleDeleteSegment({ episodeGuid: seg.episodeGuid })}
-                            >
-                              <IcoTrash size={13} />
-                            </button>
-                          </div>
-                        </div>
-                        {isEditing && (
-                          <div className="sskip-edit-drawer">
-                            <div className="sskip-edit-fields">
-                              <label className="sskip-edit-field">
-                                <span>片头开始</span>
-                                <input
-                                  type="text"
-                                  value={editForm.introStart}
-                                  placeholder="00:00"
-                                  onChange={(e) => setEditForm((f) => ({ ...f, introStart: e.target.value }))}
-                                />
-                              </label>
-                              <label className="sskip-edit-field">
-                                <span>片头结束</span>
-                                <input
-                                  type="text"
-                                  value={editForm.introEnd}
-                                  placeholder="01:30"
-                                  onChange={(e) => setEditForm((f) => ({ ...f, introEnd: e.target.value }))}
-                                />
-                              </label>
-                              <label className="sskip-edit-field">
-                                <span>片尾开始</span>
-                                <input
-                                  type="text"
-                                  value={editForm.creditsStart}
-                                  placeholder="21:30"
-                                  onChange={(e) => setEditForm((f) => ({ ...f, creditsStart: e.target.value }))}
-                                />
-                              </label>
-                              <label className="sskip-edit-field">
-                                <span>片尾结束</span>
-                                <input
-                                  type="text"
-                                  value={editForm.creditsEnd}
-                                  placeholder="23:00"
-                                  onChange={(e) => setEditForm((f) => ({ ...f, creditsEnd: e.target.value }))}
-                                />
-                              </label>
-                            </div>
-                            <div className="sskip-edit-foot">
-                              <label className="sskip-edit-check">
-                                <input
-                                  type="checkbox"
-                                  checked={editForm.applyToSeason}
-                                  onChange={(e) =>
-                                    setEditForm((f) => ({ ...f, applyToSeason: e.target.checked }))
-                                  }
-                                />
-                                <span>同步应用到本季全部已分析集数</span>
-                              </label>
-                              <div className="sskip-edit-btns">
-                                <button
-                                  type="button"
-                                  className="sskip-mini-btn"
-                                  onClick={() => setEditingEp(null)}
-                                >
-                                  取消
-                                </button>
-                                <button
-                                  type="button"
-                                  className="sskip-mini-btn is-accent"
-                                  disabled={editSaving}
-                                  onClick={() => void handleSaveManualEdit(seg.episodeGuid)}
-                                >
-                                  {editSaving ? "保存中…" : "保存微调"}
-                                </button>
-                              </div>
-                            </div>
+              {groupedSegments.map((grp) => {
+                const expanded = !!expandedGroups[grp.key];
+                const posterSrc = grp.poster ? imgUrl(grp.poster) : "";
+                const introHit = grp.items.filter((x) => x.introEnd > x.introStart);
+                const outroHit = grp.items.filter((x) => x.creditsEnd > x.creditsStart);
+                const confList = grp.items.filter((x) => x.confidence > 0).map((x) => x.confidence);
+                const avgConf =
+                  confList.length > 0
+                    ? Math.round((confList.reduce((a, b) => a + b, 0) / confList.length) * 100)
+                    : 0;
+                const manualCount = grp.items.filter((x) => x.source === "manual").length;
+                const sampleIntro = introHit[0];
+                const sampleOutro = outroHit[0];
+
+                return (
+                  <div
+                    key={grp.key}
+                    className={`sskip-seg-card${expanded ? " is-expanded" : ""}`}
+                  >
+                    {/* 顶部汇总区：左封面 + 右具体数据 + 展开/编辑/清除操作 */}
+                    <div className="sskip-seg-summary">
+                      <div className="sskip-seg-poster">
+                        {posterSrc ? (
+                          <img src={posterSrc} alt={grp.title} loading="lazy" />
+                        ) : (
+                          <div className="sskip-poster-empty">
+                            <IcoFilm size={20} strokeWidth={1.6} />
                           </div>
                         )}
                       </div>
-                    );
-                  })}
-                </div>
-              ))}
+                      <div className="sskip-seg-summary-body">
+                        <div className="sskip-seg-summary-top">
+                          <div className="sskip-card-title" title={grp.title}>
+                            {grp.seriesTitle || grp.title}
+                          </div>
+                          {grp.seasonTitle && (
+                            <span className="sskip-status-chip">{grp.seasonTitle}</span>
+                          )}
+                        </div>
+                        <div className="sskip-seg-metrics">
+                          <span>已分析 {grp.items.length} 集</span>
+                          <span>片头 {introHit.length}/{grp.items.length}</span>
+                          <span>片尾 {outroHit.length}/{grp.items.length}</span>
+                          {avgConf > 0 && <span>均置信度 {avgConf}%</span>}
+                          {manualCount > 0 && <span className="is-manual">含 {manualCount} 集手动</span>}
+                        </div>
+                        <div className="sskip-seg-preview">
+                          <span>
+                            片头示例{" "}
+                            <strong className="sskip-mono">
+                              {sampleIntro
+                                ? formatSkipRange(sampleIntro.introStart, sampleIntro.introEnd)
+                                : "未检出"}
+                            </strong>
+                          </span>
+                          <span>
+                            片尾示例{" "}
+                            <strong className="sskip-mono">
+                              {sampleOutro
+                                ? formatSkipRange(sampleOutro.creditsStart, sampleOutro.creditsEnd)
+                                : "未检出"}
+                            </strong>
+                          </span>
+                        </div>
+                        <div className="sskip-seg-summary-actions">
+                          <button
+                            type="button"
+                            className={`sskip-mini-btn${expanded ? "" : " is-accent"}`}
+                            onClick={() =>
+                              setExpandedGroups((prev) => ({
+                                ...prev,
+                                [grp.key]: !prev[grp.key],
+                              }))
+                            }
+                          >
+                            {expanded ? <IcoChevronDown size={13} /> : <IcoChevronRight size={13} />}
+                            <span>{expanded ? "收起明细" : "展开查看 / 编辑"}</span>
+                          </button>
+                          {grp.seasonGuid && (
+                            <button
+                              type="button"
+                              className="sskip-mini-btn"
+                              onClick={() => void handleDeleteSegment({ seasonGuid: grp.seasonGuid })}
+                            >
+                              <IcoTrash size={12} />
+                              <span>清除本季</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 展开后的逐集明细表与手动微调 */}
+                    {expanded && (
+                      <div className="sskip-seg-detail">
+                        <div className="sskip-seg-grid is-head">
+                          <span>集数</span>
+                          <span>片头区间</span>
+                          <span>片尾区间</span>
+                          <span>来源 / 置信</span>
+                          <span>操作</span>
+                        </div>
+                        {grp.items.map((seg) => {
+                          const isEditing = editingEp === seg.episodeGuid;
+                          return (
+                            <div key={seg.episodeGuid} className="sskip-seg-item-wrap">
+                              <div className="sskip-seg-grid">
+                                <span>
+                                  {seg.episodeNumber
+                                    ? `第 ${seg.episodeNumber} 集`
+                                    : seg.episodeGuid.slice(0, 8)}
+                                </span>
+                                <span className="sskip-mono">
+                                  {formatSkipRange(seg.introStart, seg.introEnd)}
+                                </span>
+                                <span className="sskip-mono">
+                                  {formatSkipRange(seg.creditsStart, seg.creditsEnd)}
+                                </span>
+                                <span className="sskip-mono">
+                                  {seg.source === "manual"
+                                    ? "手动"
+                                    : seg.confidence > 0
+                                      ? `${Math.round(seg.confidence * 100)}%`
+                                      : "—"}
+                                </span>
+                                <div className="sskip-seg-ops">
+                                  <button
+                                    type="button"
+                                    className="sskip-del-icon"
+                                    title="手动微调片头片尾"
+                                    onClick={() => openManualEdit(seg)}
+                                  >
+                                    <IcoEdit size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="sskip-del-icon"
+                                    title="删除该集缓存"
+                                    onClick={() =>
+                                      void handleDeleteSegment({ episodeGuid: seg.episodeGuid })
+                                    }
+                                  >
+                                    <IcoTrash size={13} />
+                                  </button>
+                                </div>
+                              </div>
+                              {isEditing && (
+                                <div className="sskip-edit-drawer">
+                                  <div className="sskip-edit-fields">
+                                    <label className="sskip-edit-field">
+                                      <span>片头开始</span>
+                                      <input
+                                        type="text"
+                                        value={editForm.introStart}
+                                        placeholder="00:00"
+                                        onChange={(e) =>
+                                          setEditForm((f) => ({ ...f, introStart: e.target.value }))
+                                        }
+                                      />
+                                    </label>
+                                    <label className="sskip-edit-field">
+                                      <span>片头结束</span>
+                                      <input
+                                        type="text"
+                                        value={editForm.introEnd}
+                                        placeholder="01:30"
+                                        onChange={(e) =>
+                                          setEditForm((f) => ({ ...f, introEnd: e.target.value }))
+                                        }
+                                      />
+                                    </label>
+                                    <label className="sskip-edit-field">
+                                      <span>片尾开始</span>
+                                      <input
+                                        type="text"
+                                        value={editForm.creditsStart}
+                                        placeholder="21:30"
+                                        onChange={(e) =>
+                                          setEditForm((f) => ({ ...f, creditsStart: e.target.value }))
+                                        }
+                                      />
+                                    </label>
+                                    <label className="sskip-edit-field">
+                                      <span>片尾结束</span>
+                                      <input
+                                        type="text"
+                                        value={editForm.creditsEnd}
+                                        placeholder="23:00"
+                                        onChange={(e) =>
+                                          setEditForm((f) => ({ ...f, creditsEnd: e.target.value }))
+                                        }
+                                      />
+                                    </label>
+                                  </div>
+                                  <div className="sskip-edit-foot">
+                                    <label className="sskip-edit-check">
+                                      <input
+                                        type="checkbox"
+                                        checked={editForm.applyToSeason}
+                                        onChange={(e) =>
+                                          setEditForm((f) => ({
+                                            ...f,
+                                            applyToSeason: e.target.checked,
+                                          }))
+                                        }
+                                      />
+                                      <span>同步应用到本季全部已分析集数</span>
+                                    </label>
+                                    <div className="sskip-edit-btns">
+                                      <button
+                                        type="button"
+                                        className="sskip-mini-btn"
+                                        onClick={() => setEditingEp(null)}
+                                      >
+                                        取消
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="sskip-mini-btn is-accent"
+                                        disabled={editSaving}
+                                        onClick={() => void handleSaveManualEdit(seg.episodeGuid)}
+                                      >
+                                        {editSaving ? "保存中…" : "保存微调"}
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

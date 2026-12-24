@@ -26178,3 +26178,13 @@ esourcespp.asar`
   3. 扩充「书源管理 → 一键导入」社区订阅至 5 个（新增破冰 128 源、大灰狼 86 源、aoaostar 全量综合书源库），并在 `LegadoRuleEngine` 补齐 `$..key[*]`、`{$.field}` 与 `!0` 排除语法兼容
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelSourceEngine.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/LegadoRuleEngine.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（build 122，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+## lc-3046
+
+- 时间：2026-12-25 00:12
+- 摘要：
+  1. 修复任务状态胶囊折行（`78-smart-skip.css`）：为 `.sskip-status-chip` 增加 `white-space: nowrap; flex-shrink: 0; line-height: 1` 并给任务卡片标题补齐 `flex: 1; min-width: 0`，彻底解决「排队中」被长剧名挤压成竖排折行的问题。
+  2. 优化已分析成功卡片展示（`SmartSkipPage.tsx` + `78-smart-skip.css`）：升级为默认折叠的「左封面 + 右汇总数据」卡片（展示剧集封面、季名、已分析集数、片头/片尾命中数、平均置信度与示例区间），点击「展开查看 / 编辑」后展开逐集明细表并支持单集/整季行内手动微调。
+  3. 打包 `AniBox-1.5.67-all.fpk` 双架构包（完整注入 5 组密钥）。
+- 主要文件：`fpk/webapp/src/pages/SmartSkipPage.tsx`、`fpk/webapp/src/styles/78-smart-skip.css`、`fpk/manifest`
+- 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.67` 打包成功

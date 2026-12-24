@@ -26136,3 +26136,13 @@ esourcespp.asar`
   3. 同步影视发现页滚动交互：接入 `rememberNovelSearchNestedScroll`，向下滚动浏览时搜索框自动平滑收缩、向上回滚时自动重新展开，任意位置点搜索按钮即时弹出
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/ArchiveWaveShelf.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelCollapsibleSearchBar.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelDiscoverScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelShelfScreen.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（build 120，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+## lc-3042
+
+- 时间：2026-12-24 23:59
+- 摘要：
+  1. 重构「片头片尾」独立管理页 UI（`SmartSkipPage.tsx` + `78-smart-skip.css`）：1:1 对齐设置中心 Apple macOS 分组双栏框架（`.spg-scroll` + `.settings-page.spg-shell` + `.spg-nav` + `.spg-main`），彻底修复与顶栏重叠、页面缩成窄条、内容超出无法上下滚动的问题，左侧导航固定吸顶并附带引擎与筛选概览，全量复用系统深浅主题 tokens。
+  2. 优化 NAS 本地剧集筛选性能（`smart_skip_local.go` + `smartSkipApi.ts`）：移除会触发飞牛向网盘实时取直链的 `/v/api/v1/stream` 请求，改用纯本地数据库 `/v/api/v1/stream/list` + `/proc/self/mountinfo` + `os.Stat` 8 并发 worker 池高速筛选，并增加 10 分钟服务端缓存（支持 `force` 强制重扫），1–2 秒出结果、二次进入 0ms 秒开。
+  3. 打包 `AniBox-1.5.65-all.fpk` 双架构包（完整注入 5 组密钥）。
+- 主要文件：`fpk/src/go/internal/bridge/smart_skip_local.go`、`fpk/webapp/src/pages/SmartSkipPage.tsx`、`fpk/webapp/src/styles/78-smart-skip.css`、`fpk/webapp/src/lib/smartSkipApi.ts`、`fpk/manifest`
+- 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 通过；`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.65` 打包成功

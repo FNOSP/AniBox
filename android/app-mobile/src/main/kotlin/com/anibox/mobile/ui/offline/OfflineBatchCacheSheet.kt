@@ -46,6 +46,7 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.offline.OfflineCacheManager
 import com.anibox.mobile.offline.OfflineDownloadStatus
+import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxSpace
 
@@ -228,11 +229,7 @@ fun OfflineBatchCacheSheet(
                             episodes = chosen,
                             posterPath = posterPath,
                         )
-                        Toast.makeText(
-                            context,
-                            "已加入 $added 集至离线缓存队列（含弹幕）",
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        AniBoxToast.show("已加入 $added 集至离线缓存队列（含弹幕）")
                         onDismiss()
                     }
                     .padding(vertical = 12.dp),

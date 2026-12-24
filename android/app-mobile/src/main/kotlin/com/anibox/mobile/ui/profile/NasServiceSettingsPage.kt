@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.theme.AniBoxColors
 import kotlinx.coroutines.launch
 
@@ -80,7 +81,7 @@ fun NasServiceSettingsPage(
     fun copyToClipboard(label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(context, "已复制$label", Toast.LENGTH_SHORT).show()
+        AniBoxToast.show("已复制$label")
     }
 
     ProfileSubPageScaffold(

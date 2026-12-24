@@ -46,6 +46,10 @@ import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.auth.LoginScreen
 import com.anibox.mobile.auth.FnConnectionState
 import com.anibox.mobile.auth.LocalFnConnectionManager
+import com.anibox.mobile.device.AppContentMode
+import com.anibox.mobile.device.DeviceShellPrefStore
+import androidx.compose.ui.zIndex
+import com.anibox.mobile.ui.components.AniBoxToastHost
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
 import com.anibox.mobile.ui.components.ConfirmDialogHostOverlay
@@ -53,8 +57,16 @@ import com.anibox.mobile.ui.components.ConfirmDialogHostState
 import com.anibox.mobile.ui.components.ConnectionSwitchDialog
 import com.anibox.mobile.ui.components.LiquidConfirmDialog
 import com.anibox.mobile.ui.components.LocalConfirmDialogHost
+import com.anibox.mobile.ui.components.LocalModeTransitionController
 import com.anibox.mobile.ui.components.MainTab
+import com.anibox.mobile.ui.components.ModeTransitionHost
 import com.anibox.mobile.ui.navigation.TabletTopCapsule
+import com.anibox.mobile.ui.novel.ArchiveNovel
+import com.anibox.mobile.ui.novel.NovelDetailScreen
+import com.anibox.mobile.ui.novel.NovelDiscoverScreen
+import com.anibox.mobile.ui.novel.NovelReaderScreen
+import com.anibox.mobile.ui.novel.NovelShelfScreen
+import com.anibox.mobile.ui.novel.NovelVolume
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.detail.DetailScreen
 import com.anibox.mobile.ui.home.HomeScreen
@@ -151,6 +163,16 @@ private sealed interface AppRoute {
         val returnToDiagnosticsLab: Boolean = false,
         val backTo: AppRoute = Main,
         val launchId: Long = System.nanoTime(),
+    ) : AppRoute
+    data class NovelDetail(
+        val book: ArchiveNovel,
+        val backTo: AppRoute = Main,
+    ) : AppRoute
+    data class NovelReader(
+        val book: ArchiveNovel,
+        val volumes: List<NovelVolume>,
+        val chapterIndex: Int,
+        val backTo: AppRoute,
     ) : AppRoute
     data object Login : AppRoute
 }
@@ -326,15 +348,22 @@ fun AppShell(
 
     // Glasmio iOS 27 导航视差：被二级页覆盖时，底层主页向左平滑位移 30%（关闭界面动效或流畅优先时直接置 0）
     val isCoveredBySubRoute = r is AppRoute.Library || r is AppRoute.Detail || r is AppRoute.Person ||
-        r is AppRoute.Login || (r is AppRoute.Player && r.backTo !is AppRoute.Main)
+        r is AppRoute.Login || r is AppRoute.NovelDetail || r is AppRoute.NovelReader ||
+        (r is AppRoute.Player && r.backTo !is AppRoute.Main)
     val mainParallaxFraction by animateFloatAsState(
         targetValue = if (isCoveredBySubRoute && uiPerfConfig.motionEnabled) -GlasmioMotion.NavigationParallax else 0f,
         animationSpec = GlasmioMotion.navFloatSpec(),
         label = "mainParallax",
     )
 
+    val deviceShellConfig by DeviceShellPrefStore.state.collectAsState()
+    val isNovelMode = deviceShellConfig.contentMode == AppContentMode.NOVEL
+    LaunchedEffect(Unit) {
+        DeviceShellPrefStore.ensureLoaded(context)
+    }
+
     // 仅在底层主界面真正需要实时模糊（底部液态玻璃导航栏可见 / 更新弹窗 / 磨砂确认弹窗打开）且未选「流畅优先」时才录制 backdropLayer
-    val hideMainNav = (session == null && currentTab == MainTab.HOME) ||
+    val hideMainNav = (session == null && currentTab == MainTab.HOME && !isNovelMode) ||
         (!useTabletTopCapsule && currentTab == MainTab.PROFILE && profileSubPageOpen)
     val allowBackdropBlur = when (uiPerfConfig.mode) {
         UiPerformanceMode.SMOOTH -> false
@@ -351,6 +380,16 @@ fun AppShell(
     val backdropLayer = rememberGraphicsLayer()
     var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     CompositionLocalProvider(LocalConfirmDialogHost provides confirmDialogHost) {
+    ModeTransitionHost(
+        animationStyle = deviceShellConfig.modeSwitchAnimation,
+        motionEnabled = uiPerfConfig.motionEnabled,
+        onCommitModeToggle = {
+            val nextMode = if (isNovelMode) AppContentMode.VIDEO else AppContentMode.NOVEL
+            DeviceShellPrefStore.update(context) { it.copy(contentMode = nextMode) }
+            tabCollapsed = false
+        },
+    ) {
+    val modeTransitionController = LocalModeTransitionController.current
     Box(modifier = Modifier.fillMaxSize()) {
         AtmosphereBackground(
             modifier = Modifier.graphicsLayer {
@@ -385,7 +424,14 @@ fun AppShell(
                         label = "mainTabSwitch",
                     ) { tab ->
                     when (tab) {
-                        MainTab.HOME -> HomeScreen(
+                        MainTab.HOME -> if (isNovelMode) {
+                            NovelDiscoverScreen(
+                                onOpenBook = { book ->
+                                    route = AppRoute.NovelDetail(book = book, backTo = AppRoute.Main)
+                                },
+                            )
+                        } else {
+                            HomeScreen(
                             session = session,
                             repository = mediaRepository,
                             isDark = isDark,
@@ -415,8 +461,17 @@ fun AppShell(
                             onOpenLogin = { route = AppRoute.Login },
                             onJumpToDiscover = { currentTab = MainTab.DISCOVER },
                         )
+                        }
 
-                        MainTab.DISCOVER -> LibraryScreen(
+                        MainTab.DISCOVER -> if (isNovelMode) {
+                            NovelShelfScreen(
+                                onOpenDiscover = { currentTab = MainTab.HOME },
+                                onOpenBook = { book ->
+                                    route = AppRoute.NovelDetail(book = book, backTo = AppRoute.Main)
+                                },
+                            )
+                        } else {
+                            LibraryScreen(
                             session = session,
                             repository = mediaRepository,
                             scrollToTopSignal = discoverScrollToTopSignal,
@@ -432,6 +487,7 @@ fun AppShell(
                                 )
                             },
                         )
+                        }
 
                         MainTab.PROFILE -> ProfileScreen(
                             session = session,
@@ -536,6 +592,10 @@ fun AppShell(
                     BottomNavBar(
                         currentTab = currentTab,
                         collapsed = tabCollapsed,
+                        novelMode = isNovelMode,
+                        onToggleMode = { origin ->
+                            modeTransitionController?.switchMode(origin)
+                        },
                         backdropLayer = if (shouldRecordBackdrop) backdropLayer else null,
                         backdropOriginInRoot = contentOriginInRoot,
                         onExpand = {
@@ -732,6 +792,55 @@ fun AppShell(
             }
         }
 
+        // 轻小说详情页覆盖层
+        val novelDetailRoute = (r as? AppRoute.NovelDetail)
+            ?: (r as? AppRoute.NovelReader)?.backTo as? AppRoute.NovelDetail
+        AnimatedVisibility(
+            visible = novelDetailRoute != null,
+            enter = GlasmioMotion.pushEnter(),
+            exit = GlasmioMotion.popExit(),
+        ) {
+            if (novelDetailRoute != null) {
+                BackHandler(enabled = r is AppRoute.NovelDetail) {
+                    route = novelDetailRoute.backTo
+                }
+                AtmosphereBackground {
+                    NovelDetailScreen(
+                        initialBook = novelDetailRoute.book,
+                        onBack = { route = novelDetailRoute.backTo },
+                        onStartRead = { book, volumes, chapterIndex ->
+                            route = AppRoute.NovelReader(
+                                book = book,
+                                volumes = volumes,
+                                chapterIndex = chapterIndex,
+                                backTo = novelDetailRoute,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
+        // 轻小说沉浸式阅读器覆盖层
+        val novelReaderRoute = r as? AppRoute.NovelReader
+        AnimatedVisibility(
+            visible = novelReaderRoute != null,
+            enter = GlasmioMotion.pushEnter(),
+            exit = GlasmioMotion.popExit(),
+        ) {
+            if (novelReaderRoute != null) {
+                BackHandler(enabled = true) {
+                    route = novelReaderRoute.backTo
+                }
+                NovelReaderScreen(
+                    book = novelReaderRoute.book,
+                    volumes = novelReaderRoute.volumes,
+                    initialChapterIndex = novelReaderRoute.chapterIndex,
+                    onBack = { route = novelReaderRoute.backTo },
+                )
+            }
+        }
+
         var lastUpdatePrompt by remember { mutableStateOf<MobileReleaseResult?>(null) }
         val activeUpdatePrompt = pendingUpdatePrompt
         if (activeUpdatePrompt != null) {
@@ -850,6 +959,13 @@ fun AppShell(
                 },
             )
         }
+
+        AniBoxToastHost(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(99f),
+        )
+    }
     }
     }
 }

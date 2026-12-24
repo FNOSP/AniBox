@@ -74,6 +74,7 @@ import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.MediaActionStateBus
 import com.anibox.mobile.ui.components.liquidGlassSurface
+import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.AniBoxRadius
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
@@ -113,7 +114,7 @@ fun EpisodeActionHost(
     var showDelete by remember { mutableStateOf<Pair<EpisodeActionRequest, List<String>>?>(null) }
 
     fun toast(msg: String) {
-        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+        AniBoxToast.show(msg)
     }
 
     if (request != null) {

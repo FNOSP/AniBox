@@ -160,7 +160,7 @@ fun MediaCardActionHost(
     var refreshMode by remember(target.guid) { mutableIntStateOf(0) }
 
     fun toast(msg: String) {
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        AniBoxToast.show(msg)
     }
 
     val showingSubDialog = showRefreshDialog || showUnscrapDialog || showDeleteStep1 || showDeleteStep2

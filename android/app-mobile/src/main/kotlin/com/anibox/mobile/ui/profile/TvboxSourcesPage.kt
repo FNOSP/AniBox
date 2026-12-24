@@ -743,10 +743,12 @@ fun TvboxSourcesPage(
                                     }
                                     if (test != null) {
                                         Text(
-                                            text = if (test.ok) "${test.count} 条" else "失败",
+                                            text = if (test.ok) "${test.count} 条" else test.error.ifBlank { "失败" },
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = if (test.ok && test.count > 0) Color(0xFF30A46C) else Color(0xFFE5484D),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }

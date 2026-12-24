@@ -8,7 +8,7 @@ package com.anibox.mobile.tvbox
 object SearchKeywordChain {
     private val yearParenRegex = Regex("""[（(]\s*(19|20)\d{2}\s*[）)]""")
     private val trailingPunctRegex = Regex("""[。！!？?]+$""")
-    private val searchSplitRegex = Regex("""[：:·—\-？?（）()【】\[\]]+""")
+    private val searchSplitRegex = Regex("""[：:·—\-？?！!（）()【】\[\]]+""")
     private val seasonMarkerRegex = Regex(
         """\s*(第[一二三四五六七八九十0-9]+季|第[一二三四五六七八九十0-9]+部|Season\s*\d+|S\d+|剧场版|OVA|SP)$""",
         RegexOption.IGNORE_CASE,
@@ -28,6 +28,11 @@ object SearchKeywordChain {
         chain += cleaned
 
         // 二级回退：去掉副标题与季度/剧场版标记词，覆盖站点按第一季基础名归档的情况
+        val noSeason = cleaned.replace(seasonMarkerRegex, "").trim()
+        if (noSeason.length >= 2 && noSeason != cleaned) {
+            chain += noSeason
+        }
+
         val headPart = cleaned
             .split(searchSplitRegex)
             .firstOrNull()
@@ -39,10 +44,11 @@ object SearchKeywordChain {
         }
 
         // 三级回退：超长标题取前 8 字兜底，避免宽松采集站返 0
-        if (chain.size == 1 && cleaned.length > 10) {
-            chain += cleaned.take(8)
-        } else if (headPart.length > 10) {
-            chain += headPart.take(8)
+        val base = headPart.ifBlank { noSeason }.ifBlank { cleaned }
+        if (chain.size == 1 && base.length > 10) {
+            chain += base.take(8)
+        } else if (base.length > 12) {
+            chain += base.take(8)
         }
 
         return chain.take(3).toList()

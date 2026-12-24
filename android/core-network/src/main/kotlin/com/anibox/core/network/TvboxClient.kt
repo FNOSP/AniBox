@@ -4,15 +4,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.SecureRandom
@@ -21,6 +26,8 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * TVBox 在线源客户端（对齐桌面端 tvbox.rs / tvbox_xml.rs / tvbox_t4.rs）：
@@ -35,7 +42,8 @@ class TvboxClient {
         isLenient = true
     }
 
-    private val http: OkHttpClient = buildHttpClient()
+    private val http: OkHttpClient = buildHttpClient(connectSec = 8, readSec = 16, callSec = 20)
+    private val searchHttp: OkHttpClient = buildHttpClient(connectSec = 4, readSec = 5, callSec = 6)
 
     suspend fun fetchAndParseConfig(rawUrl: String): Result<TvboxImportPreview> = withContext(Dispatchers.IO) {
         runCatching {
@@ -58,6 +66,15 @@ class TvboxClient {
             }
             TvboxConfigParser.parseConfig(normalized, bytes)
         }
+    }
+
+    suspend fun searchSingleSource(
+        source: TvboxVodSource,
+        keyword: String,
+    ): List<TvboxSearchItem> {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) return emptyList()
+        return searchSingle(source, kw)
     }
 
     suspend fun searchMulti(
@@ -153,12 +170,12 @@ class TvboxClient {
 
     // ───────────────────────── 单源搜索 ─────────────────────────
 
-    private fun searchSingle(source: TvboxVodSource, keyword: String): List<TvboxSearchItem> {
+    private suspend fun searchSingle(source: TvboxVodSource, keyword: String): List<TvboxSearchItem> {
         return when (source.kind) {
             TvboxSourceKind.MACCMS -> {
                 // 使用轻量 ac=list（较 ac=videolist 快 3~5 倍且不超时），选中影片后再由 fetchRoads 拉详细选集
                 val url = buildUrl(source.api, listOf("ac" to "list", "wd" to keyword))
-                val body = httpGetText(url, ua = TVBOX_UA, referer = source.referer)
+                val body = httpGetText(url, ua = TVBOX_UA, referer = source.referer, client = searchHttp)
                 parseVodListJson(body, source)
             }
             TvboxSourceKind.T4 -> {
@@ -167,16 +184,16 @@ class TvboxClient {
                     listOf("wd" to keyword, "quick" to "false", "pg" to "1"),
                     extraExt = source.ext,
                 )
-                val body = httpGetText(url, ua = T4_UA, referer = source.referer)
+                val body = httpGetText(url, ua = T4_UA, referer = source.referer, client = searchHttp)
                 parseVodListJson(body, source)
             }
             TvboxSourceKind.XML -> {
                 val u1 = buildUrl(source.api, listOf("ac" to "list", "wd" to keyword))
-                val body1 = httpGetText(u1, ua = TVBOX_UA, referer = source.referer)
+                val body1 = httpGetText(u1, ua = TVBOX_UA, referer = source.referer, client = searchHttp)
                 val items1 = parseSearchXml(body1, source)
                 if (items1.isNotEmpty()) return items1
                 val u2 = buildUrl(source.api, listOf("ac" to "videolist", "wd" to keyword))
-                val body2 = runCatching { httpGetText(u2, ua = TVBOX_UA, referer = source.referer) }.getOrNull()
+                val body2 = runCatching { httpGetText(u2, ua = TVBOX_UA, referer = source.referer, client = searchHttp) }.getOrNull()
                 if (body2 != null) parseSearchXml(body2, source) else emptyList()
             }
             TvboxSourceKind.CSP -> emptyList()
@@ -227,7 +244,7 @@ class TvboxClient {
 
     // ───────────────────────── 线路与选集 ─────────────────────────
 
-    private fun fetchMaccmsRoads(source: TvboxVodSource, vodId: String): List<TvboxRoad> {
+    private suspend fun fetchMaccmsRoads(source: TvboxVodSource, vodId: String): List<TvboxRoad> {
         val url = buildUrl(source.api, listOf("ac" to "detail", "ids" to vodId))
         val text = httpGetText(url, ua = TVBOX_UA, referer = source.referer)
         val root = json.parseToJsonElement(text.trimStart('\uFEFF').trim()) as? JsonObject
@@ -241,7 +258,7 @@ class TvboxClient {
         )
     }
 
-    private fun fetchT4Roads(source: TvboxVodSource, vodId: String): List<TvboxRoad> {
+    private suspend fun fetchT4Roads(source: TvboxVodSource, vodId: String): List<TvboxRoad> {
         val url = buildUrl(source.api, listOf("ac" to "detail", "ids" to vodId), extraExt = source.ext)
         val text = httpGetText(url, ua = T4_UA, referer = source.referer)
         val root = json.parseToJsonElement(text.trimStart('\uFEFF').trim()) as? JsonObject
@@ -255,7 +272,7 @@ class TvboxClient {
         )
     }
 
-    private fun fetchXmlRoads(source: TvboxVodSource, vodId: String): List<TvboxRoad> {
+    private suspend fun fetchXmlRoads(source: TvboxVodSource, vodId: String): List<TvboxRoad> {
         val u1 = buildUrl(source.api, listOf("ac" to "videolist", "ids" to vodId))
         val body1 = httpGetText(u1, ua = TVBOX_UA, referer = source.referer)
         var roads = parseXmlDetailRoads(body1)
@@ -387,7 +404,12 @@ class TvboxClient {
         return b.build().toString()
     }
 
-    private fun httpGetText(url: String, ua: String, referer: String): String {
+    private suspend fun httpGetText(
+        url: String,
+        ua: String,
+        referer: String,
+        client: OkHttpClient = http,
+    ): String {
         val rb = Request.Builder()
             .url(url)
             .header("User-Agent", ua.ifBlank { TVBOX_UA })
@@ -395,11 +417,30 @@ class TvboxClient {
         if (referer.isNotBlank()) {
             rb.header("Referer", referer.trim())
         }
-        http.newCall(rb.build()).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("HTTP ${resp.code}")
-            }
-            return resp.body?.string().orEmpty()
+        val call = client.newCall(rb.build())
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            response.use { resp ->
+                                if (!resp.isSuccessful) {
+                                    throw IllegalStateException("HTTP ${resp.code}")
+                                }
+                                val text = resp.body?.string().orEmpty()
+                                if (cont.isActive) cont.resume(text)
+                            }
+                        } catch (t: Throwable) {
+                            if (cont.isActive) cont.resumeWithException(t)
+                        }
+                    }
+                },
+            )
         }
     }
 
@@ -429,7 +470,11 @@ class TvboxClient {
     private fun JsonObject.strVal(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
 
-    private fun buildHttpClient(): OkHttpClient {
+    private fun buildHttpClient(
+        connectSec: Long,
+        readSec: Long,
+        callSec: Long,
+    ): OkHttpClient {
         val trustAll = arrayOf<TrustManager>(
             object : X509TrustManager {
                 override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
@@ -441,8 +486,9 @@ class TvboxClient {
         return OkHttpClient.Builder()
             .sslSocketFactory(ssl.socketFactory, trustAll[0] as X509TrustManager)
             .hostnameVerifier { _, _ -> true }
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(connectSec, TimeUnit.SECONDS)
+            .readTimeout(readSec, TimeUnit.SECONDS)
+            .callTimeout(callSec, TimeUnit.SECONDS)
             .build()
     }
 

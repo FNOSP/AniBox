@@ -25925,3 +25925,14 @@ esourcespp.asar`
 
 
 
+
+## lc-3023 / mobile 1.31 (build 93) — 修复在线源搜不出与流式分池即时展示
+
+- 时间：2026-12-24 12:20
+- 摘要：
+  1. 修复内置饭太硬 CSP 源 `jar` 链接带 `;md5;...` 后缀导致下载返回 HTTP 404 的问题，`AndroidCspSpiderRuntime` 运行时统一剥离 `;md5;` 后缀并兼容旧配置
+  2. `TvboxClient` 改用 `suspendCancellableCoroutine` + `call.enqueue` 绑定协程取消，搜索专用客户端收紧超时（connect 4s / read 5s / call 6s），彻底解决死源阻塞 10~30 秒无法被超时打断的问题
+  3. `MobileTvboxEngine` 改为 HTTP 源与 CSP 源独立信号量分池并发（HTTP 快源优先发射，单源 5.5s 超时；CSP 单源 9s 超时），并补充 `AniBoxTvbox` 失败诊断日志与优化 `SearchKeywordChain` 标点/季数回退链
+  4. `DetailOnlineSourcesSection` 强化流式增量展示：首中即显且后续命中持续追加，自动展开首源失败时自动顺延尝试下一个已命中源（避免顶部按钮卡死），顶栏实时显示已命中数并支持搜索中随时停止；`TvboxSourcesPage` 连通测试页展示具体短错误标签
+- 主要文件：`android/core-network/src/main/kotlin/com/anibox/core/network/TvboxClient.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/AndroidCspSpiderRuntime.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/MobileTvboxEngine.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/SearchKeywordChain.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/BuiltinTvboxSources.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailOnlineSourcesSection.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/TvboxSourcesPage.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 92 → 93）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,105,830 字节，SHA-256 `4F78757A56A49969329F91B28BD823C7A982E6B4D635126C3340656F6AC1B532`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面

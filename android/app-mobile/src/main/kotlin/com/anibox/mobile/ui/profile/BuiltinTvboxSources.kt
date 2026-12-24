@@ -12,7 +12,7 @@ object BuiltinTvboxSources {
     const val PACK_VERSION: Int = 2
 
     private const val FANTAIYING_SPIDER_JAR =
-        "https://xiuxiu-pro-new.meitudata.com/posters/dd67600ce22f3791f5147870f097396f.jpg;md5;260ed9feb9da3e76147be7ee9e017005"
+        "https://xiuxiu-pro-new.meitudata.com/posters/dd67600ce22f3791f5147870f097396f.jpg"
 
     val MACCMS_SOURCES: List<TvboxVodSource> = listOf(
         TvboxVodSource(

@@ -40,6 +40,7 @@ import { CommunityTab } from "./tabs/CommunityTab";
 import { ExtraTab } from "./tabs/ExtraTab";
 import { RatingWidget } from "./RatingWidget";
 import { PlayGlyph, PlayingGlyph } from "../common/PlayGlyph";
+import { NasSkipAnalyzeButton } from "./NasSkipAnalyzeButton";
 // [lc-1652] 电影详情页「沉浸式」版式（用户样板）
 import { MovieHero } from "./MovieHero";
 import { MovieHeroEditorial } from "./MovieHeroEditorial";
@@ -3706,6 +3707,12 @@ export function DetailView({
                 <span className={`dv2e-state${seriesFinished ? " done" : " airing"}`}>
                   {seriesFinished ? "已完结" : "连载中"}
                 </span>
+              )}
+              {isSeries && !noFnOS && (
+                <NasSkipAnalyzeButton
+                  seasonGuid={seasons[seasonIdx]?.guid || base.guid}
+                  episodes={episodes}
+                />
               )}
               {/* 集数显示样式 + 视图切换（网格 / 列表）：都只影响展示，不影响点击/进度/已看逻辑。 */}
               {isSeries && (

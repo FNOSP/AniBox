@@ -410,6 +410,22 @@ pub struct Config {
     /// "low"（流畅兼容，老核显/低配）| "balanced"（均衡）| "quality"（高画质，中高端独显）。
     #[serde(default = "default_mpv_render_profile")]
     pub mpv_render_profile: String,
+    /// AniBox NAS 增强服务（FPK v1.5.60+）连接开关与配置。
+    /// `nas_service_auth_code` 内存中为明文，落盘时由 `for_disk` 经 `seal` AES-256-GCM 加密。
+    #[serde(default)]
+    pub nas_service_enabled: bool,
+    #[serde(default)]
+    pub nas_service_url: String,
+    #[serde(default)]
+    pub nas_service_auth_code: String,
+    #[serde(default)]
+    pub nas_service_instance_id: String,
+    #[serde(default = "default_true")]
+    pub nas_service_use_danmu: bool,
+    #[serde(default = "default_true")]
+    pub nas_service_use_skip: bool,
+    #[serde(default = "default_true")]
+    pub nas_service_auto_skip_intro: bool,
 }
 
 fn default_cache_limit_mb() -> u64 {
@@ -611,6 +627,13 @@ impl Default for Config {
             mpv_window_owner: false,
             player_integrated: default_true(),
             mpv_render_profile: default_mpv_render_profile(),
+            nas_service_enabled: false,
+            nas_service_url: String::new(),
+            nas_service_auth_code: String::new(),
+            nas_service_instance_id: String::new(),
+            nas_service_use_danmu: true,
+            nas_service_use_skip: true,
+            nas_service_auto_skip_intro: true,
         }
     }
 }
@@ -1118,6 +1141,7 @@ fn for_disk(cfg: &Config) -> Config {
         disk.bgm_token.clear();
     }
     disk.access_code = encrypt_access_code(&disk.access_code);
+    disk.nas_service_auth_code = seal(&disk.nas_service_auth_code);
     disk.player_skin = PLAYER_SKIN_LOCKED.to_string();
     disk
 }
@@ -1127,6 +1151,7 @@ fn for_disk(cfg: &Config) -> Config {
 /// - 播放器皮肤强制迁移为 `clear`（无论老用户之前保存的是 `uosc` 还是 `glass`）。
 fn from_disk(mut cfg: Config) -> Config {
     cfg.access_code = decrypt_access_code(&cfg.access_code);
+    cfg.nas_service_auth_code = unseal(&cfg.nas_service_auth_code);
     cfg.ui_opacity = UI_OPACITY_LOCKED;
     cfg.player_skin = PLAYER_SKIN_LOCKED.to_string();
     cfg

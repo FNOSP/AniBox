@@ -12,6 +12,7 @@ import {
   Check as IcoCheck,
   CheckCircle2 as IcoOk,
   ChevronDown as IcoChevron,
+  KeyRound as IcoNas,
   Star as IcoStar,
   X as IcoXL,
   Settings2 as IcoSettings,
@@ -27,6 +28,7 @@ import { DisclaimerModal } from "../disclaimer/DisclaimerModal";
 import { ShaderGuideModal } from "./ShaderGuideModal";
 import { SourcesTab } from "./sources/SourcesTab";
 import { SubtitlesTab } from "./SubtitlesTab";
+import { NasServiceTab } from "./NasServiceTab";
 import {
   GAMEPAD_DEFAULTS,
   GAMEPAD_KEY_TABLE,
@@ -98,6 +100,7 @@ const ALL_SET_TABS = [
   { key: "sources", label: "源", icon: IcoLayers },
   { key: "danmu", label: "弹幕", icon: IcoMsg },
   { key: "subtitles", label: "字幕", icon: IcoSubtitles },
+  { key: "nas", label: "NAS 服务", icon: IcoNas },
   { key: "account", label: "账号", icon: IcoUser },
   { key: "about", label: "关于与维护", icon: IcoInfo },
 ] as const;
@@ -2348,6 +2351,9 @@ export function SettingsPanel({
               {tab === "subtitles" && (
                 <SubtitlesTab settings={settings} onSettings={onSettings} />
               )}
+
+              {/* ── NAS 服务（连接飞牛 NAS 上的 AniBox FPK：ABK1 授权码 / 内置弹幕 / 智能跳过） ── */}
+              {tab === "nas" && <NasServiceTab />}
 
               {/* [lc-2218] 性能（从「外观」并入播放与画质） */}
               {tab === "playback" && (

@@ -149,10 +149,10 @@ export async function skipChannels(cmd: string, args: any): Promise<any> {
     if (existing) {
       return { filled: true, skipStart: existing.skipStart, skipEnd: existing.skipEnd, source: "fnos", recapStart: 0, recapEnd: 0 };
     }
-    // ③ 后端外网三级链（AniSkip / theintrodb）
+    // ③ 后端智能跳过链（优先命中 NAS 本地音频分析结果，未命中回落 AniSkip / theintrodb）
     const { apiPost } = await import("./http");
     const ext = await apiPost("/app/anibox/api/bridge/skip/external", {
-      trimId, season, episode, duration, title,
+      episodeGuid: guid, trimId, season, episode, duration, title,
     }).catch(() => null);
     if (!ext || !ext.ok || !(Number(ext.skipStart) > 0 || Number(ext.skipEnd) > 0)) {
       return Object.assign({}, empty, { message: (ext && ext.message) || "无可用跳过数据" });

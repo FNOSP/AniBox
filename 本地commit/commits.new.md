@@ -26058,3 +26058,15 @@ esourcespp.asar`
   5. Web 设置页管理界面：新增 `nasServicesApi.ts` 与 `NasServicesSection.tsx`，在设置中心新增「NAS 服务」分组管理授权码、已激活设备、内置弹幕引擎与智能跳过配置
 - 主要文件：`fpk/manifest`、`fpk/cmd/main`、`fpk/scripts/stage-danmu-api.mjs`、`fpk/tools/buildfpk/main.go`、`fpk/src/go/internal/bridge/client_auth.go`、`fpk/src/go/internal/bridge/smart_skip_nas.go`、`fpk/src/go/internal/bridge/danmu_builtin.go`、`fpk/webapp/src/components/settings/NasServicesSection.tsx`、`fpk/webapp/src/lib/nasServicesApi.ts`、`fpk/webapp/src/pages/SettingsPage.tsx`
 - 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 与 `go test ./internal/proxy/...` 通过；本机 `node danmu_api/server.js` 冒烟返回 HTTP 200；`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all` 完整注入全部密钥并产出 `D:\GitHub\AniBox\release\AniBox-1.5.60-all.fpk`（38.1 MB，SHA-256 `2C0FD2B525E15BF74214D25ABF802A78B2347E20F6055307BE92EA169A799365`）
+
+
+## lc-3036 / desktop + fpk 1.5.61
+
+- 时间：2026-12-24 21:38
+- 摘要：
+  1. 桌面端 Rust 后端：新增 `src-tauri/src/nas_service.rs`（纯 Rust 实现 `ABK1_` 授权码 HKDF+HMAC-SHA256 签名请求、设备激活与版本能力探测、NAS 片头片尾分析与查询），`config.rs` 新增 NAS 服务配置并对授权码做 `seal`/`unseal` AES-256-GCM 加密落盘
+  2. 桌面端联动：弹幕子系统（`danmaku/mod.rs`）自动将 NAS 内置 `danmu_api` 并入自建弹幕源列表；`lib.rs::play_item` 新集起播时自动查询 NAS 片头分段并跳过片头
+  3. 桌面端设置页：新增 `src/components/settings/NasServiceTab.tsx` 并在 `SettingsPanel.tsx` 注册「NAS 服务」标签页（支持填 NAS 地址与 `ABK1_` 授权码、测试并激活、共享内置弹幕源、智能跳过与自动跳片头开关）
+  4. Web 端片头片尾闭环（FPK v1.5.61）：新增 `NasSkipAnalyzeButton.tsx` 挂载于剧集详情页 `DetailView.tsx`（一键触发本季 NAS 本地分析并实时轮询进度），`fpk/webapp/src/platform/skip.ts` 调用 `skip/external` 透传 `episodeGuid` 优先命中 NAS 本地分析结果
+- 主要文件：`src-tauri/src/nas_service.rs`、`src-tauri/src/config.rs`、`src-tauri/src/danmaku/mod.rs`、`src-tauri/src/lib.rs`、`src/components/settings/NasServiceTab.tsx`、`src/components/settings/SettingsPanel.tsx`、`fpk/webapp/src/components/detail/NasSkipAnalyzeButton.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`、`fpk/webapp/src/platform/skip.ts`、`fpk/manifest`
+- 验证：`cargo test --lib nas_service` 通过（1 passed）；桌面端 `npx tsc --noEmit` 通过；`fpk/build-fpk.exe release --version 1.5.61 --arch all` 通过并产出 `D:\GitHub\AniBox\release\AniBox-1.5.61-all.fpk`（39,952,513 字节，SHA-256 `B78954D692CE2F1C6C3680938D55F303D2A6C1354DBFDB3873473F6D553977BC`）

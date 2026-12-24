@@ -82,9 +82,15 @@ pub fn user_bases(cfg: &crate::config::Config) -> Vec<String> {
     list
 }
 
-/// 生效的自建源地址列表（已剔除内置 Node.js `danmu_api`，仅返回用户配置的地址）。
+/// 生效的自建源地址列表（已剔除内置 Node.js `danmu_api`，并自动合并 NAS 增强服务内置弹幕源）。
 pub fn effective_bases(cfg: &crate::config::Config) -> Vec<String> {
-    user_bases(cfg)
+    let mut list = user_bases(cfg);
+    if let Some(nas_base) = crate::nas_service::effective_nas_danmu_base(cfg) {
+        if !list.iter().any(|u| u == &nas_base) {
+            list.push(nas_base);
+        }
+    }
+    list
 }
 
 /// 首个生效地址（Lua 闸门同步用）。

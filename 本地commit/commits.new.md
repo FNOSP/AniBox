@@ -26266,3 +26266,13 @@ esourcespp.asar`
   3. 调整封面与右侧数据比例为严格 `1 : 2`（左侧 `weight(1f)` + `aspectRatio(2f / 3f)` 放大海报，右侧 `weight(2f)`），同步覆盖本地剧集与结果分组卡片
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipComponents.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipPage.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（build 129）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+## lc-3056
+
+- 时间：2026-12-25 00:55
+- 摘要：
+  1. 新增全局顶部半透明液态玻璃提示胶囊（`AniBoxGlassToast.kt`）并挂载至 `AppShell` 最顶层：位于状态栏正下方，复用全站 `liquidGlassSurface` 半透明玻璃材质与语义圆点 + Apple Spring 下滑弹入/上滑淡出动效
+  2. 全量替换 App 内 5 处原生实色底部 `Toast.makeText`（片头片尾分析、NAS 服务配置、影视卡片菜单、分集操作菜单、离线缓存入队）为 `AniBoxToast.show`
+  3. 手机端内部测试升版 +0.01：`versionName` `1.31` → `1.32`（`versionCode` 132，不发版）
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/AniBoxGlassToast.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/AppShell.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipPage.kt`、`android/app-mobile/build.gradle.kts`
+- 验证：`:app-mobile:assembleDebug` 通过（v1.32 build 132）；已归档 `release/AniBox-1.32.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起

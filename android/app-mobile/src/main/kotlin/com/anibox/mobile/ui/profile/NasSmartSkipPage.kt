@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
+import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 import kotlinx.coroutines.delay
@@ -151,7 +152,7 @@ fun NasSmartSkipPage(
     var editApplySeason by remember { mutableStateOf(false) }
 
     fun toast(msg: String) {
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        AniBoxToast.show(msg)
     }
 
     fun resolvePoster(guid: String, title: String): String? {

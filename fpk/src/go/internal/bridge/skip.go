@@ -316,14 +316,43 @@ func skipTheIntroDb(trimID string, season, episode int64, durationSec float64) (
 // {ok, skipStart, skipEnd, source:'aniskip'|'theintrodb'|'none', recapStart, recapEnd}
 func (b *Bridge) skipExternal(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		TrimID   string  `json:"trimId"`
-		Season   int64   `json:"season"`
-		Episode  int64   `json:"episode"`
-		Duration float64 `json:"duration"`
-		Title    string  `json:"title"`
+		EpisodeGUID string  `json:"episodeGuid"`
+		TrimID      string  `json:"trimId"`
+		Season      int64   `json:"season"`
+		Episode     int64   `json:"episode"`
+		Duration    float64 `json:"duration"`
+		Title       string  `json:"title"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req)
 	empty := map[string]any{"ok": false, "skipStart": 0, "skipEnd": 0, "source": "none", "recapStart": 0, "recapEnd": 0}
+
+	// Step 0：优先命中 NAS 本地智能分析结果（零外网延迟，与桌面端/手机端共享）
+	if epGUID := strings.TrimSpace(req.EpisodeGUID); epGUID != "" {
+		if seg := b.GetSmartSkipSegment(epGUID); seg != nil {
+			sStart := 0.0
+			sEnd := 0.0
+			if seg.IntroEnd > seg.IntroStart {
+				sStart = seg.IntroEnd
+			}
+			dur := req.Duration
+			if dur <= 0 {
+				dur = seg.Duration
+			}
+			if seg.CreditsStart > 0 && dur > 0 {
+				outro := dur - seg.CreditsStart
+				if outro > 0 && outro < dur/2 {
+					sEnd = outro
+				}
+			}
+			if sStart > 0 || sEnd > 0 {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok": true, "skipStart": int64(sStart), "skipEnd": int64(sEnd),
+					"source": "nas-audio", "recapStart": 0, "recapEnd": 0,
+				})
+				return
+			}
+		}
+	}
 
 	skipStart, skipEnd, recapStart, recapEnd := 0.0, 0.0, 0.0, 0.0
 	source := "none"

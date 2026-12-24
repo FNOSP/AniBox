@@ -87,18 +87,25 @@ type Bridge struct {
 	lastHealAt          time.Time
 	healExtraCandidates []string
 	varDir              string
+	destDir             string
 	version             string
 	client              *http.Client // 外网请求客户端（严格 TLS 校验 + 尊重代理）
 	fnClient            *http.Client // 飞牛上游专用客户端（直连无代理 + 容忍内网自签证书 + 保留 POST/凭据重放重定向）
+	clientAuth          *clientAuthManager
+	smartSkip           *smartSkipManager
+	builtinDanmu        *builtinDanmuManager
 }
 
 // New 构造 Bridge。
 func New(cfg *config.Config, upstream string) *Bridge {
 	return &Bridge{
-		cfg:      cfg,
-		upstream: strings.TrimRight(upstream, "/"),
-		client:   &http.Client{Timeout: 20 * time.Second},
-		fnClient: newFnOSClient(20 * time.Second),
+		cfg:          cfg,
+		upstream:     strings.TrimRight(upstream, "/"),
+		client:       &http.Client{Timeout: 20 * time.Second},
+		fnClient:     newFnOSClient(20 * time.Second),
+		clientAuth:   newClientAuthManager(),
+		smartSkip:    newSmartSkipManager(),
+		builtinDanmu: newBuiltinDanmuManager(),
 	}
 }
 
@@ -109,6 +116,22 @@ func (b *Bridge) SetRuntimeInfo(varDir, version string) {
 	}
 	b.varDir = strings.TrimSpace(varDir)
 	b.version = strings.TrimSpace(version)
+}
+
+// SetDestDir 注入应用安装目录（$TRIM_APPDEST），用于定位内置 danmu_api 等静态随包资源。
+func (b *Bridge) SetDestDir(destDir string) {
+	if b == nil {
+		return
+	}
+	b.destDir = strings.TrimSpace(destDir)
+}
+
+// Close 优雅释放后台托管子进程（如内置 danmu_api）。
+func (b *Bridge) Close() {
+	if b == nil {
+		return
+	}
+	b.StopBuiltinDanmu()
 }
 
 // SetSelfPort 注入 AniBox 自身监听 TCP 端口，供运行时上游自愈扫描排除自身端口。

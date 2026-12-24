@@ -2,6 +2,9 @@
 # AniBox 后端生命周期脚本（独立端口直连模式，退出码：0=运行中/成功 1=失败 3=未运行）。
 # 由 fnOS appcenter 在 start/stop/status 时调用；路径一律取自 TRIM_* 环境变量。
 
+# 飞牛应用中心前置依赖 nodejs_v22 的默认安装路径优先加入 PATH（供内置 danmu_api 托管使用）
+export PATH="/var/apps/nodejs_v22/target/bin:$PATH"
+
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
 BIN="$TRIM_APPDEST/server/anibox"
 case "$ARCH" in

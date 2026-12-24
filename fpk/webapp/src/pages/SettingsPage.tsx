@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft as IcoBack,
   HardDrive as IcoCache,
+  KeyRound as IcoNas,
   MessageSquare as IcoDanmaku,
   Palette as IcoPalette,
   PlayCircle as IcoPlay,
@@ -16,14 +17,16 @@ import { AppearanceSection } from "../components/settings/AppearanceSection";
 import { PlaybackSection } from "../components/settings/PlaybackSection";
 import { DanmakuSection } from "../components/settings/DanmakuSection";
 import { AccountSourcesSection } from "../components/settings/AccountSourcesSection";
+import { NasServicesSection } from "../components/settings/NasServicesSection";
 import { SystemAboutSection, type ServerStatusInfo } from "../components/settings/SystemAboutSection";
 
-type SettingsTabKey = "appearance" | "playback" | "danmaku" | "account" | "system";
+type SettingsTabKey = "appearance" | "playback" | "danmaku" | "nas" | "account" | "system";
 
 const TABS: { key: SettingsTabKey; label: string; icon: typeof IcoPalette }[] = [
   { key: "appearance", label: "外观与布局", icon: IcoPalette },
   { key: "playback", label: "播放与字幕", icon: IcoPlay },
   { key: "danmaku", label: "弹幕", icon: IcoDanmaku },
+  { key: "nas", label: "NAS 服务", icon: IcoNas },
   { key: "account", label: "账号与数据源", icon: IcoUser },
   { key: "system", label: "缓存与关于", icon: IcoCache },
 ];
@@ -33,7 +36,15 @@ const TAB_STORE_KEY = "anibox.web.settings.tab";
 function readInitialTab(): SettingsTabKey {
   try {
     const v = sessionStorage.getItem(TAB_STORE_KEY);
-    if (v === "appearance" || v === "playback" || v === "danmaku" || v === "account" || v === "system") return v;
+    if (
+      v === "appearance" ||
+      v === "playback" ||
+      v === "danmaku" ||
+      v === "nas" ||
+      v === "account" ||
+      v === "system"
+    )
+      return v;
   } catch {
     /* ignore */
   }
@@ -152,6 +163,9 @@ export function SettingsPage({
           {tab === "playback" && <PlaybackSection />}
           {tab === "danmaku" && (
             <DanmakuSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+          )}
+          {tab === "nas" && (
+            <NasServicesSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
           )}
           {tab === "account" && (
             <AccountSourcesSection

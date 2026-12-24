@@ -299,6 +299,7 @@ func runRelease(relName, relVer, arch string) (string, error) {
 func buildPackage(kind, arch string) (string, error) {
 	syncPayload()
 	syncWebapp()
+	stageDanmuApi()
 	if err := stageLicenses(); err != nil {
 		return "", err
 	}
@@ -333,6 +334,27 @@ func buildPackage(kind, arch string) (string, error) {
 	}
 	// [lc-2173] 产物命名在 pack() 内完成：AniBox-<完整版本号>[-arm64].fpk，这里直接返回。
 	return fpk, nil
+}
+
+// stageDanmuApi 准备内置 huangxd-/danmu_api（AGPL-3.0）纯 JS 运行目录到 app/danmu_api/。
+func stageDanmuApi() {
+	node, _ := exec.LookPath("node")
+	if node == "" {
+		fmt.Println("[skip] 未找到 node，跳过 danmu_api 暂存（沿用已有 app/danmu_api）")
+		return
+	}
+	script := filepath.Join(root, "scripts", "stage-danmu-api.mjs")
+	if _, err := os.Stat(script); err != nil {
+		fmt.Println("[skip] scripts/stage-danmu-api.mjs 不存在，跳过 danmu_api 暂存")
+		return
+	}
+	fmt.Println("[danmu] 同步内置 danmu_api -> app/danmu_api/ ...")
+	cmd := exec.Command(node, script)
+	cmd.Dir = root
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("[warn] danmu_api 暂存失败（%v），沿用已有 app/danmu_api/\n", err)
+	}
 }
 
 // [lc-2196] stageLicenses 把 AGPL-3.0 许可副本一起打进 fpk。

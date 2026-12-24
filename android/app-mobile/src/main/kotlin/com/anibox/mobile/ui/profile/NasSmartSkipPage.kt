@@ -1,6 +1,14 @@
 package com.anibox.mobile.ui.profile
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,9 +22,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -33,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -128,6 +140,7 @@ fun NasSmartSkipPage(
     var scanning by remember { mutableStateOf(false) }
     var connectErr by remember { mutableStateOf<String?>(null) }
     var expandedGroups by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var expandedSeries by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
     var editingEp by remember { mutableStateOf<String?>(null) }
     var editSeasonGuid by remember { mutableStateOf("") }
@@ -312,10 +325,7 @@ fun NasSmartSkipPage(
                         sort = localSort,
                         counts = filterCounts,
                         onSelectFilter = { localFilter = it },
-                        onCycleSort = {
-                            val entries = LocalSeriesSort.entries
-                            localSort = entries[(entries.indexOf(localSort) + 1) % entries.size]
-                        },
+                        onSelectSort = { localSort = it },
                     )
                 }
 
@@ -353,6 +363,9 @@ fun NasSmartSkipPage(
                     }
                 } else {
                     val taskMap = snap?.tasks?.associateBy { it.guid }.orEmpty()
+                    val primaryBtnBg = if (palette.isDark) Color(0xFFF2F2F2) else Color(0xFF1C1D1B)
+                    val primaryBtnFg = if (palette.isDark) Color(0xFF141413) else Color.White
+
                     displayedLocalSeries.forEach { series ->
                         val totalEp = series.totalEpisodes()
                         val doneEp = series.analyzedEpisodes()
@@ -368,165 +381,280 @@ fun NasSmartSkipPage(
                             LocalSeriesFilter.PARTIAL -> Color(0xFFFF9F0A)
                             else -> palette.text2
                         }
+                        val isMultiSeason = series.seasons.size > 1
+                        val seriesKey = series.seriesGuid.ifBlank { series.title }
+                        val isExpanded = expandedSeries[seriesKey] == true
+                        val expandArrowRot by animateFloatAsState(
+                            targetValue = if (isExpanded) 180f else 0f,
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+                            label = "series_expand_$seriesKey",
+                        )
 
                         SettingsGroupCard {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.Top,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                // 左侧 2:3 剧集封面
-                                NasSmartSkipPosterThumb(
-                                    title = series.title,
-                                    posterPath = resolvePoster(series.seriesGuid, series.title),
-                                    repository = repository,
-                                    session = session,
-                                    width = 72.dp,
-                                    height = 104.dp,
-                                    cornerRadius = 10.dp,
-                                )
-
-                                // 右侧数据与操作区
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                // 严格 1:2 比例：封面占 1 份，右边数据占 2 份
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = series.title,
-                                            fontSize = 14.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = palette.text0,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(statusColor.copy(alpha = 0.14f))
-                                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = statusText,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = statusColor,
-                                            )
-                                        }
-                                    }
+                                    NasSmartSkipPosterThumb(
+                                        title = series.title,
+                                        posterPath = resolvePoster(series.seriesGuid, series.title),
+                                        repository = repository,
+                                        session = session,
+                                        cornerRadius = 11.dp,
+                                        modifier = Modifier.weight(1f),
+                                    )
 
-                                    // 元数据摘要 + 进度条
-                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Column(
+                                        modifier = Modifier.weight(2f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            val meta = buildList {
-                                                if (series.year.isNotBlank()) add(series.year)
-                                                add("${series.seasons.size} 季")
-                                                add(series.fsType.ifBlank { "local" })
-                                            }.joinToString("  ")
-                                            Text(meta, fontSize = 11.5.sp, color = palette.text2)
                                             Text(
-                                                text = "$doneEp / $totalEp 集",
-                                                fontSize = 11.5.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontWeight = FontWeight.Medium,
-                                                color = palette.text1,
+                                                text = series.title,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palette.text0,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
                                             )
+                                            Spacer(Modifier.width(6.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(statusColor.copy(alpha = 0.14f))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = statusText,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = statusColor,
+                                                )
+                                            }
                                         }
-                                        LinearProgressIndicator(
-                                            progress = { ratio },
-                                            color = statusColor,
-                                            trackColor = palette.bg2.copy(alpha = 0.65f),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(4.dp)
-                                                .clip(RoundedCornerShape(99.dp)),
-                                        )
-                                    }
 
-                                    // 各季明细与分析按钮
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        series.seasons.forEach { sea ->
-                                            val task = taskMap[sea.seasonGuid]
-                                            val running = task?.status == "PENDING" || task?.status == "RUNNING"
+                                        // 年份 / 季数 / 文件系统 + 集数进度
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                             Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                val meta = buildList {
+                                                    if (series.year.isNotBlank()) add(series.year)
+                                                    add("${series.seasons.size} 季")
+                                                    add(series.fsType.ifBlank { "local" })
+                                                }.joinToString("  ")
+                                                Text(meta, fontSize = 11.5.sp, color = palette.text2)
+                                                Text(
+                                                    text = "$doneEp / $totalEp 集",
+                                                    fontSize = 11.5.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = palette.text1,
+                                                )
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { ratio },
+                                                color = statusColor,
+                                                trackColor = palette.bg2.copy(alpha = 0.65f),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(palette.bg2.copy(alpha = 0.45f))
-                                                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = sea.title,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = palette.text0,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(99.dp)),
+                                            )
+                                        }
+
+                                        // 底部操作：单季直接分析，多季默认折叠显示展开按钮
+                                        if (!isMultiSeason) {
+                                            val sea = series.seasons.firstOrNull()
+                                            if (sea != null) {
+                                                val task = taskMap[sea.seasonGuid]
+                                                val running = task?.status == "PENDING" || task?.status == "RUNNING"
+                                                val isPrimaryBtn = sea.analyzedCount == 0 && !running
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
                                                     Text(
                                                         text = if (running && task != null) {
                                                             "${statusLabel(task.status)} ${task.progress}%"
                                                         } else {
-                                                            "已分析 ${sea.analyzedCount}/${sea.episodeCount} 集"
+                                                            sea.title
                                                         },
-                                                        fontSize = 11.sp,
+                                                        fontSize = 12.sp,
                                                         color = if (running) palette.primary else palette.text2,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
                                                     )
-                                                }
-                                                Spacer(Modifier.width(8.dp))
-                                                val isPrimaryBtn = sea.analyzedCount == 0 && !running
-                                                Box(
-                                                    modifier = Modifier
-                                                        .glasmioPressScale(0.95f)
-                                                        .clip(RoundedCornerShape(999.dp))
-                                                        .background(
-                                                            if (isPrimaryBtn) {
-                                                                if (palette.isDark) Color(0xFFF2F2F2) else Color(0xFF1C1D1B)
-                                                            } else {
-                                                                palette.bg2
-                                                            },
-                                                        )
-                                                        .clickable(enabled = !running && snap?.ffmpegReady == true) {
-                                                            scope.launch {
-                                                                store.analyzeSeason(
-                                                                    seasonGuid = sea.seasonGuid,
-                                                                    seriesTitle = series.title,
-                                                                    seasonTitle = sea.title,
-                                                                    force = sea.analyzedCount > 0,
-                                                                ).onSuccess { cnt ->
-                                                                    toast("已入队分析（本地 $cnt 集）")
-                                                                    reloadList(true)
-                                                                }.onFailure { e ->
-                                                                    toast(e.message ?: "提交失败")
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .glasmioPressScale(0.95f)
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .background(if (isPrimaryBtn) primaryBtnBg else palette.bg2)
+                                                            .clickable(enabled = !running && snap?.ffmpegReady == true) {
+                                                                scope.launch {
+                                                                    store.analyzeSeason(
+                                                                        seasonGuid = sea.seasonGuid,
+                                                                        seriesTitle = series.title,
+                                                                        seasonTitle = sea.title,
+                                                                        force = sea.analyzedCount > 0,
+                                                                    ).onSuccess { cnt ->
+                                                                        toast("已入队分析（本地 $cnt 集）")
+                                                                        reloadList(true)
+                                                                    }.onFailure { e ->
+                                                                        toast(e.message ?: "提交失败")
+                                                                    }
                                                                 }
                                                             }
-                                                        }
-                                                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = if (running) "${task?.progress ?: 0}%" else if (sea.analyzedCount > 0) "重扫" else "分析",
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (isPrimaryBtn) primaryBtnFg else palette.text0,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            val activeSeasonTask = series.seasons.firstNotNullOfOrNull { s ->
+                                                taskMap[s.seasonGuid]?.takeIf { it.status == "PENDING" || it.status == "RUNNING" }
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .glasmioPressScale(0.97f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(palette.bg2.copy(alpha = 0.65f))
+                                                    .clickable {
+                                                        expandedSeries = expandedSeries + (seriesKey to !isExpanded)
+                                                    }
+                                                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = if (activeSeasonTask != null) {
+                                                        "${statusLabel(activeSeasonTask.status)} ${activeSeasonTask.progress}%"
+                                                    } else if (isExpanded) {
+                                                        "收起 ${series.seasons.size} 季"
+                                                    } else {
+                                                        "展开 ${series.seasons.size} 季"
+                                                    },
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = if (activeSeasonTask != null) palette.primary else palette.text0,
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                    contentDescription = null,
+                                                    tint = palette.text2,
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .graphicsLayer { rotationZ = expandArrowRot },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 多季剧集展开区（全宽紧凑列表，不再把封面下方拉出空洞）
+                                if (isMultiSeason) {
+                                    AnimatedVisibility(
+                                        visible = isExpanded,
+                                        enter = fadeIn(tween(180)) + expandVertically(
+                                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                                            expandFrom = Alignment.Top,
+                                        ),
+                                        exit = fadeOut(tween(140)) + shrinkVertically(
+                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                                            shrinkTowards = Alignment.Top,
+                                        ),
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            HorizontalDivider(
+                                                color = palette.divider.copy(alpha = 0.5f),
+                                                modifier = Modifier.padding(bottom = 2.dp),
+                                            )
+                                            series.seasons.forEach { sea ->
+                                                val task = taskMap[sea.seasonGuid]
+                                                val running = task?.status == "PENDING" || task?.status == "RUNNING"
+                                                val isPrimaryBtn = sea.analyzedCount == 0 && !running
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(9.dp))
+                                                        .background(palette.bg2.copy(alpha = 0.45f))
+                                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
                                                 ) {
-                                                    Text(
-                                                        text = if (running) "${task?.progress ?: 0}%" else if (sea.analyzedCount > 0) "重扫" else "分析",
-                                                        fontSize = 11.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (isPrimaryBtn) {
-                                                            if (palette.isDark) Color(0xFF141413) else Color.White
-                                                        } else {
-                                                            palette.text0
-                                                        },
-                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = sea.title,
+                                                            fontSize = 12.5.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = palette.text0,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = if (running && task != null) {
+                                                                "${statusLabel(task.status)} ${task.progress}%"
+                                                            } else {
+                                                                "已分析 ${sea.analyzedCount}/${sea.episodeCount} 集"
+                                                            },
+                                                            fontSize = 11.sp,
+                                                            color = if (running) palette.primary else palette.text2,
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .glasmioPressScale(0.95f)
+                                                            .clip(RoundedCornerShape(999.dp))
+                                                            .background(if (isPrimaryBtn) primaryBtnBg else palette.bg2)
+                                                            .clickable(enabled = !running && snap?.ffmpegReady == true) {
+                                                                scope.launch {
+                                                                    store.analyzeSeason(
+                                                                        seasonGuid = sea.seasonGuid,
+                                                                        seriesTitle = series.title,
+                                                                        seasonTitle = sea.title,
+                                                                        force = sea.analyzedCount > 0,
+                                                                    ).onSuccess { cnt ->
+                                                                        toast("已入队分析（本地 $cnt 集）")
+                                                                        reloadList(true)
+                                                                    }.onFailure { e ->
+                                                                        toast(e.message ?: "提交失败")
+                                                                    }
+                                                                }
+                                                            }
+                                                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = if (running) "${task?.progress ?: 0}%" else if (sea.analyzedCount > 0) "重扫" else "分析",
+                                                            fontSize = 11.5.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (isPrimaryBtn) primaryBtnFg else palette.text0,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -615,24 +743,23 @@ fun NasSmartSkipPage(
                                     .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                // 左封面 + 右结果数据
+                                // 严格 1:2 比例：左封面 1 份 + 右结果数据 2 份
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalAlignment = Alignment.Top,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     NasSmartSkipPosterThumb(
                                         title = seriesName,
                                         posterPath = resolvePoster(first.seasonGuid, seriesName),
                                         repository = repository,
                                         session = session,
-                                        width = 64.dp,
-                                        height = 92.dp,
-                                        cornerRadius = 9.dp,
+                                        cornerRadius = 11.dp,
+                                        modifier = Modifier.weight(1f),
                                     )
                                     Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(2f),
+                                        verticalArrangement = Arrangement.spacedBy(7.dp),
                                     ) {
                                         Text(
                                             text = seriesName,

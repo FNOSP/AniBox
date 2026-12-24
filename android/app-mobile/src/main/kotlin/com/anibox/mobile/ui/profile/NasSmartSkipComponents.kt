@@ -1,10 +1,16 @@
 package com.anibox.mobile.ui.profile
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,9 +19,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,11 +32,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapVert
@@ -37,13 +45,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -267,15 +278,18 @@ internal fun NasSmartSkipHeaderCard(
 }
 
 /**
- * 本地剧集筛选（全部 / 未分析 / 已分析 / 部分分析）+ 排序切换条。
+ * 可折叠的筛选 + 排序工具栏：
+ * - 收起态仅显示一行完整不截断的「筛选：当前状态 ⌄」+「⇅ 排序」；
+ * - 点击筛选胶囊平滑展开全部 4 个筛选选项与 4 个排序选项，选中后自动收起。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NasSmartSkipFilterSortBar(
     filter: LocalSeriesFilter,
     sort: LocalSeriesSort,
     counts: Map<LocalSeriesFilter, Int>,
     onSelectFilter: (LocalSeriesFilter) -> Unit,
-    onCycleSort: () -> Unit,
+    onSelectSort: (LocalSeriesSort) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
@@ -283,80 +297,184 @@ internal fun NasSmartSkipFilterSortBar(
     val activeFg = if (palette.isDark) Color(0xFF141413) else Color.White
     val idleBg = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
 
-    Row(
+    var expanded by remember { mutableStateOf(false) }
+    val arrowRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+        label = "filter_arrow_rot",
+    )
+
+    Column(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(end = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            items(LocalSeriesFilter.entries, key = { it.name }) { item ->
-                val selected = item == filter
-                val cnt = counts[item] ?: 0
-                val bg by animateColorAsState(
-                    targetValue = if (selected) activeBg else idleBg,
-                    animationSpec = tween(150),
-                    label = "filter_bg_${item.name}",
+            val currentCnt = counts[filter] ?: 0
+            Row(
+                modifier = Modifier
+                    .glasmioPressScale(0.96f)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (expanded || filter != LocalSeriesFilter.ALL) activeBg else idleBg)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { expanded = !expanded }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                val fg = if (expanded || filter != LocalSeriesFilter.ALL) activeFg else palette.text0
+                Icon(
+                    imageVector = Icons.Rounded.FilterList,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(14.dp),
                 )
-                val fg by animateColorAsState(
-                    targetValue = if (selected) activeFg else palette.text1,
-                    animationSpec = tween(150),
-                    label = "filter_fg_${item.name}",
+                Text(
+                    text = "${filter.label} $currentCnt",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg,
+                    maxLines = 1,
                 )
-                Box(
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = fg.copy(alpha = 0.8f),
                     modifier = Modifier
-                        .glasmioPressScale(0.95f)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(bg)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { onSelectFilter(item) }
-                        .padding(horizontal = 11.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = "${item.label} $cnt",
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = fg,
-                        maxLines = 1,
-                    )
-                }
+                        .size(15.dp)
+                        .graphicsLayer { rotationZ = arrowRot },
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .glasmioPressScale(0.96f)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(idleBg)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        val entries = LocalSeriesSort.entries
+                        onSelectSort(entries[(entries.indexOf(sort) + 1) % entries.size])
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapVert,
+                    contentDescription = "切换排序",
+                    tint = palette.text0,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = sort.label,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.text0,
+                    maxLines = 1,
+                )
             }
         }
 
-        Row(
-            modifier = Modifier
-                .glasmioPressScale(0.95f)
-                .clip(RoundedCornerShape(999.dp))
-                .background(idleBg)
-                .clickable(onClick = onCycleSort)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(180)) + expandVertically(
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                expandFrom = Alignment.Top,
+            ),
+            exit = fadeOut(tween(140)) + shrinkVertically(
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                shrinkTowards = Alignment.Top,
+            ),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.SwapVert,
-                contentDescription = "切换排序",
-                tint = palette.text0,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = sort.label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.text0,
-                maxLines = 1,
-            )
+            SettingsGroupCard {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "分析状态",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.text2,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LocalSeriesFilter.entries.forEach { item ->
+                            val selected = item == filter
+                            val cnt = counts[item] ?: 0
+                            Box(
+                                modifier = Modifier
+                                    .glasmioPressScale(0.95f)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) activeBg else idleBg)
+                                    .clickable {
+                                        onSelectFilter(item)
+                                        expanded = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = "${item.label} $cnt",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) activeFg else palette.text0,
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "排序方式",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.text2,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LocalSeriesSort.entries.forEach { item ->
+                            val selected = item == sort
+                            Box(
+                                modifier = Modifier
+                                    .glasmioPressScale(0.95f)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) activeBg else idleBg)
+                                    .clickable {
+                                        onSelectSort(item)
+                                        expanded = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = item.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) activeFg else palette.text0,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 /**
- * 2:3 剧集竖版封面组件（有海报时通过 FnPosterImage 加载，无海报时优雅渐变首字占位）。
+ * 2:3 剧集竖版封面组件（支持固定宽高，也支持配合 `Modifier.weight(1f)` 自动按 2:3 比例撑满 1/3 列宽）。
  */
 @Composable
 internal fun NasSmartSkipPosterThumb(
@@ -364,19 +482,23 @@ internal fun NasSmartSkipPosterThumb(
     posterPath: String?,
     repository: FnMediaRepository?,
     session: FnSession?,
-    width: Dp = 72.dp,
-    height: Dp = 104.dp,
-    cornerRadius: Dp = 10.dp,
+    width: Dp? = null,
+    height: Dp? = null,
+    cornerRadius: Dp = 12.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
     val shape = RoundedCornerShape(cornerRadius)
     val borderColor = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
 
+    val sizeModifier = if (width != null && height != null) {
+        modifier.width(width).height(height)
+    } else {
+        modifier.aspectRatio(2f / 3f)
+    }
+
     Box(
-        modifier = modifier
-            .width(width)
-            .height(height)
+        modifier = sizeModifier
             .clip(shape)
             .background(
                 Brush.linearGradient(
@@ -394,13 +516,13 @@ internal fun NasSmartSkipPosterThumb(
                 repository = repository,
                 session = session,
                 path = posterPath,
-                width = 240,
+                width = 300,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
             Text(
                 text = title.trim().take(1).ifEmpty { "剧" },
-                fontSize = 22.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 color = palette.text2.copy(alpha = 0.72f),
             )

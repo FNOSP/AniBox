@@ -26256,3 +26256,13 @@ esourcespp.asar`
   3. 补齐并重做本地剧集筛选与排序栏：支持「全部 / 未分析 / 已分析 / 部分分析」实时计数筛选胶囊，及「未分析优先 / 已分析优先 / 集数最多 / 按名称」排序切换
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipComponents.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（build 128）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+## lc-3055
+
+- 时间：2026-12-25 00:49
+- 摘要：
+  1. 重构片头片尾分析筛选排序栏为可折叠面板：收起态仅一行「筛选 ⌄」+「⇅ 排序」彻底消除文字半截截断，点击平滑展开「分析状态」与「排序方式」选项
+  2. 多季剧集改为默认折叠：右侧底部显示「展开 N 季 ⌄」，点开后在卡片下方全宽展开各季列表，解决封面下方大段留白与卡片过长问题
+  3. 调整封面与右侧数据比例为严格 `1 : 2`（左侧 `weight(1f)` + `aspectRatio(2f / 3f)` 放大海报，右侧 `weight(2f)`），同步覆盖本地剧集与结果分组卡片
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipComponents.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipPage.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（build 129）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起

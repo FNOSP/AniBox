@@ -1,7 +1,7 @@
 // components/feedback/FeedbackImages.tsx —— 网页端反馈附图上传组件。
 // 选图（原生 file input）→ 浏览器 canvas 压缩（prepareImage）→ 卡片预览 → 提交工单时逐张上传至私有桶。
 import { useCallback, useRef, useState } from "react";
-import { ImagePlus as IcoImgPlus, X as IcoX } from "lucide-react";
+import { ImagePlus as IcoImgPlus, X as IcoX } from "@/components/icons";
 import { discardPrepared, prepareImage, type PreparedImage } from "../../lib/community";
 
 function fmtSize(n: number): string {

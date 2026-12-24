@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { openUrl } from "@/platform/plugin-opener";
-import { Check, Copy, ExternalLink, Maximize2, X, Zap } from "lucide-react";
+import { Check, Copy, ExternalLink, Maximize2, X, Zap } from "@/components/icons";
 import wechatRewardQr from "../../assets/wechat-reward-qr.jpg";
 import {
   AFDIAN_ACTION_LABEL,

@@ -18,7 +18,7 @@ import {
   Sparkles as IcoNew,
   Tv as IcoTv,
   UserRound as IcoUser,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   communityTagOf,
   deletePost,

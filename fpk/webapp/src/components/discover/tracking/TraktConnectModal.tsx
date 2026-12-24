@@ -2,7 +2,7 @@
    支持折叠填写自定义 Client ID / Secret（新策略下 Secret 可选，默认走内置 Production 应用）。 */
 import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@/platform/plugin-opener";
-import { Check as IcoCheck, Copy as IcoCopy, ExternalLink as IcoExternal, Settings2 as IcoSettings, X as IcoX } from "lucide-react";
+import { Check as IcoCheck, Copy as IcoCopy, ExternalLink as IcoExternal, Settings2 as IcoSettings, X as IcoX } from "@/components/icons";
 import {
   clearTraktCredentials,
   pollTraktDevice,

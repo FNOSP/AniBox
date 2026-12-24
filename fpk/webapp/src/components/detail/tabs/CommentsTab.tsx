@@ -5,7 +5,7 @@ import { bgmImg } from "../../../lib/images";
 import { fmtBgmTime } from "../../../lib/format";
 import { friendlyUpstreamMessage } from "../../../lib/upstreamError";
 import { BgmComment } from "../../../types";
-import { Star as IcoStarL } from "lucide-react";
+import { Star as IcoStarL } from "@/components/icons";
 
 type Props = {
   comments: BgmComment[];

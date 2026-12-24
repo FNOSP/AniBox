@@ -2,7 +2,7 @@
 import { useEffect, useState, type Ref } from "react";
 import { getVersion } from "@/platform/api-app";
 import { IcoFolder, IcoGrid, IcoHome, IcoLive, IcoMovie, IcoStar, IcoTv } from "../../icons";
-import { ChevronDown as IcoChevronDownL, ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Settings as IcoGearL } from "lucide-react";
+import { ChevronDown as IcoChevronDownL, ChevronUp as IcoChevronUpL, Clapperboard as IcoJavHubL, Clock as IcoClockL, Cloud as IcoCloudL, Image as IcoImageL, MessageSquare as IcoMsgL, Settings as IcoGearL } from "@/components/icons";
 import { SIDEBAR_BRAND_TITLE, SIDEBAR_SPONSOR_HINT } from "../sponsor/sponsorConfig";
 
 

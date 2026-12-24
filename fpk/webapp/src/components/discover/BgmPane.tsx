@@ -1,7 +1,7 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@/platform";
-import { CalendarDays as IcoCalL } from "lucide-react";
+import { CalendarDays as IcoCalL } from "@/components/icons";
 import { BgmAccountCard } from "./BgmAccountCard";
 import { BgmCalRow } from "./BgmCalRow";
 import { SeasonArchive } from "./SeasonArchive";

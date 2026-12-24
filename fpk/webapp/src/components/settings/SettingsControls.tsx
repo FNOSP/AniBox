@@ -2,7 +2,7 @@
 // 包含：分组卡（SettingsGroup）、设置行（SettingsRow）、拨动开关（SettingsSwitch）、
 // 分段胶囊（SettingsSegmented）、范围滑块（SettingsSlider）。
 import type { ReactNode } from "react";
-import { RotateCcw as IcoReset } from "lucide-react";
+import { RotateCcw as IcoReset } from "@/components/icons";
 
 export function SettingsGroup({
   title,

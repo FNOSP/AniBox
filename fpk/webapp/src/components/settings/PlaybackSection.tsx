@@ -1,7 +1,7 @@
 // components/settings/PlaybackSection.tsx —— 「播放与字幕」设置分组。
 // 直接读写 PlayerPage / DanmakuService 同源本地偏好键，进入播放页即时生效。
 import { useState } from "react";
-import { RotateCcw as IcoReset } from "lucide-react";
+import { RotateCcw as IcoReset } from "@/components/icons";
 import {
   PLAYER_PREF_BOUNDS,
   PLAYER_PREF_KEYS,

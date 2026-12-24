@@ -8,7 +8,7 @@ import {
   Palette as IcoPalette,
   PlayCircle as IcoPlay,
   UserCheck as IcoUser,
-} from "lucide-react";
+} from "@/components/icons";
 import type { GatewayIdentity } from "../components/shell/LoginGate";
 import type { AppSettings } from "../types";
 import { useRefresh } from "../hooks/useRefresh";

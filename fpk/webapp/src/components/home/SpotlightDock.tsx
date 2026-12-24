@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Film } from "lucide-react";
+import { ChevronDown, ChevronUp, Film } from "@/components/icons";
 import type { MediaItem } from "../../types";
 
 /** 鼠标离开圆点或浮板后的收起宽限（ms），便于平滑移入浮板不闪烁 */

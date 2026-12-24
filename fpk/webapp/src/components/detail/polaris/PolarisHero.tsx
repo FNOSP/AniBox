@@ -19,7 +19,7 @@ import {
   CalendarPlus as IcoCalPlus,
   ChevronDown as IcoChevronDownL,
   MessageSquarePlus as IcoReview,
-} from "lucide-react";
+} from "@/components/icons";
 import { PlayGlyph } from "../../common/PlayGlyph";
 import { STATUS_CN } from "../../../lib/region";
 import { DetailReviewModal } from "../DetailReviewModal";

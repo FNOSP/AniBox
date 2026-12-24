@@ -8,7 +8,7 @@ import {
   LogOut as IcoLogout,
   RefreshCw as IcoRefresh,
   Settings as IcoSettings,
-} from "lucide-react";
+} from "@/components/icons";
 import { disconnectTrakt, type TraktStatus, type TraktUserStats } from "../../../lib/trakt";
 import type { BgmAccountState } from "../../../types";
 import type { BgmCollectStats } from "../BgmAccountCard";

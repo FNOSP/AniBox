@@ -1,7 +1,7 @@
 // components/update/WebUpdateModal.tsx —— Web 端（fpk）新版本提示与浏览器直链下载弹窗。
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download as IcoDownload, ExternalLink as IcoExt, X as IcoXL } from "lucide-react";
+import { Download as IcoDownload, ExternalLink as IcoExt, X as IcoXL } from "@/components/icons";
 import { DUR } from "../../lib/motion";
 import {
   formatPackageSize,

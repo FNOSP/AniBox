@@ -1,7 +1,7 @@
 // LoginGate —— 飞牛影视登录页：全屏背景图 + 透明 PNG Logo + 液态玻璃窗口 + 账号/FN ID 双模式登录。
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Cloud, ExternalLink, Eye, EyeOff, User } from "lucide-react";
+import { Cloud, ExternalLink, Eye, EyeOff, User } from "@/components/icons";
 import { invoke } from "@/platform";
 import "./LoginGate.css";
 

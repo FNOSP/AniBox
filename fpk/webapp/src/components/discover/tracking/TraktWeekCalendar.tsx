@@ -3,7 +3,7 @@
    · 周网格：7 列（周一至周日），列头显示星期与日期数字；当天实心高亮圆圈 + 整列淡底突出 + 「接下来」指示线
    · 列内卡片：大圆角 2:3 竖版海报 + 左上「已在库」标签 + 底部磨砂时刻标签 + 图下两行（中文剧名 + 第X季 第Y集） */
 import { useEffect, useState } from "react";
-import { Film as IcoFilm } from "lucide-react";
+import { Film as IcoFilm } from "@/components/icons";
 import { bgmImg, tmdbImg } from "../../../lib/images";
 
 function SafePosterImg({ src, fallbackSrc }: { src: string; fallbackSrc?: string }) {

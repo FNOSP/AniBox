@@ -14,7 +14,7 @@ import { djImg } from "../../lib/images";
 import { adultSourcesEnabled, isAdultSource, onAdultSourcesChange } from "../../lib/adultSources";
 import { SoraniLoginModal } from "./SoraniLoginModal";
 import { DuanjuLoading } from "./DuanjuLoading";
-import { Star as IcoStar, X as IcoXL, TrendingUp as IcoRank } from "lucide-react";
+import { Star as IcoStar, X as IcoXL, TrendingUp as IcoRank } from "@/components/icons";
 
 type DuanjuDrama = {
   id: string;

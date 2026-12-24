@@ -31,7 +31,7 @@ import {
   TrendingUp as IcoTrendingL,
   Tv as IcoTvL,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import { DState, Dsk, UP_MAX_PAGE } from "./shared";
 import { IptvPane } from "./IptvPane";
 import { tmdbImg } from "../../lib/images";

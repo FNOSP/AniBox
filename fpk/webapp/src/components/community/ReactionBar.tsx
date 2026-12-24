@@ -2,7 +2,7 @@
    · 展示已有表情胶囊（emoji + 数量），本人点过的胶囊高亮；
    · 点击胶囊或通过「+」快捷选择器发表/取消表情时立即乐观更新并触发弹跳动效，后台同步至社区服务。 */
 import { useEffect, useRef, useState } from "react";
-import { SmilePlus as IcoSmilePlus } from "lucide-react";
+import { SmilePlus as IcoSmilePlus } from "@/components/icons";
 import {
   QUICK_REACTIONS,
   togglePostReaction,

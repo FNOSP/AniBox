@@ -2,7 +2,7 @@
    · 顶层三页签：发现（默认 Polaris 发现流，支持一键切回经典检索双栏）| 追剧（Trakt 追剧模式 + BGM）| 社区（强绑定个人数据面板）
    · 每个页签首次激活才拉取数据，并记住上次选中的页签与发现模式。 */
 import { useState } from "react";
-import { LayoutGrid as IcoClassic, Sparkles as IcoSparkles } from "lucide-react";
+import { LayoutGrid as IcoClassic, Sparkles as IcoSparkles } from "@/components/icons";
 import { BgmPane } from "./BgmPane";
 import { DiscoverTabs, type DiscoverTabKey } from "./DiscoverTabs";
 import { SourcePane } from "./SourcePane";

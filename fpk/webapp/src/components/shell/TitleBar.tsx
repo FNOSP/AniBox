@@ -2,7 +2,7 @@
    [lc-2564] 网页端形态：删除桌面壳专属的最小化/最大化/关闭三键与 `data-tauri-drag-region`
    拖拽区（浏览器里没有窗口管理器，三键点了是空操作；拖拽属性也没有任何消费者）。
    顶栏高度维持 40px：内容区的 `padding-top` 仍按它让位（见 06-content.css）。 */
-import { Menu as IcoMenuL, RotateCw as IcoRotateCw } from "lucide-react";
+import { Menu as IcoMenuL, RotateCw as IcoRotateCw } from "@/components/icons";
 import { ChromeTone } from "../../types";
 import type { MediaItem } from "../../types";
 import { Tone, useAdaptiveTone } from "../../lib/adaptiveTone";

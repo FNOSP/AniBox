@@ -2,7 +2,7 @@
    · 基于当前频道已加载动态实时聚合统计（动态数 / 作品数 / 高分推荐数）
    · 聚合「正在热议的作品」列表，每项展示小海报、片名、年份、星级与讨论数，点击直达对应详情页 */
 import { useMemo } from "react";
-import { ChevronRight as IcoChevronRight, Film as IcoFilm, Flame as IcoFlame, Star as IcoStar } from "lucide-react";
+import { ChevronRight as IcoChevronRight, Film as IcoFilm, Flame as IcoFlame, Star as IcoStar } from "@/components/icons";
 import type { CommunityPost, TmdbMiniMeta } from "../../lib/community";
 import { tmdbImg } from "../../lib/images";
 import type { TmdbDiscoverItem } from "../../types";

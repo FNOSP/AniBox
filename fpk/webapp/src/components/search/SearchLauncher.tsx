@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { Film as IcoFilm, Search as IcoSearch, X as IcoX } from "lucide-react";
+import { Film as IcoFilm, Search as IcoSearch, X as IcoX } from "@/components/icons";
 import { searchItems } from "../../lib/api";
 import { imgUrl } from "../../lib/images";
 import type { MediaItem, SearchResultItem } from "../../types";

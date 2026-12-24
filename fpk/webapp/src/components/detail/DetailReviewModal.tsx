@@ -4,7 +4,7 @@
    · 发布时直接以 talk 动态发送到社区讨论区，仅关联 tmdbId / mediaType（imageIds 为空，不占用云端存储），
      讨论区渲染时自动拉取 TMDB 竖版海报展示。 */
 import { useEffect, useState } from "react";
-import { Film as IcoFilm, Send as IcoSend, Star as IcoStar, X as IcoX } from "lucide-react";
+import { Film as IcoFilm, Send as IcoSend, Star as IcoStar, X as IcoX } from "@/components/icons";
 import { createPost, fetchSession } from "../../lib/community";
 
 const SCORE_HINTS: Record<number, string> = {

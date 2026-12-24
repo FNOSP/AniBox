@@ -9,7 +9,7 @@ import {
   Hammer as IcoWip,
   Plus as IcoPlus,
   RefreshCw as IcoRefresh,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   PLAN_STATUS_META,
   adminSetPostPlan,

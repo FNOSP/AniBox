@@ -1,0 +1,14 @@
+/* pqoqubbw/icons (lucide-animated) 统一容器基样式：确保 inline-flex 光学对齐且不破坏原有布局 */
+.pqo-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+  vertical-align: middle;
+}
+
+.pqo-icon > svg {
+  display: block;
+  overflow: visible;
+}

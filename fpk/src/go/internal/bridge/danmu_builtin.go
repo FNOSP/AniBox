@@ -345,6 +345,13 @@ func (b *Bridge) proxyToBuiltinDanmu(w http.ResponseWriter, r *http.Request, str
 		if !strings.HasPrefix(trimmed, "/") {
 			trimmed = "/" + trimmed
 		}
+		// 若客户端直接请求 /api/v2/... 且配置了自定义 TOKEN，自动补齐 /<TOKEN> 前缀防止 401
+		if strings.HasPrefix(trimmed, "/api/v2/") {
+			tok := strings.TrimSpace(b.readBuiltinDanmuConfig().Token)
+			if tok != "" && tok != "87654321" {
+				trimmed = "/" + url.PathEscape(tok) + trimmed
+			}
+		}
 		req.URL.Path = trimmed
 		req.URL.RawPath = ""
 		req.Host = target.Host

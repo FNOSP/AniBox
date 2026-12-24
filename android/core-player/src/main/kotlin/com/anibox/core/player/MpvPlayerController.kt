@@ -927,6 +927,11 @@ class MpvPlayerController(
                 runCatching { instance.setPropertyDouble("panscan", 0.0) }
                 runCatching { instance.setPropertyString("video-aspect-override", "16:9") }
             }
+            VideoAspectMode.RATIO_4_3 -> {
+                runCatching { instance.setPropertyBoolean("keepaspect", true) }
+                runCatching { instance.setPropertyDouble("panscan", 0.0) }
+                runCatching { instance.setPropertyString("video-aspect-override", "4:3") }
+            }
             VideoAspectMode.STRETCH -> {
                 // Android vo=gpu-next 在 gpu-context=android 下常会忽略 keepaspect=no，
                 // 因此同时将 video-aspect-override 设为当前容器真实像素宽高比，强制铺满全屏不裁切。

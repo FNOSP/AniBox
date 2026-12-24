@@ -41,27 +41,31 @@ const (
 
 // SmartSkipSegment 单集片头片尾分析结果（秒，与飞鲸 /api/analysis/segments 语义对齐）。
 type SmartSkipSegment struct {
-	EpisodeGUID  string  `json:"episodeGuid"`
-	SeasonGUID   string  `json:"seasonGuid,omitempty"`
-	IntroStart   float64 `json:"introStart"`
-	IntroEnd     float64 `json:"introEnd"`
-	CreditsStart float64 `json:"creditsStart"`
-	CreditsEnd   float64 `json:"creditsEnd"`
-	Duration     float64 `json:"duration"`
-	Confidence   float64 `json:"confidence"`
-	Source       string  `json:"source"`
-	UpdatedAt    int64   `json:"updatedAt"`
+	EpisodeGUID   string  `json:"episodeGuid"`
+	SeasonGUID    string  `json:"seasonGuid,omitempty"`
+	SeriesTitle   string  `json:"seriesTitle,omitempty"`
+	SeasonTitle   string  `json:"seasonTitle,omitempty"`
+	EpisodeNumber int     `json:"episodeNumber,omitempty"`
+	IntroStart    float64 `json:"introStart"`
+	IntroEnd      float64 `json:"introEnd"`
+	CreditsStart  float64 `json:"creditsStart"`
+	CreditsEnd    float64 `json:"creditsEnd"`
+	Duration      float64 `json:"duration"`
+	Confidence    float64 `json:"confidence"`
+	Source        string  `json:"source"`
+	UpdatedAt     int64   `json:"updatedAt"`
 }
 
 // SmartSkipConfig 跳过策略配置。
 type SmartSkipConfig struct {
-	Enabled      bool `json:"enabled"`
-	SkipIntro    bool `json:"skipIntro"`
-	SkipCredits  bool `json:"skipCredits"`
-	AutoSkip     bool `json:"autoSkip"`
-	ScanRecap    bool `json:"scanRecap"`
-	ScanPreview  bool `json:"scanPreview"`
-	FallbackWeb  bool `json:"fallbackWeb"`
+	Enabled           bool `json:"enabled"`
+	SkipIntro         bool `json:"skipIntro"`
+	SkipCredits       bool `json:"skipCredits"`
+	AutoSkip          bool `json:"autoSkip"`
+	AutoAnalyzeOnPlay bool `json:"autoAnalyzeOnPlay"`
+	ScanRecap         bool `json:"scanRecap"`
+	ScanPreview       bool `json:"scanPreview"`
+	FallbackWeb       bool `json:"fallbackWeb"`
 }
 
 func defaultSmartSkipConfig() SmartSkipConfig {
@@ -78,14 +82,15 @@ func defaultSmartSkipConfig() SmartSkipConfig {
 
 // AnalysisTaskStatus 异步分析任务状态。
 type AnalysisTaskStatus struct {
-	GUID      string `json:"guid"`
-	Type      string `json:"type"`   // SEASON | EPISODE
-	Status    string `json:"status"` // IDLE | PENDING | RUNNING | COMPLETED | FAILED
-	Progress  int    `json:"progress"`
-	Total     int    `json:"total"`
-	Completed int    `json:"completed"`
-	Message   string `json:"message,omitempty"`
-	UpdatedAt int64  `json:"updatedAt"`
+	GUID        string `json:"guid"`
+	Type        string `json:"type"` // SEASON | EPISODE
+	Title       string `json:"title,omitempty"`
+	Status      string `json:"status"` // IDLE | PENDING | RUNNING | COMPLETED | FAILED
+	Progress    int    `json:"progress"`
+	Total       int    `json:"total"`
+	Completed   int    `json:"completed"`
+	Message     string `json:"message,omitempty"`
+	UpdatedAt   int64  `json:"updatedAt"`
 }
 
 // AnalyzeEpisodeInput 单集分析输入参数。
@@ -98,11 +103,13 @@ type AnalyzeEpisodeInput struct {
 
 // AnalyzeRequest 提交分析请求。
 type AnalyzeRequest struct {
-	Type       string                `json:"type"` // SEASON | EPISODE
-	SeasonGUID string                `json:"seasonGuid"`
-	GUID       string                `json:"guid"`
-	Force      bool                  `json:"force"`
-	Episodes   []AnalyzeEpisodeInput `json:"episodes"`
+	Type        string                `json:"type"` // SEASON | EPISODE
+	SeasonGUID  string                `json:"seasonGuid"`
+	GUID        string                `json:"guid"`
+	SeriesTitle string                `json:"seriesTitle,omitempty"`
+	SeasonTitle string                `json:"seasonTitle,omitempty"`
+	Force       bool                  `json:"force"`
+	Episodes    []AnalyzeEpisodeInput `json:"episodes"`
 }
 
 type smartSkipManager struct {
@@ -445,9 +452,18 @@ func (b *Bridge) submitAnalysisTask(req AnalyzeRequest) (*AnalysisTaskStatus, er
 		b.smartSkip.mu.Unlock()
 		return &cp, nil
 	}
+	taskTitle := strings.TrimSpace(req.SeriesTitle)
+	if stTitle := strings.TrimSpace(req.SeasonTitle); stTitle != "" && stTitle != taskTitle {
+		if taskTitle != "" {
+			taskTitle += " " + stTitle
+		} else {
+			taskTitle = stTitle
+		}
+	}
 	st := &AnalysisTaskStatus{
 		GUID:      targetGUID,
 		Type:      kind,
+		Title:     taskTitle,
 		Status:    "PENDING",
 		Progress:  0,
 		Total:     len(req.Episodes),
@@ -492,12 +508,14 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
+	skippedNonLocal := 0
 	for idx, ep := range req.Episodes {
 		fp := strings.TrimSpace(ep.FilePath)
 		if fp == "" {
 			continue
 		}
-		if _, err := os.Stat(fp); err != nil {
+		if ok, _, _ := classifyLocalMediaPath(fp, nil); !ok {
+			skippedNonLocal++
 			continue
 		}
 		introWin := nasSkipIntroWindow
@@ -534,10 +552,14 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 	}
 
 	if len(valid) < 2 {
+		msg := "可读的 NAS 本地剧集不足 2 集，无法执行同季指纹比对"
+		if skippedNonLocal > 0 {
+			msg = fmt.Sprintf("已自动排除 %d 集网盘/远程挂载或不可读文件，可用 NAS 本地剧集不足 2 集", skippedNonLocal)
+		}
 		b.updateTask(key, func(st *AnalysisTaskStatus) {
 			st.Status = "FAILED"
 			st.Progress = 100
-			st.Message = "可读的本地剧集不足 2 集，无法执行同季指纹比对"
+			st.Message = msg
 		})
 		return
 	}
@@ -561,11 +583,14 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 		ref := valid[peer]
 
 		seg := &SmartSkipSegment{
-			EpisodeGUID: cur.ep.GUID,
-			SeasonGUID:  req.SeasonGUID,
-			Duration:    cur.ep.Duration,
-			Source:      "nas-audio",
-			UpdatedAt:   now,
+			EpisodeGUID:   cur.ep.GUID,
+			SeasonGUID:    req.SeasonGUID,
+			SeriesTitle:   strings.TrimSpace(req.SeriesTitle),
+			SeasonTitle:   strings.TrimSpace(req.SeasonTitle),
+			EpisodeNumber: cur.ep.EpisodeNumber,
+			Duration:      cur.ep.Duration,
+			Source:        "nas-audio",
+			UpdatedAt:     now,
 		}
 		if m, ok := FindCommonAudioSegment(cur.introEnv, ref.introEnv, nasSkipFrameHz, nasSkipMinSegSec, nasSkipMaxSegSec); ok {
 			seg.IntroStart = math.Round(m.StartA*10) / 10
@@ -710,6 +735,10 @@ func (b *Bridge) MountSmartSkip(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/summary", b.handleWebSmartSkipSummary)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/config", b.handleWebSmartSkipConfig)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/analyze", b.handleWebSmartSkipAnalyze)
+	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/analyze-season", b.handleWebSmartSkipAnalyzeSeason)
+	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/scan-local", b.handleWebSmartSkipScanLocal)
+	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/list", b.handleWebSmartSkipList)
+	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/delete", b.handleWebSmartSkipDelete)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/status", b.handleWebSmartSkipStatus)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/segments", b.handleWebSmartSkipSegments)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/clear", b.handleWebSmartSkipClear)

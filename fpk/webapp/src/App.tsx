@@ -40,6 +40,7 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { LibView } from "./components/library/LibView";
 import { SearchPage } from "./pages/SearchPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { SmartSkipPage } from "./pages/SmartSkipPage";
 import { FavPage } from "./pages/BrowsePage";
 import { AppToastHost } from "./components/common/AppToastHost";
 import { MetaEditModal, type MetaTarget } from "./components/detail/MetaEditModal";
@@ -70,7 +71,7 @@ import "./styles/index.css";
 // [lc-1615 同构] 网页端视图路由：+ player（网页播放器）+ fav/cat（侧栏收藏/分类浏览）
 export type WebView =
   | "home" | "discover" | "lib" | "detail" | "history" | "person" | "player" | "settings" | "search"
-  | "fav" | "cat";
+  | "fav" | "cat" | "smart-skip";
 
 export type DetailFrom = "lib" | "discover" | "home" | "history" | "person" | "fav" | "cat";
 
@@ -712,6 +713,10 @@ export function WebApp() {
         closeSettings();
         return;
       }
+      if (view === "smart-skip") {
+        navTo(page);
+        return;
+      }
       if (view === "person") closePerson();
       else if (view === "detail") {
         setView(detailFrom === "discover" ? "discover" : detailFrom === "lib" ? "lib" : detailFrom === "history" ? "history" : detailFrom === "fav" ? "fav" : detailFrom === "cat" ? "cat" : detailFrom === "person" ? "person" : "home");
@@ -769,6 +774,7 @@ export function WebApp() {
     if (view === "history") return "_history";
     if (view === "fav") return "_fav";
     if (view === "cat") return "_cat";
+    if (view === "smart-skip") return "_smart_skip";
     if (view === "lib") return activeLib?.guid ?? null;
     return null;
   }, [view, activeLib]);
@@ -993,6 +999,10 @@ export function WebApp() {
           closeSidebar();
           setView("history");
         }}
+        onOpenSmartSkip={() => {
+          closeSidebar();
+          setView("smart-skip");
+        }}
         // 裁剪项（§5.4）：JavHub / 115 云盘 / Pixiv 图库的网页端入口提示桌面专属
         onOpenJavHub={() => {
           closeSidebar();
@@ -1150,7 +1160,13 @@ export function WebApp() {
               mediaUsername={username}
               onLogout={handleLogout}
               onBack={closeSettings}
+              onOpenSmartSkip={() => setView("smart-skip")}
             />
+          </div>
+        )}
+        {view === "smart-skip" && (
+          <div className="view-pane active view-in">
+            <SmartSkipPage onBack={() => navTo(page)} refreshSeq={refreshTick} />
           </div>
         )}
         {(view === "person" || personMounted) && personTarget && (

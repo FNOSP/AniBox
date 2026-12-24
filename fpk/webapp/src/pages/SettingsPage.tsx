@@ -60,6 +60,7 @@ export function SettingsPage({
   mediaUsername,
   onLogout,
   onBack,
+  onOpenSmartSkip,
 }: {
   theme: "light" | "dark";
   onChangeTheme: (next: "light" | "dark") => void;
@@ -69,6 +70,7 @@ export function SettingsPage({
   mediaUsername?: string;
   onLogout?: () => void;
   onBack?: () => void;
+  onOpenSmartSkip?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTabKey>(readInitialTab);
   const [serverInfo, setServerInfo] = useState<ServerStatusInfo & { gateway?: GatewayIdentity }>({});
@@ -165,7 +167,11 @@ export function SettingsPage({
             <DanmakuSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
           )}
           {tab === "nas" && (
-            <NasServicesSection canEditSources={canEditSources} refreshSeq={refreshSeq} />
+            <NasServicesSection
+              canEditSources={canEditSources}
+              refreshSeq={refreshSeq}
+              onOpenSmartSkip={onOpenSmartSkip}
+            />
           )}
           {tab === "account" && (
             <AccountSourcesSection

@@ -26126,3 +26126,13 @@ esourcespp.asar`
   5. FPK 打包：构建 `AniBox-1.5.64-all.fpk` 双架构包（完整注入 5 组密钥，同时包含此前内置 `danmu_api` 自定义 TOKEN 自动补齐）。
 - 主要文件：`fpk/src/go/internal/bridge/smart_skip_local.go`、`fpk/src/go/internal/bridge/smart_skip_nas.go`、`fpk/webapp/src/lib/smartSkipApi.ts`、`fpk/webapp/src/pages/SmartSkipPage.tsx`、`fpk/webapp/src/styles/78-smart-skip.css`、`fpk/webapp/src/components/sidebar/Sidebar.tsx`、`fpk/webapp/src/components/settings/NasServicesSection.tsx`、`fpk/webapp/src/components/detail/NasSkipAnalyzeButton.tsx`、`fpk/webapp/src/App.tsx`、`fpk/manifest`
 - 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 通过；`npx tsc -p tsconfig.build.json --noEmit` 通过；`build-fpk.exe release --arch all` 打包 `AniBox-1.5.64-all.fpk` 成功并通过二进制标记校验
+
+## lc-3042
+
+- 时间：2026-12-24 23:57
+- 摘要：
+  1. 手机端波浪书架（`ArchiveWaveShelf`）：修复 `detectTapGestures` 闭包捕获过期 `wrappedFocus` 及旧 `books` 引用导致点击任意书签都命中同一本书的 Bug，并改用实时偏移计算精准滑动定位
+  2. 手机端小说发现页与书架页：新增复用组件 `NovelCollapsibleSearchBar`，将搜索框移出 `LazyColumn` 改为顶栏正下方悬浮液态玻璃搜索框，彻底解决在下方点击搜索按钮时搜索框跑到最上面的问题
+  3. 同步影视发现页滚动交互：接入 `rememberNovelSearchNestedScroll`，向下滚动浏览时搜索框自动平滑收缩、向上回滚时自动重新展开，任意位置点搜索按钮即时弹出
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/ArchiveWaveShelf.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelCollapsibleSearchBar.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelDiscoverScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelShelfScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（build 120，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起

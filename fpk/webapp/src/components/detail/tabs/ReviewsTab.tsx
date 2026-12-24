@@ -4,7 +4,7 @@ import { bgmImg } from "../../../lib/images";
 import { friendlyUpstreamMessage } from "../../../lib/upstreamError";
 import { fmtBgmTime } from "../../../lib/format";
 import { BgmReview } from "../../../types";
-import { MessageSquare as IcoMsgL } from "lucide-react";
+import { MessageSquare as IcoMsgL } from "@/components/icons";
 
 type Props = {
   loadMoreReviews: () => void;

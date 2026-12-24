@@ -8,7 +8,7 @@ import {
   LogOut as IcoLogout,
   Monitor as IcoMonitor,
   Smartphone as IcoPhone,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   deviceTag,
   fetchDevices,

@@ -1,6 +1,6 @@
 /* 发现页顶层分页切换：发现 | 追剧 | 社区（强绑定个人数据面板）
    沿用星期胶囊 .dwseg 的滑动指示器语言 + 无彩中性玻璃底。 */
-import { Compass as IcoCompass, Tv as IcoTv, Users as IcoUsers } from "lucide-react";
+import { Compass as IcoCompass, Tv as IcoTv, Users as IcoUsers } from "@/components/icons";
 
 export type DiscoverTabKey = "discover" | "tracking" | "community";
 

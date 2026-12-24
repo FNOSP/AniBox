@@ -13,7 +13,7 @@ import {
   Star as IcoStar,
   Trash2 as IcoTrashL,
   UserRound as IcoUserL,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   communityTagOf,
   createPost,

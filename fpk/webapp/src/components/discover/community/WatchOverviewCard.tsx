@@ -2,7 +2,7 @@
    · 左栏：周期切换（近 30 天 / 本年度 / 全部）+ 核心 KPI + 53 周热力图 + 24 小时观影活跃时段柱图
    · 右栏：Trakt 风格最近观看记录流（海报 + 剧名与集号/完播进度 + 相对时间 + 星级徽标） */
 import { useMemo, useState } from "react";
-import { Clock as IcoClock, Film as IcoFilm, Sparkles as IcoSparkles, Star as IcoStar } from "lucide-react";
+import { Clock as IcoClock, Film as IcoFilm, Sparkles as IcoSparkles, Star as IcoStar } from "@/components/icons";
 import { imgUrl } from "../../../lib/images";
 import {
   buildHeat,

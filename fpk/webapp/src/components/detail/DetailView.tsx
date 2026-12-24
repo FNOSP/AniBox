@@ -10,7 +10,7 @@ import {
   LayoutGrid as IcoGridL,
   LayoutList as IcoListL,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import { DetailSkeleton } from "./DetailSkeleton";
 // [lc-1629] 飞牛每集/条目自定义元数据操作弹层（编辑元数据 / 手动匹配 / 刷新 / 解除匹配）
 import { MetaEditModal, type MetaTarget } from "./MetaEditModal";

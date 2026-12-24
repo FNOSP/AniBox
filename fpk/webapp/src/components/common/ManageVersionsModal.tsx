@@ -12,7 +12,7 @@ import {
   Search as IcoSearchL,
   Trash2 as IcoTrashL,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import { invoke } from "../../platform";
 import { DeleteMediaModal, type DeleteMediaTarget } from "./DeleteMediaModal";
 import { UnscrapConfirmModal } from "./CardActionModals";

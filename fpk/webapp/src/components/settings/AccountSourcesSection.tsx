@@ -1,7 +1,7 @@
 // components/settings/AccountSourcesSection.tsx —— 「账号与数据源」设置分组。
 // 复用现有 TraktConnectModal / BgmSettingsModal / useBgmSyncActions，支持一站式连接与管理。
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink as IcoExternal, LogOut as IcoLogout, Shield as IcoShield } from "lucide-react";
+import { ExternalLink as IcoExternal, LogOut as IcoLogout, Shield as IcoShield } from "@/components/icons";
 import { invoke } from "@/platform";
 import type { GatewayIdentity } from "../shell/LoginGate";
 import type { BgmAccountState } from "../../types";

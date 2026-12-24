@@ -14,7 +14,7 @@ import {
   Loader2 as IcoLoaderL,
   RefreshCw as IcoRefreshL,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import { showAppToast, writeMetadataOverride } from "../../lib/metaApply";
 import { MetaEditFormTab } from "./metaEdit/MetaEditFormTab";
 import { MetaMatchTab } from "./metaEdit/MetaMatchTab";

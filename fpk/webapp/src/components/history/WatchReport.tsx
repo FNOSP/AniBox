@@ -10,6 +10,7 @@
    作品级事实（部数/看完率/片单）来自 get_watch_history 的作品级 items（进度 × 总时长，真实）。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@/platform";
+import { ChartBar, Clapperboard, Download as IcoDownload, Moon, Sun, X as IcoX } from "@/components/icons";
 import type { HistoryItem } from "./WatchHistoryView";
 import {
   computeReport,
@@ -21,7 +22,7 @@ import {
   type YearReport,
 } from "../../lib/watchStats";
 
-const MEDALS = ["🥇", "🥈", "🥉", "④", "⑤"];
+const MEDALS = ["#1", "#2", "#3", "#4", "#5"];
 
 export function WatchReport({
   items,
@@ -134,13 +135,13 @@ export function WatchReport({
           ›
         </button>
         <button className="wr-close" onClick={onClose}>
-          ✕ 关闭
+          <IcoX size={14} style={{ marginRight: 4 }} />关闭
         </button>
       </div>
 
       {report && (
         <button className="wr-export" onClick={exportLongImage}>
-          ⬇ 导出长图
+          <IcoDownload size={14} style={{ marginRight: 5 }} />导出长图
         </button>
       )}
     </div>
@@ -186,12 +187,16 @@ function CoverPage({ r }: { r: YearReport }) {
       </div>
       {r.source === "ledger" && (
         <div className="wr-note">
-          📊 播放时段按每日台账估算（每日记录 × 你的平均单次时长）；本机播放记录已被滚动淘汰，
+          <ChartBar size={14} style={{ marginRight: 6 }} />
+          播放时段按每日台账估算（每日记录 × 你的平均单次时长）；本机播放记录已被滚动淘汰，
           播一段后重开即逐步精确。片单/看完率为全库累计值。
         </div>
       )}
       {r.source === "events" && r.estimated > 0 && (
-        <div className="wr-note">📊 有 {r.estimated} 次播放未回填真实时长，按你的平均单次时长折算。</div>
+        <div className="wr-note">
+          <ChartBar size={14} style={{ marginRight: 6 }} />
+          有 {r.estimated} 次播放未回填真实时长，按你的平均单次时长折算。
+        </div>
       )}
       <div className="wr-foot">← → 翻页 · Esc 关闭 · 可导出长图</div>
     </div>
@@ -248,12 +253,13 @@ function HourPage({ r }: { r: YearReport }) {
     );
   }
   const max = Math.max(...r.hourMs, 1);
-  const owl = r.nightRatio > 0.25 ? "重度夜猫 🦉" : r.nightRatio > 0.1 ? "轻度夜猫 🌙" : "养生作息 ☀️";
+  const owlLabel = r.nightRatio > 0.25 ? "重度夜猫" : r.nightRatio > 0.1 ? "轻度夜猫" : "养生作息";
+  const OwlIcon = r.nightRatio > 0.1 ? Moon : Sun;
   return (
     <div className="wr-pg wr-pg-pad">
       <Kicker text="PAGE 3 · 观影时刻" />
       <div className="wr-h1">
-        你是 <span className="wr-grad">{owl}</span>
+        你是 <span className="wr-grad">{owlLabel} <OwlIcon size={24} style={{ marginLeft: 4 }} /></span>
       </div>
       <div className="wr-sub">深夜时段(00-05点)观看占比 {(r.nightRatio * 100).toFixed(1)}%</div>
       <div className="wr-hbars">
@@ -325,7 +331,7 @@ function SummaryPage({ r }: { r: YearReport }) {
           <span>观影天数</span>
         </div>
       </div>
-      <div className="wr-sub">期待 {r.year + 1} 年继续与你相伴 🎬</div>
+      <div className="wr-sub">期待 {r.year + 1} 年继续与你相伴 <Clapperboard size={16} style={{ marginLeft: 4 }} /></div>
     </div>
   );
 }
@@ -400,7 +406,7 @@ function exportReportImage(r: YearReport): void {
   y0 += 240;
   const hourTotal = r.hourMs.reduce((a, b) => a + b, 0);
   if (hourTotal > 0) {
-    const owl = r.nightRatio > 0.25 ? "重度夜猫 🦉" : r.nightRatio > 0.1 ? "轻度夜猫 🌙" : "养生作息 ☀️";
+    const owl = r.nightRatio > 0.25 ? "重度夜猫" : r.nightRatio > 0.1 ? "轻度夜猫" : "养生作息";
     text(`观影时刻 · ${owl}（深夜占比 ${(r.nightRatio * 100).toFixed(1)}%）`, 46, y0, 20, "900", ink);
   } else {
     text("观影时刻 · 暂无可用的观看时刻数据", 46, y0, 20, "900", ink);

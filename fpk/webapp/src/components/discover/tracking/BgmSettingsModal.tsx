@@ -1,7 +1,7 @@
 /* Bangumi 登录绑定与账号设置弹窗（个人数据面板与追剧日历侧栏共用） */
 import { useState } from "react";
 import { invoke } from "@/platform";
-import { LogOut as IcoLogout, RefreshCw as IcoRefresh, X as IcoX } from "lucide-react";
+import { LogOut as IcoLogout, RefreshCw as IcoRefresh, X as IcoX } from "@/components/icons";
 import type { BgmAccountState } from "../../../types";
 import type { BgmCollectStats } from "../BgmAccountCard";
 import type { BgmSyncPriority } from "./usePlatformSync";

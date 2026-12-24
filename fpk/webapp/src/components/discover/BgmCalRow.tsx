@@ -1,5 +1,5 @@
 /* [lc-1535] 从 App.tsx 拆出（纯搬移，逻辑与注释未改动）。 */
-import { Film as IcoFilmL } from "lucide-react";
+import { Film as IcoFilmL } from "@/components/icons";
 import { bgmImg } from "../../lib/images";
 import { BgmCalendarItem } from "../../types";
 

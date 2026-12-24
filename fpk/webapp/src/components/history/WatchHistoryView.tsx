@@ -9,7 +9,7 @@
         + 我的 5 星评分/评语（持久化到 Rust 侧 ratings.json）+ 播放记录 sessions。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@/platform";
-import { Share2 as IcoShare } from "lucide-react";
+import { Share2 as IcoShare } from "@/components/icons";
 import { createPost, fetchSession, type CommunitySession } from "../../lib/community";
 import {
   CalendarDays as IcoCalL,
@@ -18,7 +18,7 @@ import {
   RefreshCw as IcoRefreshL,
   Rows3 as IcoRowsL,
   Sparkles as IcoSparklesL,
-} from "lucide-react";
+} from "@/components/icons";
 import { imgUrl } from "../../lib/images";
 import { buildHeat, fmtDay, heatLevel, type HistoryHeatDay } from "../../lib/watchStats";
 import { useRefresh } from "../../hooks/useRefresh";

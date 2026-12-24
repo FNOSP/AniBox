@@ -10,7 +10,7 @@ import {
   Copy as IcoCopy,
   ShieldCheck as IcoShield,
   X as IcoX,
-} from "lucide-react";
+} from "@/components/icons";
 import {
   communityTagOf,
   fetchUserProfile,

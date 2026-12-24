@@ -1,7 +1,7 @@
 /* Polaris 顶部播报横幅（.pw-disc-mq）：
    16:9 横图交叉淡入 + 左侧信息 + 右下角 5 张竖版缩略图切换器（7s 线性进度条，hover 暂停）。 */
 import { useEffect, useState } from "react";
-import { BookmarkPlus as IcoBookmark, Check as IcoCheck, Info as IcoInfo } from "lucide-react";
+import { BookmarkPlus as IcoBookmark, Check as IcoCheck, Info as IcoInfo } from "@/components/icons";
 import { tmdbImg } from "../../../lib/images";
 import type { TmdbDiscoverItem } from "../../../types";
 

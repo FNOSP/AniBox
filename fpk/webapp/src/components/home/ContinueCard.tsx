@@ -17,7 +17,7 @@ import {
   PlayCircle as IcoPlayCircleL,
   RotateCcw as IcoRestartL,
   Trash2 as IcoTrashL,
-} from "lucide-react";
+} from "@/components/icons";
 import { CardActionMenu, type CardMenuItem } from "../common/CardActionMenu";
 import type { DeleteMediaTarget } from "../common/DeleteMediaModal";
 import { PlayGlyph } from "../common/PlayGlyph";

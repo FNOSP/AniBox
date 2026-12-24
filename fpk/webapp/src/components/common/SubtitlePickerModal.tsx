@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@/platform";
-import { Captions as IcoCaptionsL, Download as IcoDlL, Search as IcoSearchL, X as IcoXL } from "lucide-react";
+import { Captions as IcoCaptionsL, Download as IcoDlL, Search as IcoSearchL, X as IcoXL } from "@/components/icons";
 
 type SubItem = {
   kind: "fnos" | "xunlei" | "assrt" | "osub" | "acgrip" | "subhd" | "guangya" | string;

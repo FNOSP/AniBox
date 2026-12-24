@@ -8,7 +8,7 @@ import {
   QrCode as IcoQr,
   RotateCcw as IcoReset,
   ShieldAlert as IcoDiag,
-} from "lucide-react";
+} from "@/components/icons";
 import { DEFAULT_DANMAKU_STYLE, type DanmakuStyle } from "../../player/danmaku/DanmakuEngine";
 import { DanmakuService } from "../../player/danmaku/DanmakuService";
 import {

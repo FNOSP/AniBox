@@ -1,7 +1,7 @@
 // components/settings/SystemAboutSection.tsx —— 「缓存与关于」设置分组。
 // 提供浏览器本地缓存实时统计与安全清理、服务运行状态以及复用 DisclaimerModal 查看免责声明。
 import { useState } from "react";
-import { FileText as IcoFile, RefreshCw as IcoRefresh, Trash2 as IcoTrash } from "lucide-react";
+import { FileText as IcoFile, RefreshCw as IcoRefresh, Trash2 as IcoTrash } from "@/components/icons";
 import {
   clearDiscoverLocalCache,
   clearVisualLocalCache,

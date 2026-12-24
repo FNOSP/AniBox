@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "@/components/icons";
 import { PlayGlyph } from "../common/PlayGlyph";
 import { HeroRippleBackdrop, prefetchRippleImage } from "./HeroRippleBackdrop";
 import { SpotlightDock } from "./SpotlightDock";

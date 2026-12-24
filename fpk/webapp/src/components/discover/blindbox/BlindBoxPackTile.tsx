@@ -4,7 +4,7 @@
    卡包中央是与全屏舞台同一个活体角色（官网 .bbox-orb 那 6 层 webp），
    卡片底色跟着卡包主题色动态取色，不再写死白/深两套。 */
 import { useEffect, useRef, type CSSProperties, type MouseEvent } from "react";
-import { Sparkles as IcoSparkles } from "lucide-react";
+import { Sparkles as IcoSparkles } from "@/components/icons";
 import { PACK_COPY, type PackTheme } from "./packThemes";
 import { createOrbFace, type OrbFaceController } from "./orbFace";
 import { createMeshGradient, type MeshGradientLayer } from "./meshGradient";

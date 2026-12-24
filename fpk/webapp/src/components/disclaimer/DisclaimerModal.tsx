@@ -5,7 +5,7 @@
    让遮罩淡出 + 卡片缩下沉，动画走完（--dur-tap）再真卸载。 */
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { X as IcoXL } from "lucide-react";
+import { X as IcoXL } from "@/components/icons";
 import { DISCLAIMER_TEXT, DISCLAIMER_TITLE } from "./DisclaimerText";
 import { DUR } from "../../lib/motion";
 

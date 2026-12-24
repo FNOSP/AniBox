@@ -4,7 +4,7 @@
    · 今天显示实心高亮圆点，点击任意日期跳转到对应那一周
    · 下方内置数据源筛选（全部 / Trakt 追剧 / Bangumi 新番）与同步刷新入口 */
 import { useMemo, useState } from "react";
-import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, RefreshCw as IcoRefresh } from "lucide-react";
+import { ChevronLeft as IcoLeft, ChevronRight as IcoRight, RefreshCw as IcoRefresh } from "@/components/icons";
 
 export type CalSourceFilter = "all" | "library" | "trakt" | "bgm";
 

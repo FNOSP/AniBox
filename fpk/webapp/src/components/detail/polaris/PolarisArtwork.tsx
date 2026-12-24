@@ -28,7 +28,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check as IcoCheckL, X as IcoCloseL } from "lucide-react";
+import { Check as IcoCheckL, X as IcoCloseL } from "@/components/icons";
 import { tmdbImg } from "../../../lib/images";
 import {
   ARTWORK_ROLES,

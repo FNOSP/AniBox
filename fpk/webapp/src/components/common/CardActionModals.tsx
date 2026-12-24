@@ -11,7 +11,7 @@ import {
   RefreshCw as IcoRefreshL,
   Sparkles as IcoSparklesL,
   X as IcoXL,
-} from "lucide-react";
+} from "@/components/icons";
 import { showAppToast } from "../../lib/metaApply";
 import type { MediaItem } from "../../types";
 

@@ -29,6 +29,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 class MobileTvboxEngine private constructor(context: Context) {
     private val httpClient = TvboxClient()
     private val cspRuntime = AndroidCspSpiderRuntime(context)
+    private val animekoSelectorRuntime = AnimekoSelectorRuntime(context)
+    private val animekoJsonApiRuntime = AnimekoJsonApiRuntime()
 
     suspend fun fetchAndParseConfig(rawUrl: String): Result<TvboxImportPreview> =
         httpClient.fetchAndParseConfig(rawUrl)
@@ -66,10 +68,11 @@ class MobileTvboxEngine private constructor(context: Context) {
                     val result = withTimeoutOrNull(timeoutMs) {
                         runCatching {
                             suspend fun runOnce(q: String): List<TvboxSearchItem> {
-                                return if (isCsp) {
-                                    cspRuntime.search(src, q)
-                                } else {
-                                    httpClient.searchSingleSource(src, q)
+                                return when (src.kind) {
+                                    TvboxSourceKind.CSP -> cspRuntime.search(src, q)
+                                    TvboxSourceKind.ANI_SELECTOR -> animekoSelectorRuntime.search(src, q)
+                                    TvboxSourceKind.ANI_JSON_API -> animekoJsonApiRuntime.search(src, q)
+                                    else -> httpClient.searchSingleSource(src, q)
                                 }
                             }
                             var hits: List<TvboxSearchItem> = emptyList()
@@ -112,10 +115,11 @@ class MobileTvboxEngine private constructor(context: Context) {
     ): List<TvboxSourceSearchGroup> = searchStream(sources, keyword).toList()
 
     suspend fun fetchRoads(source: TvboxVodSource, vodId: String): Result<List<TvboxRoad>> {
-        return if (source.kind == TvboxSourceKind.CSP) {
-            cspRuntime.fetchRoads(source, vodId)
-        } else {
-            httpClient.fetchRoads(source, vodId)
+        return when (source.kind) {
+            TvboxSourceKind.CSP -> cspRuntime.fetchRoads(source, vodId)
+            TvboxSourceKind.ANI_SELECTOR -> animekoSelectorRuntime.fetchRoads(source, vodId)
+            TvboxSourceKind.ANI_JSON_API -> animekoJsonApiRuntime.fetchRoads(source, vodId)
+            else -> httpClient.fetchRoads(source, vodId)
         }
     }
 
@@ -123,10 +127,11 @@ class MobileTvboxEngine private constructor(context: Context) {
         source: TvboxVodSource,
         episodeUrl: String,
     ): Result<TvboxResolvedPlay> {
-        return if (source.kind == TvboxSourceKind.CSP) {
-            cspRuntime.resolvePlayUrl(source, episodeUrl)
-        } else {
-            httpClient.resolvePlayUrl(source, episodeUrl)
+        return when (source.kind) {
+            TvboxSourceKind.CSP -> cspRuntime.resolvePlayUrl(source, episodeUrl)
+            TvboxSourceKind.ANI_SELECTOR -> animekoSelectorRuntime.resolvePlayUrl(source, episodeUrl)
+            TvboxSourceKind.ANI_JSON_API -> animekoJsonApiRuntime.resolvePlayUrl(source, episodeUrl)
+            else -> httpClient.resolvePlayUrl(source, episodeUrl)
         }
     }
 

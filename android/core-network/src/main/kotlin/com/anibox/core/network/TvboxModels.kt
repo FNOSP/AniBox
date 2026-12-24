@@ -14,6 +14,8 @@ enum class TvboxSourceKind(val badge: String) {
     XML("XML"),
     T4("T4"),
     CSP("CSP"),
+    ANI_SELECTOR("ANI"),
+    ANI_JSON_API("API"),
 }
 
 @Serializable

@@ -764,6 +764,86 @@ pub async fn tvbox_import(
 ) -> Result<Value, String> {
     let norm_url = normalize_url(&url)?;
     let (cfg, raw_len, stego) = fetch_config(&norm_url).await?;
+    let apply = apply.unwrap_or(false);
+
+    // 自动识别 Animeko 订阅 JSON（SubscriptionUpdateData / exportedMediaSourceDataList）
+    if crate::animeko_source::is_animeko_subscription(&cfg) {
+        let (ani_sources, skipped_other) =
+            crate::animeko_source::extract_subscription_sources(&cfg, &norm_url);
+        let existing = crate::webrs::load_rules(&app).await.unwrap_or_default();
+        let mut installed: Vec<String> = existing.iter().map(|r| r.name.clone()).collect();
+        let mut added_vod = 0usize;
+
+        if apply {
+            for src in &ani_sources {
+                match crate::webrs::webrs_add_rule(app.clone(), src.rule_json.to_string()).await {
+                    Ok(n) => {
+                        added_vod += 1;
+                        if !installed.iter().any(|x| x == &n) {
+                            installed.push(n);
+                        }
+                    }
+                    Err(e) => {
+                        if e.contains("已存在") {
+                            if !installed.iter().any(|x| x == &src.name) {
+                                installed.push(src.name.clone());
+                            }
+                        } else {
+                            return Err(format!("导入「{}」失败：{e}", src.name));
+                        }
+                    }
+                }
+            }
+        }
+
+        let is_inst = |name: &str| installed.iter().any(|n| n == name);
+        let ani_out: Vec<Value> = ani_sources
+            .iter()
+            .map(|s| {
+                json!({
+                    "name": s.name,
+                    "api": s.api,
+                    "referer": s.referer,
+                    "factoryId": s.factory_id,
+                    "tier": s.tier,
+                    "installed": is_inst(&s.name),
+                })
+            })
+            .collect();
+        let mut skipped = Vec::new();
+        if skipped_other > 0 {
+            skipped.push(format!("{skipped_other} 个其它类型源（如 RSS / 缺必填配置）"));
+        }
+        return Ok(json!({
+            "url": norm_url,
+            "rawBytes": raw_len,
+            "stego": stego,
+            "applied": apply,
+            "addedVod": added_vod,
+            "stats": {
+                "total": ani_sources.len() + skipped_other,
+                "maccms": ani_sources.len(),
+                "xml": 0,
+                "t4": 0,
+                "drpy": 0,
+                "csp": 0,
+                "jar": 0,
+                "js": 0,
+                "other": skipped_other,
+            },
+            "maccms": ani_out,
+            "animeko": ani_out,
+            "xml": [],
+            "t4": [],
+            "drpy": [],
+            "lives": [],
+            "livesDetail": [],
+            "iptvAdded": 0,
+            "iptvOverflow": 0,
+            "skipped": skipped,
+        }));
+    }
+
     let stats = site_stats(&cfg, &norm_url);
     let macs = extract_maccms_sources(&cfg);
     let xmls = extract_xml_sources(&cfg);
@@ -771,7 +851,6 @@ pub async fn tvbox_import(
     let drpys = extract_drpy_sources(&cfg, &norm_url);
     let live_entries = extract_live_entries(&cfg, &norm_url);
     let lives: Vec<String> = live_entries.iter().map(|l| l.url.clone()).collect();
-    let apply = apply.unwrap_or(false);
 
     // 已装判定：按源名（与 webrs 的落盘文件名同一口径）
     let existing = crate::webrs::load_rules(&app).await.unwrap_or_default();

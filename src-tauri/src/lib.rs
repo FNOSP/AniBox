@@ -4,6 +4,7 @@
 mod ai_title;
 mod anilist;
 mod anime_ids;
+mod animeko_source;
 mod access_code;
 mod authx;
 mod bgm;

@@ -10,7 +10,7 @@ enum class HwdecMode(
     val displayName: String,
     val summary: String,
 ) {
-    AUTO("auto", "auto-safe", "自动", "由 libmpv 自动匹配硬件解码器"),
+    AUTO("auto", "auto-copy", "自动", "自动匹配兼容硬解，失败平滑回退软解"),
     MEDIACODEC_COPY("mediacodec-copy", "mediacodec-copy", "硬解兼容", "支持 Anime4K 着色器与 16bit HDR FBO"),
     MEDIACODEC("mediacodec", "mediacodec", "硬解直通", "零拷贝低功耗，不支持部分着色器"),
     SOFTWARE("software", "no", "软件解码", "纯 CPU 解码，兼容性最高");

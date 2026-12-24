@@ -25976,3 +25976,12 @@ esourcespp.asar`
   2. `PlayerScreen`：ExoPlayer 直通模式下改用 `Modifier.requiredSize(...)` 替代 `Modifier.width/height`（突破父容器 `maxWidth/maxHeight` 限制），配合外层 `clipToBounds()` 让「适应 / 铺满 / 16:9 / 拉伸」全部真实生效
 - 主要文件：`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build-number.properties`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 95 → 96）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,119,474 字节，SHA-256 `54721652CA5F6A7CB28A03595F6BDEE30FAE73C4ABE7638D6DB4C5C1F8096B9C`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+
+## lc-3028 / mobile 1.31 (build 97) — 修复自动硬解崩溃与 4K 音画不同步
+
+- 时间：2026-12-24 16:59
+- 摘要：
+  1. `PlayerPrefStore` & `MpvPlayerController`：将「自动」解码模式从 `auto-safe` 修正为 `auto-copy`（并统一规范 `auto/auto-safe -> auto-copy`），彻底消除 Android `vo=gpu-next` 下 `hevc_mediacodec: Both surface and native_window are NULL` 与 `IllegalStateException` 崩溃重开
+  2. `MpvPlayerController`：补充 `audio-buffer=0.5` 与 `autosync=30` 消除 `Audio device underrun detected` 引发的音画漂移；新增 `bypassHeavyShaderOn4kIfNeeded()`，4K 原生片源自动旁路重型超分着色器以保障帧率与音画同步；将废弃的 `video-aspect-override=-1` 替换为 `no`
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/PlayerPrefStore.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 96 → 97）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,120,074 字节，SHA-256 `C83B2E3F2841573CA09B35CA4859B0EE8D5D6E99023FD08B71EA07761D0E2B6B`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面

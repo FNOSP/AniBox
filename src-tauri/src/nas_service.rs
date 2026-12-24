@@ -630,6 +630,14 @@ pub async fn nas_service_save_config(
         cfg.clone()
     };
     crate::config::save(&app, &snapshot).await?;
+    // 同步刷新弹幕运行时配置与 mpv Lua 闸门，使「共享 NAS 内置弹幕源」改动立即生效
+    let _ = crate::danmaku_shim::write_danmu_config(&snapshot);
+    crate::danmaku_shim::sync_lua_gate_for_app(
+        &app,
+        &snapshot.mpv_path,
+        snapshot.danmu_api_enabled,
+        &crate::danmaku::effective_base(&snapshot),
+    );
     Ok(NasServiceConfigView {
         enabled: snapshot.nas_service_enabled,
         server_url: snapshot.nas_service_url,
@@ -674,6 +682,13 @@ pub async fn nas_service_activate(
         cfg.clone()
     };
     let _ = crate::config::save(&app, &snapshot).await;
+    let _ = crate::danmaku_shim::write_danmu_config(&snapshot);
+    crate::danmaku_shim::sync_lua_gate_for_app(
+        &app,
+        &snapshot.mpv_path,
+        snapshot.danmu_api_enabled,
+        &crate::danmaku::effective_base(&snapshot),
+    );
     Ok(res)
 }
 

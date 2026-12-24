@@ -2481,7 +2481,7 @@ export function SettingsPanel({
                     <div>
                       <span className="set-k">自建弹幕接口</span>
                       <div className="set-desc">
-                        填写自部署 danmu_api 地址；留空时自动使用纯 Rust 的 B站、腾讯、爱奇艺、弹弹play 弹幕。
+                        填写自部署 danmu_api 地址（若在「NAS 服务」开启共享内置弹幕源会自动合并）；留空时自动使用纯 Rust 的 B站、腾讯、爱奇艺、弹弹play 弹幕。
                       </div>
                     </div>
                     <button
@@ -2491,6 +2491,93 @@ export function SettingsPanel({
                       aria-label="自建弹幕接口"
                       onClick={() => saveDanmu(!settings.danmuApiEnabled, dmBases)}
                     />
+                  </div>
+
+                  {/* 自定义自建弹幕地址紧跟「自建弹幕接口」开关下方，便于直接填写与测试 */}
+                  <div className="set-row set-row-col">
+                    <span className="set-k">自定义服务地址</span>
+                    <textarea
+                      className="set-ta"
+                      rows={2}
+                      placeholder={"每行一条（最多 4 条，故障转移）；留空时自动使用 NAS 内置源或纯 Rust 多源\n示例：http://192.168.31.170:22350/danmu-api"}
+                      value={dmBases}
+                      disabled={busy || !settings.danmuApiEnabled}
+                      onChange={(e) => setDmBases(e.target.value)}
+                      onBlur={() => saveDanmu(settings.danmuApiEnabled, dmBases)}
+                    />
+                    <div className="set-actions">
+                      <input
+                        className="set-input set-diag-kw"
+                        placeholder="测试关键词（留空=当前播放标题/内置词）"
+                        value={diagKeyword}
+                        disabled={diagRunning}
+                        onChange={(e) => setDiagKeyword(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !diagRunning) void runDiagnose();
+                        }}
+                      />
+                      <button
+                        className="set-btn"
+                        disabled={diagRunning}
+                        onClick={() => void runDiagnose()}
+                      >
+                        {diagRunning ? "诊断中…" : "诊断"}
+                      </button>
+                      <button
+                        className="set-btn"
+                        disabled={dmTesting}
+                        onClick={testDanmu}
+                      >
+                        {dmTesting ? "测试中…" : "测试连接"}
+                      </button>
+                      <button
+                        className="set-btn"
+                        disabled={busy}
+                        onClick={() => saveDanmu(settings.danmuApiEnabled, dmBases)}
+                      >
+                        保存
+                      </button>
+                      <span className="set-note">{dmNote}</span>
+                    </div>
+                    {/* [danmaku-diagnose] 诊断结果面板：逐项 ✅/⚠️/❌ + 说明 + 耗时 */}
+                    {(diagRunning || diagResult || diagError) && (
+                      <div className="set-diag">
+                        <div className="set-diag-head">
+                          <span className="set-k">诊断结果</span>
+                          {diagResult && (
+                            <span className="set-diag-src">
+                              关键词：{diagResult.keyword}（
+                              {DIAG_SOURCE_LABEL[diagResult.keywordSource] ??
+                                diagResult.keywordSource}
+                              ）
+                            </span>
+                          )}
+                          <button
+                            className="set-btn"
+                            disabled={!diagResult}
+                            onClick={() => void copyDiag()}
+                          >
+                            {diagCopied ? "已复制" : "复制诊断信息"}
+                          </button>
+                        </div>
+                        {diagError && <div className="set-diag-err">诊断失败：{diagError}</div>}
+                        {diagResult && (
+                          <ul className="set-diag-list">
+                            {diagResult.checks.map((c) => (
+                              <li key={c.id} className={`set-diag-item ${c.status}`}>
+                                <span className="set-diag-ico">{renderDiagIcon(c.status)}</span>
+                                <span className="set-diag-label">{c.label}</span>
+                                <span className="set-diag-time">{c.timeMs}ms</span>
+                                <span className="set-diag-detail">{c.detail}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {diagRunning && (
+                          <div className="set-diag-run">正在检查…（每项最长 5s）</div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="set-row">
@@ -2553,19 +2640,21 @@ export function SettingsPanel({
                         限制单集聚合合并后的最高弹幕条数（按时间轴均匀采样保留，避免卡顿或内存过高）。
                       </div>
                     </div>
-                    <SetSelect
-                      label="单集聚合上限"
-                      value={String(settings.danmuMultiMaxCount ?? 50000)}
-                      disabled={busy || !settings.danmuApiEnabled}
-                      options={[
-                        { value: "0", label: "不限" },
-                        { value: "10000", label: "10000 条" },
-                        { value: "30000", label: "30000 条" },
-                        { value: "50000", label: "50000 条（默认）" },
-                        { value: "100000", label: "100000 条" },
-                      ]}
-                      onChange={(v) => onSettings({ danmuMultiMaxCount: Number(v) })}
-                    />
+                    <div style={{ minWidth: 168, flexShrink: 0 }}>
+                      <SetSelect
+                        label="单集聚合上限"
+                        value={String(settings.danmuMultiMaxCount ?? 50000)}
+                        disabled={busy || !settings.danmuApiEnabled}
+                        options={[
+                          { value: "0", label: "不限" },
+                          { value: "10000", label: "10000 条" },
+                          { value: "30000", label: "30000 条" },
+                          { value: "50000", label: "50000 条（默认）" },
+                          { value: "100000", label: "100000 条" },
+                        ]}
+                        onChange={(v) => onSettings({ danmuMultiMaxCount: Number(v) })}
+                      />
+                    </div>
                   </div>
 
                   {/* [lc-1780] 弹弹play 兼容源（外置 danmaku-api-sources.json）：
@@ -2579,12 +2668,16 @@ export function SettingsPanel({
                       修改后需重启播放器（mpv）生效。列表存本机 danmaku-api-sources.json。
                     </div>
                     {ddSources.map((s, i) => (
-                      <div className="set-row" key={`${i}-${s.baseUrl}`}>
+                      <div
+                        key={`${i}-${s.baseUrl}`}
+                        style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}
+                      >
                         <button
                           type="button"
                           className={`set-sw${s.enabled ? " on" : ""}`}
                           aria-pressed={s.enabled}
                           aria-label={`${s.name} 启停`}
+                          style={{ flexShrink: 0 }}
                           onClick={() => {
                             const next = ddSources.map((x, j) => (j === i ? { ...x, enabled: !x.enabled } : x));
                             setDdSources(next);
@@ -2593,7 +2686,7 @@ export function SettingsPanel({
                         />
                         <input
                           className="set-input"
-                          style={{ flex: "0 0 150px" }}
+                          style={{ width: 136, flexShrink: 0 }}
                           value={s.name}
                           placeholder="名称"
                           onChange={(e) => {
@@ -2604,7 +2697,7 @@ export function SettingsPanel({
                         />
                         <input
                           className="set-input"
-                          style={{ flex: 1 }}
+                          style={{ flex: 1, minWidth: 0 }}
                           value={s.baseUrl}
                           placeholder="https://…（dandanplay 兼容 API）"
                           onChange={(e) => {
@@ -2615,6 +2708,7 @@ export function SettingsPanel({
                         />
                         <button
                           className="set-btn"
+                          style={{ flexShrink: 0 }}
                           title="上移（提高优先级）"
                           disabled={i === 0}
                           onClick={() => {
@@ -2628,6 +2722,7 @@ export function SettingsPanel({
                         </button>
                         <button
                           className="set-btn"
+                          style={{ flexShrink: 0 }}
                           title="删除此源"
                           onClick={() => {
                             const next = ddSources.filter((_, j) => j !== i);
@@ -2707,94 +2802,6 @@ export function SettingsPanel({
                       </button>
                     </div>
                     {/* [lc-2166] 兜底阈值行已随「三源全拉」退役删除：三个弹幕源恒拉叠加，不再有阈值判定 */}
-                  </div>
-                  <div className="set-row set-row-col">
-                    <span className="set-k">服务地址</span>
-                    <textarea
-                      className="set-ta"
-                      rows={2}
-                      placeholder={"留空时自动使用纯 Rust 的 B站、腾讯、爱奇艺、弹弹play 弹幕\n自建示例：http://192.168.31.170:9321/你的TOKEN"}
-                      value={dmBases}
-                      disabled={busy}
-                      onChange={(e) => setDmBases(e.target.value)}
-                      onBlur={() => saveDanmu(settings.danmuApiEnabled, dmBases)}
-                    />
-                    <div className="set-actions">
-                      <input
-                        className="set-input set-diag-kw"
-                        placeholder="测试关键词（留空=当前播放标题/内置词）"
-                        value={diagKeyword}
-                        disabled={diagRunning}
-                        onChange={(e) => setDiagKeyword(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !diagRunning) void runDiagnose();
-                        }}
-                      />
-                      <button
-                        className="set-btn"
-                        disabled={diagRunning}
-                        onClick={() => void runDiagnose()}
-                      >
-                        {diagRunning ? "诊断中…" : "诊断"}
-                      </button>
-                      <button
-                        className="set-btn"
-                        disabled={dmTesting}
-                        onClick={testDanmu}
-                      >
-                        {dmTesting ? "测试中…" : "测试连接"}
-                      </button>
-                      <button
-                        className="set-btn"
-                        disabled={busy}
-                        onClick={() => saveDanmu(settings.danmuApiEnabled, dmBases)}
-                      >
-                        保存
-                      </button>
-                      <span className="set-note">{dmNote}</span>
-                    </div>
-                    <div className="set-desc">
-                      每行一条（最多 4 条，故障转移）。地址只存本机，不写入 mpv 配置。
-                    </div>
-                    {/* [danmaku-diagnose] 诊断结果面板：逐项 ✅/⚠️/❌ + 说明 + 耗时 */}
-                    {(diagRunning || diagResult || diagError) && (
-                      <div className="set-diag">
-                        <div className="set-diag-head">
-                          <span className="set-k">诊断结果</span>
-                          {diagResult && (
-                            <span className="set-diag-src">
-                              关键词：{diagResult.keyword}（
-                              {DIAG_SOURCE_LABEL[diagResult.keywordSource] ??
-                                diagResult.keywordSource}
-                              ）
-                            </span>
-                          )}
-                          <button
-                            className="set-btn"
-                            disabled={!diagResult}
-                            onClick={() => void copyDiag()}
-                          >
-                            {diagCopied ? "已复制" : "复制诊断信息"}
-                          </button>
-                        </div>
-                        {diagError && <div className="set-diag-err">诊断失败：{diagError}</div>}
-                        {diagResult && (
-                          <ul className="set-diag-list">
-                            {diagResult.checks.map((c) => (
-                              <li key={c.id} className={`set-diag-item ${c.status}`}>
-                                <span className="set-diag-ico">{renderDiagIcon(c.status)}</span>
-                                <span className="set-diag-label">{c.label}</span>
-                                <span className="set-diag-time">{c.timeMs}ms</span>
-                                <span className="set-diag-detail">{c.detail}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                        {diagRunning && (
-                          <div className="set-diag-run">正在检查…（每项最长 5s）</div>
-                        )}
-                      </div>
-                    )}
                   </div>
                   <div className="set-row">
                     <div>

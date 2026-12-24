@@ -26080,3 +26080,14 @@ esourcespp.asar`
   2. Web 设置页：新增 `BuiltinDanmuConfigPanel.tsx` 挂载于「NAS 服务」分组，提供 16 平台源一键勾选胶囊、繁转简开关、限流、TOKEN、多源合并规则、B站/豆瓣 Cookie 折叠配置与「保存配置」热生效，并保留直达原生后台的快捷按钮
 - 主要文件：`fpk/src/go/internal/bridge/danmu_builtin_config.go`、`fpk/src/go/internal/bridge/danmu_builtin.go`、`fpk/webapp/src/components/settings/BuiltinDanmuConfigPanel.tsx`、`fpk/webapp/src/components/settings/NasServicesSection.tsx`、`fpk/webapp/src/lib/nasServicesApi.ts`、`fpk/manifest`
 - 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 通过；`build-fpk.exe release --arch all` 通过并产出 `D:\GitHub\AniBox\release\AniBox-1.5.62-all.fpk`（39,974,519 字节，SHA-256 `B20C09801DB5E519446C46E681030227AA66C7E46DAE51672E5673BA4B9B0A83`）
+
+
+## lc-3038
+
+- 时间：2026-12-24 22:53
+- 摘要：
+  1. 桌面端弹幕设置排版修复（`SettingsPanel.tsx`）：将「自定义服务地址」输入框及测试/诊断区移至「自建弹幕接口」开关正下方（解决开关下找不到自定义入口的问题）；加宽「单集聚合上限」下拉框防止 `50000 条（默…` 截断；修复「弹弹play 兼容源」子行嵌套 `.set-row` 导致的挤压变形
+  2. 消除 NAS 弹幕源同步断链（`nas_service.rs`）：在 `nas_service_save_config` 与 `nas_service_activate` 保存配置后同步刷新 `%TEMP%/anibox-danmu-config.json` 与 mpv Lua 闸门，确保「共享 NAS 内置多平台弹幕源」改动立即生效
+  3. 消除自定义 TOKEN 冲突（`fpk/src/go/internal/bridge/danmu_builtin.go`）：`/danmu-api/` 反代遇到直接请求 `/api/v2/...` 且用户配置了非默认 `TOKEN` 时自动补齐 `/<TOKEN>` 前缀，桌面端/Web 端免改地址无缝兼容
+- 主要文件：`src/components/settings/SettingsPanel.tsx`、`src-tauri/src/nas_service.rs`、`fpk/src/go/internal/bridge/danmu_builtin.go`
+- 验证：`npx tsc --noEmit` 通过；`cargo test --lib nas_service` 通过；`go test ./internal/bridge/...` 定向测试通过

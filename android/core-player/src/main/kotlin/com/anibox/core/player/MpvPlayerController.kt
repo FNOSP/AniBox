@@ -568,9 +568,13 @@ class MpvPlayerController(
         if (width <= 0 || height <= 0) return
         lastSurfaceWidth = width
         lastSurfaceHeight = height
+        if (activeEngine == PlaybackEngineMode.EXOPLAYER) return
         val instance = mpv ?: return
         runCatching {
             instance.setPropertyString("android-surface-size", "${width}x${height}")
+        }
+        if (_state.value.aspectMode == VideoAspectMode.STRETCH) {
+            applyAspectModeToMpv(VideoAspectMode.STRETCH)
         }
     }
 
@@ -890,6 +894,7 @@ class MpvPlayerController(
     fun setAspectMode(mode: VideoAspectMode) {
         _state.value = _state.value.copy(aspectMode = mode)
         if (activeEngine == PlaybackEngineMode.EXOPLAYER) {
+            Log.i(TAG, "setAspectMode=$mode (EXOPLAYER surface=${lastSurfaceWidth}x${lastSurfaceHeight})")
             return
         }
         applyAspectModeToMpv(mode)
@@ -897,29 +902,50 @@ class MpvPlayerController(
 
     private fun applyAspectModeToMpv(mode: VideoAspectMode) {
         val instance = mpv ?: return
-        when (mode) {
-            VideoAspectMode.FIT -> {
-                instance.setPropertyString("keepaspect", "yes")
-                instance.setPropertyString("panscan", "0")
-                instance.setPropertyString("video-aspect-override", "-1")
-            }
-            VideoAspectMode.FILL -> {
-                instance.setPropertyString("keepaspect", "yes")
-                instance.setPropertyString("video-aspect-override", "-1")
-                instance.setPropertyString("panscan", "1")
-            }
-            VideoAspectMode.RATIO_16_9 -> {
-                instance.setPropertyString("keepaspect", "yes")
-                instance.setPropertyString("panscan", "0")
-                instance.setPropertyString("video-aspect-override", "16:9")
-            }
-            VideoAspectMode.STRETCH -> {
-                // 关闭宽高比锁定 + panscan=0：上下左右拉伸铺满屏幕且不裁切任何画面
-                instance.setPropertyString("panscan", "0")
-                instance.setPropertyString("video-aspect-override", "-1")
-                instance.setPropertyString("keepaspect", "no")
+        if (lastSurfaceWidth > 0 && lastSurfaceHeight > 0) {
+            runCatching {
+                instance.setPropertyString("android-surface-size", "${lastSurfaceWidth}x${lastSurfaceHeight}")
             }
         }
+        runCatching { instance.setPropertyDouble("video-zoom", 0.0) }
+        when (mode) {
+            VideoAspectMode.FIT -> {
+                runCatching { instance.setPropertyBoolean("keepaspect", true) }
+                runCatching { instance.setPropertyDouble("panscan", 0.0) }
+                runCatching { instance.setPropertyString("video-aspect-override", "-1") }
+            }
+            VideoAspectMode.FILL -> {
+                runCatching { instance.setPropertyBoolean("keepaspect", true) }
+                runCatching { instance.setPropertyString("video-aspect-override", "-1") }
+                runCatching { instance.setPropertyDouble("panscan", 1.0) }
+            }
+            VideoAspectMode.RATIO_16_9 -> {
+                runCatching { instance.setPropertyBoolean("keepaspect", true) }
+                runCatching { instance.setPropertyDouble("panscan", 0.0) }
+                runCatching { instance.setPropertyString("video-aspect-override", "16:9") }
+            }
+            VideoAspectMode.STRETCH -> {
+                // Android vo=gpu-next 在 gpu-context=android 下常会忽略 keepaspect=no，
+                // 因此同时将 video-aspect-override 设为当前容器真实像素宽高比，强制铺满全屏不裁切。
+                runCatching { instance.setPropertyDouble("panscan", 0.0) }
+                if (lastSurfaceWidth > 0 && lastSurfaceHeight > 0) {
+                    runCatching { instance.setPropertyBoolean("keepaspect", true) }
+                    runCatching {
+                        instance.setPropertyString("video-aspect-override", "${lastSurfaceWidth}:${lastSurfaceHeight}")
+                    }
+                } else {
+                    runCatching { instance.setPropertyString("video-aspect-override", "-1") }
+                    runCatching { instance.setPropertyBoolean("keepaspect", false) }
+                }
+            }
+        }
+        Log.i(
+            TAG,
+            "applyAspectModeToMpv=$mode surface=${lastSurfaceWidth}x${lastSurfaceHeight} " +
+                "keepaspect=${runCatching { instance.getPropertyString("keepaspect") }.getOrNull()} " +
+                "panscan=${runCatching { instance.getPropertyDouble("panscan") }.getOrNull()} " +
+                "aspect=${runCatching { instance.getPropertyString("video-aspect-override") }.getOrNull()}",
+        )
     }
 
     fun togglePause() {

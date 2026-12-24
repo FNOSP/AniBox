@@ -342,19 +342,40 @@ object TvboxSourceStore {
             )
             dirty = true
         }
-        // 自动升级补齐新版内置源包（实测高可用苹果CMS + 饭太硬 16 个免登录直链源），同时移除旧版失效/错配源
+        // 自动升级补齐新版内置源包（实测高可用苹果CMS + 最新饭太硬免登录直链源），
+        // 同步刷新同名内置源的失效旧域名与旧 spider.jar，保留用户启用开关与自定义源
         if (!upgraded.builtinsSeeded || upgraded.builtinPackVersion < BuiltinTvboxSources.PACK_VERSION) {
-            val cleaned = upgraded.vodSources.filterNot { it.id in LEGACY_DEPRECATED_IDS }
-            val existingKeys = cleaned.map { "${it.kind}|${it.api}|${it.ext}" }.toMutableSet()
+            val builtinById = BUILTIN_VOD_SOURCES.associateBy { it.id }
+            val existingById = upgraded.vodSources.associateBy { it.id }
+            val refreshedExisting = upgraded.vodSources
+                .filterNot { it.id in LEGACY_DEPRECATED_IDS }
+                .map { old ->
+                    val fresh = builtinById[old.id]
+                    when {
+                        fresh != null -> fresh.copy(enabled = old.enabled)
+                        old.jar.startsWith(BuiltinTvboxSources.LEGACY_FANTAIYING_JAR_PREFIX) ->
+                            old.copy(jar = BuiltinTvboxSources.FANTAIYING_SPIDER_JAR)
+                        else -> old
+                    }
+                }
+            val seenKeys = LinkedHashSet<String>()
             val merged = mutableListOf<TvboxVodSource>()
-            // 优先把新版内置高质量源排前面，保留用户自定义导入的其余源
+            // 1. 先按新版内置清单顺序放入内置源（保留用户原有启用状态）
             for (src in BUILTIN_VOD_SOURCES) {
                 val key = "${src.kind}|${src.api}|${src.ext}"
-                if (existingKeys.add(key)) {
+                if (seenKeys.add(key)) {
+                    val userEnabled = existingById[src.id]?.enabled ?: src.enabled
+                    merged += src.copy(enabled = userEnabled)
+                }
+            }
+            // 2. 再追加用户自定义导入的其余非重复源
+            for (src in refreshedExisting) {
+                if (src.id in builtinById) continue
+                val key = "${src.kind}|${src.api}|${src.ext}"
+                if (seenKeys.add(key)) {
                     merged += src
                 }
             }
-            merged += cleaned
             upgraded = upgraded.copy(
                 builtinsSeeded = true,
                 builtinPackVersion = BuiltinTvboxSources.PACK_VERSION,

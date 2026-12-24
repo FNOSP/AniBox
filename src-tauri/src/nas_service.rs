@@ -635,7 +635,7 @@ pub async fn nas_service_save_config(
     crate::danmaku_shim::sync_lua_gate_for_app(
         &app,
         &snapshot.mpv_path,
-        snapshot.danmu_api_enabled,
+        crate::danmaku::is_self_hosted_active(&snapshot),
         &crate::danmaku::effective_base(&snapshot),
     );
     Ok(NasServiceConfigView {
@@ -686,7 +686,7 @@ pub async fn nas_service_activate(
     crate::danmaku_shim::sync_lua_gate_for_app(
         &app,
         &snapshot.mpv_path,
-        snapshot.danmu_api_enabled,
+        crate::danmaku::is_self_hosted_active(&snapshot),
         &crate::danmaku::effective_base(&snapshot),
     );
     Ok(res)
@@ -718,6 +718,283 @@ pub async fn nas_service_analysis_status(
 ) -> Result<NasAnalysisTaskStatus, String> {
     let cfg = state.config.read().await.clone();
     query_analysis_status(&cfg, &season_guid).await
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NasDanmuDebugStep {
+    pub step: String,
+    pub ok: bool,
+    pub ms: u64,
+    pub summary: String,
+    pub detail: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NasDanmuDebugReport {
+    pub ok: bool,
+    pub keyword: String,
+    pub episode: i32,
+    pub nas_danmu_base: String,
+    pub effective_bases: Vec<String>,
+    pub self_hosted_active: bool,
+    pub steps: Vec<NasDanmuDebugStep>,
+}
+
+/// 逐跳测试 NAS 内置 danmu_api 匹配链路（配置状态 → search/anime → bangumi/{id} → comment/{epId}）。
+#[tauri::command]
+pub async fn nas_service_debug_danmu(
+    state: tauri::State<'_, crate::AppState>,
+    keyword: String,
+    episode: Option<i32>,
+) -> Result<NasDanmuDebugReport, String> {
+    let cfg = state.config.read().await.clone();
+    let kw = {
+        let t = keyword.trim();
+        if t.is_empty() {
+            "凡人修仙传".to_string()
+        } else {
+            t.to_string()
+        }
+    };
+    let ep_num = episode.unwrap_or(1).max(1);
+    let nas_base = effective_nas_danmu_base(&cfg).unwrap_or_default();
+    let eff_bases = crate::danmaku::effective_bases(&cfg);
+    let active = crate::danmaku::is_self_hosted_active(&cfg);
+
+    let mut steps: Vec<NasDanmuDebugStep> = Vec::new();
+    steps.push(NasDanmuDebugStep {
+        step: "0. 运行时开关与地址".into(),
+        ok: !nas_base.is_empty() && active,
+        ms: 0,
+        summary: format!(
+            "NAS共享={} / 手动自建开关={} / 生效源={} 个",
+            if !nas_base.is_empty() { "开" } else { "关" },
+            if cfg.danmu_api_enabled { "开" } else { "关" },
+            eff_bases.len()
+        ),
+        detail: format!("nas_base={nas_base}\neffective_bases={eff_bases:?}"),
+    });
+
+    if nas_base.is_empty() {
+        return Ok(NasDanmuDebugReport {
+            ok: false,
+            keyword: kw,
+            episode: ep_num,
+            nas_danmu_base: nas_base,
+            effective_bases: eff_bases,
+            self_hosted_active: active,
+            steps,
+        });
+    }
+
+    let client = build_http_client(Duration::from_secs(15))?;
+
+    // 第 1 跳：search/anime
+    let t1 = std::time::Instant::now();
+    let search_url = format!(
+        "{}/api/v2/search/anime?keyword={}",
+        nas_base.trim_end_matches('/'),
+        urlencoding::encode(&kw)
+    );
+    let mut picked_anime_id: Option<i64> = None;
+    let mut picked_anime_title = String::new();
+    match client.get(&search_url).send().await {
+        Err(e) => {
+            steps.push(NasDanmuDebugStep {
+                step: "1. 搜索番剧 (search/anime)".into(),
+                ok: false,
+                ms: t1.elapsed().as_millis() as u64,
+                summary: format!("网络请求失败: {e}"),
+                detail: search_url,
+            });
+            return Ok(NasDanmuDebugReport {
+                ok: false,
+                keyword: kw,
+                episode: ep_num,
+                nas_danmu_base: nas_base,
+                effective_bases: eff_bases,
+                self_hosted_active: active,
+                steps,
+            });
+        }
+        Ok(resp) => {
+            let st = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            let parsed: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+            let animes = parsed
+                .get("animes")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mut previews = Vec::new();
+            for a in animes.iter().take(5) {
+                let id = a.get("animeId").and_then(|v| v.as_i64()).unwrap_or(0);
+                let title = a
+                    .get("animeTitle")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let eps = a.get("episodeCount").and_then(|v| v.as_i64()).unwrap_or(0);
+                if picked_anime_id.is_none() && id > 0 {
+                    picked_anime_id = Some(id);
+                    picked_anime_title = title.clone();
+                }
+                previews.push(format!("[{id}] {title} ({eps}集)"));
+            }
+            let ok = st == 200 && !animes.is_empty();
+            steps.push(NasDanmuDebugStep {
+                step: "1. 搜索番剧 (search/anime)".into(),
+                ok,
+                ms: t1.elapsed().as_millis() as u64,
+                summary: format!("HTTP {st}，命中 {} 条候选", animes.len()),
+                detail: if previews.is_empty() {
+                    format!("URL: {search_url}\n响应前200字: {}", text.chars().take(200).collect::<String>())
+                } else {
+                    format!("URL: {search_url}\n前5候选:\n{}", previews.join("\n"))
+                },
+            });
+            if !ok {
+                return Ok(NasDanmuDebugReport {
+                    ok: false,
+                    keyword: kw,
+                    episode: ep_num,
+                    nas_danmu_base: nas_base,
+                    effective_bases: eff_bases,
+                    self_hosted_active: active,
+                    steps,
+                });
+            }
+        }
+    }
+
+    // 第 2 跳：bangumi/{animeId}
+    let anime_id = picked_anime_id.unwrap_or(0);
+    let t2 = std::time::Instant::now();
+    let bangumi_url = format!("{}/api/v2/bangumi/{}", nas_base.trim_end_matches('/'), anime_id);
+    let mut picked_ep_id: Option<i64> = None;
+    let mut picked_ep_title = String::new();
+    match client.get(&bangumi_url).send().await {
+        Err(e) => {
+            steps.push(NasDanmuDebugStep {
+                step: "2. 获取分集 (bangumi)".into(),
+                ok: false,
+                ms: t2.elapsed().as_millis() as u64,
+                summary: format!("网络请求失败: {e}"),
+                detail: bangumi_url,
+            });
+            return Ok(NasDanmuDebugReport {
+                ok: false,
+                keyword: kw,
+                episode: ep_num,
+                nas_danmu_base: nas_base,
+                effective_bases: eff_bases,
+                self_hosted_active: active,
+                steps,
+            });
+        }
+        Ok(resp) => {
+            let st = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            let parsed: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+            let eps = parsed
+                .get("bangumi")
+                .and_then(|b| b.get("episodes"))
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            if let Some(ep_obj) = eps
+                .iter()
+                .find(|e| {
+                    e.get("episodeNumber")
+                        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                        == Some(ep_num as i64)
+                })
+                .or_else(|| eps.get((ep_num as usize).saturating_sub(1)))
+                .or_else(|| eps.first())
+            {
+                picked_ep_id = ep_obj.get("episodeId").and_then(|v| v.as_i64());
+                picked_ep_title = ep_obj
+                    .get("episodeTitle")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+            }
+            let ok = st == 200 && picked_ep_id.is_some();
+            steps.push(NasDanmuDebugStep {
+                step: "2. 获取分集 (bangumi)".into(),
+                ok,
+                ms: t2.elapsed().as_millis() as u64,
+                summary: format!(
+                    "HTTP {st}，《{picked_anime_title}》共 {} 集，选中 episodeId={:?}",
+                    eps.len(),
+                    picked_ep_id
+                ),
+                detail: format!("URL: {bangumi_url}\n选中分集: {picked_ep_title}"),
+            });
+            if !ok {
+                return Ok(NasDanmuDebugReport {
+                    ok: false,
+                    keyword: kw,
+                    episode: ep_num,
+                    nas_danmu_base: nas_base,
+                    effective_bases: eff_bases,
+                    self_hosted_active: active,
+                    steps,
+                });
+            }
+        }
+    }
+
+    // 第 3 跳：comment/{episodeId}?format=xml
+    let ep_id = picked_ep_id.unwrap_or(0);
+    let t3 = std::time::Instant::now();
+    let comment_url = format!(
+        "{}/api/v2/comment/{}?format=xml&withRelated=true",
+        nas_base.trim_end_matches('/'),
+        ep_id
+    );
+    let mut final_ok = false;
+    match client.get(&comment_url).send().await {
+        Err(e) => {
+            steps.push(NasDanmuDebugStep {
+                step: "3. 拉取弹幕 (comment)".into(),
+                ok: false,
+                ms: t3.elapsed().as_millis() as u64,
+                summary: format!("网络请求失败: {e}"),
+                detail: comment_url,
+            });
+        }
+        Ok(resp) => {
+            let st = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            let d_count = text.matches("<d ").count();
+            final_ok = st == 200 && d_count > 0;
+            steps.push(NasDanmuDebugStep {
+                step: "3. 拉取弹幕 (comment)".into(),
+                ok: final_ok,
+                ms: t3.elapsed().as_millis() as u64,
+                summary: format!("HTTP {st}，解析到 {d_count} 条弹幕（{} 字节）", text.len()),
+                detail: format!(
+                    "URL: {comment_url}\n响应前240字: {}",
+                    text.chars().take(240).collect::<String>()
+                ),
+            });
+        }
+    }
+
+    Ok(NasDanmuDebugReport {
+        ok: final_ok,
+        keyword: kw,
+        episode: ep_num,
+        nas_danmu_base: nas_base,
+        effective_bases: eff_bases,
+        self_hosted_active: active,
+        steps,
+    })
 }
 
 #[cfg(test)]

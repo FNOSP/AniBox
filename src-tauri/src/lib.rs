@@ -4784,7 +4784,12 @@ async fn set_settings(
     // （否则同一次调用若后续校验失败返回 Err，临时配置/Lua 闸门已改而配置未改，UI 回滚后不一致）
     if danmu_changed {
         danmaku_shim::write_danmu_config(&cfg)?;
-        danmaku_shim::sync_lua_gate_for_app(&app, &cfg.mpv_path, cfg.danmu_api_enabled, &crate::danmaku::effective_base(&cfg));
+        danmaku_shim::sync_lua_gate_for_app(
+            &app,
+            &cfg.mpv_path,
+            crate::danmaku::is_self_hosted_active(&cfg),
+            &crate::danmaku::effective_base(&cfg),
+        );
     }
     let _ = old_engine;
     // [gamepad] 热更新后台轮询线程的阈值/开关（无需重启）
@@ -5803,6 +5808,7 @@ pub fn run() {
                 nas_service::nas_service_get_segments,
                 nas_service::nas_service_analyze_season,
                 nas_service::nas_service_analysis_status,
+                nas_service::nas_service_debug_danmu,
                 lat_trace,
                 mpv_set_ui_fullscreen,
                 mpv_seek,
@@ -5937,7 +5943,12 @@ pub fn run() {
             if let Err(e) = danmaku_shim::write_danmu_config(&cfg) {
                 libmpv::trace(&format!("[danmaku-shim] 写自建源配置失败（不影响内置 B站）: {e}"));
             }
-            danmaku_shim::sync_lua_gate_for_app(app.handle(), &cfg.mpv_path, cfg.danmu_api_enabled, &crate::danmaku::effective_base(&cfg));
+            danmaku_shim::sync_lua_gate_for_app(
+                app.handle(),
+                &cfg.mpv_path,
+                crate::danmaku::is_self_hosted_active(&cfg),
+                &crate::danmaku::effective_base(&cfg),
+            );
             // 弹幕服务已全面转为纯 Rust 并按需懒启动（不再启动任何 Node.js 子进程）。
             // [lc-1552] Go 代理冷启动 2.5s 且内存极小（已加 GOMEMLIMIT=64MiB），保留后台预热保障首次起播秒开。
             {

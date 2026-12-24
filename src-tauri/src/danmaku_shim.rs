@@ -168,9 +168,9 @@ pub fn write_danmu_config(cfg: &crate::config::Config) -> Result<(), String> {
     let path = std::env::temp_dir().join("anibox-danmu-config.json");
     let bases = crate::danmaku::effective_bases(cfg);
     let base = crate::danmaku::effective_base(cfg);
-    let ready = cfg.danmu_api_enabled && !bases.is_empty();
+    let ready = crate::danmaku::is_self_hosted_active(cfg);
     let payload = serde_json::json!({
-        "enabled": cfg.danmu_api_enabled,
+        "enabled": ready,
         "userConfigured": ready,
         "selfHostedReady": ready,
         "multiAggregate": cfg.danmu_multi_aggregate,

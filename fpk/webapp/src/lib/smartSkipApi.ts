@@ -6,6 +6,14 @@ export interface SmartSkipConfig {
   skipCredits: boolean;
   autoSkip: boolean;
   autoAnalyzeOnPlay: boolean;
+  scheduleEnabled: boolean;
+  scheduleIntervalHours: number;
+  introWindowSec: number;
+  outroWindowSec: number;
+  minSegmentSec: number;
+  maxSegmentSec: number;
+  corrThreshold: number;
+  maxEpisodesPerSeason: number;
   scanRecap: boolean;
   scanPreview: boolean;
   fallbackWeb: boolean;
@@ -145,6 +153,35 @@ export function clearAllSmartSkipCache(): Promise<{ ok: boolean }> {
     method: "POST",
     body: "{}",
   });
+}
+
+export function updateSmartSkipSegment(params: {
+  episodeGuid: string;
+  seasonGuid?: string;
+  introStart: number;
+  introEnd: number;
+  creditsStart: number;
+  creditsEnd: number;
+  applyToSeason?: boolean;
+}): Promise<{ ok: boolean; updated: number }> {
+  return reqJson("/app/anibox/api/bridge/smart-skip/segment/update", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}
+
+export function parseSkipTimeInput(raw: string): number {
+  const s = raw.trim();
+  if (!s || s === "--:--") return 0;
+  if (s.includes(":")) {
+    const parts = s.split(":").map((x) => Number(x.trim()));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return NaN;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return NaN;
+  }
+  const v = Number(s);
+  return Number.isFinite(v) && v >= 0 ? v : NaN;
 }
 
 export function formatSkipTime(sec: number): string {

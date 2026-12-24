@@ -470,8 +470,9 @@ func (b *Bridge) handleWebSmartSkipAnalyzeSeason(w http.ResponseWriter, r *http.
 		writeErr(w, http.StatusBadRequest, "本季集数不足 2 集，无法执行同季指纹比对")
 		return
 	}
-	if len(eps) > 24 {
-		eps = eps[:24]
+	maxEps := b.getSmartSkipConfig().MaxEpisodesPerSeason
+	if maxEps > 0 && len(eps) > maxEps {
+		eps = eps[:maxEps]
 	}
 
 	resolved := make([]AnalyzeEpisodeInput, 0, len(eps))
@@ -617,4 +618,83 @@ func (b *Bridge) handleWebSmartSkipDelete(w http.ResponseWriter, r *http.Request
 	b.saveSmartSkipLocked()
 	b.smartSkip.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed})
+}
+
+// handleWebSmartSkipUpdateSegment 手动精准微调单集片头片尾区间（支持一键同步应用至同季全部已缓存集数）。
+func (b *Bridge) handleWebSmartSkipUpdateSegment(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		EpisodeGUID   string  `json:"episodeGuid"`
+		SeasonGUID    string  `json:"seasonGuid"`
+		IntroStart    float64 `json:"introStart"`
+		IntroEnd      float64 `json:"introEnd"`
+		CreditsStart  float64 `json:"creditsStart"`
+		CreditsEnd    float64 `json:"creditsEnd"`
+		ApplyToSeason bool    `json:"applyToSeason"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad json")
+		return
+	}
+	epGUID := strings.TrimSpace(body.EpisodeGUID)
+	if epGUID == "" {
+		writeErr(w, http.StatusBadRequest, "缺少 episodeGuid")
+		return
+	}
+	if body.IntroStart < 0 || body.IntroEnd < 0 || body.CreditsStart < 0 || body.CreditsEnd < 0 {
+		writeErr(w, http.StatusBadRequest, "时间不能为负数")
+		return
+	}
+	if body.IntroEnd > 0 && body.IntroEnd <= body.IntroStart {
+		writeErr(w, http.StatusBadRequest, "片头结束时间必须大于开始时间")
+		return
+	}
+	if body.CreditsEnd > 0 && body.CreditsEnd <= body.CreditsStart {
+		writeErr(w, http.StatusBadRequest, "片尾结束时间必须大于开始时间")
+		return
+	}
+
+	now := time.Now().UnixMilli()
+	updated := 0
+	b.smartSkip.mu.Lock()
+	b.loadSmartSkipLocked()
+	cur := b.smartSkip.segments[epGUID]
+	if cur == nil {
+		cur = &SmartSkipSegment{
+			EpisodeGUID: epGUID,
+			SeasonGUID:  strings.TrimSpace(body.SeasonGUID),
+		}
+		b.smartSkip.segments[epGUID] = cur
+	}
+	applyOne := func(seg *SmartSkipSegment) {
+		seg.IntroStart = body.IntroStart
+		seg.IntroEnd = body.IntroEnd
+		seg.CreditsStart = body.CreditsStart
+		seg.CreditsEnd = body.CreditsEnd
+		seg.Confidence = 1.0
+		seg.Source = "manual"
+		seg.UpdatedAt = now
+		updated++
+	}
+	applyOne(cur)
+	targetSeason := strings.TrimSpace(body.SeasonGUID)
+	if targetSeason == "" {
+		targetSeason = cur.SeasonGUID
+	}
+	if body.ApplyToSeason && targetSeason != "" {
+		for k, seg := range b.smartSkip.segments {
+			if k == epGUID || seg == nil {
+				continue
+			}
+			if seg.SeasonGUID == targetSeason {
+				applyOne(seg)
+			}
+		}
+	}
+	b.saveSmartSkipLocked()
+	b.smartSkip.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "updated": updated})
 }

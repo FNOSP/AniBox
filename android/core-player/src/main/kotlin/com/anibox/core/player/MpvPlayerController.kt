@@ -246,6 +246,7 @@ class MpvPlayerController(
                     }
                     refreshTracks()
                     refreshVideoDimensions()
+                    bypassHeavyShaderOn4kIfNeeded()
                     reapplyVisualAdjustmentsToMpv()
                     checkAndHandleDolbyVision()
                     scheduleVideoWatchdog(playbackGen.get())
@@ -468,12 +469,14 @@ class MpvPlayerController(
         instance.setOptionString("gamut-mapping-mode", "perceptual")
         instance.setOptionString("target-colorspace-hint", "no")
         instance.setOptionString("opengl-pbo", "no")
-        instance.setOptionString("hwdec", preferredHwdec)
+        instance.setOptionString("hwdec", normalizeHwdecForGpuNext(preferredHwdec))
         instance.setOptionString("hwdec-codecs", "all")
         // 自动多线程 FFmpeg 软解，保障 4K 杜比视界 / HDR10 / 10bit 软解流畅播放
         instance.setOptionString("vd-lavc-threads", "0")
-        // 渲染吃紧时自动丢弃过期视频帧，死保音画绝对同步；关闭重型缩放置换减轻移动端 GPU 负载
+        // 渲染吃紧时自动丢弃过期视频帧，死保音画绝对同步；扩大音频缓冲避免 Audio device underrun
         instance.setOptionString("framedrop", "vo")
+        instance.setOptionString("audio-buffer", "0.5")
+        instance.setOptionString("autosync", "30")
         instance.setOptionString("correct-downscaling", "no")
         instance.setOptionString("sigmoid-upscaling", "no")
         instance.setOptionString("keep-open", "yes")
@@ -741,7 +744,7 @@ class MpvPlayerController(
             instance.setPropertyString("hwdec", "no")
         } else if (autoSoftForColorSpace) {
             autoSoftForColorSpace = false
-            instance.setPropertyString("hwdec", preferredHwdec)
+            instance.setPropertyString("hwdec", normalizeHwdecForGpuNext(preferredHwdec))
         }
         instance.setPropertyBoolean("pause", false)
 
@@ -912,11 +915,11 @@ class MpvPlayerController(
             VideoAspectMode.FIT -> {
                 runCatching { instance.setPropertyBoolean("keepaspect", true) }
                 runCatching { instance.setPropertyDouble("panscan", 0.0) }
-                runCatching { instance.setPropertyString("video-aspect-override", "-1") }
+                runCatching { instance.setPropertyString("video-aspect-override", "no") }
             }
             VideoAspectMode.FILL -> {
                 runCatching { instance.setPropertyBoolean("keepaspect", true) }
-                runCatching { instance.setPropertyString("video-aspect-override", "-1") }
+                runCatching { instance.setPropertyString("video-aspect-override", "no") }
                 runCatching { instance.setPropertyDouble("panscan", 1.0) }
             }
             VideoAspectMode.RATIO_16_9 -> {
@@ -934,7 +937,7 @@ class MpvPlayerController(
                         instance.setPropertyString("video-aspect-override", "${lastSurfaceWidth}:${lastSurfaceHeight}")
                     }
                 } else {
-                    runCatching { instance.setPropertyString("video-aspect-override", "-1") }
+                    runCatching { instance.setPropertyString("video-aspect-override", "no") }
                     runCatching { instance.setPropertyBoolean("keepaspect", false) }
                 }
             }
@@ -1088,12 +1091,36 @@ class MpvPlayerController(
         _state.value = _state.value.copy(speed = clamped)
     }
 
+    /**
+     * vo=gpu-next 在 Android 上使用 auto / auto-safe 会先尝试零拷贝 mediacodec，
+     * 因无独立 MediaCodec Surface 会触发 Both surface and native_window are NULL 崩溃重开并引发音画失步；
+     * 统一映射为 auto-copy（优先 mediacodec-copy，失败平滑回退软解）。
+     */
+    private fun normalizeHwdecForGpuNext(mode: String): String {
+        val m = mode.trim().lowercase()
+        return if (m == "auto" || m == "auto-safe") "auto-copy" else mode
+    }
+
+    /**
+     * 4K 原生片源无需再叠加 Anime4K 超分着色器，否则移动 GPU 渲染管线严重过载并引发音画不同步。
+     */
+    private fun bypassHeavyShaderOn4kIfNeeded() {
+        val st = _state.value
+        if ((st.videoWidth >= 3200 || st.videoHeight >= 1800) && st.shaderPreset != ShaderPreset.OFF) {
+            mpv?.setPropertyString("glsl-shaders", "")
+            _state.value = st.copy(shaderPreset = ShaderPreset.OFF)
+            Log.i(TAG, "4K source (${st.videoWidth}x${st.videoHeight}) bypassed shader ${st.shaderPreset.key} for A/V sync")
+            emitFallbackNotice("4K 片源已自动关闭超分着色器以保障音画同步")
+        }
+    }
+
     fun setHwdec(mode: String) {
-        preferredHwdec = mode
+        val normalized = normalizeHwdecForGpuNext(mode)
+        preferredHwdec = normalized
         autoSoftForColorSpace = false
         userLockedHwdecForCurrentFile = true
         val instance = mpv ?: return
-        instance.setPropertyString("hwdec", mode)
+        instance.setPropertyString("hwdec", normalized)
         _state.value = _state.value.copy(hwdecCurrent = instance.getPropertyString("hwdec-current").orEmpty())
     }
 

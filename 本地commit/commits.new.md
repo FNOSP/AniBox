@@ -25936,3 +25936,13 @@ esourcespp.asar`
   4. `DetailOnlineSourcesSection` 强化流式增量展示：首中即显且后续命中持续追加，自动展开首源失败时自动顺延尝试下一个已命中源（避免顶部按钮卡死），顶栏实时显示已命中数并支持搜索中随时停止；`TvboxSourcesPage` 连通测试页展示具体短错误标签
 - 主要文件：`android/core-network/src/main/kotlin/com/anibox/core/network/TvboxClient.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/AndroidCspSpiderRuntime.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/MobileTvboxEngine.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/SearchKeywordChain.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/BuiltinTvboxSources.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailOnlineSourcesSection.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/TvboxSourcesPage.kt`、`android/app-mobile/build-number.properties`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 92 → 93）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,105,830 字节，SHA-256 `4F78757A56A49969329F91B28BD823C7A982E6B4D635126C3340656F6AC1B532`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+
+## lc-3024 / mobile 1.31 (build 94) — 扩充实测高速内置源并同步最新饭太硬配置
+
+- 时间：2026-12-24 13:30
+- 摘要：
+  1. `BuiltinTvboxSources`（`PACK_VERSION = 3`）：新增 5 个实测可用且含 `.m3u8` 直链的苹果CMS采集源（电影天堂、优酷资源、豪华资源、虎牙资源、爱奇艺资源），同时将已超时的非凡资源/量子资源替换为可用新域名（`api.ffzyapi.com`、`lzzyapi.com`），内置 MACCMS 高速源扩充至 13 个
+  2. 同步最新饭太硬 `spider.jar`（`29274aabc93ee5a8d371441eeecc9245.jpg`），补全此前被截断的「光影不卡」（644 字符）与「奶酪秒播」（576 字符）完整 `ext`，同步「AI剧弹幕」最新配置
+  3. `TvboxSourceStore` 升级自动迁移逻辑：老版本升级后自动将同名内置源刷新为新域名与新版 `spider.jar`（保留用户启用开关与自定义源，去重旧版重复项）
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/BuiltinTvboxSources.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/TvboxSourceStore.kt`、`android/app-mobile/build-number.properties`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 93 → 94）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,108,250 字节，SHA-256 `6B8BBEBC63EDFD20ABC02F1FEBC168B876B1B14AC90DA7206449E57670E62339`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面

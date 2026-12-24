@@ -26217,3 +26217,14 @@ esourcespp.asar`
   2. 笔趣阁（`http://www.xbiqukun.com`）与书趣阁（`http://www.xshuquge.info`）直填最终落地域名，并按实测速度重排内置书源顺序（酷我小说 → 笔趣阁 → 书趣阁 → 得奇小说网 → 轻小说文库 → 文库镜像 → 速读谷备用）
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/LegadoRuleEngine.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelSourceEngine.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（build 124，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+## lc-3050
+
+- 时间：2026-12-25 00:26
+- 摘要：
+  1. 设置中心改版为居中模态弹窗（`App.tsx` + `SettingsPage.tsx` + `65-settings-web.css`）：点击「设置」不再切换离开当前页面，直接在屏幕正中弹出 `900×700` Apple macOS 质感大圆角弹窗（左侧固定 `206px` 磨砂分类侧栏 + 右侧固定标题头/关闭键 + 独立滚动内容区，点击遮罩或按 `Esc` 关闭）。
+  2. 补齐弹窗完整进出场动画：遮罩层 `220ms ease-out` 淡入 / `180ms ease-in` 淡出，弹窗主体采用 `300ms linear()` Spring 轻微回弹缩放进场（`translateY(14px) scale(0.955)` → `none`）与 `180ms ease-in` 微缩淡出退场，经 `useDelayedUnmount(settingsOpen)` 确保关闭动画完整播完再卸载（尊重 `prefers-reduced-motion`）。
+  3. 修复设置行排版挤压：为 `.spg-row-label` 增加 `flex-shrink: 0; white-space: nowrap` 并放宽 `.spg-row-ctl` 弹性换行，彻底解决「界面缩放」文字被挤成竖排四字的问题。
+  4. 打包 `AniBox-1.5.69-all.fpk` 双架构包（完整注入 5 组密钥）。
+- 主要文件：`fpk/webapp/src/App.tsx`、`fpk/webapp/src/pages/SettingsPage.tsx`、`fpk/webapp/src/styles/65-settings-web.css`、`fpk/manifest`
+- 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.69` 打包成功

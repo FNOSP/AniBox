@@ -96,7 +96,7 @@ function migrateUiScale(s: Partial<AppSettings>): Partial<AppSettings> {
 export function WebApp() {
   const [view, setView] = useState<WebView>("home");
   const [page, setPage] = useState<"home" | "discover">("home");
-  const [settingsFrom, setSettingsFrom] = useState<WebView>("home");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [libs, setLibs] = useState<Lib[]>([]);
   const [selectedLib, setSelectedLib] = useState<Lib | null>(null);
   const [libFolder, setLibFolder] = useState<MediaItem | null>(null);
@@ -655,20 +655,11 @@ export function WebApp() {
     if (v === "discover") location.hash = "#discover";
   }, []);
   const openSettings = useCallback(() => {
-    setSettingsFrom(view !== "settings" && view !== "player" ? view : page);
-    setView("settings");
-  }, [view, page]);
+    setSettingsOpen(true);
+  }, []);
   const closeSettings = useCallback(() => {
-    let target: WebView = settingsFrom === "settings" || settingsFrom === "player" ? page : settingsFrom;
-    if (target === "detail" && !detailItem) target = page;
-    else if (target === "cat" && !catTarget) target = page;
-    else if (target === "person" && !personTarget) target = page;
-    if (target === "home" || target === "discover") {
-      navTo(target);
-    } else {
-      setView(target);
-    }
-  }, [settingsFrom, page, detailItem, catTarget, personTarget, navTo]);
+    setSettingsOpen(false);
+  }, []);
 
   // 桌面 play_item 命令的网页端承接（platform 层改派）：导航到网页播放器
   const detailItemRef = useRef<MediaItem | null>(null);
@@ -703,13 +694,9 @@ export function WebApp() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || view === "player") return;
-      if (view === "settings") {
-        // 页面内若有 Trakt / Bangumi / 免责声明 等模态遮罩打开，交由弹窗优先处理 Escape
-        if (document.querySelector('.ddet-mask, .dhub-modal-mask, [aria-modal="true"]')) return;
-        if (sidebarOpen) {
-          setSidebarOpen(false);
-          return;
-        }
+      if (settingsOpen) {
+        // 弹窗内部若有 Trakt / Bangumi / 免责声明 等二级模态遮罩打开，交由二级弹窗优先处理 Escape
+        if (document.querySelector('.ddet-mask, .dhub-modal-mask')) return;
         closeSettings();
         return;
       }
@@ -724,7 +711,7 @@ export function WebApp() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [view, detailFrom, sidebarOpen, closeSettings, closePerson]);
+  }, [view, detailFrom, sidebarOpen, settingsOpen, closeSettings, closePerson]);
 
   const toastShown = useDelayedUnmount(err !== "");
   const [detailMounted, detailClosing] = useDelayedUnmount(view === "detail" && !!detailItem);
@@ -734,7 +721,7 @@ export function WebApp() {
   const [discoverMounted, discoverClosing] = useDelayedUnmount(view === "discover");
   const [historyMounted, historyClosing] = useDelayedUnmount(view === "history");
   const [searchMounted, searchClosing] = useDelayedUnmount(view === "search");
-  const [settingsMounted, settingsClosing] = useDelayedUnmount(view === "settings");
+  const [settingsMounted, settingsClosing] = useDelayedUnmount(settingsOpen);
   const [smartSkipMounted, smartSkipClosing] = useDelayedUnmount(view === "smart-skip");
   const [personMounted, personClosing] = useDelayedUnmount(view === "person" && !!personTarget);
   const catVirtualLib = useMemo<Lib | null>(
@@ -1154,21 +1141,6 @@ export function WebApp() {
             />
           </div>
         )}
-        {(view === "settings" || settingsMounted) && (
-          <div className={`view-pane active${settingsClosing || view !== "settings" ? " view-out pane-exit" : " view-in"}`}>
-            <SettingsPage
-              theme={theme}
-              onChangeTheme={setTheme}
-              settings={settings}
-              patchSettings={patchSettings}
-              gatewayUser={gatewayUser}
-              mediaUsername={username}
-              onLogout={handleLogout}
-              onBack={closeSettings}
-              onOpenSmartSkip={() => setView("smart-skip")}
-            />
-          </div>
-        )}
         {(view === "smart-skip" || smartSkipMounted) && (
           <div className={`view-pane active${smartSkipClosing || view !== "smart-skip" ? " view-out pane-exit" : " view-in"}`}>
             <SmartSkipPage onBack={() => navTo(page)} refreshSeq={refreshTick} />
@@ -1186,6 +1158,23 @@ export function WebApp() {
       </div>
       </div>
       {toastShown && <AppToastHost />}
+      {(settingsOpen || settingsMounted) && (
+        <SettingsPage
+          theme={theme}
+          onChangeTheme={setTheme}
+          settings={settings}
+          patchSettings={patchSettings}
+          gatewayUser={gatewayUser}
+          mediaUsername={username}
+          onLogout={handleLogout}
+          onBack={closeSettings}
+          closing={settingsClosing || !settingsOpen}
+          onOpenSmartSkip={() => {
+            closeSettings();
+            setView("smart-skip");
+          }}
+        />
+      )}
       {disclaimerOpen && (
         <DisclaimerModal
           variant="first"

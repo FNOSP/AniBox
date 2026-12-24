@@ -328,28 +328,31 @@ func (b *Bridge) skipExternal(w http.ResponseWriter, r *http.Request) {
 
 	// Step 0：优先命中 NAS 本地智能分析结果（零外网延迟，与桌面端/手机端共享）
 	if epGUID := strings.TrimSpace(req.EpisodeGUID); epGUID != "" {
-		if seg := b.GetSmartSkipSegment(epGUID); seg != nil {
-			sStart := 0.0
-			sEnd := 0.0
-			if seg.IntroEnd > seg.IntroStart {
-				sStart = seg.IntroEnd
-			}
-			dur := req.Duration
-			if dur <= 0 {
-				dur = seg.Duration
-			}
-			if seg.CreditsStart > 0 && dur > 0 {
-				outro := dur - seg.CreditsStart
-				if outro > 0 && outro < dur/2 {
-					sEnd = outro
+		skipCfg := b.getSmartSkipConfig()
+		if skipCfg.Enabled {
+			if seg := b.GetSmartSkipSegment(epGUID); seg != nil {
+				sStart := 0.0
+				sEnd := 0.0
+				if skipCfg.SkipIntro && seg.IntroEnd > seg.IntroStart {
+					sStart = seg.IntroEnd
 				}
-			}
-			if sStart > 0 || sEnd > 0 {
-				writeJSON(w, http.StatusOK, map[string]any{
-					"ok": true, "skipStart": int64(sStart), "skipEnd": int64(sEnd),
-					"source": "nas-audio", "recapStart": 0, "recapEnd": 0,
-				})
-				return
+				dur := req.Duration
+				if dur <= 0 {
+					dur = seg.Duration
+				}
+				if skipCfg.SkipCredits && seg.CreditsStart > 0 && dur > 0 {
+					outro := dur - seg.CreditsStart
+					if outro > 0 && outro < dur/2 {
+						sEnd = outro
+					}
+				}
+				if sStart > 0 || sEnd > 0 {
+					writeJSON(w, http.StatusOK, map[string]any{
+						"ok": true, "skipStart": int64(sStart), "skipEnd": int64(sEnd),
+						"source": seg.Source, "recapStart": 0, "recapEnd": 0,
+					})
+					return
+				}
 			}
 		}
 	}

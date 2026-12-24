@@ -26156,3 +26156,15 @@ esourcespp.asar`
   3. 优化 `LegadoRuleEngine` 超时与容错：连接/读取超时放宽至 `15s / 20s`，对超时与瞬断增加 1 次自动重试，缓解速读谷偶发 `timeout`
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/LegadoRuleEngine.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelSourceEngine.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（build 121，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+## lc-3044
+
+- 时间：2026-12-25 00:07
+- 摘要：
+  1. 片头片尾页面全宽统一重构（`SmartSkipPage.tsx` + `78-smart-skip.css`）：完全对齐侧边栏「全部 / 分类 / 收藏」全宽铺满布局（`.content` + `.page-head` 圆形返回键 + 胶囊筛选条 + 带 2:3 剧集海报的自适应多列卡片网格），彻底移除居中留空。
+  2. 新增单集/整季手动微调（`smart_skip_local.go` `/smart-skip/segment/update` + 前端行内微调编辑器）：支持 `分:秒` 或秒数精准修改片头开始/结束与片尾开始/结束，并支持一键同步应用至本季全部已分析集数（标记 `manual` 落盘三端共享）。
+  3. 补齐完整分析计划与音频指纹算法设置（`smart_skip_nas.go` + 前端双列设置面板）：新增定时分析开关与周期、播放本地剧集自动后台分析、片头/片尾最大扫描窗口、最短/最长 OP/ED 时长、匹配严格度（NCC 阈值）与单季最大分析集数，后端 `runSeasonAnalysis` 真实读取生效。
+  4. 修复 `skip.go` Step 0 命中 NAS 本地分析结果时未受 `SmartSkipConfig`（`enabled`/`skipIntro`/`skipCredits`）门控的问题。
+  5. 打包 `AniBox-1.5.66-all.fpk` 双架构包（完整注入 5 组密钥）。
+- 主要文件：`fpk/src/go/internal/bridge/skip.go`、`fpk/src/go/internal/bridge/smart_skip_nas.go`、`fpk/src/go/internal/bridge/smart_skip_local.go`、`fpk/webapp/src/lib/smartSkipApi.ts`、`fpk/webapp/src/pages/SmartSkipPage.tsx`、`fpk/webapp/src/styles/78-smart-skip.css`、`fpk/manifest`
+- 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 通过；`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.66` 打包成功

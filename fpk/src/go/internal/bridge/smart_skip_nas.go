@@ -56,28 +56,82 @@ type SmartSkipSegment struct {
 	UpdatedAt     int64   `json:"updatedAt"`
 }
 
-// SmartSkipConfig 跳过策略配置。
+// SmartSkipConfig 跳过策略、分析计划与音频指纹参数配置。
 type SmartSkipConfig struct {
-	Enabled           bool `json:"enabled"`
-	SkipIntro         bool `json:"skipIntro"`
-	SkipCredits       bool `json:"skipCredits"`
-	AutoSkip          bool `json:"autoSkip"`
-	AutoAnalyzeOnPlay bool `json:"autoAnalyzeOnPlay"`
-	ScanRecap         bool `json:"scanRecap"`
-	ScanPreview       bool `json:"scanPreview"`
-	FallbackWeb       bool `json:"fallbackWeb"`
+	Enabled               bool    `json:"enabled"`
+	SkipIntro             bool    `json:"skipIntro"`
+	SkipCredits           bool    `json:"skipCredits"`
+	AutoSkip              bool    `json:"autoSkip"`
+	AutoAnalyzeOnPlay     bool    `json:"autoAnalyzeOnPlay"`
+	ScheduleEnabled       bool    `json:"scheduleEnabled"`
+	ScheduleIntervalHours int     `json:"scheduleIntervalHours"`
+	IntroWindowSec        int     `json:"introWindowSec"`
+	OutroWindowSec        int     `json:"outroWindowSec"`
+	MinSegmentSec         int     `json:"minSegmentSec"`
+	MaxSegmentSec         int     `json:"maxSegmentSec"`
+	CorrThreshold         float64 `json:"corrThreshold"`
+	MaxEpisodesPerSeason  int     `json:"maxEpisodesPerSeason"`
+	ScanRecap             bool    `json:"scanRecap"`
+	ScanPreview           bool    `json:"scanPreview"`
+	FallbackWeb           bool    `json:"fallbackWeb"`
 }
 
 func defaultSmartSkipConfig() SmartSkipConfig {
 	return SmartSkipConfig{
-		Enabled:     true,
-		SkipIntro:   true,
-		SkipCredits: true,
-		AutoSkip:    false,
-		ScanRecap:   false,
-		ScanPreview: false,
-		FallbackWeb: true,
+		Enabled:               true,
+		SkipIntro:             true,
+		SkipCredits:           true,
+		AutoSkip:              false,
+		AutoAnalyzeOnPlay:     false,
+		ScheduleEnabled:       false,
+		ScheduleIntervalHours: 24,
+		IntroWindowSec:        int(nasSkipIntroWindow),
+		OutroWindowSec:        int(nasSkipOutroWindow),
+		MinSegmentSec:         int(nasSkipMinSegSec),
+		MaxSegmentSec:         int(nasSkipMaxSegSec),
+		CorrThreshold:         0.78,
+		MaxEpisodesPerSeason:  24,
+		ScanRecap:             false,
+		ScanPreview:           false,
+		FallbackWeb:           true,
 	}
+}
+
+func normalizeSmartSkipConfig(cfg SmartSkipConfig) SmartSkipConfig {
+	if cfg.ScheduleIntervalHours < 1 {
+		cfg.ScheduleIntervalHours = 24
+	} else if cfg.ScheduleIntervalHours > 168 {
+		cfg.ScheduleIntervalHours = 168
+	}
+	if cfg.IntroWindowSec < 120 {
+		cfg.IntroWindowSec = 120
+	} else if cfg.IntroWindowSec > 600 {
+		cfg.IntroWindowSec = 600
+	}
+	if cfg.OutroWindowSec < 120 {
+		cfg.OutroWindowSec = 120
+	} else if cfg.OutroWindowSec > 600 {
+		cfg.OutroWindowSec = 600
+	}
+	if cfg.MinSegmentSec < 15 {
+		cfg.MinSegmentSec = 15
+	} else if cfg.MinSegmentSec > 60 {
+		cfg.MinSegmentSec = 60
+	}
+	if cfg.MaxSegmentSec < cfg.MinSegmentSec+30 {
+		cfg.MaxSegmentSec = 180
+	} else if cfg.MaxSegmentSec > 240 {
+		cfg.MaxSegmentSec = 240
+	}
+	if cfg.CorrThreshold < 0.55 || cfg.CorrThreshold > 0.95 {
+		cfg.CorrThreshold = 0.78
+	}
+	if cfg.MaxEpisodesPerSeason < 4 {
+		cfg.MaxEpisodesPerSeason = 24
+	} else if cfg.MaxEpisodesPerSeason > 200 {
+		cfg.MaxEpisodesPerSeason = 200
+	}
+	return cfg
 }
 
 // AnalysisTaskStatus 异步分析任务状态。
@@ -200,13 +254,14 @@ func (b *Bridge) getSmartSkipConfig() SmartSkipConfig {
 	if raw, ok := b.cfg.GetSetting(nasSkipConfigKey); ok && strings.TrimSpace(raw) != "" {
 		_ = json.Unmarshal([]byte(raw), &cfg)
 	}
-	return cfg
+	return normalizeSmartSkipConfig(cfg)
 }
 
 func (b *Bridge) saveSmartSkipConfig(cfg SmartSkipConfig) {
 	if b == nil || b.cfg == nil {
 		return
 	}
+	cfg = normalizeSmartSkipConfig(cfg)
 	if raw, err := json.Marshal(cfg); err == nil {
 		_ = b.cfg.SetSetting(nasSkipConfigKey, string(raw))
 	}
@@ -277,10 +332,17 @@ type CommonSegmentMatch struct {
 }
 
 // FindCommonAudioSegment 在两条 4Hz 音频包络曲线中寻找持续 >= minLenSec 的公共片段。
-// 核心方法：先对序列做滑窗标准化，再扫描时间偏移 lag，找出局部 NCC >= 0.72 的最长连续区间。
 func FindCommonAudioSegment(a, b []float64, frameHz int, minLenSec, maxLenSec float64) (CommonSegmentMatch, bool) {
+	return FindCommonAudioSegmentWithThresh(a, b, frameHz, minLenSec, maxLenSec, 0.78)
+}
+
+// FindCommonAudioSegmentWithThresh 支持自定义 NCC 相关度阈值的公共片段匹配。
+func FindCommonAudioSegmentWithThresh(a, b []float64, frameHz int, minLenSec, maxLenSec, corrThresh float64) (CommonSegmentMatch, bool) {
 	if frameHz <= 0 {
 		frameHz = nasSkipFrameHz
+	}
+	if corrThresh < 0.55 || corrThresh > 0.95 {
+		corrThresh = 0.78
 	}
 	minFrames := int(minLenSec * float64(frameHz))
 	maxFrames := int(maxLenSec * float64(frameHz))
@@ -289,7 +351,6 @@ func FindCommonAudioSegment(a, b []float64, frameHz int, minLenSec, maxLenSec fl
 	}
 
 	const win = 20 // 5 秒局部窗口做相关度判定
-	const corrThresh = 0.78
 	const gapTol = 12 // 允许最多 3 秒瞬时波动（如旁白/转场）
 
 	best := CommonSegmentMatch{}
@@ -508,6 +569,13 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
+	cfg := b.getSmartSkipConfig()
+	introWinCfg := float64(cfg.IntroWindowSec)
+	outroWinCfg := float64(cfg.OutroWindowSec)
+	minSegCfg := float64(cfg.MinSegmentSec)
+	maxSegCfg := float64(cfg.MaxSegmentSec)
+	corrThreshCfg := cfg.CorrThreshold
+
 	skippedNonLocal := 0
 	for idx, ep := range req.Episodes {
 		fp := strings.TrimSpace(ep.FilePath)
@@ -518,7 +586,7 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 			skippedNonLocal++
 			continue
 		}
-		introWin := nasSkipIntroWindow
+		introWin := introWinCfg
 		if ep.Duration > 0 && ep.Duration*0.35 < introWin {
 			introWin = ep.Duration * 0.35
 		}
@@ -528,8 +596,8 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 		}
 		var outroEnv []float64
 		var outroStart float64
-		if ep.Duration > nasSkipMinSegSec*2 {
-			outroWin := nasSkipOutroWindow
+		if ep.Duration > minSegCfg*2 {
+			outroWin := outroWinCfg
 			if ep.Duration*0.35 < outroWin {
 				outroWin = ep.Duration * 0.35
 			}
@@ -592,13 +660,13 @@ func (b *Bridge) runSeasonAnalysis(key, ffmpegBin string, req AnalyzeRequest) {
 			Source:        "nas-audio",
 			UpdatedAt:     now,
 		}
-		if m, ok := FindCommonAudioSegment(cur.introEnv, ref.introEnv, nasSkipFrameHz, nasSkipMinSegSec, nasSkipMaxSegSec); ok {
+		if m, ok := FindCommonAudioSegmentWithThresh(cur.introEnv, ref.introEnv, nasSkipFrameHz, minSegCfg, maxSegCfg, corrThreshCfg); ok {
 			seg.IntroStart = math.Round(m.StartA*10) / 10
 			seg.IntroEnd = math.Round(m.EndA*10) / 10
 			seg.Confidence = math.Round(m.Confidence*1000) / 1000
 		}
 		if len(cur.outroEnv) > 0 && len(ref.outroEnv) > 0 {
-			if m, ok := FindCommonAudioSegment(cur.outroEnv, ref.outroEnv, nasSkipFrameHz, nasSkipMinSegSec, nasSkipMaxSegSec); ok {
+			if m, ok := FindCommonAudioSegmentWithThresh(cur.outroEnv, ref.outroEnv, nasSkipFrameHz, minSegCfg, maxSegCfg, corrThreshCfg); ok {
 				seg.CreditsStart = math.Round((cur.outroStart+m.StartA)*10) / 10
 				seg.CreditsEnd = math.Round((cur.outroStart+m.EndA)*10) / 10
 				if seg.Confidence == 0 {
@@ -738,6 +806,7 @@ func (b *Bridge) MountSmartSkip(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/analyze-season", b.handleWebSmartSkipAnalyzeSeason)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/scan-local", b.handleWebSmartSkipScanLocal)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/list", b.handleWebSmartSkipList)
+	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/segment/update", b.handleWebSmartSkipUpdateSegment)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/delete", b.handleWebSmartSkipDelete)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/status", b.handleWebSmartSkipStatus)
 	mux.HandleFunc("/app/anibox/api/bridge/smart-skip/segments", b.handleWebSmartSkipSegments)

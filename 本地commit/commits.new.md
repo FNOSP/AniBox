@@ -26168,3 +26168,13 @@ esourcespp.asar`
   5. 打包 `AniBox-1.5.66-all.fpk` 双架构包（完整注入 5 组密钥）。
 - 主要文件：`fpk/src/go/internal/bridge/skip.go`、`fpk/src/go/internal/bridge/smart_skip_nas.go`、`fpk/src/go/internal/bridge/smart_skip_local.go`、`fpk/webapp/src/lib/smartSkipApi.ts`、`fpk/webapp/src/pages/SmartSkipPage.tsx`、`fpk/webapp/src/styles/78-smart-skip.css`、`fpk/manifest`
 - 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 通过；`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.66` 打包成功
+
+## lc-3046
+
+- 时间：2026-12-25 00:11
+- 摘要：
+  1. 修复得奇小说网（`deqixs.com`）手机 UA 下 DOM 结构差异导致的空列表（适配 `<dl class="rec-focus-book">`、`tag.h2.0@tag.a.0@text`、`tag.p.0@text##作者：`）
+  2. 扩充全链路实测通过的内置免费书源至 7 个：新增 **笔趣阁（`biqukun.com`）** 与 **书趣阁（`ishuquge.la`）**，并将默认首选源设为 ~140ms 秒开的 **酷我小说（HTTPS）**
+  3. 扩充「书源管理 → 一键导入」社区订阅至 5 个（新增破冰 128 源、大灰狼 86 源、aoaostar 全量综合书源库），并在 `LegadoRuleEngine` 补齐 `$..key[*]`、`{$.field}` 与 `!0` 排除语法兼容
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelSourceEngine.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/LegadoRuleEngine.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（build 122，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起

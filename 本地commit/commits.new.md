@@ -25994,3 +25994,54 @@ esourcespp.asar`
   2. `MpvPlayerController`（`video-aspect-override="4:3"`）与 `PlayerScreen` ExoPlayer 布局分支同步支持 `4:3`
 - 主要文件：`android/core-model/src/main/kotlin/com/anibox/core/model/FnMediaModels.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/MpvPlayerController.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`、`android/app-mobile/build-number.properties`
 - 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 97 → 98）；归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,120,390 字节，SHA-256 `1841F089A6F48E3DC190BFBFD194459FF1ACF0B4A12D5D6F8019F05D396B8CF3`）；已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+## lc-3030 / 双端接入 Animeko 在线订阅源（web-selector + json-api）
+
+- 时间：2026-12-24 17:14
+- 摘要：
+  1. 手机端（Android）：`TvboxSourceKind` 新增 `ANI_SELECTOR` / `ANI_JSON_API`，`TvboxConfigParser` 自动识别 Animeko 订阅 JSON（`schemaVersion: 2` 与旧版 `exportedMediaSourceDataList`）并按 `tier` 升序提取
+  2. 手机端（Android）：新增 `AnimekoJsonPath`、`AnimekoSelectorRuntime`（Jsoup 3 种 subjectFormat + 2 种 channelFormat，纯 HTTP 直提优先 + 离屏 WebView 嗅探兜底）与 `AnimekoJsonApiRuntime`（三段模板 + 60s 播放签发缓存 + 请求头隔离）并接入 `MobileTvboxEngine`
+  3. 桌面端（Rust）：新增独立模块 `src-tauri/src/animeko_source.rs`，零新增 crate 依赖（复用 `scraper` / `reqwest` / `regex` / `serde_json`），完整实现 Animeko 订阅提取、`web-selector`（直提未命中回落 `webrs` 现有隐藏 WebView 嗅探器）与 `json-api` 三段执行
+  4. 桌面端（Rust）：`tvbox.rs` 单链接导入自动识别 Animeko 订阅 JSON 并预览/写入 `webrs` 规则，`webrs.rs` 在搜索/选集/起播 3 处转发至 `animeko_source`
+- 主要文件：`android/core-network/build.gradle.kts`、`android/core-network/src/main/kotlin/com/anibox/core/network/TvboxModels.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/TvboxConfigParser.kt`、`android/core-network/src/main/kotlin/com/anibox/core/network/TvboxClient.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/AnimekoJsonPath.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/AnimekoSelectorRuntime.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/AnimekoJsonApiRuntime.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/tvbox/MobileTvboxEngine.kt`、`src-tauri/src/animeko_source.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/webrs.rs`、`src-tauri/src/tvbox.rs`
+- 验证：桌面端 `cargo test --manifest-path src-tauri/Cargo.toml animeko_source` 编译通过且 2/2 单元测试全绿；手机端 `:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 101），归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（51,153,734 字节，SHA-256 `6B2860E4A9BD2D9FBEF80C611B8526968B357B2CF6E0572838E63C7E7A422005`），并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起主界面
+
+
+## lc-3031 / 三端全面切换 pqoqubbw/icons 动态图标体系并写入项目记忆规范
+
+- 时间：2026-12-24 20:06
+- 摘要：
+  1. 项目规范与记忆：在 `AniBox/AGENTS.md`、`Fntv-net/AGENTS.md` 及 `.workbuddy/memory/MEMORY.md` 写入 UI 图标硬性规范——统一使用 `pqoqubbw/icons`（lucide-animated）动态图标体系，禁止手编 SVG 路径与使用 Emoji 充当 UI 图标
+  2. 桌面端（React）：新增 `motion` 依赖与高内聚动态图标模块 `src/components/icons/`（拉取适配 90 个 `pqoqubbw/icons` 原生 `motion/react` 动态组件 + 38 个未收录图标通过 `withAnimatedIcon` 统一弹簧微动效兜底），将 106 个业务文件从静态 `lucide-react` 全量切换至 `@/components/icons`，并在 `src/main.tsx` 全局启用 `<MotionConfig reducedMotion="user">`，清理 `WatchReport` / `SettingsPanel` / `WebrsPanel` / `ShaderGuideModal` / `JavDetailDrawer` 中的 UI Emoji
+  3. Web 端（`fpk/webapp` React SPA）：同步接入 `motion` 与完整 `fpk/webapp/src/components/icons/` 动态图标库，将 91 个业务文件从静态 `lucide-react` 全量切换至 `@/components/icons`，全局启用 `<MotionConfig reducedMotion="user">`，清理 `WatchReport` 中的 UI Emoji
+  4. 手机端（Android Compose）：新增 `AniBoxAnimatedIcon.kt`（对齐 `pqoqubbw/icons` 的 `BOUNCE` / `WIGGLE` / `SPIN` / `NUDGE_UP` / `NUDGE_RIGHT` / `HEARTBEAT` 动效语义与自动映射），接入 `BottomNavBar.kt` 与 `TabletTopCapsule.kt`
+- 主要文件：`AGENTS.md`、`package.json`、`tsconfig.json`、`vite.config.ts`、`src/main.tsx`、`src/components/icons/`、`fpk/webapp/package.json`、`fpk/webapp/src/main.tsx`、`fpk/webapp/src/components/icons/`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/AniBoxAnimatedIcon.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/BottomNavBar.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/navigation/TabletTopCapsule.kt`
+- 验证：桌面端 `npx tsc --noEmit` 与 `npm run build` 0 错误通过；Web 端 `fpk/webapp` `npm run build`（`tsc --noEmit -p tsconfig.build.json && vite build`）0 错误通过；手机端 `:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.31`，build 号 111 → 112），归档 `D:\GitHub\AniBox\release\AniBox-1.31.apk`（51,534,634 字节，SHA-256 `676B52076750C3D2351F31A5FC5230265396DE0F20E5A6449E21E738AA20D2C7`），已覆盖安装至在线模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+## lc-3032 / mobile 1.30.1 (build 113)
+
+- 时间：2026-12-24 20:13
+- 摘要：
+  1. 修复轻小说阅读页 `NovelReaderScreen` 点进章节后永远卡在加载转圈的死锁 Bug：原代码在 `loading = true`（`LazyColumn` 尚未挂载）时调用了 `suspend` 的 `listState.scrollToItem(0)`，导致无限等待首次布局、`loading = false` 永远执行不到；改为 `try/finally` 复位 `loading`，并移至 `LaunchedEffect(content, loading)` 在正文挂载后再滚回顶部
+  2. 同步加固 `DetailOnlineSourcesSection` 的 `loadItemRoads` 协程取消保护，确保 `loadingRoads = false` 在 `finally` 中必执行
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelReaderScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/detail/DetailOnlineSourcesSection.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 113）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（51,535,422 字节，SHA-256 `A12D06F37FAA346666D9D64AF19BDDDCDB8F4F91372CE34839E6E368793E7117`），已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+
+## lc-3033 / mobile 1.30.1 (build 115)
+
+- 时间：2026-12-24 20:28
+- 摘要：
+  1. 1:1 复刻 `Wenku8_Flutter` 全套 UI 动效体系：新增 `NovelMotionTokens.kt`（还原 `NovelMotion` 全部时长/曲线常数：`contact=120ms`、`enter=420ms`、`exit=320ms`、`settle=Cubic(0.2,1.08,0.34,1)`、`jelly` 果冻曲线、`ArchiveRevealBox`、`JellyTapSurface`、`ReaderChromeLayer`）
+  2. 1:1 复刻阅读器全量偏好与独立存储：新增 `ReaderPreferencesModel.kt`（5 种纸色及 `nightTextBrightness` 仅调暗正文墨色公式、6 种翻页效果、3 档翻页速度、3 档字重、3 种触控布局、四边独立页边距、字间距、首行缩进、两端对齐及书签持久化）
+  3. 1:1 复刻 6 种翻页动效引擎：新增 `ReaderSheetAndTurnMotion.kt`（`paper` 贝塞尔弯折折痕与折痕渐变阴影、`staggered` 620ms 段落接续错峰滑入、`cover`、`slide`、`fade`、`none`）
+  4. 1:1 复刻阅读器顶底液态玻璃控制栏与全部功能抽屉：新增 `ReaderChromeAndDock.kt`（顶部玻璃条、进度胶囊 + 拖动百分比浮窗 + 6 键主 Dock「目录/书签/外观/操作/查找/夜读」、底部实时时间电量状态栏）与 `ReaderPanels.kt`（目录搜索与正倒序、外观 2 列 4 分类网格、操作抽屉、书签抽屉、章内查找浮条）
+  5. 重构 `NovelReaderScreen.kt` 完整装配上下滚动与横排分页双模式、三区点击翻页、自动匀速滚动/翻页、重复章名去重、章内查找高亮与插图全屏查看
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelMotionTokens.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/ReaderPreferencesModel.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/ReaderSheetAndTurnMotion.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/ReaderChromeAndDock.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/ReaderPanels.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelReaderScreen.kt`
+- 验证：`:app-mobile:assembleDebug` 构建成功（versionName 保持 `1.30.1`，build 115，零新增警告）；归档 `D:\GitHub\AniBox\release\AniBox-1.30.1.apk`（51,702,170 字节，SHA-256 `82E0F5448D6839AE5D6F15D9DB54AD060943B29655A85FF9EC17EF0FB448F208`），已覆盖安装至模拟器 `127.0.0.1:16416` 并冷启动拉起主界面
+
+
+## lc-3034
+
+- 时间：2026-12-24 20:34
+- 摘要：
+  1. 手机端底栏：将右侧图书/影视模式切换球图标配色由浅色模式蓝色（`palette.accent`）统一调整为与左侧底栏一致的纯黑白配色（浅色 `Color.Black` / 深色 `Color.White`）
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/components/BottomNavBar.kt`
+- 验证：`:app-mobile:assembleDebug` 通过（build 116）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起

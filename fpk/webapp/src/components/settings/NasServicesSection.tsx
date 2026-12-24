@@ -25,6 +25,7 @@ import {
   type SmartSkipSummaryInfo,
 } from "../../lib/nasServicesApi";
 import { showAppToast } from "../../lib/metaApply";
+import { BuiltinDanmuConfigPanel } from "./BuiltinDanmuConfigPanel";
 import { SettingsGroup, SettingsRow, SettingsSwitch } from "./SettingsControls";
 
 function maskAuthCode(code: string): string {
@@ -329,6 +330,11 @@ export function NasServicesSection({
           }
         />
       </SettingsGroup>
+
+      <BuiltinDanmuConfigPanel
+        canEditSources={canEditSources}
+        refreshSeq={refreshSeq}
+      />
 
       <SettingsGroup
         title="NAS 智能跳过片头片尾"

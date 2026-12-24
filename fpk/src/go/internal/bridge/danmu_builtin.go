@@ -197,6 +197,8 @@ func (b *Bridge) StartBuiltinDanmu() error {
 
 	port := pickFreeLocalPort(builtinDanmuDefaultPort)
 	workDir := filepath.Dir(filepath.Dir(entry)) // danmu_api 根目录（含 package.json 与 config/）
+	// 启动前确保持久化 .env 已同步至工作目录（升级不丢配置 + 默认开启主流源与关闭本机限流）
+	_, _ = b.ensureBuiltinDanmuEnv()
 
 	cmd := exec.Command(nodePath, entry)
 	cmd.Dir = workDir
@@ -374,6 +376,7 @@ func (b *Bridge) MountBuiltinDanmu(mux *http.ServeMux) {
 	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/status", b.handleWebBuiltinDanmuStatus)
 	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/toggle", b.handleWebBuiltinDanmuToggle)
 	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/restart", b.handleWebBuiltinDanmuRestart)
+	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/config", b.handleWebBuiltinDanmuConfig)
 }
 
 func (b *Bridge) handleWebBuiltinDanmuStatus(w http.ResponseWriter, r *http.Request) {

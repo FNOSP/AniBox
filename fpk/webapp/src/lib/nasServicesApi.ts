@@ -139,6 +139,73 @@ export async function restartBuiltinDanmu(): Promise<{
   return { ok: !!d.ok, error: d.error, status: d.status };
 }
 
+export interface BuiltinDanmuConfigInfo {
+  sources: string[];
+  mergeSourcePairs: string;
+  token: string;
+  adminToken: string;
+  rateLimit: number;
+  otherServer: string;
+  animeTitleSimplified: boolean;
+  bilibiliCookieSet: boolean;
+  doubanCookieSet: boolean;
+}
+
+export interface BuiltinDanmuConfigSavePayload {
+  sources?: string[];
+  mergeSourcePairs?: string;
+  token?: string;
+  rateLimit?: number;
+  otherServer?: string;
+  animeTitleSimplified?: boolean;
+  bilibiliCookie?: string;
+  doubanCookie?: string;
+}
+
+export async function fetchBuiltinDanmuConfig(): Promise<BuiltinDanmuConfigInfo> {
+  const d = await fetchJson<{ config?: BuiltinDanmuConfigInfo }>(
+    "/app/anibox/api/bridge/danmu-builtin/config",
+  );
+  return (
+    d.config ?? {
+      sources: [
+        "douban",
+        "360",
+        "tencent",
+        "youku",
+        "iqiyi",
+        "imgo",
+        "bilibili",
+        "migu",
+        "renren",
+        "hanjutv",
+      ],
+      mergeSourcePairs: "",
+      token: "87654321",
+      adminToken: "",
+      rateLimit: 0,
+      otherServer: "",
+      animeTitleSimplified: true,
+      bilibiliCookieSet: false,
+      doubanCookieSet: false,
+    }
+  );
+}
+
+export async function saveBuiltinDanmuConfig(
+  payload: BuiltinDanmuConfigSavePayload,
+): Promise<BuiltinDanmuConfigInfo> {
+  const d = await fetchJson<{ config?: BuiltinDanmuConfigInfo }>(
+    "/app/anibox/api/bridge/danmu-builtin/config",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  return d.config!;
+}
+
 export async function fetchSmartSkipSummary(): Promise<SmartSkipSummaryInfo> {
   const d = await fetchJson<SmartSkipSummaryInfo>(
     "/app/anibox/api/bridge/smart-skip/summary",

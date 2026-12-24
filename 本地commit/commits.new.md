@@ -26070,3 +26070,13 @@ esourcespp.asar`
   4. Web 端片头片尾闭环（FPK v1.5.61）：新增 `NasSkipAnalyzeButton.tsx` 挂载于剧集详情页 `DetailView.tsx`（一键触发本季 NAS 本地分析并实时轮询进度），`fpk/webapp/src/platform/skip.ts` 调用 `skip/external` 透传 `episodeGuid` 优先命中 NAS 本地分析结果
 - 主要文件：`src-tauri/src/nas_service.rs`、`src-tauri/src/config.rs`、`src-tauri/src/danmaku/mod.rs`、`src-tauri/src/lib.rs`、`src/components/settings/NasServiceTab.tsx`、`src/components/settings/SettingsPanel.tsx`、`fpk/webapp/src/components/detail/NasSkipAnalyzeButton.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`、`fpk/webapp/src/platform/skip.ts`、`fpk/manifest`
 - 验证：`cargo test --lib nas_service` 通过（1 passed）；桌面端 `npx tsc --noEmit` 通过；`fpk/build-fpk.exe release --version 1.5.61 --arch all` 通过并产出 `D:\GitHub\AniBox\release\AniBox-1.5.61-all.fpk`（39,952,513 字节，SHA-256 `B78954D692CE2F1C6C3680938D55F303D2A6C1354DBFDB3873473F6D553977BC`）
+
+
+## lc-3037 / fpk 1.5.62
+
+- 时间：2026-12-24 22:14
+- 摘要：
+  1. Go 后端：新增 `danmu_builtin_config.go`，将内置 `danmu_api` 的 `.env` 持久化至 `$TRIM_PKGVAR/danmu_api.env`（升级覆盖不丢配置），首次启动自动写入开箱即用默认值（开启主流平台源、关闭本机限流 `RATE_LIMIT_MAX_REQUESTS=0`、自动生成 `ADMIN_TOKEN`、开启繁转简搜索），并提供 `GET/POST /app/anibox/api/bridge/danmu-builtin/config` 读写接口
+  2. Web 设置页：新增 `BuiltinDanmuConfigPanel.tsx` 挂载于「NAS 服务」分组，提供 16 平台源一键勾选胶囊、繁转简开关、限流、TOKEN、多源合并规则、B站/豆瓣 Cookie 折叠配置与「保存配置」热生效，并保留直达原生后台的快捷按钮
+- 主要文件：`fpk/src/go/internal/bridge/danmu_builtin_config.go`、`fpk/src/go/internal/bridge/danmu_builtin.go`、`fpk/webapp/src/components/settings/BuiltinDanmuConfigPanel.tsx`、`fpk/webapp/src/components/settings/NasServicesSection.tsx`、`fpk/webapp/src/lib/nasServicesApi.ts`、`fpk/manifest`
+- 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment' ./internal/bridge/...` 通过；`build-fpk.exe release --arch all` 通过并产出 `D:\GitHub\AniBox\release\AniBox-1.5.62-all.fpk`（39,974,519 字节，SHA-256 `B20C09801DB5E519446C46E681030227AA66C7E46DAE51672E5673BA4B9B0A83`）

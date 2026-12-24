@@ -185,6 +185,17 @@ func (b *Bridge) refreshAnalyzedCounts(list []LocalSeriesEntry) []LocalSeriesEnt
 	return out
 }
 
+// authedFnOSCallForAnalysis 优先使用当前请求 Cookie，其次回退 NAS 服务端持久化的飞牛 token（供外部客户端 /api/v1 调用）。
+func (b *Bridge) authedFnOSCallForAnalysis(r *http.Request) (fnOSCall, bool) {
+	if call, ok := b.authedFnOSCall(r); ok {
+		return call, true
+	}
+	if tok := strings.TrimSpace(b.serverFnToken()); tok != "" {
+		return buildFnOSCallWithToken(r, tok), true
+	}
+	return fnOSCall{}, false
+}
+
 // handleWebSmartSkipScanLocal 并发扫描飞牛媒体库中的剧集，高速区分 NAS 本地硬盘剧集与网盘/STRM 剧集。
 // 支持缓存（10 分钟内秒开），传 {"force": true} 强制重新扫描。
 func (b *Bridge) handleWebSmartSkipScanLocal(w http.ResponseWriter, r *http.Request) {
@@ -201,9 +212,27 @@ func (b *Bridge) handleWebSmartSkipScanLocal(w http.ResponseWriter, r *http.Requ
 	if r.URL.Query().Get("force") == "1" {
 		reqBody.Force = true
 	}
+	b.serveSmartSkipScanLocal(w, r, reqBody.Force, false)
+}
+
+func (b *Bridge) serveSmartSkipScanLocal(w http.ResponseWriter, r *http.Request, force bool, v1Wrap bool) {
+	writeResult := func(payload map[string]any) {
+		if v1Wrap {
+			writeClientAPIJSON(w, payload)
+		} else {
+			writeJSON(w, http.StatusOK, payload)
+		}
+	}
+	writeFail := func(httpCode, apiCode int, msg string) {
+		if v1Wrap {
+			writeClientAPIError(w, httpCode, apiCode, msg)
+		} else {
+			writeErr(w, httpCode, msg)
+		}
+	}
 
 	// 命中 10 分钟内缓存直接 0ms 返回
-	if !reqBody.Force {
+	if !force {
 		globalLocalScanCache.mu.Lock()
 		cachedFresh := !globalLocalScanCache.updatedAt.IsZero() && time.Since(globalLocalScanCache.updatedAt) < 10*time.Minute
 		cachedLocal := globalLocalScanCache.local
@@ -211,7 +240,7 @@ func (b *Bridge) handleWebSmartSkipScanLocal(w http.ResponseWriter, r *http.Requ
 		globalLocalScanCache.mu.Unlock()
 		if cachedFresh {
 			refreshed := b.refreshAnalyzedCounts(cachedLocal)
-			writeJSON(w, http.StatusOK, map[string]any{
+			writeResult(map[string]any{
 				"ok":             true,
 				"cached":         true,
 				"localSeries":    refreshed,
@@ -223,9 +252,9 @@ func (b *Bridge) handleWebSmartSkipScanLocal(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	call, ok := b.authedFnOSCall(r)
+	call, ok := b.authedFnOSCallForAnalysis(r)
 	if !ok {
-		writeErr(w, http.StatusUnauthorized, "请先登录飞牛影视")
+		writeFail(http.StatusUnauthorized, 4010, "请先在 NAS Web 端登录一次飞牛影视账号")
 		return
 	}
 	fnGet := func(path string) (map[string]any, error) {
@@ -244,7 +273,7 @@ func (b *Bridge) handleWebSmartSkipScanLocal(w http.ResponseWriter, r *http.Requ
 		"sort_type":   "DESC",
 	})
 	if err != nil || !fnRespOK(listRaw) {
-		writeErr(w, http.StatusBadGateway, "拉取飞牛剧集列表失败")
+		writeFail(http.StatusBadGateway, 5002, "拉取飞牛剧集列表失败")
 		return
 	}
 	data := fnRespData(listRaw)
@@ -419,7 +448,7 @@ func (b *Bridge) handleWebSmartSkipScanLocal(w http.ResponseWriter, r *http.Requ
 	globalLocalScanCache.excluded = excludedList
 	globalLocalScanCache.mu.Unlock()
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeResult(map[string]any{
 		"ok":             true,
 		"cached":         false,
 		"localSeries":    localList,
@@ -697,4 +726,318 @@ func (b *Bridge) handleWebSmartSkipUpdateSegment(w http.ResponseWriter, r *http.
 	b.saveSmartSkipLocked()
 	b.smartSkip.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "updated": updated})
+}
+
+// ───────────────────────── 对外 /api/v1/analysis/* 远程管理接口（供桌面端/手机端 ABK1 签名调用） ─────────────────────────
+
+func (b *Bridge) handleV1AnalysisList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeClientAPIError(w, http.StatusMethodNotAllowed, 4005, "仅支持 GET")
+		return
+	}
+	if _, _, ok := b.verifyExternalClientAuth(w, r, true); !ok {
+		return
+	}
+	b.smartSkip.mu.Lock()
+	b.loadSmartSkipLocked()
+	segments := make([]*SmartSkipSegment, 0, len(b.smartSkip.segments))
+	for _, seg := range b.smartSkip.segments {
+		if seg != nil {
+			cp := *seg
+			segments = append(segments, &cp)
+		}
+	}
+	tasks := make([]AnalysisTaskStatus, 0, len(b.smartSkip.tasks))
+	for _, t := range b.smartSkip.tasks {
+		if t != nil {
+			tasks = append(tasks, *t)
+		}
+	}
+	b.smartSkip.mu.Unlock()
+
+	sort.Slice(segments, func(i, j int) bool {
+		if segments[i].SeasonGUID != segments[j].SeasonGUID {
+			return segments[i].UpdatedAt > segments[j].UpdatedAt
+		}
+		if segments[i].EpisodeNumber != segments[j].EpisodeNumber {
+			return segments[i].EpisodeNumber < segments[j].EpisodeNumber
+		}
+		return segments[i].EpisodeGUID < segments[j].EpisodeGUID
+	})
+	sort.Slice(tasks, func(i, j int) bool {
+		return tasks[i].UpdatedAt > tasks[j].UpdatedAt
+	})
+	if len(tasks) > 20 {
+		tasks = tasks[:20]
+	}
+
+	writeClientAPIJSON(w, map[string]any{
+		"ok":          true,
+		"ffmpegPath":  findFfmpegBinary(),
+		"ffmpegReady": findFfmpegBinary() != "",
+		"config":      b.getSmartSkipConfig(),
+		"segments":    segments,
+		"tasks":       tasks,
+	})
+}
+
+func (b *Bridge) handleV1AnalysisScanLocal(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		writeClientAPIError(w, http.StatusMethodNotAllowed, 4005, "仅支持 GET / POST")
+		return
+	}
+	_, body, ok := b.verifyExternalClientAuth(w, r, true)
+	if !ok {
+		return
+	}
+	force := r.URL.Query().Get("force") == "1"
+	if len(body) > 0 {
+		var reqBody struct {
+			Force bool `json:"force"`
+		}
+		if json.Unmarshal(body, &reqBody) == nil && reqBody.Force {
+			force = true
+		}
+	}
+	b.serveSmartSkipScanLocal(w, r, force, true)
+}
+
+func (b *Bridge) handleV1AnalysisAnalyzeSeason(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeClientAPIError(w, http.StatusMethodNotAllowed, 4005, "仅支持 POST")
+		return
+	}
+	_, body, ok := b.verifyExternalClientAuth(w, r, false)
+	if !ok {
+		return
+	}
+	var req struct {
+		SeasonGUID  string `json:"seasonGuid"`
+		SeriesTitle string `json:"seriesTitle"`
+		SeasonTitle string `json:"seasonTitle"`
+		Force       bool   `json:"force"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeClientAPIError(w, http.StatusBadRequest, 4000, "请求 JSON 无效")
+		return
+	}
+	sGUID := strings.TrimSpace(req.SeasonGUID)
+	if sGUID == "" {
+		writeClientAPIError(w, http.StatusBadRequest, 4001, "缺少 seasonGuid")
+		return
+	}
+	call, okCall := b.authedFnOSCallForAnalysis(r)
+	if !okCall {
+		writeClientAPIError(w, http.StatusUnauthorized, 4010, "请先在 NAS Web 端登录一次飞牛影视账号")
+		return
+	}
+	fnGet := func(path string) (map[string]any, error) {
+		return b.callFnOSJSON(http.MethodGet, path, nil, call)
+	}
+	epRaw, err := fnGet("/v/api/v1/episode/list/" + sGUID)
+	if err != nil || !fnRespOK(epRaw) {
+		writeClientAPIError(w, http.StatusBadGateway, 5002, "拉取本季剧集列表失败")
+		return
+	}
+	eps := extractSliceOfMaps(epRaw)
+	if len(eps) < 2 {
+		writeClientAPIError(w, http.StatusBadRequest, 4002, "本季集数不足 2 集，无法执行同季指纹比对")
+		return
+	}
+	maxEps := b.getSmartSkipConfig().MaxEpisodesPerSeason
+	if maxEps > 0 && len(eps) > maxEps {
+		eps = eps[:maxEps]
+	}
+	resolved := make([]AnalyzeEpisodeInput, 0, len(eps))
+	excludedReasons := make(map[string]int)
+	for idx, ep := range eps {
+		epGUID := mvStr(ep, "guid")
+		if epGUID == "" {
+			continue
+		}
+		epNum := int(mvInt64(ep, "episode_number"))
+		if epNum <= 0 {
+			epNum = idx + 1
+		}
+		fp, dur, okLocal, _, rsn := b.probeEpisodeLocalFast(fnGet, epGUID)
+		if !okLocal {
+			excludedReasons[rsn]++
+			continue
+		}
+		if dur <= 0 {
+			dur = float64(mvInt64(ep, "duration"))
+		}
+		resolved = append(resolved, AnalyzeEpisodeInput{
+			GUID:          epGUID,
+			FilePath:      fp,
+			EpisodeNumber: epNum,
+			Duration:      dur,
+		})
+	}
+	if len(resolved) < 2 {
+		reasonSummary := "未检测到至少 2 集 NAS 本地硬盘文件"
+		for rsn, cnt := range excludedReasons {
+			if rsn != "" {
+				reasonSummary = fmt.Sprintf("本季文件不适用于 NAS 本地分析（%s，共排除 %d 集）", rsn, cnt)
+				break
+			}
+		}
+		writeClientAPIError(w, http.StatusBadRequest, 4003, reasonSummary)
+		return
+	}
+	st, err := b.submitAnalysisTask(AnalyzeRequest{
+		Type:        "SEASON",
+		SeasonGUID:  sGUID,
+		SeriesTitle: strings.TrimSpace(req.SeriesTitle),
+		SeasonTitle: strings.TrimSpace(req.SeasonTitle),
+		Force:       req.Force,
+		Episodes:    resolved,
+	})
+	if err != nil {
+		writeClientAPIError(w, http.StatusBadRequest, 4004, err.Error())
+		return
+	}
+	writeClientAPIJSON(w, map[string]any{
+		"ok":            true,
+		"task":          st,
+		"localEpisodes": len(resolved),
+		"excludedCount": len(eps) - len(resolved),
+	})
+}
+
+func (b *Bridge) handleV1AnalysisUpdateSegment(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeClientAPIError(w, http.StatusMethodNotAllowed, 4005, "仅支持 POST")
+		return
+	}
+	_, rawBody, ok := b.verifyExternalClientAuth(w, r, false)
+	if !ok {
+		return
+	}
+	var body struct {
+		EpisodeGUID   string  `json:"episodeGuid"`
+		SeasonGUID    string  `json:"seasonGuid"`
+		IntroStart    float64 `json:"introStart"`
+		IntroEnd      float64 `json:"introEnd"`
+		CreditsStart  float64 `json:"creditsStart"`
+		CreditsEnd    float64 `json:"creditsEnd"`
+		ApplyToSeason bool    `json:"applyToSeason"`
+	}
+	if err := json.Unmarshal(rawBody, &body); err != nil {
+		writeClientAPIError(w, http.StatusBadRequest, 4000, "请求 JSON 无效")
+		return
+	}
+	epGUID := strings.TrimSpace(body.EpisodeGUID)
+	if epGUID == "" {
+		writeClientAPIError(w, http.StatusBadRequest, 4001, "缺少 episodeGuid")
+		return
+	}
+	if body.IntroStart < 0 || body.IntroEnd < 0 || body.CreditsStart < 0 || body.CreditsEnd < 0 {
+		writeClientAPIError(w, http.StatusBadRequest, 4002, "时间不能为负数")
+		return
+	}
+	if body.IntroEnd > 0 && body.IntroEnd <= body.IntroStart {
+		writeClientAPIError(w, http.StatusBadRequest, 4002, "片头结束时间必须大于开始时间")
+		return
+	}
+	if body.CreditsEnd > 0 && body.CreditsEnd <= body.CreditsStart {
+		writeClientAPIError(w, http.StatusBadRequest, 4002, "片尾结束时间必须大于开始时间")
+		return
+	}
+	now := time.Now().UnixMilli()
+	updated := 0
+	b.smartSkip.mu.Lock()
+	b.loadSmartSkipLocked()
+	cur := b.smartSkip.segments[epGUID]
+	if cur == nil {
+		cur = &SmartSkipSegment{EpisodeGUID: epGUID, SeasonGUID: strings.TrimSpace(body.SeasonGUID)}
+		b.smartSkip.segments[epGUID] = cur
+	}
+	applyOne := func(seg *SmartSkipSegment) {
+		seg.IntroStart = body.IntroStart
+		seg.IntroEnd = body.IntroEnd
+		seg.CreditsStart = body.CreditsStart
+		seg.CreditsEnd = body.CreditsEnd
+		seg.Confidence = 1.0
+		seg.Source = "manual"
+		seg.UpdatedAt = now
+		updated++
+	}
+	applyOne(cur)
+	targetSeason := strings.TrimSpace(body.SeasonGUID)
+	if targetSeason == "" {
+		targetSeason = cur.SeasonGUID
+	}
+	if body.ApplyToSeason && targetSeason != "" {
+		for k, seg := range b.smartSkip.segments {
+			if k == epGUID || seg == nil {
+				continue
+			}
+			if seg.SeasonGUID == targetSeason {
+				applyOne(seg)
+			}
+		}
+	}
+	b.saveSmartSkipLocked()
+	b.smartSkip.mu.Unlock()
+	writeClientAPIJSON(w, map[string]any{"ok": true, "updated": updated})
+}
+
+func (b *Bridge) handleV1AnalysisDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeClientAPIError(w, http.StatusMethodNotAllowed, 4005, "仅支持 POST")
+		return
+	}
+	_, rawBody, ok := b.verifyExternalClientAuth(w, r, false)
+	if !ok {
+		return
+	}
+	var body struct {
+		EpisodeGUID string `json:"episodeGuid"`
+		SeasonGUID  string `json:"seasonGuid"`
+	}
+	if err := json.Unmarshal(rawBody, &body); err != nil {
+		writeClientAPIError(w, http.StatusBadRequest, 4000, "请求 JSON 无效")
+		return
+	}
+	epGUID := strings.TrimSpace(body.EpisodeGUID)
+	sGUID := strings.TrimSpace(body.SeasonGUID)
+	if epGUID == "" && sGUID == "" {
+		writeClientAPIError(w, http.StatusBadRequest, 4001, "缺少 episodeGuid 或 seasonGuid")
+		return
+	}
+	removed := 0
+	b.smartSkip.mu.Lock()
+	b.loadSmartSkipLocked()
+	if epGUID != "" {
+		if _, exists := b.smartSkip.segments[epGUID]; exists {
+			delete(b.smartSkip.segments, epGUID)
+			removed++
+		}
+	} else if sGUID != "" {
+		for k, seg := range b.smartSkip.segments {
+			if seg != nil && seg.SeasonGUID == sGUID {
+				delete(b.smartSkip.segments, k)
+				removed++
+			}
+		}
+	}
+	b.saveSmartSkipLocked()
+	b.smartSkip.mu.Unlock()
+	writeClientAPIJSON(w, map[string]any{"ok": true, "removed": removed})
+}
+
+func (b *Bridge) handleV1AnalysisClear(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeClientAPIError(w, http.StatusMethodNotAllowed, 4005, "仅支持 POST")
+		return
+	}
+	if _, _, ok := b.verifyExternalClientAuth(w, r, false); !ok {
+		return
+	}
+	b.smartSkip.mu.Lock()
+	b.smartSkip.segments = make(map[string]*SmartSkipSegment)
+	b.saveSmartSkipLocked()
+	b.smartSkip.mu.Unlock()
+	writeClientAPIJSON(w, map[string]any{"ok": true})
 }

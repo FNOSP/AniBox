@@ -409,6 +409,7 @@ export function SettingsPanel({
   loggedIn = true,
   settings,
   onSettings,
+  onOpenSmartSkip,
   initialTab,
   theme,
 }: {
@@ -425,6 +426,8 @@ export function SettingsPanel({
   /** 设置项（App 持有：轮播 Logo / 性能模式都要在面板外生效） */
   settings: AppSettings;
   onSettings: (patch: Partial<AppSettings>) => void | Promise<void>;
+  /** 从「NAS 服务」直达侧边栏「片头片尾」管理页 */
+  onOpenSmartSkip?: () => void;
   /** [mesh-bg] 当前主题：动态底色预览要按主题选色板（与主背景同源，不能各算一套） */
   theme?: "light" | "dark";
 }) {
@@ -2353,7 +2356,18 @@ export function SettingsPanel({
               )}
 
               {/* ── NAS 服务（连接飞牛 NAS 上的 AniBox FPK：ABK1 授权码 / 内置弹幕 / 智能跳过） ── */}
-              {tab === "nas" && <NasServiceTab />}
+              {tab === "nas" && (
+                <NasServiceTab
+                  onOpenSmartSkip={
+                    onOpenSmartSkip
+                      ? () => {
+                          requestClose();
+                          onOpenSmartSkip();
+                        }
+                      : undefined
+                  }
+                />
+              )}
 
               {/* [lc-2218] 性能（从「外观」并入播放与画质） */}
               {tab === "playback" && (

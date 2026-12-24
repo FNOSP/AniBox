@@ -26236,3 +26236,13 @@ esourcespp.asar`
   1. 修复书架页 `ArchiveRegionToolbar` 排序下拉胶囊异常打省略号（`最近...`）并挤掉下拉箭头的问题：移除与左侧胶囊平分宽度的多余 `Spacer(Modifier.weight(1f))`，改为单一 `Box(Modifier.weight(1f), Alignment.CenterStart)` 承载，完整显示「最近阅读」及下拉图标
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/ArchiveDesignTokens.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（build 125，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+## lc-3052
+
+- 时间：2026-12-25 00:38
+- 摘要：
+  1. NAS Go 后端远程管理接口补齐（`client_auth.go` + `smart_skip_local.go`）：新增 6 个经 `ABK1_` 签名鉴权的 `/api/v1/analysis/*` 远程接口（`list`、`scan-local`、`analyze-season`、`segment/update`、`delete`、`clear`），自动复用 NAS 服务端持久化的飞牛 token，支持桌面端与手机端完整远程管理 NAS 本地片头片尾分析，并同步打包 `AniBox-1.5.70-all.fpk`。
+  2. 桌面端同步侧边栏「片头片尾」独立页与 NAS 设置（`nas_service.rs` + `lib.rs` + `src/lib/smartSkipApi.ts` + `src/pages/SmartSkipPage.tsx` + `src/styles/78-smart-skip.css` + `Sidebar.tsx` + `NasServiceTab.tsx` + `SettingsPanel.tsx` + `App.tsx`）：新增 `nas_service_api_call` 签名代理命令，侧边栏新增「片头片尾」全宽海报网格管理页（含本地剧集筛选、任务进度、左封面折叠明细与单集/整季手动微调、跳过策略/分析计划/音频指纹参数设置），设置页「NAS 服务」同步新增「管理分析任务」快捷入口。
+  3. 手机端同步「NAS 片头片尾分析」二级管理页（`NasServiceStore.kt` + `NasSmartSkipPage.kt` + `NasServiceSettingsPage.kt` + `ProfileScreen.kt`）：补齐远程分析列表、本地剧集扫描、按季触发分析、单集/整季手动微调、缓存删除/清空与跳过策略配置，并在「我的」与「NAS 增强服务」挂载入口，归档 `AniBox-1.31.apk` 并完成模拟器安装拉起。
+- 主要文件：`fpk/src/go/internal/bridge/client_auth.go`、`fpk/src/go/internal/bridge/smart_skip_local.go`、`fpk/manifest`、`src-tauri/src/nas_service.rs`、`src-tauri/src/lib.rs`、`src/lib/smartSkipApi.ts`、`src/pages/SmartSkipPage.tsx`、`src/styles/78-smart-skip.css`、`src/styles/index.css`、`src/components/sidebar/Sidebar.tsx`、`src/components/settings/NasServiceTab.tsx`、`src/components/settings/SettingsPanel.tsx`、`src/App.tsx`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceStore.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasSmartSkipPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/NasServiceSettingsPage.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/profile/ProfileScreen.kt`
+- 验证：`go test` 通过；桌面端 `npx tsc --noEmit` + `cargo check --lib` 通过；手机端 `:app-mobile:assembleDebug` 通过；`build-fpk.exe release --arch all --version 1.5.70` 打包成功

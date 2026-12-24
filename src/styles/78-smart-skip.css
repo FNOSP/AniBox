@@ -1,0 +1,745 @@
+/* 78-smart-skip.css —— NAS 本地片头片尾分析全宽页面（与侧边栏「全部 / 分类 / 收藏」视觉统一） */
+
+.sskip-full-page {
+  width: 100%;
+  padding: 58px var(--sp-5) var(--sp-8);
+}
+
+.sskip-page-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.sskip-circle-back {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--text-strong);
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.sskip-circle-back:hover {
+  background: var(--hover-strong);
+}
+
+.sskip-head-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sskip-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.sskip-pill-btn:hover:not(:disabled) {
+  background: var(--hover-strong);
+}
+
+.sskip-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sskip-pill-btn.is-primary {
+  background: var(--accent, #0090ff);
+  border-color: transparent;
+  color: #fff;
+}
+
+.sskip-pill-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+/* 第二行筛选胶囊工具条（对齐媒体库筛选栏） */
+.sskip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.sskip-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sskip-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-ctl);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.sskip-filter-pill:hover {
+  color: var(--text-strong);
+  background: var(--hover);
+}
+
+.sskip-filter-pill.active {
+  background: var(--sel-bg);
+  border-color: var(--line-strong);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.sskip-pill-num {
+  font-size: var(--fs-cap);
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.sskip-bar-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sskip-status-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1;
+  background: var(--hover);
+  color: var(--text-2);
+}
+
+.sskip-status-chip.is-ok,
+.sskip-status-chip.is-completed {
+  background: rgba(48, 164, 108, 0.14);
+  color: #30a46c;
+}
+
+.sskip-status-chip.is-warn,
+.sskip-status-chip.is-failed {
+  background: rgba(229, 72, 77, 0.14);
+  color: #e5484d;
+}
+
+.sskip-status-chip.is-running,
+.sskip-status-chip.is-pending {
+  background: rgba(0, 144, 255, 0.14);
+  color: #0090ff;
+}
+
+/* 本地剧集：全宽自适应海报卡片网格 */
+.sskip-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 14px;
+}
+
+.sskip-media-card {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  padding: 12px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  transition: border-color 150ms ease, transform 150ms ease;
+}
+
+.sskip-media-card:hover {
+  border-color: var(--line-strong);
+}
+
+.sskip-poster-wrap {
+  position: relative;
+  width: 74px;
+  height: 110px;
+  flex-shrink: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--hover);
+}
+
+.sskip-poster-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sskip-poster-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.sskip-fs-badge {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(16, 20, 24, 0.72);
+  color: #6ee7b7;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.sskip-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sskip-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sskip-card-title {
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sskip-year {
+  font-size: var(--fs-cap);
+  color: var(--muted);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sskip-card-seasons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sskip-card-season-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.sskip-card-season-row:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.sskip-card-season-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: var(--fs-cap);
+}
+
+.sskip-card-season-name {
+  color: var(--text-strong);
+  font-weight: 500;
+}
+
+.sskip-card-season-cnt {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.sskip-inline-prog {
+  color: #0090ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.sskip-inline-err {
+  color: #e5484d;
+}
+
+.sskip-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--hover);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-cap);
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.sskip-mini-btn:hover:not(:disabled) {
+  background: var(--hover-strong);
+}
+
+.sskip-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sskip-mini-btn.is-accent {
+  background: rgb(var(--accent-rgb, 0 144 255) / 0.14);
+  border-color: rgb(var(--accent-rgb, 0 144 255) / 0.32);
+  color: var(--accent, #0090ff);
+}
+
+.sskip-mini-btn.is-accent:hover:not(:disabled) {
+  background: rgb(var(--accent-rgb, 0 144 255) / 0.22);
+}
+
+/* 任务与结果 */
+.sskip-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  font-size: var(--fs-ctl);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.sskip-empty-panel {
+  padding: 28px 16px;
+  border-radius: var(--r-lg);
+  border: 1px dashed var(--line-strong);
+  text-align: center;
+  font-size: var(--fs-cap);
+  color: var(--muted);
+}
+
+.sskip-task-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.sskip-task-card {
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sskip-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sskip-task-head .sskip-card-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.sskip-task-msg {
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+
+.sskip-prog-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+
+.sskip-prog-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--r-full);
+  background: var(--hover-strong);
+  overflow: hidden;
+}
+
+.sskip-prog-bar {
+  height: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent, #0090ff);
+  transition: width 200ms ease-out;
+}
+
+.sskip-seg-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.sskip-seg-card {
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: border-color 150ms ease;
+}
+
+.sskip-seg-card:hover {
+  border-color: var(--line-strong);
+}
+
+.sskip-seg-summary {
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  padding: 14px;
+}
+
+.sskip-seg-poster {
+  width: 78px;
+  height: 116px;
+  flex-shrink: 0;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--hover);
+}
+
+.sskip-seg-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sskip-seg-summary-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sskip-seg-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sskip-seg-summary-top .sskip-card-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.sskip-seg-metrics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.sskip-seg-metrics .is-manual {
+  color: var(--accent, #0090ff);
+  font-weight: 500;
+}
+
+.sskip-seg-preview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+
+.sskip-seg-preview strong {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.sskip-seg-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.sskip-seg-detail {
+  border-top: 1px solid var(--line);
+}
+
+.sskip-seg-grid {
+  display: grid;
+  grid-template-columns: 84px 1fr 1fr 78px 62px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  font-size: var(--fs-cap);
+  color: var(--text-strong);
+  border-top: 1px solid var(--line);
+}
+
+.sskip-seg-ops {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sskip-edit-drawer {
+  padding: 12px 14px;
+  background: var(--hover);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sskip-edit-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sskip-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+}
+
+.sskip-edit-field input {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-strong);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.sskip-edit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sskip-edit-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-cap);
+  color: var(--text-strong);
+  cursor: pointer;
+}
+
+.sskip-edit-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 跳过设置：全宽双列卡片布局 */
+.sskip-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.sskip-settings-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sskip-select {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--fs-cap);
+}
+
+@media (max-width: 960px) {
+  .sskip-settings-grid {
+    grid-template-columns: 1fr;
+  }
+  .sskip-edit-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sskip-seg-grid.is-head {
+  color: var(--text-2);
+  border-top: none;
+  background: var(--hover);
+}
+
+.sskip-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.sskip-del-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.sskip-del-icon:hover {
+  background: rgba(229, 72, 77, 0.12);
+  color: #e5484d;
+}
+
+/* 已排除网盘：全宽紧凑多列网格 */
+.sskip-excluded-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 10px;
+}
+
+.sskip-excluded-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.sskip-excluded-reason {
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+/* 跳过设置：左对齐宽面板 */
+.sskip-settings-panel {
+  max-width: 720px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sskip-circle-back,
+  .sskip-pill-btn,
+  .sskip-filter-pill,
+  .sskip-media-card,
+  .sskip-mini-btn,
+  .sskip-prog-bar {
+    transition: none;
+  }
+}
+
+/* 桌面端未连接引导与轻提示 */
+.sskip-connect-guide {
+  margin-top: 24px;
+  padding: 44px 24px;
+  border-radius: var(--r-lg);
+  border: 1px dashed var(--line-strong);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--text-strong);
+}
+
+.sskip-connect-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sskip-connect-desc {
+  font-size: var(--fs-cap);
+  color: var(--text-2);
+  max-width: 480px;
+  margin-bottom: 6px;
+}
+
+.sskip-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  z-index: 90;
+  padding: 9px 18px;
+  border-radius: var(--r-full);
+  background: rgba(20, 24, 30, 0.88);
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}

@@ -430,11 +430,17 @@ func (b *Bridge) ExternalAPIHandler() http.Handler {
 	mux.HandleFunc("/api/v1/server/version", b.handleV1ServerVersion)
 	mux.HandleFunc("/api/v1/client/activate", b.handleV1ClientActivate)
 	mux.HandleFunc("/api/v1/client/me", b.handleV1ClientMe)
-	// 智能片头片尾分析（由 smart_skip_nas.go 实现）
+	// 智能片头片尾分析（由 smart_skip_nas.go / smart_skip_local.go 实现）
 	mux.HandleFunc("/api/v1/analysis/analyze", b.handleV1Analyze)
 	mux.HandleFunc("/api/v1/analysis/status", b.handleV1AnalysisStatus)
 	mux.HandleFunc("/api/v1/analysis/segments", b.handleV1AnalysisSegments)
 	mux.HandleFunc("/api/v1/analysis/smart-skip-config", b.handleV1SmartSkipConfig)
+	mux.HandleFunc("/api/v1/analysis/list", b.handleV1AnalysisList)
+	mux.HandleFunc("/api/v1/analysis/scan-local", b.handleV1AnalysisScanLocal)
+	mux.HandleFunc("/api/v1/analysis/analyze-season", b.handleV1AnalysisAnalyzeSeason)
+	mux.HandleFunc("/api/v1/analysis/segment/update", b.handleV1AnalysisUpdateSegment)
+	mux.HandleFunc("/api/v1/analysis/delete", b.handleV1AnalysisDelete)
+	mux.HandleFunc("/api/v1/analysis/clear", b.handleV1AnalysisClear)
 	// 内置 danmu_api 代理（由 danmu_builtin.go 实现）
 	mux.HandleFunc("/api/v1/danmu/", b.handleV1DanmuProxy)
 	return mux

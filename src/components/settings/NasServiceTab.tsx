@@ -46,7 +46,11 @@ interface NasDanmuDebugReport {
   steps: NasDanmuDebugStep[];
 }
 
-export function NasServiceTab() {
+export function NasServiceTab({
+  onOpenSmartSkip,
+}: {
+  onOpenSmartSkip?: () => void;
+} = {}) {
   const [cfg, setCfg] = useState<NasServiceConfigView | null>(null);
   const [serverUrl, setServerUrl] = useState("");
   const [authCodeInput, setAuthCodeInput] = useState("");
@@ -256,14 +260,21 @@ export function NasServiceTab() {
             <div className="set-label">使用 NAS 智能片头片尾分段</div>
             <div className="set-desc">播放飞牛剧集时自动查询 NAS 本地分析结果</div>
           </div>
-          <button
-            type="button"
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            {onOpenSmartSkip && (
+              <button type="button" className="set-btn" onClick={onOpenSmartSkip}>
+                管理分析任务
+              </button>
+            )}
+            <button
+              type="button"
             className={`set-sw${cfg?.useSkip ? " on" : ""}`}
             aria-pressed={!!cfg?.useSkip}
             aria-label="使用 NAS 智能片头片尾分段"
             disabled={busy}
             onClick={() => void savePatch({ useSkip: !cfg?.useSkip })}
           />
+          </div>
         </div>
 
         <div className="set-row">

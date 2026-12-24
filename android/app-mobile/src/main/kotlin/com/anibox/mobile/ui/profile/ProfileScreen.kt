@@ -195,6 +195,7 @@ fun ProfileScreen(
     var showPlaybackSettingsPage by remember { mutableStateOf(false) }
     var showSubtitleApiPage by remember { mutableStateOf(false) }
     var showNasServicePage by remember { mutableStateOf(false) }
+    var showNasSmartSkipPage by remember { mutableStateOf(false) }
     var showDeviceShellPage by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var crashUnreadCount by remember { mutableIntStateOf(CrashHistoryStore.unreadCount(context)) }
@@ -361,6 +362,14 @@ fun ProfileScreen(
             icon = Icons.Rounded.Dns,
             iconBgColor = Color(0xFF0A84FF),
             onClick = { showNasServicePage = true },
+        ),
+        SettingsRowSpec(
+            title = "NAS 片头片尾分析",
+            keywords = "skip intro outro 片头片尾 本地分析 微调 nas",
+            trailingText = if (nasServiceConfig.enabled) "管理" else "未连接",
+            icon = Icons.Rounded.Animation,
+            iconBgColor = Color(0xFF30D158),
+            onClick = { showNasSmartSkipPage = true },
         ),
         SettingsRowSpec(
             title = "在线字幕 / 字幕 API",
@@ -1125,10 +1134,28 @@ fun ProfileScreen(
     ) {
         NasServiceSettingsPage(
             onConfigChanged = { nasServiceConfig = it },
+            onOpenSmartSkip = {
+                showNasServicePage = false
+                showNasSmartSkipPage = true
+            },
             onDismiss = {
                 nasServiceConfig = nasServiceStore.load()
                 showNasServicePage = false
             },
+        )
+    }
+
+    AnimatedVisibility(
+        visible = showNasSmartSkipPage,
+        enter = GlasmioMotion.pushEnter(),
+        exit = GlasmioMotion.popExit(),
+    ) {
+        NasSmartSkipPage(
+            onOpenNasSettings = {
+                showNasSmartSkipPage = false
+                showNasServicePage = true
+            },
+            onDismiss = { showNasSmartSkipPage = false },
         )
     }
 

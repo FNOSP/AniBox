@@ -5813,6 +5813,7 @@ pub fn run() {
                 nas_service::nas_service_analyze_season,
                 nas_service::nas_service_analysis_status,
                 nas_service::nas_service_debug_danmu,
+                nas_service::nas_service_api_call,
                 lat_trace,
                 mpv_set_ui_fullscreen,
                 mpv_seek,

@@ -24,6 +24,7 @@ import { AppToastHost } from "./components/common/AppToastHost";
 import { DiscoverView } from "./components/discover/DiscoverView";
 // [lc-1615] 观影记录页（侧栏快捷操作卡入口；飞牛 play/list ∪ 本机播放历史）
 import { WatchHistoryView } from "./components/history/WatchHistoryView";
+import { SmartSkipPage } from "./pages/SmartSkipPage";
 import { HomeSkeleton } from "./components/home/HomeSkeleton";
 import { HomeView } from "./components/home/HomeView";
 import { LibView } from "./components/library/LibView";
@@ -144,7 +145,7 @@ function App() {
      get_items/get_item_detail/get_seasons/get_episodes 按 guid 前缀分流），
      首页媒体库条 → LibView 海报墙 → DetailView 两套版式 → play_item 全部走既有链路，
      不再有「网盘专属媒体库页」这个中间层。 */
-  const [view, setView] = useState<"login" | "home" | "discover" | "lib" | "detail" | "history" | "person" | "javhub" | "cloud115" | "gallery" | "resource">("login");
+  const [view, setView] = useState<"login" | "home" | "discover" | "lib" | "detail" | "history" | "person" | "javhub" | "cloud115" | "gallery" | "resource" | "smart-skip">("login");
   // [lc-123] 「页」= 顶栏胶囊的两个面（首页/发现）。与 view 分开：在库里/详情页时胶囊仍要
   // 记住用户是从哪一页进去的（发现页点条目进 Bangumi 详情，左上角应仍显示「发现」）。
   const [page, setPage] = useState<"home" | "discover">("home");
@@ -560,7 +561,7 @@ function App() {
   // [lc-128] 设置面板（缓存 + 关于）开关；入口在侧栏快捷操作卡（设置）
   const [settingsOpen, setSettingsOpen] = useState(false);
   // [lc-1886] 打开设置面板时默认选中的标签：点侧栏底部用户行 → "account"，齿轮 → "general"
-  const [settingsTab, setSettingsTab] = useState<"general" | "account">("general");
+  const [settingsTab, setSettingsTab] = useState<"general" | "account" | "nas">("general");
   // [lc-1599] 反馈面板（工单制）开关；入口在侧栏快捷操作卡（反馈）
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   // 赞助支持弹窗开关；入口在侧栏底部卡片（原账号跳转改赞助支持）
@@ -1528,6 +1529,7 @@ function App() {
   const [libMounted, libClosing] = useDelayedUnmount(view === "lib" && !!activeLib);
   // [lc-1615] 观影记录页：条件挂载 + 延迟卸载（与库页同套转场）
   const [historyMounted, historyClosing] = useDelayedUnmount(view === "history");
+  const [smartSkipMounted, smartSkipClosing] = useDelayedUnmount(view === "smart-skip");
   const clearPaneAnim = useCallback(() => {
     if (animTimer.current) {
       window.clearTimeout(animTimer.current);
@@ -2246,6 +2248,10 @@ function App() {
             closeSidebar();
             openHistory();
           }}
+          onOpenSmartSkip={() => {
+            closeSidebar();
+            setView("smart-skip");
+          }}
           onOpenJavHub={() => {
             closeSidebar();
             setView("javhub");
@@ -2373,6 +2379,17 @@ function App() {
           {(view === "history" || historyMounted) && (
             <div className={`view-pane active${historyClosing || view !== "history" ? " view-out pane-exit" : " view-in"}`}>
               <WatchHistoryView onBack={goHome} onOpenItem={openHistoryItem} />
+            </div>
+          )}
+          {(view === "smart-skip" || smartSkipMounted) && (
+            <div className={`view-pane active${smartSkipClosing || view !== "smart-skip" ? " view-out pane-exit" : " view-in"}`}>
+              <SmartSkipPage
+                onBack={goHome}
+                onOpenNasSettings={() => {
+                  setSettingsTab("nas");
+                  setSettingsOpen(true);
+                }}
+              />
             </div>
           )}
           {/* [lc-1907] JavHub 页：番号刮削条目（与网盘接入同款条件挂载），返回走 goHome。商店版完整保留。 */}
@@ -2555,6 +2572,7 @@ function App() {
           initialTab={settingsTab}
           settings={settings}
           onSettings={(patch) => patchSettings(patch)}
+          onOpenSmartSkip={() => setView("smart-skip")}
           // [mesh-bg] 动态底色预览要按当前主题选色板
           theme={theme}
           // [lc-1623] 飞牛未登录（游客态）时设置面板给「登录飞牛」入口 —— 退出/失效后进的是

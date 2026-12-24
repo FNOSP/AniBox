@@ -18,28 +18,75 @@
   width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 56px var(--sp-5) var(--sp-8);
+  padding: 58px var(--sp-5) var(--sp-8);
 }
 
-/* 覆写 60-player.css 旧单栏兜底尺寸，升级为居中双栏结构 */
+.spg-top-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+button.spg-circle-back {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--text-strong);
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+button.spg-circle-back:hover {
+  background: var(--hover-strong);
+}
+
+button.spg-circle-back:active {
+  transform: scale(0.95);
+}
+
+/* 全宽双栏工作台：与侧边栏其他页面完全一致的全宽铺满结构，彻底消除两侧大留白 */
 .settings-page.spg-shell {
   width: 100%;
-  max-width: 960px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: 204px minmax(0, 1fr);
-  gap: var(--sp-6);
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 24px;
   align-items: start;
 }
 
-/* ── 左侧分类侧栏 ────────────────────────────────────────────────── */
+/* ── 左侧分类侧栏（玻璃圆角吸顶卡） ─────────────────────────────── */
 .spg-nav {
   position: sticky;
   top: 0;
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
+}
+
+.spg-nav-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-card);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+
+html.perf .spg-nav-card {
+  background: var(--panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .spg-nav-head {
@@ -162,17 +209,17 @@ button.spg-nav-item.on .spg-nav-ico {
   opacity: 1;
 }
 
-/* ── 右侧分组卡片区 ─────────────────────────────────────────────── */
+/* ── 右侧分组卡片区（宽屏双列铺满，窄屏自动单列） ─────────────────── */
 .spg-main {
   min-width: 0;
-  padding-top: 6px;
-  animation: spgPaneIn 250ms ease-out;
+  padding-top: 0;
+  animation: spgPaneIn 250ms ease-out both;
 }
 
 @keyframes spgPaneIn {
   from {
     opacity: 0;
-    transform: translateY(5px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -181,9 +228,35 @@ button.spg-nav-item.on .spg-nav-ico {
 }
 
 .spg-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-5);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+/* 单个分组或宽屏下只有 1 个分组时自动撑满整行 */
+.spg-section > .spg-group:only-child {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1240px) {
+  .spg-section {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 820px) {
+  .settings-page.spg-shell {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .spg-nav {
+    position: static;
+  }
+  .spg-nav-card {
+    flex-direction: row;
+    overflow-x: auto;
+  }
 }
 
 .spg-group {

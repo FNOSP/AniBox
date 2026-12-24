@@ -12,12 +12,24 @@
   to   { opacity: 0; transform: translateX(14px); }
 }
 @keyframes paneFadeIn {
-  from { opacity: 0; }
-  to   { opacity: 1; }
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @keyframes paneFadeOut {
-  from { opacity: 1; }
-  to   { opacity: 0; }
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.992);
+  }
 }
 .view-in {
   animation: viewIn var(--dur-page) var(--ease-enter) both;
@@ -26,11 +38,11 @@
   animation: viewOut var(--dur-move) var(--ease-enter) both;
 }
 .view-pane.view-in {
-  animation: paneFadeIn var(--dur-move) var(--ease-enter) both;
-  will-change: opacity;
+  animation: paneFadeIn 250ms ease-out both;
+  will-change: opacity, transform;
 }
 /* [lc-1649] 退场的 view-pane 叠在目标页与 .navbar(40) 之上（z-index: 42 < 侧栏 45 / 顶栏 50），
-   原地平滑淡出把底下静止对齐的首页揭开，零位移、零错位、零露边。 */
+   原地平滑微缩淡出把底下静止对齐的目标页揭开，零横向错位、零露边。 */
 .view-pane.view-out {
   position: absolute;
   inset: 0;
@@ -40,8 +52,8 @@
   opacity: 1;
   z-index: 42;
   pointer-events: none;
-  animation: paneFadeOut var(--dur-move) var(--ease-enter) both;
-  will-change: opacity;
+  animation: paneFadeOut 200ms ease-in both;
+  will-change: opacity, transform;
 }
 /* [lc-1649] 覆盖切走的第一帧，与 .view-out 保持同一层叠高度与脱流态。 */
 .view-pane.pane-exit {

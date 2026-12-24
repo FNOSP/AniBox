@@ -26198,3 +26198,13 @@ esourcespp.asar`
   3. 同步书架页顶栏为同款极简液态玻璃样式，确保相邻 Tab 切换无缝光学对齐
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelDiscoverScreen.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/novel/NovelShelfScreen.kt`
 - 验证：`:app-mobile:assembleDebug` 通过（build 123，零新增警告）；已归档 `release/AniBox-1.30.1.apk` 并覆盖安装至模拟器 `127.0.0.1:16416` 冷启动拉起
+
+## lc-3048
+
+- 时间：2026-12-25 00:17
+- 摘要：
+  1. 设置中心全宽重设计（`SettingsPage.tsx` + `65-settings-web.css`）：取消 `960px` 窄居中限制，对齐侧边栏页面统一左对齐全宽页头（圆形返回键 + 大标题 + 分类副标）、左侧 `224px` 玻璃圆角吸顶分类导航卡与右侧宽屏双列分组卡片网格（`≥1240px` 双列并排、单分组自动跨行铺满），彻底消除左右大片留白。
+  2. 全站页面进出场切换动画补齐（`App.tsx` + `29-transitions.css`）：为 `fav`（收藏）、`discover`（发现）、`search`（搜索）、`settings`（设置）与 `smart-skip`（片头片尾）5 个原本硬卸载的页面补齐 `useDelayedUnmount` 离场动画挂载；升级全屏转场为 `250ms ease-out` 纵向微浮现进场与 `200ms ease-in` 微缩淡出退场（不做横向位移避免顶栏错位，完整保留 `prefers-reduced-motion` 无障碍支持）。
+  3. 打包 `AniBox-1.5.68-all.fpk` 双架构包（完整注入 5 组密钥）。
+- 主要文件：`fpk/webapp/src/pages/SettingsPage.tsx`、`fpk/webapp/src/styles/65-settings-web.css`、`fpk/webapp/src/App.tsx`、`fpk/webapp/src/styles/29-transitions.css`、`fpk/manifest`
+- 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.68` 打包成功

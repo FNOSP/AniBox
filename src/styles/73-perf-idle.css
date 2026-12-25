@@ -45,9 +45,13 @@ html[data-win-inactive="1"] *::after {
   contain-intrinsic-size: auto 340px;
 }
 
-.grid > .card,
-.hscroll > .card,
-.srow-track > .card {
+/* 仅对媒体库竖向网格大列表启用单卡 content-visibility；
+   切勿对横向 flex 轨道（.hscroll > .card / .srow-track > .card）启用：
+   1) 16:9 横版「继续观看」卡片高度远小于 280px，右侧离屏卡被 280px 占位会撑高整条 .hscroll，
+      导致卡片底部留出大块空位并把贴底的放映厅「继续观看」整块向上抬升；
+   2) content-visibility 的 paint containment 会裁切横排卡片 hover 上浮与外投影；
+   首页非首屏媒体库横排外层已有 .home-sec:not(.home-sec-hero) 整行级离屏回收。 */
+.grid > .card {
   content-visibility: auto;
   contain-intrinsic-size: 160px 280px;
 }

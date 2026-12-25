@@ -45,6 +45,16 @@ var builtinDanmuLoopbackTransport = &http.Transport{
 	ResponseHeaderTimeout: 90 * time.Second,
 }
 
+// builtinDanmuStreamTransport 供 SSE 流式多源聚合使用，放宽响应头等待避免提前截断。
+var builtinDanmuStreamTransport = &http.Transport{
+	Proxy:                 nil,
+	DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+	MaxIdleConns:          32,
+	MaxIdleConnsPerHost:   16,
+	IdleConnTimeout:       60 * time.Second,
+	ResponseHeaderTimeout: 0,
+}
+
 // BuiltinDanmuStatus 对外暴露的内置 danmu_api 运行状态。
 type BuiltinDanmuStatus struct {
 	Enabled     bool     `json:"enabled"`
@@ -74,6 +84,7 @@ type builtinDanmuManager struct {
 	nodePath    string
 	nodeVersion string
 	nodeChecked bool
+	socksBridge *danmuSocks5Bridge
 }
 
 func newBuiltinDanmuManager() *builtinDanmuManager {
@@ -212,8 +223,9 @@ func (b *Bridge) StartBuiltinDanmu() error {
 
 	port := pickFreeLocalPort(builtinDanmuDefaultPort)
 	workDir := filepath.Dir(filepath.Dir(entry)) // danmu_api 根目录（含 package.json 与 config/）
-	// 启动前确保持久化 .env 已同步至工作目录（升级不丢配置 + 默认开启主流源与关闭本机限流）
+	// 启动前确保持久化 .env 与代理桥已同步至工作目录（升级不丢配置 + 默认开启国内高速源与关闭本机限流）
 	_, _ = b.ensureBuiltinDanmuEnv()
+	b.syncBuiltinDanmuProxyRuntime()
 
 	cmd := exec.Command(nodePath, entry)
 	cmd.Dir = workDir
@@ -296,6 +308,9 @@ func (b *Bridge) StopBuiltinDanmu() {
 	}
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
+	}
+	if m.socksBridge != nil {
+		m.socksBridge.close()
 	}
 }
 
@@ -480,6 +495,8 @@ func (b *Bridge) MountBuiltinDanmu(mux *http.ServeMux) {
 	mux.Handle("/app/anibox/api/bridge/danmu-builtin/restart", gateway.RequireAdmin(http.HandlerFunc(b.handleWebBuiltinDanmuRestart)))
 	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/config", b.handleWebBuiltinDanmuConfig)
 	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/env", b.handleWebBuiltinDanmuEnv)
+	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/proxy", b.handleWebBuiltinDanmuProxy)
+	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/proxy-test", b.handleWebBuiltinDanmuProxyTest)
 	mux.HandleFunc("/app/anibox/api/bridge/danmu-builtin/admin/", b.handleWebBuiltinDanmuAdminProxy)
 }
 
@@ -612,9 +629,15 @@ func (b *Bridge) handleWebBuiltinDanmuAdminProxy(w http.ResponseWriter, r *http.
 
 	needSyncPersist := isAdmin && r.Method == http.MethodPost && isBuiltinDanmuEnvMutatingPath(cleanSub)
 	needRedactAdminToken := cleanSub == "/api/config" && r.Method == http.MethodGet
+	isStreamReq := strings.HasPrefix(cleanSub, "/api/stream/") || strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream")
 
 	rp := httputil.NewSingleHostReverseProxy(target)
-	rp.Transport = builtinDanmuLoopbackTransport
+	if isStreamReq {
+		rp.Transport = builtinDanmuStreamTransport
+		rp.FlushInterval = -1
+	} else {
+		rp.Transport = builtinDanmuLoopbackTransport
+	}
 	origDirector := rp.Director
 	rp.Director = func(req *http.Request) {
 		origDirector(req)
@@ -625,7 +648,7 @@ func (b *Bridge) handleWebBuiltinDanmuAdminProxy(w http.ResponseWriter, r *http.
 		}
 		req.URL.RawPath = ""
 		req.Host = target.Host
-		if needRedactAdminToken {
+		if needRedactAdminToken || isStreamReq {
 			req.Header.Del("Accept-Encoding")
 		}
 	}

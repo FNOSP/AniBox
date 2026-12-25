@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -433,7 +434,11 @@ fun DetailScreen(
                 // 1. 顶部横幅剧照 + 左下透明 Logo + 核心元数据（平板下将播放/收藏/评分操作栏直接融入 Hero 右下角）
                 item {
                     val layout = LocalAniBoxLayout.current
-                    val tabletHeroHeight = (layout.heightDp * 0.68f).coerceIn(300f, 420f).dp
+                    val tabletHeroHeight = if (layout.heightDp < 520) {
+                        (layout.heightDp * 0.62f).coerceIn(210f, 320f).dp
+                    } else {
+                        (layout.heightDp * 0.68f).coerceIn(300f, 420f).dp
+                    }
                     val hasLocalPlayableHero = !isDiscoverOnly &&
                         (detail?.type != "TV" || episodes.isNotEmpty() || loadingEpisodes)
                     val useOnlinePrimaryHero = !hasLocalPlayableHero && onlineQuickPlay.label.isNotBlank()
@@ -813,11 +818,12 @@ fun DetailScreen(
             }
         }
 
-        // 左上角无背景极简返回箭头（保留 40dp 舒适触控热区，无圆圈无底色）
+        // 左上角无背景极简返回箭头（保留 40dp 舒适触控热区，避开状态栏与异形屏/车机边缘）
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
+                .displayCutoutPadding()
                 .padding(start = 8.dp, top = 4.dp)
                 .size(40.dp)
                 .clickable(

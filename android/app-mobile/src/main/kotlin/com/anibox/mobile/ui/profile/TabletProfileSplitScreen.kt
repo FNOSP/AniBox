@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Feedback
 import androidx.compose.material.icons.rounded.History
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -79,9 +83,12 @@ internal enum class TabletProfilePane {
     FN_ACCOUNT,
     HISTORY,
     COMMUNITY_ACCOUNT,
+    NAS_SERVICE,
+    OFFLINE_CACHE,
     TVBOX,
     PLATFORM_SYNC,
     DANMAKU,
+    DEVICE_SHELL,
     SETTINGS,
     DIAGNOSTICS,
     FEEDBACK,
@@ -111,6 +118,8 @@ internal fun TabletProfileSplitScreen(
     isDark: Boolean,
     accountStatus: String,
     historyStatus: String,
+    nasStatus: String = "未连接",
+    offlineStatus: String? = null,
     tvboxStatus: String,
     platformStatus: String,
     danmakuStatus: String,
@@ -131,10 +140,12 @@ internal fun TabletProfileSplitScreen(
     val pageBg = Color.Transparent
     val cardSurface = if (palette.isDark) Color.White.copy(alpha = 0.085f) else Color.White.copy(alpha = 0.48f)
     val dividerColor = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+    val effectiveW = (layout.widthDp - if (layout.useNavigationRail) 76 else 0).coerceAtLeast(480)
     val sidebarWidth = when {
-        layout.widthDp >= 1120 -> 320.dp
-        layout.widthDp >= 900 -> 292.dp
-        else -> 268.dp
+        effectiveW >= 1120 -> 304.dp
+        effectiveW >= 880 -> 272.dp
+        effectiveW >= 720 -> 238.dp
+        else -> 212.dp
     }
 
     var selectedPane by remember(session != null) {
@@ -157,6 +168,20 @@ internal fun TabletProfileSplitScreen(
             iconBg = Color(0xFF3E63DD),
         ),
         SplitNavItem(
+            pane = TabletProfilePane.NAS_SERVICE,
+            title = "NAS 服务",
+            badge = nasStatus,
+            icon = Icons.Rounded.Dns,
+            iconBg = Color(0xFF0A84FF),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.OFFLINE_CACHE,
+            title = "离线缓存",
+            badge = offlineStatus,
+            icon = Icons.Rounded.Downloading,
+            iconBg = Color(0xFF00A2C7),
+        ),
+        SplitNavItem(
             pane = TabletProfilePane.TVBOX,
             title = "在线源",
             badge = tvboxStatus,
@@ -169,6 +194,12 @@ internal fun TabletProfileSplitScreen(
             badge = danmakuStatus,
             icon = Icons.Rounded.ChatBubbleOutline,
             iconBg = Color(0xFFF76B15),
+        ),
+        SplitNavItem(
+            pane = TabletProfilePane.DEVICE_SHELL,
+            title = "设备与交互",
+            icon = Icons.Rounded.Smartphone,
+            iconBg = Color(0xFF30D158),
         ),
         SplitNavItem(
             pane = TabletProfilePane.SETTINGS,
@@ -215,15 +246,18 @@ internal fun TabletProfileSplitScreen(
         ),
     )
 
-    // 统一整页通透底色 + 对称外边距（左 24dp / 中缝 20dp / 右 24dp），左右顶缘精确齐平
+    // 统一整页通透底色 + 对称外边距（按导航栏位置动态调整顶部避让，使用左侧边栏时不再空出 62dp）
+    val topPad = if (layout.useTabletTopCapsule) 62.dp else 12.dp
+    val sideEdgePad = if (layout.useNavigationRail) 16.dp else 24.dp
     Row(
         modifier = modifier
             .fillMaxSize()
             .background(pageBg)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(start = 24.dp, end = 24.dp, top = 62.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
+            .displayCutoutPadding()
+            .padding(start = sideEdgePad, end = sideEdgePad, top = topPad, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (effectiveW < 760) 14.dp else 20.dp),
     ) {
         // 左侧对称卡片导航栏（随平板宽度按黄金比例收放，无割裂劈色背景）
         LazyColumn(

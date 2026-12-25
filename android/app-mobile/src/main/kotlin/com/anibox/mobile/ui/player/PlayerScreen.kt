@@ -29,13 +29,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material.icons.Icons
@@ -94,6 +102,9 @@ import com.anibox.mobile.ui.components.MediaActionStateBus
 import com.anibox.mobile.ui.components.rememberAppStarted
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.app.AppBackgroundScope
+import com.anibox.mobile.device.AppOrientationLock
+import com.anibox.mobile.device.DeviceShellPrefStore
+import com.anibox.mobile.device.SystemBarsController
 import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.player.DanmakuOverlay
 import com.anibox.mobile.player.DanmakuView
@@ -281,7 +292,31 @@ fun FullPlayerScreen(
     var orientationOverride by remember { mutableStateOf<Boolean?>(null) }
     var videoBoundsRect by remember { mutableStateOf<Rect?>(null) }
     val isTabletDevice = remember(activity) {
-        (activity?.resources?.configuration?.smallestScreenWidthDp ?: 0) >= 600
+        activity != null && SystemBarsController.shouldPreferLandscapeHost(activity)
+    }
+
+    fun restoreHostWindowOnExit(act: Activity) {
+        val win = act.window ?: return
+        val shellPref = DeviceShellPrefStore.ensureLoaded(act)
+        if (!shellPref.keepScreenAwake) {
+            win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        val lp = win.attributes
+        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        win.attributes = lp
+        SystemBarsController.applySystemBars(
+            activity = act,
+            immersive = shellPref.immersiveFullscreen,
+        )
+        act.requestedOrientation = when (shellPref.orientationLock) {
+            AppOrientationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            AppOrientationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            AppOrientationLock.AUTO -> if (SystemBarsController.shouldPreferLandscapeHost(act)) {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
     }
 
     val handleExit: () -> Unit = {
@@ -317,21 +352,9 @@ fun FullPlayerScreen(
                     repository.quitTranscodeSession(session, quitLink)
                 }
             }
-            // 2. 在黑幕遮挡下提前切回竖屏与系统栏，避免底层详情页在横屏下闪跳
-            val win = activity?.window
-            if (activity != null && win != null) {
-                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                val lp = win.attributes
-                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                win.attributes = lp
-                WindowCompat.getInsetsController(win, win.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
-                val isTablet = activity.resources.configuration.smallestScreenWidthDp >= 600
-                activity.requestedOrientation = if (isTablet) {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                }
+            // 2. 在黑幕遮挡下提前恢复宿主方向与系统栏，避免车机被强拗竖屏或破坏全局沉浸态
+            if (activity != null) {
+                restoreHostWindowOnExit(activity)
             }
             // 3. 短暂等待方向切换首帧稳定后再淡出播放器，露出底层保活页面
             scope.launch {
@@ -352,15 +375,17 @@ fun FullPlayerScreen(
         }
     }
 
-    // 进入时开启常亮与沉浸式系统栏隐藏；从 PiP 恢复全屏时自动重新隐藏系统栏
+    // 进入时开启常亮与原生沉浸式系统栏隐藏；从 PiP 恢复全屏时自动重新隐藏系统栏
     LaunchedEffect(activity, isInPipMode) {
         val win = activity?.window
         if (activity != null && win != null && !isExiting && !isInPipMode) {
             win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            val insetsController = WindowCompat.getInsetsController(win, win.decorView)
-            insetsController.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+            SystemBarsController.applySystemBars(
+                activity = activity,
+                immersive = true,
+                lightStatusBarIcons = false,
+                lightNavBarIcons = false,
+            )
         }
     }
 
@@ -514,20 +539,8 @@ fun FullPlayerScreen(
                 AppBackgroundScope.launchIo {
                     runCatching { controller.stopIfGeneration(exitGen) }
                 }
-                val win = activity?.window
-                if (activity != null && win != null) {
-                    win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    val lp = win.attributes
-                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                    win.attributes = lp
-                    WindowCompat.getInsetsController(win, win.decorView)
-                        .show(WindowInsetsCompat.Type.systemBars())
-                    val isTablet = activity.resources.configuration.smallestScreenWidthDp >= 600
-                    activity.requestedOrientation = if (isTablet) {
-                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    } else {
-                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                    }
+                if (activity != null) {
+                    restoreHostWindowOnExit(activity)
                 }
             }
         }
@@ -1556,7 +1569,7 @@ fun FullPlayerScreen(
             },
         )
 
-        // 6. 顶部无框透明栏：返回 - 第几季第几集 - 集标题 | 最右：旋转屏幕 - 省略号
+        // 6. 顶部无框透明栏：返回 - 第几季第几集 - 集标题 | 最右：旋转屏幕 - 省略号（系统栏强锁可见时自动避让防裁剪）
         AnimatedVisibility(
             visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
             enter = fadeIn(tween(150, easing = FastOutSlowInEasing)) +
@@ -1565,6 +1578,8 @@ fun FullPlayerScreen(
                 slideOutVertically(tween(120, easing = FastOutLinearInEasing)) { -it / 3 },
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
                 .displayCutoutPadding(),
         ) {
             val sleepBadge = when (sleepPreset) {
@@ -1605,6 +1620,7 @@ fun FullPlayerScreen(
         }
 
         // 7. 底部无框透明栏：进度条 + 左(弹幕-字幕-音频) | 中(倍速-播放/暂停-下一集) | 右(超分-跳过片头片尾-选集)
+        // 自动避让车机常驻底部/侧边导航栏与异形屏，全屏沉浸隐藏系统栏时自动归零不留黑边
         AnimatedVisibility(
             visible = !isInPipMode && controlsVisible && !screenLocked && activeSheet == null,
             enter = fadeIn(tween(150, easing = FastOutSlowInEasing)) +
@@ -1613,6 +1629,7 @@ fun FullPlayerScreen(
                 slideOutVertically(tween(120, easing = FastOutLinearInEasing)) { it / 3 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .displayCutoutPadding(),
         ) {
             val activeQualityShort = remember(qualityBundle.options, activeQualityId) {
@@ -1671,6 +1688,7 @@ fun FullPlayerScreen(
                 slideOutHorizontally(tween(140, easing = FastOutLinearInEasing)) { it },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
+                .systemBarsPadding()
                 .displayCutoutPadding(),
         ) {
             activeSheet?.let { sheet ->

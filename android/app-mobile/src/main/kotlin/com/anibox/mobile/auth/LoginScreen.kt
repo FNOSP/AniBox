@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,12 +19,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -74,6 +78,7 @@ import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.GlassCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import kotlinx.coroutines.launch
 
 private enum class LoginTab(val label: String, val icon: ImageVector) {
@@ -97,6 +102,7 @@ fun LoginScreen(
     BackHandler(onBack = onSkipToPlayer)
 
     val palette = AniBoxColors.palette
+    val layout = LocalAniBoxLayout.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val historyStore = remember(context) { LoginHistoryStore(context) }
@@ -133,13 +139,21 @@ fun LoginScreen(
     var showFnIdDialog by remember { mutableStateOf(false) }
 
     AtmosphereBackground {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .displayCutoutPadding()
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 10.dp),
+            contentAlignment = if (layout.isLandscapeWide) Alignment.TopCenter else Alignment.TopStart,
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (layout.isLandscapeWide) Modifier.widthIn(max = 560.dp) else Modifier),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 1. 顶部单行：返回 + Logo + 标题
@@ -487,10 +501,12 @@ fun LoginScreen(
                 }
             }
 
-            // 3. 弹性占位 + 底部轻量返回入口（严格一屏固定展示，不滚动）
-            Spacer(modifier = Modifier.weight(1f))
+            // 3. 底部轻量返回入口（全尺寸可滚动，车机矮横屏与软键盘弹起时绝不裁剪）
+            Spacer(modifier = Modifier.height(6.dp))
             Box(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -504,6 +520,7 @@ fun LoginScreen(
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
+        }
         }
     }
 

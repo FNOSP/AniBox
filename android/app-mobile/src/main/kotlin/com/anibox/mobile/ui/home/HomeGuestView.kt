@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,7 +16,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -25,10 +29,6 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,12 +48,12 @@ import com.anibox.mobile.ui.components.AniBoxBrandWordmark
 import com.anibox.mobile.ui.components.GlassCard
 import com.anibox.mobile.ui.components.liquidGlassSurface
 import com.anibox.mobile.ui.theme.AniBoxColors
+import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 
 /**
- * 未登录飞牛影视时的全屏引导界面（严格一屏展示，无滚动、无底部导航栏）：
- * - 顶部品牌 Logo 与标语
- * - 中部液态玻璃能力速览与登录操作卡
- * - 底部紧凑隐私说明条 + 软件版本号与 APK 编译时间详细信息
+ * 未登录飞牛影视时的全屏引导界面：
+ * - 竖屏模式：自上而下优雅居中展示，支持小屏/大字号垂直滚动防裁剪；
+ * - 车机 / 横屏宽屏模式：自动切换为左右双栏对称卡片，即使在 360dp 矮横屏且未沉浸时也能一屏完整显示全部操作按钮。
  */
 @Composable
 fun HomeGuestView(
@@ -64,27 +64,18 @@ fun HomeGuestView(
     modifier: Modifier = Modifier,
 ) {
     val palette = AniBoxColors.palette
+    val layout = LocalAniBoxLayout.current
+    val useLandscapeSplit = layout.isLandscapeWide
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Spacer(modifier = Modifier.weight(0.6f))
-
-        // 1. 品牌 Logo + 标题区
+    val brandBlock: @Composable () -> Unit = {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(80.dp)
+                        .size(if (useLandscapeSplit) 72.dp else 80.dp)
                         .background(
                             Brush.radialGradient(
                                 listOf(
@@ -98,13 +89,13 @@ fun HomeGuestView(
                     painter = painterResource(id = R.drawable.anibox_logo),
                     contentDescription = "AniBox",
                     modifier = Modifier
-                        .size(58.dp)
+                        .size(if (useLandscapeSplit) 54.dp else 58.dp)
                         .shadow(12.dp, RoundedCornerShape(16.dp))
                         .clip(RoundedCornerShape(16.dp)),
                 )
             }
 
-            AniBoxBrandWordmark(fontSize = 26.sp)
+            AniBoxBrandWordmark(fontSize = if (useLandscapeSplit) 24.sp else 26.sp)
             Text(
                 text = "连接飞牛影视，开启你的私人影院",
                 fontSize = 12.5.sp,
@@ -113,12 +104,32 @@ fun HomeGuestView(
                 textAlign = TextAlign.Center,
             )
         }
+    }
 
-        Spacer(modifier = Modifier.weight(0.5f))
+    val versionBlock: @Composable () -> Unit = {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = "AniBox Design by 彩奈  v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.text2,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "编译时间 ${BuildConfig.BUILD_TIME}",
+                fontSize = 12.sp,
+                color = palette.text3,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
 
-        // 2. 能力介绍与主操作液态玻璃卡片
+    val actionCard: @Composable (Modifier) -> Unit = { cardModifier ->
         GlassCard(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = cardModifier,
             cornerRadius = 20.dp,
             strong = true,
         ) {
@@ -126,7 +137,7 @@ fun HomeGuestView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 15.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (layout.isCompactLandscape) 8.dp else 10.dp),
             ) {
                 GuestFeatureRow(
                     icon = Icons.Rounded.VideoLibrary,
@@ -200,28 +211,48 @@ fun HomeGuestView(
                 }
             }
         }
+    }
 
-        Spacer(modifier = Modifier.weight(0.5f))
-
-        // 3. 底部品牌署名与版本编译时间信息（固定一屏内展示）
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                text = "AniBox Design by 彩奈  v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.text2,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = "编译时间 ${BuildConfig.BUILD_TIME}",
-                fontSize = 10.sp,
-                color = palette.text3,
-                textAlign = TextAlign.Center,
-            )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .displayCutoutPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = if (useLandscapeSplit) 28.dp else 20.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (useLandscapeSplit) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 920.dp),
+                horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(0.95f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    brandBlock()
+                    versionBlock()
+                }
+                actionCard(Modifier.weight(1.15f))
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                brandBlock()
+                actionCard(Modifier.fillMaxWidth())
+                versionBlock()
+            }
         }
     }
 }
@@ -265,7 +296,7 @@ private fun GuestFeatureRow(
             )
             Text(
                 text = subtitle,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = palette.text2,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

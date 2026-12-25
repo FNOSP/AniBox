@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.runtime.Composable
@@ -38,6 +39,7 @@ fun ProfileSettingsDialog(
     onOpenPlaybackSettings: () -> Unit,
     onOpenDanmakuSettings: () -> Unit,
     onOpenSubtitleApiSettings: () -> Unit,
+    onOpenDeviceShell: () -> Unit = {},
     onOpenRatingDisplay: () -> Unit,
     onOpenBackupRestore: () -> Unit,
     onOpenDiagnosticsLab: () -> Unit,
@@ -89,6 +91,14 @@ fun ProfileSettingsDialog(
         Column {
             SettingsSectionTitle("显示")
             SettingsGroupCard {
+                SettingsGroupRow(
+                    icon = Icons.Rounded.Smartphone,
+                    iconBgColor = Color(0xFF30D158),
+                    title = "设备与交互",
+                    subtitle = "全屏沉浸、导航栏布局与屏幕方向",
+                    onClick = onOpenDeviceShell,
+                )
+                SettingsCardDivider()
                 SettingsGroupSegmentedRow(
                     icon = Icons.Rounded.Palette,
                     iconBgColor = Color(0xFF636366),

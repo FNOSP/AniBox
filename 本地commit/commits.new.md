@@ -26733,3 +26733,21 @@ esourcespp.asar`
      - 为 `bili_account.rs` 与 `danmaku/diagnose.rs` 复用全局 `OnceLock<reqwest::Client>` 连接池 + 请求级超时。
 - 主要文件：`src/components/webrs/{WebrsPanel,WebrsSourceManagerModal,WebrsCaptchaModal,webrsTypes}.ts(x)`、`src/components/feedback/{FeedbackPanel,FeedbackTicketsTab,FeedbackThreadView,FeedbackDiagTab,feedbackShared}.ts(x)`、`src/components/history/{WatchHistoryView,HistoryStatsAndHeat,HistoryItemsViews,HistoryDetailModal,historyShared}.tsx`、`src/components/discover/blindbox/{BlindBoxStageEngine,meshGradient}.ts`、`src-tauri/src/commands/{media.rs,media/*,playback.rs,playback/*}`、`src-tauri/src/{mpv,bili_account,danmaku/diagnose}.rs`、`本地commit/commits.new.md`
 - 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（835ms，入口主包 348.30 kB / gzip 94.02 kB）；`cargo test --lib` 0 新增警告、全量 711 passed / 0 failed（20 ignored）。
+
+
+## lc-3096
+
+- 时间：2026-12-25 23:58
+- 摘要：
+  1. Rust 后端五大业务巨石模块深度分层解耦（17,720 行拆为高内聚子模块树，原门面入口 100% 保持外部导出与 Tauri 命令路径兼容，全部单测完整保留）：
+     - `webrs.rs`（4,802 行 → 25 行门面）：拆出 `webrs/{rules,xpath,search,catalog,sniff,tests}.rs`。
+     - `tmdb.rs`（3,716 行 → 24 行门面）：拆出 `tmdb/{client,normalize,commands,tests}.rs`。
+     - `player.rs`（3,203 行 → 35 行门面）：拆出 `player/{detect,mpv_launch,quality,potplayer,tests}.rs`，并加固 `mpv_launch`/`potplayer` 中 4 处生产 `.lock().unwrap()` 防锁中毒 panic。
+     - `update.rs`（3,123 行 → 27 行门面）：拆出 `update/{version,source,overlay,download,tests}.rs`，并将 `update::source::client()` 升级为 `OnceLock<reqwest::Client>` 全局连接池复用，消除更新检测、多源测速与安装包下载每次重建 TLS 与连接池的开销。
+     - `cloud.rs`（2,879 行 → 21 行门面）：拆出 `cloud/{core,auth,media,tests}.rs`。
+     - `commands/playback.rs`：将仅单测使用的 `playlist::*` 重导出收窄至 `#[cfg(test)]` 消除非测试编译警告。
+  2. 非首屏大型 CSS 级联安全按需下沉（零样式回归）：
+     - 经全量跨页选择器与 `67-capsule-glass.css` / `71-widescreen-adapt.css` 级联覆盖审计，将 `33-feedback.css` 中的全局轻提示（`.side-toast.fb-toast`/`.app-toast*`）提取至 `14-sidebar-foot.css`，并将 `71-widescreen-adapt.css` 中对应的 1600px+/1840px+ 宽屏规则内聚转移至各页面 CSS 末尾，杜绝异步注入覆盖宽屏适配。
+     - 将 17 份纯非首屏大型样式（`10-login`、`30-bgmac`、`31-rating-widget`、`33-feedback`、`40-movie-hero`、`44-update`、`48-javhub`、`53-gallery`、`59-polaris-tracking`、`60-blindbox-pack`、`61-tg-channel`、`64-netdisk`、`65-resource`、`74-sponsor-modal`、`78-smart-skip`、`79-discover-iptv`、`80-discover-duanju`）从 `src/styles/index.css` 移至对应懒加载路由组件按需加载，首屏 `index-*.css` 从 **795.31 kB（gzip 132.25 kB）** 骤降至 **534.18 kB（gzip 88.65 kB）**（瘦身 **261.13 kB / -32.8%**）。
+- 主要文件：`src-tauri/src/{webrs.rs,webrs/*,tmdb.rs,tmdb/*,player.rs,player/*,update.rs,update/*,cloud.rs,cloud/*,commands/playback.rs}`、`src/styles/{index,14-sidebar-foot,33-feedback,40-movie-hero,59-polaris-tracking,60-blindbox-pack,61-tg-channel,64-netdisk,65-resource,71-widescreen-adapt}.css`、对应 22 个懒加载路由/弹窗 TSX 文件、`本地commit/commits.new.md`
+- 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（621ms，首屏主 CSS 534.18 kB / gzip 88.65 kB，入口主 JS 348.68 kB / gzip 94.23 kB）；`cargo test --lib` 0 新增警告、全量 711 passed / 0 failed（20 ignored）。

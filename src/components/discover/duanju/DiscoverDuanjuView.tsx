@@ -17,6 +17,7 @@ import { useRefresh } from "../../../hooks/useRefresh";
 import { showAppToast } from "../../../lib/metaApply";
 import { DuanjuDetailModal } from "./DuanjuDetailModal";
 import { DuanjuContinueRail, DuanjuHistoryView } from "./DuanjuHistorySection";
+import { parseDuanjuFilterRows } from "./filters";
 import {
   clearDuanjuRecents,
   loadDuanjuFavs,
@@ -209,40 +210,22 @@ export function DiscoverDuanjuView({
     void loadList(false);
   }, [active, mode, genre, filters, submittedQuery]);
 
-  // 分类筛选行
+  // 服务就绪后即拉取当前剧种的全量多维分类筛选（不限于 browse 态，点开折叠抽屉直接可用）
   useEffect(() => {
-    if (!active || mode !== "browse" || nasStatus?.status !== "ready") return;
+    if (!active || nasStatus?.status !== "ready") return;
     let alive = true;
-    invoke<any>("nas_duanju_api", { path: "/filters", query: { genre } })
+    invoke<unknown>("nas_duanju_api", { path: "/filters", query: { genre } })
       .then((d) => {
         if (!alive) return;
-        const rows = Array.isArray(d?.rows) ? d.rows : [];
-        setFilterRows(
-          rows
-            .map((r: any) => ({
-              key: String(r?.key || r?.field || ""),
-              name: String(r?.name || r?.label || ""),
-              options: Array.isArray(r?.options)
-                ? r.options.map((o: any) =>
-                    typeof o === "string"
-                      ? { value: o, label: o }
-                      : {
-                          value: String(o?.value ?? o?.name ?? ""),
-                          label: String(o?.label ?? o?.name ?? o?.value ?? ""),
-                        },
-                  )
-                : [],
-            }))
-            .filter((r: NasDuanjuFilterRow) => r.key && r.options.length > 0),
-        );
+        setFilterRows(parseDuanjuFilterRows(d));
       })
       .catch(() => {
-        if (alive) setFilterRows([]);
+        if (alive) setFilterRows(parseDuanjuFilterRows(null));
       });
     return () => {
       alive = false;
     };
-  }, [active, mode, genre, nasStatus?.status]);
+  }, [active, genre, nasStatus?.status]);
 
   // NAS 配置变更时立即重刷
   useEffect(() => {
@@ -538,51 +521,70 @@ export function DiscoverDuanjuView({
             })}
           </div>
 
-          {!submittedQuery && (mode === "latest" || mode === "browse") && nasStatus?.status === "ready" && (
+          {nasStatus?.status === "ready" && (
             <div className="hg-subbar">
               <div className="hg-sub-row">
-                {GENRES.map((g) => (
+                <span className="hg-filter-name">剧种</span>
+                {GENRES.map((g) => {
+                  const genreActive = !submittedQuery && (mode === "latest" || mode === "browse") && genre === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      className={`hg-chip is-sm${genreActive ? " on" : ""}`}
+                      onClick={() => {
+                        setSubmittedQuery("");
+                        setGenre(g.id);
+                        setFilters({});
+                        if (mode !== "latest" && mode !== "browse") setMode("browse");
+                      }}
+                    >
+                      {g.label}
+                    </button>
+                  );
+                })}
+                {activeFilterCount > 0 && (
                   <button
-                    key={g.id}
                     type="button"
-                    className={`hg-chip is-sm${genre === g.id ? " on" : ""}`}
+                    className="hg-reset-btn"
                     onClick={() => {
-                      setGenre(g.id);
                       setFilters({});
                     }}
                   >
-                    {g.label}
-                  </button>
-                ))}
-                {activeFilterCount > 0 && (
-                  <button type="button" className="hg-reset-btn" onClick={() => setFilters({})}>
                     重置筛选
                   </button>
                 )}
               </div>
-              {mode === "browse" &&
-                filterRows.slice(0, 3).map((row) => (
-                  <div key={row.key} className="hg-sub-row">
-                    <span className="hg-filter-name">{row.name}</span>
+              {filterRows.map((row) => (
+                <div key={row.key} className="hg-sub-row">
+                  <span className="hg-filter-name">{row.name}</span>
+                  <button
+                    type="button"
+                    className={`hg-chip is-sm${!submittedQuery && mode === "browse" && !filters[row.key] ? " on" : ""}`}
+                    onClick={() => {
+                      setSubmittedQuery("");
+                      if (mode !== "browse") setMode("browse");
+                      setFilters((prev) => ({ ...prev, [row.key]: "" }));
+                    }}
+                  >
+                    全部
+                  </button>
+                  {row.options.map((opt) => (
                     <button
+                      key={opt.value}
                       type="button"
-                      className={`hg-chip is-sm${!filters[row.key] ? " on" : ""}`}
-                      onClick={() => setFilters((prev) => ({ ...prev, [row.key]: "" }))}
+                      className={`hg-chip is-sm${!submittedQuery && mode === "browse" && filters[row.key] === opt.value ? " on" : ""}`}
+                      onClick={() => {
+                        setSubmittedQuery("");
+                        if (mode !== "browse") setMode("browse");
+                        setFilters((prev) => ({ ...prev, [row.key]: opt.value }));
+                      }}
                     >
-                      全部
+                      {opt.label}
                     </button>
-                    {row.options.slice(0, 18).map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        className={`hg-chip is-sm${filters[row.key] === opt.value ? " on" : ""}`}
-                        onClick={() => setFilters((prev) => ({ ...prev, [row.key]: opt.value }))}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                ))}
+                  ))}
+                </div>
+              ))}
             </div>
           )}
         </div>

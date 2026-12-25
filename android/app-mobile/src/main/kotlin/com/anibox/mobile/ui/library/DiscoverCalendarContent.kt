@@ -63,6 +63,7 @@ import com.anibox.core.model.FnMediaItem
 import com.anibox.core.model.FnSession
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.mobile.ui.components.FnPosterImage
+import com.anibox.mobile.ui.components.rememberAppStarted
 import com.anibox.mobile.ui.theme.AniBoxColors
 import com.anibox.mobile.ui.theme.glasmioPressScale
 import kotlinx.coroutines.delay
@@ -113,8 +114,11 @@ fun DiscoverCalendarContent(
     val today = remember { LocalDate.now() }
     val todayWeekday = today.dayOfWeek.value
     val weekStart = remember(today) { mondayOfWeek(today) }
+    val isAppStarted = rememberAppStarted()
     var nowTime by remember { mutableStateOf(LocalTime.now()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isAppStarted) {
+        if (!isAppStarted) return@LaunchedEffect
+        nowTime = LocalTime.now()
         while (true) {
             delay(60_000L)
             nowTime = LocalTime.now()

@@ -209,7 +209,49 @@ class DandanplayClient(
         )
     }
 
-    private fun signedGet(path: String, query: String): JsonObject? {
+    /**
+     * 通过自建 danmu_api 端点按视频直链拉取原生弹幕（如红果短剧 `https://hongguoduanju.com/player/{seriesId}/{vid}`）：
+     * - 绕过剧名模糊搜索，零误匹配直拉对应单集原生弹幕，且自动命中服务端 L2 缓存；
+     * - 官方 api.dandanplay.net 不支持按 URL 直拉，自动跳过返回空结果。
+     */
+    suspend fun fetchCommentsByUrl(
+        videoUrl: String,
+        animeTitle: String = "",
+        episodeTitle: String = "",
+        readTimeoutSec: Long = 30L,
+    ): DandanplayMatchResult = withContext(Dispatchers.IO) {
+        val cleanUrl = videoUrl.trim()
+        if (!isConfigured || isOfficialDandanplay || cleanUrl.isEmpty()) {
+            return@withContext DandanplayMatchResult(
+                animeTitle = animeTitle,
+                episodeTitle = episodeTitle,
+                statusNote = "当前源不支持链接直拉",
+            )
+        }
+        val encoded = URLEncoder.encode(cleanUrl, "UTF-8")
+        val commentRoot = signedGet(
+            path = "/api/v2/comment",
+            query = "url=$encoded&format=json",
+            readTimeoutSec = readTimeoutSec,
+        ) ?: return@withContext DandanplayMatchResult(
+            animeTitle = animeTitle,
+            episodeTitle = episodeTitle,
+            statusNote = "弹幕直拉失败",
+        )
+        val comments = commentRoot["comments"] as? JsonArray ?: JsonArray(emptyList())
+        val items = parseComments(comments)
+        DandanplayMatchResult(
+            animeTitle = animeTitle,
+            episodeTitle = episodeTitle,
+            items = items,
+            statusNote = if (items.isNotEmpty()) "已加载 ${items.size} 条弹幕" else "该集暂无弹幕",
+            sourceBaseUrl = normalizedBaseUrl,
+            sourceToken = token,
+            sourceName = sourceName,
+        )
+    }
+
+    private fun signedGet(path: String, query: String, readTimeoutSec: Long? = null): JsonObject? {
         val cleanToken = token.trim().trim('/')
         val effectiveBase = if (
             !isOfficialDandanplay &&
@@ -236,8 +278,13 @@ class DandanplayClient(
             rb.header("Authorization", "Bearer $cleanToken")
         }
         val req = rb.build()
+        val client = if (readTimeoutSec != null && readTimeoutSec > 0L) {
+            http.newBuilder().readTimeout(readTimeoutSec, TimeUnit.SECONDS).build()
+        } else {
+            http
+        }
         return runCatching {
-            http.newCall(req).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string().orEmpty()
                 if (body.isBlank()) null else json.parseToJsonElement(body).jsonObject

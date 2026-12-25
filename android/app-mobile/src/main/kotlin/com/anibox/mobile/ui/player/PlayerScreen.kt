@@ -91,6 +91,7 @@ import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.player.MpvPlayerController
 import com.anibox.core.player.PlaybackEngineMode
 import com.anibox.mobile.ui.components.MediaActionStateBus
+import com.anibox.mobile.ui.components.rememberAppStarted
 import com.anibox.mobile.BuildConfig
 import com.anibox.mobile.player.BackgroundAudioService
 import com.anibox.mobile.player.DanmakuOverlay
@@ -136,6 +137,7 @@ fun FullPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val isAppStarted = rememberAppStarted()
     val scope = rememberCoroutineScope()
     val state by controller.state.collectAsState()
     val danmakuSourceSettings = remember(context) {
@@ -389,16 +391,16 @@ fun FullPlayerScreen(
     }
 
     // 实时同步画中画参数（动态宽高比、播放/暂停动作按钮、Android 12+ 自动进入小窗与无缝缩放区域）
-    LaunchedEffect(activity, state.videoWidth, state.videoHeight, state.isPlaying, isExiting, videoBoundsRect) {
+    LaunchedEffect(activity, isAppStarted, state.videoWidth, state.videoHeight, state.isPlaying, isExiting, isInPipMode, playerPref.backgroundAudioEnabled, videoBoundsRect) {
         if (isExiting) {
             PlayerPipHelper.disableAutoEnter(activity)
-        } else {
+        } else if (isAppStarted || isInPipMode) {
             PlayerPipHelper.updateParamsSafely(
                 activity = activity,
                 videoWidth = state.videoWidth,
                 videoHeight = state.videoHeight,
                 isPlaying = state.isPlaying,
-                autoEnter = state.isPlaying,
+                autoEnter = state.isPlaying && !playerPref.backgroundAudioEnabled,
                 sourceRectHint = videoBoundsRect,
             )
         }
@@ -1021,10 +1023,26 @@ fun FullPlayerScreen(
     // 自动匹配锁定标记与持久化记忆：用户手动匹配当前集后永久记忆，下次进入自动恢复
     val danmakuMatchMemoryStore = remember(context) { DanmakuMatchMemoryStore(context) }
     var manualMatchedKey by remember { mutableStateOf<String?>(null) }
+    val activeDirectDanmakuUrl = remember(onlinePlayContext, activeOnlineIndex) {
+        onlinePlayContext?.danmakuDirectUrlAt(activeOnlineIndex)
+    }
 
-    // 真实弹幕自动匹配：离线缓存优先加载随视频打包的本地弹幕，其次恢复该集已记忆的手动匹配，否则按剧名 + 季/集号并发拉取
-    LaunchedEffect(currentGuid, activeDirectRequest?.url, seriesTitle, activeSeasonNum, activeEpisodeNum, activePlayInfo?.isLive, danmakuReloadTick) {
-        val activeKey = currentGuid ?: activeDirectRequest?.url.orEmpty()
+    // 真实弹幕自动匹配：离线缓存 -> 已记忆匹配 -> 红果短剧原生直链（零误匹配） -> 常规剧名+集号并发拉取
+    LaunchedEffect(
+        currentGuid,
+        activeDirectRequest?.url,
+        activeDirectDanmakuUrl,
+        seriesTitle,
+        activeSeasonNum,
+        activeEpisodeNum,
+        activePlayInfo?.isLive,
+        danmakuReloadTick,
+    ) {
+        val activeKey = if (onlinePlayContext?.directStreamMode == true) {
+            activeDirectDanmakuUrl ?: activeDirectRequest?.url ?: currentGuid.orEmpty()
+        } else {
+            currentGuid ?: activeDirectRequest?.url.orEmpty()
+        }
         if (manualMatchedKey != null && manualMatchedKey == activeKey) {
             return@LaunchedEffect
         }
@@ -1082,19 +1100,69 @@ fun FullPlayerScreen(
                 return@LaunchedEffect
             }
         }
-        val queryTitle = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() })
-        if (queryTitle.isBlank()) return@LaunchedEffect
-        danmakuItems = emptyList()
+
         val enabledCustom = buildList {
+            nasServiceStore.effectiveDanmakuSource()?.let { nasSrc ->
+                add(nasSrc)
+            }
             danmakuSourceSettings.customSources
                 .filter { it.enabled && it.baseUrl.isNotBlank() }
-                .forEach { add(it) }
-            nasServiceStore.effectiveDanmakuSource()?.let { nasSrc ->
-                if (none { it.baseUrl.trimEnd('/') == nasSrc.baseUrl.trimEnd('/') }) {
-                    add(0, nasSrc)
+                .forEach { src ->
+                    if (none { it.baseUrl.trimEnd('/') == src.baseUrl.trimEnd('/') }) {
+                        add(src)
+                    }
+                }
+        }
+
+        // 红果短剧原生弹幕直拉：将当前集 seriesId + vid 直发至 NAS 内置 danmu_api 的 hongguo 源，绕过剧名搜名与 SOURCE_ORDER 限制
+        if (!activeDirectDanmakuUrl.isNullOrBlank()) {
+            danmakuItems = emptyList()
+            danmakuStatus = "正在拉取红果弹幕..."
+            danmakuMatchTitle = ""
+            val epLabel = episodeTag.ifBlank { "第 $activeEpisodeNum 集" }
+            val displayMatchTitle = listOf(seriesTitle, epLabel).filter { it.isNotBlank() }.joinToString("  ")
+            if (enabledCustom.isNotEmpty()) {
+                var emptyConfirmed = false
+                for (src in enabledCustom) {
+                    val res = runCatching {
+                        DandanplayClient(
+                            appId = "",
+                            appSecret = "",
+                            baseUrl = src.baseUrl,
+                            token = src.token,
+                            sourceName = src.name,
+                        ).fetchCommentsByUrl(
+                            videoUrl = activeDirectDanmakuUrl,
+                            animeTitle = seriesTitle,
+                            episodeTitle = epLabel,
+                        )
+                    }.getOrNull()
+                    if (manualMatchedKey != null && manualMatchedKey == activeKey) {
+                        return@LaunchedEffect
+                    }
+                    if (res != null && res.items.isNotEmpty()) {
+                        danmakuItems = res.items
+                        danmakuStatus = "已加载 ${res.items.size} 条弹幕（红果）"
+                        danmakuMatchTitle = displayMatchTitle
+                        Log.i("AniBoxDanmaku", "direct hongguo url=${activeDirectDanmakuUrl.take(96)} -> total=${res.items.size} via=${src.name}")
+                        return@LaunchedEffect
+                    }
+                    if (res != null && res.statusNote == "该集暂无弹幕") {
+                        emptyConfirmed = true
+                    }
+                }
+                if (emptyConfirmed) {
+                    danmakuStatus = "该集暂无弹幕"
+                    danmakuMatchTitle = displayMatchTitle
+                    Log.i("AniBoxDanmaku", "direct hongguo url=${activeDirectDanmakuUrl.take(96)} -> empty")
+                    return@LaunchedEffect
                 }
             }
         }
+
+        val queryTitle = cleanSeriesQuery(seriesTitle.ifBlank { activePlayInfo?.title.orEmpty() })
+        if (queryTitle.isBlank()) return@LaunchedEffect
+        danmakuItems = emptyList()
         danmakuStatus = "正在匹配弹幕..."
         danmakuMatchTitle = ""
 
@@ -1157,6 +1225,8 @@ fun FullPlayerScreen(
                 "已加载 ${mergedList.size} 条弹幕（含自建源 +$customCount）"
             mergedList.isNotEmpty() ->
                 "已加载 ${mergedList.size} 条弹幕"
+            !activeDirectDanmakuUrl.isNullOrBlank() && enabledCustom.isEmpty() ->
+                "需开启 NAS 弹幕源"
             else -> {
                 val customNote = customResults.firstOrNull { it.statusNote.isNotBlank() }?.statusNote.orEmpty()
                 val primaryNote = primaryRes?.statusNote.orEmpty()
@@ -1175,27 +1245,28 @@ fun FullPlayerScreen(
         Log.i("AniBoxDanmaku", "match query=$queryTitle S${activeSeasonNum}E${activeEpisodeNum} -> total=${mergedList.size} custom=+$customCount")
     }
 
-    // 直链短剧播放中每 5 秒回写当前集播放进度（断点续播 + 观看历史模块实时同步）
-    LaunchedEffect(onlinePlayContext, activeOnlineIndex) {
+    // 直链短剧播放中每 5 秒回写当前集播放进度（切后台暂停时自动停机，杜绝 cached 态唤醒写盘）
+    val progressReportActive = isAppStarted || isInPipMode || playerPref.backgroundAudioEnabled
+    LaunchedEffect(onlinePlayContext, activeOnlineIndex, progressReportActive) {
         val ctx = onlinePlayContext ?: return@LaunchedEffect
-        if (!ctx.directStreamMode || ctx.onProgressUpdate == null) return@LaunchedEffect
+        if (!ctx.directStreamMode || ctx.onProgressUpdate == null || !progressReportActive) return@LaunchedEffect
         while (true) {
             delay(5_000L)
             val s = controller.state.value
-            if (s.positionSec > 1.0 && activeOnlineIndex >= 0) {
+            if (s.isPlaying && s.positionSec > 1.0 && activeOnlineIndex >= 0) {
                 ctx.onProgressUpdate.invoke(activeOnlineIndex, s.positionSec, s.durationSec)
             }
         }
     }
 
-    // 播放中每 10 秒自动回传进度给飞牛（直播不回传）
-    LaunchedEffect(activePlayInfo?.itemGuid, activePlayInfo?.isLive, session?.token) {
+    // 播放中每 10 秒自动回传进度给飞牛（仅活跃播放时触发，后台暂停态完全静默）
+    LaunchedEffect(activePlayInfo?.itemGuid, activePlayInfo?.isLive, session?.token, progressReportActive) {
         val info = activePlayInfo ?: return@LaunchedEffect
-        if (info.isLive || session == null || repository == null) return@LaunchedEffect
+        if (info.isLive || session == null || repository == null || !progressReportActive) return@LaunchedEffect
         while (true) {
             delay(10_000L)
             val s = controller.state.value
-            if (s.positionSec > 1.0 && s.durationSec > 1.0) {
+            if (s.isPlaying && s.positionSec > 1.0 && s.durationSec > 1.0) {
                 MediaActionStateBus.recordProgress(info.itemGuid, s.positionSec, s.durationSec)
                 repository.reportPlayProgress(session, info, s.positionSec, s.durationSec)
                     .onSuccess { onProgressReported() }
@@ -1250,14 +1321,29 @@ fun FullPlayerScreen(
         systemHooks.install()
         onDispose { systemHooks.release() }
     }
-    LaunchedEffect(seriesTitle, episodeTag, episodeTitle, state.durationSec) {
+    LaunchedEffect(isAppStarted, isInPipMode, playerPref.backgroundAudioEnabled) {
+        val suspendHooks = !isAppStarted && !isInPipMode && !playerPref.backgroundAudioEnabled
+        systemHooks.setBackgroundSuspended(suspendHooks)
+        if (suspendHooks) {
+            val ctx = onlinePlayContext
+            if (ctx != null && ctx.directStreamMode && activeOnlineIndex >= 0) {
+                val s = controller.state.value
+                if (s.positionSec > 1.0) {
+                    ctx.onProgressUpdate?.invoke(activeOnlineIndex, s.positionSec, s.durationSec)
+                }
+            }
+        }
+    }
+    LaunchedEffect(seriesTitle, episodeTag, episodeTitle, state.durationSec, isAppStarted, isInPipMode, playerPref.backgroundAudioEnabled) {
+        if (!isAppStarted && !isInPipMode && !playerPref.backgroundAudioEnabled) return@LaunchedEffect
         val title = listOf(seriesTitle, episodeTag, episodeTitle)
             .filter { it.isNotBlank() }
             .distinct()
             .joinToString("  ")
         systemHooks.updateMetadata(title, state.durationSec)
     }
-    LaunchedEffect(state.isPlaying, state.speed, nextEpisode?.guid, activeOnlineIndex) {
+    LaunchedEffect(state.isPlaying, state.speed, nextEpisode?.guid, activeOnlineIndex, isAppStarted, isInPipMode, playerPref.backgroundAudioEnabled) {
+        if (!isAppStarted && !isInPipMode && !playerPref.backgroundAudioEnabled) return@LaunchedEffect
         val hasNext = if (onlinePlayContext != null) {
             (activeOnlineIndex + 1) in onlinePlayContext.episodes.indices
         } else {

@@ -33,6 +33,7 @@ class PlayerSystemHooks(
     private var noisyRegistered = false
     private var hasFocus = false
     private var resumeOnFocusGain = false
+    private var backgroundSuspended = false
     private var lastTitle = ""
     private var lastDurationMs = 0L
 
@@ -100,16 +101,44 @@ class PlayerSystemHooks(
             }.getOrNull()
         }
         if (!noisyRegistered) {
-            runCatching {
-                val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    appContext.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    @Suppress("DEPRECATION")
-                    appContext.registerReceiver(noisyReceiver, filter)
-                }
-                noisyRegistered = true
+            registerNoisyReceiver()
+        }
+    }
+
+    private fun registerNoisyReceiver() {
+        if (noisyRegistered) return
+        runCatching {
+            val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.registerReceiver(noisyReceiver, filter)
             }
+            noisyRegistered = true
+        }
+    }
+
+    private fun unregisterNoisyReceiver() {
+        if (!noisyRegistered) return
+        runCatching { appContext.unregisterReceiver(noisyReceiver) }
+        noisyRegistered = false
+    }
+
+    /**
+     * 退到后台且非 PiP / 非后台音频播放时挂起 MediaSession、AudioFocus 与广播接收器，
+     * 防止进程进入 cached 态后继续收发系统媒体 Binder 流量。
+     */
+    fun setBackgroundSuspended(suspended: Boolean) {
+        if (backgroundSuspended == suspended) return
+        backgroundSuspended = suspended
+        if (suspended) {
+            abandonFocus()
+            unregisterNoisyReceiver()
+            runCatching { mediaSession?.isActive = false }
+        } else {
+            registerNoisyReceiver()
+            runCatching { mediaSession?.isActive = true }
         }
     }
 
@@ -154,6 +183,7 @@ class PlayerSystemHooks(
     }
 
     fun updateMetadata(title: String, durationSec: Double) {
+        if (backgroundSuspended) return
         val clean = title.trim()
         val durMs = (durationSec.coerceAtLeast(0.0) * 1000.0).toLong()
         if (clean == lastTitle && kotlin.math.abs(durMs - lastDurationMs) < 1500L) return
@@ -175,6 +205,7 @@ class PlayerSystemHooks(
         speed: Double,
         hasNext: Boolean,
     ) {
+        if (backgroundSuspended) return
         if (isPlaying) {
             requestFocus()
         }
@@ -198,11 +229,9 @@ class PlayerSystemHooks(
     }
 
     fun release() {
+        backgroundSuspended = false
         abandonFocus()
-        if (noisyRegistered) {
-            runCatching { appContext.unregisterReceiver(noisyReceiver) }
-            noisyRegistered = false
-        }
+        unregisterNoisyReceiver()
         runCatching {
             mediaSession?.isActive = false
             mediaSession?.release()

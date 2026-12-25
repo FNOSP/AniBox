@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anibox.mobile.ui.components.rememberAppStarted
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -80,10 +81,12 @@ fun ReaderStatusFooterBar(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val isAppStarted = rememberAppStarted()
     var clockText by remember { mutableStateOf("") }
     var batteryPct by remember { mutableIntStateOf(-1) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isAppStarted) {
+        if (!isAppStarted) return@LaunchedEffect
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         while (true) {
             clockText = fmt.format(Date())

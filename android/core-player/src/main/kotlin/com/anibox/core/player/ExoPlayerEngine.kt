@@ -85,22 +85,35 @@ class ExoPlayerEngine(
         override fun run() {
             if (!active) return
             val p = player ?: return
-            val posSec = p.currentPosition.coerceAtLeast(0L) / 1000.0
-            val durSec = p.duration.takeIf { it != C.TIME_UNSET && it > 0L }?.let { it / 1000.0 } ?: 0.0
             val isPlaying = p.isPlaying
             val isBuffering = p.playbackState == Player.STATE_BUFFERING
+            val posSec = p.currentPosition.coerceAtLeast(0L) / 1000.0
+            val durSec = p.duration.takeIf { it != C.TIME_UNSET && it > 0L }?.let { it / 1000.0 } ?: 0.0
             emitSnapshot(
                 currentSnapshot.copy(
                     positionSec = posSec,
                     durationSec = durSec,
                     isPlaying = isPlaying,
                     isBuffering = isBuffering,
-                    isLoading = p.playbackState == Player.STATE_BUFFERING && !isPlaying && posSec <= 0.1,
+                    isLoading = isBuffering && !isPlaying && posSec <= 0.1,
                     eofReached = p.playbackState == Player.STATE_ENDED,
                 )
             )
-            mainHandler.postDelayed(this, 250L)
+            // 仅在活跃播放或缓冲态继续定时采样；暂停/结束后立即停表，避免切后台 cached 态每 250ms 空转唤醒
+            if (isPlaying || isBuffering) {
+                mainHandler.postDelayed(this, 250L)
+            }
         }
+    }
+
+    private fun startProgressPoller() {
+        if (!active) return
+        mainHandler.removeCallbacks(progressPoller)
+        mainHandler.post(progressPoller)
+    }
+
+    private fun stopProgressPoller() {
+        mainHandler.removeCallbacks(progressPoller)
     }
 
     private val listener = object : Player.Listener {
@@ -110,6 +123,7 @@ class ExoPlayerEngine(
             when (playbackState) {
                 Player.STATE_BUFFERING -> {
                     emitSnapshot(currentSnapshot.copy(isBuffering = true, isLoading = p.currentPosition <= 100L))
+                    startProgressPoller()
                 }
                 Player.STATE_READY -> {
                     val durSec = p.duration.takeIf { it != C.TIME_UNSET && it > 0L }?.let { it / 1000.0 } ?: 0.0
@@ -123,8 +137,10 @@ class ExoPlayerEngine(
                             error = null,
                         )
                     )
+                    if (p.isPlaying) startProgressPoller() else stopProgressPoller()
                 }
                 Player.STATE_ENDED -> {
+                    stopProgressPoller()
                     emitSnapshot(
                         currentSnapshot.copy(
                             isLoading = false,
@@ -134,13 +150,20 @@ class ExoPlayerEngine(
                         )
                     )
                 }
-                Player.STATE_IDLE -> Unit
+                Player.STATE_IDLE -> {
+                    stopProgressPoller()
+                }
             }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (!active) return
             emitSnapshot(currentSnapshot.copy(isPlaying = isPlaying))
+            if (isPlaying || player?.playbackState == Player.STATE_BUFFERING) {
+                startProgressPoller()
+            } else {
+                stopProgressPoller()
+            }
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -205,6 +228,7 @@ class ExoPlayerEngine(
     }
 
     private fun emitSnapshot(next: ExoSnapshot) {
+        if (next == currentSnapshot) return
         currentSnapshot = next
         onStateSnapshot(next)
     }
@@ -362,8 +386,7 @@ class ExoPlayerEngine(
                 p.seekTo(startMs)
             }
             p.playWhenReady = true
-            mainHandler.removeCallbacks(progressPoller)
-            mainHandler.post(progressPoller)
+            startProgressPoller()
         }
     }
 
@@ -374,16 +397,19 @@ class ExoPlayerEngine(
                 p.seekTo(0L)
                 p.playWhenReady = true
                 emitSnapshot(currentSnapshot.copy(eofReached = false, isPlaying = true, positionSec = 0.0))
+                startProgressPoller()
                 return@runOnMain
             }
             val nextPlay = !p.playWhenReady
             p.playWhenReady = nextPlay
             emitSnapshot(currentSnapshot.copy(isPlaying = nextPlay))
+            if (nextPlay) startProgressPoller() else stopProgressPoller()
         }
     }
 
     fun pause() {
         runOnMain {
+            stopProgressPoller()
             player?.playWhenReady = false
             emitSnapshot(currentSnapshot.copy(isPlaying = false))
         }
@@ -393,6 +419,7 @@ class ExoPlayerEngine(
         runOnMain {
             player?.playWhenReady = true
             emitSnapshot(currentSnapshot.copy(isPlaying = true))
+            startProgressPoller()
         }
     }
 

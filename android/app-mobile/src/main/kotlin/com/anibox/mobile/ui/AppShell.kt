@@ -296,6 +296,24 @@ fun AppShell(
                 kind = TvboxSourceKind.ANI_JSON_API,
                 api = "",
             )
+            val sid = djSess.seriesId.trim()
+            val danmakuUrls = djSess.episodes.map { e ->
+                val vid = e.vid.trim()
+                if (sid.isNotEmpty() && vid.isNotEmpty() && sid.all { it.isDigit() } && vid.all { it.isDigit() }) {
+                    val durSec = when {
+                        e.duration > 36_000 -> e.duration / 1000
+                        e.duration > 0 -> e.duration
+                        else -> 0
+                    }
+                    if (durSec > 0) {
+                        "https://hongguoduanju.com/player/$sid/$vid?id=hongguo:v1:$sid:$vid:$durSec"
+                    } else {
+                        "https://hongguoduanju.com/player/$sid/$vid"
+                    }
+                } else {
+                    ""
+                }
+            }
             val onlineCtx = OnlinePlayContext(
                 workTitle = djSess.seriesTitle,
                 source = dummySource,
@@ -306,6 +324,7 @@ fun AppShell(
                 currentIndex = safeIdx,
                 directStreamMode = true,
                 preferDirectEngine = true,
+                danmakuDirectUrls = danmakuUrls,
                 onPrewarmNext = { nextIdx ->
                     val nextVid = djSess.episodes.getOrNull(nextIdx)?.vid
                     if (!nextVid.isNullOrBlank()) {

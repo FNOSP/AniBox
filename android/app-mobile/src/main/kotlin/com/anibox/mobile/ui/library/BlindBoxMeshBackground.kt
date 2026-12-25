@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.lerp
+import com.anibox.mobile.ui.components.rememberAppStarted
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
@@ -118,10 +119,11 @@ fun BlindBoxMeshBackground(
     val c2 = colors.getOrElse(2) { BLIND_BOX_STAGE_MESH_PALETTE[2] }
     val c3 = colors.getOrElse(3) { BLIND_BOX_STAGE_MESH_PALETTE[3] }
 
+    val isAppStarted = rememberAppStarted()
     var elapsedSec by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(active) {
-        if (!active) return@LaunchedEffect
+    LaunchedEffect(active, isAppStarted) {
+        if (!active || !isAppStarted) return@LaunchedEffect
         var lastNs = 0L
         var accumNs = 0L
         val frameStepNs = 33_333_333L // 30fps，与桌面端一致

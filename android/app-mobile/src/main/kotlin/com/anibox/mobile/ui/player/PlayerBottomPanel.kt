@@ -184,8 +184,10 @@ fun PlayerBottomPanel(
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val isWide = maxWidth >= 500.dp
-            if (isWide) {
+            val panelWidth = maxWidth
+            val isCompactSingleRow = !showTrackAndSkipControls && !hasVersions && !showBitrate && panelWidth >= 240.dp
+            val useSingleRow = panelWidth >= 500.dp || isCompactSingleRow
+            if (useSingleRow) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     LeftGroupButtons(
                         danmakuEnabled = danmakuEnabled,
@@ -200,6 +202,7 @@ fun PlayerBottomPanel(
                         isPlaying = isPlaying,
                         speed = speed,
                         hasNextEpisode = hasNextEpisode,
+                        compact = isCompactSingleRow && panelWidth < 360.dp,
                         onTogglePause = onTogglePause,
                         onOpenSpeed = {
                             onInteraction()
@@ -374,6 +377,7 @@ private fun CenterTransportButtons(
     isPlaying: Boolean,
     speed: Double,
     hasNextEpisode: Boolean,
+    compact: Boolean = false,
     onTogglePause: () -> Unit,
     onOpenSpeed: () -> Unit,
     onNextEpisode: () -> Unit,
@@ -387,14 +391,14 @@ private fun CenterTransportButtons(
         DeviceShellPrefStore.ensureLoaded(context)
     }
     val isTabletUi = layout.smallestWidthDp >= 460 || (layout.widthDp >= 840 && layout.heightDp >= 460)
-    val sideBoxW = if (isTabletUi) 56.dp else 42.dp
+    val sideBoxW = if (isTabletUi) 56.dp else if (compact) 38.dp else 42.dp
     val sideBoxH = if (isTabletUi) 48.dp else 38.dp
     val playBtnSize = if (isTabletUi) 56.dp else 44.dp
     val playIconSize = if (isTabletUi) 38.dp else 30.dp
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 18.dp else 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTabletUi) 18.dp else if (compact) 8.dp else 12.dp),
     ) {
         Box(
             modifier = Modifier

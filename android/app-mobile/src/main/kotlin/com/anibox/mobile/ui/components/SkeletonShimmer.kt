@@ -34,8 +34,10 @@ private const val SHIMMER_PERIOD_MS = 1200f
 
 @Composable
 fun ProvideGlobalShimmerClock(content: @Composable () -> Unit) {
+    val isAppStarted = rememberAppStarted()
     val phase = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isAppStarted) {
+        if (!isAppStarted) return@LaunchedEffect
         val start = SystemClock.uptimeMillis()
         while (true) {
             withFrameNanos {
@@ -50,17 +52,19 @@ fun ProvideGlobalShimmerClock(content: @Composable () -> Unit) {
 /**
  * 无独立时钟时，按系统单调时钟取模实时计算相位：
  * - 同屏任意数量的骨架屏天然 100% 同步扫光；
- * - 无骨架屏挂载时零协程、零帧回调，杜绝空转耗电。
+ * - 无骨架屏挂载或退至后台时零协程、零帧回调，杜绝空转耗电。
  */
 @Composable
 private fun rememberLocalShimmerPhase(): MutableFloatState {
     val shared = LocalShimmerPhase.current
     if (shared != null) return shared
+    val isAppStarted = rememberAppStarted()
     val local = remember {
         val ms = SystemClock.uptimeMillis() % SHIMMER_PERIOD_MS.toLong()
         mutableFloatStateOf(ms / SHIMMER_PERIOD_MS)
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isAppStarted) {
+        if (!isAppStarted) return@LaunchedEffect
         while (true) {
             withFrameNanos {
                 val ms = SystemClock.uptimeMillis() % SHIMMER_PERIOD_MS.toLong()

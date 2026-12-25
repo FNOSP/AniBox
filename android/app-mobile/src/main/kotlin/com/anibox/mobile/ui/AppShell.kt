@@ -2,12 +2,13 @@ package com.anibox.mobile.ui
 
 import android.app.Activity
 import android.os.Build
-import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -31,7 +32,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.view.WindowCompat
 import com.anibox.core.model.FnSession
 import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
@@ -43,6 +43,8 @@ import com.anibox.mobile.auth.LocalFnConnectionManager
 import com.anibox.mobile.device.AppContentMode
 import com.anibox.mobile.device.DeviceShellPrefStore
 import com.anibox.mobile.device.StatusBarTone
+import com.anibox.mobile.device.SystemBarsController
+import com.anibox.mobile.ui.components.AniBoxToast
 import com.anibox.mobile.ui.components.AtmosphereBackground
 import com.anibox.mobile.ui.components.BottomNavBar
 import com.anibox.mobile.ui.components.ConfirmDialogHostState
@@ -56,6 +58,7 @@ import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.navigation.AppOverlayHost
 import com.anibox.mobile.ui.navigation.AppRoute
+import com.anibox.mobile.ui.navigation.SideNavRail
 import com.anibox.mobile.ui.navigation.TabletTopCapsule
 import com.anibox.mobile.ui.navigation.buildDuanjuPlayerRoute
 import com.anibox.mobile.ui.novel.NovelDiscoverScreen
@@ -171,7 +174,8 @@ fun AppShell(
     }
 
     val layout = LocalAniBoxLayout.current
-    val useTabletTopCapsule = layout.isTablet
+    val useSideNavRail = layout.useNavigationRail
+    val useTabletTopCapsule = layout.useTabletTopCapsule
     var lastLibraryRoute by remember { mutableStateOf<AppRoute.Library?>(null) }
     var lastOverlayRoute by remember { mutableStateOf<AppRoute?>(null) }
     var lastPlayerRoute by remember { mutableStateOf<AppRoute.Player?>(null) }
@@ -216,22 +220,15 @@ fun AppShell(
         r is AppRoute.Player -> false
         else -> !isDark
     }
-    LaunchedEffect(useDarkStatusBarIcons, useDarkNavBarIcons) {
-        val window = (context as? Activity)?.window ?: return@LaunchedEffect
-        val decor = window.decorView
-        val insetsController = WindowCompat.getInsetsController(window, decor)
-        insetsController.isAppearanceLightStatusBars = useDarkStatusBarIcons
-        insetsController.isAppearanceLightNavigationBars = useDarkNavBarIcons
-        @Suppress("DEPRECATION")
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            var flags = decor.systemUiVisibility
-            flags = if (useDarkStatusBarIcons) {
-                flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-            } else {
-                flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
-            }
-            decor.systemUiVisibility = flags
-        }
+    val immersiveNow = !isInPipMode && (r is AppRoute.Player || deviceShellConfig.immersiveFullscreen)
+    LaunchedEffect(useDarkStatusBarIcons, useDarkNavBarIcons, immersiveNow) {
+        val activity = context as? Activity ?: return@LaunchedEffect
+        SystemBarsController.applySystemBars(
+            activity = activity,
+            immersive = immersiveNow,
+            lightStatusBarIcons = useDarkStatusBarIcons,
+            lightNavBarIcons = useDarkNavBarIcons,
+        )
     }
 
     val tabScrollConnection = remember {
@@ -272,13 +269,13 @@ fun AppShell(
     )
 
     val hideMainNav = (session == null && currentTab == MainTab.HOME && !isNovelMode) ||
-        (!useTabletTopCapsule && currentTab == MainTab.PROFILE && profileSubPageOpen)
+        (!useTabletTopCapsule && !useSideNavRail && currentTab == MainTab.PROFILE && profileSubPageOpen)
     val allowBackdropBlur = when (uiPerfConfig.mode) {
         UiPerformanceMode.SMOOTH -> false
         UiPerformanceMode.QUALITY, UiPerformanceMode.AUTO -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     }
     val shouldRecordBackdrop = allowBackdropBlur && (
-        (!isCoveredBySubRoute && r !is AppRoute.Player && !hideMainNav && !useTabletTopCapsule) ||
+        (!isCoveredBySubRoute && r !is AppRoute.Player && !hideMainNav && !useTabletTopCapsule && !useSideNavRail) ||
             (pendingUpdatePrompt != null && r !is AppRoute.Player) ||
             ((showExitAppConfirm || confirmDialogHost.activeRequest != null || showConnectionDialog) && r !is AppRoute.Player)
         )
@@ -298,16 +295,56 @@ fun AppShell(
         ) {
             val modeTransitionController = LocalModeTransitionController.current
             Box(modifier = Modifier.fillMaxSize()) {
+                val selectOrRefreshTab: (MainTab) -> Unit = { clicked ->
+                    if (clicked == currentTab) {
+                        when (clicked) {
+                            MainTab.HOME -> {
+                                scrollToTopSignal++
+                                homeRefreshSignal++
+                            }
+                            MainTab.DISCOVER -> {
+                                discoverScrollToTopSignal++
+                                discoverRefreshSignal++
+                            }
+                            MainTab.PROFILE -> Unit
+                        }
+                    } else {
+                        currentTab = clicked
+                    }
+                    tabCollapsed = false
+                }
+                val toggleImmersiveFullscreen: () -> Unit = {
+                    val next = !deviceShellConfig.immersiveFullscreen
+                    DeviceShellPrefStore.update(context) { it.copy(immersiveFullscreen = next) }
+                    AniBoxToast.show(
+                        if (next) "已开启全屏沉浸，边缘滑动可呼出系统栏" else "已退出全屏沉浸",
+                    )
+                }
+
                 AtmosphereBackground(
                     modifier = Modifier.graphicsLayer {
                         translationX = size.width * mainParallaxFraction
                     },
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .nestedScroll(tabScrollConnection),
-                    ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (useSideNavRail && !hideMainNav) {
+                            SideNavRail(
+                                activeTab = currentTab,
+                                isDark = isDark,
+                                novelMode = isNovelMode,
+                                immersiveEnabled = deviceShellConfig.immersiveFullscreen,
+                                onSelectTab = selectOrRefreshTab,
+                                onToggleMode = { origin -> modeTransitionController?.switchMode(origin) },
+                                onToggleImmersive = toggleImmersiveFullscreen,
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .nestedScroll(tabScrollConnection),
+                        ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -483,37 +520,22 @@ fun AppShell(
                             }
                         }
 
-                        val selectOrRefreshTab: (MainTab) -> Unit = { clicked ->
-                            if (clicked == currentTab) {
-                                when (clicked) {
-                                    MainTab.HOME -> {
-                                        scrollToTopSignal++
-                                        homeRefreshSignal++
-                                    }
-                                    MainTab.DISCOVER -> {
-                                        discoverScrollToTopSignal++
-                                        discoverRefreshSignal++
-                                    }
-                                    MainTab.PROFILE -> Unit
-                                }
-                            } else {
-                                currentTab = clicked
-                            }
-                            tabCollapsed = false
-                        }
-
                         if (useTabletTopCapsule && !hideMainNav) {
                             TabletTopCapsule(
                                 activeTab = currentTab,
                                 isDark = isDark,
                                 onHeroBackdrop = currentTab == MainTab.HOME,
+                                novelMode = isNovelMode,
+                                immersiveEnabled = deviceShellConfig.immersiveFullscreen,
                                 onSelectTab = selectOrRefreshTab,
+                                onToggleMode = { origin -> modeTransitionController?.switchMode(origin) },
+                                onToggleImmersive = toggleImmersiveFullscreen,
                                 modifier = Modifier.align(Alignment.TopCenter),
                             )
                         }
 
-                        AnimatedVisibility(
-                            visible = !hideMainNav && !useTabletTopCapsule,
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !hideMainNav && !useTabletTopCapsule && !useSideNavRail,
                             enter = GlasmioMotion.bottomBarEnter(),
                             exit = GlasmioMotion.bottomBarExit(),
                             modifier = Modifier.align(Alignment.BottomCenter),
@@ -531,6 +553,7 @@ fun AppShell(
                                 },
                                 onSelect = selectOrRefreshTab,
                             )
+                        }
                         }
                     }
                 }

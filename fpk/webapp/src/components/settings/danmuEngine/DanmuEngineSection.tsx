@@ -187,7 +187,7 @@ export function DanmuEngineSection({
         }
       >
         <SettingsRow
-          label="启用内置多平台弹幕引擎"
+          label="启用内置多平台弹幕源引擎"
           value={
             <span className="spg-status-pill">
               <i
@@ -202,7 +202,7 @@ export function DanmuEngineSection({
           }
           control={
             <SettingsSwitch
-              ariaLabel="启用内置多平台弹幕引擎"
+              ariaLabel="启用内置多平台弹幕源引擎"
               checked={!!status?.enabled}
               disabled={!canEditSources || busy}
               onChange={(v) => void handleToggle(v)}
@@ -272,7 +272,7 @@ export function DanmuEngineSection({
       </SettingsGroup>
 
       {/* ── 二级功能视图切换栏 ── */}
-      <nav className="dme-subtab-bar" role="tablist" aria-label="弹幕引擎功能视图">
+      <nav className="dme-subtab-bar" role="tablist" aria-label="弹幕源引擎功能视图">
         {SUB_TABS.map((item) => {
           const Icon = item.icon;
           const active = subTab === item.key;

@@ -34,16 +34,27 @@ type SettingsTabKey =
   | "account"
   | "system";
 
-const TABS: { key: SettingsTabKey; label: string; icon: typeof IcoPalette }[] = [
+type SettingsTabItem = {
+  key: SettingsTabKey;
+  label: string;
+  icon: typeof IcoPalette;
+};
+
+const PRIMARY_TABS: SettingsTabItem[] = [
   { key: "appearance", label: "外观与布局", icon: IcoPalette },
   { key: "playback", label: "播放与字幕", icon: IcoPlay },
-  { key: "danmaku", label: "弹幕", icon: IcoDanmaku },
-  { key: "danmu-engine", label: "弹幕引擎", icon: IcoEngine },
-  { key: "iptv-engine", label: "直播源引擎", icon: IcoTv },
-  { key: "nas", label: "NAS 服务", icon: IcoNas },
-  { key: "account", label: "账号与数据源", icon: IcoUser },
+  { key: "danmaku", label: "弹幕与配置", icon: IcoDanmaku },
+  { key: "account", label: "账号与数据", icon: IcoUser },
   { key: "system", label: "缓存与关于", icon: IcoCache },
 ];
+
+const NAS_TABS: SettingsTabItem[] = [
+  { key: "nas", label: "NAS 服务", icon: IcoNas },
+  { key: "danmu-engine", label: "弹幕源引擎", icon: IcoEngine },
+  { key: "iptv-engine", label: "直播源引擎", icon: IcoTv },
+];
+
+const TABS: SettingsTabItem[] = [...PRIMARY_TABS, ...NAS_TABS];
 
 const TAB_STORE_KEY = "anibox.web.settings.tab";
 
@@ -148,7 +159,25 @@ export function SettingsPage({
         <aside className="spg-nav" aria-label="设置分类">
           <div className="spg-modal-brand">设置</div>
           <nav className="spg-nav-list" role="tablist" aria-orientation="vertical">
-            {TABS.map((item) => {
+            {PRIMARY_TABS.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`spg-nav-item${active ? " on" : ""}`}
+                  onClick={() => switchTab(item.key)}
+                >
+                  <Icon size={16} strokeWidth={1.9} className="spg-nav-ico" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+            <div className="spg-nav-divider" role="separator" aria-hidden="true" />
+            {NAS_TABS.map((item) => {
               const Icon = item.icon;
               const active = tab === item.key;
               return (

@@ -344,6 +344,47 @@
   gap: var(--sp-2);
   padding: var(--sp-0) var(--sp-4) var(--sp-4);
 }
+.login-pw-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.login-pw-wrap input {
+  width: 100%;
+  padding-right: 38px;
+}
+.login-pw-toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: calc(var(--r-md) - 4px);
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, scale 140ms ease;
+}
+.login-pw-toggle:hover {
+  background: var(--hover);
+  color: var(--text-strong);
+}
+.login-pw-toggle:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.65);
+  outline-offset: 1px;
+}
+.login-pw-toggle .pqo-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
 /* 提示异常：用危险色区分普通提示 */
 .login-dim.err {
   color: var(--danger, #e5484d);
@@ -378,6 +419,7 @@
 @media (prefers-reduced-motion: reduce) {
   .login-src-head,
   .login-src-chev,
+  .login-pw-toggle,
   .login-minibtn {
     transition: none;
   }

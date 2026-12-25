@@ -437,6 +437,72 @@ fn pw_fingerprint(pw: &str) -> u64 {
 /// 冷却时长：30 秒足够让用户核对一次密码，又不至于像「2 分钟」那样劝退。
 const LOGIN_COOLDOWN_SECS: u64 = 30;
 
+/// 登录冷却键：统一按归一化服务器地址（全角冒号/首尾空白/去路径/补 http:// + 小写）
+/// 与裁剪后的用户名构造，确保用户输入 `192.168.3.8:5666` 与端口探测/归一化后的
+/// `http://192.168.3.8:5666` 在读写冷却表时始终命中同一个键。
+fn login_cooldown_key(server: &str, username: &str) -> String {
+    let norm = fnapi::normalize_server(server).to_ascii_lowercase();
+    format!("{}|{}", norm.trim_end_matches('/'), username.trim())
+}
+
+/// 检查指定冷却键列表是否命中同凭据冷却；命中返回剩余等待秒数，过期或密码已改则自动清理。
+fn check_login_cooldown(
+    map: &mut std::collections::HashMap<String, (std::time::Instant, u64)>,
+    keys: &[&str],
+    fp: u64,
+    now: std::time::Instant,
+) -> Result<(), u64> {
+    let mut blocked_remaining: Option<u64> = None;
+    let mut stale_keys: Vec<String> = Vec::new();
+    for &key in keys {
+        if let Some((t, last_fp)) = map.get(key).copied() {
+            let waited = now.saturating_duration_since(t).as_secs();
+            if waited < LOGIN_COOLDOWN_SECS && last_fp == fp {
+                let rem = LOGIN_COOLDOWN_SECS - waited;
+                blocked_remaining = Some(blocked_remaining.map_or(rem, |prev| prev.max(rem)));
+            } else {
+                stale_keys.push(key.to_string());
+            }
+        }
+    }
+    for k in stale_keys {
+        map.remove(&k);
+    }
+    match blocked_remaining {
+        Some(rem) => Err(rem),
+        None => Ok(()),
+    }
+}
+
+/// 写入 `-15` 登录失败冷却（同时覆盖原始归一化键与探测/重定向后的最终键）。
+fn record_login_cooldown(
+    map: &mut std::collections::HashMap<String, (std::time::Instant, u64)>,
+    keys: &[&str],
+    fp: u64,
+    now: std::time::Instant,
+) {
+    for &key in keys {
+        if !key.is_empty() {
+            map.insert(key.to_string(), (now, fp));
+        }
+    }
+}
+
+/// 登录成功后清空关联的失败冷却记录。
+fn clear_login_cooldown(
+    map: &mut std::collections::HashMap<String, (std::time::Instant, u64)>,
+    keys: &[&str],
+) {
+    for &key in keys {
+        map.remove(key);
+    }
+}
+
+/// 当前配置是否具备可调用飞牛 API 的有效会话（server 与 token 均非空）。
+fn has_fnos_session(server: &str, token: &str) -> bool {
+    !server.trim().is_empty() && !token.trim().is_empty()
+}
+
 /// 把 `fnapi::call_inner` 透出的原始业务错误串（`HTTP 200 code=-15: Password Incorrect` 之类）
 /// 翻译成用户能看懂的登录提示。飞牛错误码见 fnOS 影视接口：
 ///   -15 PasswordIncorrect / -6 账号不存在 / -1 参数非法 / 5000 invalid sign。
@@ -522,7 +588,9 @@ async fn login(
     password: String,
     access_code: Option<String>,
 ) -> Result<Value, String> {
-    if server.trim().is_empty() || username.trim().is_empty() || password.is_empty() {
+    let raw = server.trim().to_string();
+    let username = username.trim().to_string();
+    if raw.is_empty() || username.is_empty() || password.is_empty() {
         return Err("请提供完整的登录信息。".into());
     }
 
@@ -531,24 +599,20 @@ async fn login(
     // 因此把「连续失败」管在客户端这一侧：**同一份凭据**在 -15 之后 30 秒内不再放行，
     // 逼用户停下来核对密码，而不是点在同一个封禁窗口里反复重试。
     // 密码一改就立刻放行（这正是我们要引导的动作）；不同账号互不影响；成功即清零。
+    // 冷却键统一经 `login_cooldown_key` 归一化，避免用户输入 `192.168.3.8:5666` 与
+    // 写入时的 `http://192.168.3.8:5666` 键不一致导致冷却失效。
+    let fp = pw_fingerprint(&password);
+    let raw_key = login_cooldown_key(&raw, &username);
     {
-        let key = format!("{}|{}", server.trim(), username.trim());
-        let fp = pw_fingerprint(&password);
         let mut map = login_fail_map().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((t, last_fp)) = map.get(&key).copied() {
-            let waited = t.elapsed().as_secs();
-            // 只有「同一份密码还没到冷却结束」才拦；改过密码 = 放行
-            if waited < LOGIN_COOLDOWN_SECS && last_fp == fp {
-                return Err(format!(
-                    "刚才用同一份密码登录失败过，请先核对密码再试。为避免触发飞牛账号临时封禁，若密码确认无误请等待 {} 秒后再试一次（不要连续点击）。",
-                    LOGIN_COOLDOWN_SECS - waited
-                ));
-            }
-            map.remove(&key);
+        if let Err(rem) = check_login_cooldown(&mut map, &[raw_key.as_str()], fp, std::time::Instant::now()) {
+            return Err(format!(
+                "刚才用同一份密码登录失败过，请先核对密码再试。为避免触发飞牛账号临时封禁，若密码确认无误请等待 {} 秒后再试一次（不要连续点击）。",
+                rem
+            ));
         }
     }
 
-    let raw = server.trim().to_string();
     // [端口探测] 对齐旧项目 auth.ts：裸填私有 IP 且未带端口时，试 fnOS 常见端口。
     let mut server = match fnapi::detect_fn_os_port(&raw).await {
         Some(port) => {
@@ -580,15 +644,29 @@ async fn login(
         }
     }
 
+    // 端口探测或访问码重定向可能改写最终地址：若与初始归一化键不同，发登录请求前再复核一次。
+    let final_key = login_cooldown_key(&server, &username);
+    if final_key != raw_key {
+        let mut map = login_fail_map().lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(rem) = check_login_cooldown(
+            &mut map,
+            &[raw_key.as_str(), final_key.as_str()],
+            fp,
+            std::time::Instant::now(),
+        ) {
+            return Err(format!(
+                "刚才用同一份密码登录失败过，请先核对密码再试。为避免触发飞牛账号临时封禁，若密码确认无误请等待 {} 秒后再试一次（不要连续点击）。",
+                rem
+            ));
+        }
+    }
+
     let client = fnapi::new_client();
     let data = match request_login_token(&client, &server, &username, &password).await {
         Ok(d) => {
-            // 成功：清掉失败记录
-            let key = format!("{}|{}", server.trim(), username.trim());
-            login_fail_map()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&key);
+            // 成功：清掉失败记录（初始输入键与最终地址键一并清理）
+            let mut map = login_fail_map().lock().unwrap_or_else(|e| e.into_inner());
+            clear_login_cooldown(&mut map, &[raw_key.as_str(), final_key.as_str()]);
             d
         }
         // 业务错误码（-15 密码错/临时锁定 / -6 账号不存在 / 门禁 HTML 等）统一翻成用户可读提示，
@@ -597,11 +675,13 @@ async fn login(
             // [lc-2121] **只对 -15 计冷却**：那是密码相关（含飞牛节流）的码，最怕反复重试；
             // -6/-1/5000/网络类不涉及账号节流，不该拖住用户。
             if e.contains("code=-15") {
-                let key = format!("{}|{}", server.trim(), username.trim());
-                login_fail_map()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(key, (std::time::Instant::now(), pw_fingerprint(&password)));
+                let mut map = login_fail_map().lock().unwrap_or_else(|e| e.into_inner());
+                record_login_cooldown(
+                    &mut map,
+                    &[raw_key.as_str(), final_key.as_str()],
+                    fp,
+                    std::time::Instant::now(),
+                );
             }
             return Err(friendly_login_error(&e));
         }
@@ -715,7 +795,7 @@ async fn probe_session(state: State<'_, AppState>) -> Result<(), String> {
 async fn get_media_libs(state: State<'_, AppState>) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
     let client = fnapi::new_client();
-    let fnos = if cfg.token.is_empty() {
+    let fnos = if !has_fnos_session(&cfg.server, &cfg.token) {
         // [lc-2614] 未登录飞牛但接了 Emby：仍要能列出媒体库，不能因为飞牛侧失败整条空掉。
         Err("未登录飞牛".to_string())
     } else {
@@ -968,6 +1048,9 @@ async fn get_items(
 #[tauri::command]
 async fn get_continue_watching(state: State<'_, AppState>) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
+    if !has_fnos_session(&cfg.server, &cfg.token) {
+        return Ok(json!([]));
+    }
     let client = fnapi::new_client();
     let mut v = client
         .call(&cfg.server, "/v/api/v1/play/list", "GET", &cfg.token, None)
@@ -1558,6 +1641,9 @@ async fn delete_media_item(
 #[tauri::command]
 async fn get_media_sum(state: State<'_, AppState>) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
+    if !has_fnos_session(&cfg.server, &cfg.token) {
+        return Ok(json!({}));
+    }
     let client = fnapi::new_client();
     client
         .call(&cfg.server, "/v/api/v1/mediadb/sum", "GET", &cfg.token, None)
@@ -1574,10 +1660,10 @@ async fn get_favorites(
     page: Option<i64>,
 ) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
-    let client = fnapi::new_client();
-    let remote = if cfg.token.is_empty() {
+    let remote = if !has_fnos_session(&cfg.server, &cfg.token) {
         None
     } else {
+        let client = fnapi::new_client();
         client
             .call(
                 &cfg.server,
@@ -2297,6 +2383,9 @@ fn search_item_view(raw: &Value) -> Value {
 #[tauri::command]
 async fn get_carousel_items(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
     let cfg = state.config.read().await.clone();
+    if !has_fnos_session(&cfg.server, &cfg.token) {
+        return Ok(json!({ "list": [], "total": 0 }));
+    }
     let client = fnapi::new_client();
     let mut v = client
         .call(
@@ -2591,7 +2680,7 @@ async fn get_media_versions(state: State<'_, AppState>, guid: String) -> Result<
 async fn relogin(app: &AppHandle, cfg: &Config) -> Result<Config, String> {
     let client = fnapi::new_client();
     let server = fnapi::normalize_server(&cfg.server);
-    let data = request_login_token(&client, &server, &cfg.username, &cfg.password)
+    let data = request_login_token(&client, &server, cfg.username.trim(), &cfg.password)
         .await
         .map_err(|e| friendly_login_error(&e))?;
     let token = data
@@ -6378,6 +6467,69 @@ mod tests {
         assert_eq!(super::pw_fingerprint("abc123"), super::pw_fingerprint("abc123"));
         assert_ne!(super::pw_fingerprint("abc123"), super::pw_fingerprint("abc124"));
         assert_ne!(super::pw_fingerprint(""), super::pw_fingerprint("a"));
+    }
+
+    /// 登录冷却键归一化：用户输入 `192.168.3.8:5666`、全角冒号、大小写协议或带尾斜杠时，
+    /// 必须与端口探测/归一化后的 `http://192.168.3.8:5666` 命中同一个键；用户名首尾空白一并归一化。
+    #[test]
+    fn login_cooldown_key_normalizes_server_and_username() {
+        let canonical = super::login_cooldown_key("http://192.168.3.8:5666", "alice");
+        assert_eq!(canonical, "http://192.168.3.8:5666|alice");
+        assert_eq!(super::login_cooldown_key("192.168.3.8:5666", "alice"), canonical);
+        assert_eq!(super::login_cooldown_key(" 192.168.3.8：5666/v ", " alice "), canonical);
+        assert_eq!(super::login_cooldown_key("HTTP://192.168.3.8:5666/", "alice"), canonical);
+        assert_ne!(super::login_cooldown_key("http://192.168.3.8:5666", "bob"), canonical);
+    }
+
+    /// 冷却状态机双向验证：
+    /// 1. 同一凭据在 30s 内重复提交（含裸 IP → 探测端口后跨键命中）必须拦截；
+    /// 2. 改过密码或超过 30s 必须立即放行并清理旧记录；
+    /// 3. 登录成功清零后同一凭据也不再被拦。
+    #[test]
+    fn login_cooldown_blocks_same_creds_and_releases_on_change_or_expiry() {
+        let mut map = std::collections::HashMap::new();
+        let t0 = std::time::Instant::now();
+        let fp1 = super::pw_fingerprint("secret1");
+        let fp2 = super::pw_fingerprint("secret2");
+        let raw_key = super::login_cooldown_key("192.168.3.8", "alice");
+        let final_key = super::login_cooldown_key("http://192.168.3.8:5666", "alice");
+
+        super::record_login_cooldown(&mut map, &[raw_key.as_str(), final_key.as_str()], fp1, t0);
+
+        // 1 秒后分别用裸 IP 和带端口地址重登同一密码 → 均应拦截（剩余 29s）
+        let t1 = t0 + std::time::Duration::from_secs(1);
+        assert_eq!(super::check_login_cooldown(&mut map, &[raw_key.as_str()], fp1, t1), Err(29));
+        let typed_port_key = super::login_cooldown_key("192.168.3.8:5666", " alice ");
+        assert_eq!(
+            super::check_login_cooldown(&mut map, &[typed_port_key.as_str()], fp1, t1),
+            Err(29)
+        );
+
+        // 改密码后立即放行，并清除对应旧记录
+        assert_eq!(super::check_login_cooldown(&mut map, &[raw_key.as_str(), final_key.as_str()], fp2, t1), Ok(()));
+        assert!(map.is_empty());
+
+        // 再次记录，30 秒到期后自动放行并清理
+        super::record_login_cooldown(&mut map, &[final_key.as_str()], fp1, t0);
+        let t30 = t0 + std::time::Duration::from_secs(super::LOGIN_COOLDOWN_SECS);
+        assert_eq!(super::check_login_cooldown(&mut map, &[final_key.as_str()], fp1, t30), Ok(()));
+        assert!(map.is_empty());
+
+        // 登录成功清零
+        super::record_login_cooldown(&mut map, &[raw_key.as_str(), final_key.as_str()], fp1, t0);
+        super::clear_login_cooldown(&mut map, &[raw_key.as_str(), final_key.as_str()]);
+        assert_eq!(super::check_login_cooldown(&mut map, &[raw_key.as_str(), final_key.as_str()], fp1, t1), Ok(()));
+    }
+
+    /// 飞牛会话空态守卫：server 或 token 任一为空/纯空白时判定无有效会话，
+    /// 避免首页命令把空 server 拼成 `http:///v/api/v1/...` 触发无效 DNS 请求（os error 11001）。
+    #[test]
+    fn has_fnos_session_requires_non_empty_server_and_token() {
+        assert!(!super::has_fnos_session("", ""));
+        assert!(!super::has_fnos_session("   ", "tok"));
+        assert!(!super::has_fnos_session("http://192.168.3.8:5666", ""));
+        assert!(!super::has_fnos_session("http://192.168.3.8:5666", "   "));
+        assert!(super::has_fnos_session("http://192.168.3.8:5666", "tok"));
     }
 
     /// [lc-1727] 媒体库分页终止条件（纯函数）：60 一页 + 滚动加载更多的判停口径。

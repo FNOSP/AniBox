@@ -834,6 +834,60 @@ export function buildMpvMenu(ctx: MenuBuildContext): MpvMenuData {
     };
   }
 
+  // ── 9b. 手机端底栏「更多」菜单（仅手机端 MobileBottomBar 触发，不影响桌面）──
+  if (kind === "mobile-more") {
+    const items: MpvMenuItem[] = [];
+    if ((ctx.snap?.tiers.length ?? 0) > 0) {
+      items.push({
+        id: "mm-quality",
+        icon: "quality",
+        label: "清晰度",
+        meta: ctx.snap?.currentTierLabel || (ctx.snap?.currentHeight ? `${ctx.snap.currentHeight}p` : "原画"),
+        submenu: "quality",
+      });
+    }
+    if (!ctx.snap?.isLive) {
+      items.push({
+        id: "mm-skip",
+        icon: "skip",
+        label: "片头与片尾",
+        meta: ctx.skipState.enabled ? "已开启" : "已关闭",
+        submenu: "skip",
+      });
+      items.push({
+        id: "mm-loop",
+        icon: ctx.fileLoop ? "loop_on" : "loop_off",
+        label: "单集循环",
+        meta: ctx.fileLoop ? "开" : "关",
+        active: ctx.fileLoop,
+        action: () => ctx.onToggleFileLoop(),
+      });
+    }
+    items.push({
+      id: "mm-detail",
+      icon: "detail",
+      label: "媒体信息",
+      submenu: "detail",
+    });
+    if (ctx.pipSupported) {
+      items.push({
+        id: "mm-pip",
+        icon: "pip",
+        label: "画中画",
+        sep: true,
+        action: () => ctx.onTogglePip(),
+      });
+    }
+    items.push({
+      id: "mm-screenshot",
+      icon: "screenshot",
+      label: "截取画面",
+      sep: !ctx.pipSupported,
+      action: () => ctx.onScreenshot(),
+    });
+    return { title: "更多选项", items, iconsMode: true };
+  }
+
   // ── 10. 右键上下文菜单（对齐 modernz.lua:4401-4476）──
   if (kind === "context") {
     const items: MpvMenuItem[] = [];

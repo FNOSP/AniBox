@@ -47,6 +47,7 @@ export interface DanmakuLayerProps {
   stageRef: React.RefObject<HTMLElement | null>;
   guid: string;
   enabled: boolean;
+  rotated?: boolean;
   maxScreen?: number;
   mediaMeta?: {
     title?: string;
@@ -61,6 +62,7 @@ export function DanmakuLayer({
   stageRef,
   guid,
   enabled,
+  rotated = false,
   maxScreen = 0,
   mediaMeta,
   onControllerChange,
@@ -192,6 +194,20 @@ export function DanmakuLayer({
   useEffect(() => {
     engineRef.current?.setEnabled(enabled);
   }, [enabled]);
+
+  // 伪横屏切换后立刻在下一动画帧重同步画布尺寸与坐标（避免等待 30 帧节流窗口）
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      engineRef.current?.syncRectNow();
+    });
+    const t = window.setTimeout(() => {
+      engineRef.current?.syncRectNow();
+    }, 120);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+    };
+  }, [rotated]);
 
   const actionsRef = useRef<DanmakuControllerActions>({
     patchStyle: () => {},

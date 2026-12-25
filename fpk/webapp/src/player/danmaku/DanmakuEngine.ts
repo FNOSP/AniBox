@@ -88,6 +88,31 @@ const RECT_SYNC_EVERY = 30;
 const BACKWARD_RELOCATE_SEC = 0.4;
 const BACKWARD_JITTER_DELETE_SEC = -0.6;
 
+/** 计算弹幕画布在播放器局部坐标系下的位置与尺寸（支持 CSS 90° 顺时针伪横屏逆变换）。 */
+export function computeDanmakuLocalRect(
+  videoRect: { left: number; top: number; right: number; width: number; height: number },
+  hostRect: { left: number; top: number; right: number; clientLeft: number; clientTop: number } | null,
+  isPseudoRotated: boolean,
+): { left: number; top: number; width: number; height: number } {
+  const width = isPseudoRotated ? videoRect.height : videoRect.width;
+  const height = isPseudoRotated ? videoRect.width : videoRect.height;
+  let left = 0;
+  let top = 0;
+  if (hostRect) {
+    if (isPseudoRotated) {
+      left = videoRect.top - (hostRect.top + hostRect.clientTop);
+      top = hostRect.right - hostRect.clientLeft - videoRect.right;
+    } else {
+      left = videoRect.left - (hostRect.left + hostRect.clientLeft);
+      top = videoRect.top - (hostRect.top + hostRect.clientTop);
+    }
+  } else if (!isPseudoRotated) {
+    left = videoRect.left;
+    top = videoRect.top;
+  }
+  return { left, top, width, height };
+}
+
 /** 返回首条 time > key 的下标。 */
 function binsearchTimes(arr: DanmakuItem[], key: number): number {
   let left = 0;
@@ -349,13 +374,36 @@ export class DanmakuEngine {
     return { w, h, leftOver, ascent };
   }
 
+  /** 外部布局旋转/尺寸突变时立即同步弹幕画布与轨道尺寸（含暂停态）。 */
+  syncRectNow(): void {
+    this.needRectSync = true;
+    this.renderDirty = true;
+    this.render();
+  }
+
   private syncCanvasRect(): boolean {
     if (!this.canvas || !this.video) return false;
     const r = this.video.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
+    const isPseudoRotated = Boolean(this.canvas.closest(".is-pseudo-landscape"));
+    const host = this.canvas.offsetParent as HTMLElement | null;
+    const hostMetrics = host
+      ? (() => {
+          const hr = host.getBoundingClientRect();
+          return {
+            left: hr.left,
+            top: hr.top,
+            right: hr.right,
+            clientLeft: host.clientLeft,
+            clientTop: host.clientTop,
+          };
+        })()
+      : null;
+    const local = computeDanmakuLocalRect(r, hostMetrics, isPseudoRotated);
+    if (local.width < 2 || local.height < 2) return false;
     const dpr = window.devicePixelRatio || 1;
-    const w = Math.round(r.width * dpr);
-    const h = Math.round(r.height * dpr);
+    const w = Math.round(local.width * dpr);
+    const h = Math.round(local.height * dpr);
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
@@ -363,18 +411,10 @@ export class DanmakuEngine {
       this.renderDirty = true;
       this.appliedSignature = null;
     }
-    let offX = 0;
-    let offY = 0;
-    const host = this.canvas.offsetParent as HTMLElement | null;
-    if (host) {
-      const hr = host.getBoundingClientRect();
-      offX = hr.left + host.clientLeft;
-      offY = hr.top + host.clientTop;
-    }
-    this.canvas.style.left = r.left - offX + "px";
-    this.canvas.style.top = r.top - offY + "px";
-    this.canvas.style.width = r.width + "px";
-    this.canvas.style.height = r.height + "px";
+    this.canvas.style.left = local.left + "px";
+    this.canvas.style.top = local.top + "px";
+    this.canvas.style.width = local.width + "px";
+    this.canvas.style.height = local.height + "px";
     this.ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
     return true;
   }

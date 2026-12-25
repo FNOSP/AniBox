@@ -50,6 +50,8 @@ import {
 import { padEp, type EpisodeItem, type SeasonOption } from "./episodeTypes";
 import { MpvTopBar } from "./components/MpvTopBar";
 import { MpvBottomBar } from "./components/MpvBottomBar";
+import { MobileBottomBar } from "./components/MobileBottomBar";
+import { MobileScreenLock } from "./components/MobileScreenLock";
 import { MpvMenuPopup } from "./components/MpvMenuPopup";
 import {
   buildMpvMenu,
@@ -70,6 +72,9 @@ import {
 import { useOsdVisibility } from "./hooks/useOsdVisibility";
 import { useHoverMenu, type MpvMenuButtonId } from "./hooks/useHoverMenu";
 import { usePlayerHotkeys } from "./hooks/usePlayerHotkeys";
+import { useMobilePlayerMode } from "./hooks/useMobilePlayerMode";
+import { isPortraitVideoElement, useMobileLandscape } from "./hooks/useMobileLandscape";
+import { useMobileGestures } from "./hooks/useMobileGestures";
 import { formatShortTs } from "./formatTime";
 import {
   PLAYER_PREF_KEYS,
@@ -183,8 +188,56 @@ export function PlayerPage({
   const [abLoopA, setAbLoopA] = useState<number | null>(null);
   const [abLoopB, setAbLoopB] = useState<number | null>(null);
   const [visual, setVisual] = useState<VideoVisualState>(DEFAULT_VIDEO_VISUAL);
-  const [fullscreen, setFullscreen] = useState(false);
   const [audioSwitching, setAudioSwitching] = useState(false);
+
+  // 手机端专属模式与横屏全屏引擎（桌面网页打开时 isMobilePlayer=false，严格零影响）
+  const detectedMobile = useMobilePlayerMode(false);
+  const showOsdTextRef = useRef<(text: string, durationMs?: number) => void>(() => {});
+  const landscape = useMobileLandscape({
+    rootRef,
+    videoEl,
+    enabled: detectedMobile,
+    onFeedback: (msg) => showOsdTextRef.current(msg),
+  });
+  const isMobilePlayer = detectedMobile || landscape.isPseudoLandscape;
+  const fullscreen = landscape.isFullscreen;
+  const isPseudoLandscape = landscape.isPseudoLandscape;
+
+  // 手机端右侧防误触锁屏状态
+  const [screenLocked, setScreenLocked] = useState(false);
+  const [lockHintVisible, setLockHintVisible] = useState(false);
+  const lockHintTimerRef = useRef<number | null>(null);
+
+  const pulseLockHint = useCallback(() => {
+    setLockHintVisible(true);
+    if (lockHintTimerRef.current !== null) window.clearTimeout(lockHintTimerRef.current);
+    lockHintTimerRef.current = window.setTimeout(() => {
+      lockHintTimerRef.current = null;
+      setLockHintVisible(false);
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    if (!isMobilePlayer && screenLocked) {
+      setScreenLocked(false);
+      setLockHintVisible(false);
+    }
+  }, [isMobilePlayer, screenLocked]);
+
+  // 伪横屏切换瞬间强制重算容器局部尺寸并同步 ASS 字幕画布
+  useEffect(() => {
+    const syncSize = () => {
+      const el = rootRef.current;
+      if (el) setBoxSize({ w: el.clientWidth || 1280, h: el.clientHeight || 720 });
+      jassubRef.current?.resize();
+    };
+    const raf = window.requestAnimationFrame(syncSize);
+    const t = window.setTimeout(syncSize, 120);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+    };
+  }, [isPseudoLandscape]);
 
   // 弹幕
   const [dmOn, setDmOn] = useState(() => DanmakuService.loadEnabled());
@@ -268,11 +321,15 @@ export function PlayerPage({
   const formatBadgeTimerRef = useRef<number | null>(null);
 
   // 悬停弹窗与 OSD 可见性
-  const hoverMenu = useHoverMenu(rootRef);
+  const hoverMenu = useHoverMenu(rootRef, { rotated: isPseudoLandscape });
   const [scrubbing, setScrubbing] = useState(false);
   const [hoverChrome, setHoverChrome] = useState(false);
-  const pinned = hoverMenu.menu !== null || scrubbing || hoverChrome || !!error;
-  const { osdVisible, cursorHidden, wakeOsd } = useOsdVisibility({ playing, pinned });
+  const pinned = hoverMenu.menu !== null || scrubbing || (!isMobilePlayer && hoverChrome) || !!error;
+  const { osdVisible, cursorHidden, wakeOsd, toggleOsd } = useOsdVisibility({
+    playing,
+    pinned,
+    hideDelayMs: isMobilePlayer ? 3200 : undefined,
+  });
 
   const showOsdText = useCallback((text: string, durationMs = 1600) => {
     if (osdMsgTimerRef.current !== null) window.clearTimeout(osdMsgTimerRef.current);
@@ -282,6 +339,7 @@ export function PlayerPage({
       setOsdMessage(null);
     }, durationMs);
   }, []);
+  showOsdTextRef.current = showOsdText;
 
   const applyStepSubOffset = useCallback(
     (delta: number | null) => {
@@ -336,6 +394,7 @@ export function PlayerPage({
       if (seekFbTimerRef.current !== null) window.clearTimeout(seekFbTimerRef.current);
       if (osdMsgTimerRef.current !== null) window.clearTimeout(osdMsgTimerRef.current);
       if (formatBadgeTimerRef.current !== null) window.clearTimeout(formatBadgeTimerRef.current);
+      if (lockHintTimerRef.current !== null) window.clearTimeout(lockHintTimerRef.current);
     },
     [],
   );
@@ -399,6 +458,7 @@ export function PlayerPage({
   const handleBack = useCallback(() => {
     if (exitingRef.current) return;
     exitingRef.current = true;
+    landscape.exitAllFullscreen();
     const mgr = mgrRef.current;
     if (isDirectMode && directPlaylist && activeDirectEp) {
       const curP = mgr?.engineRef?.position ?? pos;
@@ -1695,22 +1755,42 @@ export function PlayerPage({
     [pos, skipState.introEnd, skipState.outroStart, skipState.preSeekPos, activeTarget.guid, showOsdText],
   );
 
-  // 全屏状态监听
-  useEffect(() => {
-    const onFs = () => setFullscreen(!!document.fullscreenElement);
-    document.addEventListener("fullscreenchange", onFs);
-    return () => document.removeEventListener("fullscreenchange", onFs);
-  }, []);
-
   const toggleFullscreen = useCallback(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
-    } else {
-      void el.requestFullscreen().catch(() => {});
+    if (isMobilePlayer) {
+      hoverMenu.closeMenu();
+      landscape.toggleMobileLandscape();
+      wakeOsd();
+      return;
     }
-  }, []);
+    landscape.toggleDesktopFullscreen();
+  }, [isMobilePlayer, hoverMenu, landscape, wakeOsd]);
+
+  // 手机端横屏/全屏态点击顶栏返回：先退出横屏回竖屏，再次点击才离开播放页（桌面端仍直接返回）
+  const handleTopBack = useCallback(() => {
+    if (isMobilePlayer && landscape.isFullscreen) {
+      hoverMenu.closeMenu();
+      landscape.exitAllFullscreen();
+      wakeOsd();
+      return;
+    }
+    handleBack();
+  }, [isMobilePlayer, landscape, hoverMenu, wakeOsd, handleBack]);
+
+  const handleToggleScreenLock = useCallback(() => {
+    setScreenLocked((prev) => {
+      const next = !prev;
+      if (next) {
+        hoverMenu.closeMenu();
+        pulseLockHint();
+        showOsdText("屏幕已锁定");
+      } else {
+        setLockHintVisible(false);
+        wakeOsd();
+        showOsdText("屏幕已解锁");
+      }
+      return next;
+    });
+  }, [hoverMenu, pulseLockHint, showOsdText, wakeOsd]);
 
   const togglePip = useCallback(() => {
     const v = mgrRef.current?.engineRef?.videoElement;
@@ -1984,8 +2064,8 @@ export function PlayerPage({
           hoverMenu.closeMenu();
           return;
         }
-        if (document.fullscreenElement) {
-          void document.exitFullscreen().catch(() => {});
+        if (landscape.isFullscreen) {
+          landscape.exitAllFullscreen();
           return;
         }
         handleBack();
@@ -2285,20 +2365,62 @@ export function PlayerPage({
   const curSubTrack = snap?.subtitleTracks.find((t) => t.guid === activeSubGuid);
   const curAudioTrack = snap?.audioTracks.find((a) => a.guid === snap?.currentAudioGuid);
 
+  // 手机端专属触控手势（单击显隐 OSD、双击暂停/播放、长按 2× 倍速；桌面端 enabled=false 零介入）
+  const mobileGestures = useMobileGestures({
+    enabled: isMobilePlayer,
+    screenLocked,
+    menuOpen: hoverMenu.menu !== null,
+    isLive: !!liveUrl || !!snap?.isLive,
+    playing,
+    eofReached,
+    onToggleOsd: toggleOsd,
+    onCloseMenu: hoverMenu.closeMenu,
+    onPulseLockHint: pulseLockHint,
+    onTogglePlay: handleTogglePlay,
+    onReplay: handleReplay,
+    onStartFastForward: () => {
+      preEvafastRateRef.current = rate;
+      mgrRef.current?.setRate(2.0);
+      setFastForwardRate(2.0);
+    },
+    onStopFastForward: () => {
+      mgrRef.current?.setRate(preEvafastRateRef.current || 1);
+      setFastForwardRate(null);
+    },
+  });
+
+  const effectiveOsdVisible = isMobilePlayer && screenLocked ? false : osdVisible;
+  const portraitVideo = isPortraitVideoElement(videoEl);
+
   return (
     <div
       ref={rootRef}
-      className={`mpv-player${cursorHidden ? " cursor-hidden" : ""}${fullscreen ? " is-fullscreen" : ""}`}
-      onMouseMove={wakeOsd}
-      onTouchStart={wakeOsd}
-      onClick={handleStageClick}
-      onDoubleClick={handleStageDoubleClick}
+      className={[
+        "mpv-player",
+        !isMobilePlayer && cursorHidden ? "cursor-hidden" : "",
+        fullscreen ? "is-fullscreen" : "",
+        isMobilePlayer ? "is-mobile-player" : "",
+        isPseudoLandscape ? "is-pseudo-landscape" : "",
+        isMobilePlayer && screenLocked ? "is-screen-locked" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      onMouseMove={isMobilePlayer ? undefined : wakeOsd}
+      onTouchStart={isMobilePlayer ? undefined : wakeOsd}
+      onClick={isMobilePlayer ? undefined : handleStageClick}
+      onDoubleClick={isMobilePlayer ? undefined : handleStageDoubleClick}
+      onPointerDown={isMobilePlayer ? mobileGestures.onStagePointerDown : undefined}
+      onPointerMove={isMobilePlayer ? mobileGestures.onStagePointerMove : undefined}
+      onPointerUp={isMobilePlayer ? mobileGestures.onStagePointerUp : undefined}
+      onPointerCancel={isMobilePlayer ? mobileGestures.onStagePointerCancel : undefined}
       onContextMenu={(e) => {
         e.preventDefault();
+        if (isMobilePlayer) return;
         wakeOsd();
         hoverMenu.openContextAt(e.clientX, e.clientY);
       }}
       onWheel={(e) => {
+        if (isMobilePlayer) return;
         // 视频空白区域滚轮调节音量 ±1%（对齐 input.conf:250-251）
         if (hoverMenu.menu) return;
         const target = e.target as HTMLElement | null;
@@ -2330,7 +2452,7 @@ export function PlayerPage({
         video={videoEl}
         offsetSec={subOffsetSec}
         style={subStyle}
-        osdRaised={osdVisible}
+        osdRaised={effectiveOsdVisible}
       />
 
       {/* 3. 弹幕画布层（设置面板统一走下方 MpvMenuPopup） */}
@@ -2339,6 +2461,7 @@ export function PlayerPage({
           stageRef={stageRef}
           guid={activeTarget.guid}
           enabled={dmOn}
+          rotated={isPseudoLandscape}
           mediaMeta={{
             title: epMeta.showTitle || activeTarget.tvTitle || activeTarget.title || "",
             ep: epMeta.epNo || 0,
@@ -2356,9 +2479,9 @@ export function PlayerPage({
         osdMessage={osdMessage}
         formatBadges={formatBadges}
         showFormatBadges={formatBadgeVisible}
-        skipPrompt={skipPrompt}
+        skipPrompt={isMobilePlayer && screenLocked ? null : skipPrompt}
         onTriggerSkip={handleTriggerSkip}
-        showNextHint={showNextHint}
+        showNextHint={isMobilePlayer && screenLocked ? false : showNextHint}
         nextEpLabel={
           nextEp
             ? nextEp.episode_number
@@ -2384,11 +2507,20 @@ export function PlayerPage({
 
       {/* 5. mpv 透明悬浮顶栏（glass_window_controls, skin=clear） */}
       <MpvTopBar
-        visible={osdVisible}
+        visible={effectiveOsdVisible}
         title={topTitle}
-        onBack={handleBack}
-        onHoverChange={setHoverChrome}
+        onBack={handleTopBack}
+        onHoverChange={isMobilePlayer ? undefined : setHoverChrome}
       />
+
+      {/* 5b. 手机端右侧防误触锁屏按钮（仅手机端渲染） */}
+      {isMobilePlayer && !error && !hoverMenu.menu && (
+        <MobileScreenLock
+          locked={screenLocked}
+          visible={screenLocked ? lockHintVisible : effectiveOsdVisible}
+          onToggleLock={handleToggleScreenLock}
+        />
+      )}
 
       {/* 6. mpv 深色微透悬停/右键弹窗 */}
       {hoverMenu.menu && menuData && (
@@ -2398,6 +2530,8 @@ export function PlayerPage({
           containerW={boxSize.w}
           containerH={boxSize.h}
           currentSpeed={rate}
+          isMobilePlayer={isMobilePlayer}
+          rotated={isPseudoLandscape}
           danmakuCtrl={danmakuCtrl}
           subStyle={subStyle}
           subOffsetSec={subOffsetSec}
@@ -2441,68 +2575,110 @@ export function PlayerPage({
         />
       )}
 
-      {/* 7. mpv 透明悬浮底栏（layouts["default"], skin=clear） */}
-      <MpvBottomBar
-        visible={osdVisible}
-        playing={playing}
-        eofReached={eofReached}
-        isLive={!!liveUrl || !!snap?.isLive}
-        currentSec={pos}
-        durationSec={duration}
-        bufferedSec={bufferedEnd}
-        volume={volume}
-        muted={muted}
-        rate={rate}
-        danmakuOn={dmOn}
-        fileLoop={fileLoop}
-        playlistLoop={playlistLoop}
-        fullscreen={fullscreen}
-        hasPlaylist={episodes.length > 1}
-        hasPrev={!!prevEp}
-        hasNext={!!nextEp}
-        hasChapters={false}
-        chapters={[]}
-        hasMultiQuality={(snap?.tiers.length ?? 0) > 0}
-        currentQualityHeight={snap?.currentHeight ?? 0}
-        currentQualityLabel={snap?.currentTierLabel}
-        subLabel={curSubTrack?.title || curSubTrack?.language || (localSubName || "关闭")}
-        audioLabel={curAudioTrack?.title || curAudioTrack?.language || "默认"}
-        playlistPosText={epIndex >= 0 ? `[${epIndex + 1}/${episodes.length}]` : ""}
-        abLoopA={abLoopA}
-        abLoopB={abLoopB}
-        introRange={effectiveIntro}
-        outroRange={effectiveOutro}
-        menuOpen={hoverMenu.menu !== null}
-        activeMenuAnchor={hoverMenu.menu?.anchor ?? null}
-        onSeek={handleSeek}
-        onSeekRelative={handleSeekRelative}
-        onPauseForSeek={() => mgrRef.current?.engineRef?.pause()}
-        onResumeAfterSeek={() => mgrRef.current?.engineRef?.play()}
-        onScrubChange={setScrubbing}
-        onTogglePlay={handleTogglePlay}
-        onReplay={handleReplay}
-        onPrevEp={() => {
-          if (prevEp) void switchToEpisode(prevEp);
-        }}
-        onNextEp={() => {
-          if (nextEp) void switchToEpisode(nextEp);
-        }}
-        onFrameStep={handleFrameStep}
-        onToggleMute={handleToggleMute}
-        onVolumeChange={handleVolumeChange}
-        onToggleDanmaku={handleToggleDanmaku}
-        onResetSpeed={() => handleSetRate(1)}
-        onStepSpeed={(d) => handleSetRate(rate + d)}
-        onCycleSub={handleCycleSub}
-        onCycleAudio={handleCycleAudio}
-        onToggleFileLoop={handleToggleFileLoop}
-        onTogglePlaylistLoop={handleTogglePlaylistLoop}
-        onToggleFullscreen={toggleFullscreen}
-        onMenuButtonEnter={handleMenuButtonEnter}
-        onMenuButtonLeave={hoverMenu.scheduleClose}
-        onMenuButtonClick={handleMenuButtonClick}
-        onHoverChange={setHoverChrome}
-      />
+      {/* 7. 底栏（桌面端保持原 mpv 透明悬浮底栏，手机端切换专属紧凑底栏） */}
+      {isMobilePlayer ? (
+        <MobileBottomBar
+          visible={effectiveOsdVisible}
+          playing={playing}
+          eofReached={eofReached}
+          isLive={!!liveUrl || !!snap?.isLive}
+          currentSec={pos}
+          durationSec={duration}
+          bufferedSec={bufferedEnd}
+          rate={rate}
+          danmakuOn={dmOn}
+          fullscreen={fullscreen}
+          isLandscapeView={landscape.isLandscapeView}
+          isPseudoLandscape={isPseudoLandscape}
+          isPortraitVideo={portraitVideo}
+          hasPlaylist={episodes.length > 1}
+          hasNext={!!nextEp}
+          hasAudioTracks={(snap?.audioTracks.length ?? 0) > 0}
+          hasMultiQuality={(snap?.tiers.length ?? 0) > 0}
+          currentQualityLabel={snap?.currentTierLabel}
+          currentQualityHeight={snap?.currentHeight ?? 0}
+          chapters={[]}
+          abLoopA={abLoopA}
+          abLoopB={abLoopB}
+          introRange={effectiveIntro}
+          outroRange={effectiveOutro}
+          activeMenuAnchor={hoverMenu.menu?.anchor ?? null}
+          onSeek={handleSeek}
+          onSeekRelative={handleSeekRelative}
+          onPauseForSeek={() => mgrRef.current?.engineRef?.pause()}
+          onResumeAfterSeek={() => mgrRef.current?.engineRef?.play()}
+          onScrubChange={setScrubbing}
+          onTogglePlay={handleTogglePlay}
+          onReplay={handleReplay}
+          onNextEp={() => {
+            if (nextEp) void switchToEpisode(nextEp);
+          }}
+          onToggleLandscape={toggleFullscreen}
+          onMenuButtonClick={handleMenuButtonClick}
+        />
+      ) : (
+        <MpvBottomBar
+          visible={osdVisible}
+          playing={playing}
+          eofReached={eofReached}
+          isLive={!!liveUrl || !!snap?.isLive}
+          currentSec={pos}
+          durationSec={duration}
+          bufferedSec={bufferedEnd}
+          volume={volume}
+          muted={muted}
+          rate={rate}
+          danmakuOn={dmOn}
+          fileLoop={fileLoop}
+          playlistLoop={playlistLoop}
+          fullscreen={fullscreen}
+          hasPlaylist={episodes.length > 1}
+          hasPrev={!!prevEp}
+          hasNext={!!nextEp}
+          hasChapters={false}
+          chapters={[]}
+          hasMultiQuality={(snap?.tiers.length ?? 0) > 0}
+          currentQualityHeight={snap?.currentHeight ?? 0}
+          currentQualityLabel={snap?.currentTierLabel}
+          subLabel={curSubTrack?.title || curSubTrack?.language || (localSubName || "关闭")}
+          audioLabel={curAudioTrack?.title || curAudioTrack?.language || "默认"}
+          playlistPosText={epIndex >= 0 ? `[${epIndex + 1}/${episodes.length}]` : ""}
+          abLoopA={abLoopA}
+          abLoopB={abLoopB}
+          introRange={effectiveIntro}
+          outroRange={effectiveOutro}
+          menuOpen={hoverMenu.menu !== null}
+          activeMenuAnchor={hoverMenu.menu?.anchor ?? null}
+          onSeek={handleSeek}
+          onSeekRelative={handleSeekRelative}
+          onPauseForSeek={() => mgrRef.current?.engineRef?.pause()}
+          onResumeAfterSeek={() => mgrRef.current?.engineRef?.play()}
+          onScrubChange={setScrubbing}
+          onTogglePlay={handleTogglePlay}
+          onReplay={handleReplay}
+          onPrevEp={() => {
+            if (prevEp) void switchToEpisode(prevEp);
+          }}
+          onNextEp={() => {
+            if (nextEp) void switchToEpisode(nextEp);
+          }}
+          onFrameStep={handleFrameStep}
+          onToggleMute={handleToggleMute}
+          onVolumeChange={handleVolumeChange}
+          onToggleDanmaku={handleToggleDanmaku}
+          onResetSpeed={() => handleSetRate(1)}
+          onStepSpeed={(d) => handleSetRate(rate + d)}
+          onCycleSub={handleCycleSub}
+          onCycleAudio={handleCycleAudio}
+          onToggleFileLoop={handleToggleFileLoop}
+          onTogglePlaylistLoop={handleTogglePlaylistLoop}
+          onToggleFullscreen={toggleFullscreen}
+          onMenuButtonEnter={handleMenuButtonEnter}
+          onMenuButtonLeave={hoverMenu.scheduleClose}
+          onMenuButtonClick={handleMenuButtonClick}
+          onHoverChange={setHoverChrome}
+        />
+      )}
       {subSearchOpen && (
         <SubtitlePickerModal
           defaultQuery={activeTarget.tvTitle || activeTarget.title || ""}

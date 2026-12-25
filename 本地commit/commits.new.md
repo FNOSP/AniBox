@@ -26428,3 +26428,15 @@ esourcespp.asar`
   3. 升级 `fpk/manifest` 版本至 `1.5.76` 并补充更新日志，同步 `fpk/webapp/dist` 至嵌入式目录 `fpk/src/go/internal/webapp/dist/`，通过 `build-fpk.exe release --arch all --version 1.5.76` 打包双架构二合一安装包 `release/AniBox-1.5.76-all.fpk`（完整注入 TMDB/BGM/OpenSubtitles/Authx 全部 5 项密钥）
 - 主要文件：`fpk/src/go/internal/bridge/danmu_builtin_config.go`、`fpk/webapp/src/components/settings/danmuEngine/EngineConfigTab.tsx`、`fpk/manifest`、`fpk/src/go/internal/webapp/dist/*`
 - 验证：`go test -v -run TestBuiltinDanmu ./internal/bridge/...` 3/3 PASS（含回环 `/api/env/set|del` 热同步断言）；`npm run build`（`tsc --noEmit` + `vite build`）0 错误通过；双架构二进制布尔校验 5 项密钥与改动标记全部命中且无旧「原生后台」残留；产物 `D:\GitHub\AniBox\release\AniBox-1.5.76-all.fpk`（40,262,184 B，SHA-256 `469be5e53d90d333882c505f24e6dd81ae3d492dce7ebbbdad69c5f21808c548`）
+
+
+## lc-3070
+
+- 时间：2026-12-25 13:41
+- 摘要：
+  1. 样式修复（`65-settings-web.css` / `66-danmu-engine.css`）：根治 `.spg-input` 默认 `flex: 1 1 200px` 在纵向 flex 容器（`.dme-form-cell` / `.spg-row.is-block`）中将输入框与下拉框拉高成 200px 巨型方块的布局 Bug，改为默认 `flex: 0 0 auto; width: 100%; height: 34px;`（仅在横向 `.spg-input-row > .spg-input` 下弹性伸展），同步规整本地弹幕文件选择控件并新增慢源等待诊断条样式
+  2. 后端加固（`danmu_builtin.go` / `danmu_builtin_config.go`）：为内置弹幕引擎反代与回环通知配置专用无代理直连传输层 `builtinDanmuLoopbackTransport`（禁用系统 `HTTP_PROXY` 干扰 `127.0.0.1`）；新增 `ensureBuiltinDanmuCacheDir()` 自动创建 `$TRIM_PKGVAR/danmu_api_cache` 并软链至 `workDir/.cache` 默认启用文件缓存与永久收藏持久化；默认数据源收紧为国内高速 8 源并对未配置的 `VOD_REQUEST_TIMEOUT` 补齐 `4500ms` 上限，显著降低海外/不可达源拖死并发搜索的耗时
+  3. 前端搜索与调试体验升级（`api.ts` / `catalog.ts` / `SourceOrderEditor.tsx` / `DanmuEngineSection.tsx` / `EngineTestTab.tsx` / `EnginePushTab.tsx`）：为自动匹配、手动搜索、原始接口调试与弹幕推送全面接入 `AbortController` 取消控制、实时耗时秒表、45 秒超时保护、失败/0 结果显式反馈，以及超过 4 秒时精准点名海外高延迟源并提供「调整数据源」直达入口与「国内高速推荐」一键切换
+  4. 升级 `fpk/manifest` 至 `1.5.77` 并通过 `build-fpk.exe release --arch all --version 1.5.77` 打包双架构二合一安装包 `release/AniBox-1.5.77-all.fpk`（完整注入 5 项密钥）
+- 主要文件：`fpk/webapp/src/styles/{65-settings-web,66-danmu-engine}.css`、`fpk/src/go/internal/bridge/{danmu_builtin,danmu_builtin_config}.go`、`fpk/webapp/src/lib/builtinDanmu/{api,catalog}.ts`、`fpk/webapp/src/components/settings/danmuEngine/{DanmuEngineSection,EngineTestTab,EnginePushTab,SourceOrderEditor}.tsx`、`fpk/manifest`、`fpk/src/go/internal/webapp/dist/*`
+- 验证：`go test -v -run TestBuiltinDanmu ./internal/bridge/...` 3/3 PASS；`npx tsc --noEmit -p tsconfig.build.json` & `vite build` 0 错误通过；双架构二进制布尔校验 5 项密钥、样式修复与改动标记全命中；产物 `D:\GitHub\AniBox\release\AniBox-1.5.77-all.fpk`（40,273,494 B，SHA-256 `2ca6dd749778e95d4056f6bebfb1d26e148ad3606581c8364512f0a908172d70`）

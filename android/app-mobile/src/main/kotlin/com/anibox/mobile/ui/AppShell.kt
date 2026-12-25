@@ -70,6 +70,7 @@ import com.anibox.mobile.ui.novel.NovelVolume
 import com.anibox.mobile.ui.theme.LocalAniBoxLayout
 import com.anibox.mobile.ui.detail.DetailScreen
 import com.anibox.mobile.ui.home.HomeScreen
+import com.anibox.mobile.ui.iptv.IptvLivePlayerScreen
 import com.anibox.mobile.ui.iptv.IptvPlayContext
 import com.anibox.mobile.ui.iptv.IptvRepository
 import com.anibox.mobile.ui.library.LibraryDetailScreen
@@ -791,40 +792,51 @@ fun AppShell(
             val playerRoute = (r as? AppRoute.Player) ?: lastPlayerRoute
             if (playerRoute != null) {
                 key(playerRoute.launchId) {
-                    FullPlayerScreen(
-                        controller = controller,
-                        session = session,
-                        repository = mediaRepository,
-                        initialGuid = playerRoute.targetGuid,
-                        initialEpisodes = playerRoute.episodes,
-                        preferredMediaGuid = playerRoute.preferredMediaGuid,
-                        fromStart = playerRoute.fromStart,
-                        directRequest = playerRoute.directRequest,
-                        onlinePlayContext = playerRoute.onlinePlayContext,
-                        iptvPlayContext = playerRoute.iptvPlayContext,
-                        defaultShader = playerPrefs.defaultShader,
-                        autoAnimeShaderEnabled = playerPrefs.autoAnimeShaderEnabled,
-                        isInPipMode = isInPipMode,
-                        onSubtitleScaleChanged = { scale ->
-                            val next = playerPrefs.copy(subtitleScale = scale)
-                            playerPrefs = next
-                            prefStore.save(next)
-                        },
-                        onProgressReported = {
-                            homeRefreshSignal++
-                            detailRefreshSignal++
-                        },
-                        onBack = {
-                            if (playerRoute.returnToDiagnosticsLab) {
-                                reopenDiagnosticsLab = true
-                            }
-                            route = playerRoute.backTo
-                            homeRefreshSignal++
-                            if (playerRoute.backTo is AppRoute.Detail) {
+                    val iptvCtx = playerRoute.iptvPlayContext
+                    if (iptvCtx != null) {
+                        IptvLivePlayerScreen(
+                            controller = controller,
+                            iptvContext = iptvCtx,
+                            isInPipMode = isInPipMode,
+                            onBack = {
+                                route = playerRoute.backTo
+                            },
+                        )
+                    } else {
+                        FullPlayerScreen(
+                            controller = controller,
+                            session = session,
+                            repository = mediaRepository,
+                            initialGuid = playerRoute.targetGuid,
+                            initialEpisodes = playerRoute.episodes,
+                            preferredMediaGuid = playerRoute.preferredMediaGuid,
+                            fromStart = playerRoute.fromStart,
+                            directRequest = playerRoute.directRequest,
+                            onlinePlayContext = playerRoute.onlinePlayContext,
+                            defaultShader = playerPrefs.defaultShader,
+                            autoAnimeShaderEnabled = playerPrefs.autoAnimeShaderEnabled,
+                            isInPipMode = isInPipMode,
+                            onSubtitleScaleChanged = { scale ->
+                                val next = playerPrefs.copy(subtitleScale = scale)
+                                playerPrefs = next
+                                prefStore.save(next)
+                            },
+                            onProgressReported = {
+                                homeRefreshSignal++
                                 detailRefreshSignal++
-                            }
-                        },
-                    )
+                            },
+                            onBack = {
+                                if (playerRoute.returnToDiagnosticsLab) {
+                                    reopenDiagnosticsLab = true
+                                }
+                                route = playerRoute.backTo
+                                homeRefreshSignal++
+                                if (playerRoute.backTo is AppRoute.Detail) {
+                                    detailRefreshSignal++
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

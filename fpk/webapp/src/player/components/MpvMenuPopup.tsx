@@ -22,6 +22,8 @@ export interface MpvMenuPopupProps {
   containerW: number;
   containerH: number;
   currentSpeed: number;
+  isMobilePlayer?: boolean;
+  rotated?: boolean;
   danmakuCtrl?: DanmakuController | null;
   subStyle?: SubtitleStyle;
   subOffsetSec?: number;
@@ -50,6 +52,8 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
   containerW,
   containerH,
   currentSpeed,
+  isMobilePlayer = false,
+  rotated = false,
   danmakuCtrl = null,
   subStyle,
   subOffsetSec = 0,
@@ -106,7 +110,9 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menu.kind, searchDefaultText]);
 
-  const maxW = Math.min(520, Math.max(268, containerW - 24));
+  const maxW = isMobilePlayer
+    ? Math.min(440, Math.max(220, containerW - 20))
+    : Math.min(520, Math.max(268, containerW - 24));
   const isDmStyle = menu.kind === "danmaku-style";
   const isSubStyle = menu.kind === "sub-style";
   const isSkipPanel = menu.kind === "skip";
@@ -119,7 +125,9 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
 
     // 同一菜单栈切入子菜单时保持合理最小高度，防止较短子菜单骤缩把控件甩离鼠标
     if (menu.stack.length > 0 && stackMinHeightRef.current > 0) {
-      const capH = Math.max(200, Math.min(340, containerH - 180));
+      const capH = isMobilePlayer
+        ? Math.max(140, Math.min(280, containerH - 140))
+        : Math.max(200, Math.min(340, containerH - 180));
       el.style.minHeight = `${Math.round(Math.min(stackMinHeightRef.current, capH))}px`;
     } else {
       el.style.minHeight = "";
@@ -134,7 +142,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
       stackMinHeightRef.current = Math.max(stackMinHeightRef.current, Math.min(h, 340));
     }
 
-    const marginX = 20;
+    const marginX = isMobilePlayer ? 10 : 20;
     let left: number;
     let top: number;
     let originX = "50%";
@@ -152,14 +160,18 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
       originX = goLeft ? "100%" : "0%";
       originY = goUp ? "100%" : "0%";
     } else {
-      const panelTopY = Math.max(120, containerH - 112);
+      const panelTopY = isMobilePlayer
+        ? Math.max(100, containerH - 94)
+        : Math.max(120, containerH - 112);
       const anchorTopY = Math.min(menu.anchorY, panelTopY);
+      const minTop = isMobilePlayer ? 8 : 12;
+      const gapY = isMobilePlayer ? 8 : 12;
       left = Math.max(marginX, Math.min(containerW - marginX - w, menu.anchorX - w / 2));
-      top = Math.max(12, anchorTopY - 12 - h);
+      top = Math.max(minTop, anchorTopY - gapY - h);
       const oxPx = Math.max(24, Math.min(w - 24, menu.anchorX - left));
       originX = `${Math.round(oxPx)}px`;
       originY = "100%";
-      bridgeH = Math.max(16, menu.anchorY - (top + h) + 8);
+      bridgeH = isMobilePlayer ? 0 : Math.max(16, menu.anchorY - (top + h) + 8);
     }
 
     el.style.left = `${Math.round(left)}px`;
@@ -178,6 +190,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
     data.items.length,
     containerW,
     containerH,
+    isMobilePlayer,
   ]);
 
   const activateItem = (item: MpvMenuItem) => {
@@ -237,9 +250,11 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.items, hoverIdx, isCustomPanel, menu.stack.length, onClose, onPopSubmenu, onPushSubmenu]);
 
-  const maxListHeight = data.unlimitedRows
-    ? Math.max(200, containerH - 168)
-    : Math.min(Math.max(200, containerH - 180), (data.coversMode ? 58 : 40) * 9 + 6);
+  const maxListHeight = isMobilePlayer
+    ? Math.max(132, Math.min(containerH - 156, (data.coversMode ? 56 : 40) * 8 + 6))
+    : data.unlimitedRows
+      ? Math.max(200, containerH - 168)
+      : Math.min(Math.max(200, containerH - 180), (data.coversMode ? 58 : 40) * 9 + 6);
 
   const innerSlideClass =
     menu.transition === "sub-fwd"
@@ -263,6 +278,7 @@ export const MpvMenuPopup = memo(function MpvMenuPopup({
       {menu.kind === "speed-slider" ? (
         <MpvSpeedWheel
           currentSpeed={currentSpeed}
+          rotated={rotated}
           onChangeSpeed={onChangeSpeed}
           onDraggingChange={onDraggingChange}
         />

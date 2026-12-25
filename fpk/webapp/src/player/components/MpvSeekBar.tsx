@@ -32,11 +32,34 @@ export interface MpvSeekBarProps {
   chapters?: ChapterMark[];
   introRange?: { start: number; end: number } | null;
   outroRange?: { start: number; end: number } | null;
+  /** CSS 90° 顺时针伪横屏时为 true：进度条沿屏幕 Y 轴映射拖拽坐标（仅手机端） */
+  rotated?: boolean;
+  /** 仅渲染裸进度条轨道（供手机端独立组合时间与右侧横屏键使用；桌面端不传保持原布局） */
+  trackOnly?: boolean;
   onSeek: (sec: number) => void;
   onSeekRelative: (delta: number) => void;
   onPauseForSeek?: () => void;
   onResumeAfterSeek?: () => void;
   onScrubChange?: (scrubbing: boolean) => void;
+}
+
+/** 计算指针在进度条上的比例与秒数（兼容 CSS 90° 顺时针伪横屏）。 */
+export function calcSeekPosition(
+  clientX: number,
+  clientY: number,
+  rect: { left: number; top: number; width: number; height: number },
+  durationSec: number,
+  rotated: boolean,
+): { pct: number; sec: number } {
+  if (durationSec <= 0 || !Number.isFinite(durationSec)) return { pct: 0, sec: 0 };
+  const ratio = rotated
+    ? rect.height > 0
+      ? Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
+      : 0
+    : rect.width > 0
+      ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+      : 0;
+  return { pct: ratio * 100, sec: ratio * durationSec };
 }
 
 export function MpvSeekBar({
@@ -50,6 +73,8 @@ export function MpvSeekBar({
   chapters = [],
   introRange,
   outroRange,
+  rotated = false,
+  trackOnly = false,
   onSeek,
   onSeekRelative,
   onPauseForSeek,
@@ -83,15 +108,14 @@ export function MpvSeekBar({
     [chapters],
   );
 
-  const calcFromClientX = useCallback(
-    (clientX: number) => {
+  const calcFromPointer = useCallback(
+    (clientX: number, clientY: number) => {
       const el = trackRef.current;
       if (!el || safeDur <= 0) return { pct: 0, sec: 0 };
       const r = el.getBoundingClientRect();
-      const ratio = r.width > 0 ? Math.max(0, Math.min(1, (clientX - r.left) / r.width)) : 0;
-      return { pct: ratio * 100, sec: ratio * safeDur };
+      return calcSeekPosition(clientX, clientY, r, safeDur, rotated);
     },
-    [safeDur],
+    [safeDur, rotated],
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -100,7 +124,7 @@ export function MpvSeekBar({
     if (e.button === 2 && chapters.length > 0) {
       e.preventDefault();
       e.stopPropagation();
-      const { sec } = calcFromClientX(e.clientX);
+      const { sec } = calcFromPointer(e.clientX, e.clientY);
       let nearest = chapters[0];
       let best = Infinity;
       for (const ch of chapters) {
@@ -117,7 +141,7 @@ export function MpvSeekBar({
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const { pct, sec } = calcFromClientX(e.clientX);
+    const { pct, sec } = calcFromPointer(e.clientX, e.clientY);
     wasPlayingBeforeDragRef.current = playing;
     movedDuringDragRef.current = false;
     setDragging(true);
@@ -129,7 +153,7 @@ export function MpvSeekBar({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isLive || safeDur <= 0) return;
-    const { pct, sec } = calcFromClientX(e.clientX);
+    const { pct, sec } = calcFromPointer(e.clientX, e.clientY);
     setHover({ pct, sec, chapter: findChapterAt(sec) });
     if (dragging) {
       if (!movedDuringDragRef.current) {
@@ -142,9 +166,9 @@ export function MpvSeekBar({
     }
   };
 
-  const finishDrag = (clientX: number) => {
+  const finishDrag = (clientX: number, clientY: number) => {
     if (!dragging) return;
-    const { sec } = calcFromClientX(clientX);
+    const { sec } = calcFromPointer(clientX, clientY);
     setDragging(false);
     setDragSec(null);
     onScrubChange?.(false);
@@ -187,23 +211,7 @@ export function MpvSeekBar({
 
   const isActive = dragging || hover !== null;
 
-  return (
-    <div className="mpv-seek-row">
-      {!isLive && (
-        <button
-          type="button"
-          className="mpv-time-pos"
-          onContextMenu={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setShowMs((v) => !v);
-          }}
-          title="右键切换毫秒显示"
-        >
-          {safeDur > 0 ? formatTime(shownSec, showMs) : "--:--"}
-        </button>
-      )}
-
+  const seekTrackNode = (
       <div
         ref={trackRef}
         className={`mpv-seekbar${isActive ? " active" : ""}${dragging ? " dragging" : ""}${isLive ? " is-live" : ""}`}
@@ -219,9 +227,9 @@ export function MpvSeekBar({
           if (e.currentTarget.hasPointerCapture(e.pointerId)) {
             e.currentTarget.releasePointerCapture(e.pointerId);
           }
-          finishDrag(e.clientX);
+          finishDrag(e.clientX, e.clientY);
         }}
-        onPointerCancel={(e) => finishDrag(e.clientX)}
+        onPointerCancel={(e) => finishDrag(e.clientX, e.clientY)}
         onPointerLeave={() => {
           if (!dragging) setHover(null);
         }}
@@ -282,6 +290,30 @@ export function MpvSeekBar({
           <div className="mpv-seek-handle" style={{ left: `${playedPct}%` }} />
         )}
       </div>
+  );
+
+  if (trackOnly) {
+    return seekTrackNode;
+  }
+
+  return (
+    <div className="mpv-seek-row">
+      {!isLive && (
+        <button
+          type="button"
+          className="mpv-time-pos"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setShowMs((v) => !v);
+          }}
+          title="右键切换毫秒显示"
+        >
+          {safeDur > 0 ? formatTime(shownSec, showMs) : "--:--"}
+        </button>
+      )}
+
+      {seekTrackNode}
 
       {!isLive && (
         <button

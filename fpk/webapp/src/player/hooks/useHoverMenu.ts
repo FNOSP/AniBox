@@ -25,6 +25,7 @@ export type MpvMenuKind =
   | "detail"
   | "playlist"
   | "playlist-seasons"
+  | "mobile-more"
   | "context";
 
 export type MpvMenuButtonId =
@@ -36,7 +37,8 @@ export type MpvMenuButtonId =
   | "quality"
   | "skip"
   | "detail"
-  | "playlist";
+  | "playlist"
+  | "mobile_more";
 
 export const SKIN_MENU_BUTTON_KIND: Record<MpvMenuButtonId, MpvMenuKind> = {
   danmaku: "danmaku",
@@ -48,6 +50,7 @@ export const SKIN_MENU_BUTTON_KIND: Record<MpvMenuButtonId, MpvMenuKind> = {
   skip: "skip",
   detail: "detail",
   playlist: "playlist",
+  mobile_more: "mobile-more",
 };
 
 export interface MenuStackFrame {
@@ -75,7 +78,49 @@ export interface OpenMenuState {
 const HOVER_SWITCH_DELAY_MS = 45;
 const CLOSE_DELAY_MS = 320;
 
-export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) {
+/** 屏幕坐标点映射到播放器局部坐标（兼容 CSS 90° 顺时针伪横屏）。 */
+export function mapScreenPointToLocal(
+  clientX: number,
+  clientY: number,
+  hostRect: { left: number; top: number; right: number },
+  rotated: boolean,
+): { x: number; y: number } {
+  if (rotated) {
+    return {
+      x: clientY - hostRect.top,
+      y: hostRect.right - clientX,
+    };
+  }
+  return {
+    x: clientX - hostRect.left,
+    y: clientY - hostRect.top,
+  };
+}
+
+/** 锚点元素屏幕包围盒映射到播放器局部锚点（按钮水平中心、顶部边缘）。 */
+export function mapAnchorRectToLocal(
+  elRect: { left: number; top: number; right: number; width: number; height: number },
+  hostRect: { left: number; top: number; right: number },
+  rotated: boolean,
+): { x: number; y: number } {
+  if (rotated) {
+    return {
+      x: elRect.top - hostRect.top + elRect.height / 2,
+      y: hostRect.right - elRect.right,
+    };
+  }
+  return {
+    x: elRect.left - hostRect.left + elRect.width / 2,
+    y: elRect.top - hostRect.top,
+  };
+}
+
+export function useHoverMenu(
+  containerRef: React.RefObject<HTMLElement | null>,
+  opts?: { rotated?: boolean },
+) {
+  const rotatedRef = useRef(Boolean(opts?.rotated));
+  rotatedRef.current = Boolean(opts?.rotated);
   const [menu, setMenu] = useState<OpenMenuState | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const switchTimerRef = useRef<number | null>(null);
@@ -130,10 +175,7 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
       if (!el || !host) return { x: 240, y: 520 };
       const hr = host.getBoundingClientRect();
       const er = el.getBoundingClientRect();
-      return {
-        x: er.left - hr.left + er.width / 2,
-        y: er.top - hr.top,
-      };
+      return mapAnchorRectToLocal(er, hr, rotatedRef.current);
     },
     [containerRef],
   );
@@ -199,8 +241,7 @@ export function useHoverMenu(containerRef: React.RefObject<HTMLElement | null>) 
       const host = containerRef.current;
       if (!host) return;
       const hr = host.getBoundingClientRect();
-      const x = clientX - hr.left;
-      const y = clientY - hr.top;
+      const { x, y } = mapScreenPointToLocal(clientX, clientY, hr, rotatedRef.current);
       setMenu({
         kind: "context",
         anchor: null,

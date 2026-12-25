@@ -61,6 +61,19 @@ export function useOsdVisibility(opts: {
     [clearTimer],
   );
 
+  const toggleOsd = useCallback(() => {
+    if (pinnedRef.current) return;
+    clearTimer();
+    if (osdVisibleRef.current) {
+      osdVisibleRef.current = false;
+      setOsdVisible(false);
+    } else {
+      osdVisibleRef.current = true;
+      setOsdVisible(true);
+      scheduleHide();
+    }
+  }, [clearTimer, scheduleHide]);
+
   useEffect(() => {
     if (pinned) {
       clearTimer();
@@ -77,5 +90,5 @@ export function useOsdVisibility(opts: {
   }, [playing, pinned, osdVisible, clearTimer, scheduleHide]);
 
   const cursorHidden = !osdVisible && !pinned;
-  return { osdVisible, cursorHidden, wakeOsd, hideOsdSoon };
+  return { osdVisible, cursorHidden, wakeOsd, hideOsdSoon, toggleOsd };
 }

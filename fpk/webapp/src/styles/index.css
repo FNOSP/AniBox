@@ -129,3 +129,6 @@
 
 /* 手机竖屏与窄屏全站响应式适配层 */
 @import "./80-mobile-responsive.css";
+
+/* 手机端播放器横屏全屏与触控独立适配层（仅 .is-mobile-player 生效，零影响桌面） */
+@import "./81-mobile-player.css";

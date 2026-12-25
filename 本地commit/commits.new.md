@@ -26751,3 +26751,15 @@ esourcespp.asar`
      - 将 17 份纯非首屏大型样式（`10-login`、`30-bgmac`、`31-rating-widget`、`33-feedback`、`40-movie-hero`、`44-update`、`48-javhub`、`53-gallery`、`59-polaris-tracking`、`60-blindbox-pack`、`61-tg-channel`、`64-netdisk`、`65-resource`、`74-sponsor-modal`、`78-smart-skip`、`79-discover-iptv`、`80-discover-duanju`）从 `src/styles/index.css` 移至对应懒加载路由组件按需加载，首屏 `index-*.css` 从 **795.31 kB（gzip 132.25 kB）** 骤降至 **534.18 kB（gzip 88.65 kB）**（瘦身 **261.13 kB / -32.8%**）。
 - 主要文件：`src-tauri/src/{webrs.rs,webrs/*,tmdb.rs,tmdb/*,player.rs,player/*,update.rs,update/*,cloud.rs,cloud/*,commands/playback.rs}`、`src/styles/{index,14-sidebar-foot,33-feedback,40-movie-hero,59-polaris-tracking,60-blindbox-pack,61-tg-channel,64-netdisk,65-resource,71-widescreen-adapt}.css`、对应 22 个懒加载路由/弹窗 TSX 文件、`本地commit/commits.new.md`
 - 验证：`npx tsc --noEmit` 0 错误通过；`npx vite build` 0 错误通过（621ms，首屏主 CSS 534.18 kB / gzip 88.65 kB，入口主 JS 348.68 kB / gzip 94.23 kB）；`cargo test --lib` 0 新增警告、全量 711 passed / 0 failed（20 ignored）。
+
+
+## lc-3097
+
+- 时间：2026-12-26 00:26
+- 摘要：
+  1. 手机端 Web 播放器精准识别与零影响桌面隔离：新增 `useMobilePlayerMode.ts`，仅在手机触屏/移动 UA 或窄竖屏手机预览下激活 `.is-mobile-player`，桌面网页打开（含常规宽屏与非手机触屏笔记本）100% 保持原有 mpv ModernZ 布局、事件与样式零改动。
+  2. 三层渐进式横屏全屏引擎：新增 `useMobileLandscape.ts`，优先在用户手势栈内请求原生 `requestFullscreen()` + `screen.orientation.lock("landscape")`，若不支持、被拒或 400ms 运行时仍为竖屏则自动会话记忆并无缝降级为页面内 CSS 90° 伪横屏（同步锁定 `html` 滚动、解除 `.app-shell-player` 祖先 `transform/will-change` 对 `fixed` 基准劫持并改用 `100dvh` 视口高）；竖屏视频（如 9:16 短剧）不强行横转，物理横屏自动释放伪横屏，退出/返回/卸载完整清理。
+  3. CSS 90° 伪横屏全链路几何坐标修正：`DanmakuEngine` 新增 `computeDanmakuLocalRect` 逆变换与 `syncRectNow()` 即时重对齐；`MpvSeekBar` 支持 `rotated` 沿屏幕 Y 轴拖拽定位；`MpvSpeedWheel` 支持 `rotated` 方向映射与触屏直点选档；`useHoverMenu` / `MpvMenuPopup` 修正 90° 锚点逆变换与伪横屏 `100vw` 限高滚动，并补齐顺时针旋转后的刘海与手势条安全区避让。
+  4. 参考飞牛官方 APP 重构手机端播放交互：新增 `MobileBottomBar.tsx`（上行紧凑时间 + 36px 触控进度条 + 右侧独立横竖屏切换按钮；下行播放/下一集 + 选集/倍速/音频/字幕/弹幕/更多）、`MobileScreenLock.tsx`（右侧防误触圆形锁屏键）、`useMobileGestures.ts`（单击切换 OSD 显隐、双击暂停/播放、长按 2× 倍速快进，锁屏态自动屏蔽）及独立隔离样式 `81-mobile-player.css`（全量采用 `pqoqubbw/icons` / `withAnimatedIcon` 动态图标），升版 `fpk/manifest` 至 `1.5.86` 并构建双架构二合一包 `AniBox-1.5.86-all.fpk`。
+- 主要文件：`fpk/manifest`、`fpk/webapp/src/components/icons/index.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/hooks/{useMobilePlayerMode,useMobileLandscape,useMobileGestures,useHoverMenu,useOsdVisibility}.ts`、`fpk/webapp/src/player/components/{MobileBottomBar,MobileScreenLock,MpvSeekBar,MpvSpeedWheel,MpvMenuPopup,MpvMenusContent}.ts(x)`、`fpk/webapp/src/player/danmaku/{DanmakuEngine,DanmakuLayer}.ts(x)`、`fpk/webapp/src/styles/{81-mobile-player,index}.css`、`fpk/src/go/internal/webapp/dist/`、`本地commit/commits.new.md`
+- 验证：`tsc --noEmit -p tsconfig.build.json && vite build` 0 错误通过；手机/桌面隔离 5 组桌面+6 组手机判定、90° 伪横屏弹幕/进度条/弹窗坐标逆变换与 60 条 CSS 隔离/≥12px 字号校验全通过；`AniBox-1.5.86-all.fpk` 双架构二进制（`anibox` / `anibox-arm64`）5 项本地密钥 + 构建时间 + 手机播放器标记 13/13 布尔校验全通过。

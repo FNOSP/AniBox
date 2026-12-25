@@ -27,6 +27,8 @@ import {
   Lightbulb as RawLightbulb,
   Link2Off as RawLink2Off,
   List as RawList,
+  LockOpen as RawLockOpen,
+  Minimize2 as RawMinimize2,
   Minus as RawMinus,
   MoreHorizontal as RawMoreHorizontal,
   Music as RawMusic,
@@ -170,6 +172,8 @@ export const LifeBuoy = withAnimatedIcon(RawLifeBuoy, "tilt", "LifeBuoy");
 export const Lightbulb = withAnimatedIcon(RawLightbulb, "pulse", "Lightbulb");
 export const Link2Off = withAnimatedIcon(RawLink2Off, "tilt", "Link2Off");
 export const List = withAnimatedIcon(RawList, "pop", "List");
+export const LockOpen = withAnimatedIcon(RawLockOpen, "pop", "LockOpen");
+export const Minimize2 = withAnimatedIcon(RawMinimize2, "pop", "Minimize2");
 export const Minus = withAnimatedIcon(RawMinus, "pop", "Minus");
 export const MoreHorizontal = withAnimatedIcon(RawMoreHorizontal, "pop", "MoreHorizontal");
 export const Music = withAnimatedIcon(RawMusic, "nudge", "Music");

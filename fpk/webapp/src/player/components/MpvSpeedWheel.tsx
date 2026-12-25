@@ -44,16 +44,25 @@ const ROW_H = 38;
 
 export function MpvSpeedWheel({
   currentSpeed,
+  rotated = false,
   onChangeSpeed,
   onDraggingChange,
 }: {
   currentSpeed: number;
+  rotated?: boolean;
   onChangeSpeed: (speed: number) => void;
   onDraggingChange?: (dragging: boolean) => void;
 }) {
   const activeIdx = speedToIndex(currentSpeed);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const dragRef = useRef<{ startY: number; startIdx: number; curIdx: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    startIdx: number;
+    curIdx: number;
+    tappedIdx: number | null;
+    moved: boolean;
+  } | null>(null);
 
   const centerRow = Math.ceil(VISIBLE_ROWS / 2) - 1; // 4 (0-based)
   const scroll = Math.max(0, Math.min(MPV_SPEED_ITEMS.length - VISIBLE_ROWS, activeIdx - centerRow));
@@ -92,16 +101,27 @@ export function MpvSpeedWheel({
         e.preventDefault();
         e.stopPropagation();
         e.currentTarget.setPointerCapture(e.pointerId);
-        dragRef.current = { startY: e.clientY, startIdx: activeIdx, curIdx: activeIdx, moved: false };
+        const rowEl = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-speed-idx]");
+        const tappedIdx = rowEl ? Number(rowEl.dataset.speedIdx) : null;
+        dragRef.current = {
+          startX: e.clientX,
+          startY: e.clientY,
+          startIdx: activeIdx,
+          curIdx: activeIdx,
+          tappedIdx: tappedIdx !== null && Number.isFinite(tappedIdx) ? tappedIdx : null,
+          moved: false,
+        };
         onDraggingChange?.(true);
       }}
       onPointerMove={(e) => {
         const d = dragRef.current;
         if (!d) return;
-        if (Math.abs(e.clientY - d.startY) >= 3) d.moved = true;
+        // CSS 90° 顺时针伪横屏时，局部向上拖对应屏幕向右拖（clientX 增大）
+        const deltaAlongWheel = rotated ? e.clientX - d.startX : d.startY - e.clientY;
+        if (Math.abs(deltaAlongWheel) >= 3) d.moved = true;
         const nextIdx = Math.max(
           0,
-          Math.min(MPV_SPEED_ITEMS.length - 1, d.startIdx + Math.round((d.startY - e.clientY) / ROW_H)),
+          Math.min(MPV_SPEED_ITEMS.length - 1, d.startIdx + Math.round(deltaAlongWheel / ROW_H)),
         );
         if (nextIdx !== d.curIdx) {
           d.curIdx = nextIdx;
@@ -115,8 +135,9 @@ export function MpvSpeedWheel({
         const d = dragRef.current;
         dragRef.current = null;
         onDraggingChange?.(false);
-        if (d && !d.moved && hoverIdx !== null) {
-          applyIdx(hoverIdx);
+        const targetIdx = d?.tappedIdx ?? hoverIdx;
+        if (d && !d.moved && targetIdx !== null) {
+          applyIdx(targetIdx);
         }
       }}
       onPointerCancel={() => {
@@ -138,6 +159,7 @@ export function MpvSpeedWheel({
           return (
             <div
               key={item.label}
+              data-speed-idx={idx}
               className={`mpv-speed-row${isCenter ? " is-focus" : ""}${hoverIdx === idx ? " is-hover" : ""}`}
               onMouseEnter={() => setHoverIdx(idx)}
               onMouseLeave={() => setHoverIdx((cur) => (cur === idx ? null : cur))}

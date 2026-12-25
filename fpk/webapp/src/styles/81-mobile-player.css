@@ -1,0 +1,480 @@
+/* ══════════════════════════════════════════════════════════════════════════════
+   81-mobile-player.css —— Web 端手机播放器专属适配层（横屏全屏 / 伪横屏 / 紧凑底栏 / 锁屏）
+
+   作用域隔离（硬性）：
+     · 全部规则严格限定在 .mpv-player.is-mobile-player 或 html.mpv-pseudo-landscape-lock 下；
+     · 桌面网页打开时根元素不携带 .is-mobile-player，本文件 0 规则命中，100% 零影响桌面端。
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 1. CSS 90° 伪横屏：锁定页面滚动 + 整屏顺时针旋转 90° 铺满视口 ── */
+html.mpv-pseudo-landscape-lock,
+html.mpv-pseudo-landscape-lock body {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none;
+  background: #000 !important;
+}
+
+/* 手机端播放页壳使用动态视口高 100dvh 避免移动端浏览器地址栏遮挡底部栏（桌面端无 .is-mobile-player 零影响） */
+.app-shell-player:has(.mpv-player.is-mobile-player) {
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* 伪横屏态解除祖先 animation/will-change 对 position:fixed 基准块的劫持，保证严格按可视视口居中 */
+html.mpv-pseudo-landscape-lock .app-shell-player {
+  animation: none !important;
+  transform: none !important;
+  will-change: auto !important;
+  overflow: visible !important;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.mpv-player.is-mobile-player {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+.mpv-player.is-mobile-player.is-pseudo-landscape {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  width: 100vh !important;
+  width: 100dvh !important;
+  height: 100vw !important;
+  max-width: none !important;
+  max-height: none !important;
+  transform: translate(-50%, -50%) rotate(90deg) !important;
+  transform-origin: center center !important;
+  z-index: 9990 !important;
+  background: #000 !important;
+  border-radius: 0 !important;
+  /* 顺时针转 90° 后：物理顶边刘海位于局部右侧，物理底边小白条位于局部左侧 */
+  --mpv-mb-safe-top: 8px;
+  --mpv-mb-safe-bottom: 10px;
+  --mpv-mb-safe-left: max(14px, env(safe-area-inset-bottom, 0px));
+  --mpv-mb-safe-right: max(14px, env(safe-area-inset-top, 0px));
+}
+
+.mpv-player.is-mobile-player:not(.is-pseudo-landscape) {
+  --mpv-mb-safe-top: max(8px, env(safe-area-inset-top, 0px));
+  --mpv-mb-safe-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  --mpv-mb-safe-left: max(12px, env(safe-area-inset-left, 0px));
+  --mpv-mb-safe-right: max(12px, env(safe-area-inset-right, 0px));
+}
+
+/* ── 2. 手机端顶栏：安全区避让 + 紧凑标题 ── */
+.mpv-player.is-mobile-player .mpv-top-bar {
+  height: 88px;
+  padding: var(--mpv-mb-safe-top) var(--mpv-mb-safe-right) 0 var(--mpv-mb-safe-left);
+}
+
+.mpv-player.is-mobile-player .mpv-top-left {
+  width: 100%;
+  max-width: 100%;
+  height: 40px;
+  gap: 6px;
+  padding: 0;
+}
+
+.mpv-player.is-mobile-player .mpv-top-back-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 19px;
+}
+
+.mpv-player.is-mobile-player .mpv-top-title {
+  font-size: 15px;
+  font-weight: 600;
+  padding-right: 4px;
+}
+
+/* ── 3. 手机端专属紧凑底栏（参考飞牛官方 APP 布局） ── */
+.mpv-player.is-mobile-player .mpv-mobile-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 46px var(--mpv-mb-safe-right) var(--mpv-mb-safe-bottom) var(--mpv-mb-safe-left);
+  background: linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.72) 0%,
+    rgba(0, 0, 0, 0.56) 36%,
+    rgba(0, 0, 0, 0.24) 72%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(6px);
+  transition: opacity 200ms ease-in, transform 200ms ease-in;
+}
+
+.mpv-player.is-mobile-player .mpv-mobile-bottom.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+  transition: opacity 240ms ease-out, transform 240ms ease-out;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-progress-area {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-time {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 2px 2px 0;
+  font-family: var(--mpv-font);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-time-cur {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-time-sep,
+.mpv-player.is-mobile-player .mpv-mb-time-dur {
+  color: rgba(255, 255, 255, 0.66);
+}
+
+.mpv-player.is-mobile-player .mpv-mb-seek-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-seek-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+/* 手机端放大进度条垂直触控热区至 36px，拖拽顺手不易脱靶 */
+.mpv-player.is-mobile-player .mpv-mb-seek-wrap .mpv-seekbar {
+  height: 36px;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-seek-wrap .mpv-seek-rail {
+  height: 4px;
+  border-radius: 2px;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-seek-wrap .mpv-seek-handle {
+  width: 15px;
+  height: 15px;
+  background: #ffffff;
+  border: 2.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+}
+
+.mpv-player.is-mobile-player .mpv-mb-seek-wrap .mpv-seekbar.dragging .mpv-seek-handle {
+  transform: translate(-50%, -50%) scale(1.22);
+}
+
+.mpv-player.is-mobile-player .mpv-mb-seek-wrap .mpv-seek-tooltip-wrap {
+  bottom: 38px;
+}
+
+/* 进度条最右侧独立横竖屏切换按钮 */
+.mpv-player.is-mobile-player .mpv-mb-rotate-btn {
+  appearance: none;
+  border: 0;
+  background: rgba(255, 255, 255, 0.10);
+  color: #ffffff;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease, color 140ms ease;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-rotate-btn:active {
+  background: rgba(255, 255, 255, 0.22);
+  transform: scale(0.93);
+}
+
+.mpv-player.is-mobile-player .mpv-mb-rotate-btn.is-active {
+  background: rgba(78, 161, 255, 0.24);
+  color: #93c5fd;
+}
+
+/* 下行主操作区 */
+.mpv-player.is-mobile-player .mpv-mb-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 40px;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-right::-webkit-scrollbar {
+  display: none;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-icon-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #ffffff;
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease, color 140ms ease;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-play-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 19px;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-icon-btn:active {
+  background: rgba(255, 255, 255, 0.16);
+  transform: scale(0.92);
+}
+
+.mpv-player.is-mobile-player .mpv-mb-icon-btn.is-active {
+  background: rgba(78, 161, 255, 0.22);
+  color: #93c5fd;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-text-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  font-family: var(--mpv-font);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  height: 34px;
+  padding: 0 7px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.58);
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease, transform 140ms ease;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-text-btn.mpv-mb-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-text-btn:active {
+  background: rgba(255, 255, 255, 0.15);
+  transform: scale(0.94);
+}
+
+.mpv-player.is-mobile-player .mpv-mb-text-btn.is-off {
+  opacity: 0.56;
+}
+
+.mpv-player.is-mobile-player .mpv-mb-text-btn.is-active {
+  background: rgba(78, 161, 255, 0.22);
+  color: #93c5fd;
+  font-weight: 600;
+  opacity: 1;
+}
+
+/* 横屏宽裕时放宽右侧按钮间距 */
+.mpv-player.is-mobile-player .mpv-mobile-bottom.is-landscape {
+  padding-top: 38px;
+}
+
+.mpv-player.is-mobile-player .mpv-mobile-bottom.is-landscape .mpv-mb-right {
+  gap: 6px;
+}
+
+.mpv-player.is-mobile-player .mpv-mobile-bottom.is-landscape .mpv-mb-text-btn {
+  padding: 0 10px;
+}
+
+/* ── 4. 右侧防误触锁屏按钮（参考飞牛 APP 右侧圆锁） ── */
+.mpv-player.is-mobile-player .mpv-mobile-lock-btn {
+  appearance: none;
+  position: absolute;
+  right: var(--mpv-mb-safe-right);
+  top: 50%;
+  z-index: 27;
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 18, 24, 0.68);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  transform: translateY(-50%) scale(0.92);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 200ms ease-in,
+    transform 220ms var(--mpv-spring),
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.mpv-player.is-mobile-player .mpv-mobile-lock-btn.visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+  transition:
+    opacity 240ms ease-out,
+    transform 240ms var(--mpv-spring),
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.mpv-player.is-mobile-player .mpv-mobile-lock-btn:active {
+  transform: translateY(-50%) scale(0.9);
+  background: rgba(28, 32, 42, 0.86);
+}
+
+.mpv-player.is-mobile-player .mpv-mobile-lock-btn.is-locked {
+  border-color: rgba(78, 161, 255, 0.62);
+  background: rgba(20, 26, 38, 0.84);
+  color: #93c5fd;
+}
+
+/* ── 5. 手机端字幕 / 浮层 / 弹窗适配（严防伪横屏 100vh 误算与矮横屏裁剪） ── */
+.mpv-player.is-mobile-player .mpv-sub-overlay {
+  left: 4%;
+  right: 4%;
+}
+
+.mpv-player.is-mobile-player .mpv-sub-overlay.osd-up {
+  transform: translateY(-102px);
+}
+
+.mpv-player.is-mobile-player .mpv-skip-btn {
+  right: var(--mpv-mb-safe-right);
+  bottom: calc(106px + var(--mpv-mb-safe-bottom));
+  height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.mpv-player.is-mobile-player .mpv-osd-text,
+.mpv-player.is-mobile-player .mpv-seek-feedback {
+  top: calc(var(--mpv-mb-safe-top) + 42px);
+  left: var(--mpv-mb-safe-left);
+}
+
+.mpv-player.is-mobile-player .mpv-format-badges {
+  top: calc(var(--mpv-mb-safe-top) + 6px);
+  right: var(--mpv-mb-safe-right);
+}
+
+.mpv-player.is-mobile-player .mpv-menu-popup {
+  min-width: 224px;
+  border-radius: 16px;
+  padding: 7px;
+}
+
+.mpv-player.is-mobile-player .mpv-menu-popup.is-detail {
+  min-width: 260px;
+}
+
+.mpv-player.is-mobile-player .mpv-menu-popup.is-dm-style {
+  width: min(320px, calc(100% - 20px));
+  min-width: 248px;
+}
+
+.mpv-player.is-mobile-player .mpv-skip-panel {
+  width: 100%;
+}
+
+.mpv-player.is-mobile-player .mpv-dm-style-panel,
+.mpv-player.is-mobile-player .mpv-sub-style-panel,
+.mpv-player.is-mobile-player .mpv-skip-panel {
+  max-height: calc(100dvh - 156px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 伪横屏态局部高度等于物理屏幕宽 100vw，严禁再用 100vh 限高导致面板溢出 */
+.mpv-player.is-mobile-player.is-pseudo-landscape .mpv-dm-style-panel,
+.mpv-player.is-mobile-player.is-pseudo-landscape .mpv-sub-style-panel,
+.mpv-player.is-mobile-player.is-pseudo-landscape .mpv-skip-panel {
+  max-height: calc(100vw - 132px);
+}
+
+.mpv-player.is-mobile-player.is-pseudo-landscape .mpv-speed-wheel-list {
+  max-height: calc(100vw - 148px);
+  overflow-y: auto;
+}
+
+.mpv-player.is-mobile-player .mpv-menu-row {
+  min-height: 40px;
+  font-size: 14px;
+  border-radius: 9px; /* 同心圆 16 - 7 = 9 */
+}
+
+/* ── 6. 尊重无障碍减弱动效设置 ── */
+@media (prefers-reduced-motion: reduce) {
+  .mpv-player.is-mobile-player .mpv-mobile-bottom,
+  .mpv-player.is-mobile-player .mpv-mobile-lock-btn,
+  .mpv-player.is-mobile-player .mpv-mb-rotate-btn,
+  .mpv-player.is-mobile-player .mpv-mb-icon-btn,
+  .mpv-player.is-mobile-player .mpv-mb-text-btn {
+    transition: none !important;
+  }
+}

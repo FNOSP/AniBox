@@ -88,6 +88,15 @@ class MpvPlayerController(
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var pendingRetryRunnable: Runnable? = null
     private var videoWatchdogRunnable: Runnable? = null
+    private var avSyncWatchdogRunnable: Runnable? = null
+    @Volatile
+    private var avSyncDriftStreak: Int = 0
+    @Volatile
+    private var lastAvSyncResyncElapsedMs: Long = 0L
+    @Volatile
+    private var pausedBySurfaceDetach: Boolean = false
+    @Volatile
+    private var allowBackgroundAudio: Boolean = false
     @Volatile
     private var softDecodeFallbackTried: Boolean = false
     @Volatile
@@ -250,6 +259,7 @@ class MpvPlayerController(
                     reapplyVisualAdjustmentsToMpv()
                     checkAndHandleDolbyVision()
                     scheduleVideoWatchdog(playbackGen.get())
+                    scheduleAvSyncWatchdog(playbackGen.get())
                     MobilePlayTracer.log(
                         "MPV",
                         "FILE_LOADED surface=${currentSurface != null} w=${_state.value.videoWidth} h=${_state.value.videoHeight} hwdec=${mpv?.getPropertyString("hwdec-current").orEmpty()}",
@@ -461,8 +471,8 @@ class MpvPlayerController(
         instance.setOptionString("vo", effectiveBackend.vo)
         instance.setOptionString("gpu-context", "android")
         instance.setOptionString("gpu-api", effectiveBackend.gpuApi)
-        // 使用 16bit 半精度浮点 FBO 保留 HDR10 / HLG / Dolby Vision 10bit 色彩精度，避免 8bit 截断色带
-        instance.setOptionString("fbo-format", "rgba16f")
+        // 默认 8bit FBO 减轻普通 SDR 短剧/片源 mediacodec-copy 带宽开销；检测到 HDR/10bit/DV 时自动升至 rgba16f
+        instance.setOptionString("fbo-format", "rgba8")
         instance.setOptionString("tone-mapping", "bt.2446a")
         // Android OpenGL ES 下关闭动态 compute-peak 并禁用 EGL colorspace 直通，由 libplacebo 统一完成 DV/HDR 色调映射，防止发绿/偏色
         instance.setOptionString("hdr-compute-peak", "no")
@@ -471,12 +481,18 @@ class MpvPlayerController(
         instance.setOptionString("opengl-pbo", "no")
         instance.setOptionString("hwdec", normalizeHwdecForGpuNext(preferredHwdec))
         instance.setOptionString("hwdec-codecs", "all")
+        // 显式优先 Android AudioTrack 硬件时钟（规避已弃用的 OpenSL ES 延迟上报失准）；
+        // 彻底禁用 autosync=30 与 0.5s 过大音频缓冲，并允许解码+渲染联合丢帧死保音画绝对同步。
+        instance.setOptionString("ao", "audiotrack,opensles")
+        instance.setOptionString("video-sync", "audio")
+        instance.setOptionString("initial-audio-sync", "yes")
+        instance.setOptionString("audio-stream-silence", "no")
+        instance.setOptionString("hr-seek-framedrop", "yes")
         // 自动多线程 FFmpeg 软解，保障 4K 杜比视界 / HDR10 / 10bit 软解流畅播放
         instance.setOptionString("vd-lavc-threads", "0")
-        // 渲染吃紧时自动丢弃过期视频帧，死保音画绝对同步；扩大音频缓冲避免 Audio device underrun
-        instance.setOptionString("framedrop", "vo")
-        instance.setOptionString("audio-buffer", "0.5")
-        instance.setOptionString("autosync", "30")
+        instance.setOptionString("framedrop", "decoder+vo")
+        instance.setOptionString("audio-buffer", "0.2")
+        instance.setOptionString("autosync", "0")
         instance.setOptionString("correct-downscaling", "no")
         instance.setOptionString("sigmoid-upscaling", "no")
         instance.setOptionString("keep-open", "yes")
@@ -556,10 +572,20 @@ class MpvPlayerController(
         instance.setPropertyString("vo", _state.value.backend.vo)
         instance.setPropertyString("force-window", "yes")
         reapplyVisualAdjustmentsToMpv()
-        if (pausedWaitingSurface && playerActive) {
+        if ((pausedWaitingSurface || pausedBySurfaceDetach) && playerActive && !stopRequested) {
+            val needResync = pausedBySurfaceDetach && loadedCurrentFile
             pausedWaitingSurface = false
+            pausedBySurfaceDetach = false
+            if (needResync) {
+                // 横竖屏旋转或 Surface 重建后即时轻度重对齐音画时间戳，杜绝画面掉队
+                runCatching { instance.command(arrayOf("seek", "0", "relative")) }
+            }
             runCatching { instance.setPropertyBoolean("pause", false) }
         }
+    }
+
+    fun setBackgroundAudioEnabled(enabled: Boolean) {
+        allowBackgroundAudio = enabled
     }
 
     /**
@@ -598,6 +624,13 @@ class MpvPlayerController(
         currentSurface = null
         exoEngine.detachSurface()
         mpv?.let {
+            if (activeEngine == PlaybackEngineMode.MPV && playerActive && !stopRequested && !allowBackgroundAudio) {
+                val isPausedNow = runCatching { it.getPropertyBoolean("pause") }.getOrNull() ?: true
+                if (!isPausedNow) {
+                    pausedBySurfaceDetach = true
+                    runCatching { it.setPropertyBoolean("pause", true) }
+                }
+            }
             it.setPropertyString("vo", "null")
             it.setPropertyString("force-window", "no")
             it.detachSurface()
@@ -641,7 +674,11 @@ class MpvPlayerController(
         val preHint = inspectRequestColorHints(request)
         val shouldUseExo = !isTv && !skipExoForCurrentLoad && (
             preferredEngineMode == PlaybackEngineMode.EXOPLAYER ||
-                (preferredEngineMode == PlaybackEngineMode.AUTO && (preHint.isDolbyVision || request.isLive))
+                (preferredEngineMode == PlaybackEngineMode.AUTO && (
+                    preHint.isDolbyVision ||
+                        request.isLive ||
+                        (request.preferDirectEngine && request.initialShader == ShaderPreset.OFF)
+                    ))
             )
         if (shouldUseExo) {
             activeEngine = PlaybackEngineMode.EXOPLAYER
@@ -721,11 +758,12 @@ class MpvPlayerController(
         }
         instance.setPropertyString("http-header-fields", headerValue)
         // 直播流与点播流分离同步/缓冲策略：
-        // 直播流缩短 audio-buffer 并禁用 autosync 缓拉与 HLS 持久化复用，防止 MPEG-TS/HLS 音画滞后和 keepalive 400
+        // 统一关闭 autosync 缓拉，依赖 AudioTrack 真实硬件延迟 + decoder+vo 丢帧死保音画同步
         if (request.isLive) {
             instance.setPropertyString("audio-buffer", "0.15")
             instance.setPropertyString("autosync", "0")
             instance.setPropertyString("initial-audio-sync", "yes")
+            instance.setPropertyString("video-sync", "audio")
             instance.setPropertyString("framedrop", "decoder+vo")
             instance.setPropertyString("demuxer-readahead-secs", "4")
             instance.setPropertyString("cache-pause-wait", "0.2")
@@ -735,13 +773,22 @@ class MpvPlayerController(
                 context = appContext,
                 isSoftwareDecode = preferredHwdec.equals("no", ignoreCase = true),
             )
-            instance.setPropertyString("audio-buffer", "0.5")
-            instance.setPropertyString("autosync", "30")
-            instance.setPropertyString("framedrop", "vo")
+            instance.setPropertyString("audio-buffer", "0.2")
+            instance.setPropertyString("autosync", "0")
+            instance.setPropertyString("initial-audio-sync", "yes")
+            if (!_state.value.frameInterpolationEnabled) {
+                instance.setPropertyString("video-sync", "audio")
+            }
+            instance.setPropertyString("framedrop", "decoder+vo")
             instance.setPropertyString("demuxer-readahead-secs", budget.readaheadSecs.toString())
-            instance.setPropertyString("cache-pause-wait", "0.5")
+            instance.setPropertyString("cache-pause-wait", "0.4")
             instance.setPropertyString("demuxer-lavf-o", "")
         }
+        // SDR 普通片源使用 rgba8 降低 mediacodec-copy 带宽占用；HDR/10bit/DV 启用 rgba16f 保色彩精度
+        instance.setPropertyString(
+            "fbo-format",
+            if (preHint.isDolbyVision || preHint.isHdrOr10Bit) "rgba16f" else "rgba8",
+        )
         pendingResumeSec = if (request.isLive) 0.0 else request.startPositionSec.coerceAtLeast(0.0)
         // 通过 mpv 的 start 属性直达目标时间点；若为 TLS 断连后的自动重试，则先从 0 建连成功后再在 FILE_LOADED 里 seek
         instance.setPropertyString(
@@ -1025,6 +1072,8 @@ class MpvPlayerController(
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRetryRunnable = null
         cancelVideoWatchdog()
+        cancelAvSyncWatchdog()
+        pausedBySurfaceDetach = false
         softDecodeFallbackTried = false
         legacyVoFallbackTried = false
         loadedCurrentFile = false
@@ -1065,6 +1114,8 @@ class MpvPlayerController(
         pendingRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingRetryRunnable = null
         cancelVideoWatchdog()
+        cancelAvSyncWatchdog()
+        pausedBySurfaceDetach = false
         softDecodeFallbackTried = false
         legacyVoFallbackTried = false
         playbackGen.incrementAndGet()
@@ -1283,9 +1334,10 @@ class MpvPlayerController(
                 "DV/HDR/10bit detected (dv=$isDv matrix=$matrix gamma=$gamma primaries=$primaries bits=$bits fmt=$pixFmt/$hwPixFmt), switching hwdec -> no",
             )
             runCatching {
+                instance.setPropertyString("fbo-format", "rgba16f")
                 instance.setPropertyString("hwdec", "no")
                 instance.setPropertyString("vd-lavc-fast", "yes")
-                instance.setPropertyString("framedrop", "vo")
+                instance.setPropertyString("framedrop", "decoder+vo")
                 val softBudget = PlaybackBudget.resolve(appContext, isSoftwareDecode = true)
                 instance.setPropertyString("demuxer-max-bytes", softBudget.maxBytes.toString())
                 instance.setPropertyString("demuxer-max-back-bytes", softBudget.maxBackBytes.toString())
@@ -1308,6 +1360,51 @@ class MpvPlayerController(
     private fun cancelVideoWatchdog() {
         videoWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
         videoWatchdogRunnable = null
+    }
+
+    private fun cancelAvSyncWatchdog() {
+        avSyncWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        avSyncWatchdogRunnable = null
+        avSyncDriftStreak = 0
+    }
+
+    /**
+     * 轻量音画同步自愈守护（每 4s 采样一次 avsync）：
+     * 若在稳定播放态下连续 2 次检测到 |avsync| > 0.35s，自动执行无感相对 0s 校准重锁时钟，
+     * 防止极端弱机/网络卡顿或解码波动造成持久音画漂移。
+     */
+    private fun scheduleAvSyncWatchdog(expectedGen: Long) {
+        cancelAvSyncWatchdog()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (playbackGen.get() != expectedGen || !playerActive || stopRequested || activeEngine != PlaybackEngineMode.MPV) {
+                    return
+                }
+                val instance = mpv ?: return
+                val st = _state.value
+                if (st.isPlaying && !st.isLoading && !st.isBuffering && !st.eofReached && st.positionSec > 1.5) {
+                    val avsync = runCatching { instance.getPropertyDouble("avsync") }.getOrNull() ?: 0.0
+                    if (kotlin.math.abs(avsync) > 0.35) {
+                        avSyncDriftStreak++
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (avSyncDriftStreak >= 2 && now - lastAvSyncResyncElapsedMs > 12_000L) {
+                            avSyncDriftStreak = 0
+                            lastAvSyncResyncElapsedMs = now
+                            Log.w(TAG, "A/V drift detected (avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s), forcing instant resync")
+                            MobilePlayTracer.log("MPV-SYNC", "auto resync avsync=${String.format(java.util.Locale.US, "%.3f", avsync)}s")
+                            runCatching { instance.command(arrayOf("seek", "0", "relative")) }
+                        }
+                    } else {
+                        avSyncDriftStreak = 0
+                    }
+                } else {
+                    avSyncDriftStreak = 0
+                }
+                mainHandler.postDelayed(this, 4_000L)
+            }
+        }
+        avSyncWatchdogRunnable = runnable
+        mainHandler.postDelayed(runnable, 4_000L)
     }
 
     private fun emitFallbackNotice(message: String) {
@@ -1610,6 +1707,8 @@ class MpvPlayerController(
     }
 
     fun destroy() {
+        cancelVideoWatchdog()
+        cancelAvSyncWatchdog()
         detachSurface()
         exoEngine.release()
         mpv?.let {

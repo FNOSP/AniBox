@@ -18,4 +18,5 @@ data class PlaybackRequest(
     val initialShader: ShaderPreset = ShaderPreset.A4K_FAST_A,
     val hdrHint: String? = null,
     val isLive: Boolean = false,
+    val preferDirectEngine: Boolean = false,
 )

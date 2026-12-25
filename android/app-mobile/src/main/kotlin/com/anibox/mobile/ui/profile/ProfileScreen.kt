@@ -149,6 +149,7 @@ fun ProfileScreen(
     onConsumeReopenDiagnosticsLab: () -> Unit = {},
     openNasSettingsSignal: Int = 0,
     onOpenDetail: (String) -> Unit = {},
+    onPlayDuanju: (com.anibox.mobile.ui.duanju.DuanjuPlaySession) -> Unit = {},
     onSubPageOpenChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -607,6 +608,7 @@ fun ProfileScreen(
                                 watchRatings = historyStore.loadAllRatings()
                             },
                             onOpenDetail = onOpenDetail,
+                            onPlayDuanju = onPlayDuanju,
                             onDismiss = {},
                         )
                         TabletProfilePane.COMMUNITY_ACCOUNT -> AniBoxAccountDialog(
@@ -994,6 +996,10 @@ fun ProfileScreen(
                 watchRatings = historyStore.loadAllRatings()
             },
             onOpenDetail = onOpenDetail,
+            onPlayDuanju = { sess ->
+                showHistoryDialog = false
+                onPlayDuanju(sess)
+            },
             onDismiss = { showHistoryDialog = false },
         )
     }

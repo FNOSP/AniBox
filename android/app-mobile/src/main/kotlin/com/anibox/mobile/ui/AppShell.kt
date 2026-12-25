@@ -285,6 +285,60 @@ fun AppShell(
     var lastOverlayRoute by remember { mutableStateOf<AppRoute?>(null) }
     var lastPlayerRoute by remember { mutableStateOf<AppRoute.Player?>(null) }
 
+    val launchDuanjuPlay: (com.anibox.mobile.ui.duanju.DuanjuPlaySession) -> Unit = { djSess ->
+        val ep = djSess.episodes.getOrNull(djSess.initialIndex) ?: djSess.episodes.firstOrNull()
+        if (ep != null) {
+            val safeIdx = djSess.initialIndex.coerceIn(0, djSess.episodes.lastIndex)
+            val djRepo = DuanjuRepository(context)
+            val dummySource = TvboxVodSource(
+                id = "nas_hongguo",
+                name = "红果短剧",
+                kind = TvboxSourceKind.ANI_JSON_API,
+                api = "",
+            )
+            val onlineCtx = OnlinePlayContext(
+                workTitle = djSess.seriesTitle,
+                source = dummySource,
+                roadName = "NAS 红果",
+                episodes = djSess.episodes.map { e ->
+                    TvboxEpisode(name = e.title, url = e.streamUrl)
+                },
+                currentIndex = safeIdx,
+                directStreamMode = true,
+                preferDirectEngine = true,
+                onPrewarmNext = { nextIdx ->
+                    val nextVid = djSess.episodes.getOrNull(nextIdx)?.vid
+                    if (!nextVid.isNullOrBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            djRepo.prewarmVid(nextVid)
+                        }
+                    }
+                },
+                onEpisodeSwitched = { switchedIdx ->
+                    val title = djSess.episodes.getOrNull(switchedIdx)?.title.orEmpty()
+                    djRepo.updateRecentEpisode(djSess.seriesId, switchedIdx, title)
+                },
+                onProgressUpdate = { epIdx, posSec, durSec ->
+                    val title = djSess.episodes.getOrNull(epIdx)?.title.orEmpty()
+                    djRepo.updateRecentProgress(djSess.seriesId, epIdx, title, posSec, durSec)
+                },
+            )
+            val req = PlaybackRequest(
+                url = ep.streamUrl,
+                title = "${djSess.seriesTitle} ${ep.title}",
+                startPositionSec = djSess.startPositionSec,
+                initialShader = ShaderPreset.OFF,
+                preferDirectEngine = true,
+            )
+            route = AppRoute.Player(
+                targetGuid = null,
+                directRequest = req,
+                onlinePlayContext = onlineCtx,
+                backTo = AppRoute.Main,
+            )
+        }
+    }
+
     val r = route
     BackHandler(
         enabled = r is AppRoute.Main &&
@@ -525,51 +579,7 @@ fun AppShell(
                                     )
                                 }
                             },
-                            onPlayDuanju = { djSess ->
-                                val ep = djSess.episodes.getOrNull(djSess.initialIndex) ?: djSess.episodes.firstOrNull()
-                                if (ep != null) {
-                                    val safeIdx = djSess.initialIndex.coerceIn(0, djSess.episodes.lastIndex)
-                                    val djRepo = DuanjuRepository(context)
-                                    val dummySource = TvboxVodSource(
-                                        id = "nas_hongguo",
-                                        name = "红果短剧",
-                                        kind = TvboxSourceKind.ANI_JSON_API,
-                                        api = "",
-                                    )
-                                    val onlineCtx = OnlinePlayContext(
-                                        workTitle = djSess.seriesTitle,
-                                        source = dummySource,
-                                        roadName = "NAS 红果",
-                                        episodes = djSess.episodes.map { e ->
-                                            TvboxEpisode(name = e.title, url = e.streamUrl)
-                                        },
-                                        currentIndex = safeIdx,
-                                        directStreamMode = true,
-                                        onPrewarmNext = { nextIdx ->
-                                            val nextVid = djSess.episodes.getOrNull(nextIdx)?.vid
-                                            if (!nextVid.isNullOrBlank()) {
-                                                CoroutineScope(Dispatchers.IO).launch {
-                                                    djRepo.prewarmVid(nextVid)
-                                                }
-                                            }
-                                        },
-                                        onEpisodeSwitched = { switchedIdx ->
-                                            djRepo.updateRecentEpisode(djSess.seriesId, switchedIdx)
-                                        },
-                                    )
-                                    val req = PlaybackRequest(
-                                        url = ep.streamUrl,
-                                        title = "${djSess.seriesTitle} ${ep.title}",
-                                        initialShader = ShaderPreset.OFF,
-                                    )
-                                    route = AppRoute.Player(
-                                        targetGuid = null,
-                                        directRequest = req,
-                                        onlinePlayContext = onlineCtx,
-                                        backTo = AppRoute.Main,
-                                    )
-                                }
-                            },
+                            onPlayDuanju = launchDuanjuPlay,
                             onOpenNasSettings = {
                                 currentTab = MainTab.PROFILE
                                 openNasSettingsSignal++
@@ -636,6 +646,7 @@ fun AppShell(
                             onOpenDetail = { itemGuid ->
                                 route = AppRoute.Detail(itemGuid = itemGuid, backTo = AppRoute.Main)
                             },
+                            onPlayDuanju = launchDuanjuPlay,
                             onSubPageOpenChange = { profileSubPageOpen = it },
                         )
                     }

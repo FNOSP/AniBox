@@ -4,6 +4,9 @@ import android.content.Context
 import com.anibox.mobile.ui.profile.NasServiceConfig
 import com.anibox.mobile.ui.profile.NasServiceStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -86,13 +89,13 @@ class DuanjuRepository(private val context: Context) {
         if (!cfg.isPairedReady()) {
             return@withContext DuanjuStatusSnapshot(
                 state = DuanjuAccessState.UNPAIRED,
-                message = "连接 AniBox NAS 增强服务后即可直接浏览与播放红果短剧",
+                message = "连接 AniBox NAS 增强服务即可浏览和播放红果短剧",
             )
         }
         if (!cfg.useDuanju) {
             return@withContext DuanjuStatusSnapshot(
                 state = DuanjuAccessState.DISABLED,
-                message = "已在 NAS 增强服务设置中关闭短剧接入",
+                message = "已在 NAS 增强服务中关闭短剧接入",
                 localFlagDisabled = true,
             )
         }
@@ -111,19 +114,19 @@ class DuanjuRepository(private val context: Context) {
                     )
                     updating -> DuanjuStatusSnapshot(
                         state = DuanjuAccessState.INITIALIZING,
-                        message = phase.ifBlank { "NAS 红果内核正在自动更新中，请稍候" },
+                        message = phase.ifBlank { "NAS 红果内核更新中，请稍候" },
                         version = ver,
                         updating = true,
                         updatePhase = phase,
                     )
                     enabled -> DuanjuStatusSnapshot(
                         state = DuanjuAccessState.INITIALIZING,
-                        message = "NAS 红果短剧引擎启动中，请稍候刷新",
+                        message = "NAS 红果引擎启动中，请稍候刷新",
                         version = ver,
                     )
                     else -> DuanjuStatusSnapshot(
                         state = DuanjuAccessState.DISABLED,
-                        message = "NAS 端红果短剧引擎未开启，请在飞牛 Web 设置中开启",
+                        message = "NAS 端红果引擎未开启，请在飞牛 Web 设置开启",
                         version = ver,
                     )
                 }
@@ -343,7 +346,7 @@ class DuanjuRepository(private val context: Context) {
         }
     }
 
-    // ───────────────────────── 本地收藏与观看记录 ─────────────────────────
+    // ───────────────────────── 本地收藏与观看历史记录 ─────────────────────────
 
     fun loadFavorites(): List<DuanjuDramaItem> = readList(KEY_FAVS)
 
@@ -352,27 +355,103 @@ class DuanjuRepository(private val context: Context) {
         val next = if (prev.any { it.seriesId == drama.seriesId }) {
             prev.filterNot { it.seriesId == drama.seriesId }
         } else {
-            listOf(drama) + prev
+            listOf(drama.copy(updatedAt = System.currentTimeMillis())) + prev
         }
         saveList(KEY_FAVS, next)
+        bumpRevision()
         return next
     }
 
     fun loadRecents(): List<DuanjuDramaItem> = readList(KEY_RECENTS)
 
-    fun recordRecent(drama: DuanjuDramaItem, epIndex: Int): List<DuanjuDramaItem> {
+    fun recordRecent(
+        drama: DuanjuDramaItem,
+        epIndex: Int,
+        epTitle: String = "",
+        positionSec: Double = 0.0,
+        durationSec: Double = 0.0,
+    ): List<DuanjuDramaItem> {
         val prev = loadRecents()
-        val next = (listOf(drama.copy(lastEpIndex = epIndex)) + prev.filterNot { it.seriesId == drama.seriesId })
-            .take(MAX_RECENTS)
+        val existing = prev.firstOrNull { it.seriesId == drama.seriesId }
+        val sameEp = existing?.lastEpIndex == epIndex
+        val keepPos = when {
+            positionSec > 1.0 -> positionSec
+            sameEp && existing != null -> existing.lastPositionSec
+            else -> 0.0
+        }
+        val keepDur = when {
+            durationSec > 1.0 -> durationSec
+            sameEp && existing != null -> existing.lastDurationSec
+            else -> 0.0
+        }
+        val updated = drama.copy(
+            coverUrl = drama.coverUrl.ifBlank { existing?.coverUrl.orEmpty() },
+            title = drama.title.ifBlank { existing?.title.orEmpty() },
+            category = drama.category.ifBlank { existing?.category.orEmpty() },
+            episodeCount = drama.episodeCount.coerceAtLeast(existing?.episodeCount ?: 0),
+            lastEpIndex = epIndex,
+            lastEpTitle = epTitle.ifBlank { "第 ${epIndex + 1} 集" },
+            lastPositionSec = keepPos,
+            lastDurationSec = keepDur,
+            updatedAt = System.currentTimeMillis(),
+        )
+        val next = (listOf(updated) + prev.filterNot { it.seriesId == drama.seriesId }).take(MAX_RECENTS)
         saveList(KEY_RECENTS, next)
+        bumpRevision()
         return next
     }
 
-    fun updateRecentEpisode(seriesId: String, epIndex: Int): List<DuanjuDramaItem> {
+    fun updateRecentEpisode(seriesId: String, epIndex: Int, epTitle: String = ""): List<DuanjuDramaItem> {
         val prev = loadRecents()
-        val next = prev.map { if (it.seriesId == seriesId) it.copy(lastEpIndex = epIndex) else it }
+        val target = prev.firstOrNull { it.seriesId == seriesId } ?: return prev
+        val updated = target.copy(
+            lastEpIndex = epIndex,
+            lastEpTitle = epTitle.ifBlank { "第 ${epIndex + 1} 集" },
+            lastPositionSec = 0.0,
+            lastDurationSec = 0.0,
+            updatedAt = System.currentTimeMillis(),
+        )
+        val next = (listOf(updated) + prev.filterNot { it.seriesId == seriesId }).take(MAX_RECENTS)
         saveList(KEY_RECENTS, next)
+        bumpRevision()
         return next
+    }
+
+    fun updateRecentProgress(
+        seriesId: String,
+        epIndex: Int,
+        epTitle: String,
+        positionSec: Double,
+        durationSec: Double,
+    ): List<DuanjuDramaItem> {
+        val prev = loadRecents()
+        val target = prev.firstOrNull { it.seriesId == seriesId } ?: return prev
+        val safePos = positionSec.takeIf { it.isFinite() && it >= 0.0 } ?: target.lastPositionSec
+        val safeDur = durationSec.takeIf { it.isFinite() && it > 0.0 } ?: target.lastDurationSec
+        val updated = target.copy(
+            lastEpIndex = epIndex,
+            lastEpTitle = epTitle.ifBlank { target.lastEpTitle.ifBlank { "第 ${epIndex + 1} 集" } },
+            lastPositionSec = safePos,
+            lastDurationSec = safeDur,
+            updatedAt = System.currentTimeMillis(),
+        )
+        val next = (listOf(updated) + prev.filterNot { it.seriesId == seriesId }).take(MAX_RECENTS)
+        saveList(KEY_RECENTS, next)
+        bumpRevision()
+        return next
+    }
+
+    fun removeRecent(seriesId: String): List<DuanjuDramaItem> {
+        val next = loadRecents().filterNot { it.seriesId == seriesId }
+        saveList(KEY_RECENTS, next)
+        bumpRevision()
+        return next
+    }
+
+    fun clearRecents(): List<DuanjuDramaItem> {
+        saveList(KEY_RECENTS, emptyList())
+        bumpRevision()
+        return emptyList()
     }
 
     private fun readList(key: String): List<DuanjuDramaItem> {
@@ -398,6 +477,13 @@ class DuanjuRepository(private val context: Context) {
         private const val PREFS_NAME = "anibox_nas_duanju"
         private const val KEY_FAVS = "favs_v1"
         private const val KEY_RECENTS = "recents_v1"
-        private const val MAX_RECENTS = 40
+        private const val MAX_RECENTS = 60
+
+        private val _historyRevision = MutableStateFlow(0)
+        val historyRevision: StateFlow<Int> = _historyRevision.asStateFlow()
+
+        private fun bumpRevision() {
+            _historyRevision.value = _historyRevision.value + 1
+        }
     }
 }

@@ -7,6 +7,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.Surface
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -144,9 +145,14 @@ class ExoPlayerEngine(
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (!active) return
+            val effW = if (videoSize.width > 0 && videoSize.pixelWidthHeightRatio > 0f && videoSize.pixelWidthHeightRatio != 1f) {
+                (videoSize.width * videoSize.pixelWidthHeightRatio).toInt().coerceAtLeast(1)
+            } else {
+                videoSize.width
+            }
             emitSnapshot(
                 currentSnapshot.copy(
-                    videoWidth = videoSize.width,
+                    videoWidth = effW,
                     videoHeight = videoSize.height,
                 )
             )
@@ -238,20 +244,34 @@ class ExoPlayerEngine(
         val renderersFactory = DefaultRenderersFactory(appContext)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
-        val loadControl = if (request.isLive) {
-            // 直播低延迟稳态缓冲：首帧 1s 秒开 + 2.5s~15s 缓冲窗口，保证 HLS 直播音画零漂移
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(2_500, 15_000, 1_000, 2_000)
-                .build()
-        } else {
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
-                .build()
+        val loadControl = when {
+            request.isLive -> {
+                // 直播低延迟稳态缓冲：首帧 1s 秒开 + 2.5s~15s 缓冲窗口，保证 HLS 直播音画零漂移
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(2_500, 15_000, 1_000, 2_000)
+                    .build()
+            }
+            request.preferDirectEngine -> {
+                // 短剧/直链 MP4 快启稳态缓冲：1s 首帧秒开 + 8s~30s 平滑缓存
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(8_000, 30_000, 1_000, 2_000)
+                    .build()
+            }
+            else -> {
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+                    .build()
+            }
         }
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         val nextPlayer = ExoPlayer.Builder(appContext, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(selector)
             .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, false)
             .build()
         nextPlayer.addListener(listener)
         currentSurface?.let { nextPlayer.setVideoSurface(it) }

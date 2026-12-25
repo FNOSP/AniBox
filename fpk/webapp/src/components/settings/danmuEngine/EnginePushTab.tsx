@@ -1,8 +1,18 @@
 // components/settings/danmuEngine/EnginePushTab.tsx —— 局域网播放器弹幕直推面板（支持 OK 影视等）。
-import { useEffect, useState } from "react";
-import { Check as IcoCheck, Search as IcoSearch, Send as IcoSend } from "@/components/icons";
-import { saveEngineEnvBatch, testGetBangumi, testSearchAnime } from "../../../lib/builtinDanmu/api";
-import { SOURCE_LABEL_MAP } from "../../../lib/builtinDanmu/catalog";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check as IcoCheck,
+  Search as IcoSearch,
+  Send as IcoSend,
+  X as IcoX,
+} from "@/components/icons";
+import {
+  isAbortError,
+  saveEngineEnvBatch,
+  testGetBangumi,
+  testSearchAnime,
+} from "../../../lib/builtinDanmu/api";
+import { SLOW_OR_OVERSEAS_SOURCES, SOURCE_LABEL_MAP } from "../../../lib/builtinDanmu/catalog";
 import type { DanmuAnimeItem, DanmuEpisodeItem } from "../../../lib/builtinDanmu/types";
 import { showAppToast } from "../../../lib/metaApply";
 import { SettingsGroup } from "../SettingsControls";
@@ -12,17 +22,26 @@ export function EnginePushTab({
   running,
   defaultPushUrl,
   publicApiBase,
+  activeSources = [],
+  hasProxy = false,
+  onOpenConfig,
   onSavedDefaultUrl,
 }: {
   canEdit: boolean;
   running: boolean;
   defaultPushUrl: string;
   publicApiBase: string;
+  activeSources?: string[];
+  hasProxy?: boolean;
+  onOpenConfig?: () => void;
   onSavedDefaultUrl?: () => Promise<void>;
 }) {
   const [pushUrl, setPushUrl] = useState(defaultPushUrl);
   const [keyword, setKeyword] = useState("");
   const [searchBusy, setSearchBusy] = useState(false);
+  const [searchElapsed, setSearchElapsed] = useState(0);
+  const [searchError, setSearchError] = useState("");
+  const [searchChecked, setSearchChecked] = useState(false);
   const [animes, setAnimes] = useState<DanmuAnimeItem[]>([]);
   const [selectedAnime, setSelectedAnime] = useState<DanmuAnimeItem | null>(null);
   const [episodes, setEpisodes] = useState<DanmuEpisodeItem[]>([]);
@@ -30,10 +49,30 @@ export function EnginePushTab({
   const [epJump, setEpJump] = useState("");
   const [pushingEpId, setPushingEpId] = useState<number | null>(null);
   const [savingUrl, setSavingUrl] = useState(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!pushUrl && defaultPushUrl) setPushUrl(defaultPushUrl);
   }, [defaultPushUrl, pushUrl]);
+
+  useEffect(() => () => searchAbortRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (!searchBusy) {
+      setSearchElapsed(0);
+      return;
+    }
+    const id = window.setInterval(() => setSearchElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [searchBusy]);
+
+  const slowSourceLabels = useMemo(
+    () =>
+      activeSources
+        .filter((s) => SLOW_OR_OVERSEAS_SOURCES.has(s))
+        .map((s) => SOURCE_LABEL_MAP[s] || s),
+    [activeSources],
+  );
 
   const handleSaveDefaultUrl = async () => {
     if (!canEdit || savingUrl) return;
@@ -52,16 +91,29 @@ export function EnginePushTab({
   const runSearch = async () => {
     const kw = keyword.trim();
     if (!kw || searchBusy) return;
+    searchAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    searchAbortRef.current = ctrl;
     setSearchBusy(true);
+    setSearchChecked(false);
+    setSearchError("");
     setSelectedAnime(null);
     setEpisodes([]);
     try {
-      const res = await testSearchAnime(kw);
+      const res = await testSearchAnime(kw, ctrl.signal);
       setAnimes(res.animes);
+      setSearchChecked(true);
       if (res.animes.length === 0) showAppToast("未搜到相关剧集");
     } catch (e) {
-      showAppToast(`搜索失败：${e instanceof Error ? e.message : String(e)}`);
+      if (isAbortError(e)) {
+        showAppToast("已取消搜索");
+      } else {
+        const msg = e instanceof Error ? e.message : String(e);
+        setSearchError(msg);
+        showAppToast(`搜索失败：${msg}`);
+      }
     } finally {
+      if (searchAbortRef.current === ctrl) searchAbortRef.current = null;
       setSearchBusy(false);
     }
   };
@@ -158,9 +210,43 @@ export function EnginePushTab({
               onClick={() => void runSearch()}
             >
               <IcoSearch size={13} />
-              <span>{searchBusy ? "搜索中…" : "搜索"}</span>
+              <span>
+                {searchBusy
+                  ? searchElapsed > 0
+                    ? `搜索中 ${searchElapsed}s`
+                    : "搜索中…"
+                  : "搜索"}
+              </span>
             </button>
+            {searchBusy && (
+              <button
+                type="button"
+                className="spg-btn"
+                onClick={() => searchAbortRef.current?.abort()}
+              >
+                <IcoX size={13} />
+                <span>取消</span>
+              </button>
+            )}
           </div>
+          {searchBusy && searchElapsed >= 4 && (
+            <div className="dme-pending-banner">
+              <span>
+                {slowSourceLabels.length > 0 && !hasProxy
+                  ? `已等待 ${searchElapsed} 秒：当前启用了 ${slowSourceLabels.join("、")} 等海外或高延迟源且未配置代理，全量等待可能需 20–40 秒`
+                  : `已等待 ${searchElapsed} 秒：正在查询全部已启用数据源，请稍候或取消`}
+              </span>
+              {onOpenConfig && (
+                <button type="button" className="spg-btn" onClick={onOpenConfig}>
+                  调整数据源
+                </button>
+              )}
+            </div>
+          )}
+          {searchError && <div className="spg-feedback err">{searchError}</div>}
+          {searchChecked && !searchError && animes.length === 0 && (
+            <div className="dme-empty-hint">未搜到相关剧集，可尝试更换关键词或调整数据源</div>
+          )}
         </div>
       </SettingsGroup>
 

@@ -73,7 +73,7 @@ export function SourceOrderEditor({
               className="spg-btn"
               onClick={() => commit(DEFAULT_MAIN_SOURCES)}
             >
-              推荐默认
+              国内高速推荐
             </button>
             <button
               type="button"

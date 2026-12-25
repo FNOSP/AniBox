@@ -20,8 +20,65 @@ import type {
 const BASE = "/app/anibox/api/bridge/danmu-builtin";
 const ADMIN = `${BASE}/admin`;
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { credentials: "include", ...init });
+export function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs: number = 45000,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const externalSignal = init?.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      const err = new Error("已取消请求");
+      err.name = "AbortError";
+      throw err;
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const timer =
+    timeoutMs > 0
+      ? window.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  try {
+    return await fetch(url, {
+      credentials: "include",
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (e) {
+    if (timedOut) {
+      throw new Error(
+        `请求超时（超过 ${Math.round(timeoutMs / 1000)} 秒），请检查是否启用了巴哈姆特等海外数据源且未配置代理`,
+      );
+    }
+    if (externalSignal?.aborted) {
+      const err = new Error("已取消请求");
+      err.name = "AbortError";
+      throw err;
+    }
+    throw e;
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
+  }
+}
+
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  timeoutMs: number = 45000,
+): Promise<T> {
+  const res = await fetchWithTimeout(url, init, timeoutMs);
   const text = await res.text();
   let data: Record<string, unknown> | null = null;
   try {
@@ -39,12 +96,21 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (data ?? {}) as T;
 }
 
-function postJson<T>(url: string, body?: unknown): Promise<T> {
-  return requestJson<T>(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body ?? {}),
-  });
+function postJson<T>(
+  url: string,
+  body?: unknown,
+  opts?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<T> {
+  return requestJson<T>(
+    url,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+      signal: opts?.signal,
+    },
+    opts?.timeoutMs ?? 45000,
+  );
 }
 
 // ── 1. 引擎生命周期与持久化 .env ──────────────────────────────────
@@ -204,7 +270,10 @@ export async function refreshEngineAutoMatchMapping(): Promise<{ ok: boolean; me
 
 // ── 3. 匹配测试、原始接口调试与收藏管理 ─────────────────────────────
 
-export async function testMatchAnime(fileName: string): Promise<{
+export async function testMatchAnime(
+  fileName: string,
+  signal?: AbortSignal,
+): Promise<{
   isMatched: boolean;
   matches: DanmuMatchItem[];
   raw: unknown;
@@ -212,6 +281,7 @@ export async function testMatchAnime(fileName: string): Promise<{
   const d = await postJson<{ isMatched?: boolean; matches?: DanmuMatchItem[] }>(
     `${ADMIN}/api/v2/match`,
     { fileName },
+    { signal, timeoutMs: 45000 },
   );
   return {
     isMatched: !!d.isMatched,
@@ -220,24 +290,32 @@ export async function testMatchAnime(fileName: string): Promise<{
   };
 }
 
-export async function testSearchAnime(keyword: string): Promise<{
+export async function testSearchAnime(
+  keyword: string,
+  signal?: AbortSignal,
+): Promise<{
   animes: DanmuAnimeItem[];
   raw: unknown;
 }> {
   const d = await requestJson<{ animes?: DanmuAnimeItem[] }>(
     `${ADMIN}/api/v2/search/anime?keyword=${encodeURIComponent(keyword)}`,
+    { signal },
+    45000,
   );
   return { animes: Array.isArray(d.animes) ? d.animes : [], raw: d };
 }
 
-export async function testGetBangumi(animeId: number): Promise<{
+export async function testGetBangumi(
+  animeId: number,
+  signal?: AbortSignal,
+): Promise<{
   animeTitle: string;
   episodes: DanmuEpisodeItem[];
   raw: unknown;
 }> {
   const d = await requestJson<{
     bangumi?: { animeTitle?: string; episodes?: DanmuEpisodeItem[] };
-  }>(`${ADMIN}/api/v2/bangumi/${encodeURIComponent(String(animeId))}`);
+  }>(`${ADMIN}/api/v2/bangumi/${encodeURIComponent(String(animeId))}`, { signal }, 45000);
   return {
     animeTitle: d.bangumi?.animeTitle || "",
     episodes: Array.isArray(d.bangumi?.episodes) ? d.bangumi.episodes : [],
@@ -248,7 +326,7 @@ export async function testGetBangumi(animeId: number): Promise<{
 export async function testGetCommentRaw(
   episodeId: number | string,
   format: string = "json",
-  extra?: { duration?: string; segmentflag?: string },
+  extra?: { duration?: string; segmentflag?: string; signal?: AbortSignal },
 ): Promise<{ text: string; contentType: string; json?: unknown }> {
   const qs = new URLSearchParams();
   if (format) qs.set("format", format);
@@ -256,7 +334,7 @@ export async function testGetCommentRaw(
   if (extra?.segmentflag) qs.set("segmentflag", extra.segmentflag);
   const query = qs.toString();
   const url = `${ADMIN}/api/v2/comment/${encodeURIComponent(String(episodeId))}${query ? `?${query}` : ""}`;
-  const res = await fetch(url, { credentials: "include" });
+  const res = await fetchWithTimeout(url, { signal: extra?.signal }, 60000);
   const text = await res.text();
   if (!res.ok) throw new Error(text.slice(0, 160) || `HTTP ${res.status}`);
   const ct = res.headers.get("content-type") || "";
@@ -274,14 +352,15 @@ export async function invokeRawDebugApi(
   method: "GET" | "POST",
   pathWithQuery: string,
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<{ status: number; costMs: number; contentType: string; bodyText: string }> {
   const started = performance.now();
-  const init: RequestInit = { credentials: "include", method };
+  const init: RequestInit = { credentials: "include", method, signal };
   if (method === "POST") {
     init.headers = { "Content-Type": "application/json" };
     init.body = typeof body === "string" ? body : JSON.stringify(body ?? {});
   }
-  const res = await fetch(`${ADMIN}${pathWithQuery}`, init);
+  const res = await fetchWithTimeout(`${ADMIN}${pathWithQuery}`, init, 45000);
   const bodyText = await res.text();
   return {
     status: res.status,

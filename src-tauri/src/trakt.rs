@@ -171,7 +171,7 @@ fn build_http_client(proxy_url: Option<&str>) -> reqwest::Client {
             b = b.proxy(proxy);
         }
     }
-    b.build().expect("trakt http client")
+    b.build().unwrap_or_else(|_| reqwest::Client::new())
 }
 
 /// 返回与当前系统/环境代理一致的 reqwest::Client（代理不变时复用连接池，变化时自动重建）。

@@ -26682,3 +26682,13 @@ esourcespp.asar`
   4. 全站流畅度与渲染能耗优化：根除 `HomeShowcaseLayout` 直接读 `listState.layoutInfo.visibleItemsInfo` 导致每帧滑动整页 1,127 行重组，并新增滑离顶部轮播区自动暂停轮播与进度条（实测滑离后静置 3s 渲染帧数由 189 帧降至 **0 帧**）；根除 `AniBoxPullRefreshCapsule` 不可见静置空转、`IptvLivePlayerScreen` 全屏直播整树每帧重组、`IptvQuickWatchRail` 整轨每帧重组、`BoxEmblemOrb` 常驻 90ms 颤抖与主线程解码 WebP；`DanmakuView` 大弹幕池改后台线程排版、去掉全屏 `LAYER_TYPE_HARDWARE` 离屏纹理并直连 `positionFlow` 绕过 Compose 重组；`AtmosphereBackground` 改 `drawWithCache` 缓存渐变、`BlindBoxMeshBackground` 缓存 `ShaderBrush`；JPEG 海报改 `RGB_565` 解码减半内存且三套图片组件淡入改 `graphicsLayer` 零重组；`ProfileScreen` 10 项 Store 迁至 IO 异步初始化并对 `OfflineCacheManager.tasks` 按摘要字符串去重；补齐多处 `LazyRow` 稳定 `key`。
 - 主要文件：`android/core-network/src/main/kotlin/com/anibox/core/network/{SharedHttpClient,*Client,FnMediaRepository,QuarkRangeProxyServer}.kt`、`android/core-player/src/main/kotlin/com/anibox/core/player/{ExoPlayerEngine,MpvPlayerController}.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/{MainActivity,app/*,data/*,auth/FnConnectionManager,offline/OfflineCacheManager,player/*,tvbox/*,ui/AppShell,ui/navigation/*,ui/home/*,ui/detail/*,ui/player/*,ui/iptv/*,ui/duanju/*,ui/library/*,ui/profile/*,ui/components/*,ui/theme/GlasmioMotion}.kt`、`android/app-mobile/src/main/kotlin/com/github/catvod/crawler/Spider.kt`、`本地commit/commits.new.md`
 - 验证：`:core-network:test` 与 `:core-danmaku:test` 全量通过；`:app-mobile:assembleDebug` 成功（`v1.32` Build 149，未升版），归档 `D:\GitHub\AniBox\release\AniBox-1.32.apk`（52,445,161 B，SHA-256 `A04B289642405E580E5C9B82CC7577704CBACF598D4CAE51253F7FBC0AA1BD74`）；覆盖安装至在线模拟器 `127.0.0.1:16416` 并冷启动验收（`TotalTime: 1469ms`，PID=3882，`AndroidRuntime:E` 零崩溃，连续高速滑动 3 轮掉帧率 `2.12%` / `Missed Vsync: 0` / `GPU P99: 1ms`，滑离轮播静置 3s 渲染 `0 帧`）。
+
+
+## lc-3092
+
+- 时间：2026-12-25 20:29
+- 摘要：
+  1. 清理手机端零引用历史死代码文件：移除已废弃的早期调试播放器原型 `android/app-mobile/src/main/kotlin/com/anibox/mobile/PlayerScreen.kt`（425 行，全仓 0 引用，含写死测试流地址与裸 `CoroutineScope(Dispatchers.IO)`，全部播放入口已统一归口至 `ui/player/PlayerScreen.kt` 的 `FullPlayerScreen`）。
+  2. 同步记录手机端构建号（`android/app-mobile/build-number.properties`：Build 154，`versionName` 保持 `1.32` 未升版）。
+- 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/PlayerScreen.kt`（已删除）、`android/app-mobile/build-number.properties`、`本地commit/commits.new.md`
+- 验证：全仓 `git grep` 确认 0 处引用；`:app-mobile:assembleDebug` 构建通过（`v1.32` Build 154），归档 `D:\GitHub\AniBox\release\AniBox-1.32.apk`（52,413,601 B，SHA-256 `A251DC5C1223298929683D0A043AC14A16E64D5228957EBDDED6B26CCA0258DA`，较前版瘦身 31,560 B）；覆盖安装至在线模拟器 `127.0.0.1:16416` 并冷启动拉起验收（`LaunchState: COLD`，`TotalTime: 1157ms`，PID=4613，`AndroidRuntime:E` 零崩溃）。

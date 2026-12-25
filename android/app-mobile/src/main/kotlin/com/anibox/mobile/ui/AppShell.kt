@@ -42,6 +42,9 @@ import com.anibox.core.model.PlaybackRequest
 import com.anibox.core.model.ShaderPreset
 import com.anibox.core.network.FnApiClient
 import com.anibox.core.network.FnMediaRepository
+import com.anibox.core.network.TvboxEpisode
+import com.anibox.core.network.TvboxSourceKind
+import com.anibox.core.network.TvboxVodSource
 import com.anibox.core.player.MpvPlayerController
 import com.anibox.mobile.auth.LoginScreen
 import com.anibox.mobile.auth.FnConnectionState
@@ -73,6 +76,7 @@ import com.anibox.mobile.ui.home.HomeScreen
 import com.anibox.mobile.ui.iptv.IptvLivePlayerScreen
 import com.anibox.mobile.ui.iptv.IptvPlayContext
 import com.anibox.mobile.ui.iptv.IptvRepository
+import com.anibox.mobile.ui.duanju.DuanjuRepository
 import com.anibox.mobile.ui.library.LibraryDetailScreen
 import com.anibox.mobile.ui.library.LibraryScreen
 import com.anibox.mobile.ui.person.PersonScreen
@@ -100,7 +104,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private fun findAncestorLibrary(route: AppRoute): AppRoute.Library? {
     var cur: AppRoute? = route
@@ -514,6 +521,51 @@ fun AppShell(
                                         targetGuid = null,
                                         directRequest = req,
                                         iptvPlayContext = iptvCtx,
+                                        backTo = AppRoute.Main,
+                                    )
+                                }
+                            },
+                            onPlayDuanju = { djSess ->
+                                val ep = djSess.episodes.getOrNull(djSess.initialIndex) ?: djSess.episodes.firstOrNull()
+                                if (ep != null) {
+                                    val safeIdx = djSess.initialIndex.coerceIn(0, djSess.episodes.lastIndex)
+                                    val djRepo = DuanjuRepository(context)
+                                    val dummySource = TvboxVodSource(
+                                        id = "nas_hongguo",
+                                        name = "红果短剧",
+                                        kind = TvboxSourceKind.ANI_JSON_API,
+                                        api = "",
+                                    )
+                                    val onlineCtx = OnlinePlayContext(
+                                        workTitle = djSess.seriesTitle,
+                                        source = dummySource,
+                                        roadName = "NAS 红果",
+                                        episodes = djSess.episodes.map { e ->
+                                            TvboxEpisode(name = e.title, url = e.streamUrl)
+                                        },
+                                        currentIndex = safeIdx,
+                                        directStreamMode = true,
+                                        onPrewarmNext = { nextIdx ->
+                                            val nextVid = djSess.episodes.getOrNull(nextIdx)?.vid
+                                            if (!nextVid.isNullOrBlank()) {
+                                                CoroutineScope(Dispatchers.IO).launch {
+                                                    djRepo.prewarmVid(nextVid)
+                                                }
+                                            }
+                                        },
+                                        onEpisodeSwitched = { switchedIdx ->
+                                            djRepo.updateRecentEpisode(djSess.seriesId, switchedIdx)
+                                        },
+                                    )
+                                    val req = PlaybackRequest(
+                                        url = ep.streamUrl,
+                                        title = "${djSess.seriesTitle} ${ep.title}",
+                                        initialShader = ShaderPreset.OFF,
+                                    )
+                                    route = AppRoute.Player(
+                                        targetGuid = null,
+                                        directRequest = req,
+                                        onlinePlayContext = onlineCtx,
                                         backTo = AppRoute.Main,
                                     )
                                 }

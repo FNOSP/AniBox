@@ -559,6 +559,17 @@ fun FullPlayerScreen(
         loadErrorText = null
         loadedMediaKey = null
         controller.prepareForSwitch()
+        if (ctx.directStreamMode) {
+            statusText = null
+            currentGuid = "online:$targetIndex"
+            activeDirectRequest = PlaybackRequest(
+                url = targetEp.url,
+                title = "${ctx.workTitle} ${targetEp.name}",
+            )
+            ctx.onEpisodeSwitched?.invoke(targetIndex)
+            ctx.onPrewarmNext?.invoke(targetIndex + 1)
+            return
+        }
         statusText = "正在解析 ${targetEp.name}..."
         OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, targetEp.url)
         scope.launch {
@@ -605,7 +616,11 @@ fun FullPlayerScreen(
                 activeEpisodeNum = (activeOnlineIndex + 1).coerceAtLeast(1)
                 episodeTag = ep?.name.orEmpty()
                 episodeTitle = ctx.workTitle
-                ep?.let { OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, it.url) }
+                if (ctx.directStreamMode) {
+                    ctx.onPrewarmNext?.invoke(activeOnlineIndex + 1)
+                } else {
+                    ep?.let { OnlineSourceSessionCache.updateLastPlayed(ctx.workTitle, it.url) }
+                }
             } else {
                 episodeTag = ""
                 episodeTitle = req.title.ifBlank { "在线播放" }

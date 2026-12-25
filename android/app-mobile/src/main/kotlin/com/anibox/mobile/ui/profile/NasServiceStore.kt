@@ -28,6 +28,7 @@ data class NasServiceConfig(
     val useSkip: Boolean = true,
     val autoSkipIntro: Boolean = true,
     val useIptv: Boolean = true,
+    val useDuanju: Boolean = true,
     val iptvRelayMode: String = "2",
     val iptvPlaylistPath: String = "/iptv/interface.m3u",
     val iptvEpgPath: String = "/iptv/playback.xml",
@@ -77,6 +78,8 @@ data class NasActivateResult(
     val iptvVersion: String = "",
     val iptvEndpoint: String = "/iptv/interface.m3u",
     val iptvEpgEndpoint: String = "/iptv/playback.xml",
+    val duanju: Boolean = false,
+    val duanjuVersion: String = "",
     val instanceId: String,
     val message: String,
 )
@@ -148,6 +151,7 @@ class NasServiceStore(context: Context) {
             useSkip = prefs.getBoolean("use_skip", true),
             autoSkipIntro = prefs.getBoolean("auto_skip_intro", true),
             useIptv = prefs.getBoolean("use_iptv", true),
+            useDuanju = prefs.getBoolean("use_duanju", true),
             iptvRelayMode = prefs.getString("iptv_relay_mode", "2").orEmpty().ifBlank { "2" },
             iptvPlaylistPath = prefs.getString("iptv_playlist_path", "/iptv/interface.m3u").orEmpty()
                 .ifBlank { "/iptv/interface.m3u" },
@@ -168,6 +172,7 @@ class NasServiceStore(context: Context) {
             .putBoolean("use_skip", config.useSkip)
             .putBoolean("auto_skip_intro", config.autoSkipIntro)
             .putBoolean("use_iptv", config.useIptv)
+            .putBoolean("use_duanju", config.useDuanju)
             .putString("iptv_relay_mode", config.iptvRelayMode.ifBlank { "2" })
             .putString("iptv_playlist_path", config.iptvPlaylistPath.ifBlank { "/iptv/interface.m3u" })
             .putString("iptv_epg_path", config.iptvEpgPath.ifBlank { "/iptv/playback.xml" })
@@ -343,10 +348,70 @@ class NasServiceStore(context: Context) {
                 iptvVersion = data.optString("iptvVersion", ""),
                 iptvEndpoint = data.optString("iptvEndpoint", "/iptv/interface.m3u").ifBlank { "/iptv/interface.m3u" },
                 iptvEpgEndpoint = data.optString("iptvEpgEndpoint", "/iptv/playback.xml").ifBlank { "/iptv/playback.xml" },
+                duanju = data.optBoolean("duanju", false),
+                duanjuVersion = data.optString("duanjuVersion", ""),
                 instanceId = inst,
                 message = "连接并激活成功",
             )
         }
+
+    /**
+     * 通过 ABK1 签名请求 NAS 红果短剧接口（GET `/api/v1/duanju/...`）。
+     */
+    suspend fun duanjuSignedGet(
+        path: String,
+        query: Map<String, String>? = null,
+        timeoutMs: Int = 15_000,
+        cfg: NasServiceConfig = load(),
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "GET",
+                path = path,
+                query = query,
+                timeoutMs = timeoutMs,
+            )
+            if (st !in 200..299) {
+                val msg = root.optString("error")
+                    .ifBlank { root.optString("detail") }
+                    .ifBlank { root.optString("msg") }
+                    .ifBlank { "NAS 短剧服务返回异常 (HTTP $st)" }
+                error(msg)
+            }
+            root
+        }
+    }
+
+    /**
+     * 通过 ABK1 签名请求 NAS 红果短剧接口（POST `/api/v1/duanju/...`）。
+     */
+    suspend fun duanjuSignedPost(
+        path: String,
+        bodyJson: JSONObject,
+        timeoutMs: Int = 15_000,
+        cfg: NasServiceConfig = load(),
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            ensureEnabled(cfg)
+            val (st, root) = signedRequest(
+                cfg = cfg,
+                method = "POST",
+                path = path,
+                bodyJson = bodyJson,
+                timeoutMs = timeoutMs,
+            )
+            if (st !in 200..299) {
+                val msg = root.optString("error")
+                    .ifBlank { root.optString("detail") }
+                    .ifBlank { root.optString("msg") }
+                    .ifBlank { "NAS 短剧服务返回异常 (HTTP $st)" }
+                error(msg)
+            }
+            root
+        }
+    }
 
     /**
      * 通过 ABK1 签名拉取 NAS 内置 akiralereal/iptv 全量分组频道表（/api/v1/iptv/channels）。

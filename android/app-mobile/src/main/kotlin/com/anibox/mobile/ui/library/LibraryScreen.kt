@@ -62,13 +62,16 @@ import com.anibox.core.network.DiscoverClient
 import com.anibox.core.network.FnMediaRepository
 import com.anibox.core.network.TraktClient
 import com.anibox.mobile.BuildConfig
+import com.anibox.mobile.ui.duanju.DiscoverDuanjuContent
+import com.anibox.mobile.ui.duanju.DuanjuPlaySession
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 internal enum class DiscoverTab(val label: String, val shortLabel: String) {
     FLOW("精选流", "精选"),
-    IPTV("直播 IPTV", "直播"),
+    IPTV("IPTV", "IPTV"),
+    DUANJU("短剧", "短剧"),
     CALENDAR("每日放送", "放送"),
     SEARCH("高级检索", "检索"),
 }
@@ -99,6 +102,7 @@ fun LibraryScreen(
     onOpenDetail: (String) -> Unit,
     onOpenDiscoverDetail: (FnMediaItem) -> Unit = {},
     onPlayIptv: (IptvPlayContext) -> Unit = {},
+    onPlayDuanju: (DuanjuPlaySession) -> Unit = {},
     onOpenNasSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -124,14 +128,15 @@ fun LibraryScreen(
     var headerCollapsed by remember { mutableStateOf(false) }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var iptvRefreshNonce by remember { mutableIntStateOf(0) }
+    var duanjuRefreshNonce by remember { mutableIntStateOf(0) }
     var manualRefreshing by remember { mutableStateOf(false) }
     val iptvState by IptvRepository.state.collectAsState()
 
     val triggerActiveRefresh: () -> Unit = {
-        if (activeTab == DiscoverTab.IPTV) {
-            iptvRefreshNonce++
-        } else if (!manualRefreshing) {
-            refreshNonce++
+        when (activeTab) {
+            DiscoverTab.IPTV -> iptvRefreshNonce++
+            DiscoverTab.DUANJU -> duanjuRefreshNonce++
+            else -> if (!manualRefreshing) refreshNonce++
         }
     }
 
@@ -434,6 +439,15 @@ fun LibraryScreen(
                     scrollToTopSignal = scrollToTopSignal,
                     topContentPadding = expandedHeaderInset,
                     onPlayChannel = onPlayIptv,
+                    onOpenNasSettings = onOpenNasSettings,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                DiscoverTab.DUANJU -> DiscoverDuanjuContent(
+                    refreshNonce = duanjuRefreshNonce,
+                    scrollToTopSignal = scrollToTopSignal,
+                    topContentPadding = expandedHeaderInset,
+                    onPlaySession = onPlayDuanju,
                     onOpenNasSettings = onOpenNasSettings,
                     modifier = Modifier.fillMaxSize(),
                 )

@@ -26350,3 +26350,12 @@ esourcespp.asar`
   3. 归档并覆盖安装 `AniBox-1.31.apk`（不升版）至模拟器冷启动验收
 - 主要文件：`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/StyledSeekBarCanvas.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerBottomPanel.kt`、`android/app-mobile/src/main/kotlin/com/anibox/mobile/ui/player/PlayerScreen.kt`
 - 验证：`:app-mobile:assembleDebug` BUILD SUCCESSFUL；已覆盖安装并冷启动模拟器验收
+
+## lc-3063
+
+- 时间：2026-12-25 10:59
+- 摘要：
+  1. 桌面端 mpv 自动读取与回写 NAS 片头片尾：在 `127.0.0.1:22347` 纯 Rust 本地服务（`danmaku/server.rs`）接通 `GET /skip-manual?guid=...`、`POST /skip-manual` 与 `POST /skip-manual-config`，通过进程级配置缓存直接向 NAS `/api/v1/analysis/segments` 拉取已分析的精准 4 值（`introStart / introEnd / outroStart / outroEnd`）喂给 mpv `smart_skip`，切集自动生效，且 mpv 手动打点同步写回 NAS 三端共享
+  2. 首页「继续观看」卡片底部三按钮悬停动画优化：重构 `src/styles/76-card-actions.css` 中 `.continue-actions`、`.continue-pa-row` 与 `.pa-btn` 的进退场过渡——常驻半透玻璃合成层彻底消除 hover 进出瞬间 `backdrop-filter` 闪断，升级为 260ms 轻量 Spring 逐颗顺序微浮现（0/26/52ms）+ 160ms 零延迟齐收 + 140ms 柔和悬停缩放与高光描边，兼顾 `html.perf` 性能模式
+- 主要文件：`src-tauri/src/danmaku/server.rs`、`src-tauri/src/nas_service.rs`、`src-tauri/src/lib.rs`、`src/styles/76-card-actions.css`
+- 验证：`npx tsc --noEmit` PASS；`cargo check --lib` PASS

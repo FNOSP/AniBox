@@ -8,7 +8,24 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+fn runtime_nas_config() -> &'static Mutex<Option<crate::config::Config>> {
+    static CFG: OnceLock<Mutex<Option<crate::config::Config>>> = OnceLock::new();
+    CFG.get_or_init(|| Mutex::new(None))
+}
+
+/// 缓存最新 NAS 增强服务配置，供 127.0.0.1:22347 本地服务（mpv smart_skip）直接读取。
+pub fn cache_runtime_config(cfg: &crate::config::Config) {
+    if let Ok(mut g) = runtime_nas_config().lock() {
+        *g = Some(cfg.clone());
+    }
+}
+
+pub fn get_cached_runtime_config() -> Option<crate::config::Config> {
+    runtime_nas_config().lock().ok().and_then(|g| g.clone())
+}
 
 const ABK1_PREFIX: &str = "ABK1_";
 const ABK1_HKDF_SALT: &[u8] = b"anibox";
@@ -491,7 +508,7 @@ pub async fn fetch_segments_quick(
         "/api/v1/analysis/segments",
         Some(&q),
         None,
-        Duration::from_millis(1200),
+        Duration::from_millis(3500),
     )
     .await
     {
@@ -500,6 +517,51 @@ pub async fn fetch_segments_quick(
         }
         _ => None,
     }
+}
+
+/// 将 mpv 播放器内手动打点同步写回 NAS smart-skip 服务端（供三端共享）。
+pub async fn update_segment_quick(
+    cfg: &crate::config::Config,
+    episode_guid: &str,
+    intro_start: f64,
+    intro_end: f64,
+    credits_start: f64,
+    credits_end: f64,
+) -> bool {
+    if !cfg.nas_service_enabled || !cfg.nas_service_use_skip {
+        return false;
+    }
+    let url = cfg.nas_service_url.trim();
+    let code = cfg.nas_service_auth_code.trim();
+    let ep = episode_guid.trim();
+    if url.is_empty() || code.is_empty() || ep.is_empty() {
+        return false;
+    }
+    let inst = if cfg.nas_service_instance_id.trim().is_empty() {
+        generate_instance_id()
+    } else {
+        cfg.nas_service_instance_id.clone()
+    };
+    let body = serde_json::json!({
+        "episodeGuid": ep,
+        "introStart": intro_start.max(0.0),
+        "introEnd": intro_end.max(0.0),
+        "creditsStart": credits_start.max(0.0),
+        "creditsEnd": credits_end.max(0.0),
+        "applyToSeason": false,
+    });
+    signed_request::<serde_json::Value>(
+        url,
+        code,
+        &inst,
+        "POST",
+        "/api/v1/analysis/segment/update",
+        None,
+        Some(&body),
+        Duration::from_millis(4000),
+    )
+    .await
+    .is_ok()
 }
 
 /// 提交整季本地分析任务到 NAS。
@@ -571,6 +633,7 @@ pub async fn nas_service_get_config(
     if cfg.nas_service_instance_id.trim().is_empty() {
         cfg.nas_service_instance_id = generate_instance_id();
     }
+    cache_runtime_config(&cfg);
     Ok(NasServiceConfigView {
         enabled: cfg.nas_service_enabled,
         server_url: cfg.nas_service_url.clone(),
@@ -630,6 +693,7 @@ pub async fn nas_service_save_config(
         cfg.clone()
     };
     crate::config::save(&app, &snapshot).await?;
+    cache_runtime_config(&snapshot);
     // 同步刷新弹幕运行时配置与 mpv Lua 闸门，使「共享 NAS 内置弹幕源」改动立即生效
     let _ = crate::danmaku_shim::write_danmu_config(&snapshot);
     crate::danmaku_shim::sync_lua_gate_for_app(

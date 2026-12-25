@@ -3476,6 +3476,8 @@ async fn play_item(
     let direct_url = if let Some(live) = res.live_url.clone() {
         live
     } else {
+        // 同步缓存最新 NAS 增强服务配置，供 127.0.0.1:22347 本地服务在 mpv 切集/加载时读取 NAS 片头片尾
+        nas_service::cache_runtime_config(&cfg);
         // 起播前幂等确保纯 Rust 弹幕本地服务（127.0.0.1:22347）与最新配置已就绪，
         // 避免 mpv Lua 自动补源时连不上或读到过期配置。
         let _ = danmaku_shim::write_danmu_config(&cfg);

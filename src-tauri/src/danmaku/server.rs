@@ -125,7 +125,7 @@ const MAX_REQUEST_BODY: usize = 4 * 1024 * 1024;
 
 fn read_request(
     stream: &mut TcpStream,
-) -> Result<(String, String), (u16, &'static str)> {
+) -> Result<(String, String, Vec<u8>), (u16, &'static str)> {
     let mut data: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 4096];
     let header_end;
@@ -162,11 +162,24 @@ fn read_request(
     if content_length > MAX_REQUEST_BODY {
         return Err((413, "请求体过大"));
     }
-    Ok((method, target))
+    let mut body = data[header_end..].to_vec();
+    while body.len() < content_length {
+        let n = stream
+            .read(&mut tmp)
+            .map_err(|_| (400u16, "读取请求体失败"))?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&tmp[..n]);
+    }
+    if body.len() > content_length && content_length > 0 {
+        body.truncate(content_length);
+    }
+    Ok((method, target, body))
 }
 
 fn handle_conn(mut stream: TcpStream) {
-    let (method, target) = match read_request(&mut stream) {
+    let (method, target, body) = match read_request(&mut stream) {
         Ok(r) => r,
         Err((status, msg)) => {
             let value = json!({"ok": false, "error": msg});
@@ -180,7 +193,7 @@ fn handle_conn(mut stream: TcpStream) {
             return;
         }
     };
-    let (status, ctype, resp) = tauri::async_runtime::block_on(route(&method, &target));
+    let (status, ctype, resp) = tauri::async_runtime::block_on(route(&method, &target, &body));
     write_response(&mut stream, status, &ctype, &resp);
 }
 
@@ -240,12 +253,19 @@ fn parse_u32(q: &HashMap<String, String>, key: &str) -> u32 {
         .unwrap_or(0)
 }
 
-async fn route(method: &str, target: &str) -> (u16, String, Vec<u8>) {
-    if method != "GET" && method != "HEAD" {
-        return json_body(404, &json!({ "ok": false, "error": "仅支持 GET 请求" }));
-    }
+async fn route(method: &str, target: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
     let path = target_path(target);
     let q = query_params(target);
+    if method == "POST" {
+        return match path {
+            "/skip-manual" => handle_skip_manual_post(body).await,
+            "/skip-manual-config" => json_body(200, &json!({ "ok": true })),
+            _ => json_body(404, &json!({ "ok": false, "error": "未知 POST 端点" })),
+        };
+    }
+    if method != "GET" && method != "HEAD" {
+        return json_body(404, &json!({ "ok": false, "error": "不支持的请求方法" }));
+    }
     match path {
         "/health" => json_body(
             200,
@@ -255,6 +275,7 @@ async fn route(method: &str, target: &str) -> (u16, String, Vec<u8>) {
                 "engine": "rust",
             }),
         ),
+        "/skip-manual" => handle_skip_manual_get(&q).await,
         "/danmaku" => handle_danmaku(&q).await,
         "/danmaku-candidates" => handle_candidates(&q).await,
         "/danmaku-pages" => handle_pages(&q).await,
@@ -282,6 +303,77 @@ async fn route(method: &str, target: &str) -> (u16, String, Vec<u8>) {
         }
         _ => json_body(404, &json!({ "ok": false, "error": "未知端点" })),
     }
+}
+
+/// 供 mpv `smart_skip/api.lua` 读取当前集精准 4 值（优先拉取 NAS 已分析/手动微调的片头片尾区间）。
+async fn handle_skip_manual_get(q: &HashMap<String, String>) -> (u16, String, Vec<u8>) {
+    let guid = q.get("guid").map(|s| s.trim()).unwrap_or("");
+    if guid.is_empty() {
+        return json_body(200, &json!({ "empty": true }));
+    }
+    if let Some(cfg) = crate::nas_service::get_cached_runtime_config() {
+        if let Some(seg) = crate::nas_service::fetch_segments_quick(&cfg, guid).await {
+            let intro_start = seg.intro_start.max(0.0);
+            let intro_end = if seg.intro_end > intro_start { seg.intro_end } else { 0.0 };
+            let outro_start = seg.credits_start.max(0.0);
+            let outro_end = if seg.credits_end > outro_start {
+                seg.credits_end
+            } else if outro_start > 0.0 && seg.duration > outro_start {
+                seg.duration
+            } else {
+                0.0
+            };
+            if intro_end > intro_start || outro_end > outro_start {
+                return json_body(
+                    200,
+                    &json!({
+                        "introStart": intro_start,
+                        "introEnd": intro_end,
+                        "outroStart": outro_start,
+                        "outroEnd": outro_end,
+                        "scope": "episode",
+                        "source": seg.source,
+                    }),
+                );
+            }
+        }
+    }
+    json_body(200, &json!({ "empty": true }))
+}
+
+/// 接收 mpv `smart_skip` 面板手动打点并异步写回 NAS smart-skip 服务端，实现三端共享。
+async fn handle_skip_manual_post(body: &[u8]) -> (u16, String, Vec<u8>) {
+    let v: Value = serde_json::from_slice(body).unwrap_or_default();
+    let guid = v.get("guid").and_then(|x| x.as_str()).unwrap_or("").trim();
+    if guid.is_empty() {
+        return json_body(400, &json!({ "ok": false, "error": "缺少 guid" }));
+    }
+    let intro_start = v.get("introStart").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
+    let intro_end = v.get("introEnd").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
+    let total_dur = v.get("totalDuration").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
+    let outro_len = v.get("outroLen").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
+    let mut outro_start = v.get("outroStart").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
+    let mut outro_end = v.get("outroEnd").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
+    if outro_start <= 0.0 && outro_len > 0.0 && total_dur > outro_len {
+        outro_start = total_dur - outro_len;
+        if outro_end <= outro_start {
+            outro_end = total_dur;
+        }
+    }
+    let synced = if let Some(cfg) = crate::nas_service::get_cached_runtime_config() {
+        crate::nas_service::update_segment_quick(
+            &cfg,
+            guid,
+            intro_start,
+            intro_end,
+            outro_start,
+            outro_end,
+        )
+        .await
+    } else {
+        false
+    };
+    json_body(200, &json!({ "ok": true, "syncedNas": synced }))
 }
 
 async fn handle_danmaku(q: &HashMap<String, String>) -> (u16, String, Vec<u8>) {

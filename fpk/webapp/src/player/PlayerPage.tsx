@@ -145,6 +145,7 @@ export function PlayerPage({
   const directLastSaveRef = useRef<number>(0);
   const directInitialStartUsedRef = useRef<string>("");
 
+  const fsHostRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const localSubInputRef = useRef<HTMLInputElement | null>(null);
@@ -194,14 +195,17 @@ export function PlayerPage({
   const detectedMobile = useMobilePlayerMode(false);
   const showOsdTextRef = useRef<(text: string, durationMs?: number) => void>(() => {});
   const landscape = useMobileLandscape({
-    rootRef,
+    fsHostRef,
     videoEl,
     enabled: detectedMobile,
     onFeedback: (msg) => showOsdTextRef.current(msg),
   });
   const isMobilePlayer = detectedMobile || landscape.isPseudoLandscape;
   const fullscreen = landscape.isFullscreen;
+  const isNativeFullscreen = landscape.isNativeFullscreen;
   const isPseudoLandscape = landscape.isPseudoLandscape;
+  const rotatedDims = landscape.rotatedDims;
+  const dmLayoutKey = `${isPseudoLandscape ? 1 : 0}:${isNativeFullscreen ? 1 : 0}:${rotatedDims?.w ?? 0}x${rotatedDims?.h ?? 0}`;
 
   // 手机端右侧防误触锁屏状态
   const [screenLocked, setScreenLocked] = useState(false);
@@ -224,7 +228,7 @@ export function PlayerPage({
     }
   }, [isMobilePlayer, screenLocked]);
 
-  // 伪横屏切换瞬间强制重算容器局部尺寸并同步 ASS 字幕画布
+  // 伪横屏或原生全屏尺寸切换瞬间强制重算容器局部尺寸并同步 ASS 字幕画布
   useEffect(() => {
     const syncSize = () => {
       const el = rootRef.current;
@@ -232,12 +236,12 @@ export function PlayerPage({
       jassubRef.current?.resize();
     };
     const raf = window.requestAnimationFrame(syncSize);
-    const t = window.setTimeout(syncSize, 120);
+    const t = window.setTimeout(syncSize, 160);
     return () => {
       window.cancelAnimationFrame(raf);
       window.clearTimeout(t);
     };
-  }, [isPseudoLandscape]);
+  }, [isPseudoLandscape, isNativeFullscreen, rotatedDims?.w, rotatedDims?.h]);
 
   // 弹幕
   const [dmOn, setDmOn] = useState(() => DanmakuService.loadEnabled());
@@ -2391,20 +2395,40 @@ export function PlayerPage({
 
   const effectiveOsdVisible = isMobilePlayer && screenLocked ? false : osdVisible;
   const portraitVideo = isPortraitVideoElement(videoEl);
+  const fsHostStyle: React.CSSProperties | undefined =
+    isPseudoLandscape && rotatedDims
+      ? ({
+          "--mpv-rot-w": `${rotatedDims.w}px`,
+          "--mpv-rot-h": `${rotatedDims.h}px`,
+        } as React.CSSProperties)
+      : undefined;
 
   return (
     <div
-      ref={rootRef}
+      ref={fsHostRef}
       className={[
-        "mpv-player",
-        !isMobilePlayer && cursorHidden ? "cursor-hidden" : "",
-        fullscreen ? "is-fullscreen" : "",
-        isMobilePlayer ? "is-mobile-player" : "",
-        isPseudoLandscape ? "is-pseudo-landscape" : "",
-        isMobilePlayer && screenLocked ? "is-screen-locked" : "",
+        "mpv-fs-host",
+        isMobilePlayer ? "is-mobile-fs-host" : "",
+        isPseudoLandscape ? "is-pseudo-landscape-host" : "",
+        isPseudoLandscape && isNativeFullscreen ? "is-native-fs-rotated" : "",
+        isPseudoLandscape && !isNativeFullscreen ? "is-page-pseudo-host" : "",
       ]
         .filter(Boolean)
         .join(" ")}
+      style={fsHostStyle}
+    >
+      <div
+        ref={rootRef}
+        className={[
+          "mpv-player",
+          !isMobilePlayer && cursorHidden ? "cursor-hidden" : "",
+          fullscreen ? "is-fullscreen" : "",
+          isMobilePlayer ? "is-mobile-player" : "",
+          isPseudoLandscape ? "is-pseudo-landscape" : "",
+          isMobilePlayer && screenLocked ? "is-screen-locked" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
       onMouseMove={isMobilePlayer ? undefined : wakeOsd}
       onTouchStart={isMobilePlayer ? undefined : wakeOsd}
       onClick={isMobilePlayer ? undefined : handleStageClick}
@@ -2461,7 +2485,7 @@ export function PlayerPage({
           stageRef={stageRef}
           guid={activeTarget.guid}
           enabled={dmOn}
-          rotated={isPseudoLandscape}
+          layoutKey={dmLayoutKey}
           mediaMeta={{
             title: epMeta.showTitle || activeTarget.tvTitle || activeTarget.title || "",
             ep: epMeta.epNo || 0,
@@ -2689,6 +2713,7 @@ export function PlayerPage({
           onClose={() => setSubSearchOpen(false)}
         />
       )}
+      </div>
     </div>
   );
 }

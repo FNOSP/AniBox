@@ -28,6 +28,8 @@ import {
   Link2Off as RawLink2Off,
   List as RawList,
   LockOpen as RawLockOpen,
+  Maximize as RawMaximize,
+  Minimize as RawMinimize,
   Minimize2 as RawMinimize2,
   Minus as RawMinus,
   MoreHorizontal as RawMoreHorizontal,
@@ -173,6 +175,8 @@ export const Lightbulb = withAnimatedIcon(RawLightbulb, "pulse", "Lightbulb");
 export const Link2Off = withAnimatedIcon(RawLink2Off, "tilt", "Link2Off");
 export const List = withAnimatedIcon(RawList, "pop", "List");
 export const LockOpen = withAnimatedIcon(RawLockOpen, "pop", "LockOpen");
+export const Maximize = withAnimatedIcon(RawMaximize, "pop", "Maximize");
+export const Minimize = withAnimatedIcon(RawMinimize, "pop", "Minimize");
 export const Minimize2 = withAnimatedIcon(RawMinimize2, "pop", "Minimize2");
 export const Minus = withAnimatedIcon(RawMinus, "pop", "Minus");
 export const MoreHorizontal = withAnimatedIcon(RawMoreHorizontal, "pop", "MoreHorizontal");

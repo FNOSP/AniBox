@@ -37,18 +37,36 @@ html.mpv-pseudo-landscape-lock .app-shell-player {
   -webkit-touch-callout: none;
 }
 
-.mpv-player.is-mobile-player.is-pseudo-landscape {
+/* 外层全屏壳：当浏览器/WebView 拒绝原生 requestFullscreen（如 iOS Safari）时，退回页面内 fixed 铺满 */
+.mpv-fs-host.is-mobile-fs-host.is-page-pseudo-host {
   position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  z-index: 9990 !important;
+  background: #000 !important;
+}
+
+/* 外层全屏壳已进入原生 :fullscreen（飞牛 App WebView 已隐藏白色顶栏和状态栏）：
+   不动外层 position/width/height，仅保证居中承接内层 90° 旋转舞台 */
+.mpv-fs-host.is-mobile-fs-host.is-native-fs-rotated {
+  background: #000 !important;
+  overflow: hidden !important;
+}
+
+/* 内层舞台在伪横屏（无论外层是原生真全屏还是页面内降级全屏）统一相对外层正中央顺时针旋转 90° */
+.mpv-fs-host.is-mobile-fs-host.is-pseudo-landscape-host > .mpv-player.is-mobile-player.is-pseudo-landscape {
+  position: absolute !important;
   top: 50% !important;
   left: 50% !important;
-  width: 100vh !important;
-  width: 100dvh !important;
-  height: 100vw !important;
+  width: var(--mpv-rot-w, 100dvh) !important;
+  height: var(--mpv-rot-h, 100vw) !important;
   max-width: none !important;
   max-height: none !important;
   transform: translate(-50%, -50%) rotate(90deg) !important;
   transform-origin: center center !important;
-  z-index: 9990 !important;
+  z-index: 1 !important;
   background: #000 !important;
   border-radius: 0 !important;
   /* 顺时针转 90° 后：物理顶边刘海位于局部右侧，物理底边小白条位于局部左侧 */
@@ -450,15 +468,15 @@ html.mpv-pseudo-landscape-lock .app-shell-player {
   -webkit-overflow-scrolling: touch;
 }
 
-/* 伪横屏态局部高度等于物理屏幕宽 100vw，严禁再用 100vh 限高导致面板溢出 */
+/* 伪横屏态局部高度等于物理屏幕宽（--mpv-rot-h / 100vw），严禁再用 100vh 限高导致面板溢出 */
 .mpv-player.is-mobile-player.is-pseudo-landscape .mpv-dm-style-panel,
 .mpv-player.is-mobile-player.is-pseudo-landscape .mpv-sub-style-panel,
 .mpv-player.is-mobile-player.is-pseudo-landscape .mpv-skip-panel {
-  max-height: calc(100vw - 132px);
+  max-height: calc(var(--mpv-rot-h, 100vw) - 132px);
 }
 
 .mpv-player.is-mobile-player.is-pseudo-landscape .mpv-speed-wheel-list {
-  max-height: calc(100vw - 148px);
+  max-height: calc(var(--mpv-rot-h, 100vw) - 148px);
   overflow-y: auto;
 }
 

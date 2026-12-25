@@ -6,7 +6,7 @@
 //   · 隐藏手机端无需的桌面音量条，消除窄屏按钮裁剪；支持 CSS 90° 伪横屏坐标映射与刘海/底部安全区避让。
 
 import { useState } from "react";
-import { Maximize2, Minimize2, MoreHorizontal, RotateCw } from "../../components/icons";
+import { Maximize, Minimize, MoreHorizontal } from "../../components/icons";
 import { MpvIcon, type MpvIconName } from "../icons/mpvIcons";
 import { MpvSeekBar, type ChapterMark } from "./MpvSeekBar";
 import type { MpvMenuButtonId } from "../hooks/useHoverMenu";
@@ -163,13 +163,7 @@ export function MobileBottomBar({
             aria-label={rotateAriaLabel}
             onClick={onToggleLandscape}
           >
-            {fullscreen ? (
-              <Minimize2 size={18} />
-            ) : isPortraitVideo ? (
-              <Maximize2 size={18} />
-            ) : (
-              <RotateCw size={18} />
-            )}
+            {fullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
           </button>
         </div>
       </div>

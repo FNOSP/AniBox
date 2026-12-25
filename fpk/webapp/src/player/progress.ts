@@ -109,41 +109,15 @@ export class ProgressReporter {
     };
   }
 
-  private send(positionSec: number, durationSec: number): void {
+  private send(positionSec: number, durationSec: number): Promise<void> {
     const s = this.session;
-    if (!s) return;
+    if (!s) return Promise.resolve();
     const effectiveDur = durationSec > 0 ? durationSec : s.durationSec;
-    if (positionSec <= 0 || effectiveDur <= 0) return;
+    if (positionSec <= 0 || effectiveDur <= 0) return Promise.resolve();
     this.lastSentSec = positionSec;
     const metaPayload = this.buildMetaPayload(s);
 
-    // 飞牛 play/record（ts/duration 秒）；body 形状照 fnos_progress.rs report：
-    // play_link = 主机名；media/video/audio/subtitle guid 全量；meta 仅给 Go 侧写服务端台账。
-    reportProgressToFnos(
-      {
-        item_guid: s.itemGuid,
-        media_guid: s.mediaGuid,
-        video_guid: s.videoGuid,
-        audio_guid: s.audioGuid,
-        subtitle_guid: s.subtitleGuid,
-        play_link: location.hostname,
-        ts: Math.floor(positionSec),
-        duration: Math.floor(effectiveDur),
-      },
-      metaPayload,
-    )
-      .then(() => {
-        emitLocal("watch-progress", {
-          guid: this.localKey,
-          itemGuid: s.itemGuid,
-          positionMs: Math.floor(positionSec * 1000),
-          durationMs: Math.floor(effectiveDur * 1000),
-          speed: this.speed,
-        });
-      })
-      .catch((e) => console.warn("[progress] 飞牛 play/record 失败:", e));
-
-    // 本地镜像台账：写入完整作品元数据（标题/海报/类型/季剧 guid/完成态）
+    // 本地镜像台账：同步写入完整作品元数据（标题/海报/类型/季剧 guid/完成态）
     const key = s.itemGuid || this.localKey;
     const posMs = Math.floor(positionSec * 1000);
     const durMs = Math.floor(effectiveDur * 1000);
@@ -164,38 +138,134 @@ export class ProgressReporter {
         finished,
       });
     });
+
+    // 飞牛 play/record（ts/duration 秒）；body 形状照 fnos_progress.rs report：
+    // play_link = 主机名；media/video/audio/subtitle guid 全量；meta 仅给 Go 侧写服务端台账。
+    return reportProgressToFnos(
+      {
+        item_guid: s.itemGuid,
+        media_guid: s.mediaGuid,
+        video_guid: s.videoGuid,
+        audio_guid: s.audioGuid,
+        subtitle_guid: s.subtitleGuid,
+        play_link: location.hostname,
+        ts: Math.floor(positionSec),
+        duration: Math.floor(effectiveDur),
+      },
+      metaPayload,
+    )
+      .then(() => {
+        emitLocal("watch-progress", {
+          guid: this.localKey,
+          itemGuid: s.itemGuid,
+          positionMs: posMs,
+          durationMs: durMs,
+          speed: this.speed,
+        });
+      })
+      .catch((e) => console.warn("[progress] 飞牛 play/record 失败:", e));
   }
 
-  /** 停止：显式上报 + 落盘本次会话真实时长 + 释放转码会话（§6.3）。 */
+  /** 页面隐藏/刷新/关闭标签页时的 keepalive 抢救上报，避免未满 10s 周期丢失播放记录。 */
+  flushKeepalive(positionSec: number, durationSec: number): void {
+    const s = this.session;
+    if (!s) return;
+    const effectiveDur = durationSec > 0 ? durationSec : s.durationSec;
+    if (positionSec <= 0 || effectiveDur <= 0) return;
+    this.lastSentSec = positionSec;
+    const metaPayload = this.buildMetaPayload(s);
+    try {
+      void fetch("/app/anibox/api/bridge/webapp/invoke", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        keepalive: true,
+        body: JSON.stringify({
+          cmd: "report_watch_progress",
+          args: {
+            payload: {
+              item_guid: s.itemGuid,
+              media_guid: s.mediaGuid,
+              video_guid: s.videoGuid,
+              audio_guid: s.audioGuid,
+              subtitle_guid: s.subtitleGuid,
+              play_link: location.hostname,
+              ts: Math.floor(positionSec),
+              duration: Math.floor(effectiveDur),
+            },
+            meta: metaPayload,
+          },
+        }),
+      });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** 停止：等待 play/record 与会话台账真正落库后再广播刷新，彻底消除退出竞态（§6.3）。 */
   async stop(positionSec: number, durationSec: number): Promise<void> {
     this.stopAuto();
     const s = this.session;
-    if (s) {
-      const effectiveDur = durationSec > 0 ? durationSec : s.durationSec;
-      this.send(positionSec, effectiveDur);
-      if (positionSec > 3 && effectiveDur > 0) {
-        const posMs = Math.floor(positionSec * 1000);
-        const durMs = Math.floor(effectiveDur * 1000);
-        const progress = Math.min(1, Math.max(0, posMs / durMs));
-        const finished = progress >= FINISHED_RATIO;
-        const metaPayload = this.buildMetaPayload(s);
-        void import("../platform/watchHistory").then((mod) =>
-          mod.recordWatchSessionRemote({
-            guid: s.itemGuid || this.localKey,
-            watchedMs: posMs,
-            durationMs: durMs,
-            progress,
-            finished,
-            meta: metaPayload,
-          }),
+    this.session = null;
+    if (!s) return;
+
+    const effectiveDur = durationSec > 0 ? durationSec : s.durationSec;
+    const tasks: Promise<unknown>[] = [];
+
+    if (positionSec > 0 && effectiveDur > 0) {
+      const posMs = Math.floor(positionSec * 1000);
+      const durMs = Math.floor(effectiveDur * 1000);
+      const progress = Math.min(1, Math.max(0, posMs / durMs));
+      const finished = progress >= FINISHED_RATIO;
+      const metaPayload = this.buildMetaPayload(s);
+
+      // 1) 飞牛 play/record（带超时保护避免断网卡住退出）
+      tasks.push(
+        reportProgressToFnos(
+          {
+            item_guid: s.itemGuid,
+            media_guid: s.mediaGuid,
+            video_guid: s.videoGuid,
+            audio_guid: s.audioGuid,
+            subtitle_guid: s.subtitleGuid,
+            play_link: location.hostname,
+            ts: Math.floor(positionSec),
+            duration: Math.floor(effectiveDur),
+          },
+          metaPayload,
+        ).catch((e) => console.warn("[progress] 退出上报 play/record 失败:", e)),
+      );
+
+      // 2) 服务端观影会话台账 + 本地镜像
+      if (positionSec > 2) {
+        tasks.push(
+          import("../platform/watchHistory")
+            .then((mod) =>
+              mod.recordWatchSessionRemote({
+                guid: s.itemGuid || this.localKey,
+                watchedMs: posMs,
+                durationMs: durMs,
+                progress,
+                finished,
+                meta: metaPayload,
+              }),
+            )
+            .catch(() => {}),
         );
       }
-      if (s.playLink) {
-        await stopStream(s.playLink);
-      }
-      emitLocal("watch-progress", { guid: this.localKey, ended: true });
     }
-    this.session = null;
+
+    if (s.playLink) {
+      tasks.push(stopStream(s.playLink).catch(() => {}));
+    }
+
+    if (tasks.length > 0) {
+      await Promise.race([
+        Promise.allSettled(tasks),
+        new Promise((resolve) => window.setTimeout(resolve, 1500)),
+      ]);
+    }
+    emitLocal("watch-progress", { guid: this.localKey, itemGuid: s.itemGuid, ended: true });
   }
 
   stopAuto(): void {

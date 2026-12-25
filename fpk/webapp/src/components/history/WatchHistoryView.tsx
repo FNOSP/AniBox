@@ -277,6 +277,13 @@ export function WatchHistoryView({
     void load();
   }, [load]);
 
+  // 播放进度落库/退出播放器后自动刷新观影记录
+  useEffect(() => {
+    const onProg = () => void load(false);
+    window.addEventListener("anibox-page-watch-progress", onProg);
+    return () => window.removeEventListener("anibox-page-watch-progress", onProg);
+  }, [load]);
+
   /* [lc-1640] 顶栏 ⟳：复用本页已有的「立即同步」路径（load(true)）—— get_watch_history 无 Rust 缓存，
      本机记录 + 飞牛 play/list 每次都是实拉，天然就是强制刷新；load(true) 还会给页内 toast 与自身按钮收尾。 */
   const { tick: refreshTick, reportBusy } = useRefresh();

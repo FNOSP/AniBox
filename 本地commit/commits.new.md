@@ -26312,3 +26312,15 @@ esourcespp.asar`
   4. FPK 打包：递增版本至 `1.5.73` 并打包双架构 `AniBox-1.5.73-355-all.fpk`（5 组密钥完整注入）
 - 主要文件：`fpk/webapp/src/platform/skip.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/player/components/MpvSkipPanel.tsx`、`fpk/src/go/internal/bridge/skip.go`、`fpk/manifest`
 - 验证：`go test ./internal/bridge/...` PASS；`tsc --noEmit && vite build` PASS；`build-fpk.exe --arch all` 双架构打包成功
+
+## lc-3060
+
+- 时间：2026-12-25 10:39
+- 摘要：
+  1. 播放器进度落库：`ProgressReporter.stop()` 改为真正 `await` 飞牛 `play/record`、服务端 `record_watch_session` 与转码停止后再广播 `watch-progress`，彻底消除未落库即刷新拉回旧记录的竞态
+  2. 退页与切集闭环：`PlayerPage` 所有退出入口统一走 `handleBack`，先 `await mgr.stop()` 再退出卸载；新增 `pagehide` / `visibilitychange` `keepalive` 抢救上报防刷新/关标签页丢记录；`onEnded` 报满完整时长确保正确标记已看
+  3. 拖动与跳过保护修复：`PlaybackManager.seekAndReport()` 主动 seek / 跳过片头时立即解除起播拦截并更新 `reporter.current`
+  4. 详情页与历史页联动：`DetailView` 补齐 Web 端 `watch-progress` / `anibox-page-watch-progress` 监听（此前仅听桌面 `mpv-load`/`mpv-end`），`WatchHistoryView` 同步补齐实时刷新
+  5. FPK 打包：升级至 `1.5.74` 并打包双架构 `AniBox-1.5.74-356-all.fpk`（5 组密钥完整注入）
+- 主要文件：`fpk/webapp/src/player/progress.ts`、`fpk/webapp/src/player/PlaybackManager.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/webapp/src/components/detail/DetailView.tsx`、`fpk/webapp/src/components/history/WatchHistoryView.tsx`、`fpk/manifest`
+- 验证：`tsc --noEmit && vite build` PASS；`build-fpk.exe --arch all` 双架构打包成功

@@ -1544,8 +1544,13 @@ export class PlaybackManager {
   async seekAndReport(sec: number): Promise<void> {
     if (!this.engine) return;
     const seq = ++this.seekSeq;
+    // 用户主动拖动进度条或触发跳过片头：立即解除起播防误报保护并同步更新当前位置
+    this.pendingResumeTargetSec = 0;
+    this.playbackStableForReport = true;
+    const dur = this.engine.duration;
+    this.reporter.current = { position: sec, duration: dur };
     this.engine.seek(sec);
-    this.reporter.immediate(sec, this.engine.duration);
+    this.reporter.immediate(sec, dur);
     const before = this.engine.position;
     await new Promise((r) => setTimeout(r, 1500));
     if (this.destroyed || !this.engine || this.seekSeq !== seq) return;
@@ -1623,9 +1628,24 @@ export class PlaybackManager {
     this.engine?.setMuted?.(m);
   }
 
-  async stop(): Promise<void> {
-    const pos = this.playbackStableForReport ? (this.engine?.position ?? 0) : 0;
-    await this.reporter.stop(pos, this.engine?.duration ?? 0);
+  /** 页面隐藏/关闭标签页时走 keepalive 抢救上报当前进度。 */
+  flushKeepalive(): void {
+    const pos = this.playbackStableForReport
+      ? (this.engine?.position || this.reporter.current.position || 0)
+      : 0;
+    const dur = this.engine?.duration || this.reporter.current.duration || 0;
+    if (pos > 0 && dur > 0) {
+      this.reporter.flushKeepalive(pos, dur);
+    }
+  }
+
+  async stop(overridePosSec?: number): Promise<void> {
+    const dur = this.engine?.duration || this.reporter.current.duration || 0;
+    const fallbackPos = this.playbackStableForReport
+      ? (this.engine?.position || this.reporter.current.position || 0)
+      : 0;
+    const pos = typeof overridePosSec === "number" && overridePosSec > 0 ? overridePosSec : fallbackPos;
+    await this.reporter.stop(pos, dur);
   }
 
   destroy(): void {
@@ -1635,8 +1655,11 @@ export class PlaybackManager {
     this.seekSeq += 1;
     this.directFallbackArmed = false;
     this.directFallbackFn = null;
-    const pos = this.playbackStableForReport ? (this.engine?.position ?? 0) : 0;
-    void this.reporter.stop(pos, this.engine?.duration ?? 0);
+    const dur = this.engine?.duration || this.reporter.current.duration || 0;
+    const pos = this.playbackStableForReport
+      ? (this.engine?.position || this.reporter.current.position || 0)
+      : 0;
+    void this.reporter.stop(pos, dur);
     this.reporter.destroy();
     this.engine?.destroy();
     this.engine = null;

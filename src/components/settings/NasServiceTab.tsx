@@ -16,6 +16,7 @@ interface NasServiceConfigView {
   instanceId: string;
   useDanmu: boolean;
   useIptv: boolean;
+  useDuanju: boolean;
   useSkip: boolean;
   autoSkipIntro: boolean;
 }
@@ -29,6 +30,9 @@ interface NasServiceActivateResult {
   iptvVersion: string;
   iptvEndpoint: string;
   iptvEpgEndpoint: string;
+  duanju: boolean;
+  duanjuVersion: string;
+  duanjuEndpoint: string;
   ffmpeg: boolean;
   instanceId: string;
   message: string;
@@ -298,9 +302,9 @@ export function NasServiceTab({
 
         <div className="set-row">
           <div>
-            <div className="set-label">自动接入 NAS 直播源（IPTV）</div>
+            <div className="set-label">自动接入 NAS IPTV</div>
             <div className="set-desc">
-              自动同步 NAS 内置直播源引擎至发现页「直播 IPTV」，支持多线路与实时更新
+              自动同步 NAS 内置 IPTV 引擎至发现页「IPTV」，支持多线路与实时更新
             </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -317,11 +321,28 @@ export function NasServiceTab({
               type="button"
               className={`set-sw${cfg?.useIptv ? " on" : ""}`}
               aria-pressed={!!cfg?.useIptv}
-              aria-label="自动接入 NAS 直播源（IPTV）"
+              aria-label="自动接入 NAS IPTV"
               disabled={busy}
               onClick={() => void savePatch({ useIptv: !cfg?.useIptv })}
             />
           </div>
+        </div>
+
+        <div className="set-row">
+          <div>
+            <div className="set-label">自动接入 NAS 红果短剧</div>
+            <div className="set-desc">
+              通过 NAS 内置红果短剧引擎接入发现页「短剧」，自动同步并复用内置播放器连播
+            </div>
+          </div>
+          <button
+            type="button"
+            className={`set-sw${cfg?.useDuanju !== false ? " on" : ""}`}
+            aria-pressed={cfg?.useDuanju !== false}
+            aria-label="自动接入 NAS 红果短剧"
+            disabled={busy}
+            onClick={() => void savePatch({ useDuanju: !(cfg?.useDuanju !== false) })}
+          />
         </div>
 
         {(iptvDbgErr || iptvDbgReport) && (
@@ -400,7 +421,7 @@ export function NasServiceTab({
           <div className="set-row">
             <div className="set-desc">
               服务端版本：v{probe.serverVersion} / 弹幕引擎：{probe.danmuApi ? "可用" : "未启动"} /
-              直播引擎：{probe.iptv ? "可用" : "未启动"} / 本地分析：{probe.ffmpeg ? "可用" : "未就绪"}
+              IPTV：{probe.iptv ? "可用" : "未启动"} / 短剧引擎：{probe.duanju ? `可用${probe.duanjuVersion ? ` v${probe.duanjuVersion}` : ""}` : "未启动"} / 本地分析：{probe.ffmpeg ? "可用" : "未就绪"}
             </div>
           </div>
         )}

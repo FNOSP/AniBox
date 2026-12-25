@@ -149,5 +149,8 @@
 /* NAS 本地片头片尾分析管理页 */
 @import "./78-smart-skip.css";
 
-/* 发现页新版「直播 IPTV」（绑定 NAS 增强服务自动同步） */
+/* 发现页新版「IPTV」（绑定 NAS 增强服务自动同步） */
 @import "./79-discover-iptv.css";
+
+/* 发现页新版「短剧」（绑定 NAS 红果短剧引擎） */
+@import "./80-discover-duanju.css";

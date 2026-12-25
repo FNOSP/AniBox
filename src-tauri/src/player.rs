@@ -467,6 +467,7 @@ async fn launch_mpv(
     #[cfg(not(feature = "store"))]
     if !headers.map(|h| h.vertical).unwrap_or(false) {
         crate::duanju::clear_auto_next();
+        crate::nas_duanju::clear_queue();
         // [lc-2301] 非短剧起播：清掉 mpv 侧的清晰度键（否则底栏残留短剧的清晰度按钮）
         // [lc-2313] **但清晰度切换自身的重新起播必须豁免** —— 否则刚设好的档位
         // 立刻被清空，菜单变成「当前片源无清晰度档位」，用户再也切不回去

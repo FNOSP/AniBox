@@ -26417,3 +26417,14 @@ esourcespp.asar`
   4. 新增独立样式模块 `fpk/webapp/src/styles/66-danmu-engine.css`（遵循 Apple 分组双栏风格、Radix 语义令牌、3 档字号 ≥12px、`pqoqubbw/icons` 动态图标、深浅主题与 `prefers-reduced-motion`），并精简 `NasServicesSection.tsx` 为摘要状态行 + 一键直达「弹幕引擎」详情页
 - 主要文件：`fpk/src/go/internal/bridge/danmu_builtin.go`、`fpk/src/go/internal/bridge/danmu_builtin_config.go`、`fpk/webapp/src/lib/builtinDanmu/{types,catalog,api,logParser}.ts`、`fpk/webapp/src/components/settings/danmuEngine/{DanmuEngineSection,EngineConfigTab,SourceOrderEditor,CacheClearModal,EngineTestTab,EngineLocalDanmuTab,EnginePushTab,EngineRecordsTab,EngineLogsTab}.tsx`、`fpk/webapp/src/pages/SettingsPage.tsx`、`fpk/webapp/src/components/settings/NasServicesSection.tsx`、`fpk/webapp/src/styles/66-danmu-engine.css`
 - 验证：`go test -v -run TestBuiltinDanmu ./internal/bridge/...` 3/3 PASS；`go build ./cmd/fntvplus` 通过；Web 端 `npm run build`（`tsc --noEmit` + `vite build`）0 错误通过
+
+
+## lc-3069
+
+- 时间：2026-12-25 13:12
+- 摘要：
+  1. 后端加固内置弹幕引擎保存配置即时热生效（`fpk/src/go/internal/bridge/danmu_builtin_config.go`）：写入双盘 `.env` 后，若内置引擎处于运行态，主动通过本机回环向 `127.0.0.1:<port>/<ADMIN_TOKEN>/api/env/set|del` 同步每一项新增/修改/删除键，立即触发上游 `NodeHandler` 执行 `globals.reInit()` 与远程映射/Bangumi 生命周期同步并回写持久化文件，彻底消除 NAS 文件系统 `chokidar` 延迟或漏触发导致「改了配置未生效」的风险
+  2. 前端同步缩短配置保存/导入后的快照刷新等待窗口（`fpk/webapp/src/components/settings/danmuEngine/EngineConfigTab.tsx`），全量核对上游 `envs.js` 93 项配置 100% 映射完成无遗漏
+  3. 升级 `fpk/manifest` 版本至 `1.5.76` 并补充更新日志，同步 `fpk/webapp/dist` 至嵌入式目录 `fpk/src/go/internal/webapp/dist/`，通过 `build-fpk.exe release --arch all --version 1.5.76` 打包双架构二合一安装包 `release/AniBox-1.5.76-all.fpk`（完整注入 TMDB/BGM/OpenSubtitles/Authx 全部 5 项密钥）
+- 主要文件：`fpk/src/go/internal/bridge/danmu_builtin_config.go`、`fpk/webapp/src/components/settings/danmuEngine/EngineConfigTab.tsx`、`fpk/manifest`、`fpk/src/go/internal/webapp/dist/*`
+- 验证：`go test -v -run TestBuiltinDanmu ./internal/bridge/...` 3/3 PASS（含回环 `/api/env/set|del` 热同步断言）；`npm run build`（`tsc --noEmit` + `vite build`）0 错误通过；双架构二进制布尔校验 5 项密钥与改动标记全部命中且无旧「原生后台」残留；产物 `D:\GitHub\AniBox\release\AniBox-1.5.76-all.fpk`（40,262,184 B，SHA-256 `469be5e53d90d333882c505f24e6dd81ae3d492dce7ebbbdad69c5f21808c548`）

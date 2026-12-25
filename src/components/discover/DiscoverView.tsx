@@ -1,5 +1,5 @@
 /* [discover-hub] 发现页：
-   · 顶层三页签：发现（默认 Polaris 发现流，支持一键切回经典检索双栏）| 追剧（Trakt 追剧模式 + BGM）| 社区（强绑定个人数据面板）
+   · 顶层四页签：发现（默认 Polaris 发现流，支持一键切回经典高级检索双栏）| 直播 IPTV（绑定 NAS 增强服务自动同步）| 追剧（Trakt 追剧模式 + BGM）| 社区（强绑定个人数据面板）
    · 每个页签首次激活才拉取数据，并记住上次选中的页签与发现模式。 */
 import { useRef, useState } from "react";
 import { LayoutGrid as IcoClassic, Sparkles as IcoSparkles } from "@/components/icons";
@@ -8,9 +8,9 @@ import { BgmPane } from "./BgmPane";
 import { DiscoverTabs, type DiscoverTabKey } from "./DiscoverTabs";
 import { SourcePane } from "./SourcePane";
 import { PolarisDiscoverFlow } from "./polaris/PolarisDiscoverFlow";
+import { DiscoverIptvView } from "./iptv/DiscoverIptvView";
 import { TrackingPane } from "./tracking/TrackingPane";
 import { CommunityPage } from "../community/CommunityPage";
-import { ALLOW_THIRD_PARTY_SOURCES } from "../../lib/storeEdition";
 import { BgmCalendarItem, MediaItem, TmdbDiscoverItem } from "../../types";
 
 const TAB_STORAGE_KEY = "anibox.discover.tab";
@@ -21,7 +21,7 @@ type DiscoverMode = "polaris" | "classic";
 function readInitialTab(): DiscoverTabKey {
   try {
     const v = localStorage.getItem(TAB_STORAGE_KEY);
-    if (v === "discover" || v === "tracking" || v === "community") return v;
+    if (v === "discover" || v === "iptv" || v === "tracking" || v === "community") return v;
   } catch {
     /* ignore */
   }
@@ -46,6 +46,7 @@ export function DiscoverView({
   onOpenBgm,
   onOpenLib,
   onRequireLogin,
+  onOpenNasSettings,
 }: {
   active: boolean;
   guest: boolean;
@@ -54,6 +55,7 @@ export function DiscoverView({
   onOpenBgm: (it: BgmCalendarItem) => void;
   onOpenLib: (item: MediaItem) => void;
   onRequireLogin: () => void;
+  onOpenNasSettings: () => void;
 }) {
   const [tab, setTab] = useState<DiscoverTabKey>(readInitialTab);
   const [mode, setMode] = useState<DiscoverMode>(readInitialMode);
@@ -106,10 +108,10 @@ export function DiscoverView({
               type="button"
               className={`dhub-mode-btn ctab-btn${mode === "classic" ? " on ctab-on" : ""}`}
               onClick={() => switchMode("classic")}
-              title={ALLOW_THIRD_PARTY_SOURCES ? "高级检索、IPTV 与短剧源" : "高级检索与新番索引"}
+              title="高级检索与新番索引"
             >
               <IcoClassic size={13} />
-              {ALLOW_THIRD_PARTY_SOURCES ? "检索与源" : "高级检索"}
+              高级检索
             </button>
           </div>
         )}
@@ -139,6 +141,13 @@ export function DiscoverView({
               />
             </div>
           )}
+        </div>
+
+        <div className={`dhub-pane${tab === "iptv" ? " on" : ""}`}>
+          <DiscoverIptvView
+            active={active && tab === "iptv"}
+            onOpenNasSettings={onOpenNasSettings}
+          />
         </div>
 
         {tab === "tracking" && (

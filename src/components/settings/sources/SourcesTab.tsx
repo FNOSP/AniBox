@@ -1,16 +1,12 @@
 import { useState } from "react";
 import { AppSettings } from "../../../types";
 import { WebrsSourcesSection } from "./WebrsSourcesSection";
-import { IptvSourcesSection } from "./IptvSourcesSection";
-import { DuanjuSourcesSection } from "./DuanjuSourcesSection";
 import { ResourceSitesSection } from "./ResourceSitesSection";
 
-type SourceSubTab = "vod" | "iptv" | "duanju" | "sites";
+type SourceSubTab = "vod" | "sites";
 
 const SUB_TABS: { key: SourceSubTab; label: string }[] = [
   { key: "vod", label: "点播源" },
-  { key: "iptv", label: "IPTV 直播" },
-  { key: "duanju", label: "短剧" },
   { key: "sites", label: "资源站" },
 ];
 
@@ -46,10 +42,6 @@ export function SourcesTab({
         {sub === "vod" && (
           <WebrsSourcesSection settings={settings} busy={busy} onSettings={onSettings} />
         )}
-        {sub === "iptv" && (
-          <IptvSourcesSection settings={settings} busy={busy} onSettings={onSettings} />
-        )}
-        {sub === "duanju" && <DuanjuSourcesSection />}
         {sub === "sites" && <ResourceSitesSection />}
       </div>
     </div>

@@ -1746,13 +1746,13 @@ export function SettingsPanel({
                       onChange={choosePlayer}
                     />
                   </div>
-                  {/* 软件内一体播放（仅自带 mpv 非短剧生效，默认开启；独立窗口留作可选） */}
+                  {/* 软件内一体播放（仅自带 mpv 生效，默认开启；独立窗口留作可选） */}
                   {playerKind === "mpv" && (
                     <div className="set-row">
                       <div>
                         <span className="set-k">播放窗口模式</span>
                         <div className="set-desc">
-                          软件内一体在主窗口原位无缝切换至播放界面，完整保留 mpv 功能与控件，点右上角关闭返回主界面（短剧仍保持独立竖屏窗口）。
+                          软件内一体在主窗口原位无缝切换至播放界面，完整保留 mpv 功能与控件，点右上角关闭返回主界面。
                         </div>
                       </div>
                       <SetSelect
@@ -2367,7 +2367,7 @@ export function SettingsPanel({
                 </>
               )}
 
-              {/* ── 源（统一在线资源管理：点播源、IPTV 直播、短剧、全网资源站） ── */}
+              {/* ── 源（统一在线资源管理：点播源、全网资源站） ── */}
               {tab === "sources" && ALLOW_THIRD_PARTY_SOURCES && (
                 <SourcesTab settings={settings} busy={busy} onSettings={onSettings} />
               )}
@@ -2377,7 +2377,7 @@ export function SettingsPanel({
                 <SubtitlesTab settings={settings} onSettings={onSettings} />
               )}
 
-              {/* ── NAS 服务（连接飞牛 NAS 上的 AniBox FPK：ABK1 授权码 / 内置弹幕 / 智能跳过） ── */}
+              {/* ── NAS 服务（连接飞牛 NAS 上的 AniBox FPK：ABK1 授权码 / 内置弹幕 / 内置直播源 / 智能跳过） ── */}
               {tab === "nas" && (
                 <NasServiceTab
                   onOpenSmartSkip={

@@ -17,7 +17,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   CalendarDays as IcoCalendarL,
-  Clapperboard as IcoClapperL,
   Clock as IcoClockL,
   Film as IcoFilmL,
   Flame as IcoFlameL,
@@ -32,12 +31,9 @@ import {
   X as IcoXL,
 } from "@/components/icons";
 import { DState, Dsk, UP_MAX_PAGE } from "./shared";
-import { IptvPane } from "./IptvPane";
-import { DuanjuPane } from "./DuanjuPane";
 import { tmdbImg } from "../../lib/images";
 import { readPersist, writePersist } from "../../lib/discoverCache";
 import { fetchTraktDiscover } from "../../lib/trakt";
-import { ALLOW_THIRD_PARTY_SOURCES } from "../../lib/storeEdition";
 import { useRefresh } from "../../hooks/useRefresh";
 import { TmdbDiscoverItem } from "../../types";
 
@@ -70,17 +66,13 @@ const SUB_TONE: Record<SubTab, string> = { season: "airing", popular: "hot", upc
 const TRAKT_LABEL: Record<TraktMode, string> = { trending: "实时热门", popular: "最受欢迎", anticipated: "最受期待" };
 const TRAKT_TONE: Record<TraktMode, string> = { trending: "hot", popular: "airing", anticipated: "soon" };
 
-/** ── [lc-2076] 左栏内容源（顶行徽标切换：TMDB / Trakt / IPTV / 短剧） ── */
-type Source = "tmdb" | "trakt" | "iptv" | "duanju";
+/** ── 左栏内容源（顶行徽标切换：TMDB / Trakt；旧版 IPTV 与短剧已移出） ── */
+type Source = "tmdb" | "trakt";
 const SRC_META: Record<Source, { label: string; tone: string }> = {
   tmdb: { label: "TMDB", tone: "tmdb" },
   trakt: { label: "Trakt", tone: "trakt" },
-  iptv: { label: "IPTV", tone: "iptv" },
-  duanju: { label: "短剧", tone: "duanju" },
 };
-const AVAILABLE_SOURCES: Source[] = ALLOW_THIRD_PARTY_SOURCES
-  ? ["tmdb", "trakt", "iptv", "duanju"]
-  : ["tmdb", "trakt"];
+const AVAILABLE_SOURCES: Source[] = ["tmdb", "trakt"];
 
 /** 「更新于」：形如「周三 下午 9:12」（本机时区、12 小时制；中文上午/下午，非设计稿的 AM/PM） */
 function nowLabel(ts: number): string {
@@ -783,7 +775,7 @@ export function SourcePane({
   return (
     <section className="dpane">
       <div className="dlib-pane">
-        {/* ① 顶行：源徽标（TMDB / IPTV / 短剧）—— 点击切换左栏内容源（lc-2076） */}
+        {/* ① 顶行：源徽标（TMDB / Trakt） */}
         <header className="dpane-hd dlib-hd">
           <div className="dlib-row1">
             {AVAILABLE_SOURCES.map((s) => (
@@ -795,31 +787,16 @@ export function SourcePane({
               >
                 {s === "tmdb" ? (
                   <IcoFilmL size={13} strokeWidth={2.4} />
-                ) : s === "trakt" ? (
-                  <IcoTrendingL size={13} strokeWidth={2.4} />
-                ) : s === "iptv" ? (
-                  <IcoTvL size={13} strokeWidth={2.4} />
                 ) : (
-                  <IcoClapperL size={13} strokeWidth={2.4} />
+                  <IcoTrendingL size={13} strokeWidth={2.4} />
                 )}
                 {SRC_META[s].label}
               </button>
             ))}
-            {ALLOW_THIRD_PARTY_SOURCES && (
-              /* 源徽标后的浅字说明（用户定稿文案）：IPTV/短剧是测试功能 + 版权风险规避
-                 （第三方公开渠道、本应用不存储） */
-              <span
-                className="dlib-note"
-                title="IPTV 与短剧为测试功能，内容来自第三方公开渠道，本应用不存储任何节目。"
-              >
-                IPTV 与短剧为测试功能，内容来自第三方公开渠道，本应用不存储任何节目。
-              </span>
-            )}
           </div>
 
           {/* ②③ 次行/第三行：TMDB 与 Trakt 共用媒体类型 + 排序/视图/统计栏 */}
-          {(src === "tmdb" || src === "trakt") && (
-            <>
+          <>
           {/* ② 次行：主/子标签 + 搜索框（Trakt 源免搜索框） */}
           <div className="dlib-row2">
             <div className="dlib-tabs">
@@ -954,19 +931,11 @@ export function SourcePane({
             </div>
           </div>
             </>
-          )}
         </header>
 
-        {/* ④ 内容区（独立滚动；头部固定）：IPTV / 短剧 = 真面板，TMDB 走三视图 */}
+        {/* ④ 内容区（独立滚动；头部固定） */}
         <div className="dscroll dlib-scroll">
-          {ALLOW_THIRD_PARTY_SOURCES && src === "iptv" ? (
-            /* [lc-2190] IPTV 已转真面板：自托管 iPTV（akiralereal/iptv）聚合播放列表（见 IptvPane.tsx / iptv.rs） */
-            <IptvPane active={active} />
-          ) : ALLOW_THIRD_PARTY_SOURCES && src === "duanju" ? (
-            /* [lc-2078] 短剧已转真面板：guoapp Go 核心 FFI 接入（见 DuanjuPane.tsx / duanju.rs） */
-            <DuanjuPane />
-          ) : (
-            <>
+          <>
           {loadingNow ? (
             <DlibSkeleton view={view} />
           ) : errNow ? (
@@ -995,8 +964,7 @@ export function SourcePane({
             </div>
           )}
           {!isTrakt && !searching && subTab === "upcoming" && moreErr && <div className="dup-hint">加载失败：{moreErr}</div>}
-            </>
-          )}
+          </>
         </div>
       </div>
     </section>

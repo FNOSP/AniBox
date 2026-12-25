@@ -333,7 +333,13 @@ func (b *Bridge) skipExternal(w http.ResponseWriter, r *http.Request) {
 			if seg := b.GetSmartSkipSegment(epGUID); seg != nil {
 				sStart := 0.0
 				sEnd := 0.0
+				introStart := 0.0
+				introEnd := 0.0
+				creditsStart := 0.0
+				creditsEnd := 0.0
 				if skipCfg.SkipIntro && seg.IntroEnd > seg.IntroStart {
+					introStart = seg.IntroStart
+					introEnd = seg.IntroEnd
 					sStart = seg.IntroEnd
 				}
 				dur := req.Duration
@@ -344,12 +350,27 @@ func (b *Bridge) skipExternal(w http.ResponseWriter, r *http.Request) {
 					outro := dur - seg.CreditsStart
 					if outro > 0 && outro < dur/2 {
 						sEnd = outro
+						creditsStart = seg.CreditsStart
+						if seg.CreditsEnd > seg.CreditsStart {
+							creditsEnd = seg.CreditsEnd
+						} else {
+							creditsEnd = dur
+						}
 					}
 				}
 				if sStart > 0 || sEnd > 0 {
 					writeJSON(w, http.StatusOK, map[string]any{
-						"ok": true, "skipStart": int64(sStart), "skipEnd": int64(sEnd),
-						"source": seg.Source, "recapStart": 0, "recapEnd": 0,
+						"ok":           true,
+						"skipStart":    int64(sStart),
+						"skipEnd":      int64(sEnd),
+						"introStart":   introStart,
+						"introEnd":     introEnd,
+						"creditsStart": creditsStart,
+						"creditsEnd":   creditsEnd,
+						"autoSkip":     skipCfg.AutoSkip,
+						"source":       seg.Source,
+						"recapStart":   0,
+						"recapEnd":     0,
 					})
 					return
 				}

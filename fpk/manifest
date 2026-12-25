@@ -1,5 +1,5 @@
 appname=anibox
-version=1.5.71
+version=1.5.72
 display_name=AniBox
 desc=AniBox 飞牛影视增强应用：独立端口直连（默认 22350），直接登录飞牛影视账号即可使用，影视文件零改动、卸载即还原。提供桌面端同款「放映厅 / 横滑」双轮播与「影院 / 原版」详情页、mpv 风格网页播放器（STRM 与原画无损直连、自适应转码、三源弹幕渲染、ASS/内嵌字幕渲染与样式调节、片头片尾跳过）、TMDB/Bangumi/Trakt/豆瓣同步与跨设备观看记忆。
 source=thirdparty

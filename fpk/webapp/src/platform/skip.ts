@@ -144,36 +144,60 @@ export async function skipChannels(cmd: string, args: any): Promise<any> {
     const duration = Number(item.duration) || 0;
     let title = String(item.parent_title || item.title || "").trim();
     title = title.replace(/^第\s*\d+\s*[集话話期]\s*/, "").trim();
-    // ② fnOS 已有跳过数据（服务端真值优先）
-    const existing = await smReadServer(guid);
-    if (existing) {
-      return { filled: true, skipStart: existing.skipStart, skipEnd: existing.skipEnd, source: "fnos", recapStart: 0, recapEnd: 0 };
-    }
-    // ③ 后端智能跳过链（优先命中 NAS 本地音频分析结果，未命中回落 AniSkip / theintrodb）
+    // ② 优先查询 NAS 本地智能分析 / 手动微调精准 4 值结果（零外网延迟，覆盖旧的飞牛 2 值）
     const { apiPost } = await import("./http");
     const ext = await apiPost("/app/anibox/api/bridge/skip/external", {
       episodeGuid: guid, trimId, season, episode, duration, title,
     }).catch(() => null);
-    if (!ext || !ext.ok || !(Number(ext.skipStart) > 0 || Number(ext.skipEnd) > 0)) {
-      return Object.assign({}, empty, { message: (ext && ext.message) || "无可用跳过数据" });
-    }
-    // ④ 写回 fnOS
-    for (const p of ["/v/api/v1/skipinfo", "/api/v1/skipinfo"]) {
-      try {
-        const j = await smSignedFetch("POST", p, { guid, skipStart: Number(ext.skipStart), skipEnd: Number(ext.skipEnd) });
-        if (j && j.code === 0) break;
-      } catch {
-        /* 试下一个前缀 */
+    if (ext && ext.ok && (Number(ext.skipStart) > 0 || Number(ext.skipEnd) > 0)) {
+      const skipStart = Number(ext.skipStart) || 0;
+      const skipEnd = Number(ext.skipEnd) || 0;
+      const introStart = Number(ext.introStart) || 0;
+      const introEnd = Number(ext.introEnd) || skipStart;
+      const outroStart = Number(ext.creditsStart) || (skipEnd > 0 && duration > skipEnd ? Math.max(0, duration - skipEnd) : 0);
+      const outroEnd = Number(ext.creditsEnd) || (outroStart > 0 && duration > outroStart ? duration : 0);
+      // 同步写回 fnOS skipinfo 供原生端共享
+      for (const p of ["/v/api/v1/skipinfo", "/api/v1/skipinfo"]) {
+        try {
+          const j = await smSignedFetch("POST", p, { guid, skipStart, skipEnd });
+          if (j && j.code === 0) break;
+        } catch {
+          /* 试下一个前缀 */
+        }
       }
+      return {
+        filled: true,
+        skipStart,
+        skipEnd,
+        introStart,
+        introEnd,
+        outroStart,
+        outroEnd,
+        autoSkip: typeof ext.autoSkip === "boolean" ? ext.autoSkip : undefined,
+        source: ext.source,
+        recapStart: Number(ext.recapStart) || 0,
+        recapEnd: Number(ext.recapEnd) || 0,
+      };
     }
-    return {
-      filled: true,
-      skipStart: Number(ext.skipStart) || 0,
-      skipEnd: Number(ext.skipEnd) || 0,
-      source: ext.source,
-      recapStart: Number(ext.recapStart) || 0,
-      recapEnd: Number(ext.recapEnd) || 0,
-    };
+    // ③ NAS 与外部库均未命中时，回落飞牛已有 skipinfo
+    const existing = await smReadServer(guid);
+    if (existing) {
+      const outroStart = existing.skipEnd > 0 && duration > existing.skipEnd ? Math.max(0, duration - existing.skipEnd) : 0;
+      const outroEnd = outroStart > 0 && duration > outroStart ? duration : 0;
+      return {
+        filled: true,
+        skipStart: existing.skipStart,
+        skipEnd: existing.skipEnd,
+        introStart: 0,
+        introEnd: existing.skipStart,
+        outroStart,
+        outroEnd,
+        source: "fnos",
+        recapStart: 0,
+        recapEnd: 0,
+      };
+    }
+    return Object.assign({}, empty, { message: (ext && ext.message) || "无可用跳过数据" });
   }
 
   if (cmd === "skip-manual:effective") {

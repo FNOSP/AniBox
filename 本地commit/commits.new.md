@@ -26289,3 +26289,15 @@ esourcespp.asar`
   3. 打包 `AniBox-1.5.71-all.fpk` 双架构包（完整注入 5 组密钥）。
 - 主要文件：`fpk/src/go/internal/bridge/smart_skip_fingerprint.go`、`fpk/src/go/internal/bridge/smart_skip_nas.go`、`fpk/manifest`
 - 验证：`go test -v -run 'TestABK1|TestFindCommonAudioSegment|TestSpectral32Fingerprint' ./internal/bridge/...` 通过；`build-fpk.exe release --arch all --version 1.5.71` 打包成功
+
+## lc-3058
+
+- 时间：2026-12-25 10:10
+- 摘要：
+  1. 修复 Web 播放器「跳过片头片尾」面板未自动回填 NAS 分析精准 4 值的问题：
+     - `fpk/src/go/internal/bridge/skip.go`：`skipExternal` Step 0 命中 NAS 本地分析/微调结果时完整透传 `introStart / introEnd / creditsStart / creditsEnd` 与 `autoSkip`；
+     - `fpk/webapp/src/platform/skip.ts`：`skip:fetch-and-fill` 调整为优先拉取 NAS 最新精准 4 值结果并写回飞牛 `skipinfo`（避免被飞牛旧 2 值截胡），未命中时再回落飞牛已有数据；
+     - `fpk/webapp/src/player/PlayerPage.tsx`：收到 `skip:fetch-and-fill` 后同步将 4 值回填至 `skipState` 并同步 `autoSkip`，播放器内面板直接展示真实片头/片尾起止时间。
+  2. 打包 `AniBox-1.5.72-all.fpk` 双架构包（完整注入 5 组密钥）。
+- 主要文件：`fpk/src/go/internal/bridge/skip.go`、`fpk/webapp/src/platform/skip.ts`、`fpk/webapp/src/player/PlayerPage.tsx`、`fpk/manifest`
+- 验证：`go test` 通过；`tsc --noEmit -p tsconfig.build.json && vite build` 通过；`build-fpk.exe release --arch all --version 1.5.72` 打包成功

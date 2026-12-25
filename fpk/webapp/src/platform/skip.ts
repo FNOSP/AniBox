@@ -65,8 +65,10 @@ const smSeasonCache = new Map<string, { guid: string | null; at: number }>();
 async function smPlayInfo(guid: string): Promise<any | null> {
   try {
     const j = await invoke<any>("play_info", { guid });
-    const item = j && j.data && j.data.item;
-    return item ? { item, data: j.data } : null;
+    // [lc-2568] platform 层已解包 fnOS 的 {code,data} 包裹，兼容已解包与未解包两种形态
+    const data = j && j.data ? j.data : j;
+    const item = data && data.item;
+    return item ? { item, data } : null;
   } catch {
     return null;
   }
@@ -131,25 +133,24 @@ export async function skipChannels(cmd: string, args: any): Promise<any> {
   }
 
   if (cmd === "skip:fetch-and-fill") {
-    const guid = String(args?.[0]?.guid ?? args?.guid ?? "");
+    const guid = String(args?.[0]?.guid ?? args?.guid ?? "").trim();
     const empty = { filled: false, skipStart: 0, skipEnd: 0, source: "none", recapStart: 0, recapEnd: 0, message: "" };
     if (!guid) return Object.assign({}, empty, { message: "缺少 guid" });
-    // ① play/info 元数据
+    // ① play/info 元数据（即使暂时拿不到 item，也允许直接用 episodeGuid 查 NAS 本地分析缓存）
     const info = await smPlayInfo(guid);
     const item = info && info.item;
-    if (!item) return Object.assign({}, empty, { message: "获取播放信息失败" });
-    const trimId = String(item.trim_id ?? "");
-    const season = Number(item.season_number) || 0;
-    const episode = Number(item.episode_number) || 0;
-    const duration = Number(item.duration) || 0;
-    let title = String(item.parent_title || item.title || "").trim();
+    const trimId = String(item?.trim_id ?? "");
+    const season = Number(item?.season_number) || 0;
+    const episode = Number(item?.episode_number) || 0;
+    const duration = Number(item?.duration) || 0;
+    let title = String(item?.parent_title || item?.title || "").trim();
     title = title.replace(/^第\s*\d+\s*[集话話期]\s*/, "").trim();
     // ② 优先查询 NAS 本地智能分析 / 手动微调精准 4 值结果（零外网延迟，覆盖旧的飞牛 2 值）
     const { apiPost } = await import("./http");
     const ext = await apiPost("/app/anibox/api/bridge/skip/external", {
       episodeGuid: guid, trimId, season, episode, duration, title,
     }).catch(() => null);
-    if (ext && ext.ok && (Number(ext.skipStart) > 0 || Number(ext.skipEnd) > 0)) {
+    if (ext && ext.ok && (Number(ext.skipStart) > 0 || Number(ext.skipEnd) > 0 || Number(ext.introEnd) > 0 || Number(ext.creditsStart) > 0)) {
       const skipStart = Number(ext.skipStart) || 0;
       const skipEnd = Number(ext.skipEnd) || 0;
       const introStart = Number(ext.introStart) || 0;
@@ -157,12 +158,14 @@ export async function skipChannels(cmd: string, args: any): Promise<any> {
       const outroStart = Number(ext.creditsStart) || (skipEnd > 0 && duration > skipEnd ? Math.max(0, duration - skipEnd) : 0);
       const outroEnd = Number(ext.creditsEnd) || (outroStart > 0 && duration > outroStart ? duration : 0);
       // 同步写回 fnOS skipinfo 供原生端共享
-      for (const p of ["/v/api/v1/skipinfo", "/api/v1/skipinfo"]) {
-        try {
-          const j = await smSignedFetch("POST", p, { guid, skipStart, skipEnd });
-          if (j && j.code === 0) break;
-        } catch {
-          /* 试下一个前缀 */
+      if (skipStart > 0 || skipEnd > 0) {
+        for (const p of ["/v/api/v1/skipinfo", "/api/v1/skipinfo"]) {
+          try {
+            const j = await smSignedFetch("POST", p, { guid, skipStart, skipEnd });
+            if (j && j.code === 0) break;
+          } catch {
+            /* 试下一个前缀 */
+          }
         }
       }
       return {
@@ -173,6 +176,7 @@ export async function skipChannels(cmd: string, args: any): Promise<any> {
         introEnd,
         outroStart,
         outroEnd,
+        updatedAt: Number(ext.updatedAt) || 0,
         autoSkip: typeof ext.autoSkip === "boolean" ? ext.autoSkip : undefined,
         source: ext.source,
         recapStart: Number(ext.recapStart) || 0,
@@ -230,13 +234,20 @@ export async function skipChannels(cmd: string, args: any): Promise<any> {
     }
     smWriteStore(store);
     const zero = await smWriteServer(guid, 0, 0);
+    // 同步清理 NAS 侧本集缓存，避免清除后重新打开又被旧分析值盖回
+    try {
+      const { apiPost } = await import("./http");
+      await apiPost("/app/anibox/api/bridge/smart-skip/delete", { episodeGuid: guid });
+    } catch {
+      /* ignore */
+    }
     return { cleared: removed, zeroed: zero.ok, message: zero.ok ? undefined : (zero.message || "服务端清零失败") };
   }
 
   // skip-manual:set
   const p0 = args?.[0] ?? args ?? {};
   const guid = String(p0.guid ?? "").trim();
-  if (!/^[a-f0-9]{32}$/i.test(guid)) {
+  if (!guid) {
     return { saved: false, writtenBack: false, written: 0, total: 0, message: "guid 非法" };
   }
   const introStart = smNum(p0.introStart);
@@ -254,10 +265,12 @@ export async function skipChannels(cmd: string, args: any): Promise<any> {
   const store = smReadStore();
   let storeGuid = guid;
   let entryScope: "episode" | "season" = "episode";
+  let seasonGuidForNas = "";
   if (wantSeason) {
     const seasonGuid = await smSeasonGuid(guid);
     if (seasonGuid) {
       storeGuid = seasonGuid;
+      seasonGuidForNas = seasonGuid;
       entryScope = "season";
     }
   }
@@ -269,6 +282,21 @@ export async function skipChannels(cmd: string, args: any): Promise<any> {
     updatedAt: Date.now(),
   };
   smWriteStore(store);
+  // 同步写回 NAS smart-skip 服务端，供片头片尾管理页 / 桌面端 / 手机端实时共享
+  try {
+    const { apiPost } = await import("./http");
+    await apiPost("/app/anibox/api/bridge/smart-skip/segment/update", {
+      episodeGuid: guid,
+      seasonGuid: seasonGuidForNas || undefined,
+      introStart,
+      introEnd,
+      creditsStart: outroStart,
+      creditsEnd: outroEnd,
+      applyToSeason: entryScope === "season",
+    });
+  } catch {
+    /* ignore */
+  }
   let writtenBack = false;
   let written = 0;
   let total = 0;

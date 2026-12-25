@@ -367,6 +367,7 @@ func (b *Bridge) skipExternal(w http.ResponseWriter, r *http.Request) {
 						"introEnd":     introEnd,
 						"creditsStart": creditsStart,
 						"creditsEnd":   creditsEnd,
+						"updatedAt":    seg.UpdatedAt,
 						"autoSkip":     skipCfg.AutoSkip,
 						"source":       seg.Source,
 						"recapStart":   0,
